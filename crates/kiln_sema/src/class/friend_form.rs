@@ -192,7 +192,9 @@ impl Sema<'_, '_> {
     /// with qualifier `nns` beginning at `at`: the same type with that
     /// qualifier (spec/ast.md §23.2).
     pub fn friend_elaborated_type(&mut self, ty: QualType, nns: NnsId, at: Loc) -> QualType {
-        self.pending_friend_class_qual = Some((nns, at));
+        if self.friend_class_template.is_some() {
+            self.pending_friend_class_qual = Some((nns, at));
+        }
         let t = &mut self.ast.types;
         if let kiln_ast::types::TypeView::Elaborated { keyword, named, .. } = t.view(ty.ty()) {
             let e = t.elaborated(keyword, Some(nns), named);
