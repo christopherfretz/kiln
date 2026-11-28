@@ -1043,6 +1043,8 @@ impl Sema<'_, '_> {
         owned: Option<DeclId>,
         friend_loc: Loc,
     ) -> Option<DeclId> {
+        let pending_head = self.pending_friend_class_head.take();
+        let pending_qual = self.pending_friend_class_qual.take();
         // A friend class declaration is a free-standing one first (clang's
         // `ParsedFreeStandingDeclSpec` before `ActOnFriendTypeDecl`).
         if let Some(t) = ds.tag.or(owned) {
@@ -1070,10 +1072,7 @@ impl Sema<'_, '_> {
             self.push_friend(first);
             // `template<class U> friend class N::X;`: a qualified class
             // friend with an own head has a row (spec/ast.md §23.1).
-            let head = self.pending_friend_class_head.take();
-            if let (Some((head, nloc)), Some((nns, qloc))) =
-                (head, self.pending_friend_class_qual.take())
-            {
+            if let (Some((head, nloc)), Some((nns, qloc))) = (pending_head, pending_qual) {
                 let name = self.ast.decls.get(t).name();
                 let mut row = FriendForm::new(FriendFormKind::Class, name, nloc);
                 row.qualifier = Some(nns);
