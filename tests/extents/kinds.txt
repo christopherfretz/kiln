@@ -14,7 +14,7 @@
 #                                                indented lines of a source on which the
 #                                                two front ends build different nodes
 #
-# A clang kind is read when it ends in Expr, Operator or Literal, or is on a map line.
+# A clang kind is read when it ends in Expr, Operator, Literal or Stmt, or is on a map line.
 
 # An implicit wrapper has the extent of the written node inside it
 # (spec/ast.md §21.2), whatever clang wraps there: in a template clang
@@ -53,8 +53,13 @@ map CXXTemporaryObjectExpr CXXFunctionalCastExpr,CompoundLiteralExpr
 map CXXFunctionalCastExpr CXXTemporaryObjectExpr
 map CXXScalarValueInitExpr CXXUnresolvedConstructExpr
 
+# Clang has no ExprStmt wrapper: an expression-statement is the expression
+# node itself, without its terminating `;` (spec/ast.md §26.2).
+map ExprStmt *
+
 none CXXDefaultArgExpr nothing is written: the argument is the parameter's default
 none CXXDefaultInitExpr nothing is written: the initializer is the member's default
+none CoroutineBodyStmt nothing is written: compiler-synthesized coroutine body wrapper
 
 opaque ExpressionTraitExpr clang's node has no children: the operand is not dumped
 opaque UnresolvedMemberExpr clang's dump leaves out the explicit template arguments (and an implicit object)
@@ -112,3 +117,15 @@ quirk tests/conformance/temp.func.order/p3-implicit-against-explicit-object-run.
 quirk tests/conformance/temp.func.order/p3-implicit-against-explicit-object-run.cpp:3207 clang 19 omits the object of explicit-object call `Q{}.g(0)`
 quirk tests/conformance/temp.func.order/p3-implicit-against-explicit-object-run.cpp:3231 clang 19 omits the object of explicit-object call `P{}.g(0)`
 quirk tests/conformance/temp.names/operator-template-id.cpp:1407 clang 19 omits the object of explicit-object call `fib.operator()<10>()`
+# C++23 P2360 alias-declaration init-statements (WP-3702): clang 19 gives
+# `DeclStmt` in `for (using T = ...; ...)` an end one token past `;` (onto the
+# next token of the loop header), and gives `DeclStmt` in `if`/`switch`
+# `(using T = ...; ...)` an invalid empty `end: {}`.
+quirk tests/conformance/stmt.pre/p2360-for-alias-cxx20.cpp:343 clang 19 ends `for (using T = int; ...)` DeclStmt one token past `;`
+quirk tests/conformance/stmt.pre/p2360-for-alias.cpp:389 clang 19 ends `for (using T = int; ...)` DeclStmt one token past `;`
+quirk tests/conformance/stmt.pre/p2360-for-alias.cpp:504 clang 19 ends `for (using A = int[2]; ...)` DeclStmt one token past `;`
+quirk tests/conformance/stmt.pre/p2360-for-alias.cpp:665 clang 19 ends `for (using V = ...; ...)` DeclStmt one token past `;`
+quirk tests/conformance/stmt.pre/p2360-for-alias.cpp:919 clang 19 ends `for (using T = const char*; ...)` DeclStmt one token past `;`
+quirk tests/conformance/stmt.pre/p2360-for-probe.cpp:261 clang 19 ends `for (using T = int; ...)` DeclStmt one token past `;`
+quirk tests/conformance/stmt.pre/p2360-probe.cpp:283 clang 19 gives `if (using U = long; ...)` DeclStmt an invalid end
+quirk tests/conformance/stmt.pre/p2360-probe.cpp:334 clang 19 gives `switch (using V = int; ...)` DeclStmt an invalid end

@@ -10,6 +10,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Written extents of statements (`kiln_ast::stmt_extent::StmtExtents`,
+  `kiln_parse::StmtExtents`, `-fkiln-dump-stmt-extents`, spec/ast.md §26,
+  WP-3702): every written statement across all 26 `StmtKind`s now has an
+  exact `(first, last)` token extent and half-open byte range including its
+  terminating `;` where the grammar ends in one (while `consteval { ... }`
+  ends at `}`, C++23 trailing labels before `}` end at `:`, instantiated
+  statements including `if constexpr` keep their pattern extent, and
+  desugared/synthesized/error-recovery statements return `None`). `StmtNode`
+  remains 16 bytes; end tokens are recorded in a sparse sorted
+  `StmtArena::end_locs` side vector (PCH snapshot `FORMAT_VERSION` 194,
+  module image unchanged). `cargo xtask extents` now compares both
+  expressions and statements against `clang++-19` across `tests/conformance`
+  with 0 mismatches.
 - `Ast::explicit_inst_qualifiers(d: DeclId) -> impl Iterator<Item = (Loc, Option<NnsId>)>`
   records every explicit instantiation targeting `d` (keyed on `first(d)`), in
   source order, with the `extern` or `template` keyword location and the

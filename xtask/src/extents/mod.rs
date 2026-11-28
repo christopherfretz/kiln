@@ -1,9 +1,11 @@
-//! `cargo xtask extents`: the expression-extent differential
-//! (spec/harness.md "Expression extents"). Every expression kiln dumps with
-//! `-fkiln-dump-expr-extents` (spec/ast.md §21.4) is compared with the
-//! source range clang's `-ast-dump=json` gives the same node: a written
-//! extent kiln states must be clang's, a `None` is counted per kind, and
-//! the per-unit `None` counts may not grow past the checked-in baseline.
+//! `cargo xtask extents`: the expression- and statement-extent differential
+//! (spec/harness.md "Expression extents"). Every expression and statement kiln
+//! dumps with `-fkiln-dump-expr-extents` and `-fkiln-dump-stmt-extents`
+//! (spec/ast.md §21.4, §26.4) is compared with the source range clang's
+//! `-ast-dump=json` gives the same node: a written extent kiln states must be
+//! clang's (with the terminating `;` rule of §26.2 for statement kinds clang
+//! leaves it off), a `None` is counted per kind, and the per-unit `None`
+//! counts may not grow past the checked-in baseline.
 
 mod clang;
 mod json;
@@ -291,10 +293,10 @@ impl Kinds {
         Ok(k)
     }
 
-    /// Is `kind` (clang's) an expression the comparison reads: named like
-    /// one, or a kind of a `map` line.
-    fn is_clang_expr(&self, kind: &str) -> bool {
-        ["Expr", "Operator", "Literal"].iter().any(|s| kind.ends_with(s))
+    /// Is `kind` (clang's) a node the comparison reads: named like an
+    /// expression or statement, or a kind of a `map` line.
+    fn is_clang_node(&self, kind: &str) -> bool {
+        ["Expr", "Operator", "Literal", "Stmt"].iter().any(|s| kind.ends_with(s))
             || self.mapped.contains(kind)
             || self.compat.contains_key(kind)
     }
@@ -664,8 +666,75 @@ pub struct Compared {
     pub mismatches: Vec<String>,
 }
 
-/// Compares kiln's lines with clang's nodes (`text` reads a file's text,
-/// for the mismatch lines).
+/// How kiln's terminating `;` rule meets clang's `-ast-dump=json` range for a
+/// statement kind (spec/ast.md §26.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SemiRule {
+    /// Clang's end must match kiln's end directly (expressions, `CompoundStmt`,
+    /// `DeclStmt`, `NullStmt`, `CXXTryStmt`, `CXXCatchStmt`, etc.).
+    Exact,
+    /// Clang omits the terminating `;` that kiln includes: in file text kiln's
+    /// end must be the `;` token immediately after clang's end; in macro
+    /// expansions either exact or plus `;` is accepted.
+    RequiredInFile,
+    /// Enclosing statement whose last sub-statement may or may not omit `;` in
+    /// clang (`if (c) { ... }` vs `if (c) return 1;`): exact or plus `;`.
+    Optional,
+}
+
+fn stmt_semi_rule(kind: &str) -> SemiRule {
+    match kind {
+        "ExprStmt" | "ReturnStmt" | "CoreturnStmt" | "BreakStmt" | "ContinueStmt" | "GotoStmt"
+        | "IndirectGotoStmt" | "DoStmt" | "GCCAsmStmt" => SemiRule::RequiredInFile,
+        "IfStmt" | "SwitchStmt" | "CaseStmt" | "DefaultStmt" | "WhileStmt" | "ForStmt"
+        | "CXXForRangeStmt" | "LabelStmt" | "AttributedStmt" => SemiRule::Optional,
+        _ => SemiRule::Exact,
+    }
+}
+
+/// The exclusive end offset of a `;` token immediately following `after` in
+/// `bytes`, skipping whitespace, `//` and `/* */` comments, and `\`-newlines.
+pub fn next_semi_end(bytes: &[u8], after: u32) -> Option<u32> {
+    let mut i = after as usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c => i += 1,
+            b'\\' if bytes.get(i + 1) == Some(&b'\n') => i += 2,
+            b'\\' if bytes.get(i + 1) == Some(&b'\r') && bytes.get(i + 2) == Some(&b'\n') => {
+                i += 3;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'\n') {
+                        i += 2;
+                    } else if bytes[i] == b'\\'
+                        && bytes.get(i + 1) == Some(&b'\r')
+                        && bytes.get(i + 2) == Some(&b'\n')
+                    {
+                        i += 3;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+            }
+            b';' => return u32::try_from(i + 1).ok(),
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Compares kiln's lines with clang's nodes (`text` reads a file's text for
+/// mismatch lines; `semi_end` returns the end of a `;` immediately after a
+/// clang end offset in a file).
 #[allow(clippy::too_many_lines, reason = "one matching, pass after pass")]
 pub fn compare(
     kinds: &Kinds,
@@ -673,6 +742,7 @@ pub fn compare(
     clang: &[ClangNode],
     macro_skipped: usize,
     text: &dyn Fn(&str, u32, u32) -> String,
+    semi_end: &dyn Fn(&str, u32) -> Option<u32>,
 ) -> Compared {
     let mut c = Compared { macro_skipped, ..Compared::default() };
     // Clang's file-text nodes by (file, begin): kind, end, matched.
@@ -731,11 +801,18 @@ pub fn compare(
         // Ends are compared as sets: a node the two trees have a
         // different number of times at one place is a shape difference,
         // not an extent one. The node of the same kind is preferred.
+        let semi_rule = stmt_semi_rule(&l.kind);
+        let end_matches_file = |clang_end: u32| match semi_rule {
+            SemiRule::Exact => clang_end == *e,
+            SemiRule::RequiredInFile => semi_end(f, clang_end) == Some(*e),
+            SemiRule::Optional => clang_end == *e || semi_end(f, clang_end) == Some(*e),
+        };
         let mut hit = false;
         if let Some(bucket) = exact.get_mut(&(f.as_str(), *b)) {
             for want_same in [true, false] {
                 if let Some(slot) = bucket.iter_mut().find(|(k, end, _)| {
-                    end == e && (if want_same { *k == l.kind } else { kinds.matches(&l.kind, k) })
+                    end_matches_file(*end)
+                        && (if want_same { *k == l.kind } else { kinds.matches(&l.kind, k) })
                 }) {
                     slot.2 = true;
                     hit = true;
@@ -752,10 +829,19 @@ pub fn compare(
     let mut unmatched = Vec::new();
     for l in leftover {
         let Some((f, b, e)) = &l.extent else { continue };
-        let want = (f.clone(), *b, *e);
+        let semi_rule = stmt_semi_rule(&l.kind);
+        let end_matches_macro = |clang_end: u32| match semi_rule {
+            SemiRule::Exact => clang_end == *e,
+            SemiRule::RequiredInFile | SemiRule::Optional => {
+                clang_end == *e || semi_end(f, clang_end) == Some(*e)
+            }
+        };
         let mut hit = false;
         for (n, used) in &mut macros {
-            if !n.nested_arg && kinds.matches(&l.kind, &n.kind) && n.ranges.contains(&want) {
+            if !n.nested_arg
+                && kinds.matches(&l.kind, &n.kind)
+                && n.ranges.iter().any(|(rf, rb, re)| rf == f && rb == b && end_matches_macro(*re))
+            {
                 *used = true;
                 hit = true;
             }
@@ -1124,7 +1210,7 @@ fn run_unit(
     let mut kcmd = Command::new(kiln);
     kcmd.current_dir(&u.dir)
         .args(&u.args)
-        .args(["-fsyntax-only", "-fkiln-dump-expr-extents"])
+        .args(["-fsyntax-only", "-fkiln-dump-expr-extents", "-fkiln-dump-stmt-extents"])
         .arg(&u.file);
     let ko = match process::run(&mut kcmd, UNIT_TIMEOUT) {
         Ok(o) => o,
@@ -1137,7 +1223,7 @@ fn run_unit(
         .arg(&u.file);
     let table = Arc::clone(kinds);
     let read = move |mut pipe: std::process::ChildStdout| {
-        let r = clang::read(&mut pipe, &|k| table.is_clang_expr(k));
+        let r = clang::read(&mut pipe, &|k| table.is_clang_node(k));
         // Drain what is left, so clang never blocks on a full pipe.
         let _ = io::copy(&mut pipe, &mut io::sink());
         r
@@ -1215,7 +1301,8 @@ fn run_unit(
         nodes.push(c);
     }
     let text = |f: &str, b: u32, e: u32| quote(&texts.get(root, f), b, e);
-    let compared = compare(kinds, &kiln_lines, &nodes, macro_skipped, &text);
+    let semi_end = |f: &str, after: u32| next_semi_end(&texts.get(root, f), after);
+    let compared = compare(kinds, &kiln_lines, &nodes, macro_skipped, &text, &semi_end);
     Verdict::Compared { compared, kiln: kiln_lines }
 }
 

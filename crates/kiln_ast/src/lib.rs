@@ -48,6 +48,7 @@ pub mod sanitize;
 pub mod slot;
 pub mod static_init;
 pub mod stmt;
+pub mod stmt_extent;
 pub mod strings;
 pub mod sve;
 mod sve_builtins;

@@ -522,6 +522,11 @@ pub struct StmtArena {
     /// The FP pragma overrides compound statements record (index 0: none;
     /// WP-806, spec/codegen.md "Floating-point semantics").
     fp_overrides: Vec<crate::fp::FpOverride>,
+    /// Written last-token locations (`;`, `}` for a `consteval` block, `:` for
+    /// a C++23 trailing label at `}`) for statements whose end cannot be
+    /// derived from `rbrace` or sub-statements (spec/ast.md §26, WP-3702).
+    /// Sorted by strictly ascending `StmtId`.
+    end_locs: Vec<(StmtId, Loc)>,
 }
 
 impl Default for StmtArena {
@@ -590,6 +595,7 @@ impl Default for StmtArena {
                 param_moves: ListId::EMPTY,
             }],
             fp_overrides: vec![crate::fp::FpOverride::NONE],
+            end_locs: Vec::new(),
         }
     }
 }
@@ -936,11 +942,33 @@ impl StmtArena {
         StmtId::new(self.expect(s, &[StmtKind::CXXCatchStmt]).b)
     }
 
+    /// The recorded written end token of `s` (`;`, `}` for a `consteval` block,
+    /// `:` for a trailing label at `}`), if any (spec/ast.md §26, WP-3702).
+    pub fn end_loc(&self, s: StmtId) -> Option<Loc> {
+        self.end_locs.binary_search_by_key(&s, |&(id, _)| id).ok().map(|i| self.end_locs[i].1)
+    }
+
+    /// Records the written end token `end` of statement `s` (spec/ast.md §26,
+    /// WP-3702). Ignores invalid locations.
+    pub fn set_end_loc(&mut self, s: StmtId, end: Loc) {
+        if !end.is_valid() {
+            return;
+        }
+        if self.end_locs.last().is_none_or(|&(id, _)| id < s) {
+            self.end_locs.push((s, end));
+            return;
+        }
+        match self.end_locs.binary_search_by_key(&s, |&(id, _)| id) {
+            Ok(i) => self.end_locs[i].1 = end,
+            Err(i) => self.end_locs.insert(i, (s, end)),
+        }
+    }
+
     pub(crate) fn live_bytes(&self) -> u64 {
         self.rows().iter().map(|r| r.live_bytes()).sum()
     }
 
-    fn rows(&self) -> [VecDims; 10] {
+    fn rows(&self) -> [VecDims; 11] {
         [
             VecDims::of("nodes", &self.nodes),
             VecDims::of("ifs", &self.ifs),
@@ -952,6 +980,7 @@ impl StmtArena {
             VecDims::of("asms", &self.asms),
             VecDims::of("asm_operands", &self.asm_operands),
             VecDims::of("coros", &self.coros),
+            VecDims::of("end_locs", &self.end_locs),
         ]
     }
 }
@@ -983,6 +1012,7 @@ impl StmtArena {
             asm_operands,
             coros,
             fp_overrides,
+            end_locs,
         } = self;
         let side = [ifs.len(), switches.len(), cases.len(), loops.len(), range_fors.len()];
         if nodes.is_empty()
@@ -994,6 +1024,14 @@ impl StmtArena {
             || fp_overrides.is_empty()
         {
             return Err("statement arena without its dummies");
+        }
+        let mut prev_end_id: Option<StmtId> = None;
+        for &(id, _) in end_locs {
+            let idx = id.index() as usize;
+            if idx == 0 || idx >= nodes.len() || prev_end_id.is_some_and(|p| p >= id) {
+                return Err("statement end_locs unsorted or out of range");
+            }
+            prev_end_id = Some(id);
         }
         if asms.iter().any(|d| {
             u64::from(d.operands) + u64::from(d.num_outputs) + u64::from(d.num_inputs)
