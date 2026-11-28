@@ -49,9 +49,10 @@ pub(super) struct ExplInst {
     owner: u8,
     /// `template class` (not `extern template class`).
     definition: bool,
-    /// The written nested-name-specifier (`template struct m::X<int>;`),
-    /// empty when unqualified (WP-3690).
-    qualifier: Vec<super::NnsRec>,
+    /// Every explicit instantiation targeting this class specialization, in
+    /// source order: `(directive_loc, written_qualifier_steps)` where empty
+    /// steps mean unqualified (`None`; WP-3721).
+    qualifiers: Vec<(u32, Vec<super::NnsRec>)>,
 }
 
 /// The section, in declaration order of the specializations.
@@ -144,10 +145,15 @@ impl Writer<'_, '_, '_> {
         let owner = u8::from(o.purview) | (u8::from(o.exported) << 1);
         let loc = self.loc(n.loc())?;
         let definition = si.kind == SpecKind::ExplicitInstantiationDefinition;
-        let qualifier = match ast.decls.decl_qualifier(d) {
-            Some(n) => self.nns_steps(n)?,
-            None => Vec::new(),
-        };
+        let mut qualifiers = Vec::new();
+        for (qloc, nns) in ast.explicit_inst_qualifiers(d) {
+            let qloc = self.loc(qloc)?;
+            let steps = match nns {
+                Some(n) => self.nns_steps(n)?,
+                None => Vec::new(),
+            };
+            qualifiers.push((qloc, steps));
+        }
         let k = self.img.explinsts.insts.len() as u32;
         let before = self.img.attrs.insts.len();
         for a in own_attrs {
@@ -163,7 +169,7 @@ impl Writer<'_, '_, '_> {
             lexical,
             owner,
             definition,
-            qualifier,
+            qualifiers,
         });
         Ok(())
     }
@@ -178,10 +184,14 @@ pub(super) fn encode_explicit_insts(w: &mut Wr, s: &ExplInsts) {
         w.args(&x.args);
         w.u32(x.loc);
         w.u32(x.lexical);
-        let has_qual = !x.qualifier.is_empty();
-        w.u8(x.owner | (u8::from(x.definition) << 2) | (u8::from(has_qual) << 3));
-        if has_qual {
-            w.steps(&x.qualifier);
+        w.u8(x.owner | (u8::from(x.definition) << 2));
+        w.len(x.qualifiers.len());
+        for (qloc, steps) in &x.qualifiers {
+            w.u32(*qloc);
+            w.u8(u8::from(!steps.is_empty()));
+            if !steps.is_empty() {
+                w.steps(steps);
+            }
         }
     }
 }
@@ -193,10 +203,20 @@ pub(super) fn decode_explicit_insts(r: &mut Rd) -> Res<ExplInsts> {
         let template = r.u32()?;
         let args = r.args()?;
         let (loc, lexical, bits) = (r.u32()?, r.u32()?, r.u8()?);
-        if bits > 15 {
+        if bits > 7 {
             return bad("bad explicit instantiation");
         }
-        let qualifier = if bits & 8 != 0 { r.steps()? } else { Vec::new() };
+        let qn = r.count(5)?;
+        let mut qualifiers = Vec::with_capacity(qn);
+        for _ in 0..qn {
+            let qloc = r.u32()?;
+            let has = r.u8()?;
+            if has > 1 {
+                return bad("bad explicit instantiation");
+            }
+            let steps = if has != 0 { r.steps()? } else { Vec::new() };
+            qualifiers.push((qloc, steps));
+        }
         insts.push(ExplInst {
             template,
             args,
@@ -204,7 +224,7 @@ pub(super) fn decode_explicit_insts(r: &mut Rd) -> Res<ExplInsts> {
             lexical,
             owner: bits & 3,
             definition: bits & 4 != 0,
-            qualifier,
+            qualifiers,
         });
     }
     Ok(ExplInsts { insts })
@@ -225,7 +245,10 @@ impl Image {
 
 /// The section's locations, for the decoder's offset check.
 pub(super) fn explicit_inst_locs(img: &Image, offs: &mut Vec<u32>) {
-    offs.extend(img.explinsts.insts.iter().map(|x| x.loc));
+    for x in &img.explinsts.insts {
+        offs.push(x.loc);
+        offs.extend(x.qualifiers.iter().map(|(l, _)| *l));
+    }
 }
 
 /// Checks the section: each entry names a class template record, a
@@ -250,15 +273,17 @@ pub(super) fn validate_explicit_insts(img: &Image, qref_ok: &dyn Fn(QRef) -> boo
                 false
             }
         });
-        let qual_ok = x.qualifier.is_empty()
-            || (super::steps_ok(img, &x.qualifier, img.decls.len())
-                && x.qualifier
-                    .iter()
-                    .all(|st| !matches!(st, super::NnsRec::Ty(q, _) if !qref_ok(*q))));
+        let quals_ok = x.qualifiers.iter().all(|(_, steps)| {
+            steps.is_empty()
+                || (super::steps_ok(img, steps, img.decls.len())
+                    && steps
+                        .iter()
+                        .all(|st| !matches!(st, super::NnsRec::Ty(q, _) if !qref_ok(*q))))
+        });
         if !matches!(tmpl, Some(Payload::Template { kind: 1, .. }))
             || !lex_ok
             || !args_ok
-            || !qual_ok
+            || !quals_ok
         {
             return bad("bad explicit instantiation");
         }
@@ -291,17 +316,20 @@ impl Sema<'_, '_> {
             let owner = Owner { unit, purview: x.owner & 1 != 0, exported: x.owner & 2 != 0 };
             let next = self.ast.decls.next_id();
             self.ast.modules.set_owner_from(next, owner);
-            let qual_nns = if x.qualifier.is_empty() {
-                None
-            } else {
-                let mut qt = |me: &mut Self, q: QRef| me.image_ty(img, tys, ids, q);
-                self.image_nns(img, &x.qualifier, ids, &mut qt)
-            };
             let saved = std::mem::replace(&mut self.ctx, lexical);
             let spec =
-                self.act_on_explicit_class_inst(tmpl, &args, &locs, !x.definition, qual_nns, loc);
+                self.act_on_explicit_class_inst(tmpl, &args, &locs, !x.definition, None, loc);
             self.ctx = saved;
             if let Ok(spec) = spec {
+                for (qloc, steps) in &x.qualifiers {
+                    let nns = if steps.is_empty() {
+                        None
+                    } else {
+                        let mut qt = |me: &mut Self, q: QRef| me.image_ty(img, tys, ids, q);
+                        self.image_nns(img, steps, ids, &mut qt)
+                    };
+                    self.builder().push_explicit_inst_qualifier(spec, main.get(*qloc), nns);
+                }
                 self.image_inst_attrs(img, k as u32, spec, main);
             }
         }
