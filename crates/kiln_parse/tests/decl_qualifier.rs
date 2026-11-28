@@ -1,9 +1,11 @@
 //! Written nested-name-specifiers on declarations (`Ast::decl_qualifier`,
-//! spec/ast.md §4.2, WP-3690): declarator-ids (out-of-line members, static
+//! WP-3690) and explicit instantiations (`Ast::explicit_inst_qualifiers`,
+//! WP-3721; spec/ast.md §4.2): declarator-ids (out-of-line members, static
 //! data members, nested classes, namespace-qualified definitions, explicit
 //! specializations, member templates, qualified friends), `using enum`,
 //! `using` (consistent with `Ast::using_qualifier`), and explicit
-//! instantiations of members, classes, and templates.
+//! instantiations of members, classes, and templates (in source order,
+//! including unqualified and no-effect directives).
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;
@@ -31,6 +33,35 @@ fn parse(src: &str) -> (Ast, SourceManager) {
     assert_eq!(engine.error_count(), 0, "unexpected parse/sema errors");
     drop(engine);
     (tu.ast, sm)
+}
+
+fn parse_any(src: &str) -> (Ast, SourceManager, u32) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions::default();
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let errors = engine.error_count();
+    drop(engine);
+    (tu.ast, sm, errors)
+}
+
+fn nns_str(ast: &Ast, nns: kiln_ast::ids::NnsId) -> String {
+    let names = AstNames::new(ast);
+    let mut out = String::new();
+    write_nns(&ast.types, &names, nns, &mut out);
+    out
+}
+
+fn expl_inst_quals(ast: &Ast, sm: &SourceManager, d: DeclId) -> Vec<(u32, u32, Option<String>)> {
+    ast.explicit_inst_qualifiers(d)
+        .map(|(loc, nns)| {
+            let lc = sm.line_col(loc).expect("file location");
+            (lc.line, lc.col, nns.map(|n| nns_str(ast, n)))
+        })
+        .collect()
 }
 
 fn line_of(ast: &Ast, sm: &SourceManager, d: DeclId) -> u32 {
@@ -205,25 +236,45 @@ fn written_qualifiers_for_declarators_using_enum_friends_and_insts() {
             })
             .unwrap_or_else(|| panic!("no member {name}"))
     };
-    assert_eq!(qual_str(&ast, member_of(q2, "s")).as_deref(), Some("Q<2>::"));
-    assert_eq!(qual_str(&ast, member_of(q2, "m")).as_deref(), Some("Q<2>::"));
-    assert_eq!(qual_str(&ast, member_of(q2, "Inner")).as_deref(), Some("Q<2>::"));
+    // Explicit instantiations are recorded in `Ast::explicit_inst_qualifiers`
+    // (not in `Ast::decl_qualifier`, which stays `None` for instantiated
+    // entities whose own declaration came from the template pattern).
+    assert_eq!(qual_str(&ast, member_of(q2, "s")), None);
+    assert_eq!(qual_str(&ast, member_of(q2, "m")), None);
+    assert_eq!(qual_str(&ast, member_of(q2, "Inner")), None);
+    assert_eq!(
+        expl_inst_quals(&ast, &sm, member_of(q2, "s")),
+        vec![(39, 1, Some("Q<2>::".into()))]
+    );
+    assert_eq!(
+        expl_inst_quals(&ast, &sm, member_of(q2, "m")),
+        vec![(40, 1, Some("Q<2>::".into()))]
+    );
+    assert_eq!(
+        expl_inst_quals(&ast, &sm, member_of(q2, "Inner")),
+        vec![(41, 1, Some("Q<2>::".into()))]
+    );
 
     let q3 = find_q(3);
     assert_eq!(qual_str(&ast, q3), None);
+    assert_eq!(expl_inst_quals(&ast, &sm, q3), vec![(42, 1, None)]);
     assert_eq!(qual_str(&ast, member_of(q3, "s")), None);
+    assert!(expl_inst_quals(&ast, &sm, member_of(q3, "s")).is_empty());
 
     let ft_tmpl = decl_at(&ast, &sm, 7, DeclKind::FunctionTemplate);
     let ft_int = ast.templates.specs_of(ft_tmpl)[0];
-    assert_eq!(qual_str(&ast, ft_int).as_deref(), Some("n::"));
+    assert_eq!(qual_str(&ast, ft_int), None);
+    assert_eq!(expl_inst_quals(&ast, &sm, ft_int), vec![(43, 1, Some("n::".into()))]);
 
     let vt_tmpl = decl_at(&ast, &sm, 8, DeclKind::VarTemplate);
     let vt_int = ast.templates.specs_of(vt_tmpl)[0];
-    assert_eq!(qual_str(&ast, vt_int).as_deref(), Some("n::"));
+    assert_eq!(qual_str(&ast, vt_int), None);
+    assert_eq!(expl_inst_quals(&ast, &sm, vt_int), vec![(44, 1, Some("n::".into()))]);
 
     let x_tmpl = decl_at(&ast, &sm, 46, DeclKind::ClassTemplate);
     let x_int = ast.templates.specs_of(x_tmpl)[0];
-    assert_eq!(qual_str(&ast, x_int).as_deref(), Some("m::"));
+    assert_eq!(qual_str(&ast, x_int), None);
+    assert_eq!(expl_inst_quals(&ast, &sm, x_int), vec![(49, 1, Some("m::".into()))]);
 
     // Qualified and unqualified friends.
     let host = decl_at(&ast, &sm, 50, DeclKind::CXXRecord);
@@ -317,5 +368,247 @@ fn alias_template_typedef_and_written_expr_args_keep_sugar() {
     assert!(
         matches!(ast.types.args(q_args)[0].view(), ArgView::Expr { .. }),
         "Q<sizeof(make(0))>:: must keep expression argument as written"
+    );
+}
+
+/// WP-3721 (spec/ast.md §4.2): every explicit instantiation's written
+/// qualifier is recorded in source order with its `extern`/`template`
+/// keyword location, including unqualified (`None`) and multiple directives
+/// targeting the same member, class, member class, function template, or
+/// variable template.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn multiple_explicit_instantiations_keep_every_written_qualifier_in_order() {
+    use kiln_ast::types::BuiltinType as B;
+    let src = "\
+namespace n {
+  template <class T> struct S {
+    int f();
+    static int v;
+    struct Inner { int k; };
+  };
+  template <class T> int S<T>::f() { return 0; }
+  template <class T> int S<T>::v = 1;
+  template <class T> void g(T) {}
+  template <class T> int vt = sizeof(T);
+}
+namespace a = n;
+extern template int n::S<int>::f();
+template int a::S<int>::f();
+extern template int n::S<int>::v;
+template int a::S<int>::v;
+extern template struct n::S<long>;
+template struct a::S<long>;
+extern template struct n::S<short>::Inner;
+template struct a::S<short>::Inner;
+extern template void n::g<int>(int);
+template void a::g<int>(int);
+extern template int n::vt<int>;
+template int a::vt<int>;
+namespace n {
+  extern template struct S<char>;
+  template struct S<char>;
+}
+extern template struct n::S<float>;
+extern template struct a::S<float>;
+";
+    let (ast, sm) = parse(src);
+
+    let find_tmpl = |kind: DeclKind, name: &str| -> DeclId {
+        ast.decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == kind
+                    && ast
+                        .decls
+                        .get(d)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| ast.symbols().as_str(s) == name)
+            })
+            .unwrap_or_else(|| panic!("no {kind:?} {name}"))
+    };
+    let s_tmpl = find_tmpl(DeclKind::ClassTemplate, "S");
+    let find_s = |want: kiln_ast::types::BuiltinType| -> DeclId {
+        ast.templates
+            .specs_of(s_tmpl)
+            .iter()
+            .copied()
+            .find(|&d| {
+                let Some((_, si)) = ast.spec_info(d) else { return false };
+                let args = ast.types.args(si.args);
+                args.first().is_some_and(|a| match a.view() {
+                    ArgView::Type(q) => {
+                        matches!(ast.types.view(q.ty()), TypeView::Builtin(b) if b == want)
+                    }
+                    _ => false,
+                })
+            })
+            .unwrap_or_else(|| panic!("no S<{want:?}>"))
+    };
+    let member_of = |rec: DeclId, name: &str| -> DeclId {
+        ast.decls
+            .members(rec)
+            .find(|&d| {
+                ast.decls.get(d).name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
+            })
+            .unwrap_or_else(|| panic!("no member {name}"))
+    };
+
+    // Member function and static data member of `S<int>`: two qualifiers each.
+    let s_int = find_s(B::Int);
+    let s_int_f = member_of(s_int, "f");
+    let s_int_v = member_of(s_int, "v");
+    assert_eq!(ast.decl_qualifier(s_int_f), None);
+    assert_eq!(ast.decl_qualifier(s_int_v), None);
+    assert_eq!(
+        expl_inst_quals(&ast, &sm, s_int_f),
+        vec![(13, 1, Some("n::S<int>::".into())), (14, 1, Some("a::S<int>::".into()))]
+    );
+    assert_eq!(
+        expl_inst_quals(&ast, &sm, s_int_v),
+        vec![(15, 1, Some("n::S<int>::".into())), (16, 1, Some("a::S<int>::".into()))]
+    );
+    // `a::S<int>::` keeps its namespace-alias sugar.
+    let a_nns = ast.explicit_inst_qualifiers(s_int_f).nth(1).unwrap().1.unwrap();
+    let Nns::Type { prefix: Some(pref), .. } = ast.types.nns_view(a_nns) else {
+        panic!("expected a::S<int>:: with prefix");
+    };
+    assert!(matches!(ast.types.nns_view(pref), Nns::NamespaceAlias { .. }));
+
+    // Class template specialization `S<long>`: two qualifiers in order.
+    let s_long = find_s(B::Long);
+    assert_eq!(ast.decl_qualifier(s_long), None);
+    assert_eq!(
+        expl_inst_quals(&ast, &sm, s_long),
+        vec![(17, 1, Some("n::".into())), (18, 1, Some("a::".into()))]
+    );
+
+    // Member class `S<short>::Inner`: two qualifiers in order.
+    let s_short = find_s(B::Short);
+    let inner = member_of(s_short, "Inner");
+    assert_eq!(ast.decl_qualifier(inner), None);
+    assert_eq!(
+        expl_inst_quals(&ast, &sm, inner),
+        vec![(19, 1, Some("n::S<short>::".into())), (20, 1, Some("a::S<short>::".into()))]
+    );
+
+    // Function template specialization `g<int>`: extern + definition.
+    let g_tmpl = find_tmpl(DeclKind::FunctionTemplate, "g");
+    let g_int = ast.templates.specs_of(g_tmpl)[0];
+    assert_eq!(ast.decl_qualifier(g_int), None);
+    assert_eq!(
+        expl_inst_quals(&ast, &sm, g_int),
+        vec![(21, 1, Some("n::".into())), (22, 1, Some("a::".into()))]
+    );
+
+    // Variable template specialization `vt<int>`: extern + definition.
+    let vt_tmpl = find_tmpl(DeclKind::VarTemplate, "vt");
+    let vt_int = ast.templates.specs_of(vt_tmpl)[0];
+    assert_eq!(ast.decl_qualifier(vt_int), None);
+    assert_eq!(
+        expl_inst_quals(&ast, &sm, vt_int),
+        vec![(23, 1, Some("n::".into())), (24, 1, Some("a::".into()))]
+    );
+
+    // Unqualified explicit instantiations `S<char>`: two `None` entries in order.
+    let s_char = find_s(B::Char);
+    assert_eq!(ast.decl_qualifier(s_char), None);
+    assert_eq!(expl_inst_quals(&ast, &sm, s_char), vec![(26, 3, None), (27, 3, None)]);
+
+    // Duplicate `extern template` declarations (second has no effect): both kept.
+    let s_float = find_s(B::Float);
+    assert_eq!(
+        expl_inst_quals(&ast, &sm, s_float),
+        vec![(29, 1, Some("n::".into())), (30, 1, Some("a::".into()))]
+    );
+}
+
+/// WP-3721: explicit instantiations that have no effect (after an explicit
+/// specialization, or a diagnosed duplicate definition / declaration after
+/// definition) still record their written qualifiers in source order without
+/// clobbering the explicit specialization's own `Ast::decl_qualifier`.
+#[test]
+fn no_effect_and_duplicate_explicit_instantiations_keep_their_qualifiers() {
+    use kiln_ast::types::BuiltinType as B;
+    let src = "\
+namespace n {
+  template <class T> struct S { int f(); static int v; struct Inner {}; };
+  template <class T> int S<T>::f() { return 0; }
+  template <class T> int S<T>::v = 1;
+  template <class T> void g(T) {}
+  template <class T> int vt = 0;
+}
+namespace a = n;
+template <> struct n::S<double> { int f() { return 2; } };
+extern template struct n::S<double>;
+template struct a::S<double>;
+template <> void n::g<double>(double) {}
+template void a::g<double>(double);
+template <> int n::vt<double> = 9;
+template int a::vt<double>;
+template struct n::S<long>;
+template struct a::S<long>;
+extern template struct n::S<long>;
+";
+    let (ast, sm, errors) = parse_any(src);
+    // Duplicate explicit instantiation definition + declaration after definition.
+    assert!(errors >= 2, "expected duplicate/after-def diagnostics, got {errors}");
+
+    let find_tmpl = |kind: DeclKind, name: &str| -> DeclId {
+        ast.decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == kind
+                    && ast
+                        .decls
+                        .get(d)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|s| ast.symbols().as_str(s) == name)
+            })
+            .unwrap()
+    };
+    let s_tmpl = find_tmpl(DeclKind::ClassTemplate, "S");
+    let find_s = |want: B| -> DeclId {
+        ast.templates
+            .specs_of(s_tmpl)
+            .iter()
+            .copied()
+            .find(|&d| {
+                let Some((_, si)) = ast.spec_info(d) else { return false };
+                ast.types.args(si.args).first().is_some_and(|a| {
+                    matches!(a.view(), ArgView::Type(q) if matches!(ast.types.view(q.ty()), TypeView::Builtin(b) if b == want))
+                })
+            })
+            .unwrap()
+    };
+
+    // Explicit specialization keeps its own `decl_qualifier` AND records both
+    // no-effect explicit instantiations targeting it.
+    let s_double = find_s(B::Double);
+    assert_eq!(qual_str(&ast, s_double).as_deref(), Some("n::"));
+    assert_eq!(
+        expl_inst_quals(&ast, &sm, s_double),
+        vec![(10, 1, Some("n::".into())), (11, 1, Some("a::".into()))]
+    );
+
+    let g_tmpl = find_tmpl(DeclKind::FunctionTemplate, "g");
+    let g_double = ast.templates.specs_of(g_tmpl)[0];
+    assert_eq!(qual_str(&ast, ast.latest(g_double)).as_deref(), Some("n::"));
+    assert_eq!(expl_inst_quals(&ast, &sm, g_double), vec![(13, 1, Some("a::".into()))]);
+    assert_eq!(expl_inst_quals(&ast, &sm, ast.latest(g_double)), vec![(13, 1, Some("a::".into()))]);
+
+    let vt_tmpl = find_tmpl(DeclKind::VarTemplate, "vt");
+    let vt_double = ast.templates.specs_of(vt_tmpl)[0];
+    assert_eq!(qual_str(&ast, ast.latest(vt_double)).as_deref(), Some("n::"));
+    assert_eq!(expl_inst_quals(&ast, &sm, vt_double), vec![(15, 1, Some("a::".into()))]);
+
+    // Diagnosed duplicate definition and declaration-after-definition on `S<long>`.
+    let s_long = find_s(B::Long);
+    assert_eq!(ast.decl_qualifier(s_long), None);
+    assert_eq!(
+        expl_inst_quals(&ast, &sm, s_long),
+        vec![(16, 1, Some("n::".into())), (17, 1, Some("a::".into())), (18, 1, Some("n::".into())),]
     );
 }

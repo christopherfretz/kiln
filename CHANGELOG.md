@@ -10,6 +10,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- `Ast::explicit_inst_qualifiers(d: DeclId) -> impl Iterator<Item = (Loc, Option<NnsId>)>`
+  records every explicit instantiation targeting `d` (keyed on `first(d)`), in
+  source order, with the `extern` or `template` keyword location and the
+  written nested-name-specifier (`None` when written unqualified), including
+  explicit instantiations that have no effect (after an explicit
+  specialization, redundant `extern template` declarations, and diagnosed
+  duplicate definitions / declarations after definitions; spec/ast.md §4.2,
+  WP-3721). Stored in `TemplateTables::explicit_inst_qualifiers` (0 bytes for
+  entities without explicit instantiations) and carried by PCH snapshots
+  (`FORMAT_VERSION` 193) and module declaration images (`IMAGE_VERSION` 106,
+  via `ExplInst::qualifiers` and `explicit_inst_qualifiers`).
 - Full lookup provenance and built-in candidate entries for operator uses in
   the written-reference table (spec/ast.md §18.7.4, §18.13, WP-2920, WP-3701):
   non-member `Operator` entries (direct, rewritten/reversed comparisons,
@@ -1262,6 +1273,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Changed
 
+- `Ast::decl_qualifier(d)` now returns only the written nested-name-specifier
+  on `d`'s own declaration (declarator-id, tag head, `using` / `using enum`,
+  or qualified `friend`); explicit instantiations moved to
+  `Ast::explicit_inst_qualifiers(d)` (spec/ast.md §4.2, WP-3721), so an
+  instantiated specialization or member whose declaration came from the
+  template pattern returns `None` from `decl_qualifier`, and an explicit
+  specialization keeps its own `decl_qualifier` independently of any later
+  explicit instantiations targeting it.
 - `kiln_driver::front_end::std_config` now returns
   `Result<FrontEndReport<JobConfig>, FrontEndError>` instead of
   `FrontEndReport<JobConfig>`, returning `Err(FrontEndError::WorkingDirectory { .. })`

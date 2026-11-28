@@ -53,6 +53,8 @@ enum TagForm {
     ExplicitInst {
         /// `extern template`.
         declaration: bool,
+        /// Location of the `extern` (or `template`) keyword.
+        inst_loc: Loc,
     },
     /// `class X<args>` naming a specialization.
     Reference,
@@ -233,7 +235,10 @@ impl Sema<'_, '_> {
                 self.emit(d);
                 TagForm::ExplicitSpec
             } else {
-                TagForm::ExplicitInst { declaration: ext.is_some() }
+                TagForm::ExplicitInst {
+                    declaration: ext.is_some(),
+                    inst_loc: ext.unwrap_or(template_loc),
+                }
             }
         } else if self.templ.explicit_spec.take().is_some() {
             if self.spec_of_member_of_unspecialized(name_loc) {
@@ -288,7 +293,7 @@ impl Sema<'_, '_> {
                 }
                 Ok((Some(spec), self.spec_tag_type(keyword, name, args, spec)))
             }
-            TagForm::ExplicitInst { declaration } => {
+            TagForm::ExplicitInst { declaration, inst_loc } => {
                 let n = self.decl_name(tmpl);
                 // A typo-corrected name was not found by lookup: clang's
                 // C++11 rule for an unqualified name applies whatever the
@@ -304,7 +309,7 @@ impl Sema<'_, '_> {
                     args,
                     &locs,
                     declaration,
-                    qual_nns,
+                    Some((inst_loc, qual_nns)),
                     name_loc,
                 )?;
                 Ok((Some(spec), self.spec_tag_type(keyword, name, args, spec)))
@@ -1072,10 +1077,13 @@ impl Sema<'_, '_> {
         args: &[TemplateArg],
         locs: &[Loc],
         declaration: bool,
-        qual_nns: Option<kiln_ast::NnsId>,
+        qual_record: Option<(Loc, Option<kiln_ast::NnsId>)>,
         name_loc: Loc,
     ) -> Result<DeclId, ()> {
         let spec = self.get_class_spec(tmpl, args, locs, name_loc)?;
+        if let Some((inst_loc, qual_nns)) = qual_record {
+            self.builder().push_explicit_inst_qualifier(spec, inst_loc, qual_nns);
+        }
         let (i, info) = self.ast.spec_info(spec).map(|(i, s)| (i, *s)).ok_or(())?;
         let t = self.tag_type(spec);
         match (info.kind, declaration) {
@@ -1133,9 +1141,6 @@ impl Sema<'_, '_> {
             // instantiation's written arguments.
             let w = self.ast.types.arg_list(args);
             self.ast.templates.set_args_as_written(spec, w, false);
-            if let Some(nns) = qual_nns {
-                self.builder().set_decl_qualifier(spec, nns);
-            }
         }
         if self.ast.definition(spec).is_none() && !self.instantiate_explicit(spec, name_loc) {
             return Err(());
@@ -1302,11 +1307,12 @@ impl Sema<'_, '_> {
         if !self.at_explicit_head() || self.ast.member_spec_info(m).is_none() {
             return false;
         }
-        let Some((ext, _)) = self.templ.explicit_inst.take() else { return false };
+        let Some((ext, template_loc)) = self.templ.explicit_inst.take() else { return false };
+        let inst_loc = ext.unwrap_or(template_loc);
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
-        self.explicit_member_class_inst(m, ext.is_some(), qual_nns, name_loc);
+        self.explicit_member_class_inst(m, ext.is_some(), inst_loc, qual_nns, name_loc);
         true
     }
 
@@ -1319,10 +1325,12 @@ impl Sema<'_, '_> {
         &mut self,
         m: DeclId,
         declaration: bool,
+        inst_loc: Loc,
         qual_nns: Option<kiln_ast::NnsId>,
         name_loc: Loc,
     ) {
         let Some((i, info)) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x)) else { return };
+        self.builder().push_explicit_inst_qualifier(m, inst_loc, qual_nns);
         match (info.kind, declaration) {
             // [temp.explicit]/8 (clang: no effect); a repeated
             // declaration is harmless.
@@ -1368,9 +1376,6 @@ impl Sema<'_, '_> {
             x.kind = kind;
             x.point_of_instantiation = name_loc;
         });
-        if let Some(nns) = qual_nns {
-            self.builder().set_decl_qualifier(m, nns);
-        }
         if !declaration {
             self.module_note_explicit_inst_def(m);
             if let Some(after) = self.explicit_inst_anchor() {

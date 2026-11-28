@@ -649,12 +649,19 @@ impl Sema<'_, '_> {
             // [temp.expl.spec]/1, [temp.explicit]/3: a member function
             // of an implicit class template specialization.
             return Ok(match inst {
-                Some((ext, _)) => {
+                Some((ext, template_loc)) => {
+                    let inst_loc = ext.unwrap_or(template_loc);
                     self.explicit_inst_attrs(m, &ds.attrs);
                     self.explicit_inst_annotations(m, ds, d, name_loc);
                     self.note_explicit_inst_named(m);
                     self.note_written_inst_target(name_loc, m);
-                    self.act_on_explicit_member_inst(m, ext.is_some(), d.qualifier_nns, name_loc);
+                    self.act_on_explicit_member_inst(
+                        m,
+                        ext.is_some(),
+                        inst_loc,
+                        d.qualifier_nns,
+                        name_loc,
+                    );
                     None
                 }
                 None => self.act_on_explicit_member_spec(ds, ty, d, m, name_loc),
@@ -664,8 +671,10 @@ impl Sema<'_, '_> {
             return Ok(None);
         };
         let _ = spec_head;
-        if let Some((ext, _)) = inst {
+        if let Some((ext, template_loc)) = inst {
+            let inst_loc = ext.unwrap_or(template_loc);
             if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
+                self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, d.qualifier_nns);
                 return Ok(None);
             }
             // clang merges the decl-specifier's attributes only (one after
@@ -676,7 +685,13 @@ impl Sema<'_, '_> {
             self.check_explicit_inst_scope(m.template, n, d.qualifier.is_some(), name_loc);
             self.note_explicit_inst_named(m.spec);
             self.note_written_inst_target(name_loc, m.template);
-            self.act_on_explicit_function_inst(m, ext.is_some(), d.qualifier_nns, name_loc);
+            self.act_on_explicit_function_inst(
+                m,
+                ext.is_some(),
+                inst_loc,
+                d.qualifier_nns,
+                name_loc,
+            );
             return Ok(None);
         }
         Ok(self.act_on_explicit_function_spec(ds, ty, d, m, name_loc))
@@ -701,7 +716,8 @@ impl Sema<'_, '_> {
         qual_nns: Option<kiln_ast::NnsId>,
         loc: Loc,
     ) {
-        let Some((ext, _)) = self.templ.explicit_inst.take() else { return };
+        let Some((ext, template_loc)) = self.templ.explicit_inst.take() else { return };
+        let inst_loc = ext.unwrap_or(template_loc);
         self.templ.cur = None;
         let notes = !matches!(name.kind(), DeclNameKind::Conversion);
         let Some(m) = self.match_function_spec_noted(templates, None, name, ty, true, loc, notes)
@@ -709,6 +725,7 @@ impl Sema<'_, '_> {
             return;
         };
         if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
+            self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, qual_nns);
             return;
         }
         self.explicit_inst_attrs(m.spec, &ds.attrs);
@@ -716,7 +733,7 @@ impl Sema<'_, '_> {
         self.check_explicit_inst_scope(m.template, n, true, loc);
         self.note_explicit_inst_named(m.spec);
         self.note_written_inst_target(loc, m.template);
-        self.act_on_explicit_function_inst(m, ext.is_some(), qual_nns, loc);
+        self.act_on_explicit_function_inst(m, ext.is_some(), inst_loc, qual_nns, loc);
     }
 
     /// `template<> C::C(params) ...` / `template<> C::operator T()`: the
@@ -1194,11 +1211,13 @@ impl Sema<'_, '_> {
         &mut self,
         m: SpecMatch,
         declaration: bool,
+        inst_loc: Loc,
         qual_nns: Option<kiln_ast::NnsId>,
         name_loc: Loc,
     ) {
         let s = m.spec;
         let Some((i, info)) = self.ast.spec_info(s).map(|(i, x)| (i, *x)) else { return };
+        self.builder().push_explicit_inst_qualifier(s, inst_loc, qual_nns);
         let name = self.fn_spec_decl_name(info.template, info.print_args);
         match (info.kind, declaration) {
             (
@@ -1256,9 +1275,6 @@ impl Sema<'_, '_> {
                 x.point_of_instantiation = name_loc;
             }
         });
-        if let Some(nns) = qual_nns {
-            self.builder().set_decl_qualifier(s, nns);
-        }
         if declaration {
             return;
         }
@@ -1604,6 +1620,9 @@ impl Sema<'_, '_> {
                 self.ast.decls.set_written_ns(f, ns);
             }
         }
+        if let Some(nns) = d.qualifier_nns {
+            self.builder().set_decl_qualifier(f, nns);
+        }
         let params: Vec<crate::declspec::ParamInfo> =
             d.function_params().map(<[crate::declspec::ParamInfo]>::to_vec).unwrap_or_default();
         let (defaults, _) = self.merge_default_args(None, false, &params, true);
@@ -1778,10 +1797,12 @@ impl Sema<'_, '_> {
         &mut self,
         m: DeclId,
         declaration: bool,
+        inst_loc: Loc,
         qual_nns: Option<kiln_ast::NnsId>,
         name_loc: Loc,
     ) {
         let Some((i, info)) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x)) else { return };
+        self.builder().push_explicit_inst_qualifier(m, inst_loc, qual_nns);
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
@@ -1836,9 +1857,6 @@ impl Sema<'_, '_> {
             x.kind = kind;
             x.point_of_instantiation = name_loc;
         });
-        if let Some(nns) = qual_nns {
-            self.builder().set_decl_qualifier(m, nns);
-        }
         if !declaration {
             self.module_note_explicit_inst_def(m);
             // [temp.explicit]/10: clang hands the definition to codegen

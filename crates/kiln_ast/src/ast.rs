@@ -726,11 +726,16 @@ impl Ast {
         }
     }
 
-    /// The nested-name-specifier written on declaration `d` (its
-    /// declarator-id, tag head, `using` / `using enum` declarator, qualified
-    /// friend, or explicit instantiation), with template arguments, alias
-    /// template specializations, typedefs, and namespace aliases kept as
-    /// written; `None` when unqualified (spec/ast.md §4.2, WP-3690).
+    /// The nested-name-specifier written on declaration `d` (its own
+    /// declarator-id, tag head, `using` / `using enum` declarator, or
+    /// qualified friend), with template arguments, alias template
+    /// specializations, typedefs, and namespace aliases kept as written;
+    /// `None` when unqualified (spec/ast.md §4.2, WP-3690, WP-3721).
+    ///
+    /// Explicit instantiations are recorded separately on
+    /// [`Ast::explicit_inst_qualifiers`], so an instantiated specialization
+    /// or member whose declaration came from the template pattern returns
+    /// `None` here.
     ///
     /// Answers identically to [`Ast::using_qualifier`] for `Using`,
     /// `UnresolvedUsingValue`, and `UnresolvedUsingTypename` (stored inline
@@ -743,6 +748,25 @@ impl Ast {
             let pat = self.template_info(d)?.pattern?;
             self.decls.decl_qualifier(pat)
         })
+    }
+
+    /// Every explicit instantiation targeting declaration `d`, in source order,
+    /// as `(directive_loc, qualifier)` (spec/ast.md §4.2, WP-3721).
+    ///
+    /// `directive_loc` is the location of the `extern` keyword (for an
+    /// explicit instantiation declaration) or the `template` keyword (for an
+    /// explicit instantiation definition). `qualifier` is `Some(nns)` when
+    /// the directive wrote a nested-name-specifier (keeping sugar as
+    /// written), or `None` when written unqualified. Includes explicit
+    /// instantiations that have no effect (e.g. after an explicit
+    /// specialization, or a duplicate declaration/definition). Keys on
+    /// `self.first(d)`, so passing any redeclaration of the entity returns
+    /// the same sequence.
+    pub fn explicit_inst_qualifiers(
+        &self,
+        d: DeclId,
+    ) -> impl Iterator<Item = (kiln_source::Loc, Option<crate::ids::NnsId>)> + '_ {
+        self.templates.explicit_inst_qualifiers(self.first(d)).iter().copied()
     }
 
     /// The written name of the member access `e` (spec/ast.md §5.10,

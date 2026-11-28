@@ -176,7 +176,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// written-reference table.
 /// version 192 (WP-3690) `ColdDeclData::decl_qualifier` for written
 /// nested-name-specifiers on declarations.
-pub(crate) const FORMAT_VERSION: u32 = 192;
+/// version 193 (WP-3721) `TemplateTables::explicit_inst_qualifiers` for
+/// ordered written qualifiers of every explicit instantiation.
+pub(crate) const FORMAT_VERSION: u32 = 193;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

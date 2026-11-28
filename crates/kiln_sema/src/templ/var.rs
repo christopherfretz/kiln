@@ -590,6 +590,9 @@ impl Sema<'_, '_> {
         // specialization is keyed by (spec/ast.md §8.3, WP-3016).
         let w = self.ast.types.arg_list(&sid.args);
         self.ast.templates.set_args_as_written(v, w, false);
+        if let Some(nns) = d.qualifier_nns {
+            self.builder().set_decl_qualifier(v, nns);
+        }
         if ds.invalid || d.invalid {
             self.invalidate(v);
         }
@@ -899,6 +902,7 @@ impl Sema<'_, '_> {
         declared: (QualType, Loc),
         attrs: &[kiln_ast::AttrId],
         declaration: bool,
+        inst_loc: Loc,
         invalid: bool,
     ) {
         self.templ.cur = None;
@@ -916,6 +920,7 @@ impl Sema<'_, '_> {
                 return;
             };
             let Some((i, info)) = self.ast.spec_info(v).map(|(i, s)| (i, *s)) else { return };
+            self.builder().push_explicit_inst_qualifier(v, inst_loc, d.qualifier_nns);
             self.note_explicit_inst_named(v);
             self.explicit_inst_attrs(v, attrs);
             let n = self.var_spec_inst_name(sid.template, info.print_args);
@@ -933,9 +938,6 @@ impl Sema<'_, '_> {
                         s.point_of_instantiation = name_loc;
                     }
                 });
-                if let Some(nns) = d.qualifier_nns {
-                    self.builder().set_decl_qualifier(v, nns);
-                }
             }
             // A definition instantiates the initializer before the type
             // is compared, so an array of unknown bound is compared with
@@ -977,6 +979,7 @@ impl Sema<'_, '_> {
             return;
         };
         let m = self.note_explicit_inst_named(m);
+        self.builder().push_explicit_inst_qualifier(m, inst_loc, d.qualifier_nns);
         self.note_written_inst_target(name_loc, m);
         self.explicit_inst_attrs(m, attrs);
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);
@@ -1001,9 +1004,6 @@ impl Sema<'_, '_> {
                 x.kind = kind;
                 x.point_of_instantiation = name_loc;
             });
-            if let Some(nns) = d.qualifier_nns {
-                self.builder().set_decl_qualifier(m, nns);
-            }
             if !declaration {
                 self.module_note_explicit_inst_def(m);
             }

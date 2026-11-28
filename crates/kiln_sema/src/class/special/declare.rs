@@ -629,9 +629,10 @@ impl Sema<'_, '_> {
         if let Some(p) = prev_ok
             && !in_class
             && self.at_explicit_head()
-            && let Some((ext, _)) = self.templ.explicit_inst
+            && let Some((ext, template_loc)) = self.templ.explicit_inst
             && self.ast.member_spec_info(p).is_some()
         {
+            let inst_loc = ext.unwrap_or(template_loc);
             self.templ.explicit_inst = None;
             self.templ.cur = None;
             self.note_explicit_inst_named(p);
@@ -639,6 +640,7 @@ impl Sema<'_, '_> {
             self.act_on_explicit_member_inst(
                 self.ast.first(p),
                 ext.is_some(),
+                inst_loc,
                 d.qualifier_nns,
                 sloc,
             );

@@ -4165,7 +4165,10 @@ impl Sema<'_, '_> {
                 Err(()) => invalid = true,
             }
         }
-        if let Some((ext, _)) = self.templ.explicit_inst.filter(|_| self.at_explicit_head()) {
+        if let Some((ext, template_loc)) =
+            self.templ.explicit_inst.filter(|_| self.at_explicit_head())
+        {
+            let inst_loc = ext.unwrap_or(template_loc);
             self.templ.explicit_inst = None;
             // [temp.explicit]/3: of a variable template or static data
             // member.
@@ -4174,7 +4177,14 @@ impl Sema<'_, '_> {
             let ty =
                 if ds.constexpr.is_some() { self.ast.types.qualify(ty, Quals::CONST) } else { ty };
             // clang merges the decl-specifier's attributes only (WP-2541).
-            self.act_on_explicit_var_inst(d, (ty, type_loc), &ds.attrs, ext.is_some(), invalid);
+            self.act_on_explicit_var_inst(
+                d,
+                (ty, type_loc),
+                &ds.attrs,
+                ext.is_some(),
+                inst_loc,
+                invalid,
+            );
             return None;
         }
         if let Some(sid) = &d.spec_id {

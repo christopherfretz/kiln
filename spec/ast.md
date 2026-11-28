@@ -732,8 +732,8 @@ fields used by fewer than ~5% of decls of a kind go there.
     for a template declaration (`ClassTemplate`, `FunctionTemplate`,
     `VarTemplate`, `TypeAliasTemplate`) forwards to its pattern's entry
     (each template redeclaration has its own pattern).
-  - *Declaration kinds carrying it:* qualified functions, member
-    functions, constructors, destructors, and conversion functions
+  - *Declaration kinds carrying `decl_qualifier`:* qualified functions,
+    member functions, constructors, destructors, and conversion functions
     (`Function`, `CXXMethod`, `CXXConstructor`, `CXXDestructor`,
     `CXXConversion`, including explicit specializations and out-of-line
     member definitions); qualified variables and static data members
@@ -743,32 +743,55 @@ fields used by fewer than ~5% of decls of a kind go there.
     `ClassTemplateSpecialization`, `ClassTemplatePartialSpecialization`);
     member templates (via their pattern); `Using`, `UnresolvedUsingValue`,
     `UnresolvedUsingTypename`, and `UsingEnum` (substituted when a
-    template containing `using enum` is instantiated); qualified `Friend`
-    declarations (both friend types and friend functions/members/templates,
-    and also on a newly created befriended function redeclaration); and
-    explicit instantiations (below). Two redeclarations of one entity
-    (e.g., `template <> int Q<1>::s;` and
+    template containing `using enum` is instantiated); and qualified
+    `Friend` declarations (both friend types and friend
+    functions/members/templates, and also on a newly created befriended
+    function redeclaration). Two redeclarations of one entity (e.g.,
+    `template <> int Q<1>::s;` and
     `template <> int Q<sizeof(one(0))>::s = 5;`) are distinct `DeclId`s
-    and each keeps its own written `NnsId` (`same_nns` holds).
-  - *Explicit instantiations:* kiln does not allocate a separate `DeclId`
-    for an explicit instantiation; it updates `SpecInfo` / `MemberSpecInfo`
-    on the first declaration `d` of the explicitly instantiated
+    and each keeps its own written `NnsId` (`same_nns` holds). Explicit
+    instantiations are stored separately (below), so `Ast::decl_qualifier`
+    reflects only the declaration's own declarator-id/tag/using/friend
+    qualifier (an instantiated specialization or member whose declaration
+    came from the template pattern returns `None`, and an explicit
+    specialization keeps its own `decl_qualifier` even if later explicit
+    instantiations target it).
+  - *Explicit instantiations* (`Ast::explicit_inst_qualifiers`, WP-3721):
+    kiln does not allocate a separate `DeclId` for an explicit
+    instantiation; it updates `SpecInfo` / `MemberSpecInfo` on the
+    canonical first declaration `first(d)` of the explicitly instantiated
     specialization or member (`ClassTemplateSpecialization` for
-    `template struct m::X<int>;`, member `Var`/`CXXMethod`/`CXXConstructor`/
-    `CXXDestructor`/`CXXConversion`/`CXXRecord` for `template int Q<2>::s;`
-    etc., `Function` / `VarTemplateSpecialization` for
-    `template void n::f<int>();` / `template int n::v<int>;`) — the same
-    `DeclId` keyed by `explicit_member_insts`, `late_explicit_insts`, and
-    `DeclExtents::rows_of(d)`. When a valid explicit instantiation takes
-    effect (not an ignored one after an explicit specialization or a
-    diagnosed duplicate), its written qualifier is recorded on that `d`
-    (write-once, keeping the first explicit instantiation's qualifier as
-    `args_as_written` does), so a consumer reaches it directly via
-    `Ast::decl_qualifier(d)`.
+    `[extern] template struct m::X<int>;`, member `Var`/`CXXMethod`/
+    `CXXConstructor`/`CXXDestructor`/`CXXConversion`/`CXXRecord` for
+    `[extern] template int Q<2>::s;` etc., `Function` /
+    `VarTemplateSpecialization` for `[extern] template void n::g<int>(int);`
+    / `[extern] template int n::vt<int>;`) — the same `DeclId` keyed by
+    `explicit_member_insts`, `late_explicit_insts`, and
+    `DeclExtents::rows_of(d)`. Because one TU may contain multiple explicit
+    instantiations targeting the same entity with different written
+    qualifiers (e.g., `extern template int n::S<int>::f();` followed by
+    `template int a::S<int>::f();`), every explicit instantiation is
+    appended in source order to
+    `TemplateTables::explicit_inst_qualifiers: FxHashMap<DeclId, Vec<(Loc, Option<NnsId>)>>`
+    (0 bytes for entities with no explicit instantiation), queried via
+    `Ast::explicit_inst_qualifiers(d) -> impl Iterator<Item = (Loc, Option<NnsId>)>`
+    (keying on `self.first(d)`). Each entry records the location of the
+    directive's `extern` keyword (for an explicit instantiation declaration)
+    or `template` keyword (for an explicit instantiation definition) and
+    `Some(nns)` when written qualified (sugar kept as written) or `None`
+    when written unqualified. Explicit instantiations that have no effect
+    (one after an explicit specialization, a redundant `extern template`
+    declaration, or a diagnosed duplicate definition / declaration after
+    definition / exception-specification mismatch) are still recorded in
+    source order because they remain written tokens.
   - *Serialization and dumps:* PCH snapshots carry `ColdDeclData::decl_qualifier`
-    (`FORMAT_VERSION` 192). Module declaration images (`IMAGE_VERSION` 105)
-    carry `decl_qualifiers` for carried declarations and
-    `ExplInst::qualifier` for explicit class template instantiations.
+    (`FORMAT_VERSION` 192) and `TemplateTables::explicit_inst_qualifiers`
+    (`FORMAT_VERSION` 193). Module declaration images (`IMAGE_VERSION` 106)
+    carry `decl_qualifiers` for carried declarations, `ExplInst::qualifiers`
+    for explicit class template instantiations, and
+    `explicit_inst_qualifiers` for other carried declarations (such as
+    explicit function template instantiation declarations and explicit
+    specializations targeted by no-effect explicit instantiations).
     Keyed written refs (`-fkiln-written-ref-keys`) keep their canonical
     keys unchanged, and `-fdump-ast` stays aligned with the clang JSON
     oracle (`xtask clang-ast`), which prints qualifiers inline only on
@@ -776,12 +799,14 @@ fields used by fewer than ~5% of decls of a kind go there.
   - Tests: `crates/kiln_parse/tests/decl_qualifier.rs`
     (`written_qualifiers_for_declarators_using_enum_friends_and_insts`,
     `two_specializations_same_entity_keep_distinct_written_qualifiers`,
-    `alias_template_typedef_and_written_expr_args_keep_sugar`),
+    `alias_template_typedef_and_written_expr_args_keep_sugar`,
+    `multiple_explicit_instantiations_keep_every_written_qualifier_in_order`,
+    `no_effect_and_duplicate_explicit_instantiations_keep_their_qualifiers`),
     `crates/kiln_driver/tests/decl_qualifier_carry.rs`
     (`decl_qualifiers_survive_a_snapshot`,
     `decl_qualifiers_survive_a_declaration_image`),
     `crates/kiln_sema/src/bmi_image/written.rs`
-    (`decl_qualifiers_round_trip`).
+    (`decl_qualifiers_round_trip`, `explicit_inst_qualifiers_round_trip`).
 
 ### 4.3 DeclContext lookup tables
 - **One global table** `FxHashMap<(DeclId /*semantic ctx*/, DeclName),

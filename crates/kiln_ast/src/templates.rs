@@ -468,6 +468,11 @@ pub struct TemplateTables {
     pub dependent_depth: u32,
     specs: Vec<SpecInfo>,
     member_specs: Vec<MemberSpecInfo>,
+    /// Explicit instantiations targeting a declaration (keyed by its canonical
+    /// first `DeclId`), in source order: `(directive_loc, qualifier)` where
+    /// `directive_loc` is the `extern` or `template` keyword and `None` means
+    /// unqualified (spec/ast.md §4.2, WP-3721).
+    explicit_inst_qualifiers: FxHashMap<DeclId, Vec<(Loc, Option<NnsId>)>>,
     /// Members of class specializations explicitly instantiated by a
     /// definition (`template void X<int>::f();`), keyed by the
     /// declaration they follow in their lexical context (the context
@@ -612,6 +617,7 @@ impl Default for TemplateTables {
             dependent_depth: 0,
             specs: Vec::new(),
             member_specs: Vec::new(),
+            explicit_inst_qualifiers: FxHashMap::default(),
             explicit_member_insts: FxHashMap::default(),
             end_of_tu_defs: Vec::new(),
             ref_var_insts: Vec::new(),
@@ -827,6 +833,29 @@ impl TemplateTables {
     /// ([`SpecInfo::args`], [`PartialSpecInfo::args`]).
     pub fn args_as_written(&self, spec: DeclId) -> Option<ArgListId> {
         self.args_as_written.get(&spec).copied()
+    }
+
+    /// Appends one explicit instantiation's `(directive_loc, qualifier)` to
+    /// `first`, in source order (spec/ast.md §4.2, WP-3721).
+    pub fn push_explicit_inst_qualifier(
+        &mut self,
+        first: DeclId,
+        directive_loc: Loc,
+        nns: Option<NnsId>,
+    ) {
+        self.explicit_inst_qualifiers.entry(first).or_default().push((directive_loc, nns));
+    }
+
+    /// Explicit instantiations targeting `first`, in source order (WP-3721).
+    pub fn explicit_inst_qualifiers(&self, first: DeclId) -> &[(Loc, Option<NnsId>)] {
+        self.explicit_inst_qualifiers.get(&first).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every entity with explicit instantiation qualifier records (WP-3721).
+    pub fn explicit_inst_qualifiers_iter(
+        &self,
+    ) -> impl Iterator<Item = (DeclId, &[(Loc, Option<NnsId>)])> + '_ {
+        self.explicit_inst_qualifiers.iter().map(|(&d, v)| (d, v.as_slice()))
     }
 
     /// The members explicitly instantiated right after `after`, in order.
