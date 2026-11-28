@@ -3908,6 +3908,19 @@ impl<'a> AstBuilder<'a> {
         let _ = self.ast.decls.cold.decl_qualifier.insert(d, nns);
     }
 
+    /// Appends one explicit instantiation's `(directive_loc, qualifier)` to
+    /// the canonical first declaration of `d`, in source order
+    /// ([`Ast::explicit_inst_qualifiers`], spec/ast.md §4.2, WP-3721).
+    pub fn push_explicit_inst_qualifier(
+        &mut self,
+        d: DeclId,
+        directive_loc: Loc,
+        nns: Option<crate::ids::NnsId>,
+    ) {
+        let first = self.ast.first(d);
+        self.ast.templates.push_explicit_inst_qualifier(first, directive_loc, nns);
+    }
+
     /// Records the type as written `ty` of named or functional cast `e`
     /// ([`crate::expr::ColdExprData::cast_written`]); a second record for
     /// the same cast is ignored.

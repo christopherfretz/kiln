@@ -1944,10 +1944,11 @@ pub struct ColdDeclData {
     /// (`DeclArena::written_decl_type`, spec/types.md §8.4; WP-3640).
     pub written_decl_type: ColdMap<DeclId, QualType>,
     /// The nested-name-specifier written on a declaration's declarator-id,
-    /// tag head, `using enum`, qualified friend, or explicit instantiation
-    /// (`Ast::decl_qualifier`, spec/ast.md §4.2; WP-3690). `Using`,
-    /// `UnresolvedUsingValue`, and `UnresolvedUsingTypename` keep theirs
-    /// inline in `DeclNode.data` (`Ast::using_qualifier`).
+    /// tag head, `using enum`, or qualified friend (`Ast::decl_qualifier`,
+    /// spec/ast.md §4.2; WP-3690, WP-3721). `Using`, `UnresolvedUsingValue`,
+    /// and `UnresolvedUsingTypename` keep theirs inline in `DeclNode.data`
+    /// (`Ast::using_qualifier`). Explicit instantiations are recorded
+    /// separately in `TemplateTables::explicit_inst_qualifiers`.
     pub decl_qualifier: ColdMap<DeclId, NnsId>,
 }
 

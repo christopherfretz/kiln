@@ -50,6 +50,30 @@ fn all_qualifiers(ast: &Ast) -> Vec<(DeclId, DeclKind, String)> {
     ast.decls.ids().filter_map(|d| Some((d, ast.decls.get(d).kind(), qual_str(ast, d)?))).collect()
 }
 
+type ExplicitInstRow = (DeclId, DeclKind, Vec<(kiln_source::Loc, Option<String>)>);
+
+fn all_explicit_inst_qualifiers(ast: &Ast) -> Vec<ExplicitInstRow> {
+    let names = AstNames::new(ast);
+    ast.decls
+        .ids()
+        .filter(|&d| ast.first(d) == d)
+        .filter_map(|d| {
+            let list: Vec<_> = ast
+                .explicit_inst_qualifiers(d)
+                .map(|(loc, nns)| {
+                    let s = nns.map(|n| {
+                        let mut out = String::new();
+                        write_nns(&ast.types, &names, n, &mut out);
+                        out
+                    });
+                    (loc, s)
+                })
+                .collect();
+            (!list.is_empty()).then_some((d, ast.decls.get(d).kind(), list))
+        })
+        .collect()
+}
+
 const HEADER: &str = "#pragma once\n\
 template <class T, int> struct P { void f(); };\n\
 namespace n { constexpr int k = 1, j = 1; void g(); void h(); }\n\
@@ -73,9 +97,14 @@ using n::g;\n\
 extern template int Q<2>::s;\n\
 namespace m {\n\
   template <class T> struct X {};\n\
+  template <class T> void gf(T) {}\n\
   struct F { void h(); };\n\
 }\n\
+namespace ma = m;\n\
 extern template struct m::X<int>;\n\
+template struct ma::X<int>;\n\
+extern template void m::gf<int>(int);\n\
+extern template void ma::gf<int>(int);\n\
 struct Host {\n\
   friend void m::F::h();\n\
   friend struct m::X<int>;\n\
@@ -104,17 +133,19 @@ fn decl_qualifiers_survive_a_snapshot() {
     .into_iter()
     .map(str::to_owned)
     .collect();
-    let (direct, restored) = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| {
-        let before = all_qualifiers(fe.ast);
-        let bytes = kiln_snap::to_bytes(fe.ast);
-        let after: Ast = kiln_snap::from_bytes(&bytes).expect("Ast snapshot decode");
-        (before, all_qualifiers(&after))
-    })
-    .unwrap()
-    .value
-    .unwrap();
+    let ((direct, direct_insts), (restored, restored_insts)) =
+        run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| {
+            let before = (all_qualifiers(fe.ast), all_explicit_inst_qualifiers(fe.ast));
+            let bytes = kiln_snap::to_bytes(fe.ast);
+            let after: Ast = kiln_snap::from_bytes(&bytes).expect("Ast snapshot decode");
+            (before, (all_qualifiers(&after), all_explicit_inst_qualifiers(&after)))
+        })
+        .unwrap()
+        .value
+        .unwrap();
     assert!(!direct.is_empty());
     assert_eq!(restored, direct);
+    assert_eq!(restored_insts, direct_insts);
     let spellings: Vec<&str> = restored.iter().map(|(_, _, s)| s.as_str()).collect();
     for want in [
         "P<T, n::k>::",
@@ -124,12 +155,27 @@ fn decl_qualifiers_survive_a_snapshot() {
         "Q<sizeof (make(0))>::",
         "AL<sizeof (make(0))>::",
         "TD::",
-        "Q<2>::",
         "m::",
         "m::F::",
     ] {
         assert!(spellings.contains(&want), "missing {want:?} in {spellings:?}");
     }
+    let inst_lists: Vec<(DeclKind, Vec<Option<&str>>)> = restored_insts
+        .iter()
+        .map(|(_, k, v)| (*k, v.iter().map(|(_, s)| s.as_deref()).collect()))
+        .collect();
+    assert!(
+        inst_lists.contains(&(DeclKind::Var, vec![Some("Q<2>::")])),
+        "missing Q<2>::s explicit inst in {inst_lists:?}"
+    );
+    assert!(
+        inst_lists.contains(&(DeclKind::CXXRecord, vec![Some("m::"), Some("ma::")])),
+        "missing m:: / ma:: X<int> explicit insts in {inst_lists:?}"
+    );
+    assert!(
+        inst_lists.contains(&(DeclKind::Function, vec![Some("m::"), Some("ma::")])),
+        "missing m:: / ma:: gf<int> explicit insts in {inst_lists:?}"
+    );
 
     // End-to-end PCH producer + consumer restore-vs-replay check.
     let (code, err) = kiln(&dir, &["-std=c++26", "-x", "c++-header", "p.h", "-o", "p.pch"]);
@@ -180,10 +226,20 @@ export using n::g;
 export namespace m {
   enum Color { red };
   template <class T> struct X {};
+  template <class T> void gf(T) {}
   struct F { void h(); };
 }
+export namespace ma = m;
 export using enum m::Color;
-template struct m::X<int>;
+extern template struct m::X<int>;
+template struct ma::X<int>;
+namespace m {
+  extern template struct X<char>;
+  template struct X<char>;
+}
+extern template void m::gf<int>(int);
+extern template void ma::gf<int>(int);
+export void call_gf() { m::gf<int>(1); }
 export struct Host {
   friend void n::g();
   friend struct m::F;
@@ -245,7 +301,26 @@ export struct Host {
         assert!(has(DeclKind::Var, "TD::"), "missing TD:: in {qs:?}");
         assert!(has(DeclKind::UsingEnum, "m::"), "missing using enum m:: in {qs:?}");
         assert!(has(DeclKind::Using, "n::"), "missing using n:: in {qs:?}");
-        assert!(has(DeclKind::CXXRecord, "m::"), "missing m::X<int> explicit inst in {qs:?}");
+        // Explicit instantiations survive in `Ast::explicit_inst_qualifiers`
+        // (multiple qualifiers, unqualified `None`, and carried function
+        // template explicit instantiation declarations).
+        let insts = all_explicit_inst_qualifiers(ast);
+        let inst_lists: Vec<(DeclKind, Vec<Option<&str>>)> = insts
+            .iter()
+            .map(|(_, k, v)| (*k, v.iter().map(|(_, s)| s.as_deref()).collect()))
+            .collect();
+        assert!(
+            inst_lists.contains(&(DeclKind::CXXRecord, vec![Some("m::"), Some("ma::")])),
+            "missing m:: / ma:: X<int> explicit insts in {inst_lists:?}"
+        );
+        assert!(
+            inst_lists.contains(&(DeclKind::CXXRecord, vec![None, None])),
+            "missing unqualified X<char> explicit insts in {inst_lists:?}"
+        );
+        assert!(
+            inst_lists.contains(&(DeclKind::Function, vec![Some("m::"), Some("ma::")])),
+            "missing m:: / ma:: gf<int> explicit insts in {inst_lists:?}"
+        );
         // Qualified friends survive on the Friend decl (and befriended method).
         let host = ast
             .decls
