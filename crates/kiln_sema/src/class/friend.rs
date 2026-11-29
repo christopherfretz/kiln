@@ -1069,16 +1069,28 @@ impl Sema<'_, '_> {
             let loc = ds.type_loc.unwrap_or(friend_loc);
             let fd = self.builder().friend(record, loc, FriendTarget::Decl(t));
             let first = self.ast.first(t);
-            self.push_friend(first);
-            // `template<class U> friend class N::X;`: a qualified class
-            // friend with an own head has a row (spec/ast.md §23.1).
-            if let (Some((head, nloc)), Some((nns, qloc))) = (pending_head, pending_qual) {
+            let ok = match pending_head {
+                Some((Some(head), _)) => self.check_friend_class_template_head(t, head),
+                _ => true,
+            };
+            if ok {
+                self.push_friend(first);
+            } else {
+                self.invalidate(fd);
+            }
+            // `template<class U> friend class N::X;` and unqualified
+            // `template<class U> friend struct In;` naming an enclosing
+            // member template: a class friend with an own head whose target
+            // is the befriended template itself has a row (spec/ast.md §23.1).
+            if let Some((head, nloc)) = pending_head {
                 let name = self.ast.decls.get(t).name();
                 let mut row = FriendForm::new(FriendFormKind::Class, name, nloc);
-                row.qualifier = Some(nns);
-                row.qualifier_loc = qloc;
-                if self.nns_is_global_first(nns) {
-                    row.flags |= FriendFormFlags::GLOBAL;
+                if let Some((nns, qloc)) = pending_qual {
+                    row.qualifier = Some(nns);
+                    row.qualifier_loc = qloc;
+                    if self.nns_is_global_first(nns) {
+                        row.flags |= FriendFormFlags::GLOBAL;
+                    }
                 }
                 row.heads = self.friend_heads_list(head.as_slice());
                 self.record_friend_form(fd, row);
@@ -1140,6 +1152,25 @@ impl Sema<'_, '_> {
             self.push_friend(c);
         }
         Some(fd)
+    }
+
+    /// [temp.over.link]/6, [temp.friend]/1, [temp.constr.decl]: checks the
+    /// template-head and requires-clause of a qualified or enclosing-member
+    /// friend class template against its target `t` outside a dependent
+    /// context (inside a template, `head`'s depth is non-zero and the check
+    /// runs at instantiation in `Substituter::check_friend_class_head`).
+    fn check_friend_class_template_head(&mut self, t: DeclId, head: TemplateParamListId) -> bool {
+        let depth = self.ast.templates.param_list(head).depth;
+        if depth > 0 {
+            return true;
+        }
+        let latest = self.ast.latest(t);
+        let Some(prev) = self.head_comparable_decl(latest) else { return true };
+        let Some(old) = self.ast.template_info(prev).map(|i| i.params) else { return true };
+        if self.ast.templates.param_list(old).depth != depth {
+            return true;
+        }
+        self.check_template_heads_match(head, old)
     }
 
     /// C++11 [class.friend]/3 allows a friend type declaration without a

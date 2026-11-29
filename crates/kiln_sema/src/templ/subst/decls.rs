@@ -2299,24 +2299,7 @@ impl Substituter<'_, '_, '_> {
             FriendTarget::Type { ty, .. } if self.sema.ast.types.is_function(ty) => Ok(None),
             FriendTarget::Type { ty, owned_tag } => self.friend_type(ty, owned_tag, loc),
             FriendTarget::Decl(t) if self.sema.kind_of(t) == DeclKind::ClassTemplate => {
-                // `template<class U> friend class X;` names a namespace
-                // scope template, which substitution leaves unchanged; a
-                // qualified `A<T>::B` names a member template of a class
-                // template, found again in the instantiated class.
-                let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
-                let in_class = self
-                    .sema
-                    .ast
-                    .decls
-                    .get(t)
-                    .ctx()
-                    .is_some_and(|c| self.sema.kind_of(c) == DeclKind::CXXRecord);
-                let t = if in_class { self.find_instantiated_decl(t, loc)? } else { t };
-                self.check_friend_class_head(t);
-                let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(t));
-                let first = self.sema.ast.first(t);
-                self.sema.push_friend(first);
-                Ok(Some(fd))
+                self.friend_class_template(t, row, loc)
             }
             FriendTarget::Decl(t) if self.sema.kind_of(t) == DeclKind::FunctionTemplate => {
                 self.friend_function_template(t, loc).map(Some)
@@ -2377,28 +2360,78 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
-    /// [temp.over.link]/6 for `template<...> friend class X;` in a class
-    /// template, deferred from its definition (where its head is one
-    /// level deeper than `X`'s and may name the enclosing parameters):
-    /// the head substituted with this specialization's arguments must be
-    /// equivalent to that of `X`'s latest declaration outside a dependent
-    /// context (clang's
-    /// `TemplateDeclInstantiator::VisitClassTemplateDecl`). A head whose
-    /// substitution fails is not compared.
-    fn check_friend_class_head(&mut self, t: DeclId) {
+    /// Instantiates a `Friend` targeting a `ClassTemplate`: a namespace-scope
+    /// template stays as written, while a member class template (qualified
+    /// `A<T>::B` or unqualified enclosing member `In`) resolves in the
+    /// instantiated enclosing class. Checks the friend's own head against the
+    /// target's and invalidates the friend on mismatch.
+    fn friend_class_template(
+        &mut self,
+        t: DeclId,
+        row: Option<kiln_ast::friend_form::FriendForm>,
+        loc: Loc,
+    ) -> SubstResult<Option<DeclId>> {
+        let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
+        let in_class = self
+            .sema
+            .ast
+            .decls
+            .get(t)
+            .ctx()
+            .is_some_and(|c| self.sema.kind_of(c) == DeclKind::CXXRecord);
+        let t = if in_class { self.find_instantiated_decl(t, loc)? } else { t };
+        let written_head = row
+            .filter(|r| r.kind == kiln_ast::friend_form::FriendFormKind::Class)
+            .and_then(|r| self.sema.ast.lists.iter::<TemplateParamListId>(r.heads).last());
+        let ok = self.check_friend_class_head(t, written_head);
+        let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(t));
+        if ok {
+            let first = self.sema.ast.first(t);
+            self.sema.push_friend(first);
+        } else {
+            self.sema.invalidate(fd);
+        }
+        Ok(Some(fd))
+    }
+
+    /// [temp.over.link]/6, [temp.friend]/1, [temp.constr.decl] for a friend
+    /// class template in a class template, deferred from its definition
+    /// (where its head is deeper than the target's and may name the enclosing
+    /// parameters): the head substituted with this specialization's arguments
+    /// must be equivalent to that of `t`'s latest declaration outside a
+    /// dependent context (clang's
+    /// `TemplateDeclInstantiator::VisitClassTemplateDecl`). For qualified and
+    /// enclosing-member friends (where `t` is the target itself rather than a
+    /// friend redeclaration), `written_head` carries the friend's own head
+    /// from its `FriendForm` row. A head whose substitution fails is not
+    /// compared.
+    fn check_friend_class_head(
+        &mut self,
+        t: DeclId,
+        written_head: Option<TemplateParamListId>,
+    ) -> bool {
         let latest = self.sema.ast.latest(t);
-        let Some(prev) = self.sema.head_comparable_decl(latest) else { return };
+        let Some(prev) = self.sema.head_comparable_decl(latest) else { return true };
         let head = |s: &Self, d: DeclId| s.sema.ast.template_info(d).map(|i| i.params);
-        let (Some(new), Some(old)) = (head(self, t), head(self, prev)) else { return };
-        if prev == t || new == old {
-            return;
+        let Some(old) = head(self, prev) else { return true };
+        let new = if let Some(h) = written_head {
+            h
+        } else {
+            if prev == t {
+                return true;
+            }
+            let Some(h) = head(self, t) else { return true };
+            h
+        };
+        if new == old {
+            return true;
         }
         let l = *self.sema.ast.templates.param_list(new);
         if self.args.retained_depth(l.depth) != self.sema.ast.templates.param_list(old).depth {
-            return;
+            return true;
         }
         if !self.sema.push_inst_frame(FrameKind::ConstraintSubstitution, t, t, l.template_loc) {
-            return;
+            return true;
         }
         if let Some(fr) = self.sema.inst.stack.frames.last_mut() {
             fr.sfinae = Some(true);
@@ -2411,8 +2444,9 @@ impl Substituter<'_, '_, '_> {
             self.sema.note_scratch_head(list);
         }
         if let Some(list) = list.filter(|_| st.errors == 0) {
-            let _ = self.sema.check_template_heads_match(list, old);
+            return self.sema.check_template_heads_match(list, old);
         }
+        true
     }
 
     /// Template parameter list `list` of a friend class template

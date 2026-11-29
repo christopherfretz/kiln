@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use kiln_ast::Ast;
-use kiln_ast::decl::{DeclKind, FriendTarget};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::dump::AstNames;
 use kiln_ast::friend_form::{FriendFormAnswer, FriendFormFlags, FriendFormKind};
 use kiln_ast::ids::DeclId;
@@ -439,5 +439,86 @@ fn qualified_friend_class_template_id_and_types() {
             "m::Y",
             "m::X<Outer>",
         ]
+    );
+}
+
+/// §23.1 (WP-3737): an unqualified friend class template naming an enclosing
+/// member template records a `FriendFormKind::Class` row with `qualifier: None`
+/// and its own `heads` (non-template and template alike).
+#[test]
+fn enclosing_member_friend_class_template_row() {
+    let src = "template <class T> concept C = true;\n\
+               struct O {\n\
+                 template <class U> requires C<U> struct In;\n\
+                 struct S {\n\
+                   template <class V> requires C<V> friend struct In;\n\
+                 };\n\
+               };\n\
+               template <class T> struct TO {\n\
+                 template <bool B> class sentinel;\n\
+                 class iter {\n\
+                   template <bool C> friend class sentinel;\n\
+                 };\n\
+               };\n\
+               TO<int>::iter it;\n";
+    let (p, (param_names, has_req)) = parse_with(src, false, |ast, _| {
+        let mut param_names = Vec::new();
+        let mut has_req = Vec::new();
+        for (fd, _) in ast.decls.friend_forms() {
+            let FriendFormAnswer::Row(v) = ast.friend_form(fd) else { panic!() };
+            assert_eq!(v.kind(), FriendFormKind::Class);
+            assert_eq!(v.qualifier(), None);
+            assert_eq!(v.heads().len(), 1);
+            let h = v.head().expect("friend's own head");
+            let params: Vec<DeclId> = v.head_params(h).collect();
+            assert_eq!(params.len(), 1);
+            param_names.push(name(ast, params[0]));
+            has_req.push(v.head_requires(h).is_some());
+            assert!(v.entity().is_some());
+            assert!(!ast.decls.get(fd).has(DeclFlags::INVALID));
+        }
+        (param_names, has_req)
+    });
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    assert_eq!(param_names.len(), 2);
+    assert!(param_names[0].ends_with('V'), "{param_names:?}");
+    assert!(param_names[1].ends_with('C'), "{param_names:?}");
+    assert_eq!(has_req, vec![true, false]);
+    let want = "5:41 FriendForm class name 'In'@5:48 heads 1\n\
+                11:26 FriendForm class name 'sentinel'@11:32 heads 1\n";
+    assert_eq!(p.dump, want);
+}
+
+/// §23.1 (WP-3733, WP-3737): an ill-formed qualified or enclosing-member
+/// friend class template (head or requires-clause mismatch) keeps its
+/// `FriendForm` row (with its written `heads`) and marks the `Friend`
+/// declaration invalid.
+#[test]
+fn ill_formed_friend_class_template_row() {
+    let src = "namespace N { template <class U> class X; }\n\
+               struct O {\n\
+                 template <class U> struct In;\n\
+                 struct S {\n\
+                   template <int U> friend class N::X;\n\
+                   template <int U> friend struct In;\n\
+                 };\n\
+               };\n";
+    let (p, rows) = parse_with(src, false, |ast, _| {
+        let mut rows = Vec::new();
+        for (fd, _) in ast.decls.friend_forms() {
+            let FriendFormAnswer::Row(v) = ast.friend_form(fd) else { panic!() };
+            rows.push((
+                v.kind(),
+                v.qualifier().is_some(),
+                v.heads().len(),
+                ast.decls.get(fd).has(DeclFlags::INVALID),
+            ));
+        }
+        rows
+    });
+    assert_eq!(p.errors.len(), 2, "{:?}", p.errors);
+    assert_eq!(
+        rows,
+        vec![(FriendFormKind::Class, true, 1, true), (FriendFormKind::Class, false, 1, true),]
     );
 }
