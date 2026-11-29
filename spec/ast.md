@@ -1048,7 +1048,7 @@ Names are clang's (the dump prints them). (M2) marks the M2 subset.
 | memory | `CXXNewExpr` (incl. placement, P2747 constexpr placement new), `CXXDeleteExpr`, `CXXPseudoDestructorExpr` |
 | exceptions/RTTI | `CXXThrowExpr` (P3068 constexpr exceptions; M2), `CXXNoexceptExpr`, `CXXTypeidExpr` (M2) |
 | traits | `UnaryExprOrTypeTraitExpr` (M2: `sizeof`, `alignof`, `__alignof`), `TypeTraitExpr` (`__is_same`, ..., `__builtin_is_within_lifetime` is a call), `ArrayTypeTraitExpr`, `ExpressionTraitExpr`, `OffsetOfExpr` (M2), `SizeOfPackExpr`, `RequiresExpr`, `ConceptSpecializationExpr` |
-| lambdas, packs | `LambdaExpr`, `PackExpansionExpr`, `CXXFoldExpr`, `PackIndexingExpr` (P2662), `CXXUnresolvedConstructExpr` |
+| lambdas, packs | `LambdaExpr`, `PackExpansionExpr`, `CXXFoldExpr`, `PackIndexingExpr` (P2662), `CXXUnresolvedConstructExpr` (WP-3724: `a` = argument `ListId`, `aux` bit 0 = braced list form, `cold.cast_written` = written reference type when different from node type (`ExprArena::unresolved_construct_type`), `cold.trait_rhs_loc` = opening `(` or `{` (`ExprArena::unresolved_construct_open_loc`), `cold.end_loc` = closing `)` or `}`; substitution carries the opening delimiter into the rebuilt expression, recording `(` on an instantiated parenthesized aggregate `CXXParenListInitExpr` via `templates.expr_begin` and preserving it across nested `CXXUnresolvedConstructExpr`s, PCH snapshots, and module images with no format bump) |
 | coroutines | `CoawaitExpr`, `CoyieldExpr` (WP-351; clang's `CoroutineSuspendExpr`): `a` = a list `[operand, common (the awaiter), ready, suspend, resume, opaque]` (`ExprArena::coawait_parts` → `CoawaitParts`), the type and value category are `resume`'s; `opaque` is the lvalue `OpaqueValueExpr` binding `common` in the three calls, so a visitor walks only the first five (`children`); `aux` bit 0 = implicit (an initial/final suspend point or the `co_await` of a `co_yield`, `coawait_is_implicit`), bits 1-2 = `SuspendKind` `Void`/`Bool`/`Handle` (`coawait_suspend_kind`; `Handle`'s suspend expression is `await_suspend(h).address()`). In a template pattern a `co_yield` is a type-dependent `CoyieldExpr` whose list holds only the operand (`coawait_parts` is `None`) and a `co_await` is a `DependentCoawaitExpr` with `a` = the operand. `coawait_operand` reads the operand of all three. Built by `Builder::coawait_expr` / `dependent_coawait` / `opaque_value_lvalue` |
 | constant | `ConstantExpr` (M2; caches the value, §9.2) |
 | GNU / builtins | `StmtExpr` (M2), `ChooseExpr`, `VAArgExpr` (WP-171: `a` = the `va_list` operand, `b` = the written type, `cold.trait_rhs_loc` = the type's begin, `cold.end_loc` = the `)`; the node type is the written type without references, always a prvalue; accessor `ExprArena::va_arg`), `AtomicExpr` (`__c11_atomic_*`, `__atomic_*`; WP-154: `aux` = the builtin id (`ExprArena::atomic_op`), `a` = a list of the operands in clang's order `ptr`, `order`, `val1`, `order_fail`, `val2`, `weak`, only those the op takes (`atomic_subs`); the per-op shape is `kiln_ast::decl::builtin::atomic`), `ShuffleVectorExpr` (`__builtin_shufflevector`; WP-282: `a` = a list of the operands as written, the two vectors then the indices (`shuffle_subs`); `aux` bit 0 = the mask is known, then `b` = a raw list of the `u32` lane indices, `u32::MAX` for -1 (`shuffle_mask`); `cold.end_loc` = the `)`; dumped and printed as clang), `ConvertVectorExpr`, `ExtVectorElementExpr` (WP-307/312: `a` = the base vector, or for `->` (`ExprFlags::ARROW`) the pointer to it (`operand`), `b` = the accessor's `Symbol` (`ext_vector_accessor`); for `.` the value category is the base's, a glvalue with `ObjectKind::VectorComponent`; built by `Builder::ext_vector_element`; `kiln_ast::expr::ext_vector_access` decodes the accessor to lane numbers as clang's `getEncodedElementAccess`; dumped `ExtVectorElementExpr '<type>' <accessor>`) |
@@ -6729,7 +6729,13 @@ This section is the promise kiln makes, and where it makes none.
     `CXXDependentScopeMemberExpr` becoming `MemberExpr`, a
     `DependentScopeDeclRefExpr` or `UnresolvedLookupExpr` becoming
     `DeclRefExpr`, or a `CXXPseudoDestructorExpr` becoming a destructor
-    `MemberExpr`). An explicit-object member call (`t.template f<int>()`)
+    `MemberExpr`). A `CXXUnresolvedConstructExpr` carries its opening `(` or
+    `{` in `cold.trait_rhs_loc` (`ExprArena::unresolved_construct_open_loc`,
+    WP-3724) and threads it through substitution so an instantiated
+    multi-argument parenthesized aggregate `CXXParenListInitExpr` begins at
+    `(` (matching direct `A(a, b)`), a single-argument aggregate functional
+    cast begins at the type (matching `A(a)`), and nested templates preserve
+    the delimiter. An explicit-object member call (`t.template f<int>()`)
     keeps the full call extent on the `CallExpr` (`ExprFlags::MEMBER_SYNTAX`),
     while its callee `DeclRefExpr` spans the member name (`f`, as clang).
     Statements keep the pattern statement's location.
@@ -6861,9 +6867,15 @@ fails on one.
 
 `crates/kiln_parse/tests/expr_extents.rs` (every kind of 21.2,
 `explicit_object_member_calls_begin_at_the_object`,
-`instantiated_expressions_keep_pattern_written_extents`, and the
+`instantiated_expressions_keep_pattern_written_extents`,
+`dependent_construct_instantiations_keep_extents`, and the
 macro cases: an argument, a whole invocation, a part of a body, a
-pasted token) and `cargo xtask extents` (stage 1 in `ci`); the xtask
+pasted token), `crates/kiln_driver/src/snap_tests.rs`
+(`dependent_construct_paren_extent_pch_round_trip`),
+`crates/kiln_driver/tests/front_end.rs`
+(`dependent_construct_paren_extent_bmi_round_trip`),
+`tests/conformance/expr.type.conv/dependent-paren-list-aggregate-run.cpp`,
+and `cargo xtask extents` (stage 1 in `ci`); the xtask
 test `the_none_table_is_the_baselines_kinds` holds the table of 21.3 to
 exactly the kinds of the baseline.
 

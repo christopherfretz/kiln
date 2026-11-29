@@ -1577,6 +1577,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `abi_tag`s (fixing `new A(t)` substitution numbering and `abi_tag` mangling
   against clang), and `profile_expr` drops the redundant `ctad_word`
   workaround. No PCH `FORMAT_VERSION` or BMI `IMAGE_VERSION` bump.
+- Dependent functional and braced constructions (`CXXUnresolvedConstructExpr`:
+  `T(a, b)`, `T(a)`, `T()`, `T{a, b}`, pack expansions `T(as...)`, dependent
+  arguments `A(u, b)`, CTAD aggregates, and nested templates; spec/ast.md §5.3,
+  §21.2, WP-3724) now record their opening `(` or `{` in the existing
+  `ColdExprData::trait_rhs_loc` side table
+  (`ExprArena::unresolved_construct_open_loc`) and thread it through
+  substitution (`Sema::act_on_paren_list_cast`, `act_on_value_init_cast`,
+  `keep_unresolved_construct_open`). Instantiated multi-argument parenthesized
+  aggregate `CXXParenListInitExpr` nodes now record `(` in
+  `templates.expr_begin` so `WrittenExtents` / `ExprExtents` yield `(a, b)`
+  instead of `None`, matching direct `A(a, b)` and clang 19/22, and survive PCH
+  snapshots and C++20 module declaration images (`COLD_RHS`) with no format
+  version bump.
 - Qualified friend class templates (`template<...> friend class N::X;`,
   member templates of classes, explicit specializations, implicit
   specializations after `template<>`, current instantiations, and targets
