@@ -1556,6 +1556,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Unqualified friend class templates conflicting with a using-declaration
+  target in the innermost enclosing namespace (`using M::X; struct S {
+  template<class U> friend struct X; };`, `[temp.friend]/1`,
+  `[dcl.meaning.general]/3.5`, `[namespace.udecl]/11`,
+  `[basic.scope.scope]/4`, `/6`, spec/sema-class.md §2.4, WP-3761) are now
+  rejected with `declaration conflicts with target of using declaration
+  already in scope` at the class-key plus `target of using declaration` and
+  `using declaration` notes (matching clang 19 and 22, both in non-template
+  classes and in class templates, across all target entity kinds and
+  inline/chained using-declarators), recovering cleanly without entering a
+  new template into the namespace's lookup or granting friendship
+  (`act_on_friend_class_template`, `declare_friend_type`). Valid
+  neighbouring forms — non-template `friend struct X;` befriending `M::X`,
+  qualified `template<class U> friend struct M::X;`, friend functions with
+  non-corresponding signatures, and using-declarators naming a class
+  template in a namespace enclosed by the innermost enclosing namespace —
+  remain accepted.
 - `[temp.friend]/5` member friend class templates (`template<class T>
   template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
   `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,

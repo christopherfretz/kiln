@@ -401,10 +401,30 @@ VTraits<V>; ... typename VTraits<V>::lane_type ... };` instantiates
 `VTraits<V>` with the friendship in force (WP-803; tests/conformance/
 temp.friend/specialization-instantiated-in-befriending-class-run.cpp).
 `template<class U> friend class X;` redeclares the class template `X` of
-the innermost enclosing namespace, else one that ordinary lookup finds in
-a namespace nested in it (an unnamed namespace's), in that namespace
-(clang `CheckClassTemplate`; WP-803, tests/conformance/temp.friend/
-class-template-in-unnamed-namespace-run.cpp).
+the innermost enclosing namespace, else one that ordinary lookup (or a
+using-declarator of that namespace) finds in a namespace nested in it
+(an unnamed, inline, or child namespace's), in that namespace (clang
+`CheckClassTemplate`; WP-803, tests/conformance/temp.friend/
+class-template-in-unnamed-namespace-run.cpp). Otherwise, its target
+scope is the innermost enclosing namespace ([temp.friend]/1,
+[dcl.meaning.general]/3.5), where declaring a new class template `X`
+conflicts with any using-declarator of the same name in that namespace
+whose target lies outside it ([namespace.udecl]/11,
+[basic.scope.scope]/4, /6 — a class template is not exempted by
+[basic.scope.scope]/4.2, so any target kind conflicts): kiln diagnoses
+`declaration conflicts with target of using declaration already in
+scope` at the class-key with `target of using declaration` and `using
+declaration` notes (matching clang 19 and 22; GCC 14 and 16 accept when
+the target is a class template) and recovers without declaring a new
+template in the namespace's lookup or recording a friend
+(`act_on_friend_class_template`, `declare_friend_type`; WP-3761).
+By contrast, non-template `friend struct X;` finds and befriends a
+class named by a using-declarator in that namespace
+([basic.lookup.elab]/2, [class.friend]/11, [dcl.type.elab]/4), and
+qualified `template<class U> friend struct M::X;` targets `M` directly
+([dcl.meaning.general]/2.2). Tests:
+`tests/conformance/namespace.udecl/friend-class-template-using-conflict.cpp`,
+`tests/conformance/namespace.udecl/friend-class-template-using-ok-run.cpp`.
 
 A class first declared inside a template by an elaborated-type-specifier
 that is a plain reference (a parameter or template-argument type `struct P*`,

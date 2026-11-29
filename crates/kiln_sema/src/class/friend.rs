@@ -1136,6 +1136,11 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_tagless_friend_type_template, ds.loc);
             return None;
         }
+        // Recovery from a rejected friend class template (`act_on_friend_class_template`
+        // / `act_on_qualified_friend_class_template`): do not record a stray friend.
+        if ds.tag.is_some_and(|t| self.is_invalid_decl(t)) {
+            return None;
+        }
         // `friend T;` / `friend class X;` ([class.friend]/3). A pack
         // outside an expansion is ill-formed ([temp.variadic]/12).
         if self.diagnose_unexpanded_pack(PackOperand::Type(base), "friend declaration", friend_loc)
