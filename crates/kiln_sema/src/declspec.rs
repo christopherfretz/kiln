@@ -345,6 +345,9 @@ pub struct DeclSpec {
     /// when unknown): a list error found at a variable's deduction points
     /// at its argument, as clang's does at the definition (WP-1629).
     pub constraint_arg_locs: Vec<Loc>,
+    /// Range `[from, to)` of attribute specifiers parsed inside this
+    /// decl-specifier-seq (`ClauseExtents::attr_mark`, WP-3703).
+    pub attr_mark: (u32, u32),
 }
 
 impl DeclSpec {
@@ -948,6 +951,12 @@ pub struct Declarator {
     /// The trailing requires-clause of a function declarator
     /// ([dcl.decl.general]/4, [temp.pre]/9).
     pub trailing_requires: Option<ExprId>,
+    /// Location of the `<` of a specialization template-id declarator-id
+    /// (`f<int>`, `v<int>`), for `ClauseExtents` (WP-3703).
+    pub spec_langle: Loc,
+    /// Range `[from, to)` of attribute specifiers parsed inside this
+    /// declarator (`ClauseExtents::attr_mark`, WP-3703).
+    pub attr_mark: (u32, u32),
     /// The declarator was diagnosed and declares nothing (a function
     /// template partial specialization, or a specialization form that is
     /// WP-070a's; [`Sema::act_on_specialization_declarator_id`]).
@@ -1171,6 +1180,8 @@ impl Declarator {
             ellipsis: None,
             abstract_at: None,
             trailing_requires: None,
+            spec_langle: Loc::INVALID,
+            attr_mark: (u32::MAX, 0),
             dropped: false,
             spec_id: None,
             decomp: None,

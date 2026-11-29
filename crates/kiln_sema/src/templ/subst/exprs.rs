@@ -3423,19 +3423,42 @@ impl Substituter<'_, '_, '_> {
         let rec = self.sema.ast.pattern_mem_inits(pdef).cloned();
         let (inits, colon, failed) =
             rec.map_or((Box::default(), None, false), |r| (r.inits, r.colon, r.failed));
-        for info in &*inits {
+        let pat_ext = self
+            .sema
+            .ast
+            .clause_extents
+            .is_on()
+            .then(|| self.sema.ast.clause_extents.raw_mem_inits(pdef).cloned())
+            .flatten();
+        let mut expanded_items = Vec::new();
+        let mut differs = false;
+        for (pi, info) in inits.iter().enumerate() {
             // Unresolved at the definition: reported there (`failed`).
             if matches!(info.id, kiln_ast::templates::PatternMemInitId::Ident(_)) {
+                differs = true;
                 continue;
             }
-            match self.mem_initializer(info) {
-                Ok(v) => {
-                    for i in &v {
-                        self.sema.act_on_mem_initializer(f, i);
+            if let Ok(v) = self.mem_initializer(info) {
+                if v.len() != 1 {
+                    differs = true;
+                }
+                if let Some(pat) = &pat_ext
+                    && let Some(&item) = pat.items.get(pi)
+                {
+                    for _ in 0..v.len() {
+                        expanded_items.push(item);
                     }
                 }
-                Err(_) => self.sema.note_failed_mem_initializer(f),
+                for i in &v {
+                    self.sema.act_on_mem_initializer(f, i);
+                }
+            } else {
+                differs = true;
+                self.sema.note_failed_mem_initializer(f);
             }
+        }
+        if differs && let Some(pat) = pat_ext {
+            self.sema.ast.clause_extents.record_mem_inits(f, pat.colon, expanded_items);
         }
         let inits_failed = self.sema.instantiated_mem_inits_failed(f);
         if failed {

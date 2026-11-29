@@ -114,6 +114,9 @@ pub struct Ast {
     /// The declaration-extent table (§19): opt-in, off by default;
     /// written into snapshots.
     pub decl_extents: crate::decl_extents::DeclExtents,
+    /// The clause-extent table (§27, WP-3703): opt-in, off by default;
+    /// written into snapshots and module images.
+    pub clause_extents: crate::clause_extents::ClauseExtents,
     /// The function-name span table (§24): opt-in, off by default;
     /// transient in snapshots (stage B carries it).
     pub fn_names: crate::fn_names::FnNames,
@@ -539,6 +542,7 @@ impl Ast {
             contract_sites: crate::slot::ColdMap::new("contract_sites"),
             written_refs: crate::written_refs::WrittenRefs::default(),
             decl_extents: crate::decl_extents::DeclExtents::default(),
+            clause_extents: crate::clause_extents::ClauseExtents::default(),
             fn_names: crate::fn_names::FnNames::default(),
             split_greaters: kiln_source::fx::FxHashSet::default(),
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
@@ -1959,6 +1963,9 @@ impl Ast {
             r.push(row);
         }
         if let Some(row) = self.decl_extents.mem_row() {
+            r.push(row);
+        }
+        if let Some(row) = self.clause_extents.mem_row() {
             r.push(row);
         }
         if let Some(row) = self.fn_names.mem_row() {

@@ -67,6 +67,25 @@ impl Parser<'_, '_> {
             return None;
         };
         let id = self.s.act_on_lambda_start(&intro);
+        if self.s.ast.clause_extents.is_on() {
+            let items = intro
+                .captures
+                .iter()
+                .map(|c| kiln_ast::clause_extents::LambdaCaptureItemExtent {
+                    first: c.loc,
+                    last: c.end,
+                    comma: c.comma,
+                })
+                .collect();
+            self.s.ast.clause_extents.record_lambda_captures(
+                id,
+                intro.lbracket,
+                intro.rbracket,
+                intro.default_loc,
+                intro.default_comma,
+                items,
+            );
+        }
         self.ext_init_captures(id, &intro);
         let lbracket = intro.lbracket;
         if self.at(Punct::Less) {
@@ -86,7 +105,9 @@ impl Parser<'_, '_> {
         // is `expected body of lambda expression` at the `(`. Before C++23
         // the seq is an extension (P2173R1; clang `ext_decl_attrs_on_lambda`).
         self.warn_cxx23_lambda_attrs();
+        let lead_amark = self.s.ast.clause_extents.attr_mark();
         self.parse_cxx11_attr_seq(&mut specs.attrs);
+        let lead_amark_end = self.s.ast.clause_extents.attr_mark();
         let mut d = Declarator::new(DeclaratorContext::Member, lbracket);
         d.op_name = Some(kiln_ast::names::OverloadedOperator::Call);
         d.lambda = true;
@@ -106,6 +127,7 @@ impl Parser<'_, '_> {
         // clang `ParseLambdaExpressionAfterIntroducer`: GNU and `__declspec`
         // attributes may precede the lambda-specifier-seq (GCC and MSVC
         // compatibility); they appertain to the call operator.
+        let mid_amark = self.s.ast.clause_extents.attr_mark();
         while matches!(self.kw(), Some(Kw::Attribute | Kw::Declspec)) {
             let before = self.pos();
             self.parse_attributes(&mut specs.attrs);
@@ -113,6 +135,7 @@ impl Parser<'_, '_> {
                 break;
             }
         }
+        let mid_amark_end = self.s.ast.clause_extents.attr_mark();
         self.parse_lambda_specifiers(&mut specs, &intro);
         let exc = if matches!(self.kw(), Some(Kw::Noexcept | Kw::Throw)) {
             self.parse_exception_spec()
@@ -126,8 +149,10 @@ impl Parser<'_, '_> {
         // `ParseLambdaSpecifiers`). A GNU attribute is not accepted after
         // the lambda-specifiers or the noexcept-specifier: it ends the
         // declarator, `expected body of lambda expression` (WP-752).
+        let type_amark = self.s.ast.clause_extents.attr_mark();
         let mut type_attrs = Vec::new();
         self.parse_cxx11_attr_seq(&mut type_attrs);
+        let type_amark_end = self.s.ast.clause_extents.attr_mark();
         let lb = self.s.take_fn_type_lifetimebound(&mut type_attrs);
         self.s.act_on_type_position_attrs(&mut type_attrs, true);
         specs.attrs.extend(type_attrs);
@@ -170,6 +195,25 @@ impl Parser<'_, '_> {
         // [dcl.contract.res]/2: a deduced return type is known after the
         // body.
         let op = self.s.current_lambda_call_op();
+        if let Some(op) = op
+            && self.s.ast.clause_extents.is_on()
+        {
+            self.s.ast.clause_extents.bind_attrs_range(
+                lead_amark,
+                lead_amark_end,
+                kiln_ast::clause_extents::AttrTarget::Decl(op),
+            );
+            self.s.ast.clause_extents.bind_attrs_range(
+                mid_amark,
+                mid_amark_end,
+                kiln_ast::clause_extents::AttrTarget::Decl(op),
+            );
+            self.s.ast.clause_extents.bind_attrs_range(
+                type_amark,
+                type_amark_end,
+                kiln_ast::clause_extents::AttrTarget::DeclaratorPart { decl: Some(op), at: open },
+            );
+        }
         let late = match (op, contracts) {
             (Some(op), Some(t)) if self.s.contract_return_undeduced(op) => Some((op, t)),
             (Some(op), Some(t)) => {
@@ -210,9 +254,16 @@ impl Parser<'_, '_> {
             first = false;
         }
         while !self.at(Punct::RSquare) {
-            if !first && self.eat(Punct::Comma).is_none() {
-                self.error_here(DiagId::parse_expected_comma_or_rsquare);
-                return None;
+            if !first {
+                let Some(comma) = self.eat(Punct::Comma) else {
+                    self.error_here(DiagId::parse_expected_comma_or_rsquare);
+                    return None;
+                };
+                if let Some(prev) = intro.captures.last_mut() {
+                    prev.comma = comma;
+                } else if intro.default != CaptureDefault::None {
+                    intro.default_comma = comma;
+                }
             }
             first = false;
             let loc = self.loc();
@@ -221,6 +272,7 @@ impl Parser<'_, '_> {
                 name: None,
                 loc,
                 end: loc,
+                comma: Loc::INVALID,
                 ellipsis: None,
                 init: None,
                 var: None,

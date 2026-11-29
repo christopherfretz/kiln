@@ -222,6 +222,9 @@ pub(crate) fn for_job(
     if a.decl_extents {
         config.push_str("decl-extents\n");
     }
+    if a.clause_extents {
+        config.push_str("clause-extents\n");
+    }
     // And one built with the written-reference table carries that
     // (spec/ast.md §18.10.2).
     if a.written_refs {
