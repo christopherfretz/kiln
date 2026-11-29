@@ -28,7 +28,7 @@ impl Sema<'_, '_> {
         let deps = self.ast.exprs.get(width).deps();
         if deps.intersects(ExprDeps::VALUE_INST) || self.expr_is_value_dependent(width) {
             let p = self.dependent_profile(width);
-            return self.ast.types.dependent_bit_int(!unsigned, p);
+            return self.ast.types.dependent_bit_int(!unsigned, width, p);
         }
         let Some(n) = self.bit_int_width_value(width) else { return QualType::ERROR };
         if !unsigned && n < 2 {

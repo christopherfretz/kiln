@@ -10,6 +10,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Written width expression sugar on dependent `_BitInt(expr)` types
+  (`TypeView::DependentBitInt`, `TypeContext::dependent_bit_int`,
+  spec/types.md §5.2, §7.2, §8.4, §21, WP-3736): `DependentBitInt` now keeps
+  each spelling's written width `ExprId` as sugar (`ExprOperand::Expr`, stored
+  inline in `TypeNode::data` with `AUX_PROFILE` clear) while canonicalizing by
+  expression profile (`ExprOperand::Profile`, `AUX_PROFILE` set), printing each
+  spelling's written width and reporting it through `TypeContext::written_exprs`.
+  Carried across PCH snapshots (schema unchanged, `FORMAT_VERSION` 195) and
+  C++20 module images (`IMAGE_VERSION` 108, `ExTy::DepBitInt`).
 - Written extents of clauses (`kiln_ast::clause_extents::ClauseExtents`,
   `kiln_parse::clause_extent::ClauseExtents`, `ParseOptions::clause_extents`,
   `FrontEndOptions::clause_extents`, `-fkiln-clause-extents`, spec/ast.md §27,
@@ -1500,6 +1509,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- `typeof_unqual` / `__typeof_unqual__` (C23 6.7.3.6, `TypeContext::typeof_unqual_strip`,
+  spec/types.md §5.3, spec/sema.md §5.8, WP-3735): now strips every top-level
+  qualifier — cv, `restrict`, `_Atomic`, and address spaces (`ExtQual`, both
+  `address_space(N)` and `opencl_*`) — rather than only cv/`restrict` via
+  `TypeContext::unqualified`, covering type and expression operands, C23 and
+  C++ modes, array element cv/address-space stripping (keeping `_Atomic` on
+  array elements and qualifiers on pointer pointees, matching clang 19/22), and
+  dependent operands upon instantiation.
+- Dependent `typeof_unqual(T)` canonicalization (`TypeContext::typeof_type`,
+  spec/types.md §5.3, WP-3736): a dependent `typeof_unqual(T)` now gets its own
+  canonical dependent `TypeOf` node over `canonical(T)`, distinct from `T`, and
+  collapses to the stripped type only once non-dependent (while plain
+  `typeof(T)` still canonicalizes to `T`). Dependent expressions profiling `T`
+  vs `__typeof_unqual__(T)` no longer merge into one profile, and function
+  templates differing only there are distinct overloads rather than
+  redeclarations.
 - Argument-dependent lookup (`Sema::assoc_class`, `AssocSet`,
   spec/sema-overload.md §2.2, WP-3730): presence in `AssocSet::classes` is now
   tracked separately from `expanded` (direct enclosing class and own

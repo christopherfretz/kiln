@@ -2110,3 +2110,176 @@ fn nonexistent_working_directory_is_an_error() {
     let ok = run_front_end("kiln++", &cl, quiet(), |fe| has_decl(fe.ast, "ok")).unwrap();
     assert_eq!((ok.errors, ok.value), (0, Some(true)));
 }
+
+/// WP-3736: dependent `_BitInt(expr)` written width sugar and dependent
+/// `__typeof_unqual__(T)` survive PCH snapshots (`-fkiln-pch-snapshot=check`
+/// compares restored vs replayed AST/sema, and `-fdump-ast=all-files` checks
+/// each restored alias keeps its own written width expression).
+#[test]
+fn dependent_bit_int_and_typeof_unqual_pch_round_trip() {
+    let s = Scratch::new("dep-bitint-pch");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+
+    let hdr = s.write(
+        "h.h",
+        b"template <int N> using A = _BitInt(N + 1);\n\
+          template <int M> using B = _BitInt(M + 1);\n\
+          template <class T> using U = __typeof_unqual__(T);\n\
+          template <class T> struct gb { using t = _BitInt(8 + __is_same(T, int)); };\n\
+          template <class T> struct ga { using t = _BitInt(8 + __is_same(U<T>, int)); };\n",
+    );
+    let pch = s.path("h.pch");
+    let build = Command::new(&kilnpp)
+        .args(["-std=c++23", "-x", "c++-header", &hdr, "-o", &pch])
+        .output()
+        .expect("build pch");
+    assert!(build.status.success(), "pch build failed: {}", String::from_utf8_lossy(&build.stderr));
+
+    let use_pch = s.write(
+        "use_pch.cpp",
+        b"static_assert(__is_same(A<7>, _BitInt(8)));\n\
+          static_assert(__is_same(B<7>, _BitInt(8)));\n\
+          static_assert(__is_same(gb<const int>::t, _BitInt(8)));\n\
+          static_assert(__is_same(ga<const int>::t, _BitInt(9)));\n",
+    );
+    let check_pch = Command::new(&kilnpp)
+        .args([
+            "-std=c++23",
+            "-fkiln-pch-snapshot=check",
+            "-include-pch",
+            &pch,
+            "-fsyntax-only",
+            &use_pch,
+        ])
+        .env("KILN_SNAP_TIMING", "1")
+        .output()
+        .expect("check pch");
+    let check_err = String::from_utf8_lossy(&check_pch.stderr);
+    assert!(check_pch.status.success(), "pch check failed: {check_err}");
+    assert!(
+        check_err.contains("snapshot-timing: restore"),
+        "pch snapshot was not restored: {check_err}"
+    );
+    let dump_pch = Command::new(&kilnpp)
+        .args([
+            "-std=c++23",
+            "-fkiln-pch-snapshot=load",
+            "-include-pch",
+            &pch,
+            "-fdump-ast=all-files",
+            "-fsyntax-only",
+            &use_pch,
+        ])
+        .output()
+        .expect("dump pch");
+    assert!(
+        dump_pch.status.success(),
+        "pch dump failed: {}",
+        String::from_utf8_lossy(&dump_pch.stderr)
+    );
+    let dump_out = String::from_utf8_lossy(&dump_pch.stdout);
+    assert!(dump_out.contains("'_BitInt(N + 1)'"), "missing A written width in dump:\n{dump_out}");
+    assert!(dump_out.contains("'_BitInt(M + 1)'"), "missing B written width in dump:\n{dump_out}");
+}
+
+/// WP-3736: dependent `_BitInt(expr)` written width sugar and dependent
+/// `__typeof_unqual__(T)` survive C++20 module declaration images
+/// (`IMAGE_VERSION` 108).
+#[test]
+fn dependent_bit_int_and_typeof_unqual_bmi_round_trip() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::types::{ExprOperand, PrintOptions, TypeView, print_type};
+    let s = Scratch::new("dep-bitint-bmi");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+
+    let mod_src = s.write(
+        "m.cppm",
+        b"export module m;\n\
+          export template <int N> using MA = _BitInt(N + 1);\n\
+          export template <int M> using MB = unsigned _BitInt(M + 2);\n\
+          export template <class T> using MU = __typeof_unqual__(T);\n",
+    );
+    let pcm = s.path("m.pcm");
+    let build_mod = Command::new(&kilnpp)
+        .args([
+            "-v",
+            "-std=c++23",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            &mod_src,
+            "-o",
+            &pcm,
+        ])
+        .output()
+        .expect("build pcm");
+    let build_mod_err = String::from_utf8_lossy(&build_mod.stderr);
+    assert!(build_mod.status.success(), "pcm build failed: {build_mod_err}");
+    assert!(
+        build_mod_err.contains("with a declaration image of "),
+        "no declaration image written: {build_mod_err}"
+    );
+
+    let use_mod = s.write(
+        "use_mod.cpp",
+        b"import m;\n\
+          static_assert(__is_same(MA<7>, _BitInt(8)));\n\
+          static_assert(__is_same(MB<6>, unsigned _BitInt(8)));\n\
+          static_assert(__is_same(MU<_Atomic int>, int));\n",
+    );
+    let mod_flag = format!("-fmodule-file=m={pcm}");
+    let import_mod = Command::new(&kilnpp)
+        .args(["-v", "-std=c++23", "-fkiln-bmi-image", &mod_flag, "-fsyntax-only", &use_mod])
+        .output()
+        .expect("import pcm");
+    let import_mod_err = String::from_utf8_lossy(&import_mod.stderr);
+    assert!(import_mod.status.success(), "pcm import failed: {import_mod_err}");
+    assert!(
+        import_mod_err.contains("imported 'm' from its declaration image"),
+        "did not import from declaration image: {import_mod_err}"
+    );
+    let mod_res = run_front_end(
+        "kiln++",
+        &argv(&["-std=c++23", "-fkiln-bmi-image", &mod_flag, "-fsyntax-only", &use_mod]),
+        quiet(),
+        |fe| {
+            let find = |name: &str| {
+                fe.ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        fe.ast.decls.get(d).kind() == DeclKind::TypeAlias
+                            && fe
+                                .ast
+                                .decls
+                                .get(d)
+                                .name()
+                                .as_ident()
+                                .is_some_and(|sym| fe.ast.symbols().as_str(sym) == name)
+                    })
+                    .expect("imported alias")
+            };
+            let ta = fe.ast.decls.typedef(find("MA")).expect("MA typedef").underlying;
+            let tb = fe.ast.decls.typedef(find("MB")).expect("MB typedef").underlying;
+            assert!(matches!(
+                fe.ast.types.view(ta.ty()),
+                TypeView::DependentBitInt { signed: true, width: ExprOperand::Expr(_) }
+            ));
+            assert!(matches!(
+                fe.ast.types.view(tb.ty()),
+                TypeView::DependentBitInt { signed: false, width: ExprOperand::Expr(_) }
+            ));
+            (
+                print_type(&fe.ast.types, fe.ast, ta, PrintOptions::SUGARED),
+                print_type(&fe.ast.types, fe.ast, tb, PrintOptions::SUGARED),
+            )
+        },
+    )
+    .unwrap();
+    assert_eq!(mod_res.errors, 0, "{:?}", mod_res.first_error);
+    assert_eq!(
+        mod_res.value,
+        Some(("_BitInt(N + 1)".to_owned(), "unsigned _BitInt(M + 2)".to_owned()))
+    );
+}

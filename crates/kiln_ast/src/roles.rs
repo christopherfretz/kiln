@@ -339,7 +339,7 @@ pub static TYPE_ROLES: [TypeRoles; TypeKind::COUNT] = {
         ty(K::Invalid, Z, Z, &[]),
         ty(K::Builtin, Z, en("types::BuiltinType", 95), &[]),
         ty(K::BitInt, B, v("width in bits"), &[]),
-        ty(K::DependentBitInt, B, Role::Profile, &[]),
+        ty(K::DependentBitInt, Role::Bits(&[bit("signed", 0), PROFILE_BIT]), PROFILED, &[]),
         ty(K::Pointer, Z, T, &[]),
         ty(K::LValueRef, Z, T, &[]),
         ty(K::RValueRef, Z, T, &[]),
