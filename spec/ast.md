@@ -1776,7 +1776,11 @@ unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
   An empty set is a lookup that found nothing (the instantiation has
   ADL only) and differs from no entry (the expression is not a dependent
   operator expression; `=`, `[]`, `()` and `->` have no non-member
-  candidates and record nothing). A dependent expression that a
+  candidates and record nothing; a dependent operator or fold none of
+  whose operands can instantiate to a class or enumeration type — e.g.
+  `T * != T *`, `T * += int`, or a fold over `int`/`bool` — can never
+  trigger `[over.match.oper]/1` and records nothing either, matching
+  §18.13.6, WP-3717). A dependent expression that a
   substitution rebuilds, still dependent (a generic lambda's body),
   shares the set of its pattern.
 - Query `Ast::dependent_oper_candidates(e) -> Option<&[OperCandidate]>`;
@@ -5045,6 +5049,87 @@ call operator template). The invariant is tested over
 the written-reference corpus and the §18.8 directories
 (`spec_rows_agree_with_definition_sets`).
 
+#### 18.12.4.1 The join with the pattern nodes (WP-3717)
+
+In the other direction, a tooling client walking the AST that reaches an
+ADL `UnresolvedLookupExpr` (`ExprNode::aux() != 0`) or a dependent
+operator node with `Ast::dependent_oper_candidates(e) == Some(cands)`
+(§8.5), parsed with `ParseOptions::written_refs` on, joins its
+written-reference entry and definition found set directly:
+
+- `e` is the §18.9.4 pattern node of exactly one entry per written
+  token: `PatternNode::Expr(e)` for an ADL `UnresolvedLookupExpr`, and
+  `PatternNode::Oper(e, slot)` for a dependent operator (`slot = 0`, and
+  `slot = 1` as well for a binary `CXXFoldExpr` or a still-dependent
+  `BinaryOperator` rebuilt by expanding one).
+- Each such entry is `DEPENDENT` (`REF_DEPENDENT` set) with
+  `found_at_definition(entry) == Some(S)`.
+- The elements `S.decls` (`FoundDecl { decl, found }`) are exactly the
+  node's own declarations — `Ast::unresolved_found_pairs(e)` or `cands`
+  — normalized by §18.12.3 (`decl` is the entity's first declaration
+  through any using-shadow; `found` is the using-shadow when distinct
+  from the target, else `decl`).
+- `S` carries `ADL` (`S.adl()`) if and only if the node has ADL on:
+  every ADL `UnresolvedLookupExpr` and every dependent operator node's
+  set has `ADL`, and every non-ADL `UnresolvedLookupExpr` that is a
+  pattern node of a `DEPENDENT` entry with a found set has `!S.adl()`
+  (and the same normalized elements when written).
+- Conversely, every `DEPENDENT` entry whose `found_at_definition`
+  carries `ADL` has at least one §18.9.4 pattern node, and each of its
+  pattern nodes is an ADL `UnresolvedLookupExpr` or a dependent operator
+  with `dependent_oper_candidates(e) == Some(_)` whose normalized
+  elements equal `S.decls`, except a `DependentCoawaitExpr` (below).
+
+Nodes inside discarded `if constexpr` branches and unevaluated operands
+(`sizeof`, `decltype`, `noexcept`) are parsed like any other pattern
+expression and obey the invariant without exception. The exceptions,
+each visible to a client through public `Ast` and `WrittenRefs` APIs:
+
+- **Callee resolved at the definition.** A template pattern's
+  `UnresolvedLookupExpr` whose non-dependent call resolved at the
+  definition still maps via `pattern_entry(PatternNode::Expr(e))` to its
+  entry, but `WrittenRefs::resolve` cleared `REF_DEPENDENT`, filled
+  `entity`, and dropped its found-set row (`found_at_definition == None`).
+- **Failed call (`UNRESOLVED`).** A failed non-dependent call in a
+  template pattern has `REF_UNRESOLVED` set and `REF_DEPENDENT` cleared
+  with `found_at_definition == None` (`written_call_failed`); a failed
+  call outside a template is a child of a `RecoveryExpr` and has no
+  pattern node.
+- **Synthetic `operator[]` callee.** A dependent multi-index or
+  pack-expansion subscript (`m[1, 2]`, `m[is...]`) builds an empty ADL
+  `UnresolvedLookupExpr` naming `operator[]` as the callee of a
+  `CXXOperatorCallExpr` (`ast.exprs.callee(parent) == e`,
+  `ast.unresolved_name(e) == DeclName::operator(Subscript)`). It has no
+  written name token and no `PatternNode::Expr`; the `[` token is
+  `PatternNode::Oper(parent, 0)` with no found set (§18.12.2).
+- **Unattached temporary callee or node parsed for the table alone
+  (§18.8).** A temporary ADL `UnresolvedLookupExpr` built for a call
+  that resolved to a `DeclRefExpr` (outside a template or during
+  instantiation) is unattached in `ExprArena` (not in
+  `for_each_written_expr` and not a child of any `Expr`). An expression
+  parsed with `set_pattern_nodes(false)` for the table alone (GNU
+  thread-safety attribute arguments, §18.8) is likewise unattached from
+  the written AST and types, with a `DEPENDENT` entry at its location
+  that has neither a pattern node nor a found set.
+- **Node rebuilt by substitution outside an instantiation.** An ADL
+  `UnresolvedLookupExpr` or dependent operator node built by
+  `Substituter` outside a specialization (not in `for_each_written_expr`,
+  such as partial-specialization self-deduction, out-of-line member
+  template return-type rebuilding in the current instantiation, or a
+  discarded SFINAE/constraint `RecoveryExpr`) has no pattern node; the
+  parsed pattern node at the same `loc()` holds the entry. A
+  still-dependent node rebuilt inside an instantiation (such as a
+  generic lambda's body) becomes a further pattern node of the same
+  entry (§18.9.4) and obeys the invariant.
+- **Dependent `co_await` (reverse direction).** `PatternNode::Oper(e, 0)`
+  of a `DependentCoawaitExpr` has an `ADL` found set from the
+  definition's unqualified lookup of `operator co_await` (§18.12.2),
+  computed at the recording site rather than stored in
+  `dependent_oper_candidates`.
+
+The invariant is tested over the written-reference corpus and the §18.8
+directories (`pattern_nodes_join_definition_sets`).
+
 #### 18.12.5 The dump
 
 The entry's line ends with `def=<n>`, then `+adl`, `+base` and `+using`
@@ -5115,7 +5200,9 @@ entry state, closed found sets, using-shadows, and `SpecRef` rows across
 qualified dependent call shapes, WP-3719),
 `crates/kiln_parse/tests/written_refs_accounting.rs`
 (`spec_rows_agree_with_definition_sets`: §18.12.4 over the corpus and
-the §18.8 directories), and `tests/conformance/written_refs/found-*.cpp`:
+the §18.8 directories; `pattern_nodes_join_definition_sets`: §18.12.4.1
+over the same directories plus `unresolved.cpp`), and
+`tests/conformance/written_refs/found-*.cpp`:
 one visible declaration (`found-one`), three through a declaration, a
 using-declaration and a using-directive (`found-several`), none
 (`found-none`), a hidden friend (`found-hidden-friend`), a later
@@ -5129,7 +5216,8 @@ when the class declares the name, `+base` when a non-dependent base
 does (`this-member-dependent-base`, WP-3450), function template-ids
 and an assumed template name (`found-template-id`), an
 operator-function-id call and an operator expression
-(`found-operator`), and the carriage goldens through a PCH and as text
+(`found-operator`), the node-to-set join regression cases
+(`found-node-join`, WP-3717), and the carriage goldens through a PCH and as text
 (`found-pch`, `found-pch-include`) and through a module image and
 replayed (`found-module-image`, `found-module-replay`). The goldens of
 the earlier stages with dependent entries gain their `def=` lines.

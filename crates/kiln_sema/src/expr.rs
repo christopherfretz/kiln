@@ -2545,6 +2545,29 @@ impl Sema<'_, '_> {
         e
     }
 
+    /// [basic.lookup.argdep]/1–3: every declaration in `decls` is a
+    /// non-member function or function template, neither a block-scope
+    /// function declaration nor an implicit builtin (spec/sema-overload.md
+    /// §2.2, clang `UseArgumentDependentLookup`).
+    pub(crate) fn decls_allow_adl(&self, decls: &[DeclId]) -> bool {
+        decls.iter().all(|&d| {
+            let t = self.ast.strip_shadow(d);
+            matches!(self.kind_of(t), DeclKind::Function | DeclKind::FunctionTemplate)
+                && self.ast.decls.builtin_id(t).is_none()
+                && !self
+                    .ast
+                    .decls
+                    .lexical_ctx(t)
+                    .is_some_and(|l| self.ast.decls.get(l).kind().is_function())
+                && !self
+                    .ast
+                    .decls
+                    .get(t)
+                    .ctx()
+                    .is_some_and(|c| crate::overload::adl::is_class_kind(self.kind_of(c)))
+        })
+    }
+
     /// [basic.lookup.argdep]/1–3 for the callee of a call being built by
     /// [`Sema::act_on_call_name`]: an `unqualified` name whose lookup
     /// found only non-member functions (or function templates), none of
@@ -2552,24 +2575,7 @@ impl Sema<'_, '_> {
     /// (spec/sema-overload.md §2.2, clang `UseArgumentDependentLookup`).
     #[inline(never)]
     pub(crate) fn call_uses_adl(&self, decls: &[DeclId], unqualified: bool) -> bool {
-        unqualified
-            && self.deferring_call_ref
-            && !decls.is_empty()
-            && decls.iter().all(|&d| {
-                matches!(self.kind_of(d), DeclKind::Function | DeclKind::FunctionTemplate)
-                    && self.ast.decls.builtin_id(d).is_none()
-                    && !self
-                        .ast
-                        .decls
-                        .lexical_ctx(d)
-                        .is_some_and(|l| self.ast.decls.get(l).kind().is_function())
-                    && !self
-                        .ast
-                        .decls
-                        .get(d)
-                        .ctx()
-                        .is_some_and(|c| crate::overload::adl::is_class_kind(self.kind_of(c)))
-            })
+        unqualified && self.deferring_call_ref && !decls.is_empty() && self.decls_allow_adl(decls)
     }
 
     /// The `UnresolvedLookupExpr` for an id-expression naming the
@@ -3631,7 +3637,7 @@ impl Sema<'_, '_> {
                 self.member_refs.remove(&e);
             }
             let d = self.builder().dependent_unary(op, e, loc);
-            self.note_dependent_oper(d, crate::overload::oper::unary_oper(op));
+            self.note_dependent_oper(d, crate::overload::oper::unary_oper(op), &[e]);
             return d;
         }
         // `&C::m` of a non-static member forms a pointer to member
@@ -4147,8 +4153,28 @@ impl Sema<'_, '_> {
         }
         if self.expr_is_type_dependent(l) || self.expr_is_type_dependent(r) {
             let e = self.builder().dependent_binary(op, l, r, loc);
-            self.note_dependent_oper(e, crate::overload::oper::binary_oper(op));
+            self.note_dependent_oper(e, crate::overload::oper::binary_oper(op), &[l, r]);
             return e;
+        }
+        self.binary_operator(op, l, r, None, loc)
+    }
+
+    /// A constraint conjunction (`&&`) or disjunction (`||`) in a
+    /// requires-clause ([temp.constr.op]/1): never performs operator
+    /// overload resolution or records definition-context operator lookup
+    /// candidates.
+    pub fn act_on_constraint_binary(
+        &mut self,
+        op: BinaryOp,
+        l: ExprId,
+        r: ExprId,
+        loc: Loc,
+    ) -> ExprId {
+        if self.is_err_expr(l) || self.is_err_expr(r) {
+            return self.recover_err(&[l, r], loc);
+        }
+        if self.expr_is_type_dependent(l) || self.expr_is_type_dependent(r) {
+            return self.builder().dependent_binary(op, l, r, loc);
         }
         self.binary_operator(op, l, r, None, loc)
     }

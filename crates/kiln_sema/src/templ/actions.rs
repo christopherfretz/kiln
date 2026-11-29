@@ -891,9 +891,18 @@ impl Sema<'_, '_> {
 
     /// The function template-id `e` (an `UnresolvedLookupExpr`), written
     /// unqualified and followed by `(`: the call also uses
-    /// argument-dependent lookup ([basic.lookup.argdep]/1).
+    /// argument-dependent lookup ([basic.lookup.argdep]/1), unless ordinary
+    /// lookup found a class member, a block-scope function declaration, a
+    /// builtin, or a non-function.
     pub fn act_on_template_id_call_name(&mut self, e: ExprId) {
-        if self.ast.exprs.get(e).kind() == ExprKind::UnresolvedLookupExpr {
+        if self.ast.exprs.get(e).kind() != ExprKind::UnresolvedLookupExpr {
+            return;
+        }
+        let decls = self.ast.unresolved_decls(e);
+        if decls.is_empty()
+            || (self.ovl.ule_found.get(&e).is_none_or(|u| u.naming.is_none())
+                && self.decls_allow_adl(&decls))
+        {
             let _ = self.ast.exprs.set_adl(e);
         }
     }
@@ -2159,7 +2168,12 @@ impl Sema<'_, '_> {
         }
         let e = self.builder().fold_expr(lhs, op, rhs, lparen, rparen);
         self.templ.fold_ellipsis.insert(e, ellipsis);
-        self.note_dependent_oper(e, crate::overload::oper::binary_oper(op));
+        let (ops, len) = match (lhs, rhs) {
+            (Some(l), Some(r)) => ([l, r], 2),
+            (Some(x), None) | (None, Some(x)) => ([x, x], 1),
+            (None, None) => ([e, e], 0),
+        };
+        self.note_dependent_oper(e, crate::overload::oper::binary_oper(op), &ops[..len]);
         e
     }
 
@@ -2447,10 +2461,7 @@ impl Sema<'_, '_> {
             let d = self.ast.exprs.decl(callee);
             let qualified =
                 self.ast.exprs.decl_ref_extra(callee).is_some_and(|x| x.qualifier.is_some());
-            if self.kind_of(d) == DeclKind::Function
-                && !qualified
-                && self.ast.decls.builtin_id(d).is_none()
-            {
+            if self.kind_of(d) == DeclKind::Function && !qualified && self.decls_allow_adl(&[d]) {
                 let name = self.ast.decls.get(d).name().as_ident();
                 if let Some(name) = name {
                     let name = DeclName::ident(name);

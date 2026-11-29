@@ -22,6 +22,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `how=Qualified` found set, matching `clang++-19` and `clang++-22`. Added
   client API test `qualified_dependent_call_forms` and golden
   `found-qualified-calls`.
+- Stated and tested the pattern-node-to-definition-set join invariant for
+  written references (`spec/ast.md` §18.12.4.1, WP-3717): every ADL
+  `UnresolvedLookupExpr` and every dependent operator node with
+  `Ast::dependent_oper_candidates` joins its `DEPENDENT` written-reference
+  entry (one per operator token for binary folds) whose
+  `found_at_definition` equals the node's normalized §18.12.3 declarations
+  with `ADL` set, and conversely every `DEPENDENT`+`ADL` entry points to
+  such pattern nodes (with every client-visible exception enumerated).
+  Verified across the written-reference corpus and §18.8 pinned directories
+  by `pattern_nodes_join_definition_sets` in
+  `crates/kiln_parse/tests/written_refs_accounting.rs` and
+  `tests/conformance/written_refs/found-node-join.cpp`.
 - Public conservative side-effect query
   `kiln_parse::has_side_effects(&Ast, ExprId) -> bool`
   (`kiln_ast::side_effects::has_side_effects`, spec/ast.md §28, WP-3708):
@@ -1643,6 +1655,29 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `N::u_ft<T>(v)`, `N::u_ft<int>(t)`) now preserve the `UsingShadow` in
   both `FoundDecl::found` (`def=... found=`) and resolved `DeclRefExpr` /
   `SpecRef` `found=` entries.
+- Definition found sets and ADL marking on dependent call/operator pattern
+  nodes (`spec/ast.md` §18.12.4.1, WP-3717):
+  - `Sema::note_pattern_found` (and `Sema::written_var_template`) now fall
+    back to `Ast::unresolved_shadow` when `ovl.ule_found` has no entry, so
+    function template overload sets found through `using`-declarations
+    preserve their `found=` using-shadows in the definition found set.
+  - `Sema::act_on_template_id_call_name` and `Sema::dependent_call` now
+    check `Sema::decls_allow_adl` (`[basic.lookup.argdep]/1`), suppressing
+    ADL on unqualified class-member function template-id calls and
+    block-scope function declarations called with dependent arguments.
+  - `parse_requires_clause` / `parse_constraint_and` now build constraint
+    conjunction (`&&`) and disjunction (`||`) via
+    `Sema::act_on_constraint_binary` (`[temp.constr.op]/1`), without
+    recording `dependent_oper_candidates` on non-overloadable constraint
+    operators.
+  - `Sema::note_dependent_oper` (`spec/ast.md` §8.5) now checks
+    `Sema::could_overload_operand` (shared with `written_refs_oper.rs`
+    §18.13.6) and skips recording `templates.oper_lookups` when no operand
+    can instantiate to a class or enumeration type (`T * != T *`,
+    `T * += int`, folds over `int`/`bool`), saving 490 `oper_lookup`
+    entries (4,931 B live / 147,456 B reserved) on `<bits/stdc++.h>` at
+    `-std=c++2c` and eliminating non-overloadable dependent operators from
+    the §18.12.4.1 node-to-set join.
 - Qualified friend class templates (`template<...> friend class N::X;`,
   member templates of classes, explicit specializations, implicit
   specializations after `template<>`, current instantiations, and targets
