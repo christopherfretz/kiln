@@ -1128,6 +1128,21 @@ fn preprocessing_record() {
     .unwrap();
     assert_eq!(r.errors, 0);
     assert_eq!(r.value.unwrap(), ["SQ", "SQ", "TWO", "TWO"]);
+
+    // WP-3729: `FrontEndOptions::pp_record_scope = Structure` keeps conditionals
+    // and inclusions while recording no macro definitions or expansions.
+    let mut st = quiet();
+    st.pp_record = true;
+    st.pp_record_scope = kiln_pp::PpRecordScope::Structure;
+    let r = run_front_end("kiln++", &cl, st, |fe| {
+        let rec = fe.pp.record().expect("a record with pp_record on");
+        assert_eq!(rec.scope(), kiln_pp::PpRecordScope::Structure);
+        assert!(rec.is_complete());
+        (rec.defs().len(), rec.exps().len())
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+    assert_eq!(r.value.unwrap(), (0, 0));
 }
 
 /// WP-2320: `FrontEndOptions::written_refs` records the written-reference
