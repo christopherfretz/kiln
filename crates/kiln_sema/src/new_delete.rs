@@ -434,8 +434,12 @@ impl Sema<'_, '_> {
         if self.is_error_type(elem) {
             return self.recover_err(&kids, loc);
         }
+        let mut written_elem: Option<QualType> = None;
         // [dcl.type.class.deduct]/2: `new C(args)` (WP-071b).
         if self.is_ctad_placeholder(elem) {
+            if self.ast.types.has_written_exprs(elem) {
+                written_elem = Some(elem);
+            }
             let t = match &init {
                 NewInit::None => self.deduce_ctad(elem, &[], &[], CtadInit::Direct, tid.loc),
                 NewInit::Paren(es, l, r) => {
@@ -462,6 +466,9 @@ impl Sema<'_, '_> {
             if let Some(&(_, at)) = arrays.first() {
                 self.error(DiagId::sema_new_array_of_auto, at);
                 return self.recover_err(&kids, loc);
+            }
+            if written_elem.is_none() && self.ast.types.has_written_exprs(elem) {
+                written_elem = Some(elem);
             }
             match self.deduce_new_auto(elem, &init, loc) {
                 Some(t) => elem = t,
@@ -507,7 +514,11 @@ impl Sema<'_, '_> {
         }
         if self.is_dependent_type(elem) {
             let first = arrays.first().copied();
-            return self.dependent_new(global, loc, placement, elem, first, init, tid.loc, end);
+            let expr = self.dependent_new(global, loc, placement, elem, first, init, tid.loc, end);
+            if let Some(w) = written_elem {
+                self.builder().set_cast_written_type(expr, w);
+            }
+            return expr;
         }
         // [expr.new]/5: a typedef of an array type allocates an array.
         let mut first: Option<(Option<ExprId>, Loc)> = arrays.first().copied();
@@ -842,6 +853,9 @@ impl Sema<'_, '_> {
             type_loc: tid.loc,
         };
         let expr = self.builder().cxx_new(ty, flags, style, extra, loc, end);
+        if let Some(w) = written_elem {
+            self.builder().set_cast_written_type(expr, w);
+        }
         if self.records_written_refs() {
             self.note_token_less_new(expr, loc, op_new, op_delete);
         }

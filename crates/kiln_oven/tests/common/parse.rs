@@ -270,7 +270,7 @@ impl Parser<'_> {
                 _ => return None,
             }),
             TypeView::Enum(d) => self.enums.get(&d).and_then(|e| self.int_info(e.0)),
-            TypeView::BitInt { signed, width } => Some((width, signed, 3)),
+            TypeView::BitInt { signed, width, .. } => Some((width, signed, 3)),
             _ => None,
         }
     }

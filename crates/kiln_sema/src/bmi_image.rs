@@ -104,7 +104,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 113;
+pub(crate) const IMAGE_VERSION: u32 = 114;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -830,6 +830,10 @@ struct Image {
     /// class specs, which carry their own list in `explinsts`), in ascending
     /// record order.
     spec_written_args: Vec<written::SpecWrittenArgsRow>,
+    /// WP-3784: explicit instantiation declarator types that carry written
+    /// expressions `(directive_loc, ty)` targeting carried declarations, in
+    /// ascending record order.
+    explicit_inst_types: Vec<written::ExplInstTypeRow>,
 }
 
 const K_NAMESPACE: u8 = 1;
@@ -1643,6 +1647,7 @@ fn encode(img: &Image) -> Vec<u8> {
     written::encode_decl_qualifiers(&mut w, &img.decl_qualifiers);
     written::encode_explicit_inst_qualifiers(&mut w, &img.explicit_inst_qualifiers);
     written::encode_spec_written_args(&mut w, &img.spec_written_args);
+    written::encode_explicit_inst_types(&mut w, &img.explicit_inst_types);
     extents::encode_extents(&mut w, &img.extents);
     clauses::encode_clauses(&mut w, &img.clauses);
     splits::encode_splits(&mut w, &img.splits);
@@ -2389,6 +2394,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.decl_qualifiers = written::decode_decl_qualifiers(&mut r)?;
     img.explicit_inst_qualifiers = written::decode_explicit_inst_qualifiers(&mut r)?;
     img.spec_written_args = written::decode_spec_written_args(&mut r)?;
+    img.explicit_inst_types = written::decode_explicit_inst_types(&mut r)?;
     img.extents = extents::decode_extents(&mut r)?;
     img.clauses = clauses::decode_clauses(&mut r)?;
     img.splits = splits::decode_splits(&mut r)?;
@@ -3601,6 +3607,7 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
     written::validate_decl_qualifiers(img, &|q| qref_ok(q, nt))?;
     written::validate_explicit_inst_qualifiers(img, &|q| qref_ok(q, nt))?;
     written::validate_spec_written_args(img, &|q| qref_ok(q, nt))?;
+    written::validate_explicit_inst_types(img, &|q| qref_ok(q, nt))?;
     body::validate_bodies(img, &|q| qref_ok(q, nt))
 }
 
@@ -5155,6 +5162,7 @@ impl Writer<'_, '_, '_> {
         self.decl_qualifiers()?;
         self.explicit_inst_qualifiers()?;
         self.spec_written_args()?;
+        self.explicit_inst_types()?;
         self.written_section();
         self.fp_inits();
         self.extents_section()?;
@@ -5975,6 +5983,7 @@ impl Sema<'_, '_> {
             explinst::explicit_inst_locs(&img, &mut offs);
             written::explicit_inst_qualifier_locs(&img, &mut offs);
             written::spec_written_args_locs(&img, &mut offs);
+            written::explicit_inst_type_locs(&img, &mut offs);
             patinit::pattern_init_locs(&img, &mut offs);
             defcmp::defaulted_cmp_locs(&img, &mut offs);
             latedef::late_head_locs(&img, &mut offs);
@@ -6745,6 +6754,7 @@ impl Sema<'_, '_> {
         self.image_decl_qualifiers(img, &mut tys, &ids);
         self.image_explicit_inst_qualifiers(img, &mut tys, &ids, main);
         self.image_spec_written_args(img, &mut tys, &ids, main);
+        self.image_explicit_inst_types(img, &mut tys, &ids, main);
         self.image_spec_defaults(img, &ids, main);
         self.image_defaulted_cmps(img, &ids, main);
         self.image_explicit_insts(img, &mut tys, &ids, main);
@@ -7413,6 +7423,7 @@ mod tests {
             decl_qualifiers: Vec::new(),
             explicit_inst_qualifiers: Vec::new(),
             spec_written_args: Vec::new(),
+            explicit_inst_types: Vec::new(),
             cons: constraints::Constraints::default(),
             reqs: requires::ReqBodies::default(),
             written: Vec::new(),

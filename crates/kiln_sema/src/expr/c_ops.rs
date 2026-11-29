@@ -28,7 +28,11 @@ impl Sema<'_, '_> {
     /// `ConvertTypeToDiagnosticString` gives no `aka` to a type already
     /// printed in the same diagnostic.
     fn second_ty_arg(&self, first: QualType, second: QualType) -> String {
-        if first == second { format!("'{}'", self.ty_str(second)) } else { self.ty_arg(second) }
+        if self.ast.types.same_ignoring_written_exprs(first, second) {
+            format!("'{}'", self.ty_str(second))
+        } else {
+            self.ty_arg(second)
+        }
     }
 
     /// A C-style cast of a structure or union to its own type (C17 6.5.4p2

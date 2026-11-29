@@ -412,7 +412,7 @@ impl<'a> Layouter<'a> {
                 }
                 i
             }
-            TypeView::Vector { elem, count, kind } => {
+            TypeView::Vector { elem, count, kind, .. } => {
                 // clang `getTypeInfo`: an ext_vector of `bool` packs one
                 // bit per element (`isExtVectorBoolType`).
                 let bool_ext = kind == VectorKind::Ext

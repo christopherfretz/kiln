@@ -1046,10 +1046,13 @@ pub struct ArgListId(NonZeroU32);   // interned list of TemplateArg
 expression written in type `q` (clang's `TypeLoc` children; kiln keeps
 them in type sugar), in pre-order over the type's structure: a
 constant array's written bound (§7.2 "Written bounds"), a dependent or
-variable array's bound (not `[*]`'s shared one), a dependent `_BitInt`'s
-written width expression (WP-3736), the operand of `decltype(e)`,
-`typeof(e)` and a function type's `noexcept(e)`, a pack index, a splice,
-a dependent vector size or address space, and every expression argument of a template-id in it. It descends into the types
+variable array's bound (not `[*]`'s shared one), a `_BitInt`'s written
+width expression (`BitInt::width_expr`, WP-3784; `DependentBitInt`,
+WP-3736), a vector's written size/count attribute argument
+(`Vector::size_expr`, WP-3784; `DependentVector`), the operand of
+`decltype(e)`, `typeof(e)` and a function type's `noexcept(e)`, a pack
+index, a splice, a dependent address space, and every expression argument
+of a template-id in it. It descends into the types
 `q` is written of: elements, pointees, referees, a member pointer's
 class, return and parameter types, qualifiers' types, template-id type
 arguments and packs, a type-constraint's arguments, a pack expansion's
@@ -1060,12 +1063,14 @@ a class, a deduced or substituted type: those were written elsewhere)
 nor a canonical profile (§7.2: its expression is the first
 declaration's). `written_arg_exprs(args, &mut out)` is the same over a
 template argument list, for the arguments as written of a
-specialization (spec/ast.md §8.3). Each expression's subexpressions are
+specialization (spec/ast.md §8.3), and `written_nns_exprs(n, &mut out)`
+walks nested-name-specifiers (WP-3784). Each expression's subexpressions are
 `ExprArena::children`'s. The dump walks (`kiln_ast::dump::written_exprs`,
 `for_each_written_expr`) stay clang's dump, which prints no `TypeLoc`
 and no written template arguments: a client wanting every expression
-of a declaration walks its type with `written_exprs` as well, through
-`Ast::decl_written_exprs(d, &mut out)`.
+of a declaration walks it through `Ast::decl_written_exprs(d, &mut out)`
+(and an expression's type/qualifier/template-argument/destructor operands
+through `Ast::expr_written_exprs(e, &mut out)`, spec/ast.md §5.11).
 
 A variable whose type its initializer deduced from a placeholder
 (`auto v = w;`, `decltype(auto)`, `auto &`, `const auto *`, a structured
@@ -1722,7 +1727,10 @@ the canonical type, and is omitted when equal. `print_type` with
   errors are at the decl-specifier's start (clang), at the `_BitInt`
   keyword under instantiation — except that kiln reports a substituted
   `unsigned _BitInt(N)` at `unsigned` (the type keeps no keyword loc).
-- A value-dependent width makes `DependentBitInt{signed, width}` whose
+- A non-dependent `_BitInt(N)` keeps its written width expression in
+  `TypeView::BitInt::width_expr` (`Shape::Pair`, constructed via
+  `TypeContext::bit_int_written`, canonicalizing to `width_expr: None`,
+  WP-3784; printing remains `_BitInt(N)`). A value-dependent width makes `DependentBitInt{signed, width}` whose
   sugar node keeps the written width `ExprId` (`ExprOperand::Expr`) and
   canonicalizes to the profile-keyed `ExprOperand::Profile` node
   (WP-3736; prints the written width and reports it via

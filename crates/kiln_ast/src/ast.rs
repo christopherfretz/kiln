@@ -773,6 +773,17 @@ impl Ast {
         self.templates.explicit_inst_qualifiers(self.first(d)).iter().copied()
     }
 
+    /// Written declarator types of explicit instantiations targeting `d`
+    /// that contain at least one written expression (such as `noexcept(expr)`),
+    /// in source order, as `(directive_loc, ty)` (spec/ast.md §8.3, WP-3784).
+    /// Keys on `self.first(d)`.
+    pub fn explicit_inst_written_types(
+        &self,
+        d: DeclId,
+    ) -> impl Iterator<Item = (kiln_source::Loc, crate::ids::QualType)> + '_ {
+        self.templates.explicit_inst_types(self.first(d)).iter().copied()
+    }
+
     /// Every written template argument list of explicit specialization or
     /// explicit instantiation `d`, in source order, as `(name_loc, args)`
     /// (spec/ast.md §8.3, WP-3766).

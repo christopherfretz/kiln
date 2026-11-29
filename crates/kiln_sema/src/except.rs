@@ -574,8 +574,12 @@ impl Sema<'_, '_> {
     /// friend's earlier declarations keep their own), which is then
     /// compared with them ([`Sema::check_delayed_exc_equiv`]).
     pub(crate) fn set_member_exception_spec(&mut self, f: DeclId, spec: ExcSpec) {
+        let _ = self.set_member_exception_spec_applied(f, spec);
+    }
+
+    pub(crate) fn set_member_exception_spec_applied(&mut self, f: DeclId, spec: ExcSpec) -> bool {
         if !self.unparsed_exc.remove(&f) {
-            return;
+            return false;
         }
         let redecls: Vec<DeclId> = self.ast.redecls_of(f).collect();
         for d in redecls {
@@ -587,6 +591,7 @@ impl Sema<'_, '_> {
             self.ast.decls.set_ty(d, t);
         }
         self.check_delayed_exc_equiv(f);
+        true
     }
 
     /// [except.spec]/5 for the delayed pairs naming `f`, a redeclaration

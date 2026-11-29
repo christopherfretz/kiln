@@ -279,7 +279,7 @@ impl Sema<'_, '_> {
         let (width, kind) = (node.a & 0xff, node.a >> 8 & 7);
         let (complex, log2) = (node.a >> 11 & 1 == 1, node.a >> 12 & 0x1f);
         let old_vec = match self.ast.types.canonical_view(ty) {
-            TypeView::Vector { elem, count, kind } => Some((elem, count, kind)),
+            TypeView::Vector { elem, count, kind, .. } => Some((elem, count, kind)),
             _ => None,
         };
         let elem = old_vec.map_or(ty, |v| v.0);
@@ -770,7 +770,7 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_vector_size_too_large, loc);
             return QualType::ERROR;
         };
-        self.ast.types.vector(elem, count, kind)
+        self.ast.types.vector_written(elem, count, kind, Some(size))
     }
 
     /// `neon_vector_type(N)` / `neon_polyvector_type(N)` on `elem` (clang
@@ -782,19 +782,19 @@ impl Sema<'_, '_> {
     fn build_neon_vector_type(
         &mut self,
         elem: QualType,
-        count: ExprId,
+        count_expr: ExprId,
         name: &str,
         poly: bool,
         loc: Loc,
     ) -> QualType {
         // clang quotes the NEON attributes' names here, not the others'.
         let name = &format!("'{name}'");
-        if self.expr_is_value_dependent(count) {
+        if self.expr_is_value_dependent(count_expr) {
             let msg = self.diag(DiagId::sema_attribute_requires_integer_constant, loc).arg(name);
             self.emit(msg);
             return QualType::ERROR;
         }
-        let Some(n) = self.vector_size_value(count, name, loc) else {
+        let Some(n) = self.vector_size_value(count_expr, name, loc) else {
             return QualType::ERROR;
         };
         let aarch64 = self.abi().triple.arch == kiln_abi::target::Arch::AArch64;
@@ -846,7 +846,7 @@ impl Sema<'_, '_> {
             return QualType::ERROR;
         }
         let kind = if poly { VectorKind::NeonPoly } else { VectorKind::Neon };
-        self.ast.types.vector(elem, count, kind)
+        self.ast.types.vector_written(elem, count, kind, Some(count_expr))
     }
 
     /// The value of the size operand `e` of attribute `name`: an integral

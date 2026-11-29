@@ -580,6 +580,10 @@ impl Sema<'_, '_> {
     /// name: after "no function template matches", the caller declares
     /// it as a plain, invalid function, as clang does, so a later call
     /// resolves to it (WP-318).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "explicit specialization and explicit instantiation dispatch"
+    )]
     pub(crate) fn act_on_function_spec_declarator(
         &mut self,
         ds: &DeclSpec,
@@ -660,6 +664,7 @@ impl Sema<'_, '_> {
             return Ok(match inst {
                 Some((ext, template_loc)) => {
                     let inst_loc = ext.unwrap_or(template_loc);
+                    self.note_explicit_inst_type(m, inst_loc, ty);
                     self.explicit_inst_attrs(m, &ds.attrs);
                     self.explicit_inst_annotations(m, ds, d, name_loc);
                     self.note_explicit_inst_named(m);
@@ -683,6 +688,7 @@ impl Sema<'_, '_> {
         if let Some((ext, template_loc)) = inst {
             let inst_loc = ext.unwrap_or(template_loc);
             self.record_fn_inst_written_args(m.spec, d, name_loc);
+            self.note_explicit_inst_type(m.spec, inst_loc, ty);
             if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
                 self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, d.qualifier_nns);
                 return Ok(None);
@@ -734,6 +740,7 @@ impl Sema<'_, '_> {
         else {
             return;
         };
+        self.note_explicit_inst_type(m.spec, inst_loc, ty);
         if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
             self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, qual_nns);
             return;
@@ -744,6 +751,12 @@ impl Sema<'_, '_> {
         self.note_explicit_inst_named(m.spec);
         self.note_written_inst_target(loc, m.template);
         self.act_on_explicit_function_inst(m, ext.is_some(), inst_loc, qual_nns, loc);
+    }
+
+    pub(crate) fn note_explicit_inst_type(&mut self, d: DeclId, inst_loc: Loc, ty: QualType) {
+        if self.ast.types.has_written_exprs(ty) {
+            self.builder().push_explicit_inst_type(d, inst_loc, ty);
+        }
     }
 
     /// `template<> C::C(params) ...` / `template<> C::operator T()`: the

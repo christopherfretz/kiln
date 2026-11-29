@@ -163,7 +163,7 @@ impl Writer<'_> {
         let d = depth + 1;
         match view {
             TypeView::Builtin(b) => self.builtin(b)?,
-            TypeView::BitInt { signed, width } => {
+            TypeView::BitInt { signed, width, .. } => {
                 self.out.push_str(if signed { "DB" } else { "DU" });
                 self.out.push_str(&width.to_string());
                 self.out.push('_');

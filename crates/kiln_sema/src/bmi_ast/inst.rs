@@ -374,7 +374,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         let d = depth + 1;
         match types.view(c.ty()) {
             TypeView::Builtin(b) => self.out.extend_from_slice(&[TY_BUILTIN, b as u8]),
-            TypeView::BitInt { signed, width } => {
+            TypeView::BitInt { signed, width, .. } => {
                 self.out.extend_from_slice(&[TY_BITINT, u8::from(signed)]);
                 put_u32(&mut self.out, width);
             }
@@ -420,7 +420,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             }
             TypeView::Complex(e) => self.wrap(TY_COMPLEX, e, d)?,
             TypeView::Atomic(e) => self.wrap(TY_ATOMIC, e, d)?,
-            TypeView::Vector { elem, count, kind } => {
+            TypeView::Vector { elem, count, kind, .. } => {
                 self.wrap(TY_VECTOR, elem, d)?;
                 put_u32(&mut self.out, count);
                 self.out.push(kind as u8);

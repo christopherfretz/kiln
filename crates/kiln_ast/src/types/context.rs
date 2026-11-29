@@ -64,6 +64,7 @@ pub enum TypeView {
     BitInt {
         signed: bool,
         width: u32,
+        width_expr: Option<ExprId>,
     },
     DependentBitInt {
         signed: bool,
@@ -100,6 +101,7 @@ pub enum TypeView {
         elem: QualType,
         count: u32,
         kind: VectorKind,
+        size_expr: Option<ExprId>,
     },
     DependentVector {
         elem: QualType,
@@ -949,7 +951,10 @@ impl TypeContext {
             K::Builtin => {
                 BuiltinType::from_index(n.data).map_or(TypeView::Invalid, TypeView::Builtin)
             }
-            K::BitInt => TypeView::BitInt { signed: n.aux != 0, width: n.data },
+            K::BitInt => {
+                let [w, expr] = s.pair(n.data);
+                TypeView::BitInt { signed: n.aux != 0, width: w, width_expr: ExprId::try_new(expr) }
+            }
             K::DependentBitInt => {
                 TypeView::DependentBitInt { signed: n.aux & 1 != 0, width: operand(n.aux, n.data) }
             }
@@ -988,8 +993,13 @@ impl TypeContext {
             K::Complex => TypeView::Complex(q(n.data)),
             K::Atomic => TypeView::Atomic(q(n.data)),
             K::Vector => {
-                let [a, b] = s.pair(n.data);
-                TypeView::Vector { elem: q(a), count: b, kind: VectorKind::from_u8(n.aux as u8) }
+                let [a, b, c] = s.triple(n.data);
+                TypeView::Vector {
+                    elem: q(a),
+                    count: b,
+                    kind: VectorKind::from_u8(n.aux as u8),
+                    size_expr: ExprId::try_new(c),
+                }
             }
             K::DependentVector => {
                 let [a, b] = s.pair(n.data);
@@ -1249,10 +1259,10 @@ impl TypeContext {
         match n.kind() {
             TypeKind::ConstantArray => Some(self.store.arrays[n.data as usize].elem),
             TypeKind::IncompleteArray | TypeKind::Complex => Some(Self::q_of(n.data)),
-            TypeKind::VariableArray
-            | TypeKind::DependentSizedArray
-            | TypeKind::Vector
-            | TypeKind::DependentVector => Some(Self::q_of(self.store.pair(n.data)[0])),
+            TypeKind::VariableArray | TypeKind::DependentSizedArray | TypeKind::DependentVector => {
+                Some(Self::q_of(self.store.pair(n.data)[0]))
+            }
+            TypeKind::Vector => Some(Self::q_of(self.store.triple(n.data)[0])),
             _ => None,
         }
     }

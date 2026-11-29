@@ -782,6 +782,7 @@ impl Sema<'_, '_> {
         let redecls: Vec<DeclId> = self.ast.redecls_of(f).collect();
         let deduced = kiln_ast::decl::FnSpec::new().with_return_deduced(true);
         for d in redecls {
+            let d_fty = self.ast.decls.get(d).ty();
             self.ast.decls.set_ty(d, nty);
             // The linkage looks at the type as written (clang
             // `getLVForNamespaceScopeDecl`), which a deduced return type
@@ -789,7 +790,7 @@ impl Sema<'_, '_> {
             if placeholder && self.ast.decls.function(d).is_some() {
                 self.ast.decls.mark_function(d, deduced);
                 if write_ret {
-                    self.builder().set_written_decl_type(d, fty);
+                    self.builder().set_written_decl_type(d, d_fty.unwrap_or(fty));
                 }
             }
         }

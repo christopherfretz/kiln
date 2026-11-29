@@ -199,7 +199,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// explicit instantiations.
 /// version 205 (WP-3720) `Stage3::str_spaces` and `Stage3::str_space_bits` for
 /// per-token white-space-before flags on `Stringize` made tokens.
-pub(crate) const FORMAT_VERSION: u32 = 205;
+/// version 207 (WP-3784) `TypeView::BitInt::width_expr`,
+/// `TypeView::Vector::size_expr`, `TemplateTables::explicit_inst_types`, and
+/// `ColdExprData::dtor_written_type`.
+pub(crate) const FORMAT_VERSION: u32 = 207;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

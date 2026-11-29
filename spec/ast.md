@@ -1628,7 +1628,8 @@ written", is an interface change (docs/AGENTS.md rule 4).
 | `sizeof` / `alignof` type operand (`__alignof`, `__datasizeof`, `vec_step` the same) | `UnaryExprOrTypeTraitExpr` | `ExprArena::trait_type_arg(e)` |
 | type trait operands | `TypeTraitExpr` | `ExprArena::type_trait_args(e)` (a `ListId` of `QualType`s) |
 | `typeid` type operand | `CXXTypeidExpr` | `ExprArena::typeid_operand(e)` (`TypeidOperand::Type`) |
-| `new`'s allocated type | `CXXNewExpr` | `ExprArena::new_extra(e).allocated_ty` (an array new's element type; its first bound is `array_size`, an expression, §5.7) |
+| `new`'s allocated type | `CXXNewExpr` | `ExprArena::new_extra(e).allocated_ty` (an array new's element type; its first bound is `array_size`, an expression, §5.7); when a placeholder or CTAD type (`new C<f(1L)> auto(0)`) carried written expressions before deduction, `ExprArena::cast_written_type(e)` keeps the pre-deduction written type (WP-3784) |
+| a destructor call's written destroyed type | `MemberExpr` | `ExprArena::dtor_written_type(e)` (`ColdExprData::dtor_written_type`, WP-3784), recorded only when the destroyed type (`p->~X<f(1L)>()`, `p->~decltype(f(1L))()`) contains a written expression; AST dumps stay unchanged |
 | a compound literal's type | `CompoundLiteralExpr` | `ExprArena::compound_literal_written_type(e)` |
 | a name's explicit template arguments | `DeclRefExpr`, `MemberExpr`; in a pattern `UnresolvedLookupExpr`, `CXXDependentScopeMemberExpr`, `DependentScopeDeclRefExpr` | `ExprArena::decl_ref_extra(e).template_args`; an overloaded member access's `Ast::member_access_name(e).template_args` (§5.10); a dependent name's `TemplateTables::expr_targs` |
 | a concept-id's arguments | `ConceptSpecializationExpr` | `ExprArena::concept_spec_args(e)` |
@@ -1652,10 +1653,88 @@ name's, a value-initialization `T()` and a temporary object `T{...}`.
 A declaration's type is no operand: spec/types.md §8.4 and
 `Ast::decl_written_exprs` cover it (nothing for a deduced variable).
 
+**Written-expression walks and completeness (WP-3784).** Together,
+`Ast::decl_written_exprs(d, out)`, `Ast::expr_written_exprs(e, out)`,
+`Ast::attr_written_exprs(a, out)`, `TypeContext::written_exprs(q, out)`,
+`TypeContext::written_arg_exprs(args, out)`,
+`TypeContext::written_nns_exprs(n, out)`, `kiln_ast::dump::for_each_written_expr`,
+and `kiln_ast::dump::written_stmts` reach every live, attached written
+expression in a unit under its owning declaration or type (all eight
+previously-orphaned groups 0–7 below; the remaining unattached/folded arena
+nodes are enumerated exhaustively in the table that follows):
+
+| group | written expression | slot | owner |
+|---|---|---|---|
+| 0 | converted non-type template argument (`S<n::k>`) | `TypeView::TemplateSpecialization`, `args_as_written`, `spec_written_args`, `DeclRefExtra::template_args`, `expr_targs` | owning declaration or type |
+| 1 | `noexcept(expr)` on explicit instantiation or friend specialization | `TemplateTables::explicit_inst_types` (`Ast::explicit_inst_written_types(d)`), `ColdDeclData::written_decl_type` on `Friend` (including late-parsed `act_on_friend_exception_spec`, with declarator parameters in scope for `FriendTarget::Type`) | explicit instantiation (`first(d)`) / `Friend` declaration |
+| 2 | declarator qualifier template arguments (`int X<f(1L)>::m = 0;`) | `ColdDeclData::decl_qualifier`, `TemplateTables::explicit_inst_qualifiers` (walked via `written_nns_exprs`) | redeclared member / explicit instantiation |
+| 3 | `_BitInt(N)` width (direct and via macro `#define SZ f(1L)`) | `TypeView::BitInt::width_expr` (`TypeContext::bit_int_written`) | the type (walked by `TypeContext::written_exprs` and `decl_written_exprs`) |
+| 4 | placeholder type-constraint arguments (`C<f(1L)> auto x`, deduced return, `new C<f(1L)> auto(0)`) | `ColdDeclData::written_decl_type` (per-redecl for multi-redecl deduced returns), `ColdExprData::cast_written` on `CXXNewExpr` | variable / function / `CXXNewExpr` |
+| 5 | explicit instantiation template-id arguments (`template void g<f(1L)>();`) | `TemplateTables::spec_written_args` / `args_as_written` (walked in `decl_written_exprs`) | explicit instantiation (`first(d)`) |
+| 6 | destructor name template arguments (`p->~X<f(1L)>()`) | `ColdExprData::dtor_written_type` (`ExprArena::dtor_written_type(e)`) | `MemberExpr` (walked by `Ast::expr_written_exprs`) |
+| 7 | `vector_size` / `ext_vector_type` / NEON / SVE attribute argument | `TypeView::Vector::size_expr` (`TypeContext::vector_written`) | the type (walked by `TypeContext::written_exprs` and `decl_written_exprs`) |
+
+`Ast::decl_written_exprs(d, out)` also walks `Typedef`/`TypeAlias` underlying
+types, fixed `Enum` underlying types, `CXXRecord` base specifiers and base
+annotations, constructor base-initializer types (`ctor_inits`),
+`conversion_spec_target`, `Friend` written types/`FriendTarget::Type`/`FriendForm`/contracts,
+`ColdDeclData::alignment` and `explicit_expr`, declaration attributes
+(`Ast::attr_written_exprs`, including on `Binding` and `auto`-placeholder
+variables), and P3394 annotations (`AnnArena::of_decl`).
+`Ast::expr_written_exprs(e, out)` walks every expression's type operands,
+qualifiers, template-argument lists, `dtor_written_type`, `cast_written_type`,
+`InitListExpr::syntactic_list`, `OffsetOfExpr` (designator, pattern, and layout
+indices), `GenericSelectionExpr`, `CXXPseudoDestructorExpr`, `RequiresExpr`,
+`PackIndexingExpr` (pack, index, origin, and written forms),
+`CXXRewrittenBinaryOperator`, `OpaqueValueExpr`, `CXXReflectExpr` type
+operands, `size_of_pack_partial`, and `splice_args`.
+PCH snapshots carry all new slots (`FORMAT_VERSION` 207); module declaration
+images carry them in `IMAGE_VERSION` 114 (`explicit_inst_types`,
+`ExTy::WrittenBitInt`, `ExTy::WrittenVector`, `COLD_DTOR_WRITTEN`, and
+`Payload::Friend` in `written_decls`). For group 1 external friend template
+specializations (`friend void g<short>(short) noexcept(...)`), `validate_friend`
+(`bmi_image/friend.rs`) deliberately carries only `Payload::Friend` targets
+declared lexically inside the befriending class, so modules containing an
+external friend specialization fall back to token-stream replay, which preserves
+`written_decl_type` on the imported `Friend` declaration.
+
+*Exhaustive audit of remaining unattached / excluded arena nodes:* across 3,629
+standalone conformance TUs (391,535 expressions with a written extent), 2,252
+uncovered written extents remain (0 unclassified; in the 145-TU
+`tests/conformance/written_refs/` client suite: 52 uncovered written extents
+out of 13,269, with 0 live-in-`reach.rs` nodes missed). Every remaining node
+falls into one of ten categories left unattached by design:
+
+| # | category | conformance count | `written_refs/` count | reason left unattached |
+|---|---|---:|---:|---|
+| 1 | Synthetic NTTP `template_param_arg` (`DeclRefExpr` / `PackExpansionExpr`) | 454 | 3 | Synthesized at a `NonTypeTemplateParm`'s own declaration location for injected-class-name `X<P...>`; never written as an expression. |
+| 2 | `GCCAsmStmt` folded `StringLiteral` | 77 | 4 | Inline-asm template, constraint, and clobber strings are interned as `StringLitId` payloads on `GCCAsmStmt`; the parsed `StringLiteral` nodes are discarded. |
+| 3 | Attribute / pragma folded scalar or `DeclId` argument | 851 | 0 | Arguments of scalar/resolved attributes (`visibility`, `section`, `target`, `init_priority`, `constructor`/`destructor`, `regparm`, `code_align`, `min_vector_width`, `address_space`, `pass_object_size`, `cleanup`, redeclared `aligned`, statement `clang::annotate`) are folded into scalar/type/decl payloads rather than kept as `ExprId`s. |
+| 4 | Lowered / folded builtin expressions (`__atomic_*`, `__c11_atomic_*`, `__builtin_shufflevector`, `__builtin_has_attribute`) | 271 | 0 | Atomic and shufflevector builtins lower to `AtomicExpr` / `ShuffleVectorExpr` discarding the callee `DeclRefExpr`; `__builtin_has_attribute` folds directly to a `CXXBoolLiteralExpr`, discarding its unevaluated subject and attribute arguments. |
+| 5 | Thread-safety attribute discarded expressions | 22 | 1 | Parsed with `set_pattern_nodes(false)` solely to populate `written_refs` (§18.8) and intentionally not attached to the AST. |
+| 6 | Synthesized `consteval`-block, P3394 annotation, P2741 `static_assert` message, and token-less desugaring probes | 147 | 8 | Synthetic `consteval` block wrappers, P3394 `[[=...]]` `CXXConstructExpr`s, P2741 `static_assert` message `size()`/`data()` probe `MemberExpr`s, range-for `:` ADL `UnresolvedLookupExpr`s, and structured-binding `[` `DeclRefExpr`s. |
+| 7 | C99 / GNU designated-initializer array indices, overridden subexpressions, and unwrapped `InitListExpr`s | 124 | 0 | Array designator index literals (`[1 ... 3]`, `.a[1]`), earlier C99 designated initializers overridden by a later designator, and single-element/scalar brace lists (`(int){{5}}`, `f({x})`) unwrapped to their inner expression. |
+| 8 | Discarded member-access / overload / conversion / declarator carriers | 149 | 30 | Transient `MemberExpr` / `CXXDependentScopeMemberExpr` / `CXXOperatorCallExpr` carriers replaced during explicit-object call, member variable-template, qualified-member-pointer (`&R::m`), or overload resolution; discarded non-function declarator default arguments (`catch (void (*e)(int = 4))`), transparent `__extension__` wrappers, and rebuilt unknown-bound variable-template refs. |
+| 9 | Template / concept / pack / SFINAE / NTTP-conversion trial & canonical-profile expressions | 134 | 1 | Folded `sizeof...(pack)` and `__integer_pack(N)` expansion nodes, fold-constraint normalization/satisfaction probes, synthetic `&` wrappers built during reference-NTTP conversion, and canonical-profile / alias-converted copies intentionally excluded by `TypeContext::written_exprs` (spec/types.md §8.4). |
+| 10 | Discarded out-of-line head / friend qualifier / delegating-ctor / `noreturn` sugar | 23 | 5 | Out-of-line constrained member template-head `requires` clauses checked against the class template and dropped, unowned dependent friend template qualifiers, delegating-ctor `decltype(s0)` (no target `TypeId` on `CtorInitKind::Delegating`), GNU `noreturn` rebuilding a `decltype(fn)` prototype, and folded C++11 destructor `noexcept(false)`. |
+| | **Total (0 unclassified)** | **2,252** | **52** | |
+
 Tests: `crates/kiln_parse/tests/written_bounds.rs`
 `every_type_operand_is_kept_as_written` (each operand in plain code and
 in a function template's pattern and instance),
-`a_compound_literal_keeps_its_unknown_bound`.
+`a_compound_literal_keeps_its_unknown_bound`;
+`crates/kiln_parse/tests/written_expr_completeness.rs`
+(`group0_converted_nontype_template_arg_reaches_written_expr` through
+`group7_vector_size_attribute_argument`,
+`group1_dependent_friend_spec_late_noexcept_and_contract`,
+`completeness_check_all_groups_zero_orphans` [identity-based `ExprId` check],
+`regression_gate_written_refs_corpus_orphans`, `sweep_conformance_orphans`);
+`crates/kiln_parse/tests/written_args_image.rs`
+(`wp3784_written_expr_slots_survive_module_image_and_pch`);
+`tests/conformance/written_refs/written-expr-owners.cpp`;
+`tests/conformance/temp.friend/dependent-friend-spec-late-noexcept.cpp`;
+`tests/conformance/dcl.contract.func/dependent-friend-spec-contract.cpp`;
+`tests/conformance/ext.vector/same-type-elision-written-expr.cpp`.
 
 ## 6. Statements
 ```rust

@@ -305,7 +305,7 @@ impl Cg<'_> {
         // little-endian count and `\0`.
         let mut bit_int = None;
         let (kind, info): (u16, u16) = match ast.types.canonical_view(q) {
-            TypeView::BitInt { signed, width } => {
+            TypeView::BitInt { signed, width, .. } => {
                 let bits = self.size_align(q).0 * 8;
                 let k = if signed && self.opts.clang_compat >= 22 {
                     bit_int = Some(width);

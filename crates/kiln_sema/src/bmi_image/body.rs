@@ -257,6 +257,10 @@ const COLD_PACK_INDEX: u32 = 262_144;
 /// tokens; `ColdExprData::string_token_locs`, WP-3716; spec/ast.md §5.3): an
 /// [`F::LocL`], only on `StringLiteral`.
 const COLD_STR_TOKS: u32 = 524_288;
+/// The destroyed type as written of a destructor `MemberExpr`
+/// (`ColdExprData::dtor_written_type`, WP-3784; spec/ast.md §5.11): an
+/// [`F::Qt`], only on `MemberExpr`.
+const COLD_DTOR_WRITTEN: u32 = 1_048_576;
 
 // ---------------------------------------------------------------------------
 // The schema
@@ -825,6 +829,7 @@ fn layout(shape: [Slot; 2], cold: u32) -> Vec<F> {
         (COLD_SHADOWS, F::DL(Dc::Lookup)),
         (COLD_PACK_INDEX, F::E),
         (COLD_STR_TOKS, F::LocL),
+        (COLD_DTOR_WRITTEN, F::Qt),
     ] {
         if cold & bit != 0 {
             v.push(f);
@@ -1686,6 +1691,7 @@ pub(super) fn validate_section(
             || (e.cold & COLD_ARRAY != 0 && k != ExprKind::ArrayTypeTraitExpr)
             || (e.cold & COLD_PACK != 0 && k != ExprKind::IntegerLiteral)
             || (e.cold & COLD_STR_TOKS != 0 && k != ExprKind::StringLiteral)
+            || (e.cold & COLD_DTOR_WRITTEN != 0 && k != ExprKind::MemberExpr)
             || (e.cold & COLD_OPER != 0 && !cold_oper_ok(k))
             || e.deps & !ExprDeps::TYPE_VALUE_INST.with(ExprDeps::UNEXPANDED_PACK).bits() != 0
         {
@@ -2217,6 +2223,10 @@ impl Writer<'_, '_, '_> {
         if let Some(&l) = c.string_token_locs.get(e) {
             cold |= COLD_STR_TOKS;
             v.push(Fv::LocL(l));
+        }
+        if let Some(&q) = c.dtor_written_type.get(e) {
+            cold |= COLD_DTOR_WRITTEN;
+            v.push(Fv::Qt(q));
         }
         cold
     }
@@ -3730,6 +3740,11 @@ impl Sema<'_, '_> {
             && let Some(l) = ListId::from_raw(next())
         {
             let _ = self.ast.exprs.cold.string_token_locs.insert(id, l);
+        }
+        if e.cold & COLD_DTOR_WRITTEN != 0
+            && let Some(q) = QualType::from_raw(next())
+        {
+            let _ = self.ast.exprs.cold.dtor_written_type.insert(id, q);
         }
         if let Some(w) = rewrite
             && k == ExprKind::InitListExpr
