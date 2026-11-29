@@ -222,6 +222,8 @@ the verdict is the same (WP-1665,
 `class.friend/friend-member-redecl-previous-is-member.cpp`,
 `class.friend/failed-qualified-friend-not-in-lookup.cpp`,
 `class.friend/friend-redecl-multiple-visible-run.cpp`,
+`class.friend/unqualified-friend-redecl-lookup-run.cpp`,
+`class.friend/unqualified-friend-redecl-nodiscard.cpp`,
 `temp.expl.spec/member-after-friend-run.cpp`,
 `temp.expl.spec/member-after-friend-access.cpp`,
 `temp.expl.spec/member-explicit-inst-after-friend.cpp`). After a missing specification, as in clang, the
@@ -285,6 +287,8 @@ out-of-line no-match error then (WP-1495;
 `class.friend/friend-no-match-candidate-notes.cpp`,
 `class.friend/failed-qualified-friend-not-in-lookup.cpp`,
 `class.friend/friend-redecl-multiple-visible-run.cpp`,
+`class.friend/unqualified-friend-redecl-lookup-run.cpp`,
+`class.friend/unqualified-friend-redecl-nodiscard.cpp`,
 `temp.expl.spec/member-after-friend-run.cpp`,
 `temp.expl.spec/member-after-friend-access.cpp`,
 `temp.expl.spec/member-explicit-inst-after-friend.cpp`.
