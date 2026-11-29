@@ -874,7 +874,9 @@ translation unit that fails costs about what it costs clang:
   `overload/adl.rs`, spec/sema-overload.md §2.2): a call's unqualified,
   unparenthesized callee whose ordinary lookup found only namespace-scope
   functions or function templates (no block-scope declaration, no class
-  member, no implicit builtin: `call_uses_adl`) also searches the
+  member, no implicit builtin: `decls_allow_adl` / `call_uses_adl`, and
+  `template_id_uses_adl` for unqualified function and operator template-id
+  callees, including P0846 empty lookup, WP-3785) also searches the
   arguments' associated namespaces and classes (`assoc_arg`), ignoring
   using-directives. A friend first declared in a class is entered in its
   namespace's table with `LookupFlags::ADL_ONLY`: ordinary and qualified
@@ -882,6 +884,11 @@ translation unit that fails costs about what it costs clang:
   already found are compared by first declaration. For overload candidate
   order the unqualified results are listed newest first
   (`overload_name_ref`); `lookup_name` itself keeps storage order.
+  Tests: `basic.lookup.argdep/template-id-adl-ast.cpp`,
+  `basic.lookup.argdep/template-id-adl-run.cpp`,
+  `basic.lookup.argdep/template-id-block-scope-no-adl.cpp`,
+  `written_refs/template-id-adl.cpp`,
+  `written_refs::unqualified_template_id_adl_flags`.
 - **Using-shadows** (§4.8) are looked through. `Found` has two parallel
   vectors:
   - `decls`: the entities, shadows stripped (`AstBuilder::strip_shadow`).

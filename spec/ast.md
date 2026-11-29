@@ -3048,7 +3048,7 @@ edit of this name changes": the unit to check again. The cases
 | declaration | holds the names of |
 |---|---|
 | a declarator of a simple declaration or a member declaration (a variable, a function declaration, a field, a `typedef` name) | its declarator and initializer, bit-field width or `= 0`; the decl-specifier-seq when it is the group's first (§18.3.1) |
-| a function definition | its decl-specifiers, declarator and body (outside the declarations nested in it) |
+| a function definition | its decl-specifiers, declarator and body (outside the declarations nested in it); for a lambda, its call operator holds its template-head (template parameter types, type-constraints, defaults, template-head requires-clause), exception-specification, trailing return type, trailing requires-clause and body (captures stay with the enclosing declaration per §18.4, and parameters hold their own types and default arguments; WP-3718) |
 | a function parameter | its type and default argument (also late-parsed): so in `typedef void F(S);` the unnamed parameter holds `S`, as in a function declaration |
 | a field with a default member initializer | the initializer, also late-parsed |
 | a concept definition | its constraint-expression |
@@ -4219,15 +4219,45 @@ instantiation stack (§8.4) from the innermost frame:
   function (`from<P>`, `Holder<P>::pick`); a default member initializer
   ([temp.inst]/4): the field of the specialization;
 - a generic lambda's call operator, a member function template of the
-  closure type ([expr.prim.lambda.closure]/3): its specialization
-  (`outer(const One &)::(lambda)::operator()<Two>`). The enclosing
-  template's instantiation rebuilds the lambda's body with the name
-  still dependent; the rebuilt node then stands for the same entry
-  (§18.9.4) and each call operator specialization resolves it. A name
-  the enclosing instantiation resolves (an unqualified call whose
-  arguments depend only on the enclosing template's parameters, `f(t)`,
-  found by argument-dependent lookup) gets its row from that
-  instantiation, keyed as a non-generic lambda's would be;
+  closure type ([expr.prim.lambda.closure]/3, WP-3718): its
+  specialization (`outer(const One &)::(lambda)::operator()<Two>`). When
+  the enclosing template is instantiated (`template void f<int>(int)`),
+  the closure class's call-operator template pattern is substituted with
+  the enclosing arguments **whether or not the lambda is ever called**
+  (matching clang):
+  - every name in the lambda's body (or default template argument /
+    exception-specification / trailing return type, with `trailing_arrow`
+    disambiguating repeated dependent types) whose dependence comes only
+    from the enclosing template's parameters (for example `n::ov(T{})`,
+    `adl_f(t)`, `n::ft(T{})`, `t.m()`, `T::k`, `typename T::ty`, `t + t`,
+    or `this->mem_f(T{})` in `[](auto x) { return n::ov(T{}) + x; }`,
+    including nested uncalled generic lambdas) gets its `DEPENDENT` entry
+    and §18.12 found set in the pattern and its per-specialization row
+    from that enclosing instantiation (`f<n::A>`, `Box<n::A>::run`,
+    `nested<n::A>`) even when the lambda is never called. A qualified call
+    to a single non-template function (`n::g(T{})` with `int g(int)`) is
+    already resolved at the template definition (§18.12.2) and gets a
+    non-dependent main-table row (`entity = n::g`, no `SpecRef`);
+  - a name that still depends on the lambda's own parameters (`x.m()`,
+    `n::ov(x)`, `n::g(T{}) + x`'s `+`) is rebuilt still dependent,
+    becoming a further pattern node of the same entry (§18.9.4), and gets
+    its per-specialization row keyed by each call-operator specialization
+    (`f(int)::(lambda)::operator()<int>`) when the lambda is called;
+  - every name written in a lambda's template-head requires-clause
+    (`[]<class U> requires n::C<U> (U u) { ... }`) or trailing
+    requires-clause (`[]<class U>(U u) requires n::C<U> { ... }`,
+    `[](auto x) requires n::C<T> { ... }`), both inside a template and
+    outside one, is enclosed by the lambda's call operator (§18.3) and
+    follows the same rules as a function template's requires-clause:
+    non-dependent entries (`n::C`, `U`, `T`) are resolved at definition,
+    dependent entries get `DEPENDENT` and §18.12 found sets in the
+    pattern, and their per-specialization rows are recorded when
+    constraint satisfaction is checked (at a call, in SFINAE, or on
+    conversion of a captureless generic or non-generic lambda to a
+    function pointer, [expr.prim.lambda.closure]/9; constraints on an
+    uncalled lambda are deferred per [temp.constr.atomic]/3), keyed by
+    the closure's call operator (or conversion function) per the
+    constraint rule below;
 - a member template of a class template ([temp.mem]/1): its
   specialization, the innermost (`Box<Small>::convert<Wide>`), for every
   name of its body, dependent on the inner parameters or only on the
@@ -4583,10 +4613,14 @@ drops), `crates/kiln_parse/tests/written_refs.rs` (rename by table:
 `specs_naming` finds both instantiated uses of a member `size` and not
 the other class's; the rows with the uses swapped, compared sorted;
 `template_head_and_guide_explicit_spec_refs` and
-`sugared_nttp_placeholder_constraint_enforced_and_recorded` for WP-3743),
+`sugared_nttp_placeholder_constraint_enforced_and_recorded` for WP-3743;
+`lambda_requires_and_enclosing_dependent_names` and
+`generic_lambda_conversion_checks_trailing_requires` for WP-3718),
 `crates/kiln_driver/tests/written_refs_carry.rs`
 (`template_head_and_guide_explicit_round_trip_through_pch`,
-`template_head_and_guide_explicit_round_trip_through_module_image`),
+`template_head_and_guide_explicit_round_trip_through_module_image`,
+`lambda_requires_and_enclosing_round_trip_through_pch`,
+`lambda_requires_and_enclosing_round_trip_through_module_image`),
 and `tests/conformance/written_refs/inst-*.cpp`, one per family: a
 member call on a dependent object (`inst-member-call`), dependent
 qualified names and their qualifier components (`inst-qualified`),
@@ -4617,6 +4651,14 @@ found by argument-dependent lookup in a requires-clause, a nested
 requirement and a constraint checked with a definition
 (`inst-adl-constraint`) and in a generic lambda, resolved by the
 enclosing instantiation or still dependent (`inst-adl-generic-lambda`),
+lambda template-head and trailing requires-clauses (both in a template
+and outside one, including conversion to function pointer and repeated
+trailing return types) and enclosing-dependent names in called and
+uncalled generic lambdas, nested lambdas, and class template members
+including default arguments and default member initializers
+(`lambda-requires-and-enclosing`, plus `expr.prim.lambda/ast-generic-requires-implicit.cpp`,
+`expr.prim.lambda/conversion-generic-requires-errors.cpp`, and
+`expr.prim.lambda/conversion-generic-requires-param-run.cpp`, WP-3718),
 a template candidate never deduced beside a perfect non-template match
 and one deduced beside an imperfect one (`inst-deferred-candidate`), an
 alias specialization reused after a better candidate is declared
@@ -5415,7 +5457,10 @@ and are validated), `crates/kiln_parse/tests/written_refs.rs`
 (`rename_by_found_set`: all subjects, none, mixed;
 `qualified_dependent_call_forms`: AST kind, ADL bit, `expr_nns`/qualifier,
 entry state, closed found sets, using-shadows, and `SpecRef` rows across
-qualified dependent call shapes, WP-3719),
+qualified dependent call shapes, WP-3719;
+`lambda_requires_and_enclosing_dependent_names`: lambda template-head and
+trailing requires-clause entries, found sets, `enclosing == call_op`, and
+enclosing-dependent rows in called and uncalled generic lambdas, WP-3718),
 `crates/kiln_parse/tests/constraint_spine_lookups.rs`
 (`spine_operators_record_nothing_and_non_spine_keep_lookups`,
 `overloaded_logical_op_in_atomic_vs_spine`: full constraint-spine vs
@@ -5440,7 +5485,9 @@ and an assumed template name (`found-template-id`), an
 operator-function-id call and an operator expression
 (`found-operator`), the node-to-set join regression cases
 (`found-node-join`, WP-3717), the constraint normalization spine vs
-atomic-constraint cases (`found-constraint-spine`, WP-3775), and the carriage goldens through a PCH and as text
+atomic-constraint cases (`found-constraint-spine`, WP-3775), lambda
+requires-clauses and enclosing-dependent names in generic lambdas
+(`lambda-requires-and-enclosing`, WP-3718), and the carriage goldens through a PCH and as text
 (`found-pch`, `found-pch-include`) and through a module image and
 replayed (`found-module-image`, `found-module-replay`). The goldens of
 the earlier stages with dependent entries gain their `def=` lines.

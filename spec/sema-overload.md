@@ -154,12 +154,25 @@ does not find an associated namespace's `f` at instantiation; boost's
 `tests/conformance/basic.lookup.argdep/parenthesized-function-template-no-adl.cpp`),
 implicit builtins, or when ordinary lookup found a class member, a
 block-scope function declaration (not a using-declaration), or anything
-that is not a function or function template. The suppression holds for a
-call made dependent by its arguments too: `dependent_call` keeps an implicit
-builtin callee as its `DeclRefExpr` instead of an ADL `UnresolvedLookupExpr`,
-so instantiating `__builtin_addressof(x)` with `x` a `Holder<Incomplete>*`
-does not instantiate `Holder<Incomplete>` ([temp.inst]/2; WP-310,
-`temp.inst/builtin-call-no-adl-completion.cpp`).
+that is not a function or function template (`Sema::decls_allow_adl`).
+Unqualified, unparenthesized function and operator template-id callees
+share the same rule (`Sema::template_id_uses_adl`, called by
+`act_on_template_id_call_name`, `act_on_assumed_template_id`, and
+`act_on_operator_template_id`, WP-3717, WP-3785): ADL applies when
+ordinary lookup finds nothing ([temp.names]/3, P0846) or only
+declarations allowed by `decls_allow_adl` (no class member naming class,
+no block-scope function declaration, no implicit builtin, no
+non-function), and member operator template-ids also keep `found.naming`
+in `ule_found` so member access and written-reference `+base` flags stay
+consistent (`tests/conformance/basic.lookup.argdep/template-id-adl-ast.cpp`,
+`template-id-adl-run.cpp`, `template-id-block-scope-no-adl.cpp`,
+`tests/conformance/written_refs/template-id-adl.cpp`,
+`written_refs::unqualified_template_id_adl_flags`). The suppression holds
+for a call made dependent by its arguments too: `dependent_call` keeps an
+implicit builtin callee as its `DeclRefExpr` instead of an ADL
+`UnresolvedLookupExpr`, so instantiating `__builtin_addressof(x)` with
+`x` a `Holder<Incomplete>*` does not instantiate `Holder<Incomplete>`
+([temp.inst]/2; WP-310, `temp.inst/builtin-call-no-adl-completion.cpp`).
 
 **Associated entities** (/3), `associated_entities(ty, &mut AssocSet)`:
 pointers/references/arrays → element; function types → parameters and
