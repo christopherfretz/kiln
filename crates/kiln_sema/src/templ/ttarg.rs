@@ -139,7 +139,21 @@ impl Sema<'_, '_> {
             return Some(ty);
         }
         let at = self.ast.decls.get(d).loc();
-        Some(Substituter::new(self, m).ty(ty, at).unwrap_or(ty))
+        let wkey = self.records_written_refs().then(|| {
+            let depth = self.inst.stack.len() as u32;
+            let key = m
+                .levels
+                .iter()
+                .rev()
+                .find(|l| l.mode == crate::templ::args::LevelMode::Substitute)
+                .map(|l| self.prior_arg_spec_key(d, l.assoc));
+            self.ast.written_refs.set_spec_key(key.map(|k| (depth, k)))
+        });
+        let r = Substituter::new(self, m).ty(ty, at).unwrap_or(ty);
+        if let Some(prev) = wkey {
+            self.ast.written_refs.set_spec_key(prev);
+        }
+        Some(r)
     }
 
     fn list_params(&self, l: TemplateParamListId) -> Vec<DeclId> {
