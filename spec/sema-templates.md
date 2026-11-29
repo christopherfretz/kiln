@@ -3472,10 +3472,20 @@ reports a dropped statement, part or declaration lookup.
   among overloads that differ only in constraints are matched
   (`temp.friend/qualified-member-template-friend-constrained-run.cpp`).
   A friend template matching none is diagnosed as above, as g++ does;
-  clang 19 and 22 drop such a friend template at instantiation without a
-  diagnostic (a non-template one they diagnose), so the test is
-  `skip(clang)`
-  (`qualified-member-template-friend-mismatch-at-instantiation.cpp`).
+  constraints (including a head *requires-clause*) are part of the head
+  comparison ([temp.over.link]/6), so a constrained qualified friend
+  function template does not match an unconstrained member
+  ([dcl.meaning]/1) across non-template, explicit-specialization, and
+  dependent qualifiers alike (WP-3738). clang 19 and 22 diverge for
+  dependent and template-scoped qualifiers (dropping a non-matching
+  friend template silently or accepting the `template<>` form with
+  `-Wunsupported-friend`) even though they diagnose the non-template
+  form, so the template-scoped tests carry `skip(clang)`
+  (`temp.friend/qualified-member-template-friend-mismatch-at-instantiation.cpp`,
+  `temp.friend/qualified-friend-fn-template-requires-mismatch-nontemplate.cpp`,
+  `temp.friend/qualified-friend-fn-template-requires-mismatch-dependent.cpp`,
+  `temp.friend/qualified-friend-fn-template-requires-valid-run.cpp`,
+  `temp.friend/qualified-friend-fn-template-explicit-head-run.cpp`).
   A qualified non-defining friend whose constraint names an enclosing
   template parameter is rejected by [temp.friend]/9 as above (WP-1164).
   Gap: kiln still also reports the declaration as matching nothing (at
@@ -3565,22 +3575,26 @@ reports a dropped statement, part or declaration lookup.
     deduced arguments are substituted into the declared type, which must
     be `e`'s type ([temp.over.link]). A friend with a member template
     head (`template<class T> template<class V> friend int A<T>::h(const
-    B&);`) befriends only a member function template, and a friend
-    without one only a non-template member ([temp.over.link]/4). The
-    member template's head must be equivalent to the friend's
-    ([temp.over.link]/6: same length, parameter kinds and packs,
-    non-type parameter types after the outer substitution, template
-    template parameter heads), and the friend's type, with its head's
-    parameters renamed to the member template's, must be the member
-    template pattern's type (`member_friend_heads_match`; WP-1098).
-  - Constraints ([temp.over.link]/6-7, [basic.scope.scope]/4; WP-1130):
-    the friend's type-constraints (one per parameter of the member
-    template head, an abbreviated head's `C auto` included), the head's
-    requires-clause and the trailing requires-clause must be present
-    exactly where the member's are and be equivalent
-    ([temp.over.link]/5, by canonical profile) to them; for a friend
-    without a member template head, its trailing requires-clause and the
-    non-template member's. Each side is compared substituted, as clang's
+    B&);`, `template<class T> template<class V> friend struct
+    O<T>::In;`) befriends only a member template (function or class),
+    and a friend without one only a non-template member
+    ([temp.over.link]/4). The member template's head must be equivalent
+    to the friend's ([temp.over.link]/6: same length, parameter kinds
+    and template-template parameter kinds, packs, non-type parameter
+    types after the outer substitution, template template parameter
+    heads recursively substituted), and for a function template the
+    friend's type, with its head's parameters renamed to the member
+    template's, must be the member template pattern's type
+    (`member_friend_heads_match`, `member_friend_template_of`; WP-1098,
+    WP-3744).
+  - Constraints ([temp.over.link]/6-7, [basic.scope.scope]/4; WP-1130,
+    WP-3744): the friend's type-constraints (one per parameter of the
+    member template head, an abbreviated head's `C auto` included), the
+    head's requires-clause, and (for a function) the trailing
+    requires-clause must be present exactly where the member's are and
+    be equivalent ([temp.over.link]/5, by canonical profile) to them;
+    for a function friend without a member template head, its trailing
+    requires-clause and the non-template member's. Each side is compared substituted, as clang's
     `AreConstraintExpressionsEqual` compares a redeclaration with the
     enclosing levels substituted: the friend's with the deduced
     arguments of its own head (and, for a friend instantiated with its
@@ -3652,19 +3666,46 @@ reports a dropped statement, part or declaration lookup.
     Where clang accepts a declaration form, kiln follows it: the nested
     path `A<T>::X::Y`, a member function template, and any class-key
     (the befriended member's tag kind is not checked).
-  - Kind (WP-1099): when the template's primary pattern is defined and
-    declares the befriended name (directly, no member-class path) only as
-    an entity of another kind — a function or variable for a class
-    friend, a class or variable for a function friend — the friend is
-    ill-formed: "redefinition of 'Member' as different kind of symbol"
-    with "previous definition is here" at the member, clang's wording for
-    a member of the current instantiation
-    (`member_friend_kind_mismatch`). clang accepts the form with
-    `-Wunsupported-friend`; g++ rejects it. The friend declaration is
-    invalid and registered nowhere (no `-Wunsupported-friend` warning).
-    Explicit and partial specializations are not consulted
-    (`temp.friend/dependent-member-friend-kind-mismatch.cpp`,
-    `skip(clang)`).
+  - Kind and member class template inner head (WP-1099, WP-3744): when
+    the template's primary pattern is defined and declares the
+    befriended name (directly, no member-class path) only as an entity
+    of another kind — a function or variable for a class friend, a class
+    or variable for a function friend — the friend is ill-formed:
+    "redefinition of 'Member' as different kind of symbol" with
+    "previous definition is here" at the member, clang's wording for a
+    member of the current instantiation (`member_friend_kind_mismatch`).
+    For a class friend naming a unique defined class template pattern
+    (primary or partial specialization, walking any nested class path,
+    `check_member_friend_class` at depth 0 and
+    `Substituter::check_instantiated_member_friend_class` when a class
+    template instantiates to depth 0): an inner head naming a
+    non-template member class is diagnosed with
+    `sema_redefinition_different_kind` (as clang 19/22 do at depth 0;
+    GCC diagnoses at instantiation too); a missing inner head naming a
+    member class template is diagnosed with `sema_tag_reference_non_tag`
+    (clang accepts with `-Wunsupported-friend`; GCC rejects); and an
+    inner head naming a member class template is checked against
+    `head_comparable_decl(latest(t))` via `check_template_heads_match`
+    (kind, arity, pack, non-type parameter type, template template
+    parameter head, type-constraint, requires-clause; clang 19/22
+    diagnose these at depth 0 except swapped dependent requires-clauses
+    in clang 22, and ignore them inside class templates; GCC ignores
+    them at depth 0 and diagnoses at instantiation). An ill-formed
+    declaration keeps its `FriendForm` row, is marked
+    `DeclFlags::INVALID`, emits no `-Wunsupported-friend` warning, and
+    is not registered (so it grants no access). When a depth-0 member
+    class template friend matches its pattern's head cleanly, no
+    `-Wunsupported-friend` warning is emitted (matching clang 19/22).
+    When the target template is forward-declared or the qualifier names
+    no single pattern (e.g. `O<T*>` with no partial specialization), the
+    friend stays deferred and `member_friend_match_uncached` enforces
+    head and constraint equivalence at access time. Tests:
+    `temp.friend/dependent-member-friend-kind-mismatch.cpp`,
+    `temp.friend/member-friend-class-template-head.cpp`,
+    `temp.friend/member-friend-class-template-head-divergent.cpp`,
+    `temp.friend/member-friend-class-template-access-denied.cpp`,
+    `temp.friend/member-friend-class-template-valid-run.cpp`,
+    `temp.friend/member-friend-class-template-in-template-run.cpp`.
   - Diagnostic: clang's `-Wunsupported-friend` (`sema_unsupported_friend`)
     once per declaration in its pattern, never per instantiation, at the
     befriended name: "dependent nested name specifier 'A<T>' for friend
