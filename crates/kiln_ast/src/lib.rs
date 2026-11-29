@@ -46,6 +46,7 @@ pub mod redecl;
 pub mod reflect;
 pub mod roles;
 pub mod sanitize;
+pub mod side_effects;
 pub mod slot;
 pub mod static_init;
 pub mod stmt;

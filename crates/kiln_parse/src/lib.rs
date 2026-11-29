@@ -50,6 +50,7 @@ use kiln_source::symbol::Interner;
 use kiln_source::{FileId, Loc, SourceManager};
 
 pub use expr_extents::ExprExtents;
+pub use kiln_ast::side_effects::has_side_effects;
 pub use kiln_sema::session::{
     CancelToken, CharUnit, Entity, Entry, EntryError, EnumValue, EvalSession, Field, FieldKind,
     FloatKind, InfoKind, InfoValue, IntValue, KeptMemory, MemberPointerValue, OpenError, PathStep,
@@ -479,6 +480,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.lib_builtin_name = kiln_pp::is_library_builtin;
     s.clang_constexpr_builtin = clang_constexpr_builtin;
     s.fp = opts.fp;
+    s.sync_round_scope();
     s.fp_eval_on_command_line = opts.fp_eval_on_command_line;
     s.complex_promoted = opts.complex_promoted;
     s.sve = opts.sve;

@@ -10,6 +10,102 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Stated and tested the pattern AST and written-reference contract for
+  qualified dependent calls (`N::f(t)`, `N::g(t)`, `N::ft(t)`, `N::ov(t)`,
+  `N::h<T>(v)`, `N::h<int>(t)`, `N::template h<T>(v)`, global `::`
+  counterparts, dependent qualifiers `T::f(t)` / `B<T>::f(t)` /
+  `this->B<T>::mf(t)`, and namespace using-declarations `using M::f;`;
+  spec/ast.md §18.12.2, §18.12.7, WP-3719): single non-template targets
+  resolve at the definition to a `DeclRefExpr` with no found set, while
+  overloaded sets, function templates, and function template-ids stay a
+  no-ADL `UnresolvedLookupExpr` keeping `expr_nns` and a closed
+  `how=Qualified` found set, matching `clang++-19` and `clang++-22`. Added
+  client API test `qualified_dependent_call_forms` and golden
+  `found-qualified-calls`.
+- Stated and tested the pattern-node-to-definition-set join invariant for
+  written references (`spec/ast.md` §18.12.4.1, WP-3717): every ADL
+  `UnresolvedLookupExpr` and every dependent operator node with
+  `Ast::dependent_oper_candidates` joins its `DEPENDENT` written-reference
+  entry (one per operator token for binary folds) whose
+  `found_at_definition` equals the node's normalized §18.12.3 declarations
+  with `ADL` set, and conversely every `DEPENDENT`+`ADL` entry points to
+  such pattern nodes (with every client-visible exception enumerated).
+  Verified across the written-reference corpus and §18.8 pinned directories
+  by `pattern_nodes_join_definition_sets` in
+  `crates/kiln_parse/tests/written_refs_accounting.rs` and
+  `tests/conformance/written_refs/found-node-join.cpp`.
+- Non-manifest `Oven::try_fold` (and `Oven::fold_rvalue`) now folds `_BitInt(N)`
+  scalars of every width (narrow `N <= 128` and wide `N > 128`, signed and
+  unsigned) even when a client `SemaBridge` leaves `opaque_size_align` at its
+  default `(0, 1)` (spec/oven.md "Trial folds" and "`_BitInt`", WP-3758,
+  requested by a tooling client): `TargetTypes` gains `bit_int_max_align_bits`
+  and `bit_int_size_align_bits` (shared by `kiln_abi::Target` and
+  `kiln_oven::ty` as a single source of truth) when `opaque_size_align` returns
+  `(0, _)`, preventing wide `_BitInt` types from degrading to `TyKind::Opaque`
+  and narrow `_BitInt` types from getting size 0; `Compiler::convert` also
+  declines `TyKind::Opaque` cleanly rather than panicking. Widths `<= 128` stay
+  on the allocation-free leaf fast path and widths `> 128` decline cleanly to
+  the full arbitrary-width path (`TyKind::WideInt` / `crate::bigint`). PCH
+  `FORMAT_VERSION` 201 (BMI `IMAGE_VERSION` unchanged).
+- Concatenated `StringLiteral` token locations in source order
+  (`Ast::string_token_count`, `Ast::string_token_loc`,
+  `Ast::string_token_locs`, and the corresponding `ExprArena` accessors
+  returning `StringTokenLocs<'_>`, spec/ast.md §5.3, WP-3716; clang's
+  `StringLiteral::getNumConcatenated` / `getStrTokenLoc`): single-token
+  literals add nothing (0 bytes in the cold table; their one location is
+  the node's `loc`), while concatenations of two or more tokens store a
+  `ListId` of raw `Loc` words in `ColdExprData::string_token_locs`,
+  keeping macro locations intact and preserving locations through
+  user-defined literals, unevaluated strings, and template instantiation.
+  Carried by PCH snapshots (`FORMAT_VERSION` 202) and C++20 module
+  declaration images (`IMAGE_VERSION` 111, `COLD_STR_TOKS` bit 19).
+- Public conservative side-effect query
+  `kiln_parse::has_side_effects(&Ast, ExprId) -> bool`
+  (`kiln_ast::side_effects::has_side_effects`, spec/ast.md §28, WP-3708):
+  runs on a finished `Ast` without a live `Sema` and returns `false` only
+  when evaluating the expression (outside unevaluated operands and lambda
+  bodies) writes no object, calls only visibly effect-free functions
+  (`__attribute__((const))`/`pure` non-virtual or devirtualized, trivial
+  special members, or known-pure builtins), cannot throw, and reads no
+  `volatile` object. Dependent, erroneous, macro-expanded, `StmtExpr`,
+  `VAArgExpr`, virtual non-final, and explicitly throwing calls answer
+  `true`; `Sema::has_possible_side_effects` delegates to the shared walker
+  preserving clang's warning behaviour.
+- Conformance tests and specification coverage pinning qualified friend
+  function template constraint matching (`[temp.over.link]/6`,
+  `[temp.friend]/1`, `[dcl.meaning]/1`, spec/sema-templates.md §4.8,
+  WP-3738): a constrained qualified friend function template
+  (`template<class U> requires C<U> friend void A<V>::g(U);`) does not
+  match an unconstrained member across non-template, explicit-specialization,
+  and dependent qualifiers (kiln and GCC reject all three; clang 19 and 22
+  diverge for template-scoped qualifiers while rejecting the non-template
+  form), with matching unconstrained and constrained valid controls granting
+  access.
+- Lean `Structure` scope for the preprocessing record (`PpRecordScope::Full`
+  default, `PpRecordScope::Structure`, `PpOptions::pp_record_scope`,
+  `FrontEndOptions::pp_record_scope`, `PpRecord::scope()`, and driver flags
+  `-fkiln-pp-record=structure` / `-fkiln-pp-record=full`, spec/pp.md
+  "Preprocessing record", WP-3729): records only inclusions (with instances
+  and `#embed` resources, `IncOutcome::SkippedGuard { def: Option<DefIx> }`),
+  skipped-group inclusions, conditionals (with `enclosing` and `cond_at`),
+  `#pragma once`, and declaration-image imports (for `inclusion_of`), skipping
+  all macro and stage-3 recording work. Every query over an unstored table
+  returns its empty/`None`/`Unknown` answer without panicking;
+  `-fkiln-dump-pp-record` prints only the kept sections in `Structure` scope.
+  Carried in PCH snapshots (`FORMAT_VERSION` 200, narrowing `Full` PCHs to
+  `Structure` cleanly and reporting `RecordCarry::NarrowerScope` for a
+  `Structure` PCH loaded by a `Full` consumer); cuts `pp.record` bytes by
+  65.6% (9.78 MB to 3.37 MB) and recording peak RSS overhead by ~63% (+7.58 MiB
+  to +2.80 MiB) on `<bits/stdc++.h>` (`-std=c++2c`).
+- Per-specialization `SpecRef` rows (`spec/ast.md` §18.9.2, §18.9.4, WP-3743)
+  are now recorded for dependent names in template-head entries and deferred
+  `explicit(expr)` specifiers: non-type template parameter types (including
+  inside template-template parameter heads), NTTP placeholder type-constraints
+  (in function, class, and variable templates, matching the type-parameter
+  type-constraint key), and deduction-guide and constructor/conversion template
+  `explicit(expr)` specifiers (keyed by the specialization). No `SpecRef` rows
+  are added for non-dependent forms or SFINAE failures; rows round-trip through
+  PCH snapshots and module declaration images with no format version bump.
 - Token-less compiler selections in the opt-in written-reference table
   (`TokenLessCause`, `TokenLessRole`, `TokenLessSelection`,
   `Ast::token_less_selections`, `Ast::token_less_for`,
@@ -30,8 +126,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   non-dependent template-pattern deduplication). Zero heap overhead when
   `written_refs` is off; appended as a sorted `token-less` section in
   `-fkiln-dump-written-refs` and carried through PCH snapshots
-  (`FORMAT_VERSION` 198) and C++20 module declaration images
-  (`IMAGE_VERSION` 110).
+  (`FORMAT_VERSION` 203) and C++20 module declaration images
+  (`IMAGE_VERSION` 112).
 - Friend declarations' function-relevant decl-specifiers (`constexpr`,
   `consteval`, `inline`) and their token locations are now recorded on
   `FriendForm` (spec/ast.md §23.1, §23.2, §23.5, §23.6, WP-3732):
@@ -1556,6 +1652,149 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Unqualified friend class templates conflicting with a using-declaration
+  target in the innermost enclosing namespace (`using M::X; struct S {
+  template<class U> friend struct X; };`, `[temp.friend]/1`,
+  `[dcl.meaning.general]/3.5`, `[namespace.udecl]/11`,
+  `[basic.scope.scope]/4`, `/6`, spec/sema-class.md §2.4, WP-3761) are now
+  rejected with `declaration conflicts with target of using declaration
+  already in scope` at the class-key plus `target of using declaration` and
+  `using declaration` notes (matching clang 19 and 22, both in non-template
+  classes and in class templates, across all target entity kinds and
+  inline/chained using-declarators), recovering cleanly without entering a
+  new template into the namespace's lookup or granting friendship
+  (`act_on_friend_class_template`, `declare_friend_type`). Valid
+  neighbouring forms — non-template `friend struct X;` befriending `M::X`,
+  qualified `template<class U> friend struct M::X;`, friend functions with
+  non-corresponding signatures, and using-declarators naming a class
+  template in a namespace enclosed by the innermost enclosing namespace —
+  remain accepted.
+- Printing a name or type containing a pack-indexing expression
+  (`template<class... Ts> auto g(Ts... ts) -> decltype(ts...[0]);`,
+  `[expr.prim.pack.index]`, spec/ast-dump.md, WP-3767) no longer panics with
+  `"PackIndexingExpr has no single operand"`: `AstNames::expr` reads
+  `PackIndexingExpr`'s pack operand from `n.a()` instead of calling
+  `ExprArena::operand`, and prints both dependent `PackIndexingExpr` nodes
+  and substituted elements (`TemplateTables::pack_index_origin` /
+  `pack_index_written`, also routed through `DiagNames::write_expr`) as
+  `pack...[index]`, matching clang 22.
+- `[temp.friend]/5` member friend class templates (`template<class T>
+  template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
+  `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,
+  WP-3744) now check their inner template-head (kind, arity, pack, non-type
+  parameter type, template template parameter head, type-constraint, and
+  requires-clause) and template-vs-non-template kind both at the declaration
+  / instantiation when a unique class template pattern is named
+  (`declare_member_friend_class` → `check_member_friend_class` at depth 0,
+  `Substituter::check_instantiated_member_friend_class` when a class
+  template instantiates to depth 0) and at access time in
+  `member_friend_match_uncached` (via `member_friend_template_of`,
+  `member_friend_heads_match`, and `member_friend_constraints_match`,
+  covering forward-declared templates and non-pattern qualifiers such as
+  `O<T*>`). Ill-formed friends keep their `FriendForm` row, are marked
+  `DeclFlags::INVALID`, and grant no access; valid depth-0 matched member
+  class template friends emit no `-Wunsupported-friend` warning (matching
+  clang 19 and 22).
+- Non-manifest Oven folds (`Oven::try_fold`, `Oven::fold_rvalue`,
+  `Oven::fold_for_overflow`, `Sema::try_fold`, non-manifest
+  `__builtin_constant_p`, warning folds, and automatic non-usable `const`
+  local reads) now decline floating-point operations whose result or
+  exception status depends on the dynamic floating-point environment
+  (`#pragma STDC FENV_ACCESS ON`, `-frounding-math`,
+  `-ffp-exception-behavior=strict`/`maytrap`, `#pragma clang fp exceptions`,
+  `#pragma float_control(except, on)`), matching clang's
+  `checkFloatingPointResult` (spec/oven.md, spec/parse.md, spec/codegen.md,
+  WP-3742): `ColdExprData::fp_env` records per-expression environment
+  dependence (empty on the default path, carried across template
+  instantiation and PCH snapshots, bumping PCH `FORMAT_VERSION` to 199;
+  BMI `IMAGE_VERSION` unchanged at 108), and `softfloat::*_rm_exact` tracks
+  IEEE exact/exception status so exact operations (`1.0 + 1.0`, exact casts,
+  `-x`, `(int)3.5`, `(bool)x`, `fabs`/`copysign`/`fmin`/`fmax`) and directed
+  `#pragma STDC FENV_ROUND` modes alone still fold, while inexact results,
+  overflow, underflow, division by zero, invalid ops, signaling NaNs, and
+  unordered NaN comparisons decline. Manifestly constant-evaluated contexts
+  (`constexpr`, `static_assert`, template arguments, `if constexpr`,
+  `consteval`, `fold_manifest`, static-storage initializers, and C static
+  initializers) remain unchanged. Codegen's prepass drops its coarse
+  `involves_float` skip and now folds exact FP operations under constrained
+  scopes as clang does.
+- Explicit specializations and explicit instantiations of members of class
+  template specializations after a friend declaration names the member
+  (`[temp.expl.spec]/1`, `[temp.explicit]/3`, `[class.friend]/7`,
+  spec/sema-class.md §2.4, WP-3709), and failed qualified friend declarations
+  left in lookup (`[class.friend]/4`, WP-3752): `AstBuilder::add` no longer
+  registers `FriendKind::Declared` declarations (qualified friends, whether
+  matched or failed, and unqualified friends redeclaring an already-visible
+  declaration) in the target scope's lookup table, while `AstBuilder::latest_of`,
+  `AstBuilder::template_decl`, `Ast::contract_first`, `Sema::visible_to_ordinary`,
+  `Sema::member_of_spec_candidate`, `Sema::most_constrained_member_match`, and
+  `Sema::act_on_explicit_{member,function}_inst` keep the member's
+  `MemberSpecInfo` and non-friend redeclaration notes intact. Requested by a
+  tooling client; PCH `FORMAT_VERSION` and BMI `IMAGE_VERSION` unchanged.
+- Dependent CTAD placeholders (`TypeView::DeducedTemplateSpecialization` with
+  `deduced: Some(QualType::DEPENDENT)`, requested by a tooling client,
+  spec/types.md §5.3, WP-3710): `TypeContext::dtst_node` now canonicalizes a
+  dependent CTAD placeholder to the canonical `DeducedTemplateSpecialization`
+  of `canonical_template_name(name)` (with `DEPENDENT` / `INSTANTIATION_DEPENDENT`
+  flags and no `UNDEDUCED`, matching clang's
+  `ASTContext::getDeducedTemplateSpecializationType` and
+  `DeducedType::isDeduced`) instead of collapsing every template's dependent
+  CTAD placeholder to the single generic `QualType::DEPENDENT` node, while
+  non-dependent deductions still canonicalize to their deduced type.
+  `TypeContext::desugar_once` and type printing now stop at dependent CTAD
+  placeholders (printing the template name instead of `<dependent type>`),
+  `Sema::build_decl_ref` gives CTAD non-type template parameter references
+  (`template<C V>`) their dependent DTST, `Mangler::ty` handles dependent and
+  undeduced DTSTs directly without duplicate substitutions or pattern
+  `abi_tag`s (fixing `new A(t)` substitution numbering and `abi_tag` mangling
+  against clang), and `profile_expr` drops the redundant `ctad_word`
+  workaround. No PCH `FORMAT_VERSION` or BMI `IMAGE_VERSION` bump.
+- Dependent functional and braced constructions (`CXXUnresolvedConstructExpr`:
+  `T(a, b)`, `T(a)`, `T()`, `T{a, b}`, pack expansions `T(as...)`, dependent
+  arguments `A(u, b)`, CTAD aggregates, and nested templates; spec/ast.md §5.3,
+  §21.2, WP-3724) now record their opening `(` or `{` in the existing
+  `ColdExprData::trait_rhs_loc` side table
+  (`ExprArena::unresolved_construct_open_loc`) and thread it through
+  substitution (`Sema::act_on_paren_list_cast`, `act_on_value_init_cast`,
+  `keep_unresolved_construct_open`). Instantiated multi-argument parenthesized
+  aggregate `CXXParenListInitExpr` nodes now record `(` in
+  `templates.expr_begin` so `WrittenExtents` / `ExprExtents` yield `(a, b)`
+  instead of `None`, matching direct `A(a, b)` and clang 19/22, and survive PCH
+  snapshots and C++20 module declaration images (`COLD_RHS`) with no format
+  version bump.
+- `UnresolvedLookupExpr` using-shadows stored in `templates.unresolved_found`
+  (spec/ast.md §8.8) are now read as fallback alongside `ovl.ule_found` in
+  `Sema::note_pattern_found`, `Sema::written_var_template`,
+  `Sema::resolve_overload_call`, and `Sema::ule_candidates` (spec/ast.md
+  §18.12.2, WP-3719): qualified dependent calls and template-ids naming a
+  function template or mixed overload set through a namespace
+  using-declaration (`using M::u_ft; ... N::u_ft(t)`, `N::u_ov(t)`,
+  `N::u_ft<T>(v)`, `N::u_ft<int>(t)`) now preserve the `UsingShadow` in
+  both `FoundDecl::found` (`def=... found=`) and resolved `DeclRefExpr` /
+  `SpecRef` `found=` entries.
+- Definition found sets and ADL marking on dependent call/operator pattern
+  nodes (`spec/ast.md` §18.12.4.1, WP-3717):
+  - `Sema::note_pattern_found` (and `Sema::written_var_template`) now fall
+    back to `Ast::unresolved_shadow` when `ovl.ule_found` has no entry, so
+    function template overload sets found through `using`-declarations
+    preserve their `found=` using-shadows in the definition found set.
+  - `Sema::act_on_template_id_call_name` and `Sema::dependent_call` now
+    check `Sema::decls_allow_adl` (`[basic.lookup.argdep]/1`), suppressing
+    ADL on unqualified class-member function template-id calls and
+    block-scope function declarations called with dependent arguments.
+  - `parse_requires_clause` / `parse_constraint_and` now build constraint
+    conjunction (`&&`) and disjunction (`||`) via
+    `Sema::act_on_constraint_binary` (`[temp.constr.op]/1`), without
+    recording `dependent_oper_candidates` on non-overloadable constraint
+    operators.
+  - `Sema::note_dependent_oper` (`spec/ast.md` §8.5) now checks
+    `Sema::could_overload_operand` (shared with `written_refs_oper.rs`
+    §18.13.6) and skips recording `templates.oper_lookups` when no operand
+    can instantiate to a class or enumeration type (`T * != T *`,
+    `T * += int`, folds over `int`/`bool`), saving 490 `oper_lookup`
+    entries (4,931 B live / 147,456 B reserved) on `<bits/stdc++.h>` at
+    `-std=c++2c` and eliminating non-overloadable dependent operators from
+    the §18.12.4.1 node-to-set join.
 - Dependent range-based `for` statements and dependent `co_await`/`co_yield`
   expressions now unconditionally capture their definition-context ordinary
   operator lookup sets (`OperLookups::by_stmt` for `!=`/`==`/`++`/`*` on
@@ -1628,6 +1867,35 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   declaration images (also allowing `Payload::Indirect` class using-shadows and
   member `VarTemplate` `Payload::Member` targets in `bmi_image`, with no
   snapshot or image format version change).
+- Redeclared class and variable template partial specializations now retain
+  each redeclaration as its own `DeclId` in the redeclaration chain with its
+  own `PartialSpecInfo` (`params`, `args`, `canonical`) and
+  `TemplateTables::args_as_written`, while `TemplateTables::partials_of`
+  updates the entity's slot in place to the most recent declaration's row
+  (spec/ast.md §8.3, spec/sema-templates.md §4.4, WP-3740). Partial
+  specialization matching, partial ordering, and constraint satisfaction now
+  use the most recent declaration's template head and associated constraints
+  at the point of the match (following clang 19/22 when lookup sees a
+  different overload set between a forward declaration and its definition or
+  later redeclaration, while preserving clang's in-class member partial
+  specialization behavior for class templates and libstdc++ 14
+  `std::iterator_traits<_Tp*>`). Carried through PCH snapshots
+  (`FORMAT_VERSION` 198, removing `TemplState::partial_def_loc` and
+  `partial_def_head`) and C++20 module declaration images (`IMAGE_VERSION`
+  110, each redeclaration carried directly in `ClassSpecs` with `prev` and
+  its own head constraints).
+- Speculative constant folding (`Oven::try_fold`, `fold_rvalue`,
+  `fold_manifest`, spec/oven.md "Evaluation entry points", WP-3741) no longer
+  panics when a tooling client folds arbitrary expressions on a finished `Ast`
+  whose `SemaBridge::ensure_layout` does not compute layouts on demand:
+  missing-layout (`TyKind::Opaque` or array thereof) roots, class/array/vector
+  prvalues, member accesses, `sizeof`/`alignof`/`__datasizeof`, derived-to-base
+  casts, member pointers (`&C::m`), `<=>` category objects,
+  `std::initializer_list`, `ArrayInitLoopExpr`, `new`, ctor-initializers, and
+  standalone `CXXInheritedCtorInitExpr` all decline cleanly (`None`) instead
+  of hitting `unreachable!` or returning bogus zero sizes/offsets. Class
+  prvalues whose layouts are available continue to initialize in memory and
+  freeze to a record `ConstValueId`.
 - Argument-dependent lookup (`Sema::assoc_class`, `AssocSet`,
   spec/sema-overload.md §2.2, WP-3730): presence in `AssocSet::classes` is now
   tracked separately from `expanded` (direct enclosing class and own

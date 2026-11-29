@@ -202,13 +202,31 @@ on one side only is `-Wimplicit-exception-spec-mismatch` (WP-1656,
 `class.friend/friend-redecl-exception-spec.cpp`, also ordinary members
 and member templates through the function redeclaration check). GCC
 does not check friends. A friend redeclaration is not what lookup in
-the member's class finds ([class.friend]/7): a later friend or
-out-of-line declaration of the member is compared to the latest
-non-friend declaration (`skip_friend_redecls` in `member_redecl_prev`),
-whose location "previous declaration is here" names and whose
-specification "is missing exception specification" spells; a friend's
-specification matches the member's, so the verdict is the same (WP-1665,
-`class.friend/friend-member-redecl-previous-is-member.cpp`). After a missing specification, as in clang, the
+the member's class finds ([class.friend]/7): a friend declaration
+(`FriendKind::Declared` — any qualified friend, matched or failed, or an
+unqualified friend redeclaring an already-visible declaration) does not
+declare the member nor alter the lookup table or visible redeclaration
+chain of the member's class or namespace (`AstBuilder::add` does not
+enter it in lookup, `AstBuilder::latest_of` and `template_decl` skip it
+when computing the replaced entry, and `visible_to_ordinary` matches by
+first declaration; WP-3709, WP-3752). A later friend, explicit
+specialization, explicit instantiation, or out-of-line declaration of a
+member of a class template specialization therefore still matches the
+member itself (`member_of_spec_candidate` and `most_constrained_member_match`
+inspect `member_spec_info(ast.first(c))`, and `skip_friend_redecls` skips
+friend redeclarations for both `member_redecl_prev` and
+`note_previous_template_specialization`), whose location "previous
+declaration is here" names and whose specification "is missing exception
+specification" spells; a friend's specification matches the member's, so
+the verdict is the same (WP-1665,
+`class.friend/friend-member-redecl-previous-is-member.cpp`,
+`class.friend/failed-qualified-friend-not-in-lookup.cpp`,
+`class.friend/friend-redecl-multiple-visible-run.cpp`,
+`class.friend/unqualified-friend-redecl-lookup-run.cpp`,
+`class.friend/unqualified-friend-redecl-nodiscard.cpp`,
+`temp.expl.spec/member-after-friend-run.cpp`,
+`temp.expl.spec/member-after-friend-access.cpp`,
+`temp.expl.spec/member-explicit-inst-after-friend.cpp`). After a missing specification, as in clang, the
 `constexpr` agreement is not checked; after a mismatch it is. Its
 `constexpr` or `consteval` specifier must be the member's, an implicitly
 constexpr one counting as declared so: clang's "non-constexpr declaration
@@ -266,7 +284,14 @@ qualifier's member with that type is befriended, and no match is the
 out-of-line no-match error then (WP-1495;
 `temp.friend/dependent-qualifier-friend-function*.cpp`). Tests:
 `class.friend/friend-special-member*.cpp`,
-`class.friend/friend-no-match-candidate-notes.cpp`.
+`class.friend/friend-no-match-candidate-notes.cpp`,
+`class.friend/failed-qualified-friend-not-in-lookup.cpp`,
+`class.friend/friend-redecl-multiple-visible-run.cpp`,
+`class.friend/unqualified-friend-redecl-lookup-run.cpp`,
+`class.friend/unqualified-friend-redecl-nodiscard.cpp`,
+`temp.expl.spec/member-after-friend-run.cpp`,
+`temp.expl.spec/member-after-friend-access.cpp`,
+`temp.expl.spec/member-explicit-inst-after-friend.cpp`.
 
 Friend functions of a local class ([class.friend]/11, WP-280, WP-290;
 `local_friend.rs`): an unqualified friend function must redeclare a function
@@ -401,10 +426,30 @@ VTraits<V>; ... typename VTraits<V>::lane_type ... };` instantiates
 `VTraits<V>` with the friendship in force (WP-803; tests/conformance/
 temp.friend/specialization-instantiated-in-befriending-class-run.cpp).
 `template<class U> friend class X;` redeclares the class template `X` of
-the innermost enclosing namespace, else one that ordinary lookup finds in
-a namespace nested in it (an unnamed namespace's), in that namespace
-(clang `CheckClassTemplate`; WP-803, tests/conformance/temp.friend/
-class-template-in-unnamed-namespace-run.cpp).
+the innermost enclosing namespace, else one that ordinary lookup (or a
+using-declarator of that namespace) finds in a namespace nested in it
+(an unnamed, inline, or child namespace's), in that namespace (clang
+`CheckClassTemplate`; WP-803, tests/conformance/temp.friend/
+class-template-in-unnamed-namespace-run.cpp). Otherwise, its target
+scope is the innermost enclosing namespace ([temp.friend]/1,
+[dcl.meaning.general]/3.5), where declaring a new class template `X`
+conflicts with any using-declarator of the same name in that namespace
+whose target lies outside it ([namespace.udecl]/11,
+[basic.scope.scope]/4, /6 — a class template is not exempted by
+[basic.scope.scope]/4.2, so any target kind conflicts): kiln diagnoses
+`declaration conflicts with target of using declaration already in
+scope` at the class-key with `target of using declaration` and `using
+declaration` notes (matching clang 19 and 22; GCC 14 and 16 accept when
+the target is a class template) and recovers without declaring a new
+template in the namespace's lookup or recording a friend
+(`act_on_friend_class_template`, `declare_friend_type`; WP-3761).
+By contrast, non-template `friend struct X;` finds and befriends a
+class named by a using-declarator in that namespace
+([basic.lookup.elab]/2, [class.friend]/11, [dcl.type.elab]/4), and
+qualified `template<class U> friend struct M::X;` targets `M` directly
+([dcl.meaning.general]/2.2). Tests:
+`tests/conformance/namespace.udecl/friend-class-template-using-conflict.cpp`,
+`tests/conformance/namespace.udecl/friend-class-template-using-ok-run.cpp`.
 
 A class first declared inside a template by an elaborated-type-specifier
 that is a plain reference (a parameter or template-argument type `struct P*`,

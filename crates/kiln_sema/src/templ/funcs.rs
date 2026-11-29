@@ -308,6 +308,12 @@ impl Sema<'_, '_> {
         let trapped = self.sfinae_errors();
         let access = self.friend_template_access_ctx(spec);
         let first = self.ast.decls.len();
+        // The names its explicit-specifier resolves are the specialization's
+        // (spec/ast.md §18.9.2), though the SFINAE frame says the template.
+        let depth = self.inst.stack.len() as u32;
+        let wkey = self
+            .records_written_refs()
+            .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let mut sub = Substituter::new(s, &margs);
@@ -315,6 +321,9 @@ impl Sema<'_, '_> {
             sub.map_contexts(&pairs);
             sub.function_spec_explicit(pattern, spec)
         });
+        if let Some(prev) = wkey {
+            self.ast.written_refs.set_spec_key(prev);
+        }
         let captured = self.sfinae_errors() > trapped;
         if r.is_err() || captured {
             self.invalidate_as(spec, SubstFailedKind::ExplicitSpecifier);
@@ -1226,7 +1235,7 @@ impl Sema<'_, '_> {
             ) => return,
             (SpecKind::ExplicitSpecialization, false) => {
                 // [temp.explicit]/8 (clang: no effect, a warning).
-                let def = self.ast.latest(s);
+                let def = self.skip_friend_redecls(self.ast.latest(s));
                 let note =
                     self.diag(DiagId::note_previous_template_specialization, self.loc_of(def));
                 let e = self
@@ -1340,7 +1349,7 @@ impl Sema<'_, '_> {
         let mut close = None;
         for &c in &cands {
             if self.kind_of(c).payload() != kiln_ast::decl::PayloadClass::Function
-                || self.ast.member_spec_info(c).is_none()
+                || self.ast.member_spec_info(self.ast.first(c)).is_none()
             {
                 continue;
             }
@@ -1465,7 +1474,7 @@ impl Sema<'_, '_> {
     ) -> DeclId {
         let same = |s: &mut Self, c: DeclId| {
             s.kind_of(c).payload() == kiln_ast::decl::PayloadClass::Function
-                && s.ast.member_spec_info(c).is_some()
+                && s.ast.member_spec_info(s.ast.first(c)).is_some()
                 && s.declared_fn_type(c).is_some_and(|p| s.ast.types.same_type(p, ty))
         };
         let firsts = |s: &Self, c: DeclId| s.ast.first(c);
@@ -1813,7 +1822,7 @@ impl Sema<'_, '_> {
                 true,
             ) => return,
             (SpecKind::ExplicitSpecialization, false) => {
-                let def = self.ast.latest(m);
+                let def = self.skip_friend_redecls(self.ast.latest(m));
                 let note =
                     self.diag(DiagId::note_previous_template_specialization, self.loc_of(def));
                 let e = self

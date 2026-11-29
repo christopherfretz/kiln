@@ -1021,7 +1021,7 @@ impl Sema<'_, '_> {
             if let Some(id) = ord {
                 let _ = self.ast.templates.oper_lookups.set(expr, id);
             } else {
-                self.note_dependent_oper(expr, Some(OO::Coawait));
+                self.note_dependent_oper(expr, Some(OO::Coawait), &[e]);
             }
             return expr;
         };
@@ -1063,7 +1063,7 @@ impl Sema<'_, '_> {
             if let Some(id) = ord {
                 let _ = self.ast.templates.oper_lookups.set(expr, id);
             } else {
-                self.note_dependent_oper(expr, Some(OO::Coawait));
+                self.note_dependent_oper(expr, Some(OO::Coawait), &[e]);
             }
             return expr;
         };

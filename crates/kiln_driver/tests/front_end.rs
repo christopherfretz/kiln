@@ -1128,6 +1128,21 @@ fn preprocessing_record() {
     .unwrap();
     assert_eq!(r.errors, 0);
     assert_eq!(r.value.unwrap(), ["SQ", "SQ", "TWO", "TWO"]);
+
+    // WP-3729: `FrontEndOptions::pp_record_scope = Structure` keeps conditionals
+    // and inclusions while recording no macro definitions or expansions.
+    let mut st = quiet();
+    st.pp_record = true;
+    st.pp_record_scope = kiln_pp::PpRecordScope::Structure;
+    let r = run_front_end("kiln++", &cl, st, |fe| {
+        let rec = fe.pp.record().expect("a record with pp_record on");
+        assert_eq!(rec.scope(), kiln_pp::PpRecordScope::Structure);
+        assert!(rec.is_complete());
+        (rec.defs().len(), rec.exps().len())
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+    assert_eq!(r.value.unwrap(), (0, 0));
 }
 
 /// WP-2320: `FrontEndOptions::written_refs` records the written-reference
@@ -2282,4 +2297,328 @@ fn dependent_bit_int_and_typeof_unqual_bmi_round_trip() {
         mod_res.value,
         Some(("_BitInt(N + 1)".to_owned(), "unsigned _BitInt(M + 2)".to_owned()))
     );
+}
+
+/// Collects every `(ExprKind, Option<written text>)` in `fn_decl`'s body.
+fn body_extent_texts(
+    fe: &FrontEnd<'_, '_>,
+    fn_decl: DeclId,
+) -> Vec<(kiln_ast::expr::ExprKind, Option<String>)> {
+    use kiln_ast::stmt::StmtKind;
+    use kiln_ast::{ExprId, StmtId};
+    use kiln_lex::LexOptions;
+    use kiln_parse::ExprExtents;
+
+    let body = fe.ast.decls.function(fn_decl).and_then(|f| f.body).expect("body");
+    let extents =
+        ExprExtents::new(fe.ast, fe.sm, fe.interner, LexOptions::new(fe.parse_options.std));
+    let mut out = Vec::new();
+    let mut expr_stack: Vec<ExprId> = Vec::new();
+    let mut stmt_stack: Vec<StmtId> = vec![body];
+    let mut kids = Vec::new();
+    while let Some(s) = stmt_stack.pop() {
+        match fe.ast.stmts.get(s).kind() {
+            StmtKind::CompoundStmt => {
+                stmt_stack.extend(fe.ast.lists.iter::<StmtId>(fe.ast.stmts.compound_body(s)));
+            }
+            StmtKind::ReturnStmt => {
+                if let Some(e) = fe.ast.stmts.return_value(s) {
+                    expr_stack.push(e);
+                }
+            }
+            StmtKind::ExprStmt => expr_stack.push(fe.ast.stmts.expr_stmt_expr(s)),
+            other => panic!("unexpected stmt kind in test body: {other:?}"),
+        }
+    }
+    while let Some(e) = expr_stack.pop() {
+        let txt = extents
+            .written_range(e)
+            .map(|(f, b, end)| fe.sm.text(f)[b as usize..end as usize].to_owned());
+        out.push((fe.ast.exprs.get(e).kind(), txt));
+        kids.clear();
+        fe.ast.exprs.children_into(e, &fe.ast.lists, &mut kids);
+        expr_stack.extend_from_slice(&kids);
+    }
+    out
+}
+
+/// WP-3724: a dependent `T(a, b)` imported from a C++20 module declaration
+/// image keeps its `(` so its instantiated aggregate `CXXParenListInitExpr`
+/// has extent `"(a, b)"`.
+#[test]
+fn dependent_construct_paren_extent_bmi_round_trip() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+
+    let s = Scratch::new("dep-construct-bmi");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+
+    let mod_src = s.write(
+        "m.cppm",
+        b"export module m;\n\
+          export struct A { int x, y; };\n\
+          export template <class T> T make(int a, int b) { return T(a, b); }\n",
+    );
+    let pcm = s.path("m.pcm");
+    let build_mod = Command::new(&kilnpp)
+        .args([
+            "-v",
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            &mod_src,
+            "-o",
+            &pcm,
+        ])
+        .output()
+        .expect("build pcm");
+    let build_mod_err = String::from_utf8_lossy(&build_mod.stderr);
+    assert!(build_mod.status.success(), "pcm build failed: {build_mod_err}");
+    assert!(
+        build_mod_err.contains("with a declaration image of "),
+        "no declaration image written: {build_mod_err}"
+    );
+
+    let use_mod = s.write(
+        "use_mod.cpp",
+        b"import m;\n\
+          int main() { return make<A>(1, 2).y - 2; }\n",
+    );
+    let mod_flag = format!("-fmodule-file=m={pcm}");
+    let import_mod = Command::new(&kilnpp)
+        .args(["-v", "-std=c++20", "-fkiln-bmi-image", &mod_flag, "-fsyntax-only", &use_mod])
+        .output()
+        .expect("import pcm");
+    let import_mod_err = String::from_utf8_lossy(&import_mod.stderr);
+    assert!(import_mod.status.success(), "pcm import failed: {import_mod_err}");
+    assert!(
+        import_mod_err.contains("imported 'm' from its declaration image"),
+        "did not import from declaration image: {import_mod_err}"
+    );
+
+    let res = run_front_end(
+        "kiln++",
+        &argv(&["-std=c++20", "-fkiln-bmi-image", &mod_flag, "-fsyntax-only", &use_mod]),
+        quiet(),
+        |fe| {
+            let tmpl = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    fe.ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                        && fe
+                            .ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|sym| fe.ast.symbols().as_str(sym) == "make")
+                })
+                .expect("imported make template");
+            let spec = fe.ast.templates.specs_of(tmpl)[0];
+            body_extent_texts(fe, spec)
+        },
+    )
+    .unwrap();
+    assert_eq!(res.errors, 0, "{:?}", res.first_error);
+    let nodes = res.value.expect("spec nodes");
+    assert!(
+        nodes
+            .iter()
+            .any(|(k, t)| *k == ExprKind::CXXFunctionalCastExpr && t.as_deref() == Some("T(a, b)")),
+        "missing CXXFunctionalCastExpr `T(a, b)` in {nodes:?}"
+    );
+    assert!(
+        nodes
+            .iter()
+            .any(|(k, t)| *k == ExprKind::CXXParenListInitExpr && t.as_deref() == Some("(a, b)")),
+        "missing CXXParenListInitExpr `(a, b)` in {nodes:?}"
+    );
+}
+
+/// WP-3716: concatenated string literal token locations survive PCH snapshots
+/// (`-fkiln-pch-snapshot=check` compares restored vs replayed state and
+/// `-fkiln-memory-report` confirms `cold.string_token_locs` entries survive).
+#[test]
+fn string_token_locs_pch_round_trip() {
+    let s = Scratch::new("string-tok-locs-pch");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+
+    let hdr = s.write(
+        "h.h",
+        b"#define MID \"mid\"\n\
+          inline const char *one() { return \"solo\"; }\n\
+          inline const char *three() { return \"p1\" \"p2\" \"p3\"; }\n\
+          inline const char *with_macro() { return \"a\" MID \"b\"; }\n\
+          static_assert(true, \"sa1\" \"sa2\");\n",
+    );
+    let pch = s.path("h.pch");
+    let build = Command::new(&kilnpp)
+        .args(["-std=c++23", "-x", "c++-header", &hdr, "-o", &pch])
+        .output()
+        .expect("build pch");
+    assert!(build.status.success(), "pch build failed: {}", String::from_utf8_lossy(&build.stderr));
+
+    let use_pch = s.write(
+        "use.cpp",
+        b"const char *u1 = one();\n\
+          const char *u2 = three();\n\
+          const char *u3 = with_macro();\n",
+    );
+    let check_pch = Command::new(&kilnpp)
+        .args([
+            "-std=c++23",
+            "-fkiln-pch-snapshot=check",
+            "-include-pch",
+            &pch,
+            "-fsyntax-only",
+            &use_pch,
+        ])
+        .env("KILN_SNAP_TIMING", "1")
+        .output()
+        .expect("check pch");
+    let check_err = String::from_utf8_lossy(&check_pch.stderr);
+    assert!(check_pch.status.success(), "pch check failed: {check_err}");
+    assert!(
+        check_err.contains("snapshot-timing: restore"),
+        "pch snapshot was not restored: {check_err}"
+    );
+
+    let mem_pch = Command::new(&kilnpp)
+        .args([
+            "-std=c++23",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-memory-report",
+            "-include-pch",
+            &pch,
+            "-fsyntax-only",
+            &use_pch,
+        ])
+        .env("KILN_SNAP_TIMING", "1")
+        .output()
+        .expect("load pch with memory report");
+    let mem_err = String::from_utf8_lossy(&mem_pch.stderr);
+    assert!(mem_pch.status.success(), "pch load failed: {mem_err}");
+    assert!(
+        mem_err.contains("snapshot-timing: restore"),
+        "pch snapshot was not restored on load: {mem_err}"
+    );
+    assert!(
+        mem_err.contains("memory: exprs.cold.string_token_locs count=3 "),
+        "restored PCH should keep 3 concatenated string entries (three, with_macro, static_assert):\n{mem_err}"
+    );
+}
+
+/// WP-3716: concatenated string literal token locations survive C++20 module
+/// declaration images (`COLD_STR_TOKS`, `IMAGE_VERSION` 111).
+#[test]
+fn string_token_locs_module_image_round_trip() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::ids::ExprId;
+    let s = Scratch::new("string-tok-locs-bmi");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+
+    let mod_src = s.write(
+        "m.cppm",
+        b"export module m;\n\
+          #define MID \"mid\"\n\
+          export inline const char *m_one() { return \"solo\"; }\n\
+          export inline const char *m_three() { return \"m1\" \"m2\" \"m3\"; }\n\
+          export inline const char *m_lines() {\n\
+          \x20\x20return \"l1\"\n\
+          \x20\x20\x20\x20\"l2\";\n\
+          }\n\
+          export inline const char *m_macro() { return \"x\" MID \"y\"; }\n",
+    );
+    let pcm = s.path("m.pcm");
+    let build_mod = Command::new(&kilnpp)
+        .args([
+            "-v",
+            "-std=c++23",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            &mod_src,
+            "-o",
+            &pcm,
+        ])
+        .output()
+        .expect("build pcm");
+    let build_err = String::from_utf8_lossy(&build_mod.stderr);
+    assert!(build_mod.status.success(), "pcm build failed: {build_err}");
+    assert!(
+        build_err.contains("with a declaration image of "),
+        "no declaration image written: {build_err}"
+    );
+
+    let use_mod = s.write(
+        "use.cpp",
+        b"import m;\n\
+          const char *a = m_one();\n\
+          const char *b = m_three();\n\
+          const char *c = m_lines();\n\
+          const char *d = m_macro();\n",
+    );
+    let mod_flag = format!("-fmodule-file=m={pcm}");
+    let import_mod = Command::new(&kilnpp)
+        .args(["-v", "-std=c++23", "-fkiln-bmi-image", &mod_flag, "-fsyntax-only", &use_mod])
+        .output()
+        .expect("import pcm");
+    let import_err = String::from_utf8_lossy(&import_mod.stderr);
+    assert!(import_mod.status.success(), "pcm import failed: {import_err}");
+    assert!(
+        import_err.contains("imported 'm' from its declaration image"),
+        "did not import from declaration image: {import_err}"
+    );
+
+    let res = run_front_end(
+        "kiln++",
+        &argv(&["-std=c++23", "-fkiln-bmi-image", &mod_flag, "-fsyntax-only", &use_mod]),
+        quiet(),
+        |fe| {
+            let find = |want: &str| {
+                (1..=fe.ast.exprs.len())
+                    .map(|i| ExprId::new(i as u32))
+                    .find(|&e| {
+                        fe.ast.exprs.get(e).kind() == ExprKind::StringLiteral
+                            && fe.ast.strings.get(fe.ast.exprs.string_lit(e)).1 == want.as_bytes()
+                    })
+                    .unwrap_or_else(|| panic!("missing StringLiteral {want:?}"))
+            };
+            let lc = |l: kiln_source::Loc| {
+                let x = fe.sm.line_col(l).expect("file loc");
+                (x.line, x.col)
+            };
+
+            let e_solo = find("solo");
+            assert_eq!(fe.ast.string_token_count(e_solo), 1);
+            assert!(fe.ast.exprs.cold.string_token_locs.get(e_solo).is_none());
+
+            let e_three = find("m1m2m3");
+            assert_eq!(fe.ast.string_token_count(e_three), 3);
+            let l_three: Vec<_> = fe.ast.string_token_locs(e_three).map(lc).collect();
+            assert_eq!(l_three, vec![(4, 46), (4, 51), (4, 56)]);
+
+            let e_lines = find("l1l2");
+            assert_eq!(fe.ast.string_token_count(e_lines), 2);
+            let l_lines: Vec<_> = fe.ast.string_token_locs(e_lines).map(lc).collect();
+            assert_eq!(l_lines, vec![(6, 10), (7, 5)]);
+
+            let e_macro = find("xmidy");
+            assert_eq!(fe.ast.string_token_count(e_macro), 3);
+            let l_macro: Vec<_> = fe.ast.string_token_locs(e_macro).collect();
+            assert_eq!(lc(l_macro[0]), (9, 46));
+            assert!(fe.sm.is_macro_loc(l_macro[1]));
+            assert_eq!(lc(fe.sm.spelling_loc(l_macro[1])), (2, 13));
+            assert_eq!(lc(fe.sm.expansion_loc(l_macro[1])), (9, 50));
+            assert_eq!(lc(l_macro[2]), (9, 54));
+            true
+        },
+    )
+    .unwrap();
+    assert_eq!((res.errors, res.value), (0, Some(true)));
 }

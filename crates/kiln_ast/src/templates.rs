@@ -257,14 +257,18 @@ impl ArgShape {
     }
 }
 
-/// A class template partial specialization ([temp.spec.partial],
-/// sema-templates.md §4.1): a `CXXRecord` with a
-/// [`TemplLinkKind::PartialSpecialization`] link to this record. It has
-/// no template decl of its own (as clang: `getDescribedClassTemplate` is
-/// null), so [`Ast::described_template`] is `None` for it.
+/// A class or variable template partial specialization ([temp.spec.partial],
+/// sema-templates.md §4.1): a `CXXRecord` or `Var` with a
+/// [`TemplLinkKind::PartialSpecialization`] link to this record. Each
+/// redeclaration has its own `PartialSpecInfo` holding that declaration's
+/// template parameter list and converted arguments (as clang's per-decl
+/// `getTemplateParameters()`, WP-3740); [`TemplateTables::partials_of`]
+/// holds the most recent declaration's row. It has no template decl of its
+/// own (as clang: `getDescribedClassTemplate` is null), so
+/// [`Ast::described_template`] is `None` for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
 pub struct PartialSpecInfo {
-    /// The partial specialization's record (its first declaration).
+    /// This partial specialization declaration.
     pub partial: DeclId,
     /// The primary template (its first decl).
     pub template: DeclId,
@@ -1792,7 +1796,19 @@ impl AstBuilder<'_> {
         // is dependent only inside an outer template.
         let depth = self.ast.templates.dependent_depth;
         self.ast.templates.dependent_depth = depth.saturating_sub(1);
-        let d2 = self.add(h, kind, None, Payload::None(i), prev);
+        let replaces = prev.and_then(|_| {
+            let mut cur = self.ast.prev(pattern);
+            while let Some(p) = cur {
+                if self.ast.decls.get(p).misc().friend() != FriendKind::Declared
+                    && let Some(t) = self.ast.described_template(p)
+                {
+                    return Some(t);
+                }
+                cur = self.ast.prev(p);
+            }
+            prev
+        });
+        let d2 = self.add(h, kind, None, Payload::None(i), replaces);
         self.ast.templates.dependent_depth = depth;
         debug_assert_eq!(d, d2);
         let linked = self.ast.decls.set_templ(pattern, TemplLink::new(TemplLinkKind::Pattern, i));
@@ -1974,16 +1990,78 @@ impl AstBuilder<'_> {
             lambda: None,
             tag,
         });
-        let d2 =
-            self.add_partial(h, tmpl, params, args, canonical, DeclKind::CXXRecord, ty, payload);
+        let d2 = self.add_partial(
+            h,
+            tmpl,
+            params,
+            args,
+            canonical,
+            DeclKind::CXXRecord,
+            ty,
+            payload,
+            None,
+        );
         debug_assert_eq!(d, d2);
         d
+    }
+
+    /// Redeclares class template partial specialization `prev` (row
+    /// `prev_index`) with its own template-head `params`, converted
+    /// arguments `args`, and class-key `tag` (WP-3740): links into
+    /// `prev`'s redeclaration chain, keeps its own [`PartialSpecInfo`],
+    /// and updates `partials_of` in place so matching and ordering use
+    /// the most recent declaration's head.
+    #[allow(clippy::too_many_arguments)]
+    pub fn class_partial_spec_redecl(
+        &mut self,
+        h: DeclHead,
+        template: DeclId,
+        params: TemplateParamListId,
+        args: ArgListId,
+        tag: crate::decl::TagKind,
+        prev: DeclId,
+        prev_index: u32,
+    ) -> DeclId {
+        let tmpl = self.ast.first(template);
+        let canonical = self.ast.types.canonical_args(args);
+        let i = self.ast.templates.partials.len() as u32;
+        let first = self.ast.first(prev);
+        let ty = self
+            .ast
+            .decls
+            .get(first)
+            .ty()
+            .unwrap_or_else(|| QualType::unqual(self.ast.types.record_type(first)));
+        let redecl = self.redecl_link(Some(prev));
+        let payload = Payload::Record(crate::decl::RecordData {
+            redecl,
+            members: Members::default(),
+            bases: ListId::EMPTY,
+            defn: crate::decl::DefinitionBits::empty(),
+            templ: TemplLink::new(TemplLinkKind::PartialSpecialization, i),
+            lambda: None,
+            tag,
+        });
+        self.add_partial(
+            h,
+            tmpl,
+            params,
+            args,
+            canonical,
+            DeclKind::CXXRecord,
+            ty,
+            payload,
+            Some(prev_index),
+        )
     }
 
     /// Pushes partial specialization decl `payload` (whose
     /// [`TemplLinkKind::PartialSpecialization`] link is the next
     /// [`PartialSpecInfo`]), appends it to its lexical member list, and
-    /// registers it with the matching prefilter shapes (§4.4).
+    /// registers it with the matching prefilter shapes (§4.4). When
+    /// `prev_index` is `Some(old)`, replaces `old` in place in
+    /// `partials_of` (and `partial_map`) so matching sees the most recent
+    /// declaration's head while preserving declaration order.
     #[allow(clippy::too_many_arguments)]
     fn add_partial(
         &mut self,
@@ -1995,6 +2073,7 @@ impl AstBuilder<'_> {
         kind: DeclKind,
         ty: QualType,
         payload: Payload,
+        prev_index: Option<u32>,
     ) -> DeclId {
         let i = self.ast.templates.partials.len() as u32;
         let lexical = h.lexical.unwrap_or(h.ctx);
@@ -2031,8 +2110,24 @@ impl AstBuilder<'_> {
             shapes: first,
             shapes_len: len,
         });
-        self.ast.templates.partials_of.entry(tmpl).or_default().push(i);
-        let _ = self.ast.templates.partial_map.insert((tmpl, canonical), i);
+        if let Some(old) = prev_index {
+            let list = self.ast.templates.partials_of.entry(tmpl).or_default();
+            if let Some(slot) = list.iter_mut().find(|&&mut x| x == old) {
+                *slot = i;
+            } else {
+                list.push(i);
+            }
+            match self.ast.templates.partial_map.get_mut(&(tmpl, canonical)) {
+                Some(slot) if *slot == old => *slot = i,
+                Some(_) => {}
+                None => {
+                    let _ = self.ast.templates.partial_map.insert((tmpl, canonical), i);
+                }
+            }
+        } else {
+            self.ast.templates.partials_of.entry(tmpl).or_default().push(i);
+            let _ = self.ast.templates.partial_map.insert((tmpl, canonical), i);
+        }
         d
     }
 
@@ -2214,7 +2309,47 @@ impl AstBuilder<'_> {
             eval: crate::decl::VarEval::default(),
             templ: TemplLink::new(TemplLinkKind::PartialSpecialization, i),
         });
-        self.add_partial(h, tmpl, params, args, canonical, DeclKind::Var, ty, payload)
+        self.add_partial(h, tmpl, params, args, canonical, DeclKind::Var, ty, payload, None)
+    }
+
+    /// Redeclares variable template partial specialization `prev` (row
+    /// `prev_index`) with its own template-head `params`, converted
+    /// arguments `args`, type `ty`, and specifiers `spec` (WP-3740),
+    /// otherwise as [`AstBuilder::class_partial_spec_redecl`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn var_partial_spec_redecl(
+        &mut self,
+        h: DeclHead,
+        template: DeclId,
+        params: TemplateParamListId,
+        args: ArgListId,
+        ty: QualType,
+        spec: crate::decl::VarSpec,
+        prev: DeclId,
+        prev_index: u32,
+    ) -> DeclId {
+        let tmpl = self.ast.first(template);
+        let canonical = self.ast.types.canonical_args(args);
+        let i = self.ast.templates.partials.len() as u32;
+        let redecl = self.redecl_link(Some(prev));
+        let payload = Payload::Var(crate::decl::VarData {
+            redecl,
+            init: None,
+            spec,
+            eval: crate::decl::VarEval::default(),
+            templ: TemplLink::new(TemplLinkKind::PartialSpecialization, i),
+        });
+        self.add_partial(
+            h,
+            tmpl,
+            params,
+            args,
+            canonical,
+            DeclKind::Var,
+            ty,
+            payload,
+            Some(prev_index),
+        )
     }
 
     /// Appends implicit variable template specialization `spec`,
@@ -2486,7 +2621,8 @@ impl AstBuilder<'_> {
 
     /// `T(args)` / `T{args}` with a dependent `T` or a type-dependent
     /// argument ([expr.type.conv]): `CXXUnresolvedConstructExpr`; `list`
-    /// for the braced form. It is type-dependent only when `T` is
+    /// for the braced form, `open` is the opening `(` or `{`, `rparen`
+    /// is the closing `)` or `}`. It is type-dependent only when `T` is
     /// ([temp.dep.expr]/3: `int(t)` has type `int`); a type-dependent
     /// argument makes it value-dependent (clang `computeDependence`).
     pub fn unresolved_construct(
@@ -2495,6 +2631,7 @@ impl AstBuilder<'_> {
         args: &[ExprId],
         list: bool,
         loc: Loc,
+        open: Loc,
         rparen: Loc,
     ) -> ExprId {
         // [temp.dep.expr]/3: with a placeholder for a deduced type
@@ -2538,6 +2675,9 @@ impl AstBuilder<'_> {
         );
         if node_ty != ty {
             let _ = self.ast.exprs.cold.cast_written.insert(e, ty);
+        }
+        if open.is_valid() {
+            let _ = self.ast.exprs.cold.trait_rhs_loc.insert(e, open);
         }
         let _ = self.ast.exprs.cold.end_loc.insert(e, rparen);
         e

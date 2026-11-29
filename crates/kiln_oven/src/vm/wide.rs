@@ -209,6 +209,16 @@ impl Oven {
                 let neg = signed && bi::is_neg(&v);
                 let mag = if neg { bi::neg(&v) } else { v };
                 let rm = softfloat::Rm::from_code(x >> 4);
+                if x & (1 << 7) != 0 {
+                    let (r, ok) = softfloat::from_limbs_rm_exact(float_of(x), neg, &mag, rm);
+                    if !ok {
+                        if !self.fp_in_const_ctx() {
+                            return Err(Fault::Invalid);
+                        }
+                        self.run.impure += 1;
+                    }
+                    return Ok(Some(r));
+                }
                 return Ok(Some(softfloat::from_limbs_rm(float_of(x), neg, &mag, rm)));
             }
             wide::FROM_FLOAT => {

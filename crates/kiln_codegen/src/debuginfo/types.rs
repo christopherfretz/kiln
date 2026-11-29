@@ -169,9 +169,13 @@ impl<'a> Cg<'a> {
                 | TypeView::TypeOf { underlying: Some(i), .. }
                 | TypeView::UnaryTransform { result: Some(i), .. }
                 | TypeView::Auto { deduced: Some(i), .. }
-                | TypeView::DeducedTemplateSpecialization { deduced: Some(i), .. }
                 | TypeView::PackIndexing { selected: Some(i), .. }
                 | TypeView::Splice { designated: Some(i), .. } => i,
+                TypeView::DeducedTemplateSpecialization { deduced: Some(i), .. }
+                    if i != QualType::DEPENDENT =>
+                {
+                    i
+                }
                 TypeView::InjectedClassName { injected, .. } => ty.canonical(injected),
                 TypeView::SubstTemplateTypeParm { replacement, .. } => ty.canonical(replacement),
                 _ => break,

@@ -446,7 +446,7 @@
 104:59-104:60  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
 104:59-104:60  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 105:15-105:16  type  'T' -> T@86:17 in=NBD::f@96:7
-105:12-105:14  expr  'mt' -> (dependent) in=NBD::f@96:7 def=1+adl
+105:12-105:14  expr  'mt' -> (dependent) in=NBD::f@96:7 def=1
 105:12-105:14  expr  'mt' def=NB::mt@82:26 found=NBD::mt@92:13
 105:12-105:14  expr  'mt' -> NB::mt<int>@82:26 found=NBD<int>::mt@92:13 spec=NBD<int>::f@96:7
 105:18-105:19  expr  'x' -> x@96:11 in=NBD::f@96:7
