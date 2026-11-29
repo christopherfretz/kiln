@@ -1142,8 +1142,10 @@ groups of one conditional tile it: every byte from its opener's `#` to
 the end of its `#endif` line is in exactly one directive line or one
 group, live and dead rows alike, and nested groups nest, so every
 skipped byte lies in one innermost group. `conds_in(span)` lists the
-rows whose `#` lies in a span (a scan). Non-conditional directives in a
-skipped group are not recorded. When the file ends inside a conditional
+rows whose `#` lies in a span (a scan). Inclusion directives
+(`#include`, `#include_next`, `#import`, `#embed`) in a skipped group
+are recorded in `skipped_inclusions()` (below); every other
+non-conditional directive in a skipped group is not recorded. When the file ends inside a conditional
 (the error `unterminated conditional directive`), each open opener,
 dead ones included, is flagged `UNTERMINATED` and its chain has no
 `#endif`.
@@ -1205,9 +1207,53 @@ they fill:
 | `Imported` | a header-unit import whose macros came from a module file, or from an earlier import of the unit | yes | an instance when kiln replays the module file's copy of the header |
 
 A header-unit import built from source here is `Entered`, its instance
-being the header buffer's own range. An `#include` of an importable
-header is whatever `#include` did with it. `__has_include` is not an
-inclusion.
+being the header buffer's own range. An `Imported` outcome has no
+`Entered` instance (except a replayed module-file copy, as the table
+says), so the header's own inclusions are not rows of this TU. A
+named-module `import m;` is no inclusion and has no row. An `#include`
+of an importable header is whatever `#include` did with it.
+`__has_include` is not an inclusion.
+
+**Skipped inclusions** (`skipped_inclusions()`, `skipped_inclusion(i)`,
+`skipped_inclusions_in(span)`, dense `SkippedIncIx`; stage 2, WP-3728).
+One row per `#include`, `#include_next`, `#import` and `#embed` met
+inside a skipped conditional group, in the order met. A
+`SkippedInclusion` has `kind` (`IncKind`: `Include`, `IncludeNext`,
+`Import` or `Embed`), `hash` (the `#`; the row's key), `end` (the end of
+its logical line, defined as `Conditional::end`; `directive()` is
+`hash..end`), `operand` (the file span of the operand as written; an
+empty span right after the directive name when missing), `written` (the
+spelled operand text), `operand_kind` (`SkippedIncOperandKind`),
+`angled()`, `cond()` (`Option<CondIx>`, the innermost enclosing skipped
+conditional directive whose group holds it) and `parent()`
+(`Option<IncIx>`, the instance holding the directive, `inclusion_of`
+semantics). No macro expansion, header lookup or evaluation takes place;
+the live inclusion table (`incs()`) and its consumers are unchanged.
+
+*Operand rule.* Inside a skipped group, when recording is enabled,
+kiln lexes past an inclusion directive's name with `LexMode::HeaderName`
+and lexer diagnostics suppressed (`quiet_lex`):
+
+- `HeaderName`: the first token is a valid `HeaderName` token with
+  non-empty interior (`len >= 3`, `"..."` or `<...>`). `written` holds
+  the token with its delimiters, `operand` is its file span, and
+  `angled()` returns `Some(true)` for `<...>` or `Some(false)` for
+  `"..."`. (Trailing tokens such as `#embed` parameters are discarded
+  without diagnostics.)
+- `Macro`: the first token is an identifier (`#include HDR`,
+  `#include MAKE(a, b)`). Raw tokens through end-of-directive or EOF are
+  joined into `written` (preserving single inter-token spaces) without
+  expanding macros; `operand` spans from the first token to the last,
+  and `angled()` is `None`.
+- `Malformed`: the line has no operand (`#include` alone), empty
+  delimiters (`""` or `<>`), an unterminated `"` or `<`, or any other
+  leading token. `written` is empty and `angled()` is `None`.
+
+*No diagnostics; zero cost when off.* Because lexing runs under skipped-group
+quiet mode, malformed operands never emit diagnostics and leave the rest
+of the file unchanged. When recording is off, skipped-group scanning
+takes one branch (`self.record.is_some()` is false) and skips the rest
+of the line without extra lexing or allocation.
 
 **Include contexts.** An instance is an `Entered` row (or a replayed
 `Imported` one): one range of the source manager. `inclusion_of(sm,
@@ -1372,7 +1418,9 @@ line per output token at a macro location comes first (an `#embed`'s bytes too, 
 `undef <key> <name> ends <def>|none`, `exp <key> <name> def <def>
 [parent <exp>] end <loc> [flags] [args <a0>...]`, then
 `inc <key> <kind> <written> [macro <exp>] [name <lo>..<hi>] <outcome>
-[file <name>] [dir <n>] [guard <def>] [ctx i<n>]`, `cond <key> <kind>
+[file <name>] [dir <n>] [guard <def>] [ctx i<n>]`,
+`skipped-inc <key> <kind> <written>|- <header-name|macro|malformed>
+operand <lo>..<hi> [cond <cond-key>]`, `cond <key> <kind>
 <outcome> [guard] [unterminated] [open <key>|stray] cond <lo>..<hi>
 [group <lo>..<hi>]`, `once <key>` and `image <key> <module> files
 <name>[ +<n>]` (an import built from its declaration image, its key the
@@ -1389,7 +1437,7 @@ each `cond` line its reads, `read <cond> tested|expanded|left <name>
 <def>|undefined at <loc> [exp <exp>]`, then `reads <cond> partial` when
 cut off. A `def` line's `ended popped` names the pop's key. Instances are numbered `i1`, `i2`, ...
 in row order; the `inc` line that makes one says `ctx i<n>`, and every
-`def`, `undef`, `exp`, `inc`, `cond` and `once` line whose key lies in
+`def`, `undef`, `exp`, `inc`, `skipped-inc`, `cond` and `once` line whose key lies in
 an instance ends with `in i<n>` (none in the main file), as do the
 stage-3 lines. The `in` field
 is translation-unit local: a comparison across two main files drops it
@@ -1417,7 +1465,8 @@ parameter uses, expansions with argument spans, the origin of every
 macro location made while recording, every conditional directive (live
 and dead) with its outcome, ranges, links, guard flag and
 unterminated flag, the `#pragma once` that took effect, every inclusion
-directive with its outcome, and the include context of every location.
+directive with its outcome, every inclusion directive met inside a
+skipped conditional group, and the include context of every location.
 Gaps are never silent:
 `gaps()` (`is_complete()`) has `RESTORED` when a PCH snapshot without
 a record (stage 4) or a preprocessor-state record was installed, or a
@@ -1428,7 +1477,7 @@ record did not see made (stage 4), and
 `LOC_SPACE_EXHAUSTED` when an expansion or an
 inclusion could not get its own locations (two inclusions may then share
 `Loc`s, and `inclusion_of` cannot tell them apart). Under `RESTORED` the
-conditionals, inclusions and `#pragma once` of the restored prefix are
+conditionals, inclusions, skipped inclusions and `#pragma once` of the restored prefix are
 absent too, and a skip (`SkippedGuard`, `SkippedOnce`) may come from a
 guard or once mark of the prefix; so are the prefix's condition
 reads, queries and stack events, and a `Pop` of a name pushed in the
@@ -1465,7 +1514,7 @@ rebuilt, and recording goes on into it. The restored unit's record is
 then the record of the same compile with the header as `-include` in
 place of the PCH, table for table and index for index (definitions and
 their parameters, expansions, arguments, entries, `#undef`s,
-conditionals, inclusions, instances, once marks, made rows, reads,
+conditionals, inclusions, skipped inclusions, instances, once marks, made rows, reads,
 queries, stack events, nesting): the producer reads the same
 predefines and `-include`s in the same order. What differs is the
 `Loc` values (the producer laid the prefix out after an empty main
@@ -1510,6 +1559,7 @@ preamble lexed before the image takes over is recorded as source.
 per definition 32 plus the retained `MacroDef`, per parameter 4, per
 `#undef` 24, and 8 per source-manager macro entry; per conditional
 directive 20, per inclusion directive 72 plus its written name, per
+skipped inclusion 48 plus its written operand text, per
 instance 8 and per `#pragma once` 4 (checked by a unit test in
 `record.rs`). `bytes()` is the total, including the definitions
 only the record keeps alive. Recording off allocates nothing.
@@ -1553,7 +1603,17 @@ latter +16.3 MiB with time within noise. With recording off, a PCH of
 `<bits/stdc++.h>` is byte for byte the one built before stage 4 except
 the format version, the schema hash, the options line's new field and
 the checksum, and the counters of `bench/oven` (29 entries) and
-`bench/frontend` (19) are identical to it.
+`bench/frontend` (19) are identical to it. Measured at WP-3728 (harness
+build, median of 5): `<bits/stdc++.h>` (`-std=c++26`) records 367
+skipped-inclusion rows (24.8 KB: 17.6 KB table + 7.2 KB operands, 0.25%
+of the 9.78 MB `pp.record`); `-fsyntax-only` is 1,116 ms / 89.8 MiB
+recording off vs 1,129 ms / 97.6 MiB (+7.8 MiB) recording on, and `-E`
+is 145.7 ms / 30.4 MiB off vs 150.1 ms / 38.1 MiB (+7.7 MiB) on. On
+`bench/pp/headers.cpp` (`-std=c++26 -stdlib=libc++ -E`, which includes
+all libc++ headers and re-includes a dense skipped-group layer 5,120
+times), skipped inclusions add 820,481 rows (48.2 MB: 39.4 MB table +
+8.8 MB operands); `-E` is 866.7 ms / 105.0 MiB recording off vs
+1,093.7 ms / 331.2 MiB (+226.2 MiB total record) recording on.
 
 **Tests.** `crates/kiln_pp/tests/pp_record.rs` (the parameter-use
 classifier against real expansions, stability, `-E` identity with
@@ -1567,15 +1627,20 @@ instances, a skipped group and a macro location, push/pop pairs, the
 bytes counted; stage 4: a snapshot round trip at the `kiln_pp` level on
 the acceptance cases and on the host's libstdc++ and libc++ headers, the
 restored unit's record equal to the record without the snapshot, and a
-damaged record refused); `crates/kiln_driver/tests/pp_record_carry.rs`
+damaged record refused; WP-3728: `skipped_inclusions_pragma_once_shape`,
+`skipped_inclusions_kinds_and_nesting`,
+`skipped_inclusions_malformed_no_diags`,
+`skipped_inclusions_survive_snapshot`, and extended
+`e_identical_on_and_off`); `crates/kiln_driver/tests/pp_record_carry.rs`
 (a PCH built recording and the same compile without it give the same
-dump, a PCH built without the record gives `restored` and the note, a
-header-unit import's expansions name the unit's definitions, a named
-module imported from its image answers `imported`);
-`crates/kiln_driver/tests/modules_bmi.rs` `pp_record_header_unit_import`
-(an `Imported` row, complete); the
-dump goldens under `tests/conformance/cpp.replace/record`,
-`cpp.cond/record`, `cpp.include/record` and `cpp.embed/record`.
+dump, skipped inclusions included, a PCH built without the record gives
+`restored` and the note, a header-unit import's expansions name the
+unit's definitions, a named module imported from its image answers
+`imported`); `crates/kiln_driver/tests/modules_bmi.rs`
+`pp_record_header_unit_import` (an `Imported` row, complete); the dump
+goldens under `tests/conformance/cpp.replace/record`, `cpp.cond/record`,
+`cpp.include/record` (including `skipped-group.cpp`) and
+`cpp.embed/record`.
 
 ## Behavior (the standard is normative; clang 19 decides what it leaves open)
 
