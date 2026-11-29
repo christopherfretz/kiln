@@ -603,6 +603,10 @@ impl Oven {
             c.bind_ref(e, r);
             c.emit(Op::Ret, 1, &[r]);
             RetKind::Scalar(rt)
+        } else if c.o.types.has_opaque(ty) {
+            c.trap(e, "");
+            c.emit(Op::Ret, 0, &[0]);
+            RetKind::Void
         } else if c.o.types.is_aggregate(ty) {
             let origin = match object {
                 Some(d) => Origin::Var(d),
@@ -4263,6 +4267,9 @@ impl Compiler<'_> {
         }
         let n = self.node(e);
         let ty = self.ety(e);
+        if self.o.types.has_opaque(ty) {
+            return self.trap(e, "");
+        }
         match n.kind() {
             ExprKind::IntegerLiteral => {
                 let v = eval_int(self.ast(), e).unwrap_or(0);
@@ -4645,6 +4652,9 @@ impl Compiler<'_> {
             }
         }
         let t = self.ty(q);
+        if self.o.types.has_missing_layout(t) {
+            return self.trap(e, "");
+        }
         let v = match kind {
             TraitKind::SizeOf => self.o.types.sizeof_value(t),
             // clang's `getTypeInfoDataSizeInChars`: a class's `dsize` (its
@@ -5090,13 +5100,15 @@ impl Compiler<'_> {
         // validated and recorded (`cmp_category_type`: one integral data
         // member); an invalid category makes the comparison an error.
         const CATEGORY: &str = "a built-in three-way comparison has a validated comparison category type (`Sema::cmp_category_type`)";
-        let TyKind::Record { decl, .. } = self.kind(ty) else { unreachable!("{CATEGORY}") };
+        let TyKind::Record { decl, .. } = self.kind(ty) else {
+            return self.trap(e, "");
+        };
         let Some(info) = self.ast().cmp_categories.for_record(decl).copied() else {
             unreachable!("{CATEGORY}")
         };
         let Some(fi) = self.o.types.fields(ty).iter().copied().find(|f| f.decl == info.field)
         else {
-            unreachable!("{CATEGORY}")
+            return self.trap(e, "");
         };
         let [a, b] = self.ast().exprs.operands(e);
         let (at, bt) = (self.ety(a), self.ety(b));
@@ -6561,6 +6573,11 @@ impl Compiler<'_> {
         let n = self.node(e);
         let ty = self.ety(e);
         match n.kind() {
+            // A class, array or vector prvalue whose layout is unavailable.
+            _ if self.o.types.has_opaque(ty) => {
+                self.trap(e, "");
+                Place::Mem(self.reg())
+            }
             // A class prvalue used as a glvalue: materialize it, destroyed
             // at the end of the full-expression.
             _ if !n.value_category().is_glvalue() && self.o.types.is_aggregate(ty) => {
@@ -6623,12 +6640,15 @@ impl Compiler<'_> {
         };
         let (union, idx) = match self.kind(rt) {
             TyKind::Record { union, .. } => (union, self.o.types.field_index(rt, fd)),
+            TyKind::Opaque => {
+                self.trap(e, "");
+                return Place::Mem(self.reg());
+            }
             _ => (false, None),
         };
         let Some(idx) = idx else {
-            unreachable!(
-                "a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)"
-            )
+            self.trap(e, "");
+            return Place::Mem(self.reg());
         };
         let fi = self.o.types.fields(rt)[idx];
         let p = if arrow {
@@ -6871,6 +6891,14 @@ impl Compiler<'_> {
     }
 
     pub(super) fn init_inner(&mut self, e: ExprId, p: u32, ty: OTy) {
+        if self.o.types.has_opaque(ty)
+            && !matches!(
+                self.ast().types.canonical_view(self.o.types.info(ty).q),
+                TypeView::IncompleteArray(_)
+            )
+        {
+            return self.trap(e, "");
+        }
         let n = self.node(e);
         // An object of an invalid class (diagnosed, [class.mem]; its
         // layout is a placeholder) is never constructed: the evaluation
@@ -7484,6 +7512,7 @@ impl Compiler<'_> {
                     }
                 }
             }
+            TyKind::Opaque => self.trap(e, ""),
             TyKind::Void
             | TyKind::Bool
             | TyKind::Int { .. }
@@ -7493,8 +7522,7 @@ impl Compiler<'_> {
             | TyKind::Func
             | TyKind::MemPtr { .. }
             | TyKind::Reflection
-            | TyKind::WideInt { .. }
-            | TyKind::Opaque => unreachable!(
+            | TyKind::WideInt { .. } => unreachable!(
                 "aggregate initialization reaches only an array, a class or a bool vector: \
                  `init_inner` takes a list of another type through `rv` (scalars) or \
                  `wide_init` (wide `_BitInt`), sema builds a parenthesized list only for an \
@@ -7538,8 +7566,11 @@ impl Compiler<'_> {
                               (`Sema::std_initializer_list_layout_ok`)";
         let arr = self.ast().exprs.operand(e);
         let aty = self.ety(arr);
+        if self.o.types.has_opaque(aty) || self.o.types.has_opaque(ty) {
+            return self.trap(e, "");
+        }
         let TyKind::Array { elem, n } = self.kind(aty) else { unreachable!("{LAYOUT}") };
-        let &[f0, f1] = self.o.types.fields(ty) else { unreachable!("{LAYOUT}") };
+        let &[f0, f1] = self.o.types.fields(ty) else { return self.trap(e, "") };
         let a = self.lv_mem(arr, Access::Addr);
         let q0 = self.elem_ptr(p, f0.offset, e);
         self.emit_at(Op::InitStore, 0, &[q0, a, f0.ty.0], e);
@@ -7791,6 +7822,7 @@ impl Compiler<'_> {
                     "a discarded void expression is a call, a cast to void, a conditional, comma, throw, delete or statement expression (their arms above), a coroutine or atomic operation, or erroneous, not a {k:?}"
                 ),
             },
+            _ if self.o.types.has_opaque(ty) => self.trap(e, ""),
             _ if self.o.types.is_aggregate(ty) => {
                 let _ = self.materialize(e, ty);
             }

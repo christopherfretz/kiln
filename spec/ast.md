@@ -7175,7 +7175,8 @@ instantiated target `h<int>`; the written-reference agreement;
 `dependent_special_member_constexpr_specifier` and
 `friend_decl_specifiers_all_kinds` for WP-3732;
 `enclosing_member_friend_class_template_row` and
-`ill_formed_friend_class_template_row` for WP-3733/WP-3737) and
+`ill_formed_friend_class_template_row` for WP-3733/WP-3737;
+`member_friend_class_template_rows` for WP-3744) and
 `crates/kiln_driver/tests/friend_forms_carry.rs` (the dump option's
 golden, a snapshot round trip in order, `NotCarried` through a module
 image, `specifier_rows_survive_a_snapshot`,

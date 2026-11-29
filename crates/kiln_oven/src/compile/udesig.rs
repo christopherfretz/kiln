@@ -217,7 +217,7 @@ impl Compiler<'_> {
                         CastKind::DerivedToBase | CastKind::UncheckedDerivedToBase => {
                             let op = ast.exprs.operand(x);
                             let d = self.ety(op);
-                            let (off, _, rest) = self.path_offset(x, d);
+                            let Some((off, _, rest)) = self.path_offset(x, d) else { break };
                             if !rest.is_empty() {
                                 break; // a virtual base: not at a fixed offset
                             }
