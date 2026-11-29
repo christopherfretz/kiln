@@ -1,0 +1,70 @@
+TranslationUnitDecl
+`-NamespaceDecl N
+  |-ClassTemplateDecl S
+  | |-TemplateTypeParmDecl referenced class depth 0 index 0 V
+  | |-CXXRecordDecl struct S definition
+  | | `-FriendDecl
+  | |   `-ClassTemplateDecl parent Y
+  | |     |-NonTypeTemplateParmDecl 'V' depth 1 index 0 v
+  | |     `-CXXRecordDecl parent struct Y
+  | `-ClassTemplateSpecializationDecl struct S definition implicit_instantiation
+  |   |-TemplateArgument type 'int'
+  |   `-FriendDecl
+  |     `-ClassTemplateDecl parent Y
+  |       |-NonTypeTemplateParmDecl 'int' depth 0 index 0 v
+  |       `-CXXRecordDecl parent struct Y
+  |-ClassTemplateDecl Y
+  | |-NonTypeTemplateParmDecl 'int' depth 0 index 0
+  | `-CXXRecordDecl struct Y definition
+  |-VarDecl s 'S<int>':'N::S<int>' callinit
+  | `-CXXConstructExpr 'S<int>':'N::S<int>' 'void () noexcept'
+  |-ClassTemplateDecl Outer
+  | |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+  | |-CXXRecordDecl struct Outer definition
+  | | `-ClassTemplateDecl Inner
+  | |   |-TemplateTypeParmDecl referenced class depth 1 index 0 U
+  | |   `-CXXRecordDecl struct Inner definition
+  | |     `-FriendDecl
+  | |       `-ClassTemplateDecl parent Z
+  | |         |-NonTypeTemplateParmDecl 'T' depth 2 index 0 t
+  | |         |-NonTypeTemplateParmDecl 'U' depth 2 index 1 u
+  | |         `-CXXRecordDecl parent struct Z
+  | `-ClassTemplateSpecializationDecl struct Outer definition implicit_instantiation
+  |   |-TemplateArgument type 'int'
+  |   `-ClassTemplateDecl Inner
+  |     |-TemplateTypeParmDecl class depth 0 index 0 U
+  |     |-CXXRecordDecl struct Inner
+  |     `-ClassTemplateSpecializationDecl struct Inner definition implicit_instantiation
+  |       |-TemplateArgument type 'long'
+  |       `-FriendDecl
+  |         `-ClassTemplateDecl parent Z
+  |           |-NonTypeTemplateParmDecl 'int' depth 0 index 0 t
+  |           |-NonTypeTemplateParmDecl 'long' depth 0 index 1 u
+  |           `-CXXRecordDecl parent struct Z
+  |-ClassTemplateDecl Z
+  | |-NonTypeTemplateParmDecl 'int' depth 0 index 0
+  | |-NonTypeTemplateParmDecl 'long' depth 0 index 1
+  | `-CXXRecordDecl struct Z definition
+  |-VarDecl z 'Outer<int>::Inner<long>':'N::Outer<int>::Inner<long>' callinit
+  | `-CXXConstructExpr 'Outer<int>::Inner<long>':'N::Outer<int>::Inner<long>' 'void () noexcept'
+  |-ClassTemplateDecl P
+  | |-TemplateTypeParmDecl class depth 0 index 0 T
+  | |-CXXRecordDecl struct P
+  | `-ClassTemplateSpecializationDecl struct P definition implicit_instantiation
+  |   |-TemplateArgument type 'int *'
+  |   `-FriendDecl
+  |     `-ClassTemplateDecl parent W
+  |       |-NonTypeTemplateParmDecl 'int' depth 0 index 0 v
+  |       `-CXXRecordDecl parent struct W
+  |-ClassTemplatePartialSpecializationDecl struct P definition explicit_specialization
+  | |-TemplateArgument type 'type-parameter-0-0 *'
+  | |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+  | `-FriendDecl
+  |   `-ClassTemplateDecl parent W
+  |     |-NonTypeTemplateParmDecl 'T' depth 1 index 0 v
+  |     `-CXXRecordDecl parent struct W
+  |-ClassTemplateDecl W
+  | |-NonTypeTemplateParmDecl 'int' depth 0 index 0
+  | `-CXXRecordDecl struct W definition
+  `-VarDecl p 'P<int *>':'N::P<int *>' callinit
+    `-CXXConstructExpr 'P<int *>':'N::P<int *>' 'void () noexcept'

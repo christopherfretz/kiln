@@ -1726,6 +1726,50 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`kiln_ast::reach`) and documented the arena reachability contract in
   `spec/ast.md` §5.1. PCH `FORMAT_VERSION` (204) and BMI `IMAGE_VERSION`
   (113) are unchanged.
+- Unqualified function and operator template-id callees now compute their
+  argument-dependent lookup (`ADL`) bit through a single shared rule
+  (`Sema::template_id_uses_adl` over `Sema::decls_allow_adl`,
+  `[basic.lookup.argdep]/1-3`, `[temp.names]/3`, spec/sema-overload.md §2.2,
+  spec/sema.md, WP-3785, requested by a tooling client): `act_on_template_id_call_name`,
+  `act_on_assumed_template_id`, and `act_on_operator_template_id` all
+  suppress ADL when ordinary lookup finds a class member (direct, inherited,
+  using-declared, or member operator template), a block-scope function
+  declaration (not a using-declaration), an implicit builtin, or a
+  non-function, while enabling ADL for unqualified, unparenthesized
+  non-member function and operator template-ids (`operator+<int>(t, t)`) and
+  P0846 empty lookups. `act_on_operator_template_id` also records
+  `found.naming` in `ule_found` so inherited member operator template-ids
+  keep their `+base` written-reference flag and naming class. No PCH
+  (`FORMAT_VERSION` 204) or BMI (`IMAGE_VERSION` 113) format change.
+- Instantiating a class template (including member class templates, member
+  classes of class templates, and partial specializations) now instantiates
+  its unqualified namespace-scope friend class template declarations into
+  substituted `ClassTemplateDecl` redeclarations whose lexical parent is
+  the specialization and whose semantic parent is the innermost enclosing
+  namespace, matching clang's `TemplateDeclInstantiator::VisitClassTemplateDecl`
+  (`[temp.friend]/1`, `[temp.over.link]/6`, `[namespace.memdef]/3`,
+  spec/sema-templates.md §4.8, spec/ast.md §23.1, WP-3781, requested by a
+  tooling client): the dependent pattern friend stays unlinked and out of
+  the namespace's lookup table until instantiation (`act_on_friend_class_template`,
+  `AstBuilder::add`), `Substituter::instantiate_unqual_friend_class_template`
+  substitutes parameter types, default arguments, type-constraints, and
+  requires-clauses (`friend_head`), looks up any prior declaration in the
+  enclosing (or nested inline/using-declared, or pattern-captured unnamed)
+  namespace without consulting the point-of-instantiation scope, diagnoses
+  parameter-list or default mismatches (denying friendship and keeping the
+  target's chain clean; `check_friend_class_head` also checks default-argument
+  redefinition on qualified friends), links matching redeclarations with
+  inherited/merged defaults, or declares a hidden (`FriendKind::Undeclared`)
+  template invisible to ordinary lookup until declared outside. `Ast::prev`
+  now follows a template's pattern redeclaration chain like `Ast::first` and
+  `Ast::latest`, so `-fdump-ast=ids` prints `prev=#d...` on template
+  redeclarations and `Ast::first` of the instantiated unqualified friend
+  matches the qualified spelling `friend struct N::Y`. `Cg::units_with_own_inits`
+  now tracks visited contexts and template entities so self- or
+  mutually-befriended class templates (such as `std::shared_ptr` in `import
+  std;`) do not cycle during module-initializer scanning. Verified through
+  PCH snapshots and BMI declaration images with no format version bump
+  (`FORMAT_VERSION` 205, `IMAGE_VERSION` 113).
 - Unqualified friend class templates conflicting with a using-declaration
   target in the innermost enclosing namespace (`using M::X; struct S {
   template<class U> friend struct X; };`, `[temp.friend]/1`,
@@ -1810,6 +1854,33 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (113) bump; verified by `constraint_spine_lookups.rs`,
   `found-constraint-spine.cpp`, and PCH/BMI round-trip tests in
   `written_refs_carry.rs`.
+- Written-reference rows for lambda template-head and trailing
+  requires-clauses and for enclosing-dependent names in generic lambdas
+  (`spec/ast.md` §18.3, §18.9.2, §18.9.7, §18.12.7, WP-3718, requested by
+  a tooling client): `Parser::parse_lambda_expr` now claims the lambda's
+  template-head, template-head requires-clause, exception-specification,
+  trailing return type, and trailing requires-clause for the closure's
+  call operator (`claim_written_names`, leaving captures with the
+  enclosing declaration and parameters with their own names);
+  `Sema::add_function_pointer_conversion` / `share_call_constraints` now
+  propagate a generic lambda's trailing requires-clause and enclosing
+  `member_constraints` to its conversion function template (and leave the
+  static invoker `__invoke` unconstrained, matching clang 19 and 22,
+  `[expr.prim.lambda.closure]/9`), while `Sema::constraint_function_scope`
+  seeds the call operator's parameters when checking a lambda conversion's
+  trailing requires-clause — enforcing conversion-template constraints
+  (even without written refs enabled) and recording `SpecRef` rows on
+  conversion to function pointer; and `Sema::note_lambda_trailing_arrow` +
+  `Substituter::lambda_declarator` now record `trailing_arrow` and apply
+  `ret_written_scope` with the real `->` location when substituting a
+  lambda's dependent trailing return type (both apply unconditionally,
+  even without written refs enabled) so repeated dependent types across
+  the template-head and trailing return each record their own `SpecRef`
+  row. Verified across called and uncalled generic lambdas, non-template
+  functions, nested lambdas, class template members (including default
+  arguments and default member initializers), PCH snapshots, and BMI
+  module images (no PCH/BMI version bump; 0 B live delta on
+  `<bits/stdc++.h>`).
 - `[temp.friend]/5` member friend class templates (`template<class T>
   template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
   `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,

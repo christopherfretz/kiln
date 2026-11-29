@@ -2582,6 +2582,16 @@ impl Sema<'_, '_> {
             && self.decls_allow_adl(decls)
     }
 
+    /// [basic.lookup.argdep]/1–3 for an unqualified, unparenthesized
+    /// function or operator template-id callee whose ordinary lookup found
+    /// `decls` (with member naming class `naming`, if any): ADL applies
+    /// when ordinary lookup found nothing ([temp.names]/3, P0846) or only
+    /// declarations allowed by [`Self::decls_allow_adl`] (not a class
+    /// member, block-scope function declaration, builtin, or non-function).
+    pub(crate) fn template_id_uses_adl(&self, decls: &[DeclId], naming: Option<DeclId>) -> bool {
+        !self.is_c() && (decls.is_empty() || (naming.is_none() && self.decls_allow_adl(decls)))
+    }
+
     /// The `UnresolvedLookupExpr` for an id-expression naming the
     /// functions `valid` (the non-invalid decls of `found`): overload
     /// resolution happens at the call (spec/sema-overload.md §2.1).

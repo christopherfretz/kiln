@@ -87,6 +87,11 @@ impl Parser<'_, '_> {
             );
         }
         self.ext_init_captures(id, &intro);
+        // The call operator claims the names of its template-head,
+        // requires-clauses, exception-specification and trailing return type
+        // (spec/ast.md §18.3); captures above stay with the enclosing
+        // declaration (§18.4) and parameters claim their own names.
+        let wmark = self.s.records_written_refs().then(|| self.s.ast.written_ref_mark());
         let lbracket = intro.lbracket;
         if self.at(Punct::Less) {
             // P0428R2: a lambda template-head is C++20 (clang
@@ -195,6 +200,7 @@ impl Parser<'_, '_> {
         // [dcl.contract.res]/2: a deduced return type is known after the
         // body.
         let op = self.s.current_lambda_call_op();
+        self.s.claim_written_names(wmark, op);
         if let Some(op) = op
             && self.s.ast.clause_extents.is_on()
         {

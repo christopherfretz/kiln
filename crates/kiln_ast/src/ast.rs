@@ -1248,9 +1248,18 @@ impl Ast {
         self.redecls_of(d).find_map(|r| self.decls.var(r)?.spec.static_init_fact())
     }
 
-    /// The previous declaration of `d`'s entity.
+    /// The previous declaration of `d`'s entity (a template's follows its
+    /// pattern's, as for [`Ast::first`] and [`Ast::latest`]).
     pub fn prev(&self, d: DeclId) -> Option<DeclId> {
-        self.decls.redecl(d).and_then(|r| r.prev)
+        match self.decls.redecl(d) {
+            Some(r) => r.prev,
+            None => self
+                .template_info(d)
+                .and_then(|t| t.pattern)
+                .and_then(|p| self.decls.redecl(p))
+                .and_then(|r| r.prev)
+                .and_then(|p| self.described_template(p)),
+        }
     }
 
     /// All declarations of `d`'s entity, latest first.

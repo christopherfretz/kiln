@@ -3491,6 +3491,40 @@ reports a dropped statement, part or declaration lookup.
   Gap: kiln still also reports the declaration as matching nothing (at
   definition for a non-template, at instantiation for a template); clang
   marks it invalid before the redeclaration check.
+- An unqualified namespace-scope friend class template declared inside a
+  templated class (`template<class V> struct S { template<V v> friend
+  struct Y; };`, `[temp.friend]/1`, `[temp.over.link]/6`,
+  `[namespace.memdef]/3`, WP-3781) is kept unlinked and out of the
+  enclosing namespace's lookup table on the pattern (`act_on_friend_class_template`,
+  `AstBuilder::add`; matching clang `CheckClassTemplate`, while still
+  diagnosing kind conflicts and class-key mismatches against an existing
+  namespace declaration). When the class template — or a member class
+  template, member class of a class template, or partial specialization —
+  is instantiated, `Substituter::instantiate_unqual_friend_class_template`
+  substitutes its template parameter list (including non-type parameter
+  types, default template arguments, parameter type-constraints, and
+  requires-clause via `friend_head`), looks up any previous class template
+  declaration in the innermost enclosing namespace (or a nested unnamed or
+  inline namespace), checks parameter-list equivalence and default
+  arguments (`check_template_heads_match`, `check_template_param_list`),
+  and builds a new `ClassTemplateDecl` redeclaration whose lexical context
+  is the specialization and semantic context is that namespace (linked via
+  `prev` into the found declaration's redeclaration chain, inheriting and
+  merging defaults, and recording `member_link` on the pattern record so
+  module attachment follows the template's module per `[module.unit]/7`).
+  On a parameter-list mismatch the redeclaration and `FriendDecl` are
+  marked `DeclFlags::INVALID`, kept out of the target's chain and lookup,
+  and grant no friendship. When no previous declaration exists yet, it
+  declares a hidden friend class template (`FriendKind::Undeclared`,
+  `ADL_ONLY`, invisible to ordinary lookup until declared outside, whose
+  chain a subsequent declaration joins). Normalized through `Ast::first`,
+  the instantiated target is the same entity as the qualified spelling
+  `friend struct N::Y`. Tests: `crates/kiln_parse/tests/friend_class_template_inst.rs`,
+  `tests/conformance/ast/temp.friend/instantiated-friend-class-template.cpp`,
+  `tests/conformance/temp.friend/instantiated-friend-class-template-mismatch.cpp`,
+  `crates/kiln_driver/tests/friend_forms_carry.rs`
+  (`unqualified_friend_class_template_survives_pch_snapshot`,
+  `unqualified_friend_class_template_survives_bmi_image`).
 - A friend class (`friend class B<T>;`) is substituted and grants access
   (S3C). A dependent friend specialization (`friend struct X<T>;`,
   `friend class Y<T*>;`, `friend class ns::Z<T...>;`) is kept in the

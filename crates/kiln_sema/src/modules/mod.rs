@@ -1280,10 +1280,11 @@ impl Sema<'_, '_> {
             // like the template's declaration it was instantiated from
             // ([module.unit]/7, [temp.friend]/1; WP-1314).
             let from = self.ast.instantiated_from(d).unwrap_or(d);
-            let (a, b) = (
-                self.module_attachment(from),
-                self.module_attachment(member_of.map_or(prev, |c| self.ast.first(c))),
+            let prev_from = member_of.map_or_else(
+                || self.ast.instantiated_from(prev).unwrap_or(prev),
+                |c| self.ast.first(c),
             );
+            let (a, b) = (self.module_attachment(from), self.module_attachment(prev_from));
             let name = self.decl_name_str(dn.name());
             if a != b {
                 let say = |m: &Option<String>| {

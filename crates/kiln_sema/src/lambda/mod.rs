@@ -657,13 +657,13 @@ impl Sema<'_, '_> {
         if let Some(r) = d.trailing_requires {
             self.act_on_trailing_requires(f, r);
         }
+        let explicit_result = self.note_lambda_trailing_arrow(f, &d);
         {
             let l = self.ast.exprs.lambdas.get_mut(id);
             l.call_op = Some(f);
             l.explicit_params = specs.explicit_params;
             l.mutable = specs.mutable.is_some();
-            l.explicit_result =
-                d.chunks.iter().any(|c| matches!(c, Chunk::Function { trailing: Some(_), .. }));
+            l.explicit_result = explicit_result;
         }
         self.check_explicit_sve_captures(id, f);
         // A non-template call operator's object parameter type is checked
@@ -678,6 +678,23 @@ impl Sema<'_, '_> {
         }
         self.number_lambda(id, closure, f);
         self.begin_lambda_body(f, specs.constexpr.is_some() || specs.consteval.is_some());
+    }
+
+    /// Records the `->` location of a lambda's dependent trailing return
+    /// type (§5.8, so substitution finds its written names after `->`
+    /// rather than earlier in the template-head), returning whether an
+    /// explicit trailing return type was written.
+    fn note_lambda_trailing_arrow(&mut self, f: DeclId, d: &Declarator) -> bool {
+        let Some((t, arrow)) = d.chunks.iter().find_map(|c| match c {
+            Chunk::Function { trailing: Some(t), .. } => Some(*t),
+            _ => None,
+        }) else {
+            return false;
+        };
+        if self.is_instantiation_dependent_type(t) {
+            let _ = self.templ.trailing_arrow.insert(f, arrow);
+        }
+        true
     }
 
     /// The attributes of call operator `f` (its lambda's specifier seq
@@ -1410,10 +1427,8 @@ impl Sema<'_, '_> {
             .map(|i| i.params);
         self.ast.templates.pattern_next = list.is_some();
         let conv = self.builder().function(h, DeclKind::CXXConversion, conv_ty, spec, None);
-        self.wrap_thunk_template(conv, list, Access::Public);
-        if list.is_none() {
-            self.share_call_constraints(call_op, conv);
-        }
+        let conv_tmpl = self.wrap_thunk_template(conv, list, Access::Public);
+        self.share_call_constraints(call_op, conv, conv_tmpl);
         // The conversion of a static or explicit object call operator
         // returns its address ([expr.prim.lambda.closure]/8, /11).
         if self.is_static_method(call_op) || self.has_explicit_object(call_op) {
@@ -1438,10 +1453,7 @@ impl Sema<'_, '_> {
             .access(Access::Private);
         self.ast.templates.pattern_next = list.is_some();
         let inv = self.builder().function(h, DeclKind::CXXMethod, invoker, spec, None);
-        self.wrap_thunk_template(inv, list, Access::Private);
-        if list.is_none() {
-            self.share_call_constraints(call_op, inv);
-        }
+        let _ = self.wrap_thunk_template(inv, list, Access::Private);
         let src: Vec<DeclId> = self
             .ast
             .decls
@@ -1466,21 +1478,36 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// A templated non-generic lambda's conversion function and invoker
-    /// have the call operator's trailing requires-clause
+    /// A lambda's conversion function (or conversion function template)
+    /// has the call operator's associated constraints
     /// ([expr.prim.lambda.closure]/9; clang `addFunctionPointerConversion`,
     /// GH63181), checked with the same levels as the call operator's
     /// (`ConceptState::member_constraints`): a closure whose call
     /// operator's constraints are not satisfied converts to no function
     /// pointer, and yields no surrogate call ([over.call.object]/2).
-    fn share_call_constraints(&mut self, call_op: DeclId, thunk: DeclId) {
-        let Some(&r) = self.ast.templates.trailing_requires.get(call_op) else { return };
-        let _ = self.ast.templates.trailing_requires.insert(thunk, r);
-        if let Some(m) = self.inst.concepts.member_constraints.get(&call_op).cloned() {
-            self.inst.concepts.member_constraints.insert(thunk, m);
+    /// The static invoker `__invoke` is left unconstrained, matching clang.
+    fn share_call_constraints(
+        &mut self,
+        call_op: DeclId,
+        thunk: DeclId,
+        thunk_tmpl: Option<DeclId>,
+    ) {
+        if let Some(&r) = self.ast.templates.trailing_requires.get(call_op) {
+            let _ = self.ast.templates.trailing_requires.insert(thunk, r);
         }
-        if self.inst.concepts.untemplated_requires.contains(&call_op) {
-            let _ = self.inst.concepts.untemplated_requires.insert(thunk);
+        if let Some(tt) = thunk_tmpl {
+            if let Some(ct) = self.ast.described_template(call_op)
+                && let Some(m) = self.inst.concepts.member_constraints.get(&ct).cloned()
+            {
+                self.inst.concepts.member_constraints.insert(tt, m);
+            }
+        } else {
+            if let Some(m) = self.inst.concepts.member_constraints.get(&call_op).cloned() {
+                self.inst.concepts.member_constraints.insert(thunk, m);
+            }
+            if self.inst.concepts.untemplated_requires.contains(&call_op) {
+                let _ = self.inst.concepts.untemplated_requires.insert(thunk);
+            }
         }
     }
 
@@ -1491,11 +1518,11 @@ impl Sema<'_, '_> {
         f: DeclId,
         list: Option<kiln_ast::TemplateParamListId>,
         access: Access,
-    ) {
-        if let Some(list) = list {
-            let t = self.builder().template_decl(DeclKind::FunctionTemplate, f, list, None);
-            self.ast.decls.set_access(t, access);
-        }
+    ) -> Option<DeclId> {
+        let list = list?;
+        let t = self.builder().template_decl(DeclKind::FunctionTemplate, f, list, None);
+        self.ast.decls.set_access(t, access);
+        Some(t)
     }
 
     /// clang `DefineImplicitLambdaToFunctionPointerConversion`: on the
