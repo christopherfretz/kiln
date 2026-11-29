@@ -26,6 +26,7 @@ mod parser;
 mod pragma;
 mod reflect;
 mod stmt;
+mod stmt_extents;
 mod templ;
 mod tentative;
 pub mod token_table;
@@ -56,6 +57,7 @@ pub use kiln_sema::session::{
 };
 pub use kiln_sema::{HostCalls, HostError, HostOut};
 pub use parser::{PExpr, Parser};
+pub use stmt_extents::StmtExtents;
 pub use tentative::TypeIdContext;
 pub use token_table::{TokenRow, TokenTable};
 pub use tokens::{Event, LoopHintInfo, TokenSource};

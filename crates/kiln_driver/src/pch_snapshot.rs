@@ -178,7 +178,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// nested-name-specifiers on declarations.
 /// version 193 (WP-3721) `TemplateTables::explicit_inst_qualifiers` for
 /// ordered written qualifiers of every explicit instantiation.
-pub(crate) const FORMAT_VERSION: u32 = 193;
+/// version 194 (WP-3702) `StmtArena::end_locs` for statement written extents.
+pub(crate) const FORMAT_VERSION: u32 = 194;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -230,6 +231,7 @@ fn excluded(args: &Args) -> Args {
         dump_fn_names: d.dump_fn_names,
         dump_decl_extents: d.dump_decl_extents,
         dump_expr_extents: d.dump_expr_extents,
+        dump_stmt_extents: d.dump_stmt_extents,
         dump_friend_forms: d.dump_friend_forms,
         // The preprocessing record likewise: carried when the producer
         // recorded it, read when the consumer records (spec/pp.md
@@ -1288,6 +1290,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
         (args.dump_expr_extents, "-fkiln-dump-expr-extents"),
+        (args.dump_stmt_extents, "-fkiln-dump-stmt-extents"),
         (args.dump_friend_forms, "-fkiln-dump-friend-forms"),
         (args.dump_pp_record, "-fkiln-dump-pp-record"),
         (args.cfg_stats, "-fkiln-cfg-stats"),

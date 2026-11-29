@@ -93,12 +93,15 @@ impl Parser<'_, '_> {
                     break;
                 }
             }
-            if self.eat(Punct::Semi).is_none() {
+            let semi = self.eat(Punct::Semi);
+            if semi.is_none() {
                 self.s.error(DiagId::parse_expected_semi_declaration, self.prev_end());
             }
             self.ext_local_labels(&names, at);
             if !decls.is_empty() {
-                stmts.push(self.s.act_on_decl_stmt(&decls, at));
+                let s = self.s.act_on_decl_stmt(&decls, at);
+                self.record_stmt_end(s, semi);
+                stmts.push(s);
             }
         }
     }
@@ -248,7 +251,9 @@ impl Parser<'_, '_> {
         let d = self.parse_namespace_alias(name, nl)?;
         self.ext_name_span(d, Loc::INVALID, name_span);
         self.ext_finish(&[d], lead_loc.unwrap_or(loc));
-        Some(self.s.act_on_decl_stmt(&[d], loc))
+        let s = self.s.act_on_decl_stmt(&[d], loc);
+        self.record_stmt_end(s, self.prev_semi());
+        Some(s)
     }
 
     /// A statement after its attribute-specifier-seq.
@@ -466,14 +471,30 @@ impl Parser<'_, '_> {
         attrs: &[kiln_ast::AttrId],
         lead_loc: Option<Loc>,
         ext_lead: Loc,
-        loc: Loc,
+        _loc: Loc,
     ) -> Option<StmtId> {
         self.ext_lead = Some(ext_lead);
         let ds = self.parse_using_leading(attrs, lead_loc);
         if ds.is_empty() {
             return None;
         }
-        Some(self.s.act_on_decl_stmt(&ds, loc))
+        let s = self.s.act_on_decl_stmt(&ds, ext_lead);
+        self.record_stmt_end(s, self.prev_semi());
+        Some(s)
+    }
+
+    /// Records the written last-token location `end` on statement `s`
+    /// (spec/ast.md §26, WP-3702).
+    pub(crate) fn record_stmt_end(&mut self, s: StmtId, end: Option<Loc>) {
+        if let Some(end) = end {
+            self.s.ast.stmts.set_end_loc(s, end);
+        }
+    }
+
+    /// The location of the previously consumed token if it was a `;`.
+    fn prev_semi(&self) -> Option<Loc> {
+        let prev = self.pos().checked_sub(1)?;
+        (self.tok_at(prev).kind == TokKind::Punct(Punct::Semi)).then(|| self.tok_at(prev).span.lo)
     }
 
     fn parse_statement_after_attrs_inner(&mut self) -> Option<StmtId> {
@@ -488,7 +509,9 @@ impl Parser<'_, '_> {
             Some(Punct::LBrace) => return Some(self.parse_compound(true).0),
             Some(Punct::Semi) => {
                 self.bump();
-                return Some(self.s.act_on_null_stmt(loc));
+                let s = self.s.act_on_null_stmt(loc);
+                self.record_stmt_end(s, Some(loc));
+                return Some(s);
             }
             _ => {}
         }
@@ -501,11 +524,7 @@ impl Parser<'_, '_> {
                 Kw::For => return self.parse_for(),
                 Kw::Case => return self.parse_case(),
                 Kw::Default if self.peek_is(1, Punct::Colon) => {
-                    self.bump();
-                    self.bump();
-                    self.s.act_on_default_label(loc);
-                    let sub = self.parse_labeled_sub(false);
-                    return Some(self.s.act_on_default(sub, loc));
+                    return Some(self.parse_default_label(loc));
                 }
                 Kw::ContractAssert => return self.parse_contract_assert(),
                 Kw::Break | Kw::Continue => return Some(self.parse_break_continue(k, loc)),
@@ -520,7 +539,9 @@ impl Parser<'_, '_> {
                     self.prohibit_attrs_at(lead_loc);
                     self.ext_lead = Some(ext_lead);
                     let d = self.parse_static_assert()?;
-                    return Some(self.s.act_on_decl_stmt(&[d], loc));
+                    let s = self.s.act_on_decl_stmt(&[d], loc);
+                    self.record_stmt_end(s, self.prev_semi());
+                    return Some(s);
                 }
                 Kw::Consteval if self.at_consteval_block() => {
                     self.ext_lead = Some(ext_lead);
@@ -557,22 +578,7 @@ impl Parser<'_, '_> {
         if let Some(name) = self.ident()
             && self.peek_is(1, Punct::Colon)
         {
-            let name_span = self.bump().span;
-            self.bump();
-            // GNU attributes after the colon are the label's (kiln keeps
-            // none); a C++11 attribute-specifier-seq there starts the
-            // sub-statement and appertains to it or to the declaration it
-            // declares ([stmt.pre]/1, [stmt.label]; clang
-            // `ParseLabeledStatement`), so an annotation there is checked
-            // like any other, never dropped (WP-830).
-            let mut label_attrs = Vec::new();
-            while self.at_kw(Kw::Attribute) {
-                self.parse_gnu_attributes(&mut label_attrs);
-            }
-            let l = self.s.act_on_label(name, loc);
-            self.ext_label(l, ext_lead, name_span);
-            let sub = self.parse_labeled_sub(in_stmt_expr);
-            return Some(self.s.act_on_label_stmt(l, sub, loc));
+            return Some(self.parse_ident_label(name, loc, ext_lead, in_stmt_expr));
         }
         if self.skip_ambiguous_name_stmt(loc) || self.skip_failed_scope_stmt() {
             return None;
@@ -586,9 +592,55 @@ impl Parser<'_, '_> {
             if decls.is_empty() {
                 return None;
             }
-            return Some(self.s.act_on_decl_stmt(&decls, loc));
+            let s = self.s.act_on_decl_stmt(&decls, ext_lead);
+            self.record_stmt_end(s, self.prev_semi());
+            return Some(s);
         }
         self.parse_expression_statement(in_stmt_expr)
+    }
+
+    /// `default :` ([stmt.label]).
+    fn parse_default_label(&mut self, loc: Loc) -> StmtId {
+        self.bump();
+        let colon = self.bump().span.lo;
+        self.s.act_on_default_label(loc);
+        let trailing = self.at(Punct::RBrace);
+        let sub = self.parse_labeled_sub(false);
+        let s = self.s.act_on_default(sub, loc);
+        if trailing {
+            self.record_stmt_end(s, Some(colon));
+        }
+        s
+    }
+
+    /// `identifier :` ([stmt.label]).
+    fn parse_ident_label(
+        &mut self,
+        name: kiln_source::symbol::Symbol,
+        loc: Loc,
+        ext_lead: Loc,
+        in_stmt_expr: bool,
+    ) -> StmtId {
+        let name_span = self.bump().span;
+        let colon = self.bump().span.lo;
+        // GNU attributes after the colon are the label's (kiln keeps none); a
+        // C++11 attribute-specifier-seq there starts the sub-statement and
+        // appertains to it or to the declaration it declares ([stmt.pre]/1,
+        // [stmt.label]; clang `ParseLabeledStatement`), so an annotation there
+        // is checked like any other, never dropped (WP-830).
+        let mut label_attrs = Vec::new();
+        while self.at_kw(Kw::Attribute) {
+            self.parse_gnu_attributes(&mut label_attrs);
+        }
+        let l = self.s.act_on_label(name, loc);
+        self.ext_label(l, ext_lead, name_span);
+        let trailing = self.at(Punct::RBrace);
+        let sub = self.parse_labeled_sub(in_stmt_expr);
+        let s = self.s.act_on_label_stmt(l, sub, loc);
+        if trailing {
+            self.record_stmt_end(s, Some(colon));
+        }
+        s
     }
 
     /// An unqualified name whose lookup is ambiguous starts neither a
@@ -629,7 +681,10 @@ impl Parser<'_, '_> {
                 return None;
             };
             let s = self.s.act_on_indirect_goto(e, loc, star);
-            self.expect_semi_after_stmt("goto");
+            let semi = self.expect_semi_after_stmt("goto");
+            if let Some(s) = s {
+                self.record_stmt_end(s, semi);
+            }
             return s;
         }
         let Some(name) = self.ident() else {
@@ -642,7 +697,8 @@ impl Parser<'_, '_> {
         let s = self.s.act_on_goto(name, span.lo, loc);
         let label = self.s.ast.stmts.label_decl(s);
         self.s.note_written_label(span, Some(label));
-        self.expect_semi_after_stmt("goto");
+        let semi = self.expect_semi_after_stmt("goto");
+        self.record_stmt_end(s, semi);
         Some(s)
     }
 
@@ -669,7 +725,11 @@ impl Parser<'_, '_> {
             return None;
         };
         let result = in_stmt_expr && self.ends_stmt_expr();
-        if !self.eat_extraneous_before_semi() && self.eat(Punct::Semi).is_none() {
+        let semi = if self.eat_extraneous_before_semi() {
+            None
+        } else if let Some(semi) = self.eat(Punct::Semi) {
+            Some(semi)
+        } else {
             // clang's `ExpectAndConsumeSemi`: nothing is skipped; the next
             // statement starts at the current token (`X<T>::m b;` goes on
             // with `b;`).
@@ -679,11 +739,13 @@ impl Parser<'_, '_> {
                 .diag(DiagId::parse_expected_semi_after_expr, at)
                 .fixit(kiln_diag::FixIt::insert(at, ";"));
             self.emit(d);
-        }
+            None
+        };
         // clang's `handleExprStmt` finishes the full-expression after the
         // `;` (its delayed typo corrections report then: `S::nom y;`).
         self.s.end_delayed_typos(mark);
         let s = if result { self.s.act_on_stmt_expr_result(e) } else { self.s.act_on_expr_stmt(e) };
+        self.record_stmt_end(s, semi);
         Some(s)
     }
 
@@ -727,23 +789,27 @@ impl Parser<'_, '_> {
     fn parse_break_continue(&mut self, k: Kw, loc: Loc) -> StmtId {
         self.bump();
         let s = if k == Kw::Break { self.s.act_on_break(loc) } else { self.s.act_on_continue(loc) };
-        self.expect_semi_after_stmt(k.spelling());
+        let semi = self.expect_semi_after_stmt(k.spelling());
+        self.record_stmt_end(s, semi);
         s
     }
 
-    /// Expects the `;` ending a `what` statement.
-    pub(crate) fn expect_semi_after_stmt(&mut self, what: &str) {
-        if self.eat(Punct::Semi).is_none() {
-            let at = self.expected_loc();
-            let d = self
-                .s
-                .diag(DiagId::parse_expected_semi_after_stmt, at)
-                .arg(what)
-                .fixit(kiln_diag::FixIt::insert(at, ";"));
-            self.emit(d);
-            self.skip_until(&[Punct::RBrace], true, false);
-            self.eat(Punct::Semi);
+    /// Expects the `;` ending a `what` statement, returning its location when
+    /// present without error recovery.
+    pub(crate) fn expect_semi_after_stmt(&mut self, what: &str) -> Option<Loc> {
+        if let Some(semi) = self.eat(Punct::Semi) {
+            return Some(semi);
         }
+        let at = self.expected_loc();
+        let d = self
+            .s
+            .diag(DiagId::parse_expected_semi_after_stmt, at)
+            .arg(what)
+            .fixit(kiln_diag::FixIt::insert(at, ";"));
+        self.emit(d);
+        self.skip_until(&[Punct::RBrace], true, false);
+        self.eat(Punct::Semi);
+        None
     }
 
     /// `( [init-statement] condition )` for `if` and `switch`. Returns
@@ -802,7 +868,9 @@ impl Parser<'_, '_> {
             let w = self.s.diag(DiagId::parse_ext_alias_in_init_statement, loc);
             self.emit(w);
         }
-        Some(self.s.act_on_decl_stmt(&ds, loc))
+        let s = self.s.act_on_decl_stmt(&ds, loc);
+        self.record_stmt_end(s, self.prev_semi());
+        Some(s)
     }
 
     /// Whether a `;` comes before the `)` closing a condition, skipping
@@ -1246,7 +1314,8 @@ impl Parser<'_, '_> {
         } else {
             (self.s.act_on_case_value(v, loc), None)
         };
-        if self.eat(Punct::Colon).is_none() {
+        let colon = self.eat(Punct::Colon);
+        if colon.is_none() {
             let d = self
                 .s
                 .diag(DiagId::parse_expected_after, self.expected_loc())
@@ -1254,8 +1323,13 @@ impl Parser<'_, '_> {
                 .arg("':'");
             self.emit(d);
         }
+        let trailing = self.at(Punct::RBrace);
         let sub = self.parse_labeled_sub(false);
-        Some(self.s.act_on_case(v, rhs, sub, loc))
+        let s = self.s.act_on_case(v, rhs, sub, loc);
+        if trailing {
+            self.record_stmt_end(s, colon);
+        }
+        Some(s)
     }
 
     /// A loop condition `( condition )` of the statement whose keyword is
@@ -1325,7 +1399,8 @@ impl Parser<'_, '_> {
             return None;
         };
         let s = self.s.act_on_do(body, cond, loc, self.prev_lo());
-        self.expect_semi_after_stmt("do/while");
+        let semi = self.expect_semi_after_stmt("do/while");
+        self.record_stmt_end(s, semi);
         Some(s)
     }
 
@@ -1575,15 +1650,17 @@ impl Parser<'_, '_> {
         let init = if self.at_for_range_head() {
             None
         } else {
+            let first = self.loc();
             let init = if self.at(Punct::Semi) {
                 self.bump();
                 None
             } else if self.at_kw(Kw::Using) {
                 self.parse_alias_init_statement()
             } else if self.is_cxx_declaration_statement(true) {
-                let l = self.loc();
                 let decls = self.parse_simple_declaration(DeclaratorContext::ForInit, false);
-                Some(self.s.act_on_decl_stmt(&decls, l))
+                let s = self.s.act_on_decl_stmt(&decls, first);
+                self.record_stmt_end(s, self.prev_semi());
+                Some(s)
             } else {
                 self.parse_expression_statement(false)
             };
@@ -1688,9 +1765,10 @@ impl Parser<'_, '_> {
         } else if self.at_kw(Kw::Using) {
             self.parse_alias_init_statement()
         } else if self.is_cxx_declaration_statement(true) {
-            let l = self.loc();
             let decls = self.parse_simple_declaration(DeclaratorContext::ForInit, false);
-            Some(self.s.act_on_decl_stmt(&decls, l))
+            let s = self.s.act_on_decl_stmt(&decls, first);
+            self.record_stmt_end(s, self.prev_semi());
+            Some(s)
         } else {
             self.parse_expression_statement(false)
         };
@@ -1772,7 +1850,8 @@ impl Parser<'_, '_> {
             value = Some(e);
         }
         let s = self.s.act_on_coreturn(value, loc);
-        self.expect_semi_after_stmt("co_return");
+        let semi = self.expect_semi_after_stmt("co_return");
+        self.record_stmt_end(s, semi);
         Some(s)
     }
 
@@ -1786,7 +1865,8 @@ impl Parser<'_, '_> {
                 return None;
             };
             let s = self.s.act_on_return_list(&l, loc);
-            self.expect_semi_after_stmt("return");
+            let semi = self.expect_semi_after_stmt("return");
+            self.record_stmt_end(s, semi);
             return Some(s);
         }
         if !self.at(Punct::Semi) {
@@ -1814,7 +1894,8 @@ impl Parser<'_, '_> {
             });
         }
         let s = self.s.act_on_return(value, loc);
-        self.expect_semi_after_stmt("return");
+        let semi = self.expect_semi_after_stmt("return");
+        self.record_stmt_end(s, semi);
         Some(s)
     }
 }

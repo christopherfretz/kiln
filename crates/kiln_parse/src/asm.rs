@@ -150,12 +150,16 @@ impl Parser<'_, '_> {
         let s = self.s.act_on_gcc_asm_goto_stmt(
             loc, bits, string, &outputs, &inputs, &clobbers, &labels, rparen,
         );
-        if self.eat(Punct::Semi).is_none() {
+        let semi = self.eat(Punct::Semi);
+        if semi.is_none() {
             let d =
                 self.s.diag(DiagId::parse_expected_semi_after_stmt, self.expected_loc()).arg("asm");
             self.emit(d);
             self.skip_until(&[Punct::RBrace], true, false);
             self.eat(Punct::Semi);
+        }
+        if let Some(s) = s {
+            self.record_stmt_end(s, semi);
         }
         s
     }

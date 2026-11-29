@@ -3,8 +3,8 @@
 {"template":"h<T>","kind":"default","loc":"temp.inst-report-atom-cache.cpp:13:42","count":2,"nodes":2,"bytes":116,"self_us":0,"incl_us":0}
 {"template":"f<T>","kind":"default","loc":"temp.inst-report-atom-cache.cpp:11:54","count":1,"nodes":2,"bytes":116,"self_us":0,"incl_us":0}
 {"template":"g<T>","kind":"default","loc":"temp.inst-report-atom-cache.cpp:12:45","count":1,"nodes":2,"bytes":116,"self_us":0,"incl_us":0}
-{"template":"Box<int>::same<U>","kind":"function","loc":"temp.inst-report-atom-cache.cpp:25:67","count":2,"nodes":4,"bytes":88,"self_us":0,"incl_us":0}
-{"template":"f<T>","kind":"function","loc":"temp.inst-report-atom-cache.cpp:11:54","count":1,"nodes":2,"bytes":44,"self_us":0,"incl_us":0}
-{"template":"g<T>","kind":"function","loc":"temp.inst-report-atom-cache.cpp:12:45","count":1,"nodes":2,"bytes":44,"self_us":0,"incl_us":0}
-{"template":"h<T>","kind":"function","loc":"temp.inst-report-atom-cache.cpp:13:42","count":1,"nodes":2,"bytes":44,"self_us":0,"incl_us":0}
-{"total":true,"count":13,"nodes":24,"bytes":1001,"self_us":0,"sat":12,"sat_cached":6,"atoms":13,"atoms_cached":1}
+{"template":"Box<int>::same<U>","kind":"function","loc":"temp.inst-report-atom-cache.cpp:25:67","count":2,"nodes":4,"bytes":104,"self_us":0,"incl_us":0}
+{"template":"f<T>","kind":"function","loc":"temp.inst-report-atom-cache.cpp:11:54","count":1,"nodes":2,"bytes":52,"self_us":0,"incl_us":0}
+{"template":"g<T>","kind":"function","loc":"temp.inst-report-atom-cache.cpp:12:45","count":1,"nodes":2,"bytes":52,"self_us":0,"incl_us":0}
+{"template":"h<T>","kind":"function","loc":"temp.inst-report-atom-cache.cpp:13:42","count":1,"nodes":2,"bytes":52,"self_us":0,"incl_us":0}
+{"total":true,"count":13,"nodes":24,"bytes":1041,"self_us":0,"sat":12,"sat_cached":6,"atoms":13,"atoms_cached":1}

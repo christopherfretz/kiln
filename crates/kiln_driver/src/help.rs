@@ -350,6 +350,9 @@ KILN DEVELOPMENT:
   -fkiln-dump-expr-extents
                           [kiln] Dump the written extent of every expression
                           (with -fsyntax-only)
+  -fkiln-dump-stmt-extents
+                          [kiln] Dump the written extent of every statement
+                          (with -fsyntax-only)
   -fkiln-dump-friend-forms
                           [kiln] Dump every friend's written form (with
                           -fsyntax-only)

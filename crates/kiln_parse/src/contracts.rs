@@ -223,7 +223,8 @@ impl Parser<'_, '_> {
         let sc = self.s.act_on_start_contract_assert();
         let s = self.parse_contract_predicate(sc, loc);
         self.expect_closing(Punct::RParen, Punct::LParen, lp);
-        self.expect_semi_after_stmt("contract_assert");
+        let semi = self.expect_semi_after_stmt("contract_assert");
+        self.record_stmt_end(s, semi);
         Some(s)
     }
 }

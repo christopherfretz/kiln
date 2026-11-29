@@ -2075,11 +2075,14 @@ removed at the end of the run.
 
 ## Expression extents
 
-`cargo xtask extents [options] [paths...]` (WP-2327) checks the written
-extents of spec/ast.md §21 against clang: every expression kiln dumps
-with `-fkiln-dump-expr-extents` (§21.4) is matched with the node clang's
-`-Xclang -ast-dump=json` gives the same file, kind and first byte, and a
-written extent kiln states must be the range clang gives that node.
+`cargo xtask extents [options] [paths...]` (WP-2327; extended to statements
+in WP-3702) checks the written extents of spec/ast.md §21 (expressions) and
+§26 (statements) against clang: every expression and statement kiln dumps
+with `-fkiln-dump-expr-extents` (§21.4) and `-fkiln-dump-stmt-extents`
+(§26.5) is matched with the node clang's `-Xclang -ast-dump=json` gives the
+same file, kind and first byte, and a written extent kiln states must be the
+range clang gives that node (including the terminating `;` immediately after
+clang's end for the statement kinds where clang omits `;`, §26.2).
 
 - **Units.** Stage 1 (the default, and run 7 of `ci`): the test files
   under `paths` (default `tests/conformance`) that both front ends can
@@ -2106,8 +2109,8 @@ written extent kiln states must be the range clang gives that node.
   implicit declarations, the specializations a template prints under
   itself (its first templated declaration is the pattern), and
   class and variable template specializations listed under the template.
-  The nodes read are the kinds ending in `Expr`, `Operator` or
-  `Literal`, and the clang kinds of the kinds table. A node's range is
+  The nodes read are the kinds ending in `Expr`, `Operator`, `Literal` or
+  `Stmt`, and the clang kinds of the kinds table. A node's range is
   `begin.offset` to `end.offset + end.tokLen`.
 - **The kinds table** `tests/extents/kinds.txt`: `map <KilnKind>
   <ClangKind>[,...]` (clang's kinds compared as kiln's; `*` is any kind,
@@ -2188,8 +2191,9 @@ written extent kiln states must be the range clang gives that node.
   CPUs), `--nones`.
 - Tests: `xtask/src/extents/tests.rs` (the JSON reader, the file carry
   and the template skip, the table, the baseline, matching with macros
-  and sets, what clang cannot show, a builtin macro's invocation begin,
-  the unit filter, and spec/ast.md §21.3 against the baseline's kinds).
+  and sets, statement `;` adjustment, what clang cannot show, a builtin
+  macro's invocation begin, the unit filter, and spec/ast.md §21.3 + §26.3
+  against the baseline's kinds).
 - Wall time: stage 1 (2808 units, about 198k nodes compared) takes
   about 2-5 minutes at `-j 4` with a debug kiln, under 160 MB RSS.
 

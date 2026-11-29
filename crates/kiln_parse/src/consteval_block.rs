@@ -48,7 +48,13 @@ impl Parser<'_, '_> {
     pub(crate) fn parse_consteval_block_stmt(&mut self, lead: Option<Loc>, loc: Loc) -> StmtId {
         self.prohibit_attrs_at(lead);
         let d = self.parse_consteval_block();
-        self.s.act_on_decl_stmt(&[d], loc)
+        let rbrace = self.pos().checked_sub(1).and_then(|p| {
+            (self.tok_at(p).kind == kiln_lex::TokKind::Punct(Punct::RBrace))
+                .then(|| self.tok_at(p).span.lo)
+        });
+        let s = self.s.act_on_decl_stmt(&[d], loc);
+        self.record_stmt_end(s, rbrace);
+        s
     }
 
     /// The block's compound statement as the body of a `consteval` lambda
