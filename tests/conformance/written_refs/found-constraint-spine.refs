@@ -1,0 +1,248 @@
+18:29-18:30  expr  'V' -> V@17:16 in=BoxVal::v@18:25
+20:38-20:39  expr  'b' -> b@20:26 in=take@20:16
+23:17-23:22  type  'OpTag' -> OpTag@22:8 in=(anonymous)@23:22
+23:24-23:29  type  'OpTag' -> OpTag@22:8 in=(anonymous)@23:29
+24:17-24:22  type  'OpTag' -> OpTag@22:8 in=(anonymous)@24:22
+24:24-24:29  type  'OpTag' -> OpTag@22:8 in=(anonymous)@24:29
+26:39-26:40  type  'T' -> T@26:17 in=A@26:28
+28:34-28:35  type  'T' -> T@28:17 in=C@28:28
+28:32-28:33  concept  'A' -> A@26:28 in=C@28:28
+28:42-28:43  type  'T' -> T@28:17 in=C@28:28
+28:40-28:41  concept  'B' -> B@27:28 in=C@28:28
+29:37-29:38  type  'T' -> T@29:17 in=D@29:28
+29:32-29:36  nns  'Pred' -> Pred@13:27 in=D@29:28
+29:41-29:46  expr  'value' -> (dependent) q=29:32 in=D@29:28
+29:52-29:53  type  'T' -> T@29:17 in=D@29:28
+29:50-29:51  concept  'B' -> B@27:28 in=D@29:28
+30:38-30:39  type  'T' -> T@30:17 in=E@30:28
+30:33-30:37  nns  'Pred' -> Pred@13:27 in=E@30:28
+30:42-30:47  expr  'value' -> (dependent) q=30:33 in=E@30:28
+30:53-30:54  type  'T' -> T@30:17 in=E@30:28
+30:51-30:52  concept  'B' -> B@27:28 in=E@30:28
+30:65-30:66  type  'T' -> T@30:17 in=E@30:28
+30:60-30:64  nns  'Pred' -> Pred@13:27 in=E@30:28
+30:69-30:74  expr  'other' -> (dependent) q=30:60 in=E@30:28
+31:43-31:44  type  'T' -> T@31:17 in=Deep@31:28
+31:38-31:42  nns  'Pred' -> Pred@13:27 in=Deep@31:28
+31:47-31:52  expr  'value' -> (dependent) q=31:38 in=Deep@31:28
+31:47-31:52  expr  'value' -> Pred<int>::value@14:25 spec=Deep@31:28
+31:62-31:63  type  'T' -> T@31:17 in=Deep@31:28
+31:60-31:61  concept  'B' -> B@27:28 in=Deep@31:28
+31:73-31:74  type  'T' -> T@31:17 in=Deep@31:28
+31:68-31:72  nns  'Pred' -> Pred@13:27 in=Deep@31:28
+31:77-31:82  expr  'other' -> (dependent) q=31:68 in=Deep@31:28
+33:32-33:33  type  'T' -> T@33:17 in=f@33:57
+33:30-33:31  concept  'A' -> A@26:28 in=f@33:57
+33:40-33:41  type  'T' -> T@33:17 in=f@33:57
+33:38-33:39  concept  'B' -> B@27:28 in=f@33:57
+33:49-33:50  type  'T' -> T@33:17 in=f@33:57
+33:47-33:48  concept  'C' -> C@28:28 in=f@33:57
+34:33-34:34  type  'T' -> T@34:17 in=g@34:61
+34:31-34:32  concept  'A' -> A@26:28 in=g@34:61
+34:44-34:45  type  'T' -> T@34:17 in=g@34:61
+34:42-34:43  concept  'B' -> B@27:28 in=g@34:61
+34:52-34:53  type  'T' -> T@34:17 in=g@34:61
+34:50-34:51  concept  'C' -> C@28:28 in=g@34:61
+35:35-35:36  type  'T' -> T@35:17 in=f_dep@35:67
+35:30-35:34  nns  'Pred' -> Pred@13:27 in=f_dep@35:67
+35:39-35:44  expr  'value' -> (dependent) q=35:30 in=f_dep@35:67
+35:39-35:44  expr  'value' -> Pred<int>::value@14:25 spec=f_dep@35:67
+35:50-35:51  type  'T' -> T@35:17 in=f_dep@35:67
+35:48-35:49  concept  'B' -> B@27:28 in=f_dep@35:67
+35:59-35:60  type  'T' -> T@35:17 in=f_dep@35:67
+35:57-35:58  concept  'D' -> D@29:28 in=f_dep@35:67
+36:36-36:37  type  'T' -> T@36:17 in=g_dep@36:81
+36:31-36:35  nns  'Pred' -> Pred@13:27 in=g_dep@36:81
+36:40-36:45  expr  'value' -> (dependent) q=36:31 in=g_dep@36:81
+36:40-36:45  expr  'value' -> Pred<int>::value@14:25 spec=g_dep@36:81
+36:54-36:55  type  'T' -> T@36:17 in=g_dep@36:81
+36:52-36:53  concept  'B' -> B@27:28 in=g_dep@36:81
+36:65-36:66  type  'T' -> T@36:17 in=g_dep@36:81
+36:60-36:64  nns  'Pred' -> Pred@13:27 in=g_dep@36:81
+36:69-36:74  expr  'other' -> (dependent) q=36:60 in=g_dep@36:81
+37:55-37:56  type  'T' -> T@37:17 in=trailing_dep@37:25
+37:50-37:54  nns  'Pred' -> Pred@13:27 in=trailing_dep@37:25
+37:59-37:64  expr  'value' -> (dependent) q=37:50 in=trailing_dep@37:25
+37:59-37:64  expr  'value' -> Pred<int>::value@14:25 spec=trailing_dep@37:25
+37:73-37:74  type  'T' -> T@37:17 in=trailing_dep@37:25
+37:68-37:72  nns  'Pred' -> Pred@13:27 in=trailing_dep@37:25
+37:77-37:82  expr  'other' -> (dependent) q=37:68 in=trailing_dep@37:25
+37:77-37:82  expr  'other' -> Pred<int>::other@15:25 spec=trailing_dep@37:25
+40:17-40:18  type  'T' -> T@39:17 in=NestedReq@39:28
+40:12-40:16  nns  'Pred' -> Pred@13:27 in=NestedReq@39:28
+40:21-40:26  expr  'value' -> (dependent) q=40:12 in=NestedReq@39:28
+40:21-40:26  expr  'value' -> Pred<int>::value@14:25 spec=NestedReq@39:28
+40:32-40:33  type  'T' -> T@39:17 in=NestedReq@39:28
+40:30-40:31  concept  'B' -> B@27:28 in=NestedReq@39:28
+41:18-41:19  type  'T' -> T@39:17 in=NestedReq@39:28
+41:13-41:17  nns  'Pred' -> Pred@13:27 in=NestedReq@39:28
+41:22-41:27  expr  'value' -> (dependent) q=41:13 in=NestedReq@39:28
+41:22-41:27  expr  'value' -> Pred<int>::value@14:25 spec=NestedReq@39:28
+41:36-41:37  type  'T' -> T@39:17 in=NestedReq@39:28
+41:31-41:35  nns  'Pred' -> Pred@13:27 in=NestedReq@39:28
+41:40-41:45  expr  'other' -> (dependent) q=41:31 in=NestedReq@39:28
+41:40-41:45  expr  'other' -> Pred<int>::other@15:25 spec=NestedReq@39:28
+45:37-45:38  type  'T' -> T@44:17 in=FriendHelper@46:17
+45:32-45:36  nns  'Pred' -> Pred@13:27 in=FriendHelper@46:17
+45:41-45:46  expr  'value' -> (dependent) q=45:32 in=FriendHelper@46:17
+45:55-45:56  type  'U' -> U@45:19 in=FriendHelper@46:17
+45:50-45:54  nns  'Pred' -> Pred@13:27 in=FriendHelper@46:17
+45:59-45:64  expr  'value' -> (dependent) q=45:50 in=FriendHelper@46:17
+51:20-51:21  type  'T' -> T@49:17 in=CtadBox::CtadBox<T>@52:3
+51:15-51:19  nns  'Pred' -> Pred@13:27 in=CtadBox::CtadBox<T>@52:3
+51:24-51:29  expr  'value' -> (dependent) q=51:15 in=CtadBox::CtadBox<T>@52:3
+51:24-51:29  expr  'value' -> Pred<int>::value@14:25 spec=CtadBox<int>::CtadBox@52:3
+51:38-51:39  type  'U' -> U@50:19 in=CtadBox::CtadBox<T>@52:3
+51:33-51:37  nns  'Pred' -> Pred@13:27 in=CtadBox::CtadBox<T>@52:3
+51:42-51:47  expr  'value' -> (dependent) q=51:33 in=CtadBox::CtadBox<T>@52:3
+51:42-51:47  expr  'value' -> Pred<long>::value@14:25 spec=CtadBox<int>::CtadBox@52:3
+52:11-52:12  type  'T' -> T@49:17 in=(anonymous)@52:12
+52:14-52:15  type  'U' -> U@50:19 in=(anonymous)@52:15
+53:20-53:21  type  'T' -> T@49:17 in=CtadBox::CtadBox<T>@52:3
+53:15-53:19  nns  'Pred' -> Pred@13:27 in=CtadBox::CtadBox<T>@52:3
+53:24-53:29  expr  'other' -> (dependent) q=53:15 in=CtadBox::CtadBox<T>@52:3
+53:24-53:29  expr  'other' -> Pred<int>::other@15:25 spec=CtadBox<int>::CtadBox@52:3
+53:38-53:39  type  'U' -> U@50:19 in=CtadBox::CtadBox<T>@52:3
+53:33-53:37  nns  'Pred' -> Pred@13:27 in=CtadBox::CtadBox<T>@52:3
+53:42-53:47  expr  'other' -> (dependent) q=53:33 in=CtadBox::CtadBox<T>@52:3
+56:45-56:47  type  'Ts' -> Ts@56:20 in=FoldIds@56:32
+56:43-56:44  concept  'A' -> A@26:28 in=FoldIds@56:32
+57:48-57:50  type  'Ts' -> Ts@57:20 in=FoldDep@57:32
+57:43-57:47  nns  'Pred' -> Pred@13:27 in=FoldDep@57:32
+57:53-57:58  expr  'value' -> (dependent) q=57:43 in=FoldDep@57:32
+57:53-57:58  expr  'value' -> Pred<int>::value@14:25 spec=FoldDep@57:32
+57:53-57:58  expr  'value' -> Pred<long>::value@14:25 spec=FoldDep@57:32
+57:59-57:61  operator  '&&' -> (dependent) in=FoldDep@57:32 def=1+adl
+57:59-57:61  operator  '&&' def=operator&&@23:6
+57:59-57:61  operator  '&&' -> (builtin) spec=FoldDep@57:32 how=builtin
+60:37-60:38  type  'T' -> T@60:17 in=ns_not@60:72
+60:32-60:36  nns  'Pred' -> Pred@13:27 in=ns_not@60:72
+60:41-60:46  expr  'value' -> (dependent) q=60:32 in=ns_not@60:72
+60:55-60:56  type  'T' -> T@60:17 in=ns_not@60:72
+60:50-60:54  nns  'Pred' -> Pred@13:27 in=ns_not@60:72
+60:59-60:64  expr  'other' -> (dependent) q=60:50 in=ns_not@60:72
+60:47-60:49  operator  '&&' -> (dependent) in=ns_not@60:72 def=1+adl
+60:47-60:49  operator  '&&' def=operator&&@23:6
+60:30-60:31  operator  '!' -> (dependent) in=ns_not@60:72 def=0+adl
+61:30-61:34  expr  'take' -> (dependent) in=ns_call@61:75 def=1+adl
+61:30-61:34  expr  'take' def=take@20:16
+61:30-61:34  expr  'take' -> take@20:16 spec=ns_call@61:75 adl-ns=
+61:40-61:41  type  'T' -> T@61:17 in=ns_call@61:75
+61:35-61:39  nns  'Pred' -> Pred@13:27 in=ns_call@61:75
+61:44-61:49  expr  'value' -> (dependent) q=61:35 in=ns_call@61:75
+61:44-61:49  expr  'value' -> Pred<int>::value@14:25 spec=ns_call@61:75
+61:58-61:59  type  'T' -> T@61:17 in=ns_call@61:75
+61:53-61:57  nns  'Pred' -> Pred@13:27 in=ns_call@61:75
+61:62-61:67  expr  'other' -> (dependent) q=61:53 in=ns_call@61:75
+61:62-61:67  expr  'other' -> Pred<int>::other@15:25 spec=ns_call@61:75
+61:50-61:52  operator  '&&' -> (dependent) in=ns_call@61:75 def=1+adl
+61:50-61:52  operator  '&&' def=operator&&@23:6
+61:50-61:52  operator  '&&' -> (builtin) spec=ns_call@61:75 how=builtin
+62:40-62:41  type  'T' -> T@62:17 in=ns_cast@62:75
+62:35-62:39  nns  'Pred' -> Pred@13:27 in=ns_cast@62:75
+62:44-62:49  expr  'value' -> (dependent) q=62:35 in=ns_cast@62:75
+62:44-62:49  expr  'value' -> Pred<int>::value@14:25 spec=ns_cast@62:75
+62:58-62:59  type  'T' -> T@62:17 in=ns_cast@62:75
+62:53-62:57  nns  'Pred' -> Pred@13:27 in=ns_cast@62:75
+62:62-62:67  expr  'other' -> (dependent) q=62:53 in=ns_cast@62:75
+62:62-62:67  expr  'other' -> Pred<int>::other@15:25 spec=ns_cast@62:75
+62:50-62:52  operator  '&&' -> (dependent) in=ns_cast@62:75 def=1+adl
+62:50-62:52  operator  '&&' def=operator&&@23:6
+62:50-62:52  operator  '&&' -> (builtin) spec=ns_cast@62:75 how=builtin
+63:42-63:43  type  'T' -> T@63:17 in=ns_ccast@63:77
+63:37-63:41  nns  'Pred' -> Pred@13:27 in=ns_ccast@63:77
+63:46-63:51  expr  'value' -> (dependent) q=63:37 in=ns_ccast@63:77
+63:46-63:51  expr  'value' -> Pred<int>::value@14:25 spec=ns_ccast@63:77
+63:60-63:61  type  'T' -> T@63:17 in=ns_ccast@63:77
+63:55-63:59  nns  'Pred' -> Pred@13:27 in=ns_ccast@63:77
+63:64-63:69  expr  'other' -> (dependent) q=63:55 in=ns_ccast@63:77
+63:64-63:69  expr  'other' -> Pred<int>::other@15:25 spec=ns_ccast@63:77
+63:52-63:54  operator  '&&' -> (dependent) in=ns_ccast@63:77 def=1+adl
+63:52-63:54  operator  '&&' def=operator&&@23:6
+63:52-63:54  operator  '&&' -> (builtin) spec=ns_ccast@63:77 how=builtin
+64:51-64:52  type  'T' -> T@64:17 in=NS_req_body@64:28
+64:56-64:57  type  'T' -> T@64:17 in=NS_req_body@64:28
+65:3-65:4  expr  'a' -> a@64:53 in=NS_req_body@64:28
+65:8-65:9  expr  'b' -> b@64:58 in=NS_req_body@64:28
+65:5-65:7  operator  '&&' -> (dependent) in=NS_req_body@64:28 def=1+adl
+65:5-65:7  operator  '&&' def=operator&&@23:6
+65:5-65:7  operator  '&&' -> (builtin) spec=NS_req_body@64:28 how=builtin
+66:5-66:6  expr  'a' -> a@64:53 in=NS_req_body@64:28
+66:10-66:11  expr  'b' -> b@64:58 in=NS_req_body@64:28
+66:7-66:9  operator  '||' -> (dependent) in=NS_req_body@64:28 def=1+adl
+66:7-66:9  operator  '||' def=operator||@24:6
+66:7-66:9  operator  '||' -> (builtin) spec=NS_req_body@64:28 how=builtin
+68:42-68:43  type  'T' -> T@68:17 in=ns_targ@68:80
+68:37-68:41  nns  'Pred' -> Pred@13:27 in=ns_targ@68:80
+68:46-68:51  expr  'value' -> (dependent) q=68:37 in=ns_targ@68:80
+68:46-68:51  expr  'value' -> Pred<int>::value@14:25 spec=ns_targ@68:80
+68:60-68:61  type  'T' -> T@68:17 in=ns_targ@68:80
+68:55-68:59  nns  'Pred' -> Pred@13:27 in=ns_targ@68:80
+68:64-68:69  expr  'other' -> (dependent) q=68:55 in=ns_targ@68:80
+68:64-68:69  expr  'other' -> Pred<int>::other@15:25 spec=ns_targ@68:80
+68:52-68:54  operator  '&&' -> (dependent) in=ns_targ@68:80 def=1+adl
+68:52-68:54  operator  '&&' def=operator&&@23:6
+68:52-68:54  operator  '&&' -> (builtin) spec=ns_targ@68:80 how=builtin
+68:29-68:35  nns  'BoxVal' -> BoxVal@17:26 in=ns_targ@68:80
+68:73-68:74  expr  'v' -> (dependent) q=68:29 in=ns_targ@68:80
+68:73-68:74  expr  'v' -> BoxVal<true>::v@18:25 spec=ns_targ@68:80
+69:36-69:37  type  'T' -> T@69:17 in=ns_eq@69:79
+69:31-69:35  nns  'Pred' -> Pred@13:27 in=ns_eq@69:79
+69:40-69:45  expr  'value' -> (dependent) q=69:31 in=ns_eq@69:79
+69:40-69:45  expr  'value' -> Pred<int>::value@14:25 spec=ns_eq@69:79
+69:54-69:55  type  'T' -> T@69:17 in=ns_eq@69:79
+69:49-69:53  nns  'Pred' -> Pred@13:27 in=ns_eq@69:79
+69:58-69:63  expr  'other' -> (dependent) q=69:49 in=ns_eq@69:79
+69:58-69:63  expr  'other' -> Pred<int>::other@15:25 spec=ns_eq@69:79
+69:46-69:48  operator  '&&' -> (dependent) in=ns_eq@69:79 def=1+adl
+69:46-69:48  operator  '&&' def=operator&&@23:6
+69:46-69:48  operator  '&&' -> (builtin) spec=ns_eq@69:79 how=builtin
+69:65-69:67  operator  '==' -> (dependent) in=ns_eq@69:79 def=0+adl
+69:65-69:67  operator  '==' -> (builtin) spec=ns_eq@69:79 how=builtin
+70:35-70:36  type  'T' -> T@70:17 in=ns_cond@70:84
+70:30-70:34  nns  'Pred' -> Pred@13:27 in=ns_cond@70:84
+70:39-70:44  expr  'value' -> (dependent) q=70:30 in=ns_cond@70:84
+70:39-70:44  expr  'value' -> Pred<int>::value@14:25 spec=ns_cond@70:84
+70:53-70:54  type  'T' -> T@70:17 in=ns_cond@70:84
+70:48-70:52  nns  'Pred' -> Pred@13:27 in=ns_cond@70:84
+70:57-70:62  expr  'other' -> (dependent) q=70:48 in=ns_cond@70:84
+70:57-70:62  expr  'other' -> Pred<int>::other@15:25 spec=ns_cond@70:84
+70:45-70:47  operator  '&&' -> (dependent) in=ns_cond@70:84 def=1+adl
+70:45-70:47  operator  '&&' def=operator&&@23:6
+70:45-70:47  operator  '&&' -> (builtin) spec=ns_cond@70:84 how=builtin
+71:37-71:38  type  'T' -> T@71:17 in=a@71:39
+71:42-71:43  type  'T' -> T@71:17 in=b@71:44
+71:57-71:58  expr  'a' -> a@71:39 in=ns_ordinary@71:25
+71:62-71:63  expr  'b' -> b@71:44 in=ns_ordinary@71:25
+71:59-71:61  operator  '&&' -> (dependent) in=ns_ordinary@71:25 def=1+adl
+71:59-71:61  operator  '&&' def=operator&&@23:6
+71:59-71:61  operator  '&&' -> (builtin) spec=ns_ordinary<bool>@71:25 how=builtin
+71:68-71:69  expr  'a' -> a@71:39 in=ns_ordinary@71:25
+71:65-71:67  operator  '||' -> (dependent) in=ns_ordinary@71:25 def=1+adl
+71:65-71:67  operator  '||' def=operator||@24:6
+71:65-71:67  operator  '||' -> (builtin) spec=ns_ordinary<bool>@71:25 how=builtin
+74:3-74:4  expr  'f' -> f<int>@33:57 found=f@33:57 in=run@73:5 adl-ns=
+75:3-75:4  expr  'g' -> g<int>@34:61 found=g@34:61 in=run@73:5 adl-ns=
+76:3-76:8  expr  'f_dep' -> f_dep<int>@35:67 found=f_dep@35:67 in=run@73:5 adl-ns=
+77:3-77:8  expr  'g_dep' -> g_dep<int>@36:81 found=g_dep@36:81 in=run@73:5 adl-ns=
+78:3-78:15  expr  'trailing_dep' -> trailing_dep<int>@37:25 found=trailing_dep@37:25 in=run@73:5 adl-ns=
+79:3-79:10  expr  'ns_call' -> ns_call<int>@61:75 found=ns_call@61:75 in=run@73:5 adl-ns=
+80:3-80:10  expr  'ns_cast' -> ns_cast<int>@62:75 found=ns_cast@62:75 in=run@73:5 adl-ns=
+81:3-81:11  expr  'ns_ccast' -> ns_ccast<int>@63:77 found=ns_ccast@63:77 in=run@73:5 adl-ns=
+82:3-82:10  expr  'ns_targ' -> ns_targ<int>@68:80 found=ns_targ@68:80 in=run@73:5 adl-ns=
+83:3-83:8  expr  'ns_eq' -> ns_eq<int>@69:79 found=ns_eq@69:79 in=run@73:5 adl-ns=
+84:3-84:10  expr  'ns_cond' -> ns_cond<int>@70:84 found=ns_cond@70:84 in=run@73:5 adl-ns=
+85:3-85:14  template  'FriendOuter' -> FriendOuter@44:27 in=fo@85:20
+86:9-86:11  expr  'fo' -> fo@85:20 in=run@73:5
+87:3-87:10  template  'CtadBox' -> CtadBox@49:27 in=cb@87:11
+88:9-88:11  expr  'cb' -> cb@87:11 in=run@73:5
+89:13-89:22  concept  'NestedReq' -> NestedReq@39:28 in=ok@89:8
+89:31-89:35  concept  'Deep' -> Deep@31:28 in=ok@89:8
+89:44-89:51  concept  'FoldIds' -> FoldIds@56:32 in=ok@89:8
+89:66-89:73  concept  'FoldDep' -> FoldDep@57:32 in=ok@89:8
+90:13-90:24  concept  'NS_req_body' -> NS_req_body@64:28 in=ok@89:8
+90:34-90:45  expr  'ns_ordinary' -> ns_ordinary<bool>@71:25 found=ns_ordinary@71:25 in=ok@89:8 adl-ns=
+91:10-91:12  expr  'ok' -> ok@89:8 in=run@73:5
+token-less  26:44  builtin-conversion -> (builtin) how=builtin
+token-less  69:30  builtin-conversion -> (builtin) spec=ns_eq@69:79 how=builtin
+token-less  69:68  builtin-conversion -> (builtin) spec=ns_eq@69:79 how=builtin

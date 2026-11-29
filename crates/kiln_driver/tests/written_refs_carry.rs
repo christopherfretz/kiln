@@ -1283,3 +1283,402 @@ void use_in_imp() {\n\
         tl_lines(&via_img.stdout).join("\n")
     );
 }
+
+/// spec/ast.md §18.12.4.1 (WP-3775): constraint normalization spine operators
+/// (concept definitions, parenthesized requires-clauses, nested requirements,
+/// and substituted friend/CTAD constraints) record no operator written-ref
+/// entries across a PCH snapshot round-trip, while non-spine atomic-constraint
+/// operators keep their entries and `def=1+adl` found sets.
+#[test]
+fn constraint_spine_round_trip_through_pch() {
+    let dir = scratch("constr-spine-pch");
+    let hdr = "\
+template <class T> struct Pred {
+  static constexpr bool value = true;
+  static constexpr bool other = true;
+};
+struct OpTag {};
+bool operator&&(OpTag, OpTag);
+bool operator||(OpTag, OpTag);
+template <class T> concept B = true;
+template <class T> concept D = Pred<T>::value && B<T>;
+template <class T> concept E = (Pred<T>::value && B<T>) || Pred<T>::other;
+template <class T> requires (Pred<T>::value && B<T>) || D<T> void f_dep() {}
+template <class T> requires ((Pred<T>::value)) && (B<T> || Pred<T>::other) void g_dep() {}
+template <class T> struct FriendOuter {
+  template <class U> requires (Pred<T>::value && Pred<U>::value)
+  friend struct FriendHelper;
+};
+template <class T> struct CtadBox {
+  template <class U>
+    requires (Pred<T>::value && Pred<U>::value)
+  CtadBox(T, U)
+    requires (Pred<T>::other || Pred<U>::other) {}
+};
+template <class T> struct NestedReqOuter {
+  template <class U> static constexpr bool check() {
+    return requires { requires (Pred<T>::value && Pred<U>::value); };
+  }
+};
+template <class T> requires (!(Pred<T>::value && Pred<T>::other)) void ns_not() {}
+template <class T> requires ((Pred<T>::value && Pred<T>::other) == true) void ns_eq() {}
+";
+    let body = "\
+int run() {
+  f_dep<int>();
+  g_dep<int>();
+  ns_eq<int>();
+  FriendOuter<int> fo;
+  (void)fo;
+  CtadBox cb(1, 2L);
+  (void)cb;
+  return (E<int> && NestedReqOuter<int>::check<long>()) ? 0 : 1;
+}
+";
+    std::fs::write(dir.join("h.h"), hdr).unwrap();
+    std::fs::write(dir.join("u.cpp"), body).unwrap();
+    let pch = kiln(
+        &dir,
+        &["-std=c++23", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++23",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++23",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH dump parity");
+    // Only the two non-spine lines (28 and 29 in h.h) may have operator '&&'/'||' entries.
+    let op_lines: Vec<&str> = via_pch
+        .stdout
+        .lines()
+        .filter(|l| l.contains("  operator  '&&'") || l.contains("  operator  '||'"))
+        .collect();
+    assert!(!op_lines.is_empty(), "expected non-spine operator entries in:\n{}", via_pch.stdout);
+    for l in &op_lines {
+        assert!(
+            l.starts_with("h.h:28:") || l.starts_with("h.h:29:"),
+            "unexpected spine operator entry through PCH: {l}"
+        );
+    }
+    assert!(
+        op_lines.iter().any(|l| l.starts_with("h.h:28:") && l.contains("def=1+adl")),
+        "missing ns_not operator entry in {op_lines:?}"
+    );
+    assert!(
+        op_lines.iter().any(|l| l.starts_with("h.h:29:") && l.contains("def=1+adl")),
+        "missing ns_eq operator entry in {op_lines:?}"
+    );
+}
+
+/// spec/ast.md §18.12.4.1 (WP-3775): constraint normalization spine operators
+/// record no operator written-ref entries across a module declaration image
+/// (`-fkiln-bmi-image`) round-trip and importer instantiations, while non-spine
+/// atomic-constraint operators keep their entries and `def=1+adl` found sets.
+#[test]
+fn constraint_spine_round_trip_through_module_image() {
+    let dir = scratch("constr-spine-bmi");
+    let mod_src = "\
+export module csm;
+export template <class T> struct Pred {
+  static constexpr bool value = true;
+  static constexpr bool other = true;
+};
+export struct OpTag {};
+export bool operator&&(OpTag, OpTag);
+export bool operator||(OpTag, OpTag);
+export template <class T> concept B = true;
+export template <class T> concept D = Pred<T>::value && B<T>;
+export template <class T> concept E = (Pred<T>::value && B<T>) || Pred<T>::other;
+export template <class T> requires (Pred<T>::value && B<T>) || D<T> void f_dep() {}
+export template <class T> requires ((Pred<T>::value)) && (B<T> || Pred<T>::other) void g_dep() {}
+export template <class T> struct FriendOuter {
+  template <class U> requires (Pred<T>::value && Pred<U>::value)
+  friend struct FriendHelper;
+};
+export template <class T> struct CtadBox {
+  template <class U>
+    requires (Pred<T>::value && Pred<U>::value)
+  CtadBox(T, U)
+    requires (Pred<T>::other || Pred<U>::other) {}
+};
+export template <class T> struct NestedReqOuter {
+  template <class U> static constexpr bool check() {
+    return requires { requires (Pred<T>::value && Pred<U>::value); };
+  }
+};
+export template <class T> requires (!(Pred<T>::value && Pred<T>::other)) void ns_not() {}
+export template <class T> requires ((Pred<T>::value && Pred<T>::other) == true) void ns_eq() {}
+";
+    let imp_src = "\
+import csm;
+int run() {
+  f_dep<int>();
+  g_dep<int>();
+  ns_eq<int>();
+  FriendOuter<int> fo;
+  (void)fo;
+  CtadBox cb(1, 2L);
+  (void)cb;
+  return (E<int> && NestedReqOuter<int>::check<long>()) ? 0 : 1;
+}
+";
+    std::fs::write(dir.join("csm.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++23",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "csm.cppm",
+            "-o",
+            "csm.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let used = kiln(
+        &dir,
+        &[
+            "-std=c++23",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=csm=csm.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(used.code, 0, "{}", used.stderr);
+    assert!(used.stderr.contains("imported 'csm' from its declaration image"), "{}", used.stderr);
+    // Only the two non-spine lines (29 and 30 in csm.cppm) may have operator '&&'/'||' entries.
+    let op_lines: Vec<&str> = used
+        .stdout
+        .lines()
+        .filter(|l| l.contains("  operator  '&&'") || l.contains("  operator  '||'"))
+        .collect();
+    assert!(!op_lines.is_empty(), "expected non-spine operator entries in:\n{}", used.stdout);
+    for l in &op_lines {
+        assert!(
+            l.starts_with("csm.cppm:29:") || l.starts_with("csm.cppm:30:"),
+            "unexpected spine operator entry through BMI image: {l}"
+        );
+    }
+    assert!(
+        op_lines.iter().any(|l| l.starts_with("csm.cppm:29:") && l.contains("def=1+adl")),
+        "missing ns_not operator entry in {op_lines:?}"
+    );
+    assert!(
+        op_lines.iter().any(|l| l.starts_with("csm.cppm:30:") && l.contains("def=1+adl")),
+        "missing ns_eq operator entry in {op_lines:?}"
+    );
+}
+
+/// spec/ast.md §18.3, §18.9, §18.10.1, §18.12 (WP-3718): lambda requires-clause
+/// entries (enclosed by the call operator, with found sets and `SpecRef` rows),
+/// enclosing-dependent names in uncalled generic lambdas, generic lambda
+/// conversion-function-template constraints, and repeated dependent types in
+/// trailing return types survive a PCH round-trip with identical dump output.
+#[test]
+fn lambda_requires_and_enclosing_round_trip_through_pch() {
+    let dir = scratch("lambda-req-pch");
+    let hdr = "\
+namespace n {
+  template<class T> concept C = true;
+  struct A { using ty = int; constexpr int m() const { return 1; } };
+  struct B { using ty = long; constexpr int m() const { return 2; } };
+  constexpr int ov(int) { return 1; }
+  constexpr int ov(A) { return 2; }
+  constexpr int ov(B) { return 3; }
+  constexpr int adl_f(A) { return 4; }
+  constexpr int adl_f(B) { return 5; }
+}
+constexpr int adl_f(int) { return 0; }
+template<class T> void f(T t) {
+  auto l1 = []<class U>(U u) requires (n::C<U> && n::ov(U{}) > 0) { return u; };
+  auto l1h = []<class U> requires (n::C<U> && adl_f(U{}) > 0) (U u) { return u; };
+  auto l2_uncalled = [&](auto x) { return n::ov(T{}) + adl_f(t) + t.m() + x; };
+  auto l3 = [](auto x) requires (n::C<T> && n::ov(T{}) > 0) { return x; };
+  auto l_conv = []<class U>(U u) requires (n::ov(U{}) > 0) { return u; };
+  T (*fp)(T) = l_conv;
+  auto l_ret = []<class U = typename T::ty>(U u) -> typename T::ty { return u; };
+  (void)l2_uncalled; (void)fp;
+  l1(t); l1h(t); l3(1); l_ret(1);
+}
+template void f<n::A>(n::A);
+";
+    let body = "\
+template void f<n::B>(n::B);
+";
+    std::fs::write(dir.join("h.h"), hdr).unwrap();
+    std::fs::write(dir.join("u.cpp"), body).unwrap();
+    let pch = kiln(
+        &dir,
+        &["-std=c++26", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH dump parity");
+    for needle in [
+        "concept  'C' -> n::C@h.h:2:29 q=h.h:13:40 in=f(type-parameter-0-0)::(lambda)::operator()@h.h:13:13",
+        "expr  'ov' -> n::ov@h.h:6:17 spec=f(A)::(lambda)::operator()@h.h:13:13",
+        "expr  'ov' -> n::ov@h.h:7:17 spec=f(B)::(lambda)::operator()@h.h:13:13",
+        "expr  'adl_f' -> n::adl_f@h.h:8:17 spec=f(A)::(lambda)::operator()@h.h:14:14",
+        "expr  'adl_f' -> n::adl_f@h.h:9:17 spec=f(B)::(lambda)::operator()@h.h:14:14",
+        "expr  'ov' -> n::ov@h.h:6:17 spec=f<n::A>@h.h:12:24",
+        "expr  'ov' -> n::ov@h.h:7:17 spec=f<n::B>@h.h:12:24",
+        "member  'm' -> n::A::m@h.h:3:44 spec=f<n::A>@h.h:12:24",
+        "member  'm' -> n::B::m@h.h:4:45 spec=f<n::B>@h.h:12:24",
+        "expr  'ov' -> n::ov@h.h:6:17 spec=f(A)::(lambda)::operator()@h.h:16:13",
+        "expr  'ov' -> n::ov@h.h:7:17 spec=f(B)::(lambda)::operator()@h.h:16:13",
+        "h.h:17:47-17:49  expr  'ov' -> n::ov@h.h:6:17",
+        "h.h:17:47-17:49  expr  'ov' -> n::ov@h.h:7:17",
+        "h.h:19:65-19:67  type  'ty' -> n::A::ty@h.h:3:20 spec=f<n::A>@h.h:12:24",
+        "h.h:19:65-19:67  type  'ty' -> n::B::ty@h.h:4:20 spec=f<n::B>@h.h:12:24",
+    ] {
+        assert!(via_pch.stdout.contains(needle), "missing {needle:?} in:\n{}", via_pch.stdout);
+    }
+}
+
+/// spec/ast.md §18.3, §18.9, §18.10.2, §18.12 (WP-3718): lambda requires-clause
+/// entries, enclosing-dependent names in uncalled generic lambdas, generic
+/// lambda conversion-function-template constraints, and repeated dependent
+/// types in trailing return types survive a module declaration image
+/// (`-fkiln-bmi-image`) round-trip.
+#[test]
+fn lambda_requires_and_enclosing_round_trip_through_module_image() {
+    let dir = scratch("lambda-req-bmi");
+    let mod_src = "\
+export module lam_req;
+export namespace n {
+  template<class T> concept C = true;
+  struct A { using ty = int; constexpr int m() const { return 1; } };
+  struct B { using ty = long; constexpr int m() const { return 2; } };
+  constexpr int ov(int) { return 1; }
+  constexpr int ov(A) { return 2; }
+  constexpr int ov(B) { return 3; }
+  constexpr int adl_f(A) { return 4; }
+  constexpr int adl_f(B) { return 5; }
+}
+export constexpr int adl_f(int) { return 0; }
+export template<class T, class Fn> void f(T t) {
+  auto l1 = []<class U>(U u) requires (n::C<U> && n::ov(U{}) > 0) { return u; };
+  auto l1h = []<class U> requires (n::C<U> && adl_f(U{}) > 0) (U u) { return u; };
+  auto l2_uncalled = [&](auto x) { return n::ov(T{}) + adl_f(t) + t.m() + x; };
+  auto l3 = [](auto x) requires (n::C<T> && n::ov(T{}) > 0) { return x; };
+  auto l_conv = []<class U>(U u) requires (n::ov(U{}) > 0) { return u; };
+  Fn fp = l_conv;
+  auto l_ret = []<class U = typename T::ty>(U u) -> typename T::ty { return u; };
+  (void)l2_uncalled; (void)fp;
+  l1(t); l1h(t); l3(1); l_ret(1);
+}
+";
+    let imp_src = "\
+import lam_req;
+template void f<n::A, n::A (*)(n::A)>(n::A);
+template void f<n::B, n::B (*)(n::B)>(n::B);
+";
+    std::fs::write(dir.join("lam_req.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "lam_req.cppm",
+            "-o",
+            "lam_req.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let used = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=lam_req=lam_req.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(used.code, 0, "{}", used.stderr);
+    assert!(
+        used.stderr.contains("imported 'lam_req' from its declaration image"),
+        "{}",
+        used.stderr
+    );
+    for needle in [
+        "concept  'C' -> n::C@lam_req.cppm:3:29 q=lam_req.cppm:14:40 in=f(type-parameter-0-0)::(lambda)::operator()@lam_req.cppm:14:13",
+        "expr  'ov' -> n::ov@lam_req.cppm:7:17 spec=f(A)::(lambda)::operator()@lam_req.cppm:14:13",
+        "expr  'ov' -> n::ov@lam_req.cppm:8:17 spec=f(B)::(lambda)::operator()@lam_req.cppm:14:13",
+        "expr  'adl_f' -> n::adl_f@lam_req.cppm:9:17 spec=f(A)::(lambda)::operator()@lam_req.cppm:15:14",
+        "expr  'adl_f' -> n::adl_f@lam_req.cppm:10:17 spec=f(B)::(lambda)::operator()@lam_req.cppm:15:14",
+        "expr  'ov' -> n::ov@lam_req.cppm:7:17 spec=f<n::A, n::A (*)(n::A)>@lam_req.cppm:13:41",
+        "expr  'ov' -> n::ov@lam_req.cppm:8:17 spec=f<n::B, n::B (*)(n::B)>@lam_req.cppm:13:41",
+        "member  'm' -> n::A::m@lam_req.cppm:4:44 spec=f<n::A, n::A (*)(n::A)>@lam_req.cppm:13:41",
+        "member  'm' -> n::B::m@lam_req.cppm:5:45 spec=f<n::B, n::B (*)(n::B)>@lam_req.cppm:13:41",
+        "expr  'ov' -> n::ov@lam_req.cppm:7:17 spec=f(A)::(lambda)::operator()@lam_req.cppm:17:13",
+        "expr  'ov' -> n::ov@lam_req.cppm:8:17 spec=f(B)::(lambda)::operator()@lam_req.cppm:17:13",
+        "lam_req.cppm:18:47-18:49  expr  'ov' -> n::ov@lam_req.cppm:7:17",
+        "lam_req.cppm:18:47-18:49  expr  'ov' -> n::ov@lam_req.cppm:8:17",
+        "lam_req.cppm:20:65-20:67  type  'ty' -> n::A::ty@lam_req.cppm:4:20 spec=f<n::A, n::A (*)(n::A)>@lam_req.cppm:13:41",
+        "lam_req.cppm:20:65-20:67  type  'ty' -> n::B::ty@lam_req.cppm:5:20 spec=f<n::B, n::B (*)(n::B)>@lam_req.cppm:13:41",
+    ] {
+        assert!(used.stdout.contains(needle), "missing {needle:?} in:\n{}", used.stdout);
+    }
+}

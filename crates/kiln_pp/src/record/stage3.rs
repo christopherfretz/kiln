@@ -236,6 +236,14 @@ pub(super) struct Stage3 {
     /// The operands of the paste or `#__VA_OPT__` being made.
     #[snap(skip)]
     pub(super) pending_ops: Vec<Loc>,
+    /// Base of each `Stringize` made entry that has at least one token with
+    /// `space_before == true`, paired with either an inline bitmask (bit 31
+    /// clear; bit `k` is token `k`'s `space_before`, bit 0 always 0) or
+    /// `TOP | byte_start` into `str_space_bits` (bit 31 set); sorted by base.
+    str_spaces: Vec<(Loc, u32)>,
+    /// Packed `space_before` bitsets (1 bit per token, LSB-first per byte)
+    /// for `Stringize` made entries with a `true` bit at token index >= 31.
+    str_space_bits: Vec<u8>,
     reads: Vec<Read>,
     /// `(CondIx, start in reads | TOP for partial)`, in `CondIx` order.
     cond_reads: Vec<(u32, u32)>,
@@ -278,6 +286,21 @@ impl Stage3 {
             || self.made.last().is_some_and(|m| (m.1 & START) as usize > self.ops.len())
         {
             return Err("the made rows are not sorted or their operands out of range");
+        }
+        if !self.str_spaces.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Err("the stringize space rows are not sorted");
+        }
+        let mut prev_overflow: Option<usize> = None;
+        for &(_, bits) in &self.str_spaces {
+            if bits & TOP != 0 {
+                let off = (bits & !TOP) as usize;
+                if off >= self.str_space_bits.len() || prev_overflow.is_some_and(|p| off <= p) {
+                    return Err("a stringize space bitset out of range");
+                }
+                prev_overflow = Some(off);
+            } else if bits == 0 || bits & 1 != 0 {
+                return Err("a stringize space mask is invalid");
+            }
         }
         for r in &self.reads {
             let exp = match r.bits & READ_KIND {
@@ -327,6 +350,8 @@ impl Stage3 {
     pub(super) fn is_structure_clean(&self) -> bool {
         self.made.is_empty()
             && self.ops.is_empty()
+            && self.str_spaces.is_empty()
+            && self.str_space_bits.is_empty()
             && self.reads.is_empty()
             && self.cond_reads.is_empty()
             && !self.read.active
@@ -342,6 +367,8 @@ impl Stage3 {
         self.made = Vec::new();
         self.ops = Vec::new();
         self.pending_ops = Vec::new();
+        self.str_spaces = Vec::new();
+        self.str_space_bits = Vec::new();
         self.reads = Vec::new();
         self.cond_reads = Vec::new();
         self.read = ReadState::default();
@@ -355,6 +382,8 @@ impl Stage3 {
         use std::mem::size_of;
         self.made.capacity() * size_of::<(Loc, u32)>()
             + (self.ops.capacity() + self.pending_ops.capacity()) * size_of::<Loc>()
+            + self.str_spaces.capacity() * size_of::<(Loc, u32)>()
+            + self.str_space_bits.capacity()
             + self.reads.capacity() * size_of::<Read>()
             + self.cond_reads.capacity() * size_of::<(u32, u32)>()
             + self.queries.capacity() * size_of::<QueryRow>()
@@ -410,6 +439,73 @@ impl PpRecord {
         let s = &mut self.s3;
         s.made.push((base, bits));
         s.ops.append(&mut s.pending_ops);
+    }
+
+    /// Records the per-token `space_before` flags that `stringify` used for the
+    /// `Stringize` entry just recorded at `base` (WP-3720).
+    pub(crate) fn stringize_spaces(&mut self, base: Loc, spaces: impl Iterator<Item = bool>) {
+        debug_assert!(self.is_full(), "stringize_spaces called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
+        if self.entries.last().is_none_or(|&(b, _)| b != base) {
+            return;
+        }
+        let mut inline = 0u32;
+        let mut overflow_start: Option<u32> = None;
+        let mut total_toks = 0usize;
+        let mut has_any = false;
+        for (k, space) in spaces.enumerate() {
+            total_toks = k + 1;
+            debug_assert!(k > 0 || !space, "first stringized token never has space_before");
+            if !space {
+                continue;
+            }
+            has_any = true;
+            if let Some(start) = overflow_start {
+                let start = start as usize;
+                let byte_ix = k >> 3;
+                let target_len = start + byte_ix + 1;
+                if self.s3.str_space_bits.len() < target_len {
+                    self.s3.str_space_bits.resize(target_len, 0);
+                }
+                self.s3.str_space_bits[start + byte_ix] |= 1u8 << (k & 7);
+            } else if k < 31 {
+                inline |= 1u32 << k;
+            } else {
+                let Ok(start) = u32::try_from(self.s3.str_space_bits.len()) else {
+                    self.set_flag(RecordFlags::TRUNCATED);
+                    return;
+                };
+                if start >= TOP {
+                    self.set_flag(RecordFlags::TRUNCATED);
+                    return;
+                }
+                overflow_start = Some(start);
+                self.s3.str_space_bits.extend_from_slice(&inline.to_le_bytes());
+                let byte_ix = k >> 3;
+                let target_len = start as usize + byte_ix + 1;
+                if self.s3.str_space_bits.len() < target_len {
+                    self.s3.str_space_bits.resize(target_len, 0);
+                }
+                self.s3.str_space_bits[start as usize + byte_ix] |= 1u8 << (k & 7);
+            }
+        }
+        if !has_any {
+            return;
+        }
+        let bits = match overflow_start {
+            Some(start) => {
+                let target_len = start as usize + total_toks.div_ceil(8);
+                if self.s3.str_space_bits.len() < target_len {
+                    self.s3.str_space_bits.resize(target_len, 0);
+                }
+                TOP | start
+            }
+            None => inline,
+        };
+        debug_assert!(self.s3.str_spaces.last().is_none_or(|&(b, _)| b < base));
+        self.s3.str_spaces.push((base, bits));
     }
 
     // ---- building: reads ----
@@ -676,6 +772,81 @@ impl PpRecord {
             return None;
         }
         sm.offset_of(sp).map(|(f, _)| f)
+    }
+
+    /// For a stringize made token's own location `loc` (`#x` or
+    /// `#__VA_OPT__( )`), yields the tokens the stringizer saw, in order, each
+    /// paired with whether the stringizer emitted a single space before it
+    /// (WP-3720, [cpp.stringize]/2).
+    ///
+    /// As for [`PpRecord::made`], `loc` must be the made token's own location:
+    /// when a stringized literal is forwarded through another macro's argument
+    /// (`#define F(x) x`, `F(S(a b))`), follow [`Origin::Arg`] first.
+    ///
+    /// The first token's flag is always `false` (leading white space is
+    /// deleted). For each subsequent token, the flag is the exact decision the
+    /// stringizer made (`TokFlags::LEADING_SPACE || TokFlags::START_OF_LINE` on
+    /// that token at stringize time).
+    ///
+    /// To rebuild the string literal bytes from the yielded `(tok_loc,
+    /// space_before)` pairs:
+    /// - emit `' '` before each token with `space_before == true`;
+    /// - use each token's cleaned spelling (`kiln_lex::spelling`), not its raw
+    ///   source slice (so `S(ab\<newline>cd e)` gives `"abcd e"`);
+    /// - for string, char, and raw-string literal tokens, apply stringizer
+    ///   escaping (`\` and `"` get a leading `\`, and each `\n`, `\r`, `\r\n`,
+    ///   or `\n\r` becomes `\n`);
+    /// - drop an odd trailing `\` before the closing `"` (`S(a \)` gives
+    ///   `"a "`, with a warning).
+    ///
+    /// Returns `Some` with an empty iterator for an empty stringized argument
+    /// (e.g. `S()`, `S(   )`, an omitted variadic argument, or `#__VA_OPT__( )`
+    /// with empty `__VA_ARGS__`). Returns `None` for any non-stringize
+    /// location (file, non-`Stringize` made token, un-unwrapped
+    /// [`Origin::Arg`], invalid location, or any location on a
+    /// [`crate::PpRecordScope::Structure`] record). O(log n) to locate the
+    /// entry, O(1) per token.
+    pub fn stringized_tokens(
+        &self,
+        sm: &SourceManager,
+        loc: Loc,
+    ) -> Option<impl ExactSizeIterator<Item = (Loc, bool)> + DoubleEndedIterator + '_> {
+        let m = self.made(sm, loc)?;
+        if m.kind != MadeKind::Stringize {
+            return None;
+        }
+        let toks: &[Loc] = if m.va_opt {
+            m.operands
+        } else {
+            let e = m.exp?;
+            let a = m.arg? as usize;
+            self.args(e).nth(a).map_or(&[], |arg| arg.toks)
+        };
+        let (inline, overflow): (u32, &[u8]) =
+            match self.s3.str_spaces.binary_search_by_key(&m.base, |&(b, _)| b) {
+                Ok(i) => {
+                    let bits = self.s3.str_spaces[i].1;
+                    if bits & TOP != 0 {
+                        let lo = (bits & !TOP) as usize;
+                        let hi = self.s3.str_spaces[i + 1..]
+                            .iter()
+                            .find_map(|&(_, b)| (b & TOP != 0).then_some((b & !TOP) as usize))
+                            .unwrap_or(self.s3.str_space_bits.len());
+                        (0, self.s3.str_space_bits.get(lo..hi).unwrap_or(&[]))
+                    } else {
+                        (bits, &[])
+                    }
+                }
+                Err(_) => (0, &[]),
+            };
+        Some(toks.iter().enumerate().map(move |(k, &tok_loc)| {
+            let space_before = if overflow.is_empty() {
+                k < 31 && (inline & (1u32 << k)) != 0
+            } else {
+                overflow.get(k >> 3).is_some_and(|&b| b & (1u8 << (k & 7)) != 0)
+            };
+            (tok_loc, space_before)
+        }))
     }
 
     // ---- reading: conditions ----

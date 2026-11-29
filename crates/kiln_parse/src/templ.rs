@@ -780,7 +780,7 @@ impl Parser<'_, '_> {
         // their initializers instantiated here (`i<int>`).
         self.s.enter_unevaluated();
         self.s.enter_constant_evaluated();
-        let e = self.parse_expr_prec(prec::LOR);
+        let e = self.parse_constraint_expr();
         self.s.exit_constant_evaluated(None);
         self.s.exit_unevaluated();
         let Some(e) = e else {
@@ -2466,6 +2466,9 @@ impl Parser<'_, '_> {
             // clang's `ParseCastExpression(PrimaryExprOnly)`:
             // `requires __is_trivially_destructible(T)`.
             self.parse_type_trait(t)
+        } else if self.at(Punct::LParen) && self.paren_body_is_constraint_spine(self.pos(), false) {
+            let lparen = self.bump().span.lo;
+            self.parse_constraint_paren_rest(lparen)?
         } else {
             self.parse_primary_expr()?
         };
@@ -2636,7 +2639,7 @@ impl Parser<'_, '_> {
         } else if self.at_kw(Kw::Requires) {
             // nested-requirement ([expr.prim.req.nested]).
             self.bump();
-            Requirement::Nested(self.parse_expr_prec(prec::LOR)?)
+            Requirement::Nested(self.parse_constraint_expr()?)
         } else {
             Requirement::Simple(self.parse_expression()?)
         };

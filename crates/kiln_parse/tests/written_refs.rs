@@ -3265,6 +3265,388 @@ bool f(const S& a, const S& b) { return a == b; }
     );
 }
 
+const LAMBDA_REQUIRES_AND_ENCLOSING: &str = "\
+namespace n {
+  template<class T> concept C = true;
+  struct A {
+    using ty = int;
+    static constexpr int k = 1;
+    constexpr int m() const { return 1; }
+    constexpr int operator+(const A&) const { return 1; }
+  };
+  constexpr int g(int) { return 1; }
+  constexpr int g(A) { return 2; }
+  constexpr int ov(int) { return 1; }
+  constexpr int ov(A) { return 2; }
+  constexpr int adl_f(A) { return 3; }
+  template<class X> constexpr int ft(X) { return 4; }
+}
+constexpr int adl_f(int) { return 0; }
+
+template<class T> void f(T t) {
+  auto l1 = []<class U>(U u) requires (n::C<U> && n::ov(U{}) > 0 && requires { u.m(); }) { return u; };
+  auto l1h = []<class U> requires (n::C<U> && adl_f(U{}) > 0) (U u) { return u; };
+  auto l2 = [&](auto x) { return n::g(1) + n::ov(T{}) + adl_f(t) + n::ft(T{}) + t.m() + T::k + (t + t) + x.m(); };
+  auto l2_shape2 = [](auto x) { return n::g(T{}) + x; };
+  auto l2_shape2_uncalled = [](auto x) { return n::g(T{}) + x; };
+  auto l2_uncalled = [&](auto x) {
+    typename T::ty v = n::ov(T{}) + adl_f(t) + n::ft(T{}) + t.m() + T::k + (t + t);
+    return v + x;
+  };
+  auto l3 = [&](auto x) requires (n::C<T> && n::ov(T{}) > 0 && requires { t.m(); }) { return x; };
+  auto l3_uncalled = [&](auto x) requires (n::C<T> && n::ov(T{}) > 0) { return x; };
+  auto l3h = []<class U> requires (n::C<T> && n::ov(T{}) > 0 && n::ov(U{}) > 0) (U u) { return u; };
+  auto l_conv = []<class U>(U u) requires (n::ov(U{}) > 0) { return u; };
+  n::A (*fp)(n::A) = l_conv;
+  auto l_ret = []<class U = typename T::ty>(U u) -> typename T::ty { return u; };
+  (void)l2_shape2_uncalled; (void)l2_uncalled; (void)l3_uncalled; (void)fp;
+  l1(t); l1h(t); l2(t); l2_shape2(1); l3(1); l3h(t); l_ret(1);
+}
+template void f<n::A>(n::A);
+
+void non_templ() {
+  auto nl1 = []<class U>(U u) requires (n::C<U> && n::ov(U{}) > 0) { return u; };
+  auto nl2 = []<class U> requires (n::C<U> && adl_f(U{}) > 0) (U u) { return u; };
+  auto nl3 = []<class U>(U u) requires n::C<int> { return u; };
+  nl1(n::A{}); nl2(n::A{}); nl3(1);
+}
+
+template<class T> void nested(T t) {
+  auto outer = [&](auto x) requires (n::C<T> && n::ov(T{}) > 0) {
+    auto inner = [&](auto y) requires (n::C<T> && requires { x.m(); y.m(); }) {
+      return n::ov(T{}) + x.m() + y.m();
+    };
+    return inner(t);
+  };
+  auto outer_uncalled = [&](auto x) {
+    auto inner_uncalled = [&](auto y) {
+      typename T::ty v = n::ov(T{}) + t.m();
+      return v + x + y;
+    };
+    (void)inner_uncalled;
+    return x;
+  };
+  (void)outer_uncalled;
+  outer(t);
+}
+template void nested<n::A>(n::A);
+
+template<class T> struct Box {
+  int mem_f(int) { return 1; }
+  int mem_f(n::A) { return 2; }
+  void run(T t) {
+    auto bm1 = []<class U> requires (n::C<typename T::ty> && n::ov(U{}) > 0) (U u) { return u; };
+    auto bm2 = [this](auto x) { return this->mem_f(T{}) + n::ov(T{}) + x; };
+    auto bm3 = [&](auto x) requires (n::C<typename T::ty> && n::ov(T{}) > 0) { return x; };
+    (void)bm2;
+    bm1(t); bm3(1);
+  }
+  void run_def(int a = [](auto x) { return n::ov(T{}) + x; }(1)) { (void)a; }
+  int dmi = [](auto x) { return n::ov(T{}) + x; }(1);
+};
+void use_box() {
+  Box<n::A> b;
+  b.run(n::A{});
+  b.run_def();
+}
+";
+
+fn pat_lambda_call_op(ast: &kiln_ast::Ast, sm: &SourceManager, line: u32) -> kiln_ast::DeclId {
+    (1..=ast.exprs.lambdas.len())
+        .map(|i| ast.exprs.lambdas.get(kiln_ast::ids::LambdaId::new(i as u32)))
+        .find(|l| line_col(sm, l.lbracket).0 == line)
+        .and_then(|l| l.call_op)
+        .unwrap_or_else(|| panic!("no lambda call_op on line {line}"))
+}
+
+fn check_lambda_requires_shapes(
+    ast: &kiln_ast::Ast,
+    sm: &SourceManager,
+    c_decl: kiln_ast::DeclId,
+    ov_a: kiln_ast::DeclId,
+    adl_a: kiln_ast::DeclId,
+    a_m: kiln_ast::DeclId,
+    a_ty: kiln_ast::DeclId,
+) {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RefLookup};
+
+    let t = &ast.written_refs;
+    let src = LAMBDA_REQUIRES_AND_ENCLOSING;
+
+    // Trailing requires-clause (`l1`, line 19).
+    let call_op = pat_lambda_call_op(ast, sm, 19);
+    let concept_ref = entry_at(t, sm, pos_in(src, 19, "C<U>"));
+    assert_eq!(t.get(concept_ref).role, RefRole::Concept);
+    assert_eq!(t.get(concept_ref).entity, Some(c_decl));
+    assert_eq!(t.get(concept_ref).enclosing, Some(call_op));
+    assert!(t.enclosed_by(call_op).any(|(id, _)| id == concept_ref));
+
+    let ov_ref = entry_at(t, sm, pos_in(src, 19, "ov("));
+    assert_ne!(t.get(ov_ref).flags & REF_DEPENDENT, 0);
+    assert_eq!(t.get(ov_ref).enclosing, Some(call_op));
+    let fs = t.found_at_definition(ov_ref).expect("closed found set for n::ov");
+    assert!(fs.is_closed() && fs.how == RefLookup::Qualified && fs.decls.len() == 2);
+    assert_eq!(t.specs_of(ov_ref).map(|(_, r)| r.entity).collect::<Vec<_>>(), vec![Some(ov_a)]);
+
+    let mem_ref = entry_at(t, sm, pos_in(src, 19, "m()"));
+    assert_eq!(t.get(mem_ref).enclosing, Some(call_op));
+    assert_eq!(t.specs_of(mem_ref).map(|(_, r)| r.entity).collect::<Vec<_>>(), vec![Some(a_m)]);
+
+    // Template-head requires-clause (`l1h`, line 20).
+    let head_op = pat_lambda_call_op(ast, sm, 20);
+    assert_eq!(t.get(entry_at(t, sm, pos_in(src, 20, "C<U>"))).enclosing, Some(head_op));
+    let adl_ref = entry_at(t, sm, pos_in(src, 20, "adl_f("));
+    assert_eq!(t.get(adl_ref).enclosing, Some(head_op));
+    let fs = t.found_at_definition(adl_ref).expect("ADL found set");
+    assert!(fs.adl() && fs.decls.len() == 1);
+    assert_eq!(
+        t.specs_of(adl_ref).map(|(_, r)| (r.entity, r.how)).collect::<Vec<_>>(),
+        vec![(Some(adl_a), RefLookup::Adl)]
+    );
+
+    // Enclosing-T trailing & template-head requires-clauses (`l3`, `l3_uncalled`, `l3h`).
+    let req_t_op = pat_lambda_call_op(ast, sm, 28);
+    assert_eq!(t.get(entry_at(t, sm, pos_in(src, 28, "C<T>"))).enclosing, Some(req_t_op));
+    let req_t_call = entry_at(t, sm, pos_in(src, 28, "ov(T"));
+    assert_eq!(t.get(req_t_call).enclosing, Some(req_t_op));
+    assert_eq!(t.specs_of(req_t_call).map(|(_, r)| r.entity).collect::<Vec<_>>(), vec![Some(ov_a)]);
+    let req_t_m = entry_at(t, sm, pos_in(src, 28, "m()"));
+    assert_eq!(t.get(req_t_m).enclosing, Some(req_t_op));
+    assert_eq!(t.specs_of(req_t_m).map(|(_, r)| r.entity).collect::<Vec<_>>(), vec![Some(a_m)]);
+
+    let uncalled_req_op = pat_lambda_call_op(ast, sm, 29);
+    let uncalled_req_call = entry_at(t, sm, pos_in(src, 29, "ov(T"));
+    assert_eq!(t.get(uncalled_req_call).enclosing, Some(uncalled_req_op));
+    assert_ne!(t.get(uncalled_req_call).flags & REF_DEPENDENT, 0);
+    assert!(t.found_at_definition(uncalled_req_call).is_some());
+    assert_eq!(t.specs_of(uncalled_req_call).count(), 0, "uncalled requires-clause is deferred");
+
+    let mixed_head_op = pat_lambda_call_op(ast, sm, 30);
+    for needle in ["ov(T", "ov(U"] {
+        let id = entry_at(t, sm, pos_in(src, 30, needle));
+        assert_eq!(t.get(id).enclosing, Some(mixed_head_op));
+        assert_eq!(t.specs_of(id).map(|(_, r)| r.entity).collect::<Vec<_>>(), vec![Some(ov_a)]);
+    }
+
+    // Conversion-to-function-pointer checks generic lambda's trailing requires-clause.
+    let conv_op = pat_lambda_call_op(ast, sm, 31);
+    let conv_call = entry_at(t, sm, pos_in(src, 31, "ov(U"));
+    assert_eq!(t.get(conv_call).enclosing, Some(conv_op));
+    assert_eq!(
+        t.specs_of(conv_call).map(|(_, r)| r.entity).collect::<Vec<_>>(),
+        vec![Some(ov_a)],
+        "generic lambda conversion-to-fn-ptr records SpecRef for trailing requires-clause"
+    );
+
+    // Repeated dependent type in template-head default AND trailing return type.
+    let ret_op = pat_lambda_call_op(ast, sm, 33);
+    let ret_tys: Vec<_> =
+        cols_in(src, 33, "::ty", 0).into_iter().map(|(l, c)| (l, c + 2)).collect();
+    assert_eq!(ret_tys.len(), 2);
+    for at in ret_tys {
+        let id = entry_at(t, sm, at);
+        assert_eq!(t.get(id).enclosing, Some(ret_op));
+        assert_eq!(
+            t.specs_of(id).map(|(_, r)| r.entity).collect::<Vec<_>>(),
+            vec![Some(a_ty)],
+            "both head-default and trailing-return `typename T::ty` at {at:?} get SpecRef"
+        );
+    }
+}
+
+fn check_lambda_context_shapes(
+    ast: &kiln_ast::Ast,
+    sm: &SourceManager,
+    c_decl: kiln_ast::DeclId,
+    ov_a: kiln_ast::DeclId,
+    adl_a: kiln_ast::DeclId,
+    a_m: kiln_ast::DeclId,
+    a_ty: kiln_ast::DeclId,
+) {
+    let t = &ast.written_refs;
+    let src = LAMBDA_REQUIRES_AND_ENCLOSING;
+    let nested_pat = ast.first(decl_at(ast, sm, pos_in(src, 46, "nested")));
+    let box_mem_a = ast.first(decl_at(ast, sm, pos_in(src, 68, "mem_f")));
+
+    // Non-template enclosing function (`nl1`, `nl2`, `nl3`, lines 40-42).
+    for (line, needle, want_spec) in
+        [(40, "ov(U", Some(ov_a)), (41, "adl_f(U", Some(adl_a)), (42, "C<int>", None)]
+    {
+        let op = pat_lambda_call_op(ast, sm, line);
+        let id = entry_at(t, sm, pos_in(src, line, needle));
+        assert_eq!(t.get(id).enclosing, Some(op), "non-template lambda line {line}");
+        if let Some(e) = want_spec {
+            assert_eq!(t.specs_of(id).map(|(_, r)| r.entity).collect::<Vec<_>>(), vec![Some(e)]);
+        } else {
+            assert_eq!(t.get(id).role, RefRole::Concept);
+            assert_eq!(t.get(id).entity, Some(c_decl));
+        }
+    }
+
+    // Nested lambdas: called (lines 47-50) and uncalled (lines 53-56).
+    assert_eq!(
+        t.get(entry_at(t, sm, pos_in(src, 47, "ov(T"))).enclosing,
+        Some(pat_lambda_call_op(ast, sm, 47))
+    );
+    let inner_xm = entry_at(t, sm, pos_in(src, 48, "m(); y"));
+    assert_eq!(t.get(inner_xm).enclosing, Some(pat_lambda_call_op(ast, sm, 48)));
+    assert_eq!(t.specs_of(inner_xm).map(|(_, r)| r.entity).collect::<Vec<_>>(), vec![Some(a_m)]);
+
+    for (needle, want) in [("ty v", a_ty), ("ov(T", ov_a), ("m();", a_m)] {
+        let id = entry_at(t, sm, pos_in(src, 55, needle));
+        let specs: Vec<_> = t.specs_of(id).map(|(_, r)| (r.entity, r.spec)).collect();
+        assert_eq!(
+            specs.len(),
+            1,
+            "uncalled nested generic lambda `{needle}` gets nested<n::A> row"
+        );
+        assert_eq!(specs[0].0, Some(want));
+        assert_eq!(
+            ast.spec_info(specs[0].1).map(|(_, i)| ast.first(i.template)),
+            Some(ast.described_template(nested_pat).unwrap_or(nested_pat))
+        );
+    }
+
+    // Class template member lambdas (lines 70-77): requires-clauses, uncalled body, default arg, DMI.
+    let bm1_ty = entry_at(t, sm, pos_in(src, 70, "ty>"));
+    assert_eq!(t.get(bm1_ty).enclosing, Some(pat_lambda_call_op(ast, sm, 70)));
+    assert_eq!(t.specs_of(bm1_ty).map(|(_, r)| r.entity).collect::<Vec<_>>(), vec![Some(a_ty)]);
+
+    let bm2_mem = entry_at(t, sm, pos_in(src, 71, "mem_f(T"));
+    assert_eq!(
+        t.specs_of(bm2_mem)
+            .map(|(_, r)| r.entity.map(|e| ast.instantiated_from(e).map_or(e, |p| ast.first(p))))
+            .collect::<Vec<_>>(),
+        vec![Some(box_mem_a)],
+        "uncalled generic lambda in Box<T>::run resolves this->mem_f(T{{}})"
+    );
+    let bm3_call = entry_at(t, sm, pos_in(src, 72, "ov(T"));
+    assert_eq!(t.get(bm3_call).enclosing, Some(pat_lambda_call_op(ast, sm, 72)));
+    assert_eq!(t.specs_of(bm3_call).map(|(_, r)| r.entity).collect::<Vec<_>>(), vec![Some(ov_a)]);
+
+    // Lambda in a default argument of a class template member function (`run_def`, line 76).
+    let def_call = entry_at(t, sm, pos_in(src, 76, "ov(T"));
+    assert_eq!(t.get(def_call).enclosing, Some(pat_lambda_call_op(ast, sm, 76)));
+    assert_eq!(
+        t.specs_of(def_call).map(|(_, r)| r.entity).collect::<Vec<_>>(),
+        vec![Some(ov_a)],
+        "lambda in Box<T>::run_def default argument resolves n::ov(T{{}})"
+    );
+
+    let dmi_call = entry_at(t, sm, pos_in(src, 77, "ov(T"));
+    assert_eq!(t.specs_of(dmi_call).map(|(_, r)| r.entity).collect::<Vec<_>>(), vec![Some(ov_a)]);
+}
+
+/// WP-3718: written-reference rows for lambda template-head and trailing
+/// requires-clauses, enclosing-dependent names in generic lambda bodies
+/// (including uncalled lambdas), conversion-function-template constraints,
+/// repeated dependent types in trailing return types, non-template functions,
+/// nested lambdas, and class template members (`spec/ast.md` §18.3, §18.9,
+/// §18.12).
+#[test]
+fn lambda_requires_and_enclosing_dependent_names() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RefLookup};
+
+    with_ast(LAMBDA_REQUIRES_AND_ENCLOSING, |ast, sm| {
+        let t = &ast.written_refs;
+        let src = LAMBDA_REQUIRES_AND_ENCLOSING;
+        let c_decl = ast.first(decl_at(ast, sm, pos_in(src, 2, "C")));
+        let g_a = ast.first(decl_at(ast, sm, pos_in(src, 10, "g")));
+        let ov_a = ast.first(decl_at(ast, sm, pos_in(src, 12, "ov")));
+        let adl_a = ast.first(decl_at(ast, sm, pos_in(src, 13, "adl_f")));
+        let a_m = ast.first(decl_at(ast, sm, pos_in(src, 6, "m")));
+        let a_ty = ast.first(decl_at(ast, sm, pos_in(src, 4, "ty")));
+        let a_k = ast.first(decl_at(ast, sm, pos_in(src, 5, "k")));
+        let a_plus = ast.first(decl_at(ast, sm, pos_in(src, 7, "operator+")));
+        let f_pat = ast.first(decl_at(ast, sm, pos_in(src, 18, "f(")));
+
+        check_lambda_requires_shapes(ast, sm, c_decl, ov_a, adl_a, a_m, a_ty);
+
+        // Brief shape-2 input `n::g(T{}) + x` (called line 22, uncalled line 23):
+        // `n::g` gets a closed 2-element found set and a SpecRef keyed by `f<n::A>`.
+        for (line, expect_plus_spec) in [(22, true), (23, false)] {
+            let g_ref = entry_at(t, sm, pos_in(src, line, "g(T"));
+            assert_ne!(t.get(g_ref).flags & REF_DEPENDENT, 0);
+            let fs = t.found_at_definition(g_ref).expect("closed found set for n::g");
+            assert!(fs.is_closed() && fs.how == RefLookup::Qualified && fs.decls.len() == 2);
+            let specs: Vec<_> = t.specs_of(g_ref).map(|(_, r)| (r.entity, r.spec)).collect();
+            assert_eq!(specs.len(), 1, "shape-2 `n::g(T{{}})` on line {line} gets f<n::A> row");
+            assert_eq!(specs[0].0, Some(g_a));
+            assert_eq!(
+                ast.spec_info(specs[0].1).map(|(_, i)| ast.first(i.template)),
+                Some(ast.described_template(f_pat).unwrap_or(f_pat))
+            );
+            let plus = entry_at(t, sm, pos_in(src, line, "+ x"));
+            assert_eq!(t.specs_of(plus).count(), usize::from(expect_plus_spec));
+        }
+
+        // Generic lambda body: enclosing-dependent names in UNCALLED `l2_uncalled`
+        // get DEPENDENT entries and SpecRef rows keyed by `f<n::A>`, while
+        // own-param-dependent names get rows keyed by `operator()<Arg>` only when called.
+        let called_x = entry_at(t, sm, pos_in(src, 21, "x.m()"));
+        let called_xm = entry_at(t, sm, (21, line_col(sm, t.get(called_x).range.lo).1 + 2));
+        let called_specs: Vec<_> = t.specs_of(called_xm).map(|(_, r)| (r.entity, r.spec)).collect();
+        assert_eq!(called_specs.len(), 1);
+        assert_eq!(called_specs[0].0, Some(a_m));
+        assert!(ast.call_op_lambda(called_specs[0].1).is_some(), "own-param keyed by call op spec");
+
+        for (needle, want_entity) in
+            [("ty v", a_ty), ("ov(T", ov_a), ("adl_f(t", adl_a), ("m() + T", a_m), ("k + (", a_k)]
+        {
+            let id = entry_at(t, sm, pos_in(src, 25, needle));
+            assert_ne!(t.get(id).flags & REF_DEPENDENT, 0, "uncalled l2 `{needle}` is DEPENDENT");
+            let specs: Vec<_> = t.specs_of(id).map(|(_, r)| (r.entity, r.spec)).collect();
+            assert_eq!(specs.len(), 1, "uncalled l2 `{needle}` gets f<n::A> row");
+            assert_eq!(specs[0].0, Some(want_entity), "uncalled l2 `{needle}` entity");
+            assert_eq!(
+                ast.spec_info(specs[0].1).map(|(_, i)| ast.first(i.template)),
+                Some(ast.described_template(f_pat).unwrap_or(f_pat)),
+                "uncalled l2 `{needle}` keyed by enclosing specialization f<n::A>"
+            );
+        }
+        let plus_t = entry_at(t, sm, pos_in(src, 25, "+ t)"));
+        assert_eq!(
+            t.specs_of(plus_t).map(|(_, r)| r.entity).collect::<Vec<_>>(),
+            vec![Some(a_plus)]
+        );
+        let plus_x = entry_at(t, sm, pos_in(src, 26, "+ x"));
+        assert_eq!(t.specs_of(plus_x).count(), 0, "uncalled l2 own-param `+ x` has no spec row");
+
+        check_lambda_context_shapes(ast, sm, c_decl, ov_a, adl_a, a_m, a_ty);
+    });
+}
+
+/// WP-3718: converting a captureless generic lambda with an unsatisfied
+/// trailing requires-clause to a function pointer must be rejected
+/// ([expr.prim.lambda.closure]/9).
+#[test]
+fn generic_lambda_conversion_checks_trailing_requires() {
+    let src = "\
+namespace n {
+  struct A {};
+  constexpr int ov(int) { return 1; }
+  constexpr int ov(A) { return 2; }
+}
+template<class T> void f() {
+  auto l = []<class U>(U u) requires (n::ov(U{}) == 999) { return u; };
+  n::A (*fp)(n::A) = l;
+  (void)fp;
+}
+template void f<n::A>();
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let _ = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert!(
+        engine.error_count() > 0,
+        "unsatisfied trailing requires-clause on generic lambda conversion must be diagnosed"
+    );
+}
+
 const TEMPLATE_ID_ADL_SHAPES: &str = "\
 namespace n {
 struct A {};

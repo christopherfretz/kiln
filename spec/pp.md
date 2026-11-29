@@ -1309,6 +1309,67 @@ tokens of one translation unit have the same text exactly when their
 buffers are equal; `None` for a token not spelled in scratch space).
 Rows are kept only for pastes and `#__VA_OPT__`, keyed by entry base.
 
+*Stringized argument spacing (WP-3720).* `stringized_tokens(sm, loc) ->
+Option<impl ExactSizeIterator<Item = (Loc, bool)> + DoubleEndedIterator>`
+answers for a `Stringize` made token's own location (`#x` or
+`#__VA_OPT__( )`): it yields the tokens the stringizer saw, in order
+(`args(exp).nth(arg).toks` for `#x`, or `operands` for `#__VA_OPT__( )`),
+each paired with the exact white-space-before flag the stringizer used
+([cpp.stringize]/2):
+
+- `loc` must be the made token's own location, as for `made()`. When a
+  stringized token is passed into another macro's argument
+  (`#define F(x) x`, `F(S(a b))`), its token location is a macro-argument
+  location, so the client follows `Origin::Arg { from, .. }` first before
+  querying `stringized_tokens`.
+- the first token's flag is always `false` (leading white space is
+  deleted);
+- for every subsequent token, the flag is `true` iff `TokFlags::LEADING_SPACE`
+  or `TokFlags::START_OF_LINE` was set on that token at stringize time
+  (covering spaces/tabs, comments between tokens, newlines inside the
+  argument, unexpanded macro arguments, `#__VA_ARGS__`, pre-expanded
+  tokens forwarded from a nested expansion, and `#__VA_OPT__( )`
+  including inner pastes); never re-derived from raw source text.
+- an empty stringized argument (`S()`, `S(   )`, an omitted variadic
+  argument, or `#__VA_OPT__( )` with empty `__VA_ARGS__`) returns
+  `Some` with an empty iterator (`len() == 0`).
+- any non-stringize location (file, invalid, `Paste`, `Builtin`,
+  `PragmaText`, `HeaderName`, `InvalidPaste`, `Embed`, an un-unwrapped
+  `Origin::Arg` location, or any location on a `Structure` record)
+  returns `None`.
+
+To rebuild the string literal's bytes from the yielded `(tok_loc,
+space_before)` pairs (matching `Preprocessor::stringify` / clang's
+`StringifyImpl` and `Lexer::Stringify`):
+
+1. Start with `"` and iterate the pairs in order.
+2. When `space_before` is `true`, emit a single ASCII space (`' '`).
+3. Lex the token at `sm.spelling_loc(tok_loc)` and take its cleaned
+   spelling (`kiln_lex::spelling`, not the raw source slice — e.g.
+   `S(ab\<newline>cd e)` yields `"abcd e"`).
+4. For string, char, and raw-string literal tokens (`TokKind::StringLit`,
+   `TokKind::CharLit`, `TokKind::RawStringLit`), apply stringizer
+   escaping (`escape_into` in `expand.rs`): prefix every `\` and `"`
+   with `\`, and turn each `\n`, `\r`, `\r\n`, or `\n\r` into the
+   two-character sequence `\n` (e.g. `S(R"(a<newline>b)" c)` gives
+   `"R\"(a\nb)\" c"`). Append all other tokens' cleaned spellings
+   verbatim.
+5. Before appending the closing `"`, if the accumulated body ends with
+   an odd run of `\` characters, drop the final `\` (`S(a \)` produces
+   `"a "` plus a `pp_invalid_string_literal` warning, matching clang 19).
+
+Flags are recorded at stringize time in two compact stage-3 tables
+(`str_spaces: Vec<(Loc, u32)>`, sorted by entry base, and overflow
+bitset `str_space_bits: Vec<u8>`): entries with no `space_before == true`
+token store nothing (0 bytes); entries whose `true` bits all lie at
+token index `< 31` pack the bitmask inline in the `u32` (8 bytes total,
+0 overflow bytes); entries with a `true` bit at index `>= 31` store
+`TOP | byte_start` and `ceil(n / 8)` packed bytes in `str_space_bits`.
+Zero cost when recording is off or in `Structure` scope (narrowing
+`Full` -> `Structure` frees both tables), counted in `bytes()`, and
+carried through PCH snapshots (`FORMAT_VERSION` 205; module declaration
+images do not carry `PpRecord`, so `IMAGE_VERSION` is unchanged).
+
 **Condition reads** (stage 3). `reads(c)` lists what evaluating
 conditional row `c`'s condition read, in evaluation order; each `Read`
 has `kind()`, `name`, `at` and `def()`, the definition bound at that
@@ -1601,6 +1662,7 @@ nothing was recorded:
 | `made(sm, loc)` | `Some(Made { kind: MadeKind::Embed, .. })` for `#embed` locations; `None` for every macro and file location |
 | `mades()`, `mades_of(e)` | empty iterator |
 | `made_text(sm, loc)`, `made_buffer(sm, loc)` | reads `SourceManager` only (unaffected, never panics) |
+| `stringized_tokens(sm, loc)` | `None` |
 | `reads(c)` | `&[]` |
 | `reads_partial(c)` | `false` |
 | `queries()` | empty iterator (`len() == 0`) |
@@ -1674,7 +1736,10 @@ instance 8 and per `#pragma once` 4 (checked by a unit test in
 `record.rs`). `bytes()` is the total, including the definitions
 only the record keeps alive. Recording off allocates nothing.
 `-fkiln-memory-report` shows it as the `pp.record` row. Stage 3 adds,
-per made row 8 bytes plus 4 per operand, per evaluated condition that
+per made row 8 bytes plus 4 per operand, per stringize entry with at
+least one internal space 8 bytes (inline bitmask up to 31 tokens; plus
+`ceil(n / 8)` overflow bytes when a space lands at token index `>= 31`;
+0 bytes when no internal space, so +0 B on `<bits/stdc++.h>`), per evaluated condition that
 read something 8 plus 16 per read, per conditional row 4 (`enclosing`)
 and 8 more once `cond_at` is called, per query 32 plus its operand text,
 per stack event 20. Stage 4 adds 16 per header-unit export (the alias
@@ -1744,6 +1809,18 @@ damaged record refused; WP-3728: `skipped_inclusions_pragma_once_shape`,
 `e_identical_on_and_off`; WP-3729: `structure_scope_option_and_dump`,
 `structure_scope_unstored_queries_safe`,
 `structure_scope_snapshot_roundtrip_and_cross_scope`);
+`crates/kiln_pp/tests/pp_record_stringize.rs` (WP-3720:
+`stringized_tokens_basic_spacing`, `stringized_tokens_comments`,
+`stringized_tokens_newlines_and_splices`,
+`stringized_tokens_unexpanded_macro_arg`, `stringized_tokens_empty_args`,
+`stringized_tokens_va_args`, `stringized_tokens_nested_expansion`,
+`stringized_tokens_va_opt`,
+`stringized_tokens_escapes_and_duplicate_use`,
+`stringized_tokens_raw_string_newline_and_trailing_backslash`,
+`stringized_tokens_through_macro_arg_origin`,
+`stringized_tokens_overflow_over_31_tokens`,
+`stringized_tokens_non_stringize_and_structure_scope`,
+`stringized_tokens_pch_snapshot_roundtrip`);
 `crates/kiln_driver/tests/pp_record_carry.rs`
 (a PCH built recording and the same compile without it give the same
 dump, skipped inclusions included, a PCH built without the record gives

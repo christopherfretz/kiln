@@ -10,6 +10,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- `PpRecord::stringized_tokens(sm, loc)` exposes, for any `MadeKind::Stringize`
+  made token (`#x` or `#__VA_OPT__( )`), the tokens the stringizer saw paired
+  with the exact white-space-before flag it used (`false` for the first token;
+  `LEADING_SPACE || START_OF_LINE` at stringize time for subsequent tokens,
+  never re-derived from raw source; `Some(empty)` for empty/omitted arguments,
+  `None` for non-stringize locations and `PpRecordScope::Structure`;
+  `spec/pp.md` "Preprocessing record", WP-3720, requested by a tooling client).
+  Stored sparsely at stringize time (0 bytes when recording is off, in
+  `Structure` scope, or for stringizations with no internal spaces; 8 bytes
+  inline up to 31 tokens, overflow packed bitset past 31; +0 B on
+  `<bits/stdc++.h>`), carried through PCH snapshots (`FORMAT_VERSION` 205; BMI
+  `IMAGE_VERSION` unchanged).
 - Stated and tested the pattern AST and written-reference contract for
   qualified dependent calls (`N::f(t)`, `N::g(t)`, `N::ft(t)`, `N::ov(t)`,
   `N::h<T>(v)`, `N::h<int>(t)`, `N::template h<T>(v)`, global `::`
@@ -1674,6 +1686,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Eliminated discarded conversion and compile-time counting expression nodes
+  that were left unreachable in `Ast::exprs` (spec/ast.md §5.1, WP-3771,
+  requested by a tooling client): `Sema::comparison`, `Sema::additive`, and
+  `Sema::arith_conditional` now pass their already-decayed operands to
+  `conv::usual_arithmetic_conversions_decayed` instead of re-decaying the
+  original operands; `Sema::act_on_cast` skips speculative `conv::decay` in
+  its `const_cast` check when the target is not a similar pointer or
+  data-member pointer; `Sema::call_uses_adl` returns `false` in C mode; and
+  `Sema::expansion_size` / `Sema::expansion_runtime_size` count iterating
+  expansion ranges with `<= 128`-bit integer difference types via
+  `Oven::prepare_int_eval` / `Oven::evaluate_prepared_int` inside a
+  constant-evaluated context instead of allocating unattached
+  `IntegerLiteral` nodes per step (keeping the literal path for non-integer
+  and wide `_BitInt` difference types so list-init narrowing rules and wide
+  values are preserved). Added `Ast::reachable_exprs` / `Ast::unreachable_exprs`
+  (`kiln_ast::reach`) and documented the arena reachability contract in
+  `spec/ast.md` §5.1. PCH `FORMAT_VERSION` (204) and BMI `IMAGE_VERSION`
+  (113) are unchanged.
 - Unqualified function and operator template-id callees now compute their
   argument-dependent lookup (`ADL`) bit through a single shared rule
   (`Sema::template_id_uses_adl` over `Sema::decls_allow_adl`,
@@ -1752,6 +1782,54 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   synthesized `DeclStmt`s of each `expansions` compound (the first two for
   iterating expansions, the first one otherwise) are marked unwritten in
   `StmtExtents` while preserving non-compound `DeclStmt` bodies.
+- Constraint normalization spine operators (`&&` / `||` in parenthesized
+  sub-expressions of requires-clauses to any nesting depth — including lambda
+  template heads followed by `(` or `->`, concept definitions, nested
+  requirements, and substituted/instantiated constraints;
+  `[temp.constr.normal]/1`, `[temp.constr.op]/1`, spec/ast.md §8.5 and
+  §18.12.4.1, WP-3775, requested by a tooling client) now go through
+  `Sema::act_on_constraint_binary` (which validates non-dependent operands
+  with `check_constraint_expression` before `builtin_binary`, never performs
+  operator overload resolution or records `dependent_oper_candidates` or
+  `operator` written-reference entries) while keeping the clang-identical
+  `BinaryOperator` / `ParenExpr` AST shape (`parse_constraint_expr` /
+  `paren_body_is_constraint_spine` / `parse_constraint_paren_rest`,
+  `Substituter::constraint_expr` in `friend_head`, `ctad_guide_requires`,
+  and `Requirement::Nested`). Operators inside atomic constraints (under
+  `!`, call arguments, casts, requires-expression simple/compound
+  requirements, template arguments, comparison/ternary/comma operands) and
+  fold-expressions over overloadable operands keep their candidate sets and
+  `operator` entries. No PCH `FORMAT_VERSION` (204) or BMI `IMAGE_VERSION`
+  (113) bump; verified by `constraint_spine_lookups.rs`,
+  `found-constraint-spine.cpp`, and PCH/BMI round-trip tests in
+  `written_refs_carry.rs`.
+- Written-reference rows for lambda template-head and trailing
+  requires-clauses and for enclosing-dependent names in generic lambdas
+  (`spec/ast.md` §18.3, §18.9.2, §18.9.7, §18.12.7, WP-3718, requested by
+  a tooling client): `Parser::parse_lambda_expr` now claims the lambda's
+  template-head, template-head requires-clause, exception-specification,
+  trailing return type, and trailing requires-clause for the closure's
+  call operator (`claim_written_names`, leaving captures with the
+  enclosing declaration and parameters with their own names);
+  `Sema::add_function_pointer_conversion` / `share_call_constraints` now
+  propagate a generic lambda's trailing requires-clause and enclosing
+  `member_constraints` to its conversion function template (and leave the
+  static invoker `__invoke` unconstrained, matching clang 19 and 22,
+  `[expr.prim.lambda.closure]/9`), while `Sema::constraint_function_scope`
+  seeds the call operator's parameters when checking a lambda conversion's
+  trailing requires-clause — enforcing conversion-template constraints
+  (even without written refs enabled) and recording `SpecRef` rows on
+  conversion to function pointer; and `Sema::note_lambda_trailing_arrow` +
+  `Substituter::lambda_declarator` now record `trailing_arrow` and apply
+  `ret_written_scope` with the real `->` location when substituting a
+  lambda's dependent trailing return type (both apply unconditionally,
+  even without written refs enabled) so repeated dependent types across
+  the template-head and trailing return each record their own `SpecRef`
+  row. Verified across called and uncalled generic lambdas, non-template
+  functions, nested lambdas, class template members (including default
+  arguments and default member initializers), PCH snapshots, and BMI
+  module images (no PCH/BMI version bump; 0 B live delta on
+  `<bits/stdc++.h>`).
 - `[temp.friend]/5` member friend class templates (`template<class T>
   template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
   `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,

@@ -963,6 +963,41 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.const_int(v).ok_or_else(|| EvalFailure::silent(kiln_oven::FailKind::NotConstant))
     }
 
+    /// Compiles `cond` once with scalar variable `var` as its parameter
+    /// ([`kiln_oven::Oven::prepare_int_eval`]); `None` when the Oven is off
+    /// or the stack is low.
+    pub(crate) fn prepare_int_eval(&mut self, cond: ExprId, var: DeclId) -> Option<u32> {
+        if !self.eval_stack_ok(cond) || self.oven.is_none() {
+            return None;
+        }
+        self.flush_member_refs();
+        self.flush_pending_deleted_in(&[cond]);
+        Some(self.with_oven(None, |oven, b| oven.prepare_int_eval(b, cond, var)))
+    }
+
+    /// Evaluates a stub from [`Sema::prepare_int_eval`] with its integer
+    /// variable bound to `val`, returning the integer result.
+    pub(crate) fn eval_int_prepared(
+        &mut self,
+        func: u32,
+        cond: ExprId,
+        val: u128,
+        ctx: EvalContext,
+    ) -> Result<i128, EvalFailure> {
+        if !self.eval_stack_ok(cond) || self.oven.is_none() {
+            return Err(EvalFailure::silent(kiln_oven::FailKind::NotConstant));
+        }
+        self.clear_host_call_failed();
+        let r = self.with_oven(Some(ctx.loc), |oven, b| {
+            oven.evaluate_prepared_int(b, func, cond, val, ctx)
+        });
+        if r.is_err() && self.host_call_failed() {
+            self.note_host_failure_in_sfinae();
+        }
+        let v = r?;
+        self.const_int(v).ok_or_else(|| EvalFailure::silent(kiln_oven::FailKind::NotConstant))
+    }
+
     /// [`Sema::try_fold`] of an integral (or `bool`) expression.
     #[cfg_attr(feature = "op-stats", track_caller)]
     pub fn fold_int(&mut self, e: ExprId) -> Option<i128> {

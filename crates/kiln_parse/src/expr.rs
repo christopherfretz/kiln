@@ -232,6 +232,213 @@ impl Parser<'_, '_> {
         self.parse_rhs(lhs, min.max(1))
     }
 
+    /// A `constraint-expression` ([temp.constr.decl]/1: a
+    /// `logical-or-expression`) whose `&&` and `||` operators on the
+    /// normalization spine ([temp.constr.normal]/1) — at top level and
+    /// inside parenthesized sub-expressions to any nesting depth — are
+    /// built with [`kiln_sema::Sema::act_on_constraint_binary`] so no
+    /// operator lookup candidates or operator written-reference entries are
+    /// recorded for them. Operators inside atomic constraints (under `!`,
+    /// casts, call arguments, requires-expression bodies, template
+    /// arguments, comparison/ternary/comma operands, or fold-expressions)
+    /// take the ordinary expression path.
+    pub(crate) fn parse_constraint_expr(&mut self) -> PExpr {
+        let mut lhs = self.parse_constraint_expr_and()?;
+        while self.cur_binop().is_some_and(|(_, op)| op == Some(BinaryOp::LOr)) {
+            let l = self.bump().span.lo;
+            let rhs = self.parse_constraint_expr_and()?;
+            lhs = self.s.act_on_constraint_binary(BinaryOp::LOr, lhs, rhs, l);
+        }
+        Some(lhs)
+    }
+
+    fn parse_constraint_expr_and(&mut self) -> PExpr {
+        let mut lhs = self.parse_constraint_expr_atom()?;
+        while self.cur_binop().is_some_and(|(_, op)| op == Some(BinaryOp::LAnd)) {
+            let l = self.bump().span.lo;
+            let rhs = self.parse_constraint_expr_atom()?;
+            lhs = self.s.act_on_constraint_binary(BinaryOp::LAnd, lhs, rhs, l);
+        }
+        Some(lhs)
+    }
+
+    fn parse_constraint_expr_atom(&mut self) -> PExpr {
+        if self.at(Punct::LParen) {
+            let spine = self.paren_body_is_constraint_spine(self.pos(), true);
+            if let Some((open, is_type, ambiguous)) = self.open_paren_template_scope() {
+                if is_type && (!ambiguous || self.ambiguous_paren_is_cast(self.pos())) {
+                    let e = self.parse_c_style_cast_rest(open)?;
+                    return self.parse_rhs(e, prec::OR);
+                }
+                let e = if spine {
+                    self.parse_constraint_paren_rest(open)?
+                } else {
+                    let e = self.with_greater_op(true, |p| p.parse_paren_rest(open))?;
+                    self.parse_postfix_suffix(e)?
+                };
+                return self.parse_rhs(e, prec::OR);
+            }
+            if spine {
+                let (is_type, ambiguous) =
+                    self.is_cxx_type_id_at(self.pos() + 1, TypeIdContext::InParens);
+                if !(is_type && (!ambiguous || self.ambiguous_paren_is_cast(self.pos() + 1))) {
+                    let lparen = self.bump().span.lo;
+                    return self.parse_constraint_paren_rest(lparen);
+                }
+            }
+        }
+        self.parse_expr_prec(prec::OR)
+    }
+
+    /// Whether the parenthesized expression whose `(` is at `open` sits on
+    /// a constraint's normalization spine ([temp.constr.normal]/1): not a
+    /// GNU statement expression, left fold, or `throw`/`co_yield`, not
+    /// followed after its matching `)` by a postfix or non-`&&`/`||`
+    /// binary/conditional/assignment/comma operator, and containing no
+    /// top-level `?`, `,`, assignment, or fold `op ...`.
+    ///
+    /// When `allow_postfix` is `false` (a requires-clause primary per
+    /// [temp.pre]/9, where `(` or `->` after `)` cannot be a postfix call or
+    /// member access and instead starts e.g. a lambda's parameter list or
+    /// trailing return type), `LParen` and `Arrow` are not treated as postfix.
+    pub(crate) fn paren_body_is_constraint_spine(&self, open: usize, allow_postfix: bool) -> bool {
+        let first = self.tok_at(open + 1);
+        if matches!(first.kind, TokKind::Punct(Punct::LBrace | Punct::Ellipsis))
+            || matches!(self.kw_of(first), Some(Kw::Throw | Kw::CoYield))
+        {
+            return false;
+        }
+        let Some(after) = self.skip_balanced(open) else {
+            return false;
+        };
+        if let Some(p) = Self::punct_of(self.tok_at(after)) {
+            if matches!(p, Punct::Period | Punct::PlusPlus | Punct::MinusMinus)
+                || (allow_postfix && matches!(p, Punct::Arrow | Punct::LParen))
+                || (p == Punct::LSquare
+                    && Self::punct_of(self.tok_at(after + 1)) != Some(Punct::LSquare))
+            {
+                return false;
+            }
+            if binop(p).is_some_and(|(pr, _)| pr >= prec::OR) {
+                return false;
+            }
+        }
+        self.spine_paren_inner_ok(open + 1, after - 1)
+    }
+
+    /// Scans the tokens in `[start, close)` inside a parenthesized
+    /// constraint sub-expression, returning `false` if any top-level token
+    /// is a lower-precedence operator (`?`, `,`, assignment) or a fold
+    /// operator (`op ...`).
+    fn spine_paren_inner_ok(&self, start: usize, close: usize) -> bool {
+        let mut i = start;
+        let mut after_template_kw = false;
+        while i < close {
+            let t = self.tok_at(i);
+            let templ_kw = after_template_kw;
+            after_template_kw = false;
+            match t.kind {
+                TokKind::Punct(Punct::LParen | Punct::LSquare | Punct::LBrace) => {
+                    let Some(next) = self.skip_balanced(i) else { return false };
+                    i = next;
+                    continue;
+                }
+                TokKind::Punct(Punct::SpliceOpen) => {
+                    let Some(next) = self.splice_end(i) else { return false };
+                    i = next;
+                    continue;
+                }
+                TokKind::Identifier(_) if self.kw_of(t) == Some(Kw::Template) => {
+                    after_template_kw = true;
+                    i += 1;
+                    continue;
+                }
+                TokKind::Identifier(_) if self.kw_of(t) == Some(Kw::Decltype) => {
+                    i = match self.decltype_scope_end(i) {
+                        Some(cc) => self.skip_qualified_rest(cc).unwrap_or(cc + 1),
+                        None => i + 1,
+                    };
+                    continue;
+                }
+                TokKind::Identifier(_)
+                    if (templ_kw
+                        || matches!(
+                            self.kw_of(t),
+                            Some(
+                                Kw::StaticCast
+                                    | Kw::DynamicCast
+                                    | Kw::ReinterpretCast
+                                    | Kw::ConstCast
+                            )
+                        ))
+                        && self.tok_at(i + 1).kind == TokKind::Punct(Punct::Less) =>
+                {
+                    if let Some((gt, split)) = self.skip_template_args(i + 1) {
+                        i = if split { gt } else { gt + 1 };
+                        continue;
+                    }
+                }
+                TokKind::Identifier(_) | TokKind::Punct(Punct::ColonColon)
+                    if self.kw_of(t).is_none() || t.kind == TokKind::Punct(Punct::ColonColon) =>
+                {
+                    if let Some((end, _split, _, _)) = self.scan_name_at(i)
+                        && end > i
+                    {
+                        i = end;
+                        continue;
+                    }
+                }
+                TokKind::Punct(p) => {
+                    if let Some((pr, op)) = binop(p)
+                        && (pr < prec::LOR
+                            || (op.is_some()
+                                && i + 1 < close
+                                && Self::punct_of(self.tok_at(i + 1)) == Some(Punct::Ellipsis)))
+                    {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// The rest of a parenthesized expression on a constraint's
+    /// normalization spine after the `(` at `lparen`.
+    pub(crate) fn parse_constraint_paren_rest(&mut self, lparen: Loc) -> PExpr {
+        self.with_greater_op(true, |p| {
+            let undeclared_first = p.s.clang_compat < 22
+                && matches!(p.tok().kind, TokKind::Identifier(sym)
+                    if p.s.classify_name(sym, None) == NameClass::Undeclared)
+                && !matches!(
+                    p.tok_at(p.pos() + 1).kind,
+                    TokKind::Punct(Punct::LParen | Punct::Less | Punct::ColonColon)
+                );
+            let outer_invalid = std::mem::replace(&mut p.expr_invalid, false);
+            let mut e = p.parse_constraint_expr();
+            if let Some(lhs) = e
+                && p.cur_binop().is_some()
+            {
+                e = p.parse_rhs(lhs, prec::COMMA);
+            }
+            let invalid = std::mem::replace(&mut p.expr_invalid, outer_invalid);
+            let Some(e) = e else {
+                p.skip_until(&[Punct::RParen], false, true);
+                p.expr_invalid = true;
+                return Some(p.s.act_on_error_expr(&[], lparen));
+            };
+            if invalid || (undeclared_first && p.s.correct_delayed_typos_in(e)) {
+                p.skip_until(&[Punct::RParen], true, true);
+                p.expr_invalid = true;
+                return Some(p.s.act_on_error_expr(&[e], lparen));
+            }
+            let r = p.expect_closing(Punct::RParen, Punct::LParen, lparen);
+            Some(p.s.act_on_paren(e, lparen, r))
+        })
+    }
+
     /// clang's `ParseSimpleExpressionList` for a C-style cast's
     /// parenthesized operand after its first element `first` and a comma:
     /// the assignment-expressions are all parsed before their comma

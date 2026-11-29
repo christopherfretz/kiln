@@ -43,6 +43,44 @@ impl Substituter<'_, '_, '_> {
         r
     }
 
+    /// Substitutes into a constraint-expression along its normalization
+    /// spine ([temp.constr.normal]/1): parenthesized sub-expressions and
+    /// `&&`/`||` combinators are rebuilt with
+    /// [`crate::Sema::act_on_constraint_binary`] so no operator lookup or
+    /// candidate set is recorded on the spine, while atomic constraints go
+    /// through [`Self::expr`].
+    pub(crate) fn constraint_expr(&mut self, e: ExprId) -> SubstResult<ExprId> {
+        if !self.needs_rebuild(e) {
+            return self.expr(e);
+        }
+        self.check_stack(|s| s.sema.ast.exprs.get(e).loc())?;
+        let n = *self.sema.ast.exprs.get(e);
+        match n.kind() {
+            ExprKind::ParenExpr => {
+                let o = self.constraint_expr(self.sema.ast.exprs.operand(e))?;
+                let end = self.sema.ast.exprs.end_loc(e).unwrap_or(n.loc());
+                let r = self.sema.act_on_paren(o, n.loc(), end);
+                self.inherit_written_extent(e, r);
+                Ok(r)
+            }
+            ExprKind::BinaryOperator
+                if matches!(self.sema.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
+            {
+                let op = self.sema.ast.exprs.binary_op(e);
+                let [l, r] = self.sema.ast.exprs.operands(e);
+                let l = self.constraint_expr(l)?;
+                let r = self.constraint_expr(r)?;
+                let x = self.sema.act_on_constraint_binary(op, l, r, n.loc());
+                self.inherit_written_extent(e, x);
+                if self.sema.is_err_expr(x) {
+                    return Err(SubstFail);
+                }
+                Ok(x)
+            }
+            _ => self.expr(e),
+        }
+    }
+
     /// Substitutes into `e`.
     pub fn expr(&mut self, e: ExprId) -> SubstResult<ExprId> {
         // A non-dependent overloaded member access (`M(1).f` called with

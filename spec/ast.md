@@ -1027,6 +1027,58 @@ struct ExprNode {        // 20 bytes
   (WP-2478).
 - **No parent links.** `ParentMap::build(&Ast, root: StmtId)` builds one on
   demand (diagnostics needing context, `-Wparentheses`-style checks).
+- **Arena reachability (WP-3771).** `ExprArena` is append-only and
+  write-once (§1.2, §2.4), so `ExprId`s stay valid across the TU. Sema
+  avoids building discarded conversion nodes on the normal semantic path
+  (`Sema::comparison`, `Sema::additive`, `Sema::arith_conditional`,
+  `Sema::act_on_cast`, and C-mode `Sema::call_uses_adl` reuse already-decayed
+  operands or skip speculative decays; `Sema::expansion_size` and
+  `Sema::expansion_runtime_size` count iterating expansion ranges via
+  `Oven::prepare_int_eval` / `Oven::evaluate_prepared_int` without allocating
+  unattached index literals for integer difference types). However, the arena
+  is **not** guaranteed to
+  hold only root-reachable nodes; unreachable `ExprId`s may remain from:
+  1. **Overload resolution and ADL carriers** (`UnresolvedLookupExpr`,
+     overloaded `MemberExpr` with `member_overload`, and `MemberExpr`
+     rebuilt by `bind_object_argument` when cv-qualification or
+     derived-to-base conversion wraps the object), built while parsing the
+     callee before call arguments are known and replaced by the resolved
+     reference on non-dependent calls (kept on dependent calls).
+  2. **Concept satisfaction, SFINAE, and type-trait probes**
+     (`ConceptSpecializationExpr`, `RequiresExpr`,
+     `SubstNonTypeTemplateParmExpr`, `OpaqueValueExpr`, `CXXConstructExpr`,
+     `BinaryOperator`, and their subtrees), built to check satisfaction or
+     well-formedness (`__is_constructible`, `__is_invocable`, etc.) and
+     discarded while keeping the boolean result.
+  3. **Evaluation-only conversions and checks** (non-type template argument
+     conversions whose evaluated `ConstValue` is kept in `TemplateArg::Value`,
+     P2741 `static_assert` message `.size()`/`.data()` check expressions,
+     expansion-statement counting probes — `b != e` and `b + __idx != e` with
+     their contextual bool conversions in `count_iterating_range`, non-integer
+     difference-type counting literals, and `expansion_more`'s per-element
+     `!=` probes in `expansion_count_elements` — and attribute argument
+     expressions whose evaluated value is stored on the `AttrNode`).
+  4. **Folded `NoOp` casts and error recovery** (replacing an inner
+     `ImplicitCastExpr <NoOp>` with a combined one under write-once
+     immutability, and discarded operands of `RecoveryExpr`).
+
+  Tooling clients must therefore walk from AST roots (e.g.
+  `kiln_ast::dump::written_exprs`, `TypeContext::written_exprs`,
+  `Ast::reachable_exprs`) rather than scanning `1..=ast.exprs.len()` raw.
+  `Ast::reachable_exprs(&self)` / `Ast::unreachable_exprs(&self)`
+  (`crates/kiln_ast/src/reach.rs`) provide the comprehensive root walk for
+  validation. Tests: `crates/kiln_parse/tests/orphan_exprs.rs`
+  (`repro_constexpr_unsigned_gt_zero`, `repro_non_constexpr_binary_lvalues`,
+  `repro_ordinary_call_callee_no_orphan_casts`,
+  `c_mode_ordinary_call_has_zero_orphans`, `binary_arithmetic_mixed_signedness`,
+  `comparisons_scalar_and_pointer`, `compound_assignments`,
+  `conditional_operator_mixed_types`, `c_style_and_const_casts`,
+  `cast_builtin_alias_fn_is_rejected`,
+  `constexpr_var_reads_and_default_args`, `pointer_arithmetic`,
+  `expansion_counting_leaves_no_orphan_literals`,
+  `expansion_counting_probes_are_constant_and_recorded`,
+  `expansion_non_integer_diff_types`,
+  `conformance_corpus_orphan_sweep`).
 
 ### 5.2 Value categories ([basic.lval])
 `ty` is the type of the expression after [expr.type] adjustment (never a
@@ -1894,7 +1946,12 @@ unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
   whose operands can instantiate to a class or enumeration type — e.g.
   `T * != T *`, `T * += int`, or a fold over `int`/`bool` — can never
   trigger `[over.match.oper]/1` and records nothing either, matching
-  §18.13.6, WP-3717). A dependent expression that a
+  §18.13.6, WP-3717; likewise every `&&` and `||` on a constraint's
+  normalization spine — top-level and parenthesized requires-clauses to
+  any nesting depth, concept definitions, nested requirements, and
+  substituted/instantiated constraints — is built via
+  `act_on_constraint_binary` and records nothing, §18.12.4.1, WP-3775).
+  A dependent expression that a
   substitution rebuilds, still dependent (a generic lambda's body),
   shares the set of its pattern.
 - Query `Ast::dependent_oper_candidates(e) -> Option<&[OperCandidate]>`;
@@ -1909,7 +1966,8 @@ unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
   first intern after a read (§17). Memory rows `templ.oper_lookup`,
   `templ.oper_sets`, `templ.oper_cands`, `templ.oper_index`.
 
-Tests: `crates/kiln_parse/tests/sema_facts.rs`
+Tests: `crates/kiln_parse/tests/sema_facts.rs`,
+`crates/kiln_parse/tests/constraint_spine_lookups.rs`
 (`dependent_operator_definition_set`, `fold_operator_definition_set`),
 `oper_lookup.rs` unit tests,
 `tests/conformance/module.interface/image-oper-lookup-run.cpp`.
@@ -2982,7 +3040,7 @@ edit of this name changes": the unit to check again. The cases
 | declaration | holds the names of |
 |---|---|
 | a declarator of a simple declaration or a member declaration (a variable, a function declaration, a field, a `typedef` name) | its declarator and initializer, bit-field width or `= 0`; the decl-specifier-seq when it is the group's first (§18.3.1) |
-| a function definition | its decl-specifiers, declarator and body (outside the declarations nested in it) |
+| a function definition | its decl-specifiers, declarator and body (outside the declarations nested in it); for a lambda, its call operator holds its template-head (template parameter types, type-constraints, defaults, template-head requires-clause), exception-specification, trailing return type, trailing requires-clause and body (captures stay with the enclosing declaration per §18.4, and parameters hold their own types and default arguments; WP-3718) |
 | a function parameter | its type and default argument (also late-parsed): so in `typedef void F(S);` the unnamed parameter holds `S`, as in a function declaration |
 | a field with a default member initializer | the initializer, also late-parsed |
 | a concept definition | its constraint-expression |
@@ -4153,15 +4211,45 @@ instantiation stack (§8.4) from the innermost frame:
   function (`from<P>`, `Holder<P>::pick`); a default member initializer
   ([temp.inst]/4): the field of the specialization;
 - a generic lambda's call operator, a member function template of the
-  closure type ([expr.prim.lambda.closure]/3): its specialization
-  (`outer(const One &)::(lambda)::operator()<Two>`). The enclosing
-  template's instantiation rebuilds the lambda's body with the name
-  still dependent; the rebuilt node then stands for the same entry
-  (§18.9.4) and each call operator specialization resolves it. A name
-  the enclosing instantiation resolves (an unqualified call whose
-  arguments depend only on the enclosing template's parameters, `f(t)`,
-  found by argument-dependent lookup) gets its row from that
-  instantiation, keyed as a non-generic lambda's would be;
+  closure type ([expr.prim.lambda.closure]/3, WP-3718): its
+  specialization (`outer(const One &)::(lambda)::operator()<Two>`). When
+  the enclosing template is instantiated (`template void f<int>(int)`),
+  the closure class's call-operator template pattern is substituted with
+  the enclosing arguments **whether or not the lambda is ever called**
+  (matching clang):
+  - every name in the lambda's body (or default template argument /
+    exception-specification / trailing return type, with `trailing_arrow`
+    disambiguating repeated dependent types) whose dependence comes only
+    from the enclosing template's parameters (for example `n::ov(T{})`,
+    `adl_f(t)`, `n::ft(T{})`, `t.m()`, `T::k`, `typename T::ty`, `t + t`,
+    or `this->mem_f(T{})` in `[](auto x) { return n::ov(T{}) + x; }`,
+    including nested uncalled generic lambdas) gets its `DEPENDENT` entry
+    and §18.12 found set in the pattern and its per-specialization row
+    from that enclosing instantiation (`f<n::A>`, `Box<n::A>::run`,
+    `nested<n::A>`) even when the lambda is never called. A qualified call
+    to a single non-template function (`n::g(T{})` with `int g(int)`) is
+    already resolved at the template definition (§18.12.2) and gets a
+    non-dependent main-table row (`entity = n::g`, no `SpecRef`);
+  - a name that still depends on the lambda's own parameters (`x.m()`,
+    `n::ov(x)`, `n::g(T{}) + x`'s `+`) is rebuilt still dependent,
+    becoming a further pattern node of the same entry (§18.9.4), and gets
+    its per-specialization row keyed by each call-operator specialization
+    (`f(int)::(lambda)::operator()<int>`) when the lambda is called;
+  - every name written in a lambda's template-head requires-clause
+    (`[]<class U> requires n::C<U> (U u) { ... }`) or trailing
+    requires-clause (`[]<class U>(U u) requires n::C<U> { ... }`,
+    `[](auto x) requires n::C<T> { ... }`), both inside a template and
+    outside one, is enclosed by the lambda's call operator (§18.3) and
+    follows the same rules as a function template's requires-clause:
+    non-dependent entries (`n::C`, `U`, `T`) are resolved at definition,
+    dependent entries get `DEPENDENT` and §18.12 found sets in the
+    pattern, and their per-specialization rows are recorded when
+    constraint satisfaction is checked (at a call, in SFINAE, or on
+    conversion of a captureless generic or non-generic lambda to a
+    function pointer, [expr.prim.lambda.closure]/9; constraints on an
+    uncalled lambda are deferred per [temp.constr.atomic]/3), keyed by
+    the closure's call operator (or conversion function) per the
+    constraint rule below;
 - a member template of a class template ([temp.mem]/1): its
   specialization, the innermost (`Box<Small>::convert<Wide>`), for every
   name of its body, dependent on the inner parameters or only on the
@@ -4517,10 +4605,14 @@ drops), `crates/kiln_parse/tests/written_refs.rs` (rename by table:
 `specs_naming` finds both instantiated uses of a member `size` and not
 the other class's; the rows with the uses swapped, compared sorted;
 `template_head_and_guide_explicit_spec_refs` and
-`sugared_nttp_placeholder_constraint_enforced_and_recorded` for WP-3743),
+`sugared_nttp_placeholder_constraint_enforced_and_recorded` for WP-3743;
+`lambda_requires_and_enclosing_dependent_names` and
+`generic_lambda_conversion_checks_trailing_requires` for WP-3718),
 `crates/kiln_driver/tests/written_refs_carry.rs`
 (`template_head_and_guide_explicit_round_trip_through_pch`,
-`template_head_and_guide_explicit_round_trip_through_module_image`),
+`template_head_and_guide_explicit_round_trip_through_module_image`,
+`lambda_requires_and_enclosing_round_trip_through_pch`,
+`lambda_requires_and_enclosing_round_trip_through_module_image`),
 and `tests/conformance/written_refs/inst-*.cpp`, one per family: a
 member call on a dependent object (`inst-member-call`), dependent
 qualified names and their qualifier components (`inst-qualified`),
@@ -4551,6 +4643,14 @@ found by argument-dependent lookup in a requires-clause, a nested
 requirement and a constraint checked with a definition
 (`inst-adl-constraint`) and in a generic lambda, resolved by the
 enclosing instantiation or still dependent (`inst-adl-generic-lambda`),
+lambda template-head and trailing requires-clauses (both in a template
+and outside one, including conversion to function pointer and repeated
+trailing return types) and enclosing-dependent names in called and
+uncalled generic lambdas, nested lambdas, and class template members
+including default arguments and default member initializers
+(`lambda-requires-and-enclosing`, plus `expr.prim.lambda/ast-generic-requires-implicit.cpp`,
+`expr.prim.lambda/conversion-generic-requires-errors.cpp`, and
+`expr.prim.lambda/conversion-generic-requires-param-run.cpp`, WP-3718),
 a template candidate never deduced beside a perfect non-template match
 and one deduced beside an imperfect one (`inst-deferred-candidate`), an
 alias specialization reused after a better candidate is declared
@@ -5235,6 +5335,38 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   still-dependent node rebuilt inside an instantiation (such as a
   generic lambda's body) becomes a further pattern node of the same
   entry (§18.9.4) and obeys the invariant.
+- **Constraint normalization spine (`&&` / `||`, WP-3775).** Every `&&`
+  and `||` on a constraint's normalization spine ([temp.constr.normal]/1:
+  the normal form of `(E)` is that of `E`, of `E1 || E2` a disjunction,
+  of `E1 && E2` a conjunction) is a constraint combinator ([temp.constr.op]/1),
+  never an overloadable operator, and records neither
+  `dependent_oper_candidates` nor an `operator` written-reference entry.
+  This covers requires-clauses at top level and inside parenthesized
+  sub-expressions to any nesting depth (template-head, trailing, and
+  lambda requires-clauses, e.g. `requires (A<T> && B<T>) || C<T>`,
+  `requires ((A<T>)) && (B<T> || C<T>)`), concept definitions
+  (`concept C = A<T> && B<T>;`, `concept E = (Pred<T>::value && B<T>) || Pred<T>::other;`),
+  nested requirements (`requires { requires Pred<T>::value && B<T>; }`),
+  and constraints rebuilt by substitution or instantiation (friend heads,
+  CTAD guides, nested requirements, PCH snapshots, and module declaration
+  images), while keeping the clang-identical `BinaryOperator` / `ParenExpr`
+  AST shape.
+  Operators inside an atomic constraint — under `!` (`requires (!(A<T> && B<T>))`),
+  inside a function-call argument, a cast (`bool(a && b)`, `(bool)(a && b)`,
+  `static_cast<bool>(a && b)`), a requires-expression's simple or compound
+  requirement (`requires { a && b; }`), a template argument (`Box<(a && b)>::v`),
+  a comparison/conditional/comma operand (`(a && b) == true`, `(a && b ? true : false)`,
+  `(a && b, true)`), or any expression outside a constraint — are not on
+  the spine and keep their candidate sets and `operator` entries.
+  Fold-expressions over `&&` / `||` in constraints (`(E && ...)`, `(E || ...)`,
+  [temp.constr.fold]) are likewise not treated as spine operators: before
+  C++26 kiln normalizes them as atomic constraints (`normal.rs`), and in
+  all language modes satisfaction (`sat.rs`) expands `CXXFoldExpr` via
+  `Substituter::fold` / `act_on_binary` using `oper_rebuild_set` and
+  `note_written_spec_fold`, so a fold with an overloadable operand (such as
+  `(Pred<Ts>::value && ...)`) keeps its candidate set and `operator` entry
+  (while a fold over `bool` concept-ids such as `(A<Ts> && ...)` already
+  records neither because `bool` cannot overload).
 - **Dependent `co_await` (reverse direction).** `PatternNode::Oper(e, 0)`
   of a `DependentCoawaitExpr` has an `ADL` found set from the
   definition's unqualified lookup of `operator co_await` (§18.12.2),
@@ -5242,7 +5374,11 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   `dependent_oper_candidates`.
 
 The invariant is tested over the written-reference corpus and the §18.8
-directories (`pattern_nodes_join_definition_sets`).
+directories (`pattern_nodes_join_definition_sets`), and the full
+constraint-spine rule by `constraint_spine_lookups.rs`,
+`found-constraint-spine.cpp`, and
+`constraint_spine_round_trip_through_{pch,module_image}` in
+`written_refs_carry.rs`.
 
 #### 18.12.5 The dump
 
@@ -5305,13 +5441,22 @@ per-candidate using-directives of §18.9.1 into the elements.
 `crates/kiln_ast/src/written_refs.rs` (`found_sets_are_interned`,
 `found_rows_follow_their_entries`, `off_records_no_found_set`: the entry
 still 28 bytes, interning, a popped row, truncation, off),
-`written_refs_carry.rs` (`found_sets_round_trip_and_are_validated`),
+`written_refs_carry.rs` (`found_sets_round_trip_and_are_validated`,
+`constraint_spine_round_trip_through_pch`,
+`constraint_spine_round_trip_through_module_image`),
 `crates/kiln_sema/src/bmi_image/refs.rs` (the sets and rows round trip
 and are validated), `crates/kiln_parse/tests/written_refs.rs`
 (`rename_by_found_set`: all subjects, none, mixed;
 `qualified_dependent_call_forms`: AST kind, ADL bit, `expr_nns`/qualifier,
 entry state, closed found sets, using-shadows, and `SpecRef` rows across
-qualified dependent call shapes, WP-3719),
+qualified dependent call shapes, WP-3719;
+`lambda_requires_and_enclosing_dependent_names`: lambda template-head and
+trailing requires-clause entries, found sets, `enclosing == call_op`, and
+enclosing-dependent rows in called and uncalled generic lambdas, WP-3718),
+`crates/kiln_parse/tests/constraint_spine_lookups.rs`
+(`spine_operators_record_nothing_and_non_spine_keep_lookups`,
+`overloaded_logical_op_in_atomic_vs_spine`: full constraint-spine vs
+atomic-constraint operator lookup and written-ref contract, WP-3775),
 `crates/kiln_parse/tests/written_refs_accounting.rs`
 (`spec_rows_agree_with_definition_sets`: §18.12.4 over the corpus and
 the §18.8 directories; `pattern_nodes_join_definition_sets`: §18.12.4.1
@@ -5331,7 +5476,10 @@ does (`this-member-dependent-base`, WP-3450), function template-ids
 and an assumed template name (`found-template-id`), an
 operator-function-id call and an operator expression
 (`found-operator`), the node-to-set join regression cases
-(`found-node-join`, WP-3717), and the carriage goldens through a PCH and as text
+(`found-node-join`, WP-3717), the constraint normalization spine vs
+atomic-constraint cases (`found-constraint-spine`, WP-3775), lambda
+requires-clauses and enclosing-dependent names in generic lambdas
+(`lambda-requires-and-enclosing`, WP-3718), and the carriage goldens through a PCH and as text
 (`found-pch`, `found-pch-include`) and through a module image and
 replayed (`found-module-image`, `found-module-replay`). The goldens of
 the earlier stages with dependent entries gain their `def=` lines.
