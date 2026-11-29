@@ -1,0 +1,298 @@
+10:13-10:14  base  'B' -> B@6:8 in=n1::D1@10:8
+12:17-12:18  type  'B' -> B@6:8 in=(anonymous)@12:18
+12:20-12:21  type  'B' -> B@6:8 in=(anonymous)@12:21
+13:15-13:16  type  'B' -> B@6:8 in=(anonymous)@13:16
+13:18-13:19  type  'B' -> B@6:8 in=(anonymous)@13:19
+14:15-14:16  type  'B' -> B@6:8 in=(anonymous)@14:16
+15:16-15:17  type  'B' -> B@6:8 in=(anonymous)@15:17
+16:16-16:17  type  'B' -> B@6:8 in=(anonymous)@16:17
+17:16-17:17  type  'B' -> B@6:8 in=(anonymous)@17:17
+18:1-18:2  type  'B' -> B@6:8 in=operator+=@18:4
+18:15-18:16  type  'B' -> B@6:8 in=a@18:18
+18:21-18:22  type  'B' -> B@6:8 in=(anonymous)@18:22
+18:33-18:34  expr  'a' -> a@18:18 in=operator+=@18:4
+19:16-19:17  type  'B' -> B@6:8 in=(anonymous)@19:17
+19:19-19:20  type  'B' -> B@6:8 in=(anonymous)@19:20
+25:5-25:7  nns  'n2' -> n2@21:11 in=(anonymous)@25:10
+25:9-25:10  type  'X' -> n2::X@22:8 q=25:5 in=(anonymous)@25:10
+27:17-27:18  type  'W' -> W@24:8 in=(anonymous)@27:18
+27:20-27:21  type  'W' -> W@24:8 in=(anonymous)@27:21
+33:3-33:4  type  'B' -> B@6:8 in=n3::Sub::operator->@33:6
+34:3-34:4  type  'B' -> B@6:8 in=n3::Sub::b@34:5
+33:29-33:30  expr  'b' -> n3::Sub::b@34:5 in=n3::Sub::operator->@33:6
+33:28-33:29  operator  '&' -> (builtin) in=n3::Sub::operator->@33:6 how=builtin adl-ns=:: adl-cls=B@6:8
+39:16-39:23  type  'BaseOrd' -> BaseOrd@38:8 in=(anonymous)@39:23
+41:21-41:28  base  'BaseOrd' -> BaseOrd@38:8 in=n4::DerivedOrd@41:8
+42:12-42:13  base  'B' -> B@6:8 in=n4::C@42:8
+43:1-43:11  type  'DerivedOrd' -> n4::DerivedOrd@41:8 in=n4::operator<=>@43:12
+43:24-43:25  type  'B' -> B@6:8 in=(anonymous)@43:25
+43:27-43:28  type  'B' -> B@6:8 in=(anonymous)@43:28
+44:17-44:18  type  'B' -> B@6:8 in=(anonymous)@44:18
+51:16-51:22  base  'BiBase' -> BiBase@47:8 in=n5::BiDer@51:8
+55:13-55:14  base  'B' -> B@6:8 in=n6::D6@55:8
+56:15-56:16  type  'B' -> B@6:8 in=(anonymous)@56:16
+56:18-56:19  type  'B' -> B@6:8 in=(anonymous)@56:19
+59:28-59:29  type  'T' -> T@59:17 in=x@59:30
+59:42-59:43  expr  'x' -> x@59:30 in=pe@59:25
+59:47-59:48  expr  'x' -> x@59:30 in=pe@59:25
+59:44-59:46  operator  '==' -> (dependent) in=pe@59:25 def=2+adl
+59:44-59:46  operator  '==' def=operator==@12:6
+59:44-59:46  operator  '==' def=operator==@27:6
+59:44-59:46  operator  '==' -> operator==@12:6 spec=pe<n1::D1>@59:25 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+60:33-60:34  type  'T' -> T@60:17 in=x@60:35
+60:47-60:48  expr  'x' -> x@60:35 in=dep_add@60:25
+60:51-60:52  expr  'x' -> x@60:35 in=dep_add@60:25
+60:49-60:50  operator  '+' -> (dependent) in=dep_add@60:25 def=1+adl
+60:49-60:50  operator  '+' def=operator+@13:5
+60:49-60:50  operator  '+' -> operator+@13:5 spec=dep_add<n1::D1>@60:25 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+61:34-61:35  type  'T' -> T@61:17 in=x@61:36
+61:48-61:49  expr  'x' -> x@61:36 in=dep_eq_w@61:25
+61:53-61:54  expr  'x' -> x@61:36 in=dep_eq_w@61:25
+61:50-61:52  operator  '==' -> (dependent) in=dep_eq_w@61:25 def=2+adl
+61:50-61:52  operator  '==' def=operator==@12:6
+61:50-61:52  operator  '==' def=operator==@27:6
+61:50-61:52  operator  '==' -> operator==@27:6 spec=dep_eq_w<n2::X>@61:25 adl-ns=n2@21:11 adl-cls=n2::X@22:8
+62:33-62:34  type  'T' -> T@62:17 in=x@62:35
+62:48-62:49  expr  'x' -> x@62:35 in=dep_neg@62:25
+62:47-62:48  operator  '-' -> (dependent) in=dep_neg@62:25 def=1+adl
+62:47-62:48  operator  '-' def=operator-@14:5
+62:47-62:48  operator  '-' -> operator-@14:5 spec=dep_neg<n1::D1>@62:25 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+63:33-63:34  type  'T' -> T@63:17 in=x@63:35
+63:48-63:49  expr  'x' -> x@63:35 in=dep_not@63:25
+63:47-63:48  operator  '!' -> (dependent) in=dep_not@63:25 def=1+adl
+63:47-63:48  operator  '!' def=operator!@15:6
+63:47-63:48  operator  '!' -> operator!@15:6 spec=dep_not<n1::D1>@63:25 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+64:36-64:37  type  'T' -> T@64:17 in=x@64:38
+64:52-64:53  expr  'x' -> x@64:38 in=dep_preinc@64:25
+64:50-64:52  operator  '++' -> (dependent) in=dep_preinc@64:25 def=2+adl
+64:50-64:52  operator  '++' def=operator++@16:5
+64:50-64:52  operator  '++' def=operator++@17:5
+64:50-64:52  operator  '++' -> operator++@16:5 spec=dep_preinc<n1::D1>@64:25 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+65:37-65:38  type  'T' -> T@65:17 in=x@65:39
+65:51-65:52  expr  'x' -> x@65:39 in=dep_postinc@65:25
+65:52-65:54  operator  '++' -> (dependent) in=dep_postinc@65:25 def=2+adl
+65:52-65:54  operator  '++' def=operator++@16:5
+65:52-65:54  operator  '++' def=operator++@17:5
+65:52-65:54  operator  '++' -> operator++@17:5 spec=dep_postinc<n1::D1>@65:25 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+66:39-66:40  type  'B' -> B@6:8 in=a@66:42
+66:45-66:46  type  'T' -> T@66:17 in=y@66:47
+66:52-66:53  expr  'a' -> a@66:42 in=dep_addassign@66:25
+66:57-66:58  expr  'y' -> y@66:47 in=dep_addassign@66:25
+66:54-66:56  operator  '+=' -> (dependent) in=dep_addassign@66:25 def=1+adl
+66:54-66:56  operator  '+=' def=operator+=@18:4
+66:54-66:56  operator  '+=' -> operator+=@18:4 spec=dep_addassign<n1::D1>@66:25 how=both adl-ns=::,n1@9:11 adl-cls=B@6:8,n1::D1@10:8
+66:67-66:68  expr  'a' -> a@66:42 in=dep_addassign@66:25
+67:44-67:45  type  'T' -> T@67:17 in=a@67:46
+67:58-67:59  expr  'a' -> a@67:46 in=dep_subassign_list@67:25
+67:60-67:62  operator  '-=' -> (dependent) in=dep_subassign_list@67:25
+67:60-67:62  operator  '-=' -> operator-=@19:5 spec=dep_subassign_list<n1::D1>@67:25 how=adl adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+68:33-68:34  type  'T' -> T@68:17 in=x@68:35
+68:47-68:48  expr  'x' -> x@68:35 in=dep_sub@68:25
+68:48-68:49  operator  '[' -> (dependent) close=68:50 in=dep_sub@68:25
+68:48-68:49  operator  '[' -> n3::Sub::operator[]@31:7 spec=dep_sub<n3::Sub>@68:25 how=member
+69:34-69:35  type  'T' -> T@69:17 in=x@69:36
+69:48-69:49  expr  'x' -> x@69:36 in=dep_call@69:25
+69:49-69:50  operator  '(' -> (dependent) close=69:51 in=dep_call@69:25
+69:49-69:50  operator  '(' -> n3::Sub::operator()@32:7 spec=dep_call<n3::Sub>@69:25 how=member
+70:35-70:36  type  'T' -> T@70:17 in=x@70:37
+70:49-70:50  expr  'x' -> x@70:37 in=dep_arrow@70:25
+70:52-70:53  member  'v' -> (dependent) in=dep_arrow@70:25
+70:52-70:53  member  'v' -> B::v@7:7 spec=dep_arrow<n3::Sub>@70:25
+70:50-70:52  operator  '->' -> (dependent) in=dep_arrow@70:25
+70:50-70:52  operator  '->' -> n3::Sub::operator->@33:6 spec=dep_arrow<n3::Sub>@70:25 how=member
+71:32-71:33  type  'T' -> T@71:17 in=x@71:34
+71:46-71:47  expr  'x' -> x@71:34 in=dep_ne@71:25
+71:51-71:52  expr  'x' -> x@71:34 in=dep_ne@71:25
+71:48-71:50  operator  '!=' -> (dependent) in=dep_ne@71:25 def=2+adl
+71:48-71:50  operator  '!=' def=operator==@12:6
+71:48-71:50  operator  '!=' def=operator==@27:6
+71:48-71:50  operator  '!=' -> operator==@12:6 spec=dep_ne<n1::D1>@71:25 rewritten how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+72:33-72:34  type  'T' -> T@72:17 in=x@72:35
+72:52-72:53  expr  'x' -> x@72:35 in=dep_rev@72:25
+72:49-72:51  operator  '==' -> (dependent) in=dep_rev@72:25 def=2+adl
+72:49-72:51  operator  '==' def=operator==@12:6
+72:49-72:51  operator  '==' def=operator==@27:6
+72:49-72:51  operator  '==' -> n4::operator==@44:6 spec=dep_rev<n4::C>@72:25 rewritten reversed how=adl adl-ns=n4@40:11,:: adl-cls=n4::C@42:8,B@6:8
+73:32-73:33  type  'T' -> T@73:17 in=x@73:34
+73:46-73:47  expr  'x' -> x@73:34 in=dep_lt@73:25
+73:50-73:51  expr  'x' -> x@73:34 in=dep_lt@73:25
+73:48-73:49  operator  '<' -> (dependent) in=dep_lt@73:25 def=1+adl
+73:48-73:49  operator  '<' def=operator<@39:6
+73:48-73:49  operator  '<' -> n4::operator<=>@43:12 spec=dep_lt<n4::C>@73:25 rewritten how=adl adl-ns=n4@40:11,:: adl-cls=n4::C@42:8,B@6:8
+73:48-73:49  operator  '<' -> operator<@39:6 spec=dep_lt<n4::C>@73:25 rewritten how=both adl-ns=n4@40:11,:: adl-cls=n4::DerivedOrd@41:8,BaseOrd@38:8
+74:38-74:40  type  'Ts' -> Ts@74:20 in=xs@74:44
+74:58-74:60  expr  'xs' -> xs@74:44 in=dep_fold@74:29
+74:61-74:62  operator  '+' -> (dependent) in=dep_fold@74:29 def=1+adl
+74:61-74:62  operator  '+' def=operator+@13:5
+74:61-74:62  operator  '+' -> operator+@13:5 spec=dep_fold<n1::D1, n1::D1>@74:29 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+75:32-75:33  type  'T' -> T@75:17 in=x@75:34
+75:46-75:47  expr  'x' -> x@75:34 in=dep_bi@75:25
+75:48-75:49  operator  '+' -> (dependent) in=dep_bi@75:25 def=1+adl
+75:48-75:49  operator  '+' def=operator+@13:5
+75:48-75:49  operator  '+' -> (builtin) spec=dep_bi<n5::BiDer>@75:25 how=builtin adl-ns=n5@50:11,:: adl-cls=n5::BiDer@51:8,BiBase@47:8
+76:43-76:44  type  'T' -> T@76:26 in=x@76:45
+76:57-76:58  type  'U' -> U@76:17 in=dep_cast@76:34
+76:59-76:60  expr  'x' -> x@76:45 in=dep_cast@76:34
+76:65-76:66  type  'U' -> U@76:17 in=dep_cast@76:34
+76:67-76:68  expr  'x' -> x@76:45 in=dep_cast@76:34
+76:62-76:64  operator  '==' -> (dependent) in=dep_cast@76:34 def=2+adl
+76:62-76:64  operator  '==' def=operator==@12:6
+76:62-76:64  operator  '==' def=operator==@27:6
+76:62-76:64  operator  '==' -> operator==@12:6 spec=dep_cast<B, n1::D1>@76:34 how=both adl-ns=:: adl-cls=B@6:8
+77:33-77:34  type  'T' -> T@77:17 in=x@77:35
+77:47-77:48  expr  'x' -> x@77:35 in=dep_mul@77:25
+77:51-77:52  expr  'x' -> x@77:35 in=dep_mul@77:25
+77:49-77:50  operator  '*' -> (dependent) in=dep_mul@77:25 def=0+adl
+77:49-77:50  operator  '*' -> n6::operator*@56:5 spec=dep_mul<n6::D6>@77:25 how=adl adl-ns=n6@54:11,:: adl-cls=n6::D6@55:8,B@6:8
+79:11-79:13  expr  'pe' -> pe<n1::D1>@59:25 found=pe@59:25 in=r1@79:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+79:14-79:16  nns  'n1' -> n1@9:11 in=r1@79:6
+79:18-79:20  type  'D1' -> n1::D1@10:8 q=79:14 in=r1@79:6
+80:1-80:3  nns  'n1' -> n1@9:11 in=d_global@80:8
+80:5-80:7  type  'D1' -> n1::D1@10:8 q=80:1 in=d_global@80:8
+81:11-81:19  expr  'd_global' -> d_global@80:8 in=r2@81:6
+81:23-81:31  expr  'd_global' -> d_global@80:8 in=r2@81:6
+81:20-81:22  operator  '==' -> operator==@12:6 in=r2@81:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+83:14-83:15  type  'B' -> B@6:8 in=b@83:16
+83:19-83:21  nns  'n1' -> n1@9:11 in=d@83:26
+83:23-83:25  type  'D1' -> n1::D1@10:8 q=83:19 in=d@83:26
+83:29-83:31  nns  'n2' -> n2@21:11 in=x@83:35
+83:33-83:34  type  'X' -> n2::X@22:8 q=83:29 in=x@83:35
+83:38-83:40  nns  'n3' -> n3@29:11 in=s@83:46
+83:42-83:45  type  'Sub' -> n3::Sub@30:8 q=83:38 in=s@83:46
+83:49-83:51  nns  'n4' -> n4@40:11 in=c@83:55
+83:53-83:54  type  'C' -> n4::C@42:8 q=83:49 in=c@83:55
+83:58-83:60  nns  'n5' -> n5@50:11 in=bd@83:68
+83:62-83:67  type  'BiDer' -> n5::BiDer@51:8 q=83:58 in=bd@83:68
+83:72-83:74  nns  'n6' -> n6@54:11 in=d6@83:79
+83:76-83:78  type  'D6' -> n6::D6@55:8 q=83:72 in=d6@83:79
+84:9-84:16  expr  'dep_add' -> dep_add<n1::D1>@60:25 found=dep_add@60:25 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+84:17-84:18  expr  'd' -> d@83:26 in=use_all@83:6
+85:10-85:11  expr  'd' -> d@83:26 in=use_all@83:6
+85:14-85:15  expr  'd' -> d@83:26 in=use_all@83:6
+85:12-85:13  operator  '+' -> operator+@13:5 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+86:9-86:17  expr  'dep_eq_w' -> dep_eq_w<n2::X>@61:25 found=dep_eq_w@61:25 in=use_all@83:6 adl-ns=n2@21:11 adl-cls=n2::X@22:8
+86:18-86:19  expr  'x' -> x@83:35 in=use_all@83:6
+87:10-87:11  expr  'x' -> x@83:35 in=use_all@83:6
+87:15-87:16  expr  'x' -> x@83:35 in=use_all@83:6
+87:12-87:14  operator  '==' -> operator==@27:6 in=use_all@83:6 adl-ns=n2@21:11 adl-cls=n2::X@22:8
+88:9-88:16  expr  'dep_neg' -> dep_neg<n1::D1>@62:25 found=dep_neg@62:25 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+88:17-88:18  expr  'd' -> d@83:26 in=use_all@83:6
+89:11-89:12  expr  'd' -> d@83:26 in=use_all@83:6
+89:10-89:11  operator  '-' -> operator-@14:5 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+90:9-90:16  expr  'dep_not' -> dep_not<n1::D1>@63:25 found=dep_not@63:25 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+90:17-90:18  expr  'd' -> d@83:26 in=use_all@83:6
+91:11-91:12  expr  'd' -> d@83:26 in=use_all@83:6
+91:10-91:11  operator  '!' -> operator!@15:6 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+92:9-92:19  expr  'dep_preinc' -> dep_preinc<n1::D1>@64:25 found=dep_preinc@64:25 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+92:20-92:21  expr  'd' -> d@83:26 in=use_all@83:6
+93:12-93:13  expr  'd' -> d@83:26 in=use_all@83:6
+93:10-93:12  operator  '++' -> operator++@16:5 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+94:9-94:20  expr  'dep_postinc' -> dep_postinc<n1::D1>@65:25 found=dep_postinc@65:25 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+94:21-94:22  expr  'd' -> d@83:26 in=use_all@83:6
+95:10-95:11  expr  'd' -> d@83:26 in=use_all@83:6
+95:11-95:13  operator  '++' -> operator++@17:5 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+96:9-96:22  expr  'dep_addassign' -> dep_addassign<n1::D1>@66:25 found=dep_addassign@66:25 in=use_all@83:6 how=both adl-ns=::,n1@9:11 adl-cls=B@6:8,n1::D1@10:8
+96:23-96:24  expr  'b' -> b@83:16 in=use_all@83:6
+96:26-96:27  expr  'd' -> d@83:26 in=use_all@83:6
+97:10-97:11  expr  'b' -> b@83:16 in=use_all@83:6
+97:15-97:16  expr  'd' -> d@83:26 in=use_all@83:6
+97:12-97:14  operator  '+=' -> operator+=@18:4 in=use_all@83:6 how=both adl-ns=::,n1@9:11 adl-cls=B@6:8,n1::D1@10:8
+98:9-98:27  expr  'dep_subassign_list' -> dep_subassign_list<n1::D1>@67:25 found=dep_subassign_list@67:25 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+98:28-98:29  expr  'd' -> d@83:26 in=use_all@83:6
+99:10-99:11  expr  'd' -> d@83:26 in=use_all@83:6
+99:12-99:14  operator  '-=' -> operator-=@19:5 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+100:9-100:16  expr  'dep_sub' -> dep_sub<n3::Sub>@68:25 found=dep_sub@68:25 in=use_all@83:6 adl-ns=n3@29:11 adl-cls=n3::Sub@30:8
+100:17-100:18  expr  's' -> s@83:46 in=use_all@83:6
+101:10-101:11  expr  's' -> s@83:46 in=use_all@83:6
+101:11-101:12  operator  '[' -> n3::Sub::operator[]@31:7 close=101:13 in=use_all@83:6 how=member
+102:9-102:17  expr  'dep_call' -> dep_call<n3::Sub>@69:25 found=dep_call@69:25 in=use_all@83:6 adl-ns=n3@29:11 adl-cls=n3::Sub@30:8
+102:18-102:19  expr  's' -> s@83:46 in=use_all@83:6
+103:10-103:11  expr  's' -> s@83:46 in=use_all@83:6
+103:11-103:12  operator  '(' -> n3::Sub::operator()@32:7 close=103:13 in=use_all@83:6 how=member
+104:9-104:18  expr  'dep_arrow' -> dep_arrow<n3::Sub>@70:25 found=dep_arrow@70:25 in=use_all@83:6 adl-ns=n3@29:11 adl-cls=n3::Sub@30:8
+104:19-104:20  expr  's' -> s@83:46 in=use_all@83:6
+105:10-105:11  expr  's' -> s@83:46 in=use_all@83:6
+105:13-105:14  member  'v' -> B::v@7:7 in=use_all@83:6
+105:11-105:13  operator  '->' -> n3::Sub::operator->@33:6 in=use_all@83:6 how=member
+106:9-106:15  expr  'dep_ne' -> dep_ne<n1::D1>@71:25 found=dep_ne@71:25 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+106:16-106:17  expr  'd' -> d@83:26 in=use_all@83:6
+107:10-107:11  expr  'd' -> d@83:26 in=use_all@83:6
+107:15-107:16  expr  'd' -> d@83:26 in=use_all@83:6
+107:12-107:14  operator  '!=' -> operator==@12:6 in=use_all@83:6 rewritten how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+108:9-108:16  expr  'dep_rev' -> dep_rev<n4::C>@72:25 found=dep_rev@72:25 in=use_all@83:6 how=both adl-ns=n4@40:11,:: adl-cls=n4::C@42:8,B@6:8
+108:17-108:18  expr  'c' -> c@83:55 in=use_all@83:6
+109:15-109:16  expr  'c' -> c@83:55 in=use_all@83:6
+109:12-109:14  operator  '==' -> n4::operator==@44:6 in=use_all@83:6 rewritten reversed how=adl adl-ns=n4@40:11,:: adl-cls=n4::C@42:8,B@6:8
+110:9-110:15  expr  'dep_lt' -> dep_lt<n4::C>@73:25 found=dep_lt@73:25 in=use_all@83:6 how=both adl-ns=n4@40:11,:: adl-cls=n4::C@42:8,B@6:8
+110:16-110:17  expr  'c' -> c@83:55 in=use_all@83:6
+111:10-111:11  expr  'c' -> c@83:55 in=use_all@83:6
+111:14-111:15  expr  'c' -> c@83:55 in=use_all@83:6
+111:12-111:13  operator  '<' -> n4::operator<=>@43:12 in=use_all@83:6 rewritten how=adl adl-ns=n4@40:11,:: adl-cls=n4::C@42:8,B@6:8
+111:12-111:13  operator  '<' -> operator<@39:6 in=use_all@83:6 rewritten how=both adl-ns=n4@40:11,:: adl-cls=n4::DerivedOrd@41:8,BaseOrd@38:8
+112:9-112:17  expr  'dep_fold' -> dep_fold<D1, D1>@74:29 found=dep_fold@74:29 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+112:18-112:19  expr  'd' -> d@83:26 in=use_all@83:6
+112:21-112:22  expr  'd' -> d@83:26 in=use_all@83:6
+113:9-113:15  expr  'dep_bi' -> dep_bi<n5::BiDer>@75:25 found=dep_bi@75:25 in=use_all@83:6 how=both adl-ns=n5@50:11,:: adl-cls=n5::BiDer@51:8,BiBase@47:8
+113:16-113:18  expr  'bd' -> bd@83:68 in=use_all@83:6
+114:10-114:12  expr  'bd' -> bd@83:68 in=use_all@83:6
+114:13-114:14  operator  '+' -> (builtin) in=use_all@83:6 how=builtin adl-ns=n5@50:11,:: adl-cls=n5::BiDer@51:8,BiBase@47:8
+115:18-115:19  type  'B' -> B@6:8 in=use_all@83:6
+115:9-115:17  expr  'dep_cast' -> dep_cast<B, n1::D1>@76:34 found=dep_cast@76:34 in=use_all@83:6 how=both adl-ns=n1@9:11,:: adl-cls=n1::D1@10:8,B@6:8
+115:21-115:22  expr  'd' -> d@83:26 in=use_all@83:6
+116:10-116:11  type  'B' -> B@6:8 in=use_all@83:6
+116:12-116:13  expr  'd' -> d@83:26 in=use_all@83:6
+116:18-116:19  type  'B' -> B@6:8 in=use_all@83:6
+116:20-116:21  expr  'd' -> d@83:26 in=use_all@83:6
+116:15-116:17  operator  '==' -> operator==@12:6 in=use_all@83:6 how=both adl-ns=:: adl-cls=B@6:8
+117:9-117:16  expr  'dep_mul' -> dep_mul<n6::D6>@77:25 found=dep_mul@77:25 in=use_all@83:6 how=both adl-ns=n6@54:11,:: adl-cls=n6::D6@55:8,B@6:8
+117:17-117:19  expr  'd6' -> d6@83:79 in=use_all@83:6
+118:10-118:12  expr  'd6' -> d6@83:79 in=use_all@83:6
+118:15-118:17  expr  'd6' -> d6@83:79 in=use_all@83:6
+118:13-118:14  operator  '*' -> n6::operator*@56:5 in=use_all@83:6 how=adl adl-ns=n6@54:11,:: adl-cls=n6::D6@55:8,B@6:8
+token-less  59:42  builtin-conversion -> (builtin) spec=pe<n1::D1>@59:25 how=builtin
+token-less  59:47  builtin-conversion -> (builtin) spec=pe<n1::D1>@59:25 how=builtin
+token-less  60:47  builtin-conversion -> (builtin) spec=dep_add<n1::D1>@60:25 how=builtin
+token-less  60:51  builtin-conversion -> (builtin) spec=dep_add<n1::D1>@60:25 how=builtin
+token-less  61:48  converting-ctor -> W::W@25:3 spec=dep_eq_w<n2::X>@61:25 how=member
+token-less  61:53  converting-ctor -> W::W@25:3 spec=dep_eq_w<n2::X>@61:25 how=member
+token-less  62:48  builtin-conversion -> (builtin) spec=dep_neg<n1::D1>@62:25 how=builtin
+token-less  63:48  builtin-conversion -> (builtin) spec=dep_not<n1::D1>@63:25 how=builtin
+token-less  64:52  builtin-conversion -> (builtin) spec=dep_preinc<n1::D1>@64:25 how=builtin
+token-less  65:51  builtin-conversion -> (builtin) spec=dep_postinc<n1::D1>@65:25 how=builtin
+token-less  66:57  builtin-conversion -> (builtin) spec=dep_addassign<n1::D1>@66:25 how=builtin
+token-less  67:58  builtin-conversion -> (builtin) spec=dep_subassign_list<n1::D1>@67:25 how=builtin
+token-less  71:46  builtin-conversion -> (builtin) spec=dep_ne<n1::D1>@71:25 how=builtin
+token-less  71:51  builtin-conversion -> (builtin) spec=dep_ne<n1::D1>@71:25 how=builtin
+token-less  72:52  builtin-conversion -> (builtin) spec=dep_rev<n4::C>@72:25 how=builtin
+token-less  73:46  builtin-conversion -> (builtin) spec=dep_lt<n4::C>@73:25 how=builtin
+token-less  73:48  builtin-conversion -> (builtin) spec=dep_lt<n4::C>@73:25 how=builtin
+token-less  73:50  builtin-conversion -> (builtin) spec=dep_lt<n4::C>@73:25 how=builtin
+token-less  74:58  builtin-conversion -> (builtin) spec=dep_fold<n1::D1, n1::D1>@74:29 how=builtin
+token-less  75:46  conversion-function -> BiBase::operator int@48:3 spec=dep_bi<n5::BiDer>@75:25 how=member
+token-less  76:59  builtin-conversion -> (builtin) spec=dep_cast<B, n1::D1>@76:34 how=builtin
+token-less  76:67  builtin-conversion -> (builtin) spec=dep_cast<B, n1::D1>@76:34 how=builtin
+token-less  77:47  builtin-conversion -> (builtin) spec=dep_mul<n6::D6>@77:25 how=builtin
+token-less  77:51  builtin-conversion -> (builtin) spec=dep_mul<n6::D6>@77:25 how=builtin
+token-less  81:11  builtin-conversion -> (builtin) how=builtin
+token-less  81:23  builtin-conversion -> (builtin) how=builtin
+token-less  85:10  builtin-conversion -> (builtin) how=builtin
+token-less  85:14  builtin-conversion -> (builtin) how=builtin
+token-less  87:10  converting-ctor -> W::W@25:3 how=member
+token-less  87:15  converting-ctor -> W::W@25:3 how=member
+token-less  89:11  builtin-conversion -> (builtin) how=builtin
+token-less  91:11  builtin-conversion -> (builtin) how=builtin
+token-less  93:12  builtin-conversion -> (builtin) how=builtin
+token-less  95:10  builtin-conversion -> (builtin) how=builtin
+token-less  97:15  builtin-conversion -> (builtin) how=builtin
+token-less  99:10  builtin-conversion -> (builtin) how=builtin
+token-less  107:10  builtin-conversion -> (builtin) how=builtin
+token-less  107:15  builtin-conversion -> (builtin) how=builtin
+token-less  109:15  builtin-conversion -> (builtin) how=builtin
+token-less  111:10  builtin-conversion -> (builtin) how=builtin
+token-less  111:12  builtin-conversion -> (builtin) how=builtin
+token-less  111:14  builtin-conversion -> (builtin) how=builtin
+token-less  114:10  conversion-function -> BiBase::operator int@48:3 how=member
+token-less  116:12  builtin-conversion -> (builtin) how=builtin
+token-less  116:20  builtin-conversion -> (builtin) how=builtin
+token-less  118:10  builtin-conversion -> (builtin) how=builtin
+token-less  118:15  builtin-conversion -> (builtin) how=builtin

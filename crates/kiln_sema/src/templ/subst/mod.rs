@@ -219,6 +219,11 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// (spec/sema.md §4.5 "Parameter attributes" rule 5, WP-3407). Read
     /// by [`Substituter::param_infos`] for `pattern` only.
     pub(crate) param_attrs_from: Option<(DeclId, DeclId)>,
+    /// Unconverted substituted operands of the operator expression just
+    /// rebuilt by `expr_node`, paired with its pattern expression, so
+    /// `note_written_spec_oper` computes ADL on the unconverted operands
+    /// (spec/ast.md §18.13.7, WP-3789).
+    pub(crate) oper_operands: Option<(kiln_ast::ExprId, [kiln_ast::ExprId; 2], u8)>,
 }
 
 impl std::fmt::Debug for Substituter<'_, '_, '_> {
@@ -274,6 +279,24 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             local_late: None,
             ci_rebuild: None,
             param_attrs_from: None,
+            oper_operands: None,
+        }
+    }
+
+    /// Remembers the unconverted substituted operands of the pattern
+    /// operator expression `pattern` just rebuilt, for
+    /// [`Sema::note_written_spec_oper`] (one branch when recording is off).
+    #[inline]
+    pub(crate) fn note_oper_operands(
+        &mut self,
+        pattern: kiln_ast::ExprId,
+        ops: &[kiln_ast::ExprId],
+    ) {
+        if self.sema.ast.written_refs.has_pattern_nodes() {
+            let mut buf = [pattern; 2];
+            let n = ops.len().min(2);
+            buf[..n].copy_from_slice(&ops[..n]);
+            self.oper_operands = Some((pattern, buf, n as u8));
         }
     }
 

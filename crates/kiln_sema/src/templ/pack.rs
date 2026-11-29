@@ -695,7 +695,7 @@ impl Substituter<'_, '_, '_> {
             Expansion::Elements(v) => v,
             Expansion::Unexpanded(p) => {
                 let (l, r) = if right { (Some(p), init) } else { (init, Some(p)) };
-                return Ok(self.fold_combine(e, |s| s.act_fold(l, op, r, loc, ellipsis, end)));
+                return Ok(self.fold_combine(e, None, |s| s.act_fold(l, op, r, loc, ellipsis, end)));
             }
         };
         let rw = self.take_rewrap();
@@ -720,7 +720,9 @@ impl Substituter<'_, '_, '_> {
                 Some((x, false)) => acc = Some(x),
                 Some((x, true)) => {
                     let (l, r) = if right { (Some(x), None) } else { (None, Some(x)) };
-                    acc = Some(self.fold_combine(e, |s| s.act_fold(l, op, r, loc, ellipsis, end)));
+                    acc = Some(
+                        self.fold_combine(e, None, |s| s.act_fold(l, op, r, loc, ellipsis, end)),
+                    );
                     folded = true;
                     applied = true;
                 }
@@ -752,11 +754,14 @@ impl Substituter<'_, '_, '_> {
             self.check_stack(|_| loc)?;
             folded = slice;
             applied = true;
-            acc = self.fold_combine(e, |s| match (slice, right) {
-                (true, true) => s.act_fold(Some(x), op, Some(acc), loc, ellipsis, end),
-                (true, false) => s.act_fold(Some(acc), op, Some(x), loc, ellipsis, end),
-                (false, true) => s.act_on_binary(op, x, acc, ellipsis),
-                (false, false) => s.act_on_binary(op, acc, x, ellipsis),
+            let (lhs, rhs) = if right { (x, acc) } else { (acc, x) };
+            let ops = (!slice).then_some([lhs, rhs]);
+            acc = self.fold_combine(e, ops.as_ref().map(<[_; 2]>::as_slice), |s| {
+                if slice {
+                    s.act_fold(Some(lhs), op, Some(rhs), loc, ellipsis, end)
+                } else {
+                    s.act_on_binary(op, lhs, rhs, ellipsis)
+                }
             });
             if self.sema.is_err_expr(acc) {
                 return Err(SubstFail);
@@ -778,13 +783,19 @@ impl Substituter<'_, '_, '_> {
     /// recorded (`act_fold`, spec/ast.md §8.5) as the override an
     /// operator expression rebuilt by a substitution uses.
     /// The combination's resolution is a per-specialization row of the
-    /// fold's operator entries (spec/ast.md §18.13.6).
-    fn fold_combine(&mut self, e: ExprId, f: impl FnOnce(&mut Sema) -> ExprId) -> ExprId {
+    /// fold's operator entries (spec/ast.md §18.13.6), using `operands`
+    /// (unconverted) for its ADL associated set (WP-3789).
+    fn fold_combine(
+        &mut self,
+        e: ExprId,
+        operands: Option<&[ExprId]>,
+        f: impl FnOnce(&mut Sema) -> ExprId,
+    ) -> ExprId {
         self.sema.oper_override = self.sema.oper_rebuild_set(e);
         let r = f(self.sema);
         self.sema.oper_override = None;
         if self.sema.ast.written_refs.has_pattern_nodes() {
-            self.sema.note_written_spec_fold(e, r);
+            self.sema.note_written_spec_fold(e, r, operands);
         }
         r
     }
