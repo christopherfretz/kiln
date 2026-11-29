@@ -168,7 +168,15 @@ namespace (+ class if a member); class → itself, all bases, their innermost
 enclosing namespaces; a template specialization adds its own template
 arguments' entities (not a base's, nor an enclosing class's: WP-418,
 `tests/conformance/basic.lookup.argdep/base-template-args-not-associated.cpp`,
-libc++ `iterator_robust_against_adl`); an overload-set (ULE) argument adds every candidate's;
+libc++ `iterator_robust_against_adl`). `AssocSet` tracks presence in
+`classes` separately from `expanded` (direct enclosing class and own
+specialization template arguments) and `bases_expanded` (direct and indirect
+bases), so a class first added only as an enclosing class or a base is still
+expanded once when later reached as an associated class itself, or has its
+bases walked when later reached as a base, regardless of argument order
+(WP-3730,
+`tests/conformance/basic.lookup.argdep/enclosing-class-expanded-when-associated.cpp`);
+an overload-set (ULE) argument adds every candidate's;
 `std::meta::info` → the enumeration `std::meta::operators` and namespace
 `std::meta` once `<meta>` declared it (/3.1, P2996R13; the namespace is
 cached in `Sema::std_meta_ns`), so unqualified `type_of(r)` finds

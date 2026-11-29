@@ -22,6 +22,16 @@ pub(crate) struct AssocSet {
     pub classes: Vec<DeclId>,
     /// Associated enumerations (first declarations; [basic.lookup.argdep]/3.3).
     pub enums: Vec<DeclId>,
+    /// Classes whose direct enclosing class and (for specializations) own
+    /// template arguments have been expanded ([basic.lookup.argdep]/3.2,
+    /// WP-3730). Kept separate from `classes`, which also holds classes added
+    /// only as enclosing classes or bases.
+    expanded: Vec<DeclId>,
+    /// Classes whose direct and indirect bases have been walked (WP-3730).
+    /// Kept separate from `classes` so a class first reached only as an
+    /// enclosing class still has its bases walked if later reached as an
+    /// argument or as a base of another associated class.
+    bases_expanded: Vec<DeclId>,
 }
 
 /// What an argument-dependent lookup saw, for lookup provenance
@@ -95,25 +105,35 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Adds class `c` (and nothing else) as an associated class.
-    fn assoc_class_only(&self, c: DeclId, out: &mut AssocSet) -> bool {
+    /// Adds class `c` (and its innermost enclosing namespace, nothing else)
+    /// as an associated class.
+    fn assoc_class_only(&self, c: DeclId, out: &mut AssocSet) {
         let f = self.ast.first(c);
         if out.classes.contains(&f) {
-            return false;
+            return;
         }
         out.classes.push(f);
         self.assoc_entity_ns(c, out);
-        true
     }
 
     /// [basic.lookup.argdep]/3.2: the class, the class it is a member of,
     /// its bases; a specialization's template arguments (its own only:
     /// not a base's or the enclosing class's, as clang
     /// `addAssociatedClassesAndNamespaces`).
+    ///
+    /// Presence in `out.classes` is tracked separately from `out.expanded`
+    /// (enclosing class and template arguments) and `out.bases_expanded`
+    /// (base-class walk), so a class first added only as an enclosing class
+    /// or a base is still fully expanded when later reached as an associated
+    /// class itself, and has its bases walked when later reached as a base
+    /// (WP-3730).
     fn assoc_class(&self, c: DeclId, out: &mut AssocSet, depth: u32) {
-        if !self.assoc_class_only(c, out) {
+        let f = self.ast.first(c);
+        self.assoc_class_only(c, out);
+        if out.expanded.contains(&f) {
             return;
         }
+        out.expanded.push(f);
         if let Some(p) = self.ast.decls.get(c).ctx()
             && is_class_kind(self.kind_of(p))
         {
@@ -123,16 +143,22 @@ impl Sema<'_, '_> {
             let args = s.args;
             self.assoc_args(args, out, depth + 1);
         }
-        let def = self.ast.definition(c).unwrap_or(c);
-        let mut stack = vec![def];
+        let mut stack = Vec::new();
+        if !out.bases_expanded.contains(&f) {
+            out.bases_expanded.push(f);
+            stack.push(self.ast.definition(c).unwrap_or(c));
+        }
         while let Some(x) = stack.pop() {
             let bases: Vec<QualType> =
                 self.ast.decls.bases(x, &self.ast.lists).map(|b| b.ty).collect();
             for bt in bases {
-                if let Some(b) = self.ast.types.as_record(bt)
-                    && self.assoc_class_only(b, out)
-                {
-                    stack.push(self.ast.definition(b).unwrap_or(b));
+                if let Some(b) = self.ast.types.as_record(bt) {
+                    self.assoc_class_only(b, out);
+                    let bf = self.ast.first(b);
+                    if !out.bases_expanded.contains(&bf) {
+                        out.bases_expanded.push(bf);
+                        stack.push(self.ast.definition(b).unwrap_or(b));
+                    }
                 }
             }
         }

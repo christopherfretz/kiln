@@ -1,0 +1,15 @@
+11:16-11:23  nns  'base_ns' -> base_ns@7:11 in=outer_ns::Outer@11:8
+11:25-11:26  base  'B' -> base_ns::B@8:8 q=11:16 in=outer_ns::Outer@11:8
+16:15-16:23  nns  'outer_ns' -> outer_ns@10:11 in=(anonymous)@16:37
+16:25-16:30  nns  'Outer' -> outer_ns::Outer@11:8 q=16:15 in=(anonymous)@16:37
+16:32-16:37  type  'Inner' -> outer_ns::Outer::Inner@12:10 q=16:25 in=(anonymous)@16:37
+16:39-16:47  nns  'outer_ns' -> outer_ns@10:11 in=(anonymous)@16:54
+16:49-16:54  type  'Outer' -> outer_ns::Outer@11:8 q=16:39 in=(anonymous)@16:54
+20:3-20:11  nns  'outer_ns' -> outer_ns@10:11 in=iv@20:26
+20:13-20:18  nns  'Outer' -> outer_ns::Outer@11:8 q=20:3 in=iv@20:26
+20:20-20:25  type  'Inner' -> outer_ns::Outer::Inner@12:10 q=20:13 in=iv@20:26
+21:3-21:11  nns  'outer_ns' -> outer_ns@10:11 in=ov@21:19
+21:13-21:18  type  'Outer' -> outer_ns::Outer@11:8 q=21:3 in=ov@21:19
+22:10-22:12  expr  'iv' -> iv@20:26 in=f@19:5
+22:15-22:17  expr  'ov' -> ov@21:19 in=f@19:5
+22:13-22:14  operator  '+' -> base_ns::operator+@16:5 in=f@19:5 how=adl adl-ns=outer_ns@10:11,base_ns@7:11 adl-cls=outer_ns::Outer::Inner@12:10,outer_ns::Outer@11:8,base_ns::B@8:8
