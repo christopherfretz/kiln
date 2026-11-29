@@ -742,34 +742,114 @@ impl Sema<'_, '_> {
     /// ([`Sema::expansion_size_difference`], tried first by the caller);
     /// this count runs only when the one-pass
     /// [`Sema::expansion_count_elements`] fails, to diagnose.
-    fn expansion_size(
+    /// Counts elements `0..MAX_ITERATING` where `begin_expr + diff{i} != end_expr`
+    /// is true, without allocating an unattached `IntegerLiteral` per iteration
+    /// (WP-3771): `i == 0` tests `begin_expr != end_expr`, and `i >= 1` reuses a
+    /// single compiled step expression parameterized by an implicit scalar
+    /// index variable bound in the Oven.
+    fn count_iterating_range(
         &mut self,
-        begin: DeclId,
-        end: DeclId,
+        mk_endpoints: impl FnMut(&mut Self) -> (ExprId, ExprId),
         diff: QualType,
         colon: Loc,
     ) -> Option<u64> {
-        for i in 0..MAX_ITERATING {
-            let b = self.build_decl_ref(begin, colon);
-            let it = if i == 0 {
-                b
-            } else {
-                let lit = self.expansion_index(diff, i, colon);
-                self.act_on_binary(BinaryOp::Add, b, lit, colon)
-            };
-            let e = self.build_decl_ref(end, colon);
-            let ne = self.act_on_binary(BinaryOp::NE, it, e, colon);
-            if self.is_err_expr(ne) {
+        // The counting probes (`begin != end`, `begin + i != end`) are
+        // manifestly constant-evaluated ([stmt.expand]/5.2's `consteval`
+        // counting lambda) and never attach to the enclosing runtime AST;
+        // entering a constant-evaluated context keeps `consteval` iterator
+        // operators out of the enclosing full-expression's pending
+        // immediate-invocation queue (which would otherwise evaluate
+        // `b + __idx` outside the Oven binding or escalate an enclosing
+        // `constexpr` function).
+        let saved_cleanup = self.cleanup;
+        self.enter_constant_evaluated();
+        let res = self.count_iterating_range_inner(mk_endpoints, diff, colon);
+        self.exit_constant_evaluated(None);
+        self.cleanup = saved_cleanup;
+        res
+    }
+
+    fn count_iterating_range_inner(
+        &mut self,
+        mut mk_endpoints: impl FnMut(&mut Self) -> (ExprId, ExprId),
+        diff: QualType,
+        colon: Loc,
+    ) -> Option<u64> {
+        let (b0, e0) = mk_endpoints(self);
+        let ne0 = self.act_on_binary(BinaryOp::NE, b0, e0, colon);
+        if self.is_err_expr(ne0) {
+            return None;
+        }
+        let c0 = match conv::contextually_convert_to_bool(self, ne0) {
+            Ok(c) => c,
+            Err(err) => {
+                self.emit_conv_error(err, colon);
                 return None;
             }
-            let c = match conv::contextually_convert_to_bool(self, ne) {
-                Ok(c) => c,
-                Err(err) => {
-                    self.emit_conv_error(err, colon);
-                    return None;
+        };
+        match self.eval_int(c0, EvalContext::new(EvalKind::Other, colon)) {
+            Ok(0) => return Some(0),
+            Ok(_) => {}
+            Err(f) => {
+                let d = self.diag(DiagId::sema_expansion_size_not_constant, colon);
+                let d = Self::with_failure_notes(d, f);
+                self.emit(d);
+                return None;
+            }
+        }
+        let (b_step, e_step) = mk_endpoints(self);
+        let scalar_idx = self.ast.types.is_integral(diff)
+            && crate::constfold::int_info(&self.ast, diff).is_some_and(|(w, _)| w <= 128);
+        if !scalar_idx {
+            // Non-integer difference types (e.g. `struct Diff { int n; }`,
+            // `Diff(int)`, or `enum class Diff : int {}`) rely on constant
+            // `IntegerLiteral` narrowing exemptions in `diff{i}`
+            // ([dcl.init.list]/7), and wide `_BitInt(N)` (`N > 128`) are
+            // memory-backed `WideInt` objects rather than `u128` scalars;
+            // keep the literal path for them.
+            for i in 1..MAX_ITERATING {
+                if !self.eval_expansion_step_literal(b_step, e_step, diff, i, colon)? {
+                    return Some(i);
                 }
-            };
-            match self.eval_int(c, EvalContext::new(EvalKind::Other, colon)) {
+            }
+            self.error(DiagId::sema_expansion_size_not_constant, colon);
+            return None;
+        }
+        let idx_ty = conv::strip_cv(self, diff);
+        let idx_var = self.expansion_var("__idx", idx_ty, RangeBind::Runtime, colon);
+        let idx_decl_ref = self.build_decl_ref(idx_var, colon);
+        let idx_expr = conv::lvalue_to_rvalue(self, idx_decl_ref);
+        let it = self.act_on_binary(BinaryOp::Add, b_step, idx_expr, colon);
+        let ne = self.act_on_binary(BinaryOp::NE, it, e_step, colon);
+        if self.is_err_expr(ne) {
+            return None;
+        }
+        let c = match conv::contextually_convert_to_bool(self, ne) {
+            Ok(c) => c,
+            Err(err) => {
+                self.emit_conv_error(err, colon);
+                return None;
+            }
+        };
+        let Some(func) = self.prepare_int_eval(c, idx_var) else {
+            self.error(DiagId::sema_expansion_size_not_constant, colon);
+            return None;
+        };
+        for i in 1..MAX_ITERATING {
+            if !self.int_fits(idx_ty, i128::from(i)) {
+                // `i` overflows a narrow integral `diff`: let `expansion_index`
+                // emit the narrowing diagnostic on this step.
+                if !self.eval_expansion_step_literal(b_step, e_step, diff, i, colon)? {
+                    return Some(i);
+                }
+                continue;
+            }
+            match self.eval_int_prepared(
+                func,
+                c,
+                u128::from(i),
+                EvalContext::new(EvalKind::Other, colon),
+            ) {
                 Ok(0) => return Some(i),
                 Ok(_) => {}
                 Err(f) => {
@@ -782,6 +862,56 @@ impl Sema<'_, '_> {
         }
         self.error(DiagId::sema_expansion_size_not_constant, colon);
         None
+    }
+
+    /// Evaluates one `b_step + diff{i} != e_step` step using a literal index
+    /// (`Some(true)` to continue, `Some(false)` when reached end, `None` on
+    /// error).
+    fn eval_expansion_step_literal(
+        &mut self,
+        b_step: ExprId,
+        e_step: ExprId,
+        diff: QualType,
+        i: u64,
+        colon: Loc,
+    ) -> Option<bool> {
+        let lit = self.expansion_index(diff, i, colon);
+        let it = self.act_on_binary(BinaryOp::Add, b_step, lit, colon);
+        let ne = self.act_on_binary(BinaryOp::NE, it, e_step, colon);
+        if self.is_err_expr(ne) {
+            return None;
+        }
+        let c = match conv::contextually_convert_to_bool(self, ne) {
+            Ok(c) => c,
+            Err(err) => {
+                self.emit_conv_error(err, colon);
+                return None;
+            }
+        };
+        match self.eval_int(c, EvalContext::new(EvalKind::Other, colon)) {
+            Ok(0) => Some(false),
+            Ok(_) => Some(true),
+            Err(f) => {
+                let d = self.diag(DiagId::sema_expansion_size_not_constant, colon);
+                let d = Self::with_failure_notes(d, f);
+                self.emit(d);
+                None
+            }
+        }
+    }
+
+    fn expansion_size(
+        &mut self,
+        begin: DeclId,
+        end: DeclId,
+        diff: QualType,
+        colon: Loc,
+    ) -> Option<u64> {
+        self.count_iterating_range(
+            |s| (s.build_decl_ref(begin, colon), s.build_decl_ref(end, colon)),
+            diff,
+            colon,
+        )
     }
 
     /// The fast path of [`Sema::expansion_size`] (spec/sema.md §7.6a):
@@ -863,37 +993,7 @@ impl Sema<'_, '_> {
             }
             self.rollback_token_less(tl);
         }
-        for i in 0..MAX_ITERATING {
-            let it = if i == 0 {
-                b
-            } else {
-                let lit = self.expansion_index(diff, i, colon);
-                self.act_on_binary(BinaryOp::Add, b, lit, colon)
-            };
-            let ne = self.act_on_binary(BinaryOp::NE, it, e, colon);
-            if self.is_err_expr(ne) {
-                return None;
-            }
-            let c = match conv::contextually_convert_to_bool(self, ne) {
-                Ok(c) => c,
-                Err(err) => {
-                    self.emit_conv_error(err, colon);
-                    return None;
-                }
-            };
-            match self.eval_int(c, EvalContext::new(EvalKind::Other, colon)) {
-                Ok(0) => return Some(i),
-                Ok(_) => {}
-                Err(f) => {
-                    let d = self.diag(DiagId::sema_expansion_size_not_constant, colon);
-                    let d = Self::with_failure_notes(d, f);
-                    self.emit(d);
-                    return None;
-                }
-            }
-        }
-        self.error(DiagId::sema_expansion_size_not_constant, colon);
-        None
+        self.count_iterating_range(|_| (b, e), diff, colon)
     }
 
     /// Whether class type `t` is one of the standard library's

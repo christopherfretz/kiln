@@ -187,13 +187,39 @@ pub fn usual_arithmetic_conversions_kind(
     r: ExprId,
     kind: ArithConvKind,
 ) -> Result<(ExprId, ExprId, QualType), ConvError> {
-    s.arith_warning = None;
     let (lt0, rt0) = (ty(s, l), ty(s, r));
+    usual_arithmetic_conversions_with_types(s, l, r, lt0, rt0, kind)
+}
+
+/// As [`usual_arithmetic_conversions_kind`], when `l` and `r` have already
+/// undergone [`super::decay`] (preserving the original operand types `lt0`
+/// and `rt0` for enum and error diagnostics without rebuilding the decay
+/// casts; WP-3771).
+pub(crate) fn usual_arithmetic_conversions_decayed(
+    s: &mut Sema<'_, '_>,
+    l: ExprId,
+    r: ExprId,
+    lt0: QualType,
+    rt0: QualType,
+    kind: ArithConvKind,
+) -> Result<(ExprId, ExprId, QualType), ConvError> {
+    usual_arithmetic_conversions_with_types(s, l, r, lt0, rt0, kind)
+}
+
+fn usual_arithmetic_conversions_with_types(
+    s: &mut Sema<'_, '_>,
+    l: ExprId,
+    r: ExprId,
+    lt0: QualType,
+    rt0: QualType,
+    kind: ArithConvKind,
+) -> Result<(ExprId, ExprId, QualType), ConvError> {
+    s.arith_warning = None;
     if s.ast.types.is_dependent(lt0) || s.ast.types.is_dependent(rt0) {
         return Ok((l, r, QualType::DEPENDENT));
     }
     let err = |q: QualType| s.ast.types.canonical(q).without_quals() == QualType::ERROR;
-    if err(lt0) || err(rt0) {
+    if err(lt0) || err(rt0) || err(ty(s, l)) || err(ty(s, r)) {
         return Ok((l, r, QualType::ERROR));
     }
     let ca = kind == ArithConvKind::CompoundAssign;

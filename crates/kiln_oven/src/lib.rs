@@ -623,6 +623,9 @@ enum Job {
     /// ([`Oven::evaluate_with_params`]; the bindings in `subst_binds`):
     /// `at` locates it.
     Subst { cond: Option<ExprId>, at: ExprId },
+    /// A prepared stub evaluated with one scalar integer binding
+    /// ([`Oven::evaluate_prepared_int`]).
+    WithInt { func: u32, cond: ExprId, val: u128 },
     /// A call of function `f` without arguments at `at`
     /// ([`Oven::evaluate_call`]).
     Call { f: DeclId, at: Loc },
@@ -642,6 +645,7 @@ impl Job {
             Job::Expr(e)
             | Job::Chars { size: e, .. }
             | Job::Subst { at: e, .. }
+            | Job::WithInt { cond: e, .. }
             | Job::ObjectSize { p: e, .. }
             | Job::Frame(e) => ast.exprs.get(e).loc(),
             Job::Call { at, .. } => at,
@@ -1340,6 +1344,79 @@ impl Oven {
         let r = self.eval_job(bridge, job, None, true, false, true).0.ok();
         self.host_leave(host);
         self.subst_binds = saved;
+        r
+    }
+
+    /// Compiles `cond` once with scalar variable `var` as parameter 0, for
+    /// repeated evaluation via [`Oven::evaluate_prepared_int`] without
+    /// allocating an AST literal per step (WP-3771).
+    pub fn prepare_int_eval(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        cond: ExprId,
+        var: DeclId,
+    ) -> u32 {
+        self.types.refresh(bridge);
+        self.mp_refresh(bridge);
+        self.compile_with_int(bridge, cond, var)
+    }
+
+    /// Evaluates a stub prepared by [`Oven::prepare_int_eval`] with its
+    /// integer parameter bound to `val`, manifestly constant-evaluated and
+    /// recorded in [`Oven::stats`] and eval hooks like [`Oven::evaluate`].
+    ///
+    /// Preconditions: `cond` is non-dependent (neither type- nor
+    /// value-dependent), `ctx.plain` is `false`, and `ctx.kind` is not
+    /// [`EvalKind::Consteval`].
+    pub fn evaluate_prepared_int(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        func: u32,
+        cond: ExprId,
+        val: u128,
+        ctx: EvalContext,
+    ) -> Result<ConstValueId, EvalFailure> {
+        let deps = bridge.ast().exprs.get(cond).deps();
+        debug_assert!(!ctx.plain, "evaluate_prepared_int does not support plain evaluation");
+        debug_assert!(
+            ctx.kind != EvalKind::Consteval,
+            "evaluate_prepared_int does not support EvalKind::Consteval"
+        );
+        debug_assert!(
+            !deps.intersects(kiln_ast::expr::ExprDeps::TYPE.with(kiln_ast::expr::ExprDeps::VALUE)),
+            "evaluate_prepared_int requires a non-dependent expression"
+        );
+        let hook = self.hook_eval_begin(&ctx);
+        let host = self.host_enter(HostMode::Allowed);
+        let (r, c) = self.eval_job(
+            bridge,
+            Job::WithInt { func, cond, val },
+            ctx.object,
+            false,
+            ctx.enum_range_check,
+            true,
+        );
+        self.host_leave(host);
+        if let Some(m) = hook {
+            self.hook_eval_end(bridge, m, Some(cond), &ctx, &c, r.is_ok());
+        }
+        self.stats.push(EvalRecord {
+            loc: ctx.loc,
+            kind: ctx.kind,
+            steps: c.steps,
+            bytes: c.bytes,
+            peak_bytes: c.peak,
+            calls: c.calls,
+            allocs: c.allocs,
+            peak_arena: c.arena,
+            frozen_bytes: c.frozen,
+            static_bytes: self.mem.static_top(),
+            memo_hits: c.memo_hits,
+            refl_bytes: c.refl,
+            reclaimed_bytes: c.reclaimed,
+            wall_us: c.wall_us,
+            ok: r.is_ok(),
+        });
         r
     }
 
@@ -2118,6 +2195,7 @@ impl Oven {
             Job::Expr(e) => o.eval_inner(b, e, object, fb),
             Job::Chars { size, data } => o.eval_chars(b, size, data, fb),
             Job::Subst { cond, at } => o.eval_subst(b, cond, at, fb),
+            Job::WithInt { func, cond, val } => o.eval_with_int(b, func, cond, val, fb),
             Job::Call { f, at } => o.eval_call(b, f, at, fb),
             Job::ObjectSize { p, ty } => o.eval_object_size(b, p, ty, fb),
             Job::Frame(e) => o.eval_frame(b, e, fb),

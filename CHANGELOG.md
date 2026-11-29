@@ -1686,6 +1686,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Eliminated discarded conversion and compile-time counting expression nodes
+  that were left unreachable in `Ast::exprs` (spec/ast.md §5.1, WP-3771,
+  requested by a tooling client): `Sema::comparison`, `Sema::additive`, and
+  `Sema::arith_conditional` now pass their already-decayed operands to
+  `conv::usual_arithmetic_conversions_decayed` instead of re-decaying the
+  original operands; `Sema::act_on_cast` skips speculative `conv::decay` in
+  its `const_cast` check when the target is not a similar pointer or
+  data-member pointer; `Sema::call_uses_adl` returns `false` in C mode; and
+  `Sema::expansion_size` / `Sema::expansion_runtime_size` count iterating
+  expansion ranges with `<= 128`-bit integer difference types via
+  `Oven::prepare_int_eval` / `Oven::evaluate_prepared_int` inside a
+  constant-evaluated context instead of allocating unattached
+  `IntegerLiteral` nodes per step (keeping the literal path for non-integer
+  and wide `_BitInt` difference types so list-init narrowing rules and wide
+  values are preserved). Added `Ast::reachable_exprs` / `Ast::unreachable_exprs`
+  (`kiln_ast::reach`) and documented the arena reachability contract in
+  `spec/ast.md` §5.1. PCH `FORMAT_VERSION` (204) and BMI `IMAGE_VERSION`
+  (113) are unchanged.
 - Unqualified friend class templates conflicting with a using-declaration
   target in the innermost enclosing namespace (`using M::X; struct S {
   template<class U> friend struct X; };`, `[temp.friend]/1`,
@@ -1729,6 +1747,26 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`Lexer::skip_phase2_scan`) so dumping 20,000-term `+` and `=` chains drops
   from 3.00 s / 20.82 s to 0.06 s / 0.06 s in release builds with identical
   output.
+- Expression written extents for C++20 rewritten comparisons and C++26 expansion
+  statements (`WrittenExtents`, `kiln_ast::dump::written_exprs`,
+  `StmtExtents`, spec/ast.md §21, §26, WP-3769): semantic-form outer and inner
+  operators of `CXXRewrittenBinaryOperator` (`UnaryOperator('!')`,
+  `CXXOperatorCallExpr`, `BinaryOperator`, across `<`, `>`, `<=`, `>=`,
+  reversed `0 < a` / `b < a` / `b <=> a`, builtin-`int` `<=>`, `!=`, reversed
+  `!=` and `==`, and zero-tag conversions) now span the full written comparison
+  (`w0 .. w1`) instead of truncating to `a <` / `!= b` or returning an inverted
+  range, while compiler-synthesized `0` operands (and any implicit conversion
+  or constructor wrapper around them) return `None` while preserving written
+  `0` operands. For `CXXExpansionStmt` (`template for`),
+  `CXXExpansionSelectExpr` explicitly returns `None`, `written_exprs`
+  (`-fkiln-dump-expr-extents`) walks the written pattern of expanded
+  `CXXExpansionStmt`s (mirroring `for_each_written_expr` and `written_stmts`),
+  synthesized `prelude`/`expansions` expressions (`__begin`, `__iter = __begin + i`
+  index literals, `*__iter`, destructuring `__u` binding references and
+  `static_cast`s) return `None` instead of slicing `:`, and the leading
+  synthesized `DeclStmt`s of each `expansions` compound (the first two for
+  iterating expansions, the first one otherwise) are marked unwritten in
+  `StmtExtents` while preserving non-compound `DeclStmt` bodies.
 - `[temp.friend]/5` member friend class templates (`template<class T>
   template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
   `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,
