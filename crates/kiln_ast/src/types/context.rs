@@ -1447,8 +1447,12 @@ impl TypeContext {
             }
             TypeView::UnaryTransform { result: Some(r), .. } => add(r),
             TypeView::Auto { deduced: Some(d), .. }
-            | TypeView::DeducedTemplateSpecialization { deduced: Some(d), .. }
             | TypeView::Splice { designated: Some(d), .. } => add(d),
+            TypeView::DeducedTemplateSpecialization { deduced: Some(d), .. }
+                if d != QualType::DEPENDENT =>
+            {
+                add(d)
+            }
             TypeView::Attributed { equivalent, .. } => add(equivalent),
             TypeView::PackIndexing { selected: Some(s), .. } => add(s),
             _ => q,

@@ -546,7 +546,10 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             pp.builtin_lits = Some(Box::default());
         }
         if pp.opts.pp_record {
-            pp.record = Some(Box::new(crate::record::PpRecord::new(pp.syms.va_opt)));
+            pp.record = Some(Box::new(crate::record::PpRecord::new(
+                pp.syms.va_opt,
+                pp.opts.pp_record_scope,
+            )));
         }
         pp.modules = pp.opts.modules.clone().map(|o| Box::new(crate::modules::ModState::new(o)));
         if pp.modules.as_ref().is_some_and(|m| m.opts.image) {
@@ -683,6 +686,13 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// (spec/pp.md "Preprocessing record").
     pub fn record(&self) -> Option<&crate::record::PpRecord> {
         self.record.as_deref()
+    }
+
+    /// True when recording in [`crate::PpRecordScope::Full`] scope (macro and
+    /// stage-3 tables active).
+    #[inline]
+    pub(crate) fn rec_full(&self) -> bool {
+        self.record.as_deref().is_some_and(crate::record::PpRecord::is_full)
     }
 
     /// Whether the builtin-macro literal table is kept

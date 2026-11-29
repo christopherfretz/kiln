@@ -430,11 +430,14 @@ impl Sema<'_, '_> {
     /// ([namespace.memdef]/3; clang `Redeclarable::setPreviousDecl`
     /// carries `IDNS_Ordinary` over from the previous declaration).
     pub(crate) fn visible_to_ordinary(&self, ctx: DeclId, name: DeclName, p: DeclId) -> bool {
-        let t = self.ast.described_template(p);
-        self.ast
-            .lookup_local(ctx, name)
-            .iter_with_flags()
-            .any(|(x, fl)| (x == p || Some(x) == t) && !fl.contains(LookupFlags::ADL_ONLY))
+        let fp = self.ast.first(p);
+        let ft = self.ast.described_template(p).map(|t| self.ast.first(t));
+        self.ast.lookup_local(ctx, name).iter_with_flags().any(|(x, fl)| {
+            !fl.contains(LookupFlags::ADL_ONLY) && {
+                let fx = self.ast.first(x);
+                fx == fp || Some(fx) == ft
+            }
+        })
     }
 
     /// Whether a parameter of function `f` has a default argument.
@@ -3623,13 +3626,15 @@ impl Sema<'_, '_> {
     /// or out-of-line declaration is compared to and whose location and
     /// exception specification its diagnostics name. The new declaration
     /// still joins the chain after the latest one.
-    fn skip_friend_redecls(&self, p: DeclId) -> DeclId {
+    pub(crate) fn skip_friend_redecls(&self, p: DeclId) -> DeclId {
         let friend = |d: DeclId| {
-            let ctx = self.ast.decls.get(d).ctx();
-            self.ast
-                .decls
-                .lexical_ctx(d)
-                .is_some_and(|l| Some(l) != ctx && is_tag_kind(self.kind_of(l)))
+            let n = self.ast.decls.get(d);
+            n.misc().friend() != FriendKind::None
+                || self
+                    .ast
+                    .decls
+                    .lexical_ctx(d)
+                    .is_some_and(|l| Some(l) != n.ctx() && is_tag_kind(self.kind_of(l)))
         };
         let mut x = p;
         for _ in 0..100_000 {

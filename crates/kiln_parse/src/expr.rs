@@ -3114,7 +3114,7 @@ impl Parser<'_, '_> {
         };
         if self.at(Punct::RParen) {
             let rparen = self.bump().span.lo;
-            return Some(self.s.act_on_value_init_cast(ty, loc, rparen));
+            return Some(self.s.act_on_value_init_cast(ty, loc, open, rparen));
         }
         // An expression-list of initializer-clauses ([expr.type.conv]/1):
         // a braced-init-list is a placeholder argument that the
@@ -3125,13 +3125,10 @@ impl Parser<'_, '_> {
             && self.s.ast.exprs.get(e).kind() != ExprKind::PackExpansionExpr
             && !self.s.is_braced_arg(e)
         {
-            return Some(self.s.act_on_cast(CastStyle::Functional, ty, e, loc, rparen));
+            let r = self.s.act_on_cast(CastStyle::Functional, ty, e, loc, rparen);
+            return Some(self.s.keep_unresolved_construct_open(r, open));
         }
-        let e = self.s.act_on_paren_list_cast(ty, &args, loc, rparen);
-        // A parenthesized aggregate initialization from an expression-list
-        // begins at its `(`; a cast of one operand at the type (sema
-        // records it; spec/ast.md §21).
-        Some(self.s.keep_paren_list_begin(e, open))
+        Some(self.s.act_on_paren_list_cast(ty, &args, loc, open, rparen))
     }
 
     // -- literals ------------------------------------------------------------------------------
