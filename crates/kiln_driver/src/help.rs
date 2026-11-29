@@ -345,6 +345,9 @@ KILN DEVELOPMENT:
                           initialized and destroyed (shown by -fdump-ast)
   -fkiln-decl-extents     [kiln] Record the source extents of every
                           declaration as written (for tooling clients)
+  -fkiln-clause-extents   [kiln] Record the source extents of clauses
+                          (mem-inits, bases, template args, captures,
+                          attributes) as written (for tooling clients)
   -fkiln-dump-decl-extents
                           [kiln] Record and dump the declaration extents
   -fkiln-dump-expr-extents

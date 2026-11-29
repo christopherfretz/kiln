@@ -729,10 +729,20 @@ impl Parser<'_, '_> {
                 // does not offer (no Microsoft target): clang's
                 // `err_ms_attributes_not_enabled` at the keyword, and the
                 // parenthesized list is skipped.
+                let first = self.loc();
                 self.error_here(DiagId::parse_ms_attributes_not_enabled);
                 self.bump();
                 if self.eat(Punct::LParen).is_some() {
                     self.skip_until(&[Punct::RParen], false, true);
+                }
+                if self.s.ast.clause_extents.is_on() {
+                    self.s.ast.clause_extents.record_attr_specifier(
+                        kiln_ast::clause_extents::AttrSpecifierSyntax::Declspec,
+                        first,
+                        self.prev_lo(),
+                        kiln_ast::clause_extents::AttrTarget::Unknown,
+                        Vec::new(),
+                    );
                 }
             } else {
                 return;
@@ -922,6 +932,8 @@ impl Parser<'_, '_> {
         let before = self.prev_lo();
         let open = self.bump().span.lo;
         self.bump();
+        let record_clauses = self.s.ast.clause_extents.is_on();
+        let mut clause_items: Vec<kiln_ast::clause_extents::AttrItemExtent> = Vec::new();
         let mut default_scope = None;
         let mut default_scope_loc = Loc::INVALID;
         // An attribute-using-prefix is `using attribute-namespace :`
@@ -969,11 +981,25 @@ impl Parser<'_, '_> {
                 continue;
             }
             if self.at(Punct::Equal) {
+                let item_first = self.loc();
                 self.parse_annotation(out, &mut mix);
+                let item_last = self.prev_lo();
+                if record_clauses {
+                    clause_items.push(kiln_ast::clause_extents::AttrItemExtent {
+                        first: item_first,
+                        last: item_last,
+                        comma: Loc::INVALID,
+                        attr: None,
+                    });
+                }
                 if self.at(Punct::RSquare) || self.at_eof() {
                     break;
                 }
-                if self.expect(Punct::Comma).is_none() {
+                if let Some(comma) = self.expect(Punct::Comma) {
+                    if record_clauses && let Some(last) = clause_items.last_mut() {
+                        last.comma = comma;
+                    }
+                } else {
                     self.skip_until(&[Punct::RSquare], true, false);
                     break;
                 }
@@ -990,6 +1016,7 @@ impl Parser<'_, '_> {
                 break;
             };
             let mut loc = self.bump().span.lo;
+            let item_first = loc;
             let mut scope = None;
             let mut name_loc = loc;
             if self.at(Punct::ColonColon) {
@@ -1026,10 +1053,22 @@ impl Parser<'_, '_> {
                     loc
                 };
                 self.ignore_asm_attribute(scope, name, at);
+                if record_clauses {
+                    clause_items.push(kiln_ast::clause_extents::AttrItemExtent {
+                        first: item_first,
+                        last: self.prev_lo(),
+                        comma: Loc::INVALID,
+                        attr: None,
+                    });
+                }
                 if self.at(Punct::RSquare) || self.at_eof() {
                     break;
                 }
-                if self.expect(Punct::Comma).is_none() {
+                if let Some(comma) = self.expect(Punct::Comma) {
+                    if record_clauses && let Some(last) = clause_items.last_mut() {
+                        last.comma = comma;
+                    }
+                } else {
                     self.skip_until(&[Punct::RSquare], true, false);
                     break;
                 }
@@ -1100,11 +1139,23 @@ impl Parser<'_, '_> {
                 let d = self.s.diag(DiagId::parse_attribute_forbids_ellipsis, self.loc()).arg(text);
                 self.emit(d);
             }
-            if let Some(args) = args
+            let item_last = self.prev_lo();
+            let kept = if let Some(args) = args
                 && let Some(a) = self.s.act_on_attribute(AttrSyntax::Cxx11, scope, name, &args, loc)
             {
                 self.note_attr_end(a);
                 out.push(a);
+                Some(a)
+            } else {
+                None
+            };
+            if record_clauses {
+                clause_items.push(kiln_ast::clause_extents::AttrItemExtent {
+                    first: item_first,
+                    last: item_last,
+                    comma: Loc::INVALID,
+                    attr: kept,
+                });
             }
             // clang `ParseCXX11AttributeSpecifierInternal`: anything but
             // `]` after an attribute is "expected ','" (after the previous
@@ -1112,7 +1163,11 @@ impl Parser<'_, '_> {
             if self.at(Punct::RSquare) || self.at_eof() {
                 break;
             }
-            if self.expect(Punct::Comma).is_none() {
+            if let Some(comma) = self.expect(Punct::Comma) {
+                if record_clauses && let Some(last) = clause_items.last_mut() {
+                    last.comma = comma;
+                }
+            } else {
                 self.skip_until(&[Punct::RSquare], true, false);
                 break;
             }
@@ -1135,6 +1190,15 @@ impl Parser<'_, '_> {
             self.expect_closing(Punct::RSquare, Punct::LSquare, open);
             self.skip_until(&[Punct::RSquare], false, true);
             self.eat(Punct::RSquare);
+        }
+        if record_clauses {
+            self.s.ast.clause_extents.record_attr_specifier(
+                kiln_ast::clause_extents::AttrSpecifierSyntax::Cxx11,
+                open,
+                self.prev_lo(),
+                kiln_ast::clause_extents::AttrTarget::Unknown,
+                clause_items,
+            );
         }
         let start = if before == self.cxx11_attr_run.1 { self.cxx11_attr_run.0 } else { before };
         self.cxx11_attr_run = (start, self.prev_lo());
@@ -1176,7 +1240,8 @@ impl Parser<'_, '_> {
 
     /// [`Parser::parse_gnu_attributes`] after declarator `decl`, if any.
     fn parse_gnu_attributes_in(&mut self, out: &mut Vec<AttrId>, decl: Option<&Declarator>) {
-        self.bump();
+        let record_clauses = self.s.ast.clause_extents.is_on();
+        let kw_loc = self.bump().span.lo;
         if self.expect(Punct::LParen).is_none() {
             return;
         }
@@ -1184,8 +1249,15 @@ impl Parser<'_, '_> {
             self.skip_until(&[Punct::RParen], false, true);
             return;
         }
+        let mut clause_items: Vec<kiln_ast::clause_extents::AttrItemExtent> = Vec::new();
         loop {
-            if self.eat(Punct::Comma).is_some() {
+            if let Some(comma) = self.eat(Punct::Comma) {
+                if record_clauses
+                    && let Some(last) = clause_items.last_mut()
+                    && !last.comma.is_valid()
+                {
+                    last.comma = comma;
+                }
                 continue;
             }
             // clang `ParseGNUAttributes`: anything but a name ends the
@@ -1224,11 +1296,23 @@ impl Parser<'_, '_> {
                     None => self.parse_counted_attr_args(AttrSyntax::Gnu, None, name, loc),
                 },
             };
-            if let Some(args) = args
+            let item_last = self.prev_lo();
+            let kept = if let Some(args) = args
                 && let Some(a) = self.s.act_on_attribute(AttrSyntax::Gnu, None, name, &args, loc)
             {
                 self.note_attr_end(a);
                 out.push(a);
+                Some(a)
+            } else {
+                None
+            };
+            if record_clauses {
+                clause_items.push(kiln_ast::clause_extents::AttrItemExtent {
+                    first: loc,
+                    last: item_last,
+                    comma: Loc::INVALID,
+                    attr: kept,
+                });
             }
             if !self.at(Punct::Comma) {
                 break;
@@ -1250,6 +1334,15 @@ impl Parser<'_, '_> {
             }
         }
         self.gnu_attr_end = self.prev_lo();
+        if record_clauses {
+            self.s.ast.clause_extents.record_attr_specifier(
+                kiln_ast::clause_extents::AttrSpecifierSyntax::Gnu,
+                kw_loc,
+                self.gnu_attr_end,
+                kiln_ast::clause_extents::AttrTarget::Unknown,
+                clause_items,
+            );
+        }
     }
 
     /// Whether the arguments of attribute `name` are a thread-safety
@@ -1668,10 +1761,30 @@ impl Parser<'_, '_> {
             return;
         };
         self.expect_closing(Punct::RParen, Punct::LParen, open);
+        let last = self.prev_lo();
         let name = self.s.intern("alignas");
-        if let Some(a) = self.s.act_on_attribute(AttrSyntax::Keyword, None, name, &[arg], loc) {
+        let kept = if let Some(a) =
+            self.s.act_on_attribute(AttrSyntax::Keyword, None, name, &[arg], loc)
+        {
             self.note_attr_end(a);
             out.push(a);
+            Some(a)
+        } else {
+            None
+        };
+        if self.s.ast.clause_extents.is_on() {
+            self.s.ast.clause_extents.record_attr_specifier(
+                kiln_ast::clause_extents::AttrSpecifierSyntax::Alignas,
+                loc,
+                last,
+                kiln_ast::clause_extents::AttrTarget::Unknown,
+                vec![kiln_ast::clause_extents::AttrItemExtent {
+                    first: loc,
+                    last,
+                    comma: Loc::INVALID,
+                    attr: kept,
+                }],
+            );
         }
     }
 }

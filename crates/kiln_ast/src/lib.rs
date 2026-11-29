@@ -17,6 +17,7 @@ pub mod attr;
 pub mod builder;
 pub mod builtin_literals;
 pub mod class;
+pub mod clause_extents;
 pub mod consteval_only;
 pub mod consts;
 pub mod decl;

@@ -51,6 +51,7 @@ mod body;
 mod builtintempl;
 mod classtempl;
 mod classusing;
+mod clauses;
 mod constraints;
 mod constrspec;
 mod declocs;
@@ -103,7 +104,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 107;
+pub(crate) const IMAGE_VERSION: u32 = 108;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -760,6 +761,8 @@ struct Image {
     declocs: declocs::DeclLocs,
     /// WP-2090: the records' declaration extents (spec/ast.md §19.6).
     extents: extents::Extents,
+    /// WP-3703: the records' clause extents (spec/ast.md §27).
+    clauses: clauses::Clauses,
     /// WP-2542: the split `>` tokens at carried locations (spec/ast.md
     /// §21.2), ascending.
     splits: Vec<u32>,
@@ -1635,6 +1638,7 @@ fn encode(img: &Image) -> Vec<u8> {
     written::encode_decl_qualifiers(&mut w, &img.decl_qualifiers);
     written::encode_explicit_inst_qualifiers(&mut w, &img.explicit_inst_qualifiers);
     extents::encode_extents(&mut w, &img.extents);
+    clauses::encode_clauses(&mut w, &img.clauses);
     splits::encode_splits(&mut w, &img.splits);
     refs::encode_refs(&mut w, &img.refs);
     w.0
@@ -2379,6 +2383,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.decl_qualifiers = written::decode_decl_qualifiers(&mut r)?;
     img.explicit_inst_qualifiers = written::decode_explicit_inst_qualifiers(&mut r)?;
     img.extents = extents::decode_extents(&mut r)?;
+    img.clauses = clauses::decode_clauses(&mut r)?;
     img.splits = splits::decode_splits(&mut r)?;
     img.refs = refs::decode_refs(&mut r, want_refs)?;
     if !r.0.is_empty() {
@@ -2672,6 +2677,7 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
     classtempl::validate_class_specs(img, &qref_at, &mut claimed)?;
     declocs::validate_decl_locs(img)?;
     extents::validate_extents(img)?;
+    clauses::validate_clauses(img)?;
     refs::validate_refs(img, &|q| qref_ok(q, nt))?;
     localexterns::validate_local_externs(img)?;
     explinst::validate_explicit_insts(img, &|q| qref_at(q, nd))?;
@@ -5143,6 +5149,7 @@ impl Writer<'_, '_, '_> {
         self.written_section();
         self.fp_inits();
         self.extents_section()?;
+        self.clauses_section();
         self.refs_section()?;
         // Last: only locations the sections above carry.
         self.splits_section();
@@ -5953,6 +5960,7 @@ impl Sema<'_, '_> {
             classtempl::class_spec_locs(&img, &mut offs);
             declocs::decl_loc_offsets(&img, &mut offs);
             extents::extent_offsets(&img, &mut offs);
+            clauses::clause_offsets(&img, &mut offs);
             splits::split_offsets(&img, &mut offs);
             refs::refs_offsets(&img, &mut offs);
             explinst::explicit_inst_locs(&img, &mut offs);
@@ -6618,6 +6626,7 @@ impl Sema<'_, '_> {
         // WP-1350: the lambdas' captures, before the bodies that name
         // them (lambdas.rs).
         self.image_lambdas(img, &ids, &params_all, main);
+        self.image_clauses(img, &ids, |o| main.get(o));
         let built = self.image_bodies(img, &mut tys, &ids, &params_all, reqs, main);
         self.image_attr_exprs(img, &attr_exprs, &built);
         // WP-1369: after the attributes' expressions (`alignas(A)`).
@@ -7374,6 +7383,7 @@ mod tests {
             cspecs: classtempl::ClassSpecs::default(),
             declocs: declocs::DeclLocs::default(),
             extents: extents::Extents::default(),
+            clauses: clauses::Clauses::default(),
             splits: Vec::new(),
             refs: refs::Refs::default(),
             explinsts: explinst::ExplInsts::default(),

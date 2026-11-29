@@ -23,7 +23,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `constexpr_loc()`, `consteval_loc()`, and `inline_loc()`, and
   `-fkiln-dump-friend-forms` prints `constexpr@<loc>`, `consteval@<loc>`, and
   `inline@<loc>`. Carried through template instantiation, PCH snapshots
-  (`FORMAT_VERSION` 195), and module declaration images (`IMAGE_VERSION` 107).
+  (`FORMAT_VERSION` 196), and module declaration images (`IMAGE_VERSION` 108).
+- Written extents of clauses (`kiln_ast::clause_extents::ClauseExtents`,
+  `kiln_parse::clause_extent::ClauseExtents`, `ParseOptions::clause_extents`,
+  `FrontEndOptions::clause_extents`, `-fkiln-clause-extents`, spec/ast.md §27,
+  WP-3703): opt-in side table recording exact written extents and list
+  punctuation (`:`, `,`, `<`, `>`, `[`, `]`) for mem-initializer lists,
+  base-specifier lists, template argument lists (including split `>>`), lambda
+  capture lists, and attribute specifiers (`[[...]]`, `__attribute__((...))`,
+  `__declspec(...)`, `alignas(...)`, including attributes sema drops and what
+  each specifier appertains to). Core AST nodes (`StmtNode` 16 B, `AttrNode`
+  16 B, `ExprNode` 20 B, `CtorInit` 16 B, `BaseSpec` 12 B) are unchanged; cost
+  when off is 0 bytes (+0.00% on `bench/frontend/nested-template-ids`). Carried
+  by PCH snapshots (`FORMAT_VERSION` 195) and C++20 module images
+  (`IMAGE_VERSION` 107).
 - Written extents of statements (`kiln_ast::stmt_extent::StmtExtents`,
   `kiln_parse::StmtExtents`, `-fkiln-dump-stmt-extents`, spec/ast.md §26,
   WP-3702): every written statement across all 26 `StmtKind`s now has an

@@ -400,6 +400,7 @@ impl SyntaxJob<'_> {
             fn_names: a.fn_names,
             fn_names_verify: crate::env::fn_names_verify(&a.env),
             decl_extents: a.decl_extents,
+            clause_extents: a.clause_extents,
             cfg_stats: a.cfg_stats,
             cfg_max_elems: a.cfg_max_elems.unwrap_or(kiln_sema::cfg::DEFAULT_MAX_ELEMS),
             permissive: a.permissive,

@@ -2602,7 +2602,7 @@ impl Substituter<'_, '_, '_> {
     /// specifier, its annotations substituted for `spec`
     /// ([dcl.attr.annotation]/3: new annotations; each element of a pack
     /// expansion gets its own copies).
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, clippy::too_many_lines)]
     fn class_bases(
         &mut self,
         spec: DeclId,
@@ -2615,6 +2615,15 @@ impl Substituter<'_, '_, '_> {
         let mut specs = Vec::with_capacity(bases.len());
         let mut anns: Vec<Vec<AnnId>> = Vec::new();
         let mut failed = false;
+        let pat_bases = self
+            .sema
+            .ast
+            .clause_extents
+            .is_on()
+            .then(|| self.sema.ast.clause_extents.bases(&self.sema.ast, def).cloned())
+            .flatten();
+        let mut expanded_bases = Vec::new();
+        let mut differs = false;
         let def_first = self.sema.ast.first(def);
         for (bi, b) in bases.into_iter().enumerate() {
             let ast = &self.sema.ast;
@@ -2662,10 +2671,19 @@ impl Substituter<'_, '_, '_> {
                     Ok(crate::templ::pack::Expansion::Unexpanded(x)) => (vec![x], true),
                     Err(_) => {
                         failed = true;
+                        differs = true;
                         continue;
                     }
                 };
+                if elems.len() != 1 {
+                    differs = true;
+                }
                 for (k, (ty, es)) in elems.into_iter().enumerate() {
+                    if let Some(pat) = &pat_bases
+                        && let Some(&item) = pat.items.get(bi)
+                    {
+                        expanded_bases.push(item);
+                    }
                     specs.push(BaseSpecInfo {
                         ty,
                         loc: b.loc,
@@ -2699,20 +2717,28 @@ impl Substituter<'_, '_, '_> {
                 }
                 continue;
             }
-            match self.ty(b.ty, b.loc) {
-                Ok(ty) => {
-                    specs.push(BaseSpecInfo {
-                        ty,
-                        loc: b.loc,
-                        is_virtual: b.is_virtual,
-                        access: b.access,
-                        pack_expansion: false,
-                        attrs: Vec::new(),
-                    });
-                    anns.push(mine);
+            if let Ok(ty) = self.ty(b.ty, b.loc) {
+                if let Some(pat) = &pat_bases
+                    && let Some(&item) = pat.items.get(bi)
+                {
+                    expanded_bases.push(item);
                 }
-                Err(_) => failed = true,
+                specs.push(BaseSpecInfo {
+                    ty,
+                    loc: b.loc,
+                    is_virtual: b.is_virtual,
+                    access: b.access,
+                    pack_expansion: false,
+                    attrs: Vec::new(),
+                });
+                anns.push(mine);
+            } else {
+                failed = true;
+                differs = true;
             }
+        }
+        if differs && let Some(pat) = pat_bases {
+            self.sema.ast.clause_extents.record_bases(spec, pat.colon, expanded_bases);
         }
         (specs, anns, failed)
     }

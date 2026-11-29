@@ -716,6 +716,11 @@ pub struct Args {
     /// sets it too. Part of a precompiled header's identity (a snapshot
     /// carries the table its producer recorded).
     pub decl_extents: bool,
+    /// `-fkiln-clause-extents`: record the clause-extent table
+    /// (spec/ast.md §27, WP-3703) for a tooling client. Part of a
+    /// precompiled header's and module cache's identity (carried by
+    /// snapshots and module images).
+    pub clause_extents: bool,
     /// `-fkiln-fn-names`: record the function-name span table
     /// (spec/ast.md §24) without printing it, for a tooling client;
     /// `-fkiln-dump-fn-names` sets it too. Not part of either identity
@@ -2190,6 +2195,7 @@ impl Args {
                 self.dump_fn_names = true;
             }
             "-fkiln-decl-extents" => self.decl_extents = true,
+            "-fkiln-clause-extents" => self.clause_extents = true,
             "-fkiln-dump-decl-extents" => {
                 self.decl_extents = true;
                 self.dump_decl_extents = true;
