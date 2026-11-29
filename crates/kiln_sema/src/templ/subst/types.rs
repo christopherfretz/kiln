@@ -96,6 +96,15 @@ impl Substituter<'_, '_, '_> {
                     self.sema.act_pack_indexing_type(pattern, at, i)
                 })
             }
+            TypeView::DependentBitInt { signed, width } => {
+                let w = match width {
+                    ExprOperand::Expr(e) => Ok(e),
+                    ExprOperand::Profile(p) => profile(self, p),
+                };
+                w.and_then(|e| self.expr(e).map(|n| (e, n))).map(|(e, n)| {
+                    if n == e { q } else { self.sema.build_bit_int_type(!signed, n, loc) }
+                })
+            }
             _ => return None,
         })
     }
@@ -1131,9 +1140,10 @@ impl Substituter<'_, '_, '_> {
                 if !as_nns {
                     self.ctor_name_despite_keyword(n, name, true, loc);
                 }
+                let shadow = self.sema.written_template_shadow(name, Some(ctx), d);
                 // `T::template X<U>` names the member template `d` in this
-                // specialization (spec/ast.md §18.9).
-                self.note_spec_type(q, loc, Some(d), None, Some(n), Some(ctx));
+                // specialization (spec/ast.md §18.9, WP-3731).
+                self.note_spec_type(q, loc, Some(d), shadow, Some(n), Some(ctx));
                 let underlying = self.sema.template_name_for(d);
                 let tn = self.sema.ast.types.template_name(TemplateName::Qualified {
                     nns: n,
@@ -1180,7 +1190,12 @@ impl Substituter<'_, '_, '_> {
             // substituted and the type rebuilt (`BuildBitIntType`; its
             // errors at the type's start, clang: the `_BitInt` keyword).
             TypeView::DependentBitInt { signed, width } => {
-                let w = self.sema.ast.types.profile_expr(width).ok_or(SubstFail)?;
+                let w = match width {
+                    ExprOperand::Expr(e) => e,
+                    ExprOperand::Profile(p) => {
+                        self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
+                    }
+                };
                 let w = self.expr(w)?;
                 let at = self.type_begin.unwrap_or(loc);
                 let t = self.sema.build_bit_int_type(!signed, w, at);

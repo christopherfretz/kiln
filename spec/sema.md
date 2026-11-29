@@ -8591,10 +8591,17 @@ for them.
   operand's profile (clang `DependentTypeOfExprType`), rebuilt at
   substitution (`templ/subst/types.rs`) and mangled as clang's vendor
   type `u6typeof`; a dependent `__typeof(T)` is canonically `T`.
-  `__typeof_unqual` is the same with the cv-qualifiers dropped
-  (canonically, `ctx.unqualified`; `typeof_unqual (e)` prints).
+  `__typeof_unqual` / C23 `typeof_unqual` (C23 6.7.3.6, WP-3735) strips
+  every top-level qualifier via `TypeContext::typeof_unqual_strip` (cv,
+  `restrict`, address spaces, and `_Atomic`; on arrays, strips cv,
+  `restrict`, and address spaces from element types recursively while
+  keeping `_Atomic` on elements); a dependent `__typeof_unqual__(T)`
+  gets its own canonical dependent `TypeOf` node over `canonical(T)`,
+  distinct from `T`, mangled as `u13typeof_unqualI<T>E`, and collapses
+  to the stripped type once non-dependent (WP-3736).
   No diagnostics of its own (no pedantic warning, as clang).
-  `tests/conformance/ext.gnu.typeof/`.
+  `tests/conformance/ext.gnu.typeof/` (`unqual-qualifiers.cpp`,
+  `c23-typeof-unqual.c`, `dependent-unqual-canonical.cpp`).
 
 ### 5.9 New- and delete-expressions (`new_delete.rs`, WP-061a)
 clang's `ActOnCXXNew`/`BuildCXXNew` and `ActOnCXXDelete` for non-class

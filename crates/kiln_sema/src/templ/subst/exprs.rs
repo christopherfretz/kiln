@@ -232,7 +232,12 @@ impl Substituter<'_, '_, '_> {
         let args = self.sema.ast.types.args(l).to_vec();
         let tn = self.sema.template_name_for(t);
         let x = match self.sema.act_template_id(tn, &args, loc, loc) {
-            Ok(crate::templ::actions::TemplateIdRef::Value(x)) => x,
+            Ok(crate::templ::actions::TemplateIdRef::Value(x)) => {
+                if self.sema.kind_of(t) == DeclKind::VarTemplate {
+                    self.sema.note_var_template_id_shadow(x, id, Some(ctx), t);
+                }
+                x
+            }
             Ok(crate::templ::actions::TemplateIdRef::Overload(x)) => {
                 let x = self.sema.widen_function_template_id(x, id, Some(ctx));
                 self.sema.set_template_id_begin(x, begin, loc);
@@ -994,10 +999,12 @@ impl Substituter<'_, '_, '_> {
                     let t = self.member_template_named_dn(nns, name, loc)?;
                     // `C<T>::template v<A>`: the variable template's name
                     // is access-checked as the parser checks `C::v<A>`.
+                    let mut var_ctx = None;
                     if self.sema.kind_of(t) == DeclKind::VarTemplate
                         && let Some(id) = name.as_ident()
                     {
                         let ctx = self.nns_context(nns, begin)?;
+                        var_ctx = Some((id, ctx));
                         self.sema.check_var_template_name_access(id, ctx, t, loc);
                     }
                     let l = self.args(l, loc)?;
@@ -1005,6 +1012,9 @@ impl Substituter<'_, '_, '_> {
                     let tn = self.sema.template_name_for(t);
                     return match self.sema.act_template_id(tn, &args, loc, loc) {
                         Ok(crate::templ::actions::TemplateIdRef::Value(x)) => {
+                            if let Some((id, ctx)) = var_ctx {
+                                self.sema.note_var_template_id_shadow(x, id, Some(ctx), t);
+                            }
                             // Printed with its substituted qualifier.
                             self.sema.set_template_id_begin(x, begin, loc);
                             self.sema.set_template_id_qualifier(x, nns);
@@ -2470,6 +2480,34 @@ impl Substituter<'_, '_, '_> {
                 else {
                     return Err(SubstFail);
                 };
+                if let Some(s) = self
+                    .sema
+                    .ast
+                    .unresolved_shadow(c, 0)
+                    .or_else(|| {
+                        self.sema.ovl.ule_found.get(&c).and_then(|f| f.found.first().copied())
+                    })
+                    .filter(|&s| self.sema.kind_of(s) == DeclKind::UsingShadow)
+                {
+                    let s =
+                        if self.sema.ast.decls.get(s).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+                        {
+                            self.instantiated_shadow(s, d)
+                        } else {
+                            Some(s)
+                        };
+                    if let Some(s) = s {
+                        let naming = self
+                            .sema
+                            .ovl
+                            .ule_found
+                            .get(&c)
+                            .and_then(|f| f.naming)
+                            .map(|cls| self.find_instantiated_decl(cls, n.loc()))
+                            .transpose()?;
+                        self.sema.apply_var_template_shadow(e, s, naming);
+                    }
+                }
                 // `N::v<T>` keeps its qualifier (WP-300).
                 if let Some(q) = self.sema.ast.templates.expr_nns.get(c).copied() {
                     let q = self.nns(q, n.loc())?;
@@ -2538,6 +2576,15 @@ impl Substituter<'_, '_, '_> {
                 return;
             }
             f.naming = Some(n);
+        }
+        let decls = self.sema.ast.unresolved_decls(r);
+        for (slot, &d) in f.found.iter_mut().zip(&decls) {
+            if self.sema.kind_of(*slot) == DeclKind::UsingShadow
+                && self.sema.ast.decls.get(*slot).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+                && let Some(x) = self.instantiated_shadow(*slot, d)
+            {
+                *slot = x;
+            }
         }
         self.sema.ovl.ule_found.insert(r, f);
     }

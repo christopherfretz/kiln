@@ -523,9 +523,8 @@ impl Sema<'_, '_> {
                 self.used_in_type(elem, u, d)?;
                 self.used_in_operand(size, u, d)
             }
-            TypeView::DependentBitInt { width: p, .. } | TypeView::DependentDecltype(p) => {
-                self.used_in_operand(ExprOperand::Profile(p), u, d)
-            }
+            TypeView::DependentBitInt { width, .. } => self.used_in_operand(width, u, d),
+            TypeView::DependentDecltype(p) => self.used_in_operand(ExprOperand::Profile(p), u, d),
             TypeView::Decltype { expr, .. } => self.used_in_expr(expr, u, d),
             TypeView::TypeOf { operand, .. } => match operand {
                 TypeOfOperand::Expr(e) => self.used_in_expr(e, u, d),

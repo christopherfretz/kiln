@@ -1465,22 +1465,19 @@ impl Sema<'_, '_> {
                 self.type_packs(QualType::unqual(class), out, depth + 1);
                 self.type_packs(pointee, out, depth + 1);
             }
-            TypeView::DependentBitInt { width, .. } => {
-                if let Some(e) = t.profile_expr(width) {
-                    self.expr_packs(e, out, depth + 1);
+            TypeView::DependentBitInt { width, .. } => self.operand_packs(width, out, depth + 1),
+            TypeView::TypeOf { operand, .. } => match operand {
+                kiln_ast::types::TypeOfOperand::Expr(e) => self.expr_packs(e, out, depth + 1),
+                kiln_ast::types::TypeOfOperand::Type(x) => self.type_packs(x, out, depth + 1),
+                kiln_ast::types::TypeOfOperand::Profile(p) => {
+                    self.operand_packs(kiln_ast::types::ExprOperand::Profile(p), out, depth + 1);
                 }
-            }
+            },
             TypeView::DependentSizedArray { elem, size }
             | TypeView::DependentVector { elem, size, .. }
             | TypeView::DependentAddrSpace { pointee: elem, space: size } => {
                 self.type_packs(elem, out, depth + 1);
-                let size = match size {
-                    kiln_ast::types::ExprOperand::Expr(e) => Some(e),
-                    kiln_ast::types::ExprOperand::Profile(p) => t.profile_expr(p),
-                };
-                if let Some(e) = size {
-                    self.expr_packs(e, out, depth + 1);
-                }
+                self.operand_packs(size, out, depth + 1);
             }
             TypeView::Function(p) => {
                 self.type_packs(p.ret(), out, depth + 1);
@@ -1497,31 +1494,37 @@ impl Sema<'_, '_> {
                 }
             }
             // `C<Ts> auto`: the type-constraint's arguments.
-            TypeView::Auto { args: Some(args), .. } => {
-                for &a in t.args(args) {
-                    match a.view() {
-                        ArgView::Type(x) => self.type_packs(x, out, depth + 1),
-                        ArgView::Expr { expr, .. } => self.expr_packs(expr, out, depth + 1),
-                        _ => {}
-                    }
-                }
-            }
+            TypeView::Auto { args: Some(args), .. } => self.arg_list_packs(args, out, depth + 1),
             TypeView::DependentName { nns, .. } => self.nns_packs(nns, out, depth + 1),
             TypeView::TemplateSpecialization { args, .. }
             | TypeView::DependentTemplateSpecialization { args, .. } => {
                 if let TypeView::DependentTemplateSpecialization { nns, .. } = t.view(q.ty()) {
                     self.nns_packs(nns, out, depth + 1);
                 }
-                for &a in t.args(args) {
-                    match a.view() {
-                        ArgView::Type(x) => self.type_packs(x, out, depth + 1),
-                        ArgView::Expr { expr, .. } => self.expr_packs(expr, out, depth + 1),
-                        _ => {}
-                    }
-                }
+                self.arg_list_packs(args, out, depth + 1);
             }
             TypeView::Decltype { expr, .. } => self.expr_packs(expr, out, depth + 1),
             _ => {}
+        }
+    }
+
+    fn operand_packs(&self, op: kiln_ast::types::ExprOperand, out: &mut Vec<DeclId>, depth: u32) {
+        let e = match op {
+            kiln_ast::types::ExprOperand::Expr(e) => Some(e),
+            kiln_ast::types::ExprOperand::Profile(p) => self.ast.types.profile_expr(p),
+        };
+        if let Some(e) = e {
+            self.expr_packs(e, out, depth);
+        }
+    }
+
+    fn arg_list_packs(&self, args: kiln_ast::ArgListId, out: &mut Vec<DeclId>, depth: u32) {
+        for &a in self.ast.types.args(args) {
+            match a.view() {
+                ArgView::Type(x) => self.type_packs(x, out, depth),
+                ArgView::Expr { expr, .. } => self.expr_packs(expr, out, depth),
+                _ => {}
+            }
         }
     }
 

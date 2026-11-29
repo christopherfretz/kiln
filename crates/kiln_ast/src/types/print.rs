@@ -1590,7 +1590,7 @@ impl Printer<'_> {
                     self.push("unsigned ");
                 }
                 self.push("_BitInt(");
-                self.profile(width);
+                self.operand(width);
                 self.push(")");
                 self.space_before_ph();
             }
