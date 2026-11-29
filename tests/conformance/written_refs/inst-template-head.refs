@@ -1,0 +1,163 @@
+17:26-17:30  base  'Base' -> Base@16:8 in=n::S@17:22
+18:48-18:49  type  'U' -> U@18:26 in=C@18:37
+19:31-19:32  nns  'T' -> T@19:17 in=ctf@19:50
+19:34-19:35  type  'X' -> (dependent) q=19:31 in=ctf@19:50
+19:34-19:35  type  'X' -> n::S::X@17:40 spec=ctf@19:50
+19:20-19:21  concept  'C' -> C@18:37 in=ctf@19:50
+20:16-20:17  nns  'n' -> n@17:11 in=ctf_@20:5
+20:19-20:20  type  'S' -> n::S@17:22 q=20:16 in=ctf_@20:5
+20:12-20:15  expr  'ctf' -> ctf<n::S, int>@19:50 found=ctf@19:50 in=ctf_@20:5 adl-ns=
+21:31-21:32  nns  'T' -> T@21:17 in=ntf@21:53
+21:34-21:35  type  'X' -> (dependent) q=21:31 in=ntf@21:53
+21:34-21:35  type  'X' -> n::S::X@17:40 spec=ntf@21:53
+21:20-21:21  concept  'C' -> C@18:37 in=ntf@21:53
+21:68-21:69  expr  'V' -> V@21:42 in=ntf@21:53
+22:16-22:17  nns  'n' -> n@17:11 in=ntf_@22:5
+22:19-22:20  type  'S' -> n::S@17:22 q=22:16 in=ntf_@22:5
+22:12-22:15  expr  'ntf' -> ntf<n::S, 1>@21:53 found=ntf@21:53 in=ntf_@22:5 adl-ns=
+23:32-23:33  type  'T' -> T@23:17 in=DE::t@23:34
+24:45-24:46  nns  'T' -> T@24:17 in=<deduction guide for DE>@24:56
+24:48-24:49  type  'X' -> (dependent) q=24:45 in=<deduction guide for DE>@24:56
+24:48-24:49  type  'X' -> n::S::X@17:40 spec=<deduction guide for DE><n::S>@24:56
+24:59-24:60  type  'T' -> T@24:17 in=(anonymous)@24:60
+24:68-24:69  type  'T' -> T@24:17 in=<deduction guide for DE>@24:56
+24:65-24:67  template  'DE' -> DE@23:27 in=<deduction guide for DE>@24:56
+24:56-24:58  template  'DE' -> DE@23:27 in=<deduction guide for DE>@24:56
+25:1-25:3  template  'DE' -> DE@23:27 in=de@25:4
+25:7-25:8  nns  'n' -> n@17:11 in=de@25:4
+25:10-25:11  type  'S' -> n::S@17:22 q=25:7 in=de@25:4
+27:9-27:10  type  'E' -> E@26:6 in=(anonymous)@27:10
+28:29-28:31  expr  'mk' -> (dependent) in=np@28:56 def=1+adl
+28:29-28:31  expr  'mk' def=mk@27:6
+28:29-28:31  expr  'mk' -> mk@27:6 spec=np<E, nullptr>@28:56 how=both adl-ns=:: adl-enum=E@26:6
+28:32-28:33  type  'T' -> T@28:17 in=np@28:56
+29:14-29:15  type  'E' -> E@26:6 in=np_@29:5
+29:11-29:13  expr  'np' -> np<E, nullptr>@28:56 found=np@28:56 in=np_@29:5 adl-ns=
+30:29-30:30  nns  'T' -> T@30:17 in=np_exp@30:42
+30:32-30:33  type  'X' -> (dependent) q=30:29 in=np_exp@30:42
+30:32-30:33  type  'X' -> n::S::X@17:40 spec=np_exp<n::S, nullptr>@30:42
+31:22-31:23  nns  'n' -> n@17:11 in=np_exp_@31:5
+31:25-31:26  type  'S' -> n::S@17:22 q=31:22 in=np_exp_@31:5
+31:15-31:21  expr  'np_exp' -> np_exp<n::S, nullptr>@30:42 found=np_exp@30:42 in=np_exp_@31:5 adl-ns=
+33:31-33:32  nns  'T' -> T@33:17 in=ntf_ded@33:49
+33:34-33:35  type  'X' -> (dependent) q=33:31 in=ntf_ded@33:49
+33:34-33:35  type  'X' -> n::S::X@17:40 spec=ntf_ded@33:49
+33:20-33:21  concept  'C' -> C@18:37 in=ntf_ded@33:49
+33:57-33:58  type  'T' -> T@33:17 in=(anonymous)@33:58
+33:64-33:65  expr  'V' -> V@33:42 in=(anonymous)@33:66
+33:60-33:63  template  'Tag' -> Tag@32:26 in=(anonymous)@33:66
+33:77-33:78  expr  'V' -> V@33:42 in=ntf_ded@33:49
+34:16-34:23  expr  'ntf_ded' -> ntf_ded<n::S, 1>@33:49 found=ntf_ded@33:49 in=ntf_ded_@34:5 how=both adl-ns=n@17:11,:: adl-cls=n::S@17:22,Base@16:8,Tag@32:26
+34:24-34:25  nns  'n' -> n@17:11 in=ntf_ded_@34:5
+34:27-34:28  type  'S' -> n::S@17:22 q=34:24 in=ntf_ded_@34:5
+34:32-34:35  template  'Tag' -> Tag@32:26 in=ntf_ded_@34:5
+35:31-35:32  nns  'T' -> T@35:17 in=K@35:52
+35:34-35:35  type  'X' -> (dependent) q=35:31 in=K@35:52
+35:34-35:35  type  'X' -> n::S::X@17:40 spec=K@35:52
+35:20-35:21  concept  'C' -> C@18:37 in=K@35:52
+35:82-35:83  expr  'V' -> V@35:42 in=K::v@35:78
+36:12-36:13  nns  'n' -> n@17:11 in=k_@36:5
+36:15-36:16  type  'S' -> n::S@17:22 q=36:12 in=k_@36:5
+36:10-36:11  nns  'K' -> K@35:52 in=k_@36:5
+36:22-36:23  expr  'v' -> K<n::S, 1>::v@35:78 q=36:10 in=k_@36:5
+37:29-37:30  nns  'T' -> T@37:17 in=KN@37:45
+37:32-37:33  type  'X' -> (dependent) q=37:29 in=KN@37:45
+37:32-37:33  type  'X' -> n::S::X@17:40 spec=KN@37:45
+37:76-37:77  expr  'P' -> P@37:35 in=KN::p@37:72
+38:15-38:16  nns  'n' -> n@17:11 in=kn_@38:6
+38:18-38:19  type  'S' -> n::S@17:22 q=38:15 in=kn_@38:6
+38:12-38:14  nns  'KN' -> KN@37:45 in=kn_@38:6
+38:31-38:32  expr  'p' -> KN<n::S, nullptr>::p@37:72 q=38:12 in=kn_@38:6
+39:31-39:32  nns  'T' -> T@39:17 in=KC@39:47
+39:34-39:35  type  'X' -> (dependent) q=39:31 in=KC@39:47
+39:34-39:35  type  'X' -> n::S::X@17:40 spec=KC@39:47
+39:20-39:21  concept  'C' -> C@18:37 in=KC@39:47
+39:65-39:66  type  'U' -> U@39:37 in=KC::type@39:58
+40:4-40:5  nns  'n' -> n@17:11 in=kc_@40:21
+40:7-40:8  type  'S' -> n::S@17:22 q=40:4 in=kc_@40:21
+40:1-40:3  nns  'KC' -> KC@39:47 in=kc_@40:21
+40:16-40:20  type  'type' -> KC<n::S, int>::type@39:58 q=40:1 in=kc_@40:21
+41:31-41:32  nns  'T' -> T@41:17 in=vk@41:49
+41:34-41:35  type  'X' -> (dependent) q=41:31 in=vk@41:49
+41:34-41:35  type  'X' -> n::S::X@17:40 spec=vk@41:49
+41:20-41:21  concept  'C' -> C@18:37 in=vk@41:49
+41:54-41:55  expr  'V' -> V@41:42 in=vk@41:49
+42:14-42:15  nns  'n' -> n@17:11 in=vk_@42:5
+42:17-42:18  type  'S' -> n::S@17:22 q=42:14 in=vk_@42:5
+42:11-42:13  expr  'vk' -> vk@41:49 found=vk@41:49 in=vk_@42:5
+43:29-43:30  nns  'T' -> T@43:17 in=vn@43:42
+43:32-43:33  type  'X' -> (dependent) q=43:29 in=vn@43:42
+43:32-43:33  type  'X' -> n::S::X@17:40 spec=vn@43:42
+44:14-44:15  nns  'n' -> n@17:11 in=vn_@44:5
+44:17-44:18  type  'S' -> n::S@17:22 q=44:14 in=vn_@44:5
+44:11-44:13  expr  'vn' -> vn@43:42 found=vn@43:42 in=vn_@44:5
+45:31-45:32  nns  'T' -> T@45:17 in=vc@45:44
+45:34-45:35  type  'X' -> (dependent) q=45:31 in=vc@45:44
+45:34-45:35  type  'X' -> n::S::X@17:40 spec=vc@45:44
+45:20-45:21  concept  'C' -> C@18:37 in=vc@45:44
+46:14-46:15  nns  'n' -> n@17:11 in=vc_@46:5
+46:17-46:18  type  'S' -> n::S@17:22 q=46:14 in=vc_@46:5
+46:11-46:13  expr  'vc' -> vc@45:44 found=vc@45:44 in=vc_@46:5
+47:76-47:77  nns  'U' -> U@47:48 in=CE::CE<T>@47:87
+47:79-47:80  type  'X' -> (dependent) q=47:76 in=CE::CE<T>@47:87
+47:79-47:80  type  'X' -> n::S::X@17:40 spec=CE<int>::CE<n::S>@47:87
+47:90-47:91  type  'U' -> U@47:48 in=(anonymous)@47:91
+48:1-48:3  template  'CE' -> CE@47:27 in=ce@48:9
+48:12-48:13  nns  'n' -> n@17:11 in=ce@48:9
+48:15-48:16  type  'S' -> n::S@17:22 q=48:12 in=ce@48:9
+49:11-49:12  nns  'n' -> n@17:11 in=TtpArg@49:30
+49:14-49:15  nns  'S' -> n::S@17:22 q=49:11 in=TtpArg@49:30
+49:17-49:18  type  'X' -> n::S::X@17:40 q=49:14 in=TtpArg@49:30
+50:39-50:40  nns  'T' -> T@50:17 in=TtpHost@50:65
+50:42-50:43  type  'X' -> (dependent) q=50:39 in=TtpHost@50:65
+50:42-50:43  type  'X' -> n::S::X@17:40 spec=TtpHost@50:65
+51:9-51:10  nns  'n' -> n@17:11 in=th_@51:23
+51:12-51:13  type  'S' -> n::S@17:22 q=51:9 in=th_@51:23
+51:15-51:21  template  'TtpArg' -> TtpArg@49:30 in=th_@51:23
+51:1-51:8  template  'TtpHost' -> TtpHost@50:65 in=th_@51:23
+52:39-52:40  nns  'T' -> T@52:17 in=ttp_fn@52:62
+52:42-52:43  type  'X' -> (dependent) q=52:39 in=ttp_fn@52:62
+52:42-52:43  type  'X' -> n::S::X@17:40 spec=ttp_fn<n::S, TtpArg>@52:62
+53:22-53:23  nns  'n' -> n@17:11 in=ttp_fn_@53:5
+53:25-53:26  type  'S' -> n::S@17:22 q=53:22 in=ttp_fn_@53:5
+53:28-53:34  template  'TtpArg' -> TtpArg@49:30 in=ttp_fn_@53:5
+53:15-53:21  expr  'ttp_fn' -> ttp_fn<n::S, TtpArg>@52:62 found=ttp_fn@52:62 in=ttp_fn_@53:5 adl-ns=
+54:22-54:23  nns  'n' -> n@17:11 in=nd_ntf@54:47
+54:25-54:26  nns  'S' -> n::S@17:22 q=54:22 in=nd_ntf@54:47
+54:28-54:29  type  'X' -> n::S::X@17:40 q=54:25 in=nd_ntf@54:47
+54:20-54:21  concept  'C' -> C@18:37 in=nd_ntf@54:47
+54:65-54:66  expr  'V' -> V@54:36 in=nd_ntf@54:47
+55:15-55:21  expr  'nd_ntf' -> nd_ntf<int, 1>@54:47 found=nd_ntf@54:47 in=nd_ntf_@55:5 adl-ns=
+56:20-56:21  nns  'n' -> n@17:11 in=nd_np@56:46
+56:23-56:24  nns  'S' -> n::S@17:22 q=56:20 in=nd_np@56:46
+56:26-56:27  type  'X' -> n::S::X@17:40 q=56:23 in=nd_np@56:46
+57:14-57:19  expr  'nd_np' -> nd_np<int, nullptr>@56:46 found=nd_np@56:46 in=nd_np_@57:5 adl-ns=
+58:32-58:33  type  'T' -> T@58:17 in=ND::t@58:34
+59:36-59:37  nns  'n' -> n@17:11 in=<deduction guide for ND>@59:50
+59:39-59:40  nns  'S' -> n::S@17:22 q=59:36 in=<deduction guide for ND>@59:50
+59:42-59:43  type  'X' -> n::S::X@17:40 q=59:39 in=<deduction guide for ND>@59:50
+59:53-59:54  type  'T' -> T@59:17 in=(anonymous)@59:54
+59:62-59:63  type  'T' -> T@59:17 in=<deduction guide for ND>@59:50
+59:59-59:61  template  'ND' -> ND@58:27 in=<deduction guide for ND>@59:50
+59:50-59:52  template  'ND' -> ND@58:27 in=<deduction guide for ND>@59:50
+60:1-60:3  template  'ND' -> ND@58:27 in=nd_de@60:4
+61:29-61:30  nns  'T' -> T@61:17 in=sf_np@61:58
+61:32-61:39  type  'missing' -> (dependent) q=61:29 in=sf_np@61:58
+63:20-63:21  nns  'n' -> n@17:11 in=sf_np_@63:5
+63:23-63:24  type  'S' -> n::S@17:22 q=63:20 in=sf_np_@63:5
+63:14-63:19  expr  'sf_np' -> sf_np<n::S>@62:24 found=sf_np@62:24 in=sf_np_@63:5 adl-ns=
+64:32-64:33  type  'T' -> T@64:17 in=SF::t@64:34
+64:40-64:41  type  'T' -> T@64:17 in=(anonymous)@64:41
+65:45-65:46  nns  'T' -> T@65:17 in=<deduction guide for SF>@65:62
+65:48-65:55  type  'missing' -> (dependent) q=65:45 in=<deduction guide for SF>@65:62
+65:65-65:66  type  'T' -> T@65:17 in=(anonymous)@65:66
+65:79-65:80  type  'T' -> T@65:17 in=<deduction guide for SF>@65:62
+65:76-65:78  template  'SF' -> SF@64:27 in=<deduction guide for SF>@65:62
+65:62-65:64  template  'SF' -> SF@64:27 in=<deduction guide for SF>@65:62
+66:23-66:24  type  'T' -> T@66:17 in=(anonymous)@66:24
+66:38-66:39  type  'T' -> T@66:17 in=<deduction guide for SF>@66:20
+66:35-66:37  template  'SF' -> SF@64:27 in=<deduction guide for SF>@66:20
+66:20-66:22  template  'SF' -> SF@64:27 in=<deduction guide for SF>@66:20
+67:1-67:3  template  'SF' -> SF@64:27 in=sf_de@67:4
+67:10-67:11  nns  'n' -> n@17:11 in=sf_de@67:4
+67:13-67:14  type  'S' -> n::S@17:22 q=67:10 in=sf_de@67:4

@@ -373,9 +373,7 @@ impl Sema<'_, '_> {
         let t = &self.ast.types;
         let named = match t.canonical_view(at) {
             TypeView::TemplateSpecialization { name, .. }
-            | TypeView::DeducedTemplateSpecialization { name, deduced: None } => {
-                t.template_decl(name)
-            }
+            | TypeView::DeducedTemplateSpecialization { name, .. } => t.template_decl(name),
             _ => t.as_record(at).and_then(|d| self.ast.spec_info(d)).map(|(_, s)| s.template),
         };
         named.is_some_and(|d| self.ast.first(d) == want)

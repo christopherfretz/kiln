@@ -2436,7 +2436,7 @@ impl Parser<'_, '_> {
         while self.at(Punct::PipePipe) {
             let l = self.bump().span.lo;
             let rhs = self.parse_constraint_and()?;
-            lhs = self.s.act_on_binary(BinaryOp::LOr, lhs, rhs, l);
+            lhs = self.s.act_on_constraint_binary(BinaryOp::LOr, lhs, rhs, l);
         }
         Some(self.s.act_on_requires_clause(lhs))
     }
@@ -2446,7 +2446,7 @@ impl Parser<'_, '_> {
         while self.at(Punct::AmpAmp) {
             let l = self.bump().span.lo;
             let rhs = self.parse_constraint_primary()?;
-            lhs = self.s.act_on_binary(BinaryOp::LAnd, lhs, rhs, l);
+            lhs = self.s.act_on_constraint_binary(BinaryOp::LAnd, lhs, rhs, l);
         }
         Some(lhs)
     }

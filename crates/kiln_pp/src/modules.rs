@@ -1819,7 +1819,9 @@ impl Preprocessor<'_, '_> {
             {
                 // The record saw each made (spec/pp.md "Preprocessing
                 // record", stage 4): the exported copy keeps its key.
-                if let Some(r) = self.record.as_deref_mut() {
+                if let Some(r) = self.record.as_deref_mut()
+                    && r.is_full()
+                {
                     for (b, d) in back.iter().zip(&v) {
                         if b.name == d.name {
                             r.alias(b, d);
@@ -1856,6 +1858,7 @@ impl Preprocessor<'_, '_> {
     fn apply_header_macros(&mut self, defs: &[Rc<MacroDef>]) {
         // Macros read from a module file or an image were not seen made.
         if let Some(r) = &self.record
+            && r.is_full()
             && defs.iter().any(|d| !r.knows(d))
         {
             r.set_flag(crate::record::RecordFlags::IMPORTED);

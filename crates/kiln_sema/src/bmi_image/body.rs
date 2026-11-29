@@ -227,6 +227,10 @@ const COLD_SHADOWS: u32 = 131_072;
 /// was substituted from (the templates' `pack_index_written`, WP-3582;
 /// spec/sema-templates.md §7.4): an [`F::E`], on any kind.
 const COLD_PACK_INDEX: u32 = 262_144;
+/// Source-order token locations of a concatenated `StringLiteral` (two or more
+/// tokens; `ColdExprData::string_token_locs`, WP-3716; spec/ast.md §5.3): an
+/// [`F::LocL`], only on `StringLiteral`.
+const COLD_STR_TOKS: u32 = 524_288;
 
 // ---------------------------------------------------------------------------
 // The schema
@@ -293,11 +297,12 @@ pub(super) enum F {
     Loc,
     /// A [`QRef`] (two words).
     Qt,
-    /// Counted lists of expressions, statements, declarations, types.
+    /// Counted lists of expressions, statements, declarations, types, locations.
     EL,
     SL,
     DL(Dc),
     QL,
+    LocL,
     /// A cast's base path: 0 none, else 1 + the number of steps, then
     /// each step's (class record, base position) pair.
     Path,
@@ -793,6 +798,7 @@ fn layout(shape: [Slot; 2], cold: u32) -> Vec<F> {
         (COLD_OPER, F::DL(Dc::Lookup)),
         (COLD_SHADOWS, F::DL(Dc::Lookup)),
         (COLD_PACK_INDEX, F::E),
+        (COLD_STR_TOKS, F::LocL),
     ] {
         if cold & bit != 0 {
             v.push(f);
@@ -809,7 +815,7 @@ fn tokens<'w>(fields: &[F], words: &'w [u32]) -> Option<Vec<(F, &'w [u32])>> {
     for &f in fields {
         let n = match f {
             F::Qt => 2,
-            F::EL | F::SL | F::DL(_) => 1 + *words.get(p)? as usize,
+            F::EL | F::SL | F::DL(_) | F::LocL => 1 + *words.get(p)? as usize,
             F::QL | F::AL | F::Desig => 1 + 2 * (*words.get(p)? as usize),
             F::Gen | F::GenT => {
                 (*words.get(p)? as usize).checked_mul(4)?.checked_add(1 + gen_ctrl_words(f))?
@@ -1482,6 +1488,7 @@ pub(super) fn validate_section(
             F::EL => w[1..].iter().all(|&x| (x as usize) < e_lim),
             F::SL => w[1..].iter().all(|&x| (x as usize) < s_lim),
             F::DL(dc) => w[1..].iter().all(|&x| dok(x, dc)),
+            F::LocL => w[0] >= 2,
             F::QL => {
                 w[1..].chunks(2).all(|q| q[1] <= 7 && qref_ok(QRef { ty: q[0], quals: q[1] as u8 }))
             }
@@ -1622,6 +1629,7 @@ pub(super) fn validate_section(
             || (e.cold & COLD_MEMBER != 0 && k != ExprKind::MemberExpr)
             || (e.cold & COLD_ARRAY != 0 && k != ExprKind::ArrayTypeTraitExpr)
             || (e.cold & COLD_PACK != 0 && k != ExprKind::IntegerLiteral)
+            || (e.cold & COLD_STR_TOKS != 0 && k != ExprKind::StringLiteral)
             || (e.cold & COLD_OPER != 0
                 && !matches!(
                     k,
@@ -1770,6 +1778,7 @@ pub(super) fn section_locs(b: &Bodies, out: &mut Vec<u32>) {
         for (f, w) in tokens(&rec_layout(e.kind, e.bits, e.cold), &e.words).unwrap_or_default() {
             match f {
                 F::Loc => out.push(w[0]),
+                F::LocL => out.extend_from_slice(&w[1..]),
                 F::Desig => out.extend(w[1..].chunks(2).map(|d| d[1])),
                 F::Gen | F::GenT => {
                     out.push(w[gen_ctrl_words(f)]);
@@ -1873,6 +1882,7 @@ pub(super) enum Fv {
     EL(ListId),
     SL(ListId),
     DL(ListId, Dc),
+    LocL(ListId),
     /// What unresolved name `e` found (sema's `ule_found`, WP-1342),
     /// written as an [`F::DL`] of [`Dc::Lookup`].
     Found(ExprId),
@@ -1934,8 +1944,8 @@ impl Writer<'_, '_, '_> {
         Ok(match f {
             F::Raw => Fv::Raw(raw),
             F::Bool if raw <= 1 => Fv::Raw(raw),
-            // `F::Desig` is only a cold annotation, never a slot.
-            F::Bool | F::Desig => return Err(BAD),
+            // `F::Desig` and `F::LocL` are only cold annotations, never slots.
+            F::Bool | F::Desig | F::LocL => return Err(BAD),
             F::E => Fv::E(Some(ExprId::from_raw(raw).ok_or(BAD)?)),
             F::OE => Fv::E(ExprId::from_raw(raw)),
             F::S => Fv::S(Some(StmtId::from_raw(raw).ok_or(BAD)?)),
@@ -2065,29 +2075,23 @@ impl Writer<'_, '_, '_> {
     /// The cold annotations of expression `e` (its mask; the fields go
     /// to `v`, in mask order).
     fn cold_fields(&self, e: ExprId, v: &mut Vec<Fv>) -> u32 {
+        fn push_loc(cold: &mut u32, v: &mut Vec<Fv>, bit: u32, loc: Option<&Loc>) {
+            if let Some(&l) = loc {
+                *cold |= bit;
+                v.push(Fv::Loc(l));
+            }
+        }
         let ast = &self.s.ast;
         let (c, t) = (&ast.exprs.cold, &ast.templates);
         let mut cold = 0u32;
-        if let Some(&l) = c.end_loc.get(e) {
-            cold |= COLD_END;
-            v.push(Fv::Loc(l));
-        }
+        push_loc(&mut cold, v, COLD_END, c.end_loc.get(e));
         if let Some(&q) = c.cast_written.get(e) {
             cold |= COLD_WRITTEN;
             v.push(Fv::Qt(q));
         }
-        if let Some(&l) = c.trait_rhs_loc.get(e) {
-            cold |= COLD_RHS;
-            v.push(Fv::Loc(l));
-        }
-        if let Some(&l) = t.expr_begin.get(e) {
-            cold |= COLD_BEGIN;
-            v.push(Fv::Loc(l));
-        }
-        if let Some(&l) = t.member_op_loc.get(e) {
-            cold |= COLD_OP;
-            v.push(Fv::Loc(l));
-        }
+        push_loc(&mut cold, v, COLD_RHS, c.trait_rhs_loc.get(e));
+        push_loc(&mut cold, v, COLD_BEGIN, t.expr_begin.get(e));
+        push_loc(&mut cold, v, COLD_OP, t.member_op_loc.get(e));
         // The written form of a pattern's semantic list (WP-1350) shares
         // the slot: a list is never a default argument use.
         if let Some(r) = ast.exprs.default_arg_rewritten(e).or_else(|| ast.exprs.syntactic_list(e))
@@ -2095,19 +2099,13 @@ impl Writer<'_, '_, '_> {
             cold |= COLD_REWRITE;
             v.push(Fv::E(Some(r)));
         }
-        if let Some(&l) = self.s.templ.fold_ellipsis.get(&e) {
-            cold |= COLD_ELLIPSIS;
-            v.push(Fv::Loc(l));
-        }
+        push_loc(&mut cold, v, COLD_ELLIPSIS, self.s.templ.fold_ellipsis.get(&e));
         let (nns, targs) = (t.expr_nns.get(e).copied(), t.expr_targs.get(e).copied());
         if nns.is_some() || targs.is_some() {
             cold |= COLD_LOOKUP;
             v.extend([Fv::Nns(nns), Fv::TA(targs)]);
         }
-        if let Some(&l) = t.template_kw.get(e) {
-            cold |= COLD_TEMPLATE_KW;
-            v.push(Fv::Loc(l));
-        }
+        push_loc(&mut cold, v, COLD_TEMPLATE_KW, t.template_kw.get(e));
         if let Some(sv) = ast.exprs.source_loc_values(e)
             && matches!(
                 ast.exprs.get(e).kind(),
@@ -2167,6 +2165,10 @@ impl Writer<'_, '_, '_> {
             cold |= COLD_PACK_INDEX;
             v.push(Fv::E(Some(i)));
         }
+        if let Some(&l) = c.string_token_locs.get(e) {
+            cold |= COLD_STR_TOKS;
+            v.push(Fv::LocL(l));
+        }
         cold
     }
 
@@ -2217,6 +2219,7 @@ impl Writer<'_, '_, '_> {
                     || (c.designators.contains(e) && k != ExprKind::DesignatedInitExpr)
                     || (c.syntactic_list.contains(e) && k != ExprKind::InitListExpr)
                     || (c.array_trait.contains(e) && k != ExprKind::ArrayTypeTraitExpr)
+                    || (c.string_token_locs.contains(e) && k != ExprKind::StringLiteral)
                     // A builtin call's own values, and a default argument
                     // or member initializer use's, are computed again
                     // (WP-1310).
@@ -2473,6 +2476,13 @@ impl Writer<'_, '_, '_> {
                 for w in items {
                     let d = DeclId::from_raw(w).ok_or("a malformed body")?;
                     out.push(self.dref(d, dc)?);
+                }
+            }
+            Fv::LocL(l) => {
+                let items: Vec<u32> = lists.get(l).to_vec();
+                out.push(items.len() as u32);
+                for w in items {
+                    out.push(self.loc(Loc::from_raw(w))?);
                 }
             }
             Fv::Ovl(e, found) => self.ovl_member_words(e, found, out)?,
@@ -3616,6 +3626,11 @@ impl Sema<'_, '_> {
         {
             let _ = self.ast.templates.pack_index_written.insert(id, i);
         }
+        if e.cold & COLD_STR_TOKS != 0
+            && let Some(l) = ListId::from_raw(next())
+        {
+            let _ = self.ast.exprs.cold.string_token_locs.insert(id, l);
+        }
         if let Some(w) = rewrite
             && k == ExprKind::InitListExpr
         {
@@ -3837,6 +3852,10 @@ impl Sema<'_, '_> {
             }
             F::DL(_) => {
                 let v: Vec<u32> = w[1..].iter().map(|&x| decl(self, x)).collect();
+                self.ast.lists.push_raw(&v).raw()
+            }
+            F::LocL => {
+                let v: Vec<u32> = w[1..].iter().map(|&x| main.get(x).to_raw()).collect();
                 self.ast.lists.push_raw(&v).raw()
             }
             F::QL => {
