@@ -1,0 +1,247 @@
+TranslationUnitDecl
+|-NamespaceDecl n
+| |-CXXRecordDecl referenced struct A definition
+| |-FunctionTemplateDecl h
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | `-FunctionDecl h 'void (n::A)'
+| |   `-ParmVarDecl 'n::A'
+| |-FunctionTemplateDecl hb
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | `-FunctionDecl hb 'void (n::A)'
+| |   `-ParmVarDecl 'n::A'
+| |-FunctionTemplateDecl hu
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | `-FunctionDecl hu 'void (n::A)'
+| |   `-ParmVarDecl 'n::A'
+| |-FunctionTemplateDecl ff
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | `-FunctionDecl ff 'void (n::A)'
+| |   `-ParmVarDecl 'n::A'
+| |-FunctionTemplateDecl bu
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | `-FunctionDecl bu 'void (n::A)'
+| |   `-ParmVarDecl 'n::A'
+| |-FunctionTemplateDecl p0846
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | `-FunctionDecl p0846 'void (n::A)'
+| |   `-ParmVarDecl 'n::A'
+| |-FunctionTemplateDecl operator+
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | `-FunctionDecl operator+ 'void (n::A, n::A)'
+| |   |-ParmVarDecl 'n::A'
+| |   `-ParmVarDecl 'n::A'
+| `-FunctionTemplateDecl operator-
+|   |-TemplateTypeParmDecl class depth 0 index 0 T
+|   `-FunctionDecl operator- 'void (n::A, n::A)'
+|     |-ParmVarDecl 'n::A'
+|     `-ParmVarDecl 'n::A'
+|-CXXRecordDecl referenced struct Tag definition
+|-CXXRecordDecl referenced struct Functor definition
+| `-CXXMethodDecl operator() 'void (n::A) const'
+|   `-ParmVarDecl 'n::A'
+|-FunctionTemplateDecl ff
+| |-TemplateTypeParmDecl class depth 0 index 0 T
+| `-FunctionDecl ff 'void (int)'
+|   `-ParmVarDecl 'int'
+|-NamespaceDecl m
+| `-FunctionTemplateDecl bu
+|   |-TemplateTypeParmDecl class depth 0 index 0 T
+|   `-FunctionDecl bu 'void (int)'
+|     `-ParmVarDecl 'int'
+|-FunctionTemplateDecl operator+
+| |-TemplateTypeParmDecl class depth 0 index 0 T
+| `-FunctionDecl operator+ 'void (Tag, Tag)'
+|   |-ParmVarDecl 'Tag'
+|   `-ParmVarDecl 'Tag'
+|-CXXRecordDecl referenced struct Base definition
+| |-FunctionTemplateDecl hb
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | `-CXXMethodDecl hb 'void (n::A)' static
+| |   `-ParmVarDecl 'n::A'
+| `-FunctionTemplateDecl hu
+|   |-TemplateTypeParmDecl class depth 0 index 0 T
+|   `-CXXMethodDecl hu 'void (n::A)' static
+|     `-ParmVarDecl 'n::A'
+|-CXXRecordDecl struct B definition
+| |-public 'Base'
+| |-UsingDecl Base::hu
+| |-FunctionTemplateDecl h
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | `-CXXMethodDecl h 'void (n::A)' static
+| |   `-ParmVarDecl 'n::A'
+| |-FieldDecl referenced mv 'Functor'
+| |-VarDecl referenced smv 'Functor' static
+| |-VarTemplateDecl mvt
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | `-VarDecl mvt 'Functor' static
+| `-FunctionTemplateDecl run
+|   |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+|   `-CXXMethodDecl run 'void (T)' implicit-inline
+|     |-ParmVarDecl referenced t 'T'
+|     `-CompoundStmt
+|       |-CallExpr '<dependent type>'
+|       | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'h'
+|       | | `-TemplateArgument type 'int'
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       |-CallExpr '<dependent type>'
+|       | |-UnresolvedLookupExpr '<dependent type>' lvalue (no ADL) = 'h'
+|       | | `-TemplateArgument type 'T'
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       |-CallExpr '<dependent type>'
+|       | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'h'
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       |-CallExpr '<dependent type>'
+|       | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'hb'
+|       | | `-TemplateArgument type 'int'
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       |-CallExpr '<dependent type>'
+|       | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'hb'
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       |-CallExpr '<dependent type>'
+|       | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'hu'
+|       | | `-TemplateArgument type 'int'
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       |-CallExpr '<dependent type>'
+|       | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'hu'
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       |-CallExpr '<dependent type>'
+|       | |-MemberExpr 'Functor' lvalue ->mv
+|       | | `-CXXThisExpr 'B *' implicit this
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       |-CallExpr '<dependent type>'
+|       | |-DeclRefExpr 'Functor' lvalue Var 'smv' 'Functor'
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       `-CallExpr '<dependent type>'
+|         |-UnresolvedLookupExpr '<dependent type>' lvalue (no ADL) = 'mvt'
+|         | `-TemplateArgument type 'T'
+|         `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|-ClassTemplateDecl CT
+| |-TemplateTypeParmDecl class depth 0 index 0 U
+| `-CXXRecordDecl struct CT definition
+|   |-FunctionTemplateDecl h
+|   | |-TemplateTypeParmDecl class depth 1 index 0 T
+|   | `-CXXMethodDecl h 'void (n::A)' static
+|   |   `-ParmVarDecl 'n::A'
+|   `-FunctionTemplateDecl run
+|     |-TemplateTypeParmDecl referenced class depth 1 index 0 T
+|     `-CXXMethodDecl run 'void (T)' implicit-inline
+|       |-ParmVarDecl referenced t 'T'
+|       `-CompoundStmt
+|         |-CallExpr '<dependent type>'
+|         | |-UnresolvedLookupExpr '<dependent type>' lvalue (no ADL) = 'h'
+|         | | `-TemplateArgument type 'int'
+|         | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|         `-CallExpr '<dependent type>'
+|           |-UnresolvedLookupExpr '<dependent type>' lvalue (no ADL) = 'h'
+|           `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|-CXXRecordDecl struct OpB definition
+| |-FunctionTemplateDecl operator()
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | `-CXXMethodDecl operator() 'void (n::A)' static
+| |   `-ParmVarDecl 'n::A'
+| `-FunctionTemplateDecl run
+|   |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+|   `-CXXMethodDecl run 'void (T)' implicit-inline
+|     |-ParmVarDecl referenced t 'T'
+|     `-CompoundStmt
+|       |-CallExpr '<dependent type>'
+|       | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'operator()'
+|       | | `-TemplateArgument type 'int'
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       |-CallExpr '<dependent type>'
+|       | |-UnresolvedLookupExpr '<dependent type>' lvalue (no ADL) = 'operator()'
+|       | | `-TemplateArgument type 'T'
+|       | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|       `-CallExpr '<dependent type>'
+|         |-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'operator()'
+|         `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|-FunctionTemplateDecl test_free
+| |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+| `-FunctionDecl test_free 'void (T)'
+|   |-ParmVarDecl referenced t 'T'
+|   `-CompoundStmt
+|     |-CallExpr '<dependent type>'
+|     | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'ff'
+|     | | `-TemplateArgument type 'int'
+|     | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|     |-CallExpr '<dependent type>'
+|     | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'ff'
+|     | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|     |-CallExpr '<dependent type>'
+|     | |-ParenExpr '<overloaded function type>' lvalue
+|     | | `-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'ff'
+|     | |   `-TemplateArgument type 'int'
+|     | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|     |-CallExpr '<dependent type>'
+|     | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'ff'
+|     | | `-TemplateArgument type 'int'
+|     | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|     |-CallExpr '<dependent type>'
+|     | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'p0846' empty
+|     | | `-TemplateArgument type 'int'
+|     | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|     `-CallExpr '<dependent type>'
+|       |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'p0846' empty
+|       `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|-FunctionTemplateDecl test_block
+| |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+| `-FunctionDecl test_block 'void (T)'
+|   |-ParmVarDecl referenced t 'T'
+|   `-CompoundStmt
+|     |-DeclStmt
+|     | `-FunctionDecl bf 'void (int)'
+|     |   `-ParmVarDecl 'int'
+|     |-DeclStmt
+|     | `-FunctionDecl bf 'void (double)'
+|     |   `-ParmVarDecl 'double'
+|     `-CallExpr '<dependent type>'
+|       |-UnresolvedLookupExpr '<dependent type>' lvalue (no ADL) = 'bf'
+|       `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|-UsingDecl m::bu
+|-FunctionTemplateDecl test_using
+| |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+| `-FunctionDecl test_using 'void (T)'
+|   |-ParmVarDecl referenced t 'T'
+|   `-CompoundStmt
+|     |-CallExpr '<dependent type>'
+|     | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'bu'
+|     | | `-TemplateArgument type 'int'
+|     | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+|     `-CallExpr '<dependent type>'
+|       |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'bu'
+|       `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+`-FunctionTemplateDecl test_op
+  |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+  `-FunctionDecl test_op 'void (T)'
+    |-ParmVarDecl referenced t 'T'
+    `-CompoundStmt
+      |-CallExpr '<dependent type>'
+      | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'operator+'
+      | | `-TemplateArgument type 'int'
+      | |-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+      | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+      |-CallExpr '<dependent type>'
+      | |-UnresolvedLookupExpr '<dependent type>' lvalue (ADL) = 'operator+'
+      | | `-TemplateArgument type 'T'
+      | |-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+      | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+      |-CallExpr '<dependent type>'
+      | |-ParenExpr '<overloaded function type>' lvalue
+      | | `-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'operator+'
+      | |   `-TemplateArgument type 'int'
+      | |-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+      | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+      |-CallExpr '<dependent type>'
+      | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (no ADL) = 'operator+'
+      | | `-TemplateArgument type 'int'
+      | |-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+      | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+      |-CallExpr '<dependent type>'
+      | |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'operator+'
+      | |-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+      | `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+      `-CallExpr '<dependent type>'
+        |-UnresolvedLookupExpr '<overloaded function type>' lvalue (ADL) = 'operator-' empty
+        | `-TemplateArgument type 'int'
+        |-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
+        `-DeclRefExpr 'T' lvalue ParmVar 't' 'T'
