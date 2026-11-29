@@ -2298,3 +2298,143 @@ fn dependent_bit_int_and_typeof_unqual_bmi_round_trip() {
         Some(("_BitInt(N + 1)".to_owned(), "unsigned _BitInt(M + 2)".to_owned()))
     );
 }
+
+/// Collects every `(ExprKind, Option<written text>)` in `fn_decl`'s body.
+fn body_extent_texts(
+    fe: &FrontEnd<'_, '_>,
+    fn_decl: DeclId,
+) -> Vec<(kiln_ast::expr::ExprKind, Option<String>)> {
+    use kiln_ast::stmt::StmtKind;
+    use kiln_ast::{ExprId, StmtId};
+    use kiln_lex::LexOptions;
+    use kiln_parse::ExprExtents;
+
+    let body = fe.ast.decls.function(fn_decl).and_then(|f| f.body).expect("body");
+    let extents =
+        ExprExtents::new(fe.ast, fe.sm, fe.interner, LexOptions::new(fe.parse_options.std));
+    let mut out = Vec::new();
+    let mut expr_stack: Vec<ExprId> = Vec::new();
+    let mut stmt_stack: Vec<StmtId> = vec![body];
+    let mut kids = Vec::new();
+    while let Some(s) = stmt_stack.pop() {
+        match fe.ast.stmts.get(s).kind() {
+            StmtKind::CompoundStmt => {
+                stmt_stack.extend(fe.ast.lists.iter::<StmtId>(fe.ast.stmts.compound_body(s)));
+            }
+            StmtKind::ReturnStmt => {
+                if let Some(e) = fe.ast.stmts.return_value(s) {
+                    expr_stack.push(e);
+                }
+            }
+            StmtKind::ExprStmt => expr_stack.push(fe.ast.stmts.expr_stmt_expr(s)),
+            other => panic!("unexpected stmt kind in test body: {other:?}"),
+        }
+    }
+    while let Some(e) = expr_stack.pop() {
+        let txt = extents
+            .written_range(e)
+            .map(|(f, b, end)| fe.sm.text(f)[b as usize..end as usize].to_owned());
+        out.push((fe.ast.exprs.get(e).kind(), txt));
+        kids.clear();
+        fe.ast.exprs.children_into(e, &fe.ast.lists, &mut kids);
+        expr_stack.extend_from_slice(&kids);
+    }
+    out
+}
+
+/// WP-3724: a dependent `T(a, b)` imported from a C++20 module declaration
+/// image keeps its `(` so its instantiated aggregate `CXXParenListInitExpr`
+/// has extent `"(a, b)"`.
+#[test]
+fn dependent_construct_paren_extent_bmi_round_trip() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+
+    let s = Scratch::new("dep-construct-bmi");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+
+    let mod_src = s.write(
+        "m.cppm",
+        b"export module m;\n\
+          export struct A { int x, y; };\n\
+          export template <class T> T make(int a, int b) { return T(a, b); }\n",
+    );
+    let pcm = s.path("m.pcm");
+    let build_mod = Command::new(&kilnpp)
+        .args([
+            "-v",
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            &mod_src,
+            "-o",
+            &pcm,
+        ])
+        .output()
+        .expect("build pcm");
+    let build_mod_err = String::from_utf8_lossy(&build_mod.stderr);
+    assert!(build_mod.status.success(), "pcm build failed: {build_mod_err}");
+    assert!(
+        build_mod_err.contains("with a declaration image of "),
+        "no declaration image written: {build_mod_err}"
+    );
+
+    let use_mod = s.write(
+        "use_mod.cpp",
+        b"import m;\n\
+          int main() { return make<A>(1, 2).y - 2; }\n",
+    );
+    let mod_flag = format!("-fmodule-file=m={pcm}");
+    let import_mod = Command::new(&kilnpp)
+        .args(["-v", "-std=c++20", "-fkiln-bmi-image", &mod_flag, "-fsyntax-only", &use_mod])
+        .output()
+        .expect("import pcm");
+    let import_mod_err = String::from_utf8_lossy(&import_mod.stderr);
+    assert!(import_mod.status.success(), "pcm import failed: {import_mod_err}");
+    assert!(
+        import_mod_err.contains("imported 'm' from its declaration image"),
+        "did not import from declaration image: {import_mod_err}"
+    );
+
+    let res = run_front_end(
+        "kiln++",
+        &argv(&["-std=c++20", "-fkiln-bmi-image", &mod_flag, "-fsyntax-only", &use_mod]),
+        quiet(),
+        |fe| {
+            let tmpl = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    fe.ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                        && fe
+                            .ast
+                            .decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|sym| fe.ast.symbols().as_str(sym) == "make")
+                })
+                .expect("imported make template");
+            let spec = fe.ast.templates.specs_of(tmpl)[0];
+            body_extent_texts(fe, spec)
+        },
+    )
+    .unwrap();
+    assert_eq!(res.errors, 0, "{:?}", res.first_error);
+    let nodes = res.value.expect("spec nodes");
+    assert!(
+        nodes
+            .iter()
+            .any(|(k, t)| *k == ExprKind::CXXFunctionalCastExpr && t.as_deref() == Some("T(a, b)")),
+        "missing CXXFunctionalCastExpr `T(a, b)` in {nodes:?}"
+    );
+    assert!(
+        nodes
+            .iter()
+            .any(|(k, t)| *k == ExprKind::CXXParenListInitExpr && t.as_deref() == Some("(a, b)")),
+        "missing CXXParenListInitExpr `(a, b)` in {nodes:?}"
+    );
+}

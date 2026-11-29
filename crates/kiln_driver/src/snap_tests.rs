@@ -496,3 +496,134 @@ fn corrupt(bytes: &[u8]) {
         copy[at] ^= bit;
     }
 }
+
+/// Collects `(ExprKind, Option<written text>)` for every expression in the
+/// first specialization of function template `name`.
+fn first_spec_extent_texts(
+    ast: &Ast,
+    sm: &SourceManager,
+    name: &str,
+) -> Vec<(kiln_ast::expr::ExprKind, Option<String>)> {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::stmt::StmtKind;
+    use kiln_ast::{ExprId, StmtId};
+    use kiln_lex::{LexOptions, Std};
+    use kiln_parse::ExprExtents;
+
+    let tmpl = ast
+        .decls
+        .ids()
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                && ast
+                    .decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|sym| ast.symbols().as_str(sym) == name)
+        })
+        .expect("restored template");
+    let spec = ast.templates.specs_of(tmpl)[0];
+    let body = ast.decls.function(spec).and_then(|f| f.body).expect("spec body");
+    let extents = ExprExtents::new(ast, sm, ast.symbols(), LexOptions::new(Std::Cxx20));
+    let mut stmt_stack: Vec<StmtId> = vec![body];
+    let mut expr_stack: Vec<ExprId> = Vec::new();
+    while let Some(s) = stmt_stack.pop() {
+        match ast.stmts.get(s).kind() {
+            StmtKind::CompoundStmt => {
+                stmt_stack.extend(ast.lists.iter::<StmtId>(ast.stmts.compound_body(s)));
+            }
+            StmtKind::ReturnStmt => {
+                if let Some(e) = ast.stmts.return_value(s) {
+                    expr_stack.push(e);
+                }
+            }
+            other => panic!("unexpected stmt kind: {other:?}"),
+        }
+    }
+    let mut out = Vec::new();
+    let mut kids = Vec::new();
+    while let Some(e) = expr_stack.pop() {
+        let txt = extents
+            .written_range(e)
+            .map(|(f, b, end)| sm.text(f)[b as usize..end as usize].to_owned());
+        out.push((ast.exprs.get(e).kind(), txt));
+        kids.clear();
+        ast.exprs.children_into(e, &ast.lists, &mut kids);
+        expr_stack.extend_from_slice(&kids);
+    }
+    out
+}
+
+/// WP-3724: a dependent `T(a, b)` restored from a PCH snapshot keeps its `(`
+/// so its instantiated aggregate `CXXParenListInitExpr` has extent `"(a, b)"`.
+#[test]
+fn dependent_construct_paren_extent_pch_round_trip() {
+    use kiln_ast::expr::ExprKind;
+
+    let dir = std::env::temp_dir().join(format!("kiln-snap-wp3724-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let hdr = dir.join("h.h");
+    let pch = dir.join("h.pch");
+    let src = dir.join("use.cpp");
+    std::fs::write(
+        &hdr,
+        b"struct A { int x, y; };\n\
+          template <class T> T make(int a, int b) { return T(a, b); }\n",
+    )
+    .expect("write header");
+    std::fs::write(&src, b"int main() { return make<A>(1, 2).y - 2; }\n").expect("write source");
+
+    let build_argv: Vec<String> = vec![
+        "-std=c++20".into(),
+        "-x".into(),
+        "c++-header".into(),
+        hdr.to_string_lossy().into_owned(),
+        "-o".into(),
+        pch.to_string_lossy().into_owned(),
+    ];
+    let build_io = crate::Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: crate::SharedWriter::new(Vec::new()),
+        stdin: Box::new(std::io::empty()),
+    };
+    assert_eq!(crate::run_as("kiln++", &build_argv, build_io), 0, "pch build failed");
+
+    let use_argv: Vec<String> = vec![
+        "-std=c++20".into(),
+        "-fkiln-pch-snapshot=load".into(),
+        "-include-pch".into(),
+        pch.to_string_lossy().into_owned(),
+        "-fsyntax-only".into(),
+        src.to_string_lossy().into_owned(),
+    ];
+    let observed = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let observed_c = observed.clone();
+    OBSERVER.with(|o| {
+        *o.borrow_mut() = Some(Box::new(move |ast: &mut Ast, sm: &SourceManager, _| {
+            *observed_c.lock().unwrap() = Some(first_spec_extent_texts(ast, sm, "make"));
+        }));
+    });
+    let use_io = crate::Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: crate::SharedWriter::new(Vec::new()),
+        stdin: Box::new(std::io::empty()),
+    };
+    let rc = crate::run_as("kiln++", &use_argv, use_io);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(rc, 0, "pch load failed");
+    let nodes = observed.lock().unwrap().take().expect("observer ran");
+    assert!(
+        nodes
+            .iter()
+            .any(|(k, t)| *k == ExprKind::CXXFunctionalCastExpr && t.as_deref() == Some("T(a, b)")),
+        "missing CXXFunctionalCastExpr `T(a, b)` in {nodes:?}"
+    );
+    assert!(
+        nodes
+            .iter()
+            .any(|(k, t)| *k == ExprKind::CXXParenListInitExpr && t.as_deref() == Some("(a, b)")),
+        "missing CXXParenListInitExpr `(a, b)` in {nodes:?}"
+    );
+}
