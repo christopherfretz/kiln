@@ -408,7 +408,7 @@ impl Sema<'_, '_> {
     /// pointer to member): overload resolution may run on it
     /// ([over.match.oper]/1).
     fn written_could_overload(&self, o: ExprId) -> bool {
-        self.overloadable_operand(o) || self.is_dependent_overloadable(self.ety(o))
+        self.could_overload_operand(o)
     }
 
     /// Whether the type-dependent operator expression `x` built from
