@@ -167,6 +167,7 @@ const COLD_MAP_NAMES: &[&str] = &[
     "expr_targs",
     "fp_round",
     "friend_form",
+    "friend_spec_locs",
     "friends",
     "gnu_lib_twin",
     "hidden_shadow",

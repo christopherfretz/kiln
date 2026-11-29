@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use kiln_ast::decl::DeclKind;
-use kiln_ast::friend_form::FriendFormAnswer;
+use kiln_ast::friend_form::{FriendDeclSpecBits, FriendFormAnswer, FriendFormKind};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
 fn kilnpp() -> PathBuf {
@@ -137,4 +137,163 @@ fn image_friends_are_not_carried() {
     })
     .unwrap();
     assert_eq!((r.value, r.errors), (Some(true), 0), "{:?}", r.first_error);
+}
+
+/// §23.2 / §23.5 (WP-3732): friend decl-specifiers and their token locations
+/// survive a PCH snapshot in declaration order.
+#[test]
+fn specifier_rows_survive_a_snapshot() {
+    let dir = scratch("spec-pch");
+    let hdr = "#pragma once\n\
+               template <class T> struct A { struct X { constexpr X(int); }; };\n\
+               struct M { constexpr inline int m(); };\n\
+               template <class T> struct S {\n\
+                 friend constexpr A<T>::X::X(int);\n\
+                 friend consteval int f();\n\
+                 friend constexpr inline int M::m();\n\
+               };\n";
+    let main = "S<int> s;\n";
+    std::fs::write(dir.join("p.h"), hdr).unwrap();
+    std::fs::write(dir.join("m.cpp"), main).unwrap();
+    let dump = ["-std=c++26", "-fsyntax-only", "-fkiln-dump-friend-forms"];
+    let (code, direct, err) = kiln(&dir, &[&dump[..], &["-include", "p.h", "m.cpp"]].concat());
+    assert_eq!(code, 0, "{err}");
+    assert!(direct.contains("FriendForm constructor constexpr@p.h:5:8 "), "{direct}");
+    assert!(direct.contains("FriendForm function consteval@p.h:6:8 "), "{direct}");
+    assert!(direct.contains("FriendForm function constexpr@p.h:7:8 inline@p.h:7:18 "), "{direct}");
+
+    let (code, _, err) = kiln(&dir, &["-std=c++26", "-x", "c++-header", "p.h", "-o", "p.pch"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, restored, err) =
+        kiln(&dir, &[&dump[..], &["-include-pch", "p.pch", "m.cpp"]].concat());
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("snapshot-timing: restore"), "the snapshot was not restored:\n{err}");
+    assert_eq!(restored, direct);
+}
+
+/// §23.2 / §23.5 (WP-3732): unqualified friend decl-specifiers and their token
+/// locations survive a module declaration image round-trip.
+#[test]
+fn specifier_rows_survive_module_image() {
+    let dir = scratch("spec-image");
+    let unit = "export module fms;\n\
+                export struct A {\n\
+                  friend constexpr int f(A);\n\
+                  friend constexpr inline int g(A);\n\
+                  friend consteval int h(A);\n\
+                };\n\
+                export constexpr int f(A) { return 1; }\n\
+                export constexpr inline int g(A) { return 2; }\n\
+                export consteval int h(A) { return 3; }\n";
+    std::fs::write(dir.join("fms.cppm"), unit).unwrap();
+    std::fs::write(dir.join("use.cpp"), "import fms;\nA a;\n").unwrap();
+    let pcm = dir.join("fms.pcm");
+    let pcm = pcm.to_str().unwrap();
+    let (code, _, err) = kiln(
+        &dir,
+        &[
+            "-v",
+            "-std=c++26",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "fms.cppm",
+            "-o",
+            pcm,
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("with a declaration image of "), "{err}");
+    let file = format!("-fmodule-file=fms={pcm}");
+    let (code, _, err) =
+        kiln(&dir, &["-v", "-std=c++26", "-fsyntax-only", "-fkiln-bmi-image", &file, "use.cpp"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("imported 'fms' from its declaration image"), "{err}");
+    let user = dir.join("use.cpp");
+    let cl: Vec<String> = [
+        "-fsyntax-only",
+        "-std=c++26",
+        "-fkiln-bmi-image",
+        &format!("-fmodule-file=fms={pcm}"),
+        user.to_str().unwrap(),
+    ]
+    .iter()
+    .map(|&s| s.to_owned())
+    .collect();
+    let r = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let sm = fe.sm;
+        let lc = |l: Option<kiln_source::Loc>| {
+            l.and_then(|x| sm.line_col(sm.spelling_loc(x))).map(|p| (p.line, p.col))
+        };
+        let mut got = Vec::new();
+        for d in ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend) {
+            let FriendFormAnswer::Row(v) = ast.friend_form(d) else {
+                panic!("expected Row for carried specifier friend");
+            };
+            got.push((
+                v.kind(),
+                v.decl_specs(),
+                lc(v.constexpr_loc()),
+                lc(v.consteval_loc()),
+                lc(v.inline_loc()),
+            ));
+        }
+        got
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+    let cx = FriendDeclSpecBits::CONSTEXPR;
+    let ce = FriendDeclSpecBits::CONSTEVAL;
+    let inl = FriendDeclSpecBits::INLINE;
+    assert_eq!(
+        r.value.unwrap(),
+        vec![
+            (FriendFormKind::Function, cx, Some((3, 8)), None, None),
+            (FriendFormKind::Function, cx | inl, Some((4, 8)), None, Some((4, 18))),
+            (FriendFormKind::Function, ce, None, Some((5, 8)), None),
+        ]
+    );
+}
+
+/// §23.2 / §23.5 (WP-3732): a dependent special-member friend with `constexpr`
+/// survives module import (via source replay) with its token location.
+#[test]
+fn dependent_specifier_row_survives_module_import() {
+    let dir = scratch("spec-mod-dep");
+    let dep_unit = "export module fmd;\n\
+                    export template <class T> struct A { struct X { constexpr X(int); }; };\n\
+                    export template <class T> struct S { friend constexpr A<T>::X::X(int); };\n";
+    std::fs::write(dir.join("fmd.cppm"), dep_unit).unwrap();
+    std::fs::write(dir.join("use.cpp"), "import fmd;\nS<int> s;\n").unwrap();
+    let pcm = dir.join("fmd.pcm");
+    let pcm = pcm.to_str().unwrap();
+    let (code, _, err) = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "fmd.cppm",
+            "-o",
+            pcm,
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let (code, got, err) = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-friend-forms",
+            &format!("-fmodule-file=fmd={pcm}"),
+            "use.cpp",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(got.contains("FriendForm constructor constexpr@fmd.cppm:3:45 "), "{got}");
 }

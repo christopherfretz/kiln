@@ -1724,7 +1724,7 @@ the canonical type, and is omitted when equal. `print_type` with
   canonicalizes to the profile-keyed `ExprOperand::Profile` node
   (WP-3736; prints the written width and reports it via
   `written_exprs`, carried by PCH snapshots and BMI
-  `IMAGE_VERSION` 108); the substituter rebuilds it through
+  `IMAGE_VERSION` 109); the substituter rebuilds it through
   `build_bit_int_type` (spec/sema-templates.md §5.3), and deduction
   deduces the width from a `_BitInt` argument of the same signedness as
   a value of type `int` (`templ/deduce.rs` `deduce_bound`; a

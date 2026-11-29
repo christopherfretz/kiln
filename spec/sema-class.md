@@ -213,9 +213,16 @@ specification matches the member's, so the verdict is the same (WP-1665,
 `constexpr` or `consteval` specifier must be the member's, an implicitly
 constexpr one counting as declared so: clang's "non-constexpr declaration
 of 'B' follows constexpr declaration" ([dcl.constexpr]/1,
-`check_friend_constexpr_redecl`; GCC does not check; not per
-specialization, where clang compares inconsistently; WP-1648,
-`class.friend/friend-special-member-constexpr-redecl.cpp`).
+`check_friend_constexpr_redecl`; GCC 16 does not check friend special members;
+checked at the declaration for non-dependent friends and at instantiation for
+dependent special-member friends, special-member templates, and friend function
+template specializations using `FriendForm::specs`, where clang 19 skips
+dependent special-member and template-specialization friends; WP-1648, WP-3732,
+`class.friend/friend-special-member-constexpr-redecl.cpp`,
+`class.friend/friend-constexpr-redecl-dependent.cpp`). `constinit` on any
+function or friend function declaration is diagnosed with clang's
+`"constinit can only be used in variable declarations"` ([dcl.constinit]/1,
+`sema_constinit_non_var`; WP-3732, `class.friend/friend-constinit-invalid.cpp`).
 A match in the pattern itself (a member class of the current
 instantiation, `friend M::M(T);`) is also befriended in the pattern, for
 the access checks of the template definition (WP-1507,

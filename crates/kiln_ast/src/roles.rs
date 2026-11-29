@@ -1188,6 +1188,7 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("ColdDeclData", "closure_owner", D, D),
     cold("ColdDeclData", "written_ns", D, D),
     cold("ColdDeclData", "friend_form", D, Role::Value("friend_forms row")),
+    cold("ColdDeclData", "friend_spec_locs", D, Role::Record("friend_form::FriendDeclSpecLocs")),
     cold("ColdDeclData", "subst_failed", D, Role::Record("SubstFailedKind")),
     cold("ColdDeclData", "written_decl_type", D, T),
     cold("ColdDeclData", "decl_qualifier", D, Role::Nns),

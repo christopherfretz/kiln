@@ -104,7 +104,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 108;
+pub(crate) const IMAGE_VERSION: u32 = 109;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -672,11 +672,15 @@ enum Payload {
     /// A friend declaration in its class (WP-1292, `friend.rs`): the
     /// befriended function's record `target`, or a type friend `ty`
     /// (`target` [`NONE`]) with the class record its elaborated
-    /// specifier declared, `owned`, or [`NONE`].
+    /// specifier declared, `owned`, or [`NONE`]; `specs` and `spec_locs`
+    /// carry `FriendForm::specs` (`constexpr`/`consteval`/`inline`) and their
+    /// token locations when non-empty (WP-3732).
     Friend {
         target: u32,
         ty: Option<QRef>,
         owned: u32,
+        specs: u8,
+        spec_locs: [u32; 3],
     },
     /// A dependent using-declarator in a class template (WP-1345,
     /// [`depusing`]): `typename` written, and the qualifier.
@@ -1387,7 +1391,7 @@ fn encode_decl(w: &mut Wr, d: &DeclRec) {
         | Payload::UsingDir { ns: x }
         | Payload::NsAlias { target: x }
         | Payload::UsingEnum { e: x } => w.u32(*x),
-        Payload::Friend { target, ty, owned } => {
+        Payload::Friend { target, ty, owned, specs, spec_locs } => {
             w.u32(*target);
             match ty {
                 None => w.u8(0),
@@ -1397,6 +1401,12 @@ fn encode_decl(w: &mut Wr, d: &DeclRec) {
                 }
             }
             w.u32(*owned);
+            w.u8(*specs);
+            if *specs != 0 {
+                for &l in spec_locs {
+                    w.u32(l);
+                }
+            }
         }
     }
 }
@@ -1962,7 +1972,10 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
                 1 => Some(r.q()?),
                 _ => return bad("bad flag byte"),
             };
-            Payload::Friend { target, ty, owned: r.u32()? }
+            let owned_tag = r.u32()?;
+            let specs = r.u8()?;
+            let spec_locs = if specs == 0 { [NONE; 3] } else { [r.u32()?, r.u32()?, r.u32()?] };
+            Payload::Friend { target, ty, owned: owned_tag, specs, spec_locs }
         }
         _ => return bad("unknown declaration kind"),
     };
@@ -5938,6 +5951,7 @@ impl Sema<'_, '_> {
                     Payload::Template { tloc, using, langle, rangle, .. } => {
                         offs.extend([*tloc, *using, *langle, *rangle]);
                     }
+                    Payload::Friend { spec_locs, .. } => offs.extend(*spec_locs),
                     _ => {}
                 }
             }
@@ -6357,7 +6371,7 @@ impl Sema<'_, '_> {
                     asms.push((d, *string));
                     d
                 }
-                Payload::Friend { target, ty, owned } => {
+                Payload::Friend { target, ty, owned, specs, spec_locs } => {
                     let t = match ty {
                         None => FriendTarget::Decl(ids[*target as usize]),
                         Some(q) => FriendTarget::Type {
@@ -6366,9 +6380,32 @@ impl Sema<'_, '_> {
                         },
                     };
                     let fd = self.builder().friend(ctx, h.loc, t);
-                    // The image carries no written form (spec/ast.md
-                    // §23.5): its row is not known, rather than absent.
-                    self.ast.decls.set_friend_form_not_carried(fd);
+                    if *specs != 0 {
+                        let decl_target = ids[*target as usize];
+                        let name = self.ast.decls.get(decl_target).name();
+                        let mut row = kiln_ast::friend_form::FriendForm::new(
+                            kiln_ast::friend_form::FriendFormKind::Function,
+                            name,
+                            h.loc,
+                        );
+                        row.specs = kiln_ast::friend_form::FriendDeclSpecBits::from_bits(*specs);
+                        if let Some(info) = self.ast.template_info(decl_target) {
+                            let head = info.params;
+                            row.heads = self.ast.lists.push(&[head]);
+                        }
+                        let locs = kiln_ast::friend_form::FriendDeclSpecLocs {
+                            constexpr_loc: lo(self, spec_locs[0]),
+                            consteval_loc: lo(self, spec_locs[1]),
+                            inline_loc: lo(self, spec_locs[2]),
+                        };
+                        if self.ast.decls.set_friend_form(fd, row).is_ok() {
+                            let _ = self.ast.decls.set_friend_spec_locs(fd, locs);
+                        }
+                    } else {
+                        // The image carries no written form (spec/ast.md
+                        // §23.5): its row is not known, rather than absent.
+                        self.ast.decls.set_friend_form_not_carried(fd);
+                    }
                     fd
                 }
                 Payload::Implicit { kind: scope::BUILTIN_KIND } => {

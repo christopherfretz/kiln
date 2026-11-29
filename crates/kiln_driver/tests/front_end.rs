@@ -2184,7 +2184,7 @@ fn dependent_bit_int_and_typeof_unqual_pch_round_trip() {
 
 /// WP-3736: dependent `_BitInt(expr)` written width sugar and dependent
 /// `__typeof_unqual__(T)` survive C++20 module declaration images
-/// (`IMAGE_VERSION` 108).
+/// (`IMAGE_VERSION` 109).
 #[test]
 fn dependent_bit_int_and_typeof_unqual_bmi_round_trip() {
     use kiln_ast::decl::DeclKind;
