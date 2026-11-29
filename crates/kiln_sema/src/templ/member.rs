@@ -160,6 +160,11 @@ impl Substituter<'_, '_, '_> {
             let args = self.converted_member_partial_args(new_tmpl, args, n.loc())?;
             let ctx = self.sema.ast.decls.get(new_tmpl).ctx().unwrap_or(self.sema.ast.tu);
             let h = kiln_ast::DeclHead::new(ctx, n.name(), n.loc());
+            let prev = self.sema.ast.prev(m).and_then(|pm| {
+                let &DeclOrPack::Decl(pd) = self.locals.get(&pm)? else { return None };
+                let (pi, _) = self.sema.ast.partial_spec_info(pd)?;
+                Some((pd, pi))
+            });
             let p = if let Some(v) = self.sema.ast.decls.var(m).map(|v| v.spec) {
                 // A member variable template's partial specialization
                 // (clang's `InstantiateVarTemplatePartialSpecialization`):
@@ -167,7 +172,13 @@ impl Substituter<'_, '_, '_> {
                 // pattern of the type and initializer of a specialization
                 // instantiated from it.
                 let ty = self.ty(n.ty().unwrap_or(kiln_ast::QualType::ERROR), n.loc())?;
-                self.sema.builder().var_partial_spec(h, new_tmpl, list, args, ty, v)
+                match prev {
+                    Some((pd, pi)) => self
+                        .sema
+                        .builder()
+                        .var_partial_spec_redecl(h, new_tmpl, list, args, ty, v, pd, pi),
+                    None => self.sema.builder().var_partial_spec(h, new_tmpl, list, args, ty, v),
+                }
             } else {
                 let tag = self
                     .sema
@@ -175,8 +186,15 @@ impl Substituter<'_, '_, '_> {
                     .decls
                     .record(m)
                     .map_or(kiln_ast::decl::TagKind::Struct, |r| r.tag);
-                self.sema.builder().class_partial_spec(h, new_tmpl, list, args, tag)
+                match prev {
+                    Some((pd, pi)) => self
+                        .sema
+                        .builder()
+                        .class_partial_spec_redecl(h, new_tmpl, list, args, tag, pd, pi),
+                    None => self.sema.builder().class_partial_spec(h, new_tmpl, list, args, tag),
+                }
             };
+            self.locals.insert(m, DeclOrPack::Decl(p));
             self.sema.ast.templates.set_instantiated_from(p, m);
             // Its arguments as written, substituted as the converted ones
             // are (clang's `InstantiateClassTemplatePartialSpecialization`
@@ -257,7 +275,7 @@ impl Substituter<'_, '_, '_> {
             .iter()
             .filter_map(|&i| self.sema.ast.templates.partial(i))
             .map(|p| p.partial)
-            .filter(|&p| self.sema.ast.decls.lexical_ctx(p) != class)
+            .filter(|&p| self.sema.ast.decls.lexical_ctx(self.sema.ast.first(p)) != class)
             .collect();
         for p in partials {
             // A partial specialization whose redeclaration fails is not
