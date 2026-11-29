@@ -4373,7 +4373,8 @@ only, truncation drops the rows and pattern nodes of the entries it
 drops), `crates/kiln_parse/tests/written_refs.rs` (rename by table:
 `specs_naming` finds both instantiated uses of a member `size` and not
 the other class's; the rows with the uses swapped, compared sorted;
-`template_head_and_guide_explicit_spec_refs` for WP-3743),
+`template_head_and_guide_explicit_spec_refs` and
+`sugared_nttp_placeholder_constraint_enforced_and_recorded` for WP-3743),
 `crates/kiln_driver/tests/written_refs_carry.rs`
 (`template_head_and_guide_explicit_round_trip_through_pch`,
 `template_head_and_guide_explicit_round_trip_through_module_image`),

@@ -1970,3 +1970,64 @@ fn template_head_and_guide_explicit_spec_refs() {
         }
     });
 }
+
+/// WP-3743 follow-up: sugared constrained NTTP placeholders
+/// (`__attribute__((unused))` / `__attribute__((annotate_type(...)))`, both
+/// accepted by clang 19 and 22) peel outer type sugar via `desugar_top`
+/// without canonicalizing `Auto::args`, so the constraint is both enforced
+/// (unsatisfied calls rejected) and recorded as a §18.9 `SpecRef` row.
+#[test]
+fn sugared_nttp_placeholder_constraint_enforced_and_recorded() {
+    let sugared_ok = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept SameSz = sizeof(T) == sizeof(U);
+template <class T, SameSz<typename T::X> auto __attribute__((unused)) V = 1>
+int ntf_unused() { return V; }
+template <class T, SameSz<typename T::X> auto __attribute__((annotate_type(\"x\"))) V = 1>
+int ntf_annot() { return V; }
+int ok1 = ntf_unused<n::S>();
+int ok2 = ntf_annot<n::S>();
+";
+    with_ast(sugared_ok, |ast, sm| {
+        use kiln_ast::decl::DeclKind as K;
+        let t = &ast.written_refs;
+        for &(at, name) in &[((4, 39), "ntf_unused"), ((6, 39), "ntf_annot")] {
+            let id = entry_at(t, sm, at);
+            let rows: Vec<_> = t.specs_of(id).map(|(_, r)| *r).collect();
+            assert_eq!(rows.len(), 1, "{name}: expected 1 SpecRef row, got {rows:?}");
+            let e = rows[0].entity.expect("entity");
+            assert_eq!(line_col(sm, ast.decls.get(e).loc()), (2, 40), "{name}: n::S::X");
+            assert_eq!(ast.decls.get(rows[0].spec).kind(), K::Function, "{name}: kind");
+        }
+    });
+    let sugared_fail = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept SameSz = sizeof(T) == sizeof(U);
+template <class T, SameSz<typename T::X> auto __attribute__((unused)) V = 1>
+int ntf_unused() { return V; }
+template <class T, SameSz<typename T::X> auto __attribute__((annotate_type(\"x\"))) V = 1>
+int ntf_annot() { return V; }
+int bad1 = ntf_unused<n::S, 'a'>();
+int bad2 = ntf_annot<n::S, 'a'>();
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", sugared_fail.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let _tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert!(
+        engine.error_count() >= 2,
+        "expected both unsatisfied sugared NTTP constraints to be rejected, got {} error(s)",
+        engine.error_count()
+    );
+    let msgs: Vec<String> = sink.diagnostics().iter().map(|d| d.message.clone()).collect();
+    assert!(
+        msgs.iter().filter(|m| m.contains("no matching function for call")).count() >= 2,
+        "expected constraint rejection for both sugared NTTPs, got: {msgs:?}"
+    );
+}
