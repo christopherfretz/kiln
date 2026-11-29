@@ -2301,6 +2301,55 @@ silently (`diag = None`) at those sites. S3O lists them.
 Explicit specializations never reach this step: they are found by the
 probe in §4.2.
 
+**Redeclared partial specializations (WP-3740).** Each redeclaration of a
+class or variable template partial specialization gets its own `DeclId`
+linked into the entity's redeclaration chain and its own `PartialSpecInfo`
+holding that declaration's template-head (`params`), converted arguments
+(`args`), and arguments as written (`TemplateTables::args_as_written`,
+spec/ast.md §8.3). `TemplateTables::partials_of` replaces the entity's slot
+in place with the most recent declaration's row, so matching
+([temp.spec.partial.match]), partial ordering ([temp.spec.partial.order]),
+and constraint satisfaction always use the most recent declaration's
+template parameters and associated constraints at the point of the match
+(a use instantiated between a forward declaration and a later redeclaration
+or definition still matches the declaration most recent at that point).
+When a variable template partial specialization is redeclared (forward
+`extern` followed by definition, or definition followed by an `extern`
+redeclaration), instantiation selects the pattern from the redeclaration in
+the chain carrying the initializer or definition while matching against the
+most recent declaration's head.
+
+Strictly, if two declarations of a constrained partial specialization name
+an unqualified function whose overload set changed between them (e.g.
+`char f(int)` at the forward declaration and `long f(long)` added before
+the definition), the two requires-clauses are not equivalent
+([temp.over.link]/5: `f` names a different overload set at each point), so
+under a strict reading they would be distinct partial specializations.
+kiln follows clang 19 and clang 22: `find_partial_decl` treats them as
+redeclarations and matching uses the most recent declaration's head (keeping
+the first declaration's constraint with the definition's body would be wrong
+under any reading). This shape occurs in libstdc++ 14, where
+`<bits/iterator_concepts.h>` forward-declares
+`template<typename _Tp> requires is_object_v<_Tp> struct iterator_traits<_Tp*>;`
+and `<bits/stl_iterator_base_types.h>` defines it. For a member template
+partial specialization of a class template: when all declarations are
+out-of-line (`template<class T> template<class U> ... struct O<T>::I<U*>`),
+`out_of_line_member_partials` instantiates the most recent declaration's
+head; when the partial specialization is first declared in-class and defined
+out-of-line, `InstantiateClass` visits the in-class member declaration, so
+as in clang 19 and clang 22 the in-class declaration's head governs
+matching of `O<int>::I<...>` (while `O::I<...>` for a non-template class
+`O` uses the most recent out-of-line declaration's head).
+
+Tests:
+`tests/conformance/temp.spec.partial.match/redeclared-head-most-recent.cpp`,
+`tests/conformance/temp.spec.partial.match/redeclared-head-unchanged.cpp`,
+`tests/conformance/temp.spec.partial.match/redeclared-head-use-before-def.cpp`,
+`tests/conformance/temp.spec.partial.match/redeclared-head-use-before-def-undef.cpp`,
+`tests/conformance/temp.spec.partial.match/redeclared-head-var-and-member.cpp`,
+`tests/conformance/temp.spec.partial.match/libstdcxx-iterator-traits-pointer.cpp`,
+`crates/kiln_parse/tests/redeclared_partial_head.rs`.
+
 **In-class explicit specializations of member variable templates**
 ([temp.expl.spec]/3, CWG 727). `template<> constexpr bool v<int> =
 true;` in a class declares a static data member without `static` being

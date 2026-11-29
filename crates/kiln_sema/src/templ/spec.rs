@@ -648,7 +648,7 @@ impl Sema<'_, '_> {
             use_ == TagUse::Definition,
             range,
         )?;
-        if let Some(i) = self.find_partial_decl(tmpl, conv.canonical, head) {
+        let prev = if let Some(i) = self.find_partial_decl(tmpl, conv.canonical, head) {
             let p = self.ast.templates.partial(i).map(|p| p.partial).ok_or(())?;
             if use_ == TagUse::Definition
                 && let Some(def) = self.ast.definition(p)
@@ -667,13 +667,10 @@ impl Sema<'_, '_> {
                 self.emit(d);
                 return Err(());
             }
-            if use_ == TagUse::Definition {
-                self.templ.partial_def_loc.insert(p, name_loc);
-                self.templ.partial_def_head.insert(p, head);
-                self.take_spec_class_key(p, keyword);
-            }
-            return Ok(p);
-        }
+            Some((p, i))
+        } else {
+            None
+        };
         let n = *self.ast.decls.get(tmpl);
         let ctx = n.ctx().unwrap_or(self.ast.tu);
         let mut h = DeclHead::new(ctx, n.name(), name_loc);
@@ -681,10 +678,21 @@ impl Sema<'_, '_> {
             h.lexical = Some(self.ctx);
         }
         let tag = Self::tag_kind_of(keyword);
-        let p = self.builder().class_partial_spec(h, tmpl, head, conv.sugared, tag);
+        let p = match prev {
+            Some((prev_decl, prev_i)) => self.builder().class_partial_spec_redecl(
+                h,
+                tmpl,
+                head,
+                conv.sugared,
+                tag,
+                prev_decl,
+                prev_i,
+            ),
+            None => self.builder().class_partial_spec(h, tmpl, head, conv.sugared, tag),
+        };
         // The arguments as written (`f(1)`, not its value), beside the
         // converted ones matching and ordering use (spec/ast.md §8.3,
-        // WP-3016).
+        // WP-3016, WP-3740).
         let w = self.ast.types.arg_list(args);
         self.ast.templates.set_args_as_written(p, w, false);
         // [basic.link]/14: what its head names (WP-1855).
