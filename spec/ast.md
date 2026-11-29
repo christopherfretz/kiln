@@ -306,10 +306,14 @@ of the failure). Neither is `INVALID`, so the invariant is not affected.
   reference or found set records only dependent lookups, and a
   parameter's name is resolved at the definition
   (crates/kiln_sema/src/written_specs.rs:93).
-- Friend class template head comparison. Instantiating
-  `template <class U> friend struct F;` substitutes the friend's head
-  only to compare it with `F`'s (`check_friend_class_head`); Sema
-  records that head, and the checker accepts its parameters. No path
+- Friend class template head comparison. Instantiating a qualified or
+  enclosing-member friend class template (`template <class U> friend
+  struct N::F;` or `template <class U> friend struct In;`) substitutes
+  the friend's head only to compare it with `F`'s (`check_friend_class_head`,
+  whereas an unqualified namespace-scope friend class template builds a
+  substituted `ClassTemplateDecl` redeclaration that owns its head,
+  WP-3781); Sema records that scratch head, and the checker accepts its
+  parameters. No path
   from the lists reaches one. The compared head is passed only to
   `check_template_heads_match`
   (crates/kiln_sema/src/templ/equiv.rs:159), which compares, diagnoses
@@ -852,6 +856,10 @@ fields used by fewer than ~5% of decls of a kind go there.
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores
 `prev` and `group`. `first(d)`, `latest(d)`, `definition(d)` are O(1).
+For a template declaration (whose payload carries no `RedeclGroup` of its
+own), `prev(d)` follows the template's pattern redeclaration chain back to
+the previous template (`described_template`), just as `first(d)` and
+`latest(d)` do (WP-3781).
 Types and template keys refer to `first` (spec/types.md: `Record(first)`),
 lookup returns `latest`, codegen emits from `definition`. A redeclaration
 merges into its predecessor's group (sema checks compatibility). The
@@ -7647,7 +7655,19 @@ row, in any class (templated or not), when
 
 `friend void f(int);`, `template <class U> friend void f(U);` and
 `friend class C;` without those specifiers have none: the target declaration
-(or type) is their whole written form. A qualified class friend without a head
+(or type) is their whole written form. Likewise an unqualified
+namespace-scope friend class template (`template <V v> friend struct Y;`)
+has no row on either the pattern or its instantiation: instantiating the
+enclosing class template builds a substituted `ClassTemplateDecl`
+redeclaration whose lexical parent is the specialization, semantic parent
+is the enclosing namespace, and `Ast::prev` (which follows a template's
+pattern redeclaration chain like `Ast::first` and `Ast::latest`) links
+into the namespace declaration's chain, so `Ast::first` of its target is
+the same entity as the qualified spelling `friend struct N::Y`'s (WP-3781;
+Tests: `crates/kiln_parse/tests/friend_class_template_inst.rs`,
+`tests/conformance/ast/temp.friend/instantiated-friend-class-template.cpp`,
+`tests/conformance/temp.friend/instantiated-friend-class-template-mismatch.cpp`,
+`crates/kiln_driver/tests/friend_forms_carry.rs`). A qualified class friend without a head
 of its own has none either: its target type keeps the elaborated type with the
 qualifier as written (§23.2.1).
 

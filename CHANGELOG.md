@@ -1704,6 +1704,35 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`kiln_ast::reach`) and documented the arena reachability contract in
   `spec/ast.md` §5.1. PCH `FORMAT_VERSION` (204) and BMI `IMAGE_VERSION`
   (113) are unchanged.
+- Instantiating a class template (including member class templates, member
+  classes of class templates, and partial specializations) now instantiates
+  its unqualified namespace-scope friend class template declarations into
+  substituted `ClassTemplateDecl` redeclarations whose lexical parent is
+  the specialization and whose semantic parent is the innermost enclosing
+  namespace, matching clang's `TemplateDeclInstantiator::VisitClassTemplateDecl`
+  (`[temp.friend]/1`, `[temp.over.link]/6`, `[namespace.memdef]/3`,
+  spec/sema-templates.md §4.8, spec/ast.md §23.1, WP-3781, requested by a
+  tooling client): the dependent pattern friend stays unlinked and out of
+  the namespace's lookup table until instantiation (`act_on_friend_class_template`,
+  `AstBuilder::add`), `Substituter::instantiate_unqual_friend_class_template`
+  substitutes parameter types, default arguments, type-constraints, and
+  requires-clauses (`friend_head`), looks up any prior declaration in the
+  enclosing (or nested inline/using-declared, or pattern-captured unnamed)
+  namespace without consulting the point-of-instantiation scope, diagnoses
+  parameter-list or default mismatches (denying friendship and keeping the
+  target's chain clean; `check_friend_class_head` also checks default-argument
+  redefinition on qualified friends), links matching redeclarations with
+  inherited/merged defaults, or declares a hidden (`FriendKind::Undeclared`)
+  template invisible to ordinary lookup until declared outside. `Ast::prev`
+  now follows a template's pattern redeclaration chain like `Ast::first` and
+  `Ast::latest`, so `-fdump-ast=ids` prints `prev=#d...` on template
+  redeclarations and `Ast::first` of the instantiated unqualified friend
+  matches the qualified spelling `friend struct N::Y`. `Cg::units_with_own_inits`
+  now tracks visited contexts and template entities so self- or
+  mutually-befriended class templates (such as `std::shared_ptr` in `import
+  std;`) do not cycle during module-initializer scanning. Verified through
+  PCH snapshots and BMI declaration images with no format version bump
+  (`FORMAT_VERSION` 205, `IMAGE_VERSION` 113).
 - Unqualified friend class templates conflicting with a using-declaration
   target in the innermost enclosing namespace (`using M::X; struct S {
   template<class U> friend struct X; };`, `[temp.friend]/1`,

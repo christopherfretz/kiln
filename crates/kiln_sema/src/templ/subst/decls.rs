@@ -6,13 +6,13 @@
 
 use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{
-    ConstexprKind, DeclFlags, DeclKind, EnumData, FieldData, FnStorage, FriendTarget, ParamData,
-    TlsKind, VarStorage,
+    ConstexprKind, DeclFlags, DeclKind, EnumData, FieldData, FnStorage, FriendKind, FriendTarget,
+    ParamData, TagKind, TlsKind, VarStorage,
 };
 use kiln_ast::ids::TemplateParamListId;
 use kiln_ast::names::DeclNameKind;
 use kiln_ast::types::{TagKeyword, TemplateArg, TypeFlags, TypeView};
-use kiln_ast::{AttrId, DeclId, QualType};
+use kiln_ast::{AttrId, DeclHead, DeclId, QualType};
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
@@ -2141,8 +2141,8 @@ impl Substituter<'_, '_, '_> {
         let n = *self.sema.ast.decls.get(t);
         let name = n.name().as_ident().ok_or(SubstFail)?;
         let kw = match self.sema.ast.decls.record(t).map(|r| r.tag) {
-            Some(kiln_ast::decl::TagKind::Class) => TagKeyword::Class,
-            Some(kiln_ast::decl::TagKind::Union) => TagKeyword::Union,
+            Some(TagKind::Class) => TagKeyword::Class,
+            Some(TagKind::Union) => TagKeyword::Union,
             _ => TagKeyword::Struct,
         };
         let x = self.sema.act_on_local_friend_tag(kw, name, loc, n.loc()).ok_or(SubstFail)?;
@@ -2382,11 +2382,11 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
-    /// Instantiates a `Friend` targeting a `ClassTemplate`: a namespace-scope
-    /// template stays as written, while a member class template (qualified
-    /// `A<T>::B` or unqualified enclosing member `In`) resolves in the
-    /// instantiated enclosing class. Checks the friend's own head against the
-    /// target's and invalidates the friend on mismatch.
+    /// Instantiates a `Friend` targeting a `ClassTemplate`: an unqualified
+    /// namespace-scope friend class template is instantiated as a substituted
+    /// redeclaration whose lexical context is the specialization (WP-3781),
+    /// while a qualified or enclosing-member friend resolves to the target
+    /// template and checks its written head against the target's.
     fn friend_class_template(
         &mut self,
         t: DeclId,
@@ -2401,6 +2401,12 @@ impl Substituter<'_, '_, '_> {
             .get(t)
             .ctx()
             .is_some_and(|c| self.sema.kind_of(c) == DeclKind::CXXRecord);
+        if !in_class
+            && row.is_none()
+            && self.sema.ast.decls.get(t).misc().friend() != FriendKind::None
+        {
+            return self.instantiate_unqual_friend_class_template(t, record, loc);
+        }
         let t = if in_class { self.find_instantiated_decl(t, loc)? } else { t };
         let written_head = row
             .filter(|r| r.kind == kiln_ast::friend_form::FriendFormKind::Class)
@@ -2409,6 +2415,155 @@ impl Substituter<'_, '_, '_> {
         let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(t));
         if ok {
             let first = self.sema.ast.first(t);
+            self.sema.push_friend(first);
+        } else {
+            self.sema.invalidate(fd);
+        }
+        Ok(Some(fd))
+    }
+
+    /// Looks up an existing class template named `name` in `ns` (including
+    /// hidden friend templates, inline namespaces of `ns`, and using-declarators
+    /// in `ns` naming a class template in any namespace — never using the
+    /// point-of-instantiation scope), returning
+    /// `(found_template, target_namespace)`. A prior template found at the
+    /// pattern's definition in an enclosed unnamed namespace already set
+    /// `pat_rec`'s semantic context to that namespace, so `lookup_local(ns, …)`
+    /// finds it directly without consulting the current scope.
+    fn find_prev_friend_class_template(
+        &self,
+        ns: DeclId,
+        name: kiln_ast::names::DeclName,
+    ) -> (Option<DeclId>, DeclId) {
+        let local_raw: Vec<DeclId> = self.sema.ast.lookup_local(ns, name).iter().collect();
+        if let Some(d) = local_raw
+            .iter()
+            .copied()
+            .rev()
+            .find(|&d| self.sema.kind_of(d) == DeclKind::ClassTemplate)
+        {
+            let target_ns = self
+                .sema
+                .ast
+                .decls
+                .get(d)
+                .ctx()
+                .map(|c| self.sema.ast.redecl_context(c))
+                .filter(|&c| {
+                    self.sema.kind_of(c) == DeclKind::Namespace
+                        && self.sema.ast.first(c) != self.sema.ast.first(ns)
+                })
+                .unwrap_or(ns);
+            return (Some(d), target_ns);
+        }
+        if let Some((d, c)) = local_raw
+            .iter()
+            .copied()
+            .filter(|&d| self.sema.kind_of(d) == DeclKind::UsingShadow)
+            .find_map(|s| {
+                let d = self.sema.ast.strip_shadow(s);
+                let c = self.sema.ast.redecl_context(self.sema.ast.decls.get(d).ctx()?);
+                (self.sema.kind_of(d) == DeclKind::ClassTemplate
+                    && self.sema.kind_of(c) == DeclKind::Namespace)
+                    .then_some((d, c))
+            })
+        {
+            return (Some(d), c);
+        }
+        (None, ns)
+    }
+
+    /// [temp.friend]/1, [temp.over.link]/6, [namespace.memdef]/3 (WP-3781):
+    /// instantiates an unqualified namespace-scope friend class template `t`
+    /// into class specialization `record`. Substitutes the template parameter
+    /// list, looks up any previous class template declaration in the innermost
+    /// enclosing namespace (or a nested unnamed/inline namespace), checks
+    /// parameter-list equivalence and default arguments, and builds a new
+    /// `ClassTemplateDecl` redeclaration whose lexical context is `record` and
+    /// semantic context is that namespace (clang
+    /// `TemplateDeclInstantiator::VisitClassTemplateDecl`).
+    fn instantiate_unqual_friend_class_template(
+        &mut self,
+        t: DeclId,
+        record: DeclId,
+        loc: Loc,
+    ) -> SubstResult<Option<DeclId>> {
+        let info = *self.sema.ast.template_info(t).ok_or(SubstFail)?;
+        let pat_rec = info.pattern.ok_or(SubstFail)?;
+        let pat_node = *self.sema.ast.decls.get(pat_rec);
+        let name = pat_node.name();
+        let nloc = pat_node.loc();
+        let tag_kind = self.sema.ast.decls.record(pat_rec).map_or(TagKind::Struct, |r| r.tag);
+        let ns = pat_node.ctx().unwrap_or(self.sema.ast.tu);
+
+        let list = self.friend_head(info.params)?;
+        let depth = self.sema.ast.templates.param_list(list).depth;
+        let (prev_tmpl, ns) =
+            if depth == 0 { self.find_prev_friend_class_template(ns, name) } else { (None, ns) };
+
+        let (prev_pat, prev_t, old, heads_match) = if let Some(pt) = prev_tmpl {
+            let prev_pat = self.sema.pattern_of(pt).map(|p| self.sema.ast.latest(p));
+            let prev_t = prev_pat.and_then(|p| self.sema.ast.described_template(p)).unwrap_or(pt);
+            let old = self
+                .sema
+                .head_comparable_decl(prev_t)
+                .and_then(|d| self.sema.ast.template_info(d))
+                .map(|i| i.params);
+            let ok = old.is_none_or(|old| self.sema.check_template_heads_match(list, old));
+            if ok {
+                self.sema.check_template_param_list(DeclKind::ClassTemplate, list, Some(prev_t));
+            }
+            (prev_pat, Some(prev_t), old, ok)
+        } else {
+            (None, None, None, true)
+        };
+
+        let friend_kind = if !heads_match {
+            // Keep mismatched recovery declarations out of `ns`'s lookup table
+            // and out of `prev_t`'s redeclaration chain.
+            FriendKind::Declared
+        } else if let Some(p) = prev_pat {
+            if self.sema.visible_to_ordinary(ns, name, p) {
+                FriendKind::Declared
+            } else {
+                FriendKind::Undeclared
+            }
+        } else {
+            FriendKind::Undeclared
+        };
+
+        // Declare the friend template and its `FriendDecl` inside the friend's
+        // template-head depth, matching the parser (and BMI image validation).
+        self.sema.ast.templates.dependent_depth += 1;
+        let mut h = DeclHead::new(ns, name, nloc);
+        h.lexical = Some(record);
+        h.misc = h.misc.with_friend(friend_kind);
+        self.sema.mark_pattern_next();
+        let d_inst =
+            self.sema.builder().record(h, tag_kind, if heads_match { prev_pat } else { None });
+        if !heads_match {
+            self.sema.invalidate(d_inst);
+        }
+        let t_inst = self.sema.builder().template_decl(
+            DeclKind::ClassTemplate,
+            d_inst,
+            list,
+            if heads_match { prev_t } else { None },
+        );
+        self.member_link(d_inst, pat_rec);
+        if !heads_match {
+            self.sema.invalidate(t_inst);
+        } else if prev_t.is_some() {
+            self.sema.merge_template_defaults(t_inst);
+            if let Some(old) = old {
+                self.sema.record_inherited_defaults(list, old);
+            }
+        }
+        let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(t_inst));
+        self.sema.ast.templates.dependent_depth -= 1;
+
+        if heads_match {
+            let first = self.sema.ast.first(t_inst);
             self.sema.push_friend(first);
         } else {
             self.sema.invalidate(fd);
@@ -2466,7 +2621,11 @@ impl Substituter<'_, '_, '_> {
             self.sema.note_scratch_head(list);
         }
         if let Some(list) = list.filter(|_| st.errors == 0) {
-            return self.sema.check_template_heads_match(list, old);
+            let ok = self.sema.check_template_heads_match(list, old);
+            if ok {
+                self.sema.check_template_param_list(DeclKind::ClassTemplate, list, Some(prev));
+            }
+            return ok;
         }
         true
     }
@@ -2545,6 +2704,9 @@ impl Substituter<'_, '_, '_> {
             }
         }
         let requires = l.requires.map(|r| self.constraint_expr(r)).transpose()?;
+        if requires == l.requires {
+            return Ok(sub);
+        }
         Ok(self.sema.builder().template_param_list(
             l.template_loc,
             l.l_angle,
