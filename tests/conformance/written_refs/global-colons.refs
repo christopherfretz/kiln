@@ -44,3 +44,6 @@ a' -> a@12:11 q=::43:13 in=spaced@41:5
 44:4-44:5  nns  'S' -> a::S@14:8 q=43:15 in=spaced@41:5
 44:7-44:12  expr  'count' -> a::S::count@15:14 q=44:4 in=spaced@41:5
 45:2-45:5  expr  'top' -> top@28:5 q=::44:15 in=spaced@41:5
+token-less  17:46  builtin-conversion -> (builtin) how=builtin
+token-less  25:28  builtin-conversion -> (builtin) how=builtin
+token-less  39:39  builtin-conversion -> (builtin) how=builtin

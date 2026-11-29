@@ -15,3 +15,4 @@
 24:22-24:23  expr  'p' -> p@23:5 in=use_p@24:5 adl-ns=n@14:11 adl-cls=n::S@15:8
 24:24-24:25  nns  'n' -> n@14:11 in=use_p@24:5
 24:27-24:28  type  'S' -> n::S@15:8 q=24:24 in=use_p@24:5
+token-less  24:32  builtin-conversion -> (builtin) how=builtin

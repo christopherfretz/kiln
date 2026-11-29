@@ -35,7 +35,8 @@ use kiln_ast::types::TemplateArg;
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, FoundDecl, FoundSetId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP,
     RefLookup, RefQualifier, RefRole, RootSlot, RootTag, SpecRef, SubstKind, SubstOutcome,
-    SubstRef, Unrecorded, WrittenRef, WrittenRefId,
+    SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, Unrecorded, WrittenRef,
+    WrittenRefId,
 };
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
 use kiln_source::fx::FxHashMap;
@@ -60,6 +61,7 @@ const GROUP_BYTES: usize = 1 + 2 * 4;
 /// keyed row.
 const KEY_BYTES: usize = 2 + 4 + 4 + 4 + 1 + 4 + 4;
 const KEY_ROW_BYTES: usize = 6 * 4 + 2;
+const TOKEN_LESS_BYTES: usize = 1 + 8 * 4 + 3;
 
 /// One entry: `lo, hi, entity, found, enclosing, qualifier, udir, adl`
 /// (declaration words, the qualifier an earlier entry's index,
@@ -138,6 +140,20 @@ pub(super) struct RefsRec {
     key_rows: Vec<KeyRowRec>,
     /// The keys left out and their rows.
     keys_left_out: [u32; 2],
+    /// Token-less selections (spec/ast.md §18.15, WP-3706).
+    token_less: Vec<TokenLessRec>,
+}
+
+/// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
+/// 3 = Decl), `words = [cause, loc, spec, entity, found, udir, adl, index]`,
+/// `role`, `how`, `flags`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct TokenLessRec {
+    cause_kind: u8,
+    words: [u32; 8],
+    role: u8,
+    how: u8,
+    flags: u8,
 }
 
 /// One substitution key (spec/ast.md §18.14.1): kind, outcome, the
@@ -335,7 +351,75 @@ impl Writer<'_, '_, '_> {
             }
         }
         self.ref_keys(&map, &mut memo, &mut out);
+        self.ref_token_less(&mut memo, &mut out)?;
         self.img.refs = Refs::Table(Box::new(out));
+        Ok(())
+    }
+
+    /// The token-less selections (spec/ast.md §18.15): entries in the
+    /// preamble are skipped (replayed by the importer); a non-inline body's
+    /// uncarried cause maps to `cause_kind = 0` (`None`) while keeping `loc`.
+    fn ref_token_less(&self, memo: &mut FxHashMap<AdlSetId, u32>, out: &mut RefsRec) -> W<()> {
+        const UNCARRIED: &str = "a token-less selection of a declaration the image does not carry";
+        let t = &self.s.ast.written_refs;
+        for r in t.token_less_selections() {
+            if self.ref_in_preamble(r.loc) {
+                continue;
+            }
+            let spec = match r.spec {
+                Some(s) => match self.ref_word(s) {
+                    Some(w) => w,
+                    None => continue,
+                },
+                None => NONE,
+            };
+            let entity = match self.ref_opt(r.entity) {
+                Some(w) => w,
+                None if r.spec.is_some() => continue,
+                None => return Err(UNCARRIED),
+            };
+            let found = match self.ref_opt(r.found) {
+                Some(w) => w,
+                None if r.spec.is_some() => continue,
+                None => return Err(UNCARRIED),
+            };
+            let udir = match self.ref_opt(r.udir) {
+                Some(w) => w,
+                None if r.spec.is_some() => continue,
+                None => return Err(UNCARRIED),
+            };
+            let adl = match r.adl {
+                Some(s) => match self.ref_set(s, memo, out) {
+                    Some(w) => w,
+                    None if r.spec.is_some() => continue,
+                    None => return Err(UNCARRIED),
+                },
+                None => NONE,
+            };
+            let (cause_kind, cause_word) = match r.cause {
+                TokenLessCause::None => (0u8, NONE),
+                TokenLessCause::Expr(e) => match self.expr_word(e) {
+                    Ok(w) => (1u8, w),
+                    Err(_) => (0u8, NONE),
+                },
+                TokenLessCause::Stmt(s) => match self.stmt_word(s) {
+                    Ok(w) => (2u8, w),
+                    Err(_) => (0u8, NONE),
+                },
+                TokenLessCause::Decl(d) => match self.ref_word(d) {
+                    Some(w) => (3u8, w),
+                    None => (0u8, NONE),
+                },
+            };
+            let loc = self.ref_loc(r.loc)?;
+            out.token_less.push(TokenLessRec {
+                cause_kind,
+                words: [cause_word, loc, spec, entity, found, udir, adl, r.index],
+                role: r.role as u8,
+                how: r.how as u8,
+                flags: r.flags,
+            });
+        }
         Ok(())
     }
 
@@ -625,10 +709,25 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
         }
     }
     encode_keys(&mut b, t);
+    encode_token_less(&mut b, &t.token_less);
     // A recorded table is never empty (its six counts): the length
     // tells it from the table off.
     w.len(b.0.len());
     w.0.extend_from_slice(&b.0);
+}
+
+/// The section's token-less selection rows (spec/ast.md §18.15).
+fn encode_token_less(b: &mut Wr, rows: &[TokenLessRec]) {
+    b.len(rows.len());
+    for r in rows {
+        b.u8(r.cause_kind);
+        for &x in &r.words {
+            b.u32(x);
+        }
+        b.u8(r.role);
+        b.u8(r.how);
+        b.u8(r.flags);
+    }
 }
 
 /// The section's substitution keys and their rows (spec/ast.md §18.14).
@@ -753,6 +852,20 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
         t.groups.push(g);
     }
     decode_keys(&mut r, &mut t)?;
+    for _ in 0..r.count(TOKEN_LESS_BYTES)? {
+        let cause_kind = r.u8()?;
+        let mut words = [0; 8];
+        for x in &mut words {
+            *x = r.u32()?;
+        }
+        t.token_less.push(TokenLessRec {
+            cause_kind,
+            words,
+            role: r.u8()?,
+            how: r.u8()?,
+            flags: r.u8()?,
+        });
+    }
     if !r.0.is_empty() {
         return bad("trailing bytes in the written references");
     }
@@ -878,6 +991,25 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             .filter(|e| e.flags & REF_GROUP != 0)
             .all(|e| t.groups.iter().any(|g| g[0] == e.words[4]));
     let ok_keys = keys_ok(img, t, qref_ok, &word_ok);
+    let nstmts = img.bodies.stmts.len() as u32;
+    let ok_token_less = t.token_less.iter().all(|r| {
+        let [cause, _, spec, entity, found, udir, adl, _] = r.words;
+        let cause_ok = match r.cause_kind {
+            0 => cause == NONE,
+            1 => cause < nx,
+            2 => cause < nstmts,
+            3 => word_ok(cause),
+            _ => false,
+        };
+        cause_ok
+            && d_ok(spec)
+            && d_ok(entity)
+            && d_ok(found)
+            && d_ok(udir)
+            && (adl == NONE || adl < ns)
+            && TokenLessRole::from_u8(r.role).is_some()
+            && RefLookup::from_u8(r.how).is_some()
+    });
     if ok_sets
         && ok_entries
         && ok_specs
@@ -887,6 +1019,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_found
         && ok_groups
         && ok_keys
+        && ok_token_less
     {
         Ok(())
     } else {
@@ -990,6 +1123,11 @@ pub(super) fn refs_offsets(img: &Image, offs: &mut Vec<u32>) {
     }
     for l in &t.leads {
         offs.extend(l[1..].iter().copied().filter(|&o| o != NONE));
+    }
+    for r in &t.token_less {
+        if r.words[1] != NONE {
+            offs.push(r.words[1]);
+        }
     }
 }
 
@@ -1098,6 +1236,45 @@ impl Sema<'_, '_> {
         self.image_found(t, &pushed, &dec);
         self.image_groups(t, &dec);
         self.image_keys(img, tys, cx, t, &pushed, (&dec, &set));
+        self.image_token_less(cx, t, &loc, (&dec, &set));
+    }
+
+    /// The unit's token-less selections (spec/ast.md §18.15).
+    fn image_token_less(
+        &mut self,
+        cx: &RefsCtx<'_>,
+        t: &RefsRec,
+        loc: &dyn Fn(u32) -> Loc,
+        (dec, set): RefMaps<'_>,
+    ) {
+        for r in &t.token_less {
+            let [cause_word, l, spec, entity, found, udir, adl, index] = r.words;
+            let cause = match r.cause_kind {
+                1 => TokenLessCause::Expr(cx.built.expr(cause_word)),
+                2 => TokenLessCause::Stmt(cx.built.stmt(cause_word)),
+                3 => match dec(cause_word) {
+                    Some(d) => TokenLessCause::Decl(d),
+                    None => TokenLessCause::None,
+                },
+                _ => TokenLessCause::None,
+            };
+            let adl = if adl == NONE { None } else { set(adl) };
+            let adl = adl.map(|a| self.ast.written_refs.intern_adl(a));
+            let Some(role) = TokenLessRole::from_u8(r.role) else { continue };
+            let _ = self.ast.written_refs.push_token_less(TokenLessSelection {
+                cause,
+                loc: loc(l),
+                spec: dec(spec).map(|d| self.ast.first(d)),
+                entity: dec(entity).map(|d| self.ast.first(d)),
+                found: dec(found).map(|d| self.ast.first(d)),
+                udir: dec(udir),
+                adl,
+                index,
+                role,
+                how: RefLookup::from_u8(r.how).unwrap_or_default(),
+                flags: r.flags,
+            });
+        }
     }
 
     /// The unit's per-specialization rows (spec/ast.md §18.9).
@@ -1428,6 +1605,7 @@ mod tests {
                 KeyRowRec { words: [1, NONE, NONE, NONE, NONE, NONE], flags: 1, how: 0 },
             ],
             keys_left_out: [1, 3],
+            token_less: Vec::new(),
         }));
         img
     }
@@ -1563,5 +1741,61 @@ mod tests {
         let mut bytes = encode(&with_table());
         bytes.truncate(bytes.len() - 1);
         assert!(decode_with(&bytes, false).is_err());
+    }
+
+    #[test]
+    fn token_less_round_trip_and_validation() {
+        type Mutator = fn(&mut TokenLessRec);
+        let mut img = sample();
+        img.refs = Refs::Table(Box::new(RefsRec {
+            sets: vec![(1, 0, vec![LEX_TU])],
+            token_less: vec![
+                TokenLessRec {
+                    cause_kind: 3,
+                    words: [0, 0, NONE, 1, NONE, NONE, 0, 2],
+                    role: TokenLessRole::Get as u8,
+                    how: RefLookup::Adl as u8,
+                    flags: 0,
+                },
+                TokenLessRec {
+                    cause_kind: 0,
+                    words: [NONE, 0, NONE, NONE, NONE, NONE, NONE, 0],
+                    role: TokenLessRole::BuiltinConversion as u8,
+                    how: RefLookup::Builtin as u8,
+                    flags: 0,
+                },
+            ],
+            ..RefsRec::default()
+        }));
+        let bytes = encode(&img);
+        assert_eq!(decode(&bytes).as_ref(), Ok(&img));
+        assert!(decode_with(&bytes, false).is_ok());
+
+        // Validation catches bad cause_kind, bad expr/stmt/decl cause, bad role, bad adl.
+        let bad_cases: [(&str, Mutator); 6] = [
+            ("unknown cause kind", |r| r.cause_kind = 9),
+            ("none cause with non-NONE word", |r| {
+                r.cause_kind = 0;
+                r.words[0] = 0;
+            }),
+            ("expr cause past bodies", |r| {
+                r.cause_kind = 1;
+                r.words[0] = 9999;
+            }),
+            ("stmt cause past bodies", |r| {
+                r.cause_kind = 2;
+                r.words[0] = 9999;
+            }),
+            ("unknown role", |r| r.role = 250),
+            ("adl set past sets", |r| r.words[6] = 5),
+        ];
+        for (what, mutate) in bad_cases {
+            let mut bad = img.clone();
+            if let Refs::Table(t) = &mut bad.refs {
+                mutate(&mut t.token_less[0]);
+            }
+            assert!(decode(&encode(&bad)).is_err(), "{what}");
+            assert!(decode_with(&encode(&bad), false).is_ok(), "{what}");
+        }
     }
 }

@@ -883,6 +883,9 @@ pub(crate) mod bi {
     /// sub flag of `FP_MATH`: the operation's second result (`frexp`'s
     /// exponent, `modf`'s integral part, `remquo`'s quotient bits).
     pub const SECOND: u32 = 1 << 9;
+    /// sub flag of `FP_MATH`: built in an environment-dependent FP scope
+    /// (WP-3742: declined in non-manifest folds).
+    pub const FP_ENV: u32 = 1 << 10;
     /// `FP_MATH` operations: rounding to an integral value of the same
     /// type.
     pub const CEIL: u32 = 0;

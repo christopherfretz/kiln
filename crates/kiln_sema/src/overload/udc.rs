@@ -127,7 +127,12 @@ impl Sema<'_, '_> {
                     // materialization.
                     match self.construct_class(referee, &[e], InitStyle::Copy, site) {
                         Some(c) if self.is_err_expr(c) => c,
-                        Some(c) => self.maybe_bind_temporary(c),
+                        Some(c) => {
+                            if self.records_written_refs() {
+                                self.note_token_less_converting_ctor(c, c);
+                            }
+                            self.maybe_bind_temporary(c)
+                        }
                         None => return Err(no_conversion(self, e, to)),
                     }
                 } else {
@@ -239,14 +244,18 @@ impl Sema<'_, '_> {
             return Ok(call);
         }
         let n = *self.ast.exprs.get(call);
-        Ok(conv::raw_cast(
+        let cast = conv::raw_cast(
             self,
             CastKind::UserDefinedConversion,
             call,
             n.ty(),
             n.value_category(),
             None,
-        ))
+        );
+        if self.records_written_refs() {
+            self.note_token_less_conv_fn(cast, f, found);
+        }
+        Ok(cast)
     }
 
     /// The declared result type of conversion function `f` (`T` of

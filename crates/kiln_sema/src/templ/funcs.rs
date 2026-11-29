@@ -308,6 +308,12 @@ impl Sema<'_, '_> {
         let trapped = self.sfinae_errors();
         let access = self.friend_template_access_ctx(spec);
         let first = self.ast.decls.len();
+        // The names its explicit-specifier resolves are the specialization's
+        // (spec/ast.md §18.9.2), though the SFINAE frame says the template.
+        let depth = self.inst.stack.len() as u32;
+        let wkey = self
+            .records_written_refs()
+            .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let mut sub = Substituter::new(s, &margs);
@@ -315,6 +321,9 @@ impl Sema<'_, '_> {
             sub.map_contexts(&pairs);
             sub.function_spec_explicit(pattern, spec)
         });
+        if let Some(prev) = wkey {
+            self.ast.written_refs.set_spec_key(prev);
+        }
         let captured = self.sfinae_errors() > trapped;
         if r.is_err() || captured {
             self.invalidate_as(spec, SubstFailedKind::ExplicitSpecifier);
@@ -673,6 +682,7 @@ impl Sema<'_, '_> {
         let _ = spec_head;
         if let Some((ext, template_loc)) = inst {
             let inst_loc = ext.unwrap_or(template_loc);
+            self.record_fn_inst_written_args(m.spec, d, name_loc);
             if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
                 self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, d.qualifier_nns);
                 return Ok(None);
@@ -1202,6 +1212,30 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Appends `(loc, w)` for an explicit instantiation of function template
+    /// specialization `spec` that wrote `<...>`, seeding any earlier explicit
+    /// specialization redeclarations' written arguments in source order on
+    /// first insertion (spec/ast.md §8.3, WP-3766).
+    fn record_fn_inst_written_args(&mut self, spec: DeclId, d: &Declarator, loc: Loc) {
+        let Some(sid) = &d.spec_id else { return };
+        let w = self.ast.types.arg_list(&sid.args);
+        let first = self.ast.first(spec);
+        if !self.ast.templates.has_spec_written_args_extra(first) {
+            let mut prior: Vec<(Loc, ArgListId)> = self
+                .ast
+                .redecls_of(first)
+                .filter_map(|r| {
+                    Some((self.ast.decls.get(r).loc(), self.ast.templates.args_as_written(r)?))
+                })
+                .collect();
+            prior.reverse();
+            for (ploc, pw) in prior {
+                self.ast.templates.push_spec_written_args(first, ploc, pw);
+            }
+        }
+        self.ast.templates.push_spec_written_args(first, loc, w);
+    }
+
     /// `[extern] template R f<args>(params);` for specialization `m.spec`
     /// ([temp.explicit]; §4.5): an explicit instantiation definition
     /// instantiates the definition (now or at the end of the translation
@@ -1226,7 +1260,7 @@ impl Sema<'_, '_> {
             ) => return,
             (SpecKind::ExplicitSpecialization, false) => {
                 // [temp.explicit]/8 (clang: no effect, a warning).
-                let def = self.ast.latest(s);
+                let def = self.skip_friend_redecls(self.ast.latest(s));
                 let note =
                     self.diag(DiagId::note_previous_template_specialization, self.loc_of(def));
                 let e = self
@@ -1340,7 +1374,7 @@ impl Sema<'_, '_> {
         let mut close = None;
         for &c in &cands {
             if self.kind_of(c).payload() != kiln_ast::decl::PayloadClass::Function
-                || self.ast.member_spec_info(c).is_none()
+                || self.ast.member_spec_info(self.ast.first(c)).is_none()
             {
                 continue;
             }
@@ -1465,7 +1499,7 @@ impl Sema<'_, '_> {
     ) -> DeclId {
         let same = |s: &mut Self, c: DeclId| {
             s.kind_of(c).payload() == kiln_ast::decl::PayloadClass::Function
-                && s.ast.member_spec_info(c).is_some()
+                && s.ast.member_spec_info(s.ast.first(c)).is_some()
                 && s.declared_fn_type(c).is_some_and(|p| s.ast.types.same_type(p, ty))
         };
         let firsts = |s: &Self, c: DeclId| s.ast.first(c);
@@ -1607,6 +1641,10 @@ impl Sema<'_, '_> {
         if let Some(sid) = &d.spec_id {
             let w = self.ast.types.arg_list(&sid.args);
             self.ast.templates.set_args_as_written(f, w, false);
+            let first = self.ast.first(f);
+            if self.ast.templates.has_spec_written_args_extra(first) {
+                self.ast.templates.push_spec_written_args(first, name_loc, w);
+            }
         }
         // Its namespace definition is the one it is written in or its
         // qualifier names, not its template's (clang's `DeclContext` of a
@@ -1813,7 +1851,7 @@ impl Sema<'_, '_> {
                 true,
             ) => return,
             (SpecKind::ExplicitSpecialization, false) => {
-                let def = self.ast.latest(m);
+                let def = self.skip_friend_redecls(self.ast.latest(m));
                 let note =
                     self.diag(DiagId::note_previous_template_specialization, self.loc_of(def));
                 let e = self

@@ -371,9 +371,11 @@ pub trait SemaBridge {
         false
     }
     /// `(size, align)` in bytes of a type the Oven has no value model
-    /// for (a vector type: spec/oven.md "Interface"), via `kiln_abi`, so
-    /// `sizeof`/`alignof` agree with layout. The default is unknown
-    /// (`(0, 1)`).
+    /// for (a vector type or an attributed typedef: spec/oven.md "Interface"),
+    /// via `kiln_abi`, so `sizeof`/`alignof` agree with layout. `_BitInt(N)`
+    /// derives its target size and alignment from `Ast::types().target()` when
+    /// this returns `(0, _)`, so bridges do not need to override it for
+    /// `_BitInt` scalars. The default is unknown (`(0, 1)`).
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32) {
         let _ = ty;
         (0, 1)
@@ -1100,6 +1102,13 @@ impl Oven {
     /// The call sites inlined so far (spec/oven.md "Inlining").
     pub fn inlined_sites(&self) -> usize {
         self.inl.len()
+    }
+
+    /// Whether the running evaluation evaluates FP operations in a constant
+    /// context (manifestly constant-evaluated, or a C static initializer:
+    /// clang `Info.InConstantContext`, WP-3742).
+    pub(crate) fn fp_in_const_ctx(&self) -> bool {
+        self.run.const_context || self.fold_c_static
     }
 
     /// Whether the running evaluation is plainly constant-evaluated

@@ -277,17 +277,30 @@ impl Sema<'_, '_> {
         self.ast.types.as_record(t).is_some() || self.ast.types.as_enum(t).is_some()
     }
 
+    /// True when operand `o` has a class or enumeration type, or a dependent
+    /// type that may instantiate to one (not a pointer, array, function, or
+    /// pointer to member): operator overload resolution ([over.match.oper]/1)
+    /// may run on it in some specialization.
+    pub(crate) fn could_overload_operand(&self, o: ExprId) -> bool {
+        self.overloadable_operand(o) || self.is_dependent_overloadable(self.ety(o))
+    }
+
     /// [temp.dep.candidate], [over.match.oper]/3.2: the dependent
-    /// operator expression `e` (operator `op`) keeps the non-member
-    /// operator functions unqualified lookup finds here, at the
+    /// operator expression `e` (operator `op`, `operands`) keeps the
+    /// non-member operator functions unqualified lookup finds here, at the
     /// definition; its instantiation adds argument-dependent lookup only.
+    /// Nothing is recorded when no operand can instantiate to a class or
+    /// enumeration type ([over.match.oper]/1: overload resolution never runs).
     /// The set is the `Ast`'s (`templates.oper_lookups`, interned by
     /// content; spec/ast.md §8.5, WP-2021), so it outlives sema and a
     /// module image carries it. A dependent expression rebuilt by a
     /// substitution keeps the set of the one it was rebuilt from.
-    pub(crate) fn note_dependent_oper(&mut self, e: ExprId, op: Option<OO>) {
+    pub(crate) fn note_dependent_oper(&mut self, e: ExprId, op: Option<OO>, operands: &[ExprId]) {
         let rebuilt = self.oper_override.take();
         let Some(op) = op.filter(|&o| has_nonmember_candidates(o)) else { return };
+        if !operands.iter().any(|&o| self.could_overload_operand(o)) {
+            return;
+        }
         let set = match rebuilt {
             Some((OperCands::Set(id), _)) => id,
             Some((c, _)) => {

@@ -28,3 +28,16 @@
 64:12-64:15  type  'Two' -> Two@53:8 in=coro@63:6
 64:3-64:11  operator  'co_await' -> (unresolved) in=coro@63:6
 65:12-65:26  expr  'undeclared_ptr' -> (unresolved) in=coro@63:6
+token-less  26:43  builtin-conversion -> (builtin) how=builtin
+token-less  63:6  builtin-conversion -> (builtin) how=builtin
+token-less  63:6  operator-new -> operator new@? how=qualified
+token-less  63:6  operator-delete -> operator delete@? how=qualified
+token-less  63:6  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@32:8
+token-less  63:6  await-ready -> Ready::await_ready@33:8 how=member
+token-less  63:6  await-suspend -> Ready::await_suspend@34:8 how=member
+token-less  63:6  await-resume -> Ready::await_resume@35:8 how=member
+token-less  63:6  promise-get-return-object -> task::promise_type::get_return_object@39:10 how=member
+token-less  63:6  promise-initial-suspend -> task::promise_type::initial_suspend@40:11 how=member
+token-less  63:6  promise-final-suspend -> task::promise_type::final_suspend@41:11 how=member
+token-less  63:6  promise-return-void -> task::promise_type::return_void@42:10 how=member
+token-less  63:6  promise-unhandled-exception -> task::promise_type::unhandled_exception@43:10 how=member

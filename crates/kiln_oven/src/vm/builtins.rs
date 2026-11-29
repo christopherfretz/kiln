@@ -580,7 +580,15 @@ impl Oven {
                     },
                 })
             }
-            bi::FP_MATH => fp_math(sub, a, b, c, t1).ok_or(Fault::Invalid),
+            bi::FP_MATH => {
+                if sub & bi::FP_ENV != 0 {
+                    if !self.fp_in_const_ctx() {
+                        return Err(Fault::Invalid);
+                    }
+                    self.run.impure += 1;
+                }
+                fp_math(sub, a, b, c, t1).ok_or(Fault::Invalid)
+            }
             bi::STRLEN => self.bi_strlen(a as u64, OTy(t1)).map(u128::from),
             k @ (bi::MEMCMP | bi::MEMCHR) => {
                 let n = if sub & bi::UNBOUNDED != 0 { u64::MAX } else { c as u64 };

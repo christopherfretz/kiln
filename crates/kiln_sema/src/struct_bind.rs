@@ -26,8 +26,8 @@ use crate::templ::stack::FrameKind;
 enum TupleLike {
     /// `std::tuple_size<E>` is not a complete class with a `value`.
     No,
-    /// `std::tuple_size<E>::value`.
-    Yes(u64),
+    /// `std::tuple_size<E>::value` and the specialization class declaration.
+    Yes(u64, DeclId),
     /// Committed to the tuple interpretation, but `value` is unusable
     /// (diagnosed).
     Error,
@@ -537,7 +537,9 @@ impl Sema<'_, '_> {
         } else {
             match self.tuple_like(loc, dty) {
                 TupleLike::Error => false,
-                TupleLike::Yes(n) => self.decompose_tuple(v, vty, dty, n, &bindings),
+                TupleLike::Yes(n, ts_class) => {
+                    self.decompose_tuple(v, vty, dty, n, ts_class, &bindings)
+                }
                 TupleLike::No => match self.ast.types.as_record(dty) {
                     Some(r) if !self.is_union(r) => self.decompose_members(v, dty, r, &bindings),
                     r => {
@@ -663,6 +665,9 @@ impl Sema<'_, '_> {
             self.ast.decls.set_ty(b, elem);
             let _ = self.ast.decls.set_binding(b, sub, None);
         }
+        if self.records_written_refs() {
+            self.note_token_less_struct_bind_builtin(v, bindings.len());
+        }
         true
     }
 
@@ -704,6 +709,9 @@ impl Sema<'_, '_> {
             let e = self.act_on_full_expr(e);
             self.ast.decls.set_ty(b, et);
             let _ = self.ast.decls.set_binding(b, e, None);
+        }
+        if self.records_written_refs() {
+            self.note_token_less_struct_bind_builtin(v, bindings.len());
         }
         true
     }
@@ -776,7 +784,7 @@ impl Sema<'_, '_> {
             }
         };
         if let Some(n) = n.and_then(|n| u64::try_from(n).ok()) {
-            return TupleLike::Yes(n);
+            return TupleLike::Yes(n, c);
         }
         let mut msg =
             self.diag(DiagId::sema_decomp_decl_tuple_size_not_constant, loc).arg(self.ty_str(dty));
@@ -797,8 +805,14 @@ impl Sema<'_, '_> {
         TemplateArg::value(canon, v)
     }
 
-    /// `std::tuple_element<i, E>::type` (clang `getTupleLikeElementType`).
-    fn tuple_element_type(&mut self, loc: Loc, i: u64, dty: QualType) -> Option<QualType> {
+    /// `std::tuple_element<i, E>::type` (clang `getTupleLikeElementType`),
+    /// together with the `std::tuple_element<i, E>` specialization class.
+    fn tuple_element_type(
+        &mut self,
+        loc: Loc,
+        i: u64,
+        dty: QualType,
+    ) -> Option<(QualType, DeclId)> {
         // The index is an integer literal of type `std::size_t` converted
         // to the template parameter's type ([dcl.struct.bind]/4, a
         // template-argument; [temp.arg.nontype]/2), so `template<unsigned
@@ -826,10 +840,12 @@ impl Sema<'_, '_> {
             }
         }
         let mut qual = None;
+        let mut spec_class = None;
         let found = if converted {
             match self.std_trait_ty("tuple_element", &args, loc, true) {
                 Ok((c, nns)) => {
                     qual = Some(nns);
+                    spec_class = Some(c);
                     let ty = self.intern("type");
                     Some(self.lookup_in_class(c, ty, LookupKind::Ordinary))
                 }
@@ -856,7 +872,7 @@ impl Sema<'_, '_> {
             _ => self.tag_type(td),
         };
         // clang prints the member's scope: `std::tuple_element<0, T>::type`.
-        Some(self.ast.types.elaborated(TagKeyword::None, qual, named))
+        Some((self.ast.types.elaborated(TagKeyword::None, qual, named), spec_class?))
     }
 
     /// [dcl.struct.bind]/4: each binding refers to a variable of type
@@ -868,12 +884,16 @@ impl Sema<'_, '_> {
         vty: QualType,
         dty: QualType,
         n: u64,
+        ts_class: DeclId,
         bindings: &[DeclId],
     ) -> bool {
         let Some(bindings) = self.expand_binding_pack(v, dty, bindings, n) else { return false };
         if bindings.len() as u64 != n {
             self.wrong_number_of_bindings(v, dty, bindings.len(), n);
             return false;
+        }
+        if self.records_written_refs() {
+            self.note_token_less_tuple_size(v, ts_class);
         }
         if bindings.is_empty() {
             return true;
@@ -988,9 +1008,15 @@ impl Sema<'_, '_> {
         if self.is_err_expr(call) && !recoverable {
             return None;
         }
-        let t = self.tuple_element_type(loc, i as u64, dty)?;
+        let (t, te_class) = self.tuple_element_type(loc, i as u64, dty)?;
+        if self.records_written_refs() {
+            self.note_token_less_tuple_element(v, i as u32, te_class);
+        }
         if self.is_err_expr(call) {
             return Some(false);
+        }
+        if self.records_written_refs() {
+            self.note_token_less_struct_bind_get(v, i as u32, call, member_get, e, loc);
         }
         let is_lvalue = self.ast.exprs.get(call).value_category() == ValueCategory::LValue;
         let ref_ty = if is_lvalue {
@@ -1188,7 +1214,7 @@ impl Sema<'_, '_> {
         }
         match self.tuple_like(at, t) {
             TupleLike::Error => return None,
-            TupleLike::Yes(n) => return Some(n),
+            TupleLike::Yes(n, _) => return Some(n),
             TupleLike::No => {}
         }
         let r = self.ast.types.as_record(t).filter(|&r| !self.is_union(r))?;
@@ -1302,6 +1328,9 @@ impl Sema<'_, '_> {
         }
         if i != bindings.len() {
             return bad_count(self);
+        }
+        if self.records_written_refs() {
+            self.note_token_less_struct_bind_builtin(v, bindings.len());
         }
         true
     }

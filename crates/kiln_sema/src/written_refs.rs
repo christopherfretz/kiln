@@ -153,7 +153,13 @@ impl Sema<'_, '_> {
         if self.kind_of(t) != DeclKind::VarTemplate {
             return None;
         }
-        let found = self.ovl.ule_found.get(&x).and_then(|f| f.found.first().copied());
+        let found = self
+            .ovl
+            .ule_found
+            .get(&x)
+            .and_then(|f| f.found.first().copied())
+            .filter(|&f| f != *d)
+            .or_else(|| self.ast.unresolved_shadow(x, 0));
         let found = found.filter(|&f| f != t && self.kind_of(f) == DeclKind::UsingShadow);
         let found = found.or_else(|| (*d != t).then_some(*d));
         Some(Target::Decl(self.ast.first(t), found))
@@ -209,7 +215,17 @@ impl Sema<'_, '_> {
             ExprKind::UnresolvedLookupExpr => {
                 let decls = self.ast.unresolved_decls(x);
                 let extra = self.ovl.ule_found.get(&x);
-                let found = extra.map_or_else(|| decls.clone(), |f| f.found.clone());
+                let found: Vec<DeclId> = decls
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &d)| {
+                        extra
+                            .and_then(|f| f.found.get(i).copied())
+                            .filter(|&f| f != d)
+                            .or_else(|| self.ast.unresolved_shadow(x, i))
+                            .unwrap_or(d)
+                    })
+                    .collect();
                 let adl = if n.aux() != 0 { FOUND_ADL } else { 0 };
                 (decls, found, extra.and_then(|f| f.naming), adl)
             }

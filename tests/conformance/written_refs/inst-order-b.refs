@@ -17,3 +17,5 @@
 24:19-24:24  type  'Alpha' -> Alpha@8:8 in=a@24:7
 25:10-25:11  expr  'a' -> a@24:7 in=run@22:5
 25:14-25:15  expr  'b' -> b@23:7 in=run@22:5
+token-less  18:24  builtin-conversion -> (builtin) spec=measure<Beta>@17:24 how=builtin
+token-less  19:38  builtin-conversion -> (builtin) spec=measure<Beta>@17:24 how=builtin

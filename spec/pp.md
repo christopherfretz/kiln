@@ -881,7 +881,7 @@ pub enum Marker { Pragma{..}, PragmaMessage{..}, Ident{..}, FileChange(FileChang
 pub struct PpOptions { std, trigraphs, dollar_in_identifiers, keep_comments,
     keep_macro_comments, predefines: String, defines, undefines,
     max_include_depth /* 200 */, reproducible_time, timestamp,
-    pp_record /* off */ }
+    pp_record /* off */, pp_record_scope /* Full */ }
 ```
 
 `Token::span` is the expansion location. The spelling and the macro
@@ -1011,15 +1011,17 @@ retained by the `Preprocessor` and read after (or during) preprocessing.
 It is not a callback: `macro_expands` fires before an expansion's entry
 exists, and `#pragma pop_macro` and a restored prefix fire nothing.
 
-**Switch.** `PpOptions::pp_record` (default off), read by
-`Preprocessor::new`. `Preprocessor::record()` is then
-`Some(&PpRecord)`; otherwise `None`. Recording off costs one branch per
-site and changes nothing; on or off, the tokens, the diagnostics, the
-`-E` output and every `Loc` are the same (recording makes no
-source-manager entry and no buffer). The driver sets it for
-`-fkiln-pp-record` (record and drop: for measuring) and
-`-fkiln-dump-pp-record` (below). It is independent of every other
-option.
+**Switch.** `PpOptions::pp_record` (default off) and
+`PpOptions::pp_record_scope: PpRecordScope` (`Full` default, or
+`Structure`, WP-3729), read by `Preprocessor::new`.
+`Preprocessor::record()` is then `Some(&PpRecord)` (whose `scope()`
+reports which scope it holds); otherwise `None`. Recording off costs one
+branch per site and changes nothing; on (in either scope) or off, the
+tokens, the diagnostics, the `-E` output and every `Loc` are the same
+(recording makes no source-manager entry and no buffer). The driver sets
+it for `-fkiln-pp-record[=full|structure]` (record and drop: for
+measuring, or selecting scope) and `-fkiln-dump-pp-record` (below). It is
+independent of every other option.
 
 **Data.** Dense indices `DefIx` and `ExpIx` (`index()`), in the order the
 things happened:
@@ -1198,7 +1200,7 @@ they fill:
 |---|---|---|---|
 | `Entered { base }` | the file was entered | yes | `base`: byte 0 of the instance's range |
 | `SkippedOnce` | `#pragma once`, or an earlier `#import` of the file | yes | |
-| `SkippedGuard { def }` | the file's guard macro was defined | yes | `def`: its definition current at the directive (`Restored` if it was not seen made) |
+| `SkippedGuard { def }` | the file's guard macro was defined | yes | `def: Option<DefIx>`: `Some(d)` for its definition current at the directive (`Restored` if it was not seen made) in `Full` scope; `None` in `Structure` scope (WP-3729) |
 | `DepthLimit` | the directive hit the nesting limit (an error) | yes | |
 | `AfterDepthLimit` | the limit was hit earlier and the file was entered before: not entered again (clang's include-cycle cut) | yes | |
 | `NotFound` | no file (an error) | none | |
@@ -1555,6 +1557,114 @@ record's size (about 130 bytes per expansion) whether or not anyone
 records, for rows of a preprocessing the importer never does. A module
 preamble lexed before the image takes over is recorded as source.
 
+**Record scope (WP-3729).** A tooling client that only needs the file and
+conditional structure of a translation unit can set
+`PpOptions::pp_record_scope = PpRecordScope::Structure` (driver flag
+`-fkiln-pp-record=structure`, `FrontEndOptions::pp_record_scope`; the
+default is `PpRecordScope::Full`, matching bare `-fkiln-pp-record` and
+`-fkiln-pp-record=full`). `PpRecord::scope()` reports which scope the
+record holds.
+
+*Kept vs. unstored tables.* `Structure` scope keeps the file and
+conditional structure tables: `conds` (with stage-3 `enclosing` and
+on-demand `cond_at`), `incs` (with `name_exp() == None` and
+`IncOutcome::SkippedGuard { def: None }`), `inc_bases`, `onces`,
+`resources`, `main_file`, `skipped_inclusions` (WP-3728), and `images`
+(kept because `inclusion_of` needs `images` to answer
+`IncContext::Imported { image }` for locations in a declaration-image
+module's files; costs 0 bytes when no declaration image is imported). It
+does not store `defs`, `exps`, `args`, `arg_toks`, `params`, `entries`,
+`undefs`, `aliases`, `by_ptr`, or stage-3 made-token operands (`made`,
+`ops`), condition reads (`reads`, `cond_reads`), query rows (`queries`,
+`query_text`), and `push_macro`/`pop_macro` events (`stack`). Recording
+sites guard on `Full` scope before doing work (no `MacroDef` cloning,
+hash lookups, operand formatting, or vector pushes occur in `Structure`
+scope).
+
+*Queries over unstored tables.* Every query over an unstored table is safe
+(never panics) on a `Structure` record and returns the same answer as when
+nothing was recorded:
+
+| query | answer on a `Structure` record |
+|---|---|
+| `defs()` | `&[]` |
+| `def_of(def)` | `None` |
+| `exps()` | `&[]` |
+| `parent(e)` | `None` |
+| `flags(e)` | `ExpFlags::empty()` |
+| `args(e)` | empty iterator (`len() == 0`) |
+| `param_locs(d)` | `&[]` |
+| `param_uses(d, p)` | empty `Vec` |
+| `expansions_of(d)` | empty iterator |
+| `undefs()` | `&[]` |
+| `origin(sm, loc)` | `Origin::File(loc)` for file locations; `Origin::Made { exp: None, kind: MadeKind::Embed, .. }` for `#embed` locations; `Origin::Imported { image }` for macro locations in a declaration-image module's files (from kept `images`); `Origin::Unknown` for every other macro location |
+| `made(sm, loc)` | `Some(Made { kind: MadeKind::Embed, .. })` for `#embed` locations; `None` for every macro and file location |
+| `mades()`, `mades_of(e)` | empty iterator |
+| `made_text(sm, loc)`, `made_buffer(sm, loc)` | reads `SourceManager` only (unaffected, never panics) |
+| `reads(c)` | `&[]` |
+| `reads_partial(c)` | `false` |
+| `queries()` | empty iterator (`len() == 0`) |
+| `query(e)` | `None` |
+| `stack_events()` | `&[]` |
+| `push_of(i)` | `None` |
+| `Inclusion::name_exp()` | `None` |
+| `IncOutcome::SkippedGuard { def }` | `def == None` |
+
+(`def(d)` and `exp(e)` index into `defs()`/`exps()` like `cond(c)` and
+`inc(i)`, and have no valid index when those slices are empty.)
+
+*Dump.* With `-fkiln-pp-record=structure -fkiln-dump-pp-record` (in either
+order), `PpRecord::dump` / `dump_with` prints only the kept sections:
+`inc` (omitting `macro <exp>` and `guard <def>`), `skipped-inc`, `cond`
+(without `read`/`reads` lines), `once`, `image`, and the final
+`record complete` / `record incomplete: ...` line. With `-E`, no `tok`
+lines are emitted.
+
+*PCH snapshots and module images.* `PpRecord::scope` and
+`IncOutcome::SkippedGuard { def: Option<DefIx> }` are part of the PCH
+snapshot schema (`FORMAT_VERSION` 200); module declaration images do not
+carry `PpRecord` (`IMAGE_VERSION` unchanged at 108). Scope is excluded
+from PCH identity, like `pp_record`, and cross-scope restores behave as
+follows:
+
+- `Structure` PCH -> `Structure` consumer: `RecordCarry::Restored`,
+  complete, matching the same compile with `-include`.
+- `Full` PCH -> `Structure` consumer: `RecordCarry::Restored`; the
+  restored record is narrowed to `Structure` (macro and stage-3 tables
+  freed, `name_exp` and `SkippedGuard::def` cleared), complete, matching
+  the same compile with `-include -fkiln-pp-record=structure`.
+- `Structure` PCH -> `Full` consumer: the snapshot still restores the
+  prefix, the narrower `Structure` record is validated and discarded, the
+  consumer's fresh `Full` record is marked `RecordFlags::RESTORED`,
+  `snap_restore_record` returns `RecordCarry::NarrowerScope`, and `-v`
+  notes `restored without a full preprocessing record (the header was
+  built with -fkiln-pp-record=structure): the record of this compile is
+  incomplete`.
+- `Off` PCH -> `Structure` consumer: `RecordCarry::NotCarried`, marked
+  `RESTORED`, with the `-v` note.
+- `Structure` PCH -> `Off` consumer: `RecordCarry::Off` (record bytes
+  skipped).
+
+Header units imported from source or from `.pcm` module files stay
+complete in `Structure` scope (no `aliases` are stored and
+`apply_header_macros` does not set `IMPORTED`). Named modules imported
+from declaration images (`-fkiln-bmi-image`) record `images()` and set
+`IMPORTED` so `inclusion_of` still answers `IncContext::Imported`.
+
+*Measurements (WP-3729).* Harness build (`opt-level = 3`, median of 5) on
+`#include <bits/stdc++.h>` (`-std=c++2c`):
+
+| mode | `pp.record` bytes | `-fsyntax-only` time / peak RSS (delta vs off) | `-E` time / peak RSS (delta vs off) |
+|---|---|---|---|
+| off | — | 1,283.9 ms / 90.70 MiB (+0.00 MiB) | 146.3 ms / 31.00 MiB (+0.00 MiB) |
+| `Full` | 9,777,207 B (9.32 MiB, 38,780 exps) | 1,271.7 ms / 98.29 MiB (+7.58 MiB) | 150.9 ms / 38.72 MiB (+7.72 MiB) |
+| `Structure` | 3,366,407 B (3.21 MiB, 0 exps) | 1,271.8 ms / 93.50 MiB (+2.80 MiB) | 147.8 ms / 33.80 MiB (+2.80 MiB) |
+
+`Structure` cuts `PpRecord::bytes()` by 65.6% (-6.11 MiB) and reduces
+recording peak RSS overhead by ~63% (-4.79 MiB on `-fsyntax-only`,
+-4.92 MiB on `-E`). (No local LLVM source tree was available on the
+measurement host to measure `SemaExpr.cpp`.)
+
 **Cost.** Per expansion 24 bytes, per argument 8, per argument token 4,
 per definition 32 plus the retained `MacroDef`, per parameter 4, per
 `#undef` 24, and 8 per source-manager macro entry; per conditional
@@ -1631,12 +1741,18 @@ damaged record refused; WP-3728: `skipped_inclusions_pragma_once_shape`,
 `skipped_inclusions_kinds_and_nesting`,
 `skipped_inclusions_malformed_no_diags`,
 `skipped_inclusions_survive_snapshot`, and extended
-`e_identical_on_and_off`); `crates/kiln_driver/tests/pp_record_carry.rs`
+`e_identical_on_and_off`; WP-3729: `structure_scope_option_and_dump`,
+`structure_scope_unstored_queries_safe`,
+`structure_scope_snapshot_roundtrip_and_cross_scope`);
+`crates/kiln_driver/tests/pp_record_carry.rs`
 (a PCH built recording and the same compile without it give the same
 dump, skipped inclusions included, a PCH built without the record gives
 `restored` and the note, a header-unit import's expansions name the
 unit's definitions, a named module imported from its image answers
-`imported`); `crates/kiln_driver/tests/modules_bmi.rs`
+`imported`; WP-3729: `pch_snapshot_structure_scope_and_cross_scope`,
+`structure_scope_modules_and_header_unit`); `crates/kiln_driver/src/args.rs`
+(`pp_record_scope_flags`); `crates/kiln_driver/tests/front_end.rs`
+(`preprocessing_record`); `crates/kiln_driver/tests/modules_bmi.rs`
 `pp_record_header_unit_import` (an `Imported` row, complete); the dump
 goldens under `tests/conformance/cpp.replace/record`, `cpp.cond/record`,
 `cpp.include/record` (including `skipped-group.cpp`) and

@@ -13,3 +13,5 @@ enclosing_mod.cppm:13:9-13:11  type  'Pt' -> shapes::Pt@enclosing_mod.cppm:6:8 i
 12:39-12:45  nns  'shapes' -> shapes@enclosing_mod.cppm:5:18 in=use@12:5
 12:47-12:53  expr  'second' -> shapes::second@enclosing_mod.cppm:11:11 q=12:39 in=use@12:5
 12:54-12:55  member  'y' -> shapes::Pt::y@enclosing_mod.cppm:6:20 in=use@12:5
+token-less  enclosing_mod.cppm:8:21  builtin-conversion -> (builtin) how=builtin
+token-less  enclosing_mod.cppm:10:29  builtin-conversion -> (builtin) how=builtin

@@ -101,7 +101,7 @@ TranslationUnitDecl
 |   |   | |-UnresolvedLookupExpr '<dependent type>' lvalue (no ADL) = 'so'
 |   |   | `-IntegerLiteral 'int' 1
 |   |   `-CallExpr 'int'
-|   |     |-UnresolvedLookupExpr '<dependent type>' lvalue (ADL) = 'tm'
+|   |     |-UnresolvedLookupExpr '<dependent type>' lvalue (no ADL) = 'tm'
 |   |     | `-TemplateArgument type 'long'
 |   |     `-IntegerLiteral 'int' 1
 |   `-CXXMethodDecl h 'void (T)' implicit-inline

@@ -23,6 +23,7 @@ use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 use kiln_snap::Snap;
 
 use crate::macros::MacroDef;
+use crate::options::PpRecordScope;
 
 mod carry;
 mod stage3;
@@ -465,10 +466,12 @@ pub enum IncOutcome {
     /// Not entered: `#pragma once`, or an earlier `#import` of the file.
     SkippedOnce,
     /// Not entered: kiln recognized the file's include guard and its
-    /// controlling macro is defined, by `def`.
+    /// controlling macro is defined, by `def` (`None` in
+    /// [`PpRecordScope::Structure`], which does not record definitions).
     SkippedGuard {
-        /// The guard macro's definition current at the directive.
-        def: DefIx,
+        /// The guard macro's definition current at the directive (`None` in
+        /// [`PpRecordScope::Structure`]).
+        def: Option<DefIx>,
     },
     /// No file found (an error, or `-MG`).
     NotFound,
@@ -885,6 +888,7 @@ impl RecordFlags {
 /// The preprocessing record of one translation unit.
 #[derive(Debug, Snap)]
 pub struct PpRecord {
+    scope: PpRecordScope,
     defs: Vec<Definition>,
     exps: Vec<Expansion>,
     args: Vec<ArgRow>,
@@ -943,8 +947,9 @@ fn ptr(d: &Rc<MacroDef>) -> usize {
 }
 
 impl PpRecord {
-    pub(crate) fn new(va_opt: Symbol) -> PpRecord {
+    pub(crate) fn new(va_opt: Symbol, scope: PpRecordScope) -> PpRecord {
         PpRecord {
+            scope,
             defs: Vec::new(),
             exps: Vec::new(),
             args: Vec::new(),
@@ -1134,6 +1139,18 @@ impl PpRecord {
         self.flags.set(RecordFlags(self.flags.get().0 | f.0));
     }
 
+    /// The preprocessing record's scope ([`crate::PpOptions::pp_record_scope`],
+    /// spec/pp.md "Preprocessing record", WP-3729).
+    #[inline]
+    pub fn scope(&self) -> PpRecordScope {
+        self.scope
+    }
+
+    #[inline]
+    pub(crate) fn is_full(&self) -> bool {
+        self.scope.is_full()
+    }
+
     /// A definition made by a directive (or the predefines).
     pub(crate) fn define(
         &mut self,
@@ -1143,6 +1160,10 @@ impl PpRecord {
         hash: Loc,
         end: Loc,
     ) {
+        debug_assert!(self.is_full(), "define called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         let d = self.push_def(def, source, hash, end);
         if let Some(o) = old {
             let o = self.lookup(o);
@@ -1175,6 +1196,7 @@ impl PpRecord {
     /// The index of `def`, registering a definition the record did not see
     /// made (a builtin, or one restored or imported).
     pub(crate) fn lookup(&mut self, def: &Rc<MacroDef>) -> DefIx {
+        debug_assert!(self.is_full(), "lookup called on a Structure record");
         if let Some(&d) = self.by_ptr.get(&ptr(def)) {
             return d;
         }
@@ -1202,6 +1224,10 @@ impl PpRecord {
         source: DefSource,
         old: Option<&Rc<MacroDef>>,
     ) {
+        debug_assert!(self.is_full(), "undef called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         let ended = old.map(|o| {
             let o = self.lookup(o);
             self.defs[o.index()].ended = DefEnd::Undef(hash);
@@ -1218,6 +1244,10 @@ impl PpRecord {
         restored: Option<&Rc<MacroDef>>,
         current: Option<&Rc<MacroDef>>,
     ) {
+        debug_assert!(self.is_full(), "pop called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         if let Some(c) = current {
             let c = self.lookup(c);
             self.defs[c.index()].ended = DefEnd::Popped(at);
@@ -1238,6 +1268,10 @@ impl PpRecord {
         parent: u32,
         flags: ExpFlags,
     ) -> u32 {
+        debug_assert!(self.is_full(), "expansion called on a Structure record");
+        if !self.is_full() {
+            return NONE;
+        }
         let Ok(e) = u32::try_from(self.exps.len()) else { return NONE };
         if e >= IX_MASK {
             self.set_flag(RecordFlags::TRUNCATED);
@@ -1259,6 +1293,10 @@ impl PpRecord {
     /// One argument of the expansion entered last: its token locations and
     /// the end of the last (or the `,`/`)` for an empty one).
     pub(crate) fn arg(&mut self, toks: impl Iterator<Item = Loc>, hi: Loc) {
+        debug_assert!(self.is_full(), "arg called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         let tok_start = u32::try_from(self.arg_toks.len()).unwrap_or(u32::MAX);
         self.arg_toks.extend(toks);
         self.args.push(ArgRow { tok_start, hi });
@@ -1266,6 +1304,10 @@ impl PpRecord {
 
     /// A Macro entry with base `base` was made for expansion `e`.
     pub(crate) fn entry(&mut self, base: Loc, kind: EntryKind, e: u32) {
+        debug_assert!(self.is_full(), "entry called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         let ix = if e == NONE { IX_MASK } else { e & IX_MASK };
         if matches!(kind, EntryKind::Body | EntryKind::Single | EntryKind::Builtin)
             && let Some(x) = self.exps.get_mut(e as usize)
@@ -1307,20 +1349,26 @@ impl PpRecord {
     /// The expansion whose result (or pre-expanded argument) held `e`'s
     /// name.
     pub fn parent(&self, e: ExpIx) -> Option<ExpIx> {
-        let p = self.exps[e.index()].parent & IX_MASK;
+        let p = self.exps.get(e.index())?.parent & IX_MASK;
         (p != IX_MASK).then_some(ExpIx(p))
     }
 
     /// `e`'s flags.
     pub fn flags(&self, e: ExpIx) -> ExpFlags {
-        ExpFlags((self.exps[e.index()].parent >> 28) as u8)
+        self.exps.get(e.index()).map_or(ExpFlags::empty(), |x| ExpFlags((x.parent >> 28) as u8))
     }
 
     /// `e`'s arguments, as collected.
     pub fn args(&self, e: ExpIx) -> impl ExactSizeIterator<Item = Arg<'_>> + '_ {
-        let lo = self.exps[e.index()].args as usize;
-        let hi = self.exps.get(e.index() + 1).map_or(self.args.len(), |x| x.args as usize);
-        (lo..hi).map(move |i| self.arg_at(i))
+        let range = match self.exps.get(e.index()) {
+            Some(x) => {
+                let lo = x.args as usize;
+                let hi = self.exps.get(e.index() + 1).map_or(self.args.len(), |n| n.args as usize);
+                lo..hi
+            }
+            None => 0..0,
+        };
+        range.map(move |i| self.arg_at(i))
     }
 
     fn arg_at(&self, i: usize) -> Arg<'_> {
@@ -1333,15 +1381,15 @@ impl PpRecord {
 
     /// The locations of `d`'s parameter names.
     pub fn param_locs(&self, d: DefIx) -> &[Loc] {
-        let x = &self.defs[d.index()];
+        let Some(x) = self.defs.get(d.index()) else { return &[] };
         let lo = x.params as usize;
         &self.params[lo..lo + x.def.params.len()]
     }
 
     /// The uses of parameter `p` in `d`'s replacement list.
     pub fn param_uses(&self, d: DefIx, p: usize) -> Vec<Use> {
-        let def = &self.defs[d.index()].def;
-        crate::expand::param_uses(def, self.va_opt)
+        let Some(x) = self.defs.get(d.index()) else { return Vec::new() };
+        crate::expand::param_uses(&x.def, self.va_opt)
             .into_iter()
             .filter(|&(q, _)| q as usize == p)
             .map(|(_, u)| u)
@@ -1731,9 +1779,11 @@ impl PpRecord {
         let mut d = Dumper::new(self, sm, interner);
         d.opts = opts;
         let mut out = String::new();
-        for (loc, sp) in tokens {
-            if sm.is_macro_loc(*loc) {
-                let _ = writeln!(out, "tok {sp} {}", d.origin(*loc));
+        if self.scope.is_full() {
+            for (loc, sp) in tokens {
+                if sm.is_macro_loc(*loc) {
+                    let _ = writeln!(out, "tok {sp} {}", d.origin(*loc));
+                }
             }
         }
         d.write(&mut out);
@@ -1927,12 +1977,14 @@ impl<'r, 's> Dumper<'r, 's> {
     }
 
     fn write(&self, out: &mut String) {
-        self.write_defs(out);
-        self.write_undefs(out);
-        self.write_stack(out);
-        self.write_exps(out);
-        self.write_mades(out);
-        self.write_queries(out);
+        if self.r.scope.is_full() {
+            self.write_defs(out);
+            self.write_undefs(out);
+            self.write_stack(out);
+            self.write_exps(out);
+            self.write_mades(out);
+            self.write_queries(out);
+        }
         self.write_incs(out);
         self.write_skipped_incs(out);
         self.write_conds(out);
@@ -1995,7 +2047,7 @@ impl<'r, 's> Dumper<'r, 's> {
             if let Some(d) = x.lookup {
                 let _ = write!(out, " dir {d}");
             }
-            if let IncOutcome::SkippedGuard { def } = x.outcome {
+            if let IncOutcome::SkippedGuard { def: Some(def) } = x.outcome {
                 let _ = write!(out, " guard {}", self.def_key(def));
             }
             if let Some(&n) = self.inst.get(i)
@@ -2069,7 +2121,9 @@ impl<'r, 's> Dumper<'r, 's> {
             }
             self.ctx(out, x.hash);
             out.push('\n');
-            self.write_reads(out, c);
+            if r.scope.is_full() {
+                self.write_reads(out, c);
+            }
         }
     }
 
@@ -2314,23 +2368,26 @@ mod tests {
     /// the image does not list stays `Unknown`.
     #[test]
     fn image_locations_answer_imported() {
-        use super::{IncContext, Origin, PpRecord, RecordFlags};
+        use super::{IncContext, Origin, PpRecord, PpRecordScope, RecordFlags};
         use kiln_source::{ExpansionKind, SourceManager, Span};
         let sm = SourceManager::new();
         let interner = kiln_lex::Interner::new();
         let m = sm.add_virtual("m.cppm", "export module M;\nexport int n = X;\n".into()).unwrap();
         let other = sm.add_virtual("o.h", "int o;\n".into()).unwrap();
-        let mut r = PpRecord::new(interner.intern("__VA_OPT__"));
-        assert!(r.is_complete());
-        r.image("M", sm.loc(other, 0), &[m]);
-        assert!(r.gaps().contains(RecordFlags::IMPORTED));
-        let at = sm.loc(m, 30);
-        let name = Span::new(at, sm.loc(m, 31));
-        let mac = sm.add_expansion(sm.loc(m, 0), 1, name, ExpansionKind::Macro { name }).unwrap();
-        assert_eq!(r.inclusion_of(&sm, at), IncContext::Imported { image: 0 });
-        assert_eq!(r.origin(&sm, mac), Origin::Imported { image: 0 });
-        assert_eq!(r.inclusion_of(&sm, sm.loc(other, 2)), IncContext::Unknown);
-        assert_eq!(r.images()[0].module.as_ref(), "M");
+        for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+            let mut r = PpRecord::new(interner.intern("__VA_OPT__"), scope);
+            assert!(r.is_complete());
+            r.image("M", sm.loc(other, 0), &[m]);
+            assert!(r.gaps().contains(RecordFlags::IMPORTED));
+            let at = sm.loc(m, 30);
+            let name = Span::new(at, sm.loc(m, 31));
+            let mac =
+                sm.add_expansion(sm.loc(m, 0), 1, name, ExpansionKind::Macro { name }).unwrap();
+            assert_eq!(r.inclusion_of(&sm, at), IncContext::Imported { image: 0 });
+            assert_eq!(r.origin(&sm, mac), Origin::Imported { image: 0 });
+            assert_eq!(r.inclusion_of(&sm, sm.loc(other, 2)), IncContext::Unknown);
+            assert_eq!(r.images()[0].module.as_ref(), "M");
+        }
     }
 
     /// The per-entry costs spec/pp.md "Preprocessing record" states.

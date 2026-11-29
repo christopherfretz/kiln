@@ -25,12 +25,14 @@ use std::collections::HashMap;
 
 use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::Loc;
+use kiln_source::fx::FxHashMap;
 
 use super::{
-    AdlSet, AdlSetId, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec, PatternNode,
-    QualLink, REF_DEPENDENT, REF_GROUP, RefExtra, RefLead, RefRole, RootSlot, RootTag, SPEC_DEAD,
-    SpecRef, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, Unrecorded,
-    WrittenRef, WrittenRefId, WrittenRefs,
+    AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
+    PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, RefExtra, RefLead, RefRole, RootSlot, RootTag,
+    SPEC_DEAD, SpecRef, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable,
+    TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection, Unrecorded, WrittenRef,
+    WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::ids::{DeclId, ExprId};
@@ -64,6 +66,8 @@ pub struct WrittenRefsSection {
     subst_root_slots: Vec<RootSlot>,
     /// Sorted.
     expanded_nodes: Vec<PatternNode>,
+    /// Token-less selections (§18.15, WP-3706), live rows only.
+    token_less: Vec<TokenLessSelection>,
 }
 
 /// The schema hash of the section's payload, which `Sema`'s snapshot root
@@ -124,6 +128,7 @@ impl WrittenRefs {
                 v.sort_unstable();
                 v
             },
+            token_less: self.token_less_selections().copied().collect(),
         }
     }
 
@@ -261,38 +266,15 @@ impl WrittenRefs {
                 return Err("an argument-dependent set interned twice");
             }
         }
-        // Found sets: rows by entry, once each, of known sets; each set a
-        // run of the elements, interned once.
-        let rows_ok = s.found_rows.windows(2).all(|w| w[0].0 < w[1].0)
-            && s.found_rows.iter().all(|&(id, f)| entry_ok(id) && f.index() < s.found_sets.len());
-        if !rows_ok {
-            return Err("a found-set row out of order or out of range");
-        }
-        let mut found_index: HashMap<FoundKey, FoundSetId> =
-            HashMap::with_capacity(s.found_sets.len());
-        for (i, f) in s.found_sets.iter().enumerate() {
-            let (lo, len) = (f.start as usize, f.len as usize);
-            let Some(list) = s.found_decls.get(lo..lo.saturating_add(len)) else {
-                return Err("a found set past its elements");
-            };
-            if found_index
-                .insert((f.how, f.flags, list.into()), FoundSetId::from_index(i))
-                .is_some()
-            {
-                return Err("a found set interned twice");
-            }
-        }
+        let found_index = Self::validate_found(&s, entry_ok)?;
         if !groups_ok(&s) {
             return Err(
                 "a declarator group out of order, of one, past its declarations, or a shared entry without its group",
             );
         }
-        let mut spec_seen = HashMap::new();
-        for (i, r) in s.specs.iter().enumerate() {
-            if r.flags & SPEC_DEAD == 0 && spec_seen.insert(*r, i as u32).is_some() {
-                return Err("a per-specialization row kept twice");
-            }
-        }
+        let spec_seen = Self::validate_specs(&s.specs)?;
+        let (token_less_seen, token_less_pattern, token_less_by_cause) =
+            Self::validate_token_less(&s.token_less, set_ok)?;
         Ok(WrittenRefs {
             on,
             no_nodes: false,
@@ -320,10 +302,91 @@ impl WrittenRefs {
             leads: s.leads,
             groups: s.groups,
             group_decls: s.group_decls,
+            token_less: s.token_less,
+            token_less_seen,
+            token_less_pattern,
+            token_less_by_cause,
             ..WrittenRefs::default()
         })
     }
+
+    fn validate_found(
+        s: &WrittenRefsSection,
+        entry_ok: impl Fn(WrittenRefId) -> bool,
+    ) -> Result<HashMap<FoundKey, FoundSetId>, &'static str> {
+        let rows_ok = s.found_rows.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.found_rows.iter().all(|&(id, f)| entry_ok(id) && f.index() < s.found_sets.len());
+        if !rows_ok {
+            return Err("a found-set row out of order or out of range");
+        }
+        let mut found_index = HashMap::with_capacity(s.found_sets.len());
+        for (i, f) in s.found_sets.iter().enumerate() {
+            let (lo, len) = (f.start as usize, f.len as usize);
+            let Some(list) = s.found_decls.get(lo..lo.saturating_add(len)) else {
+                return Err("a found set past its elements");
+            };
+            if found_index
+                .insert((f.how, f.flags, list.into()), FoundSetId::from_index(i))
+                .is_some()
+            {
+                return Err("a found set interned twice");
+            }
+        }
+        Ok(found_index)
+    }
+
+    fn validate_specs(specs: &[SpecRef]) -> Result<HashMap<SpecRef, u32>, &'static str> {
+        let mut seen = HashMap::new();
+        for (i, r) in specs.iter().enumerate() {
+            if r.flags & SPEC_DEAD == 0 && seen.insert(*r, i as u32).is_some() {
+                return Err("a per-specialization row kept twice");
+            }
+        }
+        Ok(seen)
+    }
+
+    fn validate_token_less(
+        rows: &[TokenLessSelection],
+        set_ok: impl Fn(Option<AdlSetId>) -> bool,
+    ) -> Result<TokenLessIndices, &'static str> {
+        if !rows.iter().all(|r| set_ok(r.adl)) {
+            return Err("a token-less selection's ADL set id out of range");
+        }
+        let mut seen = HashMap::with_capacity(rows.len());
+        let mut pattern = FxHashMap::default();
+        let mut by_cause: FxHashMap<TokenLessCause, CauseIndices> = FxHashMap::default();
+        for (i, r) in rows.iter().enumerate() {
+            if r.flags & TOKEN_LESS_DEAD == 0 {
+                let idx = i as u32;
+                if seen.insert(*r, idx).is_some() {
+                    return Err("a token-less selection kept twice");
+                }
+                *pattern.entry((r.spec, r.loc, r.role, r.index, r.entity)).or_insert(0) += 1;
+                if r.cause != TokenLessCause::None {
+                    match by_cause.entry(r.cause) {
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            e.insert(CauseIndices::One(idx));
+                        }
+                        std::collections::hash_map::Entry::Occupied(mut e) => match e.get_mut() {
+                            CauseIndices::One(prev) => {
+                                let a = *prev;
+                                *e.get_mut() = CauseIndices::Many(vec![a, idx]);
+                            }
+                            CauseIndices::Many(v) => v.push(idx),
+                        },
+                    }
+                }
+            }
+        }
+        Ok((seen, pattern, by_cause))
+    }
 }
+
+type TokenLessIndices = (
+    HashMap<TokenLessSelection, u32>,
+    FxHashMap<TokenLessKey, u32>,
+    FxHashMap<TokenLessCause, CauseIndices>,
+);
 
 impl Ast {
     /// Writes the written-reference section after the AST (spec/ast.md
@@ -988,5 +1051,61 @@ mod tests {
         let mut rd = Reader::new(&[0]);
         back.get_written_refs(&mut rd, (true, true), 3).expect("read");
         assert_eq!(back.written_refs.unrecorded(), &[Unrecorded::Prefix { files: 3 }]);
+    }
+
+    #[test]
+    fn token_less_round_trip_and_validation() {
+        use crate::ids::StmtId;
+        use crate::written_refs::{TokenLessCause, TokenLessRole, TokenLessSelection};
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let d1 = ast.tu;
+        let set = ast.written_refs.intern_adl(AdlSet::new(&[d1], &[], &[]));
+        let row = TokenLessSelection {
+            cause: TokenLessCause::Decl(d1),
+            loc: Loc::from_raw(5),
+            spec: None,
+            entity: Some(d1),
+            found: None,
+            udir: None,
+            adl: Some(set),
+            index: 2,
+            role: TokenLessRole::Get,
+            how: RefLookup::Adl,
+            flags: 0,
+        };
+        assert!(ast.written_refs.push_token_less(row));
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        let rows: Vec<_> = back.token_less_selections().copied().collect();
+        assert_eq!(rows, vec![row]);
+        assert!(back.written_refs.has_token_less_key(
+            None,
+            Loc::from_raw(5),
+            TokenLessRole::Get,
+            2,
+            Some(d1),
+        ));
+        // Invalid ADL set id rejected.
+        let mut bad = ast.written_refs.section();
+        bad.token_less[0].adl = Some(AdlSetId(std::num::NonZeroU32::new(99).unwrap()));
+        assert!(WrittenRefs::from_section(bad, true).is_err());
+        // Duplicate live row rejected.
+        let mut dup = ast.written_refs.section();
+        dup.token_less.push(row);
+        assert!(WrittenRefs::from_section(dup, true).is_err());
+        // Out-of-range StmtId rejected by check_ids.
+        let mut oob = new_ast();
+        oob.written_refs.set_on(true);
+        oob.written_refs.push_token_less(TokenLessSelection {
+            cause: TokenLessCause::Stmt(StmtId::new(999)),
+            ..row
+        });
+        let bytes = put(&oob);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        assert!(back.get_written_refs(&mut rd, (true, false), 0).is_err());
     }
 }

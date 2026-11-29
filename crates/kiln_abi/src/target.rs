@@ -155,6 +155,7 @@ impl Target {
             FloatFormat::X87Extended => Target::for_arch(Arch::X86_64),
             _ => Target::for_arch(Arch::AArch64),
         };
+        t.bit_int_max_align_bits = u64::from(types.bit_int_max_align_bits);
         t.types = types.clone();
         t
     }
@@ -162,9 +163,11 @@ impl Target {
     /// The description of `arch`-unknown-linux-gnu.
     pub fn for_arch(arch: Arch) -> Target {
         let x86 = arch == Arch::X86_64;
+        let types = target_types(arch);
+        let bit_int_max_align_bits = u64::from(types.bit_int_max_align_bits);
         Target {
             triple: Triple { arch },
-            types: target_types(arch),
+            types,
             pointer_size: 8,
             data_member_pointer_size: 8,
             function_member_pointer_size: 16,
@@ -174,7 +177,7 @@ impl Target {
             biggest_align: 16,
             big_endian: false,
             unnamed_bitfield_affects_align: !x86,
-            bit_int_max_align_bits: if x86 { 64 } else { 128 },
+            bit_int_max_align_bits,
             bit_int_max_width: if x86 { 8_388_608 } else { 128 },
             max_atomic_promote_bits: 128,
             max_vector_align_bits: if x86 { 0 } else { 128 },
@@ -200,13 +203,10 @@ impl Target {
         (u64::from(s), u64::from(a))
     }
 
-    /// `(size, align)` in bits of `_BitInt(width)`: the alignment is
-    /// `bit_ceil(clamp(width, 8, max_align))` and the size is the width
-    /// rounded up to it (clang `getBitIntAlign`/`getBitIntWidth`).
+    /// `(size, align)` in bits of `_BitInt(width)`: delegates to
+    /// [`TargetTypes::bit_int_size_align_bits`].
     pub fn bit_int_size_align_bits(&self, width: u32) -> (u64, u64) {
-        let w = u64::from(width.max(1));
-        let align = w.clamp(8, self.bit_int_max_align_bits).next_power_of_two();
-        (w.div_ceil(align).saturating_mul(align), align)
+        self.types.bit_int_size_align_bits(width)
     }
 }
 
@@ -274,6 +274,7 @@ fn target_types(arch: Arch) -> TargetTypes {
         pointer_bytes: 8,
         // clang: x86-64 without `-mcx16` inlines 64 bits, AArch64 128.
         max_atomic_inline_bytes: if x86 { 8 } else { 16 },
+        bit_int_max_align_bits: if x86 { 64 } else { 128 },
     }
 }
 
