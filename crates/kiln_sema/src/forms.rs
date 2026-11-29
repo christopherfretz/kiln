@@ -316,15 +316,22 @@ impl Sema<'_, '_> {
     }
     /// `T()` ([expr.type.conv]/2): a value-initialized prvalue of type
     /// `T` (`void()` is a void prvalue; a class `T` is constructed by
-    /// [`Sema::value_init_class_temporary`]).
-    pub fn act_on_value_init_cast(&mut self, ty: QualType, loc: Loc, rparen: Loc) -> ExprId {
+    /// [`Sema::value_init_class_temporary`]). `lparen` is the opening `(`
+    /// (`Loc::INVALID` when synthetic).
+    pub fn act_on_value_init_cast(
+        &mut self,
+        ty: QualType,
+        loc: Loc,
+        lparen: Loc,
+        rparen: Loc,
+    ) -> ExprId {
         let ty = self.auto_cast_type(ty, &[], None, loc);
         let ty = self.ctad_cast_type(ty, &[], loc);
         if self.is_error_type(ty) {
             return self.recover(ty, &[], loc);
         }
         if self.ast.types.is_dependent(ty) {
-            return self.builder().unresolved_construct(ty, &[], false, loc, rparen);
+            return self.builder().unresolved_construct(ty, &[], false, loc, lparen, rparen);
         }
         if self.function_type_construct(ty, loc, rparen) {
             return self.recover(QualType::ERROR, &[], loc);
@@ -467,7 +474,7 @@ impl Sema<'_, '_> {
         }
         if self.ast.types.is_dependent(ty) || self.init_list_type_dependent(l) {
             let il = self.dependent_init_list(l);
-            return self.builder().unresolved_construct(ty, &[il], true, loc, l.rbrace);
+            return self.builder().unresolved_construct(ty, &[il], true, loc, l.lbrace, l.rbrace);
         }
         // As `T()` (`act_on_value_init_cast`).
         if self.function_type_construct(ty, loc, l.rbrace)
@@ -568,14 +575,30 @@ impl Sema<'_, '_> {
         )
     }
 
+    /// Records the opening `(` (or `{`) of a `CXXUnresolvedConstructExpr`
+    /// `e` (WP-3724; no-op for any other kind or when already recorded).
+    pub fn keep_unresolved_construct_open(&mut self, e: ExprId, open: Loc) -> ExprId {
+        if open.is_valid()
+            && self.ast.exprs.get(e).kind() == ExprKind::CXXUnresolvedConstructExpr
+            && self.ast.exprs.cold.trait_rhs_loc.get(e).is_none()
+        {
+            let _ = self.ast.exprs.cold.trait_rhs_loc.insert(e, open);
+        }
+        e
+    }
+
     /// `T(a, b, ...)` ([expr.type.conv]/2) with several operands: a
     /// non-class `T` is direct-initialized from a parenthesized list,
     /// which is ill-formed for a scalar ([dcl.init.general]/16.9).
+    /// `lparen` is the opening `(` (recorded on a dependent
+    /// `CXXUnresolvedConstructExpr` and on a parenthesized aggregate
+    /// `CXXParenListInitExpr`; `Loc::INVALID` when unavailable).
     pub fn act_on_paren_list_cast(
         &mut self,
         ty: QualType,
         args: &[ExprId],
         loc: Loc,
+        lparen: Loc,
         rparen: Loc,
     ) -> ExprId {
         // Braced-init-list operands (`T(a, {b})`) are placeholders of
@@ -596,7 +619,7 @@ impl Sema<'_, '_> {
             // Kept as written; list-initializes at instantiation
             // ([temp.dep.expr]/3).
             let args = self.dependent_args(args);
-            return self.builder().unresolved_construct(ty, &args, false, loc, rparen);
+            return self.builder().unresolved_construct(ty, &args, false, loc, lparen, rparen);
         }
         // As `T()` (`act_on_value_init_cast`).
         if self.function_type_construct(ty, loc, rparen)
@@ -619,6 +642,11 @@ impl Sema<'_, '_> {
                     return x;
                 }
                 let paren_list = self.ast.exprs.get(x).kind() == ExprKind::CXXParenListInitExpr;
+                if paren_list {
+                    // A parenthesized aggregate initialization from an
+                    // expression-list begins at its `(` (spec/ast.md §21).
+                    self.keep_paren_list_begin(x, lparen);
+                }
                 let x = self.maybe_bind_temporary(x);
                 if !paren_list {
                     return x;

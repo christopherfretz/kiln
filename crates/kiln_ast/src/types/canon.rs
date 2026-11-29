@@ -1297,7 +1297,7 @@ impl TypeContext {
         name: TemplateNameId,
         deduced: Option<QualType>,
     ) -> QualType {
-        if deduced.is_none() {
+        if deduced.is_none_or(|d| d == QualType::DEPENDENT) {
             self.note_dtst_spelling(name);
         }
         self.dtst_node(name, deduced)
@@ -1308,17 +1308,26 @@ impl TypeContext {
     fn dtst_node(&mut self, name: TemplateNameId, deduced: Option<QualType>) -> QualType {
         let t: TypeId = {
             let flags = match deduced {
+                Some(d) if d == QualType::DEPENDENT => {
+                    self.qflags(d) | self.template_name_flags(name)
+                }
                 Some(d) => self.qflags(d),
                 None => TypeFlags::UNDEDUCED | self.template_name_flags(name),
             };
             let key =
                 Key::pair(TypeKind::DeducedTemplateSpecialization, 0, name.raw(), raw_opt(deduced));
             self.intern_with(key, flags, |ctx| {
-                if let Some(d) = deduced {
+                if let Some(d) = deduced
+                    && d != QualType::DEPENDENT
+                {
                     Some(ctx.canonical(d))
                 } else {
+                    // Undeduced (`None`) or deduced-as-dependent
+                    // (`Some(DEPENDENT)`): canonical per canonical template
+                    // name (clang `ASTContext::getDeducedTemplateSpecializationType`,
+                    // WP-3710).
                     let cn = ctx.canonical_template_name(name);
-                    (cn != name).then(|| Self::uq(ctx.dtst_node(cn, None)))
+                    (cn != name).then(|| Self::uq(ctx.dtst_node(cn, deduced)))
                 }
             })
         };

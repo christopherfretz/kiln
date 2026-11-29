@@ -1530,7 +1530,9 @@ pub struct ColdExprData {
     /// `TypeTraitExpr`: the location of the second type argument of a
     /// binary trait (clang reports `__is_base_of`'s incomplete derived
     /// type there); `VAArgExpr`: the begin location of the written type
-    /// (clang's `TypeLoc::getBeginLoc`, where its checks report).
+    /// (clang's `TypeLoc::getBeginLoc`, where its checks report);
+    /// `CXXUnresolvedConstructExpr`: the opening `(` (or `{` for a braced
+    /// form) location (clang's `LParenLoc`, WP-3724).
     pub trait_rhs_loc: ColdMap<ExprId, Loc>,
     /// The values of the source-location builtins at a use (§5.8): for a
     /// `SourceLocExpr` its own location and context, for a
@@ -2029,6 +2031,14 @@ impl ExprArena {
     /// node's own type, or the reference type it was written with.
     pub fn unresolved_construct_type(&self, e: ExprId) -> QualType {
         self.cast_written_type(e).unwrap_or_else(|| self.get(e).ty())
+    }
+
+    /// The opening `(` (or `{` for a braced form) of
+    /// `CXXUnresolvedConstructExpr` `e` (clang's `getLParenLoc`), if
+    /// recorded (WP-3724).
+    pub fn unresolved_construct_open_loc(&self, e: ExprId) -> Option<Loc> {
+        self.expect_kind(e, ExprKind::CXXUnresolvedConstructExpr);
+        self.cold.trait_rhs_loc.get(e).copied()
     }
 
     /// The base path (`ListId` of base-spec indices) of a derived-to-base /

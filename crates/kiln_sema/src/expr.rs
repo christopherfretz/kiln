@@ -2915,11 +2915,15 @@ impl Sema<'_, '_> {
         {
             // [temp.param]/8: an lvalue of type `const T`.
             self.ast.types.qualify(declared, kiln_ast::types::Quals::CONST)
-        } else if n.kind() == DeclKind::NonTypeTemplateParm && self.is_ctad_placeholder(declared) {
+        } else if n.kind() == DeclKind::NonTypeTemplateParm
+            && let Some((name, _)) = self.undeduced_ctad(declared)
+        {
             // `template<C V>` of a class template `C`: the type is
             // deduced per argument, so a use is type-dependent (clang's
-            // dependent `DeducedTemplateSpecializationType`).
-            QualType::DEPENDENT
+            // dependent `DeducedTemplateSpecializationType`, WP-3710).
+            let dep =
+                self.ast.types.deduced_template_specialization(name, Some(QualType::DEPENDENT));
+            QualType::new(dep.ty(), dep.quals_bits() | declared.quals_bits())
         } else if n.kind() == DeclKind::EnumConstant
             && let Some(t) = self.enumerator_pre_brace_type(d)
         {
