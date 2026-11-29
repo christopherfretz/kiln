@@ -1557,12 +1557,10 @@ impl Sema<'_, '_> {
             TypeView::DependentBitInt { signed, width } => {
                 let w = match av {
                     TypeView::BitInt { signed: s, width: n } if s == signed => Ok(u64::from(n)),
-                    TypeView::DependentBitInt { signed: s, width: aw } if s == signed => {
-                        Err(ExprOperand::Profile(aw))
-                    }
+                    TypeView::DependentBitInt { signed: s, width: aw } if s == signed => Err(aw),
                     _ => return mismatch(d),
                 };
-                self.deduce_bound(ExprOperand::Profile(width), Some(w), d, true)
+                self.deduce_bound(width, Some(w), d, true)
             }
             TypeView::Function(pf) => {
                 let TypeView::Function(af) = av else { return mismatch(d) };

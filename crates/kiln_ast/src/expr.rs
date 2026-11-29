@@ -2248,6 +2248,23 @@ impl ExprArena {
         Ok(())
     }
 
+    /// Records the using-shadow `found` that lookup found for the variable
+    /// template-id `DeclRefExpr` `e` (`v<int>` or `D::v<int>` through a
+    /// using-declaration, WP-3731), refining `found_decl` from the variable
+    /// template to its shadow. `false` when `e` carries no extras.
+    ///
+    /// # Panics
+    /// If `e` is not a `DeclRefExpr`.
+    pub fn refine_decl_ref_found(&mut self, e: ExprId, found: DeclId) -> bool {
+        let n = self.nodes[e.index() as usize];
+        assert!(n.kind == ExprKind::DeclRefExpr, "expected DeclRefExpr, found {:?}", n.kind);
+        let Some(x) = self.declref_extras.get_mut(n.b as usize).filter(|_| n.b != 0) else {
+            return false;
+        };
+        x.found_decl = Some(found);
+        true
+    }
+
     /// Marks the call `e` (`CallExpr` or `CXXOperatorCallExpr`) as calling
     /// a function found only by argument-dependent lookup (clang's
     /// `UsesADL`, dumped `adl`).

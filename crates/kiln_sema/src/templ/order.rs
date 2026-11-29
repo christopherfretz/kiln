@@ -1712,7 +1712,12 @@ impl Sema<'_, '_> {
                     self.mark_used_expr(e, depth, used, lvl);
                 }
             }
-            TypeView::DependentBitInt { width, .. } | TypeView::DependentDecltype(width) => {
+            TypeView::DependentBitInt { width, .. } => {
+                if let Some(e) = expr_op(width) {
+                    self.mark_used_expr(e, depth, used, lvl);
+                }
+            }
+            TypeView::DependentDecltype(width) => {
                 if let Some(e) = t.profile_expr(width) {
                     self.mark_used_expr(e, depth, used, lvl);
                 }

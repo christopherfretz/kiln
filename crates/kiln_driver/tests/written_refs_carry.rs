@@ -710,3 +710,53 @@ inline int p0 = P<Der<S<int>>>::v;\n\
         used.stdout
     );
 }
+
+/// WP-3731: a class using-declaration targeting an anonymous-union
+/// `IndirectField` (`using B::u;`) is carried in a module declaration image
+/// and preserves `found=` on both in-module and consumer member accesses.
+#[test]
+fn member_using_indirect_field_round_trips_through_module_image() {
+    let dir = scratch("member-using-indirect-bmi");
+    let mod_src = "\
+export module umod;\n\
+export struct B { union { int u; }; };\n\
+export struct DD : B {\n\
+  using B::u;\n\
+  int f() { return u + this->u + DD::u; }\n\
+};\n";
+    let imp_src = "import umod;\nint g(DD d, DD *p) { return d.u + p->u + d.f(); }\n";
+    std::fs::write(dir.join("umod.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "umod.cppm",
+            "-o",
+            "umod.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let used = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=umod=umod.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(used.code, 0, "{}", used.stderr);
+    assert!(used.stderr.contains("imported 'umod' from its declaration image"), "{}", used.stderr);
+    // In-module DD::f: u, this->u, DD::u, plus consumer d.u, p->u: all 5 carry found=DD::u.
+    let shadow_count = used.stdout.matches("found=DD::u@umod.cppm:4:10").count();
+    assert_eq!(shadow_count, 5, "expected 5 IndirectField shadow refs, got:\n{}", used.stdout);
+}

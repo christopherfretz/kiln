@@ -1257,7 +1257,7 @@ pub(super) fn dc_ok(img: &Image, nparams: usize, w: u32, dc: Dc) -> bool {
             // found by a dependent call's lookup (`aux<false>::go(f,
             // l)`, `bits/stl_construct.h`).
             if matches!(dc, Dc::Lookup | Dc::Found)
-                && matches!(p.payload, Payload::Template { kind: 0, .. })
+                && matches!(p.payload, Payload::Template { kind: 0 | 3, .. })
             {
                 return true;
             }
@@ -1283,10 +1283,11 @@ pub(super) fn dc_ok(img: &Image, nparams: usize, w: u32, dc: Dc) -> bool {
                     // A local structured binding (WP-1343).
                     | Payload::Binding { .. }
             ) || (
-                // A non-static data member named by an id-expression in
-                // an unevaluated operand ([expr.prim.id.general]/4,
-                // `sizeof(m)` in a member's type; WP-1360).
-                matches!(d.payload, Payload::Field { .. }) && in_class()
+                // A non-static data member (or anonymous-union indirect field)
+                // named by an id-expression in an unevaluated operand or as
+                // a `MemberExpr`'s `UsingShadow` target ([expr.prim.id.general]/4,
+                // `sizeof(m)` in a member's type; WP-1360, WP-3731).
+                matches!(d.payload, Payload::Field { .. } | Payload::Indirect { .. }) && in_class()
             )
         }
         Dc::Member => {

@@ -1,10 +1,11 @@
 //! GNU `typeof` (spec/sema.md §5.8): `__typeof`/`__typeof__` (and
-//! `typeof` under `-std=gnu++NN`) name the type of an unevaluated
+//! `typeof` under `-std=gnu++NN` / C23) name the type of an unevaluated
 //! expression, as written: unlike `decltype` an lvalue does not add a
 //! reference and an id-expression gives the expression's type (clang
 //! `ActOnTypeofExpression` / `getTypeOfExprType`). `__typeof_unqual`
-//! (`__typeof_unqual__`) is the C23 `typeof_unqual`: the same type
-//! without its cv-qualifiers.
+//! (`__typeof_unqual__` / C23 `typeof_unqual`, C23 6.7.3.6) strips
+//! every top-level qualifier: cv, `restrict`, address spaces, and
+//! `_Atomic`.
 
 use kiln_ast::expr::ExprDeps;
 use kiln_ast::{ExprId, QualType};
@@ -31,7 +32,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let ty = self.ety(e);
-        if self.ast.exprs.get(e).deps().contains(ExprDeps::TYPE) {
+        if self.ast.exprs.get(e).deps().contains(ExprDeps::TYPE) || self.is_dependent_type(ty) {
             let p = self.dependent_profile(e);
             return Some(self.ast.types.typeof_expr(e, QualType::DEPENDENT, unqual, Some(p)));
         }

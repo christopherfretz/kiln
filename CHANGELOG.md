@@ -45,6 +45,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   Live `incs()` and recording-off scanning are unchanged (zero allocation and
   one branch when off). Dumped by `-fkiln-dump-pp-record` as `skipped-inc`
   lines and carried by recording PCH snapshots (`FORMAT_VERSION` 197).
+- Written width expression sugar on dependent `_BitInt(expr)` types
+  (`TypeView::DependentBitInt`, `TypeContext::dependent_bit_int`,
+  spec/types.md §5.2, §7.2, §8.4, §21, WP-3736): `DependentBitInt` now keeps
+  each spelling's written width `ExprId` as sugar (`ExprOperand::Expr`, stored
+  inline in `TypeNode::data` with `AUX_PROFILE` clear) while canonicalizing by
+  expression profile (`ExprOperand::Profile`, `AUX_PROFILE` set), printing each
+  spelling's written width and reporting it through `TypeContext::written_exprs`.
+  Carried across PCH snapshots (schema unchanged, `FORMAT_VERSION` 195) and
+  C++20 module images (`IMAGE_VERSION` 109, `ExTy::DepBitInt`).
 - Written extents of clauses (`kiln_ast::clause_extents::ClauseExtents`,
   `kiln_parse::clause_extent::ClauseExtents`, `ParseOptions::clause_extents`,
   `FrontEndOptions::clause_extents`, `-fkiln-clause-extents`, spec/ast.md §27,
@@ -1574,6 +1583,45 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   member template (at the declaration outside a template and at instantiation
   inside one) and record a `FriendForm` row (`FriendFormKind::Class`,
   `qualifier: None`, with the friend's written `heads`).
+- `typeof_unqual` / `__typeof_unqual__` (C23 6.7.3.6, `TypeContext::typeof_unqual_strip`,
+  spec/types.md §5.3, spec/sema.md §5.8, WP-3735): now strips every top-level
+  qualifier — cv, `restrict`, `_Atomic`, and address spaces (`ExtQual`, both
+  `address_space(N)` and `opencl_*`) — rather than only cv/`restrict` via
+  `TypeContext::unqualified`, covering type and expression operands, C23 and
+  C++ modes, array element cv/address-space stripping (keeping `_Atomic` on
+  array elements and qualifiers on pointer pointees, matching clang 19/22), and
+  dependent operands upon instantiation.
+- Dependent `typeof_unqual(T)` canonicalization (`TypeContext::typeof_type`,
+  spec/types.md §5.3, WP-3736): a dependent `typeof_unqual(T)` now gets its own
+  canonical dependent `TypeOf` node over `canonical(T)`, distinct from `T`, and
+  collapses to the stripped type only once non-dependent (while plain
+  `typeof(T)` still canonicalizes to `T`). Dependent expressions profiling `T`
+  vs `__typeof_unqual__(T)` no longer merge into one profile, and function
+  templates differing only there are distinct overloads rather than
+  redeclarations.
+- Written-reference `found=` shadows for members found through a member
+  using-declaration (spec/ast.md §18.2, WP-3731): `Sema::member_of_object` now
+  preserves `DeclRefExtra::found_decl` on `Field` and anonymous-union
+  `IndirectField` `MemberExpr`s (`Sema::member_pointer_of` and
+  `Sema::undo_dependent_implicit_member` preserve it when converting to a
+  `DeclRefExpr`), `Sema::address_of` calls `retarget_written_ref` (updating
+  pending entries and pattern-node links) when converting an implicit qualified
+  member overload set (`&DD::h` inside `DD`) to an `UnresolvedLookupExpr`,
+  `Sema::widen_function_template_id_dn` keeps `ovl.ule_found` for unqualified
+  member function template-ids (`mt<int>(1)`), `Sema::note_var_template_id_shadow`
+  preserves the using-shadow on variable template-id `DeclRefExpr` /
+  `UnresolvedLookupExpr` nodes (and through template substitution), and
+  dependent member class/alias template-ids (`typename X::template NT<int>`)
+  and elaborated `UnresolvedUsing` types (`typename DT::Ty`) preserve their
+  using-shadow `SpecRef` rows. Member accesses now record the `UsingShadow` in
+  `found=` across implicit `this`, explicit `this->`, `o.m` / `p->m` /
+  `(&o)->m`, qualified `DD::m` / `o.DD::m` / `p->DD::m`, pointer-to-member
+  `&DD::m` / `&DD::h` / `&DD::mt<int>`, overloaded member calls, static
+  members, member templates, nested types and enumerators, dependent/template
+  `SpecRef` and keyed `SubstRef` rows, PCH snapshots, and C++20 module
+  declaration images (also allowing `Payload::Indirect` class using-shadows and
+  member `VarTemplate` `Payload::Member` targets in `bmi_image`, with no
+  snapshot or image format version change).
 - Argument-dependent lookup (`Sema::assoc_class`, `AssocSet`,
   spec/sema-overload.md §2.2, WP-3730): presence in `AssocSet::classes` is now
   tracked separately from `expanded` (direct enclosing class and own

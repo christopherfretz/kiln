@@ -2439,6 +2439,9 @@ impl Parser<'_, '_> {
                 e
             }
             Ok(TemplateIdRef::Value(e)) => {
+                if let NameClass::VarTemplate(d) = class {
+                    self.s.note_var_template_id_shadow(e, name, qual.map(|q| q.ctx), d);
+                }
                 self.s.set_template_id_end(e, r_angle);
                 if let Some(q) = qual {
                     self.s.set_template_id_begin(e, begin, nl);

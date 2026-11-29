@@ -30,7 +30,9 @@ use kiln_ast::decl::{DeclKind, ParamData};
 use kiln_ast::expr::ExprKind as K;
 use kiln_ast::ids::{ArgListId, ListId, NnsId, ProfileId, TemplateParamListId};
 use kiln_ast::names::{DeclName, DeclNameView};
-use kiln_ast::types::{ArgView, ExcSpec, ExprOperand, Nns, TemplateName, TypeFlags, TypeView};
+use kiln_ast::types::{
+    ArgView, ExcSpec, ExprOperand, Nns, TemplateName, TypeFlags, TypeOfOperand, TypeView,
+};
 use kiln_ast::{DeclId, ExprId, QualType, RawId};
 
 use super::{Area, Callee, DefHasher, Item, Site, T_NONE, T_TU_PLACEHOLDER, Work, fnv1a_128_bytes};
@@ -663,7 +665,11 @@ impl DefHasher<'_> {
             TypeView::Builtin(b) => self.byte(b as u8),
             TypeView::DependentBitInt { signed, width } => {
                 self.byte(u8::from(signed));
-                self.profile(width);
+                self.operand(width);
+            }
+            TypeView::TypeOf { operand: TypeOfOperand::Type(t), unqual, .. } => {
+                self.byte(u8::from(unqual));
+                self.ty(t);
             }
             _ => self.partial(Area::Dependent, Site::Item(Item::DependentType)),
         }

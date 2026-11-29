@@ -322,19 +322,22 @@ impl Sema<'_, '_> {
         if !r.qualified {
             return e;
         }
-        let nns = match self.ast.exprs.get(e).kind() {
-            ExprKind::CXXDependentScopeMemberExpr => self.ast.templates.expr_nns.get(e).copied(),
+        let (nns, shadow) = match self.ast.exprs.get(e).kind() {
+            ExprKind::CXXDependentScopeMemberExpr => {
+                (self.ast.templates.expr_nns.get(e).copied(), None)
+            }
             // `this->C::m` of the current instantiation whose type is
             // dependent: `act_on_unary` keeps the operand for
             // instantiation, which must see `C::m`, not the implicit
             // member access (WP-669).
             ExprKind::MemberExpr if self.ast.types.is_dependent(self.ety(e)) => {
-                self.ast.exprs.decl_ref_extra(e).and_then(|x| x.qualifier)
+                let x = self.ast.exprs.decl_ref_extra(e);
+                (x.and_then(|x| x.qualifier), x.and_then(|x| x.found_decl))
             }
             _ => return e,
         };
         self.member_refs.remove(&e);
-        let x = self.member_ref_without_object(r.decl, self.eloc(e), None, nns);
+        let x = self.member_ref_without_object(r.decl, self.eloc(e), shadow, nns);
         if let Some(b) = r.begin
             && let Some(m) = self.member_refs.get_mut(&x)
         {
@@ -2353,15 +2356,12 @@ impl Sema<'_, '_> {
                     return b;
                 }
                 if kind == DeclKind::Field {
-                    // The qualifier as written stays on the access (clang's
-                    // `MemberExpr`): instantiation looks `B::m` up in `B`
-                    // only, never in the derived class ([class.qual]/1).
-                    let q = nns.map(|q| DeclRefExtra {
-                        qualifier: Some(q),
-                        template_args: None,
-                        found_decl: None,
-                    });
-                    return self.field_access_extra(b, m, quals, arrow, loc, q);
+                    // The qualifier as written and any using-shadow stay on
+                    // the access (clang's `MemberExpr`): instantiation looks
+                    // `B::m` up in `B` only, never in the derived class
+                    // ([class.qual]/1), and written refs read `found_decl`
+                    // (WP-3731).
+                    return self.field_access_extra(b, m, quals, arrow, loc, extra);
                 }
                 let chain: Vec<DeclId> =
                     self.ast.lists.iter::<DeclId>(self.ast.indirect_field_chain(m)).collect();
@@ -2369,8 +2369,15 @@ impl Sema<'_, '_> {
                 let mut cur = b;
                 let mut arrow_now = arrow;
                 let mut q = quals;
-                for f in chain {
-                    cur = self.field_access(cur, f, q, arrow_now, loc);
+                let indirect_shadow = shadow.map(|s| DeclRefExtra {
+                    qualifier: None,
+                    template_args: None,
+                    found_decl: Some(s),
+                });
+                let last = chain.len().saturating_sub(1);
+                for (i, f) in chain.into_iter().enumerate() {
+                    let x = if i == last { indirect_shadow } else { None };
+                    cur = self.field_access_extra(cur, f, q, arrow_now, loc, x);
                     q = self.ast.types.effective_quals(self.ety(cur));
                     arrow_now = false;
                 }
@@ -3297,19 +3304,23 @@ impl Sema<'_, '_> {
         } else {
             let nou = if self.unevaluated > 0 { NonOdrUse::Unevaluated } else { NonOdrUse::None };
             let at = self.eloc(e);
-            // The qualifier as written stays on the operand (clang's
-            // `DeclRefExpr`), so that instantiation forms `&C::m` again
-            // rather than the implicit member access `this->C::m`.
-            let extra = self.ast.exprs.decl_ref_extra(e).and_then(|x| x.qualifier).map(|q| {
-                DeclRefExtra { qualifier: Some(q), template_args: None, found_decl: None }
+            // The qualifier as written and any using-shadow stay on the
+            // operand (clang's `DeclRefExpr`), so that instantiation forms
+            // `&C::m` again rather than the implicit member access
+            // `this->C::m` and the shadow is preserved (WP-3731).
+            let extra = self.ast.exprs.decl_ref_extra(e).and_then(|x| {
+                (x.qualifier.is_some() || x.template_args.is_some() || x.found_decl.is_some())
+                    .then_some(*x)
             });
             let x = self.builder().decl_ref(d, declared, at, extra, nou, ExprFlags::NONE);
-            // The qualifier's begin: recorded on the pending reference, or
-            // on the access an overload set resolved to (`&B::f` of an
-            // overloaded `f`), spec/ast.md §21.
-            if let Some(b) = r.begin.or_else(|| self.ast.templates.expr_begin.get(e).copied()) {
+            // The qualifier's begin and template-id's end: recorded on the
+            // pending reference, or on the access an overload set resolved to
+            // (`&B::f` / `&B::mt<int>` of an overloaded or templated member),
+            // spec/ast.md §21.
+            if let Some(b) = r.begin {
                 let _ = self.ast.templates.expr_begin.insert(x, b);
             }
+            self.keep_template_id_end(e, x);
             x
         };
         // A conversion function is a member function too: `&S::operator
