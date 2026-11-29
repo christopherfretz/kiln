@@ -34,6 +34,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `-fkiln-dump-friend-forms` prints `constexpr@<loc>`, `consteval@<loc>`, and
   `inline@<loc>`. Carried through template instantiation, PCH snapshots
   (`FORMAT_VERSION` 196), and module declaration images (`IMAGE_VERSION` 108).
+- Inclusion directives in skipped conditional groups in the preprocessing
+  record (`PpRecord::skipped_inclusions()`, `SkippedIncIx`,
+  `SkippedInclusion`, `SkippedIncOperandKind`, spec/pp.md "Preprocessing
+  record", WP-3728): records `#include`, `#include_next`, `#import`, and
+  `#embed` directives encountered inside skipped groups with their kind, `#`
+  and logical-line end locations, raw operand (`HeaderName`, unexpanded
+  `Macro`, or `Malformed` with zero diagnostics), innermost enclosing skipped
+  conditional (`CondIx`), and include context (`parent()` / `inclusion_of`).
+  Live `incs()` and recording-off scanning are unchanged (zero allocation and
+  one branch when off). Dumped by `-fkiln-dump-pp-record` as `skipped-inc`
+  lines and carried by recording PCH snapshots (`FORMAT_VERSION` 197).
 - Written extents of clauses (`kiln_ast::clause_extents::ClauseExtents`,
   `kiln_parse::clause_extent::ClauseExtents`, `ParseOptions::clause_extents`,
   `FrontEndOptions::clause_extents`, `-fkiln-clause-extents`, spec/ast.md §27,
