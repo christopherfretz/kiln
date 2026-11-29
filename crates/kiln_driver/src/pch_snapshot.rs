@@ -186,7 +186,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// redeclaration has its own `DeclId` and `PartialSpecInfo`.
 /// version 199 (WP-3742) `ColdExprData::fp_env`, the per-expression
 /// dynamic floating-point environment non-manifest folds decline on.
-pub(crate) const FORMAT_VERSION: u32 = 199;
+/// version 200 (WP-3729) `PpRecord::scope` (`PpRecordScope::Full`/`Structure`)
+/// and `IncOutcome::SkippedGuard { def: Option<DefIx> }`.
+pub(crate) const FORMAT_VERSION: u32 = 200;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -244,6 +246,7 @@ fn excluded(args: &Args) -> Args {
         // recorded it, read when the consumer records (spec/pp.md
         // "Preprocessing record", stage 4).
         pp_record: d.pp_record,
+        pp_record_scope: d.pp_record_scope,
         dump_pp_record: d.dump_pp_record,
         dump_pp_record_source_order: d.dump_pp_record_source_order,
         // The builtin-macro literal table is the consumer's own: a
@@ -1211,10 +1214,19 @@ impl crate::pp_cmd::Job<'_> {
             restore.failed = Some("the section block read does not match its checksum".to_owned());
             return None;
         }
-        if carry == kiln_pp::RecordCarry::NotCarried {
-            let what = "restored without its preprocessing record (the header was built without \
-                        -fkiln-pp-record): the record of this compile is incomplete";
-            note(self.args, &self.stderr, restore.pch, what);
+        match carry {
+            kiln_pp::RecordCarry::NotCarried => {
+                let what = "restored without its preprocessing record (the header was built \
+                            without -fkiln-pp-record): the record of this compile is incomplete";
+                note(self.args, &self.stderr, restore.pch, what);
+            }
+            kiln_pp::RecordCarry::NarrowerScope => {
+                let what = "restored without a full preprocessing record (the header was built \
+                            with -fkiln-pp-record=structure): the record of this compile is \
+                            incomplete";
+                note(self.args, &self.stderr, restore.pch, what);
+            }
+            kiln_pp::RecordCarry::Restored | kiln_pp::RecordCarry::Off => {}
         }
         Some((sema, pp, deps, popts))
     }

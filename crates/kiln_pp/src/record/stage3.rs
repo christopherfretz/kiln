@@ -324,6 +324,33 @@ impl Stage3 {
         Ok(())
     }
 
+    pub(super) fn is_structure_clean(&self) -> bool {
+        self.made.is_empty()
+            && self.ops.is_empty()
+            && self.reads.is_empty()
+            && self.cond_reads.is_empty()
+            && !self.read.active
+            && !self.read.pending
+            && self.read.done == 0
+            && self.read.next_exp == 0
+            && self.queries.is_empty()
+            && self.query_text.is_empty()
+            && self.stack.is_empty()
+    }
+
+    pub(super) fn narrow_to_structure(&mut self) {
+        self.made = Vec::new();
+        self.ops = Vec::new();
+        self.pending_ops = Vec::new();
+        self.reads = Vec::new();
+        self.cond_reads = Vec::new();
+        self.read = ReadState::default();
+        self.queries = Vec::new();
+        self.query_text = String::new();
+        self.query = None;
+        self.stack = Vec::new();
+    }
+
     pub(super) fn bytes(&self) -> usize {
         use std::mem::size_of;
         self.made.capacity() * size_of::<(Loc, u32)>()
@@ -347,17 +374,29 @@ impl PpRecord {
 
     /// The operands of the paste or `#__VA_OPT__` being made start again.
     pub(crate) fn ops_clear(&mut self) {
+        debug_assert!(self.is_full(), "ops_clear called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         self.s3.pending_ops.clear();
     }
 
     /// One more operand of the paste or `#__VA_OPT__` being made.
     pub(crate) fn op(&mut self, loc: Loc) {
+        debug_assert!(self.is_full(), "op called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         self.s3.pending_ops.push(loc);
     }
 
     /// The made entry just recorded at `base` gets the pending operands
     /// (nothing when no entry was recorded there: location space ran out).
     pub(crate) fn made_ops(&mut self, base: Loc, invalid: bool, va_opt: bool) {
+        debug_assert!(self.is_full(), "made_ops called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         let recorded = self.entries.last().is_some_and(|&(b, _)| b == base);
         let start = u32::try_from(self.s3.ops.len()).unwrap_or(u32::MAX);
         if !recorded || start >= START {
@@ -378,6 +417,10 @@ impl PpRecord {
     /// A condition starts being evaluated: its reads are logged until
     /// [`Self::end_reads`].
     pub(crate) fn begin_reads(&mut self) {
+        debug_assert!(self.is_full(), "begin_reads called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         let next_exp = self.exp_count();
         let s = &mut self.s3;
         s.reads.truncate(s.read.done as usize);
@@ -399,7 +442,8 @@ impl PpRecord {
     /// A macro name tested (`left`: an identifier left after expansion) at
     /// `at`, bound to `def`.
     pub(crate) fn read(&mut self, left: bool, at: Loc, name: Symbol, def: Option<&Rc<MacroDef>>) {
-        if !self.s3.read.active {
+        debug_assert!(self.is_full(), "read called on a Structure record");
+        if !self.is_full() || !self.s3.read.active {
             return;
         }
         self.flush_expanded();
@@ -411,7 +455,8 @@ impl PpRecord {
     /// The condition's evaluation ended (`partial`: on an error before the
     /// end of its line). Its reads wait for its row.
     pub(crate) fn end_reads(&mut self, partial: bool) {
-        if !self.s3.read.active {
+        debug_assert!(self.is_full(), "end_reads called on a Structure record");
+        if !self.is_full() || !self.s3.read.active {
             return;
         }
         self.flush_expanded();
@@ -436,6 +481,9 @@ impl PpRecord {
         if c != NONE {
             self.s3.enclosing.push(enc);
         }
+        if !self.is_full() {
+            return;
+        }
         let s = &mut self.s3;
         let r = s.read;
         if !(r.pending || r.active) {
@@ -459,6 +507,10 @@ impl PpRecord {
 
     /// A query builtin starts: nothing of an earlier one is pending.
     pub(crate) fn query_begin(&mut self) {
+        debug_assert!(self.is_full(), "query_begin called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         let end = self.s3.queries_text_end();
         self.s3.query_text.truncate(end);
         self.s3.query = Some(PendingQuery::default());
@@ -466,6 +518,10 @@ impl PpRecord {
 
     /// The query's operand text and its file range.
     pub(crate) fn query_operand(&mut self, text: &str, name: Span) {
+        debug_assert!(self.is_full(), "query_operand called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         let end = self.s3.queries_text_end();
         self.s3.query_text.truncate(end);
         self.s3.query_text.push_str(text);
@@ -481,6 +537,10 @@ impl PpRecord {
         lookup: Option<u32>,
         from_macro: bool,
     ) {
+        debug_assert!(self.is_full(), "query_file called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         let q = self.s3.query.get_or_insert_with(PendingQuery::default);
         q.file = file;
         q.lookup = lookup;
@@ -490,6 +550,10 @@ impl PpRecord {
     /// The pending query's builtin was entered as expansion `e` with
     /// `value` (no row when it was not entered).
     pub(crate) fn query_end(&mut self, e: u32, value: u32) {
+        debug_assert!(self.is_full(), "query_end called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         let Some(q) = self.s3.query.take() else { return };
         let nexps = self.exps.len();
         let s = &mut self.s3;
@@ -518,6 +582,10 @@ impl PpRecord {
         replaced: Option<&Rc<MacroDef>>,
         exp: u32,
     ) {
+        debug_assert!(self.is_full(), "stack_event called on a Structure record");
+        if !self.is_full() {
+            return;
+        }
         let def = def.map(|d| self.lookup(d));
         let replaced = replaced.map(|d| self.lookup(d));
         let k = match kind {
