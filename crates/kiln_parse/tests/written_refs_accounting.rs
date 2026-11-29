@@ -1490,3 +1490,615 @@ fn spec_rows_agree_with_definition_sets() {
     assert!(sets > 50 && rows > 50, "the corpus has found sets ({sets}) and rows ({rows})");
     assert!(bad.is_empty(), "{} mismatches:\n{}", bad.len(), bad.join("\n"));
 }
+
+// ---------------------------------------------------------------------
+// The node-to-set join (spec/ast.md §18.12.4.1, WP-3717)
+// ---------------------------------------------------------------------
+
+/// Counts collected by [`pattern_node_join`] over one or more TUs.
+#[derive(Default)]
+struct NodeJoinCounts {
+    tus: usize,
+    ule_adl_total: usize,
+    ule_joined: usize,
+    non_adl_ule_checked: usize,
+    exc_ule_resolved_at_def: usize,
+    exc_ule_failed_call: usize,
+    exc_ule_synthetic_subscript: usize,
+    exc_ule_unattached: usize,
+    exc_ule_rebuilt_call: usize,
+    exc_ule_sfinae_recovery: usize,
+    exc_ule_table_only: usize,
+    oper_total: usize,
+    oper_joined: usize,
+    oper_tokens_joined: usize,
+    exc_oper_rebuilt_subst: usize,
+    exc_oper_table_only: usize,
+    rev_adl_total: usize,
+    rev_joined: usize,
+    exc_rev_coawait: usize,
+}
+
+impl NodeJoinCounts {
+    fn merge(&mut self, other: &Self) {
+        self.tus += other.tus;
+        self.ule_adl_total += other.ule_adl_total;
+        self.ule_joined += other.ule_joined;
+        self.non_adl_ule_checked += other.non_adl_ule_checked;
+        self.exc_ule_resolved_at_def += other.exc_ule_resolved_at_def;
+        self.exc_ule_failed_call += other.exc_ule_failed_call;
+        self.exc_ule_synthetic_subscript += other.exc_ule_synthetic_subscript;
+        self.exc_ule_unattached += other.exc_ule_unattached;
+        self.exc_ule_rebuilt_call += other.exc_ule_rebuilt_call;
+        self.exc_ule_sfinae_recovery += other.exc_ule_sfinae_recovery;
+        self.exc_ule_table_only += other.exc_ule_table_only;
+        self.oper_total += other.oper_total;
+        self.oper_joined += other.oper_joined;
+        self.oper_tokens_joined += other.oper_tokens_joined;
+        self.exc_oper_rebuilt_subst += other.exc_oper_rebuilt_subst;
+        self.exc_oper_table_only += other.exc_oper_table_only;
+        self.rev_adl_total += other.rev_adl_total;
+        self.rev_joined += other.rev_joined;
+        self.exc_rev_coawait += other.exc_rev_coawait;
+    }
+}
+
+/// The normalized §18.12.3 elements of an `UnresolvedLookupExpr`.
+fn expected_ule_found(
+    ast: &kiln_ast::Ast,
+    e: kiln_ast::ExprId,
+) -> Vec<kiln_ast::written_refs::FoundDecl> {
+    use kiln_ast::written_refs::FoundDecl;
+    ast.unresolved_found_pairs(e)
+        .map(|(d, shadow)| {
+            let target = ast.strip_shadow(d);
+            let decl = ast.first(target);
+            let found = match shadow {
+                Some(s) if s != d && s != target => s,
+                _ if d != target => d,
+                _ => decl,
+            };
+            FoundDecl { decl, found }
+        })
+        .collect()
+}
+
+/// The normalized §18.12.3 elements of a dependent operator's candidates.
+fn expected_oper_found(
+    ast: &kiln_ast::Ast,
+    cands: &[kiln_ast::oper_lookup::OperCandidate],
+) -> Vec<kiln_ast::written_refs::FoundDecl> {
+    use kiln_ast::written_refs::FoundDecl;
+    cands
+        .iter()
+        .map(|c| {
+            let target = ast.strip_shadow(c.decl);
+            let decl = ast.first(target);
+            let found = if c.found != c.decl && c.found != target { c.found } else { decl };
+            FoundDecl { decl, found }
+        })
+        .collect()
+}
+
+/// Checks spec/ast.md §18.12.4.1 on one TU (`src`, named `name`):
+/// - Every ADL `UnresolvedLookupExpr` and every expression with
+///   `Ast::dependent_oper_candidates(e) == Some(_)` joins its `DEPENDENT`
+///   written-reference entry (one per operator token for a binary fold)
+///   whose `found_at_definition` equals the node's own normalized
+///   declarations with `ADL` set, or falls into one of the stated,
+///   client-visible exceptions.
+/// - Every non-ADL `UnresolvedLookupExpr` that is a pattern node of a
+///   `DEPENDENT` entry with a found set has `ADL` clear (and matching
+///   declarations when written).
+/// - Reverse: every `DEPENDENT` entry whose found set carries `ADL` has
+///   pattern node(s) of those kinds (or `DependentCoawaitExpr`).
+///
+/// Returns `None` when the file has errors and `allow_errors` is false.
+#[allow(clippy::too_many_lines, reason = "checks both forward directions and the reverse join")]
+fn pattern_node_join(
+    name: &str,
+    src: &str,
+    allow_errors: bool,
+) -> Option<(NodeJoinCounts, Vec<(String, String)>)> {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::names::{DeclName, OverloadedOperator as OO};
+    use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT, REF_UNRESOLVED, WrittenRefId};
+    use std::collections::HashMap;
+
+    let sm = SourceManager::new();
+    let main = sm.add_virtual(name, src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { written_ref_keys: true, ..parse_options(None) };
+    let pp = preprocessor(&sm, &engine, &interner, main, None);
+    let target = Target::for_arch(Arch::X86_64);
+    let limits = ConstexprLimits::default();
+    let (tu, _) = parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &opts, limits);
+    if !allow_errors && engine.error_count() > 0 {
+        return None;
+    }
+
+    let ast = &tu.ast;
+    let refs = &ast.written_refs;
+    let dopts = kiln_ast::dump::DumpOptions {
+        sources: Some(&sm),
+        main_file: Some(main),
+        ..Default::default()
+    };
+    let mut written: HashSet<kiln_ast::ExprId> = HashSet::new();
+    kiln_ast::dump::for_each_written_expr(ast, &dopts, |e, _| {
+        written.insert(e);
+    });
+
+    let mut parent_expr: HashMap<kiln_ast::ExprId, kiln_ast::ExprId> = HashMap::new();
+    let mut kids = Vec::new();
+    for raw in 1..=ast.exprs.len() as u32 {
+        let e = kiln_ast::ExprId::new(raw);
+        kids.clear();
+        ast.exprs.children_into(e, &ast.lists, &mut kids);
+        for &k in &kids {
+            parent_expr.entry(k).or_insert(e);
+        }
+    }
+
+    let mut type_exprs: HashSet<kiln_ast::ExprId> = HashSet::new();
+    let mut tbuf = Vec::new();
+    for i in 1..=ast.types.len() as u32 {
+        if let Some(tid) = kiln_ast::TypeId::try_new(i) {
+            tbuf.clear();
+            ast.types.written_exprs(kiln_ast::QualType::unqual(tid), &mut tbuf);
+            type_exprs.extend(tbuf.iter().copied());
+        }
+    }
+
+    let mut by_entry: HashMap<WrittenRefId, Vec<PatternNode>> = HashMap::new();
+    let mut by_expr: HashMap<kiln_ast::ExprId, Vec<(PatternNode, WrittenRefId)>> = HashMap::new();
+    let mut pattern_expr_locs: HashSet<Loc> = HashSet::new();
+    let mut pattern_oper_locs: HashSet<Loc> = HashSet::new();
+    for (pn, id) in refs.pattern_nodes() {
+        by_entry.entry(id).or_default().push(pn);
+        match pn {
+            PatternNode::Expr(e) => {
+                by_expr.entry(e).or_default().push((pn, id));
+                pattern_expr_locs.insert(ast.exprs.get(e).loc());
+            }
+            PatternNode::Oper(e, _) => {
+                by_expr.entry(e).or_default().push((pn, id));
+                pattern_oper_locs.insert(ast.exprs.get(e).loc());
+            }
+            _ => {}
+        }
+    }
+
+    // Locations of `DEPENDENT` entries that have neither a pattern node nor a
+    // found set: names parsed for the table alone (§18.8, `set_pattern_nodes(false)`).
+    let mut table_only_locs: HashSet<Loc> = HashSet::new();
+    for (id, r) in refs.iter() {
+        if r.flags & REF_DEPENDENT != 0
+            && refs.found_at_definition(id).is_none()
+            && !by_entry.contains_key(&id)
+        {
+            table_only_locs.insert(refs.name_lo(id));
+        }
+    }
+
+    let root_of = |mut e: kiln_ast::ExprId| {
+        while let Some(&p) = parent_expr.get(&e) {
+            e = p;
+        }
+        e
+    };
+    let loc_str = |loc: Loc| {
+        spelled(&sm, Scope::Main(main), loc)
+            .map(|a| line_col(&sm, Scope::Main(main), a))
+            .unwrap_or_default()
+    };
+
+    let mut counts = NodeJoinCounts { tus: 1, ..Default::default() };
+    let mut bad = Vec::new();
+
+    for raw in 1..=ast.exprs.len() as u32 {
+        let e = kiln_ast::ExprId::new(raw);
+        let n = ast.exprs.get(e);
+        let in_w = written.contains(&e);
+        let at = || loc_str(n.loc());
+
+        // 1. ADL UnresolvedLookupExpr
+        if n.kind() == ExprKind::UnresolvedLookupExpr && n.aux() != 0 {
+            counts.ule_adl_total += 1;
+            let expected = expected_ule_found(ast, e);
+            if let Some(id) = refs.pattern_entry(PatternNode::Expr(e)) {
+                let entries = by_expr.get(&e).map_or(&[][..], Vec::as_slice);
+                if entries != [(PatternNode::Expr(e), id)] {
+                    bad.push((
+                        at(),
+                        format!(
+                            "ADL UnresolvedLookupExpr mapped to {} pattern nodes",
+                            entries.len()
+                        ),
+                    ));
+                    continue;
+                }
+                let r = refs.get(id);
+                if r.flags & REF_DEPENDENT == 0 {
+                    if r.entity.is_some() && refs.found_at_definition(id).is_none() {
+                        counts.exc_ule_resolved_at_def += 1;
+                    } else if r.flags & REF_UNRESOLVED != 0
+                        && refs.found_at_definition(id).is_none()
+                    {
+                        counts.exc_ule_failed_call += 1;
+                    } else {
+                        bad.push((
+                            at(),
+                            format!(
+                                "ADL UnresolvedLookupExpr entry is non-dependent (flags={:#x}, entity={:?}, set={})",
+                                r.flags,
+                                r.entity,
+                                refs.found_at_definition(id).is_some()
+                            ),
+                        ));
+                    }
+                    continue;
+                }
+                match refs.found_at_definition(id) {
+                    None => bad.push((
+                        at(),
+                        "ADL UnresolvedLookupExpr DEPENDENT entry has no found set".into(),
+                    )),
+                    Some(set) => {
+                        if !set.adl() {
+                            bad.push((
+                                at(),
+                                format!(
+                                    "ADL UnresolvedLookupExpr set missing ADL flag ({:#x})",
+                                    set.flags
+                                ),
+                            ));
+                        } else if set.decls != expected.as_slice() {
+                            bad.push((
+                                at(),
+                                format!(
+                                    "ADL UnresolvedLookupExpr set {:?} != node decls {:?}",
+                                    set.decls, expected
+                                ),
+                            ));
+                        } else {
+                            counts.ule_joined += 1;
+                        }
+                    }
+                }
+            } else {
+                let parent = parent_expr.get(&e).copied();
+                let pkind = parent.map(|p| ast.exprs.get(p).kind());
+                let root = root_of(e);
+                let unattached_root = !written.contains(&root) && !type_exprs.contains(&root);
+                if parent.is_some_and(|p| {
+                    ast.exprs.get(p).kind() == ExprKind::CXXOperatorCallExpr
+                        && ast.exprs.callee(p) == e
+                }) && ast.unresolved_name(e) == DeclName::operator(OO::Subscript)
+                {
+                    counts.exc_ule_synthetic_subscript += 1;
+                } else if !in_w && parent.is_none() {
+                    counts.exc_ule_unattached += 1;
+                } else if !in_w && unattached_root && table_only_locs.contains(&n.loc()) {
+                    counts.exc_ule_table_only += 1;
+                } else if !in_w
+                    && pkind == Some(ExprKind::RecoveryExpr)
+                    && pattern_expr_locs.contains(&n.loc())
+                {
+                    counts.exc_ule_sfinae_recovery += 1;
+                } else if !in_w
+                    && pkind == Some(ExprKind::CallExpr)
+                    && pattern_expr_locs.contains(&n.loc())
+                {
+                    counts.exc_ule_rebuilt_call += 1;
+                } else if allow_errors && pkind == Some(ExprKind::RecoveryExpr) {
+                    counts.exc_ule_failed_call += 1;
+                } else {
+                    bad.push((
+                        at(),
+                        format!(
+                            "ADL UnresolvedLookupExpr has no pattern entry (written={in_w}, parent={pkind:?})"
+                        ),
+                    ));
+                }
+            }
+        }
+
+        // 1b. Non-ADL UnresolvedLookupExpr with a DEPENDENT pattern entry:
+        // its found set must NOT carry ADL (and when written, must match its decls).
+        if n.kind() == ExprKind::UnresolvedLookupExpr
+            && n.aux() == 0
+            && let Some(id) = refs.pattern_entry(PatternNode::Expr(e))
+            && refs.get(id).flags & REF_DEPENDENT != 0
+            && let Some(set) = refs.found_at_definition(id)
+        {
+            counts.non_adl_ule_checked += 1;
+            if set.adl() {
+                bad.push((at(), "non-ADL UnresolvedLookupExpr has FOUND_ADL set".into()));
+            } else if in_w {
+                let expected = expected_ule_found(ast, e);
+                if set.decls != expected.as_slice() {
+                    bad.push((
+                        at(),
+                        format!(
+                            "non-ADL UnresolvedLookupExpr set {:?} != node decls {:?}",
+                            set.decls, expected
+                        ),
+                    ));
+                }
+            }
+        }
+
+        // 2. Dependent operator node (`Ast::dependent_oper_candidates(e) == Some(_)`)
+        if let Some(cands) = ast.dependent_oper_candidates(e) {
+            counts.oper_total += 1;
+            let expected = expected_oper_found(ast, cands);
+            // A binary fold-expression has two operator tokens (slots 0 and 1);
+            // a still-dependent `BinaryOperator` rebuilt from expanding one
+            // (e.g. `(t + ... + u)` in a generic lambda) carries both slots so
+            // the inner instantiation records rows for both tokens.
+            let two_slots = (n.kind() == ExprKind::CXXFoldExpr && n.a() != 0 && n.b() != 0)
+                || (!in_w
+                    && n.kind() == ExprKind::BinaryOperator
+                    && refs.pattern_entry(PatternNode::Oper(e, 1)).is_some());
+            let slots: &[u8] = if two_slots { &[0, 1] } else { &[0] };
+            if refs.pattern_entry(PatternNode::Oper(e, 0)).is_some() {
+                let entries = by_expr.get(&e).map_or(&[][..], Vec::as_slice);
+                if entries.len() != slots.len()
+                    || !entries
+                        .iter()
+                        .all(|(pn, _)| matches!(pn, PatternNode::Oper(x, _) if *x == e))
+                {
+                    bad.push((
+                        at(),
+                        format!(
+                            "{:?} mapped to {} pattern nodes (expected {})",
+                            n.kind(),
+                            entries.len(),
+                            slots.len()
+                        ),
+                    ));
+                    continue;
+                }
+                let mut ok = true;
+                for &slot in slots {
+                    let Some(id) = refs.pattern_entry(PatternNode::Oper(e, slot)) else {
+                        bad.push((at(), format!("{:?} missing slot {slot}", n.kind())));
+                        ok = false;
+                        continue;
+                    };
+                    let r = refs.get(id);
+                    if r.flags & REF_DEPENDENT == 0 {
+                        bad.push((
+                            at(),
+                            format!("{:?} slot {slot} entry is not DEPENDENT", n.kind()),
+                        ));
+                        ok = false;
+                        continue;
+                    }
+                    match refs.found_at_definition(id) {
+                        None => {
+                            bad.push((
+                                at(),
+                                format!("{:?} slot {slot} has no found set", n.kind()),
+                            ));
+                            ok = false;
+                        }
+                        Some(set) => {
+                            if !set.adl() {
+                                bad.push((
+                                    at(),
+                                    format!("{:?} slot {slot} set missing ADL flag", n.kind()),
+                                ));
+                                ok = false;
+                            } else if set.decls != expected.as_slice() {
+                                bad.push((
+                                    at(),
+                                    format!(
+                                        "{:?} slot {slot} set {:?} != oper candidates {:?}",
+                                        n.kind(),
+                                        set.decls,
+                                        expected
+                                    ),
+                                ));
+                                ok = false;
+                            }
+                        }
+                    }
+                }
+                if ok {
+                    counts.oper_joined += 1;
+                    counts.oper_tokens_joined += slots.len();
+                }
+            } else {
+                let root = root_of(e);
+                let unattached_root = !written.contains(&root) && !type_exprs.contains(&root);
+                if !in_w && unattached_root && table_only_locs.contains(&n.loc()) {
+                    counts.exc_oper_table_only += 1;
+                } else if !in_w && pattern_oper_locs.contains(&n.loc()) {
+                    counts.exc_oper_rebuilt_subst += 1;
+                } else {
+                    bad.push((
+                        at(),
+                        format!(
+                            "dependent operator {:?} has no pattern entry (written={in_w})",
+                            n.kind()
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    // 3. Reverse: every DEPENDENT entry with an ADL found set
+    for (id, r) in refs.iter() {
+        if r.flags & REF_DEPENDENT == 0 {
+            continue;
+        }
+        let Some(set) = refs.found_at_definition(id) else { continue };
+        if !set.adl() {
+            continue;
+        }
+        counts.rev_adl_total += 1;
+        let at = || loc_str(refs.name_lo(id));
+        let pns = by_entry.get(&id).map_or(&[][..], Vec::as_slice);
+        if pns.is_empty() {
+            bad.push((at(), format!("DEPENDENT+ADL entry ({:?}) has no pattern node", r.role)));
+            continue;
+        }
+        let mut is_coawait = false;
+        let mut ok = true;
+        for &pn in pns {
+            match pn {
+                PatternNode::Expr(e) => {
+                    let en = ast.exprs.get(e);
+                    if en.kind() != ExprKind::UnresolvedLookupExpr || en.aux() == 0 {
+                        bad.push((
+                            at(),
+                            format!(
+                                "DEPENDENT+ADL entry points to non-ADL {:?} (aux={})",
+                                en.kind(),
+                                en.aux()
+                            ),
+                        ));
+                        ok = false;
+                    } else if expected_ule_found(ast, e).as_slice() != set.decls {
+                        bad.push((
+                            at(),
+                            "DEPENDENT+ADL entry set disagrees with its ULE node".into(),
+                        ));
+                        ok = false;
+                    }
+                }
+                PatternNode::Oper(e, _) => {
+                    if let Some(cands) = ast.dependent_oper_candidates(e) {
+                        if expected_oper_found(ast, cands).as_slice() != set.decls {
+                            bad.push((
+                                at(),
+                                "DEPENDENT+ADL entry set disagrees with its oper candidates".into(),
+                            ));
+                            ok = false;
+                        }
+                    } else if ast.exprs.get(e).kind() == ExprKind::DependentCoawaitExpr {
+                        is_coawait = true;
+                    } else {
+                        bad.push((
+                            at(),
+                            format!(
+                                "DEPENDENT+ADL entry points to {:?} without dependent_oper_candidates",
+                                ast.exprs.get(e).kind()
+                            ),
+                        ));
+                        ok = false;
+                    }
+                }
+                other => {
+                    bad.push((
+                        at(),
+                        format!("DEPENDENT+ADL entry has unexpected pattern node {other:?}"),
+                    ));
+                    ok = false;
+                }
+            }
+        }
+        if ok {
+            if is_coawait {
+                counts.exc_rev_coawait += 1;
+            } else {
+                counts.rev_joined += 1;
+            }
+        }
+    }
+
+    Some((counts, bad))
+}
+
+/// [`pattern_node_join`] over every `.cpp` file of `dir`.
+fn run_pattern_node_join(dir: &Path) -> (NodeJoinCounts, Vec<(String, String, String)>) {
+    let files = cpp_files(dir);
+    let base = dir.to_path_buf();
+    let worker = std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
+        let mut counts = NodeJoinCounts::default();
+        let mut bad = Vec::new();
+        for f in &files {
+            let Ok(src) = std::fs::read_to_string(f) else { continue };
+            let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let shown = f.strip_prefix(&base).unwrap_or(f).display().to_string();
+            let Ok(r) = std::panic::catch_unwind(|| pattern_node_join(&name, &src, false)) else {
+                bad.push((shown, String::new(), "panic".into()));
+                continue;
+            };
+            let Some((c, b)) = r else { continue };
+            counts.merge(&c);
+            bad.extend(b.into_iter().map(|(at, w)| (shown.clone(), at, w)));
+        }
+        (counts, bad)
+    });
+    worker.expect("a thread").join().expect("no panic")
+}
+
+/// §18.12.4.1 (WP-3717) over the written-reference corpus and the pinned
+/// directories: every ADL `UnresolvedLookupExpr` and every dependent
+/// operator node with `Ast::dependent_oper_candidates` joins its
+/// `DEPENDENT` entry and definition found set (and vice versa).
+#[test]
+fn pattern_nodes_join_definition_sets() {
+    let mut dirs = vec!["written_refs"];
+    dirs.extend_from_slice(PINNED);
+    let mut counts = NodeJoinCounts::default();
+    let mut bad = Vec::new();
+    for d in dirs {
+        let (c, b) = run_pattern_node_join(&conformance().join(d));
+        counts.merge(&c);
+        bad.extend(b.into_iter().map(|(f, at, w)| format!("{d}/{f}:{at}: {w}")));
+    }
+    eprintln!(
+        "pattern-node join: {} TUs | ULE(ADL)={} (joined={}, non-ADL checked={}, \
+         exc: resolved_at_def={}, failed_call={}, synthetic_subscript={}, unattached={}, \
+         rebuilt_call={}, sfinae_recovery={}, table_only={}) | \
+         oper={} (joined={} [{} tokens], exc: rebuilt_subst={}, table_only={}) | \
+         reverse DEPENDENT+ADL={} (joined={}, exc: co_await={}) | {} mismatches",
+        counts.tus,
+        counts.ule_adl_total,
+        counts.ule_joined,
+        counts.non_adl_ule_checked,
+        counts.exc_ule_resolved_at_def,
+        counts.exc_ule_failed_call,
+        counts.exc_ule_synthetic_subscript,
+        counts.exc_ule_unattached,
+        counts.exc_ule_rebuilt_call,
+        counts.exc_ule_sfinae_recovery,
+        counts.exc_ule_table_only,
+        counts.oper_total,
+        counts.oper_joined,
+        counts.oper_tokens_joined,
+        counts.exc_oper_rebuilt_subst,
+        counts.exc_oper_table_only,
+        counts.rev_adl_total,
+        counts.rev_joined,
+        counts.exc_rev_coawait,
+        bad.len(),
+    );
+    assert!(
+        counts.ule_joined > 100 && counts.oper_joined > 100 && counts.rev_joined > 100,
+        "the corpus has joined ULEs ({}), operators ({}), and reverse entries ({})",
+        counts.ule_joined,
+        counts.oper_joined,
+        counts.rev_joined,
+    );
+    assert!(bad.is_empty(), "{} mismatches:\n{}", bad.len(), bad.join("\n"));
+
+    // Also verify the failed-call (`UNRESOLVED`) exception explicitly on
+    // `written_refs/unresolved.cpp` (which has intentional compile errors).
+    let unresolved_path = conformance().join("written_refs/unresolved.cpp");
+    let unresolved_src = std::fs::read_to_string(&unresolved_path).expect("unresolved.cpp");
+    let (uc, ub) =
+        pattern_node_join("unresolved.cpp", &unresolved_src, true).expect("allow_errors");
+    assert!(ub.is_empty(), "unresolved.cpp mismatches: {ub:?}");
+    assert!(
+        uc.exc_ule_failed_call >= 4,
+        "expected failed-call exceptions in unresolved.cpp, got {}",
+        uc.exc_ule_failed_call
+    );
+}
