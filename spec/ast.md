@@ -1093,7 +1093,7 @@ in source order, always (not gated on `written_refs`):
   Non-`StringLiteral` expressions return `0` / `None` / empty. `-fdump-ast`
   is unchanged (clang's `-ast-dump` does not print individual token
   locations).
-- **Serialization.** Carried by PCH snapshots (`FORMAT_VERSION` 199;
+- **Serialization.** Carried by PCH snapshots (`FORMAT_VERSION` 202;
   `ExprArena::check_restored_paths` checks each stored `ListId` is in
   bounds with length `>= 2`) and C++20 module declaration images
   (`IMAGE_VERSION` 111, `COLD_STR_TOKS` bit 19, `F::LocL`, spec/modules.md
