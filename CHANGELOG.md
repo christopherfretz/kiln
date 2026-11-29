@@ -1572,6 +1572,29 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   vs `__typeof_unqual__(T)` no longer merge into one profile, and function
   templates differing only there are distinct overloads rather than
   redeclarations.
+- Written-reference `found=` shadows for members found through a member
+  using-declaration (spec/ast.md §18.2, WP-3731): `Sema::member_of_object` now
+  preserves `DeclRefExtra::found_decl` on `Field` and anonymous-union
+  `IndirectField` `MemberExpr`s (`Sema::member_pointer_of` and
+  `Sema::undo_dependent_implicit_member` preserve it when converting to a
+  `DeclRefExpr`), `Sema::address_of` calls `retarget_written_ref` (updating
+  pending entries and pattern-node links) when converting an implicit qualified
+  member overload set (`&DD::h` inside `DD`) to an `UnresolvedLookupExpr`,
+  `Sema::widen_function_template_id_dn` keeps `ovl.ule_found` for unqualified
+  member function template-ids (`mt<int>(1)`), `Sema::note_var_template_id_shadow`
+  preserves the using-shadow on variable template-id `DeclRefExpr` /
+  `UnresolvedLookupExpr` nodes (and through template substitution), and
+  dependent member class/alias template-ids (`typename X::template NT<int>`)
+  and elaborated `UnresolvedUsing` types (`typename DT::Ty`) preserve their
+  using-shadow `SpecRef` rows. Member accesses now record the `UsingShadow` in
+  `found=` across implicit `this`, explicit `this->`, `o.m` / `p->m` /
+  `(&o)->m`, qualified `DD::m` / `o.DD::m` / `p->DD::m`, pointer-to-member
+  `&DD::m` / `&DD::h` / `&DD::mt<int>`, overloaded member calls, static
+  members, member templates, nested types and enumerators, dependent/template
+  `SpecRef` and keyed `SubstRef` rows, PCH snapshots, and C++20 module
+  declaration images (also allowing `Payload::Indirect` class using-shadows and
+  member `VarTemplate` `Payload::Member` targets in `bmi_image`, with no
+  snapshot or image format version change).
 - Argument-dependent lookup (`Sema::assoc_class`, `AssocSet`,
   spec/sema-overload.md §2.2, WP-3730): presence in `AssocSet::classes` is now
   tracked separately from `expanded` (direct enclosing class and own
