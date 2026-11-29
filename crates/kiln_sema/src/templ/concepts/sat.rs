@@ -590,9 +590,21 @@ impl Sema<'_, '_> {
         if self.ast.templates.trailing_requires.get(f).is_none() {
             return (None, None);
         }
-        let params = self.ast.decls.function(f).map_or(0, |x| self.ast.lists.len(x.params));
+        // A lambda's conversion function shares the call operator's
+        // trailing requires-clause ([expr.prim.lambda.closure]/9); the
+        // parameters that clause may name are the call operator's.
+        let param_fn = if self.kind_of(f) == kiln_ast::decl::DeclKind::CXXConversion
+            && let Some(c) = self.ast.decls.get(f).ctx()
+            && let Some(l) = self.ast.closure_lambda(c)
+            && let Some(op) = self.ast.exprs.lambdas.get(l).call_op
+        {
+            op
+        } else {
+            f
+        };
+        let params = self.ast.decls.function(param_fn).map_or(0, |x| self.ast.lists.len(x.params));
         let this_ty = function_of(self, entity).and_then(|g| self.method_this_type(g));
-        ((params > 0).then_some(f), this_ty)
+        ((params > 0).then_some(param_fn), this_ty)
     }
 
     /// The context pairs a constraint of `entity` is substituted with. A

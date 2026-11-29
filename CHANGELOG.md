@@ -1737,6 +1737,33 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   synthesized `DeclStmt`s of each `expansions` compound (the first two for
   iterating expansions, the first one otherwise) are marked unwritten in
   `StmtExtents` while preserving non-compound `DeclStmt` bodies.
+- Written-reference rows for lambda template-head and trailing
+  requires-clauses and for enclosing-dependent names in generic lambdas
+  (`spec/ast.md` §18.3, §18.9.2, §18.9.7, §18.12.7, WP-3718, requested by
+  a tooling client): `Parser::parse_lambda_expr` now claims the lambda's
+  template-head, template-head requires-clause, exception-specification,
+  trailing return type, and trailing requires-clause for the closure's
+  call operator (`claim_written_names`, leaving captures with the
+  enclosing declaration and parameters with their own names);
+  `Sema::add_function_pointer_conversion` / `share_call_constraints` now
+  propagate a generic lambda's trailing requires-clause and enclosing
+  `member_constraints` to its conversion function template (and leave the
+  static invoker `__invoke` unconstrained, matching clang 19 and 22,
+  `[expr.prim.lambda.closure]/9`), while `Sema::constraint_function_scope`
+  seeds the call operator's parameters when checking a lambda conversion's
+  trailing requires-clause — enforcing conversion-template constraints
+  (even without written refs enabled) and recording `SpecRef` rows on
+  conversion to function pointer; and `Sema::note_lambda_trailing_arrow` +
+  `Substituter::lambda_declarator` now record `trailing_arrow` and apply
+  `ret_written_scope` with the real `->` location when substituting a
+  lambda's dependent trailing return type (both apply unconditionally,
+  even without written refs enabled) so repeated dependent types across
+  the template-head and trailing return each record their own `SpecRef`
+  row. Verified across called and uncalled generic lambdas, non-template
+  functions, nested lambdas, class template members (including default
+  arguments and default member initializers), PCH snapshots, and BMI
+  module images (no PCH/BMI version bump; 0 B live delta on
+  `<bits/stdc++.h>`).
 - `[temp.friend]/5` member friend class templates (`template<class T>
   template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
   `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,

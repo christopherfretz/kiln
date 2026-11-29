@@ -1283,3 +1283,188 @@ void use_in_imp() {\n\
         tl_lines(&via_img.stdout).join("\n")
     );
 }
+
+/// spec/ast.md §18.3, §18.9, §18.10.1, §18.12 (WP-3718): lambda requires-clause
+/// entries (enclosed by the call operator, with found sets and `SpecRef` rows),
+/// enclosing-dependent names in uncalled generic lambdas, generic lambda
+/// conversion-function-template constraints, and repeated dependent types in
+/// trailing return types survive a PCH round-trip with identical dump output.
+#[test]
+fn lambda_requires_and_enclosing_round_trip_through_pch() {
+    let dir = scratch("lambda-req-pch");
+    let hdr = "\
+namespace n {
+  template<class T> concept C = true;
+  struct A { using ty = int; constexpr int m() const { return 1; } };
+  struct B { using ty = long; constexpr int m() const { return 2; } };
+  constexpr int ov(int) { return 1; }
+  constexpr int ov(A) { return 2; }
+  constexpr int ov(B) { return 3; }
+  constexpr int adl_f(A) { return 4; }
+  constexpr int adl_f(B) { return 5; }
+}
+constexpr int adl_f(int) { return 0; }
+template<class T> void f(T t) {
+  auto l1 = []<class U>(U u) requires (n::C<U> && n::ov(U{}) > 0) { return u; };
+  auto l1h = []<class U> requires (n::C<U> && adl_f(U{}) > 0) (U u) { return u; };
+  auto l2_uncalled = [&](auto x) { return n::ov(T{}) + adl_f(t) + t.m() + x; };
+  auto l3 = [](auto x) requires (n::C<T> && n::ov(T{}) > 0) { return x; };
+  auto l_conv = []<class U>(U u) requires (n::ov(U{}) > 0) { return u; };
+  T (*fp)(T) = l_conv;
+  auto l_ret = []<class U = typename T::ty>(U u) -> typename T::ty { return u; };
+  (void)l2_uncalled; (void)fp;
+  l1(t); l1h(t); l3(1); l_ret(1);
+}
+template void f<n::A>(n::A);
+";
+    let body = "\
+template void f<n::B>(n::B);
+";
+    std::fs::write(dir.join("h.h"), hdr).unwrap();
+    std::fs::write(dir.join("u.cpp"), body).unwrap();
+    let pch = kiln(
+        &dir,
+        &["-std=c++26", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH dump parity");
+    for needle in [
+        "concept  'C' -> n::C@h.h:2:29 q=h.h:13:40 in=f(type-parameter-0-0)::(lambda)::operator()@h.h:13:13",
+        "expr  'ov' -> n::ov@h.h:6:17 spec=f(A)::(lambda)::operator()@h.h:13:13",
+        "expr  'ov' -> n::ov@h.h:7:17 spec=f(B)::(lambda)::operator()@h.h:13:13",
+        "expr  'adl_f' -> n::adl_f@h.h:8:17 spec=f(A)::(lambda)::operator()@h.h:14:14",
+        "expr  'adl_f' -> n::adl_f@h.h:9:17 spec=f(B)::(lambda)::operator()@h.h:14:14",
+        "expr  'ov' -> n::ov@h.h:6:17 spec=f<n::A>@h.h:12:24",
+        "expr  'ov' -> n::ov@h.h:7:17 spec=f<n::B>@h.h:12:24",
+        "member  'm' -> n::A::m@h.h:3:44 spec=f<n::A>@h.h:12:24",
+        "member  'm' -> n::B::m@h.h:4:45 spec=f<n::B>@h.h:12:24",
+        "expr  'ov' -> n::ov@h.h:6:17 spec=f(A)::(lambda)::operator()@h.h:16:13",
+        "expr  'ov' -> n::ov@h.h:7:17 spec=f(B)::(lambda)::operator()@h.h:16:13",
+        "h.h:17:47-17:49  expr  'ov' -> n::ov@h.h:6:17",
+        "h.h:17:47-17:49  expr  'ov' -> n::ov@h.h:7:17",
+        "h.h:19:65-19:67  type  'ty' -> n::A::ty@h.h:3:20 spec=f<n::A>@h.h:12:24",
+        "h.h:19:65-19:67  type  'ty' -> n::B::ty@h.h:4:20 spec=f<n::B>@h.h:12:24",
+    ] {
+        assert!(via_pch.stdout.contains(needle), "missing {needle:?} in:\n{}", via_pch.stdout);
+    }
+}
+
+/// spec/ast.md §18.3, §18.9, §18.10.2, §18.12 (WP-3718): lambda requires-clause
+/// entries, enclosing-dependent names in uncalled generic lambdas, generic
+/// lambda conversion-function-template constraints, and repeated dependent
+/// types in trailing return types survive a module declaration image
+/// (`-fkiln-bmi-image`) round-trip.
+#[test]
+fn lambda_requires_and_enclosing_round_trip_through_module_image() {
+    let dir = scratch("lambda-req-bmi");
+    let mod_src = "\
+export module lam_req;
+export namespace n {
+  template<class T> concept C = true;
+  struct A { using ty = int; constexpr int m() const { return 1; } };
+  struct B { using ty = long; constexpr int m() const { return 2; } };
+  constexpr int ov(int) { return 1; }
+  constexpr int ov(A) { return 2; }
+  constexpr int ov(B) { return 3; }
+  constexpr int adl_f(A) { return 4; }
+  constexpr int adl_f(B) { return 5; }
+}
+export constexpr int adl_f(int) { return 0; }
+export template<class T, class Fn> void f(T t) {
+  auto l1 = []<class U>(U u) requires (n::C<U> && n::ov(U{}) > 0) { return u; };
+  auto l1h = []<class U> requires (n::C<U> && adl_f(U{}) > 0) (U u) { return u; };
+  auto l2_uncalled = [&](auto x) { return n::ov(T{}) + adl_f(t) + t.m() + x; };
+  auto l3 = [](auto x) requires (n::C<T> && n::ov(T{}) > 0) { return x; };
+  auto l_conv = []<class U>(U u) requires (n::ov(U{}) > 0) { return u; };
+  Fn fp = l_conv;
+  auto l_ret = []<class U = typename T::ty>(U u) -> typename T::ty { return u; };
+  (void)l2_uncalled; (void)fp;
+  l1(t); l1h(t); l3(1); l_ret(1);
+}
+";
+    let imp_src = "\
+import lam_req;
+template void f<n::A, n::A (*)(n::A)>(n::A);
+template void f<n::B, n::B (*)(n::B)>(n::B);
+";
+    std::fs::write(dir.join("lam_req.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "lam_req.cppm",
+            "-o",
+            "lam_req.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let used = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=lam_req=lam_req.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(used.code, 0, "{}", used.stderr);
+    assert!(
+        used.stderr.contains("imported 'lam_req' from its declaration image"),
+        "{}",
+        used.stderr
+    );
+    for needle in [
+        "concept  'C' -> n::C@lam_req.cppm:3:29 q=lam_req.cppm:14:40 in=f(type-parameter-0-0)::(lambda)::operator()@lam_req.cppm:14:13",
+        "expr  'ov' -> n::ov@lam_req.cppm:7:17 spec=f(A)::(lambda)::operator()@lam_req.cppm:14:13",
+        "expr  'ov' -> n::ov@lam_req.cppm:8:17 spec=f(B)::(lambda)::operator()@lam_req.cppm:14:13",
+        "expr  'adl_f' -> n::adl_f@lam_req.cppm:9:17 spec=f(A)::(lambda)::operator()@lam_req.cppm:15:14",
+        "expr  'adl_f' -> n::adl_f@lam_req.cppm:10:17 spec=f(B)::(lambda)::operator()@lam_req.cppm:15:14",
+        "expr  'ov' -> n::ov@lam_req.cppm:7:17 spec=f<n::A, n::A (*)(n::A)>@lam_req.cppm:13:41",
+        "expr  'ov' -> n::ov@lam_req.cppm:8:17 spec=f<n::B, n::B (*)(n::B)>@lam_req.cppm:13:41",
+        "member  'm' -> n::A::m@lam_req.cppm:4:44 spec=f<n::A, n::A (*)(n::A)>@lam_req.cppm:13:41",
+        "member  'm' -> n::B::m@lam_req.cppm:5:45 spec=f<n::B, n::B (*)(n::B)>@lam_req.cppm:13:41",
+        "expr  'ov' -> n::ov@lam_req.cppm:7:17 spec=f(A)::(lambda)::operator()@lam_req.cppm:17:13",
+        "expr  'ov' -> n::ov@lam_req.cppm:8:17 spec=f(B)::(lambda)::operator()@lam_req.cppm:17:13",
+        "lam_req.cppm:18:47-18:49  expr  'ov' -> n::ov@lam_req.cppm:7:17",
+        "lam_req.cppm:18:47-18:49  expr  'ov' -> n::ov@lam_req.cppm:8:17",
+        "lam_req.cppm:20:65-20:67  type  'ty' -> n::A::ty@lam_req.cppm:4:20 spec=f<n::A, n::A (*)(n::A)>@lam_req.cppm:13:41",
+        "lam_req.cppm:20:65-20:67  type  'ty' -> n::B::ty@lam_req.cppm:5:20 spec=f<n::B, n::B (*)(n::B)>@lam_req.cppm:13:41",
+    ] {
+        assert!(used.stdout.contains(needle), "missing {needle:?} in:\n{}", used.stdout);
+    }
+}
