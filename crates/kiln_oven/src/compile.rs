@@ -5357,6 +5357,7 @@ impl Compiler<'_> {
                     self.emit(Op::Mov, 0, &[dst, src]);
                 }
             }
+            (TyKind::Opaque, _) | (_, TyKind::Opaque) => self.trap(e, ""),
             (fk, tk) => unreachable!(
                 "`convert` converts between arithmetic types, or a pointer to `bool` or to a pointer (its callers: the scalar cast kinds, and the complex, vector element and compound assignment conversions), not {fk:?} to {tk:?}"
             ),

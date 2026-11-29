@@ -188,7 +188,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// dynamic floating-point environment non-manifest folds decline on.
 /// version 200 (WP-3729) `PpRecord::scope` (`PpRecordScope::Full`/`Structure`)
 /// and `IncOutcome::SkippedGuard { def: Option<DefIx> }`.
-pub(crate) const FORMAT_VERSION: u32 = 200;
+/// version 201 (WP-3758) `TargetTypes::bit_int_max_align_bits` for `_BitInt`
+/// target alignment in the Oven without `opaque_size_align`.
+pub(crate) const FORMAT_VERSION: u32 = 201;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

@@ -1143,6 +1143,7 @@ pub struct TargetTypes {   // filled by kiln_abi::target(triple); stored in Type
     pub size_align: [(u16 /*bytes*/, u16 /*align*/); 48], // per builtin id 1..=47 (0 unused)
     pub char_signed: bool, pub wchar_signed: bool, pub long_double: FloatFormat,
     pub size_t: TypeId, pub ptrdiff_t: TypeId, pub intptr_t: TypeId, pub pointer_bytes: u8,
+    pub max_atomic_inline_bytes: u8, pub bit_int_max_align_bits: u16,
 }
 pub struct RecordLayout {             // Itanium [class] layout, all offsets from the object start
     pub size: u64, pub align: u32, pub preferred_align: u32,
