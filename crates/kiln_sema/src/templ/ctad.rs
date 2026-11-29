@@ -180,9 +180,9 @@ fn ctad_guide_requires(
 ) -> SubstResult<Option<ExprId>> {
     let mut conj: Option<ExprId> = None;
     for r in requires.into_iter().flatten() {
-        let e = s.expr(r)?;
+        let e = s.constraint_expr(r)?;
         conj = Some(match conj {
-            Some(l) => s.sema.act_on_binary(BinaryOp::LAnd, l, e, loc),
+            Some(l) => s.sema.act_on_constraint_binary(BinaryOp::LAnd, l, e, loc),
             None => e,
         });
     }
@@ -1793,9 +1793,9 @@ impl Sema<'_, '_> {
                     s2.locals = locals;
                     let mut conj: Option<ExprId> = None;
                     for c in cs {
-                        let e = s2.expr(c)?;
+                        let e = s2.constraint_expr(c)?;
                         conj = Some(match conj {
-                            Some(l) => s2.sema.act_on_binary(BinaryOp::LAnd, l, e, loc),
+                            Some(l) => s2.sema.act_on_constraint_binary(BinaryOp::LAnd, l, e, loc),
                             None => e,
                         });
                     }
