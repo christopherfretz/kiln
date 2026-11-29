@@ -219,6 +219,8 @@ sema_constexpr_virtual_base = Error (3) "constexpr {0:member function|constructo
 sema_constinit_added_too_late = Error (0) "'constinit' specifier added after initialization of variable";
 sema_constinit_local = Error (0) "local variable cannot be declared 'constinit'";
 sema_constinit_non_constant = Error (0) "variable does not have a constant initializer";
+// [dcl.constinit]/1: clang `err_constinit_non_variable` (WP-3732).
+sema_constinit_non_var = Error (0) "constinit can only be used in variable declarations";
 sema_constraint_depends_on_self = Error (1) "satisfaction of constraint '{0}' depends on itself";
 // [temp.constr.atomic]/3: an atom substituted with concrete arguments that
 // is still value-dependent means the substitution missed a level (WP-1740;
