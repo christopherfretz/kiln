@@ -1556,6 +1556,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Printing a name or type containing a pack-indexing expression
+  (`template<class... Ts> auto g(Ts... ts) -> decltype(ts...[0]);`,
+  `[expr.prim.pack.index]`, spec/ast-dump.md, WP-3767) no longer panics with
+  `"PackIndexingExpr has no single operand"`: `AstNames::expr` reads
+  `PackIndexingExpr`'s pack operand from `n.a()` instead of calling
+  `ExprArena::operand`, and prints both dependent `PackIndexingExpr` nodes
+  and substituted elements (`TemplateTables::pack_index_origin` /
+  `pack_index_written`, also routed through `DiagNames::write_expr`) as
+  `pack...[index]`, matching clang 22.
 - `[temp.friend]/5` member friend class templates (`template<class T>
   template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
   `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,

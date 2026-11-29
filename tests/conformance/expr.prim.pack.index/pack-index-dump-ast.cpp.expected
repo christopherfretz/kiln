@@ -1,0 +1,28 @@
+TranslationUnitDecl
+|-FunctionTemplateDecl g
+| |-TemplateTypeParmDecl referenced class depth 0 index 0 ... Ts
+| `-FunctionDecl g 'auto (Ts...) -> decltype(ts...[0])'
+|   `-ParmVarDecl referenced ts 'Ts...' pack
+|-FunctionTemplateDecl h
+| |-TemplateTypeParmDecl referenced class depth 0 index 0 ... Ts
+| `-FunctionDecl h 'auto (Ts...) -> Ts...[0]'
+|   `-ParmVarDecl ts 'Ts...' pack
+|-FunctionTemplateDecl k
+| |-NonTypeTemplateParmDecl referenced 'int' depth 0 index 0 I
+| |-TemplateTypeParmDecl referenced class depth 0 index 1 ... Ts
+| `-FunctionDecl k 'auto (Ts...) -> decltype(ts...[I])'
+|   `-ParmVarDecl referenced ts 'Ts...' pack
+|-FunctionTemplateDecl r
+| |-TemplateTypeParmDecl referenced class depth 0 index 0 ... Ts
+| |-ParenExpr 'bool'
+| | `-BinaryOperator 'bool' '>'
+| |   |-UnaryExprOrTypeTraitExpr '__size_t':'unsigned long' sizeof 'Ts...[0]'
+| |   `-ImplicitCastExpr '__size_t':'unsigned long' <IntegralCast>
+| |     `-IntegerLiteral 'int' 0
+| `-FunctionDecl r 'auto (Ts...) -> decltype(ts...[0])'
+|   `-ParmVarDecl referenced ts 'Ts...' pack
+`-ClassTemplateDecl S
+  |-TemplateTypeParmDecl referenced class depth 0 index 0 ... Ts
+  `-CXXRecordDecl struct S definition
+    `-CXXMethodDecl m 'auto (Ts...) -> decltype(ts...[0])'
+      `-ParmVarDecl referenced ts 'Ts...' pack
