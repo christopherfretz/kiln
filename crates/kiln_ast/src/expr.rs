@@ -215,6 +215,14 @@ impl ExprKind {
         )
     }
 
+    /// Whether an expression of this kind can execute a floating-point
+    /// operation sensitive to the dynamic FP environment
+    /// ([`ColdExprData::fp_env`]): every [`Self::may_round`] kind plus
+    /// calls (math builtins) and vector conversions.
+    pub fn may_fp_env(self) -> bool {
+        self.may_round() || matches!(self, ExprKind::CallExpr | ExprKind::ConvertVectorExpr)
+    }
+
     /// True for the cast kinds (`aux` is a [`CastKind`]).
     pub const fn is_cast(self) -> bool {
         matches!(
@@ -1522,7 +1530,9 @@ pub struct ColdExprData {
     /// `TypeTraitExpr`: the location of the second type argument of a
     /// binary trait (clang reports `__is_base_of`'s incomplete derived
     /// type there); `VAArgExpr`: the begin location of the written type
-    /// (clang's `TypeLoc::getBeginLoc`, where its checks report).
+    /// (clang's `TypeLoc::getBeginLoc`, where its checks report);
+    /// `CXXUnresolvedConstructExpr`: the opening `(` (or `{` for a braced
+    /// form) location (clang's `LParenLoc`, WP-3724).
     pub trait_rhs_loc: ColdMap<ExprId, Loc>,
     /// The values of the source-location builtins at a use (§5.8): for a
     /// `SourceLocExpr` its own location and context, for a
@@ -1597,6 +1607,14 @@ pub struct ColdExprData {
     /// in it ([`crate::fp::FpRound::is_directed`]; absent: to nearest).
     /// Recorded by the builder from [`ExprArena::round_scope`].
     pub fp_round: ColdMap<ExprId, crate::fp::FpRound>,
+    /// Whether an expression was built under an environment-dependent FP
+    /// scope ([`crate::fp::FpOptions::env_dependent`]: `#pragma STDC
+    /// FENV_ACCESS ON`, `-frounding-math`, `-ffp-exception-behavior=strict`
+    /// or `maytrap`, `#pragma clang fp exceptions`, `#pragma float_control`):
+    /// non-manifest Oven folds decline FP operations whose result or
+    /// exception status depends on the dynamic environment (WP-3742).
+    /// Recorded by the builder from [`ExprArena::fp_env_scope`].
+    pub fp_env: ColdMap<ExprId, bool>,
     /// Source-order token locations of a concatenated `StringLiteral` (two or
     /// more tokens, `[lex.string]/7`; clang's `StringLiteral::getStrTokenLoc`,
     /// spec/ast.md §5.3, WP-3716). Each `ListId` holds the raw `Loc` words of
@@ -1852,6 +1870,7 @@ impl Default for ColdExprData {
             splice_args: ColdMap::new("splice_args"),
             default_arg_rewritten: ColdMap::new("default_arg_rewritten"),
             fp_round: ColdMap::new("fp_round"),
+            fp_env: ColdMap::new("fp_env"),
             string_token_locs: ColdMap::new("string_token_locs"),
         }
     }
@@ -1877,6 +1896,12 @@ pub struct ExprArena {
     /// ([`ColdExprData::fp_round`]). Not part of the AST.
     #[snap(skip)]
     pub round_scope: Option<crate::fp::FpRound>,
+    /// Whether sema is building in an environment-dependent FP scope
+    /// ([`crate::fp::FpOptions::env_dependent`]): the builder records it
+    /// on every [`ExprKind::may_fp_env`] expression it creates
+    /// ([`ColdExprData::fp_env`]). Not part of the AST.
+    #[snap(skip)]
+    pub fp_env_scope: bool,
 }
 
 impl Default for ExprArena {
@@ -1912,6 +1937,7 @@ impl Default for ExprArena {
             lambdas: crate::lambda::LambdaArena::default(),
             cold: ColdExprData::default(),
             round_scope: None,
+            fp_env_scope: false,
         }
     }
 }
@@ -2066,6 +2092,14 @@ impl ExprArena {
     /// node's own type, or the reference type it was written with.
     pub fn unresolved_construct_type(&self, e: ExprId) -> QualType {
         self.cast_written_type(e).unwrap_or_else(|| self.get(e).ty())
+    }
+
+    /// The opening `(` (or `{` for a braced form) of
+    /// `CXXUnresolvedConstructExpr` `e` (clang's `getLParenLoc`), if
+    /// recorded (WP-3724).
+    pub fn unresolved_construct_open_loc(&self, e: ExprId) -> Option<Loc> {
+        self.expect_kind(e, ExprKind::CXXUnresolvedConstructExpr);
+        self.cold.trait_rhs_loc.get(e).copied()
     }
 
     /// The base path (`ListId` of base-spec indices) of a derived-to-base /
@@ -2915,6 +2949,9 @@ impl ExprArena {
         if let Some(&x) = cold.fp_round.get(e) {
             let _ = cold.fp_round.insert(id, x);
         }
+        if let Some(&x) = cold.fp_env.get(e) {
+            let _ = cold.fp_env.insert(id, x);
+        }
         if let Some(&x) = cold.string_token_locs.get(e) {
             let _ = cold.string_token_locs.insert(id, x);
         }
@@ -2927,6 +2964,12 @@ impl ExprArena {
             return None;
         }
         self.cold.fp_round.get(e).copied()
+    }
+
+    /// Whether operation `e` was built in an environment-dependent FP
+    /// scope ([`ColdExprData::fp_env`]).
+    pub fn fp_env(&self, e: ExprId) -> bool {
+        !self.cold.fp_env.is_empty() && self.cold.fp_env.contains(e)
     }
 
     /// A copy of the `OpaqueValueExpr` `e` bound to `source` instead: a
@@ -3893,6 +3936,7 @@ impl HeapSize for ExprArena {
         r.push(self.cold.splice_args.mem_row().prefixed("cold"));
         r.push(self.cold.default_arg_rewritten.mem_row().prefixed("cold"));
         r.push(self.cold.fp_round.mem_row().prefixed("cold"));
+        r.push(self.cold.fp_env.mem_row().prefixed("cold"));
         r.push(self.cold.string_token_locs.mem_row().prefixed("cold"));
         r
     }
@@ -4126,6 +4170,7 @@ impl ExprArena {
             lambdas: _,
             cold: _,
             round_scope: _,
+            fp_env_scope: _,
         } = self;
         let side = [
             cond_arms.len(),

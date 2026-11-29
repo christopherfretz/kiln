@@ -448,7 +448,9 @@ impl Preprocessor<'_, '_> {
                 // Allow the pushed definition to be redefined later.
                 d.allow_redef.set(true);
             }
-            if let Some(r) = self.record.as_deref_mut() {
+            if let Some(r) = self.record.as_deref_mut()
+                && r.is_full()
+            {
                 r.stack_event(start, name, StackKind::Push, cur.as_ref(), None, exp);
             }
             self.pushed.entry(name).or_default().push(cur);
@@ -456,7 +458,9 @@ impl Preprocessor<'_, '_> {
         }
         let Some(stack) = self.pushed.get_mut(&name) else {
             self.emit(Diag::new(DiagId::pp_pragma_pop_without_push, t.tok.span).arg(text));
-            if let Some(r) = self.record.as_deref_mut() {
+            if let Some(r) = self.record.as_deref_mut()
+                && r.is_full()
+            {
                 r.stack_event(start, name, StackKind::PopUnmatched, None, None, exp);
             }
             return;
@@ -466,7 +470,7 @@ impl Preprocessor<'_, '_> {
             self.pushed.remove(&name);
         }
         self.note_macro_change(name, def.as_deref(), t.tok.span.lo);
-        if self.record.is_some() {
+        if self.rec_full() {
             let cur = self.macros.get_rc(name).cloned();
             if let Some(r) = self.record.as_deref_mut() {
                 r.stack_event(start, name, StackKind::Pop, def.as_ref(), cur.as_ref(), exp);

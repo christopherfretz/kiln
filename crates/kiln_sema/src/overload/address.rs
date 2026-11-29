@@ -252,7 +252,14 @@ impl Sema<'_, '_> {
             .unresolved_decls(ule)
             .iter()
             .enumerate()
-            .map(|(i, &d)| (d, extra.and_then(|x| x.found.get(i).copied()).unwrap_or(d)))
+            .map(|(i, &d)| {
+                let f = extra
+                    .and_then(|x| x.found.get(i).copied())
+                    .filter(|&f| f != d)
+                    .or_else(|| self.ast.unresolved_shadow(ule, i))
+                    .unwrap_or(d);
+                (d, f)
+            })
             .filter(|&(d, _)| !self.ast.decls.get(d).has(DeclFlags::INVALID))
             .collect()
     }

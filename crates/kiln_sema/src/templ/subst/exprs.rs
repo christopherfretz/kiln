@@ -72,14 +72,19 @@ impl Substituter<'_, '_, '_> {
         }
         self.check_stack(|s| s.sema.ast.exprs.get(e).loc())?;
         self.sema.subst_expr_depth += 1;
-        // An operation keeps its pattern's rounding mode (clang's
-        // `TreeTransform` sets `CurFPFeatures` from the pattern node).
+        // An operation keeps its pattern's rounding mode and FP environment
+        // (clang's `TreeTransform` sets `CurFPFeatures` from the pattern node).
         let exprs = &mut self.sema.ast.exprs;
         let round = exprs.round_scope;
-        let scoped =
-            (round.is_some() || !exprs.cold.fp_round.is_empty()) && exprs.get(e).kind().may_round();
+        let fp_env = exprs.fp_env_scope;
+        let scoped = (round.is_some()
+            || fp_env
+            || !exprs.cold.fp_round.is_empty()
+            || !exprs.cold.fp_env.is_empty())
+            && exprs.get(e).kind().may_fp_env();
         if scoped {
             exprs.round_scope = exprs.fp_round(e);
+            exprs.fp_env_scope = exprs.fp_env(e);
         }
         // A dependent name's resolution in this specialization (spec/ast.md
         // §18.9): one test of the switch while nothing is recorded.
@@ -90,6 +95,7 @@ impl Substituter<'_, '_, '_> {
         }
         if scoped {
             self.sema.ast.exprs.round_scope = round;
+            self.sema.ast.exprs.fp_env_scope = fp_env;
         }
         self.sema.subst_expr_depth -= 1;
         if let Some(errors) = written {
@@ -413,12 +419,13 @@ impl Substituter<'_, '_, '_> {
         end: Loc,
     ) -> SubstResult<ExprId> {
         let begin = self.sema.ast.templates.expr_begin.get(p).copied();
+        let open = begin.unwrap_or(Loc::INVALID);
         let args = self.paren_list_args(p)?;
         let r = match args.as_slice() {
             [a] if !self.sema.is_braced_arg(*a) => {
                 self.sema.act_on_cast(CastStyle::Functional, ty, *a, loc, end)
             }
-            _ => self.sema.act_on_paren_list_cast(ty, &args, loc, end),
+            _ => self.sema.act_on_paren_list_cast(ty, &args, loc, open, end),
         };
         Ok(match begin {
             Some(b) => self.sema.keep_paren_list_begin(r, b),
@@ -1253,6 +1260,7 @@ impl Substituter<'_, '_, '_> {
             ExprKind::CXXUnresolvedConstructExpr => {
                 let written = self.sema.ast.exprs.unresolved_construct_type(e);
                 let ty = self.ty(written, loc)?;
+                let open = ex(self).unresolved_construct_open_loc(e).unwrap_or(Loc::INVALID);
                 let l = kiln_ast::ids::ListId::new(n.a());
                 if n.aux() != 0 && self.invalid_class_braced_cast(ty, loc) {
                     return Err(SubstFail);
@@ -1267,17 +1275,19 @@ impl Substituter<'_, '_, '_> {
                         return Ok(self.sema.act_on_list_cast(ty, &il, loc));
                     }
                     let out = self.init_items(&items)?;
-                    let il = InitList { items: out, lbrace: loc, rbrace: end };
+                    let lbrace = if open.is_valid() { open } else { loc };
+                    let il = InitList { items: out, lbrace, rbrace: end };
                     return Ok(self.sema.act_on_list_cast(ty, &il, loc));
                 }
                 // `T(a, {b})`: a braced operand is a placeholder again.
                 let args = self.call_arg_list(l)?;
                 Ok(match args.as_slice() {
-                    [] => self.sema.act_on_value_init_cast(ty, loc, end),
+                    [] => self.sema.act_on_value_init_cast(ty, loc, open, end),
                     [a] if !self.sema.is_braced_arg(*a) => {
-                        self.sema.act_on_cast(CastStyle::Functional, ty, *a, loc, end)
+                        let r = self.sema.act_on_cast(CastStyle::Functional, ty, *a, loc, end);
+                        self.sema.keep_unresolved_construct_open(r, open)
                     }
-                    _ => self.sema.act_on_paren_list_cast(ty, &args, loc, end),
+                    _ => self.sema.act_on_paren_list_cast(ty, &args, loc, open, end),
                 })
             }
             ExprKind::UnaryExprOrTypeTraitExpr => {
@@ -1468,11 +1478,11 @@ impl Substituter<'_, '_, '_> {
                 }
                 let args = self.call_arg_list(ex(self).construct_args(e))?;
                 Ok(match args.as_slice() {
-                    [] => self.sema.act_on_value_init_cast(ty, loc, end),
+                    [] => self.sema.act_on_value_init_cast(ty, loc, Loc::INVALID, end),
                     [a] if !self.sema.is_braced_arg(*a) => {
                         self.sema.act_on_cast(CastStyle::Functional, ty, *a, loc, end)
                     }
-                    _ => self.sema.act_on_paren_list_cast(ty, &args, loc, end),
+                    _ => self.sema.act_on_paren_list_cast(ty, &args, loc, Loc::INVALID, end),
                 })
             }
             ExprKind::CXXNewExpr => self.new_expr(e, loc, end),
@@ -1540,7 +1550,7 @@ impl Substituter<'_, '_, '_> {
             // specialization evaluates for its own `n`.
             ExprKind::CXXScalarValueInitExpr => {
                 let ty = self.ty(n.ty(), loc)?;
-                Ok(self.sema.act_on_value_init_cast(ty, loc, end))
+                Ok(self.sema.act_on_value_init_cast(ty, loc, Loc::INVALID, end))
             }
             // The value-initialization filling an implicit subobject (clang
             // `TransformImplicitValueInitExpr`): the same initialization

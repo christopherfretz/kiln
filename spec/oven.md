@@ -124,6 +124,43 @@ the evaluator's flattened type table.
   `tests/conformance/cfenv.syn/fenv-round-run.cpp`; operands fuzzed
   against clang 22 on aarch64 and x86-64 (every mode, all six formats,
   literals, conversions, compound assignment, `++`/`--`).
+  **Dynamic FP environment in non-manifest folds** (WP-3742, clang
+  `checkFloatingPointResult`): an expression built under an
+  environment-dependent FP scope (`FpOptions::env_dependent`: `#pragma
+  STDC FENV_ACCESS ON`, `-frounding-math`,
+  `-ffp-exception-behavior=strict`/`maytrap`, `#pragma clang fp
+  exceptions`, `#pragma float_control(except, on)`) is recorded in
+  `ColdExprData::fp_env` (`ExprArena::fp_env`, empty on the default path,
+  preserved across template instantiation and PCH snapshots). The Oven
+  compiler encodes that flag in KBC aux bits: bit 7 of
+  `FAdd`/`FSub`/`FMul`/`FDiv` and `wide::TO_FLOAT`, bit 11 of `FCast`,
+  bit 16 of `IToF`, `bi::FP_ENV` (bit 10 of `sub`) on P0533 `bi::FP_MATH`
+  calls (excluding quiet `SIGNBIT` and `isgreater`..`isunordered`), and
+  bit 8 of `FCmp` when the expression is constrained (`fp_env` or
+  `fp_round`). On the default path the bit is clear (zero allocation,
+  unchanged host float path). When set, non-manifest folds
+  (`try_fold`, `fold_rvalue`, `fold_for_overflow`, non-manifest
+  `__builtin_constant_p`, automatic non-usable `const` local initializers
+  in `resolve_var_in`, i.e. `!self.run.const_context && !self.fold_c_static`)
+  check IEEE status via `softfloat::*_rm_exact` and decline (`None`) on
+  any non-`opOK` status (inexact, overflow, underflow, division by zero,
+  invalid operation, signaling NaN operand), on unordered NaN comparisons
+  (`FCmp`), and on env-dependent P0533 math builtins. Exact results
+  (`1.0 + 1.0`, exact casts/conversions, `-x`, `(int)3.5`, `(bool)x`,
+  `fabs`, `copysign`, `fmin`/`fmax`, quiet NaN casts) still fold, and a
+  directed `#pragma STDC FENV_ROUND` alone still folds in that mode
+  (except unordered NaN comparisons, as in clang). Manifestly
+  constant-evaluated contexts (`constexpr`, `static_assert`, template
+  arguments, `if constexpr`, `consteval`, `fold_manifest`,
+  `fold_constant_init`, static-storage initializers, C static
+  initializers) evaluate in the declared/default mode unchanged, marking
+  non-`opOK` ops impure so memoized results never leak across modes.
+  Tests: `crates/kiln_driver/tests/fp_env_fold.rs`,
+  `tests/conformance/cpp.pragma/fenv-access-fold-warnings.cpp`,
+  `tests/conformance/cfenv.syn/rounding-math-fold-warnings.cpp`,
+  `tests/conformance/cfenv.syn/fp-except-strict-fold-warnings.cpp`,
+  `tests/conformance/cfenv.syn/ir-fenv-access-fold.cpp`,
+  `tests/conformance/cfenv.syn/ir-fenv-access-c23-fold.c`.
 - Compilation is lazy, per function, on first call. A function that cannot
   be called in a constant expression (not constexpr, or no body) compiles
   to a one-instruction stub that traps with clang's note on call, so sema
@@ -515,7 +552,21 @@ pays nothing for it.
     and its compiler treats a dependent node kind as unreachable.
     Corpus: `temp.dep.constexpr/value-dependent-conditions-not-folded.cpp`.
 - `Oven::try_fold(bridge, e) -> Option<ConstValueId>`: silent, not
-  recorded.
+  recorded. **Client contract (WP-3741):** `try_fold`, `fold_rvalue`, and
+  `fold_manifest` never panic on any valid, non-dependent expression of a
+  finished `Ast`, including class, array, or vector prvalue roots and
+  expressions naming records whose layouts are unavailable from `bridge`.
+  When a class/array/vector prvalue root has a layout, it is initialized in
+  memory (`init_inner`) and frozen as a `ConstValueId` (just as `evaluate`
+  does); when a layout it needs is unavailable (`TyKind::Opaque` or an array
+  of one), the fold declines cleanly with `None` (silent trap) rather than
+  panicking or returning a bogus size/offset. Tests:
+  `crates/kiln_driver/tests/try_fold_client.rs`
+  (`k1_class_prvalue_never_panics`,
+  `k2_member_access_without_layout_never_panics`,
+  `combined_source_client_and_sema`,
+  `cached_layout_answers_and_missing_layout_declines`,
+  `audit_client_roots_without_layout_never_panic`).
   - **Trial-fold fast path** (WP-656, `leaf.rs`): an outermost
     `try_fold` or `fold_rvalue` first walks `e` directly, with no thunk
     compile, no VM run and no context set-up. Its domain is a prvalue
@@ -598,6 +649,31 @@ pays nothing for it.
     state (`Oven::globals_digest`), against a second Sema that runs the
     full path only; the `leaf-check` feature asserts the equivalence of
     the answers on every walk of a build.
+  - **`_BitInt(N)` coverage** (WP-3758): `try_fold` (and `fold_rvalue`)
+    folds `_BitInt(N)` scalars of every width, signed and unsigned,
+    matching `fold_manifest` wherever both are constant and returning
+    `None` on signed overflow, division/remainder by zero, negative
+    shifts, and shifts by `>= N` (while keeping non-manifest
+    `__builtin_is_constant_evaluated() == false`). Widths `N <= 128`
+    (`TyKind::Int`) take the allocation-free leaf fast path where in
+    domain; widths `N > 128` (`TyKind::WideInt`) decline the leaf path
+    and run on the full path (`compile/wide.rs`, `vm/wide.rs`,
+    `bigint.rs`), freezing `Scalar::Int` with `IntBits::words_for(N)`
+    words. In `ty.rs`, `TypeView::BitInt` derives its target ABI `(size,
+    align)` from `TargetTypes::bit_int_size_align_bits` (the single source
+    of truth shared with `kiln_abi::Target::bit_int_size_align_bits`,
+    keyed on `TargetTypes::bit_int_max_align_bits`) when
+    `SemaBridge::opaque_size_align` returns its default `(0, 1)`, so
+    client bridges that do not override `opaque_size_align` fold both
+    narrow and wide `_BitInt(N)` scalars (and `sizeof`/`alignof`)
+    identically to bridges that do; `Compiler::convert` also declines
+    cleanly (never panics) if a bridge leaves an operand `TyKind::Opaque`.
+    Tests: `crates/kiln_driver/tests/try_fold_bitint.rs`
+    (`bitint_cxx_layout_bridge`, `bitint_cxx_minimal_bridge`,
+    `bitint_c23_layout_bridge`, `bitint_c23_minimal_bridge`,
+    `bitint_leaf_vs_full_equivalence`, `bitint_aarch64_minimal_vs_layout`,
+    `opaque_operand_in_convert_declines_without_panic`),
+    `crates/kiln_oven/tests/ops.rs` (`bit_int_try_fold`).
   - **Failed trial folds give their thunk back** (WP-798,
     `reclaim.rs`): when an outermost `try_fold`, `fold_rvalue` or
     `fold_for_overflow` that took the full path fails, and its run
@@ -4734,6 +4810,14 @@ Type rules: spec/types.md §21.
 - *Vectors of wide lanes* are under "Vectors" (WP-1742). No form traps:
   `rv_inner` gives a wide expression's register value as the address of
   a temporary copy (a vector operand's splat, a lane).
+- *Target layout fallback* (WP-3758): `ty.rs` queries
+  `SemaBridge::opaque_size_align` for `TypeView::BitInt`, and when a
+  bridge returns its default `(0, 1)` falls back to the target layout
+  formula (`kiln_abi::Target::bit_int_size_align_bits`) from
+  `Ast::types().target()`, so non-manifest `Oven::try_fold` works across
+  all widths with minimal client bridges. Tests:
+  `crates/kiln_driver/tests/try_fold_bitint.rs`,
+  `crates/kiln_oven/tests/ops.rs` (`bit_int_try_fold`).
 
 ### Complex values — Landed (WP-211)
 A GNU `_Complex T` object is stored as `T[2]` (`ty.rs`): the real part,
@@ -5517,7 +5601,7 @@ pub trait SemaBridge {
     fn ast(&self) -> &Ast;                                        // re-borrowed per use, never held
     fn ensure_body(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId>; // instantiates / defines implicit members if needed; may evaluate (nested)
     fn ensure_layout(&mut self, record: DeclId) -> &RecordLayout; // via kiln_abi
-    fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32);  // via kiln_abi: size/align of a vector type, whose lanes the Oven lays out inside it (WP-151, WP-173); default (0, 1), so every bridge that folds vectors (sema's, codegen's prepass) must implement it
+    fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32);  // via kiln_abi: size/align of a vector type (WP-151, WP-173) or attributed typedef; default (0, 1), so bridges that fold vectors implement it (`_BitInt(N)` falls back to `TargetTypes`, WP-3758)
     fn final_overrider(&mut self, most_derived: DeclId, at: SubobjectId, method: DeclId)
         -> Option<(DeclId, SubobjectId)>;                         // spec/sema-class.md §3.5
     fn subobjects(&mut self, record: DeclId) -> &[Subobject];     // indexed by SubobjectId

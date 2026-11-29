@@ -24,7 +24,7 @@ use crate::mem::{
     Alloc, DynKind, MemFault, NOWHERE, Origin, Ptr, Sp, TrialMode, UNION_ENDED, flags, synth_idx,
 };
 use crate::memo::{MAX_ARGS, MemoKey, MemoVal};
-use crate::softfloat::Rm;
+use crate::softfloat::{self, Rm};
 use crate::split::{self, Phase};
 use crate::ty::{Hop, OTy, TyKind, Walk, alt_members};
 use crate::{Oven, SemaBridge};
@@ -1748,19 +1748,45 @@ impl Oven {
             Op::FAdd | Op::FSub | Op::FMul | Op::FDiv => {
                 let kind = float_of(aux);
                 // aux >> 4: the `FENV_ROUND` mode, 0 (to nearest) on the
-                // fast path.
+                // fast path; bit 7: `fp_env` (WP-3742).
                 let rm = Rm::from_code(aux >> 4);
-                match arith::float_bin_rm(op, kind, reg!(1), reg!(2), rm) {
-                    Ok(v) => reg!(0) = v,
-                    Err(FloatErr::NaN | FloatErr::DivZero) if self.fold_float_ub => {
-                        let Some(v) = arith::float_bin_raw_rm(op, kind, reg!(1), reg!(2), rm)
-                        else {
-                            fail!(Fault::Float(FloatErr::Unsupported))
-                        };
-                        reg!(0) = v;
+                if aux & (1 << 7) != 0 {
+                    let Some((v, ok)) = softfloat::bin_rm_exact(op, kind, reg!(1), reg!(2), rm)
+                    else {
+                        fail!(Fault::Float(FloatErr::Unsupported))
+                    };
+                    if !ok {
+                        if !self.fp_in_const_ctx() {
+                            fail!(Fault::Invalid);
+                        }
                         self.run.impure += 1;
                     }
-                    Err(e) => fail!(Fault::Float(e)),
+                    let div0 = op == Op::FDiv && arith::is_zero(kind, reg!(2));
+                    let nan = arith::is_nan(kind, v);
+                    if !self.fold_float_ub {
+                        if div0 {
+                            fail!(Fault::Float(FloatErr::DivZero));
+                        }
+                        if nan {
+                            fail!(Fault::Float(FloatErr::NaN));
+                        }
+                    } else if div0 || nan {
+                        self.run.impure += 1;
+                    }
+                    reg!(0) = v;
+                } else {
+                    match arith::float_bin_rm(op, kind, reg!(1), reg!(2), rm) {
+                        Ok(v) => reg!(0) = v,
+                        Err(FloatErr::NaN | FloatErr::DivZero) if self.fold_float_ub => {
+                            let Some(v) = arith::float_bin_raw_rm(op, kind, reg!(1), reg!(2), rm)
+                            else {
+                                fail!(Fault::Float(FloatErr::Unsupported))
+                            };
+                            reg!(0) = v;
+                            self.run.impure += 1;
+                        }
+                        Err(e) => fail!(Fault::Float(e)),
+                    }
                 }
                 pc += 4;
             }
@@ -1769,22 +1795,54 @@ impl Oven {
                 pc += 3;
             }
             Op::FCmp => {
-                let c = aux >> 4;
+                let c = (aux >> 4) & 15;
                 let r = match arith::float_cmp(float_of(aux), reg!(1), reg!(2)) {
                     Some(o) => compare(c, o),
-                    None => c == cmp::NE,
+                    None => {
+                        if aux & (1 << 8) != 0 {
+                            if !self.fp_in_const_ctx() {
+                                fail!(Fault::Invalid);
+                            }
+                            self.run.impure += 1;
+                        }
+                        c == cmp::NE
+                    }
                 };
                 reg!(0) = u128::from(r);
                 pc += 4;
             }
             Op::FCast => {
                 let rm = Rm::from_code(aux >> 8);
-                reg!(0) = arith::float_cast_rm(float_of(aux), float_of(aux >> 4), reg!(1), rm);
+                let (from, to) = (float_of(aux), float_of(aux >> 4));
+                if aux & (1 << 11) != 0 {
+                    let (v, ok) = softfloat::cast_rm_exact(from, to, reg!(1), rm);
+                    if !ok {
+                        if !self.fp_in_const_ctx() {
+                            fail!(Fault::Invalid);
+                        }
+                        self.run.impure += 1;
+                    }
+                    reg!(0) = v;
+                } else {
+                    reg!(0) = arith::float_cast_rm(from, to, reg!(1), rm);
+                }
                 pc += 3;
             }
             Op::IToF => {
                 let (kind, rm) = (float_of(aux >> 9), Rm::from_code(aux >> 13));
-                reg!(0) = arith::int_to_float_rm(kind, reg!(1), aux >> 8 & 1 != 0, rm);
+                let signed = aux >> 8 & 1 != 0;
+                if aux & (1 << 16) != 0 {
+                    let (v, ok) = softfloat::from_int_rm_exact(kind, reg!(1), signed, rm);
+                    if !ok {
+                        if !self.fp_in_const_ctx() {
+                            fail!(Fault::Invalid);
+                        }
+                        self.run.impure += 1;
+                    }
+                    reg!(0) = v;
+                } else {
+                    reg!(0) = arith::int_to_float_rm(kind, reg!(1), signed, rm);
+                }
                 pc += 3;
             }
             Op::FToI => {

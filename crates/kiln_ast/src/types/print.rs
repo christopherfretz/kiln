@@ -1937,7 +1937,9 @@ impl Printer<'_> {
             TypeView::Auto { deduced: Some(d), .. } if d != QualType::DEPENDENT => self.before(d),
             // A qualified placeholder (`N::S x(1)`) keeps its qualifier,
             // as clang's `ElaboratedType` around the deduced type does.
-            TypeView::DeducedTemplateSpecialization { name, deduced: Some(d) } => {
+            TypeView::DeducedTemplateSpecialization { name, deduced: Some(d) }
+                if d != QualType::DEPENDENT =>
+            {
                 if let TemplateName::Qualified { nns, .. } = self.ctx.template_name_view(name) {
                     self.nns(nns);
                     self.with_scope(false, |p| p.before(d));
@@ -1958,7 +1960,7 @@ impl Printer<'_> {
                 self.push(keyword.spelling());
                 self.space_before_ph();
             }
-            TypeView::DeducedTemplateSpecialization { name, deduced: None } => {
+            TypeView::DeducedTemplateSpecialization { name, .. } => {
                 self.template_name(self.ctx.dtst_display_name(name), Qual::AsWritten);
                 self.space_before_ph();
             }
@@ -2055,7 +2057,9 @@ impl Printer<'_> {
                 self.push("...");
             }
             TypeView::Auto { deduced: Some(d), .. } if d != QualType::DEPENDENT => self.after(d),
-            TypeView::DeducedTemplateSpecialization { name, deduced: Some(d) } => {
+            TypeView::DeducedTemplateSpecialization { name, deduced: Some(d) }
+                if d != QualType::DEPENDENT =>
+            {
                 if let TemplateName::Qualified { .. } = self.ctx.template_name_view(name) {
                     self.with_scope(false, |p| p.after(d));
                 } else {

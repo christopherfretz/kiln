@@ -579,12 +579,27 @@ the pragma's name. The parser marks a function body `strictfp`
 constrained at its start or at the end of a compound statement in it;
 lambda and consteval-block bodies are marked on their own. A directed
 `FENV_ROUND` mode is also Sema's *rounding scope*
-(`ExprArena::round_scope`, kept in step by `Sema::set_fp_pragma_state`):
-the builder records it on each expression that can round
-(`ExprKind::may_round`: arithmetic, compound assignment, `++`/`--`,
-casts; `ExprArena::fp_round`), and floating literals round in it (clang
-`BuildFloatingLiteral`), so constant evaluation and code generation
-read the mode per expression, as clang reads `FPOptions` per node.
+(`ExprArena::round_scope`, kept in step by `Sema::set_fp_pragma_state`
+and initialized from `opts.fp` and on PCH restore by
+`Sema::sync_round_scope`): the builder records it on each expression that
+can round (`ExprKind::may_round`: arithmetic, compound assignment,
+`++`/`--`, casts; `ExprArena::fp_round`), and floating literals round in
+it (clang `BuildFloatingLiteral`), so constant evaluation and code
+generation read the mode per expression, as clang reads `FPOptions` per
+node. Likewise, an environment-dependent FP state
+(`FpOptions::env_dependent`: dynamic rounding under `FENV_ACCESS ON` or
+`-frounding-math`, or non-ignore exceptions) sets
+`ExprArena::fp_env_scope`, recorded in `ColdExprData::fp_env` on every
+`ExprKind::may_fp_env` node (`may_round` plus `CallExpr` and
+`ConvertVectorExpr`, carried across template instantiation and PCH
+snapshots, WP-3742) so non-manifest Oven folds (`try_fold`,
+`fold_rvalue`, warning checks, `__builtin_constant_p`) decline
+env-dependent FP operations per clang's `checkFloatingPointResult`
+(spec/oven.md "Dynamic FP environment in non-manifest folds").
+Tests: `crates/kiln_driver/tests/fp_env_fold.rs`,
+`tests/conformance/cpp.pragma/fenv-access-fold-warnings.cpp`,
+`tests/conformance/cfenv.syn/rounding-math-fold-warnings.cpp`,
+`tests/conformance/cfenv.syn/fp-except-strict-fold-warnings.cpp`.
 `eval_method`: under `-ffast-math`'s `-fapprox-func`, reassociation or
 reciprocals the pragma is an error for each (`'#pragma clang fp
 eval_method' cannot be used with option 'fapprox-func'|'mreassociate'|

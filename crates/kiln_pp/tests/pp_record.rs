@@ -20,9 +20,9 @@ use kiln_pp::state::PpState;
 use kiln_pp::{
     ClangFeatures, CondIx, CondKind, CondOutcome, DefSource, DirGroup, ExpFlags, ExpIx,
     HeaderSearch, IncContext, IncKind, IncOutcome, IncludeResolver, MadeKind, MemoryResolver,
-    ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, Preprocessor, PrintOptions, ReadKind,
-    RealFs, RecordCarry, SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind,
-    StackEvent, StackKind,
+    ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, PpRecordScope, Preprocessor,
+    PrintOptions, ReadKind, RealFs, RecordCarry, RecordFlags, SearchDirSpec, SearchList,
+    SkippedIncIx, SkippedIncOperandKind, StackEvent, StackKind,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{Loc, SourceManager};
@@ -1627,4 +1627,431 @@ int x = 1;
     let s = Setup::memory(MemoryResolver::new());
     let run = carry(&s, prefix, main);
     assert!(run.bytes > 0);
+}
+
+/// Runs `src` with `scope` and passes the source manager, interner, record,
+/// and `(location, spelling)` tokens to `f`.
+fn with_record_scope<R>(
+    src: &str,
+    r: MemoryResolver,
+    scope: PpRecordScope,
+    f: impl FnOnce(&SourceManager, &Interner, &PpRecord, &[(Loc, String)]) -> R,
+) -> R {
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    PREDEFINES.clone_into(&mut opts.predefines);
+    opts.reproducible_time = Some(("Jan  1 2000".to_owned(), "00:00:00".to_owned()));
+    opts.pp_record = true;
+    opts.pp_record_scope = scope;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(r));
+    pp.enter_main_file(main);
+    let mut toks = Vec::new();
+    loop {
+        let t = pp.next();
+        if t.kind == TokKind::Eof {
+            break;
+        }
+        toks.push((t.span.lo, kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned()));
+    }
+    let rec = pp.record().expect("recording is on");
+    f(&sm, &interner, rec, &toks)
+}
+
+/// WP-3729: `PpOptions::pp_record_scope` defaults to `Full`; `Structure` keeps
+/// the conditional, inclusion, skipped-inclusion, `#pragma once`, `#embed`
+/// resource, and conditional-nesting rows identical to `Full` while omitting
+/// all macro and stage-3 sections from both the record and its dump.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn structure_scope_option_and_dump() {
+    assert_eq!(PpOptions::new(Std::Cxx26).pp_record_scope, PpRecordScope::Full);
+    assert_eq!(PpOptions::default().pp_record_scope, PpRecordScope::Full);
+
+    let once_h = "#pragma once\n#define ONCE_V 1\n#if 0\n#include \"dead-in-once.h\"\n#endif\n";
+    let guarded_h = "#ifndef GUARDED_H\n#define GUARDED_H\n#define GV 2\n#endif\n";
+    let main = "\
+#include \"once.h\"
+#include \"once.h\"
+#include \"guarded.h\"
+#include \"guarded.h\"
+#define CAT(a, b) a##b
+#define STR(x) #x
+#define VA(a, ...) #__VA_OPT__(a __VA_ARGS__)
+#pragma push_macro(\"GV\")
+#undef GV
+#define GV 99
+#pragma pop_macro(\"GV\")
+#if defined(ONCE_V) && ONCE_V == 1 && !__has_include(<missing.h>) && (__has_builtin(__builtin_trap) || 1)
+int CAT(x, y) = GV + ONCE_V;
+const char *s1 = STR(hello);
+const char *s2 = VA(1, 2);
+#elif 1
+#include \"skipped-elif.h\"
+#else
+#include \"skipped-else.h\"
+#endif
+#if 0
+#if NESTED
+#include \"nested-dead.h\"
+#endif
+#endif
+const unsigned char emb[] = {
+#embed \"res.bin\"
+};
+";
+    let resolver = || {
+        MemoryResolver::new()
+            .with_header("once.h", once_h)
+            .with_header("guarded.h", guarded_h)
+            .with_resource("res.bin", &[1, 2, 3])
+    };
+
+    // `-E` output is identical with recording off, Full, and Structure.
+    let print = PrintOptions::default();
+    let e_off = run_with(main, resolver(), print, |_| {});
+    let e_full = run_with(main, resolver(), print, |o| {
+        o.pp_record = true;
+        o.pp_record_scope = PpRecordScope::Full;
+    });
+    let e_struct = run_with(main, resolver(), print, |o| {
+        o.pp_record = true;
+        o.pp_record_scope = PpRecordScope::Structure;
+    });
+    assert_eq!((&e_off.text, &e_off.diags), (&e_full.text, &e_full.diags));
+    assert_eq!((&e_off.text, &e_off.diags), (&e_struct.text, &e_struct.diags));
+
+    let (full_dump, full_bytes, full_kept) =
+        with_record_scope(main, resolver(), PpRecordScope::Full, |sm, interner, rec, toks| {
+            assert_eq!(rec.scope(), PpRecordScope::Full);
+            assert!(rec.is_complete());
+            assert!(!rec.defs().is_empty());
+            assert!(!rec.exps().is_empty());
+            assert!(!rec.undefs().is_empty());
+            assert!(!rec.stack_events().is_empty());
+            assert!(rec.queries().len() > 0);
+            let dump = rec.dump(sm, interner, toks);
+            let kept: Vec<String> = dump
+                .lines()
+                .filter(|l| {
+                    l.starts_with("cond ")
+                        || l.starts_with("skipped-inc ")
+                        || l.starts_with("once ")
+                        || l.starts_with("inc ")
+                        || l.starts_with("record ")
+                })
+                .map(|l| {
+                    // On `inc` lines, `guard <def>` links to the macro definition
+                    // table, which `Structure` does not store.
+                    if l.starts_with("inc ")
+                        && let Some((head, _)) = l.split_once(" guard ")
+                    {
+                        head.to_owned()
+                    } else {
+                        l.to_owned()
+                    }
+                })
+                .collect();
+            (dump, rec.bytes(), kept)
+        });
+
+    let (struct_dump, struct_bytes) =
+        with_record_scope(main, resolver(), PpRecordScope::Structure, |sm, interner, rec, toks| {
+            assert_eq!(rec.scope(), PpRecordScope::Structure);
+            assert!(rec.is_complete());
+            assert!(rec.defs().is_empty());
+            assert!(rec.exps().is_empty());
+            assert!(rec.undefs().is_empty());
+            assert!(rec.stack_events().is_empty());
+            assert_eq!(rec.queries().len(), 0);
+            assert!(rec.conds().len() >= 8);
+            assert!(rec.incs().len() >= 5);
+            assert_eq!(rec.skipped_inclusions().len(), 4);
+            assert_eq!(rec.onces().len(), 1);
+            // `SkippedGuard` has `def: None` in Structure scope.
+            assert!(
+                rec.incs()
+                    .iter()
+                    .any(|x| matches!(x.outcome, IncOutcome::SkippedGuard { def: None })),
+                "{:#?}",
+                rec.incs()
+            );
+            // `cond_at` and `enclosing` work on a Structure record.
+            let nested_cond = rec
+                .conds()
+                .iter()
+                .enumerate()
+                .find(|(_, c)| c.outcome() == CondOutcome::Dead && c.kind() == CondKind::If)
+                .map(|(i, _)| CondIx::from_index(i))
+                .expect("nested dead #if");
+            assert!(rec.enclosing(nested_cond).is_some());
+            let nested_group = rec.group(sm, nested_cond).unwrap();
+            assert_eq!(rec.cond_at(sm, nested_group.lo), Some(nested_cond));
+
+            // `#embed` resource is preserved.
+            let emb_ix = rec
+                .incs()
+                .iter()
+                .enumerate()
+                .find(|(_, x)| x.outcome == IncOutcome::Embedded)
+                .map(|(i, _)| kiln_pp::IncIx::from_index(i))
+                .expect("embedded row");
+            assert_eq!(rec.resource(emb_ix), Some("res.bin"));
+
+            (rec.dump(sm, interner, toks), rec.bytes())
+        });
+
+    // No macro or stage-3 lines in the Structure dump.
+    for forbidden in [
+        "tok ", "def ", "param ", "undef ", "push ", "pop ", "exp ", "made ", "query ", "read ",
+        "reads ",
+    ] {
+        assert!(
+            !struct_dump.lines().any(|l| l.starts_with(forbidden)),
+            "unexpected `{forbidden}` in Structure dump:\n{struct_dump}"
+        );
+    }
+    assert!(full_dump.contains("\ndef "));
+    assert!(full_dump.contains("\nexp "));
+    assert_eq!(struct_dump.lines().map(str::to_owned).collect::<Vec<_>>(), full_kept);
+    assert!(struct_bytes < full_bytes, "struct={struct_bytes} full={full_bytes}");
+}
+
+/// WP-3729: every query over unstored tables is safe (never panics) on a
+/// `Structure` record and returns the same empty / `None` / `Unknown` answer
+/// as when nothing was recorded.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn structure_scope_unstored_queries_safe() {
+    let src = "\
+#define A 1
+#define F(x, ...) #x #__VA_OPT__(__VA_ARGS__)
+#define CAT(a, b) a##b
+#pragma push_macro(\"A\")
+#undef A
+#define A 2
+#pragma pop_macro(\"A\")
+#if defined(A) && (__has_builtin(__builtin_trap) || 1)
+int CAT(v, 1) = A;
+const char *s = F(hi, 1);
+const unsigned char b[] = {
+#embed \"e.bin\"
+};
+#endif
+";
+    let resolver = || MemoryResolver::new().with_resource("e.bin", &[42]);
+
+    // Obtain a real `DefIx` from a Full run to verify even foreign-DefIx calls
+    // do not panic on a Structure record.
+    let foreign_def = with_record_scope(src, resolver(), PpRecordScope::Full, |_, _, rec, _| {
+        assert!(!rec.defs().is_empty());
+        rec.exps()[0].def
+    });
+
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    PREDEFINES.clone_into(&mut opts.predefines);
+    opts.pp_record = true;
+    opts.pp_record_scope = PpRecordScope::Structure;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(resolver()));
+    pp.enter_main_file(main);
+    let mut file_loc = Loc::INVALID;
+    let mut macro_locs = Vec::new();
+    let mut embed_loc = Loc::INVALID;
+    let mut paste_loc = Loc::INVALID;
+    loop {
+        let t = pp.next();
+        if t.kind == TokKind::Eof {
+            break;
+        }
+        let sp = kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned();
+        if sm.is_macro_loc(t.span.lo) {
+            if sp == "v1" {
+                paste_loc = t.span.lo;
+            } else if sp == "42" {
+                embed_loc = t.span.lo;
+            }
+            macro_locs.push(t.span.lo);
+        } else if !file_loc.is_valid() {
+            file_loc = t.span.lo;
+        }
+    }
+    assert!(file_loc.is_valid());
+    assert!(paste_loc.is_valid());
+    assert!(embed_loc.is_valid());
+    let a_sym = interner.get("A").unwrap();
+    let a_def = pp.macros().get(a_sym).expect("A is still defined");
+    let rec = pp.record().unwrap();
+
+    assert_eq!(rec.scope(), PpRecordScope::Structure);
+    assert!(rec.defs().is_empty());
+    assert_eq!(rec.def_of(a_def), None);
+    assert!(rec.exps().is_empty());
+    let e0 = ExpIx::from_index(0);
+    assert_eq!(rec.parent(e0), None);
+    assert_eq!(rec.flags(e0), ExpFlags::empty());
+    assert_eq!(rec.args(e0).len(), 0);
+    assert!(rec.param_locs(foreign_def).is_empty());
+    assert!(rec.param_uses(foreign_def, 0).is_empty());
+    assert_eq!(rec.expansions_of(foreign_def).count(), 0);
+    assert!(rec.undefs().is_empty());
+
+    assert_eq!(rec.origin(&sm, file_loc), Origin::File(file_loc));
+    assert_eq!(rec.origin(&sm, paste_loc), Origin::Unknown);
+    assert!(matches!(
+        rec.origin(&sm, embed_loc),
+        Origin::Made { exp: None, kind: MadeKind::Embed, .. }
+    ));
+    for &ml in &macro_locs {
+        if ml == embed_loc {
+            assert!(matches!(rec.made(&sm, ml), Some(m) if m.kind == MadeKind::Embed));
+        } else {
+            assert_eq!(rec.origin(&sm, ml), Origin::Unknown);
+            assert_eq!(rec.made(&sm, ml), None);
+        }
+    }
+    assert_eq!(rec.made(&sm, file_loc), None);
+    assert_eq!(rec.mades().count(), 0);
+    assert_eq!(rec.mades_of(e0).count(), 0);
+    assert_eq!(rec.made_text(&sm, paste_loc), Some("v1"));
+    assert!(rec.made_buffer(&sm, paste_loc).is_some());
+
+    for i in 0..rec.conds().len() {
+        let c = CondIx::from_index(i);
+        assert!(rec.reads(c).is_empty());
+        assert!(!rec.reads_partial(c));
+    }
+    assert_eq!(rec.queries().len(), 0);
+    assert_eq!(rec.query(e0), None);
+    assert!(rec.stack_events().is_empty());
+    assert_eq!(rec.push_of(0), None);
+}
+
+/// WP-3729: `Structure` records survive `kiln_pp` snapshot round-trip, and
+/// cross-scope snapshot restore behaves as specified:
+/// - `Structure` -> `Structure`: `Restored`, complete, matches non-snapshot compile;
+/// - `Full` -> `Structure`: `Restored`, narrowed to `Structure`, complete, zero macro tables;
+/// - `Structure` -> `Full`: `NarrowerScope`, consumer's `Full` record marked `RESTORED`;
+/// - `Off` -> `Structure`: `NotCarried`, marked `RESTORED`;
+/// - `Structure` -> `Off`: `Off`.
+#[test]
+fn structure_scope_snapshot_roundtrip_and_cross_scope() {
+    let prefix = "\
+#pragma once
+#define PX 10
+#if defined(PX)
+#if 0
+#include \"dead-in-prefix.h\"
+#endif
+#endif
+";
+    let main = "\
+#if PX == 10
+int y = PX;
+#else
+#include \"dead-in-main.h\"
+#endif
+";
+    let make_snap = |record: Option<PpRecordScope>| {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        if let Some(scope) = record {
+            opts.pp_record = true;
+            opts.pp_record_scope = scope;
+        }
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        let pf = sm.add_virtual("prefix.h", prefix.to_owned()).unwrap();
+        pp.enter_main_file(pf);
+        let _ = all_locs(&mut pp);
+        pp.end_main_file().unwrap();
+        snapshot_with_record(&interner, &sm, &engine, &pp)
+    };
+    let consume = |snap: &Carried, want: Option<PpRecordScope>| {
+        let interner: Interner = from_bytes(&snap.bytes[0]).unwrap();
+        let sm: SourceManager = from_bytes(&snap.bytes[1]).unwrap();
+        let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        engine.snap_restore(&mut Reader::new(&snap.bytes[2])).unwrap();
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        if let Some(scope) = want {
+            opts.pp_record = true;
+            opts.pp_record_scope = scope;
+        }
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        let mut r = Reader::new(&snap.bytes[3]);
+        pp.snap_restore(&mut r).unwrap();
+        let carry = pp.snap_restore_record(&mut r).unwrap();
+        r.finish().unwrap();
+        let m = sm.add_virtual("t.cpp", main.to_owned()).unwrap();
+        pp.enter_next_main_file(m).unwrap();
+        let _ = all_locs(&mut pp);
+        let info = pp.record().map(|rec| {
+            (
+                rec.scope(),
+                rec.gaps(),
+                rec.defs().len(),
+                rec.exps().len(),
+                rec.conds().len(),
+                rec.skipped_inclusions().len(),
+                rec.dump(&sm, &interner, &[]),
+            )
+        });
+        (carry, info)
+    };
+
+    let s_off = make_snap(None);
+    let s_full = make_snap(Some(PpRecordScope::Full));
+    let s_struct = make_snap(Some(PpRecordScope::Structure));
+
+    // Structure -> Structure: Restored, complete, identical to Full -> Structure.
+    let (carry_same, same_info) = consume(&s_struct, Some(PpRecordScope::Structure));
+    assert_eq!(carry_same, RecordCarry::Restored);
+    let (sc, gaps, defs, exps, conds, skipped, same_dump) = same_info.unwrap();
+    assert_eq!(sc, PpRecordScope::Structure);
+    assert_eq!(gaps, RecordFlags::empty());
+    assert_eq!((defs, exps), (0, 0));
+    assert!(conds >= 6);
+    assert_eq!(skipped, 2);
+
+    // Full -> Structure: Restored (narrowed), complete, zero macro tables, same dump.
+    let (carry_narrow, narrow_info) = consume(&s_full, Some(PpRecordScope::Structure));
+    assert_eq!(carry_narrow, RecordCarry::Restored);
+    let (sc, gaps, defs, exps, narrow_conds, narrow_skipped, narrow_dump) = narrow_info.unwrap();
+    assert_eq!(sc, PpRecordScope::Structure);
+    assert_eq!(gaps, RecordFlags::empty());
+    assert_eq!((defs, exps), (0, 0));
+    assert_eq!((narrow_conds, narrow_skipped), (conds, skipped));
+    assert_eq!(narrow_dump, same_dump);
+
+    // Structure -> Full: NarrowerScope, Full record marked RESTORED.
+    let (carry_wider, wider_info) = consume(&s_struct, Some(PpRecordScope::Full));
+    assert_eq!(carry_wider, RecordCarry::NarrowerScope);
+    let (sc, gaps, _defs, exps, _conds, skipped, _dump) = wider_info.unwrap();
+    assert_eq!(sc, PpRecordScope::Full);
+    assert!(gaps.contains(RecordFlags::RESTORED));
+    assert!(exps > 0, "main file expansions still recorded in Full scope");
+    assert_eq!(skipped, 1, "only main file's skipped inclusion is in the fresh record");
+
+    // Off -> Structure: NotCarried, marked RESTORED.
+    let (carry_missing, missing_info) = consume(&s_off, Some(PpRecordScope::Structure));
+    assert_eq!(carry_missing, RecordCarry::NotCarried);
+    let (sc, gaps, defs, exps, _, _, _) = missing_info.unwrap();
+    assert_eq!(sc, PpRecordScope::Structure);
+    assert!(gaps.contains(RecordFlags::RESTORED));
+    assert_eq!((defs, exps), (0, 0));
+
+    // Structure -> Off: Off.
+    let (carry_off, off_info) = consume(&s_struct, None);
+    assert_eq!(carry_off, RecordCarry::Off);
+    assert!(off_info.is_none());
 }

@@ -166,6 +166,10 @@ impl Oven {
         self.mp_refresh(b);
         let mut fx = Vec::new();
         let n = *b.ast().exprs.get(e);
+        if n.deps().intersects(kiln_ast::expr::ExprDeps::TYPE.with(kiln_ast::expr::ExprDeps::VALUE))
+        {
+            return None;
+        }
         let r = if n.value_category().is_glvalue() {
             // A scalar glvalue fold (`compile_thunk`: `lv`, `load`) is the
             // read an lvalue-to-rvalue conversion of it would be.
@@ -250,7 +254,8 @@ impl Oven {
         }
         let t = self.types.intern(b, n.ty());
         let tk = self.types.kind(t);
-        // A `_BitInt` wider than 128 bits traps in the full path.
+        // A `_BitInt` wider than 128 bits (`TyKind::WideInt`) is memory-class
+        // and evaluates on the full path (`compile/wide.rs`, `vm/wide.rs`).
         if !matches!(tk, TyKind::Bool | TyKind::Int { width: ..=128, .. }) {
             return None;
         }
@@ -604,10 +609,16 @@ impl Oven {
         match kind {
             TraitKind::SizeOf if !is_vla(ast, q) => {
                 let t = self.types.intern(b, q);
+                if self.types.has_missing_layout(t) {
+                    return None;
+                }
                 Some(u128::from(self.types.sizeof_value(t)))
             }
             TraitKind::AlignOf | TraitKind::PreferredAlignOf if !typedef_attributed(ast, q) => {
                 let t = self.types.intern(b, q);
+                if self.types.has_missing_layout(t) {
+                    return None;
+                }
                 Some(u128::from(self.types.info(t).align))
             }
             _ => None,

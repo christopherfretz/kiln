@@ -760,3 +760,157 @@ export struct DD : B {\n\
     let shadow_count = used.stdout.matches("found=DD::u@umod.cppm:4:10").count();
     assert_eq!(shadow_count, 5, "expected 5 IndirectField shadow refs, got:\n{}", used.stdout);
 }
+
+/// spec/ast.md §18.9.2, §18.10.1 (WP-3743): `SpecRef` rows for NTTP types,
+/// NTTP placeholder type-constraints, and deduction-guide explicit-specifiers
+/// survive a PCH round-trip, both carried from the prefix and recorded in the
+/// consumer.
+#[test]
+fn template_head_and_guide_explicit_round_trip_through_pch() {
+    let dir = scratch("templ-head-pch");
+    let hdr = "\
+struct Base { struct X { int m; }; };
+namespace n {
+struct S : Base { struct X { int m; }; };
+struct U : Base { struct X { int m; }; };
+}
+template <class T, class U> concept C = sizeof(U) > 0;
+template <class T, C<typename T::X> auto V = 1> int ntf() { return V; }
+template <class T> struct DE { T t; };
+template <class T> explicit(sizeof(typename T::X) > 0) DE(T) -> DE<T>;
+enum E { e0 };
+int *mk(E);
+template <class T, decltype(mk(T{})) *P = nullptr> int np() { return 0; }
+template <class T, typename T::X *P> struct KN { static constexpr auto p = P; };
+inline int pre_ntf = ntf<n::S>();
+inline DE pre_de{n::S{}};
+inline int pre_np = np<E>();
+inline auto pre_kn = KN<n::S, nullptr>::p;
+";
+    let body = "\
+int post_ntf = ntf<n::U>();
+DE post_de{n::U{}};
+auto post_kn = KN<n::U, nullptr>::p;
+";
+    std::fs::write(dir.join("h.h"), hdr).unwrap();
+    std::fs::write(dir.join("u.cpp"), body).unwrap();
+    let pch = kiln(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH dump parity");
+    for needle in [
+        "type  'X' -> n::S::X@h.h:3:26 spec=ntf@h.h:7:53",
+        "type  'X' -> n::U::X@h.h:4:26 spec=ntf@h.h:7:53",
+        "type  'X' -> n::S::X@h.h:3:26 spec=<deduction guide for DE><n::S>@h.h:9:56",
+        "type  'X' -> n::U::X@h.h:4:26 spec=<deduction guide for DE><n::U>@h.h:9:56",
+        "expr  'mk' -> mk@h.h:11:6 spec=np<E, nullptr>@h.h:12:56",
+        "type  'X' -> n::S::X@h.h:3:26 spec=KN@h.h:13:45",
+        "type  'X' -> n::U::X@h.h:4:26 spec=KN@h.h:13:45",
+    ] {
+        assert!(via_pch.stdout.contains(needle), "missing {needle:?} in:\n{}", via_pch.stdout);
+    }
+}
+
+/// spec/ast.md §18.9.2, §18.10.2 (WP-3743): `SpecRef` rows for NTTP types,
+/// NTTP placeholder type-constraints, and deduction-guide explicit-specifiers
+/// survive a module declaration image (`-fkiln-bmi-image`) round-trip.
+#[test]
+fn template_head_and_guide_explicit_round_trip_through_module_image() {
+    let dir = scratch("templ-head-bmi");
+    let mod_src = "\
+export module thm;
+export struct Base { struct X { int m; }; };
+export namespace n {
+struct S : Base { struct X { int m; }; };
+struct U : Base { struct X { int m; }; };
+}
+export template <class T, class U> concept C = sizeof(U) > 0;
+export template <class T, C<typename T::X> auto V = 1> int ntf() { return V; }
+export template <class T> struct DE { T t; };
+export template <class T> explicit(sizeof(typename T::X) > 0) DE(T) -> DE<T>;
+export template <class T, decltype(sizeof(typename T::X)) V = 0> int np() { return static_cast<int>(V); }
+export template <class T, decltype(sizeof(typename T::X)) N> struct KN { static constexpr auto v = N; };
+export inline int pre_ntf = ntf<n::S>();
+export inline DE pre_de{n::S{}};
+export inline int pre_np = np<n::S>();
+export inline auto pre_kn = KN<n::S, 1>::v;
+";
+    let imp_src = "\
+import thm;
+int post_ntf = ntf<n::U>();
+DE post_de{n::U{}};
+int post_np = np<n::U>();
+auto post_kn = KN<n::U, 2>::v;
+";
+    std::fs::write(dir.join("thm.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "thm.cppm",
+            "-o",
+            "thm.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let used = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=thm=thm.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(used.code, 0, "{}", used.stderr);
+    assert!(used.stderr.contains("imported 'thm' from its declaration image"), "{}", used.stderr);
+    for needle in [
+        "type  'X' -> n::S::X@thm.cppm:4:26 spec=ntf@thm.cppm:8:60",
+        "type  'X' -> n::U::X@thm.cppm:5:26 spec=ntf@thm.cppm:8:60",
+        "type  'X' -> n::S::X@thm.cppm:4:26 spec=<deduction guide for DE><n::S>@thm.cppm:10:63",
+        "type  'X' -> n::U::X@thm.cppm:5:26 spec=<deduction guide for DE><n::U>@thm.cppm:10:63",
+        "type  'X' -> n::S::X@thm.cppm:4:26 spec=np<n::S, 0UL>@thm.cppm:11:70",
+        "type  'X' -> n::U::X@thm.cppm:5:26 spec=np<n::U, 0UL>@thm.cppm:11:70",
+        "type  'X' -> n::S::X@thm.cppm:4:26 spec=KN@thm.cppm:12:69",
+        "type  'X' -> n::U::X@thm.cppm:5:26 spec=KN@thm.cppm:12:69",
+    ] {
+        assert!(used.stdout.contains(needle), "missing {needle:?} in:\n{}", used.stdout);
+    }
+}

@@ -1097,27 +1097,30 @@ impl Ast {
                     .member_spec_info(first)
                     .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
         };
+        let first_written = || {
+            let mut found = None;
+            for r in self.redecls_of(first) {
+                if r != first && self.decls.get(r).misc().friend() == crate::decl::FriendKind::None
+                {
+                    found = Some(r);
+                }
+            }
+            found
+        };
         if first == f {
             // A call names the specialization's first declaration, the
             // one made before it was explicitly specialized: its
             // assertions are those of the first written declaration
             // (WP-1520; a caller-side check needs them).
             if self.latest(f) != f && explicit(first) {
-                return self.redecls_of(f).find(|&r| self.prev(r) == Some(first)).unwrap_or(f);
+                return first_written().unwrap_or(f);
             }
             return f;
         }
         if !explicit(first) {
             return first;
         }
-        let mut d = f;
-        while let Some(p) = self.prev(d) {
-            if p == first {
-                return d;
-            }
-            d = p;
-        }
-        first
+        first_written().unwrap_or(first)
     }
 
     /// When the function contract assertions of `f` were written on
