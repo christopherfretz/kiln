@@ -12,7 +12,7 @@
 //! grants only the members the rule names.
 
 use kiln_ast::decl::{DeclKind, FriendTarget};
-use kiln_ast::friend_form::{FriendForm, FriendFormFlags, FriendFormKind};
+use kiln_ast::friend_form::{FriendDeclSpecLocs, FriendForm, FriendFormFlags, FriendFormKind};
 use kiln_ast::ids::{ArgListId, TemplateParamListId};
 use kiln_ast::names::{DeclName, DeclNameKind, OverloadedOperator};
 use kiln_ast::types::{Nns, TemplateArg, TypeFlags, TypeView};
@@ -230,7 +230,7 @@ impl Sema<'_, '_> {
         row.flags |= FriendFormFlags::EVERY_SPEC | FriendFormFlags::DEPENDENT;
         if path.is_empty() && self.member_friend_kind_mismatch(template, name, false, at) {
             self.invalidate(fd);
-            self.record_friend_form(fd, row);
+            self.record_friend_form(fd, row, FriendDeclSpecLocs::NONE);
             return Some(fd);
         }
         let mf = MemberFriend {
@@ -243,7 +243,7 @@ impl Sema<'_, '_> {
             path,
         };
         self.warn_unsupported_friend(nns, record, at);
-        self.record_friend_form(fd, row);
+        self.record_friend_form(fd, row, FriendDeclSpecLocs::NONE);
         self.register_member_friend(fd, mf);
         Some(fd)
     }
@@ -372,6 +372,7 @@ impl Sema<'_, '_> {
             (None, None) => return None,
         };
         let at = d.name_loc();
+        self.check_friend_constinit(ds);
         let fd = self.builder().friend(record, at, FriendTarget::Type { ty, owned_tag: None });
         let kind = match special {
             Some(SpecialName::Constructor(_)) => FriendFormKind::Constructor,
@@ -379,12 +380,12 @@ impl Sema<'_, '_> {
             Some(_) => FriendFormKind::Conversion,
             None => FriendFormKind::Function,
         };
-        let mut row = self.friend_form_of(kind, d, name);
+        let (mut row, spec_locs) = self.friend_form_of(kind, ds, d, name);
         row.heads = self.friend_heads_list(&heads);
         row.flags |= FriendFormFlags::EVERY_SPEC | FriendFormFlags::DEPENDENT;
         if path.is_empty() && self.member_friend_kind_mismatch(template, name, true, at) {
             self.invalidate(fd);
-            self.record_friend_form(fd, row);
+            self.record_friend_form(fd, row, spec_locs);
             return Some(fd);
         }
         if heads.len() < 2 && self.non_template_member_friend_requires(d, depth, head_loc) {
@@ -394,7 +395,7 @@ impl Sema<'_, '_> {
                 self.warn_unsupported_friend(nns, record, at);
             }
             self.invalidate(fd);
-            self.record_friend_form(fd, row);
+            self.record_friend_form(fd, row, spec_locs);
             return Some(fd);
         }
         let fn_params =
@@ -405,7 +406,7 @@ impl Sema<'_, '_> {
         if special.is_none() {
             self.warn_unsupported_friend(nns, record, at);
         }
-        self.record_friend_form(fd, row);
+        self.record_friend_form(fd, row, spec_locs);
         self.register_member_friend(fd, mf);
         // What its name refers to: the pattern's member, a candidate
         // (spec/ast.md §23.3).

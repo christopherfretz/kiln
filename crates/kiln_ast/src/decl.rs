@@ -1933,6 +1933,10 @@ pub struct ColdDeclData {
     /// A `Friend`'s row in `DeclArena::friend_forms` (spec/ast.md §23),
     /// or `friend_form::NOT_CARRIED` for one read from a module image.
     pub friend_form: ColdMap<DeclId, u32>,
+    /// Token locations of the decl-specifiers recorded in `FriendForm::specs`
+    /// (`DeclArena::friend_spec_locs`, spec/ast.md §23.2; WP-3732), inserted
+    /// only when `specs` is non-empty.
+    pub friend_spec_locs: ColdMap<DeclId, crate::friend_form::FriendDeclSpecLocs>,
     /// An invalid declaration whose errors were all trapped → what failed
     /// to form (`DeclArena::subst_failed`, spec/ast.md §4.1 "Silent
     /// failures"; WP-3281). Every key is `INVALID`.
@@ -1993,6 +1997,7 @@ impl Default for ColdDeclData {
             closure_owner: ColdMap::new("closure_owner"),
             written_ns: ColdMap::new("written_ns"),
             friend_form: ColdMap::new("friend_form"),
+            friend_spec_locs: ColdMap::new("friend_spec_locs"),
             subst_failed: ColdMap::new("subst_failed"),
             written_decl_type: ColdMap::new("written_decl_type"),
             decl_qualifier: ColdMap::new("decl_qualifier"),
@@ -2001,7 +2006,7 @@ impl Default for ColdDeclData {
 }
 
 impl ColdDeclData {
-    fn rows(&self) -> [MemRow; 41] {
+    fn rows(&self) -> [MemRow; 42] {
         [
             self.lexical_ctx.mem_row(),
             self.written_ns.mem_row(),
@@ -2041,6 +2046,7 @@ impl ColdDeclData {
             self.init_fp.mem_row(),
             self.closure_owner.mem_row(),
             self.friend_form.mem_row(),
+            self.friend_spec_locs.mem_row(),
             self.subst_failed.mem_row(),
             self.written_decl_type.mem_row(),
             self.decl_qualifier.mem_row(),

@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use kiln_source::{FileId, Loc, SourceManager};
 
 use crate::Ast;
-use crate::decl::{DeclArena, DeclKind, FriendTarget};
+use crate::decl::{ConstexprKind, DeclArena, DeclKind, FriendTarget};
 use crate::ids::{ArgListId, DeclId, ExprId, ListId, NnsId, TemplateParamListId};
 use crate::names::DeclName;
 use crate::slot::AlreadySet;
@@ -107,6 +107,100 @@ impl std::ops::BitOrAssign for FriendFormFlags {
     }
 }
 
+/// Function-relevant decl-specifiers written on a friend declaration
+/// (spec/ast.md §23.2; WP-3732).
+///
+/// Only valid function-friend specifiers (`constexpr`, `consteval`, `inline`)
+/// are recorded: storage-class specifiers (`static`, `extern`, `mutable`,
+/// `register`, `typedef`, `thread_local`) and `virtual`/`explicit` are
+/// ill-formed on friends and diagnosed/dropped by the parser; `constinit` is
+/// ill-formed on functions and diagnosed by sema; class friends
+/// ([`FriendFormKind::Class`]) have none (`NONE`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, kiln_snap::Snap)]
+pub struct FriendDeclSpecBits(u8);
+
+impl FriendDeclSpecBits {
+    /// No specifier written.
+    pub const NONE: Self = Self(0);
+    /// `constexpr` written.
+    pub const CONSTEXPR: Self = Self(1);
+    /// `consteval` written.
+    pub const CONSTEVAL: Self = Self(2);
+    /// `inline` written.
+    pub const INLINE: Self = Self(4);
+    /// All valid bits.
+    pub const ALL: Self = Self(Self::CONSTEXPR.0 | Self::CONSTEVAL.0 | Self::INLINE.0);
+
+    /// The raw bits.
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// Reconstructs from raw bits, masking unknown bits.
+    pub const fn from_bits(bits: u8) -> Self {
+        Self(bits & Self::ALL.0)
+    }
+
+    /// Whether no specifier is set.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether every bit of `other` is set.
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// The `constexpr` / `consteval` kind encoded by these specifiers.
+    pub const fn constexpr_kind(self) -> ConstexprKind {
+        if self.contains(Self::CONSTEVAL) {
+            ConstexprKind::Consteval
+        } else if self.contains(Self::CONSTEXPR) {
+            ConstexprKind::Constexpr
+        } else {
+            ConstexprKind::None
+        }
+    }
+}
+
+impl std::ops::BitOr for FriendDeclSpecBits {
+    type Output = Self;
+    fn bitor(self, o: Self) -> Self {
+        Self(self.0 | o.0)
+    }
+}
+
+impl std::ops::BitOrAssign for FriendDeclSpecBits {
+    fn bitor_assign(&mut self, o: Self) {
+        self.0 |= o.0;
+    }
+}
+
+/// Token locations for the specifiers recorded in [`FriendForm::specs`]
+/// (stored in `ColdDeclData::friend_spec_locs` only when `specs` is
+/// non-empty; spec/ast.md §23.2; WP-3732).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Snap)]
+pub struct FriendDeclSpecLocs {
+    /// Location of the `constexpr` token, or [`Loc::INVALID`] if absent.
+    pub constexpr_loc: Loc,
+    /// Location of the `consteval` token, or [`Loc::INVALID`] if absent.
+    pub consteval_loc: Loc,
+    /// Location of the `inline` token, or [`Loc::INVALID`] if absent.
+    pub inline_loc: Loc,
+}
+
+impl Default for FriendDeclSpecLocs {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl FriendDeclSpecLocs {
+    /// No specifier locations.
+    pub const NONE: Self =
+        Self { constexpr_loc: Loc::INVALID, consteval_loc: Loc::INVALID, inline_loc: Loc::INVALID };
+}
+
 /// One friend's written form (40 bytes, a `size_of` test; spec/ast.md
 /// §23.2).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Snap)]
@@ -115,6 +209,10 @@ pub struct FriendForm {
     pub kind: FriendFormKind,
     /// [`FriendFormFlags`].
     pub flags: FriendFormFlags,
+    /// Function-relevant decl-specifiers written on the friend declaration
+    /// ([`FriendDeclSpecBits`]; token locations live in
+    /// `ColdDeclData::friend_spec_locs` when non-empty).
+    pub specs: FriendDeclSpecBits,
     /// The befriended name as written (`g`, `h`, `~Z`, `operator int`;
     /// a constructor's and destructor's name is the qualifier's class's,
     /// a class friend's its identifier).
@@ -152,6 +250,7 @@ impl FriendForm {
         Self {
             kind,
             flags: FriendFormFlags::NONE,
+            specs: FriendDeclSpecBits::NONE,
             name,
             name_loc,
             qualifier: None,
@@ -220,6 +319,60 @@ impl<'a> FriendFormView<'a> {
     /// Whether flag `f` is set.
     pub fn has(self, f: FriendFormFlags) -> bool {
         self.row.flags.contains(f)
+    }
+
+    /// [`FriendForm::specs`].
+    pub fn decl_specs(self) -> FriendDeclSpecBits {
+        self.row.specs
+    }
+
+    /// The `constexpr` / `consteval` kind written on this friend.
+    pub fn constexpr_kind(self) -> ConstexprKind {
+        self.row.specs.constexpr_kind()
+    }
+
+    /// Whether `constexpr` was written on this friend.
+    pub fn is_constexpr(self) -> bool {
+        self.row.specs.contains(FriendDeclSpecBits::CONSTEXPR)
+    }
+
+    /// Whether `consteval` was written on this friend.
+    pub fn is_consteval(self) -> bool {
+        self.row.specs.contains(FriendDeclSpecBits::CONSTEVAL)
+    }
+
+    /// Whether `inline` was written on this friend.
+    pub fn is_inline(self) -> bool {
+        self.row.specs.contains(FriendDeclSpecBits::INLINE)
+    }
+
+    /// The written specifier token locations, if any specifier was written.
+    pub fn spec_locs(self) -> Option<FriendDeclSpecLocs> {
+        self.ast.decls.friend_spec_locs(self.friend)
+    }
+
+    /// The `constexpr` token location, if `constexpr` was written.
+    pub fn constexpr_loc(self) -> Option<Loc> {
+        self.is_constexpr()
+            .then(|| self.spec_locs().map(|l| l.constexpr_loc))
+            .flatten()
+            .filter(|l| l.is_valid())
+    }
+
+    /// The `consteval` token location, if `consteval` was written.
+    pub fn consteval_loc(self) -> Option<Loc> {
+        self.is_consteval()
+            .then(|| self.spec_locs().map(|l| l.consteval_loc))
+            .flatten()
+            .filter(|l| l.is_valid())
+    }
+
+    /// The `inline` token location, if `inline` was written.
+    pub fn inline_loc(self) -> Option<Loc> {
+        self.is_inline()
+            .then(|| self.spec_locs().map(|l| l.inline_loc))
+            .flatten()
+            .filter(|l| l.is_valid())
     }
 
     /// [`FriendForm::name`].
@@ -355,6 +508,25 @@ impl DeclArena {
     pub fn set_friend_form_not_carried(&mut self, fd: DeclId) {
         let _ = self.cold.friend_form.insert(fd, NOT_CARRIED);
     }
+
+    /// The written decl-specifier token locations of `Friend` `fd`, when any
+    /// specifier was recorded on its [`FriendForm`] (spec/ast.md §23.2).
+    pub fn friend_spec_locs(&self, fd: DeclId) -> Option<FriendDeclSpecLocs> {
+        self.cold.friend_spec_locs.get(fd).copied()
+    }
+
+    /// Records the written decl-specifier token locations of `Friend` `fd`
+    /// (write-once; spec/ast.md §23.2).
+    ///
+    /// # Errors
+    /// When `fd` already has specifier locations recorded.
+    pub fn set_friend_spec_locs(
+        &mut self,
+        fd: DeclId,
+        locs: FriendDeclSpecLocs,
+    ) -> Result<(), AlreadySet> {
+        self.cold.friend_spec_locs.insert(fd, locs)
+    }
 }
 
 impl Ast {
@@ -397,6 +569,18 @@ impl Ast {
         for (fd, r) in self.decls.friend_forms() {
             let _ =
                 write!(out, "{} FriendForm {}", pos(self.decls.get(fd).loc()), r.kind.spelling());
+            if !r.specs.is_empty() {
+                let locs = self.decls.friend_spec_locs(fd).unwrap_or(FriendDeclSpecLocs::NONE);
+                for (bit, kw, loc) in [
+                    (FriendDeclSpecBits::CONSTEXPR, "constexpr", locs.constexpr_loc),
+                    (FriendDeclSpecBits::CONSTEVAL, "consteval", locs.consteval_loc),
+                    (FriendDeclSpecBits::INLINE, "inline", locs.inline_loc),
+                ] {
+                    if r.specs.contains(bit) {
+                        let _ = write!(out, " {kw}@{}", pos(loc));
+                    }
+                }
+            }
             if let Some(q) = r.qualifier {
                 let mut s = String::new();
                 crate::types::write_nns(&self.types, &names, q, &mut s);

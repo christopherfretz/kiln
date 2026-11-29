@@ -6947,6 +6947,9 @@ row, in any class (templated or not), when
 
 - its declarator-id is qualified (`friend void N::f();`, `friend int
   B<T>::m(T);`, `template <class U> friend void A<U>::f();`);
+- it carries function-relevant decl-specifiers (`constexpr`, `consteval`,
+  `inline`, WP-3732: `friend constexpr int f();`, `template <class U>
+  friend constexpr inline U ft(U);`);
 - its declarator-id is a template-id (`friend void h<int>();`, `friend
   bool operator==<>(const X&, const X&);`, [temp.friend]/1.3);
 - it names a constructor, destructor or conversion function (`friend
@@ -6959,9 +6962,9 @@ row, in any class (templated or not), when
   friend's own head; WP-3737).
 
 `friend void f(int);`, `template <class U> friend void f(U);` and
-`friend class C;` have none: the target declaration (or type) is their
-whole written form. A qualified class friend without a head of its own
-has none either: its target type keeps the elaborated type with the
+`friend class C;` without those specifiers have none: the target declaration
+(or type) is their whole written form. A qualified class friend without a head
+of its own has none either: its target type keeps the elaborated type with the
 qualifier as written (§23.2.1).
 
 An ill-formed qualified or enclosing-member friend class template whose
@@ -6985,8 +6988,9 @@ substituted qualifier.
 
 | field | type | meaning |
 |---|---|---|
-| `kind` | `FriendFormKind` (1) | `Function` (a qualified function or function template), `Specialization` ([temp.friend]/1.3), `Constructor`, `Destructor`, `Conversion`, `Class` |
+| `kind` | `FriendFormKind` (1) | `Function` (a qualified function or function template, or an unqualified one with decl-specifiers), `Specialization` ([temp.friend]/1.3), `Constructor`, `Destructor`, `Conversion`, `Class` |
 | `flags` | `FriendFormFlags` (1) | `GLOBAL` (the qualifier begins with `::`), `TEMPLATE_KW` (`Bq<8>::template t<1>`), `EVERY_SPEC` (a [temp.friend]/5 friend of every specialization: its own head deduces the qualifier's arguments), `DEPENDENT` (matched per specialization of the class, §23.3), `UNSUPPORTED` (accepted with `-Wunsupported-friend` and ignored) |
+| `specs` | `FriendDeclSpecBits` (1) | `CONSTEXPR` (`1`), `CONSTEVAL` (`2`), `INLINE` (`4`), occupying one byte of padding after `flags` so `FriendForm` stays 40 bytes (WP-3732). Token locations live in `ColdDeclData::friend_spec_locs` (`FriendDeclSpecLocs`: `constexpr_loc`, `consteval_loc`, `inline_loc`), inserted only when `specs` is non-empty (0 bytes for friends without specifiers). Ill-formed specifiers are diagnosed and not recorded: `explicit`, `virtual`, `static`, `extern`, `mutable`, `register`, `typedef`, `thread_local` are diagnosed and dropped by the parser (`'...' is invalid in friend declarations`); `constinit` is diagnosed by sema (`constinit can only be used in variable declarations`, or `... cannot be marked constinit` on a tag). `Class` friends have none (`NONE`). |
 | `name` | `DeclName` | the befriended name: as written (`g`, `h`), or the special member's own name when it is known |
 | `name_loc` | `Loc` | where the name is written |
 | `qualifier` | `Option<NnsId>` | the nested-name-specifier as written: its `Nns::Type` components keep their sugar, so `Bq<sizeof(sizeof(f(T())))>::` holds the expression and `Bq<8>::` does not |
@@ -7048,9 +7052,11 @@ specialization's keeps its found set.
 `Ast::friend_form(fd)` answers in three ways:
 
 - `FriendFormAnswer::Row(view)`: the row, through `FriendFormView`
-  (`kind`, `flags`, `name`, `name_loc`, `qualifier`, `qualifier_loc`,
-  `args`, `entity`, `found`, `heads` / `head(i)` / `head_params(i)` /
-  `head_requires(i)`, `requires`);
+  (`kind`, `flags`, `decl_specs` / `constexpr_kind` / `is_constexpr` /
+  `is_consteval` / `is_inline`, `spec_locs` / `constexpr_loc` /
+  `consteval_loc` / `inline_loc`, `name`, `name_loc`, `qualifier`,
+  `qualifier_loc`, `args`, `entity`, `found`, `heads` / `head(i)` /
+  `head_params(i)` / `head_requires(i)`, `requires`);
 - `FriendFormAnswer::None`: the friend has no written parts (§23.1);
 - `FriendFormAnswer::NotCarried`: the friend came from a module image,
   which does not carry rows (§23.5); its form is unknown, not absent.
@@ -7070,11 +7076,15 @@ state beside it: the substitution levels and caches of
 
 ### 23.5 Snapshots, modules
 
-A snapshot (PCH) carries the rows and the map with the `Ast` (`Snap`),
-in order (`pch_snapshot` `FORMAT_VERSION` 172). A module image does not
-carry them: an imported `Friend` answers `NotCarried`, and the friends
-that would need a row fall back as before (bmi_image/friend.rs, phase 2
-of the design: row WP-3230).
+A snapshot (PCH) carries the rows, the row map, and
+`ColdDeclData::friend_spec_locs` with the `Ast` (`Snap`), in order
+(`pch_snapshot` `FORMAT_VERSION` 196). A module declaration image
+(`IMAGE_VERSION` 108) carries `specs` and `spec_locs` on `Payload::Friend` for
+unqualified function/template friends with specifiers (reconstructing their
+`FriendForm` row on import), falls back to source replay for dependent or
+qualified/template-id friends with specifiers (preserving their full row), and
+still answers `NotCarried` for image-carried friends without specifiers
+(`bmi_image/friend.rs`, phase 2 of the design: row WP-3230).
 
 ### 23.6 The dump
 
@@ -7082,7 +7092,8 @@ of the design: row WP-3230).
 the other kiln dumps) prints one line per row in declaration order:
 
 ```
-<friend loc> FriendForm <kind> [qualifier '<nns>'] name '<name>'@<loc>
+<friend loc> FriendForm <kind> [constexpr@<loc>] [consteval@<loc>]
+  [inline@<loc>] [qualifier '<nns>'] name '<name>'@<loc>
   [args <args>] [heads <n>] [requires] [entity <decl>@<loc>]
   [found [<decl>@<loc>, ...]] [global] [template] [every-spec]
   [dependent] [unsupported]
@@ -7096,11 +7107,15 @@ pairs differing only in an instantiation-dependent expression or a
 head's constraint; a trailing requires-clause; `template`; the
 instantiated target `h<int>`; the written-reference agreement;
 `qualified_friend_class_template_id_and_types` for WP-3723;
+`dependent_special_member_constexpr_specifier` and
+`friend_decl_specifiers_all_kinds` for WP-3732;
 `enclosing_member_friend_class_template_row` and
 `ill_formed_friend_class_template_row` for WP-3733/WP-3737) and
 `crates/kiln_driver/tests/friend_forms_carry.rs` (the dump option's
 golden, a snapshot round trip in order, `NotCarried` through a module
-image). A head's default argument cannot tell two rows apart in valid
+image, `specifier_rows_survive_a_snapshot`,
+`specifier_rows_survive_module_image`, and
+`dependent_specifier_row_survives_module_import` for WP-3732). A head's default argument cannot tell two rows apart in valid
 code: a friend class template declaration has none, and a friend
 function template declaration with one must be a definition
 ([temp.param]/12), which a qualified friend never is ([class.friend]/6).

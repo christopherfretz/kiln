@@ -5459,6 +5459,10 @@ impl Sema<'_, '_> {
             spec = spec.with_constexpr_kind(ConstexprKind::Constexpr).with_implicit_inline(true);
         } else if ds.consteval.is_some() {
             spec = spec.with_constexpr_kind(ConstexprKind::Consteval).with_implicit_inline(true);
+        } else if let Some(at) = ds.constinit {
+            // [dcl.constinit]/1: only on variables (clang
+            // `err_constinit_non_variable`; WP-3732).
+            self.error(DiagId::sema_constinit_non_var, at);
         }
         let variadic = self.ast.types.proto(ty).is_some_and(|p| p.info().variadic());
         spec = spec.with_variadic(variadic);

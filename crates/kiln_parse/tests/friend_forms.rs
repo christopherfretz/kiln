@@ -11,9 +11,11 @@
 use std::sync::Arc;
 
 use kiln_ast::Ast;
-use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
+use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::dump::AstNames;
-use kiln_ast::friend_form::{FriendFormAnswer, FriendFormFlags, FriendFormKind};
+use kiln_ast::friend_form::{
+    FriendDeclSpecBits, FriendFormAnswer, FriendFormFlags, FriendFormKind,
+};
 use kiln_ast::ids::DeclId;
 use kiln_ast::types::TypeNames;
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
@@ -521,4 +523,235 @@ fn ill_formed_friend_class_template_row() {
         rows,
         vec![(FriendFormKind::Class, true, 1, true), (FriendFormKind::Class, false, 1, true),]
     );
+}
+
+/// §23.2 (WP-3732): a dependent special-member friend records `constexpr` with
+/// its token location on its `FriendForm` row; the same declaration without
+/// `constexpr` has none, and after instantiating `S<int>` the pattern row and
+/// the matched constructor declaration agree.
+#[test]
+fn dependent_special_member_constexpr_specifier() {
+    let with_cx = "\
+template <class T> struct A { struct X { constexpr X(int); }; };
+template <class T> struct S { friend constexpr A<T>::X::X(int); };
+S<int> s;
+";
+    let without_cx = "\
+template <class T> struct A { struct X { X(int); }; };
+template <class T> struct S { friend A<T>::X::X(int); };
+S<int> s;
+";
+    let inspect = |src: &str| {
+        parse_with(src, false, |ast, sm| {
+            let (fd, _) = ast.decls.friend_forms().next().expect("pattern friend row");
+            let FriendFormAnswer::Row(v) = ast.friend_form(fd) else { panic!() };
+            assert_eq!(v.kind(), FriendFormKind::Constructor);
+            assert!(v.has(FriendFormFlags::DEPENDENT));
+            let constexpr_pos = v.constexpr_loc().and_then(|l| sm.line_col(sm.spelling_loc(l)));
+            let consteval_pos = v.consteval_loc().and_then(|l| sm.line_col(sm.spelling_loc(l)));
+            let inline_pos = v.inline_loc().and_then(|l| sm.line_col(sm.spelling_loc(l)));
+            // Find the instantiated `Friend` inside `S<int>` and verify the
+            // matched constructor's `constexpr_kind` agrees with the row.
+            let mut matched_cx = None;
+            for d in ast.decls.ids() {
+                if ast.decls.get(d).kind() != DeclKind::Friend {
+                    continue;
+                }
+                let ctx = ast.decls.get(d).ctx().unwrap();
+                if ast.spec_info(ctx).is_none() {
+                    continue;
+                }
+                if let FriendTarget::Decl(t) = ast.decls.friend_target(d) {
+                    matched_cx = Some(ast.decls.function(t).expect("ctor").spec.constexpr_kind());
+                }
+            }
+            (
+                v.decl_specs(),
+                v.constexpr_kind(),
+                constexpr_pos,
+                consteval_pos,
+                inline_pos,
+                matched_cx,
+            )
+        })
+    };
+    let (p1, (specs1, kind1, expr_pos1, eval_pos1, inl_pos1, matched1)) = inspect(with_cx);
+    assert!(p1.errors.is_empty(), "{:?}", p1.errors);
+    assert_eq!(specs1, FriendDeclSpecBits::CONSTEXPR);
+    assert_eq!(kind1, ConstexprKind::Constexpr);
+    let lc = expr_pos1.expect("constexpr token loc");
+    assert_eq!((lc.line, lc.col), (2, 38));
+    assert!(eval_pos1.is_none());
+    assert!(inl_pos1.is_none());
+    assert_eq!(matched1, Some(ConstexprKind::Constexpr));
+    assert!(p1.dump.contains("FriendForm constructor constexpr@2:38 "), "{}", p1.dump);
+
+    let (p2, (specs2, kind2, expr_pos2, eval_pos2, inl_pos2, matched2)) = inspect(without_cx);
+    assert!(p2.errors.is_empty(), "{:?}", p2.errors);
+    assert_eq!(specs2, FriendDeclSpecBits::NONE);
+    assert_eq!(kind2, ConstexprKind::None);
+    assert!(expr_pos2.is_none());
+    assert!(eval_pos2.is_none());
+    assert!(inl_pos2.is_none());
+    assert_eq!(matched2, Some(ConstexprKind::None));
+    assert!(!p2.dump.contains("constexpr"), "{}", p2.dump);
+    assert_ne!(p1.dump, p2.dump);
+}
+
+const SPEC_ALL_KINDS_SRC: &str = "\
+struct M {
+  constexpr int mf1();
+  consteval int mf2();
+  inline void mf3();
+  constexpr inline int mf4();
+  constexpr M(int);
+  consteval M(double);
+  constexpr inline ~M();
+  constexpr operator int();
+  consteval operator long();
+};
+template <class T> struct DM {
+  constexpr int mf1();
+  consteval int mf2();
+  constexpr inline int mf3();
+  constexpr DM(int);
+  consteval DM(double);
+  constexpr inline ~DM();
+  constexpr operator int();
+  consteval operator long();
+  struct In {};
+};
+template <class U> constexpr void sp_cx(U);
+template <class U> consteval void sp_ce(U);
+template <class U> constexpr inline void sp_ci(U);
+
+struct Plain {
+  friend constexpr int f1();
+  friend consteval int f2();
+  friend inline void f3();
+  friend constexpr inline int f4();
+  template <class U> friend constexpr U ft1(U);
+  template <class U> friend consteval U ft2(U);
+  template <class U> friend constexpr inline U ft3(U);
+  friend constexpr int M::mf1();
+  friend consteval int M::mf2();
+  friend inline void M::mf3();
+  friend constexpr inline int M::mf4();
+  friend constexpr M::M(int);
+  friend consteval M::M(double);
+  friend constexpr inline M::~M();
+  friend constexpr M::operator int();
+  friend consteval M::operator long();
+  friend constexpr void sp_cx<int>(int);
+  friend consteval void sp_ce<int>(int);
+};
+template <class T> struct Dep {
+  friend constexpr int DM<T>::mf1();
+  friend consteval int DM<T>::mf2();
+  friend constexpr inline int DM<T>::mf3();
+  friend constexpr DM<T>::DM(int);
+  friend consteval DM<T>::DM(double);
+  friend constexpr inline DM<T>::~DM();
+  friend constexpr DM<T>::operator int();
+  friend consteval DM<T>::operator long();
+  friend constexpr inline void sp_ci<T>(T);
+  template <class U> friend class DM<U>::In;
+};
+Dep<int> dep_inst;
+";
+
+/// §23.2 (WP-3732): `constexpr`, `consteval`, `inline`, and `constexpr inline`
+/// recorded with exact token locations across plain functions, function
+/// templates, qualified member functions, function template specializations,
+/// and constructors/destructors/conversions of non-dependent and dependent
+/// classes; class friends have none.
+#[test]
+fn friend_decl_specifiers_all_kinds() {
+    let (p, rows) = parse_with(SPEC_ALL_KINDS_SRC, false, |ast, sm| {
+        let lc = |l: Option<kiln_source::Loc>| {
+            l.and_then(|x| sm.line_col(sm.spelling_loc(x))).map(|p| (p.line, p.col))
+        };
+        let mut out = Vec::new();
+        for (fd, _) in ast.decls.friend_forms() {
+            let FriendFormAnswer::Row(v) = ast.friend_form(fd) else { panic!() };
+            let line = sm.line_col(sm.spelling_loc(ast.decls.get(fd).loc())).unwrap().line;
+            out.push((
+                line,
+                v.kind(),
+                v.decl_specs(),
+                lc(v.constexpr_loc()),
+                lc(v.consteval_loc()),
+                lc(v.inline_loc()),
+            ));
+        }
+        // Verify every instantiated friend in `Dep<int>` agrees with its
+        // target declaration's constexpr/consteval specifier.
+        let mut dep_spec_targets = Vec::new();
+        for d in ast.decls.ids() {
+            if ast.decls.get(d).kind() != DeclKind::Friend {
+                continue;
+            }
+            let ctx = ast.decls.get(d).ctx().unwrap();
+            if ast.spec_info(ctx).is_none() {
+                continue;
+            }
+            if let FriendTarget::Decl(t) = ast.decls.friend_target(d)
+                && let Some(f) = ast.decls.function(t)
+            {
+                dep_spec_targets.push(f.spec.constexpr_kind());
+            }
+        }
+        assert_eq!(dep_spec_targets.len(), 9, "{dep_spec_targets:?}");
+        out
+    });
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    let cx = FriendDeclSpecBits::CONSTEXPR;
+    let ce = FriendDeclSpecBits::CONSTEVAL;
+    let inl = FriendDeclSpecBits::INLINE;
+    let cxi = cx | inl;
+    let want = vec![
+        (28, FriendFormKind::Function, cx, Some((28, 10)), None, None),
+        (29, FriendFormKind::Function, ce, None, Some((29, 10)), None),
+        (30, FriendFormKind::Function, inl, None, None, Some((30, 10))),
+        (31, FriendFormKind::Function, cxi, Some((31, 10)), None, Some((31, 20))),
+        (32, FriendFormKind::Function, cx, Some((32, 29)), None, None),
+        (33, FriendFormKind::Function, ce, None, Some((33, 29)), None),
+        (34, FriendFormKind::Function, cxi, Some((34, 29)), None, Some((34, 39))),
+        (35, FriendFormKind::Function, cx, Some((35, 10)), None, None),
+        (36, FriendFormKind::Function, ce, None, Some((36, 10)), None),
+        (37, FriendFormKind::Function, inl, None, None, Some((37, 10))),
+        (38, FriendFormKind::Function, cxi, Some((38, 10)), None, Some((38, 20))),
+        (39, FriendFormKind::Constructor, cx, Some((39, 10)), None, None),
+        (40, FriendFormKind::Constructor, ce, None, Some((40, 10)), None),
+        (41, FriendFormKind::Destructor, cxi, Some((41, 10)), None, Some((41, 20))),
+        (42, FriendFormKind::Conversion, cx, Some((42, 10)), None, None),
+        (43, FriendFormKind::Conversion, ce, None, Some((43, 10)), None),
+        (44, FriendFormKind::Specialization, cx, Some((44, 10)), None, None),
+        (45, FriendFormKind::Specialization, ce, None, Some((45, 10)), None),
+        (48, FriendFormKind::Function, cx, Some((48, 10)), None, None),
+        (49, FriendFormKind::Function, ce, None, Some((49, 10)), None),
+        (50, FriendFormKind::Function, cxi, Some((50, 10)), None, Some((50, 20))),
+        (51, FriendFormKind::Constructor, cx, Some((51, 10)), None, None),
+        (52, FriendFormKind::Constructor, ce, None, Some((52, 10)), None),
+        (53, FriendFormKind::Destructor, cxi, Some((53, 10)), None, Some((53, 20))),
+        (54, FriendFormKind::Conversion, cx, Some((54, 10)), None, None),
+        (55, FriendFormKind::Conversion, ce, None, Some((55, 10)), None),
+        (56, FriendFormKind::Specialization, cxi, Some((56, 10)), None, Some((56, 20))),
+        // Pattern row + `Dep<int>` instantiation's still-DEPENDENT every-spec row.
+        (57, FriendFormKind::Class, FriendDeclSpecBits::NONE, None, None, None),
+        (57, FriendFormKind::Class, FriendDeclSpecBits::NONE, None, None, None),
+    ];
+    assert_eq!(rows, want);
+    assert!(p.dump.contains("FriendForm function constexpr@28:10 name 'f1'@28:24"), "{}", p.dump);
+    assert!(
+        p.dump.contains("FriendForm constructor constexpr@51:10 qualifier 'DM<T>::'"),
+        "{}",
+        p.dump
+    );
+    assert!(
+        p.dump.contains("FriendForm destructor constexpr@53:10 inline@53:20 qualifier 'DM<T>::'"),
+        "{}",
+        p.dump
+    );
+    assert!(p.dump.contains("FriendForm class qualifier 'DM<U>::'"), "{}", p.dump);
 }
