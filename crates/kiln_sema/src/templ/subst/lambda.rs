@@ -37,6 +37,7 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The lambda-expression `e` of the pattern.
+    #[allow(clippy::too_many_lines, reason = "full lambda substitution pipeline in one place")]
     pub(crate) fn lambda_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         let id = self.sema.ast.exprs.lambda_id(e);
         let data = self.sema.ast.exprs.lambdas.get(id).clone();
@@ -52,16 +53,40 @@ impl Substituter<'_, '_, '_> {
         };
         // The explicit captures; the implicit ones are found again in the
         // rebuilt body (clang stops at the first implicit capture).
+        let pat_caps = self
+            .sema
+            .ast
+            .clause_extents
+            .is_on()
+            .then(|| self.sema.ast.clause_extents.lambda_captures(id).cloned())
+            .flatten();
         let mut intro = LambdaIntroducer {
             lbracket: data.lbracket,
             rbracket: data.rbracket,
             default: data.default,
             default_loc: data.default_loc,
+            default_comma: pat_caps.as_ref().map_or(Loc::INVALID, |p| p.default_comma),
             captures: Vec::new(),
         };
-        let init_vars = self.lambda_captures(&data.captures, &mut intro)?;
+        let mut cap_items = Vec::new();
+        let init_vars = self.lambda_captures(
+            &data.captures,
+            &mut intro,
+            pat_caps.as_ref().map(|p| &*p.items),
+            &mut cap_items,
+        )?;
         let never_dependent = self.sema.substituted_lambda_never_dependent();
         let lambda = self.sema.act_on_lambda_start_in(&intro, never_dependent);
+        if let Some(pat) = pat_caps {
+            self.sema.ast.clause_extents.record_lambda_captures(
+                lambda,
+                pat.lbracket,
+                pat.rbracket,
+                pat.default_loc,
+                pat.default_comma,
+                cap_items,
+            );
+        }
         self.inherit_closure_owner(lambda, data.closure);
         // The init-capture variables, in order (several pattern
         // variables share a name after an earlier expansion of an
@@ -177,13 +202,17 @@ impl Substituter<'_, '_, '_> {
     /// The explicit captures of the pattern into `intro`; the
     /// init-capture variables of the pattern, in order, each with
     /// the number of captures an expanded init-capture pack became.
+    #[allow(clippy::too_many_lines, reason = "simple, init, and pack captures in one loop")]
     fn lambda_captures(
         &mut self,
         captures: &[LambdaCapture],
         intro: &mut LambdaIntroducer,
+        pat_items: Option<&[kiln_ast::clause_extents::LambdaCaptureItemExtent]>,
+        out_items: &mut Vec<kiln_ast::clause_extents::LambdaCaptureItemExtent>,
     ) -> SubstResult<Vec<(kiln_ast::DeclId, Option<usize>)>> {
         let mut init_vars = Vec::new();
-        for c in captures.iter().filter(|c| !c.implicit) {
+        for (pat_idx, c) in captures.iter().filter(|c| !c.implicit).enumerate() {
+            let pat_item = pat_items.and_then(|ps| ps.get(pat_idx)).copied();
             if c.ellipsis.is_valid()
                 && let Some(v) = c.var.filter(|_| c.init)
             {
@@ -206,11 +235,15 @@ impl Substituter<'_, '_, '_> {
                     }
                 };
                 for (ellipsis, x) in elems {
+                    if let Some(it) = pat_item {
+                        out_items.push(it);
+                    }
                     intro.captures.push(LambdaCaptureSpec {
                         kind: c.kind,
                         name,
                         loc: c.loc,
                         end: Loc::INVALID,
+                        comma: Loc::INVALID,
                         ellipsis,
                         init: Some((style, x)),
                         var: Some(v),
@@ -233,6 +266,9 @@ impl Substituter<'_, '_, '_> {
                     // generic lambda's parameter pack while the enclosing
                     // template is instantiated) and stays a capture pack.
                     Some(&DeclOrPack::Decl(v)) if self.sema.is_pack_decl(v) => {
+                        if let Some(it) = pat_item {
+                            out_items.push(it);
+                        }
                         intro.captures.push(self.capture_pack_kept(c, v));
                         continue;
                     }
@@ -244,6 +280,9 @@ impl Substituter<'_, '_, '_> {
                     _ => {
                         let v = self.find_instantiated_decl(pv, c.loc)?;
                         if self.sema.is_pack_decl(v) {
+                            if let Some(it) = pat_item {
+                                out_items.push(it);
+                            }
                             intro.captures.push(self.capture_pack_kept(c, v));
                             continue;
                         }
@@ -251,12 +290,16 @@ impl Substituter<'_, '_, '_> {
                     }
                 };
                 for v in params {
+                    if let Some(it) = pat_item {
+                        out_items.push(it);
+                    }
                     let name = self.sema.ast.decls.get(v).name().as_ident().map(|s| (s, c.loc));
                     intro.captures.push(LambdaCaptureSpec {
                         kind: c.kind,
                         name,
                         loc: c.loc,
                         end: Loc::INVALID,
+                        comma: Loc::INVALID,
                         ellipsis: None,
                         init: None,
                         var: Some(v),
@@ -296,11 +339,15 @@ impl Substituter<'_, '_, '_> {
                 Some(v) => Some(self.find_instantiated_decl(v, c.loc)?),
                 None => None,
             };
+            if let Some(it) = pat_item {
+                out_items.push(it);
+            }
             intro.captures.push(LambdaCaptureSpec {
                 kind: c.kind,
                 name,
                 loc: c.loc,
                 end: Loc::INVALID,
+                comma: Loc::INVALID,
                 ellipsis: None,
                 init,
                 var,
@@ -318,6 +365,7 @@ impl Substituter<'_, '_, '_> {
             name,
             loc: c.loc,
             end: Loc::INVALID,
+            comma: Loc::INVALID,
             ellipsis: Some(c.ellipsis),
             init: None,
             var: Some(v),

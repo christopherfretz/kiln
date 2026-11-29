@@ -162,15 +162,26 @@ impl Parser<'_, '_> {
     /// A statement after its loop hints `hints`: one with statement
     /// attributes takes the hints into its `AttributedStmt` (clearing
     /// `hints`).
+    #[allow(clippy::too_many_lines, reason = "leading statement/decl/asm attribute dispatch")]
     fn parse_statement_hinted(&mut self, hints: &mut Vec<kiln_ast::AttrId>) -> Option<StmtId> {
         if self.at_attrs_before_asm() {
+            let amark = self.s.ast.clause_extents.attr_mark();
             self.parse_asm_decl_attrs(true);
-            return self.parse_asm_statement();
+            let amark_end = self.s.ast.clause_extents.attr_mark();
+            let s = self.parse_asm_statement()?;
+            self.s.ast.clause_extents.bind_attrs_range(
+                amark,
+                amark_end,
+                kiln_ast::clause_extents::AttrTarget::Stmt(s),
+            );
+            return Some(s);
         }
         if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) || self.at_gnu_attr_null_stmt() {
+            let amark = self.s.ast.clause_extents.attr_mark();
             let start = self.loc();
             let mut attrs = Vec::new();
             self.parse_attributes(&mut attrs);
+            let amark_end = self.s.ast.clause_extents.attr_mark();
             // Statement attributes are applied once the statement is
             // parsed (clang's `ProcessStmtAttributes`); `[[assume]]`,
             // `[[likely]]`, `[[unlikely]]` and `[[fallthrough]]` are kept
@@ -188,7 +199,13 @@ impl Parser<'_, '_> {
                 let sub = self.parse_statement_after_attrs()?;
                 let mut all = std::mem::take(hints);
                 all.extend_from_slice(&attrs);
-                return Some(self.s.act_on_attributed_stmt(&all, sub, start, self.std));
+                let s = self.s.act_on_attributed_stmt(&all, sub, start, self.std);
+                self.s.ast.clause_extents.bind_attrs_range(
+                    amark,
+                    amark_end,
+                    kiln_ast::clause_extents::AttrTarget::Stmt(s),
+                );
+                return Some(s);
             }
             // Otherwise they appertain to a declaration's entities; on any
             // other statement they are errors (clang
@@ -200,10 +217,26 @@ impl Parser<'_, '_> {
             let asm = match self.s.ast.stmts.get(s).kind() {
                 StmtKind::DeclStmt => {
                     self.s.act_on_decl_stmt_attrs(s, &attrs);
+                    let target = self
+                        .s
+                        .ast
+                        .lists
+                        .iter::<DeclId>(self.s.ast.stmts.decl_stmt_decls(s))
+                        .next()
+                        .map_or(
+                            kiln_ast::clause_extents::AttrTarget::Stmt(s),
+                            kiln_ast::clause_extents::AttrTarget::Decl,
+                        );
+                    self.s.ast.clause_extents.bind_attrs_range(amark, amark_end, target);
                     return Some(s);
                 }
                 StmtKind::LabelStmt => {
                     self.s.reject_annotations_in(&attrs, Some("a label"));
+                    self.s.ast.clause_extents.bind_attrs_range(
+                        amark,
+                        amark_end,
+                        kiln_ast::clause_extents::AttrTarget::Stmt(s),
+                    );
                     return Some(s);
                 }
                 StmtKind::GCCAsmStmt => true,
@@ -232,8 +265,19 @@ impl Parser<'_, '_> {
             if !asm && !stmt_attrs.is_empty() {
                 let mut all = std::mem::take(hints);
                 all.extend_from_slice(&stmt_attrs);
-                return Some(self.s.act_on_attributed_stmt(&all, s, start, self.std));
+                let wrapped = self.s.act_on_attributed_stmt(&all, s, start, self.std);
+                self.s.ast.clause_extents.bind_attrs_range(
+                    amark,
+                    amark_end,
+                    kiln_ast::clause_extents::AttrTarget::Stmt(wrapped),
+                );
+                return Some(wrapped);
             }
+            self.s.ast.clause_extents.bind_attrs_range(
+                amark,
+                amark_end,
+                kiln_ast::clause_extents::AttrTarget::Stmt(s),
+            );
             return Some(s);
         }
         self.parse_statement_after_attrs()
@@ -628,15 +672,22 @@ impl Parser<'_, '_> {
         // appertains to it or to the declaration it declares ([stmt.pre]/1,
         // [stmt.label]; clang `ParseLabeledStatement`), so an annotation there
         // is checked like any other, never dropped (WP-830).
+        let label_amark = self.s.ast.clause_extents.attr_mark();
         let mut label_attrs = Vec::new();
         while self.at_kw(Kw::Attribute) {
             self.parse_gnu_attributes(&mut label_attrs);
         }
+        let label_amark_end = self.s.ast.clause_extents.attr_mark();
         let l = self.s.act_on_label(name, loc);
         self.ext_label(l, ext_lead, name_span);
         let trailing = self.at(Punct::RBrace);
         let sub = self.parse_labeled_sub(in_stmt_expr);
         let s = self.s.act_on_label_stmt(l, sub, loc);
+        self.s.ast.clause_extents.bind_attrs_range(
+            label_amark,
+            label_amark_end,
+            kiln_ast::clause_extents::AttrTarget::Stmt(s),
+        );
         if trailing {
             self.record_stmt_end(s, Some(colon));
         }

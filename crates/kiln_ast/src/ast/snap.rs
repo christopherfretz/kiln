@@ -75,6 +75,12 @@ impl Ast {
             return Err("translation unit declaration out of range");
         }
         self.decl_extents.check_restored(self.decls.len())?;
+        self.clause_extents.check_restored(
+            self.decls.len(),
+            self.stmts.len(),
+            self.exprs.lambdas.max_index(),
+            self.attrs.max_index(),
+        )?;
         Ok(())
     }
 
@@ -179,6 +185,7 @@ impl Snap for Ast {
             contract_sites,
             written_refs: _,
             decl_extents,
+            clause_extents,
             fn_names: _,
             split_greaters,
             builtin_literals: _,
@@ -212,6 +219,7 @@ impl Snap for Ast {
         freestanding.put(w);
         contract_sites.put(w);
         decl_extents.put(w);
+        clause_extents.put(w);
         split_greaters.put(w);
         inst.put(w);
     }
@@ -243,6 +251,7 @@ impl Snap for Ast {
         let freestanding = timed(r, "Ast.freestanding")?;
         let contract_sites = timed(r, "Ast.contract_sites")?;
         let decl_extents: crate::decl_extents::DeclExtents = timed(r, "Ast.decl_extents")?;
+        let clause_extents: crate::clause_extents::ClauseExtents = timed(r, "Ast.clause_extents")?;
         let split_greaters = timed(r, "Ast.split_greaters")?;
         let inst = timed(r, "Ast.inst")?;
         let ast = Ast {
@@ -272,6 +281,7 @@ impl Snap for Ast {
             contract_sites,
             written_refs: crate::written_refs::WrittenRefs::default(),
             decl_extents,
+            clause_extents,
             fn_names: crate::fn_names::FnNames::default(),
             split_greaters,
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
@@ -312,6 +322,7 @@ impl Snap for Ast {
         .field::<bool>("freestanding")
         .field::<ColdMap<StmtId, ContractSite>>("contract_sites")
         .field::<crate::decl_extents::DeclExtents>("decl_extents")
+        .field::<crate::clause_extents::ClauseExtents>("clause_extents")
         .field::<kiln_source::fx::FxHashSet<kiln_source::Loc>>("split_greaters")
         .field::<InstantiationMeter>("inst")
         .finish();
@@ -344,6 +355,7 @@ impl Snap for Ast {
             .field::<bool>("freestanding")
             .field::<ColdMap<StmtId, ContractSite>>("contract_sites")
             .field::<crate::decl_extents::DeclExtents>("decl_extents")
+            .field::<crate::clause_extents::ClauseExtents>("clause_extents")
             .field::<kiln_source::fx::FxHashSet<kiln_source::Loc>>("split_greaters")
             .field::<InstantiationMeter>("inst");
         if s.register::<Self>(d) {
@@ -372,6 +384,7 @@ impl Snap for Ast {
             bool::schema(s);
             ColdMap::<StmtId, ContractSite>::schema(s);
             crate::decl_extents::DeclExtents::schema(s);
+            crate::clause_extents::ClauseExtents::schema(s);
             kiln_source::fx::FxHashSet::<kiln_source::Loc>::schema(s);
             InstantiationMeter::schema(s);
         }

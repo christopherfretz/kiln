@@ -407,6 +407,7 @@ impl Parser<'_, '_> {
         let begin = self.ext_begin();
         let inline = self.eat_kw(Kw::Inline).is_some();
         let ns_loc = self.bump().span.lo;
+        let ns_amark = self.s.ast.clause_extents.attr_mark();
         let mut attrs = Vec::new();
         self.parse_attributes(&mut attrs);
         if let Some(name) = self.ident()
@@ -476,6 +477,10 @@ impl Parser<'_, '_> {
             opened.push(self.s.act_on_start_namespace(Some((n, l)), inl, ns_loc, open));
         }
         if let Some(&ns) = opened.last() {
+            self.s
+                .ast
+                .clause_extents
+                .bind_attrs_from(ns_amark, kiln_ast::clause_extents::AttrTarget::Decl(ns));
             self.s.act_on_namespace_attrs(ns, &attrs);
         }
         self.bump();
@@ -709,8 +714,10 @@ impl Parser<'_, '_> {
         {
             let nl = self.bump().span.lo;
             let n_hi = self.prev_end();
+            let alias_amark = self.s.ast.clause_extents.attr_mark();
             let mut attrs = Vec::new();
             self.parse_attributes(&mut attrs);
+            let alias_amark_end = self.s.ast.clause_extents.attr_mark();
             if self.expect(Punct::Equal).is_none() {
                 self.skip_to_semi();
                 return Vec::new();
@@ -745,6 +752,11 @@ impl Parser<'_, '_> {
                 Some(self.s.act_on_alias_decl(name, nl, ty, &attrs, own, tl, loc))
             };
             if let Some(d) = d {
+                self.s.ast.clause_extents.bind_attrs_range(
+                    alias_amark,
+                    alias_amark_end,
+                    kiln_ast::clause_extents::AttrTarget::Decl(d),
+                );
                 // The alias claims the names and closures of its type-id
                 // (spec/ast.md §5.9, §18.3).
                 self.s.claim_written_refs(wmark, Some(d));
@@ -1043,6 +1055,7 @@ impl Parser<'_, '_> {
         friend_loc: Option<Loc>,
     ) -> DeclSpec {
         let mut ds = DeclSpec::new(self.name_begin());
+        let ds_amark = self.s.ast.clause_extents.attr_mark();
         ds.tag_site = self.next_tag_site.take().unwrap_or_default();
         ds.friend = friend_loc;
         ds.attrs = std::mem::take(&mut self.lead_decl_attrs);
@@ -1472,6 +1485,7 @@ impl Parser<'_, '_> {
         if ctx == DeclaratorContext::TypeName {
             self.reject_type_name_specifiers(&mut ds, false);
         }
+        ds.attr_mark = (ds_amark, self.s.ast.clause_extents.attr_mark());
         ds
     }
 
@@ -2781,8 +2795,12 @@ impl Parser<'_, '_> {
     /// the [dcl.fct]/17 result-type check on it
     /// ([`Parser::check_tag_defined_in_result`]).
     pub(crate) fn parse_declarator_in_group(&mut self, ds: &DeclSpec, d: &mut Declarator) {
+        if d.attr_mark.0 == u32::MAX {
+            d.attr_mark.0 = self.s.ast.clause_extents.attr_mark();
+        }
         self.parse_declarator(d);
         self.check_tag_defined_in_result(ds, d);
+        d.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
     }
 
     /// [dcl.fct]/17: "cannot be defined in the result type of a function",
@@ -2813,6 +2831,7 @@ impl Parser<'_, '_> {
             && self.kw_of(self.tok_at(self.pos() - 1)) == Some(Kw::Template);
         let kw_loc = self.bump().span.lo;
         let (keyword, scoped, scoped_loc) = self.parse_tag_key(ds, k);
+        let tag_amark = self.s.ast.clause_extents.attr_mark();
         let mut attrs = self.parse_tag_key_attrs(keyword, inst_head);
         // clang `ParseClassSpecifier`: `struct __is_void` makes a
         // revertible trait keyword an identifier for the rest of the
@@ -2877,7 +2896,9 @@ impl Parser<'_, '_> {
             self.ext_tag_qual = ext_qual;
             self.tag_link = link;
             self.tag_mark = qmark;
-            self.parse_class_template_id_tag(ds, keyword, t, qual, nloc, kw_loc, &attrs, ctx);
+            self.parse_class_template_id_tag(
+                ds, keyword, t, qual, nloc, kw_loc, &attrs, tag_amark, ctx,
+            );
             return;
         }
         // [temp.names]/3: an unqualified name ordinary lookup does not
@@ -2894,7 +2915,9 @@ impl Parser<'_, '_> {
             self.ext_tag_qual = ext_qual;
             self.tag_link = link;
             self.tag_mark = qmark;
-            self.parse_class_template_id_tag(ds, keyword, t, None, nloc, kw_loc, &attrs, ctx);
+            self.parse_class_template_id_tag(
+                ds, keyword, t, None, nloc, kw_loc, &attrs, tag_amark, ctx,
+            );
             return;
         }
         if is_class && let Some(name) = name {
@@ -2905,6 +2928,7 @@ impl Parser<'_, '_> {
             self.parse_class_head_attrs(ds.storage.is_some(), &mut attrs);
             final_loc = self.parse_class_virt_specifiers();
         }
+        let tag_amark_end = self.s.ast.clause_extents.attr_mark();
         let use_ = self.tag_use(ds, is_class, final_loc, ctx);
         let scoped = self.enum_key_use((keyword, kw_loc), (scoped, scoped_loc), fixed, use_);
         // [expr.prim.id.qual]/3: the nested-name-specifier of a
@@ -3039,6 +3063,13 @@ impl Parser<'_, '_> {
             self.ext_tag_head(d, kw_loc, ext_qual, name);
         }
         self.s.act_on_tag_attrs(d, &attrs, use_);
+        if use_ != TagUse::Reference {
+            self.s.ast.clause_extents.bind_attrs_range(
+                tag_amark,
+                tag_amark_end,
+                kiln_ast::clause_extents::AttrTarget::Decl(d),
+            );
+        }
         if use_ == TagUse::Definition && self.s.tag_body_skipped(d) {
             self.skip_redefined_tag_body(ds, keyword, kw_loc);
             return;
@@ -3225,6 +3256,7 @@ impl Parser<'_, '_> {
         name_loc: Loc,
         kw_loc: Loc,
         attrs: &[AttrId],
+        tag_amark: u32,
         ctx: DeclaratorContext,
     ) {
         let qualifier = qual.map(|q| q.ctx);
@@ -3244,6 +3276,7 @@ impl Parser<'_, '_> {
             let final_loc = self.parse_class_virt_specifiers();
             (a, final_loc, self.tag_use(ds, true, final_loc, ctx))
         });
+        let tag_amark_end = self.s.ast.clause_extents.attr_mark();
         let declares = parsed
             .as_ref()
             .is_some_and(|p| matches!(p.2, TagUse::Definition | TagUse::Declaration));
@@ -3306,7 +3339,13 @@ impl Parser<'_, '_> {
                     self.ext_tag_head(d, kw_loc, ext_qual, Span::new(name_loc, name_end));
                     ds.tag_extent = self.ext_on();
                     self.ext_attrs(d, &attrs); // an explicit instantiation's (WP-2541)
+                    self.s.ast.clause_extents.bind_decl_template_args(d, l_angle);
                 }
+                self.s.ast.clause_extents.bind_attrs_range(
+                    tag_amark,
+                    tag_amark_end,
+                    kiln_ast::clause_extents::AttrTarget::Decl(d),
+                );
                 self.s.act_on_tag_attrs(d, &attrs, use_);
             }
             if use_ == TagUse::Definition {
@@ -3438,8 +3477,10 @@ impl Parser<'_, '_> {
             // The enumerator claims the names of its attributes and value
             // (spec/ast.md §18.3).
             let wmark = self.s.written_ref_mark();
+            let en_amark = self.s.ast.clause_extents.attr_mark();
             let mut attrs = Vec::new();
             self.parse_attributes(&mut attrs);
+            let en_amark_end = self.s.ast.clause_extents.attr_mark();
             let mut init = None;
             if self.eat(Punct::Equal).is_some() {
                 init = self.parse_constant_expr();
@@ -3450,6 +3491,11 @@ impl Parser<'_, '_> {
             let en = self.s.act_on_enumerator(name, loc, init, &attrs);
             if en != self.s.ast.tu {
                 self.s.claim_written_names(wmark, Some(en));
+                self.s.ast.clause_extents.bind_attrs_range(
+                    en_amark,
+                    en_amark_end,
+                    kiln_ast::clause_extents::AttrTarget::Decl(en),
+                );
             }
             // An enumerator-definition, before its `,` (spec/ast.md §19.3).
             if self.ext_on() {
@@ -3470,8 +3516,13 @@ impl Parser<'_, '_> {
         // clang `ParseEnumBody`: GNU attributes after the `}` appertain to
         // the enumeration, ahead of its underlying type (`packed`).
         if self.at_kw(Kw::Attribute) {
+            let amark = self.s.ast.clause_extents.attr_mark();
             let mut attrs = Vec::new();
             self.parse_gnu_attr_seq(&mut attrs);
+            self.s
+                .ast
+                .clause_extents
+                .bind_attrs_from(amark, kiln_ast::clause_extents::AttrTarget::Decl(e));
             self.s.act_on_record_trailing_attrs(e, &attrs);
         }
         self.s.act_on_finish_enum_definition(e);
@@ -3490,7 +3541,12 @@ impl Parser<'_, '_> {
         match Self::punct_of(self.tok()) {
             Some(Punct::Star) => {
                 self.bump();
+                let amark = self.s.ast.clause_extents.attr_mark();
                 let (quals, nulls) = self.parse_ptr_quals();
+                self.s.ast.clause_extents.bind_attrs_from(
+                    amark,
+                    kiln_ast::clause_extents::AttrTarget::DeclaratorPart { decl: None, at: loc },
+                );
                 let space = self.take_chunk_space();
                 self.mark_chunk_fn_type_attrs();
                 d.attrs.append(&mut self.chunk_decl_attrs);
@@ -3499,7 +3555,12 @@ impl Parser<'_, '_> {
             }
             Some(Punct::Amp) => {
                 self.bump();
+                let amark = self.s.ast.clause_extents.attr_mark();
                 let nulls = self.parse_ref_quals();
+                self.s.ast.clause_extents.bind_attrs_from(
+                    amark,
+                    kiln_ast::clause_extents::AttrTarget::DeclaratorPart { decl: None, at: loc },
+                );
                 self.mark_chunk_fn_type_attrs();
                 d.attrs.append(&mut self.chunk_decl_attrs);
                 self.parse_declarator(d);
@@ -3507,7 +3568,12 @@ impl Parser<'_, '_> {
             }
             Some(Punct::AmpAmp) => {
                 self.bump();
+                let amark = self.s.ast.clause_extents.attr_mark();
                 let nulls = self.parse_ref_quals();
+                self.s.ast.clause_extents.bind_attrs_from(
+                    amark,
+                    kiln_ast::clause_extents::AttrTarget::DeclaratorPart { decl: None, at: loc },
+                );
                 self.mark_chunk_fn_type_attrs();
                 d.attrs.append(&mut self.chunk_decl_attrs);
                 self.parse_declarator(d);
@@ -3592,7 +3658,12 @@ impl Parser<'_, '_> {
         if self.pos() == star {
             self.bump();
         }
+        let amark = self.s.ast.clause_extents.attr_mark();
         let (quals, nulls) = self.parse_ptr_quals();
+        self.s.ast.clause_extents.bind_attrs_from(
+            amark,
+            kiln_ast::clause_extents::AttrTarget::DeclaratorPart { decl: None, at: star_loc },
+        );
         self.mark_chunk_fn_type_attrs();
         d.attrs.append(&mut self.chunk_decl_attrs);
         rest(self, d);
@@ -4132,10 +4203,19 @@ impl Parser<'_, '_> {
                 // attributes here; GNU ones after the declarator apply to
                 // the whole declared type (`int b[2] __attribute__((..))`).
                 if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                    let amark = self.s.ast.clause_extents.attr_mark();
                     self.skip_type_position_attrs();
+                    self.s.ast.clause_extents.bind_attrs_from(
+                        amark,
+                        kiln_ast::clause_extents::AttrTarget::DeclaratorPart {
+                            decl: None,
+                            at: open,
+                        },
+                    );
                 }
                 d.chunks.push(Chunk::Array { size, loc: open });
             } else if self.at(Punct::LParen) {
+                let fn_open = self.loc();
                 // [dcl.ambig.res]/1: after a name that could take a direct
                 // initializer, the parentheses are a function declarator
                 // only if they could be a parameter clause. A member
@@ -4163,8 +4243,16 @@ impl Parser<'_, '_> {
                 // GNU attributes after it are the declarator's (parsed
                 // by the caller; clang `ParseFunctionDeclarator`).
                 if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                    let amark = self.s.ast.clause_extents.attr_mark();
                     let mut attrs = Vec::new();
                     self.parse_cxx11_attr_seq(&mut attrs);
+                    self.s.ast.clause_extents.bind_attrs_from(
+                        amark,
+                        kiln_ast::clause_extents::AttrTarget::DeclaratorPart {
+                            decl: None,
+                            at: fn_open,
+                        },
+                    );
                     let lb = self.s.take_fn_type_lifetimebound(&mut attrs);
                     self.s.act_on_type_position_attrs(&mut attrs, true);
                     d.attrs.extend(attrs);
@@ -4325,6 +4413,7 @@ impl Parser<'_, '_> {
         // non-identifier name): `template int v<char>(1);` is a function
         // declarator with a bad parameter clause, as in clang.
         d.direct_init = false;
+        d.spec_langle = l;
         d.spec_id = self.s.act_on_specialization_declarator_id(t, &args, loc, r);
         if d.spec_id.is_none() {
             d.dropped = true;
@@ -4755,12 +4844,36 @@ impl Parser<'_, '_> {
             self.param_placeholders(&mut ds, &mut pd, start, fn_decl, site, d.qualifier);
             if self.at_attr() {
                 self.parse_attributes(&mut pd.attrs);
+                pd.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
             }
             self.misplaced_param_pack_ellipsis(&ds, &mut pd, site);
             let mut p = self.param_declarator(&ds, &pd, fn_decl);
             // The point of declaration: before the default argument
             // ([basic.scope.pdecl]/1).
             self.s.act_on_prototype_param(&mut p);
+            if let Some(decl) = p.decl
+                && self.s.ast.clause_extents.is_on()
+            {
+                if ds.attr_mark.0 < ds.attr_mark.1 {
+                    self.s.ast.clause_extents.bind_attrs_range(
+                        ds.attr_mark.0,
+                        ds.attr_mark.1,
+                        kiln_ast::clause_extents::AttrTarget::Decl(decl),
+                    );
+                }
+                if pd.attr_mark.0 < pd.attr_mark.1 {
+                    self.s.ast.clause_extents.bind_attrs_range(
+                        pd.attr_mark.0,
+                        pd.attr_mark.1,
+                        kiln_ast::clause_extents::AttrTarget::Decl(decl),
+                    );
+                    self.s.ast.clause_extents.bind_declarator_part_decl(
+                        pd.attr_mark.0,
+                        pd.attr_mark.1,
+                        decl,
+                    );
+                }
+            }
             if self.at(Punct::Equal) {
                 if delay_args {
                     // Complete-class context ([class.mem.general]/7):
@@ -5683,6 +5796,7 @@ impl Parser<'_, '_> {
             // clang's `ParseDeclGroup`: a later init-declarator may begin
             // with GNU attributes, which belong to it alone
             // (`int a, __attribute__((unused)) b;`).
+            d.attr_mark.0 = self.s.ast.clause_extents.attr_mark();
             if declarators > 0 {
                 self.parse_declarator_gnu_attr_seq(&mut d);
             }
@@ -5695,6 +5809,7 @@ impl Parser<'_, '_> {
                 self.skip_until(&[], true, false);
                 break;
             }
+            d.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
             if !d.has_name() {
                 if !d.invalid {
                     self.error_here(self.expected_declarator_name_id());
@@ -5767,6 +5882,7 @@ impl Parser<'_, '_> {
                     None
                 };
             if let Some(x) = inst_named {
+                self.s.ast.clause_extents.bind_decl_template_args(x, d.spec_langle);
                 self.ext_redecl(x);
             }
             if v.is_none()

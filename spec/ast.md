@@ -648,6 +648,8 @@ struct RecordData { redecl: Redecl, members: Members /*first, last*/,
 struct BaseSpec { ty: QualType /*as written*/, loc: Loc, is_virtual: bool,
                   access: Access /*as written; None if defaulted*/, pack_expansion: bool, ... }
 ```
+(For the exact written token/byte extents of base-specifiers, mem-initializers,
+and their `:` / `,` punctuation, see §27.)
 Cold data (only some decls have it) lives in `FxHashMap<DeclId, _>`
 maps: class features (spec/sema-class.md §8.1) — `ctor_inits` (a `ListId`
 of `CtorInit { target: u32, kind: CtorInitKind /*Base, VirtualBase, Field,
@@ -1396,7 +1398,9 @@ call again. Tests: `tests/conformance/expr.const/default-arg-immediate-per-use*.
   `rbracket`, the bits `explicit_params`, `explicit_result`, `mutable`,
   and `mangling: LambdaMangling { number, context }` (abi.md §8.9).
   Written by sema while the lambda is open (§2.4: the record is
-  completed at `}`), immutable after.
+  completed at `}`), immutable after. (For the exact written extents of the
+  `[` / `]` capture list, capture-default, explicit captures, and `,`s, see
+  §27.)
 - **Closure classes**: `RecordData.lambda: Option<LambdaId>` names the
   same record (`DeclArena::set_closure`); `DefinitionBits::LAMBDA` and
   `LAMBDA_CAPTURES` (a capture-default or a capture). Queries on `Ast`:
@@ -1581,7 +1585,9 @@ DeclId, ListId>`. `AttrArena::has_kind(k)` (whether any node of kind
 `k` was ever pushed) is O(1), from a per-kind presence bitset set by
 `push`; `Ast::inherited_attr` answers `None` from it without walking the
 redeclaration chain (WP-1076). Unknown attributes are diagnosed and dropped (not
-stored). Annotations (P3394, `[[=e]]`, WP-481) are not stored as
+stored in `AttrArena`; when `-fkiln-clause-extents` is on, their written
+specifier and item extents and target are still recorded in
+`Ast::clause_extents` with `attr: None`, §27). Annotations (P3394, `[[=e]]`, WP-481) are not stored as
 attributes: an `AttrKind::ANNOTATION` node (`a` = the operand `ExprId`)
 lives only between the parser and sema, which moves each into the cold
 side table `Ast::annots` (`kiln_ast::annot`: `Annotation { decl, value:
@@ -7596,3 +7602,188 @@ O(1) append in monotonic parse order, binary search on lookup; memory row
   bodies, and `for (decltype(...)::type ...)`) and `cargo xtask extents`
   (stage 1 in `ci`, comparing both expressions and statements across
   `tests/conformance` with 0 mismatches).
+
+
+## 27. Written extents of clauses (WP-3703)
+
+For tooling clients (requested by a tooling client), kiln provides exact
+written extents for the five list/clause constructs that sit between
+declarations (§19), expressions (§21), and statements (§26), together with
+their list punctuation (`:`, `,`, `<`, `>`, `[`, `]`):
+
+1. **Mem-initializer lists** (`:` and each mem-initializer + `,`).
+2. **Base-specifier lists** (`:` and each base-specifier + `,`).
+3. **Template argument lists** (`<`, each written template argument + `,`,
+   and `>`, including split `>>`).
+4. **Lambda capture lists** (`[`, capture-default + `,`, each explicitly
+   written capture + `,`, and `]`).
+5. **Attribute specifiers** (`[[...]]`, `__attribute__((...))`,
+   `__declspec(...)`, `alignas(...)`), each attribute inside them + `,`, and
+   what each specifier appertains to — including attributes sema drops.
+
+A `catch` handler's written extent (`catch (...) { ... }`) is already covered
+by `StmtExtents` (§26) and is not duplicated here.
+
+### 27.1 Client view and guarantee
+
+`kiln_parse::clause_extent::ClauseExtents::new(&ast, &sm, &interner, lex_opts)`
+reads `Ast::clause_extents` (`kiln_ast::clause_extents::ClauseExtents`) and
+maps every `(first, last)` token-location pair (and every punctuation token)
+to a one-file half-open byte range `(FileId, u32, u32)` using
+`kiln_lex::token_range_split` (§21.1, spec/lex.md "Token ranges").
+
+- **Exact or `None`**: every query returns `Some` only when `first` and `last`
+  are valid and map to one non-scratch file range; otherwise `None` (never a
+  single-`loc` fallback).
+- **Macro rule**: a list or element wholly inside one macro expansion maps to
+  the invocation span (`CALL`); an element whose arguments come from a macro
+  argument maps through the caller; a `,` supplied by a macro carries that
+  macro expansion's location; tokens spanning incompatible macro boundaries
+  return `None`.
+- **Opt-in, zero cost when off**: enabled by `ParseOptions::clause_extents`,
+  `FrontEndOptions::clause_extents`, or `-fkiln-clause-extents` (default
+  `false`). When off, every parser/sema recording site is a single branch on
+  `ClauseExtents::is_on()` with zero allocation and zero bytes in core AST
+  nodes (`StmtNode` 16 B, `AttrNode` 16 B, `ExprNode` 20 B, `CtorInit` 16 B,
+  `BaseSpec` 12 B — pinned by `clause_extents::tests::core_ast_nodes_do_not_grow`).
+
+### 27.2 The five clause kinds
+
+1. **Mem-initializer lists** (`MemInitListExtent`, `MemInitItemExtent`):
+   - Keyed by constructor `DeclId` (following `definition` and
+     `instantiated_from`) and `CtorInit::written_index` (or written order
+     index in `PatternMemInits`).
+   - `mem_init_colon_range(ctor)` gives `:`; `mem_init_range(ctor, idx)` /
+     `mem_init_for_range(ctor, ci)` gives the full written initializer from
+     its first token (nested-name-specifier, `typename`, `decltype`, splice,
+     or identifier) through `)`, `}`, or pack `...`;
+     `mem_init_comma_range(ctor, idx)` gives the following `,` (`None` for
+     the last item).
+   - Delegating constructors are recorded as written item 0; implicit
+     `CtorInit`s (`!ci.is_written()`) return `None`.
+   - Instantiated constructors keep their pattern's extents; when a pack
+     mem-initializer (`Bs(args)...`) expands to `!= 1` items, an instantiated
+     `MemInitListExtent` maps each expanded `written_index` back to its
+     pattern item.
+
+2. **Base-specifier lists** (`BaseClauseExtent`, `BaseItemExtent`):
+   - Keyed by class definition `DeclId` (following `definition` and
+     `instantiated_from`) and base-specifier index (`BaseSpec` order).
+   - `base_colon_range(class)` gives `:`; `base_range(class, idx)` covers
+     from the first token of the base-specifier (attributes, `virtual`,
+     access specifier in either order, or base type) through the type's last
+     token or pack `...`; `base_comma_range(class, idx)` gives the following
+     `,` (`None` for the last base).
+   - Instantiated classes keep their pattern's extents; when a pack base
+     (`Bs...`) expands to `!= 1` bases, an instantiated `BaseClauseExtent`
+     maps each expanded base index back to its pattern item.
+
+3. **Template argument lists** (`TemplateArgListExtent`,
+   `TemplateArgItemExtent`, `TemplateArgListId`):
+   - Every `< ... >` parsed by `parse_template_arg_list_in` records
+     `name_loc` (the token immediately preceding `<`), `langle`, `rangle`, and
+     every written argument (`first`, `last`, `comma`; default arguments are
+     omitted so out-of-range indices return `None`).
+   - **Split `>>`**: `Parser::split_greater` records both halves of a split
+     `>>` in `Ast::split_greaters`; `token_range_split` gives the inner `>`
+     and outer `>` separate 1-byte `">"` ranges and ends the inner argument
+     at the first `>`.
+   - **Keys**:
+     - `template_args_at_langle(langle)` — exact `<` token location.
+     - `template_args_at_name(name_loc)` — matches `WrittenRef::span.lo` for
+       the template-id's template name.
+     - `template_args_of_expr(e)` — expressions with explicit template
+       arguments (`DeclRefExpr`, `MemberExpr`, `UnresolvedLookupExpr`,
+       `CXXDependentScopeMemberExpr`, `DependentScopeDeclRefExpr`,
+       `ConceptSpecializationExpr`), including rebuilt expressions in template
+       instantiations (via their recorded closing `>` `end_loc`, §21.4).
+     - `template_args_of_decl(d)` — explicit and partial specializations and
+       explicit instantiations of class, variable, and function templates
+       (following `definition`, `first`, and `instantiated_from`).
+     - `template_arg_list_ids()` — all recorded lists in parse order.
+   - **Positions without a dedicated semantic key yet**: template-ids inside
+     non-declaration type positions (`TypeLoc`s, e.g. `Box<int> x;`,
+     `using A = Box<int>;`, base-specifiers, `sizeof(Box<int>)`) and concept
+     type-constraints (`template<C<int> T>`, `C<int> auto x`) have no
+     per-occurrence type-loc id in kiln's AST; clients reach them by
+     `template_args_at_name(wref.span.lo)` (from `WrittenRefs`, §18),
+     `template_args_at_langle`, or `template_arg_list_ids()`.
+
+4. **Lambda capture lists** (`LambdaCaptureListExtent`,
+   `LambdaCaptureItemExtent`):
+   - Keyed by `LambdaId` and written capture index.
+   - `lambda_lbracket_range`, `lambda_rbracket_range`, `lambda_default_range`,
+     `lambda_default_comma_range`, `lambda_capture_range`, and
+     `lambda_capture_comma_range` cover `[`, `]`, `=`/`&` + its `,`, and each
+     explicitly written capture (`x`, `&x`, `this`, `*this`, `y = 1`,
+     `&y = e`, `...xs`, `&...ys = e`) + its `,`.
+   - Implicit captures have no entry (`lambda_capture_range` returns `None`).
+   - Instantiated lambdas record an instantiated `LambdaCaptureListExtent`
+     preserving the pattern's `[`, `]`, default, and per-capture pattern
+     extents (including expanded pack captures `xs...` / `...ys = xs`).
+
+5. **Attributes** (`AttrSpecifierExtent`, `AttrItemExtent`, `AttrSpecId`,
+   `AttrSpecifierSyntax`, `AttrTarget`):
+   - Records every parsed attribute-specifier (`Cxx11` `[[...]]`, `Gnu`
+     `__attribute__((...))`, `Declspec` `__declspec(...)`, `Alignas`
+     `alignas(...)`/`_Alignas(...)`), its whole extent (`first..last`), every
+     written attribute item (`first` from scope if scoped or name/keyword to
+     `last` through arguments/`...`, plus `,` inside the specifier), the kept
+     `Option<AttrId>` (`None` when sema dropped the attribute, e.g. unknown or
+     ignored attributes or P3394 annotations), and `target: AttrTarget`:
+     - `AttrTarget::Decl(DeclId)` — declarations (leading, tag-key,
+       class/enum trailing, declarator-id, trailing GNU, parameters,
+       enumerators, namespaces, aliases, lambda call operators, and block
+       `DeclStmt` entities).
+     - `AttrTarget::Stmt(StmtId)` — statements (`AttributedStmt`, `LabelStmt`,
+       `GCCAsmStmt`, and statements carrying dropped/unknown attributes).
+     - `AttrTarget::Base(DeclId, u32)` — base-specifiers.
+     - `AttrTarget::DeclaratorPart { decl, at }` — attributes on `*`, `&`,
+       `&&`, member-pointer `*`, array `[...]`, and function `(...)` chunks,
+       with `decl: Some(d)` when the declarator declares `d` (`None` in an
+       abstract type-id).
+     - `AttrTarget::Type(Loc)` / `AttrTarget::Unknown` — type-position or
+       unbound/prohibited specifiers.
+   - Queries: `attr_specifier_ids`, `attr_specifier_syntax`,
+     `attr_specifier_target`, `attr_specifier_range`, `attr_item_count`,
+     `attr_item_range`, `attr_item_comma_range`, `attr_item_id`, `attr_of_id`,
+     `attr_specifiers_of_decl` (includes `DeclaratorPart`s belonging to `d`
+     and follows `instantiated_from`), `attr_specifiers_of_stmt`,
+     `attr_specifiers_of_base`.
+
+### 27.3 Why punctuation is stored rather than lexed
+
+Punctuation tokens (`:`, `,`, `<`, `>`, `[`, `]`) are stored as raw `Loc`s in
+the opt-in table rather than re-lexed at view time because:
+1. A `,`, `:`, `<`, `>`, `[`, or `]` expanded from a macro cannot be
+   reconstructed by lexing the spelling file around the surrounding items.
+2. Unknown/dropped attributes and empty/trailing commas inside `[[...]]` /
+   `__attribute__((...))` have no `AttrNode` in `AttrArena`, so the parser
+   must record them at parse time.
+3. Recording raw `Loc`s directly in `Ast::clause_extents` keeps the cost
+   strictly zero when off (vital for `bench/frontend/nested-template-ids.cpp`,
+   which parses 256,000 nested `W<...>` template-ids in 0.74 MB).
+
+### 27.4 Storage, carriage, and cost
+
+- **PCH snapshots**: carried in `Ast::clause_extents` (`FORMAT_VERSION` 195,
+  validated in `ClauseExtents::check_restored`). `-fkiln-clause-extents` is
+  part of the PCH identity.
+- **Module images**: carried in `bmi_image::clauses` (`IMAGE_VERSION` 107;
+  five zero counts when built with `clause_extents` off). `-fkiln-clause-extents`
+  keys the module cache separately.
+- **Memory**:
+  - Default (off): **+0.00%** on `bench/frontend/nested-template-ids`
+    (0.74 MB accounted) and 0 bytes in `Ast::clause_extents` (`mem_row()`
+    returns `None`).
+  - On (`-fkiln-clause-extents`) on `#include <bits/stdc++.h>`
+    (`-std=c++23 -fsyntax-only -fkiln-memory-report`): `clause_extents` holds
+    32,019 entries = 1,631,140 B live (1,934,212 B reserved), +3.78% of the
+    43.10 MB baseline live heap.
+- **Tests**: `crates/kiln_parse/tests/clause_extents.rs` (all five kinds,
+  templates and pack expansions, split `>>`, unknown/dropped attributes,
+  macro clauses, specialization keys, and `clang++-19` removal checks for all
+  five list kinds), `crates/kiln_driver/src/snap_tests.rs`
+  (`snapshot_round_trip_clause_extents`), and
+  `crates/kiln_driver/tests/front_end.rs`
+  (`clause_extents_option_and_module_image`).

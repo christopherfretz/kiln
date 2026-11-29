@@ -3931,6 +3931,28 @@ impl Sema<'_, '_> {
         self.release_after_def_held();
         // [basic.link]/15: its declared type may make it an exposure.
         if let Some(x) = r {
+            if self.ast.clause_extents.is_on() {
+                if ds.attr_mark.0 < ds.attr_mark.1 {
+                    self.ast.clause_extents.bind_attrs_range(
+                        ds.attr_mark.0,
+                        ds.attr_mark.1,
+                        kiln_ast::clause_extents::AttrTarget::Decl(x),
+                    );
+                }
+                if d.attr_mark.0 < d.attr_mark.1 {
+                    self.ast.clause_extents.bind_attrs_range(
+                        d.attr_mark.0,
+                        d.attr_mark.1,
+                        kiln_ast::clause_extents::AttrTarget::Decl(x),
+                    );
+                    self.ast.clause_extents.bind_declarator_part_decl(
+                        d.attr_mark.0,
+                        d.attr_mark.1,
+                        x,
+                    );
+                }
+                self.ast.clause_extents.bind_decl_template_args(x, d.spec_langle);
+            }
             self.module_check_decl_exposure(x, ds.friend.is_some());
             if !def && !explicit && ds.friend.is_none() && d.qualifier.is_some() {
                 self.check_out_of_line_member_decl(x, d.name_loc());
