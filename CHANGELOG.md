@@ -10,6 +10,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Public conservative side-effect query
+  `kiln_parse::has_side_effects(&Ast, ExprId) -> bool`
+  (`kiln_ast::side_effects::has_side_effects`, spec/ast.md §28, WP-3708):
+  runs on a finished `Ast` without a live `Sema` and returns `false` only
+  when evaluating the expression (outside unevaluated operands and lambda
+  bodies) writes no object, calls only visibly effect-free functions
+  (`__attribute__((const))`/`pure` non-virtual or devirtualized, trivial
+  special members, or known-pure builtins), cannot throw, and reads no
+  `volatile` object. Dependent, erroneous, macro-expanded, `StmtExpr`,
+  `VAArgExpr`, virtual non-final, and explicitly throwing calls answer
+  `true`; `Sema::has_possible_side_effects` delegates to the shared walker
+  preserving clang's warning behaviour.
 - Friend declarations' function-relevant decl-specifiers (`constexpr`,
   `consteval`, `inline`) and their token locations are now recorded on
   `FriendForm` (spec/ast.md §23.1, §23.2, §23.5, §23.6, WP-3732):
