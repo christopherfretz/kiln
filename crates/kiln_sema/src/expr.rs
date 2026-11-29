@@ -2575,7 +2575,11 @@ impl Sema<'_, '_> {
     /// (spec/sema-overload.md §2.2, clang `UseArgumentDependentLookup`).
     #[inline(never)]
     pub(crate) fn call_uses_adl(&self, decls: &[DeclId], unqualified: bool) -> bool {
-        unqualified && self.deferring_call_ref && !decls.is_empty() && self.decls_allow_adl(decls)
+        !self.is_c()
+            && unqualified
+            && self.deferring_call_ref
+            && !decls.is_empty()
+            && self.decls_allow_adl(decls)
     }
 
     /// The `UnresolvedLookupExpr` for an id-expression naming the
@@ -4165,10 +4169,10 @@ impl Sema<'_, '_> {
         self.binary_operator(op, l, r, None, loc)
     }
 
-    /// A constraint conjunction (`&&`) or disjunction (`||`) in a
-    /// requires-clause ([temp.constr.op]/1): never performs operator
-    /// overload resolution or records definition-context operator lookup
-    /// candidates.
+    /// A constraint conjunction (`&&`) or disjunction (`||`) on a
+    /// constraint's normalization spine ([temp.constr.op]/1,
+    /// [temp.constr.normal]/1): never performs operator overload resolution
+    /// or records definition-context operator lookup candidates.
     pub fn act_on_constraint_binary(
         &mut self,
         op: BinaryOp,
@@ -4182,7 +4186,10 @@ impl Sema<'_, '_> {
         if self.expr_is_type_dependent(l) || self.expr_is_type_dependent(r) {
             return self.builder().dependent_binary(op, l, r, loc);
         }
-        self.binary_operator(op, l, r, None, loc)
+        if !self.check_constraint_expression(l) || !self.check_constraint_expression(r) {
+            return self.recover_err(&[l, r], loc);
+        }
+        self.builtin_binary(op, l, r, loc)
     }
 
     /// A binary operator on non-dependent operands: an overloaded
@@ -4699,6 +4706,7 @@ impl Sema<'_, '_> {
     }
 
     fn additive(&mut self, op: BinaryOp, l: ExprId, r: ExprId, loc: Loc) -> ExprId {
+        let (lt0, rt0) = (self.ety(l), self.ety(r));
         let l2 = conv::decay(self, l);
         let r2 = conv::decay(self, r);
         let (lt, rt) = (self.ety(l2), self.ety(r2));
@@ -4772,7 +4780,14 @@ impl Sema<'_, '_> {
         if !self.is_arith_operand(lt) || !self.is_arith_operand(rt) {
             return self.invalid_operands(l, r, loc);
         }
-        match conv::usual_arithmetic_conversions_kind(self, l, r, ArithConvKind::Arithmetic) {
+        match conv::usual_arithmetic_conversions_decayed(
+            self,
+            l2,
+            r2,
+            lt0,
+            rt0,
+            ArithConvKind::Arithmetic,
+        ) {
             Ok((l3, r3, ty)) => {
                 self.report_arith_warning(loc);
                 self.builder().binary(op, l3, r3, ty, loc)
@@ -5028,6 +5043,7 @@ impl Sema<'_, '_> {
         if matches!(op, BinaryOp::EQ | BinaryOp::NE) {
             self.diagnose_always_non_null_compare(op == BinaryOp::EQ, l, r);
         }
+        let (lt0, rt0) = (self.ety(l), self.ety(r));
         let l2 = conv::decay(self, l);
         let r2 = conv::decay(self, r);
         let (lt, rt) = (self.ety(l2), self.ety(r2));
@@ -5116,7 +5132,14 @@ impl Sema<'_, '_> {
         if complex && !matches!(op, BinaryOp::EQ | BinaryOp::NE) {
             return self.invalid_operands(l, r, loc);
         }
-        match conv::usual_arithmetic_conversions_kind(self, l, r, ArithConvKind::Comparison) {
+        match conv::usual_arithmetic_conversions_decayed(
+            self,
+            l2,
+            r2,
+            lt0,
+            rt0,
+            ArithConvKind::Comparison,
+        ) {
             Ok((l3, r3, _)) => {
                 self.report_arith_warning(loc);
                 let ty = self.truth_ty();
@@ -5521,7 +5544,14 @@ impl Sema<'_, '_> {
             return Some(self.builder().conditional(c2, t2, f2, t2ty, loc));
         }
         Some(
-            match conv::usual_arithmetic_conversions_kind(self, t, f, ArithConvKind::Conditional) {
+            match conv::usual_arithmetic_conversions_decayed(
+                self,
+                t2,
+                f2,
+                tt,
+                ft,
+                ArithConvKind::Conditional,
+            ) {
                 Ok((t2, f2, ty)) => {
                     self.report_arith_warning(loc);
                     // clang's `PrepareScalarCast` to the result type: a
@@ -7952,13 +7982,22 @@ impl Sema<'_, '_> {
         // their conversions ([expr.const.cast], [expr.reinterpret.cast]):
         // rejected below as for any other type they cannot reach.
         let to = conv::strip_cv(self, ty);
+        // Builtin functions and `__clang_arm_builtin_alias` / `clang_builtin_alias`
+        // declarations can only be directly called (matches clang across
+        // C-style, functional, `static_cast`, `const_cast`, and `reinterpret_cast`).
+        let et_pre = self.ety(e);
+        if (self.ast.types.is_function(et_pre) || et_pre == QualType::BUILTIN_FN)
+            && self.check_builtin_fn_use(e)
+        {
+            return self.recover(ty, &[e], loc);
+        }
         // const_cast part (and the qualification-only C-style cast).
         if style.allows_const() {
-            let x = conv::decay(self, e);
-            let xt = self.ety(x);
             // [expr.const.cast]/3: pointers and pointers to data members.
             let data_mp = |s: &Self, q| s.member_pointer_to_fn(q) == Some(false);
-            if style == CastStyle::Const && !self.ast.types.is_pointer(to) && !data_mp(self, to) {
+            let to_ptr = self.ast.types.is_pointer(to);
+            let to_dmp = !to_ptr && data_mp(self, to);
+            if style == CastStyle::Const && !to_ptr && !to_dmp {
                 let msg = self
                     .diag(DiagId::sema_bad_const_cast_dest, loc)
                     .arg(style.select())
@@ -7966,12 +8005,35 @@ impl Sema<'_, '_> {
                 self.emit(msg);
                 return self.recover(ty, &[e], loc);
             }
-            if ((self.ast.types.is_pointer(to) && self.ast.types.is_pointer(xt))
-                || (data_mp(self, to) && data_mp(self, xt)))
-                && self.similar_pointers(xt, to)
-            {
-                self.mark_explicit(x, e);
-                return self.explicit_cast(style, CastKind::NoOp, x, to, loc, rparen);
+            if to_ptr || to_dmp {
+                let et0 = self.ety(e);
+                let maybe_similar = if self.ast.types.is_array(et0) {
+                    to_ptr && {
+                        let dec = conv::array_decayed(self, et0);
+                        self.similar_pointers(dec, to)
+                    }
+                } else if self.ast.types.is_function(et0) {
+                    to_ptr && {
+                        let dec = self.ast.types.pointer_to(et0);
+                        self.similar_pointers(dec, to)
+                    }
+                } else if et0 == QualType::OVERLOAD || et0 == QualType::BOUND_MEMBER {
+                    true
+                } else {
+                    let dec = conv::strip_cv(self, self.ast.types.as_atomic(et0).unwrap_or(et0));
+                    ((to_ptr && self.ast.types.is_pointer(dec)) || (to_dmp && data_mp(self, dec)))
+                        && self.similar_pointers(dec, to)
+                };
+                if maybe_similar {
+                    let x = conv::decay(self, e);
+                    let xt = self.ety(x);
+                    if ((to_ptr && self.ast.types.is_pointer(xt)) || (to_dmp && data_mp(self, xt)))
+                        && self.similar_pointers(xt, to)
+                    {
+                        self.mark_explicit(x, e);
+                        return self.explicit_cast(style, CastKind::NoOp, x, to, loc, rparen);
+                    }
+                }
             }
             if style == CastStyle::Const {
                 return self.bad_cast(style, e, ty, loc);

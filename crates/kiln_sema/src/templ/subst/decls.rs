@@ -2549,7 +2549,7 @@ impl Substituter<'_, '_, '_> {
                 self.sema.builder().set_parm_constraint(p, c);
             }
         }
-        let requires = l.requires.map(|r| self.expr(r)).transpose()?;
+        let requires = l.requires.map(|r| self.constraint_expr(r)).transpose()?;
         Ok(self.sema.builder().template_param_list(
             l.template_loc,
             l.l_angle,
