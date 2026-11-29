@@ -2928,8 +2928,8 @@ impl Sema<'_, '_> {
             let own = self.injected_params_template(c).unwrap_or(tmpl);
             return self.injected_type_of(own);
         }
-        if self.ast.partial_spec_info(first).is_some() {
-            return self.partial_injected_type(first);
+        if self.ast.partial_spec_info(c).is_some() {
+            return self.partial_injected_type(c);
         }
         Some(self.tag_type(c))
     }
@@ -2990,8 +2990,8 @@ impl Sema<'_, '_> {
         {
             return q;
         }
-        if self.ast.partial_spec_info(first).is_some()
-            && let Some(q) = self.partial_injected_type(first)
+        if self.ast.partial_spec_info(class).is_some()
+            && let Some(q) = self.partial_injected_type(class)
         {
             return q;
         }

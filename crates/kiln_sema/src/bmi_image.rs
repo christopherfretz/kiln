@@ -104,7 +104,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 108;
+pub(crate) const IMAGE_VERSION: u32 = 109;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6221,7 +6221,7 @@ impl Sema<'_, '_> {
                         self.ast.templates.pattern_next = true;
                     }
                     let v = match self
-                        .image_var_spec(img, &mut tys, &ids, main, i as u32, h, vty, spec)
+                        .image_var_spec(img, &mut tys, &ids, main, i as u32, h, vty, spec, prev)
                     {
                         Some(v) => v,
                         None => self.builder().var(h, vty, spec, prev),
@@ -6294,12 +6294,11 @@ impl Sema<'_, '_> {
                     // WP-1352: the definition of an explicit
                     // specialization declared before.
                     let c = if let Some(p) = latedef::late_def_of(img, i as u32) {
-                        let c = ids[p as usize];
-                        self.image_late_def(img, &ids, main, i as u32, c, h.loc)
+                        ids[p as usize]
                     } else if classtempl::partial_of(img, i as u32).is_some()
                         || classtempl::explicit_of(img, i as u32).is_some()
                     {
-                        self.image_class_spec(img, &mut tys, &ids, main, i as u32, h, tag)
+                        self.image_class_spec(img, &mut tys, &ids, main, i as u32, h, tag, prev)
                     } else if def
                         .as_ref()
                         .is_some_and(|df| df.bits & DefinitionBits::LAMBDA.bits() != 0)

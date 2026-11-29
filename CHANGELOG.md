@@ -1514,6 +1514,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Redeclared class and variable template partial specializations now retain
+  each redeclaration as its own `DeclId` in the redeclaration chain with its
+  own `PartialSpecInfo` (`params`, `args`, `canonical`) and
+  `TemplateTables::args_as_written`, while `TemplateTables::partials_of`
+  updates the entity's slot in place to the most recent declaration's row
+  (spec/ast.md §8.3, spec/sema-templates.md §4.4, WP-3740). Partial
+  specialization matching, partial ordering, and constraint satisfaction now
+  use the most recent declaration's template head and associated constraints
+  at the point of the match (following clang 19/22 when lookup sees a
+  different overload set between a forward declaration and its definition or
+  later redeclaration, while preserving clang's in-class member partial
+  specialization behavior for class templates and libstdc++ 14
+  `std::iterator_traits<_Tp*>`). Carried through PCH snapshots
+  (`FORMAT_VERSION` 197, removing `TemplState::partial_def_loc` and
+  `partial_def_head`) and C++20 module declaration images (`IMAGE_VERSION`
+  109, each redeclaration carried directly in `ClassSpecs` with `prev` and
+  its own head constraints).
 - Argument-dependent lookup (`Sema::assoc_class`, `AssocSet`,
   spec/sema-overload.md §2.2, WP-3730): presence in `AssocSet::classes` is now
   tracked separately from `expanded` (direct enclosing class and own

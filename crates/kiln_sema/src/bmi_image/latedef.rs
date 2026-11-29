@@ -24,11 +24,8 @@ use kiln_ast::{DeclId, QualType, RawId as _};
 use kiln_source::fx::FxHashMap;
 
 use super::{
-    DEP, DeclRec, Image, LEX_TU, Locs, NONE, Pass, Payload, Rd, Res, W, Wr, Writer, bad, classtempl,
+    DEP, DeclRec, Image, LEX_TU, NONE, Pass, Payload, Rd, Res, W, Wr, Writer, bad, classtempl,
 };
-use crate::Sema;
-
-const REDECLARED_PARTIAL: &str = "a redeclared partial specialization";
 
 /// The writer's state.
 #[derive(Default)]
@@ -90,24 +87,11 @@ impl Writer<'_, '_, '_> {
         self.late.emitting == Some(d)
     }
 
-    /// Why partial specialization `d` (redeclared: declared, then
-    /// defined) is not carried, or `None` when its definition is written
-    /// as its own record.
-    pub(super) fn redeclared_partial_why(&self, d: DeclId) -> Option<&'static str> {
-        if !self.s.templ.partial_def_loc.contains_key(&d) || self.late_emitting(d) {
-            return None;
-        }
-        match self.late_split(d) {
-            Some(_) => None,
-            None => Some(REDECLARED_PARTIAL),
-        }
-    }
-
-    /// For explicit or partial class specialization `d`, defined: its
-    /// first member, when a namespace-scope declaration of the purview
-    /// (a partial specialization's own head included) lies between its
+    /// For explicit class specialization `d`, defined: its first member,
+    /// when a namespace-scope declaration of the purview lies between its
     /// first declaration and its definition (the definition is then
-    /// written as its own record, there).
+    /// written as its own record, there). Partial specializations are
+    /// real redeclarations (WP-3740) and are never split here.
     pub(super) fn late_split(&self, d: DeclId) -> Option<DeclId> {
         let s = self.s;
         let ast = &s.ast;
@@ -119,12 +103,11 @@ impl Writer<'_, '_, '_> {
         {
             return None;
         }
-        if ast.partial_spec_info(d).is_none() {
-            let (_, si) = ast.spec_info(d)?;
-            if si.kind != SpecKind::ExplicitSpecialization || si.from != d {
-                return None;
-            }
-        } else if !s.templ.partial_def_head.contains_key(&d) {
+        if ast.partial_spec_info(d).is_some() {
+            return None;
+        }
+        let (_, si) = ast.spec_info(d)?;
+        if si.kind != SpecKind::ExplicitSpecialization || si.from != d {
             return None;
         }
         let ns = |x: Option<DeclId>| {
@@ -208,29 +191,8 @@ impl Writer<'_, '_, '_> {
         for q in bases {
             let _ = self.qref(q);
         }
-        let mut h = self.head(d)?;
+        let h = self.head(d)?;
         let j = self.img.decls.len() as u32;
-        // A partial specialization's definition: its own head, whose
-        // parameters' records the walk wrote before its first member.
-        let head = match s.templ.partial_def_head.get(&d) {
-            None => None,
-            Some(&list) => {
-                let l = *ast.templates.param_list(list);
-                let mut params = Vec::new();
-                for q in ast.lists.iter::<DeclId>(l.params) {
-                    params.push(*self.recs.get(&q).ok_or(super::tttp::PARM_OUTSIDE)?);
-                }
-                let at = s.templ.partial_def_loc.get(&d).copied().ok_or(REDECLARED_PARTIAL)?;
-                h.loc = self.loc(at)?;
-                Some(LateHead {
-                    rec: j,
-                    tloc: self.loc(l.template_loc)?,
-                    langle: self.loc(l.l_angle)?,
-                    rangle: self.loc(l.r_angle)?,
-                    params,
-                })
-            }
-        };
         self.late.emitting = Some(d);
         let p = self.class(d, j);
         self.late.emitting = None;
@@ -254,9 +216,6 @@ impl Writer<'_, '_, '_> {
             prev: i,
             payload,
         });
-        if let Some(head) = head {
-            self.img.lheads.heads.push(head);
-        }
         self.late.def_rec.insert(d, j);
         st.open.push(j);
         if let Some(last) = self.s.ast.decls.record(d).and_then(|r| r.members.last) {
@@ -283,12 +242,14 @@ fn same_namespace(img: &Image, a: u32, b: u32) -> bool {
 }
 
 /// The listed explicit or partial specialization record whose definition
-/// record `j` is.
+/// record `j` is (never a redeclared partial specialization that has its
+/// own `cspecs` entry, WP-3740).
 pub(super) fn late_def_of(img: &Image, j: u32) -> Option<u32> {
     let d = img.decls.get(j as usize)?;
     match d.payload {
         Payload::Record { def: Some(_), .. }
             if d.prev != NONE
+                && classtempl::partial_of(img, j).is_none()
                 && (classtempl::explicit_of(img, d.prev).is_some()
                     || classtempl::partial_of(img, d.prev).is_some()) =>
         {
@@ -301,10 +262,8 @@ pub(super) fn late_def_of(img: &Image, j: u32) -> Option<u32> {
 /// A record naming a listed class specialization as its previous
 /// declaration is its definition: a class definition, after it, in its
 /// context and with its name and flags, the listed record a declaration
-/// only. A partial specialization's definition has a head of its own,
-/// whose parameters it claims (and itself), as a listed partial
-/// specialization does (`classtempl::validate_class_specs`, which runs
-/// first).
+/// only. A redeclared partial specialization in `cspecs` is validated by
+/// `classtempl::validate_class_specs` instead.
 pub(super) fn validate_late_defs(img: &Image, claimed: &mut [bool]) -> Res<()> {
     let hs = &img.lheads.heads;
     if !hs.windows(2).all(|w| w[0].rec < w[1].rec) {
@@ -312,7 +271,7 @@ pub(super) fn validate_late_defs(img: &Image, claimed: &mut [bool]) -> Res<()> {
     }
     let mut seen = 0;
     for (j, d) in img.decls.iter().enumerate() {
-        if d.prev == NONE {
+        if d.prev == NONE || classtempl::partial_of(img, j as u32).is_some() {
             continue;
         }
         let partial = classtempl::partial_of(img, d.prev);
@@ -414,40 +373,6 @@ pub(super) fn decode_late_heads(r: &mut Rd) -> Res<LateHeads> {
 pub(super) fn late_head_locs(img: &Image, offs: &mut Vec<u32>) {
     for h in &img.lheads.heads {
         offs.extend([h.tloc, h.langle, h.rangle]);
-    }
-}
-
-/// The importer's side.
-impl Sema<'_, '_> {
-    /// Definition record `i` of class specialization `c` (declared by an
-    /// earlier record): a partial specialization's definition head is
-    /// built as the parser builds it, and noted where the definition is
-    /// (`partial_def_loc`, the redefinition note's location).
-    pub(super) fn image_late_def(
-        &mut self,
-        img: &Image,
-        ids: &[DeclId],
-        main: &Locs,
-        i: u32,
-        c: DeclId,
-        at: kiln_source::Loc,
-    ) -> DeclId {
-        let Some(h) = img.lheads.get(i) else { return c };
-        let ps: Vec<DeclId> = h.params.iter().map(|&p| ids[p as usize]).collect();
-        let (t, l, r) = (main.get(h.tloc), main.get(h.langle), main.get(h.rangle));
-        let depth = match img.decls[i as usize].prev {
-            p if p != NONE => classtempl::partial_of(img, p)
-                .and_then(|t| match img.decls[t as usize].payload {
-                    Payload::Template { depth, .. } => Some(depth),
-                    _ => None,
-                })
-                .unwrap_or(0),
-            _ => 0,
-        };
-        let list = self.builder().template_param_list(t, l, r, depth, &ps, None);
-        self.templ.partial_def_loc.insert(c, at);
-        self.templ.partial_def_head.insert(c, list);
-        c
     }
 }
 

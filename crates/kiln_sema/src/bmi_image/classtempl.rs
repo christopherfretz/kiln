@@ -199,13 +199,9 @@ impl Writer<'_, '_, '_> {
             if tdepth != Some(list.depth) {
                 return Err(MALFORMED);
             }
-            // Declared, then defined: the definition's template-head
-            // has parameters of its own, after the record.
-            // WP-1352: carried when its definition is a record of its own
-            // (`latedef`).
-            if let Some(why) = self.redeclared_partial_why(d) {
-                return Err(why);
-            }
+            // Each partial specialization redeclaration has its own `DeclId`
+            // and `PartialSpecInfo` (WP-3740), carried directly as its own
+            // `ClassSpec` entry with `prev` pointing to the earlier record.
             // A requires-clause is carried by `constraint_roots`
             // (WP-1342).
             let template = self.template_rec(p.template, tkind)?;
@@ -747,6 +743,14 @@ fn written_ok(w: &WrittenArgs, expr_ok: &dyn Fn(&CArg) -> bool) -> bool {
     }
 }
 
+/// Whether record `r` of `ClassSpec` `c` has a valid `prev` link: none,
+/// or for a partial specialization an earlier partial specialization of the
+/// same template (WP-3740).
+fn class_spec_prev_ok(img: &Image, r: &super::DeclRec, c: &ClassSpec) -> bool {
+    r.prev == NONE
+        || (c.head.is_some() && r.prev < c.rec && partial_of(img, r.prev) == Some(c.template))
+}
+
 /// Checks the section and claims each partial specialization and its
 /// parameters (dependent records a template would otherwise claim);
 /// `qref_at(q, i)`: type `q` may be named by record `i`.
@@ -783,7 +787,7 @@ pub(super) fn validate_class_specs(
         } && c.template < c.rec
             && r.name == t.name
             && r.ctx == t.ctx
-            && r.prev == NONE
+            && class_spec_prev_ok(img, r, c)
             && (r.flags & DEP != 0) == c.head.is_some()
             && !claimed[c.rec as usize];
         if !ok {
@@ -877,14 +881,21 @@ impl Sema<'_, '_> {
         i: u32,
         h: DeclHead,
         tag: TagKind,
+        prev: Option<DeclId>,
     ) -> DeclId {
-        let Some(c) = img.cspecs.get(i) else { return self.builder().record(h, tag, None) };
+        let Some(c) = img.cspecs.get(i) else { return self.builder().record(h, tag, prev) };
         let tmpl = self.ast.first(ids[c.template as usize]);
         let args = self.image_spec_args(img, tys, ids, c);
         if let Some(head) = &c.head {
             let list = self.image_partial_head(img, ids, main, c.template, head);
             let al = self.ast.types.arg_list(&args);
-            let p = self.builder().class_partial_spec(h, tmpl, list, al, tag);
+            let p = match prev.and_then(|pd| self.ast.partial_spec_info(pd).map(|(pi, _)| (pd, pi)))
+            {
+                Some((pd, pi)) => {
+                    self.builder().class_partial_spec_redecl(h, tmpl, list, al, tag, pd, pi)
+                }
+                None => self.builder().class_partial_spec(h, tmpl, list, al, tag),
+            };
             self.image_set_written(img, tys, ids, c, al, p);
             return p;
         }
@@ -932,6 +943,7 @@ impl Sema<'_, '_> {
         h: DeclHead,
         ty: QualType,
         vspec: kiln_ast::decl::VarSpec,
+        prev: Option<DeclId>,
     ) -> Option<DeclId> {
         let c = img.cspecs.get(i)?;
         let tmpl = self.ast.first(ids[c.template as usize]);
@@ -939,7 +951,13 @@ impl Sema<'_, '_> {
         let al = self.ast.types.arg_list(&args);
         if let Some(head) = &c.head {
             let list = self.image_partial_head(img, ids, main, c.template, head);
-            let p = self.builder().var_partial_spec(h, tmpl, list, al, ty, vspec);
+            let p = match prev.and_then(|pd| self.ast.partial_spec_info(pd).map(|(pi, _)| (pd, pi)))
+            {
+                Some((pd, pi)) => {
+                    self.builder().var_partial_spec_redecl(h, tmpl, list, al, ty, vspec, pd, pi)
+                }
+                None => self.builder().var_partial_spec(h, tmpl, list, al, ty, vspec),
+            };
             self.image_set_written(img, tys, ids, c, al, p);
             return Some(p);
         }
