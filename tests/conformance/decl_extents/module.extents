@@ -24,8 +24,8 @@ CXXRecord 'geo::Box'  full=extents_mod.cppm:16:1-extents_mod.cppm:16:34 ; own=ex
 ClassTemplate 'geo::Box'  full=extents_mod.cppm:16:1-extents_mod.cppm:16:34 ; own=extents_mod.cppm:16:20-extents_mod.cppm:16:33 name=extents_mod.cppm:16:27-extents_mod.cppm:16:30 'Box' body=extents_mod.cppm:16:31-extents_mod.cppm:16:33
 TemplateTypeParm 'geo::T'  full=extents_mod.cppm:17:11-extents_mod.cppm:17:18 - name=extents_mod.cppm:17:17-extents_mod.cppm:17:18 'T'
 CXXRecord 'geo::Box'  full=extents_mod.cppm:17:1-extents_mod.cppm:17:36 ; own=extents_mod.cppm:17:20-extents_mod.cppm:17:35 name=extents_mod.cppm:17:27-extents_mod.cppm:17:35 'Box<T *>'
-CXXRecord 'geo::Box'  full=extents_mod.cppm:18:1-extents_mod.cppm:18:39 ; own=extents_mod.cppm:18:20-extents_mod.cppm:18:38 name=extents_mod.cppm:18:27-extents_mod.cppm:18:35 'Box<T *>' body=extents_mod.cppm:18:36-extents_mod.cppm:18:38
 TemplateTypeParm 'geo::T'  full=extents_mod.cppm:18:11-extents_mod.cppm:18:18 - name=extents_mod.cppm:18:17-extents_mod.cppm:18:18 'T'
+CXXRecord 'geo::Box'  full=extents_mod.cppm:18:1-extents_mod.cppm:18:39 ; own=extents_mod.cppm:18:20-extents_mod.cppm:18:38 name=extents_mod.cppm:18:27-extents_mod.cppm:18:35 'Box<T *>' body=extents_mod.cppm:18:36-extents_mod.cppm:18:38
 Enum 'geo::Opaque'  full=extents_mod.cppm:19:1-extents_mod.cppm:19:25 ; own=extents_mod.cppm:19:1-extents_mod.cppm:19:24 name=extents_mod.cppm:19:12-extents_mod.cppm:19:18 'Opaque'
 Enum 'geo::Opaque'  full=extents_mod.cppm:20:1-extents_mod.cppm:20:25 ; own=extents_mod.cppm:20:1-extents_mod.cppm:20:24 name=extents_mod.cppm:20:12-extents_mod.cppm:20:18 'Opaque'
 CXXRecord 'geo::Box'  full=extents_mod.cppm:21:1-extents_mod.cppm:21:26 ; own=extents_mod.cppm:21:10-extents_mod.cppm:21:25 name=extents_mod.cppm:21:17-extents_mod.cppm:21:25 'Box<int>'

@@ -121,13 +121,11 @@ impl super::Writer<'_, '_, '_> {
     /// record later).
     pub(super) fn instantiated_from_partial(&mut self, si: &SpecInfo, var: bool) -> bool {
         let ast = &self.s.ast;
+        let def = if var { si.from } else { ast.definition(si.from).unwrap_or(si.from) };
         si.from_args.is_some()
             && ast.partial_spec_info(si.from).is_some()
-            && self
-                .recs
-                .get(&ast.first(si.from))
-                .is_some_and(|&p| classtempl::partial_of(&self.img, p).is_some())
-            && self.class_rec(ast.first(si.from)).is_some_and(|p| {
+            && self.recs.get(&def).is_some_and(|&p| classtempl::partial_of(&self.img, p).is_some())
+            && self.class_rec(def).is_some_and(|p| {
                 matches!(&self.img.decls[p as usize].payload,
                     Payload::Record { def: Some(df), .. } if df.end != NONE)
                     // A variable template's (WP-1358).

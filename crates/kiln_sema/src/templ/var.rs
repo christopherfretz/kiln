@@ -108,6 +108,16 @@ impl Sema<'_, '_> {
         Ok(spec)
     }
 
+    /// The defining or initialized redeclaration of variable template
+    /// pattern (or partial specialization) `orig`, else `orig`.
+    fn var_pattern_defining_redecl(&self, orig: DeclId) -> DeclId {
+        self.ast
+            .redecls_of(orig)
+            .find(|&x| self.ast.decls.var(x).is_some_and(|v| v.init.is_some()))
+            .or_else(|| self.ast.redecls_of(orig).find(|&x| self.is_var_definition(x)))
+            .unwrap_or(orig)
+    }
+
     /// Declares the implicit specialization of `tmpl` for converted
     /// arguments `args` (canonical `canonical`, the first `written` of
     /// them written) at `poi` ([temp.inst]/7): the most specialized
@@ -128,25 +138,19 @@ impl Sema<'_, '_> {
         let (pattern, listed) = match matched {
             // A partial specialization redeclared with its member
             // template ([`Substituter::member_partial_spec`]) is defined
-            // by the original.
-            Ok(Some(m)) => (
-                Some(self.ast.templates.instantiated_from_map(m.partial).unwrap_or(m.partial)),
-                Some(m.partial),
-            ),
+            // by the original; find the redeclaration carrying the
+            // initializer or definition (WP-3740).
+            Ok(Some(m)) => {
+                let orig = self.ast.templates.instantiated_from_map(m.partial).unwrap_or(m.partial);
+                (Some(self.var_pattern_defining_redecl(orig)), Some(m.partial))
+            }
             Ok(None) => {
                 // The redeclaration with the initializer (one after
                 // `template<> template<class U>` defines a specialized
                 // member template, [temp.expl.spec]/16).
-                let p = self.pattern_of(self.inst_template(tmpl)).map(|p| {
-                    self.ast
-                        .redecls_of(p)
-                        .find(|&x| self.ast.decls.var(x).is_some_and(|v| v.init.is_some()))
-                        // Without one, an out-of-line definition
-                        // (`template<class T> const T S::v;`), which is
-                        // default-initialized.
-                        .or_else(|| self.ast.redecls_of(p).find(|&x| self.is_var_definition(x)))
-                        .unwrap_or(p)
-                });
+                let p = self
+                    .pattern_of(self.inst_template(tmpl))
+                    .map(|p| self.var_pattern_defining_redecl(p));
                 (p, self.pattern_of(tmpl))
             }
             Err(()) => (None, None),
@@ -633,27 +637,40 @@ impl Sema<'_, '_> {
             Self::declares_definition(d, vspec) && self.kind_of(self.ctx) != DeclKind::CXXRecord;
         let conv =
             self.check_partial_args(tmpl, head, &sid.args, &sid.arg_locs, true, def, range)?;
-        if let Some(i) = self.find_partial_decl(tmpl, conv.canonical, head) {
+        let prev = if let Some(i) = self.find_partial_decl(tmpl, conv.canonical, head) {
             let p = self.ast.templates.partial(i).map(|p| p.partial).ok_or(())?;
-            if Self::declares_definition(d, vspec) && self.is_var_definition(p) {
+            if Self::declares_definition(d, vspec)
+                && let Some(prev_def) = self.ast.redecls_of(p).find(|&r| self.is_var_definition(r))
+            {
                 let msg =
                     self.diag(DiagId::sema_redefinition, sid.loc).arg(self.partial_spec_name(p));
-                let msg = self.note_prev_partial_def(msg, p);
+                let msg = self.note_prev_partial_def(msg, prev_def);
                 self.emit(msg);
                 return Err(());
             }
-            if Self::declares_definition(d, vspec) {
-                self.templ.partial_def_loc.insert(p, sid.loc);
-            }
-            return Ok(p);
-        }
+            Some((p, i))
+        } else {
+            None
+        };
         let n = *self.ast.decls.get(tmpl);
         let ctx = n.ctx().unwrap_or(self.ast.tu);
         let mut h = DeclHead::new(ctx, n.name(), sid.loc);
         if self.ctx != ctx {
             h.lexical = Some(self.ctx);
         }
-        let p = self.builder().var_partial_spec(h, tmpl, head, conv.sugared, ty, vspec);
+        let p = match prev {
+            Some((prev_decl, prev_i)) => self.builder().var_partial_spec_redecl(
+                h,
+                tmpl,
+                head,
+                conv.sugared,
+                ty,
+                vspec,
+                prev_decl,
+                prev_i,
+            ),
+            None => self.builder().var_partial_spec(h, tmpl, head, conv.sugared, ty, vspec),
+        };
         // [basic.link]/14: what its head names (WP-1855).
         self.module_check_head_exposure(p, head);
         if self.kind_of(self.ctx) == DeclKind::CXXRecord {

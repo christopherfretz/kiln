@@ -22,6 +22,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `VAArgExpr`, virtual non-final, and explicitly throwing calls answer
   `true`; `Sema::has_possible_side_effects` delegates to the shared walker
   preserving clang's warning behaviour.
+- Conformance tests and specification coverage pinning qualified friend
+  function template constraint matching (`[temp.over.link]/6`,
+  `[temp.friend]/1`, `[dcl.meaning]/1`, spec/sema-templates.md §4.8,
+  WP-3738): a constrained qualified friend function template
+  (`template<class U> requires C<U> friend void A<V>::g(U);`) does not
+  match an unconstrained member across non-template, explicit-specialization,
+  and dependent qualifiers (kiln and GCC reject all three; clang 19 and 22
+  diverge for template-scoped qualifiers while rejecting the non-template
+  form), with matching unconstrained and constrained valid controls granting
+  access.
 - Friend declarations' function-relevant decl-specifiers (`constexpr`,
   `consteval`, `inline`) and their token locations are now recorded on
   `FriendForm` (spec/ast.md §23.1, §23.2, §23.5, §23.6, WP-3732):
@@ -1546,6 +1556,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- `[temp.friend]/5` member friend class templates (`template<class T>
+  template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
+  `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,
+  WP-3744) now check their inner template-head (kind, arity, pack, non-type
+  parameter type, template template parameter head, type-constraint, and
+  requires-clause) and template-vs-non-template kind both at the declaration
+  / instantiation when a unique class template pattern is named
+  (`declare_member_friend_class` → `check_member_friend_class` at depth 0,
+  `Substituter::check_instantiated_member_friend_class` when a class
+  template instantiates to depth 0) and at access time in
+  `member_friend_match_uncached` (via `member_friend_template_of`,
+  `member_friend_heads_match`, and `member_friend_constraints_match`,
+  covering forward-declared templates and non-pattern qualifiers such as
+  `O<T*>`). Ill-formed friends keep their `FriendForm` row, are marked
+  `DeclFlags::INVALID`, and grant no access; valid depth-0 matched member
+  class template friends emit no `-Wunsupported-friend` warning (matching
+  clang 19 and 22).
 - Qualified friend class templates (`template<...> friend class N::X;`,
   member templates of classes, explicit specializations, implicit
   specializations after `template<>`, current instantiations, and targets
@@ -1607,6 +1634,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   declaration images (also allowing `Payload::Indirect` class using-shadows and
   member `VarTemplate` `Payload::Member` targets in `bmi_image`, with no
   snapshot or image format version change).
+- Redeclared class and variable template partial specializations now retain
+  each redeclaration as its own `DeclId` in the redeclaration chain with its
+  own `PartialSpecInfo` (`params`, `args`, `canonical`) and
+  `TemplateTables::args_as_written`, while `TemplateTables::partials_of`
+  updates the entity's slot in place to the most recent declaration's row
+  (spec/ast.md §8.3, spec/sema-templates.md §4.4, WP-3740). Partial
+  specialization matching, partial ordering, and constraint satisfaction now
+  use the most recent declaration's template head and associated constraints
+  at the point of the match (following clang 19/22 when lookup sees a
+  different overload set between a forward declaration and its definition or
+  later redeclaration, while preserving clang's in-class member partial
+  specialization behavior for class templates and libstdc++ 14
+  `std::iterator_traits<_Tp*>`). Carried through PCH snapshots
+  (`FORMAT_VERSION` 198, removing `TemplState::partial_def_loc` and
+  `partial_def_head`) and C++20 module declaration images (`IMAGE_VERSION`
+  110, each redeclaration carried directly in `ClassSpecs` with `prev` and
+  its own head constraints).
 - Speculative constant folding (`Oven::try_fold`, `fold_rvalue`,
   `fold_manifest`, spec/oven.md "Evaluation entry points", WP-3741) no longer
   panics when a tooling client folds arbitrary expressions on a finished `Ast`

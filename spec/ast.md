@@ -1670,8 +1670,29 @@ One global `specializations: FxHashMap<(DeclId /*first decl of template*/,
 ArgListId /*canonical*/), DeclId>` for class, function, variable, alias
 (alias specializations are types, not entries) and partial
 specializations (keyed by their canonical pattern args; listed per
-template in `partials: DeclId -> ListId`). The template decl's payload
-lists its specializations in creation order (dump order, ast-dump.md §5).
+template in `partials_of: FxHashMap<DeclId, Vec<u32>>`). The template
+decl's payload lists its specializations in creation order (dump order,
+ast-dump.md §5).
+
+**Per-declaration partial specialization heads (WP-3740).** Each
+redeclaration of a class or variable template partial specialization is
+its own `DeclId` linked into the partial specialization's redeclaration
+chain (`Ast::prev`, `Ast::first`, `Ast::latest`, `Ast::definition`,
+`Ast::redecls_of`), built by `AstBuilder::class_partial_spec_redecl` /
+`AstBuilder::var_partial_spec_redecl`, with its own `PartialSpecInfo` row
+(`Ast::partial_spec_info(d)` returns that declaration's own `params`,
+`args`, and `canonical`, analogous to clang's per-declaration
+`getTemplateParameters()`). `TemplateTables::partials_of` keeps one slot
+per partial specialization in declaration order and updates it in place to
+the most recent declaration's row so matching and ordering read the most
+recent head at the point of use, while a tooling client reading any
+earlier or later declaration sees that declaration's own template
+parameter list, requires-clause, and `args_as_written`. Carried by PCH
+snapshots (`FORMAT_VERSION` 198) and C++20 module declaration images
+(`IMAGE_VERSION` 110, where each redeclaration is its own `ClassSpec`
+record with `prev` pointing to the earlier declaration and its own
+`ConsRec` head constraint). Tests:
+`crates/kiln_parse/tests/redeclared_partial_head.rs`.
 
 **Arguments as written (WP-3016, WP-3142).** The key, `SpecInfo.args`
 and `PartialSpecInfo.args` hold the converted arguments (a non-type
@@ -7114,7 +7135,8 @@ instantiated target `h<int>`; the written-reference agreement;
 `dependent_special_member_constexpr_specifier` and
 `friend_decl_specifiers_all_kinds` for WP-3732;
 `enclosing_member_friend_class_template_row` and
-`ill_formed_friend_class_template_row` for WP-3733/WP-3737) and
+`ill_formed_friend_class_template_row` for WP-3733/WP-3737;
+`member_friend_class_template_rows` for WP-3744) and
 `crates/kiln_driver/tests/friend_forms_carry.rs` (the dump option's
 golden, a snapshot round trip in order, `NotCarried` through a module
 image, `specifier_rows_survive_a_snapshot`,
