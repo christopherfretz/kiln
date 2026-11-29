@@ -591,9 +591,16 @@ impl Sema<'_, '_> {
         self.templ.cur = None;
         let v = r.ok()?;
         // The arguments as written, beside the converted ones the
-        // specialization is keyed by (spec/ast.md §8.3, WP-3016).
+        // specialization is keyed by (spec/ast.md §8.3, WP-3016, WP-3766).
         let w = self.ast.types.arg_list(&sid.args);
-        self.ast.templates.set_args_as_written(v, w, false);
+        if head.is_none()
+            && (self.ast.templates.args_as_written(v).is_some()
+                || self.ast.templates.has_spec_written_args_extra(v))
+        {
+            self.record_extra_spec_written_args(v, sid.loc, w);
+        } else {
+            self.ast.templates.set_args_as_written(v, w, false);
+        }
         if let Some(nns) = d.qualifier_nns {
             self.builder().set_decl_qualifier(v, nns);
         }
@@ -938,6 +945,8 @@ impl Sema<'_, '_> {
             };
             let Some((i, info)) = self.ast.spec_info(v).map(|(i, s)| (i, *s)) else { return };
             self.builder().push_explicit_inst_qualifier(v, inst_loc, d.qualifier_nns);
+            let w = self.ast.types.arg_list(&sid.args);
+            self.record_extra_spec_written_args(v, sid.loc, w);
             self.note_explicit_inst_named(v);
             self.explicit_inst_attrs(v, attrs);
             let n = self.var_spec_inst_name(sid.template, info.print_args);

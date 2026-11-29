@@ -531,6 +531,17 @@ pub struct TemplateTables {
     /// specialization (`TypePrinter::printTag`; spec/codegen.md
     /// "Sanitizers"; not of a partial specialization).
     args_as_written: FxHashMap<DeclId, ArgListId>,
+    /// Per-declaration written template arguments `(name_loc, args)` in
+    /// source order for explicit specializations and explicit
+    /// instantiations that cannot be reconstructed solely from a single
+    /// `args_as_written` + `DeclNode::loc` (entities declared more than
+    /// once, and explicit instantiations of variable or function templates
+    /// that write `<...>`), keyed by canonical first `DeclId` (spec/ast.md
+    /// §8.3, WP-3766). Single-declaration class explicit specializations
+    /// and instantiations, single-declaration variable explicit
+    /// specializations, and pure redeclared function explicit
+    /// specializations store nothing here.
+    spec_written_args: FxHashMap<DeclId, Vec<(Loc, ArgListId)>>,
     /// Functions explicitly instantiated by a definition before their
     /// template's definition was seen, in order: instantiated at the end
     /// of the TU, where codegen defines them (clang
@@ -628,6 +639,7 @@ impl Default for TemplateTables {
             moved_class_insts: FxHashSet::default(),
             written_args: FxHashMap::default(),
             args_as_written: FxHashMap::default(),
+            spec_written_args: FxHashMap::default(),
             late_explicit_insts: Vec::new(),
             late_explicit_set: FxHashSet::default(),
             preferred_named: FxHashSet::default(),
@@ -839,6 +851,33 @@ impl TemplateTables {
         self.args_as_written.get(&spec).copied()
     }
 
+    /// Appends one declaration's written template arguments `(loc, args)`
+    /// to the overflow table for canonical first declaration `first`, in
+    /// source order (spec/ast.md §8.3, WP-3766).
+    pub fn push_spec_written_args(&mut self, first: DeclId, loc: Loc, args: ArgListId) {
+        self.spec_written_args.entry(first).or_default().push((loc, args));
+    }
+
+    /// Overflow per-declaration written template arguments recorded for
+    /// `first`, if any (WP-3766). `None` for single-declaration entities
+    /// that read `args_as_written` + `DeclNode::loc`.
+    pub fn spec_written_args_extra(&self, first: DeclId) -> Option<&[(Loc, ArgListId)]> {
+        self.spec_written_args.get(&first).map(Vec::as_slice)
+    }
+
+    /// Whether `first` has an entry in the overflow `spec_written_args`
+    /// table (WP-3766).
+    pub fn has_spec_written_args_extra(&self, first: DeclId) -> bool {
+        self.spec_written_args.contains_key(&first)
+    }
+
+    /// Every entity with an overflow `spec_written_args` row (WP-3766).
+    pub fn spec_written_args_extra_iter(
+        &self,
+    ) -> impl Iterator<Item = (DeclId, &[(Loc, ArgListId)])> + '_ {
+        self.spec_written_args.iter().map(|(&d, v)| (d, v.as_slice()))
+    }
+
     /// Appends one explicit instantiation's `(directive_loc, qualifier)` to
     /// `first`, in source order (spec/ast.md §4.2, WP-3721).
     pub fn push_explicit_inst_qualifier(
@@ -1027,7 +1066,86 @@ impl HeapSize for TemplateTables {
         r.push(MemRow::of_map("templ.param_object_values", &self.param_object_values));
         r.push(MemRow::of_map("templ.written_args", &self.written_args));
         r.push(MemRow::of_map("templ.args_as_written", &self.args_as_written));
+        let swa_live = self
+            .spec_written_args
+            .values()
+            .map(|v| v.len() * size_of::<(Loc, ArgListId)>())
+            .sum::<usize>() as u64;
+        let swa_res = self
+            .spec_written_args
+            .values()
+            .map(|v| v.capacity() * size_of::<(Loc, ArgListId)>())
+            .sum::<usize>() as u64;
+        let mut row = MemRow::of_map("templ.spec_written_args", &self.spec_written_args);
+        row.live_bytes += swa_live;
+        row.reserved_bytes += swa_res;
+        r.push(row);
         r
+    }
+}
+
+/// Written template argument lists of an explicit specialization or
+/// explicit instantiation entity in source order, each paired with the
+/// template-name location of the declaration that wrote it (spec/ast.md
+/// §8.3, WP-3766).
+///
+/// Covers only declarations that write a template argument list (deduced
+/// explicit specializations and deduced explicit instantiations are omitted;
+/// a written `f<>` produces an empty-list entry). Dereferences to
+/// `&[(Loc, ArgListId)]`; `PartialEq` compares slice contents regardless of
+/// storage variant.
+#[derive(Clone, Debug)]
+pub enum SpecWrittenArgs<'a> {
+    /// Zero or more entries borrowed directly from [`TemplateTables`].
+    Borrowed(&'a [(Loc, ArgListId)]),
+    /// One entry reconstructed from the single declaration's `loc` and
+    /// `args_as_written` without an extra table entry.
+    One([(Loc, ArgListId); 1]),
+    /// Multiple entries gathered from a multi-declaration redeclaration
+    /// chain (such as redeclared function template explicit
+    /// specializations).
+    Owned(Vec<(Loc, ArgListId)>),
+}
+
+impl PartialEq for SpecWrittenArgs<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for SpecWrittenArgs<'_> {}
+
+impl SpecWrittenArgs<'_> {
+    /// View the written argument lists as a slice in source order.
+    pub fn as_slice(&self) -> &[(Loc, ArgListId)] {
+        match self {
+            Self::Borrowed(s) => s,
+            Self::One(a) => a.as_slice(),
+            Self::Owned(v) => v.as_slice(),
+        }
+    }
+}
+
+impl core::ops::Deref for SpecWrittenArgs<'_> {
+    type Target = [(Loc, ArgListId)];
+
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[(Loc, ArgListId)]> for SpecWrittenArgs<'_> {
+    fn as_ref(&self) -> &[(Loc, ArgListId)] {
+        self.as_slice()
+    }
+}
+
+impl<'a> IntoIterator for &'a SpecWrittenArgs<'_> {
+    type Item = &'a (Loc, ArgListId);
+    type IntoIter = core::slice::Iter<'a, (Loc, ArgListId)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
     }
 }
 
@@ -3122,5 +3240,26 @@ impl AstBuilder<'_> {
             c.raw(),
             args.raw(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spec_written_args_partial_eq_compares_slice_contents() {
+        let entry = (Loc::from_raw(7), ArgListId::new(3));
+        let borrowed = SpecWrittenArgs::Borrowed(core::slice::from_ref(&entry));
+        let one = SpecWrittenArgs::One([entry]);
+        let owned = SpecWrittenArgs::Owned(vec![entry]);
+        assert_eq!(borrowed, one);
+        assert_eq!(one, owned);
+        assert_eq!(borrowed, owned);
+
+        let empty_borrowed = SpecWrittenArgs::Borrowed(&[]);
+        let empty_owned = SpecWrittenArgs::Owned(Vec::new());
+        assert_eq!(empty_borrowed, empty_owned);
+        assert_ne!(empty_borrowed, one);
     }
 }

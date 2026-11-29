@@ -10,6 +10,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Per-declaration written template arguments of explicit specializations and
+  explicit instantiations (`Ast::spec_written_args`, `SpecWrittenArgs`,
+  spec/ast.md §8.3, WP-3766): records `(name_loc, ArgListId)` in source
+  order for every declaration that writes a template argument list across
+  class explicit specializations, class explicit instantiations
+  (`extern template` and `template`, in either order or duplicated), member
+  class template specializations and instantiations, variable template
+  explicit specializations and instantiations, and function template
+  explicit specializations and explicit instantiations writing `<...>`
+  (omitting deduced explicit specializations and deduced explicit
+  instantiations; a written `f<>` gives an empty-list entry), keeping exact
+  type sugar (`__typeof_unqual__`, aliases, `decltype(...)`) and non-type
+  argument expressions identically under both `-fclang-compat=19` and
+  `-fclang-compat=22` while leaving `TemplateTables::args_as_written`
+  clang-compatible. Overflow rows are allocated only for multi-declaration
+  entities and variable/function explicit instantiations writing `<...>`
+  (zero overflow storage for single-declaration class explicit
+  specializations/instantiations, single-declaration variable explicit
+  specializations, and pure redeclared function explicit specializations;
+  `+4,407` live bytes, `+0.01%`, across `<bits/stdc++.h>` at `-std=c++2c`).
+  Carried by PCH snapshots (`FORMAT_VERSION` 201) and C++20 module
+  declaration images (`IMAGE_VERSION` 111).
 - Public conservative side-effect query
   `kiln_parse::has_side_effects(&Ast, ExprId) -> bool`
   (`kiln_ast::side_effects::has_side_effects`, spec/ast.md §28, WP-3708):

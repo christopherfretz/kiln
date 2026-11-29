@@ -69,3 +69,4 @@ pub use ids::{
 };
 pub use lists::IdLists;
 pub use mem::{HeapSize, MemReport, MemRow, VecDims};
+pub use templates::SpecWrittenArgs;

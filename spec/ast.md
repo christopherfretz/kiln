@@ -1729,6 +1729,67 @@ clang's `InstantiateClassTemplatePartialSpecialization` substitutes
 `getTemplateArgsAsWritten` (`In<U, f(7)>` in `O<long>` keeps `f(7)`;
 WP-3102); none when that substitution fails.
 
+**Per-declaration written arguments of explicit specializations and
+explicit instantiations (WP-3766).** `TemplateTables::args_as_written`
+holds one clang-compatible slot per declaration (under `-fclang-compat=19`
+reset at a class explicit specialization's definition; under
+`-fclang-compat=22` keeping the first declaration's). Because a class or
+variable explicit specialization or explicit instantiation reuses one
+`DeclId` across redeclarations, the other declarations' type sugar
+(`__typeof_unqual__`, typedef/`using` aliases, `decltype(...)`) and
+non-type argument expressions would otherwise be lost to tooling clients.
+`Ast::spec_written_args(d) -> SpecWrittenArgs<'_>` (dereferencing to
+`&[(Loc, ArgListId)]`, keyed by `self.first(d)`, with `PartialEq` comparing
+slice contents across storage variants) returns the `(name_loc, args)` of
+every declaration of `d` that writes a template argument list, in source
+order, identically under both `-fclang-compat=19` and `-fclang-compat=22`
+(deduced explicit specializations such as `template<> void g(int);` and
+deduced explicit instantiations are omitted, while a written `f<>` yields
+an entry with an empty `ArgListId`):
+
+- *Overflow storage:* `TemplateTables::spec_written_args:
+  FxHashMap<DeclId, Vec<(Loc, ArgListId)>>` is populated only when an
+  entity cannot be reconstructed solely from `args_as_written` +
+  `DeclNode::loc` (or a function specialization's `redecls_of` chain):
+  entities declared more than once, plus variable template explicit
+  instantiations and function template explicit instantiations that write
+  `<...>`. Single-declaration class explicit specializations and
+  instantiations, single-declaration variable explicit specializations,
+  and pure redeclared function explicit specializations store nothing in
+  the overflow map (`SpecWrittenArgs::One` / `redecls_of`).
+- *Class explicit specializations and explicit instantiations* (including
+  member class templates): first declaration uses `args_as_written` +
+  `DeclNode::loc`; a second or later declaration (forward declarations,
+  definition, forward declaration after definition, `extern template` /
+  `template` in either order, duplicates, and explicit instantiations
+  following an explicit specialization) seeds the first declaration's
+  `(loc, args)` into `spec_written_args` before `args_as_written` may be
+  overwritten under `-fclang-compat=19` and appends the new `(name_loc, args)`.
+- *Variable template explicit specializations and explicit instantiations:*
+  a single explicit specialization uses `args_as_written` + `DeclNode::loc`;
+  redeclarations and explicit instantiations (`[extern] template T v<args>;`)
+  record `(name_loc, args)` in `spec_written_args` without altering
+  `args_as_written` or `DeclNode::loc`.
+- *Function template explicit specializations and explicit instantiations:*
+  each explicit specialization redeclaration already has its own `DeclId`
+  with its own `loc` and `args_as_written` (no overflow row needed;
+  `spec_written_args` gathers those that wrote `<...>` in source order from
+  `redecls_of`, skipping deduced explicit specializations such as
+  `template<> void g(int);` while keeping written `f<>` as an empty-list
+  entry). An explicit instantiation writing `<...>` seeds any earlier
+  redeclarations' written arguments into `spec_written_args` and appends
+  `(name_loc, args)`; a subsequent explicit specialization writing `<...>`
+  appends to that overflow row. Deduced explicit specializations and deduced
+  explicit instantiations (no `<...>`) store nothing.
+- *Persistence:* carried by PCH snapshots (`FORMAT_VERSION` 201) and C++20
+  module declaration images (`IMAGE_VERSION` 111: `spec_written_args`
+  section for carried declarations and `ExplInst::written_args` for
+  explicit class template instantiations).
+
+Tests: `crates/kiln_parse/tests/spec_written_args.rs`,
+`crates/kiln_driver/tests/spec_written_args_carry.rs`,
+`bmi_image::written::tests::spec_written_args_round_trip`.
+
 A class-scope explicit specialization of a member function template in a
 class template ([temp.expl.spec]/2, CWG 727) is redeclared in each
 instantiation of the class as a specialization of the member template

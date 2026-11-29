@@ -773,6 +773,63 @@ impl Ast {
         self.templates.explicit_inst_qualifiers(self.first(d)).iter().copied()
     }
 
+    /// Every written template argument list of explicit specialization or
+    /// explicit instantiation `d`, in source order, as `(name_loc, args)`
+    /// (spec/ast.md §8.3, WP-3766).
+    ///
+    /// Covers only declarations that write a template argument list: deduced
+    /// explicit specializations (e.g. `template<> void g(int);`) and deduced
+    /// explicit instantiations are omitted, while a written `f<>` yields an
+    /// entry whose [`ArgListId`] is empty.
+    ///
+    /// Keys on `self.first(d)`, so passing any declaration of the entity
+    /// returns the same sequence. Independent of `-fclang-compat`: unlike
+    /// [`crate::templates::TemplateTables::args_as_written`] (which keeps
+    /// clang's single slot), every declaration's written arguments (including
+    /// type sugar such as `__typeof_unqual__`, aliases, and `decltype`, and
+    /// unevaluated non-type expressions) are preserved.
+    ///
+    /// Single-declaration class explicit specializations and instantiations,
+    /// single-declaration variable explicit specializations, and pure
+    /// redeclared function explicit specializations store nothing in the
+    /// overflow map (`TemplateTables::spec_written_args`); variable explicit
+    /// instantiations and function explicit instantiations that write `<...>`
+    /// record an overflow row.
+    pub fn spec_written_args(&self, d: DeclId) -> crate::templates::SpecWrittenArgs<'_> {
+        use crate::templates::SpecWrittenArgs;
+        let first = self.first(d);
+        if let Some(extra) = self.templates.spec_written_args_extra(first) {
+            return SpecWrittenArgs::Borrowed(extra);
+        }
+        if self.latest(first) == first {
+            if let Some(w) = self.templates.args_as_written(first) {
+                return SpecWrittenArgs::One([(self.decls.get(first).loc(), w)]);
+            }
+            return SpecWrittenArgs::Borrowed(&[]);
+        }
+        let mut found: Option<(kiln_source::Loc, crate::ids::ArgListId)> = None;
+        let mut many: Option<Vec<(kiln_source::Loc, crate::ids::ArgListId)>> = None;
+        for r in self.redecls_of(first) {
+            let Some(w) = self.templates.args_as_written(r) else { continue };
+            let entry = (self.decls.get(r).loc(), w);
+            if let Some(ref mut v) = many {
+                v.push(entry);
+            } else if let Some(prev) = found {
+                many = Some(vec![prev, entry]);
+            } else {
+                found = Some(entry);
+            }
+        }
+        if let Some(mut v) = many {
+            v.reverse();
+            SpecWrittenArgs::Owned(v)
+        } else if let Some(entry) = found {
+            SpecWrittenArgs::One([entry])
+        } else {
+            SpecWrittenArgs::Borrowed(&[])
+        }
+    }
+
     /// The written name of the member access `e` (spec/ast.md §5.10,
     /// WP-2020): its nested-name-specifier, its explicit template
     /// arguments and, for an overloaded access (a `MemberExpr` of

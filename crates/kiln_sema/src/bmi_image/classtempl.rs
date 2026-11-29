@@ -161,22 +161,29 @@ impl Writer<'_, '_, '_> {
     /// `prescan`.
     pub(super) fn spec_arg_types(&self, d: DeclId, out: &mut Vec<QualType>) {
         let ast = &self.s.ast;
-        let list = match ast.partial_spec_info(d) {
-            Some((_, p)) => p.args,
-            None => match ast.templates.args_as_written(d) {
-                Some(l) if ast.spec_info(d).is_some() => l,
-                _ => return,
-            },
-        };
-        for &a in ast.types.args(list) {
-            match a.view() {
-                ArgView::Type(q) => out.push(q),
-                ArgView::Pack(l) => {
-                    out.extend(ast.types.args(l).iter().filter_map(|x| {
-                        if let ArgView::Type(q) = x.view() { Some(q) } else { None }
-                    }));
+        let push_list = |list: kiln_ast::ArgListId, out: &mut Vec<QualType>| {
+            for &a in ast.types.args(list) {
+                match a.view() {
+                    ArgView::Type(q) => out.push(q),
+                    ArgView::Pack(l) => {
+                        out.extend(ast.types.args(l).iter().filter_map(|x| {
+                            if let ArgView::Type(q) = x.view() { Some(q) } else { None }
+                        }));
+                    }
+                    _ => {}
                 }
-                _ => {}
+            }
+        };
+        if let Some((_, p)) = ast.partial_spec_info(d) {
+            push_list(p.args, out);
+        } else if ast.spec_info(d).is_some() {
+            if let Some(l) = ast.templates.args_as_written(d) {
+                push_list(l, out);
+            }
+            if let Some(extra) = ast.templates.spec_written_args_extra(ast.first(d)) {
+                for &(_, l) in extra {
+                    push_list(l, out);
+                }
             }
         }
     }

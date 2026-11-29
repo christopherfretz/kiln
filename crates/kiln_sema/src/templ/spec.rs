@@ -1019,11 +1019,15 @@ impl Sema<'_, '_> {
                     self.emit(d);
                     return Err(());
                 }
+                // Record every declaration's written arguments before
+                // clang 19 possibly overwrites `args_as_written` at the
+                // definition (spec/ast.md §8.3, WP-3766).
+                let w = self.ast.types.arg_list(args);
+                self.record_extra_spec_written_args(spec, name_loc, w);
                 // clang 19 `ActOnClassTemplateSpecialization` resets the
                 // written arguments at the definition; clang 22 keeps the
                 // first declaration's.
                 if use_ == TagUse::Definition && self.clang_compat < 22 {
-                    let w = self.ast.types.arg_list(args);
                     self.ast.templates.set_args_as_written(spec, w, true);
                 }
                 self.take_spec_class_key(spec, keyword);
@@ -1046,6 +1050,11 @@ impl Sema<'_, '_> {
         // clang `setTemplateArgsAsWritten`: the type printer prints these
         // (`std::coroutine_handle<void>`, not `<>`).
         let w = self.ast.types.arg_list(args);
+        if self.ast.templates.args_as_written(spec).is_some()
+            || self.ast.templates.has_spec_written_args_extra(spec)
+        {
+            self.record_extra_spec_written_args(spec, name_loc, w);
+        }
         self.ast.templates.set_args_as_written(spec, w, true);
         self.take_spec_class_key(spec, keyword);
         let lexical = self.ctx;
@@ -1073,6 +1082,21 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Appends `(loc, w)` to the overflow `spec_written_args` list for
+    /// `spec`, seeding the first declaration's `(spec.loc, args_as_written)`
+    /// on the transition from one declaration to two (spec/ast.md §8.3,
+    /// WP-3766).
+    pub(crate) fn record_extra_spec_written_args(&mut self, spec: DeclId, loc: Loc, w: ArgListId) {
+        let first = self.ast.first(spec);
+        if !self.ast.templates.has_spec_written_args_extra(first)
+            && let Some(prev_w) = self.ast.templates.args_as_written(first)
+        {
+            let prev_loc = self.ast.decls.get(first).loc();
+            self.ast.templates.push_spec_written_args(first, prev_loc, prev_w);
+        }
+        self.ast.templates.push_spec_written_args(first, loc, w);
+    }
+
     // -- explicit instantiations -----------------------------------------------------------
 
     /// `[extern] template class X<args>;` ([temp.explicit]): the
@@ -1093,6 +1117,16 @@ impl Sema<'_, '_> {
             self.builder().push_explicit_inst_qualifier(spec, inst_loc, qual_nns);
         }
         let (i, info) = self.ast.spec_info(spec).map(|(i, s)| (i, *s)).ok_or(())?;
+        let first_explicit =
+            matches!(info.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation);
+        let written_list = self.ast.types.arg_list(args);
+        if qual_record.is_some()
+            && (!first_explicit
+                || self.ast.templates.args_as_written(spec).is_some()
+                || self.ast.templates.has_spec_written_args_extra(spec))
+        {
+            self.record_extra_spec_written_args(spec, name_loc, written_list);
+        }
         let t = self.tag_type(spec);
         match (info.kind, declaration) {
             (
@@ -1141,14 +1175,11 @@ impl Sema<'_, '_> {
             }
             _ => {}
         }
-        let first_explicit =
-            matches!(info.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation);
         if first_explicit {
             self.builder().relocate_spec(spec, name_loc);
             // clang `ActOnExplicitInstantiation`: the first explicit
             // instantiation's written arguments.
-            let w = self.ast.types.arg_list(args);
-            self.ast.templates.set_args_as_written(spec, w, false);
+            self.ast.templates.set_args_as_written(spec, written_list, false);
         }
         if self.ast.definition(spec).is_none() && !self.instantiate_explicit(spec, name_loc) {
             return Err(());

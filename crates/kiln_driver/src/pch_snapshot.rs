@@ -188,7 +188,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// dynamic floating-point environment non-manifest folds decline on.
 /// version 200 (WP-3729) `PpRecord::scope` (`PpRecordScope::Full`/`Structure`)
 /// and `IncOutcome::SkippedGuard { def: Option<DefIx> }`.
-pub(crate) const FORMAT_VERSION: u32 = 200;
+/// version 201 (WP-3766) `TemplateTables::spec_written_args` for
+/// per-declaration written template arguments of explicit specializations and
+/// explicit instantiations.
+pub(crate) const FORMAT_VERSION: u32 = 201;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

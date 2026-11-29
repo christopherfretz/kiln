@@ -3924,6 +3924,15 @@ impl<'a> AstBuilder<'a> {
         self.ast.templates.push_explicit_inst_qualifier(first, directive_loc, nns);
     }
 
+    /// Appends one declaration's written template arguments `(loc, args)` to
+    /// the overflow `spec_written_args` table for the canonical first
+    /// declaration of `d`, in source order ([`Ast::spec_written_args`],
+    /// spec/ast.md §8.3, WP-3766).
+    pub fn push_spec_written_args(&mut self, d: DeclId, loc: Loc, args: ArgListId) {
+        let first = self.ast.first(d);
+        self.ast.templates.push_spec_written_args(first, loc, args);
+    }
+
     /// Records the type as written `ty` of named or functional cast `e`
     /// ([`crate::expr::ColdExprData::cast_written`]); a second record for
     /// the same cast is ignored.
