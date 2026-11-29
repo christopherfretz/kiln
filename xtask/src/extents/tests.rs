@@ -108,7 +108,12 @@ fn kinds_table_parses_and_checks() {
             .unwrap();
     assert!(k.matches("A", "B") && k.matches("A", "C") && k.matches("A", "A"));
     assert!(!k.matches("B", "A") && !k.matches("Z", "B"));
-    assert!(k.is_clang_expr("C") && k.is_clang_expr("FooExpr") && !k.is_clang_expr("Stmt"));
+    assert!(
+        k.is_clang_node("C")
+            && k.is_clang_node("FooExpr")
+            && k.is_clang_node("CompoundStmt")
+            && !k.is_clang_node("VarDecl")
+    );
     assert!(k.none.contains_key("D") && k.skip.contains_key("E"));
     let k = Kinds::parse("map W *\nquirk d/a.cpp:12 clang's end\n").unwrap();
     assert!(k.matches("W", "Anything") && k.quirk.contains_key(&(s("d/a.cpp"), 12)));
@@ -224,7 +229,8 @@ fn comparison_matches_multisets_and_macros() {
         line("Odd", Some((40, 50))),
     ];
     let text = |_: &str, _: u32, _: u32| String::new();
-    let c = compare(&kinds, &kiln, &clang, 2, &text);
+    let no_semi = |_: &str, _: u32| None;
+    let c = compare(&kinds, &kiln, &clang, 2, &text, &no_semi);
     assert!(c.mismatches.is_empty(), "{:?}", c.mismatches);
     assert_eq!(c.compared, 4);
     assert_eq!(c.macro_skipped, 2);
@@ -244,7 +250,7 @@ fn comparison_matches_multisets_and_macros() {
         line("BinaryOperator", Some((30, 31))),
     ];
     let kinds = Kinds::parse("none CXXDefaultArgExpr x\nmap BinaryOperator DeclRefExpr\n").unwrap();
-    let c = compare(&kinds, &kiln, &clang, 0, &text);
+    let c = compare(&kinds, &kiln, &clang, 0, &text, &no_semi);
     assert_eq!(c.mismatches.len(), 3, "{:?}", c.mismatches);
     assert!(c.mismatches.iter().any(|m| m.starts_with("a.cpp:0-4 CallExpr kiln \"\" clang 0-5")));
     assert!(c.mismatches.iter().any(|m| m.contains("MemberExpr") && m.contains("clang - ")));
@@ -273,13 +279,14 @@ fn comparison_passes_what_clang_cannot_show() {
         line("ParenExpr", Some((20, 27))),
     ];
     let text = |_: &str, _: u32, _: u32| String::new();
-    let c = compare(&kinds, &kiln, &clang, 0, &text);
+    let no_semi = |_: &str, _: u32| None;
+    let c = compare(&kinds, &kiln, &clang, 0, &text, &no_semi);
     assert!(c.mismatches.is_empty(), "{:?}", c.mismatches);
     // The node of text clang did not compile is not compared, the quirk
     // place is skipped.
     assert_eq!(c.compared, 3);
     // The same wrong end without the quirk is a mismatch.
-    let c = compare(&Kinds::default(), &kiln, &clang, 0, &text);
+    let c = compare(&Kinds::default(), &kiln, &clang, 0, &text, &no_semi);
     assert_eq!(c.mismatches.len(), 1, "{:?}", c.mismatches);
 }
 
@@ -298,8 +305,56 @@ fn stage_one_units_exclude_what_cannot_be_compared() {
     assert!(not_a_unit(kiln_only, &spec(kiln_only)).is_some());
 }
 
-/// spec/ast.md §21.3 tables exactly the kinds the baseline has a `None`
-/// of.
+/// Statement extents: kiln includes terminating `;` where clang omits it
+/// (spec/ast.md §26.2); `ExprStmt` matches clang's inner expression + `;`,
+/// enclosing statements accept exact or + `;`, and expressions / `CompoundStmt`
+/// / `DeclStmt` reject a spurious `;`.
+#[test]
+fn statement_semi_rule_and_next_semi_end() {
+    let src = b"f(); return 1 /* c */ ; if (c) f(); { } int x;";
+    //          0123456789012345678901234567890123456789012345
+    assert_eq!(next_semi_end(src, 3), Some(4)); // `f()` -> `;`
+    assert_eq!(next_semi_end(src, 13), Some(23)); // `return 1` /* c */ `;`
+    assert_eq!(next_semi_end(src, 34), Some(35)); // `if (c) f()` -> `;`
+    assert_eq!(next_semi_end(src, 39), None); // `{ }` followed by `int`
+    assert_eq!(next_semi_end(b"x // comment\n ;", 1), Some(15));
+    assert_eq!(next_semi_end(b"x \\\n;", 1), Some(5));
+
+    let kinds = Kinds::parse("map ExprStmt *\n").unwrap();
+    let clang = [
+        node("CallExpr", true, &[(0, 3)]),
+        node("ReturnStmt", true, &[(5, 13)]),
+        node("IfStmt", true, &[(24, 34)]),
+        node("CompoundStmt", true, &[(36, 39)]),
+        node("DeclStmt", true, &[(40, 46)]),
+    ];
+    let kiln = [
+        line("CallExpr", Some((0, 3))),
+        line("ExprStmt", Some((0, 4))),
+        line("ReturnStmt", Some((5, 23))),
+        line("IfStmt", Some((24, 35))),
+        line("CompoundStmt", Some((36, 39))),
+        line("DeclStmt", Some((40, 46))),
+    ];
+    let text = |_: &str, _: u32, _: u32| String::new();
+    let semi = |_: &str, after: u32| next_semi_end(src, after);
+    let c = compare(&kinds, &kiln, &clang, 0, &text, &semi);
+    assert!(c.mismatches.is_empty(), "{:?}", c.mismatches);
+    assert_eq!(c.compared, 6);
+
+    // An `ExprStmt` in file text that omits `;` must NOT falsely match the
+    // inner `CallExpr`, and a `CallExpr` with an extra `;` must NOT match.
+    let bad = [
+        line("ExprStmt", Some((0, 3))),
+        line("CallExpr", Some((0, 4))),
+        line("ReturnStmt", Some((5, 13))),
+    ];
+    let c = compare(&kinds, &bad, &clang, 0, &text, &semi);
+    assert_eq!(c.mismatches.len(), 3, "{:?}", c.mismatches);
+}
+
+/// spec/ast.md §21.3 (expressions) and §26.3 (statements) table exactly the
+/// kinds the baseline has a `None` of.
 #[test]
 fn the_none_table_is_the_baselines_kinds() {
     let root = crate::util::repo_root();
@@ -311,18 +366,20 @@ fn the_none_table_is_the_baselines_kinds() {
         .flat_map(|(_, kinds)| kinds.iter().filter(|(_, (n, _))| *n > 0).map(|(k, _)| k.as_str()))
         .collect();
     let spec = std::fs::read_to_string(root.join("spec/ast.md")).unwrap();
-    let section = spec
-        .split("### 21.3 ")
-        .nth(1)
-        .and_then(|s| s.split("\n### ").next())
-        .expect("spec/ast.md has §21.3");
     let mut have = std::collections::BTreeSet::new();
-    for row in section.lines().filter(|l| l.starts_with("| `")) {
-        let kinds = row.split('|').nth(1).unwrap_or("");
-        for k in kinds.split(',') {
-            have.insert(k.trim().trim_matches('`').to_owned());
+    for heading in ["### 21.3 ", "### 26.3 "] {
+        let section = spec
+            .split(heading)
+            .nth(1)
+            .and_then(|s| s.split("\n### ").next())
+            .unwrap_or_else(|| panic!("spec/ast.md has {heading}"));
+        for row in section.lines().filter(|l| l.starts_with("| `")) {
+            let kinds = row.split('|').nth(1).unwrap_or("");
+            for k in kinds.split(',') {
+                have.insert(k.trim().trim_matches('`').to_owned());
+            }
         }
     }
     let have: std::collections::BTreeSet<&str> = have.iter().map(String::as_str).collect();
-    assert_eq!(have, want, "spec/ast.md §21.3 against {BASELINE}");
+    assert_eq!(have, want, "spec/ast.md §21.3 + §26.3 against {BASELINE}");
 }

@@ -34,9 +34,13 @@ impl Substituter<'_, '_, '_> {
             // invalid, and an enclosing `if` stops at it (WP-826).
             Ok(x) if self.lambda_bodies == 0 && self.failed_return(x, errors, body_errors) => {
                 self.stmt_failed = true;
+                self.copy_stmt_end_loc(s, x);
                 x
             }
-            Ok(x) => x,
+            Ok(x) => {
+                self.copy_stmt_end_loc(s, x);
+                x
+            }
             // The failure was diagnosed (an error in the instantiation, or
             // a `RecoveryExpr` of the pattern): the statement becomes an
             // erroneous one, so a constant evaluation that reaches it fails
@@ -98,6 +102,67 @@ impl Substituter<'_, '_, '_> {
                 self.sema.act_on_null_stmt(loc)
             }
         }
+    }
+
+    /// Carries a pattern statement's recorded written end token (`;`, `}`,
+    /// trailing `:`) to its rebuilt counterpart of the same kind (spec/ast.md
+    /// §26, WP-3702).
+    fn copy_stmt_end_loc(&mut self, pattern: StmtId, rebuilt: StmtId) {
+        if self.sema.ast.stmts.get(rebuilt).kind() == self.sema.ast.stmts.get(pattern).kind()
+            && self.sema.ast.stmts.end_loc(rebuilt).is_none()
+            && let Some(end) = self.sema.ast.stmts.end_loc(pattern)
+        {
+            self.sema.ast.stmts.set_end_loc(rebuilt, end);
+        }
+    }
+
+    /// The written last token of a pattern statement `s` (for preserving the
+    /// full extent of an `if constexpr` whose trailing branch was discarded).
+    fn pattern_stmt_end(&self, mut s: StmtId) -> Option<Loc> {
+        let st = &self.sema.ast.stmts;
+        for _ in 0..1024 {
+            if let Some(end) = st.end_loc(s) {
+                let k = st.get(s).kind();
+                let trailing_label = match k {
+                    StmtKind::CaseStmt => {
+                        let sub = st.case_data(s).sub;
+                        st.get(sub).kind() == StmtKind::NullStmt && st.end_loc(sub).is_none()
+                    }
+                    StmtKind::DefaultStmt => {
+                        let sub = st.default_sub(s);
+                        st.get(sub).kind() == StmtKind::NullStmt && st.end_loc(sub).is_none()
+                    }
+                    StmtKind::LabelStmt => {
+                        let sub = st.sub_stmt(s);
+                        st.get(sub).kind() == StmtKind::NullStmt && st.end_loc(sub).is_none()
+                    }
+                    _ => true,
+                };
+                if trailing_label {
+                    return Some(end);
+                }
+            }
+            match st.get(s).kind() {
+                StmtKind::CompoundStmt => return Some(st.rbrace(s)),
+                StmtKind::IfStmt => {
+                    let d = st.if_data(s);
+                    s = d.els.or(d.then)?;
+                }
+                StmtKind::SwitchStmt => s = st.switch_data(s).body,
+                StmtKind::WhileStmt | StmtKind::ForStmt => s = st.loop_data(s).body?,
+                StmtKind::CXXForRangeStmt => s = st.range_for_data(s).body,
+                StmtKind::CXXExpansionStmt => s = st.expansion_data(s).body,
+                StmtKind::CaseStmt => s = st.case_data(s).sub,
+                StmtKind::DefaultStmt => s = st.default_sub(s),
+                StmtKind::LabelStmt | StmtKind::AttributedStmt => s = st.sub_stmt(s),
+                StmtKind::CXXTryStmt => {
+                    s = self.sema.ast.lists.iter::<StmtId>(st.try_handlers(s)).last()?;
+                }
+                StmtKind::CXXCatchStmt => s = st.catch_block(s),
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// The internal error for a statement at `loc` that failed to
@@ -730,7 +795,16 @@ impl Substituter<'_, '_, '_> {
                     Some(e) => Some(empty(self, Some(e))),
                     None => None,
                 };
-                return Ok(self.sema.act_on_if(kind, init, var, Some(c), then, els, loc));
+                let built = self.sema.act_on_if(kind, init, var, Some(c), then, els, loc);
+                // When the trailing branch was discarded into an empty
+                // compound whose `rbrace` came from `uninit_stmt_end` (no `;`),
+                // preserve the pattern statement's written end token.
+                let last_discarded =
+                    (d.els.is_some() && taken) || (d.els.is_none() && !taken && d.then.is_some());
+                if last_discarded && let Some(end) = self.pattern_stmt_end(s) {
+                    self.sema.ast.stmts.set_end_loc(built, end);
+                }
+                return Ok(built);
             }
             let c = self.sema.act_on_condition_at(c, loc);
             // clang's `TransformIfStmt` stops at a `then` branch that is

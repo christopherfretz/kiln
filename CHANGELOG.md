@@ -10,6 +10,32 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Written extents of clauses (`kiln_ast::clause_extents::ClauseExtents`,
+  `kiln_parse::clause_extent::ClauseExtents`, `ParseOptions::clause_extents`,
+  `FrontEndOptions::clause_extents`, `-fkiln-clause-extents`, spec/ast.md §27,
+  WP-3703): opt-in side table recording exact written extents and list
+  punctuation (`:`, `,`, `<`, `>`, `[`, `]`) for mem-initializer lists,
+  base-specifier lists, template argument lists (including split `>>`), lambda
+  capture lists, and attribute specifiers (`[[...]]`, `__attribute__((...))`,
+  `__declspec(...)`, `alignas(...)`, including attributes sema drops and what
+  each specifier appertains to). Core AST nodes (`StmtNode` 16 B, `AttrNode`
+  16 B, `ExprNode` 20 B, `CtorInit` 16 B, `BaseSpec` 12 B) are unchanged; cost
+  when off is 0 bytes (+0.00% on `bench/frontend/nested-template-ids`). Carried
+  by PCH snapshots (`FORMAT_VERSION` 195) and C++20 module images
+  (`IMAGE_VERSION` 107).
+- Written extents of statements (`kiln_ast::stmt_extent::StmtExtents`,
+  `kiln_parse::StmtExtents`, `-fkiln-dump-stmt-extents`, spec/ast.md §26,
+  WP-3702): every written statement across all 26 `StmtKind`s now has an
+  exact `(first, last)` token extent and half-open byte range including its
+  terminating `;` where the grammar ends in one (while `consteval { ... }`
+  ends at `}`, C++23 trailing labels before `}` end at `:`, instantiated
+  statements including `if constexpr` keep their pattern extent, and
+  desugared/synthesized/error-recovery statements return `None`). `StmtNode`
+  remains 16 bytes; end tokens are recorded in a sparse sorted
+  `StmtArena::end_locs` side vector (PCH snapshot `FORMAT_VERSION` 194,
+  module image unchanged). `cargo xtask extents` now compares both
+  expressions and statements against `clang++-19` across `tests/conformance`
+  with 0 mismatches.
 - `Ast::explicit_inst_qualifiers(d: DeclId) -> impl Iterator<Item = (Loc, Option<NnsId>)>`
   records every explicit instantiation targeting `d` (keyed on `first(d)`), in
   source order, with the `extern` or `template` keyword location and the

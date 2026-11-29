@@ -90,6 +90,11 @@ pub struct FrontEndOptions {
     /// and print nothing: the closure reads it as `fe.ast.decl_extents`.
     /// Off by default (WP-3694).
     pub decl_extents: bool,
+    /// Record the clause-extent table (`ParseOptions::clause_extents`,
+    /// spec/ast.md §27), as `-fkiln-clause-extents` on the command line does:
+    /// the closure reads it through `kiln_parse::clause_extent::ClauseExtents`
+    /// / `fe.ast.clause_extents`. Off by default (WP-3703).
+    pub clause_extents: bool,
     /// Record each static variable's static-initialization fact
     /// (`ParseOptions::static_init_facts`, spec/ast.md §25), as
     /// `-fkiln-static-init-facts` on the command line does: the closure
@@ -154,6 +159,7 @@ impl Default for FrontEndOptions {
             written_refs: false,
             written_ref_keys: false,
             decl_extents: false,
+            clause_extents: false,
             static_init_facts: false,
             fn_names: false,
             builtin_literals: false,
@@ -178,6 +184,7 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("written_refs", &self.written_refs)
             .field("written_ref_keys", &self.written_ref_keys)
             .field("decl_extents", &self.decl_extents)
+            .field("clause_extents", &self.clause_extents)
             .field("static_init_facts", &self.static_init_facts)
             .field("fn_names", &self.fn_names)
             .field("builtin_literals", &self.builtin_literals)
@@ -794,6 +801,7 @@ fn run_here<R>(
     args.written_refs |= options.written_refs || options.written_ref_keys;
     args.written_ref_keys |= options.written_ref_keys;
     args.decl_extents |= options.decl_extents;
+    args.clause_extents |= options.clause_extents;
     args.static_init_facts |= options.static_init_facts;
     args.fn_names |= options.fn_names;
     args.builtin_literals |= options.builtin_literals;

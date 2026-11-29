@@ -632,11 +632,30 @@ impl Parser<'_, '_> {
             self.s.act_on_class_final(r, l);
         }
         let mut bases = Vec::new();
+        let record_clauses = self.s.ast.clause_extents.is_on();
+        let mut base_colon = Loc::INVALID;
+        let mut base_items = Vec::new();
         if self.at(Punct::Colon) {
-            self.parse_base_clause(&mut bases);
+            base_colon = self.loc();
+            self.parse_base_clause(&mut bases, record_clauses.then_some(&mut base_items));
         }
         self.trace(|_| format!("base_specifiers({})", bases.len()));
         self.s.act_on_base_specifiers(r, &bases);
+        if record_clauses && base_colon.is_valid() {
+            let mut items = Vec::with_capacity(base_items.len());
+            for (i, (item, amark, amark_end)) in base_items.into_iter().enumerate() {
+                self.s.ast.clause_extents.bind_attrs_range(
+                    amark,
+                    amark_end,
+                    kiln_ast::clause_extents::AttrTarget::Base(
+                        r,
+                        u32::try_from(i).unwrap_or(u32::MAX),
+                    ),
+                );
+                items.push(item);
+            }
+            self.s.ast.clause_extents.record_bases(r, base_colon, items);
+        }
         // A lead pending outside (a class defined in a template head's
         // default argument) waits for the class's end (spec/ast.md §19.3).
         let outer_lead = self.ext_lead.take();
@@ -652,8 +671,13 @@ impl Parser<'_, '_> {
             // clang `ParseCXXMemberSpecification`: GNU attributes after
             // the `}` appertain to the class.
             if self.at_kw(Kw::Attribute) {
+                let amark = self.s.ast.clause_extents.attr_mark();
                 let mut attrs = Vec::new();
                 self.parse_gnu_attr_seq(&mut attrs);
+                self.s
+                    .ast
+                    .clause_extents
+                    .bind_attrs_from(amark, kiln_ast::clause_extents::AttrTarget::Decl(r));
                 self.trace(|_| format!("record_trailing_attrs({})", attrs.len()));
                 self.s.act_on_record_trailing_attrs(r, &attrs);
             }
@@ -961,6 +985,8 @@ impl Parser<'_, '_> {
         if had_colon {
             let colon = self.bump().span.lo;
             let mut count = 0usize;
+            let record_clauses = ctor && self.s.ast.clause_extents.is_on();
+            let mut clause_items = Vec::new();
             loop {
                 let (info, ok) = self.parse_mem_initializer();
                 // clang's sema rejects every mem-initializer of a
@@ -969,16 +995,28 @@ impl Parser<'_, '_> {
                 // Each mem-initializer is a full-expression, built as soon
                 // as it is parsed ([class.base.init]/7). Its `...` is the
                 // last token it took.
+                let mut pushed_item = false;
                 if let Some(mut info) = info
                     && ctor
                 {
                     count += 1;
                     let ellipsis = info.pack_expansion.then(|| self.prev_lo());
                     if self.s.check_mem_initializer_packs(f, &mut info, ellipsis) {
+                        if record_clauses {
+                            clause_items.push(kiln_ast::clause_extents::MemInitItemExtent {
+                                first: info.loc,
+                                last: info.end,
+                                comma: Loc::INVALID,
+                            });
+                            pushed_item = true;
+                        }
                         self.s.act_on_mem_initializer(f, &info);
                     }
                 }
-                if self.eat(Punct::Comma).is_some() {
+                if let Some(comma) = self.eat(Punct::Comma) {
+                    if pushed_item && let Some(last) = clause_items.last_mut() {
+                        last.comma = comma;
+                    }
                     continue;
                 }
                 if self.at(Punct::LBrace) {
@@ -995,6 +1033,9 @@ impl Parser<'_, '_> {
                 break;
             }
             if ctor {
+                if record_clauses {
+                    self.s.ast.clause_extents.record_mem_inits(f, colon, clause_items);
+                }
                 self.trace(|_| format!("mem_initializers({count})"));
                 self.s.act_on_mem_initializers(f, &[], Some(colon));
             } else {
@@ -1908,6 +1949,7 @@ impl Parser<'_, '_> {
             // clang's `ParseCXXClassMemberDeclaration` and
             // `ParseStructDeclaration`: a later member-declarator may
             // begin with GNU attributes.
+            d.attr_mark.0 = self.s.ast.clause_extents.attr_mark();
             if !first {
                 self.parse_declarator_gnu_attr_seq(&mut d);
             }
@@ -1933,6 +1975,7 @@ impl Parser<'_, '_> {
             let is_fn = d.is_function_declarator();
             let (has_width, width_failed) =
                 self.parse_member_declarator_tail(&mut d, ds.friend.is_some());
+            d.attr_mark.1 = self.s.ast.clause_extents.attr_mark();
             // [dcl.contract.func]/1: after the virt-specifiers; a
             // complete-class context ([class.mem.general]/7).
             parts.contracts = if is_fn { self.capture_member_contract_specs() } else { None };
@@ -2950,15 +2993,35 @@ impl Parser<'_, '_> {
     // -- base clauses -------------------------------------------------------------------
 
     /// base-clause ([class.derived.general]), at `:`.
-    fn parse_base_clause(&mut self, bases: &mut Vec<BaseSpecInfo>) {
+    fn parse_base_clause(
+        &mut self,
+        bases: &mut Vec<BaseSpecInfo>,
+        mut clause_items: Option<&mut Vec<(kiln_ast::clause_extents::BaseItemExtent, u32, u32)>>,
+    ) {
         self.bump();
         loop {
+            let amark = self.s.ast.clause_extents.attr_mark();
+            let mut pushed = false;
             match self.parse_base_specifier() {
                 Some(mut b) => {
+                    let last = self.prev_lo();
+                    let amark_end = self.s.ast.clause_extents.attr_mark();
                     // The `...` of a pack expansion is the last token.
-                    let ellipsis = b.pack_expansion.then(|| self.prev_lo());
+                    let ellipsis = b.pack_expansion.then_some(last);
                     if self.s.check_base_specifier_packs(&mut b, ellipsis) {
                         self.s.check_base_annotation_packs(&mut b.attrs, b.pack_expansion);
+                        if let Some(items) = clause_items.as_deref_mut() {
+                            items.push((
+                                kiln_ast::clause_extents::BaseItemExtent {
+                                    first: b.loc,
+                                    last,
+                                    comma: Loc::INVALID,
+                                },
+                                amark,
+                                amark_end,
+                            ));
+                            pushed = true;
+                        }
                         bases.push(b);
                     }
                 }
@@ -2966,8 +3029,14 @@ impl Parser<'_, '_> {
                     self.skip_until(&[Punct::Comma, Punct::LBrace], true, false);
                 }
             }
-            if self.eat(Punct::Comma).is_none() {
+            let Some(comma) = self.eat(Punct::Comma) else {
                 break;
+            };
+            if pushed
+                && let Some(items) = clause_items.as_deref_mut()
+                && let Some((item, _, _)) = items.last_mut()
+            {
+                item.comma = comma;
             }
         }
     }

@@ -716,6 +716,11 @@ pub struct Args {
     /// sets it too. Part of a precompiled header's identity (a snapshot
     /// carries the table its producer recorded).
     pub decl_extents: bool,
+    /// `-fkiln-clause-extents`: record the clause-extent table
+    /// (spec/ast.md §27, WP-3703) for a tooling client. Part of a
+    /// precompiled header's and module cache's identity (carried by
+    /// snapshots and module images).
+    pub clause_extents: bool,
     /// `-fkiln-fn-names`: record the function-name span table
     /// (spec/ast.md §24) without printing it, for a tooling client;
     /// `-fkiln-dump-fn-names` sets it too. Not part of either identity
@@ -731,6 +736,10 @@ pub struct Args {
     /// extent of every expression of the written bodies (spec/ast.md
     /// §21.4).
     pub dump_expr_extents: bool,
+    /// `-fkiln-dump-stmt-extents` (`-fsyntax-only`): print the written
+    /// extent of every statement of the written bodies (spec/ast.md
+    /// §26.5).
+    pub dump_stmt_extents: bool,
     /// `-fkiln-dump-friend-forms` (`-fsyntax-only`): print every friend's
     /// written form (spec/ast.md §23.6).
     pub dump_friend_forms: bool,
@@ -2186,11 +2195,13 @@ impl Args {
                 self.dump_fn_names = true;
             }
             "-fkiln-decl-extents" => self.decl_extents = true,
+            "-fkiln-clause-extents" => self.clause_extents = true,
             "-fkiln-dump-decl-extents" => {
                 self.decl_extents = true;
                 self.dump_decl_extents = true;
             }
             "-fkiln-dump-expr-extents" => self.dump_expr_extents = true,
+            "-fkiln-dump-stmt-extents" => self.dump_stmt_extents = true,
             "-fkiln-dump-friend-forms" => self.dump_friend_forms = true,
             "-fkiln-pp-record" => self.pp_record = true,
             "-fkiln-builtin-literals" => self.builtin_literals = true,

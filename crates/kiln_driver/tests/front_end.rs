@@ -860,7 +860,7 @@ fn lookup_log_names_module_probes_miss() {
 fn options_default() {
     let o = FrontEndOptions::default();
     assert!(o.stderr.is_none() && !o.record_lookups && o.own_thread && o.pch_probe);
-    assert!(o.response_files && !o.decl_extents);
+    assert!(o.response_files && !o.decl_extents && !o.clause_extents);
     assert!(o.environment.is_process());
 }
 
@@ -1918,6 +1918,163 @@ fn decl_extents_option_matches_the_flag() {
     let out = Command::new(&kilnpp).args(&dump_cl).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(table, String::from_utf8(out.stdout).unwrap());
+}
+
+/// WP-3703: `FrontEndOptions::clause_extents` enables the clause-extent table
+/// without `-fkiln-clause-extents` on argv, stays off and empty by default, and
+/// carries clause extents across a C++20 module image (`IMAGE_VERSION` 107).
+#[test]
+fn clause_extents_option_and_module_image() {
+    let s = Scratch::new("clause-extents");
+    let main = s.write(
+        "main.cpp",
+        b"struct A { int x; A(int v) : x(v) {} };\n\
+          struct [[maybe_unused]] B : public A { B(int v) : A(v) {} };\n\
+          template<class T> struct Box { T v; };\n\
+          Box<Box<int>> bb;\n\
+          int f(int x) { auto lam = [x, y = 1]() { return x + y; }; return lam(); }\n",
+    );
+    let cl = argv(&["-std=c++23", "-fsyntax-only", &main]);
+    // Off by default: zero entries recorded.
+    let off = run_front_end("kiln++", &cl, quiet(), |fe| {
+        assert!(!fe.parse_options.clause_extents);
+        assert!(!fe.ast.clause_extents.is_on());
+        (
+            fe.ast.clause_extents.mem_init_entries().len(),
+            fe.ast.clause_extents.base_entries().len(),
+            fe.ast.clause_extents.template_arg_lists().len(),
+            fe.ast.clause_extents.lambda_entries().len(),
+            fe.ast.clause_extents.attr_specifiers().len(),
+        )
+    })
+    .unwrap();
+    assert_eq!((off.errors, off.value), (0, Some((0, 0, 0, 0, 0))));
+    // Option on: all five clause kinds recorded and queryable via ClauseExtents.
+    let mut on = quiet();
+    on.clause_extents = true;
+    let slice = |sm: &kiln_source::SourceManager, (f, lo, hi): (kiln_source::FileId, u32, u32)| {
+        sm.text(f)[lo as usize..hi as usize].to_owned()
+    };
+    let r = run_front_end("kiln++", &cl, on, |fe| {
+        assert!(fe.parse_options.clause_extents && fe.ast.clause_extents.is_on());
+        let ce = kiln_parse::clause_extent::ClauseExtents::new(
+            fe.ast,
+            fe.sm,
+            fe.interner,
+            kiln_lex::LexOptions::new(fe.parse_options.std),
+        );
+        assert!(fe.ast.clause_extents.mem_init_entries().len() >= 2);
+        assert_eq!(fe.ast.clause_extents.base_entries().len(), 1);
+        assert_eq!(fe.ast.clause_extents.template_arg_lists().len(), 2);
+        assert_eq!(fe.ast.clause_extents.lambda_entries().len(), 1);
+        assert!(!fe.ast.clause_extents.attr_specifiers().is_empty());
+        // Verify split `>>` in `Box<Box<int>>` through the client view.
+        let mut rangles = Vec::new();
+        for id in ce.template_arg_list_ids() {
+            if let Some(rng) = ce.template_arg_rangle_range(id) {
+                rangles.push(slice(fe.sm, rng));
+            }
+        }
+        rangles
+    })
+    .unwrap();
+    assert_eq!((r.errors, r.value), (0, Some(vec![">".to_owned(), ">".to_owned()])));
+}
+
+/// WP-3703: clause extents survive a C++20 module image round-trip (`IMAGE_VERSION` 107).
+#[test]
+fn clause_extents_module_image() {
+    let s = Scratch::new("clause-extents-mod");
+    let slice = |sm: &kiln_source::SourceManager, (f, lo, hi): (kiln_source::FileId, u32, u32)| {
+        sm.text(f)[lo as usize..hi as usize].to_owned()
+    };
+    let mod_src = s.write(
+        "m.cppm",
+        b"export module m;\n\
+          export struct Base { int x; Base(int v) : x(v) {} };\n\
+          export struct [[maybe_unused]] Derived : public Base {\n\
+              int y;\n\
+              Derived(int v) : Base(v), y(v) {}\n\
+          };\n\
+          export template<class T> struct Wrap { T v; };\n\
+          export template<> struct Wrap<int> { int v; };\n\
+          export inline int run(int x) { auto g = [x, y = 2]() { return x + y; }; return g(); }\n",
+    );
+    let pcm = s.path("m.pcm");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let build = Command::new(&kilnpp)
+        .args([
+            "-std=c++23",
+            "-fkiln-clause-extents",
+            "--precompile",
+            "-x",
+            "c++-module",
+            &mod_src,
+            "-o",
+            &pcm,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "module build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let use_src =
+        s.write("use.cpp", b"import m;\nint z = Derived(3).y + Wrap<int>{1}.v + run(4);\n");
+    let use_cl = argv(&[
+        "-std=c++23",
+        "-fsyntax-only",
+        "-fkiln-clause-extents",
+        &format!("-fmodule-file=m={pcm}"),
+        &use_src,
+    ]);
+    let imp = run_front_end("kiln++", &use_cl, quiet(), |fe| {
+        let ce = kiln_parse::clause_extent::ClauseExtents::new(
+            fe.ast,
+            fe.sm,
+            fe.interner,
+            kiln_lex::LexOptions::new(fe.parse_options.std),
+        );
+        let derived = (1..=fe.ast.decls.len())
+            .map(|i| DeclId::new(i as u32))
+            .find(|&d| {
+                fe.ast.decls.get(d).kind() == kiln_ast::decl::DeclKind::CXXRecord
+                    && fe.ast.definition(d) == Some(d)
+                    && fe
+                        .ast
+                        .decls
+                        .get(d)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|sym| fe.ast.symbols().as_str(sym) == "Derived")
+            })
+            .expect("imported Derived record");
+        let base_txt = ce.base_range(derived, 0).map(|rng| slice(fe.sm, rng));
+        let attr_txts: Vec<String> = ce
+            .attr_specifiers_of_decl(derived)
+            .into_iter()
+            .filter_map(|sp| ce.attr_specifier_range(sp).map(|rng| slice(fe.sm, rng)))
+            .collect();
+        let ctor = fe
+            .ast
+            .decls
+            .members(derived)
+            .find(|&m| fe.ast.decls.get(m).kind() == kiln_ast::decl::DeclKind::CXXConstructor)
+            .expect("imported Derived ctor");
+        let init0 = ce.mem_init_range(ctor, 0).map(|rng| slice(fe.sm, rng));
+        let init1 = ce.mem_init_range(ctor, 1).map(|rng| slice(fe.sm, rng));
+        (base_txt, attr_txts, init0, init1, fe.ast.clause_extents.lambda_entries().len())
+    })
+    .unwrap();
+    assert_eq!(imp.errors, 0, "{:?}", imp.first_error);
+    let (base_txt, attr_txts, init0, init1, lam_count) = imp.value.unwrap();
+    assert_eq!(base_txt.as_deref(), Some("public Base"));
+    assert_eq!(attr_txts, vec!["[[maybe_unused]]".to_owned()]);
+    assert_eq!(init0.as_deref(), Some("Base(v)"));
+    assert_eq!(init1.as_deref(), Some("y(v)"));
+    assert!(lam_count >= 1, "imported lambda capture list should be carried");
 }
 
 /// WP-3693: a nonexistent or non-directory `FrontEndOptions::working_directory`

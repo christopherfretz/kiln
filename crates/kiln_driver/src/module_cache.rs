@@ -222,6 +222,9 @@ pub(crate) fn for_job(
     if a.decl_extents {
         config.push_str("decl-extents\n");
     }
+    if a.clause_extents {
+        config.push_str("clause-extents\n");
+    }
     // And one built with the written-reference table carries that
     // (spec/ast.md §18.10.2).
     if a.written_refs {
@@ -434,6 +437,7 @@ impl StdCache {
         // build records (spec/ast.md §19.6), keyed apart below.
         a.dump_decl_extents = false;
         a.dump_expr_extents = false;
+        a.dump_stmt_extents = false;
         a.dump_friend_forms = false;
         a.pp_record = false;
         a.dump_pp_record = false;

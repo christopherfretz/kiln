@@ -648,6 +648,8 @@ struct RecordData { redecl: Redecl, members: Members /*first, last*/,
 struct BaseSpec { ty: QualType /*as written*/, loc: Loc, is_virtual: bool,
                   access: Access /*as written; None if defaulted*/, pack_expansion: bool, ... }
 ```
+(For the exact written token/byte extents of base-specifiers, mem-initializers,
+and their `:` / `,` punctuation, see §27.)
 Cold data (only some decls have it) lives in `FxHashMap<DeclId, _>`
 maps: class features (spec/sema-class.md §8.1) — `ctor_inits` (a `ListId`
 of `CtorInit { target: u32, kind: CtorInitKind /*Base, VirtualBase, Field,
@@ -1396,7 +1398,9 @@ call again. Tests: `tests/conformance/expr.const/default-arg-immediate-per-use*.
   `rbracket`, the bits `explicit_params`, `explicit_result`, `mutable`,
   and `mangling: LambdaMangling { number, context }` (abi.md §8.9).
   Written by sema while the lambda is open (§2.4: the record is
-  completed at `}`), immutable after.
+  completed at `}`), immutable after. (For the exact written extents of the
+  `[` / `]` capture list, capture-default, explicit captures, and `,`s, see
+  §27.)
 - **Closure classes**: `RecordData.lambda: Option<LambdaId>` names the
   same record (`DeclArena::set_closure`); `DefinitionBits::LAMBDA` and
   `LAMBDA_CAPTURES` (a capture-default or a capture). Queries on `Ast`:
@@ -1545,7 +1549,9 @@ in a function template's pattern and instance),
 struct StmtNode { kind: StmtKind /*u8*/, /* 1 padding byte */ aux: u16, loc: Loc, a: u32, b: u32 }  // 16 bytes
 ```
 A statement has no flags byte: the former `flags: u8` had no reader or
-writer and was removed (WP-2026); per-kind bits live in `aux`.
+writer and was removed (WP-2026); per-kind bits live in `aux`. Written
+extents of statements (first token through last token, including the
+terminating `;`) are specified in §26 (WP-3702).
 
 | kind | payload / notes |
 |---|---|
@@ -1579,7 +1585,9 @@ DeclId, ListId>`. `AttrArena::has_kind(k)` (whether any node of kind
 `k` was ever pushed) is O(1), from a per-kind presence bitset set by
 `push`; `Ast::inherited_attr` answers `None` from it without walking the
 redeclaration chain (WP-1076). Unknown attributes are diagnosed and dropped (not
-stored). Annotations (P3394, `[[=e]]`, WP-481) are not stored as
+stored in `AttrArena`; when `-fkiln-clause-extents` is on, their written
+specifier and item extents and target are still recorded in
+`Ast::clause_extents` with `attr: None`, §27). Annotations (P3394, `[[=e]]`, WP-481) are not stored as
 attributes: an `AttrKind::ANNOTATION` node (`a` = the operand `ExprId`)
 lives only between the parser and sema, which moves each into the cold
 side table `Ast::annots` (`kiln_ast::annot`: `Annotation { decl, value:
@@ -6806,6 +6814,7 @@ the baseline, not this table, is the gate.
 | `ImplicitValueInitExpr`, `NoInitExpr`, `OpaqueValueExpr` | 861/861, 26/26, 117/117 | nothing written |
 | `InitListExpr` | 398/4357 | a list sema builds for an element or member with no initializer (at the enclosing `}`); a list a designator opens; M |
 | `ParenExpr` | 9412/11054 | M (the parentheses of a macro body, `#define F(x) (x)`) |
+| `PredefinedExpr` | 2/2 | M (a predefined function name expanded from a macro body) |
 | `PseudoObjectExpr` | 5/5 | the operations a defaulted comparison makes |
 | `UnaryOperator` | 1887/7590 | M; a range-`for`'s `++__begin` and `*__begin` |
 
@@ -7455,3 +7464,340 @@ code generation reading the facts gives the IR it gives deciding alone.
 Tests: `crates/kiln_ast/src/static_init.rs` (encoding round trip),
 `crates/kiln_driver/tests/static_init_facts.rs` (every kind, the IR the
 same with the option on and off).
+
+## 26. Written extents of statements (WP-3702)
+
+Every statement of a finished tree that stands for written source tokens has
+an exact written extent: the first token through the last token of the
+statement as written, **including the terminating `;`** where the grammar of
+the statement ends in `;`. The guarantee is the exact-or-`None` rule of
+§21.1: a `Some` is exact and never falls back to `StmtNode.loc`; a `None`
+means nothing is written (a compiler-synthesized or error-recovery node) or
+the written extent cannot be expressed as one file range (e.g. a part of a
+macro body).
+
+### 26.1 API and macro rule
+
+- **Tree view** (`kiln_ast::stmt_extent::StmtExtents`): built once over
+  `&Ast` (`StmtExtents::new(ast)` or `StmtExtents::from_exprs(ast, exprs)`
+  to share a `WrittenExtents`). `StmtExtents::get(s) -> Option<(Loc, Loc)>`
+  returns the token locations of the first and last written tokens of `s`;
+  either may lie in a macro expansion.
+- **Client view** (`kiln_parse::StmtExtents`): built over `(&Ast, &SourceManager, &Interner, LexOptions)`.
+  `written_extent(s) -> Option<(Loc, Loc)>` applies the one-file-range rule
+  of §21.1 (`kiln_lex::token_range_split`, rejecting scratch buffers), so a
+  `Some` always maps to one file range; `written_range(s) -> Option<(FileId, u32, u32)>`
+  returns that file and half-open byte range `[begin, end)`.
+
+### 26.2 Per-kind rules and terminating `;`
+
+All 26 `StmtKind`s of §6 are covered:
+
+- **Statements ending in `;`** (recorded end token is the terminating `;`):
+  - `ExprStmt`: first token is the inner expression's first token
+    (`WrittenExtents::get(e)?.0`), last token is the terminating `;`.
+  - `DeclStmt`: first token is the declaration's lead token (including
+    leading C++11/GNU attributes such as `[[maybe_unused]] int x = 1;`, and
+    the `decltype` of `for (decltype(s)::type i = 0; ...)`), last token is
+    the terminating `;` — covering simple declarations, `using`, namespace
+    aliases, `static_assert`, GNU `__label__`, and init-statements of `if`,
+    `switch`, `for`, and `template for`. Exception: a C++26 `consteval { ... }`
+    block is a `DeclStmt` whose grammar has no `;` and ends at its closing `}`.
+  - `NullStmt`: written `;` has `(loc, loc)` (its `;` is recorded in
+    `end_locs`). Error-recovery `NullStmt`s (e.g. dropped sub-statements)
+    and C++23 trailing-label synthetic `NullStmt`s record no `end_loc` and
+    return `None`.
+  - `ReturnStmt`, `CoreturnStmt` (written), `BreakStmt`, `ContinueStmt`,
+    `GotoStmt`, `IndirectGotoStmt`, `DoStmt` (`do ... while (e);`),
+    `GCCAsmStmt`, and `ContractAssertStmt` (`ContractKind::Assert`): first
+    token is `StmtNode.loc`, last token is the recorded terminating `;`.
+    `ContractAssertStmt` of kind `Pre`/`Post` (function-declarator contract
+    specifiers, not statements) returns `None`.
+  - Missing `;` under error recovery records no `end_loc` and returns `None`.
+- **Compound and enclosing statements** (end token derived from `rbrace` or
+  last sub-statement, zero extra storage):
+  - `CompoundStmt`: `lbrace` (`StmtNode.loc`) through `rbrace` (when
+    `lbrace != rbrace` and valid; synthesized `compound(&stmts, loc, loc)`
+    bodies are `None`).
+  - `IfStmt`: `if` through the `else` branch if present, else the `then`
+    branch (or the pattern's recorded end in an `if constexpr`
+    specialization whose trailing branch was discarded).
+  - `SwitchStmt`, `WhileStmt`, `ForStmt`: keyword through `body`.
+  - `CaseStmt`, `DefaultStmt`, `LabelStmt`: keyword or label name through
+    the sub-statement; for C++23 trailing labels before `}` (`L: }`,
+    `case 1: }`, `default: }`) whose sub-statement is a synthetic `NullStmt`,
+    the recorded `:` token is the end.
+  - `AttributedStmt`: attribute start through `sub_stmt`.
+  - `CXXTryStmt`: `try` through the last handler's `CXXCatchStmt`;
+    `CXXCatchStmt`: `catch` through its `catch_block`.
+- **Desugared and compiler-synthesized statements**:
+  - `CXXForRangeStmt`: `for` through `body` (its desugared `__range`,
+    `__begin`, `__end`, and loop variable live in `RangeForData` as
+    `DeclId`s, not `DeclStmt`s).
+  - `CXXExpansionStmt`: `template` through the pattern `body`; its
+    desugared `prelude` and synthesized `expansions` compounds are marked
+    unwritten and return `None`.
+  - `CoroutineBodyStmt` and all its synthesized slots (`promise_stmt`,
+    `on_exception`, `on_fallthrough`, `return_stmt`,
+    `return_on_alloc_failure`, `param_moves`) and any implicit `CoreturnStmt`
+    (`coreturn_is_implicit`) return `None`; the written body and written
+    `co_return` statements keep their extents.
+  - Defaulted (`= default;`) and implicit function bodies: all statements in
+    their synthesized bodies are marked unwritten and return `None`.
+- **Instantiated statements**: `Substituter::stmt` copies the pattern's
+  recorded `end_loc` onto rebuilt statements, and `Substituter::if_stmt`
+  records the pattern `IfStmt`'s end on an `if constexpr` specialization
+  whose trailing branch was discarded, so instantiated statements retain
+  their pattern's exact written extent (matching §21.2 for expressions).
+- **Difference from clang's `-ast-dump=json`**: clang includes `;` on
+  `DeclStmt` and `NullStmt`, but omits `;` on `ReturnStmt`, `CoreturnStmt`,
+  `BreakStmt`, `ContinueStmt`, `GotoStmt`, `IndirectGotoStmt`, `DoStmt`,
+  `GCCAsmStmt`, and expression-statements (which clang dumps as the bare
+  expression without an `ExprStmt` wrapper), and therefore also omits `;` on
+  enclosing statements (`IfStmt`, `SwitchStmt`, `CaseStmt`, `DefaultStmt`,
+  `WhileStmt`, `ForStmt`, `CXXForRangeStmt`, `LabelStmt`, `AttributedStmt`)
+  whose last sub-statement is one of those.
+
+### 26.3 Kinds that may be `None`
+
+The statement kinds for which stage 1 of `cargo xtask extents`
+(spec/harness.md "Expression extents") finds a `None`, gated by
+`tests/extents/baseline.txt` alongside §21.3's expression table (checked by
+`the_none_table_is_the_baselines_kinds`; **(M)** = part of a macro body, as
+in §21.3):
+
+| Kind | `None` | Reasons |
+|---|---|---|
+| `CaseStmt`, `GotoStmt`, `LabelStmt` | 134/671, 130/177, 68/140 | M |
+| `CompoundStmt` | 749/16966 | M; synthesized bodies of defaulted (`= default;`) and implicit functions |
+| `CoreturnStmt` | 23/41 | implicit `co_return;` (`on_fallthrough`) synthesized at coroutine fallthrough |
+| `CoroutineBodyStmt` | 26/26 | nothing written: compiler-synthesized coroutine body wrapper |
+| `DeclStmt` | 167/7598 | M; coroutine `promise_stmt` and `param_moves` |
+| `ExprStmt` | 1786/10325 | M; coroutine `on_exception`; statements in defaulted function bodies |
+| `ForStmt`, `IfStmt` | 9/431, 483/1582 | M; statements in defaulted special-member and defaulted comparison bodies |
+| `NullStmt` | 1/92 | C++23 trailing-label synthetic `NullStmt` (`L: }`, `case 1: }`, `default: }`) |
+| `ReturnStmt` | 562/11449 | M; coroutine `return_stmt`; statements in defaulted function bodies |
+
+### 26.4 Storage and carriage
+
+`StmtNode` stays 16 bytes (pinned by `stmt_node_stays_sixteen_bytes`). The
+end token of statements that need one is stored in a sparse, strictly
+ascending `StmtArena::end_locs: Vec<(StmtId, Loc)>` (8 bytes per entry,
+O(1) append in monotonic parse order, binary search on lookup; memory row
+`stmts.end_locs`). Compound and enclosing statements store no entry.
+
+- **Why stored rather than lexed**: `kiln_ast::stmt_extent::StmtExtents::get`
+  operates on `&Ast` alone (no `SourceManager`/`Lexer`), `DeclStmt` has no
+  derived end token when `-fkiln-decl-extents` is off, a `;` expanded from a
+  macro (`#define SEMI ; return 2 SEMI`) cannot be recovered by raw file
+  lexing, `GotoStmt` stores only its `LabelDecl` (located at `L:`, not the
+  `goto` site), and storing `;` on written `NullStmt` cleanly separates
+  written `;` from synthetic/error-recovery `NullStmt`s.
+- **Snapshots and modules**: PCH snapshots carry `stmts.end_locs`
+  (`FORMAT_VERSION` 194, checked for strictly ascending in-bounds ids in
+  `StmtArena::check_restored`). Module image layout (`IMAGE_VERSION` 106) is
+  unchanged.
+- **Cost**: on `#include <bits/stdc++.h>` (`-std=c++23 -fsyntax-only
+  -fkiln-memory-report`), `stmts.end_locs` holds 40,563 entries = 324,504 B
+  live (524,288 B reserved), +0.76% of the 42.67 MB total live heap;
+  `stmts.nodes` is unchanged at 72,415 nodes / 1,158,640 B.
+
+### 26.5 Dump and tests
+
+- **`-fkiln-dump-stmt-extents`** (with `-fsyntax-only`): prints one line
+  per statement of every written body (`kiln_ast::dump::written_stmts`,
+  mirroring `written_exprs` without eliding `ExprStmt` and walking only the
+  pattern parts of expanded `CXXExpansionStmt`s), in the same four-field
+  tab-separated format as `-fkiln-dump-expr-extents` (§21.4).
+- **Tests**: `crates/kiln_parse/tests/stmt_extents.rs` (all 26 `StmtKind`s,
+  terminating `;`, `consteval { ... }`, C++23 trailing labels, C++26
+  expansion and contract statements, coroutines, macro statements,
+  instantiated templates including `if constexpr`, error recovery, defaulted
+  bodies, and `for (decltype(...)::type ...)`) and `cargo xtask extents`
+  (stage 1 in `ci`, comparing both expressions and statements across
+  `tests/conformance` with 0 mismatches).
+
+
+## 27. Written extents of clauses (WP-3703)
+
+For tooling clients (requested by a tooling client), kiln provides exact
+written extents for the five list/clause constructs that sit between
+declarations (§19), expressions (§21), and statements (§26), together with
+their list punctuation (`:`, `,`, `<`, `>`, `[`, `]`):
+
+1. **Mem-initializer lists** (`:` and each mem-initializer + `,`).
+2. **Base-specifier lists** (`:` and each base-specifier + `,`).
+3. **Template argument lists** (`<`, each written template argument + `,`,
+   and `>`, including split `>>`).
+4. **Lambda capture lists** (`[`, capture-default + `,`, each explicitly
+   written capture + `,`, and `]`).
+5. **Attribute specifiers** (`[[...]]`, `__attribute__((...))`,
+   `__declspec(...)`, `alignas(...)`), each attribute inside them + `,`, and
+   what each specifier appertains to — including attributes sema drops.
+
+A `catch` handler's written extent (`catch (...) { ... }`) is already covered
+by `StmtExtents` (§26) and is not duplicated here.
+
+### 27.1 Client view and guarantee
+
+`kiln_parse::clause_extent::ClauseExtents::new(&ast, &sm, &interner, lex_opts)`
+reads `Ast::clause_extents` (`kiln_ast::clause_extents::ClauseExtents`) and
+maps every `(first, last)` token-location pair (and every punctuation token)
+to a one-file half-open byte range `(FileId, u32, u32)` using
+`kiln_lex::token_range_split` (§21.1, spec/lex.md "Token ranges").
+
+- **Exact or `None`**: every query returns `Some` only when `first` and `last`
+  are valid and map to one non-scratch file range; otherwise `None` (never a
+  single-`loc` fallback).
+- **Macro rule**: a list or element wholly inside one macro expansion maps to
+  the invocation span (`CALL`); an element whose arguments come from a macro
+  argument maps through the caller; a `,` supplied by a macro carries that
+  macro expansion's location; tokens spanning incompatible macro boundaries
+  return `None`.
+- **Opt-in, zero cost when off**: enabled by `ParseOptions::clause_extents`,
+  `FrontEndOptions::clause_extents`, or `-fkiln-clause-extents` (default
+  `false`). When off, every parser/sema recording site is a single branch on
+  `ClauseExtents::is_on()` with zero allocation and zero bytes in core AST
+  nodes (`StmtNode` 16 B, `AttrNode` 16 B, `ExprNode` 20 B, `CtorInit` 16 B,
+  `BaseSpec` 12 B — pinned by `clause_extents::tests::core_ast_nodes_do_not_grow`).
+
+### 27.2 The five clause kinds
+
+1. **Mem-initializer lists** (`MemInitListExtent`, `MemInitItemExtent`):
+   - Keyed by constructor `DeclId` (following `definition` and
+     `instantiated_from`) and `CtorInit::written_index` (or written order
+     index in `PatternMemInits`).
+   - `mem_init_colon_range(ctor)` gives `:`; `mem_init_range(ctor, idx)` /
+     `mem_init_for_range(ctor, ci)` gives the full written initializer from
+     its first token (nested-name-specifier, `typename`, `decltype`, splice,
+     or identifier) through `)`, `}`, or pack `...`;
+     `mem_init_comma_range(ctor, idx)` gives the following `,` (`None` for
+     the last item).
+   - Delegating constructors are recorded as written item 0; implicit
+     `CtorInit`s (`!ci.is_written()`) return `None`.
+   - Instantiated constructors keep their pattern's extents; when a pack
+     mem-initializer (`Bs(args)...`) expands to `!= 1` items, an instantiated
+     `MemInitListExtent` maps each expanded `written_index` back to its
+     pattern item.
+
+2. **Base-specifier lists** (`BaseClauseExtent`, `BaseItemExtent`):
+   - Keyed by class definition `DeclId` (following `definition` and
+     `instantiated_from`) and base-specifier index (`BaseSpec` order).
+   - `base_colon_range(class)` gives `:`; `base_range(class, idx)` covers
+     from the first token of the base-specifier (attributes, `virtual`,
+     access specifier in either order, or base type) through the type's last
+     token or pack `...`; `base_comma_range(class, idx)` gives the following
+     `,` (`None` for the last base).
+   - Instantiated classes keep their pattern's extents; when a pack base
+     (`Bs...`) expands to `!= 1` bases, an instantiated `BaseClauseExtent`
+     maps each expanded base index back to its pattern item.
+
+3. **Template argument lists** (`TemplateArgListExtent`,
+   `TemplateArgItemExtent`, `TemplateArgListId`):
+   - Every `< ... >` parsed by `parse_template_arg_list_in` records
+     `name_loc` (the token immediately preceding `<`), `langle`, `rangle`, and
+     every written argument (`first`, `last`, `comma`; default arguments are
+     omitted so out-of-range indices return `None`).
+   - **Split `>>`**: `Parser::split_greater` records both halves of a split
+     `>>` in `Ast::split_greaters`; `token_range_split` gives the inner `>`
+     and outer `>` separate 1-byte `">"` ranges and ends the inner argument
+     at the first `>`.
+   - **Keys**:
+     - `template_args_at_langle(langle)` — exact `<` token location.
+     - `template_args_at_name(name_loc)` — matches `WrittenRef::span.lo` for
+       the template-id's template name.
+     - `template_args_of_expr(e)` — expressions with explicit template
+       arguments (`DeclRefExpr`, `MemberExpr`, `UnresolvedLookupExpr`,
+       `CXXDependentScopeMemberExpr`, `DependentScopeDeclRefExpr`,
+       `ConceptSpecializationExpr`), including rebuilt expressions in template
+       instantiations (via their recorded closing `>` `end_loc`, §21.4).
+     - `template_args_of_decl(d)` — explicit and partial specializations and
+       explicit instantiations of class, variable, and function templates
+       (following `definition`, `first`, and `instantiated_from`).
+     - `template_arg_list_ids()` — all recorded lists in parse order.
+   - **Positions without a dedicated semantic key yet**: template-ids inside
+     non-declaration type positions (`TypeLoc`s, e.g. `Box<int> x;`,
+     `using A = Box<int>;`, base-specifiers, `sizeof(Box<int>)`) and concept
+     type-constraints (`template<C<int> T>`, `C<int> auto x`) have no
+     per-occurrence type-loc id in kiln's AST; clients reach them by
+     `template_args_at_name(wref.span.lo)` (from `WrittenRefs`, §18),
+     `template_args_at_langle`, or `template_arg_list_ids()`.
+
+4. **Lambda capture lists** (`LambdaCaptureListExtent`,
+   `LambdaCaptureItemExtent`):
+   - Keyed by `LambdaId` and written capture index.
+   - `lambda_lbracket_range`, `lambda_rbracket_range`, `lambda_default_range`,
+     `lambda_default_comma_range`, `lambda_capture_range`, and
+     `lambda_capture_comma_range` cover `[`, `]`, `=`/`&` + its `,`, and each
+     explicitly written capture (`x`, `&x`, `this`, `*this`, `y = 1`,
+     `&y = e`, `...xs`, `&...ys = e`) + its `,`.
+   - Implicit captures have no entry (`lambda_capture_range` returns `None`).
+   - Instantiated lambdas record an instantiated `LambdaCaptureListExtent`
+     preserving the pattern's `[`, `]`, default, and per-capture pattern
+     extents (including expanded pack captures `xs...` / `...ys = xs`).
+
+5. **Attributes** (`AttrSpecifierExtent`, `AttrItemExtent`, `AttrSpecId`,
+   `AttrSpecifierSyntax`, `AttrTarget`):
+   - Records every parsed attribute-specifier (`Cxx11` `[[...]]`, `Gnu`
+     `__attribute__((...))`, `Declspec` `__declspec(...)`, `Alignas`
+     `alignas(...)`/`_Alignas(...)`), its whole extent (`first..last`), every
+     written attribute item (`first` from scope if scoped or name/keyword to
+     `last` through arguments/`...`, plus `,` inside the specifier), the kept
+     `Option<AttrId>` (`None` when sema dropped the attribute, e.g. unknown or
+     ignored attributes or P3394 annotations), and `target: AttrTarget`:
+     - `AttrTarget::Decl(DeclId)` — declarations (leading, tag-key,
+       class/enum trailing, declarator-id, trailing GNU, parameters,
+       enumerators, namespaces, aliases, lambda call operators, and block
+       `DeclStmt` entities).
+     - `AttrTarget::Stmt(StmtId)` — statements (`AttributedStmt`, `LabelStmt`,
+       `GCCAsmStmt`, and statements carrying dropped/unknown attributes).
+     - `AttrTarget::Base(DeclId, u32)` — base-specifiers.
+     - `AttrTarget::DeclaratorPart { decl, at }` — attributes on `*`, `&`,
+       `&&`, member-pointer `*`, array `[...]`, and function `(...)` chunks,
+       with `decl: Some(d)` when the declarator declares `d` (`None` in an
+       abstract type-id).
+     - `AttrTarget::Type(Loc)` / `AttrTarget::Unknown` — type-position or
+       unbound/prohibited specifiers.
+   - Queries: `attr_specifier_ids`, `attr_specifier_syntax`,
+     `attr_specifier_target`, `attr_specifier_range`, `attr_item_count`,
+     `attr_item_range`, `attr_item_comma_range`, `attr_item_id`, `attr_of_id`,
+     `attr_specifiers_of_decl` (includes `DeclaratorPart`s belonging to `d`
+     and follows `instantiated_from`), `attr_specifiers_of_stmt`,
+     `attr_specifiers_of_base`.
+
+### 27.3 Why punctuation is stored rather than lexed
+
+Punctuation tokens (`:`, `,`, `<`, `>`, `[`, `]`) are stored as raw `Loc`s in
+the opt-in table rather than re-lexed at view time because:
+1. A `,`, `:`, `<`, `>`, `[`, or `]` expanded from a macro cannot be
+   reconstructed by lexing the spelling file around the surrounding items.
+2. Unknown/dropped attributes and empty/trailing commas inside `[[...]]` /
+   `__attribute__((...))` have no `AttrNode` in `AttrArena`, so the parser
+   must record them at parse time.
+3. Recording raw `Loc`s directly in `Ast::clause_extents` keeps the cost
+   strictly zero when off (vital for `bench/frontend/nested-template-ids.cpp`,
+   which parses 256,000 nested `W<...>` template-ids in 0.74 MB).
+
+### 27.4 Storage, carriage, and cost
+
+- **PCH snapshots**: carried in `Ast::clause_extents` (`FORMAT_VERSION` 195,
+  validated in `ClauseExtents::check_restored`). `-fkiln-clause-extents` is
+  part of the PCH identity.
+- **Module images**: carried in `bmi_image::clauses` (`IMAGE_VERSION` 107;
+  five zero counts when built with `clause_extents` off). `-fkiln-clause-extents`
+  keys the module cache separately.
+- **Memory**:
+  - Default (off): **+0.00%** on `bench/frontend/nested-template-ids`
+    (0.74 MB accounted) and 0 bytes in `Ast::clause_extents` (`mem_row()`
+    returns `None`).
+  - On (`-fkiln-clause-extents`) on `#include <bits/stdc++.h>`
+    (`-std=c++23 -fsyntax-only -fkiln-memory-report`): `clause_extents` holds
+    32,019 entries = 1,631,140 B live (1,934,212 B reserved), +3.78% of the
+    43.10 MB baseline live heap.
+- **Tests**: `crates/kiln_parse/tests/clause_extents.rs` (all five kinds,
+  templates and pack expansions, split `>>`, unknown/dropped attributes,
+  macro clauses, specialization keys, and `clang++-19` removal checks for all
+  five list kinds), `crates/kiln_driver/src/snap_tests.rs`
+  (`snapshot_round_trip_clause_extents`), and
+  `crates/kiln_driver/tests/front_end.rs`
+  (`clause_extents_option_and_module_image`).

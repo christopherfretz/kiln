@@ -41,6 +41,8 @@ pub struct LambdaCaptureSpec {
     /// the `-Wunused-lambda-capture` fix-it); `Loc::INVALID` when rebuilt
     /// by template instantiation.
     pub end: Loc,
+    /// The `,` immediately after this capture, or `Loc::INVALID` (WP-3703).
+    pub comma: Loc,
     /// The `...` of a pack capture.
     pub ellipsis: Option<Loc>,
     /// The initializer of an init-capture, with its syntax as for a
@@ -64,6 +66,8 @@ pub struct LambdaIntroducer {
     pub default: CaptureDefault,
     /// Where the *capture-default* is written.
     pub default_loc: Loc,
+    /// The `,` immediately after the *capture-default*, or `Loc::INVALID` (WP-3703).
+    pub default_comma: Loc,
     /// The explicit captures, in order.
     pub captures: Vec<LambdaCaptureSpec>,
 }

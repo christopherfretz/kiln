@@ -247,6 +247,59 @@ pub fn written_exprs(ast: &Ast) -> Vec<ExprId> {
     out
 }
 
+/// Every statement node of the written bodies of `ast`, each once, in the
+/// dump's order (spec/ast.md §26, WP-3702): mirrors [`written_exprs`], walking
+/// written declarations (skipping implicit declarations and non-explicit
+/// specializations) and walking only the pattern parts of expanded
+/// `CXXExpansionStmt`s (not their desugared `prelude` / `expansions`).
+pub fn written_stmts(ast: &Ast) -> Vec<StmtId> {
+    let opts = DumpOptions { all_files: true, ..DumpOptions::default() };
+    let mut d = Dumper::new(ast, &opts, io::sink());
+    d.keep_expr_stmts = true;
+    let mut out = Vec::new();
+    let mut seen_stmts = kiln_source::fx::FxHashSet::default();
+    let mut seen_decls = kiln_source::fx::FxHashSet::default();
+    let mut stack = vec![Node::Decl(ast.tu)];
+    let mut kids = Vec::new();
+    while let Some(node) = stack.pop() {
+        match node {
+            Node::Decl(x) => {
+                let made = ast
+                    .spec_info(x)
+                    .is_some_and(|(_, i)| !matches!(i.kind, SpecKind::ExplicitSpecialization));
+                let implicit = x != ast.tu && ast.decls.get(x).has(DeclFlags::IMPLICIT);
+                if made || implicit || !seen_decls.insert(x) {
+                    continue;
+                }
+            }
+            Node::SpecRef(_) => continue,
+            Node::Stmt(s) => {
+                if !seen_stmts.insert(s) {
+                    continue;
+                }
+                out.push(s);
+                if ast.stmts.get(s).kind() == StmtKind::CXXExpansionStmt
+                    && ast.stmts.expansion_expanded(s)
+                {
+                    let x = *ast.stmts.expansion_data(s);
+                    let mut parts: Vec<Node> = x.init.map(Node::Stmt).into_iter().collect();
+                    parts.push(Node::Decl(x.decl));
+                    parts.extend(ast.lists.iter::<ExprId>(x.exprs).map(Node::Expr));
+                    parts.extend(x.range_init.map(Node::Expr));
+                    parts.push(Node::Stmt(x.body));
+                    stack.extend(parts.into_iter().rev());
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        kids.clear();
+        d.children(node, &mut kids);
+        stack.extend(kids.iter().rev().map(|&(k, _)| k));
+    }
+    out
+}
+
 /// A printed node.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Node {
@@ -336,6 +389,9 @@ struct Dumper<'a, W> {
     /// invocation under one shows its value at the outermost
     /// ([`Ast::default_use_immediate_value`], CWG 2631).
     uses: Vec<(usize, ExprId)>,
+    /// Keep `StmtKind::ExprStmt` as `Node::Stmt` instead of eliding it to its
+    /// expression (used only by [`written_stmts`]).
+    keep_expr_stmts: bool,
 }
 
 /// The deepest line printed; deeper children are cut (a backstop against
@@ -368,6 +424,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             kids: Vec::new(),
             path: Vec::new(),
             uses: Vec::new(),
+            keep_expr_stmts: false,
         }
     }
 
@@ -687,9 +744,10 @@ impl<'a, W: io::Write> Dumper<'a, W> {
         self.ast.default_use_immediate_value(u, c)
     }
 
-    /// The node printed for statement `s` (`ExprStmt` is elided).
+    /// The node printed for statement `s` (`ExprStmt` is elided unless
+    /// `keep_expr_stmts`).
     fn stmt_node(&self, s: StmtId) -> Node {
-        if self.ast.stmts.get(s).kind() == StmtKind::ExprStmt {
+        if !self.keep_expr_stmts && self.ast.stmts.get(s).kind() == StmtKind::ExprStmt {
             Node::Expr(self.ast.stmts.expr_stmt_expr(s))
         } else {
             Node::Stmt(s)

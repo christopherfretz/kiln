@@ -10,6 +10,7 @@ mod asm;
 mod attr;
 mod attr_pragma;
 mod class;
+pub mod clause_extent;
 mod consteval_block;
 mod contracts;
 mod decl;
@@ -26,6 +27,7 @@ mod parser;
 mod pragma;
 mod reflect;
 mod stmt;
+mod stmt_extents;
 mod templ;
 mod tentative;
 pub mod token_table;
@@ -56,6 +58,7 @@ pub use kiln_sema::session::{
 };
 pub use kiln_sema::{HostCalls, HostError, HostOut};
 pub use parser::{PExpr, Parser};
+pub use stmt_extents::StmtExtents;
 pub use tentative::TypeIdContext;
 pub use token_table::{TokenRow, TokenTable};
 pub use tokens::{Event, LoopHintInfo, TokenSource};
@@ -161,6 +164,9 @@ pub struct ParseOptions {
     /// Record the declaration-extent table (`-fkiln-decl-extents`,
     /// `-fkiln-dump-decl-extents`; spec/ast.md §19): off by default.
     pub decl_extents: bool,
+    /// Record the clause-extent table (`-fkiln-clause-extents`; spec/ast.md
+    /// §27, WP-3703): off by default.
+    pub clause_extents: bool,
     /// Record the token table ([`ParsedTu::token_table`], spec/parse.md
     /// §2.6): every token the preprocessor delivers. Off by default; no
     /// command-line flag (`FrontEndOptions::token_table` sets it).
@@ -262,6 +268,7 @@ impl Default for ParseOptions {
             fn_names: false,
             fn_names_verify: false,
             decl_extents: false,
+            clause_extents: false,
             token_table: false,
             cfg_stats: false,
             cfg_max_elems: kiln_sema::cfg::DEFAULT_MAX_ELEMS,
@@ -487,6 +494,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.ast.fn_names.set_on(opts.fn_names);
     s.ast.fn_names.set_verify(opts.fn_names_verify);
     s.ast.decl_extents.set_on(opts.decl_extents);
+    s.ast.clause_extents.set_on(opts.clause_extents);
     s.cfg_stats = opts.cfg_stats;
     s.cfg_max_elems = opts.cfg_max_elems;
     s.permissive = opts.permissive;
@@ -815,6 +823,8 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.ast.fn_names.set_verify(opts.fn_names_verify);
     // The consumer records from its own options (spec/ast.md §19.6).
     p.s.ast.decl_extents.set_on(opts.decl_extents);
+    // The consumer records from its own options (spec/ast.md §27.4).
+    p.s.ast.clause_extents.set_on(opts.clause_extents);
     if opts.header_unit {
         p.main_header_unit();
     }

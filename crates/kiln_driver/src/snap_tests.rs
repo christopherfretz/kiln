@@ -137,6 +137,7 @@ fn table_sizes(ast: &Ast) -> Vec<(&'static str, usize)> {
         ("modules", b(&ast.modules).len()),
         ("contract_sites", b(&ast.contract_sites).len()),
         ("decl_extents", b(&ast.decl_extents).len()),
+        ("clause_extents", b(&ast.clause_extents).len()),
     ];
     v.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
     v
@@ -186,6 +187,36 @@ fn check_round_trip(case: &str, orig: &mut Ast, sm: &SourceManager, main: Option
         orig.decl_extents.dump(orig, sm, main),
         restored.decl_extents.dump(&restored, sm, main),
         "{case}: extent dump"
+    );
+    assert_eq!(
+        orig.clause_extents.is_on(),
+        restored.clause_extents.is_on(),
+        "{case}: clause_extents on"
+    );
+    assert_eq!(
+        orig.clause_extents.mem_init_entries(),
+        restored.clause_extents.mem_init_entries(),
+        "{case}: clause mem_inits"
+    );
+    assert_eq!(
+        orig.clause_extents.base_entries(),
+        restored.clause_extents.base_entries(),
+        "{case}: clause bases"
+    );
+    assert_eq!(
+        orig.clause_extents.template_arg_lists(),
+        restored.clause_extents.template_arg_lists(),
+        "{case}: clause targs"
+    );
+    assert_eq!(
+        orig.clause_extents.lambda_entries(),
+        restored.clause_extents.lambda_entries(),
+        "{case}: clause lambdas"
+    );
+    assert_eq!(
+        orig.clause_extents.attr_specifiers(),
+        restored.clause_extents.attr_specifiers(),
+        "{case}: clause attrs"
     );
     // The resolved `offsetof` designators (WP-2360), which the dump
     // does not show.
@@ -317,6 +348,25 @@ fn snapshot_round_trip_decl_extents() {
     let flags = ["-std=c++26", "-fkiln-decl-extents"];
     run_case("extents", &flags, text);
     run_case("extents-mid", &flags, &header_set("mid"));
+}
+
+/// Clause extents (spec/ast.md §27, WP-3703) survive a PCH snapshot round trip.
+#[test]
+fn snapshot_round_trip_clause_extents() {
+    let text = "struct A { int x; A(int v) : x(v) {} };\n\
+                struct [[maybe_unused]] B : virtual public A {\n\
+                    int y;\n\
+                    B(int v) : A(v), y(v + 1) {}\n\
+                };\n\
+                template<class T, int N = 1> struct Box { T v; };\n\
+                template<class T> struct Box<T*, 2> { T *p; };\n\
+                Box<Box<int>> bb;\n\
+                inline int run(int x) {\n\
+                    auto f = [=, y = x + 1]() { return x + y; };\n\
+                    [[likely]] return f();\n\
+                }\n";
+    let flags = ["-std=c++26", "-fkiln-clause-extents"];
+    run_case("clause-extents", &flags, text);
 }
 
 /// The resolved designators of `__builtin_offsetof` (WP-2360) survive

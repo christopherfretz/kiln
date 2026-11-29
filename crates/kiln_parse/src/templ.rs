@@ -1340,21 +1340,33 @@ impl Parser<'_, '_> {
         if !self.stack_ok() {
             return None;
         }
+        let record_clauses = self.s.ast.clause_extents.is_on();
+        let tmpl_name_loc = if record_clauses { self.prev_lo() } else { Loc::INVALID };
         let end = self.skip_template_args(self.pos());
         let l = self.bump().span.lo;
         let mut args = Vec::new();
         let mut locs = Vec::new();
+        let mut clause_items = Vec::new();
         let mut ok = true;
         if !self.at_greater() {
             loop {
-                locs.push(self.loc());
+                let item_first = self.loc();
+                locs.push(item_first);
                 let bare = self.at_bare_var_or_concept_arg();
                 let name_loc = self.template_arg_name_loc();
                 let Some(a) = self.parse_template_argument() else {
                     ok = false;
                     break;
                 };
+                let item_last = self.prev_lo();
                 args.push(a);
+                if record_clauses {
+                    clause_items.push(kiln_ast::clause_extents::TemplateArgItemExtent {
+                        first: item_first,
+                        last: item_last,
+                        comma: Loc::INVALID,
+                    });
+                }
                 // A template name argument is located at its name, after
                 // any qualifier (clang's `TemplateArgumentLoc::getLocation`).
                 if let (ArgView::Template(_), Some(n), Some(at)) =
@@ -1374,13 +1386,19 @@ impl Parser<'_, '_> {
                     }
                     break;
                 }
-                if self.eat(Punct::Comma).is_none() {
+                let Some(comma) = self.eat(Punct::Comma) else {
                     break;
+                };
+                if record_clauses && let Some(last) = clause_items.last_mut() {
+                    last.comma = comma;
                 }
             }
         }
         if ok && self.at_greater() {
             let r = self.close_angle_list();
+            if record_clauses {
+                self.s.ast.clause_extents.record_template_args(tmpl_name_loc, l, r, clause_items);
+            }
             self.s.set_template_arg_locs(locs, r);
             return Some((args, l, r));
         }
