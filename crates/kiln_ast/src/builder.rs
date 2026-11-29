@@ -197,8 +197,14 @@ impl<'a> AstBuilder<'a> {
         if self.ast.decls.member_list(lexical).is_some() {
             self.ast.decls.append_member(lexical, d);
         }
-        let adl_only = h.misc.friend() == FriendKind::Undeclared;
-        self.register_name(h.ctx, h.name, d, prev, h.misc.name_independent(), adl_only);
+        // [class.friend]/7, [namespace.memdef]/3: a friend redeclaring an
+        // already-visible declaration, or any qualified friend (matched or
+        // failed), neither replaces the existing lookup entry nor introduces
+        // one into the qualified scope (WP-3709, WP-3752).
+        if h.misc.friend() != FriendKind::Declared {
+            let adl_only = h.misc.friend() == FriendKind::Undeclared;
+            self.register_name(h.ctx, h.name, d, prev, h.misc.name_independent(), adl_only);
+        }
         d
     }
 
@@ -491,9 +497,15 @@ impl<'a> AstBuilder<'a> {
         }
     }
 
-    /// The latest declaration of `prev`'s entity (what lookup holds).
+    /// The latest declaration of `prev`'s entity registered in lookup (a
+    /// `FriendKind::Declared` friend is never entered in lookup).
     fn latest_of(&self, prev: Option<DeclId>) -> Option<DeclId> {
-        prev.map(|p| self.ast.latest(p))
+        let mut cur = self.ast.latest(prev?);
+        while self.ast.decls.get(cur).misc().friend() == FriendKind::Declared {
+            let Some(p) = self.ast.prev(cur) else { break };
+            cur = p;
+        }
+        Some(cur)
     }
 
     /// A namespace definition `namespace N { }` ([namespace.def]); `prev`

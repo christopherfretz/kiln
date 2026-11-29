@@ -1796,7 +1796,19 @@ impl AstBuilder<'_> {
         // is dependent only inside an outer template.
         let depth = self.ast.templates.dependent_depth;
         self.ast.templates.dependent_depth = depth.saturating_sub(1);
-        let d2 = self.add(h, kind, None, Payload::None(i), prev);
+        let replaces = prev.and_then(|_| {
+            let mut cur = self.ast.prev(pattern);
+            while let Some(p) = cur {
+                if self.ast.decls.get(p).misc().friend() != FriendKind::Declared
+                    && let Some(t) = self.ast.described_template(p)
+                {
+                    return Some(t);
+                }
+                cur = self.ast.prev(p);
+            }
+            prev
+        });
+        let d2 = self.add(h, kind, None, Payload::None(i), replaces);
         self.ast.templates.dependent_depth = depth;
         debug_assert_eq!(d, d2);
         let linked = self.ast.decls.set_templ(pattern, TemplLink::new(TemplLinkKind::Pattern, i));
@@ -2609,7 +2621,8 @@ impl AstBuilder<'_> {
 
     /// `T(args)` / `T{args}` with a dependent `T` or a type-dependent
     /// argument ([expr.type.conv]): `CXXUnresolvedConstructExpr`; `list`
-    /// for the braced form. It is type-dependent only when `T` is
+    /// for the braced form, `open` is the opening `(` or `{`, `rparen`
+    /// is the closing `)` or `}`. It is type-dependent only when `T` is
     /// ([temp.dep.expr]/3: `int(t)` has type `int`); a type-dependent
     /// argument makes it value-dependent (clang `computeDependence`).
     pub fn unresolved_construct(
@@ -2618,6 +2631,7 @@ impl AstBuilder<'_> {
         args: &[ExprId],
         list: bool,
         loc: Loc,
+        open: Loc,
         rparen: Loc,
     ) -> ExprId {
         // [temp.dep.expr]/3: with a placeholder for a deduced type
@@ -2661,6 +2675,9 @@ impl AstBuilder<'_> {
         );
         if node_ty != ty {
             let _ = self.ast.exprs.cold.cast_written.insert(e, ty);
+        }
+        if open.is_valid() {
+            let _ = self.ast.exprs.cold.trait_rhs_loc.insert(e, open);
         }
         let _ = self.ast.exprs.cold.end_loc.insert(e, rparen);
         e

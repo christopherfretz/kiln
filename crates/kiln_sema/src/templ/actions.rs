@@ -2289,7 +2289,7 @@ impl Sema<'_, '_> {
     ) -> ExprId {
         use kiln_ast::expr::{CastKind, ExprFlags, ValueCategory};
         if style == crate::expr::CastStyle::Functional {
-            return self.builder().unresolved_construct(ty, &[e], false, loc, rparen);
+            return self.builder().unresolved_construct(ty, &[e], false, loc, Loc::INVALID, rparen);
         }
         // Through sugar: `static_cast<result_type>(b)` with a member
         // `typedef X<R>& result_type;` is an lvalue (libstdc++ future:751).

@@ -1658,6 +1658,50 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   initializers) remain unchanged. Codegen's prepass drops its coarse
   `involves_float` skip and now folds exact FP operations under constrained
   scopes as clang does.
+- Explicit specializations and explicit instantiations of members of class
+  template specializations after a friend declaration names the member
+  (`[temp.expl.spec]/1`, `[temp.explicit]/3`, `[class.friend]/7`,
+  spec/sema-class.md §2.4, WP-3709), and failed qualified friend declarations
+  left in lookup (`[class.friend]/4`, WP-3752): `AstBuilder::add` no longer
+  registers `FriendKind::Declared` declarations (qualified friends, whether
+  matched or failed, and unqualified friends redeclaring an already-visible
+  declaration) in the target scope's lookup table, while `AstBuilder::latest_of`,
+  `AstBuilder::template_decl`, `Ast::contract_first`, `Sema::visible_to_ordinary`,
+  `Sema::member_of_spec_candidate`, `Sema::most_constrained_member_match`, and
+  `Sema::act_on_explicit_{member,function}_inst` keep the member's
+  `MemberSpecInfo` and non-friend redeclaration notes intact. Requested by a
+  tooling client; PCH `FORMAT_VERSION` and BMI `IMAGE_VERSION` unchanged.
+- Dependent CTAD placeholders (`TypeView::DeducedTemplateSpecialization` with
+  `deduced: Some(QualType::DEPENDENT)`, requested by a tooling client,
+  spec/types.md §5.3, WP-3710): `TypeContext::dtst_node` now canonicalizes a
+  dependent CTAD placeholder to the canonical `DeducedTemplateSpecialization`
+  of `canonical_template_name(name)` (with `DEPENDENT` / `INSTANTIATION_DEPENDENT`
+  flags and no `UNDEDUCED`, matching clang's
+  `ASTContext::getDeducedTemplateSpecializationType` and
+  `DeducedType::isDeduced`) instead of collapsing every template's dependent
+  CTAD placeholder to the single generic `QualType::DEPENDENT` node, while
+  non-dependent deductions still canonicalize to their deduced type.
+  `TypeContext::desugar_once` and type printing now stop at dependent CTAD
+  placeholders (printing the template name instead of `<dependent type>`),
+  `Sema::build_decl_ref` gives CTAD non-type template parameter references
+  (`template<C V>`) their dependent DTST, `Mangler::ty` handles dependent and
+  undeduced DTSTs directly without duplicate substitutions or pattern
+  `abi_tag`s (fixing `new A(t)` substitution numbering and `abi_tag` mangling
+  against clang), and `profile_expr` drops the redundant `ctad_word`
+  workaround. No PCH `FORMAT_VERSION` or BMI `IMAGE_VERSION` bump.
+- Dependent functional and braced constructions (`CXXUnresolvedConstructExpr`:
+  `T(a, b)`, `T(a)`, `T()`, `T{a, b}`, pack expansions `T(as...)`, dependent
+  arguments `A(u, b)`, CTAD aggregates, and nested templates; spec/ast.md §5.3,
+  §21.2, WP-3724) now record their opening `(` or `{` in the existing
+  `ColdExprData::trait_rhs_loc` side table
+  (`ExprArena::unresolved_construct_open_loc`) and thread it through
+  substitution (`Sema::act_on_paren_list_cast`, `act_on_value_init_cast`,
+  `keep_unresolved_construct_open`). Instantiated multi-argument parenthesized
+  aggregate `CXXParenListInitExpr` nodes now record `(` in
+  `templates.expr_begin` so `WrittenExtents` / `ExprExtents` yield `(a, b)`
+  instead of `None`, matching direct `A(a, b)` and clang 19/22, and survive PCH
+  snapshots and C++20 module declaration images (`COLD_RHS`) with no format
+  version bump.
 - `UnresolvedLookupExpr` using-shadows stored in `templates.unresolved_found`
   (spec/ast.md §8.8) are now read as fallback alongside `ovl.ule_found` in
   `Sema::note_pattern_found`, `Sema::written_var_template`,
