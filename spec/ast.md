@@ -2769,7 +2769,7 @@ field `Ast::written_refs`. Built in stages:
 |---|---|---|
 | `range` | `Span` (8) | the name as written: `lo` the start of its first token, `hi` the end of its last token, as kiln token locations (macro provenance intact, §18.5). The name only: `a::b::f` is three entries. An operator-function-id (`operator==`, `operator""_x`, `operator new[]`) is one entry over all its tokens; a destructor name `~T` has the range of `T`; an operator use is its operator token (`[` or `(` of a subscript or call, the closing token in the leads, §18.11.2) and a ud-suffix the suffix within its literal token (§18.13) |
 | `entity` | `Option<DeclId>` (4) | the declaration the name denotes after resolution: for an overloaded name, the function overload resolution selected (a function template specialization when it selected one); through a using-shadow, the underlying declaration. `None` for a dependent name in a template pattern and for a name whose resolution failed (flags tell which) |
-| `found` | `Option<DeclId>` (4) | what lookup found when it differs from `entity`: the using-shadow (`found_decl` of the reference), or the function or variable template whose specialization `entity` is |
+| `found` | `Option<DeclId>` (4) | what lookup found when it differs from `entity`: the using-shadow (`found_decl` of the reference), or the function or variable template whose specialization `entity` is. Member accesses found through a member using-declaration record the using-shadow in `found` across every form (WP-3731): implicit `this` (`m`, `g()`, `mt<int>()`), explicit `this->m`, `o.m` / `p->m` / `(&o)->m`, qualified `D::m` / `o.D::m` / `p->D::m`, pointer-to-member `&D::m` / `&D::g` / `&D::h` / `&D::mt<int>` (inside and outside the class, including overloaded member functions), static members, member templates (function, static function, variable, class, alias), nested types and enumerators, anonymous-union `IndirectField`s, overloaded member calls (the selected candidate's shadow when the base overload wins, none when the derived class's own overload wins), and dependent/template `SpecRef` and `SubstRef` rows (including dependent bases `using Base<T>::m;` and `using typename Base<T>::Ty;`); direct inheritance without a using-declaration leaves `found` empty |
 | `enclosing` | `Option<DeclId>` (4) | the innermost declaration whose source extent contains the name's first token (§18.3); `None` only when the table was filled without a TU |
 | `qualifier` | `RefQualifier` (4) | for a name written after `::`: the entry of the component immediately to its left, `GLOBAL` for a leading `::`, or `SPECIFIER` after a `decltype(...)::` or splice specifier, which has no entry (§18.11.2, WP-2828); `NONE` for an unqualified name |
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
@@ -3437,11 +3437,15 @@ sets the class or a non-dependent base declares),
 `template-id-concepts`, and the carriage goldens `template-id-pch`,
 `template-id-pch-include`, `template-id-module-image` and
 `template-id-module-replay`; `crates/kiln_parse/tests/written_refs.rs`
-`rename_claims_dependent_template_ids` and `label_uses_and_decl_keys`;
+`rename_claims_dependent_template_ids`, `label_uses_and_decl_keys`,
+`member_using_shadow_records_found`, and
+`member_using_shadow_templates_and_types_record_found`;
 stage 6: the `operators-*` tests and `udl`, §18.13.9; WP-3688: `labels`,
 `labels-module-image`, `labels-module-replay`, and
 `crates/kiln_parse/tests/decl_extents.rs`
-`label_decl_extents_forward_local_and_attributed`).
+`label_decl_extents_forward_local_and_attributed`; WP-3731:
+`member-using-shadow`, `member-using-shadow-template`,
+`member-using-shadow-module-image`, `member-using-shadow-module-replay`).
 
 ### 18.7 Lookup provenance (WP-2130)
 
@@ -6956,13 +6960,24 @@ row, in any class (templated or not), when
   Z<T>::Z();`);
 - it is a qualified class friend with a template-head of its own
   (`template <class U> friend class N::X;`, `template <class U> friend
-  class A<U>::In;`).
+  class A<U>::In;`), or an unqualified friend class template naming an
+  enclosing member class template (`template <class U> friend struct In;`,
+  `FriendFormKind::Class`, `qualifier: None`, `heads` holding the
+  friend's own head; WP-3737).
 
 `friend void f(int);`, `template <class U> friend void f(U);` and
 `friend class C;` without those specifiers have none: the target declaration
 (or type) is their whole written form. A qualified class friend without a head
 of its own has none either: its target type keeps the elaborated type with the
 qualifier as written (§23.2.1).
+
+An ill-formed qualified or enclosing-member friend class template whose
+template-head or requires-clause does not match its target (WP-3733,
+WP-3737) keeps its `FriendForm` row (with its written qualifier and
+`heads`), marks the `Friend` declaration `DeclFlags::INVALID`, and
+grants no friendship — matching the existing policy for ill-formed
+`[temp.friend]/5` friends (`declare_member_friend_class` /
+`declare_member_friend_fn`).
 
 A friend an instantiation declares in a class that is not itself a
 pattern has a row only while it is still matched per specialization
@@ -7097,7 +7112,9 @@ head's constraint; a trailing requires-clause; `template`; the
 instantiated target `h<int>`; the written-reference agreement;
 `qualified_friend_class_template_id_and_types` for WP-3723;
 `dependent_special_member_constexpr_specifier` and
-`friend_decl_specifiers_all_kinds` for WP-3732) and
+`friend_decl_specifiers_all_kinds` for WP-3732;
+`enclosing_member_friend_class_template_row` and
+`ill_formed_friend_class_template_row` for WP-3733/WP-3737) and
 `crates/kiln_driver/tests/friend_forms_carry.rs` (the dump option's
 golden, a snapshot round trip in order, `NotCarried` through a module
 image, `specifier_rows_survive_a_snapshot`,

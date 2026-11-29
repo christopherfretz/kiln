@@ -313,9 +313,13 @@ impl Mangler<'_, '_> {
     /// (`unsigned _BitInt(N)`) of a dependent width. A width expression
     /// the mangler cannot spell is a hard error, as a dependent array
     /// bound's (clang `cannot yet mangle expression type`).
-    pub(super) fn dependent_bitint(&mut self, signed: bool, width: Option<ExprId>) {
+    pub(super) fn dependent_bitint(&mut self, q: QualType, signed: bool, width: ExprOperand) {
         let tag = if signed { "DB" } else { "DU" };
-        if let Some(e) = width {
+        let expr = match width {
+            ExprOperand::Expr(e) => Some(e),
+            ExprOperand::Profile(p) => self.ast.types.expr_origin(q.ty(), p),
+        };
+        if let Some(e) = expr {
             self.dependent_dimension(tag, ExprOperand::Expr(e));
         } else {
             // A profile always keeps its first expression; never reached.

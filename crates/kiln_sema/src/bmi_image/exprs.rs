@@ -92,6 +92,10 @@ pub(super) enum ExTy {
     /// of value `size` (spec/types.md §7.2 "Written bounds", WP-3102):
     /// the constant array type keeps it as sugar, marked as nothing.
     WrittenArray { elem: QRef, size: u64, e: u32 },
+    /// `_BitInt(e)` / `unsigned _BitInt(e)` of a value-dependent width
+    /// `e` (WP-3736); `canon` for the canonical form (the width's
+    /// profile).
+    DepBitInt { signed: bool, e: u32, canon: bool },
 }
 
 pub(super) fn encode_ex(w: &mut Wr, x: &ExTy) {
@@ -149,6 +153,11 @@ pub(super) fn encode_ex(w: &mut Wr, x: &ExTy) {
             w.u64(*size);
             w.u32(*e);
         }
+        ExTy::DepBitInt { signed, e, canon } => {
+            w.u8(9);
+            w.u8(u8::from(*signed) | u8::from(*canon) << 1);
+            w.u32(*e);
+        }
     }
 }
 
@@ -196,6 +205,13 @@ pub(super) fn decode_ex(r: &mut Rd<'_>) -> Res<ExTy> {
         6 => ExTy::KeptArray { elem: r.q()?, size: r.u64()?, e: r.u32()? },
         7 => ExTy::Decayed { original: r.q()?, adjusted: r.q()? },
         8 => ExTy::WrittenArray { elem: r.q()?, size: r.u64()?, e: r.u32()? },
+        9 => {
+            let f = r.u8()?;
+            if f > 3 {
+                return bad("bad dependent bitint type");
+            }
+            ExTy::DepBitInt { signed: f & 1 != 0, canon: f & 2 != 0, e: r.u32()? }
+        }
         _ => return bad("bad expression type"),
     })
 }
@@ -212,6 +228,7 @@ pub(super) fn ex_refs(x: &ExTy) -> Vec<QRef> {
         ExTy::Decayed { original, adjusted } => vec![*original, *adjusted],
         ExTy::PackN { pattern, .. } => vec![*pattern],
         ExTy::TypeOf { ty, .. } => vec![*ty],
+        ExTy::DepBitInt { .. } => Vec::new(),
     }
 }
 
@@ -299,7 +316,8 @@ fn ty_texprs(t: &TyRec) -> Vec<u32> {
             | ExTy::DepVector { e, .. }
             | ExTy::DepSpace { e, .. }
             | ExTy::KeptArray { e, .. }
-            | ExTy::WrittenArray { e, .. },
+            | ExTy::WrittenArray { e, .. }
+            | ExTy::DepBitInt { e, .. },
         ) => out.push(*e),
         TyRec::Func { exc, nx, .. } if *exc >= NX_FALSE => out.push(*nx),
         TyRec::Ex(ExTy::TypeOf { e, .. }) if *e != NONE => out.push(*e),
@@ -395,6 +413,13 @@ impl Writer<'_, '_, '_> {
             TypeView::DependentDecltype(p) => {
                 let expr = first(p)?;
                 ExTy::Decltype { e: self.texpr(expr)?, under: DEPENDENT_TY, dep: true, canon: true }
+            }
+            TypeView::DependentBitInt { signed, width } => {
+                let (expr, canon) = match width {
+                    ExprOperand::Expr(e) => (e, false),
+                    ExprOperand::Profile(p) => (first(p)?, true),
+                };
+                ExTy::DepBitInt { signed, e: self.texpr(expr)?, canon }
             }
             TypeView::DependentSizedArray { elem, size } => {
                 let (expr, canon) = match size {
@@ -735,6 +760,12 @@ impl Sema<'_, '_> {
                 let Some(e) = self.image_texpr(e) else { return QualType::ERROR };
                 self.ast.types.constant_array(elem, size, Some(e))
             }
+            ExTy::DepBitInt { signed, e, canon } => {
+                let Some(e) = self.image_texpr(e) else { return QualType::ERROR };
+                let p = self.dependent_profile(e);
+                let q = self.ast.types.dependent_bit_int(signed, e, p);
+                if canon { self.ast.types.canonical(q) } else { q }
+            }
         }
     }
 }
@@ -781,6 +812,8 @@ mod tests {
             ExTy::KeptArray { elem: q, size: 8, e: 7 },
             ExTy::Decayed { original: q, adjusted: QRef { ty: 9, quals: 0 } },
             ExTy::WrittenArray { elem: q, size: 2, e: 8 },
+            ExTy::DepBitInt { signed: true, e: 9, canon: false },
+            ExTy::DepBitInt { signed: false, e: 10, canon: true },
         ] {
             assert_eq!(round(&x), x);
         }

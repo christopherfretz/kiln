@@ -443,3 +443,114 @@ fn exhaustion_is_not_a_panic() {
     assert_eq!(e, QualType::ERROR);
     assert!(ctx.exhausted());
 }
+
+#[test]
+fn typeof_unqual_strips_all_top_level_qualifiers_and_keeps_dependent_distinct() {
+    use kiln_ast::types::{AddrSpace, TypeKind, TypeOfOperand, TypeView};
+    let mut ctx = TypeContext::default();
+    let atomic_int = ctx.atomic(INT);
+    let cv_atomic = ctx.qualify(atomic_int, Quals::CV);
+    let as1_int = ctx.with_addr_space(INT, AddrSpace::target(1));
+    let as1_atomic = ctx.with_addr_space(atomic_int, AddrSpace::target(1));
+    let cv_as1_atomic = ctx.qualify(as1_atomic, Quals::CONST);
+    let opencl_int = ctx.with_addr_space(INT, AddrSpace::OPENCL_GLOBAL);
+    let as1_ptr = ctx.pointer_to(as1_int);
+    let as2_as1_ptr = ctx.with_addr_space(as1_ptr, AddrSpace::target(2));
+    let qual_as1_ptr = ctx.qualify(as2_as1_ptr, Quals::CONST | Quals::RESTRICT);
+    let const_atomic = ctx.qualify(atomic_int, Quals::CONST);
+    let const_atomic_arr = ctx.constant_array(const_atomic, 3, None);
+    let const_as1 = ctx.qualify(as1_int, Quals::CONST);
+    let const_as1_arr = ctx.constant_array(const_as1, 3, None);
+    let atomic_arr = ctx.constant_array(atomic_int, 3, None);
+    let int_arr = ctx.constant_array(INT, 3, None);
+
+    let t_atomic = ctx.typeof_type(atomic_int, true);
+    let t_cv_atomic = ctx.typeof_type(cv_atomic, true);
+    let t_as1 = ctx.typeof_type(as1_int, true);
+    let t_cv_as1_atomic = ctx.typeof_type(cv_as1_atomic, true);
+    let t_opencl = ctx.typeof_type(opencl_int, true);
+    let t_qual_ptr = ctx.typeof_type(qual_as1_ptr, true);
+    let t_const_atomic_arr = ctx.typeof_type(const_atomic_arr, true);
+    let t_const_as1_arr = ctx.typeof_type(const_as1_arr, true);
+    assert_eq!(ctx.canonical(t_atomic), INT);
+    assert_eq!(ctx.canonical(t_cv_atomic), INT);
+    assert_eq!(ctx.canonical(t_as1), INT);
+    assert_eq!(ctx.canonical(t_cv_as1_atomic), INT);
+    assert_eq!(ctx.canonical(t_opencl), INT);
+    assert_eq!(ctx.canonical(t_qual_ptr), as1_ptr);
+    assert_eq!(ctx.canonical(t_const_atomic_arr), atomic_arr);
+    assert_eq!(ctx.canonical(t_const_as1_arr), int_arr);
+
+    // Expression form (non-dependent) strips the same qualifiers.
+    let e = ExprId::new(1);
+    let te1 = ctx.typeof_expr(e, cv_as1_atomic, true, None);
+    let te2 = ctx.typeof_expr(e, qual_as1_ptr, true, None);
+    assert_eq!(ctx.canonical(te1), INT);
+    assert_eq!(ctx.canonical(te2), as1_ptr);
+
+    // Dependent `typeof_unqual(T)` gets its own canonical dependent node
+    // distinct from `T`, while `typeof(T)` still canonicalizes to `T`.
+    let t: QualType = ctx.template_type_parm(DeclId::new(10), 0, 0, false).into();
+    let u: QualType = ctx.template_type_parm(DeclId::new(11), 0, 0, false).into();
+    let tyof_t = ctx.typeof_type(t, false);
+    let unq_t = ctx.typeof_type(t, true);
+    let unq_u = ctx.typeof_type(u, true);
+    assert_eq!(ctx.canonical(tyof_t), ctx.canonical(t));
+    assert_ne!(ctx.canonical(unq_t), ctx.canonical(t));
+    assert_eq!(ctx.canonical(unq_t), ctx.canonical(unq_u));
+    assert_eq!(ctx.kind(ctx.canonical(unq_t).ty()), TypeKind::TypeOf);
+    assert_eq!(
+        ctx.view(ctx.canonical(unq_t).ty()),
+        TypeView::TypeOf {
+            operand: TypeOfOperand::Type(ctx.canonical(t)),
+            underlying: None,
+            unqual: true,
+        }
+    );
+    // `desugar_once` stops at dependent `typeof_unqual(T)` and desugars `typeof(T)`.
+    assert_eq!(ctx.desugar_once(unq_t), unq_t);
+    assert_eq!(ctx.desugar_once(tyof_t), t);
+}
+
+#[test]
+fn dependent_bit_int_keeps_written_width_sugar() {
+    use kiln_ast::types::{ExprOperand, TypeView};
+    let mut ctx = TypeContext::default();
+    let e1 = ExprId::new(10);
+    let e2 = ExprId::new(20);
+    let p = ctx.profile(&[1, 2, 3], e1, TypeFlags::DEPENDENT_INSTANTIATION);
+    let a = ctx.dependent_bit_int(true, e1, p);
+    let b = ctx.dependent_bit_int(true, e2, p);
+    let ua = ctx.dependent_bit_int(false, e1, p);
+
+    assert_ne!(a, b);
+    assert!(!ctx.is_canonical(a.ty()));
+    assert!(!ctx.is_canonical(b.ty()));
+    assert_eq!(ctx.canonical(a), ctx.canonical(b));
+    assert_ne!(ctx.canonical(a), ctx.canonical(ua));
+    assert!(ctx.is_canonical(ctx.canonical(a).ty()));
+
+    assert_eq!(
+        ctx.view(a.ty()),
+        TypeView::DependentBitInt { signed: true, width: ExprOperand::Expr(e1) }
+    );
+    assert_eq!(
+        ctx.view(b.ty()),
+        TypeView::DependentBitInt { signed: true, width: ExprOperand::Expr(e2) }
+    );
+    assert_eq!(
+        ctx.view(ctx.canonical(a).ty()),
+        TypeView::DependentBitInt { signed: true, width: ExprOperand::Profile(p) }
+    );
+    assert_eq!(ctx.expr_origin(ctx.canonical(a).ty(), p), Some(e1));
+
+    let mut exprs = Vec::new();
+    ctx.written_exprs(a, &mut exprs);
+    assert_eq!(exprs, vec![e1]);
+    exprs.clear();
+    ctx.written_exprs(b, &mut exprs);
+    assert_eq!(exprs, vec![e2]);
+    exprs.clear();
+    ctx.written_exprs(ctx.canonical(a), &mut exprs);
+    assert!(exprs.is_empty());
+}

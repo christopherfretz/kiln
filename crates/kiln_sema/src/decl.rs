@@ -1167,7 +1167,9 @@ impl Sema<'_, '_> {
             }
             // `__typeof__(C<X>::N + 1)`, `__typeof__(typename C<X>::T)`,
             // `Ts...[C<Ts...>::N]` (WP-1169).
-            TypeView::TypeOf { .. } | TypeView::PackIndexing { selected: None, .. } => {
+            TypeView::TypeOf { .. }
+            | TypeView::PackIndexing { selected: None, .. }
+            | TypeView::DependentBitInt { .. } => {
                 let levels = crate::templ::args::MultiLevelArgs::new();
                 let entered = self.act_on_enter_declarator_scope(qual);
                 let r = {
@@ -11434,6 +11436,7 @@ impl Sema<'_, '_> {
             }
             self.mark_type_referenced(p);
             self.friend_class_template = Some(t);
+            self.pending_friend_class_head = Some((head, nloc));
             return p;
         }
         let prev = self
@@ -11527,8 +11530,10 @@ impl Sema<'_, '_> {
         if t.is_none() && found.is_empty() && self.kind_of(q) != DeclKind::Namespace {
             return None;
         }
-        // The friend's own template head declares nothing (clang matches
-        // it against the template's only on instantiation). It is matched
+        // The friend's own template head declares nothing; its equivalence
+        // against the target's head is checked at the declaration outside a
+        // template and at instantiation inside one (`declare_friend_type` /
+        // `Substituter::check_friend_class_head`). It is matched
         // to the qualifier first: an implicitly instantiated class there
         // takes `template<>` only (`template<int M> friend struct
         // Bq<8>::Z;`: clang's `err_template_param_list_matches_nontemplate`

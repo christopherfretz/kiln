@@ -3801,6 +3801,10 @@ impl Sema<'_, '_> {
             if x == e
                 && let Some(ule) = self.member_overload_as_lookup(x)
             {
+                // The overload set moves from the implicit member access to
+                // the qualified lookup: keep any pending written-ref /
+                // template-pattern tracking on `ule` (WP-3731).
+                self.retarget_written_ref(x, ule);
                 // `&C::f` in a member function of `C`: the overload set
                 // a pointer to member is taken from ([expr.unary.op]/3).
                 return self.builder().unary(
