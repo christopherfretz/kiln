@@ -737,7 +737,12 @@ impl Substituter<'_, '_, '_> {
     /// return type is written before the declarator-id; a conversion
     /// function's type after `operator`; a trailing return type after the
     /// last parameter.
-    fn ret_written_scope(&self, d: DeclId, trailing: bool, loc: Loc) -> (WrittenScope, bool) {
+    pub(super) fn ret_written_scope(
+        &self,
+        d: DeclId,
+        trailing: bool,
+        loc: Loc,
+    ) -> (WrittenScope, bool) {
         let ast = &self.sema.ast;
         let conversion = ast.decls.get(d).name().kind() == DeclNameKind::Conversion;
         if !trailing && !conversion {

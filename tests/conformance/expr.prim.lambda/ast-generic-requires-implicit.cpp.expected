@@ -1,0 +1,32 @@
+Dumping gfun:
+FunctionDecl gfun 'void ()'
+`-CompoundStmt
+  `-DeclStmt
+    `-VarDecl l '(lambda at tests/conformance/expr.prim.lambda/ast-generic-requires-implicit.cpp:9:12)' cinit
+      `-LambdaExpr '(lambda at tests/conformance/expr.prim.lambda/ast-generic-requires-implicit.cpp:9:12)'
+        |-CXXRecordDecl implicit class definition
+        | |-FunctionTemplateDecl operator()
+        | | |-TemplateTypeParmDecl referenced class depth 0 index 0 U
+        | | `-CXXMethodDecl constexpr operator() 'auto (U) const' inline
+        | |   |-ParmVarDecl referenced u 'U'
+        | |   |-ConceptSpecializationExpr 'bool'
+        | |   | `-TemplateArgument type 'U'
+        | |   `-CompoundStmt
+        | |     `-ReturnStmt
+        | |       `-ImplicitCastExpr 'U' xvalue <NoOp>
+        | |         `-DeclRefExpr 'U' lvalue ParmVar 'u' 'U'
+        | |-FunctionTemplateDecl implicit operator auto (*)(type-parameter-0-0)
+        | | |-TemplateTypeParmDecl referenced class depth 0 index 0 U
+        | | `-CXXConversionDecl implicit constexpr operator auto (*)(type-parameter-0-0) 'auto (*() const noexcept)(U)' inline
+        | |   `-ConceptSpecializationExpr 'bool'
+        | |     `-TemplateArgument type 'U'
+        | |-FunctionTemplateDecl implicit __invoke
+        | | |-TemplateTypeParmDecl referenced class depth 0 index 0 U
+        | | `-CXXMethodDecl implicit __invoke 'auto (U)' static inline
+        | |   `-ParmVarDecl u 'U'
+        | `-CXXDestructorDecl implicit referenced constexpr ~(lambda at tests/conformance/expr.prim.lambda/ast-generic-requires-implicit.cpp:9:12) 'void () noexcept' inline default trivial
+        `-CompoundStmt
+          `-ReturnStmt
+            `-ImplicitCastExpr 'U' xvalue <NoOp>
+              `-DeclRefExpr 'U' lvalue ParmVar 'u' 'U'
+

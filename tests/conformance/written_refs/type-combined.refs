@@ -53,7 +53,7 @@
 47:25-47:28  nns  'lib' -> lib@11:11 in=b@47:46
 47:34-47:37  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=b@47:46
 47:30-47:33  template  'Box' -> lib::Box@16:33 q=47:25 in=b@47:46
-47:52-47:55  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=lambda@47:6
+47:52-47:55  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=(lambda)::operator()@47:15
 47:65-47:68  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=(lambda)::operator()@47:15
 47:69-47:70  expr  'r' -> r@47:22 in=(lambda)::operator()@47:15
 47:71-47:72  member  'n' -> lib::Rec::n@13:7 in=(lambda)::operator()@47:15
