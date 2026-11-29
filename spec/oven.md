@@ -515,7 +515,21 @@ pays nothing for it.
     and its compiler treats a dependent node kind as unreachable.
     Corpus: `temp.dep.constexpr/value-dependent-conditions-not-folded.cpp`.
 - `Oven::try_fold(bridge, e) -> Option<ConstValueId>`: silent, not
-  recorded.
+  recorded. **Client contract (WP-3741):** `try_fold`, `fold_rvalue`, and
+  `fold_manifest` never panic on any valid, non-dependent expression of a
+  finished `Ast`, including class, array, or vector prvalue roots and
+  expressions naming records whose layouts are unavailable from `bridge`.
+  When a class/array/vector prvalue root has a layout, it is initialized in
+  memory (`init_inner`) and frozen as a `ConstValueId` (just as `evaluate`
+  does); when a layout it needs is unavailable (`TyKind::Opaque` or an array
+  of one), the fold declines cleanly with `None` (silent trap) rather than
+  panicking or returning a bogus size/offset. Tests:
+  `crates/kiln_driver/tests/try_fold_client.rs`
+  (`k1_class_prvalue_never_panics`,
+  `k2_member_access_without_layout_never_panics`,
+  `combined_source_client_and_sema`,
+  `cached_layout_answers_and_missing_layout_declines`,
+  `audit_client_roots_without_layout_never_panic`).
   - **Trial-fold fast path** (WP-656, `leaf.rs`): an outermost
     `try_fold` or `fold_rvalue` first walks `e` directly, with no thunk
     compile, no VM run and no context set-up. Its domain is a prvalue

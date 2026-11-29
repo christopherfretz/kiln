@@ -1514,6 +1514,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Speculative constant folding (`Oven::try_fold`, `fold_rvalue`,
+  `fold_manifest`, spec/oven.md "Evaluation entry points", WP-3741) no longer
+  panics when a tooling client folds arbitrary expressions on a finished `Ast`
+  whose `SemaBridge::ensure_layout` does not compute layouts on demand:
+  missing-layout (`TyKind::Opaque` or array thereof) roots, class/array/vector
+  prvalues, member accesses, `sizeof`/`alignof`/`__datasizeof`, derived-to-base
+  casts, member pointers (`&C::m`), `<=>` category objects,
+  `std::initializer_list`, `ArrayInitLoopExpr`, `new`, ctor-initializers, and
+  standalone `CXXInheritedCtorInitExpr` all decline cleanly (`None`) instead
+  of hitting `unreachable!` or returning bogus zero sizes/offsets. Class
+  prvalues whose layouts are available continue to initialize in memory and
+  freeze to a record `ConstValueId`.
 - Argument-dependent lookup (`Sema::assoc_class`, `AssocSet`,
   spec/sema-overload.md §2.2, WP-3730): presence in `AssocSet::classes` is now
   tracked separately from `expanded` (direct enclosing class and own
