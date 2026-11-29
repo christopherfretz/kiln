@@ -67,7 +67,7 @@ pub enum TypeView {
     },
     DependentBitInt {
         signed: bool,
-        width: ProfileId,
+        width: ExprOperand,
     },
     Pointer(QualType),
     LValueRef(QualType),
@@ -227,8 +227,9 @@ pub enum TypeView {
 }
 
 /// `aux` bit marking the canonical, profile-keyed form of kinds whose
-/// sugar form holds an `ExprId` (`DependentSizedArray`, `PackIndexing`,
-/// `TypeOf`, Splice).
+/// sugar form holds an `ExprId` (`DependentBitInt`, `DependentSizedArray`,
+/// `DependentVector`, `DependentAddrSpace`, `PackIndexing`, `TypeOf`,
+/// `Splice`).
 pub(crate) const AUX_PROFILE: u16 = 0x100;
 /// The `aux` bits of an `Attributed` node holding its [`TypeAttrKind`];
 /// above them a [`TypeAttrKind::CallingConv`] node keeps its written
@@ -950,7 +951,7 @@ impl TypeContext {
             }
             K::BitInt => TypeView::BitInt { signed: n.aux != 0, width: n.data },
             K::DependentBitInt => {
-                TypeView::DependentBitInt { signed: n.aux != 0, width: p(n.data) }
+                TypeView::DependentBitInt { signed: n.aux & 1 != 0, width: operand(n.aux, n.data) }
             }
             K::Pointer => TypeView::Pointer(q(n.data)),
             K::LValueRef => TypeView::LValueRef(q(n.data)),
@@ -1427,19 +1428,21 @@ impl TypeContext {
                 add(underlying)
             }
             TypeView::TypeOf { operand: TypeOfOperand::Expr(_), underlying: Some(u), unqual } => {
-                if unqual {
-                    self.canonical(q)
-                } else if self.kind(self.canonical(q).ty()) == TypeKind::TypeOf {
+                if self.kind(self.canonical(q).ty()) == TypeKind::TypeOf {
                     q
+                } else if unqual {
+                    self.canonical(q)
                 } else {
                     add(u)
                 }
             }
             TypeView::TypeOf { operand: TypeOfOperand::Type(t), unqual, .. } => {
-                if unqual {
-                    self.canonical(q)
-                } else {
+                if !unqual {
                     add(t)
+                } else if self.is_dependent(t) {
+                    q
+                } else {
+                    self.canonical(q)
                 }
             }
             TypeView::UnaryTransform { result: Some(r), .. } => add(r),
