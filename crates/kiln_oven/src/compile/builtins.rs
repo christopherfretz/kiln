@@ -1294,7 +1294,8 @@ impl Compiler<'_> {
                     self.trap_loc(begin, INVALID.into());
                     return Some(self.finish_builtin(dst));
                 };
-                let sub = float_code(fk) | m << 4;
+                let env = if self.ast().exprs.fp_env(e) { bi::FP_ENV } else { 0 };
+                let sub = float_code(fk) | m << 4 | env;
                 let a = self.rv(x);
                 // The second operand (`fma`: and third); the pointer
                 // operand of `frexp`/`modf`/`remquo`.

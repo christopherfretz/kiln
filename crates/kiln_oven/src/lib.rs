@@ -1102,6 +1102,13 @@ impl Oven {
         self.inl.len()
     }
 
+    /// Whether the running evaluation evaluates FP operations in a constant
+    /// context (manifestly constant-evaluated, or a C static initializer:
+    /// clang `Info.InConstantContext`, WP-3742).
+    pub(crate) fn fp_in_const_ctx(&self) -> bool {
+        self.run.const_context || self.fold_c_static
+    }
+
     /// Whether the running evaluation is plainly constant-evaluated
     /// (spec/consteval-blocks.md §3): its context asked for it
     /// ([`EvalContext::plain`]) and it is not a fold or a speculative

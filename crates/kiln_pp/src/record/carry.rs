@@ -20,18 +20,27 @@ use super::{
 };
 use crate::Preprocessor;
 use crate::macros::MacroDef;
+use crate::options::PpRecordScope;
 
 /// What a snapshot restore did with the preprocessing record
 /// ([`Preprocessor::snap_restore_record`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordCarry {
     /// The prefix's record was restored: this translation unit's record
-    /// goes on from it, as if the prefix had been read here.
+    /// goes on from it, as if the prefix had been read here. (When the PCH
+    /// carried a [`PpRecordScope::Full`] record and the consumer asked for
+    /// [`PpRecordScope::Structure`], the restored record is narrowed to
+    /// `Structure` and stays complete.)
     Restored,
     /// Recording is on but the snapshot carries no record (the PCH was
     /// built with recording off): the prefix is not recorded, and the
     /// record is [`RecordFlags::RESTORED`].
     NotCarried,
+    /// Recording is on in [`PpRecordScope::Full`] scope, but the snapshot
+    /// carries a [`PpRecordScope::Structure`] record (which lacks the
+    /// prefix's macro tables): the prefix is not restored into the full
+    /// record, and the record stays [`RecordFlags::RESTORED`].
+    NarrowerScope,
     /// Recording is off: the snapshot's record, if any, was skipped.
     Off,
 }
@@ -42,12 +51,38 @@ impl PpRecord {
     /// the definition the record saw made in the unit: expansions, reads
     /// and `#undef`s of it in the importer name the unit's row.
     pub(crate) fn alias(&mut self, exported: &Rc<MacroDef>, recorded: &Rc<MacroDef>) {
-        if Rc::ptr_eq(exported, recorded) || self.knows(exported) {
+        debug_assert!(self.is_full(), "alias called on a Structure record");
+        if !self.is_full() || Rc::ptr_eq(exported, recorded) || self.knows(exported) {
             return;
         }
         let Some(&d) = self.by_ptr.get(&ptr(recorded)) else { return };
         self.by_ptr.insert(ptr(exported), d);
         self.aliases.push((Rc::clone(exported), d));
+    }
+
+    /// Drops the macro and stage-3 tables of a restored `Full` record so it
+    /// serves a [`PpRecordScope::Structure`] consumer with no retained macro
+    /// memory.
+    fn narrow_to_structure(&mut self) {
+        self.scope = PpRecordScope::Structure;
+        self.defs = Vec::new();
+        self.exps = Vec::new();
+        self.args = Vec::new();
+        self.arg_toks = Vec::new();
+        self.params = Vec::new();
+        self.entries = Vec::new();
+        self.undefs = Vec::new();
+        self.by_ptr = kiln_source::fx::FxHashMap::default();
+        self.aliases = Vec::new();
+        self.pending_params = Vec::new();
+        self.pending_end = Loc::INVALID;
+        for x in &mut self.incs {
+            x.name_exp = NONE;
+            if let IncOutcome::SkippedGuard { def } = &mut x.outcome {
+                *def = None;
+            }
+        }
+        self.s3.narrow_to_structure();
     }
 
     /// The unit of module `module`, imported at `at`, was built from its
@@ -68,6 +103,56 @@ impl PpRecord {
         }
     }
 
+    fn check_structure_empty(&self) -> Result<(), &'static str> {
+        if self.scope == PpRecordScope::Structure
+            && (!self.defs.is_empty()
+                || !self.exps.is_empty()
+                || !self.args.is_empty()
+                || !self.arg_toks.is_empty()
+                || !self.params.is_empty()
+                || !self.entries.is_empty()
+                || !self.undefs.is_empty()
+                || !self.aliases.is_empty()
+                || !self.s3.is_structure_clean())
+        {
+            return Err("a structure-scoped record carries macro tables");
+        }
+        Ok(())
+    }
+
+    fn check_inclusions(&self, file: &dyn Fn(FileId) -> bool) -> Result<(), &'static str> {
+        let (nd, ne, nc, ni) =
+            (self.defs.len(), self.exps.len(), self.conds.len(), self.incs.len());
+        let opt = |v: u32, n: usize| v == NONE || (v as usize) < n;
+        for i in &self.incs {
+            let guard = match (self.scope, i.outcome) {
+                (PpRecordScope::Full, IncOutcome::SkippedGuard { def: Some(def) }) => {
+                    def.index() >= nd
+                }
+                (PpRecordScope::Full, IncOutcome::SkippedGuard { def: None })
+                | (PpRecordScope::Structure, IncOutcome::SkippedGuard { def: Some(_) }) => true,
+                _ => false,
+            };
+            if guard
+                || !opt(i.name_exp, ne)
+                || !opt(i.parent, ni)
+                || i.file.is_some_and(|f| !file(f))
+            {
+                return Err("an inclusion row out of range");
+            }
+        }
+        for s in &self.skipped_inclusions {
+            let kind_ok = matches!(
+                s.kind,
+                IncKind::Include | IncKind::IncludeNext | IncKind::Import | IncKind::Embed
+            );
+            if !kind_ok || !opt(s.cond, nc) || !opt(s.parent, ni) {
+                return Err("a skipped inclusion row out of range");
+            }
+        }
+        Ok(())
+    }
+
     /// The invariants the record's readers rely on without a check, for a
     /// decoded record: every index in range, every sorted table sorted,
     /// every start within its table and in order. `file` and `sym` say
@@ -82,7 +167,6 @@ impl PpRecord {
         let (nd, ne, nc, ni) =
             (self.defs.len(), self.exps.len(), self.conds.len(), self.incs.len());
         let below = |v: u32, n: usize| (v as usize) < n;
-        let opt = |v: u32, n: usize| v == NONE || below(v, n);
         let masked = |v: u32, n: usize| v & IX_MASK == IX_MASK || below(v & IX_MASK, n);
         if ne >= IX_MASK as usize
             || nc >= IX_MASK as usize
@@ -91,6 +175,7 @@ impl PpRecord {
         {
             return Err("a table past its index space");
         }
+        self.check_structure_empty()?;
         let mut params = 0usize;
         for d in &self.defs {
             if !def(&d.def) {
@@ -143,25 +228,7 @@ impl PpRecord {
                 return Err("a conditional's links out of range");
             }
         }
-        for i in &self.incs {
-            let guard = matches!(i.outcome, IncOutcome::SkippedGuard { def } if def.index() >= nd);
-            if guard
-                || !opt(i.name_exp, ne)
-                || !opt(i.parent, ni)
-                || i.file.is_some_and(|f| !file(f))
-            {
-                return Err("an inclusion row out of range");
-            }
-        }
-        for s in &self.skipped_inclusions {
-            let kind_ok = matches!(
-                s.kind,
-                IncKind::Include | IncKind::IncludeNext | IncKind::Import | IncKind::Embed
-            );
-            if !kind_ok || !opt(s.cond, nc) || !opt(s.parent, ni) {
-                return Err("a skipped inclusion row out of range");
-            }
-        }
+        self.check_inclusions(file)?;
         let res_sorted = self.resources.windows(2).all(|w| w[0].0 < w[1].0);
         if !res_sorted || !self.resources.iter().all(|r| below(r.0, ni)) {
             return Err("the resources are not sorted or out of range");
@@ -210,6 +277,7 @@ impl Preprocessor<'_, '_> {
             }
             return Ok(RecordCarry::Off);
         };
+        let want_scope = fresh.scope;
         if r.remaining() == 0 {
             fresh.set_flag(RecordFlags::RESTORED);
             return Ok(RecordCarry::NotCarried);
@@ -223,7 +291,21 @@ impl Preprocessor<'_, '_> {
         if let Err(why) = rec.check(&file, &sym, &def) {
             return Err(r.invalid::<PpRecord>(why));
         }
-        rec.rebuild_index();
+        match (rec.scope, want_scope) {
+            (PpRecordScope::Structure, PpRecordScope::Full) => {
+                if let Some(fresh) = self.record.as_deref() {
+                    fresh.set_flag(RecordFlags::RESTORED);
+                }
+                return Ok(RecordCarry::NarrowerScope);
+            }
+            (PpRecordScope::Full, PpRecordScope::Structure) => {
+                rec.narrow_to_structure();
+            }
+            (PpRecordScope::Full, PpRecordScope::Full) => {
+                rec.rebuild_index();
+            }
+            (PpRecordScope::Structure, PpRecordScope::Structure) => {}
+        }
         self.record = Some(Box::new(rec));
         Ok(RecordCarry::Restored)
     }

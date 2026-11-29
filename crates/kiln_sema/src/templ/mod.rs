@@ -1000,12 +1000,13 @@ impl Sema<'_, '_> {
     /// ([dcl.type.auto.deduct]/4), as clang does (it rejects the first
     /// two "not supported yet").
     fn attach_nttp_type_constraint(&mut self, d: DeclId, ty: QualType, at: Loc, pack: bool) {
+        let base = self.ast.types.desugar_top(ty);
         let TypeView::Auto {
             keyword: kiln_ast::types::AutoKeyword::Auto,
             concept: Some(c),
             args,
             ..
-        } = self.ast.types.canonical_view(ty)
+        } = self.ast.types.view(base.ty())
         else {
             return;
         };

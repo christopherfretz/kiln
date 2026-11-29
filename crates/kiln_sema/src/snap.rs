@@ -516,6 +516,7 @@ macro_rules! root_impl {
                 self.inst.limits = limits;
                 self.inst.report.format = report_format;
                 self.inst.guard = guard;
+                self.sync_round_scope();
                 // The Oven's and these fields' ids index the AST decoded
                 // before them (spec/snap.md "Id ranges").
                 if let Err(why) = self.check_restored().and_then(|()| self.ast.check_ids(r)) {

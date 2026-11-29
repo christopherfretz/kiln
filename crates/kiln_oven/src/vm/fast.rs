@@ -135,7 +135,11 @@ impl Oven {
                 canon(x, w, false) < canon(y, w, false)
             }
             TyKind::Bool => (x & 1) < (y & 1),
-            TyKind::Float(k) => float_cmp(k, x, y) == Some(std::cmp::Ordering::Less),
+            TyKind::Float(k) => match float_cmp(k, x, y) {
+                Some(o) => o == std::cmp::Ordering::Less,
+                None if !self.fp_in_const_ctx() => return false,
+                None => false,
+            },
             _ => return false,
         };
         self.run.counters.steps += 1;

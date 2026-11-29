@@ -743,9 +743,12 @@ pub struct Args {
     /// `-fkiln-dump-friend-forms` (`-fsyntax-only`): print every friend's
     /// written form (spec/ast.md §23.6).
     pub dump_friend_forms: bool,
-    /// `-fkiln-pp-record`: keep the preprocessing record (spec/pp.md
-    /// "Preprocessing record") and print nothing (to measure it).
+    /// `-fkiln-pp-record[=full|structure]`: keep the preprocessing record
+    /// (spec/pp.md "Preprocessing record") and print nothing (to measure it).
     pub pp_record: bool,
+    /// Scope of the preprocessing record (`-fkiln-pp-record=full` or
+    /// `-fkiln-pp-record=structure`, default `Full`; WP-3729).
+    pub pp_record_scope: kiln_pp::PpRecordScope,
     /// `-fkiln-dump-pp-record`: keep the preprocessing record and print it
     /// (with `-E` in place of the preprocessed text, after the origins of
     /// the output's macro-expanded tokens).
@@ -2203,7 +2206,14 @@ impl Args {
             "-fkiln-dump-expr-extents" => self.dump_expr_extents = true,
             "-fkiln-dump-stmt-extents" => self.dump_stmt_extents = true,
             "-fkiln-dump-friend-forms" => self.dump_friend_forms = true,
-            "-fkiln-pp-record" => self.pp_record = true,
+            "-fkiln-pp-record" | "-fkiln-pp-record=full" => {
+                self.pp_record = true;
+                self.pp_record_scope = kiln_pp::PpRecordScope::Full;
+            }
+            "-fkiln-pp-record=structure" => {
+                self.pp_record = true;
+                self.pp_record_scope = kiln_pp::PpRecordScope::Structure;
+            }
             "-fkiln-builtin-literals" => self.builtin_literals = true,
             "-fkiln-dump-pp-record" => self.dump_pp_record = true,
             "-fkiln-dump-pp-record=source-order" => {
@@ -2270,6 +2280,8 @@ impl Args {
                             v.to_owned(),
                         )),
                     }
+                } else if let Some(v) = arg.strip_prefix("-fkiln-pp-record=") {
+                    self.errors.push(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned()));
                 } else if let Some(v) = arg.strip_prefix("-fkiln-pch-image=") {
                     self.errors.push(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned()));
                 } else if let Some(v) = arg.strip_prefix("-fkiln-pch-snapshot=") {
@@ -3960,5 +3972,58 @@ mod tests {
         let a = parse("a.h b.hh c.hpp d.hxx e.H f.inc -x c++ g.hpp -x c-header h.c -x none i.hpp");
         let headers: Vec<bool> = a.inputs.iter().map(|i| a.is_header_input(i)).collect();
         assert_eq!(headers, [true, true, true, true, true, false, false, true, true]);
+    }
+
+    /// WP-3729: `-fkiln-pp-record[=full|structure]` scope flag parsing.
+    #[test]
+    fn pp_record_scope_flags() {
+        use kiln_pp::PpRecordScope;
+        let a = parse("t.cpp");
+        assert!(!a.pp_record && !a.dump_pp_record);
+        assert_eq!(a.pp_record_scope, PpRecordScope::Full);
+
+        let a = parse("-fkiln-pp-record t.cpp");
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        assert!(a.pp_record);
+        assert_eq!(a.pp_record_scope, PpRecordScope::Full);
+
+        let a = parse("-fkiln-pp-record=full t.cpp");
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        assert!(a.pp_record);
+        assert_eq!(a.pp_record_scope, PpRecordScope::Full);
+
+        let a = parse("-fkiln-pp-record=structure t.cpp");
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        assert!(a.pp_record);
+        assert_eq!(a.pp_record_scope, PpRecordScope::Structure);
+
+        // Last scope flag wins.
+        let a = parse("-fkiln-pp-record=structure -fkiln-pp-record=full t.cpp");
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        assert_eq!(a.pp_record_scope, PpRecordScope::Full);
+        let a = parse("-fkiln-pp-record=structure -fkiln-pp-record t.cpp");
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        assert_eq!(a.pp_record_scope, PpRecordScope::Full);
+        let a = parse("-fkiln-pp-record -fkiln-pp-record=structure t.cpp");
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        assert_eq!(a.pp_record_scope, PpRecordScope::Structure);
+
+        // Combining with `-fkiln-dump-pp-record` in either order keeps Structure scope.
+        for cl in [
+            "-fkiln-pp-record=structure -fkiln-dump-pp-record t.cpp",
+            "-fkiln-dump-pp-record -fkiln-pp-record=structure t.cpp",
+        ] {
+            let a = parse(cl);
+            assert!(a.errors.is_empty(), "{cl}: {:?}", a.errors);
+            assert!(a.dump_pp_record);
+            assert_eq!(a.pp_record_scope, PpRecordScope::Structure);
+        }
+
+        // Invalid value is rejected.
+        let a = parse("-fkiln-pp-record=bogus t.cpp");
+        assert_eq!(
+            a.errors,
+            [ArgError::InvalidFlagValue("-fkiln-pp-record=bogus".into(), "bogus".into())]
+        );
     }
 }
