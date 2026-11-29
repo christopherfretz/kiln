@@ -22,6 +22,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `VAArgExpr`, virtual non-final, and explicitly throwing calls answer
   `true`; `Sema::has_possible_side_effects` delegates to the shared walker
   preserving clang's warning behaviour.
+- Conformance tests and specification coverage pinning qualified friend
+  function template constraint matching (`[temp.over.link]/6`,
+  `[temp.friend]/1`, `[dcl.meaning]/1`, spec/sema-templates.md §4.8,
+  WP-3738): a constrained qualified friend function template
+  (`template<class U> requires C<U> friend void A<V>::g(U);`) does not
+  match an unconstrained member across non-template, explicit-specialization,
+  and dependent qualifiers (kiln and GCC reject all three; clang 19 and 22
+  diverge for template-scoped qualifiers while rejecting the non-template
+  form), with matching unconstrained and constrained valid controls granting
+  access.
 - Friend declarations' function-relevant decl-specifiers (`constexpr`,
   `consteval`, `inline`) and their token locations are now recorded on
   `FriendForm` (spec/ast.md §23.1, §23.2, §23.5, §23.6, WP-3732):
@@ -1546,6 +1556,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- `[temp.friend]/5` member friend class templates (`template<class T>
+  template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
+  `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,
+  WP-3744) now check their inner template-head (kind, arity, pack, non-type
+  parameter type, template template parameter head, type-constraint, and
+  requires-clause) and template-vs-non-template kind both at the declaration
+  / instantiation when a unique class template pattern is named
+  (`declare_member_friend_class` → `check_member_friend_class` at depth 0,
+  `Substituter::check_instantiated_member_friend_class` when a class
+  template instantiates to depth 0) and at access time in
+  `member_friend_match_uncached` (via `member_friend_template_of`,
+  `member_friend_heads_match`, and `member_friend_constraints_match`,
+  covering forward-declared templates and non-pattern qualifiers such as
+  `O<T*>`). Ill-formed friends keep their `FriendForm` row, are marked
+  `DeclFlags::INVALID`, and grant no access; valid depth-0 matched member
+  class template friends emit no `-Wunsupported-friend` warning (matching
+  clang 19 and 22).
 - Non-manifest Oven folds (`Oven::try_fold`, `Oven::fold_rvalue`,
   `Oven::fold_for_overflow`, `Sema::try_fold`, non-manifest
   `__builtin_constant_p`, warning folds, and automatic non-usable `const`
@@ -1647,6 +1674,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `partial_def_head`) and C++20 module declaration images (`IMAGE_VERSION`
   110, each redeclaration carried directly in `ClassSpecs` with `prev` and
   its own head constraints).
+- Speculative constant folding (`Oven::try_fold`, `fold_rvalue`,
+  `fold_manifest`, spec/oven.md "Evaluation entry points", WP-3741) no longer
+  panics when a tooling client folds arbitrary expressions on a finished `Ast`
+  whose `SemaBridge::ensure_layout` does not compute layouts on demand:
+  missing-layout (`TyKind::Opaque` or array thereof) roots, class/array/vector
+  prvalues, member accesses, `sizeof`/`alignof`/`__datasizeof`, derived-to-base
+  casts, member pointers (`&C::m`), `<=>` category objects,
+  `std::initializer_list`, `ArrayInitLoopExpr`, `new`, ctor-initializers, and
+  standalone `CXXInheritedCtorInitExpr` all decline cleanly (`None`) instead
+  of hitting `unreachable!` or returning bogus zero sizes/offsets. Class
+  prvalues whose layouts are available continue to initialize in memory and
+  freeze to a record `ConstValueId`.
 - Argument-dependent lookup (`Sema::assoc_class`, `AssocSet`,
   spec/sema-overload.md §2.2, WP-3730): presence in `AssocSet::classes` is now
   tracked separately from `expanded` (direct enclosing class and own
