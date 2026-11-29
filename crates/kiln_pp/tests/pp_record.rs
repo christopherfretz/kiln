@@ -21,7 +21,8 @@ use kiln_pp::{
     ClangFeatures, CondIx, CondKind, CondOutcome, DefSource, DirGroup, ExpFlags, ExpIx,
     HeaderSearch, IncContext, IncKind, IncOutcome, IncludeResolver, MadeKind, MemoryResolver,
     ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, Preprocessor, PrintOptions, ReadKind,
-    RealFs, RecordCarry, SearchDirSpec, SearchList, StackEvent, StackKind,
+    RealFs, RecordCarry, SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind,
+    StackEvent, StackKind,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{Loc, SourceManager};
@@ -266,6 +267,7 @@ fn e_identical_on_and_off() {
         "#include \"h.h\"\n#include \"h.h\"\n",
         COND,
         "#include \"g.h\"\n#include \"g.h\"\n#include \"o.h\"\n#include \"o.h\"\n#if 1\n",
+        "#define HDR \"x.h\"\n#if 0\n#include \"y.h\"\n#include_next <a.h>\n#import \"b.h\"\n#include HDR\n#embed \"data.bin\"\n#include \"unterminated\n#include <x\n#include\n#endif\nint after = 1;\n",
     ];
     for print in
         [PrintOptions::default(), PrintOptions { line_markers: true, ..PrintOptions::default() }]
@@ -1407,4 +1409,222 @@ fn import_std_complete() {
     let cov = check_complete(&sm, rec, &toks);
     println!("{} tokens, {cov:?}, record {} B, {:?}", toks.len(), rec.bytes(), t.elapsed());
     assert!(cov.evaluated > 1000 && cov.reads > 1000, "{cov:?}");
+}
+
+/// WP-3728: `#include "y.h"` inside a skipped group of `#pragma once` header
+/// `x.h` (entered once while `DEP_WANTS_Y` is undefined, later `SkippedOnce`
+/// from `dep.h`) records one `SkippedInclusion` row with its enclosing
+/// `#if DEP_WANTS_Y` conditional and `x.h`'s entered instance.
+#[test]
+fn skipped_inclusions_pragma_once_shape() {
+    let x_h = "#pragma once\n#if DEP_WANTS_Y\n#include \"y.h\"\n#endif\n";
+    let y_h = "#pragma once\nint from_y;\n";
+    let dep_h = "#define DEP_WANTS_Y 1\n#include \"x.h\"\n";
+    let main = "#include \"x.h\"\n#include \"y.h\"\n#include \"dep.h\"\n";
+    let r = MemoryResolver::new()
+        .with_header("x.h", x_h)
+        .with_header("y.h", y_h)
+        .with_header("dep.h", dep_h);
+    with_record(main, r, |sm, interner, rec, toks| {
+        assert!(rec.is_complete());
+        assert_eq!(rec.skipped_inclusions().len(), 1);
+        let row = rec.skipped_inclusion(SkippedIncIx::from_index(0));
+        assert_eq!(row.kind, IncKind::Include);
+        assert_eq!(row.operand_kind, SkippedIncOperandKind::HeaderName);
+        assert!(row.is_header_name());
+        assert_eq!(&*row.written, "\"y.h\"");
+        assert_eq!(row.angled(), Some(false));
+        assert_eq!(sm.span_text(row.operand), Some("\"y.h\""));
+        assert_eq!(sm.span_text(row.directive()), Some("#include \"y.h\""));
+
+        // Enclosing conditional is `#if DEP_WANTS_Y` (NotTaken) in x.h.
+        let cond_ix = row.cond().expect("enclosing conditional");
+        let cond = rec.cond(cond_ix);
+        assert_eq!(cond.kind(), CondKind::If);
+        assert_eq!(cond.outcome(), CondOutcome::NotTaken);
+        let group = rec.group(sm, cond_ix).unwrap();
+        assert_eq!(
+            rec.skipped_inclusions_in(group).collect::<Vec<_>>(),
+            vec![SkippedIncIx::from_index(0)]
+        );
+
+        // Include context is x.h's entered instance (and dep.h's `#include "x.h"` is SkippedOnce).
+        let x_inc = rec
+            .incs()
+            .iter()
+            .enumerate()
+            .find(|(_, i)| {
+                &*i.written == "\"x.h\"" && matches!(i.outcome, IncOutcome::Entered { .. })
+            })
+            .map(|(i, _)| kiln_pp::IncIx::from_index(i))
+            .expect("x.h entered");
+        assert_eq!(row.parent(), Some(x_inc));
+        assert_eq!(rec.inclusion_of(sm, row.hash), IncContext::Inclusion(x_inc));
+        assert!(
+            rec.incs()
+                .iter()
+                .any(|i| &*i.written == "\"x.h\"" && i.outcome == IncOutcome::SkippedOnce)
+        );
+
+        let d = rec.dump(sm, interner, toks);
+        assert!(
+            d.contains("skipped-inc x.h:29 include \"y.h\" header-name operand x.h:38..x.h:43 cond x.h:13 in i1\n"),
+            "{d}"
+        );
+    });
+}
+
+/// WP-3728: `#include_next`, `#import`, macro operands (`#include HDR`,
+/// `#include MAKE(a, b)` unexpanded), `#embed`, and nested / `#elif` / `#else`
+/// skipped groups.
+#[test]
+fn skipped_inclusions_kinds_and_nesting() {
+    use CondKind as C;
+    use CondOutcome as Co;
+    use IncKind as K;
+    use SkippedIncOperandKind as O;
+
+    let src = "\
+#define HDR \"expanded.h\"
+#if 0
+#include_next <a.h>
+#import \"b.h\"
+#include HDR
+#include MAKE(a, b) /* trailing */
+#embed \"data.bin\" limit(4)
+#if NESTED
+#include \"dead-if.h\"
+#else
+#include \"dead-else.h\"
+#endif
+#endif
+#if 1
+int live = 1;
+#elif 1
+#include \"after-taken-elif.h\"
+#else
+#include \"after-taken-else.h\"
+#endif
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        assert!(rec.is_complete());
+        let rows = rec.skipped_inclusions();
+        assert_eq!(rows.len(), 9, "{rows:#?}");
+
+        let summary: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                let c = rec.cond(r.cond().unwrap());
+                (r.kind, r.operand_kind, &*r.written, r.angled(), c.kind(), c.outcome())
+            })
+            .collect();
+        let expected = [
+            (K::IncludeNext, O::HeaderName, "<a.h>", Some(true), C::If, Co::NotTaken),
+            (K::Import, O::HeaderName, "\"b.h\"", Some(false), C::If, Co::NotTaken),
+            (K::Include, O::Macro, "HDR", None, C::If, Co::NotTaken),
+            (K::Include, O::Macro, "MAKE(a, b)", None, C::If, Co::NotTaken),
+            (K::Embed, O::HeaderName, "\"data.bin\"", Some(false), C::If, Co::NotTaken),
+            (K::Include, O::HeaderName, "\"dead-if.h\"", Some(false), C::If, Co::Dead),
+            (K::Include, O::HeaderName, "\"dead-else.h\"", Some(false), C::Else, Co::Dead),
+            (
+                K::Include,
+                O::HeaderName,
+                "\"after-taken-elif.h\"",
+                Some(false),
+                C::Elif,
+                Co::NotEvaluated,
+            ),
+            (
+                K::Include,
+                O::HeaderName,
+                "\"after-taken-else.h\"",
+                Some(false),
+                C::Else,
+                Co::NotTaken,
+            ),
+        ];
+        assert_eq!(summary, expected);
+        // `HDR` was NOT expanded!
+        assert!(rec.exps().is_empty());
+        assert_eq!(sm.span_text(rows[3].operand), Some("MAKE(a, b)"));
+        assert_eq!(sm.span_text(rows[4].operand), Some("\"data.bin\""));
+        for r in rows {
+            assert_eq!(r.parent(), None);
+            assert_eq!(rec.inclusion_of(sm, r.hash), IncContext::Main);
+        }
+        let d = rec.dump(sm, interner, toks);
+        assert!(d.contains(" include_next <a.h> header-name "), "{d}");
+        assert!(d.contains(" import \"b.h\" header-name "), "{d}");
+        assert!(d.contains(" include HDR macro "), "{d}");
+        assert!(d.contains(" embed \"data.bin\" header-name "), "{d}");
+    });
+}
+
+/// WP-3728: malformed inclusion operands in a skipped group produce `Malformed`
+/// rows with zero diagnostics and leave the rest of the file unchanged.
+#[test]
+fn skipped_inclusions_malformed_no_diags() {
+    let src = "\
+#if 0
+#include \"unterminated
+#include <x
+#include
+#include \"\"
+#include <>
+#endif
+int ok = 7;
+";
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    PREDEFINES.clone_into(&mut opts.predefines);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.enter_main_file(main);
+    let mut spellings = Vec::new();
+    loop {
+        let t = pp.next();
+        if t.kind == TokKind::Eof {
+            break;
+        }
+        spellings.push(kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned());
+    }
+    assert!(sink.take().is_empty(), "malformed skipped inclusions must not diagnose");
+    assert_eq!(spellings, vec!["int", "ok", "=", "7", ";"]);
+    let rec = pp.record().unwrap();
+    assert_eq!(rec.skipped_inclusions().len(), 5);
+    for r in rec.skipped_inclusions() {
+        assert_eq!(r.operand_kind, SkippedIncOperandKind::Malformed);
+        assert!(r.is_malformed());
+        assert!(r.written.is_empty());
+        assert_eq!(r.angled(), None);
+        assert!(r.cond().is_some());
+    }
+    // Check dump prints `- malformed`.
+    let d = rec.dump(&sm, &interner, &[]);
+    assert_eq!(d.lines().filter(|l| l.contains(" - malformed ")).count(), 5, "{d}");
+}
+
+/// WP-3728: skipped inclusion rows survive a `kiln_pp` snapshot round-trip.
+#[test]
+fn skipped_inclusions_survive_snapshot() {
+    let prefix = "\
+#pragma once
+#if 0
+#include \"skipped-in-prefix.h\"
+#include HDR
+#endif
+";
+    let main = "\
+#if 0
+#include <skipped-in-main.h>
+#endif
+int x = 1;
+";
+    let s = Setup::memory(MemoryResolver::new());
+    let run = carry(&s, prefix, main);
+    assert!(run.bytes > 0);
 }
