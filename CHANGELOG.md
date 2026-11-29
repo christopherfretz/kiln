@@ -1514,6 +1514,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Argument-dependent lookup (`Sema::assoc_class`, `AssocSet`,
+  spec/sema-overload.md §2.2, WP-3730): presence in `AssocSet::classes` is now
+  tracked separately from `expanded` (direct enclosing class and own
+  specialization template arguments) and `bases_expanded` (direct and indirect
+  bases). A class first added only as an enclosing class (of a nested class,
+  nested enum, or member template template argument) or as a base class is no
+  longer skipped when later reached as an associated class in its own right or
+  as a base of another associated class, making ADL and written-reference
+  `adl-ns=` / `adl-cls=` provenance independent of argument order.
 - `[dcl.constexpr]/1` mismatches on dependent special-member friends,
   special-member template friends, and non-dependent / dependent friend
   function template specializations are now diagnosed where the friend
