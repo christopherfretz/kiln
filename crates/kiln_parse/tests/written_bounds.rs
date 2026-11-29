@@ -1334,3 +1334,71 @@ fn a_deduced_placeholder_in_template_keeps_substituted_exprs() {
     ast.decl_written_exprs(local_var, &mut var_out);
     assert!(var_out.is_empty(), "k<int>'s kq leaked: {var_out:?}");
 }
+
+/// WP-3736: dependent `_BitInt(expr)` keeps its written width expression
+/// as sugar while canonicalizing by profile, prints each spelling's own
+/// written width, and reports it through `written_exprs`.
+#[test]
+fn dependent_bit_int_keeps_written_width_and_prints() {
+    use kiln_ast::types::{ExprOperand, PrintOptions, TypeView, print_type};
+    let t = parse(
+        "template <int N> using A = _BitInt(N + 1);\n\
+         template <int M> using B = _BitInt(M + 1);\n\
+         template <int K> using UB = unsigned _BitInt(K + 1);\n\
+         template <int L> _BitInt(L + 1) v = 0;\n",
+    );
+    let ast = t.ast();
+    let da = t.one("A", DeclKind::TypeAlias);
+    let db = t.one("B", DeclKind::TypeAlias);
+    let dub = t.one("UB", DeclKind::TypeAlias);
+    let dv = t.one("v", DeclKind::Var);
+    let ta = ast.decls.typedef(da).expect("A typedef").underlying;
+    let tb = ast.decls.typedef(db).expect("B typedef").underlying;
+    let tub = ast.decls.typedef(dub).expect("UB typedef").underlying;
+    let tv = ast.decls.get(dv).ty().expect("v type");
+
+    // Distinct sugar nodes carrying each spelling's written ExprId.
+    assert_ne!(ta, tb);
+    let TypeView::DependentBitInt { signed: true, width: ExprOperand::Expr(ea) } =
+        ast.types.view(ta.ty())
+    else {
+        panic!("expected sugar DependentBitInt for A, got {:?}", ast.types.view(ta.ty()));
+    };
+    let TypeView::DependentBitInt { signed: true, width: ExprOperand::Expr(eb) } =
+        ast.types.view(tb.ty())
+    else {
+        panic!("expected sugar DependentBitInt for B, got {:?}", ast.types.view(tb.ty()));
+    };
+    let TypeView::DependentBitInt { signed: true, width: ExprOperand::Expr(ev) } =
+        ast.types.view(tv.ty())
+    else {
+        panic!("expected sugar DependentBitInt for v, got {:?}", ast.types.view(tv.ty()));
+    };
+    assert_ne!(ea, eb);
+
+    // Same canonical profile-keyed node for A, B, and v; distinct for unsigned UB.
+    assert_eq!(ast.types.canonical(ta), ast.types.canonical(tb));
+    assert_eq!(ast.types.canonical(ta), ast.types.canonical(tv));
+    assert_ne!(ast.types.canonical(ta), ast.types.canonical(tub));
+    assert!(matches!(
+        ast.types.view(ast.types.canonical(ta).ty()),
+        TypeView::DependentBitInt { signed: true, width: ExprOperand::Profile(_) }
+    ));
+
+    // Each spelling prints its own written width expression.
+    assert_eq!(print_type(&ast.types, ast, ta, PrintOptions::SUGARED), "_BitInt(N + 1)");
+    assert_eq!(print_type(&ast.types, ast, tb, PrintOptions::SUGARED), "_BitInt(M + 1)");
+    assert_eq!(print_type(&ast.types, ast, tub, PrintOptions::SUGARED), "unsigned _BitInt(K + 1)");
+    assert_eq!(print_type(&ast.types, ast, tv, PrintOptions::SUGARED), "_BitInt(L + 1)");
+
+    // `written_exprs` and `decl_written_exprs` report each written width expression.
+    let mut out_a = Vec::new();
+    let mut out_b = Vec::new();
+    let mut out_v = Vec::new();
+    ast.types.written_exprs(ta, &mut out_a);
+    ast.types.written_exprs(tb, &mut out_b);
+    ast.decl_written_exprs(dv, &mut out_v);
+    assert_eq!(out_a, vec![ea]);
+    assert_eq!(out_b, vec![eb]);
+    assert_eq!(out_v, vec![ev]);
+}

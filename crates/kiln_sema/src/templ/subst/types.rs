@@ -96,6 +96,15 @@ impl Substituter<'_, '_, '_> {
                     self.sema.act_pack_indexing_type(pattern, at, i)
                 })
             }
+            TypeView::DependentBitInt { signed, width } => {
+                let w = match width {
+                    ExprOperand::Expr(e) => Ok(e),
+                    ExprOperand::Profile(p) => profile(self, p),
+                };
+                w.and_then(|e| self.expr(e).map(|n| (e, n))).map(|(e, n)| {
+                    if n == e { q } else { self.sema.build_bit_int_type(!signed, n, loc) }
+                })
+            }
             _ => return None,
         })
     }
@@ -1181,7 +1190,12 @@ impl Substituter<'_, '_, '_> {
             // substituted and the type rebuilt (`BuildBitIntType`; its
             // errors at the type's start, clang: the `_BitInt` keyword).
             TypeView::DependentBitInt { signed, width } => {
-                let w = self.sema.ast.types.profile_expr(width).ok_or(SubstFail)?;
+                let w = match width {
+                    ExprOperand::Expr(e) => e,
+                    ExprOperand::Profile(p) => {
+                        self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
+                    }
+                };
                 let w = self.expr(w)?;
                 let at = self.type_begin.unwrap_or(loc);
                 let t = self.sema.build_bit_int_type(!signed, w, at);
