@@ -1446,7 +1446,6 @@ fn instantiated_expressions_keep_pattern_written_extents() {
             ("CXXOperatorCallExpr", "xs + ... + t"),
             ("MaterializeTemporaryExpr", "xs + ... + t"),
             ("ImplicitCastExpr", "xs + ... + t"),
-            ("UnaryOperator", "!= t"),
             ("CXXBoolLiteralExpr", "..."),
         ],
     );
@@ -1462,4 +1461,751 @@ fn instantiated_expressions_keep_pattern_written_extents() {
     );
     check_fn_tmpl_constructs(&p, &client, fn_pat, &fn_specs);
     check_box_member_constructs(&p, &client, &box_specs);
+}
+
+fn parse_src_std(src: &str, std: kiln_lex::Std) -> Parsed {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions { std, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source has errors: {:?}", sink.take());
+    drop(engine);
+    Parsed { sm, interner, tu }
+}
+
+enum WalkItem {
+    Stmt(kiln_ast::StmtId),
+    Decl(kiln_ast::DeclId),
+    Expr(kiln_ast::ExprId),
+}
+
+fn push_stmt_children(ast: &kiln_ast::Ast, s: kiln_ast::StmtId, stack: &mut Vec<WalkItem>) {
+    use kiln_ast::stmt::StmtKind;
+    match ast.stmts.get(s).kind() {
+        StmtKind::CompoundStmt => {
+            let list: Vec<_> =
+                ast.lists.iter::<kiln_ast::StmtId>(ast.stmts.compound_body(s)).collect();
+            stack.extend(list.into_iter().rev().map(WalkItem::Stmt));
+        }
+        StmtKind::DeclStmt => {
+            let list: Vec<_> =
+                ast.lists.iter::<kiln_ast::DeclId>(ast.stmts.decl_stmt_decls(s)).collect();
+            stack.extend(list.into_iter().rev().map(WalkItem::Decl));
+        }
+        StmtKind::ExprStmt => stack.push(WalkItem::Expr(ast.stmts.expr_stmt_expr(s))),
+        StmtKind::ReturnStmt => {
+            if let Some(e) = ast.stmts.return_value(s) {
+                stack.push(WalkItem::Expr(e));
+            }
+        }
+        StmtKind::CXXExpansionStmt => {
+            let x = *ast.stmts.expansion_data(s);
+            let mut items: Vec<WalkItem> = x.init.into_iter().map(WalkItem::Stmt).collect();
+            items.push(WalkItem::Decl(x.decl));
+            items.extend(ast.lists.iter::<kiln_ast::ExprId>(x.exprs).map(WalkItem::Expr));
+            items.extend(x.range_init.into_iter().map(WalkItem::Expr));
+            items.push(WalkItem::Stmt(x.body));
+            items.extend(ast.lists.iter::<kiln_ast::StmtId>(x.prelude).map(WalkItem::Stmt));
+            items.extend(ast.lists.iter::<kiln_ast::StmtId>(x.expansions).map(WalkItem::Stmt));
+            stack.extend(items.into_iter().rev());
+        }
+        _ => {}
+    }
+}
+
+/// Every expression inside a function body, including all expressions inside
+/// an expanded `CXXExpansionStmt`'s `prelude` and `expansions` (and any
+/// `BindingDecl` expressions or holding variable initializers).
+fn all_body_exprs(ast: &kiln_ast::Ast, root: kiln_ast::StmtId) -> Vec<kiln_ast::ExprId> {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+
+    let mut out = Vec::new();
+    let mut seen_e = kiln_source::fx::FxHashSet::default();
+    let mut seen_d = kiln_source::fx::FxHashSet::default();
+    let mut seen_s = kiln_source::fx::FxHashSet::default();
+    let mut stack = vec![WalkItem::Stmt(root)];
+    let mut kids = Vec::new();
+    while let Some(it) = stack.pop() {
+        match it {
+            WalkItem::Stmt(s) if seen_s.insert(s) => push_stmt_children(ast, s, &mut stack),
+            WalkItem::Decl(d) if seen_d.insert(d) => {
+                if let Some(v) = ast.decls.var(d) {
+                    if let Some(list) = ast.decls.decomp_bindings(d) {
+                        let bs: Vec<_> = ast.lists.iter::<kiln_ast::DeclId>(list).collect();
+                        stack.extend(bs.into_iter().rev().map(WalkItem::Decl));
+                    }
+                    if let Some(init) = v.init {
+                        stack.push(WalkItem::Expr(init));
+                    }
+                } else if ast.decls.get(d).kind() == DeclKind::Binding {
+                    if let Some(e) = ast.decls.binding_expr(d) {
+                        stack.push(WalkItem::Expr(e));
+                    }
+                    if let Some(h) = ast.decls.binding_var(d) {
+                        stack.push(WalkItem::Decl(h));
+                    }
+                } else if let Some(sa) = ast.decls.static_assert(d) {
+                    if let Some(msg) = sa.message {
+                        stack.push(WalkItem::Expr(msg));
+                    }
+                    stack.push(WalkItem::Expr(sa.cond));
+                }
+            }
+            WalkItem::Expr(e) if seen_e.insert(e) => {
+                out.push(e);
+                match ast.exprs.get(e).kind() {
+                    ExprKind::CXXRewrittenBinaryOperator => {
+                        stack.push(WalkItem::Expr(ast.exprs.rewritten_semantic(e)));
+                    }
+                    ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr => {}
+                    _ => {
+                        kids.clear();
+                        ast.exprs.children_into(e, &ast.lists, &mut kids);
+                        stack.extend(kids.iter().rev().copied().map(WalkItem::Expr));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+const REWRITTEN_SRC: &str = r"
+struct R { int r; };
+struct X { int i; };
+struct Y { int j; };
+bool operator<(R, int);
+bool operator>(R, int);
+bool operator<=(R, int);
+bool operator>=(R, int);
+bool operator<(int, R);
+bool operator>(int, R);
+bool operator<=(int, R);
+bool operator>=(int, R);
+R operator<=>(int, R);
+R operator<=>(X, X);
+R operator<=>(X, Y);
+R operator<=>(X, int);
+
+struct Z { int k; };
+int operator<=>(Z, Z);
+int operator<=>(Z, Y);
+
+struct E { int v; };
+bool operator==(E, E);
+bool operator==(E, Y);
+
+struct Zero { consteval Zero(int) {} };
+struct S { int s; };
+bool operator<(S, Zero);
+bool operator<(Zero, S);
+S operator<=>(S, S);
+S operator<=>(S, Y);
+
+struct M {
+  int v;
+  R operator<=>(const M&) const;
+  bool operator==(const M&) const;
+};
+
+struct ConvR {
+  int r;
+  operator int() const;
+};
+struct C { int v; };
+ConvR operator<=>(C, C);
+
+struct D {
+  int r;
+  ~D();
+};
+bool operator<(const D&, int);
+bool operator<(int, const D&);
+struct DT { int v; };
+D operator<=>(DT, DT);
+D operator<=>(DT, Y);
+
+bool f_lt(X a, X b) { return a < b; }
+bool f_gt(X a, X b) { return a > b; }
+bool f_le(X a, X b) { return a <= b; }
+bool f_ge(X a, X b) { return a >= b; }
+bool f_rev_lt_lit(X a) { return 0 < a; }
+bool f_rev_lt_xy(Y b, X a) { return b < a; }
+R f_rev_sp_xy(Y b, X a) { return b <=> a; }
+bool f_builtin_lt(Z a, Z b) { return a < b; }
+bool f_builtin_rev_lt(Y b, Z a) { return b < a; }
+bool f_ne(E a, E b) { return a != b; }
+bool f_rev_ne(Y b, E a) { return b != a; }
+bool f_rev_eq(Y b, E a) { return b == a; }
+bool f_zero_tag(S a, S b) { return a < b; }
+bool f_rev_zero_tag(Y b, S a) { return b < a; }
+bool f_member_lt(M a, M b) { return a < b; }
+bool f_member_ne(M a, M b) { return a != b; }
+bool f_conv_r(C a, C b) { return a < b; }
+bool f_dt_lt(DT a, DT b) { return a < b; }
+bool f_dt_rev_lt(Y b, DT a) { return b < a; }
+
+template <class T, class U>
+bool f_tmpl_lt(T a, U b) { return a < b; }
+bool f_tmpl_use(X a, X b, Y y) { return f_tmpl_lt(a, b) && f_tmpl_lt(y, a); }
+";
+
+fn fn_body_extents(
+    p: &Parsed,
+    tree: &WrittenExtents<'_>,
+    client: &ExprExtents<'_>,
+    name: &str,
+) -> Vec<(kiln_ast::expr::ExprKind, Option<String>)> {
+    use kiln_ast::decl::DeclKind;
+    let ast = &p.tu.ast;
+    let d = (1..=ast.decls.len())
+        .map(|i| kiln_ast::DeclId::new(u32::try_from(i).unwrap()))
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::Function
+                && ast.spec_info(d).is_none()
+                && ast
+                    .decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|id| p.interner.as_str(id) == name)
+        })
+        .unwrap_or_else(|| panic!("missing function {name}"));
+    let body = ast.decls.function(d).and_then(|f| f.body).expect("body");
+    all_body_exprs(ast, body)
+        .into_iter()
+        .map(|e| {
+            let txt = client
+                .written_range(e)
+                .map(|(f, b, end)| p.sm.text(f)[b as usize..end as usize].to_owned());
+            assert_eq!(
+                tree.get(e).is_some(),
+                txt.is_some(),
+                "{name}: tree vs client mismatch on {:?}: tree={:?} client={txt:?}",
+                ast.exprs.get(e).kind(),
+                tree.get(e),
+            );
+            (ast.exprs.get(e).kind(), txt)
+        })
+        .collect()
+}
+
+fn check_overloaded_spaceship_rewrites(
+    p: &Parsed,
+    tree: &WrittenExtents<'_>,
+    client: &ExprExtents<'_>,
+) {
+    use kiln_ast::expr::ExprKind;
+    for (name, full, op_tok, has_written_zero) in [
+        ("f_lt", "a < b", "<", false),
+        ("f_gt", "a > b", ">", false),
+        ("f_le", "a <= b", "<=", false),
+        ("f_ge", "a >= b", ">=", false),
+        ("f_rev_lt_lit", "0 < a", "<", true),
+        ("f_rev_lt_xy", "b < a", "<", false),
+        ("f_rev_sp_xy", "b <=> a", "<=>", false),
+        ("f_zero_tag", "a < b", "<", false),
+        ("f_rev_zero_tag", "b < a", "<", false),
+        ("f_member_lt", "a < b", "<", false),
+        ("f_dt_lt", "a < b", "<", false),
+        ("f_dt_rev_lt", "b < a", "<", false),
+    ] {
+        let nodes = fn_body_extents(p, tree, client, name);
+        assert!(
+            nodes
+                .iter()
+                .any(|(k, t)| *k == ExprKind::CXXRewrittenBinaryOperator
+                    && t.as_deref() == Some(full)),
+            "{name}: missing CXXRewrittenBinaryOperator {full:?} in {nodes:#?}"
+        );
+        let op_calls: Vec<_> =
+            nodes.iter().filter(|(k, _)| *k == ExprKind::CXXOperatorCallExpr).collect();
+        assert_eq!(op_calls.len(), 2, "{name}: expected 2 CXXOperatorCallExprs: {nodes:#?}");
+        for (_, t) in &op_calls {
+            assert_eq!(t.as_deref(), Some(full), "{name}: CXXOperatorCallExpr wrong: {nodes:#?}");
+        }
+        assert!(
+            !nodes.iter().any(|(_, t)| t.as_deref() == Some(op_tok)),
+            "{name}: synthesized 0 got operator token {op_tok:?}: {nodes:#?}"
+        );
+        let int_lits: Vec<_> =
+            nodes.iter().filter(|(k, _)| *k == ExprKind::IntegerLiteral).collect();
+        assert!(int_lits.iter().any(|(_, t)| t.is_none()), "{name}: synthesized 0 must be None");
+        if has_written_zero {
+            assert!(
+                int_lits.iter().any(|(_, t)| t.as_deref() == Some("0")),
+                "{name}: written 0 must keep extent \"0\": {nodes:#?}"
+            );
+        } else {
+            assert!(int_lits.iter().all(|(_, t)| t.is_none()), "{name}: only synthesized 0");
+        }
+    }
+}
+
+#[test]
+fn rewritten_comparison_semantic_forms_cover_written_extent() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+
+    let p = parse_src_std(REWRITTEN_SRC, kiln_lex::Std::Cxx20);
+    let ast = &p.tu.ast;
+    let tree = WrittenExtents::new(ast);
+    let client = ExprExtents::new(ast, &p.sm, &p.interner, LexOptions::new(kiln_lex::Std::Cxx20));
+
+    let dump = client.dump();
+    assert!(!dump.contains("\t!\t"), "unmapped line in dump:\n{dump}");
+
+    check_overloaded_spaceship_rewrites(&p, &tree, &client);
+
+    for (name, full) in
+        [("f_builtin_lt", "a < b"), ("f_builtin_rev_lt", "b < a"), ("f_conv_r", "a < b")]
+    {
+        let nodes = fn_body_extents(&p, &tree, &client, name);
+        assert!(
+            nodes.iter().any(|(k, t)| *k == ExprKind::BinaryOperator && t.as_deref() == Some(full)),
+            "{name}: outer BinaryOperator must be {full:?}: {nodes:#?}"
+        );
+        assert!(
+            nodes
+                .iter()
+                .any(|(k, t)| *k == ExprKind::CXXOperatorCallExpr && t.as_deref() == Some(full)),
+            "{name}: inner CXXOperatorCallExpr must be {full:?}: {nodes:#?}"
+        );
+        assert!(
+            nodes.iter().filter(|(k, _)| *k == ExprKind::IntegerLiteral).all(|(_, t)| t.is_none()),
+            "{name}: synthesized 0 must be None: {nodes:#?}"
+        );
+        assert!(!nodes.iter().any(|(_, t)| t.as_deref() == Some("<")));
+    }
+
+    for (name, full, expect_unary) in [
+        ("f_ne", "a != b", true),
+        ("f_rev_ne", "b != a", true),
+        ("f_rev_eq", "b == a", false),
+        ("f_member_ne", "a != b", true),
+    ] {
+        let nodes = fn_body_extents(&p, &tree, &client, name);
+        assert!(
+            nodes
+                .iter()
+                .any(|(k, t)| *k == ExprKind::CXXRewrittenBinaryOperator
+                    && t.as_deref() == Some(full)),
+            "{name}: missing CXXRewrittenBinaryOperator {full:?}: {nodes:#?}"
+        );
+        if expect_unary {
+            assert!(
+                nodes
+                    .iter()
+                    .any(|(k, t)| *k == ExprKind::UnaryOperator && t.as_deref() == Some(full)),
+                "{name}: UnaryOperator must be {full:?}: {nodes:#?}"
+            );
+        }
+        assert!(
+            nodes
+                .iter()
+                .any(|(k, t)| *k == ExprKind::CXXOperatorCallExpr && t.as_deref() == Some(full)),
+            "{name}: inner CXXOperatorCallExpr must be {full:?}: {nodes:#?}"
+        );
+    }
+
+    let tmpl = (1..=ast.decls.len())
+        .map(|i| kiln_ast::DeclId::new(u32::try_from(i).unwrap()))
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                && ast
+                    .decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|id| p.interner.as_str(id) == "f_tmpl_lt")
+        })
+        .expect("f_tmpl_lt");
+    let specs = ast.templates.specs_of(tmpl);
+    assert_eq!(specs.len(), 2, "expected 2 specializations of f_tmpl_lt");
+    for &sp in specs {
+        let body = ast.decls.function(sp).and_then(|f| f.body).expect("spec body");
+        let nodes: Vec<_> = all_body_exprs(ast, body)
+            .into_iter()
+            .map(|e| {
+                (
+                    ast.exprs.get(e).kind(),
+                    client
+                        .written_range(e)
+                        .map(|(f, b, end)| p.sm.text(f)[b as usize..end as usize].to_owned()),
+                )
+            })
+            .collect();
+        let op_calls: Vec<_> =
+            nodes.iter().filter(|(k, _)| *k == ExprKind::CXXOperatorCallExpr).collect();
+        assert_eq!(op_calls.len(), 2, "spec {sp:?}: {nodes:#?}");
+        for (_, t) in op_calls {
+            assert_eq!(t.as_deref(), Some("a < b"), "spec {sp:?}: {nodes:#?}");
+        }
+        assert!(
+            nodes.iter().filter(|(k, _)| *k == ExprKind::IntegerLiteral).all(|(_, t)| t.is_none()),
+            "spec {sp:?}: synthesized 0 must be None: {nodes:#?}"
+        );
+    }
+}
+
+const EXPANSION_SRC: &str = r"
+namespace std {
+  template <class T> struct tuple_size;
+  template <unsigned long I, class T> struct tuple_element;
+}
+struct TupleLike { int a; double b; };
+template <> struct std::tuple_size<TupleLike> { static constexpr unsigned long value = 2; };
+template <> struct std::tuple_element<0, TupleLike> { using type = int; };
+template <> struct std::tuple_element<1, TupleLike> { using type = double; };
+template <unsigned long I> constexpr auto& get(TupleLike& t) {
+  if constexpr (I == 0) return t.a; else return t.b;
+}
+
+struct Pair { int x; double y; };
+struct S { int v; S(int x) : v(x) {} };
+struct Range {
+  int data[2];
+  constexpr const int* begin() const { return data; }
+  constexpr const int* end() const { return data + 2; }
+};
+
+void non_tmpl_enum() {
+  template for (auto e : {1, 2}) { (void)e; }
+}
+void non_tmpl_enum_braced() {
+  template for (S e : {{1}, {2}}) { (void)e; }
+}
+void non_tmpl_enum_empty() {
+  template for (auto e : {}) { (void)e; }
+}
+void non_tmpl_iter(Range r) {
+  template for (auto e : r) { (void)e; }
+}
+void non_tmpl_iter_arr() {
+  constexpr int arr[2] = {10, 20};
+  template for (constexpr auto e : arr) { (void)e; }
+}
+void non_tmpl_destr_lval(Pair p) {
+  template for (auto e : p) { (void)e; }
+}
+void non_tmpl_destr_prval() {
+  template for (auto e : Pair{1, 2.0}) { (void)e; }
+}
+void non_tmpl_destr_tuple(TupleLike t) {
+  template for (auto e : t) { (void)e; }
+}
+void non_tmpl_nested(Range r) {
+  template for (auto a : {1, 2}) {
+    template for (auto b : r) { (void)a; (void)b; }
+  }
+}
+
+template <class T>
+void tmpl_enum() {
+  template for (auto e : {1, 2}) { (void)e; }
+}
+template <class T>
+void tmpl_iter(Range r) {
+  template for (auto e : r) { (void)e; }
+}
+template <class T>
+void tmpl_destr(Pair p, TupleLike t) {
+  template for (auto e : p) { (void)e; }
+  template for (auto e : Pair{3, 4.0}) { (void)e; }
+  template for (auto e : t) { (void)e; }
+}
+void use(Range r, Pair p, TupleLike t) {
+  tmpl_enum<int>();
+  tmpl_iter<int>(r);
+  tmpl_destr<int>(p, t);
+}
+";
+
+fn check_expansion_body(
+    p: &Parsed,
+    tree: &WrittenExtents<'_>,
+    client: &ExprExtents<'_>,
+    name: &str,
+    body: kiln_ast::StmtId,
+) {
+    use kiln_ast::expr::ExprKind;
+    let ast = &p.tu.ast;
+    let nodes: Vec<_> = all_body_exprs(ast, body)
+        .into_iter()
+        .map(|e| {
+            let txt = client
+                .written_range(e)
+                .map(|(f, b, end)| p.sm.text(f)[b as usize..end as usize].to_owned());
+            assert_eq!(
+                tree.get(e).is_some(),
+                txt.is_some(),
+                "{name}: tree vs client mismatch on {:?}",
+                ast.exprs.get(e).kind()
+            );
+            (ast.exprs.get(e).kind(), txt)
+        })
+        .collect();
+    for (k, t) in &nodes {
+        if let Some(txt) = t {
+            assert_ne!(txt, ":", "{name}: fake `:` extent on {k:?} in {nodes:#?}");
+            assert!(
+                !txt.contains(" : "),
+                "{name}: extent crosses `:` on {k:?}: {txt:?} in {nodes:#?}"
+            );
+        }
+    }
+    match name {
+        "non_tmpl_enum" | "tmpl_enum" => {
+            assert!(
+                nodes
+                    .iter()
+                    .any(|(k, t)| *k == ExprKind::IntegerLiteral && t.as_deref() == Some("1"))
+            );
+            assert!(
+                nodes
+                    .iter()
+                    .any(|(k, t)| *k == ExprKind::IntegerLiteral && t.as_deref() == Some("2"))
+            );
+        }
+        "non_tmpl_enum_braced" => {
+            assert!(
+                nodes
+                    .iter()
+                    .any(|(k, t)| *k == ExprKind::CXXConstructExpr && t.as_deref() == Some("{1}"))
+            );
+        }
+        "non_tmpl_iter" | "tmpl_iter" => {
+            assert!(
+                nodes
+                    .iter()
+                    .filter(|(k, _)| *k == ExprKind::IntegerLiteral)
+                    .all(|(_, t)| t.is_none()),
+                "{name}: synthesized iterating index literals must be None: {nodes:#?}"
+            );
+            assert!(
+                nodes.iter().any(|(k, t)| *k == ExprKind::DeclRefExpr && t.as_deref() == Some("r"))
+            );
+        }
+        "non_tmpl_destr_prval" => {
+            assert!(
+                nodes
+                    .iter()
+                    .filter(|(k, _)| *k == ExprKind::CXXStaticCastExpr)
+                    .all(|(_, t)| t.is_none()),
+                "{name}: synthesized CXXStaticCastExpr must be None: {nodes:#?}"
+            );
+            assert!(nodes.iter().any(|(k, t)| *k == ExprKind::CXXFunctionalCastExpr
+                && t.as_deref() == Some("Pair{1, 2.0}")));
+        }
+        "non_tmpl_destr_lval" | "non_tmpl_destr_tuple" => {
+            let want = if name == "non_tmpl_destr_lval" { "p" } else { "t" };
+            assert!(
+                nodes
+                    .iter()
+                    .any(|(k, t)| *k == ExprKind::DeclRefExpr && t.as_deref() == Some(want))
+            );
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn expansion_statement_expression_extents() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+
+    let p = parse_src_std(EXPANSION_SRC, kiln_lex::Std::Cxx26);
+    let ast = &p.tu.ast;
+    let tree = WrittenExtents::new(ast);
+    let client = ExprExtents::new(ast, &p.sm, &p.interner, LexOptions::new(kiln_lex::Std::Cxx26));
+
+    let dump = client.dump();
+    assert!(!dump.contains("\t!\t"), "unmapped line in dump:\n{dump}");
+    let written: Vec<(ExprKind, Option<String>)> = written_exprs(ast)
+        .into_iter()
+        .map(|e| {
+            (
+                ast.exprs.get(e).kind(),
+                client
+                    .written_range(e)
+                    .map(|(f, b, end)| p.sm.text(f)[b as usize..end as usize].to_owned()),
+            )
+        })
+        .collect();
+    let selects: Vec<_> =
+        written.iter().filter(|(k, _)| *k == ExprKind::CXXExpansionSelectExpr).collect();
+    assert!(
+        selects.len() >= 15,
+        "expected CXXExpansionSelectExpr from both non-template and template patterns, got {}",
+        selects.len()
+    );
+    assert!(selects.iter().all(|(_, t)| t.is_none()), "CXXExpansionSelectExpr must be None");
+    for (k, t) in &written {
+        if let Some(txt) = t {
+            assert_ne!(txt, ":", "fake `:` extent on {k:?}");
+            assert!(!txt.contains(" : "), "extent crosses `:` on {k:?}: {txt:?}");
+        }
+    }
+    let count_written = |k: ExprKind, want: &str| -> usize {
+        written.iter().filter(|(ek, t)| *ek == k && t.as_deref() == Some(want)).count()
+    };
+    assert_eq!(count_written(ExprKind::CStyleCastExpr, "(void)e"), 13);
+    assert_eq!(count_written(ExprKind::CStyleCastExpr, "(void)a"), 1);
+    assert_eq!(count_written(ExprKind::CStyleCastExpr, "(void)b"), 1);
+    assert!(count_written(ExprKind::DeclRefExpr, "r") >= 3);
+
+    for i in 1..=ast.decls.len() {
+        let d = kiln_ast::DeclId::new(u32::try_from(i).unwrap());
+        if ast.decls.get(d).kind() != DeclKind::Function {
+            continue;
+        }
+        let Some(body) = ast.decls.function(d).and_then(|f| f.body) else { continue };
+        let name = ast.decls.get(d).name().as_ident().map_or("", |id| p.interner.as_str(id));
+        if name.starts_with("non_tmpl_") || name.starts_with("tmpl_") {
+            check_expansion_body(&p, &tree, &client, name, body);
+        }
+    }
+}
+
+#[test]
+fn structured_binding_pack_extents_survive_instantiation() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::stmt::StmtKind;
+
+    let src = r"
+struct P { int a, b; };
+template<class T> int g(T t) {
+    auto [...xs] = t;
+    return xs...[0] * 2 + (xs + ...);
+}
+int h() { return g(P{1, 2}); }
+";
+    let p = parse_src_std(src, kiln_lex::Std::Cxx26);
+    let ast = &p.tu.ast;
+    let client = ExprExtents::new(ast, &p.sm, &p.interner, LexOptions::new(kiln_lex::Std::Cxx26));
+    let range_text = |e: kiln_ast::ExprId| -> Option<String> {
+        client.written_range(e).map(|(f, b, end)| p.sm.text(f)[b as usize..end as usize].to_owned())
+    };
+
+    let g_tmpl = (1..=ast.decls.len())
+        .map(|i| kiln_ast::DeclId::new(u32::try_from(i).unwrap()))
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                && ast.decls.get(d).name().as_ident().is_some_and(|id| p.interner.as_str(id) == "g")
+        })
+        .expect("FunctionTemplate g");
+    let g_specs = ast.templates.specs_of(g_tmpl);
+    assert_eq!(g_specs.len(), 1, "expected exactly one g<P> specialization");
+    let g_body = ast.decls.function(g_specs[0]).and_then(|f| f.body).expect("g<P> body");
+    let ret = ast
+        .lists
+        .iter::<kiln_ast::StmtId>(ast.stmts.compound_body(g_body))
+        .find(|&s| ast.stmts.get(s).kind() == StmtKind::ReturnStmt)
+        .expect("ReturnStmt in g<P>");
+    let ret_nodes: Vec<(ExprKind, Option<String>)> = all_body_exprs(ast, ret)
+        .into_iter()
+        .map(|e| (ast.exprs.get(e).kind(), range_text(e)))
+        .collect();
+    assert!(
+        ret_nodes.iter().all(|(_, t)| t.is_some()),
+        "every expression in g<P>'s return must have a written extent, got {ret_nodes:#?}"
+    );
+    let xs_refs = ret_nodes
+        .iter()
+        .filter(|(k, t)| {
+            *k == ExprKind::DeclRefExpr && t.as_deref().is_some_and(|s| s.starts_with("xs"))
+        })
+        .count();
+    assert_eq!(xs_refs, 3, "expected 3 written `xs` refs in return expr, got {ret_nodes:#?}");
+    assert!(
+        ret_nodes.iter().any(|(k, t)| {
+            *k == ExprKind::BinaryOperator && t.as_deref() == Some("xs...[0] * 2")
+        }),
+        "expected `xs...[0] * 2` in g<P>, got {ret_nodes:#?}"
+    );
+    assert!(
+        ret_nodes.iter().any(|(k, t)| {
+            *k == ExprKind::BinaryOperator && t.as_deref() == Some("xs...[0] * 2 + (xs + ...)")
+        }),
+        "expected full return expr in g<P>, got {ret_nodes:#?}"
+    );
+}
+
+#[test]
+fn expansion_stmt_non_compound_decl_body_expr_extents() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::stmt::StmtKind;
+
+    let src = r"
+constexpr int arr[] = {1, 2};
+void f() { template for (constexpr auto e : arr) static_assert(e > 0); }
+
+struct IR {
+    int a[2] = {1, 2};
+    constexpr const int *begin() const { return a; }
+    constexpr const int *end() const { return a + 2; }
+};
+void f_iter() { template for (constexpr auto e : IR{}) static_assert(e > 0); }
+
+struct Q { int a, b; };
+void k(Q q) { int s = 0; template for (auto e : q) int y = (s += e); }
+";
+    let p = parse_src_std(src, kiln_lex::Std::Cxx26);
+    let ast = &p.tu.ast;
+    let client = ExprExtents::new(ast, &p.sm, &p.interner, LexOptions::new(kiln_lex::Std::Cxx26));
+    let range_text = |e: kiln_ast::ExprId| -> Option<String> {
+        client.written_range(e).map(|(f, b, end)| p.sm.text(f)[b as usize..end as usize].to_owned())
+    };
+
+    let mut checked = 0usize;
+    for i in 1..=ast.decls.len() {
+        let d = kiln_ast::DeclId::new(u32::try_from(i).unwrap());
+        if ast.decls.get(d).kind() != DeclKind::Function {
+            continue;
+        }
+        let name = ast.decls.get(d).name().as_ident().map_or("", |id| p.interner.as_str(id));
+        let Some(body) = ast.decls.function(d).and_then(|f| f.body) else { continue };
+        let (prefix_len, want_kind, want_text) = match name {
+            "f" => (1, ExprKind::BinaryOperator, "e > 0"),
+            "f_iter" => (2, ExprKind::BinaryOperator, "e > 0"),
+            "k" => (1, ExprKind::CompoundAssignOperator, "s += e"),
+            _ => continue,
+        };
+        checked += 1;
+        let exp = ast
+            .lists
+            .iter::<kiln_ast::StmtId>(ast.stmts.compound_body(body))
+            .find(|&s| ast.stmts.get(s).kind() == StmtKind::CXXExpansionStmt)
+            .expect("CXXExpansionStmt");
+        let exps: Vec<_> =
+            ast.lists.iter::<kiln_ast::StmtId>(ast.stmts.expansion_data(exp).expansions).collect();
+        assert_eq!(exps.len(), 2, "{name}: expected 2 expansions");
+        for comp in exps {
+            let inner: Vec<_> =
+                ast.lists.iter::<kiln_ast::StmtId>(ast.stmts.compound_body(comp)).collect();
+            assert_eq!(inner.len(), prefix_len + 1, "{name}: unexpected inner stmt count");
+            for &synth in &inner[..prefix_len] {
+                for e in all_body_exprs(ast, synth) {
+                    assert_eq!(range_text(e), None, "{name}: synthesized init must be None");
+                }
+            }
+            let body_nodes: Vec<_> = all_body_exprs(ast, inner[prefix_len])
+                .into_iter()
+                .map(|e| (ast.exprs.get(e).kind(), range_text(e)))
+                .collect();
+            assert!(
+                body_nodes.iter().any(|(k, t)| *k == want_kind && t.as_deref() == Some(want_text)),
+                "{name}: expected {want_text:?} in body DeclStmt, got {body_nodes:#?}"
+            );
+        }
+    }
+    assert_eq!(checked, 3, "expected f, f_iter, and k to be checked");
 }

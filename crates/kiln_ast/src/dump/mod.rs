@@ -238,6 +238,22 @@ pub fn written_exprs(ast: &Ast) -> Vec<ExprId> {
                 }
                 out.push(e);
             }
+            // An expanded expansion statement's elements are its
+            // instantiations: walk its written pattern (mirroring
+            // `for_each_written_expr` and `written_stmts`).
+            Node::Stmt(s)
+                if ast.stmts.get(s).kind() == StmtKind::CXXExpansionStmt
+                    && ast.stmts.expansion_expanded(s) =>
+            {
+                let x = *ast.stmts.expansion_data(s);
+                let mut parts: Vec<Node> = x.init.map(Node::Stmt).into_iter().collect();
+                parts.push(Node::Decl(x.decl));
+                parts.extend(ast.lists.iter::<ExprId>(x.exprs).map(Node::Expr));
+                parts.extend(x.range_init.map(Node::Expr));
+                parts.push(Node::Stmt(x.body));
+                stack.extend(parts.into_iter().rev());
+                continue;
+            }
             _ => {}
         }
         kids.clear();

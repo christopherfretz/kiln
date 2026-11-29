@@ -16,32 +16,38 @@
 
 use kiln_source::Loc;
 
-use kiln_source::fx::FxHashSet;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Ast;
 use crate::decl::DeclKind;
-use crate::expr::{ExprFlags, ExprKind};
-use crate::ids::{ExprId, LambdaId};
+use crate::expr::{ExprFlags, ExprKind, UnaryOp};
+use crate::ids::{DeclId, ExprId, LambdaId, StmtId};
 use crate::lambda::CaptureKind;
-use crate::names::DeclNameKind;
+use crate::names::{DeclNameKind, OverloadedOperator};
+use crate::stmt::{ExpansionForm, StmtKind};
 
 /// Bound on the operand walks (each step moves to a child; a tree is
 /// finite, the bound only guards a malformed one).
 const MAX_STEPS: u32 = 1 << 20;
 
 /// The written extents of a finished tree's expressions (spec/ast.md
-/// §21): the tree, and the nodes it holds that stand for nothing written
+/// §21): the tree, the nodes it holds that stand for nothing written
 /// although their kind is written elsewhere (the initializers of implicit
-/// lambda captures), found once when the view is made.
+/// lambda captures, synthesized rewritten-comparison `0` operands,
+/// expansion-statement synthesized expressions), and the semantic-form
+/// operators of `CXXRewrittenBinaryOperator`s mapped to their enclosing
+/// rewritten expression, found once when the view is made.
 pub struct WrittenExtents<'a> {
     ast: &'a Ast,
     unwritten: FxHashSet<ExprId>,
+    rewritten_owner: FxHashMap<ExprId, ExprId>,
 }
 
 impl std::fmt::Debug for WrittenExtents<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WrittenExtents")
             .field("unwritten", &self.unwritten.len())
+            .field("rewritten_owner", &self.rewritten_owner.len())
             .finish_non_exhaustive()
     }
 }
@@ -54,9 +60,10 @@ impl std::ops::Deref for WrittenExtents<'_> {
 }
 
 impl<'a> WrittenExtents<'a> {
-    /// The view of `ast`: one pass over its lambdas and its expressions.
+    /// The view of `ast`: one pass over its lambdas, expressions, and statements.
     pub fn new(ast: &'a Ast) -> Self {
         let mut unwritten = FxHashSet::default();
+        let mut rewritten_owner = FxHashMap::default();
         let mut stack = Vec::new();
         for i in 1..=ast.exprs.lambdas.len() {
             let l = ast.exprs.lambdas.get(LambdaId::new(u32::try_from(i).unwrap_or(u32::MAX)));
@@ -99,6 +106,10 @@ impl<'a> WrittenExtents<'a> {
                 }
                 continue;
             }
+            if n.kind() == ExprKind::CXXRewrittenBinaryOperator {
+                collect_rewritten_comparison(ast, e, &mut rewritten_owner, &mut stack);
+                continue;
+            }
             if n.kind() != ExprKind::CXXNewExpr {
                 continue;
             }
@@ -110,6 +121,7 @@ impl<'a> WrittenExtents<'a> {
                 stack.push(s);
             }
         }
+        collect_expansion_unwritten(ast, &mut stack);
         // The whole initializer: a copy's construction and the reference
         // to the entity in it.
         let mut kids = Vec::new();
@@ -120,7 +132,7 @@ impl<'a> WrittenExtents<'a> {
                 stack.extend_from_slice(&kids);
             }
         }
-        WrittenExtents { ast, unwritten }
+        WrittenExtents { ast, unwritten, rewritten_owner }
     }
 
     /// The locations of the first and the last token of `e` as written
@@ -135,8 +147,9 @@ impl<'a> WrittenExtents<'a> {
     ///   initializer of an implicit capture) is `None`.
     /// - A rewritten comparison (`a != b` calling `operator==`, a
     ///   synthesized three-way comparison) has the written extent on the
-    ///   `CXXRewrittenBinaryOperator`; the nodes built inside it are those
-    ///   of an operator, whose callee is `None`.
+    ///   `CXXRewrittenBinaryOperator` and on its semantic-form outer and
+    ///   inner comparison operators; the synthesized `0` operand (and any
+    ///   conversion around it) and the operator callees are `None`.
     /// - A member access through an implicit `this` (`f(x)` in a member
     ///   function) begins at the member's name; the implicit `this` is
     ///   `None`.
@@ -157,6 +170,10 @@ impl<'a> WrittenExtents<'a> {
             if self.unwritten.contains(&e) {
                 return None;
             }
+            if let Some(&owner) = self.rewritten_owner.get(&e) {
+                e = owner;
+                continue;
+            }
             let n = self.exprs.get(e);
             match n.kind() {
                 ExprKind::ImplicitCastExpr
@@ -176,7 +193,8 @@ impl<'a> WrittenExtents<'a> {
                 | ExprKind::NoInitExpr
                 | ExprKind::ArrayInitIndexExpr
                 | ExprKind::ArrayInitLoopExpr
-                | ExprKind::OpaqueValueExpr => return None,
+                | ExprKind::OpaqueValueExpr
+                | ExprKind::CXXExpansionSelectExpr => return None,
                 ExprKind::CXXThisExpr if self.exprs.this_is_implicit(e) => return None,
                 // The fold a constrained pack's type-constraint makes
                 // (`C... Ts`, [temp.param]/4): no parentheses written.
@@ -500,7 +518,7 @@ impl WrittenExtents<'_> {
     }
 
     /// Whether the `DeclRefExpr` `e` names an implicitly declared
-    /// variable.
+    /// variable (a coroutine promise, a range-`for` variable).
     fn names_implicit_var(&self, e: ExprId) -> bool {
         let d = self.decls.get(self.exprs.decl(e));
         d.kind() == DeclKind::Var && d.has(crate::decl::DeclFlags::IMPLICIT)
@@ -648,4 +666,268 @@ fn leaf_is_one_token(k: ExprKind) -> bool {
             // the parameter it replaces (always one identifier).
             | K::SubstNonTypeTemplateParmExpr
     )
+}
+
+/// Peels single-child implicit wrapper expressions around `e`.
+fn peel_implicit_wrappers(ast: &Ast, mut e: ExprId) -> Option<ExprId> {
+    for _ in 0..MAX_STEPS {
+        match ast.exprs.get(e).kind() {
+            ExprKind::ImplicitCastExpr
+            | ExprKind::MaterializeTemporaryExpr
+            | ExprKind::CXXBindTemporaryExpr
+            | ExprKind::ExprWithCleanups
+            | ExprKind::ConstantExpr => {
+                e = ast.exprs.first_child(e, &ast.lists)?;
+            }
+            _ => return Some(e),
+        }
+    }
+    None
+}
+
+/// Unwraps implicit wrappers and implicit conversions around `e` to find the
+/// inner `operator<=>` `CXXOperatorCallExpr` at `op_loc` inside a rewritten
+/// comparison's semantic form, if `e` is that side (rather than the
+/// synthesized `0`).
+fn find_rewritten_spaceship(ast: &Ast, mut e: ExprId, op_loc: Loc) -> Option<ExprId> {
+    for _ in 0..MAX_STEPS {
+        let n = ast.exprs.get(e);
+        match n.kind() {
+            ExprKind::CXXOperatorCallExpr
+                if n.loc() == op_loc
+                    && ast.exprs.operator_call_op(e) == OverloadedOperator::Spaceship =>
+            {
+                return Some(e);
+            }
+            ExprKind::ImplicitCastExpr
+            | ExprKind::MaterializeTemporaryExpr
+            | ExprKind::CXXBindTemporaryExpr
+            | ExprKind::ExprWithCleanups
+            | ExprKind::ConstantExpr => {
+                e = ast.exprs.first_child(e, &ast.lists)?;
+            }
+            ExprKind::CXXConstructExpr if ast.exprs.end_loc(e).is_none() => {
+                let args = ast.exprs.children(e, &ast.lists);
+                let mut non_default = args
+                    .iter()
+                    .copied()
+                    .filter(|&a| ast.exprs.get(a).kind() != ExprKind::CXXDefaultArgExpr);
+                let first = non_default.next()?;
+                if non_default.next().is_some() {
+                    return None;
+                }
+                e = first;
+            }
+            ExprKind::CXXMemberCallExpr
+                if ast.exprs.end_loc(e) == Some(n.loc())
+                    && ast.lists.get(ast.exprs.call_args(e)).is_empty() =>
+            {
+                let callee = ast.exprs.callee(e);
+                let m = ast.exprs.get(callee);
+                if m.kind() != ExprKind::MemberExpr || m.loc() != n.loc() {
+                    return None;
+                }
+                let d = ast.exprs.decl(callee);
+                if ast.decls.get(d).name().kind() != DeclNameKind::Conversion {
+                    return None;
+                }
+                e = ast.exprs.first_child(callee, &ast.lists)?;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Identifies which of `(lhs, rhs)` in a `<=>`-rewritten outer comparison
+/// holds the inner `operator<=>` call (mapping it to `owner`) and which is
+/// the compiler-synthesized `0` operand (pushing its subtree onto
+/// `unwritten_stack`).
+fn mark_rewritten_spaceship_pair(
+    ast: &Ast,
+    owner: ExprId,
+    op_loc: Loc,
+    lhs: ExprId,
+    rhs: ExprId,
+    rewritten_owner: &mut FxHashMap<ExprId, ExprId>,
+    unwritten_stack: &mut Vec<ExprId>,
+) {
+    if let Some(call) = find_rewritten_spaceship(ast, lhs, op_loc) {
+        rewritten_owner.insert(call, owner);
+        unwritten_stack.push(rhs);
+    } else if let Some(call) = find_rewritten_spaceship(ast, rhs, op_loc) {
+        rewritten_owner.insert(call, owner);
+        unwritten_stack.push(lhs);
+    }
+}
+
+/// Records the semantic-form operators of `CXXRewrittenBinaryOperator` `e` in
+/// `rewritten_owner` (so they cover both written operands even when reversed
+/// or comparing against synthesized `0`) and pushes any synthesized `0`
+/// operand subtree onto `unwritten_stack`.
+fn collect_rewritten_comparison(
+    ast: &Ast,
+    e: ExprId,
+    rewritten_owner: &mut FxHashMap<ExprId, ExprId>,
+    unwritten_stack: &mut Vec<ExprId>,
+) {
+    let op_loc = ast.exprs.get(e).loc();
+    let Some(r) = peel_implicit_wrappers(ast, ast.exprs.rewritten_semantic(e)) else {
+        return;
+    };
+    let rn = ast.exprs.get(r);
+    match rn.kind() {
+        ExprKind::UnaryOperator if ast.exprs.unary_op(r) == UnaryOp::LNot && rn.loc() == op_loc => {
+            rewritten_owner.insert(r, e);
+            if let Some(arg) = ast.exprs.first_child(r, &ast.lists)
+                && let Some(inner) = peel_implicit_wrappers(ast, arg)
+                && ast.exprs.get(inner).kind() == ExprKind::CXXOperatorCallExpr
+            {
+                rewritten_owner.insert(inner, e);
+            }
+        }
+        ExprKind::CXXOperatorCallExpr
+            if ast.exprs.operator_call_op(r) == OverloadedOperator::EqualEqual =>
+        {
+            rewritten_owner.insert(r, e);
+        }
+        ExprKind::CXXOperatorCallExpr => {
+            rewritten_owner.insert(r, e);
+            let args = ast.lists.get(ast.exprs.call_args(r));
+            if args.len() == 2 {
+                mark_rewritten_spaceship_pair(
+                    ast,
+                    e,
+                    op_loc,
+                    ExprId::new(args[0]),
+                    ExprId::new(args[1]),
+                    rewritten_owner,
+                    unwritten_stack,
+                );
+            }
+        }
+        ExprKind::BinaryOperator => {
+            rewritten_owner.insert(r, e);
+            if let [lhs, rhs] = ast.exprs.children(r, &ast.lists)[..] {
+                mark_rewritten_spaceship_pair(
+                    ast,
+                    e,
+                    op_loc,
+                    lhs,
+                    rhs,
+                    rewritten_owner,
+                    unwritten_stack,
+                );
+            }
+        }
+        ExprKind::CXXRewrittenBinaryOperator => {
+            rewritten_owner.insert(r, e);
+            let (_, ops) = ast.exprs.rewritten_written(r);
+            let ops = ast.lists.get(ops);
+            if ops.len() == 2 {
+                mark_rewritten_spaceship_pair(
+                    ast,
+                    e,
+                    op_loc,
+                    ExprId::new(ops[0]),
+                    ExprId::new(ops[1]),
+                    rewritten_owner,
+                    unwritten_stack,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Pushes synthesized expressions owned by `d` (optionally its own
+/// initializer, plus any structured-binding `binding_expr`s and tuple-like
+/// holding-variable initializers) onto `stack`.
+fn push_decl_exprs(ast: &Ast, d: DeclId, stack: &mut Vec<ExprId>, include_init: bool) {
+    if include_init && let Some(init) = ast.decls.var(d).and_then(|v| v.init) {
+        stack.push(init);
+    }
+    if let Some(bindings) = ast.decls.decomp_bindings(d) {
+        for b in ast.lists.iter::<DeclId>(bindings) {
+            if let Some(e) = ast.decls.binding_expr(b) {
+                stack.push(e);
+            }
+            if let Some(h) = ast.decls.binding_var(b)
+                && let Some(init) = ast.decls.var(h).and_then(|v| v.init)
+            {
+                stack.push(init);
+            }
+        }
+    }
+}
+
+/// Pushes synthesized expressions from every expanded `CXXExpansionStmt`'s
+/// `prelude` and `expansions` onto `stack` while preserving written range and
+/// enumerating element initializers.
+fn collect_expansion_unwritten(ast: &Ast, stack: &mut Vec<ExprId>) {
+    for i in 1..=ast.stmts.len() {
+        let s = StmtId::new(u32::try_from(i).unwrap_or(u32::MAX));
+        if ast.stmts.get(s).kind() != StmtKind::CXXExpansionStmt || !ast.stmts.expansion_expanded(s)
+        {
+            continue;
+        }
+        let form = ast.stmts.expansion_form(s);
+        let x = ast.stmts.expansion_data(s);
+        match form {
+            ExpansionForm::Iterating => {
+                // `prelude[0]` is `__range = written_range`; later prelude
+                // declarations (`__begin`) are wholly synthesized.
+                for ds in ast.lists.iter::<StmtId>(x.prelude).skip(1) {
+                    if ast.stmts.get(ds).kind() == StmtKind::DeclStmt {
+                        for d in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(ds)) {
+                            push_decl_exprs(ast, d, stack, true);
+                        }
+                    }
+                }
+                // Each expansion compound's leading 2 statements
+                // (`__iter = __begin + i` and `decl = *__iter`) have wholly
+                // synthesized initializers; any later statement is the
+                // instantiated body (which may itself be a `DeclStmt`).
+                for comp in ast.lists.iter::<StmtId>(x.expansions) {
+                    if ast.stmts.get(comp).kind() != StmtKind::CompoundStmt {
+                        continue;
+                    }
+                    for st in ast.lists.iter::<StmtId>(ast.stmts.compound_body(comp)).take(2) {
+                        if ast.stmts.get(st).kind() == StmtKind::DeclStmt {
+                            for d in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(st)) {
+                                push_decl_exprs(ast, d, stack, true);
+                            }
+                        }
+                    }
+                }
+            }
+            ExpansionForm::Destructuring => {
+                // `prelude[0]` is `auto&& [__u...] = written_range`: keep its
+                // initializer written, mark its synthesized bindings unwritten.
+                for (idx, ds) in ast.lists.iter::<StmtId>(x.prelude).enumerate() {
+                    if ast.stmts.get(ds).kind() == StmtKind::DeclStmt {
+                        for d in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(ds)) {
+                            push_decl_exprs(ast, d, stack, idx > 0);
+                        }
+                    }
+                }
+                // Each expansion compound's leading statement initializes
+                // `decl` from `__u_i` or `static_cast<...>(__u_i)`; any later
+                // statement is the instantiated body (which may be a `DeclStmt`).
+                for comp in ast.lists.iter::<StmtId>(x.expansions) {
+                    if ast.stmts.get(comp).kind() != StmtKind::CompoundStmt {
+                        continue;
+                    }
+                    for st in ast.lists.iter::<StmtId>(ast.stmts.compound_body(comp)).take(1) {
+                        if ast.stmts.get(st).kind() == StmtKind::DeclStmt {
+                            for d in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(st)) {
+                                push_decl_exprs(ast, d, stack, true);
+                            }
+                        }
+                    }
+                }
+            }
+            ExpansionForm::Enumerating | ExpansionForm::Dependent => {}
+        }
+    }
 }
