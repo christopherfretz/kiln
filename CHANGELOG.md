@@ -1560,11 +1560,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   expressions now unconditionally capture their definition-context ordinary
   operator lookup sets (`OperLookups::by_stmt` for `!=`/`==`/`++`/`*` on
   `CXXForRangeStmt`, carried through PCH snapshots and BMI declaration images
-  via `Bodies::stmt_opers`, and `OperLookups::by_expr` for `operator co_await`
-  on `DependentCoawaitExpr`, `[temp.dep.candidate]/1`, `[stmt.ranged]`,
-  `[expr.await]/3.3`, WP-3706): non-ADL operators declared after the template
-  definition are no longer found at instantiation (matching clang 19/22 on
-  `co_await` and `[temp.dep.candidate]/1` on range-for).
+  via `Bodies::stmt_opers`; and `OperLookups::by_expr` for `operator co_await`
+  on `DependentCoawaitExpr`, carried through PCH snapshots while coroutine
+  bodies in BMIs still fall back to replay; `[temp.dep.candidate]/1`,
+  `[stmt.ranged]`, `[expr.await]/3.3`, WP-3706): non-ADL operators declared
+  after the template definition are no longer found at instantiation
+  (matching clang 19/22 on `co_await` and `[temp.dep.candidate]/1` on
+  range-for).
 - Qualified friend class templates (`template<...> friend class N::X;`,
   member templates of classes, explicit specializations, implicit
   specializations after `template<>`, current instantiations, and targets

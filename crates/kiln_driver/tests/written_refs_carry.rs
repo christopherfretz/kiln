@@ -1032,6 +1032,11 @@ void use_bad(n::R2 &r) { dep_for(r); }\n";
         bad_img.code, 0,
         "importer-declared non-ADL operators must not be found in imported dep_for"
     );
+    assert!(
+        bad_img.stderr.contains("imported 'rfmod' from its declaration image"),
+        "expected BMI image import on negative case, got:\n{}",
+        bad_img.stderr
+    );
 }
 
 /// WP-3706: when an importer declares (or implicitly predeclares) a global
