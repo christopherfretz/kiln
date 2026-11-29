@@ -781,3 +781,89 @@ unsigned _BitInt(128) f_u128_wrap() { return (unsigned _BitInt(128))-1 + (unsign
         }
     }
 }
+
+/// WP-3758 review: an `Opaque` operand from a client bridge must decline
+/// cleanly with `None` instead of panicking in `Compiler::convert` (or
+/// elsewhere). Tests both a `MinimalBridge` on GNU vector types (which stay
+/// `TyKind::Opaque` when `opaque_size_align` returns `(0, 1)`) and a bridge
+/// returning an undersized `(1, 1)` for `_BitInt(200)` (which leaves
+/// `_BitInt(200)` as `TyKind::Opaque` and reaches `Compiler::convert`
+/// directly via `CastKind::IntegralCast`).
+#[test]
+fn opaque_operand_in_convert_declines_without_panic() {
+    struct UndersizedBridge<'a> {
+        ast: &'a mut Ast,
+        abi: &'a Target,
+    }
+    impl SemaBridge for UndersizedBridge<'_> {
+        fn ast(&self) -> &Ast {
+            self.ast
+        }
+        fn cxx_year(&self) -> u32 {
+            2026
+        }
+        fn ensure_body(&mut self, f: DeclId, _oven: &mut Oven) -> Option<StmtId> {
+            let d = self.ast.definition(f)?;
+            self.ast.decls.function(d)?.body
+        }
+        fn ensure_layout(&mut self, record: DeclId) -> Option<&RecordLayout> {
+            kiln_abi::ensure_layout(&mut *self.ast, record, self.abi)
+        }
+        fn final_overrider(
+            &mut self,
+            most_derived: DeclId,
+            at: SubobjectId,
+            method: DeclId,
+        ) -> Option<(DeclId, SubobjectId)> {
+            let first = self.ast.first(most_derived);
+            self.ast.virtuals.get(first)?.final_overrider(at, method)
+        }
+        fn subobjects(&mut self, record: DeclId) -> &[Subobject] {
+            let first = self.ast.first(record);
+            self.ast.virtuals.get(first).map_or(&[], |v| &v.subobjects)
+        }
+        fn consts(&mut self) -> &mut ConstStore {
+            &mut self.ast.consts
+        }
+        fn diag(&mut self, _d: Diag) {}
+        fn opaque_size_align(&mut self, _ty: QualType) -> (u64, u32) {
+            (1, 1)
+        }
+    }
+
+    let vec_src = "\
+typedef int v2i __attribute__((vector_size(8)));
+typedef int v4i __attribute__((vector_size(16)));
+long f_vec_to_long() { return (long)(v2i{1, 2}); }
+v2i f_long_to_vec() { return (v2i)1LL; }
+__int128 f_vec4_to_i128() { return (__int128)(v4i{1, 2, 3, 4}); }
+v4i f_i128_to_vec4() { return (v4i)((__int128)1); }
+int f_vec_add_lane() { return (v2i{1, 2} + v2i{3, 4})[0]; }
+";
+    let (mut ast, _parse_oven, abi) = parse_with(vec_src, None);
+    let mut oven = Oven::new(Budget::default());
+    for name in
+        ["f_vec_to_long", "f_long_to_vec", "f_vec4_to_i128", "f_i128_to_vec4", "f_vec_add_lane"]
+    {
+        let e = fn_expr(&ast, name);
+        let (tf, fm, fr, _ev_ok) =
+            fold_all(&mut ast, &abi, &mut oven, e, BridgeKind::Minimal, 2026);
+        assert!(tf.is_none(), "[minimal] try_fold {name} should decline, got {tf:?}");
+        assert!(fm.is_none(), "[minimal] fold_manifest {name} should decline, got {fm:?}");
+        assert!(fr.is_none(), "[minimal] fold_rvalue {name} should decline, got {fr:?}");
+    }
+
+    let bitint_src = "\
+bool f_cast_to_opaque_cmp() { return (unsigned _BitInt(200))-1 == (unsigned _BitInt(200))0; }
+int f_cast_from_opaque() { return (int)(unsigned _BitInt(200))1; }
+";
+    let (mut ast2, _parse_oven2, abi2) = parse_with(bitint_src, None);
+    let mut oven2 = Oven::new(Budget::default());
+    for name in ["f_cast_to_opaque_cmp", "f_cast_from_opaque"] {
+        let e = fn_expr(&ast2, name);
+        let mut br = UndersizedBridge { ast: &mut ast2, abi: &abi2 };
+        assert!(oven2.try_fold(&mut br, e).is_none(), "[undersized] try_fold {name}");
+        assert!(oven2.fold_manifest(&mut br, e).is_none(), "[undersized] fold_manifest {name}");
+        assert!(oven2.fold_rvalue(&mut br, e).is_none(), "[undersized] fold_rvalue {name}");
+    }
+}

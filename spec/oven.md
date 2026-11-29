@@ -609,15 +609,19 @@ pays nothing for it.
     and run on the full path (`compile/wide.rs`, `vm/wide.rs`,
     `bigint.rs`), freezing `Scalar::Int` with `IntBits::words_for(N)`
     words. In `ty.rs`, `TypeView::BitInt` derives its target ABI `(size,
-    align)` from `Ast::types().target()` (`TargetTypes`) when
+    align)` from `TargetTypes::bit_int_size_align_bits` (the single source
+    of truth shared with `kiln_abi::Target::bit_int_size_align_bits`,
+    keyed on `TargetTypes::bit_int_max_align_bits`) when
     `SemaBridge::opaque_size_align` returns its default `(0, 1)`, so
     client bridges that do not override `opaque_size_align` fold both
     narrow and wide `_BitInt(N)` scalars (and `sizeof`/`alignof`)
-    identically to bridges that do.
+    identically to bridges that do; `Compiler::convert` also declines
+    cleanly (never panics) if a bridge leaves an operand `TyKind::Opaque`.
     Tests: `crates/kiln_driver/tests/try_fold_bitint.rs`
     (`bitint_cxx_layout_bridge`, `bitint_cxx_minimal_bridge`,
     `bitint_c23_layout_bridge`, `bitint_c23_minimal_bridge`,
-    `bitint_leaf_vs_full_equivalence`, `bitint_aarch64_minimal_vs_layout`),
+    `bitint_leaf_vs_full_equivalence`, `bitint_aarch64_minimal_vs_layout`,
+    `opaque_operand_in_convert_declines_without_panic`),
     `crates/kiln_oven/tests/ops.rs` (`bit_int_try_fold`).
   - **Failed trial folds give their thunk back** (WP-798,
     `reclaim.rs`): when an outermost `try_fold`, `fold_rvalue` or

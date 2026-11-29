@@ -55,6 +55,7 @@ pub fn x86_64() -> TargetTypes {
     t.ptrdiff_t = TypeId::LONG;
     t.intptr_t = TypeId::LONG;
     t.pointer_bytes = 8;
+    t.bit_int_max_align_bits = 64;
     t
 }
 
@@ -65,6 +66,7 @@ pub fn aarch64() -> TargetTypes {
     t.char_signed = false;
     t.wchar_signed = false;
     t.long_double = FloatFormat::IeeeQuad;
+    t.bit_int_max_align_bits = 128;
     t
 }
 
