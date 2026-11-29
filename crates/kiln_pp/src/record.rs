@@ -208,6 +208,10 @@ pub struct CondIx(u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Snap)]
 pub struct IncIx(u32);
 
+/// A skipped inclusion directive's index in [`PpRecord::skipped_inclusions`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Snap)]
+pub struct SkippedIncIx(u32);
+
 impl CondIx {
     /// The index.
     pub fn index(self) -> usize {
@@ -235,6 +239,21 @@ impl IncIx {
     /// If `i` does not fit in a `u32`.
     pub fn from_index(i: usize) -> IncIx {
         IncIx(u32::try_from(i).expect("a row index"))
+    }
+}
+
+impl SkippedIncIx {
+    /// The index.
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    /// The row at position `i` of [`PpRecord::skipped_inclusions`].
+    ///
+    /// # Panics
+    /// If `i` does not fit in a `u32`.
+    pub fn from_index(i: usize) -> SkippedIncIx {
+        SkippedIncIx(u32::try_from(i).expect("a row index"))
     }
 }
 
@@ -546,6 +565,109 @@ impl Inclusion {
     }
 }
 
+/// What kind of operand a [`SkippedInclusion`] directive carries (spec/pp.md
+/// "Preprocessing record", WP-3728).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snap)]
+pub enum SkippedIncOperandKind {
+    /// A single raw header-name token (`"y.h"` or `<y.h>`).
+    HeaderName,
+    /// Raw preprocessing tokens of a macro-form operand (`#include HDR`,
+    /// `#include MAKE_HDR(a, b)`), kept as written without macro expansion,
+    /// lookup, or evaluation.
+    Macro,
+    /// No usable operand (nothing after the directive name, an unterminated
+    /// `"` or `<`, an empty `""` or `<>`, or a prefixed string literal).
+    Malformed,
+}
+
+impl SkippedIncOperandKind {
+    fn name(self) -> &'static str {
+        match self {
+            SkippedIncOperandKind::HeaderName => "header-name",
+            SkippedIncOperandKind::Macro => "macro",
+            SkippedIncOperandKind::Malformed => "malformed",
+        }
+    }
+}
+
+/// One inclusion directive (`#include`, `#include_next`, `#import`, `#embed`)
+/// met inside a skipped conditional group (48 bytes plus its written operand;
+/// spec/pp.md "Preprocessing record", WP-3728).
+#[derive(Clone, Debug, Snap)]
+pub struct SkippedInclusion {
+    /// The directive's `#`: its key.
+    pub hash: Loc,
+    /// The end of the directive's logical line (same definition as
+    /// [`Conditional::end`]: past line splices and multi-line block comments).
+    pub end: Loc,
+    /// The operand's written range in the file (the header-name token, the
+    /// span of the raw macro tokens, or the offending/empty span for
+    /// [`SkippedIncOperandKind::Malformed`]).
+    pub operand: Span,
+    /// The operand text as spelled: the raw header-name token (`"y.h"`,
+    /// `<y.h>`) for `HeaderName`, the raw tokens joined as written for
+    /// `Macro`, or empty for `Malformed`.
+    pub written: Box<str>,
+    /// The directive's kind (`Include`, `IncludeNext`, `Import`, or `Embed`).
+    pub kind: IncKind,
+    /// Whether `written` is a header-name, a macro operand, or malformed.
+    pub operand_kind: SkippedIncOperandKind,
+    /// `CondIx` of the innermost enclosing skipped conditional row (`NONE` if
+    /// unavailable, e.g. truncated).
+    cond: u32,
+    /// The entered inclusion holding the directive (`NONE`: main file or
+    /// predefines; matches [`PpRecord::inclusion_of`]).
+    parent: u32,
+}
+
+impl SkippedInclusion {
+    /// The innermost enclosing skipped conditional row whose group holds this
+    /// directive.
+    pub fn cond(&self) -> Option<CondIx> {
+        (self.cond != NONE).then_some(CondIx(self.cond))
+    }
+
+    /// The entered inclusion whose range holds this directive (`None`: main
+    /// file or predefines).
+    pub fn parent(&self) -> Option<IncIx> {
+        (self.parent != NONE).then_some(IncIx(self.parent))
+    }
+
+    /// From the `#` to the end of the directive's logical line.
+    pub fn directive(&self) -> Span {
+        Span::new(self.hash, self.end)
+    }
+
+    /// `<...>` (`Some(true)`) or `"..."` (`Some(false)`) when `operand_kind`
+    /// is [`SkippedIncOperandKind::HeaderName`]; `None` for macro or malformed
+    /// operands.
+    pub fn angled(&self) -> Option<bool> {
+        if self.operand_kind != SkippedIncOperandKind::HeaderName {
+            return None;
+        }
+        match self.written.as_bytes().first() {
+            Some(b'<') => Some(true),
+            Some(b'"') => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Whether the operand is a raw header-name token (`"..."` or `<...>`).
+    pub fn is_header_name(&self) -> bool {
+        self.operand_kind == SkippedIncOperandKind::HeaderName
+    }
+
+    /// Whether the operand is a non-header-name macro operand.
+    pub fn is_macro(&self) -> bool {
+        self.operand_kind == SkippedIncOperandKind::Macro
+    }
+
+    /// Whether the operand was malformed.
+    pub fn is_malformed(&self) -> bool {
+        self.operand_kind == SkippedIncOperandKind::Malformed
+    }
+}
+
 /// The include context of a location ([`PpRecord::inclusion_of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncContext {
@@ -796,6 +918,7 @@ pub struct PpRecord {
     va_opt: Symbol,
     conds: Vec<Conditional>,
     incs: Vec<Inclusion>,
+    skipped_inclusions: Vec<SkippedInclusion>,
     /// Base of each entered inclusion's range with its `IncIx`; sorted by
     /// base.
     inc_bases: Vec<(Loc, u32)>,
@@ -839,6 +962,7 @@ impl PpRecord {
             va_opt,
             conds: Vec::new(),
             incs: Vec::new(),
+            skipped_inclusions: Vec::new(),
             inc_bases: Vec::new(),
             onces: Vec::new(),
             resources: Vec::new(),
@@ -1283,6 +1407,59 @@ impl PpRecord {
         &self.incs[i.index()]
     }
 
+    /// Records an inclusion directive met inside a skipped conditional group
+    /// (WP-3728).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_skipped_inc(
+        &mut self,
+        kind: IncKind,
+        hash: Loc,
+        end: Loc,
+        operand: Span,
+        written: String,
+        operand_kind: SkippedIncOperandKind,
+        cond: u32,
+        parent: u32,
+    ) {
+        let Ok(i) = u32::try_from(self.skipped_inclusions.len()) else { return };
+        if i >= IX_MASK {
+            self.set_flag(RecordFlags::TRUNCATED);
+            return;
+        }
+        self.skipped_inclusions.push(SkippedInclusion {
+            hash,
+            end,
+            operand,
+            written: written.into_boxed_str(),
+            kind,
+            operand_kind,
+            cond,
+            parent,
+        });
+    }
+
+    /// Every inclusion directive (`#include`, `#include_next`, `#import`,
+    /// `#embed`) met inside a skipped conditional group, in the order met
+    /// (spec/pp.md "Preprocessing record", WP-3728).
+    pub fn skipped_inclusions(&self) -> &[SkippedInclusion] {
+        &self.skipped_inclusions
+    }
+
+    /// Skipped inclusion directive `i`.
+    pub fn skipped_inclusion(&self, i: SkippedIncIx) -> &SkippedInclusion {
+        &self.skipped_inclusions[i.index()]
+    }
+
+    /// The skipped inclusion directives whose `#` lies in the file range
+    /// `span` (a scan).
+    pub fn skipped_inclusions_in(&self, span: Span) -> impl Iterator<Item = SkippedIncIx> + '_ {
+        self.skipped_inclusions
+            .iter()
+            .enumerate()
+            .filter(move |(_, x)| span.lo <= x.hash && x.hash < span.hi)
+            .map(|(i, _)| SkippedIncIx(i as u32))
+    }
+
     /// An `Embedded` row's resource: the path it was read from as the
     /// resolver spelled it (`None` for every other row, and for an
     /// `#embed` replayed from a module file, which logs the bytes alone).
@@ -1380,6 +1557,8 @@ impl PpRecord {
             + self.conds.capacity() * size_of::<Conditional>()
             + self.incs.capacity() * size_of::<Inclusion>()
             + self.incs.iter().map(|x| x.written.len()).sum::<usize>()
+            + self.skipped_inclusions.capacity() * size_of::<SkippedInclusion>()
+            + self.skipped_inclusions.iter().map(|x| x.written.len()).sum::<usize>()
             + self
                 .resources
                 .iter()
@@ -1755,6 +1934,7 @@ impl<'r, 's> Dumper<'r, 's> {
         self.write_mades(out);
         self.write_queries(out);
         self.write_incs(out);
+        self.write_skipped_incs(out);
         self.write_conds(out);
         self.write_onces(out);
         self.write_images(out);
@@ -1826,6 +2006,30 @@ impl<'r, 's> Dumper<'r, 's> {
             if in_file {
                 self.ctx(out, x.hash);
             }
+            out.push('\n');
+        }
+    }
+
+    fn write_skipped_incs(&self, out: &mut String) {
+        let r = self.r;
+        for x in &r.skipped_inclusions {
+            if self.rec_builtin(x.hash) {
+                continue;
+            }
+            let w = if x.written.is_empty() { "-" } else { &*x.written };
+            let _ = write!(
+                out,
+                "skipped-inc {} {} {w} {} operand {}..{}",
+                self.file_loc(x.hash),
+                x.kind.name(),
+                x.operand_kind.name(),
+                self.file_loc(x.operand.lo),
+                self.file_loc(x.operand.hi),
+            );
+            if let Some(c) = x.cond() {
+                let _ = write!(out, " cond {}", self.file_loc(r.conds[c.index()].hash));
+            }
+            self.ctx(out, x.hash);
             out.push('\n');
         }
     }
@@ -2099,7 +2303,8 @@ impl<'r, 's> Dumper<'r, 's> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ArgRow, Conditional, Definition, Expansion, Inclusion, Read, StackEvent, Undef, stage3,
+        ArgRow, Conditional, Definition, Expansion, Inclusion, Read, SkippedInclusion, StackEvent,
+        Undef, stage3,
     };
     use kiln_source::Loc;
     use std::mem::size_of;
@@ -2139,6 +2344,7 @@ mod tests {
         assert_eq!(size_of::<(Loc, u32)>(), 8);
         assert_eq!(size_of::<Conditional>(), 20);
         assert_eq!(size_of::<Inclusion>(), 72);
+        assert_eq!(size_of::<SkippedInclusion>(), 48);
         assert_eq!(size_of::<Read>(), 16);
         assert_eq!(size_of::<StackEvent>(), 20);
         assert_eq!(size_of::<stage3::QueryRow>(), 32);

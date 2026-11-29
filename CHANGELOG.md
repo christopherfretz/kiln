@@ -24,6 +24,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `-fkiln-dump-friend-forms` prints `constexpr@<loc>`, `consteval@<loc>`, and
   `inline@<loc>`. Carried through template instantiation, PCH snapshots
   (`FORMAT_VERSION` 196), and module declaration images (`IMAGE_VERSION` 108).
+- Inclusion directives in skipped conditional groups in the preprocessing
+  record (`PpRecord::skipped_inclusions()`, `SkippedIncIx`,
+  `SkippedInclusion`, `SkippedIncOperandKind`, spec/pp.md "Preprocessing
+  record", WP-3728): records `#include`, `#include_next`, `#import`, and
+  `#embed` directives encountered inside skipped groups with their kind, `#`
+  and logical-line end locations, raw operand (`HeaderName`, unexpanded
+  `Macro`, or `Malformed` with zero diagnostics), innermost enclosing skipped
+  conditional (`CondIx`), and include context (`parent()` / `inclusion_of`).
+  Live `incs()` and recording-off scanning are unchanged (zero allocation and
+  one branch when off). Dumped by `-fkiln-dump-pp-record` as `skipped-inc`
+  lines and carried by recording PCH snapshots (`FORMAT_VERSION` 197).
 - Written width expression sugar on dependent `_BitInt(expr)` types
   (`TypeView::DependentBitInt`, `TypeContext::dependent_bit_int`,
   spec/types.md §5.2, §7.2, §8.4, §21, WP-3736): `DependentBitInt` now keeps
@@ -1523,6 +1534,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Qualified friend class templates (`template<...> friend class N::X;`,
+  member templates of classes, explicit specializations, implicit
+  specializations after `template<>`, current instantiations, and targets
+  found through namespace aliases or using-declarations; `[temp.over.link]/6`,
+  `[temp.friend]/1`, `[temp.constr.decl]`, spec/sema-templates.md,
+  spec/ast.md §23.1, WP-3733) now check their template-head and
+  requires-clause against the target class template — at the declaration
+  outside a template (`declare_friend_type` →
+  `check_friend_class_template_head`) and at instantiation inside a class
+  template (`Substituter::check_friend_class_head`, reading the written head
+  from the `FriendForm` row). Ill-formed friends keep their `FriendForm` row,
+  are marked `DeclFlags::INVALID`, and grant no friendship. Dependent
+  qualifiers such as `T::X` and `T::Y::X` in
+  `ignore_dependent_friend_class_template` are now also ignored with
+  `-Wunsupported-friend` as in clang.
+- Unqualified friend class templates naming an enclosing member class
+  template (`template<...> friend struct In;` and injected-class-names;
+  `act_on_friend_class_template`, spec/sema-templates.md, spec/ast.md §23.1,
+  WP-3737) now check their template-head and requires-clause against the
+  member template (at the declaration outside a template and at instantiation
+  inside one) and record a `FriendForm` row (`FriendFormKind::Class`,
+  `qualifier: None`, with the friend's written `heads`).
 - `typeof_unqual` / `__typeof_unqual__` (C23 6.7.3.6, `TypeContext::typeof_unqual_strip`,
   spec/types.md §5.3, spec/sema.md §5.8, WP-3735): now strips every top-level
   qualifier — cv, `restrict`, `_Atomic`, and address spaces (`ExtQual`, both
