@@ -3604,6 +3604,20 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 });
                 return;
             }
+            // A class template name to deduce arguments for (`cvNS0_14transform_viewE_`
+            // for `transform_view(r, f)`, `nw_1Apifp_E` for `new A(t)`): its
+            // template name without the pattern's `<abi-tags>` (clang
+            // `mangleType(const DeducedTemplateSpecializationType *)` mangles
+            // the `TemplateDecl`, and `template_name` owns its substitution).
+            TypeView::DeducedTemplateSpecialization { name, deduced }
+                if deduced.is_none_or(|d| d == QualType::DEPENDENT) =>
+            {
+                let saved = self.untagged.take();
+                self.untagged = ast.types.template_decl(name);
+                self.template_name(name);
+                self.untagged = saved;
+                return;
+            }
             _ => {}
         }
         let key = Sub::Type(q);
@@ -3766,13 +3780,6 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }
             TypeView::DependentDecltype(p) => {
                 self.dependent_decltype(ast.types.expr_origin(q.ty(), p));
-            }
-            // A class template name to deduce arguments for, in a
-            // dependent functional cast (`cvNS0_14transform_viewE_` for
-            // `transform_view(r, f)`): its template name (clang
-            // `mangleType(const DeducedTemplateSpecializationType *)`).
-            TypeView::DeducedTemplateSpecialization { name, deduced: None } => {
-                self.template_name(name);
             }
             // A dependent `typeof_unqual(T)` (canonical dependent node):
             // vendor-extended type carrying its operand so distinct
