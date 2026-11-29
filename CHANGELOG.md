@@ -1525,6 +1525,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Qualified friend class templates (`template<...> friend class N::X;`,
+  member templates of classes, explicit specializations, implicit
+  specializations after `template<>`, current instantiations, and targets
+  found through namespace aliases or using-declarations; `[temp.over.link]/6`,
+  `[temp.friend]/1`, `[temp.constr.decl]`, spec/sema-templates.md,
+  spec/ast.md §23.1, WP-3733) now check their template-head and
+  requires-clause against the target class template — at the declaration
+  outside a template (`declare_friend_type` →
+  `check_friend_class_template_head`) and at instantiation inside a class
+  template (`Substituter::check_friend_class_head`, reading the written head
+  from the `FriendForm` row). Ill-formed friends keep their `FriendForm` row,
+  are marked `DeclFlags::INVALID`, and grant no friendship. Dependent
+  qualifiers such as `T::X` and `T::Y::X` in
+  `ignore_dependent_friend_class_template` are now also ignored with
+  `-Wunsupported-friend` as in clang.
+- Unqualified friend class templates naming an enclosing member class
+  template (`template<...> friend struct In;` and injected-class-names;
+  `act_on_friend_class_template`, spec/sema-templates.md, spec/ast.md §23.1,
+  WP-3737) now check their template-head and requires-clause against the
+  member template (at the declaration outside a template and at instantiation
+  inside one) and record a `FriendForm` row (`FriendFormKind::Class`,
+  `qualifier: None`, with the friend's written `heads`).
 - Argument-dependent lookup (`Sema::assoc_class`, `AssocSet`,
   spec/sema-overload.md §2.2, WP-3730): presence in `AssocSet::classes` is now
   tracked separately from `expanded` (direct enclosing class and own
