@@ -891,7 +891,7 @@ impl Sema<'_, '_> {
 
     /// The function template-id `e` (an `UnresolvedLookupExpr`), written
     /// unqualified and followed by `(`: the call also uses
-    /// argument-dependent lookup ([basic.lookup.argdep]/1), unless ordinary
+    /// argument-dependent lookup ([basic.lookup.argdep]/1–3), unless ordinary
     /// lookup found a class member, a block-scope function declaration, a
     /// builtin, or a non-function.
     pub fn act_on_template_id_call_name(&mut self, e: ExprId) {
@@ -899,10 +899,8 @@ impl Sema<'_, '_> {
             return;
         }
         let decls = self.ast.unresolved_decls(e);
-        if decls.is_empty()
-            || (self.ovl.ule_found.get(&e).is_none_or(|u| u.naming.is_none())
-                && self.decls_allow_adl(&decls))
-        {
+        let naming = self.ovl.ule_found.get(&e).and_then(|u| u.naming);
+        if self.template_id_uses_adl(&decls, naming) {
             let _ = self.ast.exprs.set_adl(e);
         }
     }
@@ -1123,9 +1121,11 @@ impl Sema<'_, '_> {
     ) -> ExprId {
         let found = self.lookup_name(name, LookupKind::Ordinary);
         let decls: Vec<DeclId> = found.decls.iter().map(|&d| self.ast.strip_shadow(d)).collect();
-        if decls.iter().any(|&d| self.kind_of(d) == DeclKind::CXXMethod) {
-            // A class member was found: no argument-dependent lookup
-            // ([basic.lookup.argdep]/3), so no template can be found.
+        if !self.template_id_uses_adl(&decls, found.naming) {
+            // Ordinary lookup found only non-template functions and
+            // suppresses argument-dependent lookup ([basic.lookup.argdep]/3:
+            // a class member, block-scope function declaration, or implicit
+            // builtin), so no template can be found.
             self.diagnose_args_for_non_template(DeclName::ident(name), &decls, loc);
             return self.act_on_error_expr(&[], loc);
         }
@@ -1283,9 +1283,10 @@ impl Sema<'_, '_> {
         });
         let list = self.ast.types.arg_list(args);
         if qualifier.is_none() && call && decls.iter().all(|&d| self.is_assumable_function(d)) {
-            if decls.iter().any(|&d| self.kind_of(d) == DeclKind::CXXMethod) {
-                // `operator()<int>(1)` naming only non-template members:
-                // no argument-dependent lookup ([basic.lookup.argdep]/3).
+            if !self.template_id_uses_adl(&decls, found.naming) {
+                // `operator()<int>(1)` naming non-template class members (or
+                // a block-scope function declaration): no argument-dependent
+                // lookup ([basic.lookup.argdep]/3).
                 self.diagnose_args_for_non_template(name, &decls, loc);
                 return self.act_on_error_expr(&[], loc);
             }
@@ -1307,12 +1308,18 @@ impl Sema<'_, '_> {
             return self.act_on_error_expr(&[], loc);
         }
         let dep = self.overload_set_is_dependent(&decls);
+        let adl = qualifier.is_none() && call && self.template_id_uses_adl(&decls, found.naming);
         // [basic.link]/14: the template-id names every function template
         // in the set (WP-1819).
         self.module_note_overload_set(&decls, loc);
-        let e =
-            self.builder().unresolved_lookup_in(name, &decls, false, None, Some(list), dep, loc);
+        let e = self.builder().unresolved_lookup_in(name, &decls, adl, None, Some(list), dep, loc);
         self.ast.note_unresolved_found(e, &found.found);
+        if let Some(naming) = found.naming
+            && found.found.len() == decls.len()
+        {
+            let found = found.found.clone();
+            self.ovl.ule_found.insert(e, crate::overload::UleFound { found, naming: Some(naming) });
+        }
         e
     }
 

@@ -3264,3 +3264,196 @@ bool f(const S& a, const S& b) { return a == b; }
         "S::operator== must still record its defaulted-cmp-member row:\n{dump}"
     );
 }
+
+const TEMPLATE_ID_ADL_SHAPES: &str = "\
+namespace n {
+struct A {};
+template <class T> void h(A);
+template <class T> void hb(A);
+template <class T> void hu(A);
+template <class T> void ff(A);
+template <class T> void bu(A);
+template <class T> void p0846(A);
+template <class T> void operator+(A, A);
+template <class T> void operator-(A, A);
+}
+struct Tag {};
+struct Functor { void operator()(n::A) const; };
+template <class T> void ff(int);
+namespace m { template <class T> void bu(int); }
+template <class T> void operator+(Tag, Tag);
+struct Base {
+  template <class T> static void hb(n::A);
+  template <class T> static void hu(n::A);
+  template <class T> static void operator()(n::A);
+};
+template <class U> struct DepBase {};
+struct B : Base {
+  using Base::hu;
+  template <class T> static void h(n::A);
+  Functor mv;
+  static Functor smv;
+  template <class T> static Functor mvt;
+  template <class T> void run(T t) {
+    h<int>(t);
+    h(t);
+    hb<int>(t);
+    hb(t);
+    hu<int>(t);
+    hu(t);
+    mv(t);
+    smv(t);
+    mvt<T>(t);
+    operator()<int>(t);
+    operator()(t);
+  }
+};
+template <class U> struct D : Base, DepBase<U> {
+  template <class T> void run(T t) {
+    hb<int>(t);
+    operator()<int>(t);
+  }
+};
+template <class T> void free_and_block(T t) {
+  ff<int>(t);
+  ff(t);
+  (ff<int>)(t);
+  p0846<int>(t);
+  p0846(t);
+  operator+<int>(t, t);
+  (operator+<int>)(t, t);
+  operator+(t, t);
+  operator-<int>(t, t);
+  void bf(int);
+  void bf(double);
+  bf(t);
+  void bg(int);
+  bg(t);
+  using m::bu;
+  bu<int>(t);
+  bu(t);
+}
+";
+
+/// (`line`, `col`, `want_adl`, `want_empty`, `want_dep_base`, `label`).
+const TEMPLATE_ID_ADL_CASES: &[(u32, u32, bool, bool, bool, &str)] = &[
+    (30, 5, false, false, false, "B::h<int>(t)"),
+    (31, 5, false, false, false, "B::h(t)"),
+    (32, 5, false, false, false, "Base::hb<int>(t)"),
+    (33, 5, false, false, false, "Base::hb(t)"),
+    (34, 5, false, false, false, "using Base::hu<int>(t)"),
+    (35, 5, false, false, false, "using Base::hu(t)"),
+    (39, 5, false, false, false, "Base::operator()<int>(t)"),
+    (40, 5, false, false, false, "Base::operator()(t)"),
+    (45, 5, false, false, true, "D::hb<int>(t) beside DepBase<U>"),
+    (46, 5, false, false, true, "D::operator()<int>(t) beside DepBase<U>"),
+    (50, 3, true, false, false, "free ff<int>(t)"),
+    (51, 3, true, false, false, "free ff(t)"),
+    (52, 4, false, false, false, "parenthesized (ff<int>)(t)"),
+    (53, 3, true, true, false, "P0846 empty p0846<int>(t)"),
+    (54, 3, true, true, false, "empty p0846(t)"),
+    (55, 3, true, false, false, "free operator+<int>(t, t)"),
+    (56, 4, false, false, false, "parenthesized (operator+<int>)(t, t)"),
+    (57, 3, true, false, false, "free operator+(t, t)"),
+    (58, 3, true, true, false, "P0846 empty operator-<int>(t, t)"),
+    (61, 3, false, false, false, "block-scope overloaded bf(t)"),
+    (65, 3, true, false, false, "block-scope using bu<int>(t)"),
+    (66, 3, true, false, false, "block-scope using bu(t)"),
+];
+
+/// WP-3785: unqualified calls with explicit template arguments compute both
+/// the AST `UnresolvedLookupExpr` ADL bit and the written-reference
+/// `found_at_definition` ADL / `+base` flags identically to plain names
+/// ([basic.lookup.argdep]/1–3, [temp.names]/3).
+#[test]
+fn unqualified_template_id_adl_flags() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{FOUND_DEPENDENT_BASE, REF_DEPENDENT, RefLookup};
+
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", TEMPLATE_ID_ADL_SHAPES.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx23, written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+
+    // Collect every UnresolvedLookupExpr by source line:col.
+    let mut ules: std::collections::BTreeMap<LineCol, kiln_ast::ExprId> =
+        std::collections::BTreeMap::new();
+    for raw in 1..ast.exprs.len() {
+        let e = kiln_ast::ExprId::new(raw as u32);
+        if ast.exprs.get(e).kind() == ExprKind::UnresolvedLookupExpr {
+            let lc = line_col(&sm, ast.exprs.get(e).loc());
+            ules.insert(lc, e);
+        }
+    }
+
+    for &(line, col, want_adl, want_empty, want_dep_base, label) in TEMPLATE_ID_ADL_CASES {
+        let at = (line, col);
+        let e = *ules.get(&at).unwrap_or_else(|| panic!("missing ULE for {label} at {at:?}"));
+        let got_adl = ast.exprs.get(e).aux() != 0;
+        assert_eq!(got_adl, want_adl, "AST ULE adl bit mismatch for {label} at {at:?}");
+        assert_eq!(
+            ast.unresolved_decls(e).is_empty(),
+            want_empty,
+            "AST ULE empty mismatch for {label} at {at:?}"
+        );
+        let id = entry_at(t, &sm, at);
+        let r = t.get(id);
+        assert_ne!(r.flags & REF_DEPENDENT, 0, "expected DEPENDENT entry for {label} at {at:?}");
+        let set = t
+            .found_at_definition(id)
+            .unwrap_or_else(|| panic!("missing found_at_definition for {label} at {at:?}"));
+        assert_eq!(set.adl(), want_adl, "written_refs ADL flag mismatch for {label} at {at:?}");
+        assert_eq!(
+            set.decls.is_empty(),
+            want_empty,
+            "written_refs decls empty mismatch for {label} at {at:?}"
+        );
+        assert_eq!(
+            set.flags & FOUND_DEPENDENT_BASE != 0,
+            want_dep_base,
+            "written_refs +base flag mismatch for {label} at {at:?}"
+        );
+        assert_eq!(
+            set.how,
+            RefLookup::Unqualified,
+            "expected Unqualified how for {label} at {at:?}"
+        );
+    }
+
+    // Member variable template `mvt<T>(t)`: ULE with `adl == false`, while its
+    // written-ref entry resolves directly to the unique `VarTemplate`.
+    {
+        let at = (38, 5);
+        let e = *ules.get(&at).expect("missing ULE for B::mvt<T>(t)");
+        assert_eq!(ast.exprs.get(e).aux(), 0, "member var template ULE must have adl=false");
+        let id = entry_at(t, &sm, at);
+        let r = t.get(id);
+        assert_eq!(r.flags & REF_DEPENDENT, 0, "var template resolves to its VarTemplate");
+        assert!(t.found_at_definition(id).is_none());
+    }
+
+    // Member variables (`mv(t)`, `smv(t)`) and single block-scope function
+    // declaration (`bg(t)`) resolve directly without ADL or ULE.
+    for &(line, col, label) in &[
+        (36, 5, "member var mv(t)"),
+        (37, 5, "static member var smv(t)"),
+        (63, 3, "single block-scope fn bg(t)"),
+    ] {
+        let at = (line, col);
+        assert!(!ules.contains_key(&at), "unexpected ULE for {label} at {at:?}");
+        let id = entry_at(t, &sm, at);
+        let r = t.get(id);
+        assert_eq!(r.flags & REF_DEPENDENT, 0, "expected resolved entry for {label} at {at:?}");
+        assert!(
+            t.found_at_definition(id).is_none(),
+            "resolved entry must have no found_at_definition for {label} at {at:?}"
+        );
+    }
+}

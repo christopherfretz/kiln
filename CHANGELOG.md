@@ -1674,6 +1674,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Unqualified function and operator template-id callees now compute their
+  argument-dependent lookup (`ADL`) bit through a single shared rule
+  (`Sema::template_id_uses_adl` over `Sema::decls_allow_adl`,
+  `[basic.lookup.argdep]/1-3`, `[temp.names]/3`, spec/sema-overload.md §2.2,
+  spec/sema.md, WP-3785, requested by a tooling client): `act_on_template_id_call_name`,
+  `act_on_assumed_template_id`, and `act_on_operator_template_id` all
+  suppress ADL when ordinary lookup finds a class member (direct, inherited,
+  using-declared, or member operator template), a block-scope function
+  declaration (not a using-declaration), an implicit builtin, or a
+  non-function, while enabling ADL for unqualified, unparenthesized
+  non-member function and operator template-ids (`operator+<int>(t, t)`) and
+  P0846 empty lookups. `act_on_operator_template_id` also records
+  `found.naming` in `ule_found` so inherited member operator template-ids
+  keep their `+base` written-reference flag and naming class. No PCH
+  (`FORMAT_VERSION` 204) or BMI (`IMAGE_VERSION` 113) format change.
 - Unqualified friend class templates conflicting with a using-declaration
   target in the innermost enclosing namespace (`using M::X; struct S {
   template<class U> friend struct X; };`, `[temp.friend]/1`,
