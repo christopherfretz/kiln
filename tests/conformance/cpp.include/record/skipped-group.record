@@ -1,0 +1,15 @@
+def skipped-group.cpp:452 HDR file dir skipped-group.cpp:444..skipped-group.cpp:474 = "never-expanded.h"
+skipped-inc skipped-group.cpp:481 include "y.h" header-name operand skipped-group.cpp:490..skipped-group.cpp:495 cond skipped-group.cpp:475
+skipped-inc skipped-group.cpp:496 include_next <a.h> header-name operand skipped-group.cpp:510..skipped-group.cpp:515 cond skipped-group.cpp:475
+skipped-inc skipped-group.cpp:516 import "b.h" header-name operand skipped-group.cpp:524..skipped-group.cpp:529 cond skipped-group.cpp:475
+skipped-inc skipped-group.cpp:530 include HDR macro operand skipped-group.cpp:539..skipped-group.cpp:542 cond skipped-group.cpp:475
+skipped-inc skipped-group.cpp:543 embed "data.bin" header-name operand skipped-group.cpp:550..skipped-group.cpp:560 cond skipped-group.cpp:475
+skipped-inc skipped-group.cpp:581 include "dead.h" header-name operand skipped-group.cpp:590..skipped-group.cpp:598 cond skipped-group.cpp:570
+skipped-inc skipped-group.cpp:606 include - malformed operand skipped-group.cpp:615..skipped-group.cpp:628 cond skipped-group.cpp:475
+skipped-inc skipped-group.cpp:629 include - malformed operand skipped-group.cpp:638..skipped-group.cpp:640 cond skipped-group.cpp:475
+skipped-inc skipped-group.cpp:641 include - malformed operand skipped-group.cpp:649..skipped-group.cpp:649 cond skipped-group.cpp:475
+cond skipped-group.cpp:475 if not-taken cond skipped-group.cpp:478..skipped-group.cpp:480 group skipped-group.cpp:480..skipped-group.cpp:650
+cond skipped-group.cpp:570 if dead cond skipped-group.cpp:573..skipped-group.cpp:580 group skipped-group.cpp:580..skipped-group.cpp:599
+cond skipped-group.cpp:599 endif dead open skipped-group.cpp:570 cond skipped-group.cpp:605..skipped-group.cpp:605
+cond skipped-group.cpp:650 endif closes open skipped-group.cpp:475 cond skipped-group.cpp:656..skipped-group.cpp:656
+record complete
