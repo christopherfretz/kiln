@@ -155,9 +155,14 @@ impl Compiler<'_> {
     /// The offset of the base subobject reached from class `from` along
     /// cast `e`'s base path up to its first virtual base, the class
     /// there, and the rest of the path (from that virtual base on).
-    pub(super) fn path_offset(&mut self, e: ExprId, from: OTy) -> (u64, OTy, Vec<QualType>) {
+    /// Returns `None` when a class along the path has no layout (`Opaque`).
+    pub(super) fn path_offset(
+        &mut self,
+        e: ExprId,
+        from: OTy,
+    ) -> Option<(u64, OTy, Vec<QualType>)> {
         let ast = self.ast();
-        let Some(path) = ast.exprs.cast_path(e) else { return (0, from, Vec::new()) };
+        let Some(path) = ast.exprs.cast_path(e) else { return Some((0, from, Vec::new())) };
         let specs: Vec<(QualType, bool)> = ast
             .lists
             .get(path)
@@ -170,14 +175,30 @@ impl Compiler<'_> {
         let mut off = 0;
         let mut cur = from;
         for (i, &(q, virt)) in specs.iter().enumerate() {
+            if self.kind(cur) == TyKind::Opaque {
+                // CWG2310 ([conv.ptr]/3): derived-to-base conversion inside a
+                // class's own definition (while still incomplete) keeps offset
+                // 0 for non-virtual bases. A complete record whose layout was
+                // not supplied by the bridge declines instead.
+                let incomplete = self
+                    .ast()
+                    .types
+                    .as_record(self.o.types.info(cur).q)
+                    .is_some_and(|d| crate::ty::Types::incomplete(self.ast(), d));
+                if virt || !incomplete {
+                    return None;
+                }
+                cur = self.ty(q);
+                continue;
+            }
             if virt {
-                return (off, cur, specs[i..].iter().map(|s| s.0).collect());
+                return Some((off, cur, specs[i..].iter().map(|s| s.0).collect()));
             }
             let b = self.ty(q);
             off += self.base_offset(cur, b);
             cur = b;
         }
-        (off, cur, Vec::new())
+        Some((off, cur, Vec::new()))
     }
 
     /// The index in the subobject graph of class `cls` of the base
@@ -217,7 +238,9 @@ impl Compiler<'_> {
         let pointee = |q: QualType| ast.types.pointee(q).filter(|_| ptr).unwrap_or(q);
         let (oq, rq) = (pointee(ast.exprs.get(op).ty()), pointee(ast.exprs.get(e).ty()));
         let derived = self.ty(if down { rq } else { oq });
-        let (off, cur, rest) = self.path_offset(e, derived);
+        let Some((off, cur, rest)) = self.path_offset(e, derived) else {
+            return self.trap(e, "");
+        };
         if !rest.is_empty() {
             // [conv.ptr]/3 through a virtual base: its offset is the most
             // derived object's ([class.mi]/4), found at run time
@@ -228,9 +251,7 @@ impl Compiler<'_> {
                 "sema rejects a cast to a derived class through a virtual base ([expr.static.cast]/2, /11)"
             );
             let Some(k) = self.path_sub(cur, &rest) else {
-                unreachable!(
-                    "the subobject graph of a complete class (`Oven::poly_info`) holds every base on a base path sema built for it; sema caches the graph of a class with virtual bases at its closing brace (`check_unique_final_overriders`)"
-                )
+                return self.trap(e, "");
             };
             let q = if off == 0 {
                 p
@@ -568,7 +589,11 @@ impl Compiler<'_> {
             return;
         };
         let cls = self.ty(cq);
-        let TyKind::Record { union, decl: rdef, .. } = self.kind(cls) else { return };
+        let TyKind::Record { union, decl: rdef, .. } = self.kind(cls) else {
+            let loc = self.ast().decls.get(def).loc();
+            self.trap_loc(loc, String::new());
+            return;
+        };
         // [class.cdtor]/4: the object's dynamic type is the class from
         // the end of its base initializers (a constructor) or the start
         // of the body (a destructor).
@@ -906,8 +931,6 @@ impl Compiler<'_> {
     }
 
     fn ctor_init(&mut self, ci: &CtorInit, this: u32, cls: OTy, union: bool) {
-        /// Why a mem-initializer's field is in its class's layout.
-        const MEM_INIT_FIELD: &str = "a mem-initializer names a non-static data member of the constructor's class, or one of an anonymous union or struct member of it ([class.base.init]/2), and the layout (`Types::intern`) gives every field of a class definition a FieldInfo";
         match ci.kind {
             CtorInitKind::Base => {
                 let bty = self.ty(QualType::unqual(TypeId::new(ci.target)));
@@ -925,7 +948,7 @@ impl Compiler<'_> {
                 let fd = DeclId::new(ci.target);
                 let fields = self.o.types.fields(cls);
                 let Some(idx) = fields.iter().position(|f| !f.base && f.decl == fd) else {
-                    unreachable!("{MEM_INIT_FIELD}")
+                    return self.trap(ci.init, "");
                 };
                 let fi = fields[idx];
                 if union {
@@ -945,7 +968,7 @@ impl Compiler<'_> {
                 for (k, fd) in chain.iter().enumerate() {
                     let fields = self.o.types.fields(oty);
                     let Some(idx) = fields.iter().position(|f| !f.base && f.decl == *fd) else {
-                        unreachable!("{MEM_INIT_FIELD}")
+                        return self.trap(ci.init, "");
                     };
                     let fi = fields[idx];
                     if matches!(self.kind(oty), TyKind::Record { union: true, .. }) {
@@ -1333,9 +1356,7 @@ impl Compiler<'_> {
                 Some(Local::Mem(a)) => {
                     self.emit_at(Op::Load, crate::kbc::ak::READ, &[slot, a, pty.0], e);
                 }
-                None => unreachable!(
-                    "an inherited constructor call is in its inheriting constructor's body, whose every parameter `compile_func` bound"
-                ),
+                None => return self.trap(e, ""),
             }
         }
         let f = if self.has_base_variant(ctor) {
@@ -1718,9 +1739,7 @@ impl Compiler<'_> {
         let [common, elem_init] = ast.exprs.array_init_loop(e);
         let src = ast.exprs.opaque_source(common).unwrap_or(common);
         let TyKind::Array { elem, n } = self.kind(ty) else {
-            unreachable!(
-                "an ArrayInitLoopExpr initializes an array ([dcl.init.general]/16.6, [expr.prim.lambda.capture]/15, [class.copy.ctor]/14): sema builds one only for a constant array type"
-            )
+            return self.trap(e, "");
         };
         let m = self.next;
         let v = if self.node(src).value_category().is_glvalue() {

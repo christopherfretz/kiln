@@ -165,6 +165,7 @@ const COLD_MAP_NAMES: &[&str] = &[
     "expr_begin",
     "expr_nns",
     "expr_targs",
+    "fp_env",
     "fp_round",
     "friend_form",
     "friend_spec_locs",

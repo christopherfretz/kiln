@@ -308,6 +308,12 @@ impl Sema<'_, '_> {
         let trapped = self.sfinae_errors();
         let access = self.friend_template_access_ctx(spec);
         let first = self.ast.decls.len();
+        // The names its explicit-specifier resolves are the specialization's
+        // (spec/ast.md §18.9.2), though the SFINAE frame says the template.
+        let depth = self.inst.stack.len() as u32;
+        let wkey = self
+            .records_written_refs()
+            .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let mut sub = Substituter::new(s, &margs);
@@ -315,6 +321,9 @@ impl Sema<'_, '_> {
             sub.map_contexts(&pairs);
             sub.function_spec_explicit(pattern, spec)
         });
+        if let Some(prev) = wkey {
+            self.ast.written_refs.set_spec_key(prev);
+        }
         let captured = self.sfinae_errors() > trapped;
         if r.is_err() || captured {
             self.invalidate_as(spec, SubstFailedKind::ExplicitSpecifier);

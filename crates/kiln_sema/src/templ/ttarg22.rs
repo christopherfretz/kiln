@@ -242,7 +242,21 @@ impl Sema<'_, '_> {
             return Some(ty);
         }
         let at = self.ast.decls.get(x).loc();
-        Some(crate::templ::subst::Substituter::new(self, prior).ty(ty, at).unwrap_or(ty))
+        let wkey = self.records_written_refs().then(|| {
+            let depth = self.inst.stack.len() as u32;
+            let key = prior
+                .levels
+                .iter()
+                .rev()
+                .find(|l| l.mode == crate::templ::args::LevelMode::Substitute)
+                .map(|l| self.prior_arg_spec_key(x, l.assoc));
+            self.ast.written_refs.set_spec_key(key.map(|k| (depth, k)))
+        });
+        let r = crate::templ::subst::Substituter::new(self, prior).ty(ty, at).unwrap_or(ty);
+        if let Some(prev) = wkey {
+            self.ast.written_refs.set_spec_key(prev);
+        }
+        Some(r)
     }
 
     /// The deduction of `A`'s parameters from `P`'s

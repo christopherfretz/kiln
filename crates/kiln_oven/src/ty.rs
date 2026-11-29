@@ -655,6 +655,33 @@ impl Types {
         )
     }
 
+    /// Whether `t` is `TyKind::Opaque` or an array whose element type is
+    /// (for example, a record whose layout a client bridge declined to
+    /// supply).
+    pub fn has_opaque(&self, mut t: OTy) -> bool {
+        loop {
+            match self.kind(t) {
+                TyKind::Opaque => return true,
+                TyKind::Array { elem, .. } => t = elem,
+                _ => return false,
+            }
+        }
+    }
+
+    /// Whether `t` is a record with no layout (`provisional_slots`: incomplete
+    /// or declined by a client bridge's `ensure_layout`) or an array thereof.
+    pub fn has_missing_layout(&self, mut t: OTy) -> bool {
+        loop {
+            if self.provisional_slots.contains(&t) {
+                return true;
+            }
+            match self.kind(t) {
+                TyKind::Array { elem, .. } => t = elem,
+                _ => return false,
+            }
+        }
+    }
+
     /// `(width, signed)` of a `WideInt` type.
     pub fn wide(&self, t: OTy) -> Option<(u32, bool)> {
         match self.kind(t) {

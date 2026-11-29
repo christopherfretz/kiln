@@ -614,6 +614,7 @@ impl SyntaxJob<'_> {
         let hooks = crate::front_end::PpHooks {
             record_lookups: false,
             pp_record: false,
+            pp_record_scope: kiln_pp::PpRecordScope::Full,
             consulted_bytes: false,
             events: crate::front_end::SearchEvents::default(),
             overlay: None,
