@@ -1167,7 +1167,9 @@ impl Sema<'_, '_> {
             }
             // `__typeof__(C<X>::N + 1)`, `__typeof__(typename C<X>::T)`,
             // `Ts...[C<Ts...>::N]` (WP-1169).
-            TypeView::TypeOf { .. } | TypeView::PackIndexing { selected: None, .. } => {
+            TypeView::TypeOf { .. }
+            | TypeView::PackIndexing { selected: None, .. }
+            | TypeView::DependentBitInt { .. } => {
                 let levels = crate::templ::args::MultiLevelArgs::new();
                 let entered = self.act_on_enter_declarator_scope(qual);
                 let r = {

@@ -47,6 +47,8 @@ template <class... Ts> constexpr auto sum(Ts... ts) { return (ts + ... + 0); }
 template <class T> concept Small = sizeof(T) <= 8 && requires(T t) { t + t; { t } -> Small; };
 template <Small T> constexpr T twice(T t) noexcept(noexcept(t + t)) { return t + t; }
 template <class T> typename T::type dep_fn(T t, decltype(t.x) *p = nullptr);
+template <class T> using DepUnqual = __typeof_unqual__(T);
+template <int N> using DepBit = _BitInt(N + 1);
 template <class T> struct Holder { T t; auto get() -> decltype(t.get()) { return t.get(); } };
 __attribute__((visibility("hidden"))) int hidden_var;
 __thread int tls_var __attribute__((tls_model("initial-exec")));

@@ -646,6 +646,14 @@ impl Sema<'_, '_> {
             | TypeView::ConstantArray(ConstArray { elem: x, .. }) => {
                 self.canon_type_packs(x, out, lvl)?;
             }
+            TypeView::DependentBitInt { width, .. } => self.expr_pack_ids(expr_op(width)?, out)?,
+            TypeView::TypeOf { operand, .. } => match operand {
+                kiln_ast::types::TypeOfOperand::Expr(e) => self.expr_pack_ids(e, out)?,
+                kiln_ast::types::TypeOfOperand::Type(x) => self.canon_type_packs(x, out, lvl)?,
+                kiln_ast::types::TypeOfOperand::Profile(p) => {
+                    self.expr_pack_ids(t.profile_expr(p)?, out)?;
+                }
+            },
             TypeView::DependentSizedArray { elem, size }
             | TypeView::DependentVector { elem, size, .. }
             | TypeView::DependentAddrSpace { pointee: elem, space: size } => {

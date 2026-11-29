@@ -488,7 +488,7 @@ libstdc++ 14's `<complex>` uses them where `_Float128` is not
 | kind | k | c | payload | notes |
 |---|---|---|---|---|
 | `BitInt` | I | C | aux = signed bit, data = width | `_BitInt(N)`, `unsigned _BitInt(N)` (clang ext in C++) |
-| `DependentBitInt` dep | I | C | pairs [signed, ProfileId] | width is value-dependent |
+| `DependentBitInt` dep | I | S/C | aux = signed bit \| `AUX_PROFILE`, data = width `ExprId` / `ProfileId` | width is value-dependent; sugar keeps the written width expression, canonical is keyed by `ProfileId` (§7.2, WP-3736) |
 | `Pointer` | I | C | data = pointee QualType | |
 | `LValueRef` | I | C | data = referee QualType | reference collapsing ([dcl.ref]/7) is done by the constructor: the referee is never a reference |
 | `RValueRef` | I | C | data = referee QualType | |
@@ -531,7 +531,7 @@ Reserved depths (spec/sema-templates.md Q15, 2026-10-28): `AUTO_DEPTH = 0x7FFD` 
 | `PackIndexing` | O | S or S/C | triples [pattern, index ExprId, selected QualType or 0] | C++26 `Ts...[I]`; canonical = selected type once the index is known |
 | `Decltype` | O | S or S/C | pairs [ExprId, underlying QualType] | canonical = underlying, unless the expression is **instantiation-dependent**: then `DependentDecltype` |
 | `DependentDecltype` dep | I | C | data = ProfileId | §7.2 |
-| `TypeOf` | O | S | aux = unqual bit \| expr-or-type bit, pairs [ExprId or QualType, underlying] | `__typeof__`, `typeof_unqual` (GNU/C23 ext) |
+| `TypeOf` | O | S or S/C | aux = `TYPEOF_UNQUAL` \| `TYPEOF_TYPE` \| `AUX_PROFILE`, pairs [ExprId / QualType / ProfileId, underlying] | `__typeof__`, `typeof_unqual` (GNU/C23 ext); non-dependent `typeof_unqual` strips every top-level qualifier (cv, `restrict`, address spaces, `_Atomic`; on arrays, strips cv/`restrict`/address spaces from element types recursively while keeping `_Atomic` on elements, via `TypeContext::typeof_unqual_strip`, WP-3735); a dependent `typeof_unqual(T)` is its own canonical dependent `TypeOf` node over `canonical(T)`, distinct from `T`, collapsing to the stripped type only once non-dependent, while `typeof(T)` still canonicalizes to `T` (WP-3736). Tests: `ext.gnu.typeof/unqual-qualifiers.cpp`, `ext.gnu.typeof/c23-typeof-unqual.c`, `ext.gnu.typeof/dependent-unqual-canonical.cpp` |
 | `UnaryTransform` | I | S or S/C | aux = transform, pairs [base, result or 0] | `__underlying_type`, `__remove_cvref`, `__decay`, `__make_signed`, ... (clang builtins libc++ 19 uses when `__has_builtin` says so) |
 | `Auto` | I | S or C | aux = keyword (auto, decltype(auto), `__auto_type`) \| pack bit, triples [deduced or 0, concept `DeclId` or 0, ArgListId or 0] | undeduced ⇒ canonical (placeholder, flag `UNDEDUCED`), constraint included; deduced ⇒ sugar for the deduced type |
 | `DeducedTemplateSpecialization` | I | S or C | pairs [TemplateNameId, deduced or 0] | CTAD placeholder |
@@ -1046,10 +1046,10 @@ pub struct ArgListId(NonZeroU32);   // interned list of TemplateArg
 expression written in type `q` (clang's `TypeLoc` children; kiln keeps
 them in type sugar), in pre-order over the type's structure: a
 constant array's written bound (§7.2 "Written bounds"), a dependent or
-variable array's bound (not `[*]`'s shared one), the operand of
-`decltype(e)`, `typeof(e)` and a function type's `noexcept(e)`, a pack
-index, a splice, a dependent vector size or address space, and every
-expression argument of a template-id in it. It descends into the types
+variable array's bound (not `[*]`'s shared one), a dependent `_BitInt`'s
+written width expression (WP-3736), the operand of `decltype(e)`,
+`typeof(e)` and a function type's `noexcept(e)`, a pack index, a splice,
+a dependent vector size or address space, and every expression argument of a template-id in it. It descends into the types
 `q` is written of: elements, pointees, referees, a member pointer's
 class, return and parameter types, qualifiers' types, template-id type
 arguments and packs, a type-constraint's arguments, a pack expansion's
@@ -1590,13 +1590,15 @@ Authoritative where it disagrees with §§2–14.
 Representation and encodings:
 - `Typedef`, `Using` and `InjectedClassName` payloads are `pairs`
   `[decl, underlying]` / `[pattern, injected]`. `DependentBitInt` stores
-  only the width profile. `Subst` aux = `pack_index + 1` (0 = none;
+  `signed` in aux bit 0 and either the written width `ExprId` (sugar,
+  `AUX_PROFILE` clear) or `ProfileId` (canonical, `AUX_PROFILE` set)
+  inline in `data` (WP-3736). `Subst` aux = `pack_index + 1` (0 = none;
   indices ≥ 65535 are not recorded). `TemplateSpecialization` aux bit 0 =
   alias. `CanonTemplateTypeParm` aux = `depth | pack << 15`. `Auto` aux =
   `keyword | pack << 2`.
 - `AUX_PROFILE` (aux bit `0x100`) marks the profile-keyed canonical form of
-  `DependentSizedArray`, `DependentVector`, `DependentAddrSpace`,
-  `PackIndexing`, `TypeOf` and
+  `DependentBitInt`, `DependentSizedArray`, `DependentVector`,
+  `DependentAddrSpace`, `PackIndexing`, `TypeOf` and
   `Splice`: the sugar node keys on the written expression, the canonical
   node on the `ProfileId`.
 - Parameter counts are `u16` (65535 parameters); the `noexcept(expr)`
@@ -1717,12 +1719,17 @@ the canonical type, and is omitted when equal. `print_type` with
   errors are at the decl-specifier's start (clang), at the `_BitInt`
   keyword under instantiation — except that kiln reports a substituted
   `unsigned _BitInt(N)` at `unsigned` (the type keeps no keyword loc).
-- A value-dependent width makes `DependentBitInt{signed, width}`; the
-  substituter rebuilds it through `build_bit_int_type`
-  (spec/sema-templates.md §5.3), and deduction deduces the width from a
-  `_BitInt` argument of the same signedness as a value of type `int`
-  (`templ/deduce.rs` `deduce_bound`; a `template <auto N>` parameter
-  gets `int`, as an array bound gives it `std::size_t`).
+- A value-dependent width makes `DependentBitInt{signed, width}` whose
+  sugar node keeps the written width `ExprId` (`ExprOperand::Expr`) and
+  canonicalizes to the profile-keyed `ExprOperand::Profile` node
+  (WP-3736; prints the written width and reports it via
+  `written_exprs`, carried by PCH snapshots and BMI
+  `IMAGE_VERSION` 109); the substituter rebuilds it through
+  `build_bit_int_type` (spec/sema-templates.md §5.3), and deduction
+  deduces the width from a `_BitInt` argument of the same signedness as
+  a value of type `int` (`templ/deduce.rs` `deduce_bound`; a
+  `template <auto N>` parameter gets `int`, as an array bound gives it
+  `std::size_t`).
 - Conversions (C23 6.3.1.1 as clang applies it in C++): a `_BitInt` is
   never promoted (`_BitInt(7) + _BitInt(7)` is `_BitInt(7)`, and its
   `-`/`++` overflow, hence `nsw`), its rank is below a standard integer
@@ -1741,7 +1748,10 @@ the canonical type, and is omitted when equal. `print_type` with
 - Constant evaluation: spec/oven.md "`_BitInt` — Landed (WP-404)".
 - Tests: `tests/conformance/basic.fundamental/bit-int-*.cpp`,
   `temp.deduct.type/bit-int-templates.cpp`,
-  `expr.const/bit-int-{expr,wide}.cpp`, `tests/codegen/bit_int_arith.cpp`.
+  `expr.const/bit-int-{expr,wide}.cpp`, `tests/codegen/bit_int_arith.cpp`,
+  `ext.gnu.typeof/dependent-unqual-canonical.cpp`,
+  `kiln_parse/tests/written_bounds.rs` (`dependent_bit_int_keeps_written_width_and_prints`),
+  `kiln_driver/tests/front_end.rs` (`dependent_bit_int_and_typeof_unqual_{pch,bmi}_round_trip`).
 - Deviations: `long _BitInt(8)` says "cannot combine with previous
   'long' declaration specifier" where clang says "'long _BitInt' is
   invalid" (the same pre-existing shape as `short float`,
