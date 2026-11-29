@@ -20,11 +20,9 @@ impl Compiler<'_> {
         let d = self.ast().exprs.decl(x);
         match self.o.mp_intern(&mut *self.b, d, false, &[]) {
             Some(v) => self.konst(dst, v),
-            // `mp_intern` fails only for a bit-field, and sema rejects
-            // `&C::b` of one ([class.bit]/3, `member_pointer_of`): the
-            // operand of a member pointer `&` is a laid-out data member or
-            // a member function of a class.
-            None => unreachable!("`&C::m` of a member that cannot be designated: {e:?}"),
+            // Fails for a bit-field (sema rejects `&C::b`) or when the
+            // owning record has no layout under a client bridge.
+            None => self.trap(e, ""),
         }
     }
 

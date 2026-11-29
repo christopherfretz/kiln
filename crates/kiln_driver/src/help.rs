@@ -364,7 +364,9 @@ KILN DEVELOPMENT:
   -fkiln-dump-pp-record=source-order
                           [kiln] The same, each condition's reads in source
                           order
-  -fkiln-pp-record        [kiln] Keep the preprocessing record (for measuring)
+  -fkiln-pp-record[=<full|structure>]
+                          [kiln] Keep the preprocessing record (full by
+                          default, or inclusions and conditionals only)
   -fkiln-builtin-literals [kiln] Record which builtin macro made each literal
                           (shown by -fdump-ast)
   -fkiln-cfg-stats        [kiln] With -fsyntax-only: control-flow graph sizes
@@ -482,6 +484,7 @@ mod tests {
             "none|pre|all" => "pre",
             "on|off" => "off",
             "min|default|detail|all" => "detail",
+            "full|structure" => "structure",
             _ => panic!("{form}: no sample value for <{ph}>; add one to `sample`"),
         }
     }

@@ -215,6 +215,14 @@ impl ExprKind {
         )
     }
 
+    /// Whether an expression of this kind can execute a floating-point
+    /// operation sensitive to the dynamic FP environment
+    /// ([`ColdExprData::fp_env`]): every [`Self::may_round`] kind plus
+    /// calls (math builtins) and vector conversions.
+    pub fn may_fp_env(self) -> bool {
+        self.may_round() || matches!(self, ExprKind::CallExpr | ExprKind::ConvertVectorExpr)
+    }
+
     /// True for the cast kinds (`aux` is a [`CastKind`]).
     pub const fn is_cast(self) -> bool {
         matches!(
@@ -1599,6 +1607,14 @@ pub struct ColdExprData {
     /// in it ([`crate::fp::FpRound::is_directed`]; absent: to nearest).
     /// Recorded by the builder from [`ExprArena::round_scope`].
     pub fp_round: ColdMap<ExprId, crate::fp::FpRound>,
+    /// Whether an expression was built under an environment-dependent FP
+    /// scope ([`crate::fp::FpOptions::env_dependent`]: `#pragma STDC
+    /// FENV_ACCESS ON`, `-frounding-math`, `-ffp-exception-behavior=strict`
+    /// or `maytrap`, `#pragma clang fp exceptions`, `#pragma float_control`):
+    /// non-manifest Oven folds decline FP operations whose result or
+    /// exception status depends on the dynamic environment (WP-3742).
+    /// Recorded by the builder from [`ExprArena::fp_env_scope`].
+    pub fp_env: ColdMap<ExprId, bool>,
 }
 
 /// The predefined identifier a `PredefinedExpr` names ([dcl.fct.def.general]/8
@@ -1794,6 +1810,7 @@ impl Default for ColdExprData {
             splice_args: ColdMap::new("splice_args"),
             default_arg_rewritten: ColdMap::new("default_arg_rewritten"),
             fp_round: ColdMap::new("fp_round"),
+            fp_env: ColdMap::new("fp_env"),
         }
     }
 }
@@ -1818,6 +1835,12 @@ pub struct ExprArena {
     /// ([`ColdExprData::fp_round`]). Not part of the AST.
     #[snap(skip)]
     pub round_scope: Option<crate::fp::FpRound>,
+    /// Whether sema is building in an environment-dependent FP scope
+    /// ([`crate::fp::FpOptions::env_dependent`]): the builder records it
+    /// on every [`ExprKind::may_fp_env`] expression it creates
+    /// ([`ColdExprData::fp_env`]). Not part of the AST.
+    #[snap(skip)]
+    pub fp_env_scope: bool,
 }
 
 impl Default for ExprArena {
@@ -1853,6 +1876,7 @@ impl Default for ExprArena {
             lambdas: crate::lambda::LambdaArena::default(),
             cold: ColdExprData::default(),
             round_scope: None,
+            fp_env_scope: false,
         }
     }
 }
@@ -2819,6 +2843,9 @@ impl ExprArena {
         if let Some(&x) = cold.fp_round.get(e) {
             let _ = cold.fp_round.insert(id, x);
         }
+        if let Some(&x) = cold.fp_env.get(e) {
+            let _ = cold.fp_env.insert(id, x);
+        }
     }
 
     /// The directed rounding mode of operation `e`
@@ -2828,6 +2855,12 @@ impl ExprArena {
             return None;
         }
         self.cold.fp_round.get(e).copied()
+    }
+
+    /// Whether operation `e` was built in an environment-dependent FP
+    /// scope ([`ColdExprData::fp_env`]).
+    pub fn fp_env(&self, e: ExprId) -> bool {
+        !self.cold.fp_env.is_empty() && self.cold.fp_env.contains(e)
     }
 
     /// A copy of the `OpaqueValueExpr` `e` bound to `source` instead: a
@@ -3794,6 +3827,7 @@ impl HeapSize for ExprArena {
         r.push(self.cold.splice_args.mem_row().prefixed("cold"));
         r.push(self.cold.default_arg_rewritten.mem_row().prefixed("cold"));
         r.push(self.cold.fp_round.mem_row().prefixed("cold"));
+        r.push(self.cold.fp_env.mem_row().prefixed("cold"));
         r
     }
 }
@@ -4026,6 +4060,7 @@ impl ExprArena {
             lambdas: _,
             cold: _,
             round_scope: _,
+            fp_env_scope: _,
         } = self;
         let side = [
             cond_arms.len(),

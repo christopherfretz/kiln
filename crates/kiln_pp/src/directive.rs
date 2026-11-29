@@ -272,7 +272,10 @@ impl<'a> Preprocessor<'a, '_> {
     /// directive being read (for [`Self::rec_inc_row`]).
     pub(crate) fn rec_inc_start(&self) -> (u32, u32) {
         match self.record.as_deref() {
-            Some(r) => (r.exp_count(), self.cur_file_ref().map_or(u32::MAX, |f| f.rec_inc)),
+            Some(r) => (
+                if r.is_full() { r.exp_count() } else { u32::MAX },
+                self.cur_file_ref().map_or(u32::MAX, |f| f.rec_inc),
+            ),
             None => (u32::MAX, u32::MAX),
         }
     }
@@ -469,7 +472,9 @@ impl<'a> Preprocessor<'a, '_> {
         let def = self.read_definition(name, &ntok);
         self.va_scope = old_scope;
         let Some(def) = def else {
-            if let Some(r) = self.record.as_deref_mut() {
+            if let Some(r) = self.record.as_deref_mut()
+                && r.is_full()
+            {
                 r.pending_params.clear();
             }
             return;
@@ -496,7 +501,7 @@ impl<'a> Preprocessor<'a, '_> {
             self.queue(Marker::Define { def: Rc::clone(&def) });
         }
         self.note_macro_change(name, Some(&def), def.name_span.lo);
-        if self.record.is_some() {
+        if self.rec_full() {
             self.rec_define(&def);
         }
         self.macros.map.insert(name, def);
@@ -581,7 +586,7 @@ impl<'a> Preprocessor<'a, '_> {
         let Some((name, ntok)) = self.read_macro_name(true) else { return };
         self.check_eod("undef", false);
         let old = self.macros.get_rc(name).cloned();
-        if self.record.is_some() {
+        if self.rec_full() {
             let source = self.rec_source(ntok.tok.span.lo);
             let hash = self.dir_hash;
             if let Some(r) = self.record.as_deref_mut() {
@@ -637,7 +642,9 @@ impl<'a> Preprocessor<'a, '_> {
             }
             tok.tok.span.lo
         };
-        if let Some(r) = self.record.as_deref_mut() {
+        if let Some(r) = self.record.as_deref_mut()
+            && r.is_full()
+        {
             r.pending_end = eol;
         }
         if let Some(first) = body.first()
@@ -711,7 +718,9 @@ impl<'a> Preprocessor<'a, '_> {
                         return false;
                     }
                     params.push(self.syms.va_args);
-                    if let Some(r) = self.record.as_deref_mut() {
+                    if let Some(r) = self.record.as_deref_mut()
+                        && r.is_full()
+                    {
                         r.pending_params.push(t.tok.span.lo);
                     }
                     *variadic = true;
@@ -730,7 +739,9 @@ impl<'a> Preprocessor<'a, '_> {
                         return false;
                     }
                     params.push(s);
-                    if let Some(r) = self.record.as_deref_mut() {
+                    if let Some(r) = self.record.as_deref_mut()
+                        && r.is_full()
+                    {
                         r.pending_params.push(t.tok.span.lo);
                     }
                     let n = self.lex_unexpanded();
@@ -1013,7 +1024,7 @@ impl IfContext for IfCx<'_, '_, '_> {
             return e;
         }
         let t = self.pp.lex().tok;
-        if self.pp.record.is_some() {
+        if self.pp.rec_full() {
             self.rec_next(&t);
         }
         let t = self.record(t);
@@ -1025,7 +1036,7 @@ impl IfContext for IfCx<'_, '_, '_> {
             return e;
         }
         let t = self.pp.lex_unexpanded().tok;
-        if self.pp.record.is_some() {
+        if self.pp.rec_full() {
             match t.kind {
                 TokKind::Eod | TokKind::Eof => self.saw_end = true,
                 TokKind::Identifier(_) => self.last_name = t.span.lo,
@@ -1037,7 +1048,7 @@ impl IfContext for IfCx<'_, '_, '_> {
     }
 
     fn is_defined(&mut self, name: Symbol) -> bool {
-        if self.pp.record.is_some() {
+        if self.pp.rec_full() {
             let d = self.pp.macros.get_rc(name).cloned();
             let at = std::mem::replace(&mut self.last_name, Loc::INVALID);
             if let Some(r) = self.pp.record.as_deref_mut() {
@@ -1113,7 +1124,9 @@ impl Preprocessor<'_, '_> {
         let old_q = std::mem::replace(&mut self.quiet_lex, false);
         let mut ev = self.evaluator.take();
         let mut nested = self.nested_eval;
-        if let Some(r) = self.record.as_deref_mut() {
+        if let Some(r) = self.record.as_deref_mut()
+            && r.is_full()
+        {
             r.begin_reads();
         }
         let v = {
@@ -1130,7 +1143,9 @@ impl Preprocessor<'_, '_> {
             // The evaluator returned before the end of the line: an error
             // cut the condition off.
             let partial = !cx.saw_end;
-            if let Some(r) = cx.pp.record.as_deref_mut() {
+            if let Some(r) = cx.pp.record.as_deref_mut()
+                && r.is_full()
+            {
                 r.end_reads(partial);
             }
             v
@@ -1201,7 +1216,7 @@ impl Preprocessor<'_, '_> {
     /// While recording: the read of an `#ifdef`-like directive, the name
     /// and its token (`None`: no name, an error).
     fn rec_tested(&mut self, name: Option<(Symbol, Loc)>) {
-        if self.record.is_none() {
+        if !self.rec_full() {
             return;
         }
         let d = name.and_then(|(s, _)| self.macros.get_rc(s).cloned());
@@ -1955,10 +1970,20 @@ impl Preprocessor<'_, '_> {
     /// (or `#import`) or by the guard of `r`'s file.
     fn rec_skipped(&mut self, i: u32, r: &ResolvedInclude, once: bool) {
         let guard = if once { None } else { self.guards.get(&r.file).copied() };
-        let def = guard.and_then(|m| self.macros.get_rc(m).cloned());
-        let outcome = match (&def, self.record.as_deref_mut()) {
-            (Some(def), Some(rec)) => IncOutcome::SkippedGuard { def: rec.lookup(def) },
-            _ => IncOutcome::SkippedOnce,
+        let outcome = match guard {
+            Some(m) => {
+                let def = if self.rec_full() {
+                    let d = self.macros.get_rc(m).cloned();
+                    match (d, self.record.as_deref_mut()) {
+                        (Some(def), Some(rec)) => Some(rec.lookup(&def)),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                IncOutcome::SkippedGuard { def }
+            }
+            None => IncOutcome::SkippedOnce,
         };
         self.rec_inc_outcome(i, outcome, Some(r.file), r.lookup_index);
     }
@@ -2034,7 +2059,8 @@ impl Preprocessor<'_, '_> {
     /// `tok` replacing the builtin.
     pub(crate) fn eval_has_include(&mut self, t: PpTok, next: bool) -> Result<(bool, Span), PpTok> {
         let lookup_from = if next { self.include_next_start(t.tok.span) } else { None };
-        let e0 = self.record.as_deref().map(crate::record::PpRecord::exp_count);
+        let e0 =
+            self.record.as_deref().filter(|r| r.is_full()).map(crate::record::PpRecord::exp_count);
         let (lparen, h) = self.has_open(t, true)?;
         let mut close = self.lex();
         while close.kind() == TokKind::Comment {
@@ -2356,7 +2382,7 @@ impl Preprocessor<'_, '_> {
         let Some((name, angled)) = self.include_name(&h.tok, h.tok.span) else {
             return Err(cur);
         };
-        if self.record.is_some() {
+        if self.rec_full() {
             let written = self.spelling(&h.tok).into_owned();
             let span = self.rec_file_span(h.tok.span);
             if let Some(r) = self.record.as_deref_mut() {

@@ -87,6 +87,45 @@ impl std::fmt::Debug for MetaProbe {
     }
 }
 
+/// Which tables [`crate::PpRecord`] keeps (`PpOptions::pp_record_scope`,
+/// spec/pp.md "Preprocessing record", WP-3729).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub enum PpRecordScope {
+    /// Every table: definitions, expansions, arguments, `#undef`s, made-token
+    /// operands, condition reads, queries, push/pop events, inclusions,
+    /// skipped-group inclusions, conditionals, `#pragma once`, `#embed`
+    /// resources, and declaration-image imports.
+    #[default]
+    Full,
+    /// File and conditional structure only: inclusions (with instances and
+    /// `#embed` resources), skipped-group inclusions, conditionals (with
+    /// `enclosing` / `cond_at`), `#pragma once`, and declaration-image
+    /// imports (for `inclusion_of`). Macro definitions, expansions,
+    /// arguments, `#undef`s, entries, aliases, made-token operands, condition
+    /// reads, queries, and push/pop events are not recorded.
+    Structure,
+}
+
+impl PpRecordScope {
+    /// True for [`PpRecordScope::Full`].
+    pub const fn is_full(self) -> bool {
+        matches!(self, PpRecordScope::Full)
+    }
+
+    /// True for [`PpRecordScope::Structure`].
+    pub const fn is_structure(self) -> bool {
+        matches!(self, PpRecordScope::Structure)
+    }
+
+    /// The CLI spelling (`"full"` or `"structure"`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            PpRecordScope::Full => "full",
+            PpRecordScope::Structure => "structure",
+        }
+    }
+}
+
 /// Options of one preprocessor run.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug)]
@@ -189,6 +228,10 @@ pub struct PpOptions {
     /// spec/pp.md "Preprocessing record"). Default: off. Changes no token,
     /// diagnostic or location.
     pub pp_record: bool,
+    /// Which tables the preprocessing record keeps when [`Self::pp_record`]
+    /// is on (spec/pp.md "Preprocessing record", WP-3729). Default:
+    /// [`PpRecordScope::Full`].
+    pub pp_record_scope: PpRecordScope,
     /// Keep the builtin-macro literal table
     /// ([`crate::Preprocessor::builtin_literal_of`], spec/pp.md "Builtin
     /// macros", WP-2821): which builtin macro made each token that is a
@@ -229,6 +272,7 @@ impl PpOptions {
             asm: false,
             digraphs: true,
             pp_record: false,
+            pp_record_scope: PpRecordScope::Full,
             builtin_literals: false,
         }
     }

@@ -210,6 +210,10 @@ impl Oven {
         path: &[DeclId],
     ) -> Option<MpLayout> {
         let cls = self.record_ty(b, owner)?;
+        if (!chain.is_empty() || !path.is_empty()) && matches!(self.types.kind(cls), TyKind::Opaque)
+        {
+            return None;
+        }
         // Each union on the path, with its offset from the start of `cls`
         // until the path is walked (then the member's offset from it).
         let mut unions = Vec::new();
@@ -238,7 +242,11 @@ impl Oven {
         };
         let mut tys = Vec::with_capacity(path.len());
         for &d in path {
-            tys.push(self.record_ty(b, d)?);
+            let t = self.record_ty(b, d)?;
+            if matches!(self.types.kind(t), TyKind::Opaque) {
+                return None;
+            }
+            tys.push(t);
         }
         let mut adj = 0;
         if derived {

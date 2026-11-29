@@ -451,12 +451,15 @@ impl Sema<'_, '_> {
         self.fp_pragma.0.apply(self.fp)
     }
 
-    /// Makes the builder record the directed rounding mode now in effect
-    /// on the operations it builds (`ExprArena::round_scope`; clang keeps
+    /// Makes the builder record the directed rounding mode and dynamic
+    /// environment flag now in effect on the operations it builds
+    /// (`ExprArena::round_scope`, `ExprArena::fp_env_scope`; clang keeps
     /// `CurFPFeatures` on each node).
-    pub(crate) fn sync_round_scope(&mut self) {
-        let r = self.fp_in_effect().rounding();
+    pub fn sync_round_scope(&mut self) {
+        let eff = self.fp_in_effect();
+        let r = eff.rounding();
         self.ast.exprs.round_scope = r.is_directed().then_some(r);
+        self.ast.exprs.fp_env_scope = eff.env_dependent();
     }
 
     /// `#pragma float_control(push)`: saves the state.

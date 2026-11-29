@@ -2136,9 +2136,15 @@ impl Oven {
                 if self.run.nesting >= MAX_NESTING {
                     return self.external(b, ty, d);
                 }
-                match self.eval_var_init(b, g, d, ty, init, top, hu, lax_read, true) {
+                // Automatic non-usable `const` variables (e.g. `const double
+                // x = ...`) are not constant-initialized ([expr.const]/3):
+                // clang's `VarDecl::evaluateValueImpl` evaluates them outside
+                // a constant context, so env-dependent FP operations decline
+                // (WP-3742).
+                let manifest = info.usable || !is_local_var(b.ast(), d);
+                match self.eval_var_init(b, g, d, ty, init, top, hu, lax_read, manifest) {
                     Ok(p) => p,
-                    Err(_) if info.usable && !lax_read || info.lax && lax_read => {
+                    Err(_) if manifest && (info.usable && !lax_read || info.lax && lax_read) => {
                         self.refold_var_init(b, g, d, ty, init, top, hu)
                     }
                     Err(p) => p,

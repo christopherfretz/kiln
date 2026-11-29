@@ -74,6 +74,10 @@ pub struct FrontEndOptions {
     /// "Preprocessing record"): the closure reads it as
     /// `fe.pp.record()`. Off by default (WP-2110).
     pub pp_record: bool,
+    /// Scope of the preprocessing record (`PpOptions::pp_record_scope`,
+    /// spec/pp.md "Preprocessing record", WP-3729). Default:
+    /// [`kiln_pp::PpRecordScope::Full`].
+    pub pp_record_scope: kiln_pp::PpRecordScope,
     /// Record the written-reference table (`ParseOptions::written_refs`,
     /// spec/ast.md §18), as `-fkiln-written-refs` on the command line
     /// does, and print nothing: the closure reads it as
@@ -156,6 +160,7 @@ impl Default for FrontEndOptions {
             response_files: true,
             environment: Environment::process(),
             pp_record: false,
+            pp_record_scope: kiln_pp::PpRecordScope::Full,
             written_refs: false,
             written_ref_keys: false,
             decl_extents: false,
@@ -181,6 +186,7 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("response_files", &self.response_files)
             .field("environment", &self.environment)
             .field("pp_record", &self.pp_record)
+            .field("pp_record_scope", &self.pp_record_scope)
             .field("written_refs", &self.written_refs)
             .field("written_ref_keys", &self.written_ref_keys)
             .field("decl_extents", &self.decl_extents)
@@ -478,6 +484,8 @@ pub(crate) struct PpHooks {
     pub(crate) record_lookups: bool,
     /// `FrontEndOptions::pp_record`.
     pub(crate) pp_record: bool,
+    /// `FrontEndOptions::pp_record_scope`.
+    pub(crate) pp_record_scope: kiln_pp::PpRecordScope,
     /// `FrontEndOptions::consulted_bytes`.
     pub(crate) consulted_bytes: bool,
     pub(crate) events: SearchEvents,
@@ -826,6 +834,7 @@ fn run_here<R>(
         let pp = PpHooks {
             record_lookups: options.record_lookups,
             pp_record: options.pp_record,
+            pp_record_scope: options.pp_record_scope,
             consulted_bytes: options.consulted_bytes,
             events,
             overlay: overlay.cloned(),

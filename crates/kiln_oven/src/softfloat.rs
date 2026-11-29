@@ -198,10 +198,17 @@ fn pack(kind: FloatKind, sign: bool, e: i32, m: u128) -> u128 {
 }
 
 /// Rounds `m * 2^(e - 127)` to the format in mode `rm`.
-fn pack_rm(kind: FloatKind, sign: bool, mut e: i32, mut m: u128, rm: Rm) -> u128 {
+fn pack_rm(kind: FloatKind, sign: bool, e: i32, m: u128, rm: Rm) -> u128 {
+    pack_rm_exact(kind, sign, e, m, rm).0
+}
+
+/// Rounds `m * 2^(e - 127)` to the format in mode `rm`, returning `(bits, ok)`
+/// where `ok` is true iff the result is exact with neither overflow nor
+/// underflow (LLVM `APFloat::opStatus == opOK`).
+fn pack_rm_exact(kind: FloatKind, sign: bool, mut e: i32, mut m: u128, rm: Rm) -> (u128, bool) {
     let f = Fmt::of(kind);
     if m == 0 {
-        return pack_zero(f, sign);
+        return (pack_zero(f, sign), true);
     }
     let lz = m.leading_zeros();
     m <<= lz;
@@ -218,6 +225,7 @@ fn pack_rm(kind: FloatKind, sign: bool, mut e: i32, mut m: u128, rm: Rm) -> u128
     } else {
         (m >> shift, m & ((1u128 << shift) - 1), 1u128 << (shift - 1))
     };
+    let exact = rem == 0;
     if rm.round_up(sign, kept, rem, half) {
         kept += 1;
         if kept >> f.p != 0 {
@@ -226,15 +234,16 @@ fn pack_rm(kind: FloatKind, sign: bool, mut e: i32, mut m: u128, rm: Rm) -> u128
         }
     }
     if e > f.bias() {
-        return if rm.overflows_to_inf(sign) { pack_inf(f, sign) } else { pack_max(f, sign) };
+        let r = if rm.overflows_to_inf(sign) { pack_inf(f, sign) } else { pack_max(f, sign) };
+        return (r, false);
     }
     if kept == 0 {
-        return pack_zero(f, sign);
+        return (pack_zero(f, sign), false);
     }
     let normal = kept >> (f.p - 1) != 0;
     let biased = if normal { (e + f.bias()) as u128 } else { 0 };
     let field = if f.explicit { kept } else { kept & ((1u128 << (f.p - 1)) - 1) };
-    u128::from(sign) << (f.total() - 1) | biased << f.mfield() | field
+    (u128::from(sign) << (f.total() - 1) | biased << f.mfield() | field, exact)
 }
 
 fn repack(kind: FloatKind, v: Val) -> u128 {
@@ -242,12 +251,16 @@ fn repack(kind: FloatKind, v: Val) -> u128 {
 }
 
 fn repack_rm(kind: FloatKind, v: Val, rm: Rm) -> u128 {
+    repack_rm_exact(kind, v, rm).0
+}
+
+fn repack_rm_exact(kind: FloatKind, v: Val, rm: Rm) -> (u128, bool) {
     let f = Fmt::of(kind);
     match v {
-        Val::Zero(s) => pack_zero(f, s),
-        Val::Inf(s) => pack_inf(f, s),
-        Val::NaN(s, m) => pack_nan(f, s, m),
-        Val::Fin(s, e, m) => pack_rm(kind, s, e, m, rm),
+        Val::Zero(s) => (pack_zero(f, s), true),
+        Val::Inf(s) => (pack_inf(f, s), true),
+        Val::NaN(s, m) => (pack_nan(f, s, m), true),
+        Val::Fin(s, e, m) => pack_rm_exact(kind, s, e, m, rm),
     }
 }
 
@@ -270,6 +283,17 @@ pub(crate) fn cast(from: FloatKind, to: FloatKind, a: u128) -> u128 {
 /// [`cast`] rounded in mode `rm`.
 pub(crate) fn cast_rm(from: FloatKind, to: FloatKind, a: u128, rm: Rm) -> u128 {
     repack_rm(to, unpack(from, a), rm)
+}
+
+/// [`cast_rm`] with IEEE status (`ok` is false on inexact, overflow,
+/// underflow, or a signaling NaN operand).
+pub(crate) fn cast_rm_exact(from: FloatKind, to: FloatKind, a: u128, rm: Rm) -> (u128, bool) {
+    if from == to {
+        return (a, true);
+    }
+    let snan = is_signaling(from, a);
+    let (bits, ok) = repack_rm_exact(to, unpack(from, a), rm);
+    (bits, !snan && ok)
 }
 
 pub(crate) fn cmp(kind: FloatKind, a: u128, b: u128) -> Option<Ordering> {
@@ -295,12 +319,17 @@ pub(crate) fn from_int(kind: FloatKind, v: u128, signed: bool) -> u128 {
 
 /// [`from_int`] rounded in mode `rm`.
 pub(crate) fn from_int_rm(kind: FloatKind, v: u128, signed: bool, rm: Rm) -> u128 {
+    from_int_rm_exact(kind, v, signed, rm).0
+}
+
+/// [`from_int_rm`] with IEEE status (`ok` is false on inexact or overflow).
+pub(crate) fn from_int_rm_exact(kind: FloatKind, v: u128, signed: bool, rm: Rm) -> (u128, bool) {
     let neg = signed && (v as i128) < 0;
     let mag = if neg { (v as i128).unsigned_abs() } else { v };
     if mag == 0 {
-        return pack_zero(Fmt::of(kind), false);
+        return (pack_zero(Fmt::of(kind), false), true);
     }
-    pack_rm(kind, neg, 127, mag, rm)
+    pack_rm_exact(kind, neg, 127, mag, rm)
 }
 
 /// Truncation toward zero: `(negative, magnitude)`; `None` for
@@ -325,15 +354,20 @@ pub(crate) fn trunc(kind: FloatKind, a: u128) -> Option<(bool, u128)> {
 /// mode `rm` (`APFloat::convertFromAPInt`): the conversion of a `_BitInt`
 /// wider than 128 bits.
 pub(crate) fn from_limbs_rm(kind: FloatKind, neg: bool, mag: &[u64], rm: Rm) -> u128 {
+    from_limbs_rm_exact(kind, neg, mag, rm).0
+}
+
+/// [`from_limbs_rm`] with IEEE status (`ok` is false on inexact or overflow).
+pub(crate) fn from_limbs_rm_exact(kind: FloatKind, neg: bool, mag: &[u64], rm: Rm) -> (u128, bool) {
     let Some(top) = mag.iter().rposition(|&w| w != 0) else {
-        return pack_zero(Fmt::of(kind), false);
+        return (pack_zero(Fmt::of(kind), false), true);
     };
     // `t`: the index of the magnitude's top bit.
     let t = top as u32 * 64 + mag[top].ilog2();
     let bit = |i: u32| -> u128 { u128::from(mag[(i / 64) as usize] >> (i % 64) & 1) };
     if t < 128 {
         let m = u128::from(mag[0]) | mag.get(1).map_or(0, |&w| u128::from(w) << 64);
-        return pack_rm(kind, neg, 127, m, rm);
+        return pack_rm_exact(kind, neg, 127, m, rm);
     }
     // The top 128 bits, the lowest of them sticky for everything below.
     let lo = t - 127;
@@ -342,7 +376,7 @@ pub(crate) fn from_limbs_rm(kind: FloatKind, neg: bool, mag: &[u64], rm: Rm) -> 
         m = m << 1 | bit(i);
     }
     let below = (0..lo).any(|i| bit(i) != 0);
-    pack_rm(kind, neg, t as i32, m | u128::from(below), rm)
+    pack_rm_exact(kind, neg, t as i32, m | u128::from(below), rm)
 }
 
 /// Truncation toward zero into `n` limbs: `(negative, magnitude)`;
@@ -499,7 +533,31 @@ pub(crate) fn bin(op: Op, kind: FloatKind, a: u128, b: u128) -> Option<u128> {
 /// `a op b` in `kind`, rounded in mode `rm` (every format, binary32 and
 /// binary64 included: the host's arithmetic only rounds to nearest).
 pub(crate) fn bin_rm(op: Op, kind: FloatKind, a: u128, b: u128, rm: Rm) -> Option<u128> {
+    bin_rm_exact(op, kind, a, b, rm).map(|(v, _)| v)
+}
+
+/// [`bin_rm`] with IEEE status (`ok` is true iff `APFloat::opStatus == opOK`:
+/// exact, no overflow/underflow, no division by zero, no invalid operation
+/// and no signaling NaN operand).
+pub(crate) fn bin_rm_exact(
+    op: Op,
+    kind: FloatKind,
+    a: u128,
+    b: u128,
+    rm: Rm,
+) -> Option<(u128, bool)> {
+    let snan = is_signaling(kind, a) || is_signaling(kind, b);
     let (x, y) = (unpack(kind, a), unpack(kind, b));
+    let special_exc = match op {
+        Op::FAdd => matches!((x, y), (Val::Inf(sa), Val::Inf(sb)) if sa != sb),
+        Op::FSub => matches!((x, y), (Val::Inf(sa), Val::Inf(sb)) if sa == sb),
+        Op::FMul => matches!((x, y), (Val::Inf(_), Val::Zero(_)) | (Val::Zero(_), Val::Inf(_))),
+        Op::FDiv => matches!(
+            (x, y),
+            (Val::Inf(_), Val::Inf(_)) | (Val::Zero(_) | Val::Fin(..), Val::Zero(_))
+        ),
+        _ => return None,
+    };
     let v = match op {
         Op::FAdd => add_rm(kind, x, y, rm),
         Op::FSub => add_rm(
@@ -518,7 +576,8 @@ pub(crate) fn bin_rm(op: Op, kind: FloatKind, a: u128, b: u128, rm: Rm) -> Optio
         Op::FDiv => div(kind, x, y),
         _ => return None,
     };
-    Some(repack_rm(kind, v, rm))
+    let (bits, pack_ok) = repack_rm_exact(kind, v, rm);
+    Some((bits, !snan && !special_exc && pack_ok))
 }
 
 /// `ilogb(a)` as `APFloat`'s `ilogb`: the unbiased exponent of a finite
@@ -666,6 +725,37 @@ mod tests {
         let third = bin(Op::FDiv, FloatKind::X87Extended, one, three).unwrap();
         assert_eq!(third, 0x3FFD_AAAA_AAAA_AAAA_AAAB);
         assert_eq!(to_f64(FloatKind::X87Extended, third), 1.0 / 3.0);
+    }
+
+    // WP-3742: `*_exact` status checks match LLVM `APFloat::opStatus == opOK`.
+    #[test]
+    fn exact_status_matches_ieee() {
+        let k = FloatKind::Double;
+        assert!(bin_rm_exact(Op::FAdd, k, d(1.0), d(1.0), Rm::Nearest).unwrap().1);
+        assert!(bin_rm_exact(Op::FSub, k, d(1.0), d(1.0), Rm::Nearest).unwrap().1);
+        assert!(bin_rm_exact(Op::FMul, k, d(f64::MIN_POSITIVE), d(0.5), Rm::Nearest).unwrap().1);
+        assert!(bin_rm_exact(Op::FAdd, k, d(f64::INFINITY), d(1.0), Rm::Nearest).unwrap().1);
+        assert!(!bin_rm_exact(Op::FDiv, k, d(1.0), d(3.0), Rm::Nearest).unwrap().1);
+        assert!(!bin_rm_exact(Op::FMul, k, d(f64::MAX), d(2.0), Rm::Nearest).unwrap().1);
+        assert!(!bin_rm_exact(Op::FMul, k, d(f64::MIN_POSITIVE), d(1e-20), Rm::Nearest).unwrap().1);
+        assert!(!bin_rm_exact(Op::FDiv, k, d(1.0), d(0.0), Rm::Nearest).unwrap().1);
+        assert!(!bin_rm_exact(Op::FDiv, k, d(0.0), d(0.0), Rm::Nearest).unwrap().1);
+        assert!(
+            !bin_rm_exact(Op::FSub, k, d(f64::INFINITY), d(f64::INFINITY), Rm::Nearest).unwrap().1
+        );
+        let snan = make_nan(k, 1, true);
+        let qnan = make_nan(k, 1, false);
+        assert!(!bin_rm_exact(Op::FAdd, k, snan, d(1.0), Rm::Nearest).unwrap().1);
+        assert!(bin_rm_exact(Op::FAdd, k, qnan, d(1.0), Rm::Nearest).unwrap().1);
+        assert!(cast_rm_exact(k, FloatKind::Single, d(1.5), Rm::Nearest).1);
+        assert!(!cast_rm_exact(k, FloatKind::Single, d(1.1), Rm::Nearest).1);
+        assert!(!cast_rm_exact(k, FloatKind::Single, d(1e100), Rm::Nearest).1);
+        assert!(!cast_rm_exact(k, FloatKind::Single, snan, Rm::Nearest).1);
+        assert!(cast_rm_exact(k, FloatKind::Single, qnan, Rm::Nearest).1);
+        assert!(from_int_rm_exact(FloatKind::Single, 16_777_216, true, Rm::Nearest).1);
+        assert!(!from_int_rm_exact(FloatKind::Single, 16_777_217, true, Rm::Nearest).1);
+        assert!(from_limbs_rm_exact(k, false, &[42, 0, 0], Rm::Nearest).1);
+        assert!(!from_limbs_rm_exact(k, false, &[1, 0, 1], Rm::Nearest).1);
     }
 }
 
