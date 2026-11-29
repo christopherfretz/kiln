@@ -232,7 +232,7 @@ pub(crate) fn raw_cast(
     path: Option<kiln_ast::ListId>,
 ) -> ExprId {
     let loc = s.ast.exprs.get(e).loc();
-    s.ast.builder().cast(
+    let id = s.ast.builder().cast(
         ExprKind::ImplicitCastExpr,
         ck,
         e,
@@ -241,7 +241,11 @@ pub(crate) fn raw_cast(
         path,
         loc,
         kiln_ast::expr::ExprFlags::NONE,
-    )
+    );
+    if s.records_written_refs() && crate::written_refs_tokenless::is_builtin_conversion_cast(ck) {
+        s.note_token_less_builtin_conv(id, loc);
+    }
+    id
 }
 
 /// The pointer type an array of type `q` decays to ([conv.array]): the
@@ -1425,7 +1429,24 @@ fn qualify_prvalue(s: &mut Sema<'_, '_>, e: ExprId, to: QualType) -> ExprId {
         // The retyped cast keeps its base path: `S *const &r = u;` with
         // `u` a `U *` is still a derived-to-base adjustment (WP-782).
         let path = s.ast.exprs.cast_path(e);
-        return raw_cast(s, ck, op, to, ValueCategory::PRValue, path);
+        let loc = s.ast.exprs.get(op).loc();
+        let new_cast = s.ast.builder().cast(
+            ExprKind::ImplicitCastExpr,
+            ck,
+            op,
+            to,
+            ValueCategory::PRValue,
+            path,
+            loc,
+            kiln_ast::expr::ExprFlags::NONE,
+        );
+        if s.records_written_refs() {
+            s.ast.written_refs.replace_token_less_cause(
+                kiln_ast::written_refs::TokenLessCause::Expr(e),
+                kiln_ast::written_refs::TokenLessCause::Expr(new_cast),
+            );
+        }
+        return new_cast;
     }
     raw_cast(s, CastKind::NoOp, e, to, ValueCategory::PRValue, None)
 }

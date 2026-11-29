@@ -760,3 +760,168 @@ export struct DD : B {\n\
     let shadow_count = used.stdout.matches("found=DD::u@umod.cppm:4:10").count();
     assert_eq!(shadow_count, 5, "expected 5 IndirectField shadow refs, got:\n{}", used.stdout);
 }
+
+const TOKEN_LESS_BODY: &str = r"
+using size_t = decltype(sizeof 0);
+namespace std {
+template <class T> struct tuple_size;
+template <size_t I, class T> struct tuple_element;
+}
+namespace tl {
+struct S { S(int); operator bool() const; };
+struct V { int a[2]; int *begin(); int *end(); };
+struct W { int a[2]; };
+int *begin(W &);
+int *end(W &);
+struct P { int x, y; };
+template <size_t I> int get(const P &);
+struct T { static void *operator new(size_t); static void operator delete(void *); ~T(); };
+struct M { bool operator==(const M &) const; };
+struct R { M m; bool operator==(const R &) const = default; };
+}
+namespace std {
+template <> struct tuple_size<tl::P> { static constexpr size_t value = 2; };
+template <> struct tuple_element<0, tl::P> { using type = int; };
+template <> struct tuple_element<1, tl::P> { using type = int; };
+}
+namespace tl {
+inline void work(V &v, W &w, P &p) {
+  for (auto x : v) (void)x;
+  for (auto x : w) (void)x;
+  auto [a, b] = p; (void)a; (void)b;
+  S s = 1;
+  if (s) {}
+  T *tp = new T;
+  delete tp;
+}
+template <class X> void dep_work(X &x) {
+  for (auto e : x) (void)e;
+}
+}
+";
+
+/// WP-3706: token-less selections (range-for, structured bindings, implicit
+/// conversions, new/delete, defaulted comparisons) survive both a PCH snapshot
+/// and a C++20 BMI module image round-trip, matching text-include and replay
+/// dumps identically.
+#[test]
+fn token_less_pch_and_module_round_trip() {
+    let dir = scratch("token-less-carry");
+    check_token_less_pch(&dir);
+    check_token_less_module(&dir);
+}
+
+fn check_token_less_pch(dir: &Path) {
+    // 1. PCH round-trip: header precompiled with -fkiln-written-refs vs -include.
+    std::fs::write(dir.join("tl.h"), TOKEN_LESS_BODY).unwrap();
+    std::fs::write(
+        dir.join("use_pch.cpp"),
+        "void call(tl::V &v, tl::W &w) { tl::dep_work(v); tl::dep_work(w); }\n",
+    )
+    .unwrap();
+    let pch = kiln(
+        dir,
+        &["-std=c++20", "-fkiln-written-refs", "-x", "c++-header", "tl.h", "-o", "tl.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "tl.pch",
+            "use_pch.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let via_inc = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "tl.h",
+            "use_pch.cpp",
+        ],
+    );
+    assert_eq!(via_inc.code, 0, "{}", via_inc.stderr);
+    assert_eq!(via_pch.stdout, via_inc.stdout, "PCH dump differs from -include dump");
+    assert!(via_pch.stdout.contains("token-less  "), "expected token-less rows in PCH dump");
+    assert!(via_pch.stdout.contains("defaulted-cmp-member[0]"), "missing defaulted-cmp-member");
+    assert!(via_pch.stdout.contains("range-begin -> tl::begin@"), "missing ADL range-begin");
+    assert!(via_pch.stdout.contains("get[0] -> tl::get<0UL>@"), "missing ADL get[0]");
+}
+
+fn check_token_less_module(dir: &Path) {
+    // 2. Module image round-trip: BMI image vs replay (uses global new/delete
+    //    because the BMI declaration image does not yet encode class-specific
+    //    allocation functions; PCH above covers class-specific operator new/delete).
+    let mod_body = TOKEN_LESS_BODY.replace(
+        "struct T { static void *operator new(size_t); static void operator delete(void *); ~T(); };",
+        "struct T { ~T(); };",
+    );
+    let mod_src = format!("export module tlmod;\nexport {{\n{mod_body}\n}}\n");
+    std::fs::write(dir.join("tlmod.cppm"), &mod_src).unwrap();
+    std::fs::write(
+        dir.join("use_mod.cpp"),
+        "import tlmod;\nvoid call(tl::V &v, tl::W &w) { tl::dep_work(v); tl::dep_work(w); }\n",
+    )
+    .unwrap();
+    let pcm = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "tlmod.cppm",
+            "-o",
+            "tlmod.pcm",
+        ],
+    );
+    assert_eq!(pcm.code, 0, "{}", pcm.stderr);
+    let via_img = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=tlmod=tlmod.pcm",
+            "use_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'tlmod' from its declaration image"),
+        "expected BMI image import, got:\n{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=tlmod=tlmod.pcm",
+            "use_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image dump differs from replay dump");
+    assert!(
+        via_img.stdout.contains("defaulted-cmp-member[0]"),
+        "missing defaulted-cmp-member in BMI"
+    );
+    assert!(
+        via_img.stdout.contains("converting-ctor -> tl::S::S@"),
+        "missing converting-ctor in BMI"
+    );
+    assert!(via_img.stdout.contains("destructor -> tl::T::~T@"), "missing destructor in BMI");
+}

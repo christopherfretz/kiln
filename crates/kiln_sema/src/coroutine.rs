@@ -719,11 +719,16 @@ impl Sema<'_, '_> {
 
     /// clang `BuildResolvedCoawaitExpr`: `operand` as written, `awaiter`
     /// the result of `operator co_await`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "co_await components plus awaitable for written_refs"
+    )]
     fn build_resolved_coawait(
         &mut self,
         promise: DeclId,
         loc: Loc,
         operand: ExprId,
+        awaitable: ExprId,
         awaiter: ExprId,
         implicit: bool,
         yield_: bool,
@@ -740,7 +745,19 @@ impl Sema<'_, '_> {
             resume: calls.resume,
             opaque: calls.opaque,
         };
-        Some(self.builder().coawait_expr(kind, parts, implicit, calls.kind, loc))
+        let expr = self.builder().coawait_expr(kind, parts, implicit, calls.kind, loc);
+        if self.records_written_refs() {
+            self.note_token_less_coawait_parts(
+                expr,
+                loc,
+                awaitable,
+                awaiter,
+                calls.ready,
+                calls.suspend,
+                calls.resume,
+            );
+        }
+        Some(expr)
     }
 
     /// A prvalue awaiter is materialized (an lvalue used several times).
@@ -757,6 +774,7 @@ impl Sema<'_, '_> {
     /// `BuildUnresolvedCoawaitExpr`).
     fn build_unresolved_coawait(&mut self, promise: DeclId, loc: Loc, e: ExprId) -> Option<ExprId> {
         let mut x = e;
+        let mut transform_call = None;
         if self.promise_has_member(promise, "await_transform").is_some() {
             let t = self.promise_call(promise, loc, "await_transform", &[e]);
             if self.is_err_expr(t) {
@@ -766,13 +784,25 @@ impl Sema<'_, '_> {
                 );
                 return None;
             }
+            transform_call = Some(t);
             x = t;
         }
         let awaiter = self.operator_coawait(x, loc);
         if self.is_err_expr(awaiter) {
             return None;
         }
-        self.build_resolved_coawait(promise, loc, e, awaiter, false, false)
+        let expr = self.build_resolved_coawait(promise, loc, e, x, awaiter, false, false)?;
+        if self.records_written_refs()
+            && let Some(t) = transform_call
+        {
+            self.note_token_less_coro_member(
+                kiln_ast::written_refs::TokenLessCause::Expr(expr),
+                loc,
+                kiln_ast::written_refs::TokenLessRole::AwaitTransform,
+                t,
+            );
+        }
+        Some(expr)
     }
 
     // -- the body start ------------------------------------------------------------
@@ -830,7 +860,7 @@ impl Sema<'_, '_> {
             if s.is_err_expr(aw) {
                 return None;
             }
-            let e = s.build_resolved_coawait(promise, floc, call, aw, true, false)?;
+            let e = s.build_resolved_coawait(promise, floc, call, call, aw, true, false)?;
             Some(s.act_on_full_expr(e))
         });
         if let Some(e) = r {
@@ -994,8 +1024,18 @@ impl Sema<'_, '_> {
         if self.is_err_expr(awaiter) {
             return awaiter;
         }
-        match self.build_resolved_coawait(promise, loc, e, awaiter, false, true) {
-            Some(x) => x,
+        match self.build_resolved_coawait(promise, loc, e, aw, awaiter, false, true) {
+            Some(x) => {
+                if self.records_written_refs() {
+                    self.note_token_less_coro_member(
+                        kiln_ast::written_refs::TokenLessCause::Expr(x),
+                        loc,
+                        kiln_ast::written_refs::TokenLessRole::PromiseYieldValue,
+                        aw,
+                    );
+                }
+                x
+            }
             None => self.recover_err(&[], loc),
         }
     }
@@ -1023,8 +1063,24 @@ impl Sema<'_, '_> {
             });
             return self.builder().coreturn_stmt(e, None, false, loc);
         };
-        let (operand, call) = self.coreturn_call(promise, e, loc);
-        self.builder().coreturn_stmt(operand, call, false, loc)
+        let (operand, call, is_value) = self.coreturn_call(promise, e, loc);
+        let stmt = self.builder().coreturn_stmt(operand, call, false, loc);
+        if self.records_written_refs()
+            && let Some(c) = call
+        {
+            let role = if is_value {
+                kiln_ast::written_refs::TokenLessRole::PromiseReturnValue
+            } else {
+                kiln_ast::written_refs::TokenLessRole::PromiseReturnVoid
+            };
+            self.note_token_less_coro_member(
+                kiln_ast::written_refs::TokenLessCause::Stmt(stmt),
+                loc,
+                role,
+                c,
+            );
+        }
+        stmt
     }
 
     /// The operand and promise call of `co_return e;` (clang
@@ -1035,27 +1091,27 @@ impl Sema<'_, '_> {
         promise: DeclId,
         e: Option<ExprId>,
         loc: Loc,
-    ) -> (Option<ExprId>, Option<ExprId>) {
+    ) -> (Option<ExprId>, Option<ExprId>, bool) {
         let braced = e.is_some_and(|x| self.is_braced_arg(x));
         if let Some(x) = e
             && self.is_err_expr(x)
         {
-            return (e, None);
+            return (e, None, false);
         }
-        let (operand, call) = match e {
+        let (operand, call, is_value) = match e {
             Some(x) if braced || !self.ast.types.is_void(self.ety(x)) => {
                 let m = if braced { x } else { self.implicit_move(x) };
-                (Some(x), self.promise_call(promise, loc, "return_value", &[m]))
+                (Some(x), self.promise_call(promise, loc, "return_value", &[m]), true)
             }
             _ => {
                 let operand = e.map(|x| self.act_on_full_expr(x));
-                (operand, self.promise_call(promise, loc, "return_void", &[]))
+                (operand, self.promise_call(promise, loc, "return_void", &[]), false)
             }
         };
         if self.is_err_expr(call) {
-            return (operand, None);
+            return (operand, None, is_value);
         }
-        (operand, Some(self.act_on_full_expr(call)))
+        (operand, Some(self.act_on_full_expr(call)), is_value)
     }
 
     /// A `return` statement in the body (diagnosed at its end in a
@@ -1379,7 +1435,22 @@ impl Sema<'_, '_> {
             return_on_alloc_failure,
             param_moves,
         };
-        Some(self.builder().coroutine_body_stmt(data, floc))
+        let stmt = self.builder().coroutine_body_stmt(data, floc);
+        if self.records_written_refs() {
+            self.note_token_less_coro_body(
+                stmt,
+                floc,
+                gro,
+                init_suspend,
+                final_suspend,
+                on_exception,
+                on_fallthrough,
+                alloc_fail,
+                allocate,
+                deallocate,
+            );
+        }
+        Some(stmt)
     }
 
     /// clang `noteMemberDeclaredHere` after a failed initialization from

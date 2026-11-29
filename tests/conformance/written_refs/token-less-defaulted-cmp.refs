@@ -1,0 +1,60 @@
+10:16-10:31  type  'strong_ordering' -> std::strong_ordering@8:8 in=std::strong_ordering::less@10:32 how=injected
+11:16-11:31  type  'strong_ordering' -> std::strong_ordering@8:8 in=std::strong_ordering::equal@11:32 how=injected
+12:16-12:31  type  'strong_ordering' -> std::strong_ordering@8:8 in=std::strong_ordering::greater@12:32 how=injected
+13:26-13:41  type  'strong_ordering' -> std::strong_ordering@8:8 in=(anonymous)@13:41 how=injected
+14:26-14:41  type  'strong_ordering' -> std::strong_ordering@8:8 in=(anonymous)@14:41 how=injected
+20:25-20:28  type  'Mem' -> n::Mem@19:8 in=(anonymous)@20:30 how=injected
+21:3-21:6  nns  'std' -> std@7:11 in=n::Mem::operator<=>@21:24
+21:8-21:23  type  'strong_ordering' -> std::strong_ordering@8:8 q=21:3 in=n::Mem::operator<=>@21:24
+21:42-21:45  type  'Mem' -> n::Mem@19:8 in=(anonymous)@21:47 how=injected
+24:23-24:26  type  'Adl' -> n::Adl@23:8 in=(anonymous)@24:28
+24:36-24:39  type  'Adl' -> n::Adl@23:8 in=(anonymous)@24:41
+30:23-30:24  type  'U' -> udir_cmp::U@29:8 in=(anonymous)@30:26
+30:34-30:35  type  'U' -> udir_cmp::U@29:8 in=(anonymous)@30:37
+34:25-34:29  type  'Base' -> Base@33:8 in=(anonymous)@34:31 how=injected
+37:17-37:25  using-directive  'udir_cmp' -> udir_cmp@28:11 in=(tu)
+38:12-38:16  base  'Base' -> Base@33:8 in=R@38:8
+39:3-39:4  nns  'n' -> n@18:11 in=R::m@39:10
+39:6-39:9  type  'Mem' -> n::Mem@19:8 q=39:3 in=R::m@39:10
+40:3-40:4  nns  'n' -> n@18:11 in=R::a@40:10
+40:6-40:9  type  'Adl' -> n::Adl@23:8 q=40:3 in=R::a@40:10
+41:3-41:11  nns  'udir_cmp' -> udir_cmp@28:11 in=R::u@41:15
+41:13-41:14  type  'U' -> udir_cmp::U@29:8 q=41:3 in=R::u@41:15
+43:3-43:4  nns  'n' -> n@18:11 in=R::e@43:8
+43:6-43:7  type  'E' -> n::E@25:6 q=43:3 in=R::e@43:8
+44:25-44:26  type  'R' -> R@38:8 in=(anonymous)@44:28 how=injected
+49:3-49:4  nns  'n' -> n@18:11 in=Sp::m@49:10
+49:6-49:9  type  'Mem' -> n::Mem@19:8 q=49:3 in=Sp::m@49:10
+50:3-50:6  nns  'std' -> std@7:11 in=Sp::operator<=>@50:24
+50:8-50:23  type  'strong_ordering' -> std::strong_ordering@8:8 q=50:3 in=Sp::operator<=>@50:24
+50:42-50:44  type  'Sp' -> Sp@47:8 in=(anonymous)@50:46 how=injected
+54:3-54:4  type  'T' -> T@53:17 in=Box::val@54:5
+55:25-55:28  type  'Box' -> Box@53:27 in=(anonymous)@55:30 how=injected
+58:18-58:19  nns  'n' -> n@18:11 in=a@58:26
+58:21-58:24  type  'Mem' -> n::Mem@19:8 q=58:18 in=a@58:26
+58:14-58:17  template  'Box' -> Box@53:27 in=a@58:26
+58:33-58:34  nns  'n' -> n@18:11 in=b@58:41
+58:36-58:39  type  'Adl' -> n::Adl@23:8 q=58:33 in=b@58:41
+58:29-58:32  template  'Box' -> Box@53:27 in=b@58:41
+58:44-58:47  template  'Box' -> Box@53:27 in=c@58:53
+59:10-59:11  expr  'a' -> a@58:26 in=use_dep@58:6
+59:15-59:16  expr  'a' -> a@58:26 in=use_dep@58:6
+59:12-59:14  operator  '==' -> Box<n::Mem>::operator==@55:8 in=use_dep@58:6 how=member
+60:10-60:11  expr  'b' -> b@58:41 in=use_dep@58:6
+60:15-60:16  expr  'b' -> b@58:41 in=use_dep@58:6
+60:12-60:14  operator  '==' -> Box<n::Adl>::operator==@55:8 in=use_dep@58:6 how=member
+61:10-61:11  expr  'c' -> c@58:53 in=use_dep@58:6
+61:15-61:16  expr  'c' -> c@58:53 in=use_dep@58:6
+61:12-61:14  operator  '==' -> Box<int>::operator==@55:8 in=use_dep@58:6 how=member
+token-less  44:8  defaulted-cmp-member[0] -> Base::operator==@34:8 how=member
+token-less  44:8  defaulted-cmp-member[1] -> n::Mem::operator==@20:8 how=member
+token-less  44:8  defaulted-cmp-member[2] -> n::operator==@24:6 how=adl adl-ns=n@18:11 adl-cls=n::Adl@23:8
+token-less  44:8  defaulted-cmp-member[3] -> udir_cmp::operator==@30:6 how=both udir=udir_cmp@37:1 adl-ns=udir_cmp@28:11 adl-cls=udir_cmp::U@29:8
+token-less  44:8  defaulted-cmp-member[4] -> (builtin) how=builtin
+token-less  44:8  defaulted-cmp-member[5] -> (builtin) how=builtin adl-ns=n@18:11 adl-enum=n::E@25:6
+token-less  50:24  defaulted-cmp-member[0] -> (builtin) how=builtin
+token-less  50:24  defaulted-cmp-member[1] -> n::Mem::operator<=>@21:24 how=member
+token-less  50:24  defaulted-cmp-member[1] -> n::Mem::operator==@20:8 how=member
+token-less  55:8  defaulted-cmp-member[0] -> (builtin) spec=Box<int>@53:27 how=builtin
+token-less  55:8  defaulted-cmp-member[0] -> n::Mem::operator==@20:8 spec=Box<n::Mem>@53:27 how=member
+token-less  55:8  defaulted-cmp-member[0] -> n::operator==@24:6 spec=Box<n::Adl>@53:27 how=adl adl-ns=n@18:11 adl-cls=n::Adl@23:8

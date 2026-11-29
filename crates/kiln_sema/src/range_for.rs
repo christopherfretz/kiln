@@ -50,6 +50,11 @@ pub struct RangeForHead {
     loop_var: DeclId,
     colon: Loc,
     loc: Loc,
+    /// Transient recording info for §18.15 token-less selections.
+    is_array: bool,
+    begin_call: Option<ExprId>,
+    end_call: Option<ExprId>,
+    deref: Option<ExprId>,
 }
 
 /// clang's `BeginEndFunction` (the `%select{begin|end}` argument).
@@ -403,6 +408,10 @@ impl Sema<'_, '_> {
             loop_var,
             colon,
             loc: parts.loc,
+            is_array: false,
+            begin_call: None,
+            end_call: None,
+            deref: None,
         };
         if self.is_dependent_type(range_var_ty) {
             // The range is implicitly used as a placeholder; the loop
@@ -461,7 +470,8 @@ impl Sema<'_, '_> {
         let end_sym = self.intern(&format!("__end{}", parts.depth));
         let begin_var = self.implicit_range_var(begin_sym, auto, colon);
         let end_var = self.implicit_range_var(end_sym, auto, colon);
-        let (begin_expr, end_expr) = if self.ast.types.is_array(range_ty) {
+        let is_array = self.ast.types.is_array(range_ty);
+        let (begin_expr, end_expr) = if is_array {
             // [stmt.ranged]/1.1: `__range` and `__range + __bound`.
             let (failed, stash) = self.capturing(|s| {
                 s.finish_range_var(
@@ -594,8 +604,14 @@ impl Sema<'_, '_> {
             return None;
         };
         self.release(stash, Vec::new());
+        head.is_array = is_array;
+        if !is_array {
+            head.begin_call = Some(begin_expr);
+            head.end_call = Some(end_expr);
+        }
         head.cond = Some(cond);
         head.inc = Some(inc);
+        head.deref = Some(deref);
         if !self.ast.decls.get(loop_var).has(DeclFlags::INVALID) {
             let ((), stash) = self.capturing(|s| s.act_on_init(loop_var, Initializer::Expr(deref)));
             let bad = self.ast.decls.get(loop_var).has(DeclFlags::INVALID)
@@ -1052,7 +1068,21 @@ impl Sema<'_, '_> {
             body,
             colon: head.colon,
         };
-        self.builder().cxx_for_range_stmt(data, head.loc)
+        let stmt = self.builder().cxx_for_range_stmt(data, head.loc);
+        if self.records_written_refs() && head.begin.is_some() {
+            self.note_token_less_range_for(
+                stmt,
+                head.loc,
+                head.colon,
+                head.is_array,
+                head.begin_call,
+                head.end_call,
+                head.cond,
+                head.inc,
+                head.deref,
+            );
+        }
+        stmt
     }
 
     /// Instantiates a range-based `for` ([temp.inst]; clang

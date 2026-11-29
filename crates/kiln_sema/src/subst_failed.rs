@@ -499,6 +499,7 @@ impl Sema<'_, '_> {
         if !signature.is_empty() && self.records_written_refs() {
             let set: kiln_source::fx::FxHashSet<DeclId> = signature.into_iter().collect();
             self.ast.written_refs.drop_specs_since(0, |k| set.contains(&k));
+            self.ast.written_refs.drop_token_less_since(0, |k| set.contains(&k));
         }
     }
 

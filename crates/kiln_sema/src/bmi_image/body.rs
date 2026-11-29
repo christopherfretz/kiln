@@ -2568,6 +2568,10 @@ impl Writer<'_, '_, '_> {
         self.bs.emap.get(&e).copied().ok_or("a malformed body")
     }
 
+    pub(super) fn stmt_word(&self, s: StmtId) -> W<u32> {
+        self.bs.smap.get(&s).copied().ok_or("a malformed body")
+    }
+
     /// A `_Generic`'s operand list `l` as an [`F::Gen`] / [`F::GenT`]
     /// token.
     fn generic_words(&mut self, l: ListId, is_ty: bool, out: &mut Vec<u32>) -> W<()> {

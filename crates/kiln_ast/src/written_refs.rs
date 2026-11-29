@@ -15,7 +15,7 @@ use std::num::NonZeroU32;
 
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
-use crate::ids::{ArgListId, DeclId, ExprId, QualType, RawId};
+use crate::ids::{ArgListId, DeclId, ExprId, QualType, RawId, StmtId};
 use crate::mem::MemRow;
 use crate::types::TypeNames;
 
@@ -554,6 +554,206 @@ pub struct RefMark {
     /// The number of declarations when the mark was taken: a decl with a
     /// larger index was created after it.
     pub decls: u32,
+    /// Token-less selection rows before the mark (§18.15).
+    pub token_less: u32,
+}
+
+/// The AST node that causes a token-less selection (spec/ast.md §18.15, WP-3706).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum TokenLessCause {
+    /// An expression (`ImplicitCastExpr`, `CXXConstructExpr`, `CXXNewExpr`,
+    /// `CXXDeleteExpr`, `CoawaitExpr`, `CoyieldExpr`).
+    Expr(ExprId),
+    /// A statement (`CXXForRangeStmt`, `CoreturnStmt`, `CoroutineBodyStmt`).
+    Stmt(StmtId),
+    /// A declaration (a structured binding's `DecompositionDecl` `Var`, or a
+    /// defaulted comparison function).
+    Decl(DeclId),
+    /// Imported from a module image whose non-inline function body was not
+    /// carried; `loc` still identifies the site.
+    None,
+}
+
+/// The semantic role of a token-less selection (spec/ast.md §18.15, WP-3706).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+#[repr(u8)]
+pub enum TokenLessRole {
+    /// Range-for `begin` (`v.begin()`, ADL `begin(v)`, or built-in array).
+    RangeBegin = 0,
+    /// Range-for `end` (`v.end()`, ADL `end(v)`, or built-in array).
+    RangeEnd = 1,
+    /// Range-for iterator inequality (`__begin != __end`).
+    RangeNe = 2,
+    /// Range-for iterator advance (`++__begin`).
+    RangeInc = 3,
+    /// Range-for iterator dereference (`*__begin`).
+    RangeDeref = 4,
+    /// Structured-binding `std::tuple_size<E>` specialization.
+    TupleSize = 5,
+    /// Structured-binding `std::tuple_element<I, E>` specialization (`index = I`).
+    TupleElement = 6,
+    /// Structured-binding `get<I>` (member, ADL, or built-in for array/aggregate; `index = I`).
+    Get = 7,
+    /// Implicit user-defined conversion function (`operator T`).
+    ConversionFunction = 8,
+    /// Implicit converting constructor (`S(x)`).
+    ConvertingCtor = 9,
+    /// Built-in implicit standard conversion (non-trivial value/type conversion).
+    BuiltinConversion = 10,
+    /// Allocation function (`operator new` / `operator new[]`) for `new` or coroutine frame.
+    OperatorNew = 11,
+    /// Deallocation function (`operator delete` / `operator delete[]`) for `delete`, placement `new`, or coroutine frame.
+    OperatorDelete = 12,
+    /// Destructor invoked by `delete` / `delete[]` (or built-in for non-class).
+    Destructor = 13,
+    /// Coroutine promise `await_transform(e)` on `co_await`.
+    AwaitTransform = 14,
+    /// Coroutine `operator co_await` (or built-in when none applies).
+    OperatorCoAwait = 15,
+    /// Coroutine awaiter `await_ready()`.
+    AwaitReady = 16,
+    /// Coroutine awaiter `await_suspend(h)`.
+    AwaitSuspend = 17,
+    /// Coroutine awaiter `await_resume()`.
+    AwaitResume = 18,
+    /// Coroutine promise `get_return_object()`.
+    PromiseGetReturnObject = 19,
+    /// Coroutine promise `initial_suspend()`.
+    PromiseInitialSuspend = 20,
+    /// Coroutine promise `final_suspend()`.
+    PromiseFinalSuspend = 21,
+    /// Coroutine promise `yield_value(e)` on `co_yield`.
+    PromiseYieldValue = 22,
+    /// Coroutine promise `return_value(e)` on `co_return e`.
+    PromiseReturnValue = 23,
+    /// Coroutine promise `return_void()` on `co_return;` or fallthrough.
+    PromiseReturnVoid = 24,
+    /// Coroutine promise `unhandled_exception()`.
+    PromiseUnhandledException = 25,
+    /// Coroutine promise `get_return_object_on_allocation_failure()`.
+    PromiseGetReturnObjectOnAllocFailure = 26,
+    /// Defaulted comparison subobject (base or member) or secondary comparison (`index` = subobject index).
+    DefaultedCmpMember = 27,
+}
+
+impl TokenLessRole {
+    /// Every role, in discriminant order.
+    pub const ALL: [TokenLessRole; 28] = [
+        TokenLessRole::RangeBegin,
+        TokenLessRole::RangeEnd,
+        TokenLessRole::RangeNe,
+        TokenLessRole::RangeInc,
+        TokenLessRole::RangeDeref,
+        TokenLessRole::TupleSize,
+        TokenLessRole::TupleElement,
+        TokenLessRole::Get,
+        TokenLessRole::ConversionFunction,
+        TokenLessRole::ConvertingCtor,
+        TokenLessRole::BuiltinConversion,
+        TokenLessRole::OperatorNew,
+        TokenLessRole::OperatorDelete,
+        TokenLessRole::Destructor,
+        TokenLessRole::AwaitTransform,
+        TokenLessRole::OperatorCoAwait,
+        TokenLessRole::AwaitReady,
+        TokenLessRole::AwaitSuspend,
+        TokenLessRole::AwaitResume,
+        TokenLessRole::PromiseGetReturnObject,
+        TokenLessRole::PromiseInitialSuspend,
+        TokenLessRole::PromiseFinalSuspend,
+        TokenLessRole::PromiseYieldValue,
+        TokenLessRole::PromiseReturnValue,
+        TokenLessRole::PromiseReturnVoid,
+        TokenLessRole::PromiseUnhandledException,
+        TokenLessRole::PromiseGetReturnObjectOnAllocFailure,
+        TokenLessRole::DefaultedCmpMember,
+    ];
+
+    /// The role whose `as u8` is `b`.
+    pub fn from_u8(b: u8) -> Option<TokenLessRole> {
+        Self::ALL.get(usize::from(b)).copied()
+    }
+
+    /// The role as the dump spells it.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            TokenLessRole::RangeBegin => "range-begin",
+            TokenLessRole::RangeEnd => "range-end",
+            TokenLessRole::RangeNe => "range-ne",
+            TokenLessRole::RangeInc => "range-inc",
+            TokenLessRole::RangeDeref => "range-deref",
+            TokenLessRole::TupleSize => "tuple-size",
+            TokenLessRole::TupleElement => "tuple-element",
+            TokenLessRole::Get => "get",
+            TokenLessRole::ConversionFunction => "conversion-function",
+            TokenLessRole::ConvertingCtor => "converting-ctor",
+            TokenLessRole::BuiltinConversion => "builtin-conversion",
+            TokenLessRole::OperatorNew => "operator-new",
+            TokenLessRole::OperatorDelete => "operator-delete",
+            TokenLessRole::Destructor => "destructor",
+            TokenLessRole::AwaitTransform => "await-transform",
+            TokenLessRole::OperatorCoAwait => "operator-co-await",
+            TokenLessRole::AwaitReady => "await-ready",
+            TokenLessRole::AwaitSuspend => "await-suspend",
+            TokenLessRole::AwaitResume => "await-resume",
+            TokenLessRole::PromiseGetReturnObject => "promise-get-return-object",
+            TokenLessRole::PromiseInitialSuspend => "promise-initial-suspend",
+            TokenLessRole::PromiseFinalSuspend => "promise-final-suspend",
+            TokenLessRole::PromiseYieldValue => "promise-yield-value",
+            TokenLessRole::PromiseReturnValue => "promise-return-value",
+            TokenLessRole::PromiseReturnVoid => "promise-return-void",
+            TokenLessRole::PromiseUnhandledException => "promise-unhandled-exception",
+            TokenLessRole::PromiseGetReturnObjectOnAllocFailure => {
+                "promise-get-return-object-on-alloc-failure"
+            }
+            TokenLessRole::DefaultedCmpMember => "defaulted-cmp-member",
+        }
+    }
+
+    /// True for roles that carry a meaningful 0-based ordinal in `index`.
+    pub const fn is_indexed(self) -> bool {
+        matches!(
+            self,
+            TokenLessRole::TupleElement | TokenLessRole::Get | TokenLessRole::DefaultedCmpMember
+        )
+    }
+}
+
+/// [`TokenLessSelection::flags`]: a dropped entry (SFINAE rollback); never
+/// seen through the read API.
+pub const TOKEN_LESS_DEAD: u8 = 0x80;
+
+/// One token-less selection (spec/ast.md §18.15, WP-3706; 40 bytes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub struct TokenLessSelection {
+    /// The AST node that caused the selection.
+    pub cause: TokenLessCause,
+    /// Source location of the causing construct.
+    pub loc: Loc,
+    /// The specialization whose instantiation made this selection, or `None`
+    /// for non-dependent code (including non-dependent selections inside a
+    /// template definition).
+    pub spec: Option<DeclId>,
+    /// The selected declaration (a specialization where one is selected), or
+    /// `None` when a built-in operation was selected.
+    pub entity: Option<DeclId>,
+    /// What lookup found when it differs from `entity` (the template of a
+    /// specialization, or a using-shadow).
+    pub found: Option<DeclId>,
+    /// The using-directive ordinary lookup found `entity` (or `found`)
+    /// through, if any (§18.7.3).
+    pub udir: Option<DeclId>,
+    /// The associated ADL set when argument-dependent lookup ran (§18.7.4).
+    pub adl: Option<AdlSetId>,
+    /// 0-based ordinal for repeated roles (`I` of `TupleElement`/`Get`,
+    /// subobject ordinal of `DefaultedCmpMember`), else 0.
+    pub index: u32,
+    /// The semantic role.
+    pub role: TokenLessRole,
+    /// How lookup found `entity` (§18.7.2).
+    pub how: RefLookup,
+    /// [`REF_REWRITTEN`], [`REF_REVERSED`], [`TOKEN_LESS_DEAD`].
+    pub flags: u8,
 }
 
 /// The table (spec/ast.md §18). Transient in snapshots (§17).
@@ -651,6 +851,15 @@ pub struct WrittenRefs {
     /// The substitution keys and their rows (§18.14): empty, and never
     /// allocated, unless `-fkiln-written-ref-keys` is on.
     subst: SubstTable,
+    /// Token-less selections (§18.15, WP-3706): compiler-initiated lookups
+    /// and calls with no written token of their own. Empty when off.
+    token_less: Vec<TokenLessSelection>,
+    /// Live token-less selections by content, so duplicates are kept once.
+    token_less_seen: HashMap<TokenLessSelection, u32>,
+    /// Non-dependent token-less selections recorded with `spec: None`
+    /// (`(loc, role, index)`), so template instantiations do not duplicate
+    /// non-dependent selections from the pattern. Rebuilt on restore.
+    token_less_pattern: HashSet<(Loc, TokenLessRole, u32)>,
 }
 
 /// The keyed table of spec/ast.md §18.14, part of [`WrittenRefs`].
@@ -2088,13 +2297,196 @@ impl WrittenRefs {
         self.udir_cache.insert((holder, nominated), d);
     }
 
+    /// The position of the token-less table, for
+    /// [`drop_token_less_since`](Self::drop_token_less_since).
+    #[inline]
+    pub fn token_less_mark(&self) -> u32 {
+        self.token_less.len() as u32
+    }
+
+    /// Records a token-less selection row (§18.15, WP-3706). No-op when
+    /// recording is off or an identical live row is already present.
+    pub fn push_token_less(&mut self, mut row: TokenLessSelection) -> bool {
+        if !self.on {
+            return false;
+        }
+        row.flags &= !TOKEN_LESS_DEAD;
+        if self.token_less_seen.contains_key(&row) {
+            return false;
+        }
+        let idx = self.token_less.len() as u32;
+        if row.spec.is_none() {
+            self.token_less_pattern.insert((row.loc, row.role, row.index));
+        }
+        self.token_less.push(row);
+        self.token_less_seen.insert(row, idx);
+        true
+    }
+
+    /// Replaces the cause of the most recent live token-less row matching
+    /// `old_cause` with `new_cause` (used when `qualify_prvalue` retypes a
+    /// freshly built `ImplicitCastExpr`).
+    pub fn replace_token_less_cause(&mut self, old: TokenLessCause, new: TokenLessCause) {
+        if !self.on || old == new {
+            return;
+        }
+        for i in (0..self.token_less.len()).rev() {
+            let r = self.token_less[i];
+            if r.flags & TOKEN_LESS_DEAD != 0 {
+                continue;
+            }
+            if r.cause == old {
+                if self.token_less_seen.get(&r) == Some(&(i as u32)) {
+                    self.token_less_seen.remove(&r);
+                }
+                let mut updated = r;
+                updated.cause = new;
+                if self.token_less_seen.contains_key(&updated) {
+                    self.token_less[i].flags |= TOKEN_LESS_DEAD;
+                } else {
+                    self.token_less[i] = updated;
+                    self.token_less_seen.insert(updated, i as u32);
+                }
+                break;
+            }
+        }
+    }
+
+    /// True if a non-dependent (`spec: None`) token-less selection has
+    /// already been recorded for `(loc, role, index)`.
+    #[inline]
+    pub fn has_pattern_token_less(&self, loc: Loc, role: TokenLessRole, index: u32) -> bool {
+        self.token_less_pattern.contains(&(loc, role, index))
+    }
+
+    /// The distinct specialization keys of live token-less rows recorded
+    /// since `mark`.
+    pub fn token_less_keys_since(&self, mark: u32) -> Vec<DeclId> {
+        let mut keys = Vec::new();
+        for r in self.token_less.iter().skip(mark as usize) {
+            if r.flags & TOKEN_LESS_DEAD == 0
+                && let Some(s) = r.spec
+                && !keys.contains(&s)
+            {
+                keys.push(s);
+            }
+        }
+        keys
+    }
+
+    /// Drops the token-less rows recorded since `mark` whose specialization
+    /// `drop` selects (SFINAE rollback, §18.9.3 / §18.15.1).
+    pub fn drop_token_less_since(&mut self, mark: u32, drop: impl Fn(DeclId) -> bool) {
+        for i in mark as usize..self.token_less.len() {
+            let r = self.token_less[i];
+            if r.flags & TOKEN_LESS_DEAD == 0
+                && let Some(s) = r.spec
+                && drop(s)
+            {
+                if self.token_less_seen.get(&r) == Some(&(i as u32)) {
+                    self.token_less_seen.remove(&r);
+                }
+                self.token_less[i].flags |= TOKEN_LESS_DEAD;
+            }
+        }
+    }
+
+    /// Moves live token-less rows recorded since `mark` under specialization
+    /// `from` to `to` (default template argument deduction, §18.9.3).
+    pub fn rekey_token_less_since(&mut self, mark: u32, from: DeclId, to: DeclId) {
+        for i in mark as usize..self.token_less.len() {
+            let r = self.token_less[i];
+            if r.flags & TOKEN_LESS_DEAD == 0 && r.spec == Some(from) {
+                if self.token_less_seen.get(&r) == Some(&(i as u32)) {
+                    self.token_less_seen.remove(&r);
+                }
+                let mut updated = r;
+                updated.spec = Some(to);
+                if self.token_less_seen.contains_key(&updated) {
+                    self.token_less[i].flags |= TOKEN_LESS_DEAD;
+                } else {
+                    self.token_less[i] = updated;
+                    self.token_less_seen.insert(updated, i as u32);
+                }
+            }
+        }
+    }
+
+    /// Every live token-less selection, in recording order (§18.15.4).
+    pub fn token_less_selections(&self) -> impl Iterator<Item = &TokenLessSelection> + '_ {
+        self.token_less.iter().filter(|r| r.flags & TOKEN_LESS_DEAD == 0)
+    }
+
+    /// The number of live token-less selections.
+    pub fn token_less_len(&self) -> usize {
+        self.token_less_seen.len()
+    }
+
+    /// Live token-less selections caused by `cause`, in recording order.
+    pub fn token_less_for(
+        &self,
+        cause: TokenLessCause,
+    ) -> impl Iterator<Item = &TokenLessSelection> + '_ {
+        self.token_less_selections().filter(move |r| r.cause == cause)
+    }
+
+    /// Live token-less selections naming `decl` as `entity` or `found`.
+    pub fn token_less_naming(
+        &self,
+        decl: DeclId,
+    ) -> impl Iterator<Item = &TokenLessSelection> + '_ {
+        self.token_less_selections()
+            .filter(move |r| r.entity == Some(decl) || r.found == Some(decl))
+    }
+
+    /// The argument-dependent set of a token-less selection (§18.7.4).
+    pub fn token_less_adl_set(&self, r: &TokenLessSelection) -> Option<&AdlSet> {
+        r.adl.map(|s| self.adl_set_of(s))
+    }
+
+    /// The bytes (live, reserved) of the token-less table (§18.15.5).
+    pub fn token_less_mem(&self) -> (u64, u64) {
+        let row = size_of::<TokenLessSelection>() as u64;
+        let seen = (size_of::<(TokenLessSelection, u32)>() as u64) * 2;
+        let pat = (size_of::<(Loc, TokenLessRole, u32)>() as u64) * 2;
+        let live = self.token_less.len() as u64 * row
+            + self.token_less_seen.len() as u64 * seen
+            + self.token_less_pattern.len() as u64 * pat;
+        let reserved = self.token_less.capacity() as u64 * row
+            + self.token_less_seen.capacity() as u64 * seen
+            + self.token_less_pattern.capacity() as u64 * pat;
+        (live, reserved)
+    }
+
     /// The table position, with `decls` the decl arena's length now.
     pub fn mark(&self, decls: usize) -> RefMark {
-        RefMark { entries: self.entries.len() as u32, decls: decls as u32 }
+        RefMark {
+            entries: self.entries.len() as u32,
+            decls: decls as u32,
+            token_less: self.token_less.len() as u32,
+        }
     }
 
     /// Drops the entries recorded after `m` (and their pending patches).
     pub fn truncate(&mut self, m: RefMark) {
+        let tl = m.token_less as usize;
+        if tl < self.token_less.len() {
+            for i in tl..self.token_less.len() {
+                let r = self.token_less[i];
+                if r.flags & TOKEN_LESS_DEAD == 0
+                    && self.token_less_seen.get(&r) == Some(&(i as u32))
+                {
+                    self.token_less_seen.remove(&r);
+                }
+            }
+            self.token_less.truncate(tl);
+            self.token_less_pattern.clear();
+            for r in &self.token_less {
+                if r.flags & TOKEN_LESS_DEAD == 0 && r.spec.is_none() {
+                    self.token_less_pattern.insert((r.loc, r.role, r.index));
+                }
+            }
+        }
         let n = m.entries as usize;
         self.truncate_subst(m);
         if n >= self.entries.len() {
@@ -2242,6 +2634,7 @@ impl WrittenRefs {
         let (prov_live, prov_reserved) = self.provenance_mem();
         let (spec_live, spec_reserved) = self.spec_mem();
         let (found_live, found_reserved) = self.found_mem();
+        let (tl_live, tl_reserved) = self.token_less_mem();
         let grow = size_of::<DeclGroupRec>() as u64;
         let gdecl = size_of::<DeclId>() as u64;
         Some(MemRow::new(
@@ -2255,6 +2648,7 @@ impl WrittenRefs {
                 + prov_live
                 + spec_live
                 + found_live
+                + tl_live
                 + self.groups.len() as u64 * grow
                 + self.group_decls.len() as u64 * gdecl,
             self.entries.capacity() as u64 * sz
@@ -2265,6 +2659,7 @@ impl WrittenRefs {
                 + prov_reserved
                 + spec_reserved
                 + found_reserved
+                + tl_reserved
                 + self.groups.capacity() as u64 * grow
                 + self.group_decls.capacity() as u64 * gdecl,
         ))
@@ -2546,7 +2941,86 @@ impl WrittenRefs {
             }
         }
         self.dump_key_blocks(ast, &canon, &names, &pos, &mut out);
+        self.dump_token_less(ast, sm, main, &names, &canon, &pos, &decl, &canon_decl, &mut out);
         out
+    }
+
+    /// The token-less selections section (§18.15.4), sorted so instantiation
+    /// order does not affect output.
+    #[allow(clippy::too_many_arguments, reason = "the dump's shared printers")]
+    fn dump_token_less(
+        &self,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        main: Option<FileId>,
+        names: &crate::diag_names::DiagNames<'_>,
+        canon: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+        decl: &dyn Fn(DeclId, &mut String),
+        canon_decl: &dyn Fn(DeclId, &mut String),
+        out: &mut String,
+    ) {
+        type TokenLessSortKey = (String, u32, u32, u8, u32);
+        let loc_key = |l: Loc| match sm.line_col(sm.spelling_loc(l)) {
+            Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
+            Some(lc) => {
+                let n = sm.file_name(lc.file);
+                (n.rsplit(['/', '\\']).next().unwrap_or(n).to_owned(), lc.line, lc.col)
+            }
+            None => ("?".to_owned(), 0, 0),
+        };
+        let mut lines: Vec<(TokenLessSortKey, String)> = Vec::new();
+        for r in self.token_less_selections() {
+            let mut l = String::from("token-less  ");
+            l.push_str(&pos(r.loc));
+            l.push_str("  ");
+            l.push_str(r.role.spelling());
+            if r.role.is_indexed() {
+                let _ = write!(l, "[{}]", r.index);
+            }
+            l.push_str(" -> ");
+            let use_canon = r.spec.is_some();
+            let fmt_names = if use_canon { canon } else { names };
+            let fmt_decl: &dyn Fn(DeclId, &mut String) = if use_canon { canon_decl } else { decl };
+            match r.entity {
+                Some(d) => {
+                    if !ast.decls.get(d).kind().is_function() && ast.spec_info(d).is_some() {
+                        Self::write_spec_decl(d, ast, fmt_names, pos, &mut l);
+                    } else {
+                        fmt_decl(d, &mut l);
+                    }
+                }
+                None if r.how == RefLookup::Builtin => l.push_str("(builtin)"),
+                None => l.push_str("(none)"),
+            }
+            if let Some(f) = r.found {
+                l.push_str(" found=");
+                fmt_decl(f, &mut l);
+            }
+            if let Some(s) = r.spec {
+                l.push_str(" spec=");
+                Self::write_spec_decl(s, ast, canon, pos, &mut l);
+            }
+            dump_rewrite_flags(r.flags, &mut l);
+            if r.how != RefLookup::None {
+                l.push_str(" how=");
+                l.push_str(r.how.spelling());
+            }
+            if let Some(u) = r.udir {
+                dump_udir(u, ast, fmt_names, pos, &mut l);
+            }
+            if let Some(set) = self.token_less_adl_set(r) {
+                dump_adl(set, ast, pos, fmt_decl, &mut l);
+            }
+            l.push('\n');
+            let (f, ln, col) = loc_key(r.loc);
+            lines.push(((f, ln, col, r.role as u8, r.index), l));
+        }
+        lines.sort();
+        lines.dedup();
+        for (_, l) in lines {
+            out.push_str(&l);
+        }
     }
 
     /// The element lines of entry `id`'s found set, each starting with
@@ -2721,6 +3195,33 @@ impl WrittenRefs {
 }
 
 impl crate::Ast {
+    /// All live token-less selections recorded for this AST (spec/ast.md §18.15).
+    pub fn token_less_selections(&self) -> impl Iterator<Item = &TokenLessSelection> + '_ {
+        self.written_refs.token_less_selections()
+    }
+
+    /// Live token-less selections caused by `cause`, in recording order
+    /// (spec/ast.md §18.15.4).
+    pub fn token_less_for(
+        &self,
+        cause: TokenLessCause,
+    ) -> impl Iterator<Item = &TokenLessSelection> + '_ {
+        self.written_refs.token_less_for(cause)
+    }
+
+    /// Live token-less selections naming `decl` as `entity` or `found`.
+    pub fn token_less_naming(
+        &self,
+        decl: DeclId,
+    ) -> impl Iterator<Item = &TokenLessSelection> + '_ {
+        self.written_refs.token_less_naming(decl)
+    }
+
+    /// The associated ADL set of a token-less selection, if ADL ran.
+    pub fn token_less_adl_set(&self, row: &TokenLessSelection) -> Option<&AdlSet> {
+        self.written_refs.token_less_adl_set(row)
+    }
+
     /// The declaration of a dependent entry's found set that the
     /// per-specialization row `r` selected (spec/ast.md §18.12, the join
     /// of the two): the first declaration of what lookup found (`found`,
@@ -3121,7 +3622,7 @@ mod tests {
         assert_eq!(t.using_directive(first), None);
         t.set_how(second, RefLookup::Adl);
         assert_eq!(t.get(second).how, RefLookup::Adl);
-        t.truncate(RefMark { entries: 1, decls: 0 });
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0 });
         assert_eq!(t.using_directive(second), None);
         assert!(t.adl_set(first).is_some());
         assert!(t.provenance_mem().0 > 0);
@@ -3340,7 +3841,7 @@ mod tests {
         t.set_target(outer, None, None, REF_DEPENDENT);
         let ids: Vec<_> = t.found_rows().iter().map(|r| r.0).collect();
         assert_eq!(ids, [outer, later]);
-        t.truncate(RefMark { entries: 2, decls: 0 });
+        t.truncate(RefMark { entries: 2, decls: 0, token_less: 0 });
         assert_eq!(t.found_rows(), &[(outer, s)]);
         assert_eq!(t.found_set_count(), 1, "the sets stay interned");
     }
@@ -3386,11 +3887,80 @@ mod tests {
         t.note_pattern_udir(w0, DeclId::new(30), DeclId::new(31));
         t.note_pattern_udir(w1, DeclId::new(30), DeclId::new(32));
         assert_eq!(t.pattern_udir(w1, DeclId::new(30)), Some(DeclId::new(32)));
-        t.truncate(RefMark { entries: 1, decls: 0 });
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0 });
         assert_eq!(t.pattern_entry(PatternNode::Expr(ExprId::new(7))), None);
         assert_eq!(t.pattern_udir(w1, DeclId::new(30)), None);
         assert_eq!(t.pattern_udir(w0, DeclId::new(30)), Some(DeclId::new(31)));
         assert!(t.specs().all(|(_, r)| r.entry == w0));
         assert_eq!(t.spec_len(), 2);
+    }
+
+    #[test]
+    fn token_less_selection_size_and_ops() {
+        assert_eq!(size_of::<TokenLessSelection>(), 40);
+        for r in TokenLessRole::ALL {
+            assert_eq!(TokenLessRole::from_u8(r as u8), Some(r));
+        }
+        assert_eq!(TokenLessRole::from_u8(TokenLessRole::ALL.len() as u8), None);
+        // Off records nothing and allocates nothing.
+        let mut off = WrittenRefs::default();
+        let row = TokenLessSelection {
+            cause: TokenLessCause::Expr(ExprId::new(1)),
+            loc: Loc::from_raw(10),
+            spec: None,
+            entity: Some(DeclId::new(2)),
+            found: None,
+            udir: None,
+            adl: None,
+            index: 0,
+            role: TokenLessRole::ConvertingCtor,
+            how: RefLookup::Member,
+            flags: 0,
+        };
+        assert!(!off.push_token_less(row));
+        assert_eq!(off.token_less_len(), 0);
+        assert_eq!(off.token_less_mem(), (0, 0));
+
+        // On records, deduplicates, replaces cause, rolls back on truncate & SFINAE.
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        assert!(t.push_token_less(row));
+        assert!(!t.push_token_less(row));
+        assert_eq!(t.token_less_len(), 1);
+        assert!(t.has_pattern_token_less(Loc::from_raw(10), TokenLessRole::ConvertingCtor, 0));
+        t.replace_token_less_cause(
+            TokenLessCause::Expr(ExprId::new(1)),
+            TokenLessCause::Expr(ExprId::new(9)),
+        );
+        assert_eq!(t.token_less_for(TokenLessCause::Expr(ExprId::new(1))).count(), 0);
+        assert_eq!(t.token_less_for(TokenLessCause::Expr(ExprId::new(9))).count(), 1);
+        let m = t.mark(0);
+        let tmark = t.token_less_mark();
+        let spec_row = TokenLessSelection {
+            cause: TokenLessCause::Stmt(StmtId::new(3)),
+            loc: Loc::from_raw(20),
+            spec: Some(DeclId::new(11)),
+            entity: Some(DeclId::new(4)),
+            found: Some(DeclId::new(5)),
+            udir: None,
+            adl: None,
+            index: 0,
+            role: TokenLessRole::RangeBegin,
+            how: RefLookup::Adl,
+            flags: 0,
+        };
+        assert!(t.push_token_less(spec_row));
+        assert_eq!(t.token_less_naming(DeclId::new(5)).count(), 1);
+        assert_eq!(t.token_less_keys_since(tmark), vec![DeclId::new(11)]);
+        t.drop_token_less_since(tmark, |d| d == DeclId::new(11));
+        assert_eq!(t.token_less_len(), 1);
+        assert!(t.push_token_less(spec_row));
+        t.rekey_token_less_since(tmark, DeclId::new(11), DeclId::new(12));
+        assert_eq!(
+            t.token_less_for(TokenLessCause::Stmt(StmtId::new(3))).next().unwrap().spec,
+            Some(DeclId::new(12))
+        );
+        t.truncate(m);
+        assert_eq!(t.token_less_len(), 1);
     }
 }

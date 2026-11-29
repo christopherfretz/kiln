@@ -72,6 +72,10 @@ struct Cx {
     floc: Loc,
     /// The name of `f` (`operator==`), unquoted.
     fname: String,
+    /// Current 0-based subobject ordinal for §18.15 `DefaultedCmpMember`.
+    subobj_index: u32,
+    /// Buffered token-less selections (committed iff the comparison is not deleted).
+    recorded: Vec<kiln_ast::written_refs::TokenLessSelection>,
 }
 
 impl Sema<'_, '_> {
@@ -100,9 +104,16 @@ impl Sema<'_, '_> {
             notes: Vec::new(),
             floc,
             fname,
+            subobj_index: 0,
+            recorded: Vec::new(),
         };
         let r = self.analyze_top(&mut cx);
         self.special.cmp.exclude = saved;
+        if !r.deleted && !diagnose && self.records_written_refs() {
+            for row in cx.recorded {
+                let _ = self.ast.written_refs.push_token_less(row);
+            }
+        }
         (r, cx.notes)
     }
 
@@ -131,6 +142,8 @@ impl Sema<'_, '_> {
             notes: Vec::new(),
             floc,
             fname,
+            subobj_index: 0,
+            recorded: Vec::new(),
         };
         let _ = self.analyze_top(&mut cx);
         self.special.cmp.exclude = saved;
@@ -187,6 +200,7 @@ impl Sema<'_, '_> {
             };
             let sub = Subobj { kind: 2, decl, loc: bloc };
             let r = self.visit_subobject(cx, t, &sub);
+            cx.subobj_index += 1;
             if res.add(r) {
                 return true;
             }
@@ -220,6 +234,7 @@ impl Sema<'_, '_> {
             let t = self.ast.types.qualify(fty, q);
             let sub = Subobj { kind: 1, decl: self.decl_arg(fd), loc: n.loc() };
             let r = self.visit_subobject(cx, t, &sub);
+            cx.subobj_index += 1;
             if res.add(r) {
                 return true;
             }
@@ -446,6 +461,23 @@ impl Sema<'_, '_> {
                     if let Some(cat) = self.builtin_cmp_category(bt) {
                         r.category = cat;
                     }
+                }
+                if self.records_written_refs()
+                    && !cx.diagnose
+                    && !cx.explain_constexpr
+                    && let Some(row) = self.make_token_less_defaulted_cmp(
+                        cx.f,
+                        cx.subobj_index,
+                        op,
+                        xi,
+                        overloadable,
+                        cand.decl,
+                        cand.found,
+                        cand.rewrite,
+                        cand.adl_only,
+                    )
+                {
+                    cx.recorded.push(row);
                 }
             }
             OvlOutcome::Ambiguous => {

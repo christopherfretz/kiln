@@ -432,7 +432,15 @@ impl Sema<'_, '_> {
         if let Some(n) = param_note {
             site.sites.deleted_as = DeletedAs::Param(n);
         }
-        self.construct_class(ty, &args, style, site)
+        let res = self.construct_class(ty, &args, style, site);
+        if self.records_written_refs()
+            && style == InitStyle::CopyList
+            && let Some(c) = res
+            && !self.is_err_expr(c)
+        {
+            self.note_token_less_converting_ctor(c, c);
+        }
+        res
     }
 
     /// "initialization of non-aggregate type 'T' with a designated

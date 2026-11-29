@@ -83,3 +83,42 @@
 58:7-58:8  type  'C' -> C@19:8 in=bc@58:10
 58:3-58:6  template  'Box' -> Box@42:27 in=bc@58:10
 59:3-59:6  template  'Box' -> Box@42:27 in=bi@59:12
+token-less  29:39  operator-new -> C::operator new@20:16 spec=make<C>@29:23 how=member
+token-less  29:39  operator-new -> operator new@? spec=make<int>@29:23 how=qualified
+token-less  29:39  operator-delete -> C::operator delete@22:15 spec=make<C>@29:23 how=member
+token-less  29:39  operator-delete -> operator delete@? spec=make<int>@29:23 how=qualified
+token-less  30:49  operator-new -> C::operator new[]@21:16 spec=make_n<C>@30:23 how=member
+token-less  30:49  operator-new -> operator new[]@? spec=make_n<int>@30:23 how=qualified
+token-less  30:49  operator-delete -> C::operator delete[]@23:15 spec=make_n<C>@30:23 how=member
+token-less  30:49  operator-delete -> operator delete[]@? spec=make_n<int>@30:23 how=qualified
+token-less  31:40  operator-new -> operator new@? spec=gmake<C>@31:23 how=qualified
+token-less  31:40  operator-delete -> operator delete@? spec=gmake<C>@31:23 how=qualified
+token-less  32:38  operator-delete -> C::operator delete@22:15 spec=kill<C>@32:25 how=member
+token-less  32:38  operator-delete -> operator delete@? spec=kill<int>@32:25 how=qualified
+token-less  32:38  destructor -> (builtin) spec=kill<int>@32:25 how=builtin
+token-less  32:38  destructor -> C::~C@19:8 spec=kill<C>@32:25 how=member
+token-less  33:40  operator-delete -> C::operator delete[]@23:15 spec=kill_n<C>@33:25 how=member
+token-less  33:40  operator-delete -> operator delete[]@? spec=kill_n<int>@33:25 how=qualified
+token-less  33:40  destructor -> (builtin) spec=kill_n<int>@33:25 how=builtin
+token-less  33:40  destructor -> C::~C@19:8 spec=kill_n<C>@33:25 how=member
+token-less  34:39  operator-delete -> operator delete@? spec=gkill<C>@34:25 how=qualified
+token-less  34:39  destructor -> C::~C@19:8 spec=gkill<C>@34:25 how=member
+token-less  35:52  operator-new -> operator new@17:7 spec=place<Plain>@35:23 how=qualified
+token-less  35:52  operator-new -> operator new@17:7 spec=place<int>@35:23 how=qualified
+token-less  36:40  operator-new -> operator new[]@? spec=bound<3>@36:23 how=qualified
+token-less  36:40  operator-delete -> operator delete[]@? spec=bound<3>@36:23 how=qualified
+token-less  36:48  builtin-conversion -> (builtin) spec=bound<3>@36:23 how=builtin
+token-less  39:29  builtin-conversion -> (builtin) how=builtin
+token-less  44:13  operator-new -> C::operator new@20:16 spec=Box<C>::Box@44:3 how=member
+token-less  44:13  operator-new -> operator new@? spec=Box<int>::Box@44:3 how=qualified
+token-less  44:13  operator-delete -> C::operator delete@22:15 spec=Box<C>::Box@44:3 how=member
+token-less  44:13  operator-delete -> operator delete@? spec=Box<int>::Box@44:3 how=qualified
+token-less  45:12  operator-delete -> C::operator delete@22:15 spec=Box<C>::~Box@45:3 how=member
+token-less  45:12  operator-delete -> operator delete@? spec=Box<int>::~Box@45:3 how=qualified
+token-less  45:12  destructor -> (builtin) spec=Box<int>::~Box@45:3 how=builtin
+token-less  45:12  destructor -> C::~C@19:8 spec=Box<C>::~Box@45:3 how=member
+token-less  51:20  builtin-conversion -> (builtin) how=builtin
+token-less  52:22  builtin-conversion -> (builtin) how=builtin
+token-less  56:3  operator-delete -> operator delete[]@? how=qualified
+token-less  56:3  destructor -> (builtin) how=builtin
+token-less  57:16  builtin-conversion -> (builtin) how=builtin

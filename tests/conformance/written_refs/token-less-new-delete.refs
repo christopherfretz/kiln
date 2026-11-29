@@ -1,0 +1,66 @@
+9:20-9:26  type  'size_t' -> size_t@7:7 in=(anonymous)@9:26
+9:28-9:31  type  'Tag' -> Tag@8:8 in=(anonymous)@9:31
+10:30-10:33  type  'Tag' -> Tag@8:8 in=(anonymous)@10:33
+14:29-14:35  type  'size_t' -> size_t@7:7 in=(anonymous)@14:35
+24:3-24:4  nns  'n' -> n@12:11 in=tp@24:9
+24:6-24:7  type  'T' -> n::T@13:8 q=24:3 in=tp@24:9
+24:18-24:19  nns  'n' -> n@12:11 in=tp@24:9
+24:21-24:22  type  'T' -> n::T@13:8 q=24:18 in=tp@24:9
+24:14-24:17  operator  'new' -> n::T::operator new@14:16 in=tp@24:9 how=qualified
+25:10-25:12  expr  'tp' -> tp@24:9 in=non_dep@23:6
+25:3-25:9  operator  'delete' -> n::T::operator delete@15:15 in=non_dep@23:6 how=qualified
+26:3-26:4  nns  'n' -> n@12:11 in=gp@26:9
+26:6-26:7  type  'T' -> n::T@13:8 q=26:3 in=gp@26:9
+26:20-26:21  nns  'n' -> n@12:11 in=gp@26:9
+26:23-26:24  type  'T' -> n::T@13:8 q=26:20 in=gp@26:9
+26:16-26:19  operator  'new' -> operator new@? q=::26:14 in=gp@26:9
+27:12-27:14  expr  'gp' -> gp@26:9 in=non_dep@23:6
+27:5-27:11  operator  'delete' -> operator delete@? q=::27:3 in=non_dep@23:6
+28:3-28:4  nns  'n' -> n@12:11 in=pp@28:13
+28:6-28:11  type  'Plain' -> n::Plain@18:8 q=28:3 in=pp@28:13
+28:23-28:26  type  'Tag' -> Tag@8:8 in=pp@28:13
+28:30-28:31  nns  'n' -> n@12:11 in=pp@28:13
+28:33-28:38  type  'Plain' -> n::Plain@18:8 q=28:30 in=pp@28:13
+28:18-28:21  operator  'new' -> operator new@9:7 in=pp@28:13 how=qualified
+29:10-29:12  expr  'pp' -> pp@28:13 in=non_dep@23:6
+29:3-29:9  operator  'delete' -> operator delete@? in=non_dep@23:6 how=qualified
+30:13-30:16  operator  'new' -> operator new@? in=ip@30:8 how=qualified
+31:10-31:12  expr  'ip' -> ip@30:8 in=non_dep@23:6
+31:3-31:9  operator  'delete' -> operator delete@? in=non_dep@23:6 how=qualified
+35:3-35:4  type  'X' -> X@34:17 in=p@35:6
+35:14-35:15  type  'X' -> X@34:17 in=p@35:6
+35:10-35:13  operator  'new' -> (dependent) in=p@35:6
+35:10-35:13  operator  'new' -> n::T::operator new@14:16 spec=dep_new_del<n::T>@34:25 how=qualified
+35:10-35:13  operator  'new' -> operator new@? spec=dep_new_del<int>@34:25 how=qualified
+36:10-36:11  expr  'p' -> p@35:6 in=dep_new_del@34:25
+36:3-36:9  operator  'delete' -> (dependent) in=dep_new_del@34:25
+36:3-36:9  operator  'delete' -> n::T::operator delete@15:15 spec=dep_new_del<n::T>@34:25 how=qualified
+36:3-36:9  operator  'delete' -> operator delete@? spec=dep_new_del<int>@34:25 how=qualified
+40:15-40:16  nns  'n' -> n@12:11 in=use_dep@39:6
+40:18-40:19  type  'T' -> n::T@13:8 q=40:15 in=use_dep@39:6
+40:3-40:14  expr  'dep_new_del' -> dep_new_del<n::T>@34:25 found=dep_new_del@34:25 in=use_dep@39:6 adl-ns=
+41:3-41:14  expr  'dep_new_del' -> dep_new_del<int>@34:25 found=dep_new_del@34:25 in=use_dep@39:6 adl-ns=
+token-less  24:14  operator-new -> n::T::operator new@14:16 how=member
+token-less  24:14  operator-delete -> n::T::operator delete@15:15 how=member
+token-less  25:3  operator-delete -> n::T::operator delete@15:15 how=member
+token-less  25:3  destructor -> n::T::~T@16:3 how=member
+token-less  26:14  operator-new -> operator new@? how=qualified
+token-less  26:14  operator-delete -> operator delete@? how=qualified
+token-less  27:3  operator-delete -> operator delete@? how=qualified
+token-less  27:3  destructor -> n::T::~T@16:3 how=member
+token-less  28:18  operator-new -> operator new@9:7 how=qualified
+token-less  28:18  operator-delete -> operator delete@10:6 how=qualified
+token-less  29:3  operator-delete -> operator delete@? how=qualified
+token-less  29:3  destructor -> n::Plain::~Plain@19:3 how=member
+token-less  30:13  operator-new -> operator new@? how=qualified
+token-less  30:13  operator-delete -> operator delete@? how=qualified
+token-less  31:3  operator-delete -> operator delete@? how=qualified
+token-less  31:3  destructor -> (builtin) how=builtin
+token-less  35:10  operator-new -> n::T::operator new@14:16 spec=dep_new_del<n::T>@34:25 how=member
+token-less  35:10  operator-new -> operator new@? spec=dep_new_del<int>@34:25 how=qualified
+token-less  35:10  operator-delete -> n::T::operator delete@15:15 spec=dep_new_del<n::T>@34:25 how=member
+token-less  35:10  operator-delete -> operator delete@? spec=dep_new_del<int>@34:25 how=qualified
+token-less  36:3  operator-delete -> n::T::operator delete@15:15 spec=dep_new_del<n::T>@34:25 how=member
+token-less  36:3  operator-delete -> operator delete@? spec=dep_new_del<int>@34:25 how=qualified
+token-less  36:3  destructor -> (builtin) spec=dep_new_del<int>@34:25 how=builtin
+token-less  36:3  destructor -> n::T::~T@16:3 spec=dep_new_del<n::T>@34:25 how=member

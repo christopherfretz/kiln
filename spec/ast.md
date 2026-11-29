@@ -5068,11 +5068,13 @@ and the associated ADL set when non-member ADL ran (not for member-only
 (`?:`, `.*`, `sizeof`), `=` on an enumeration (member-only; no user
 assignment operator can exist for an enumeration), `&C::m`, and a normal
 function call `f(s)` run no operator overload resolution and have no
-entry. A call the compiler makes with no written token of its own has
-none: implicit conversions (whose conversion function's only range would
-be the operand's own name, already an entry), range-for iterator
-operations, structured-binding `get`, awaiter and promise calls, the
-bodies of defaulted comparisons, and the destructor a `delete` calls. An
+entry. A call the compiler makes with no written token of its own has no
+main-table entry (its range would collide with the operand's own name);
+instead, implicit conversions, range-for iterator operations,
+structured-binding `tuple_size`/`tuple_element`/`get`, `new`/`delete`
+allocators and destructors, coroutine awaiter and promise calls, and the
+bodies of defaulted comparisons are recorded in the token-less
+selections table (§18.15), keyed by the AST node that causes them. An
 explicit operator call (`a.operator+(b)`, `operator+(a, b)`,
 `operator""_k(12)`) is a name, unchanged (§18.2, §18.11.1): its `(` is a
 function call, not an operator use.
@@ -6045,6 +6047,151 @@ counted per kind, `subst_not_completed(kind)` and the memory row
 runs, not identities; it is this parse's own and is not carried. A match
 rejected before any substitution (the shape prefilter or deduction) is
 not counted.
+
+### 18.15 Token-less selections (WP-3706)
+
+The main written-reference table (§18.2–§18.13) is keyed by written
+tokens. Several C++ constructs cause semantic lookups and function
+selections that have no written name or operator token of their own:
+range-for iterator operations, structured-binding protocol lookups,
+implicit conversions, `new`/`delete` allocation/deallocation and
+destructor calls, coroutine awaiter and promise calls, and the subobject
+comparisons inside defaulted comparison bodies. A refactoring client
+renaming or moving `n::begin`, `n::get`, `n::S::operator bool`, a
+converting constructor, `n::T::operator new`, `await_transform`, or a
+member comparison reached by `operator== = default` must see every site
+that selects it.
+
+The token-less selections table records these selections alongside the
+main table under the same opt-in switch (`FrontEndOptions::written_refs`
+/ `-fkiln-written-refs` / `-fkiln-dump-written-refs`). With recording
+off, nothing is allocated and every recording site pays one branch on
+`records_written_refs()`.
+
+#### 18.15.1 Contract and row shape
+
+`Ast::token_less_selections()` (and `WrittenRefs::token_less_selections()`)
+yields the live rows (`TokenLessSelection`, 40 bytes, a `size_of` unit
+test) in recording order:
+
+| field | type | meaning |
+|---|---|---|
+| `cause` | `TokenLessCause` (8) | the AST node that caused the selection: `Expr(ExprId)`, `Stmt(StmtId)`, `Decl(DeclId)`, or `None` when imported from a module image whose non-inline function body was not carried |
+| `loc` | `Loc` (4) | source location of the causing construct (used for deterministic dump ordering and module-image entries whose body is not carried) |
+| `spec` | `Option<DeclId>` (4) | the specialization whose instantiation made this selection (§18.9.2), or `None` for non-dependent code (including non-dependent selections inside a template definition) |
+| `entity` | `Option<DeclId>` (4) | the selected declaration (a specialization where one is selected, canonical first declaration as §18.2), or `None` when a built-in operation was selected |
+| `found` | `Option<DeclId>` (4) | what lookup found when it differs from `entity` (the template of a specialization, or a using-shadow) |
+| `udir` | `Option<DeclId>` (4) | the using-directive ordinary lookup found `entity` (or `found`) through (§18.7.3) |
+| `adl` | `Option<AdlSetId>` (4) | the associated ADL set (§18.7.4), interned in the main table's `adl_sets` via `Sema::adl_associated_set` / `Sema::adl_lookup_explained` |
+| `index` | `u32` (4) | 0-based ordinal for repeated roles (`I` of `TupleElement` and `Get`; subobject ordinal of `DefaultedCmpMember`), else 0 |
+| `role` | `TokenLessRole` (1) | which compiler-initiated selection this row records (§18.15.2) |
+| `how` | `RefLookup` (1) | how lookup found `entity`: `Member`, `Qualified`, `Unqualified`, `Adl`, `Both`, `Builtin`, or `None` |
+| `flags` | `u8` (1) | `REF_REWRITTEN` and `REF_REVERSED` for rewritten/reversed comparisons (`RangeNe`, `DefaultedCmpMember`); `TOKEN_LESS_DEAD` (`0x80`) for rows dropped by SFINAE rollback (never exposed through the read API) |
+
+Exact duplicate rows are kept once. Tentative-parse rollback
+(`WrittenRefs::truncate`) truncates `token_less` back to the mark;
+SFINAE deduction failure drops rows recorded for the failed template or
+specialization just like `SpecRef` (§18.9.3).
+
+#### 18.15.2 Roles and causes
+
+Each role's `cause` is the single AST node that owns the implicit
+selection so a client holding an expression, statement, or declaration
+can query `Ast::token_less_for(cause)` directly:
+
+| role (dump spelling) | `cause` | why that node | `entity` / `how` / `index` |
+|---|---|---|---|
+| `RangeBegin` (`range-begin`), `RangeEnd` (`range-end`) | `Stmt(CXXForRangeStmt)` | the range-for statement owns its `__begin`/`__end` initialization | member `v.begin()`/`v.end()` (`Member`), ADL `begin(v)`/`end(v)` (`Adl` + ADL set, [stmt.ranged]/1.3.3), or built-in array (`None`, `Builtin`) |
+| `RangeNe` (`range-ne`), `RangeInc` (`range-inc`), `RangeDeref` (`range-deref`) | `Stmt(CXXForRangeStmt)` | the range-for statement synthesizes `__begin != __end`, `++__begin`, `*__begin` | recorded when operator overload resolution runs on a class/enum iterator: selected operator (`Member`/`Adl`/`Both`/`Unqualified`, `udir`, ADL set, `REWRITTEN`/`REVERSED`) or built-in (`None`, `Builtin`, ADL set) |
+| `TupleSize` (`tuple-size`) | `Decl(Var)` (`DecompositionDecl`) | the decomposition declaration triggers [dcl.struct.bind]/4 protocol lookup | `std::tuple_size<E>` specialization (`found` = `std::tuple_size` template, `Qualified`) |
+| `TupleElement` (`tuple-element`) | `Decl(Var)` (`DecompositionDecl`) | one per binding index `I` in tuple-like decomposition | `std::tuple_element<I, E>` specialization (`found` = `std::tuple_element` template, `Qualified`), `index = I` |
+| `Get` (`get`) | `Decl(Var)` (`DecompositionDecl`) | one per binding index `I` | member `e.get<I>()` (`Member`), ADL `get<I>(e)` (`Adl` + ADL set, `found` = template/shadow), or built-in (`None`, `Builtin`) for array, vector, complex, or aggregate member decomposition; `index = I` |
+| `ConvertingCtor` (`converting-ctor`) | `Expr(ImplicitCastExpr)` (`ConstructorConversion`) or `Expr(CXXConstructExpr)` (reference binding / copy-list) | the implicit conversion expression itself is the point of conversion | selected `CXXConstructor` (`found` = ctor template or using-shadow, `Member`) |
+| `ConversionFunction` (`conversion-function`) | `Expr(ImplicitCastExpr)` (`UserDefinedConversion`) | the `UserDefinedConversion` cast wraps the implicit `operator T()` call | selected `CXXConversion` (`found` = template or using-shadow, `Member`) |
+| `BuiltinConversion` (`builtin-conversion`) | `Expr(ImplicitCastExpr)` | the `ImplicitCastExpr` performs the built-in standard conversion | `None`, `Builtin` for value/type-converting standard conversions (`IntegralCast`, `IntegralToFloating`, `IntegralToBoolean`, `PointerToBoolean`, `DerivedToBase`, `NullToPointer`, etc.; excludes `LValueToRValue`, `NoOp`, array/function decays, and `ToVoid`) |
+| `OperatorNew` (`operator-new`) | `Expr(CXXNewExpr)` or `Stmt(CoroutineBodyStmt)` | the `new`-expression or coroutine body owns the allocation lookup | selected `operator new`/`operator new[]` (`found` = template/shadow); `Member` for class/promise-scope, `Qualified` for global |
+| `OperatorDelete` (`operator-delete`) | `Expr(CXXDeleteExpr)`, `Expr(CXXNewExpr)` (placement delete), or `Stmt(CoroutineBodyStmt)` | the `delete`-expression, placement `new`, or coroutine body owns the deallocation lookup | selected `operator delete`/`operator delete[]` (`found` = template/shadow); `Member` for class/promise-scope, `Qualified` for global |
+| `Destructor` (`destructor`) | `Expr(CXXDeleteExpr)` | the `delete`-expression invokes the element destructor ([expr.delete]/6) | selected `CXXDestructor` (`Member`) for class element types (unless skipped by non-virtual destroying delete), or `None` (`Builtin`) for non-class element types |
+| `AwaitTransform` (`await-transform`) | `Expr(CoawaitExpr)` | the await-expression invokes `promise.await_transform(e)` ([expr.await]/3.2) | selected `await_transform` (`found` = template/shadow, `Member`) |
+| `OperatorCoAwait` (`operator-co-await`) | `Expr(CoawaitExpr)` or `Expr(CoyieldExpr)` | the await/yield expression (including `initial_suspend`/`final_suspend` implicit awaits) invokes `operator co_await` ([expr.await]/3.3) | selected `operator co_await` (`Member`/`Adl`/`Both`/`Unqualified`, `udir`, ADL set) or `None` (`Builtin`) when the awaitable is its own awaiter |
+| `AwaitReady` (`await-ready`), `AwaitSuspend` (`await-suspend`), `AwaitResume` (`await-resume`) | `Expr(CoawaitExpr)` or `Expr(CoyieldExpr)` | the await/yield expression invokes the three awaiter hooks ([expr.await]/3.6–3.8) | selected member function (`found` = template/shadow, `Member`) |
+| `PromiseYieldValue` (`promise-yield-value`) | `Expr(CoyieldExpr)` | the `co_yield` expression invokes `promise.yield_value(e)` ([expr.yield]/1) | selected `yield_value` (`Member`) |
+| `PromiseReturnValue` (`promise-return-value`), `PromiseReturnVoid` (`promise-return-void`) | `Stmt(CoreturnStmt)` or `Stmt(CoroutineBodyStmt)` (implicit fallthrough) | the `co_return` statement (or coroutine body on fallthrough) invokes the promise return hook ([stmt.return.coroutine]) | selected `return_value` / `return_void` (`Member`) |
+| `PromiseGetReturnObject` (`promise-get-return-object`), `PromiseInitialSuspend` (`promise-initial-suspend`), `PromiseFinalSuspend` (`promise-final-suspend`), `PromiseUnhandledException` (`promise-unhandled-exception`), `PromiseGetReturnObjectOnAllocFailure` (`promise-get-return-object-on-alloc-failure`) | `Stmt(CoroutineBodyStmt)` | the coroutine body owns the promise lifecycle calls ([dcl.fct.def.coroutine]/5) | selected promise member (`Member`) |
+| `DefaultedCmpMember` (`defaulted-cmp-member`) | `Decl(Function)` (`= default` comparison operator) | the defaulted comparison declaration owns its implicit body ([class.compare.default]) | one row per subobject comparison (direct bases then non-static data members, flattening anonymous structs, or the complete object for secondary `!=`/`<`/etc.; two rows when `<=>` synthesizes `==` and `<`): selected operator (`Member`/`Adl`/`Both`/`Unqualified`, `udir`, ADL set, `REWRITTEN`/`REVERSED`) or built-in (`None`, `Builtin`, plus ADL set for class/enum); `index` = 0-based subobject ordinal |
+
+#### 18.15.3 Templates
+
+Following §18.9:
+
+- A selection that does **not** depend on a template parameter (even
+  inside a template definition) is resolved once at definition time and
+  recorded once with `spec: None`. Instantiations of the template do not
+  record duplicate rows for it.
+- A selection that **does** depend on a template parameter is resolved
+  per specialization and recorded with `spec: Some(spec)` where `spec`
+  is `Sema::written_spec_key()` (§18.9.2). No pattern-level row is
+  emitted for it beyond what §18.9 already records for dependent written
+  tokens.
+
+#### 18.15.4 Read API and dump
+
+Read API on `Ast` (forwarding to `WrittenRefs`):
+
+- `Ast::token_less_selections() -> impl Iterator<Item = &TokenLessSelection>`
+- `Ast::token_less_for(cause: TokenLessCause) -> impl Iterator<Item = &TokenLessSelection>`
+- `Ast::token_less_naming(decl: DeclId) -> impl Iterator<Item = &TokenLessSelection>`
+- `Ast::token_less_adl_set(row: &TokenLessSelection) -> Option<&AdlSet>`
+
+Dump (`-fkiln-dump-written-refs`): when at least one live row exists,
+`WrittenRefs::dump` appends a sorted `token-less` section after the
+main entries and `keys` block, one line per row:
+
+```
+token-less  <pos>  <role>[<index>] -> <entity> [found=<found>] [spec=<spec>] [rewritten] [reversed] how=<how> [udir=<ns>@<line>:<col>] [adl-ns=... adl-cls=... adl-enum=...]
+```
+
+`[<index>]` is printed for indexed roles (`tuple-element`, `get`,
+`defaulted-cmp-member`). Lines are sorted by `(pos, role, index, spec,
+entity)` so instantiation order does not affect the dump.
+
+#### 18.15.5 Carriage and cost
+
+- **PCH snapshots.** `WrittenRefsSection::token_less` carries the live
+  rows (`FORMAT_VERSION` 198), validated on restore (every `adl` id in
+  range; live rows indexed in `token_less_seen`).
+- **Module images.** The `refs` section (spec/modules.md §11.11)
+  carries `token_less` (`IMAGE_VERSION` 110): `cause` maps through
+  `expr_word`, `stmt_word`, or `ref_word` when the node belongs to a
+  carried body/declaration, or `TokenLessCause::None` when from a
+  non-inline function body omitted by the image (preserving `loc` so the
+  dump matches a replay identically). Entries in the preamble are
+  skipped (the importer records them by replaying the preamble).
+- **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
+  -std=c++2c`, release build):
+  - Off: zero allocations and one predictable branch at each recording
+    site; live heap is identical to baseline (`43,854,045` B live,
+    `65,150,011` B reserved; peak RSS `93,032` KB vs `93,072` KB
+    baseline).
+  - On (`-fkiln-dump-written-refs`): `12,862` token-less rows recorded,
+    adding `2,013,968` B live heap (`written_refs` `11,007,940` ->
+    `13,021,908` B; total live `54,861,985` -> `56,875,953` B, +3.7%)
+    and `+4,500` KB peak RSS (`200,676` -> `205,176` KB, +2.2%).
+
+Tests: `crates/kiln_ast/src/written_refs.rs`
+(`token_less_selection_size_and_ops`), `written_refs_carry.rs`
+(`token_less_round_trip_and_validation`),
+`crates/kiln_sema/src/bmi_image/refs.rs`
+(`token_less_round_trip_and_validation`),
+`crates/kiln_parse/tests/written_refs.rs`
+(`token_less_selections_through_the_api`,
+`token_less_off_records_nothing`),
+`crates/kiln_driver/tests/written_refs_carry.rs`
+(`token_less_pch_and_module_round_trip`), and
+`tests/conformance/written_refs/token-less-*.cpp`
+(`token-less-range-for`, `token-less-struct-bind`,
+`token-less-conversions`, `token-less-new-delete`,
+`token-less-coroutines`, `token-less-defaulted-cmp`).
 
 ## 19. The declaration-extent table (WP-2090)
 

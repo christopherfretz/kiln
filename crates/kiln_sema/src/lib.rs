@@ -171,6 +171,7 @@ mod weak_import;
 mod written_keys;
 mod written_refs;
 mod written_refs_oper;
+mod written_refs_tokenless;
 mod written_specs;
 mod x86_interrupt;
 

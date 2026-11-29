@@ -181,7 +181,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 194 (WP-3702) `StmtArena::end_locs` for statement written extents.
 /// version 197 (WP-3728) `PpRecord::skipped_inclusions` for inclusion
 /// directives in skipped conditional groups.
-pub(crate) const FORMAT_VERSION: u32 = 197;
+/// version 198 (WP-3706) `WrittenRefsSection::token_less` for token-less
+/// selections (spec/ast.md §18.15).
+pub(crate) const FORMAT_VERSION: u32 = 198;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
