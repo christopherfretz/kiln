@@ -2537,3 +2537,730 @@ fn qualified_dependent_call_forms() {
         }
     });
 }
+
+/// WP-3706: client read API (`Ast::token_less_selections`, `Ast::token_less_for`,
+const TOKEN_LESS_API_SRC: &str = r"
+using size_t = decltype(sizeof 0);
+namespace std {
+template <class T> struct tuple_size;
+template <size_t I, class T> struct tuple_element;
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+namespace n {
+struct S { S(int); operator bool() const; };
+struct V { int a[2]; int *begin(); int *end(); };
+struct W { int a[2]; };
+int *begin(W &);
+int *end(W &);
+struct P { int x, y; };
+template <size_t I> int get(const P &);
+struct T { static void *operator new(size_t); static void operator delete(void *); ~T(); };
+struct M { bool operator==(const M &) const; };
+}
+namespace std {
+template <> struct tuple_size<n::P> { static constexpr size_t value = 2; };
+template <> struct tuple_element<0, n::P> { using type = int; };
+template <> struct tuple_element<1, n::P> { using type = int; };
+}
+struct Ready {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+struct Task {
+  struct promise_type {
+    Task get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+struct R { n::M m; bool operator==(const R &) const = default; };
+Task coro() { co_await Ready{}; }
+void f(n::V &v, n::W &w, n::P &p, int i) {
+  for (auto x : v) (void)x;
+  for (auto x : w) (void)x;
+  int arr[2] = {1, 2};
+  for (auto x : arr) (void)x;
+  auto [a, b] = p; (void)a; (void)b;
+  n::S s = 1;
+  if (s) {}
+  double d = i; (void)d;
+  n::T *tp = new n::T;
+  delete tp;
+}
+";
+
+/// `Ast::token_less_naming`, `Ast::token_less_adl_set`) across every role.
+#[test]
+fn token_less_selections_through_the_api() {
+    use kiln_ast::written_refs::{RefLookup, TokenLessCause, TokenLessRole};
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", TOKEN_LESS_API_SRC.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: true, ..ParseOptions::default() };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine.error_count(), 0);
+    let ast = &tu.ast;
+    let all: Vec<_> = ast.token_less_selections().copied().collect();
+    assert!(!all.is_empty());
+
+    // Every recorded row is reachable via Ast::token_less_for(row.cause).
+    for row in &all {
+        assert!(
+            ast.token_less_for(row.cause).any(|r| r == row),
+            "row not found via token_less_for: {row:?}"
+        );
+    }
+
+    // Range-for: member, ADL with associated set, and built-in array.
+    let range_begins: Vec<_> = all.iter().filter(|r| r.role == TokenLessRole::RangeBegin).collect();
+    assert_eq!(range_begins.len(), 3);
+    assert!(
+        range_begins
+            .iter()
+            .any(|r| r.how == RefLookup::Member && matches!(r.cause, TokenLessCause::Stmt(_)))
+    );
+    let adl_begin = range_begins.iter().find(|r| r.how == RefLookup::Adl).expect("ADL begin");
+    let adl_set = ast.token_less_adl_set(adl_begin).expect("ADL set on begin(w)");
+    assert!(!adl_set.namespaces().is_empty() && !adl_set.classes().is_empty());
+    assert!(range_begins.iter().any(|r| r.how == RefLookup::Builtin && r.entity.is_none()));
+
+    // Structured bindings: tuple_size, tuple_element[0..1], ADL get[0..1].
+    assert!(all.iter().any(|r| r.role == TokenLessRole::TupleSize && r.found.is_some()));
+    assert_eq!(all.iter().filter(|r| r.role == TokenLessRole::TupleElement).count(), 2);
+    let gets: Vec<_> = all.iter().filter(|r| r.role == TokenLessRole::Get).collect();
+    assert_eq!(gets.len(), 2);
+    assert!(gets.iter().all(|r| r.how == RefLookup::Adl && ast.token_less_adl_set(r).is_some()));
+
+    // Conversions: converting ctor, conversion function, built-in conversion.
+    let ctor_row =
+        all.iter().find(|r| r.role == TokenLessRole::ConvertingCtor).expect("converting ctor");
+    assert!(matches!(ctor_row.cause, TokenLessCause::Expr(_)));
+    let ctor_decl = ctor_row.entity.expect("ctor entity");
+    assert!(ast.token_less_naming(ctor_decl).any(|r| r == ctor_row));
+    assert!(
+        all.iter()
+            .any(|r| r.role == TokenLessRole::ConversionFunction && r.how == RefLookup::Member)
+    );
+    assert!(
+        all.iter()
+            .any(|r| r.role == TokenLessRole::BuiltinConversion && r.how == RefLookup::Builtin)
+    );
+
+    // new / delete + destructor.
+    assert!(all.iter().any(|r| r.role == TokenLessRole::OperatorNew && r.how == RefLookup::Member));
+    assert!(
+        all.iter().any(|r| r.role == TokenLessRole::OperatorDelete && r.how == RefLookup::Member)
+    );
+    assert!(all.iter().any(|r| r.role == TokenLessRole::Destructor && r.how == RefLookup::Member));
+
+    // Coroutine hooks.
+    for role in [
+        TokenLessRole::OperatorCoAwait,
+        TokenLessRole::AwaitReady,
+        TokenLessRole::AwaitSuspend,
+        TokenLessRole::AwaitResume,
+        TokenLessRole::PromiseGetReturnObject,
+        TokenLessRole::PromiseInitialSuspend,
+        TokenLessRole::PromiseFinalSuspend,
+        TokenLessRole::PromiseReturnVoid,
+        TokenLessRole::PromiseUnhandledException,
+    ] {
+        assert!(all.iter().any(|r| r.role == role), "missing coroutine role {role:?}");
+    }
+
+    // Defaulted comparison member.
+    let cmp_row = all
+        .iter()
+        .find(|r| r.role == TokenLessRole::DefaultedCmpMember)
+        .expect("defaulted cmp member");
+    assert!(matches!(cmp_row.cause, TokenLessCause::Decl(_)));
+    assert_eq!(cmp_row.how, RefLookup::Member);
+    assert_eq!(cmp_row.index, 0);
+    let _ = sm;
+}
+
+/// WP-3706: with `written_refs` off, no token-less selections are recorded
+/// and nothing is allocated.
+#[test]
+fn token_less_off_records_nothing() {
+    let src = r"
+struct S { S(int); operator bool() const; };
+struct V { int a[2]; int *begin(); int *end(); };
+struct R { int x; bool operator==(const R &) const = default; };
+void f(V &v) {
+  for (auto x : v) (void)x;
+  S s = 1;
+  if (s) {}
+  int *p = new int;
+  delete p;
+}
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: false, ..ParseOptions::default() };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine.error_count(), 0);
+    let ast = &tu.ast;
+    assert_eq!(ast.token_less_selections().count(), 0);
+    assert_eq!(ast.written_refs.token_less_mem(), (0, 0));
+}
+
+fn parse_tl(src: &str, std: kiln_lex::Std, allow_errors: bool) -> (kiln_ast::Ast, String) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { std, written_refs: true, ..ParseOptions::default() };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    if !allow_errors {
+        assert_eq!(engine.error_count(), 0, "unexpected errors");
+    }
+    let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+    (tu.ast, dump)
+}
+
+const CORO_TRIAL_SRC: &str = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct Ready {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+struct S { operator int() const { return 1; } };
+struct NeedTwo { NeedTwo(int, int); };
+struct TaskFallback {
+  struct promise_type {
+    promise_type() = default;
+    promise_type(NeedTwo);
+    TaskFallback get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+struct TaskMatch {
+  struct promise_type {
+    promise_type() = default;
+    promise_type(int);
+    TaskMatch get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+TaskFallback coro_fallback(S s) { (void)s; co_return; }
+TaskMatch coro_match(S s) { (void)s; co_return; }
+";
+
+const BAD_SUSPEND_SRC: &str = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct BadAw {
+  int await_ready() const noexcept { return 1; }
+  double await_suspend(std::coroutine_handle<>) const noexcept { return 0.0; }
+  void await_resume() const noexcept {}
+};
+struct BadTask {
+  struct promise_type {
+    BadTask get_return_object() { return {}; }
+    BadAw initial_suspend() noexcept { return {}; }
+    BadAw final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+BadTask bad_coro() { co_return; }
+";
+
+/// WP-3706: discarded speculative Sema captures (`static_cast` to
+/// array `perform_init`, coroutine promise-ctor trial, failed `build_suspend`,
+/// `enable_if` probe) roll back their token-less rows instead of leaving rows
+/// pointing at orphaned nodes.
+#[test]
+fn token_less_discarded_captures_roll_back() {
+    use kiln_ast::written_refs::TokenLessRole;
+    // 1. Failing `static_cast<Bad[2]>(s)` runs `perform_init` inside a capture
+    //    which converts `s` via `S::operator int()` before failing.
+    let cast_src = r"
+struct S { operator int() const; };
+struct Bad { int a; int b; };
+void f(S s) { (void)static_cast<Bad[2]>(s); }
+";
+    let (ast, _) = parse_tl(cast_src, kiln_lex::Std::Cxx20, true);
+    assert_eq!(
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::ConversionFunction).count(),
+        0,
+        "discarded static_cast-to-array perform_init must not leak ConversionFunction rows"
+    );
+
+    // 2. Coroutine promise constructor trial (`build_promise`).
+    let (ast, _) = parse_tl(CORO_TRIAL_SRC, kiln_lex::Std::Cxx20, false);
+    let convs: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::ConversionFunction)
+        .collect();
+    assert_eq!(
+        convs.len(),
+        1,
+        "only coro_match's real act_on_init should record ConversionFunction: {convs:?}"
+    );
+
+    // 3. `enable_if` conversion probe.
+    let enable_if_src = r#"
+struct From { operator int() const; };
+void pick(int x) __attribute__((enable_if(false, "no")));
+void pick(From);
+void g(From f) { pick(f); }
+"#;
+    let (ast, _) = parse_tl(enable_if_src, kiln_lex::Std::Cxx20, false);
+    assert_eq!(
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::ConversionFunction).count(),
+        0,
+        "enable_if conversion probe must not leak ConversionFunction rows"
+    );
+
+    // 4. Failed `build_suspend` (bad `await_suspend` return type).
+    let (ast, _) = parse_tl(BAD_SUSPEND_SRC, kiln_lex::Std::Cxx20, true);
+    assert_eq!(
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::AwaitReady).count(),
+        0,
+        "failed build_suspend must roll back its token-less rows"
+    );
+}
+
+/// WP-3706: skipped rows (type-trait checks and repeated
+/// instantiations of a non-dependent template body) decide to skip before
+/// computing or interning ADL sets.
+#[test]
+fn token_less_skipped_rows_do_not_intern_adl_sets() {
+    let base = r"
+namespace n {
+  struct It { int *p; };
+  bool operator!=(It a, It b) { return a.p != b.p; }
+  It &operator++(It &a) { ++a.p; return a; }
+  int &operator*(It a) { return *a.p; }
+  struct R { int a[2]; };
+  It begin(R &r) { return {r.a}; }
+  It end(R &r) { return {r.a + 2}; }
+}
+template <class T> void f(n::R &r) {
+  for (auto x : r) (void)x;
+  (void)sizeof(T);
+}
+void g(n::R &r) { f<int>(r); }
+";
+    let extra = r"
+namespace n {
+  struct It { int *p; };
+  bool operator!=(It a, It b) { return a.p != b.p; }
+  It &operator++(It &a) { ++a.p; return a; }
+  int &operator*(It a) { return *a.p; }
+  struct R { int a[2]; };
+  It begin(R &r) { return {r.a}; }
+  It end(R &r) { return {r.a + 2}; }
+}
+namespace m {
+  struct S {};
+  struct T { T(S); };
+}
+template <class T> void f(n::R &r) {
+  for (auto x : r) (void)x;
+  (void)sizeof(T);
+}
+static_assert(__is_constructible(m::T, m::S));
+void g(n::R &r) {
+  f<int>(r);
+  f<long>(r);
+  f<short>(r);
+}
+";
+    let (ast1, _) = parse_tl(base, kiln_lex::Std::Cxx20, false);
+    let (ast2, _) = parse_tl(extra, kiln_lex::Std::Cxx20, false);
+    assert_eq!(
+        ast1.written_refs.adl_set_count(),
+        ast2.written_refs.adl_set_count(),
+        "repeated instantiations of non-dependent body and type-trait checks must not intern extra ADL sets"
+    );
+    assert_eq!(ast1.token_less_selections().count(), ast2.token_less_selections().count());
+}
+
+/// WP-3706: dependent range-for iterator operators and
+/// `operator co_await` use template-definition ordinary lookup candidates
+/// (`ord_override`), not a `using namespace` added after the template.
+#[test]
+fn token_less_template_oper_uses_def_context_lookup() {
+    use kiln_ast::written_refs::{RefLookup, TokenLessRole};
+    let src = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct Ready {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+struct Task {
+  struct promise_type {
+    Task get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+namespace n {
+  struct It { int *p; };
+  bool operator!=(It a, It b) { return a.p != b.p; }
+  It &operator++(It &a) { ++a.p; return a; }
+  int &operator*(It a) { return *a.p; }
+  struct R { int a[2]; };
+  It begin(R &r) { return {r.a}; }
+  It end(R &r) { return {r.a + 2}; }
+  struct Aw {};
+  Ready operator co_await(Aw) { return {}; }
+}
+namespace before {
+  struct It { int *p; };
+  bool operator!=(It a, It b) { return a.p != b.p; }
+  It &operator++(It &a) { ++a.p; return a; }
+  int &operator*(It a) { return *a.p; }
+  struct R { int a[2]; };
+  It begin(R &r) { return {r.a}; }
+  It end(R &r) { return {r.a + 2}; }
+}
+using namespace before;
+template <class T> void rf(T &r) {
+  for (auto x : r) (void)x;
+}
+template <class T> Task cf(T x) {
+  co_await x;
+}
+using namespace n;
+void g(n::R &r, before::R &br) {
+  rf(r);
+  rf(br);
+  cf(n::Aw{});
+}
+";
+    let (ast, _) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    for role in [TokenLessRole::RangeNe, TokenLessRole::RangeInc, TokenLessRole::RangeDeref] {
+        let rows: Vec<_> = ast.token_less_selections().filter(|r| r.role == role).collect();
+        assert_eq!(rows.len(), 2, "two instantiations for {role:?}");
+        assert!(
+            rows.iter().any(|r| r.how == RefLookup::Adl && r.udir.is_none()),
+            "namespace n (using-directive after template) must be pure ADL for {role:?}: {rows:?}"
+        );
+        assert!(
+            rows.iter().any(|r| r.how == RefLookup::Both && r.udir.is_some()),
+            "namespace before (using-directive before template) must be Both + udir for {role:?}: {rows:?}"
+        );
+    }
+    let coawait_rows: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::OperatorCoAwait && r.entity.is_some())
+        .collect();
+    assert_eq!(coawait_rows.len(), 1);
+    assert_eq!(coawait_rows[0].how, RefLookup::Adl);
+    assert_eq!(coawait_rows[0].udir, None);
+}
+
+/// WP-3706: in a coroutine function template with a
+/// non-dependent return type, promise lifecycle hooks and implicit
+/// `initial_suspend`/`final_suspend` awaits are both resolved consistently per
+/// specialization, and distinct `InitAw`/`FinAw` awaiters at the same `floc`
+/// never collide.
+#[test]
+fn token_less_coroutine_template_consistency() {
+    use kiln_ast::written_refs::TokenLessRole;
+    let src = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct InitAw {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+struct FinAw {
+  bool await_ready() const noexcept { return false; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+struct Task {
+  struct promise_type {
+    Task get_return_object() { return {}; }
+    InitAw initial_suspend() noexcept { return {}; }
+    FinAw final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+template <class T> Task f0() { co_return; }
+template <class T> Task f1(T) { co_return; }
+void g() {
+  f0<int>();
+  f0<long>();
+  f1(1);
+  f1(2L);
+}
+";
+    let (ast, _) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    // 4 specializations (f0<int>, f0<long>, f1<int>, f1<long>):
+    // - 4 PromiseGetReturnObject rows (all spec.is_some())
+    // - 8 AwaitReady rows (2 per spec: InitAw + FinAw at the same floc, all spec.is_some())
+    let gro: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::PromiseGetReturnObject)
+        .collect();
+    assert_eq!(gro.len(), 4);
+    assert!(gro.iter().all(|r| r.spec.is_some()));
+    let ready: Vec<_> =
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::AwaitReady).collect();
+    assert_eq!(ready.len(), 8);
+    assert!(ready.iter().all(|r| r.spec.is_some()));
+}
+
+/// WP-3706: compiler-synthesized implicit special members
+/// (`UncheckedDerivedToBase`, `BitCast` for `__builtin_memcpy`) do not leak
+/// `BuiltinConversion` rows attributed to an unrelated caller specialization,
+/// while default member initializers instantiated from them still record under
+/// the owning class specialization.
+#[test]
+fn token_less_implicit_special_members_not_attributed_to_caller() {
+    use kiln_ast::written_refs::TokenLessRole;
+    let src = r"
+struct B { int b; };
+struct D : B { int x; };
+struct U { int a[4]; };
+struct S { S(int); };
+template <class T> struct WithDmi { T m = 1; };
+template <class T> void copy_it(T a) {
+  T b = a;
+  b = a;
+}
+template <class T> void make_dmi() {
+  WithDmi<T> w;
+  (void)w;
+}
+void g(D d, U u) {
+  copy_it(d);
+  copy_it(u);
+  make_dmi<S>();
+}
+";
+    let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    assert_eq!(
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::BuiltinConversion).count(),
+        0,
+        "implicit special member bodies must not leak BuiltinConversion rows:\n{dump}"
+    );
+    let ctors: Vec<_> =
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::ConvertingCtor).collect();
+    assert_eq!(ctors.len(), 1, "WithDmi<S> DMI ConvertingCtor must still be recorded:\n{dump}");
+    assert!(
+        dump.contains("spec=WithDmi<S>::m@"),
+        "DMI ConvertingCtor must be keyed to WithDmi<S>::m, not make_dmi<S>:\n{dump}"
+    );
+}
+
+/// WP-3706: selections inside a generic lambda nested in a
+/// function template that depend only on the outer template parameter `T` are
+/// recorded once per outer specialization (`f_lam<int>`, `f_lam<long>`) and are
+/// not duplicated per `operator()<X>` instantiation.
+#[test]
+fn token_less_generic_lambda_enclosing_spec_dedup() {
+    use kiln_ast::written_refs::TokenLessRole;
+    let src = r"
+struct S { S(int); };
+template <class T> struct Box { Box(int); };
+template <class T> struct R { int a[2]; int *begin(); int *end(); };
+template <class T> void f_lam() {
+  auto lam = [](auto x) {
+    S s = 1;
+    Box<T> b = 2;
+    R<T> r{};
+    for (auto e : r) (void)e;
+    T *p = new T;
+    delete p;
+    Box<decltype(x)> c = 3;
+    (void)x; (void)s; (void)b; (void)c;
+  };
+  lam(1);
+  lam(2L);
+}
+void g() {
+  f_lam<int>();
+  f_lam<long>();
+}
+";
+    let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    let begins: Vec<_> =
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::RangeBegin).collect();
+    assert_eq!(
+        begins.len(),
+        2,
+        "range-begin depends only on T (f_lam<int> / f_lam<long>), not operator()<X>:\n{dump}"
+    );
+    let dtors: Vec<_> =
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::Destructor).collect();
+    assert_eq!(
+        dtors.len(),
+        2,
+        "delete p depends only on T (f_lam<int> / f_lam<long>), not operator()<X>:\n{dump}"
+    );
+    let nondep_ctors: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::ConvertingCtor && r.spec.is_none())
+        .collect();
+    assert_eq!(nondep_ctors.len(), 1, "S s = 1 recorded once with spec: None:\n{dump}");
+}
+
+/// WP-3706: empty aggregate structured binding emits no
+/// spurious `TupleSize` row, and `found` is normalized to the first
+/// declaration so `Ast::token_less_naming` matches both first and later
+/// redeclarations.
+#[test]
+fn token_less_empty_struct_bind_and_found_normalization() {
+    use kiln_ast::written_refs::TokenLessRole;
+    // Empty C++26 structured binding pack on an empty aggregate: no TupleSize row.
+    let empty_src = r"
+struct Empty {};
+template <class T> void f(T e) {
+  auto [...xs] = e;
+}
+void g() { f(Empty{}); }
+";
+    let (ast, _) = parse_tl(empty_src, kiln_lex::Std::Cxx26, false);
+    assert_eq!(
+        ast.token_less_selections()
+            .filter(|r| matches!(r.role, TokenLessRole::TupleSize | TokenLessRole::Get))
+            .count(),
+        0,
+        "empty aggregate structured binding must not emit a fake TupleSize row"
+    );
+
+    // Redeclared function template `n::get`: `found` must be normalized to the
+    // first declaration, and `token_less_naming` must match both declarations.
+    let redecl_src = r"
+using size_t = decltype(sizeof 0);
+namespace std {
+template <class T> struct tuple_size;
+template <size_t I, class T> struct tuple_element;
+}
+namespace n {
+struct P { int x; };
+template <size_t I> int get(const P &);
+template <size_t I> int get(const P &p) { return p.x; }
+}
+namespace std {
+template <> struct tuple_size<n::P> { static constexpr size_t value = 1; };
+template <> struct tuple_element<0, n::P> { using type = int; };
+}
+void f(n::P p) {
+  auto [a] = p;
+  (void)a;
+}
+";
+    let (ast, _) = parse_tl(redecl_src, kiln_lex::Std::Cxx20, false);
+    let get_row =
+        ast.token_less_selections().find(|r| r.role == TokenLessRole::Get).expect("Get row");
+    let found = get_row.found.expect("get template in found");
+    assert_eq!(found, ast.first(found), "found must be normalized to first declaration");
+    let latest = ast.latest(found);
+    assert_ne!(found, latest, "test requires a redeclared function template");
+    assert_eq!(ast.token_less_naming(found).count(), 1);
+    assert_eq!(ast.token_less_naming(latest).count(), 1);
+}
+
+/// WP-3706: instantiating a template member (`W<int>::operator==`) from inside
+/// a defaulted comparison (`S::operator==`) must NOT suppress token-less rows
+/// of the nested template instantiation (instantiation depth > synth depth).
+#[test]
+fn token_less_nested_instantiation_inside_defaulted_comparison() {
+    use kiln_ast::written_refs::TokenLessRole;
+    let src = r"
+template<class T> struct W {
+    T v;
+    constexpr bool operator==(const W& o) const { long x = v; return x == o.v; }
+};
+struct S {
+    W<int> w;
+    bool operator==(const S&) const = default;
+};
+bool f(const S& a, const S& b) { return a == b; }
+";
+    let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    let convs: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::BuiltinConversion)
+        .collect();
+    assert!(
+        !convs.is_empty(),
+        "W<int>::operator=='s int -> long builtin-conversion row must not be suppressed by S's defaulted ==:\n{dump}"
+    );
+    assert!(
+        dump.contains("spec=W<int>::operator==@"),
+        "expected W<int>::operator== specialization on builtin-conversion row:\n{dump}"
+    );
+    let cmps: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::DefaultedCmpMember)
+        .collect();
+    assert_eq!(
+        cmps.len(),
+        1,
+        "S::operator== must still record its defaulted-cmp-member row:\n{dump}"
+    );
+}

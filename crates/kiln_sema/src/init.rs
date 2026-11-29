@@ -432,7 +432,15 @@ impl Sema<'_, '_> {
         if let Some(n) = param_note {
             site.sites.deleted_as = DeletedAs::Param(n);
         }
-        self.construct_class(ty, &args, style, site)
+        let res = self.construct_class(ty, &args, style, site);
+        if self.records_written_refs()
+            && style == InitStyle::CopyList
+            && let Some(c) = res
+            && !self.is_err_expr(c)
+        {
+            self.note_token_less_converting_ctor(c, c);
+        }
+        res
     }
 
     /// "initialization of non-aggregate type 'T' with a designated
@@ -1789,7 +1797,9 @@ impl Sema<'_, '_> {
     ) -> bool {
         let braced = self.braced_args.clone();
         self.enter_unevaluated();
+        let tl = self.token_less_rollback_mark();
         let (e, _) = self.capturing(|s| s.paren_aggregate_init(ty, args, at, rparen));
+        self.rollback_token_less(tl);
         self.exit_unevaluated();
         self.braced_args = braced;
         !self.is_err_expr(e)

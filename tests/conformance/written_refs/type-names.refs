@@ -89,3 +89,13 @@
 71:22-71:25  nns  'lib' -> lib@12:11 in=app::convert@69:10
 71:27-71:30  type  'Err' -> lib::Err@17:8 q=71:22 in=app::convert@69:10
 71:13-71:30  member  'operator lib::Err' -> app::Poly::operator Err@66:3 in=app::convert@69:10
+token-less  35:12  operator-new -> operator new@? how=qualified
+token-less  35:12  operator-delete -> operator delete@? how=qualified
+token-less  37:68  builtin-conversion -> (builtin) how=builtin
+token-less  38:42  builtin-conversion -> (builtin) how=builtin
+token-less  38:60  builtin-conversion -> (builtin) how=builtin
+token-less  41:3  operator-delete -> operator delete@? how=qualified
+token-less  41:3  destructor -> lib::Rec::~Rec@13:8 how=member
+token-less  47:33  builtin-conversion -> (builtin) how=builtin
+token-less  47:35  builtin-conversion -> (builtin) how=builtin
+token-less  47:41  builtin-conversion -> (builtin) how=builtin

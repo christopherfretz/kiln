@@ -103,12 +103,16 @@ impl Sema<'_, '_> {
         let loc = self.ast.exprs.get(ule).loc();
         let targs = self.ast.templates.expr_targs.get(ule).copied();
         let retry = self.builder().unresolved_lookup(name, &decls, false, None, targs, loc);
+        let tl = self.token_less_rollback_mark();
         let (r, stash) =
             self.capturing(|s| s.resolve_unresolved_call(retry, args, braced).map(|(e, _)| e));
-        let f = r.filter(|_| !self.stash_has_error(&stash)).and_then(|e| {
+        let Some(f) = r.filter(|_| !self.stash_has_error(&stash)).and_then(|e| {
             let k = self.ast.exprs.get(e).kind();
             (k == ExprKind::DeclRefExpr).then(|| self.ast.exprs.decl(e))
-        })?;
+        }) else {
+            self.rollback_token_less(tl);
+            return None;
+        };
         let msg = self
             .diag(DiagId::sema_not_found_by_two_phase_lookup, loc)
             .arg(self.decl_name_str(name))
@@ -158,7 +162,9 @@ impl Sema<'_, '_> {
                 self.add_candidate(&mut set, d, d, CandidateKind::Function, IcsOptions::NONE);
             }
         }
+        let tl = self.token_less_rollback_mark();
         let (out, stash) = self.capturing(|s| s.resolve_set(&mut set));
+        self.rollback_token_less(tl);
         self.ovl.lists.truncate(mark);
         let f = match out {
             OvlOutcome::Success(b) if !self.stash_has_error(&stash) => Some(set.cand(b).func()),

@@ -192,7 +192,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// target alignment in the Oven without `opaque_size_align`.
 /// version 202 (WP-3716) `ColdExprData::string_token_locs` for source-order
 /// token locations of concatenated `StringLiteral`s.
-pub(crate) const FORMAT_VERSION: u32 = 202;
+/// version 203 (WP-3706) `WrittenRefsSection::token_less` for token-less
+/// selections (spec/ast.md §18.15).
+pub(crate) const FORMAT_VERSION: u32 = 203;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

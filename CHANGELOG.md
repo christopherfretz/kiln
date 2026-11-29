@@ -106,6 +106,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `explicit(expr)` specifiers (keyed by the specialization). No `SpecRef` rows
   are added for non-dependent forms or SFINAE failures; rows round-trip through
   PCH snapshots and module declaration images with no format version bump.
+- Token-less compiler selections in the opt-in written-reference table
+  (`TokenLessCause`, `TokenLessRole`, `TokenLessSelection`,
+  `Ast::token_less_selections`, `Ast::token_less_for`,
+  `Ast::token_less_naming`, `Ast::token_less_adl_set`, spec/ast.md §18.15,
+  WP-3706): records calls and lookups sema makes with no written token of
+  their own — range-for (`begin`/`end`, member, ADL, or built-in array),
+  structured bindings (`tuple_size`, `tuple_element`, `get<I>` member/ADL, or
+  built-in array/aggregate), implicit conversions (converting constructors,
+  conversion functions, built-in conversions), `new`/`delete` (`operator new`,
+  `operator delete`, destructor), coroutines (`coroutine_traits`,
+  `await_transform`, `operator co_await`, `await_ready`/`suspend`/`resume`,
+  and all promise hooks), and defaulted comparisons (`operator==` and
+  `operator<=>` member/base selections, including rewritten/reversed
+  candidates). Each 40-byte row carries its typed causing node (`ExprId`,
+  `StmtId`, or `DeclId`), role, index, selected entity, template `found`,
+  lookup `how` (`member`/`adl`/`both`/`builtin`), `udir`, interned ADL
+  associated set, and per-specialization key (with SFINAE rollback and
+  non-dependent template-pattern deduplication). Zero heap overhead when
+  `written_refs` is off; appended as a sorted `token-less` section in
+  `-fkiln-dump-written-refs` and carried through PCH snapshots
+  (`FORMAT_VERSION` 203) and C++20 module declaration images
+  (`IMAGE_VERSION` 112).
 - Friend declarations' function-relevant decl-specifiers (`constexpr`,
   `consteval`, `inline`) and their token locations are now recorded on
   `FriendForm` (spec/ast.md §23.1, §23.2, §23.5, §23.6, WP-3732):
@@ -1773,6 +1795,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     entries (4,931 B live / 147,456 B reserved) on `<bits/stdc++.h>` at
     `-std=c++2c` and eliminating non-overloadable dependent operators from
     the §18.12.4.1 node-to-set join.
+- Dependent range-based `for` statements and dependent `co_await`/`co_yield`
+  expressions now unconditionally capture their definition-context ordinary
+  operator lookup sets (`OperLookups::by_stmt` for `!=`/`==`/`++`/`*` on
+  `CXXForRangeStmt`, carried through PCH snapshots and BMI declaration images
+  via `Bodies::stmt_opers`; and `OperLookups::by_expr` for `operator co_await`
+  on `DependentCoawaitExpr`, carried through PCH snapshots while coroutine
+  bodies in BMIs still fall back to replay; `[temp.dep.candidate]/1`,
+  `[stmt.ranged]`, `[expr.await]/3.3`, WP-3706): non-ADL operators declared
+  after the template definition are no longer found at instantiation
+  (matching clang 19/22 on `co_await` and `[temp.dep.candidate]/1` on
+  range-for).
 - Qualified friend class templates (`template<...> friend class N::X;`,
   member templates of classes, explicit specializations, implicit
   specializations after `template<>`, current instantiations, and targets

@@ -841,7 +841,11 @@ impl Sema<'_, '_> {
             operator_delete: op_delete.map(|d| self.ast.latest(d)),
             type_loc: tid.loc,
         };
-        self.builder().cxx_new(ty, flags, style, extra, loc, end)
+        let expr = self.builder().cxx_new(ty, flags, style, extra, loc, end);
+        if self.records_written_refs() {
+            self.note_token_less_new(expr, loc, op_new, op_delete);
+        }
+        expr
     }
 
     /// A new-expression whose allocated type or operands are dependent,
@@ -2570,7 +2574,21 @@ impl Sema<'_, '_> {
             }
         }
         let op_delete = op_delete.map(|d| self.ast.latest(d));
-        self.builder().cxx_delete(c, op_delete, flags, sized, aligned, QualType::VOID, loc)
+        let expr =
+            self.builder().cxx_delete(c, op_delete, flags, sized, aligned, QualType::VOID, loc);
+        if self.records_written_refs() {
+            let dtor = if complete
+                && !(destroying && !array && !self.has_virtual_dtor(elem))
+                && let Some(rec) = self.ast.types.as_record(elem)
+            {
+                let def = self.class_def(rec);
+                self.ast.destructor(def)
+            } else {
+                None
+            };
+            self.note_token_less_delete(expr, loc, op_delete, dtor);
+        }
+        expr
     }
 }
 

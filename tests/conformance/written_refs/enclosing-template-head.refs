@@ -38,3 +38,8 @@
 49:24-49:29  type  'Shape' -> lib::Shape@14:8 q=49:19 in=pvar@50:5
 50:10-50:11  type  'T' -> T@48:17 in=pvar@50:5
 50:5-50:9  spec-target  'pvar' -> pvar@47:24 in=pvar@50:5
+token-less  21:34  builtin-conversion -> (builtin) how=builtin
+token-less  35:34  builtin-conversion -> (builtin) how=builtin
+token-less  40:34  builtin-conversion -> (builtin) how=builtin
+token-less  45:34  builtin-conversion -> (builtin) how=builtin
+token-less  49:34  builtin-conversion -> (builtin) how=builtin

@@ -883,9 +883,10 @@ impl Substituter<'_, '_, '_> {
             if !self.sema.act_on_for_range_decl(&ds, v) {
                 return Err(SubstFail);
             }
-            let head = self
-                .sema
-                .instantiate_for_range(init, range_name, range, temps, v, d.colon, loc, depth);
+            let oper_set = self.sema.ast.templates.oper_lookups.set_of_stmt(s);
+            let head = self.sema.instantiate_for_range(
+                init, range_name, range, temps, v, d.colon, loc, depth, oper_set,
+            );
             self.remap_binding_pack(lv);
             self.sema.act_on_start_loop();
             let body = self.sub_stmt(d.body);

@@ -1098,6 +1098,7 @@ pub static ATTR_ROLES: &[AttrRoles] = {
 /// Every cold side map (`ColdMap` field) of the AST.
 pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("OperLookups", "by_expr", E, Role::Side("oper_lookup::OperLookups sets")),
+    cold("OperLookups", "by_stmt", S, Role::Side("oper_lookup::OperLookups sets")),
     cold("AnnotArena", "of_decl", D, Role::List(&Role::Annotation)),
     cold(
         "AnnotArena",

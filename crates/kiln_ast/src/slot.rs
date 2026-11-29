@@ -187,6 +187,7 @@ const COLD_MAP_NAMES: &[&str] = &[
     "offsetof_layout",
     "offsetof_pattern",
     "oper_lookup",
+    "oper_lookup_stmt",
     "overrides",
     "pack_index_origin",
     "pack_index_written",
