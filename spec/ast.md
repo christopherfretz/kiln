@@ -1027,6 +1027,58 @@ struct ExprNode {        // 20 bytes
   (WP-2478).
 - **No parent links.** `ParentMap::build(&Ast, root: StmtId)` builds one on
   demand (diagnostics needing context, `-Wparentheses`-style checks).
+- **Arena reachability (WP-3771).** `ExprArena` is append-only and
+  write-once (§1.2, §2.4), so `ExprId`s stay valid across the TU. Sema
+  avoids building discarded conversion nodes on the normal semantic path
+  (`Sema::comparison`, `Sema::additive`, `Sema::arith_conditional`,
+  `Sema::act_on_cast`, and C-mode `Sema::call_uses_adl` reuse already-decayed
+  operands or skip speculative decays; `Sema::expansion_size` and
+  `Sema::expansion_runtime_size` count iterating expansion ranges via
+  `Oven::prepare_int_eval` / `Oven::evaluate_prepared_int` without allocating
+  unattached index literals for integer difference types). However, the arena
+  is **not** guaranteed to
+  hold only root-reachable nodes; unreachable `ExprId`s may remain from:
+  1. **Overload resolution and ADL carriers** (`UnresolvedLookupExpr`,
+     overloaded `MemberExpr` with `member_overload`, and `MemberExpr`
+     rebuilt by `bind_object_argument` when cv-qualification or
+     derived-to-base conversion wraps the object), built while parsing the
+     callee before call arguments are known and replaced by the resolved
+     reference on non-dependent calls (kept on dependent calls).
+  2. **Concept satisfaction, SFINAE, and type-trait probes**
+     (`ConceptSpecializationExpr`, `RequiresExpr`,
+     `SubstNonTypeTemplateParmExpr`, `OpaqueValueExpr`, `CXXConstructExpr`,
+     `BinaryOperator`, and their subtrees), built to check satisfaction or
+     well-formedness (`__is_constructible`, `__is_invocable`, etc.) and
+     discarded while keeping the boolean result.
+  3. **Evaluation-only conversions and checks** (non-type template argument
+     conversions whose evaluated `ConstValue` is kept in `TemplateArg::Value`,
+     P2741 `static_assert` message `.size()`/`.data()` check expressions,
+     expansion-statement counting probes — `b != e` and `b + __idx != e` with
+     their contextual bool conversions in `count_iterating_range`, non-integer
+     difference-type counting literals, and `expansion_more`'s per-element
+     `!=` probes in `expansion_count_elements` — and attribute argument
+     expressions whose evaluated value is stored on the `AttrNode`).
+  4. **Folded `NoOp` casts and error recovery** (replacing an inner
+     `ImplicitCastExpr <NoOp>` with a combined one under write-once
+     immutability, and discarded operands of `RecoveryExpr`).
+
+  Tooling clients must therefore walk from AST roots (e.g.
+  `kiln_ast::dump::written_exprs`, `TypeContext::written_exprs`,
+  `Ast::reachable_exprs`) rather than scanning `1..=ast.exprs.len()` raw.
+  `Ast::reachable_exprs(&self)` / `Ast::unreachable_exprs(&self)`
+  (`crates/kiln_ast/src/reach.rs`) provide the comprehensive root walk for
+  validation. Tests: `crates/kiln_parse/tests/orphan_exprs.rs`
+  (`repro_constexpr_unsigned_gt_zero`, `repro_non_constexpr_binary_lvalues`,
+  `repro_ordinary_call_callee_no_orphan_casts`,
+  `c_mode_ordinary_call_has_zero_orphans`, `binary_arithmetic_mixed_signedness`,
+  `comparisons_scalar_and_pointer`, `compound_assignments`,
+  `conditional_operator_mixed_types`, `c_style_and_const_casts`,
+  `cast_builtin_alias_fn_is_rejected`,
+  `constexpr_var_reads_and_default_args`, `pointer_arithmetic`,
+  `expansion_counting_leaves_no_orphan_literals`,
+  `expansion_counting_probes_are_constant_and_recorded`,
+  `expansion_non_integer_diff_types`,
+  `conformance_corpus_orphan_sweep`).
 
 ### 5.2 Value categories ([basic.lval])
 `ty` is the type of the expression after [expr.type] adjustment (never a

@@ -1674,6 +1674,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Eliminated discarded conversion and compile-time counting expression nodes
+  that were left unreachable in `Ast::exprs` (spec/ast.md §5.1, WP-3771,
+  requested by a tooling client): `Sema::comparison`, `Sema::additive`, and
+  `Sema::arith_conditional` now pass their already-decayed operands to
+  `conv::usual_arithmetic_conversions_decayed` instead of re-decaying the
+  original operands; `Sema::act_on_cast` skips speculative `conv::decay` in
+  its `const_cast` check when the target is not a similar pointer or
+  data-member pointer; `Sema::call_uses_adl` returns `false` in C mode; and
+  `Sema::expansion_size` / `Sema::expansion_runtime_size` count iterating
+  expansion ranges with `<= 128`-bit integer difference types via
+  `Oven::prepare_int_eval` / `Oven::evaluate_prepared_int` inside a
+  constant-evaluated context instead of allocating unattached
+  `IntegerLiteral` nodes per step (keeping the literal path for non-integer
+  and wide `_BitInt` difference types so list-init narrowing rules and wide
+  values are preserved). Added `Ast::reachable_exprs` / `Ast::unreachable_exprs`
+  (`kiln_ast::reach`) and documented the arena reachability contract in
+  `spec/ast.md` §5.1. PCH `FORMAT_VERSION` (204) and BMI `IMAGE_VERSION`
+  (113) are unchanged.
 - Unqualified friend class templates conflicting with a using-declaration
   target in the innermost enclosing namespace (`using M::X; struct S {
   template<class U> friend struct X; };`, `[temp.friend]/1`,

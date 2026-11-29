@@ -838,6 +838,62 @@ impl Oven {
         idx
     }
 
+    /// Compiles `cond` with local scalar variable `var` initialized from
+    /// parameter register 0 (supplied in `regs[fb]` by [`Oven::eval_with_int`]).
+    /// Not cached.
+    pub(crate) fn compile_with_int(
+        &mut self,
+        b: &mut dyn SemaBridge,
+        cond: ExprId,
+        var: DeclId,
+    ) -> u32 {
+        let idx = self.funcs.len() as u32;
+        self.funcs.push(Func {
+            decl: None,
+            entry: UNCOMPILED,
+            state: FState::Stub,
+            nregs: 0,
+            ret: RetKind::Void,
+            params: Vec::new(),
+            memo: false,
+            this_reg: None,
+            this_ty: None,
+            base_obj: false,
+            structor: false,
+            light: false,
+            code_end: 0,
+            inline: false,
+        });
+        let mut c = Compiler::new(self, b);
+        let entry = c.here();
+        let p = c.reg();
+        let q = c.b.ast().decls.get(var).ty().unwrap_or(QualType::INT);
+        let vty = c.ty(q);
+        debug_assert!(
+            c.o.types.size(vty) <= 16,
+            "compile_with_int requires a scalar integer type <= 128 bits"
+        );
+        let m = c.reg();
+        let out = c.reg();
+        c.open_scope(&[], true);
+        c.alloc_var(m, vty, var, false);
+        c.emit(Op::InitStore, 0, &[m, p, vty.0]);
+        c.end_local_init(var, m, vty);
+        c.locals.insert(var, Local::Mem(m));
+        let ty = c.ety(cond);
+        c.rv_into(cond, out);
+        c.close_scope();
+        c.emit(Op::Ret, 1, &[out]);
+        let nregs = c.end_unit();
+        let f = &mut self.funcs[idx as usize];
+        f.entry = entry;
+        f.state = FState::Ready;
+        f.nregs = nregs;
+        f.ret = RetKind::Scalar(ty);
+        f.code_end = self.code.len() as u32;
+        idx
+    }
+
     /// The function of a potential-constant frame job (`frame.rs`,
     /// WP-1150): register 0 its result, registers 1 to `decls.len()` the
     /// addresses of the objects of `decls` (each variable designates its

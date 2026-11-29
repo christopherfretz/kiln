@@ -42,6 +42,7 @@ pub mod multiversion;
 pub mod names;
 mod neon_builtins;
 pub mod oper_lookup;
+pub mod reach;
 pub mod redecl;
 pub mod reflect;
 pub mod roles;
