@@ -10,6 +10,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Friend declarations' function-relevant decl-specifiers (`constexpr`,
+  `consteval`, `inline`) and their token locations are now recorded on
+  `FriendForm` (spec/ast.md §23.1, §23.2, §23.5, §23.6, WP-3732):
+  `FriendForm::specs: FriendDeclSpecBits` fits in one padding byte so
+  `size_of::<FriendForm>()` stays 40 bytes, and token locations live in
+  `ColdDeclData::friend_spec_locs` (`FriendDeclSpecLocs`, allocated only when
+  `specs` is non-empty). Unqualified friend functions and function templates
+  with `constexpr`/`consteval`/`inline` now also get a `FriendForm` row;
+  `FriendFormView` exposes `decl_specs()`, `constexpr_kind()`,
+  `is_constexpr()`, `is_consteval()`, `is_inline()`, `spec_locs()`,
+  `constexpr_loc()`, `consteval_loc()`, and `inline_loc()`, and
+  `-fkiln-dump-friend-forms` prints `constexpr@<loc>`, `consteval@<loc>`, and
+  `inline@<loc>`. Carried through template instantiation, PCH snapshots
+  (`FORMAT_VERSION` 196), and module declaration images (`IMAGE_VERSION` 108).
 - Inclusion directives in skipped conditional groups in the preprocessing
   record (`PpRecord::skipped_inclusions()`, `SkippedIncIx`,
   `SkippedInclusion`, `SkippedIncOperandKind`, spec/pp.md "Preprocessing
@@ -20,7 +34,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   conditional (`CondIx`), and include context (`parent()` / `inclusion_of`).
   Live `incs()` and recording-off scanning are unchanged (zero allocation and
   one branch when off). Dumped by `-fkiln-dump-pp-record` as `skipped-inc`
-  lines and carried by recording PCH snapshots (`FORMAT_VERSION` 196).
+  lines and carried by recording PCH snapshots (`FORMAT_VERSION` 197).
 - Written extents of clauses (`kiln_ast::clause_extents::ClauseExtents`,
   `kiln_parse::clause_extent::ClauseExtents`, `ParseOptions::clause_extents`,
   `FrontEndOptions::clause_extents`, `-fkiln-clause-extents`, spec/ast.md §27,
@@ -1520,6 +1534,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   longer skipped when later reached as an associated class in its own right or
   as a base of another associated class, making ADL and written-reference
   `adl-ns=` / `adl-cls=` provenance independent of argument order.
+- `[dcl.constexpr]/1` mismatches on dependent special-member friends,
+  special-member template friends, and non-dependent / dependent friend
+  function template specializations are now diagnosed where the friend
+  resolves (at the declaration for non-dependent friends, and at instantiation
+  for dependent ones via `FriendForm::specs`), using clang's
+  `sema_constexpr_redecl_mismatch` wording (spec/sema-class.md §2.4, WP-3732).
+  `constinit` on functions and friend functions is now also diagnosed with
+  clang's `"constinit can only be used in variable declarations"`
+  (`sema_constinit_non_var`).
 - Written extents (`WrittenExtents::get`, `ExprExtents::written_extent`) of
   instantiated expressions in template specializations now inherit the pattern
   node's side-table `end_loc` and `templates.expr_begin` across substitution

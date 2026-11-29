@@ -3,7 +3,9 @@
 //! matching it reads back from them.
 
 use kiln_ast::decl::{DeclKind, FriendTarget};
-use kiln_ast::friend_form::{FriendForm, FriendFormFlags, FriendFormKind};
+use kiln_ast::friend_form::{
+    FriendDeclSpecBits, FriendDeclSpecLocs, FriendForm, FriendFormFlags, FriendFormKind,
+};
 use kiln_ast::ids::{ListId, TemplateParamListId};
 use kiln_ast::names::DeclName;
 use kiln_ast::types::{Nns, TypeFlags};
@@ -11,19 +13,51 @@ use kiln_ast::{DeclId, NnsId, QualType};
 use kiln_source::Loc;
 
 use crate::Sema;
-use crate::declspec::Declarator;
+use crate::declspec::{DeclSpec, Declarator};
+
+/// Function-relevant decl-specifiers written on a friend declaration and their
+/// token locations (spec/ast.md §23.2; WP-3732).
+pub(crate) fn friend_decl_specs(ds: &DeclSpec) -> (FriendDeclSpecBits, FriendDeclSpecLocs) {
+    let mut bits = FriendDeclSpecBits::NONE;
+    let mut locs = FriendDeclSpecLocs::NONE;
+    if let Some(l) = ds.constexpr {
+        bits |= FriendDeclSpecBits::CONSTEXPR;
+        locs.constexpr_loc = l;
+    }
+    if let Some(l) = ds.consteval {
+        bits |= FriendDeclSpecBits::CONSTEVAL;
+        locs.consteval_loc = l;
+    }
+    if let Some(l) = ds.inline {
+        bits |= FriendDeclSpecBits::INLINE;
+        locs.inline_loc = l;
+    }
+    (bits, locs)
+}
 
 impl Sema<'_, '_> {
-    /// The row of a friend of kind `kind` written with declarator `d`
-    /// naming `name`: its qualifier as written, its template-id's
-    /// arguments as written and its trailing requires-clause.
+    /// `[dcl.constinit]/1`: `constinit` is ill-formed on functions and friend
+    /// functions (clang `err_constinit_non_variable`; WP-3732).
+    pub(crate) fn check_friend_constinit(&mut self, ds: &DeclSpec) {
+        if let Some(l) = ds.constinit {
+            self.error(kiln_diag::DiagId::sema_constinit_non_var, l);
+        }
+    }
+
+    /// The row of a friend of kind `kind` written with decl-specifiers `ds`
+    /// and declarator `d` naming `name`: its decl-specifiers, qualifier as
+    /// written, template-id's arguments as written and trailing
+    /// requires-clause, plus the token locations for any recorded specifiers.
     pub(crate) fn friend_form_of(
         &mut self,
         kind: FriendFormKind,
+        ds: &DeclSpec,
         d: &Declarator,
         name: DeclName,
-    ) -> FriendForm {
+    ) -> (FriendForm, FriendDeclSpecLocs) {
         let mut r = FriendForm::new(kind, name, d.name_loc());
+        let (specs, spec_locs) = friend_decl_specs(ds);
+        r.specs = specs;
         if let Some(n) = d.qualifier_nns {
             r.qualifier = Some(n);
             r.qualifier_loc = if d.id_qual.is_valid() { d.id_qual } else { d.loc };
@@ -38,7 +72,7 @@ impl Sema<'_, '_> {
             r.args = Some(self.ast.types.arg_list(&sid.args));
         }
         r.requires = d.trailing_requires;
-        r
+        (r, spec_locs)
     }
 
     /// Whether nested-name-specifier `n` begins with `::`.
@@ -71,12 +105,18 @@ impl Sema<'_, '_> {
         self.ast.lists.push(heads)
     }
 
-    /// Records `row` for `FriendDecl` `fd` (spec/ast.md §23.1): the
-    /// friend's `-Wunsupported-friend` flag is added. A friend an
-    /// instantiation declares in a class that is not a pattern gets one
-    /// only while it is still matched per specialization (a fully
-    /// instantiated friend's target is the entity).
-    pub(crate) fn record_friend_form(&mut self, fd: DeclId, mut row: FriendForm) {
+    /// Records `row` (and its specifier token locations when `row.specs` is
+    /// non-empty) for `FriendDecl` `fd` (spec/ast.md §23.1): the friend's
+    /// `-Wunsupported-friend` flag is added. A friend an instantiation
+    /// declares in a class that is not a pattern gets one only while it is
+    /// still matched per specialization (a fully instantiated friend's target
+    /// is the entity).
+    pub(crate) fn record_friend_form(
+        &mut self,
+        fd: DeclId,
+        mut row: FriendForm,
+        spec_locs: FriendDeclSpecLocs,
+    ) {
         if std::mem::take(&mut self.pending_unsupported_friend) {
             row.flags |= FriendFormFlags::UNSUPPORTED;
         }
@@ -88,12 +128,15 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let _ = self.ast.decls.set_friend_form(fd, row);
+        if self.ast.decls.set_friend_form(fd, row).is_ok() && !row.specs.is_empty() {
+            let _ = self.ast.decls.set_friend_spec_locs(fd, spec_locs);
+        }
     }
 
-    /// A copy of the row of pattern friend `pattern` for its instantiation
-    /// `fd`, which is still matched per specialization, with the
-    /// substituted qualifier `nns` (spec/ast.md §23.1).
+    /// A copy of the row (and specifier locations, if any) of pattern friend
+    /// `pattern` for its instantiation `fd`, which is still matched per
+    /// specialization, with the substituted qualifier `nns` (spec/ast.md
+    /// §23.1).
     pub(crate) fn record_instantiated_friend_form(
         &mut self,
         pattern: DeclId,
@@ -105,7 +148,19 @@ impl Sema<'_, '_> {
             row.qualifier = nns;
         }
         row.flags |= FriendFormFlags::DEPENDENT;
-        let _ = self.ast.decls.set_friend_form(fd, row);
+        if self.ast.decls.set_friend_form(fd, row).is_ok()
+            && !row.specs.is_empty()
+            && let Some(locs) = self.ast.decls.friend_spec_locs(pattern)
+        {
+            let _ = self.ast.decls.set_friend_spec_locs(fd, locs);
+        }
+    }
+
+    /// The specifier token locations of the pattern `FriendDecl` owning
+    /// qualified friend function `f` (`Sema::friend_fn_decls`), if any.
+    pub(crate) fn friend_form_spec_locs(&self, f: DeclId) -> Option<FriendDeclSpecLocs> {
+        let fd = *self.friend_fn_decls.get(&f)?;
+        self.ast.decls.friend_spec_locs(fd)
     }
 
     /// The candidate a qualified friend function matched per
