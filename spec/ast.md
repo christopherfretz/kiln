@@ -1894,7 +1894,12 @@ unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
   whose operands can instantiate to a class or enumeration type — e.g.
   `T * != T *`, `T * += int`, or a fold over `int`/`bool` — can never
   trigger `[over.match.oper]/1` and records nothing either, matching
-  §18.13.6, WP-3717). A dependent expression that a
+  §18.13.6, WP-3717; likewise every `&&` and `||` on a constraint's
+  normalization spine — top-level and parenthesized requires-clauses to
+  any nesting depth, concept definitions, nested requirements, and
+  substituted/instantiated constraints — is built via
+  `act_on_constraint_binary` and records nothing, §18.12.4.1, WP-3775).
+  A dependent expression that a
   substitution rebuilds, still dependent (a generic lambda's body),
   shares the set of its pattern.
 - Query `Ast::dependent_oper_candidates(e) -> Option<&[OperCandidate]>`;
@@ -1909,7 +1914,8 @@ unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
   first intern after a read (§17). Memory rows `templ.oper_lookup`,
   `templ.oper_sets`, `templ.oper_cands`, `templ.oper_index`.
 
-Tests: `crates/kiln_parse/tests/sema_facts.rs`
+Tests: `crates/kiln_parse/tests/sema_facts.rs`,
+`crates/kiln_parse/tests/constraint_spine_lookups.rs`
 (`dependent_operator_definition_set`, `fold_operator_definition_set`),
 `oper_lookup.rs` unit tests,
 `tests/conformance/module.interface/image-oper-lookup-run.cpp`.
@@ -5235,6 +5241,38 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   still-dependent node rebuilt inside an instantiation (such as a
   generic lambda's body) becomes a further pattern node of the same
   entry (§18.9.4) and obeys the invariant.
+- **Constraint normalization spine (`&&` / `||`, WP-3775).** Every `&&`
+  and `||` on a constraint's normalization spine ([temp.constr.normal]/1:
+  the normal form of `(E)` is that of `E`, of `E1 || E2` a disjunction,
+  of `E1 && E2` a conjunction) is a constraint combinator ([temp.constr.op]/1),
+  never an overloadable operator, and records neither
+  `dependent_oper_candidates` nor an `operator` written-reference entry.
+  This covers requires-clauses at top level and inside parenthesized
+  sub-expressions to any nesting depth (template-head, trailing, and
+  lambda requires-clauses, e.g. `requires (A<T> && B<T>) || C<T>`,
+  `requires ((A<T>)) && (B<T> || C<T>)`), concept definitions
+  (`concept C = A<T> && B<T>;`, `concept E = (Pred<T>::value && B<T>) || Pred<T>::other;`),
+  nested requirements (`requires { requires Pred<T>::value && B<T>; }`),
+  and constraints rebuilt by substitution or instantiation (friend heads,
+  CTAD guides, nested requirements, PCH snapshots, and module declaration
+  images), while keeping the clang-identical `BinaryOperator` / `ParenExpr`
+  AST shape.
+  Operators inside an atomic constraint — under `!` (`requires (!(A<T> && B<T>))`),
+  inside a function-call argument, a cast (`bool(a && b)`, `(bool)(a && b)`,
+  `static_cast<bool>(a && b)`), a requires-expression's simple or compound
+  requirement (`requires { a && b; }`), a template argument (`Box<(a && b)>::v`),
+  a comparison/conditional/comma operand (`(a && b) == true`, `(a && b ? true : false)`,
+  `(a && b, true)`), or any expression outside a constraint — are not on
+  the spine and keep their candidate sets and `operator` entries.
+  Fold-expressions over `&&` / `||` in constraints (`(E && ...)`, `(E || ...)`,
+  [temp.constr.fold]) are likewise not treated as spine operators: before
+  C++26 kiln normalizes them as atomic constraints (`normal.rs`), and in
+  all language modes satisfaction (`sat.rs`) expands `CXXFoldExpr` via
+  `Substituter::fold` / `act_on_binary` using `oper_rebuild_set` and
+  `note_written_spec_fold`, so a fold with an overloadable operand (such as
+  `(Pred<Ts>::value && ...)`) keeps its candidate set and `operator` entry
+  (while a fold over `bool` concept-ids such as `(A<Ts> && ...)` already
+  records neither because `bool` cannot overload).
 - **Dependent `co_await` (reverse direction).** `PatternNode::Oper(e, 0)`
   of a `DependentCoawaitExpr` has an `ADL` found set from the
   definition's unqualified lookup of `operator co_await` (§18.12.2),
@@ -5242,7 +5280,11 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   `dependent_oper_candidates`.
 
 The invariant is tested over the written-reference corpus and the §18.8
-directories (`pattern_nodes_join_definition_sets`).
+directories (`pattern_nodes_join_definition_sets`), and the full
+constraint-spine rule by `constraint_spine_lookups.rs`,
+`found-constraint-spine.cpp`, and
+`constraint_spine_round_trip_through_{pch,module_image}` in
+`written_refs_carry.rs`.
 
 #### 18.12.5 The dump
 
@@ -5305,13 +5347,19 @@ per-candidate using-directives of §18.9.1 into the elements.
 `crates/kiln_ast/src/written_refs.rs` (`found_sets_are_interned`,
 `found_rows_follow_their_entries`, `off_records_no_found_set`: the entry
 still 28 bytes, interning, a popped row, truncation, off),
-`written_refs_carry.rs` (`found_sets_round_trip_and_are_validated`),
+`written_refs_carry.rs` (`found_sets_round_trip_and_are_validated`,
+`constraint_spine_round_trip_through_pch`,
+`constraint_spine_round_trip_through_module_image`),
 `crates/kiln_sema/src/bmi_image/refs.rs` (the sets and rows round trip
 and are validated), `crates/kiln_parse/tests/written_refs.rs`
 (`rename_by_found_set`: all subjects, none, mixed;
 `qualified_dependent_call_forms`: AST kind, ADL bit, `expr_nns`/qualifier,
 entry state, closed found sets, using-shadows, and `SpecRef` rows across
 qualified dependent call shapes, WP-3719),
+`crates/kiln_parse/tests/constraint_spine_lookups.rs`
+(`spine_operators_record_nothing_and_non_spine_keep_lookups`,
+`overloaded_logical_op_in_atomic_vs_spine`: full constraint-spine vs
+atomic-constraint operator lookup and written-ref contract, WP-3775),
 `crates/kiln_parse/tests/written_refs_accounting.rs`
 (`spec_rows_agree_with_definition_sets`: §18.12.4 over the corpus and
 the §18.8 directories; `pattern_nodes_join_definition_sets`: §18.12.4.1
@@ -5331,7 +5379,8 @@ does (`this-member-dependent-base`, WP-3450), function template-ids
 and an assumed template name (`found-template-id`), an
 operator-function-id call and an operator expression
 (`found-operator`), the node-to-set join regression cases
-(`found-node-join`, WP-3717), and the carriage goldens through a PCH and as text
+(`found-node-join`, WP-3717), the constraint normalization spine vs
+atomic-constraint cases (`found-constraint-spine`, WP-3775), and the carriage goldens through a PCH and as text
 (`found-pch`, `found-pch-include`) and through a module image and
 replayed (`found-module-image`, `found-module-replay`). The goldens of
 the earlier stages with dependent entries gain their `def=` lines.

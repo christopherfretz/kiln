@@ -1717,6 +1717,27 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`Lexer::skip_phase2_scan`) so dumping 20,000-term `+` and `=` chains drops
   from 3.00 s / 20.82 s to 0.06 s / 0.06 s in release builds with identical
   output.
+- Constraint normalization spine operators (`&&` / `||` in parenthesized
+  sub-expressions of requires-clauses to any nesting depth — including lambda
+  template heads followed by `(` or `->`, concept definitions, nested
+  requirements, and substituted/instantiated constraints;
+  `[temp.constr.normal]/1`, `[temp.constr.op]/1`, spec/ast.md §8.5 and
+  §18.12.4.1, WP-3775, requested by a tooling client) now go through
+  `Sema::act_on_constraint_binary` (which validates non-dependent operands
+  with `check_constraint_expression` before `builtin_binary`, never performs
+  operator overload resolution or records `dependent_oper_candidates` or
+  `operator` written-reference entries) while keeping the clang-identical
+  `BinaryOperator` / `ParenExpr` AST shape (`parse_constraint_expr` /
+  `paren_body_is_constraint_spine` / `parse_constraint_paren_rest`,
+  `Substituter::constraint_expr` in `friend_head`, `ctad_guide_requires`,
+  and `Requirement::Nested`). Operators inside atomic constraints (under
+  `!`, call arguments, casts, requires-expression simple/compound
+  requirements, template arguments, comparison/ternary/comma operands) and
+  fold-expressions over overloadable operands keep their candidate sets and
+  `operator` entries. No PCH `FORMAT_VERSION` (204) or BMI `IMAGE_VERSION`
+  (113) bump; verified by `constraint_spine_lookups.rs`,
+  `found-constraint-spine.cpp`, and PCH/BMI round-trip tests in
+  `written_refs_carry.rs`.
 - `[temp.friend]/5` member friend class templates (`template<class T>
   template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
   `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,

@@ -4165,10 +4165,10 @@ impl Sema<'_, '_> {
         self.binary_operator(op, l, r, None, loc)
     }
 
-    /// A constraint conjunction (`&&`) or disjunction (`||`) in a
-    /// requires-clause ([temp.constr.op]/1): never performs operator
-    /// overload resolution or records definition-context operator lookup
-    /// candidates.
+    /// A constraint conjunction (`&&`) or disjunction (`||`) on a
+    /// constraint's normalization spine ([temp.constr.op]/1,
+    /// [temp.constr.normal]/1): never performs operator overload resolution
+    /// or records definition-context operator lookup candidates.
     pub fn act_on_constraint_binary(
         &mut self,
         op: BinaryOp,
@@ -4182,7 +4182,10 @@ impl Sema<'_, '_> {
         if self.expr_is_type_dependent(l) || self.expr_is_type_dependent(r) {
             return self.builder().dependent_binary(op, l, r, loc);
         }
-        self.binary_operator(op, l, r, None, loc)
+        if !self.check_constraint_expression(l) || !self.check_constraint_expression(r) {
+            return self.recover_err(&[l, r], loc);
+        }
+        self.builtin_binary(op, l, r, loc)
     }
 
     /// A binary operator on non-dependent operands: an overloaded

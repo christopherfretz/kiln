@@ -1283,3 +1283,217 @@ void use_in_imp() {\n\
         tl_lines(&via_img.stdout).join("\n")
     );
 }
+
+/// spec/ast.md §18.12.4.1 (WP-3775): constraint normalization spine operators
+/// (concept definitions, parenthesized requires-clauses, nested requirements,
+/// and substituted friend/CTAD constraints) record no operator written-ref
+/// entries across a PCH snapshot round-trip, while non-spine atomic-constraint
+/// operators keep their entries and `def=1+adl` found sets.
+#[test]
+fn constraint_spine_round_trip_through_pch() {
+    let dir = scratch("constr-spine-pch");
+    let hdr = "\
+template <class T> struct Pred {
+  static constexpr bool value = true;
+  static constexpr bool other = true;
+};
+struct OpTag {};
+bool operator&&(OpTag, OpTag);
+bool operator||(OpTag, OpTag);
+template <class T> concept B = true;
+template <class T> concept D = Pred<T>::value && B<T>;
+template <class T> concept E = (Pred<T>::value && B<T>) || Pred<T>::other;
+template <class T> requires (Pred<T>::value && B<T>) || D<T> void f_dep() {}
+template <class T> requires ((Pred<T>::value)) && (B<T> || Pred<T>::other) void g_dep() {}
+template <class T> struct FriendOuter {
+  template <class U> requires (Pred<T>::value && Pred<U>::value)
+  friend struct FriendHelper;
+};
+template <class T> struct CtadBox {
+  template <class U>
+    requires (Pred<T>::value && Pred<U>::value)
+  CtadBox(T, U)
+    requires (Pred<T>::other || Pred<U>::other) {}
+};
+template <class T> struct NestedReqOuter {
+  template <class U> static constexpr bool check() {
+    return requires { requires (Pred<T>::value && Pred<U>::value); };
+  }
+};
+template <class T> requires (!(Pred<T>::value && Pred<T>::other)) void ns_not() {}
+template <class T> requires ((Pred<T>::value && Pred<T>::other) == true) void ns_eq() {}
+";
+    let body = "\
+int run() {
+  f_dep<int>();
+  g_dep<int>();
+  ns_eq<int>();
+  FriendOuter<int> fo;
+  (void)fo;
+  CtadBox cb(1, 2L);
+  (void)cb;
+  return (E<int> && NestedReqOuter<int>::check<long>()) ? 0 : 1;
+}
+";
+    std::fs::write(dir.join("h.h"), hdr).unwrap();
+    std::fs::write(dir.join("u.cpp"), body).unwrap();
+    let pch = kiln(
+        &dir,
+        &["-std=c++23", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++23",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++23",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH dump parity");
+    // Only the two non-spine lines (28 and 29 in h.h) may have operator '&&'/'||' entries.
+    let op_lines: Vec<&str> = via_pch
+        .stdout
+        .lines()
+        .filter(|l| l.contains("  operator  '&&'") || l.contains("  operator  '||'"))
+        .collect();
+    assert!(!op_lines.is_empty(), "expected non-spine operator entries in:\n{}", via_pch.stdout);
+    for l in &op_lines {
+        assert!(
+            l.starts_with("h.h:28:") || l.starts_with("h.h:29:"),
+            "unexpected spine operator entry through PCH: {l}"
+        );
+    }
+    assert!(
+        op_lines.iter().any(|l| l.starts_with("h.h:28:") && l.contains("def=1+adl")),
+        "missing ns_not operator entry in {op_lines:?}"
+    );
+    assert!(
+        op_lines.iter().any(|l| l.starts_with("h.h:29:") && l.contains("def=1+adl")),
+        "missing ns_eq operator entry in {op_lines:?}"
+    );
+}
+
+/// spec/ast.md §18.12.4.1 (WP-3775): constraint normalization spine operators
+/// record no operator written-ref entries across a module declaration image
+/// (`-fkiln-bmi-image`) round-trip and importer instantiations, while non-spine
+/// atomic-constraint operators keep their entries and `def=1+adl` found sets.
+#[test]
+fn constraint_spine_round_trip_through_module_image() {
+    let dir = scratch("constr-spine-bmi");
+    let mod_src = "\
+export module csm;
+export template <class T> struct Pred {
+  static constexpr bool value = true;
+  static constexpr bool other = true;
+};
+export struct OpTag {};
+export bool operator&&(OpTag, OpTag);
+export bool operator||(OpTag, OpTag);
+export template <class T> concept B = true;
+export template <class T> concept D = Pred<T>::value && B<T>;
+export template <class T> concept E = (Pred<T>::value && B<T>) || Pred<T>::other;
+export template <class T> requires (Pred<T>::value && B<T>) || D<T> void f_dep() {}
+export template <class T> requires ((Pred<T>::value)) && (B<T> || Pred<T>::other) void g_dep() {}
+export template <class T> struct FriendOuter {
+  template <class U> requires (Pred<T>::value && Pred<U>::value)
+  friend struct FriendHelper;
+};
+export template <class T> struct CtadBox {
+  template <class U>
+    requires (Pred<T>::value && Pred<U>::value)
+  CtadBox(T, U)
+    requires (Pred<T>::other || Pred<U>::other) {}
+};
+export template <class T> struct NestedReqOuter {
+  template <class U> static constexpr bool check() {
+    return requires { requires (Pred<T>::value && Pred<U>::value); };
+  }
+};
+export template <class T> requires (!(Pred<T>::value && Pred<T>::other)) void ns_not() {}
+export template <class T> requires ((Pred<T>::value && Pred<T>::other) == true) void ns_eq() {}
+";
+    let imp_src = "\
+import csm;
+int run() {
+  f_dep<int>();
+  g_dep<int>();
+  ns_eq<int>();
+  FriendOuter<int> fo;
+  (void)fo;
+  CtadBox cb(1, 2L);
+  (void)cb;
+  return (E<int> && NestedReqOuter<int>::check<long>()) ? 0 : 1;
+}
+";
+    std::fs::write(dir.join("csm.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++23",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "csm.cppm",
+            "-o",
+            "csm.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let used = kiln(
+        &dir,
+        &[
+            "-std=c++23",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=csm=csm.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(used.code, 0, "{}", used.stderr);
+    assert!(used.stderr.contains("imported 'csm' from its declaration image"), "{}", used.stderr);
+    // Only the two non-spine lines (29 and 30 in csm.cppm) may have operator '&&'/'||' entries.
+    let op_lines: Vec<&str> = used
+        .stdout
+        .lines()
+        .filter(|l| l.contains("  operator  '&&'") || l.contains("  operator  '||'"))
+        .collect();
+    assert!(!op_lines.is_empty(), "expected non-spine operator entries in:\n{}", used.stdout);
+    for l in &op_lines {
+        assert!(
+            l.starts_with("csm.cppm:29:") || l.starts_with("csm.cppm:30:"),
+            "unexpected spine operator entry through BMI image: {l}"
+        );
+    }
+    assert!(
+        op_lines.iter().any(|l| l.starts_with("csm.cppm:29:") && l.contains("def=1+adl")),
+        "missing ns_not operator entry in {op_lines:?}"
+    );
+    assert!(
+        op_lines.iter().any(|l| l.starts_with("csm.cppm:30:") && l.contains("def=1+adl")),
+        "missing ns_eq operator entry in {op_lines:?}"
+    );
+}

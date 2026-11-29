@@ -465,7 +465,7 @@ impl Substituter<'_, '_, '_> {
             }
             Requirement::Nested(e) => {
                 let loc = self.sema.begin_loc(e);
-                let Some(x) = self.req_subst(body, e, loc) else {
+                let Some(x) = self.req_subst_constraint(body, e, loc) else {
                     // A substitution failure in a nested requirement's
                     // constraint makes it unsatisfied, unless its atoms
                     // checked one by one are satisfied (an argument no
@@ -514,6 +514,15 @@ impl Substituter<'_, '_, '_> {
     /// Substitutes `e` in a SFINAE context.
     fn req_subst(&mut self, body: DeclId, e: ExprId, loc: Loc) -> Option<ExprId> {
         match self.sfinae(body, loc, |s| s.expr(e).ok()) {
+            Some((Some(x), Ok(()))) => Some(x),
+            _ => None,
+        }
+    }
+
+    /// Substitutes a nested-requirement constraint-expression `e` along its
+    /// normalization spine ([temp.constr.normal]/1) in a SFINAE context.
+    fn req_subst_constraint(&mut self, body: DeclId, e: ExprId, loc: Loc) -> Option<ExprId> {
+        match self.sfinae(body, loc, |s| s.constraint_expr(e).ok()) {
             Some((Some(x), Ok(()))) => Some(x),
             _ => None,
         }
