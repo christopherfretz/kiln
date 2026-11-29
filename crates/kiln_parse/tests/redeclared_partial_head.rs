@@ -127,6 +127,57 @@ fn describe_partials(ast: &Ast, name: &str, kind: DeclKind) -> Vec<(String, usiz
         .collect()
 }
 
+/// For each partial specialization declaration of `name`: its first
+/// template parameter, the parameter named by the written `X*` argument,
+/// and the written second argument's expression.
+fn written_args_per_decl(ast: &Ast, name: &str, kind: DeclKind) -> Vec<(DeclId, DeclId, ExprId)> {
+    use kiln_ast::types::TypeView;
+    partial_decls(ast, name, kind)
+        .into_iter()
+        .map(|d| {
+            let (_, info) = ast.partial_spec_info(d).expect("partial spec info");
+            let list = *ast.templates.param_list(info.params);
+            let p0 = ast.lists.iter::<DeclId>(list.params).next().expect("param");
+            let w = ast.templates.args_as_written(d).expect("args as written");
+            let args = ast.types.args(w);
+            let ArgView::Type(t) = args[0].view() else { panic!("{name}: arg 0 not a type") };
+            let pointee = ast.types.pointee_sugared(t).expect("written pointer");
+            let TypeView::TemplateTypeParm(named) = ast.types.view(pointee.ty()) else {
+                panic!("{name}: arg 0 pointee not a template type parameter")
+            };
+            let ArgView::Expr { expr, .. } = args[1].view() else {
+                panic!("{name}: arg 1 not an expression")
+            };
+            (p0, named, expr)
+        })
+        .collect()
+}
+
+/// Each redeclaration's `args_as_written` is its own: the definition's
+/// written arguments name the definition's parameters and are the
+/// expressions written in the definition, not the forward declaration's.
+#[test]
+fn redeclared_partial_specializations_keep_per_decl_written_args() {
+    let src = format!("{}{CHECK}", shapes(false));
+    let (tu, _, _) = parse(&src, false, Vec::new());
+    let ast = &tu.ast;
+    for (name, kind) in [("P", DeclKind::CXXRecord), ("V", DeclKind::Var)] {
+        let ds = partial_decls(ast, name, kind);
+        let w = written_args_per_decl(ast, name, kind);
+        assert_eq!(w.len(), 2, "{name}");
+        for (i, &(p0, named, _)) in w.iter().enumerate() {
+            assert_eq!(named, p0, "{name} decl {i}: written `X*` names its own parameter");
+        }
+        assert_ne!(w[0].2, w[1].2, "{name}: written arg 1 expressions are distinct nodes");
+        let (d0, e0) = (ast.decls.get(ds[0]).loc(), ast.exprs.get(w[0].2).loc());
+        let (d1, e1) = (ast.decls.get(ds[1]).loc(), ast.exprs.get(w[1].2).loc());
+        assert!(
+            d0 <= e0 && e0 < d1 && d1 <= e1,
+            "{name}: each written arg is in its own declaration"
+        );
+    }
+}
+
 #[test]
 fn redeclared_partial_specializations_keep_per_decl_heads_from_source() {
     let src = format!("{}{CHECK}", shapes(false));
