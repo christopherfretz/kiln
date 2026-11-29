@@ -1281,6 +1281,28 @@ impl<'a> AstNames<'a> {
         let exprs = &ast.exprs;
         let n = exprs.get(e);
         let d = depth + 1;
+        // The selected element standing for a substituted `pack...[i]`
+        // (`TemplateTables::pack_index_origin` / `pack_index_written`)
+        // prints as clang's non-dependent `PackIndexingExpr`: the pattern's
+        // pack expression and the substituted index (`ts...[0]`; WP-3767).
+        if let Some(&orig) = ast.templates.pack_index_origin.get(e) {
+            let on = exprs.get(orig);
+            if let Some(pack) = ExprId::from_raw(on.a()) {
+                self.expr(pack, d, out);
+            }
+            out.push_str("...[");
+            let idx = ast
+                .templates
+                .pack_index_written
+                .get(e)
+                .copied()
+                .or_else(|| ExprId::from_raw(on.b()));
+            if let Some(i) = idx {
+                self.expr(i, d, out);
+            }
+            out.push(']');
+            return;
+        }
         match n.kind() {
             // The literal standing for a substituted `sizeof...(P)`
             // (`Templates::size_of_pack_origin`) prints as clang's
@@ -1795,7 +1817,9 @@ impl<'a> AstNames<'a> {
                 out.push_str("...");
             }
             ExprKind::PackIndexingExpr => {
-                self.expr(exprs.operand(e), d, out);
+                if let Some(pack) = ExprId::from_raw(n.a()) {
+                    self.expr(pack, d, out);
+                }
                 out.push_str("...[");
                 if let Some(i) = ExprId::from_raw(n.b()) {
                     self.expr(i, d, out);

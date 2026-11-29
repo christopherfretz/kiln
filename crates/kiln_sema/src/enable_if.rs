@@ -184,8 +184,10 @@ impl Sema<'_, '_> {
                 let r = a.list.is_none().then_some(a.expr).flatten().and_then(|e| {
                     let pt = conv::strip_cv(self, p);
                     let to = if self.ast.types.is_reference(p) { p } else { pt };
+                    let tl = self.token_less_rollback_mark();
                     let (r, diags) =
                         self.capturing(|s| conv::implicit_convert(s, e, to, ConvCtx::Argument));
+                    self.rollback_token_less(tl);
                     let s_failed = |s: &Self, d: &[kiln_diag::Diag]| s.stash_has_error(d);
                     let failed = s_failed(self, &diags);
                     r.ok().filter(|_| !failed)

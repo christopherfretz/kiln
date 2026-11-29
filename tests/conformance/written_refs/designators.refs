@@ -26,3 +26,6 @@
 42:42-42:50  designator  'as_float' -> Config::Config::(anonymous union at tests/conformance/written_refs/designators.cpp:22:3)::as_float@24:11 in=static_assert@42:1
 43:68-43:69  type  'T' -> T@43:17 in=at@43:44
 43:71-43:76  designator  'width' -> (dependent) in=at@43:44
+token-less  36:29  builtin-conversion -> (builtin) how=builtin
+token-less  39:60  builtin-conversion -> (builtin) how=builtin
+token-less  42:54  builtin-conversion -> (builtin) how=builtin

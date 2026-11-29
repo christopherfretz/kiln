@@ -1,0 +1,129 @@
+10:25-10:27  type  'It' -> n::It@8:8 in=o@10:29 how=injected
+11:3-11:5  type  'It' -> n::It@8:8 in=n::It::operator++@11:7 how=injected
+10:47-10:48  expr  'p' -> n::It::p@9:8 in=n::It::operator!=@10:8
+10:52-10:53  expr  'o' -> o@10:29 in=n::It::operator!=@10:8
+10:54-10:55  member  'p' -> n::It::p@9:8 in=n::It::operator!=@10:8
+11:24-11:25  expr  'p' -> n::It::p@9:8 in=n::It::operator++@11:7
+12:35-12:36  expr  'p' -> n::It::p@9:8 in=n::It::operator*@12:7
+16:3-16:5  type  'It' -> n::It@8:8 in=n::V::begin@16:6
+17:3-17:5  type  'It' -> n::It@8:8 in=n::V::end@17:6
+16:24-16:25  expr  'a' -> n::V::a@15:7 in=n::V::begin@16:6
+17:22-17:23  expr  'a' -> n::V::a@15:7 in=n::V::end@17:6
+22:17-22:22  type  'AdlIt' -> n::AdlIt@19:8 in=a@22:23
+22:26-22:31  type  'AdlIt' -> n::AdlIt@19:8 in=b@22:32
+22:44-22:45  expr  'a' -> a@22:23 in=n::operator!=@22:6
+22:46-22:47  member  'p' -> n::AdlIt::p@20:8 in=n::operator!=@22:6
+22:51-22:52  expr  'b' -> b@22:32 in=n::operator!=@22:6
+22:53-22:54  member  'p' -> n::AdlIt::p@20:8 in=n::operator!=@22:6
+23:1-23:6  type  'AdlIt' -> n::AdlIt@19:8 in=n::operator++@23:8
+23:19-23:24  type  'AdlIt' -> n::AdlIt@19:8 in=a@23:26
+23:33-23:34  expr  'a' -> a@23:26 in=n::operator++@23:8
+23:35-23:36  member  'p' -> n::AdlIt::p@20:8 in=n::operator++@23:8
+23:45-23:46  expr  'a' -> a@23:26 in=n::operator++@23:8
+24:15-24:20  type  'AdlIt' -> n::AdlIt@19:8 in=a@24:21
+24:34-24:35  expr  'a' -> a@24:21 in=n::operator*@24:5
+24:36-24:37  member  'p' -> n::AdlIt::p@20:8 in=n::operator*@24:5
+28:1-28:6  type  'AdlIt' -> n::AdlIt@19:8 in=n::begin@28:7
+28:13-28:14  type  'W' -> n::W@25:8 in=w@28:16
+28:29-28:30  expr  'w' -> w@28:16 in=n::begin@28:7
+28:31-28:32  member  'a' -> n::W::a@26:7 in=n::begin@28:7
+29:1-29:6  type  'AdlIt' -> n::AdlIt@19:8 in=n::end@29:7
+29:11-29:12  type  'W' -> n::W@25:8 in=w@29:14
+29:27-29:28  expr  'w' -> w@29:14 in=n::end@29:7
+29:29-29:30  member  'a' -> n::W::a@26:7 in=n::end@29:7
+36:17-36:20  type  'UIt' -> udir_ns::UIt@33:8 in=a@36:21
+36:24-36:27  type  'UIt' -> udir_ns::UIt@33:8 in=b@36:28
+36:40-36:41  expr  'a' -> a@36:21 in=udir_ns::operator!=@36:6
+36:42-36:43  member  'p' -> udir_ns::UIt::p@34:8 in=udir_ns::operator!=@36:6
+36:47-36:48  expr  'b' -> b@36:28 in=udir_ns::operator!=@36:6
+36:49-36:50  member  'p' -> udir_ns::UIt::p@34:8 in=udir_ns::operator!=@36:6
+37:1-37:4  type  'UIt' -> udir_ns::UIt@33:8 in=udir_ns::operator++@37:6
+37:17-37:20  type  'UIt' -> udir_ns::UIt@33:8 in=a@37:22
+37:29-37:30  expr  'a' -> a@37:22 in=udir_ns::operator++@37:6
+37:31-37:32  member  'p' -> udir_ns::UIt::p@34:8 in=udir_ns::operator++@37:6
+37:41-37:42  expr  'a' -> a@37:22 in=udir_ns::operator++@37:6
+38:15-38:18  type  'UIt' -> udir_ns::UIt@33:8 in=a@38:19
+38:32-38:33  expr  'a' -> a@38:19 in=udir_ns::operator*@38:5
+38:34-38:35  member  'p' -> udir_ns::UIt::p@34:8 in=udir_ns::operator*@38:5
+43:3-43:10  nns  'udir_ns' -> udir_ns@32:11 in=URange::begin@43:16
+43:12-43:15  type  'UIt' -> udir_ns::UIt@33:8 q=43:3 in=URange::begin@43:16
+44:3-44:10  nns  'udir_ns' -> udir_ns@32:11 in=URange::end@44:16
+44:12-44:15  type  'UIt' -> udir_ns::UIt@33:8 q=44:3 in=URange::end@44:16
+43:34-43:35  expr  'a' -> URange::a@42:7 in=URange::begin@43:16
+44:32-44:33  expr  'a' -> URange::a@42:7 in=URange::end@44:16
+47:14-47:15  nns  'n' -> n@7:11 in=v@47:20
+47:17-47:18  type  'V' -> n::V@14:8 q=47:14 in=v@47:20
+47:23-47:24  nns  'n' -> n@7:11 in=w@47:29
+47:26-47:27  type  'W' -> n::W@25:8 q=47:23 in=w@47:29
+47:32-47:38  type  'URange' -> URange@41:8 in=u@47:40
+49:17-49:18  expr  'v' -> v@47:20 in=non_dep@47:6
+49:20-49:23  expr  'sum' -> sum@48:7 in=non_dep@47:6
+49:27-49:28  expr  'x' -> x@49:13 in=non_dep@47:6
+50:17-50:18  expr  'w' -> w@47:29 in=non_dep@47:6
+50:20-50:23  expr  'sum' -> sum@48:7 in=non_dep@47:6
+50:27-50:28  expr  'x' -> x@50:13 in=non_dep@47:6
+52:17-52:20  expr  'arr' -> arr@51:7 in=non_dep@47:6
+52:22-52:25  expr  'sum' -> sum@48:7 in=non_dep@47:6
+52:29-52:30  expr  'x' -> x@52:13 in=non_dep@47:6
+54:21-54:28  using-directive  'udir_ns' -> udir_ns@32:11 in=non_dep@47:6
+55:19-55:20  expr  'u' -> u@47:40 in=non_dep@47:6
+55:22-55:25  expr  'sum' -> sum@48:7 in=non_dep@47:6
+55:29-55:30  expr  'x' -> x@55:15 in=non_dep@47:6
+59:1-59:2  nns  'n' -> n@7:11 in=global_v@59:6
+59:4-59:5  type  'V' -> n::V@14:8 q=59:1 in=global_v@59:6
+60:33-60:34  type  'R' -> R@60:17 in=r@60:36
+62:17-62:25  expr  'global_v' -> global_v@59:6 in=dep_loop@60:24
+62:27-62:30  expr  'sum' -> sum@61:7 in=dep_loop@60:24
+62:34-62:35  expr  'x' -> x@62:13 in=dep_loop@60:24
+63:17-63:18  expr  'r' -> r@60:36 in=dep_loop@60:24
+63:20-63:23  expr  'sum' -> sum@61:7 in=dep_loop@60:24
+63:27-63:28  expr  'x' -> x@63:13 in=dep_loop@60:24
+63:24-63:26  operator  '+=' -> (dependent) in=dep_loop@60:24 def=0+adl
+63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<int[2]>@60:24 how=builtin adl-ns=n@7:11 adl-cls=n::It@8:8
+63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<n::V>@60:24 how=builtin
+63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<n::W>@60:24 how=builtin
+64:10-64:13  expr  'sum' -> sum@61:7 in=dep_loop@60:24
+67:14-67:15  nns  'n' -> n@7:11 in=v@67:20
+67:17-67:18  type  'V' -> n::V@14:8 q=67:14 in=v@67:20
+67:23-67:24  nns  'n' -> n@7:11 in=w@67:29
+67:26-67:27  type  'W' -> n::W@25:8 q=67:23 in=w@67:29
+69:3-69:11  expr  'dep_loop' -> dep_loop<n::V>@60:24 found=dep_loop@60:24 in=use_dep@67:6 adl-ns=n@7:11 adl-cls=n::V@14:8
+69:12-69:13  expr  'v' -> v@67:20 in=use_dep@67:6
+70:3-70:11  expr  'dep_loop' -> dep_loop<n::W>@60:24 found=dep_loop@60:24 in=use_dep@67:6 adl-ns=n@7:11 adl-cls=n::W@25:8
+70:12-70:13  expr  'w' -> w@67:29 in=use_dep@67:6
+71:3-71:11  expr  'dep_loop' -> dep_loop<int[2]>@60:24 found=dep_loop@60:24 in=use_dep@67:6 adl-ns=
+71:12-71:15  expr  'arr' -> arr@68:7 in=use_dep@67:6
+token-less  49:3  range-begin -> n::V::begin@16:6 how=member
+token-less  49:3  range-end -> n::V::end@17:6 how=member
+token-less  49:3  range-ne -> n::It::operator!=@10:8 how=member
+token-less  49:3  range-inc -> n::It::operator++@11:7 how=member
+token-less  49:3  range-deref -> n::It::operator*@12:7 how=member
+token-less  50:3  range-begin -> n::begin@28:7 how=adl adl-ns=n@7:11 adl-cls=n::W@25:8
+token-less  50:3  range-end -> n::end@29:7 how=adl adl-ns=n@7:11 adl-cls=n::W@25:8
+token-less  50:3  range-ne -> n::operator!=@22:6 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8
+token-less  50:3  range-inc -> n::operator++@23:8 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8
+token-less  50:3  range-deref -> n::operator*@24:5 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8
+token-less  52:3  range-begin -> (builtin) how=builtin
+token-less  52:3  range-end -> (builtin) how=builtin
+token-less  55:5  range-begin -> URange::begin@43:16 how=member
+token-less  55:5  range-end -> URange::end@44:16 how=member
+token-less  55:5  range-ne -> udir_ns::operator!=@36:6 how=both udir=udir_ns@54:5 adl-ns=udir_ns@32:11 adl-cls=udir_ns::UIt@33:8
+token-less  55:5  range-inc -> udir_ns::operator++@37:6 how=both udir=udir_ns@54:5 adl-ns=udir_ns@32:11 adl-cls=udir_ns::UIt@33:8
+token-less  55:5  range-deref -> udir_ns::operator*@38:5 how=both udir=udir_ns@54:5 adl-ns=udir_ns@32:11 adl-cls=udir_ns::UIt@33:8
+token-less  62:3  range-begin -> n::V::begin@16:6 how=member
+token-less  62:3  range-end -> n::V::end@17:6 how=member
+token-less  62:3  range-ne -> n::It::operator!=@10:8 how=member
+token-less  62:3  range-inc -> n::It::operator++@11:7 how=member
+token-less  62:3  range-deref -> n::It::operator*@12:7 how=member
+token-less  63:3  range-begin -> (builtin) spec=dep_loop<int[2]>@60:24 how=builtin
+token-less  63:3  range-begin -> n::V::begin@16:6 spec=dep_loop<n::V>@60:24 how=member
+token-less  63:3  range-begin -> n::begin@28:7 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::W@25:8
+token-less  63:3  range-end -> (builtin) spec=dep_loop<int[2]>@60:24 how=builtin
+token-less  63:3  range-end -> n::V::end@17:6 spec=dep_loop<n::V>@60:24 how=member
+token-less  63:3  range-end -> n::end@29:7 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::W@25:8
+token-less  63:3  range-ne -> n::It::operator!=@10:8 spec=dep_loop<n::V>@60:24 how=member
+token-less  63:3  range-ne -> n::operator!=@22:6 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8
+token-less  63:3  range-inc -> n::It::operator++@11:7 spec=dep_loop<n::V>@60:24 how=member
+token-less  63:3  range-inc -> n::operator++@23:8 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8
+token-less  63:3  range-deref -> n::It::operator*@12:7 spec=dep_loop<n::V>@60:24 how=member
+token-less  63:3  range-deref -> n::operator*@24:5 spec=dep_loop<n::W>@60:24 how=adl adl-ns=n@7:11 adl-cls=n::AdlIt@19:8

@@ -1048,12 +1048,65 @@ Names are clang's (the dump prints them). (M2) marks the M2 subset.
 | memory | `CXXNewExpr` (incl. placement, P2747 constexpr placement new), `CXXDeleteExpr`, `CXXPseudoDestructorExpr` |
 | exceptions/RTTI | `CXXThrowExpr` (P3068 constexpr exceptions; M2), `CXXNoexceptExpr`, `CXXTypeidExpr` (M2) |
 | traits | `UnaryExprOrTypeTraitExpr` (M2: `sizeof`, `alignof`, `__alignof`), `TypeTraitExpr` (`__is_same`, ..., `__builtin_is_within_lifetime` is a call), `ArrayTypeTraitExpr`, `ExpressionTraitExpr`, `OffsetOfExpr` (M2), `SizeOfPackExpr`, `RequiresExpr`, `ConceptSpecializationExpr` |
-| lambdas, packs | `LambdaExpr`, `PackExpansionExpr`, `CXXFoldExpr`, `PackIndexingExpr` (P2662), `CXXUnresolvedConstructExpr` |
+| lambdas, packs | `LambdaExpr`, `PackExpansionExpr`, `CXXFoldExpr`, `PackIndexingExpr` (P2662), `CXXUnresolvedConstructExpr` (WP-3724: `a` = argument `ListId`, `aux` bit 0 = braced list form, `cold.cast_written` = written reference type when different from node type (`ExprArena::unresolved_construct_type`), `cold.trait_rhs_loc` = opening `(` or `{` (`ExprArena::unresolved_construct_open_loc`), `cold.end_loc` = closing `)` or `}`; substitution carries the opening delimiter into the rebuilt expression, recording `(` on an instantiated parenthesized aggregate `CXXParenListInitExpr` via `templates.expr_begin` and preserving it across nested `CXXUnresolvedConstructExpr`s, PCH snapshots, and module images with no format bump) |
 | coroutines | `CoawaitExpr`, `CoyieldExpr` (WP-351; clang's `CoroutineSuspendExpr`): `a` = a list `[operand, common (the awaiter), ready, suspend, resume, opaque]` (`ExprArena::coawait_parts` → `CoawaitParts`), the type and value category are `resume`'s; `opaque` is the lvalue `OpaqueValueExpr` binding `common` in the three calls, so a visitor walks only the first five (`children`); `aux` bit 0 = implicit (an initial/final suspend point or the `co_await` of a `co_yield`, `coawait_is_implicit`), bits 1-2 = `SuspendKind` `Void`/`Bool`/`Handle` (`coawait_suspend_kind`; `Handle`'s suspend expression is `await_suspend(h).address()`). In a template pattern a `co_yield` is a type-dependent `CoyieldExpr` whose list holds only the operand (`coawait_parts` is `None`) and a `co_await` is a `DependentCoawaitExpr` with `a` = the operand. `coawait_operand` reads the operand of all three. Built by `Builder::coawait_expr` / `dependent_coawait` / `opaque_value_lvalue` |
 | constant | `ConstantExpr` (M2; caches the value, §9.2) |
 | GNU / builtins | `StmtExpr` (M2), `ChooseExpr`, `VAArgExpr` (WP-171: `a` = the `va_list` operand, `b` = the written type, `cold.trait_rhs_loc` = the type's begin, `cold.end_loc` = the `)`; the node type is the written type without references, always a prvalue; accessor `ExprArena::va_arg`), `AtomicExpr` (`__c11_atomic_*`, `__atomic_*`; WP-154: `aux` = the builtin id (`ExprArena::atomic_op`), `a` = a list of the operands in clang's order `ptr`, `order`, `val1`, `order_fail`, `val2`, `weak`, only those the op takes (`atomic_subs`); the per-op shape is `kiln_ast::decl::builtin::atomic`), `ShuffleVectorExpr` (`__builtin_shufflevector`; WP-282: `a` = a list of the operands as written, the two vectors then the indices (`shuffle_subs`); `aux` bit 0 = the mask is known, then `b` = a raw list of the `u32` lane indices, `u32::MAX` for -1 (`shuffle_mask`); `cold.end_loc` = the `)`; dumped and printed as clang), `ConvertVectorExpr`, `ExtVectorElementExpr` (WP-307/312: `a` = the base vector, or for `->` (`ExprFlags::ARROW`) the pointer to it (`operand`), `b` = the accessor's `Symbol` (`ext_vector_accessor`); for `.` the value category is the base's, a glvalue with `ObjectKind::VectorComponent`; built by `Builder::ext_vector_element`; `kiln_ast::expr::ext_vector_access` decodes the accessor to lane numbers as clang's `getEncodedElementAccess`; dumped `ExtVectorElementExpr '<type>' <accessor>`) |
 | reflection (M6) | `CXXReflectExpr` (`^^`: operand type/decl/namespace/expr → `ReflectionId` when non-dependent), `CXXSpliceExpr` (`[: e :]` in expression position; designated entity once evaluated; a dependent `template [: e :] < args >` keeps its arguments in the cold `splice_args` map, `Exprs::splice_template_args`, WP-482) |
 | recovery | `RecoveryExpr` (children kept; `ERROR` dependence; type if known) |
+
+**Concatenated `StringLiteral` token locations** (WP-3716; clang's
+`StringLiteral::getNumConcatenated` and `StringLiteral::getStrTokenLoc`).
+Adjacent string-literal tokens (`"a" "b" MACRO "c"`, `[lex.string]/7`)
+form one `StringLiteral` expression whose node `loc` is the first token
+and whose `cold.end_loc` is the last token. Every token's location is kept
+in source order, always (not gated on `written_refs`):
+- **Storage.** Single-token literals store nothing extra (0 bytes in the
+  cold table; their single location is the node's own `loc`). Concatenations
+  of two or more tokens store a `ListId` of raw `Loc` words in
+  `ColdExprData::string_token_locs: ColdMap<ExprId, ListId>` via
+  `AstBuilder::record_string_token_locs` (called from
+  `Sema::act_on_string_literal`).
+- **Macro pieces.** Each piece keeps the `Loc` the preprocessor gave the
+  token: a macro location for a token expanded from a macro (whose
+  `SourceManager::spelling_loc` is inside the macro definition and
+  `expansion_loc` is at the macro invocation), matching clang's
+  `getStrTokenLoc(i)`.
+- **Paths preserved.** User-defined string literals (`string_udl`, where
+  the pieces are rebuilt without the ud-suffix), unevaluated strings built
+  as `StringLiteral` nodes (`static_assert` messages, `= delete("...")`,
+  attribute string arguments — `extern "C"` produces no `StringLiteral`,
+  matching clang's `LinkageSpecDecl`), and template instantiations
+  (`Substituter::expr` shares `StringLiteral` nodes, keeping the written
+  locations). A `PredefinedExpr` (`__func__`, `__FUNCTION__`,
+  `__PRETTY_FUNCTION__`) is not itself a `StringLiteral` (count `0`, empty
+  locations); its child `ExprArena::predefined_name(e)` (when
+  non-dependent) is a single-token `StringLiteral` at the keyword's `loc`
+  (count `1`, `[loc]`), matching clang's
+  `PredefinedExpr::getFunctionName()->getNumConcatenated() == 1`.
+- **Read API.** `ExprArena::string_token_count(e, lists) -> u32`,
+  `ExprArena::string_token_loc(e, lists, index) -> Option<Loc>`, and
+  `ExprArena::string_token_locs(e, lists) -> StringTokenLocs<'_>` (an
+  `ExactSizeIterator + DoubleEndedIterator + FusedIterator` over `Loc`),
+  forwarded on `Ast` as `Ast::string_token_count(e)`,
+  `Ast::string_token_loc(e, index)`, and `Ast::string_token_locs(e)`.
+  Non-`StringLiteral` expressions return `0` / `None` / empty. `-fdump-ast`
+  is unchanged (clang's `-ast-dump` does not print individual token
+  locations).
+- **Serialization.** Carried by PCH snapshots (`FORMAT_VERSION` 202;
+  `ExprArena::check_restored_paths` checks each stored `ListId` is in
+  bounds with length `>= 2`) and C++20 module declaration images
+  (`IMAGE_VERSION` 111, `COLD_STR_TOKS` bit 19, `F::LocL`, spec/modules.md
+  §11.11).
+Tests: `crates/kiln_parse/tests/string_token_locs.rs`
+(`single_token_string_literal`, `three_tokens_on_one_line`,
+`tokens_across_lines`, `macro_piece_in_the_middle`, `mixed_encodings`,
+`string_udl`, `unevaluated_strings`,
+`template_instantiation_keeps_written_token_locs`,
+`predefined_expr_and_func`, `snapshot_round_trip_keeps_token_locs`),
+`crates/kiln_driver/tests/front_end.rs`
+(`string_token_locs_pch_round_trip`,
+`string_token_locs_module_image_round_trip`).
 
 **Reserved expression kinds** (WP-2026). `UserDefinedLiteral`,
 `EmbedExpr` and `UnresolvedMemberExpr` are in `ExprKind` but nothing
@@ -1781,8 +1834,8 @@ an entry with an empty `ArgListId`):
   `(name_loc, args)`; a subsequent explicit specialization writing `<...>`
   appends to that overflow row. Deduced explicit specializations and deduced
   explicit instantiations (no `<...>`) store nothing.
-- *Persistence:* carried by PCH snapshots (`FORMAT_VERSION` 201) and C++20
-  module declaration images (`IMAGE_VERSION` 111: `spec_written_args`
+- *Persistence:* carried by PCH snapshots (`FORMAT_VERSION` 204) and C++20
+  module declaration images (`IMAGE_VERSION` 113: `spec_written_args`
   section for carried declarations and `ExplInst::written_args` for
   explicit class template instantiations).
 
@@ -1837,7 +1890,11 @@ unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
   An empty set is a lookup that found nothing (the instantiation has
   ADL only) and differs from no entry (the expression is not a dependent
   operator expression; `=`, `[]`, `()` and `->` have no non-member
-  candidates and record nothing). A dependent expression that a
+  candidates and record nothing; a dependent operator or fold none of
+  whose operands can instantiate to a class or enumeration type — e.g.
+  `T * != T *`, `T * += int`, or a fold over `int`/`bool` — can never
+  trigger `[over.match.oper]/1` and records nothing either, matching
+  §18.13.6, WP-3717). A dependent expression that a
   substitution rebuilds, still dependent (a generic lambda's body),
   shares the set of its pattern.
 - Query `Ast::dependent_oper_candidates(e) -> Option<&[OperCandidate]>`;
@@ -5019,6 +5076,47 @@ precomputed into the set: its declarations appear as rows with
 `how=adl` (§18.9), as do hidden friends, which ordinary lookup never
 finds ([class.friend]/7) and so are never elements.
 
+**Qualified dependent calls (WP-3719).** For a qualified callee in a
+dependent call, kiln matches `clang++-19` and `clang++-22` on both the
+pattern AST node and the written-reference entry:
+
+- **Single non-template function** (`N::f(t)`, `::f(t)`, or through a
+  using-declaration `using M::f;` inside `N`): resolved at the template
+  definition to a `DeclRefExpr` whose `DeclRefExtra::qualifier` keeps
+  the written nested-name-specifier (`N::` or `::`) and whose
+  `DeclRefExtra::found_decl` is the `UsingShadow` when reached through a
+  using-declaration; the enclosing `CallExpr` is dependent through its
+  argument. The entry is not `DEPENDENT`: `entity` is the function's
+  first declaration, `found` is the `UsingShadow` if any,
+  `how == Qualified`, `qualifier` is `Entry` or `Global`,
+  `found_at_definition` is `None`, and no per-specialization row is
+  recorded.
+- **Several overloads, a single function template, an overload set with
+  a function template, or any function template-id** (`N::g(t)`,
+  `N::ft(t)`, `N::ov(t)`, `N::h<T>(v)`, `N::h<int>(t)`,
+  `N::template h<T>(v)`, and global `::g(t)`, `::ft(t)`, `::h<T>(t)`,
+  `::h<int>(t)` — including a single function template with concrete
+  explicit template arguments called with a dependent argument): an
+  `UnresolvedLookupExpr` with ADL clear (`aux() == 0`; qualified names
+  suppress argument-dependent lookup, [basic.lookup.argdep]/1) and the
+  qualifier kept in `templates.expr_nns` (`NnsKind::Namespace`,
+  `NnsKind::Type`, or `NnsKind::Global`). The entry is `DEPENDENT`
+  (`entity == None`, `how == None`, `qualifier` `Entry` or `Global`),
+  and `found_at_definition` is `Some` with a closed set (`flags == 0`,
+  `is_closed()`, `!adl()`, `how == Qualified`) holding every declaration
+  qualified lookup found. Each element's `decl` is the first declaration
+  and `found` is the `UsingShadow` when lookup reached it through a
+  using-declaration (`using M::f;` inside `N`), else `decl`; each
+  instantiation's `SpecRef` row selects an element of the set and keeps
+  that `UsingShadow` in `found` when the selected candidate was reached
+  through one.
+- **Dependent qualifier** (`T::f(t)`, `B<T>::f(t)` — a
+  `DependentScopeDeclRefExpr` storing its nested-name-specifier on the
+  node; `this->B<T>::mf(t)` — a `CXXDependentScopeMemberExpr` with its
+  qualifier in `templates.expr_nns`): no lookup runs at the definition,
+  so the entry is `DEPENDENT` with `found_at_definition == None` and all
+  resolution is per specialization (§18.9).
+
 #### 18.12.3 The element
 
 `FoundDecl { decl, found }` (8 bytes), as `oper_lookup::OperCandidate`
@@ -5064,6 +5162,87 @@ to the pattern closure's, so `spec_origin` returns the specialization's
 call operator template). The invariant is tested over
 the written-reference corpus and the §18.8 directories
 (`spec_rows_agree_with_definition_sets`).
+
+#### 18.12.4.1 The join with the pattern nodes (WP-3717)
+
+In the other direction, a tooling client walking the AST that reaches an
+ADL `UnresolvedLookupExpr` (`ExprNode::aux() != 0`) or a dependent
+operator node with `Ast::dependent_oper_candidates(e) == Some(cands)`
+(§8.5), parsed with `ParseOptions::written_refs` on, joins its
+written-reference entry and definition found set directly:
+
+- `e` is the §18.9.4 pattern node of exactly one entry per written
+  token: `PatternNode::Expr(e)` for an ADL `UnresolvedLookupExpr`, and
+  `PatternNode::Oper(e, slot)` for a dependent operator (`slot = 0`, and
+  `slot = 1` as well for a binary `CXXFoldExpr` or a still-dependent
+  `BinaryOperator` rebuilt by expanding one).
+- Each such entry is `DEPENDENT` (`REF_DEPENDENT` set) with
+  `found_at_definition(entry) == Some(S)`.
+- The elements `S.decls` (`FoundDecl { decl, found }`) are exactly the
+  node's own declarations — `Ast::unresolved_found_pairs(e)` or `cands`
+  — normalized by §18.12.3 (`decl` is the entity's first declaration
+  through any using-shadow; `found` is the using-shadow when distinct
+  from the target, else `decl`).
+- `S` carries `ADL` (`S.adl()`) if and only if the node has ADL on:
+  every ADL `UnresolvedLookupExpr` and every dependent operator node's
+  set has `ADL`, and every non-ADL `UnresolvedLookupExpr` that is a
+  pattern node of a `DEPENDENT` entry with a found set has `!S.adl()`
+  (and the same normalized elements when written).
+- Conversely, every `DEPENDENT` entry whose `found_at_definition`
+  carries `ADL` has at least one §18.9.4 pattern node, and each of its
+  pattern nodes is an ADL `UnresolvedLookupExpr` or a dependent operator
+  with `dependent_oper_candidates(e) == Some(_)` whose normalized
+  elements equal `S.decls`, except a `DependentCoawaitExpr` (below).
+
+Nodes inside discarded `if constexpr` branches and unevaluated operands
+(`sizeof`, `decltype`, `noexcept`) are parsed like any other pattern
+expression and obey the invariant without exception. The exceptions,
+each visible to a client through public `Ast` and `WrittenRefs` APIs:
+
+- **Callee resolved at the definition.** A template pattern's
+  `UnresolvedLookupExpr` whose non-dependent call resolved at the
+  definition still maps via `pattern_entry(PatternNode::Expr(e))` to its
+  entry, but `WrittenRefs::resolve` cleared `REF_DEPENDENT`, filled
+  `entity`, and dropped its found-set row (`found_at_definition == None`).
+- **Failed call (`UNRESOLVED`).** A failed non-dependent call in a
+  template pattern has `REF_UNRESOLVED` set and `REF_DEPENDENT` cleared
+  with `found_at_definition == None` (`written_call_failed`); a failed
+  call outside a template is a child of a `RecoveryExpr` and has no
+  pattern node.
+- **Synthetic `operator[]` callee.** A dependent multi-index or
+  pack-expansion subscript (`m[1, 2]`, `m[is...]`) builds an empty ADL
+  `UnresolvedLookupExpr` naming `operator[]` as the callee of a
+  `CXXOperatorCallExpr` (`ast.exprs.callee(parent) == e`,
+  `ast.unresolved_name(e) == DeclName::operator(Subscript)`). It has no
+  written name token and no `PatternNode::Expr`; the `[` token is
+  `PatternNode::Oper(parent, 0)` with no found set (§18.12.2).
+- **Unattached temporary callee or node parsed for the table alone
+  (§18.8).** A temporary ADL `UnresolvedLookupExpr` built for a call
+  that resolved to a `DeclRefExpr` (outside a template or during
+  instantiation) is unattached in `ExprArena` (not in
+  `for_each_written_expr` and not a child of any `Expr`). An expression
+  parsed with `set_pattern_nodes(false)` for the table alone (GNU
+  thread-safety attribute arguments, §18.8) is likewise unattached from
+  the written AST and types, with a `DEPENDENT` entry at its location
+  that has neither a pattern node nor a found set.
+- **Node rebuilt by substitution outside an instantiation.** An ADL
+  `UnresolvedLookupExpr` or dependent operator node built by
+  `Substituter` outside a specialization (not in `for_each_written_expr`,
+  such as partial-specialization self-deduction, out-of-line member
+  template return-type rebuilding in the current instantiation, or a
+  discarded SFINAE/constraint `RecoveryExpr`) has no pattern node; the
+  parsed pattern node at the same `loc()` holds the entry. A
+  still-dependent node rebuilt inside an instantiation (such as a
+  generic lambda's body) becomes a further pattern node of the same
+  entry (§18.9.4) and obeys the invariant.
+- **Dependent `co_await` (reverse direction).** `PatternNode::Oper(e, 0)`
+  of a `DependentCoawaitExpr` has an `ADL` found set from the
+  definition's unqualified lookup of `operator co_await` (§18.12.2),
+  computed at the recording site rather than stored in
+  `dependent_oper_candidates`.
+
+The invariant is tested over the written-reference corpus and the §18.8
+directories (`pattern_nodes_join_definition_sets`).
 
 #### 18.12.5 The dump
 
@@ -5129,15 +5308,21 @@ still 28 bytes, interning, a popped row, truncation, off),
 `written_refs_carry.rs` (`found_sets_round_trip_and_are_validated`),
 `crates/kiln_sema/src/bmi_image/refs.rs` (the sets and rows round trip
 and are validated), `crates/kiln_parse/tests/written_refs.rs`
-(`rename_by_found_set`: all subjects, none, mixed),
+(`rename_by_found_set`: all subjects, none, mixed;
+`qualified_dependent_call_forms`: AST kind, ADL bit, `expr_nns`/qualifier,
+entry state, closed found sets, using-shadows, and `SpecRef` rows across
+qualified dependent call shapes, WP-3719),
 `crates/kiln_parse/tests/written_refs_accounting.rs`
 (`spec_rows_agree_with_definition_sets`: §18.12.4 over the corpus and
-the §18.8 directories), and `tests/conformance/written_refs/found-*.cpp`:
+the §18.8 directories; `pattern_nodes_join_definition_sets`: §18.12.4.1
+over the same directories plus `unresolved.cpp`), and
+`tests/conformance/written_refs/found-*.cpp`:
 one visible declaration (`found-one`), three through a declaration, a
 using-declaration and a using-directive (`found-several`), none
 (`found-none`), a hidden friend (`found-hidden-friend`), a later
 overload (`found-later-overload`), closed sets and a block-scope
-declaration (`found-closed`), members of the current instantiation
+declaration (`found-closed`), every qualified dependent call form
+(`found-qualified-calls`, WP-3719), members of the current instantiation
 (`found-this`) and with a dependent base, an unknown specialization and
 a dependent using-declarator (`found-this-base`), every `this->`,
 qualified and unqualified form in a class with a dependent base, closed
@@ -5145,7 +5330,8 @@ when the class declares the name, `+base` when a non-dependent base
 does (`this-member-dependent-base`, WP-3450), function template-ids
 and an assumed template name (`found-template-id`), an
 operator-function-id call and an operator expression
-(`found-operator`), and the carriage goldens through a PCH and as text
+(`found-operator`), the node-to-set join regression cases
+(`found-node-join`, WP-3717), and the carriage goldens through a PCH and as text
 (`found-pch`, `found-pch-include`) and through a module image and
 replayed (`found-module-image`, `found-module-replay`). The goldens of
 the earlier stages with dependent entries gain their `def=` lines.
@@ -5190,11 +5376,13 @@ and the associated ADL set when non-member ADL ran (not for member-only
 (`?:`, `.*`, `sizeof`), `=` on an enumeration (member-only; no user
 assignment operator can exist for an enumeration), `&C::m`, and a normal
 function call `f(s)` run no operator overload resolution and have no
-entry. A call the compiler makes with no written token of its own has
-none: implicit conversions (whose conversion function's only range would
-be the operand's own name, already an entry), range-for iterator
-operations, structured-binding `get`, awaiter and promise calls, the
-bodies of defaulted comparisons, and the destructor a `delete` calls. An
+entry. A call the compiler makes with no written token of its own has no
+main-table entry (its range would collide with the operand's own name);
+instead, implicit conversions, range-for iterator operations,
+structured-binding `tuple_size`/`tuple_element`/`get`, `new`/`delete`
+allocators and destructors, coroutine awaiter and promise calls, and the
+bodies of defaulted comparisons are recorded in the token-less
+selections table (§18.15), keyed by the AST node that causes them. An
 explicit operator call (`a.operator+(b)`, `operator+(a, b)`,
 `operator""_k(12)`) is a name, unchanged (§18.2, §18.11.1): its `(` is a
 function call, not an operator use.
@@ -6168,6 +6356,179 @@ runs, not identities; it is this parse's own and is not carried. A match
 rejected before any substitution (the shape prefilter or deduction) is
 not counted.
 
+### 18.15 Token-less selections (WP-3706)
+
+The main written-reference table (§18.2–§18.13) is keyed by written
+tokens. Several C++ constructs cause semantic lookups and function
+selections that have no written name or operator token of their own:
+range-for iterator operations, structured-binding protocol lookups,
+implicit conversions, `new`/`delete` allocation/deallocation and
+destructor calls, coroutine awaiter and promise calls, and the subobject
+comparisons inside defaulted comparison bodies. A refactoring client
+renaming or moving `n::begin`, `n::get`, `n::S::operator bool`, a
+converting constructor, `n::T::operator new`, `await_transform`, or a
+member comparison reached by `operator== = default` must see every site
+that selects it.
+
+The token-less selections table records these selections alongside the
+main table under the same opt-in switch (`FrontEndOptions::written_refs`
+/ `-fkiln-written-refs` / `-fkiln-dump-written-refs`). With recording
+off, nothing is allocated and every recording site pays one branch on
+`records_written_refs()`.
+
+#### 18.15.1 Contract and row shape
+
+`Ast::token_less_selections()` (and `WrittenRefs::token_less_selections()`)
+yields the live rows (`TokenLessSelection`, 40 bytes, a `size_of` unit
+test) in recording order:
+
+| field | type | meaning |
+|---|---|---|
+| `cause` | `TokenLessCause` (8) | the AST node that caused the selection: `Expr(ExprId)`, `Stmt(StmtId)`, `Decl(DeclId)`, or `None` when imported from a module image whose non-inline function body was not carried |
+| `loc` | `Loc` (4) | source location of the causing construct (used for deterministic dump ordering and module-image entries whose body is not carried) |
+| `spec` | `Option<DeclId>` (4) | the specialization whose instantiation made this selection (§18.9.2), or `None` for non-dependent code (including non-dependent selections inside a template definition) |
+| `entity` | `Option<DeclId>` (4) | the selected declaration (a specialization where one is selected, canonical first declaration as §18.2), or `None` when a built-in operation was selected |
+| `found` | `Option<DeclId>` (4) | what lookup found when it differs from `entity` (the template of a specialization, or a using-shadow) |
+| `udir` | `Option<DeclId>` (4) | the using-directive ordinary lookup found `entity` (or `found`) through (§18.7.3) |
+| `adl` | `Option<AdlSetId>` (4) | the associated ADL set (§18.7.4), interned in the main table's `adl_sets` via `Sema::adl_associated_set` / `Sema::adl_lookup_explained` |
+| `index` | `u32` (4) | 0-based ordinal for repeated roles (`I` of `TupleElement` and `Get`; subobject ordinal of `DefaultedCmpMember`), else 0 |
+| `role` | `TokenLessRole` (1) | which compiler-initiated selection this row records (§18.15.2) |
+| `how` | `RefLookup` (1) | how lookup found `entity`: `Member`, `Qualified`, `Unqualified`, `Adl`, `Both`, `Builtin`, or `None` |
+| `flags` | `u8` (1) | `REF_REWRITTEN` and `REF_REVERSED` for rewritten/reversed comparisons (`RangeNe`, `DefaultedCmpMember`); `TOKEN_LESS_DEAD` (`0x80`) for rows dropped by SFINAE rollback (never exposed through the read API) |
+
+Exact duplicate rows are kept once. `WrittenRefs::truncate` truncates
+`token_less` back to a `RefMark` if a caller rewinds a mark (the
+parser's tentative disambiguator is token-only and creates no AST or
+Sema nodes). Discarded speculative Sema captures (`Sema::capturing`
+trials whose AST nodes are thrown away — e.g. `static_cast`-to-array
+`perform_init`, coroutine promise-constructor trials and failed
+`build_suspend`, failed `build_for_range` / `has_begin_end` /
+`rebuild_with_dereference`, `verify_paren_aggregate_init`, `enable_if`
+conversion probes, `two_phase_call` / `two_phase_operator`, and
+expansion-statement fallback probes) roll back the token-less rows
+recorded at the caller's specialization level since the capture began
+(`Sema::rollback_token_less` -> `WrittenRefs::drop_token_less_matching`),
+while preserving rows from any nested template instantiation that
+succeeded and was cached. SFINAE deduction failure drops rows recorded
+for the failed template or specialization just like `SpecRef` (§18.9.3).
+
+#### 18.15.2 Roles and causes
+
+Each role's `cause` is the single AST node that owns the implicit
+selection so a client holding an expression, statement, or declaration
+can query `Ast::token_less_for(cause)` directly:
+
+| role (dump spelling) | `cause` | why that node | `entity` / `how` / `index` |
+|---|---|---|---|
+| `RangeBegin` (`range-begin`), `RangeEnd` (`range-end`) | `Stmt(CXXForRangeStmt)` | the range-for statement owns its `__begin`/`__end` initialization | member `v.begin()`/`v.end()` (`Member`), ADL `begin(v)`/`end(v)` (`Adl` + ADL set, [stmt.ranged]/1.3.3), or built-in array (`None`, `Builtin`) |
+| `RangeNe` (`range-ne`), `RangeInc` (`range-inc`), `RangeDeref` (`range-deref`) | `Stmt(CXXForRangeStmt)` | the range-for statement synthesizes `__begin != __end`, `++__begin`, `*__begin` | recorded when operator overload resolution runs on a class/enum iterator: selected operator (`Member`/`Adl`/`Both`/`Unqualified`, `udir`, ADL set, `REWRITTEN`/`REVERSED`) or built-in (`None`, `Builtin`, ADL set) |
+| `TupleSize` (`tuple-size`) | `Decl(Var)` (`DecompositionDecl`) | the decomposition declaration triggers [dcl.struct.bind]/4 protocol lookup | `std::tuple_size<E>` specialization (`found` = `std::tuple_size` template, `Qualified`) |
+| `TupleElement` (`tuple-element`) | `Decl(Var)` (`DecompositionDecl`) | one per binding index `I` in tuple-like decomposition | `std::tuple_element<I, E>` specialization (`found` = `std::tuple_element` template, `Qualified`), `index = I` |
+| `Get` (`get`) | `Decl(Var)` (`DecompositionDecl`) | one per binding index `I` | member `e.get<I>()` (`Member`), ADL `get<I>(e)` (`Adl` + ADL set, `found` = template/shadow), or built-in (`None`, `Builtin`) for array, vector, complex, or aggregate member decomposition; `index = I` |
+| `ConvertingCtor` (`converting-ctor`) | `Expr(ImplicitCastExpr)` (`ConstructorConversion`) or `Expr(CXXConstructExpr)` (reference binding / copy-list) | the implicit conversion expression itself is the point of conversion | selected `CXXConstructor` (`found` = ctor template or using-shadow, `Member`) |
+| `ConversionFunction` (`conversion-function`) | `Expr(ImplicitCastExpr)` (`UserDefinedConversion`) | the `UserDefinedConversion` cast wraps the implicit `operator T()` call | selected `CXXConversion` (`found` = template or using-shadow, `Member`) |
+| `BuiltinConversion` (`builtin-conversion`) | `Expr(ImplicitCastExpr)` | the `ImplicitCastExpr` performs the built-in standard conversion | `None`, `Builtin` for value/type-converting standard conversions (`IntegralCast`, `IntegralToFloating`, `IntegralToBoolean`, `PointerToBoolean`, `DerivedToBase`, `NullToPointer`, etc.; excludes `LValueToRValue`, `NoOp`, array/function decays, `ToVoid`, and compiler-internal casts synthesized directly inside implicit special-member / defaulted-comparison / inheriting-constructor bodies) |
+| `OperatorNew` (`operator-new`) | `Expr(CXXNewExpr)` or `Stmt(CoroutineBodyStmt)` | the `new`-expression or coroutine body owns the allocation lookup | selected `operator new`/`operator new[]` (`found` = template/shadow); `Member` for class/promise-scope, `Qualified` for global |
+| `OperatorDelete` (`operator-delete`) | `Expr(CXXDeleteExpr)`, `Expr(CXXNewExpr)` (usual or placement deallocation for constructor-exception cleanup, [expr.new]/25), or `Stmt(CoroutineBodyStmt)` | the `delete`-expression, `new`-expression cleanup, or coroutine body owns the deallocation lookup | selected `operator delete`/`operator delete[]` (`found` = template/shadow); `Member` for class/promise-scope, `Qualified` for global |
+| `Destructor` (`destructor`) | `Expr(CXXDeleteExpr)` | the `delete`-expression invokes the element destructor ([expr.delete]/6) | selected `CXXDestructor` (`Member`) for class element types (unless skipped by non-virtual destroying delete), or `None` (`Builtin`) for non-class element types |
+| `AwaitTransform` (`await-transform`) | `Expr(CoawaitExpr)` | the await-expression invokes `promise.await_transform(e)` ([expr.await]/3.2) | selected `await_transform` (`found` = template/shadow, `Member`) |
+| `OperatorCoAwait` (`operator-co-await`) | `Expr(CoawaitExpr)` or `Expr(CoyieldExpr)` | the await/yield expression (including `initial_suspend`/`final_suspend` implicit awaits) invokes `operator co_await` ([expr.await]/3.3) | selected `operator co_await` (`Member`/`Adl`/`Both`/`Unqualified`, `udir`, ADL set) or `None` (`Builtin`) when the awaitable is its own awaiter |
+| `AwaitReady` (`await-ready`), `AwaitSuspend` (`await-suspend`), `AwaitResume` (`await-resume`) | `Expr(CoawaitExpr)` or `Expr(CoyieldExpr)` | the await/yield expression invokes the three awaiter hooks ([expr.await]/3.6–3.8) | selected member function (`found` = template/shadow, `Member`) |
+| `PromiseYieldValue` (`promise-yield-value`) | `Expr(CoyieldExpr)` | the `co_yield` expression invokes `promise.yield_value(e)` ([expr.yield]/1) | selected `yield_value` (`Member`) |
+| `PromiseReturnValue` (`promise-return-value`), `PromiseReturnVoid` (`promise-return-void`) | `Stmt(CoreturnStmt)` or `Stmt(CoroutineBodyStmt)` (implicit fallthrough) | the `co_return` statement (or coroutine body on fallthrough) invokes the promise return hook ([stmt.return.coroutine]) | selected `return_value` / `return_void` (`Member`) |
+| `PromiseGetReturnObject` (`promise-get-return-object`), `PromiseInitialSuspend` (`promise-initial-suspend`), `PromiseFinalSuspend` (`promise-final-suspend`), `PromiseUnhandledException` (`promise-unhandled-exception`), `PromiseGetReturnObjectOnAllocFailure` (`promise-get-return-object-on-alloc-failure`) | `Stmt(CoroutineBodyStmt)` | the coroutine body owns the promise lifecycle calls ([dcl.fct.def.coroutine]/5) | selected promise member (`Member`) |
+| `DefaultedCmpMember` (`defaulted-cmp-member`) | `Decl(Function)` (`= default` comparison operator) | the defaulted comparison declaration owns its implicit body ([class.compare.default]) | one row per subobject comparison (direct bases then non-static data members, flattening anonymous structs, or the complete object for secondary `!=`/`<`/etc.; two rows when `<=>` synthesizes `==` and `<`): selected operator (`Member`/`Adl`/`Both`/`Unqualified`, `udir`, ADL set, `REWRITTEN`/`REVERSED`) or built-in (`None`, `Builtin`, plus ADL set for class/enum); `index` = 0-based subobject ordinal |
+
+#### 18.15.3 Templates
+
+Following §18.9:
+
+- A selection that does **not** depend on a template parameter (even
+  inside a template definition) is resolved once at definition time and
+  recorded once with `spec: None`. Instantiations of the template do not
+  record duplicate rows for it (deduplicated by `(spec, loc, role,
+  index, entity)` against both the top-level pattern `spec: None` and
+  any enclosing specialization owning a nested template such as a
+  generic lambda's `operator()`).
+- A selection that **does** depend on a template parameter is resolved
+  per specialization and recorded with `spec: Some(spec)` where `spec`
+  is `Sema::written_spec_key()` (§18.9.2). No pattern-level row is
+  emitted for it beyond what §18.9 already records for dependent written
+  tokens. Coroutine function templates defer coroutine-traits, promise,
+  and awaiter protocol resolution until instantiation (even when the
+  return type is non-dependent), so all coroutine hooks — promise calls,
+  implicit `initial_suspend`/`final_suspend` awaits, and explicit
+  `co_await`/`co_yield`/`co_return` — are recorded consistently per
+  specialization.
+- Compiler-synthesized implicit special-member bodies (`SynthKind::Special`
+  / `Comparison` / `Inheriting` at the synthesis depth) suppress
+  internal token-less rows (such as `UncheckedDerivedToBase` or
+  `BitCast` for `__builtin_memcpy`) so lazy synthesis inside an
+  unrelated template instantiation never attributes rows to the caller's
+  specialization; deeper template instantiations triggered from them
+  (such as default member initializers) still record normally, and
+  defaulted comparisons record their `DefaultedCmpMember` rows
+  explicitly.
+
+#### 18.15.4 Read API and dump
+
+Read API on `Ast` (forwarding to `WrittenRefs`):
+
+- `Ast::token_less_selections() -> impl Iterator<Item = &TokenLessSelection>`
+- `Ast::token_less_for(cause: TokenLessCause) -> impl Iterator<Item = &TokenLessSelection>`
+- `Ast::token_less_naming(decl: DeclId) -> impl Iterator<Item = &TokenLessSelection>`
+- `Ast::token_less_adl_set(row: &TokenLessSelection) -> Option<&AdlSet>`
+
+Dump (`-fkiln-dump-written-refs`): when at least one live row exists,
+`WrittenRefs::dump` appends a sorted `token-less` section after the
+main entries and `keys` block, one line per row:
+
+```
+token-less  <pos>  <role>[<index>] -> <entity> [found=<found>] [spec=<spec>] [rewritten] [reversed] how=<how> [udir=<ns>@<line>:<col>] [adl-ns=... adl-cls=... adl-enum=...]
+```
+
+`[<index>]` is printed for indexed roles (`tuple-element`, `get`,
+`defaulted-cmp-member`). Lines are sorted by `(pos, role, index, spec,
+entity)` so instantiation order does not affect the dump.
+
+#### 18.15.5 Carriage and cost
+
+- **PCH snapshots.** `WrittenRefsSection::token_less` carries the live
+  rows (`FORMAT_VERSION` 203), validated on restore (every `adl` id in
+  range; live rows indexed in `token_less_seen`).
+- **Module images.** The `refs` section (spec/modules.md §11.11)
+  carries `token_less` (`IMAGE_VERSION` 112): `cause` maps through
+  `expr_word`, `stmt_word`, or `ref_word` when the node belongs to a
+  carried body/declaration, or `TokenLessCause::None` when from a
+  non-inline function body omitted by the image (preserving `loc` so the
+  dump matches a replay identically). Entries in the preamble are
+  skipped (the importer records them by replaying the preamble).
+- **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
+  -std=c++2c`, release build):
+  - Off: zero allocations and one predictable branch at each recording
+    site; live heap is identical to baseline (`43,854,045` B live,
+    `65,150,011` B reserved; peak RSS `93,032` KB vs `93,072` KB
+    baseline).
+  - On (`-fkiln-dump-written-refs`): `12,862` token-less rows recorded,
+    adding `2,013,968` B live heap (`written_refs` `11,007,940` ->
+    `13,021,908` B; total live `54,861,985` -> `56,875,953` B, +3.7%)
+    and `+4,500` KB peak RSS (`200,676` -> `205,176` KB, +2.2%).
+
+Tests: `crates/kiln_ast/src/written_refs.rs`
+(`token_less_selection_size_and_ops`), `written_refs_carry.rs`
+(`token_less_round_trip_and_validation`),
+`crates/kiln_sema/src/bmi_image/refs.rs`
+(`token_less_round_trip_and_validation`),
+`crates/kiln_parse/tests/written_refs.rs`
+(`token_less_selections_through_the_api`,
+`token_less_off_records_nothing`),
+`crates/kiln_driver/tests/written_refs_carry.rs`
+(`token_less_pch_and_module_round_trip`), and
+`tests/conformance/written_refs/token-less-*.cpp`
+(`token-less-range-for`, `token-less-struct-bind`,
+`token-less-conversions`, `token-less-new-delete`,
+`token-less-coroutines`, `token-less-defaulted-cmp`).
+
 ## 19. The declaration-extent table (WP-2090)
 
 An opt-in side table of the source extents of every declaration as
@@ -6830,7 +7191,13 @@ This section is the promise kiln makes, and where it makes none.
     `CXXDependentScopeMemberExpr` becoming `MemberExpr`, a
     `DependentScopeDeclRefExpr` or `UnresolvedLookupExpr` becoming
     `DeclRefExpr`, or a `CXXPseudoDestructorExpr` becoming a destructor
-    `MemberExpr`). An explicit-object member call (`t.template f<int>()`)
+    `MemberExpr`). A `CXXUnresolvedConstructExpr` carries its opening `(` or
+    `{` in `cold.trait_rhs_loc` (`ExprArena::unresolved_construct_open_loc`,
+    WP-3724) and threads it through substitution so an instantiated
+    multi-argument parenthesized aggregate `CXXParenListInitExpr` begins at
+    `(` (matching direct `A(a, b)`), a single-argument aggregate functional
+    cast begins at the type (matching `A(a)`), and nested templates preserve
+    the delimiter. An explicit-object member call (`t.template f<int>()`)
     keeps the full call extent on the `CallExpr` (`ExprFlags::MEMBER_SYNTAX`),
     while its callee `DeclRefExpr` spans the member name (`f`, as clang).
     Statements keep the pattern statement's location.
@@ -6962,9 +7329,15 @@ fails on one.
 
 `crates/kiln_parse/tests/expr_extents.rs` (every kind of 21.2,
 `explicit_object_member_calls_begin_at_the_object`,
-`instantiated_expressions_keep_pattern_written_extents`, and the
+`instantiated_expressions_keep_pattern_written_extents`,
+`dependent_construct_instantiations_keep_extents`, and the
 macro cases: an argument, a whole invocation, a part of a body, a
-pasted token) and `cargo xtask extents` (stage 1 in `ci`); the xtask
+pasted token), `crates/kiln_driver/src/snap_tests.rs`
+(`dependent_construct_paren_extent_pch_round_trip`),
+`crates/kiln_driver/tests/front_end.rs`
+(`dependent_construct_paren_extent_bmi_round_trip`),
+`tests/conformance/expr.type.conv/dependent-paren-list-aggregate-run.cpp`,
+and `cargo xtask extents` (stage 1 in `ci`); the xtask
 test `the_none_table_is_the_baselines_kinds` holds the table of 21.3 to
 exactly the kinds of the baseline.
 

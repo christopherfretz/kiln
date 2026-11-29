@@ -104,7 +104,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 111;
+pub(crate) const IMAGE_VERSION: u32 = 113;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -7387,6 +7387,7 @@ mod tests {
                     body::StmtRec { kind: 0, aux: 0, loc: 104, words: vec![2, 0, 1, 120] },
                 ],
                 fp: Vec::new(),
+                stmt_opers: Vec::new(),
             },
             attrs: attrs::Attrs::default(),
             scopes: scope::Scopes::default(),

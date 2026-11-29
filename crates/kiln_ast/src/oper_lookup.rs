@@ -20,7 +20,7 @@ use std::hash::{Hash, Hasher};
 
 use kiln_source::fx::{FxHashMap, FxHasher};
 
-use crate::ids::{DeclId, ExprId};
+use crate::ids::{DeclId, ExprId, StmtId};
 use crate::mem::{MemReport, MemRow};
 use crate::slot::{AlreadySet, ColdMap};
 
@@ -57,6 +57,9 @@ pub struct SetSpan {
 pub struct OperLookups {
     /// The set of each dependent operator expression that has one.
     by_expr: ColdMap<ExprId, OperSetId>,
+    /// The set of each dependent range-for statement (`!=`, `==`, `++`, `*`
+    /// visible at the template definition; [temp.dep.candidate]).
+    by_stmt: ColdMap<StmtId, OperSetId>,
     /// The interned sets.
     sets: Vec<SetSpan>,
     /// Their candidates, back to back.
@@ -75,6 +78,7 @@ impl Default for OperLookups {
     fn default() -> Self {
         Self {
             by_expr: ColdMap::new("oper_lookup"),
+            by_stmt: ColdMap::new("oper_lookup_stmt"),
             sets: Vec::new(),
             cands: Vec::new(),
             index: FxHashMap::default(),
@@ -137,6 +141,18 @@ impl OperLookups {
         self.by_expr.get(e).copied()
     }
 
+    /// Records `set` as the definition-context set of the dependent
+    /// range-for statement `s`. Write-once.
+    pub fn set_stmt(&mut self, s: StmtId, set: OperSetId) -> Result<(), AlreadySet> {
+        debug_assert!((set.0 as usize) < self.sets.len(), "invariant: an interned set");
+        self.by_stmt.insert(s, set)
+    }
+
+    /// The set of dependent range-for statement `s`, if one was recorded.
+    pub fn set_of_stmt(&self, s: StmtId) -> Option<OperSetId> {
+        self.by_stmt.get(s).copied()
+    }
+
     /// Where the candidates of the interned set `id` are ([`SetSpan`]).
     pub fn span(&self, id: OperSetId) -> SetSpan {
         self.sets[id.0 as usize]
@@ -171,6 +187,7 @@ impl OperLookups {
     /// The memory rows (spec/ast.md §2.3).
     pub fn mem_rows(&self, r: &mut MemReport) {
         r.push(self.by_expr.mem_row().prefixed("templ"));
+        r.push(self.by_stmt.mem_row().prefixed("templ"));
         r.push(MemRow::of_vec("templ.oper_sets", &self.sets));
         r.push(MemRow::of_vec("templ.oper_cands", &self.cands));
         r.push(MemRow::of_map("templ.oper_index", &self.index));

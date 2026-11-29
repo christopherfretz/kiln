@@ -885,9 +885,11 @@ impl Sema<'_, '_> {
             return false;
         }
         let loc = self.eloc(e);
+        let tl = self.token_less_rollback_mark();
         let (r, _) = self.capturing(|s| {
             s.try_capture_var(d, loc, TryCapture::Implicit, None, Loc::INVALID, false)
         });
+        self.rollback_token_less(tl);
         matches!(r, Captured::Failed)
     }
 

@@ -506,3 +506,53 @@ constexpr int find(int n) {
 static_assert(find(13) == 67 && find(5) == -1);
 ");
 }
+
+/// WP-3758: non-manifest `Oven::try_fold` folds `_BitInt(N)` of every width
+/// (narrow and wide > 128) with a default `SemaBridge::opaque_size_align`.
+#[test]
+fn bit_int_try_fold() {
+    let mut tu = Tu::new(
+        r"
+bool repro = (unsigned _BitInt(200))-1 == (unsigned _BitInt(200))(unsigned __int128)-1;
+unsigned _BitInt(7) u7_wrap = (unsigned _BitInt(7))127 + (unsigned _BitInt(7))1;
+unsigned _BitInt(64) u64_wrap = (unsigned _BitInt(64))-1 + (unsigned _BitInt(64))1;
+unsigned _BitInt(128) u128_wrap = (unsigned _BitInt(128))-1 + (unsigned _BitInt(128))1;
+unsigned _BitInt(129) u129_wrap = (unsigned _BitInt(129))-1 + (unsigned _BitInt(129))1;
+unsigned _BitInt(200) u200_max = (unsigned _BitInt(200))-1;
+unsigned _BitInt(1024) u1024_wrap = (unsigned _BitInt(1024))-1 + (unsigned _BitInt(1024))1;
+unsigned long sz7 = sizeof(_BitInt(7));
+unsigned long sz200 = sizeof(_BitInt(200));
+unsigned long al200 = alignof(_BitInt(200));
+_BitInt(7) ovf7 = (_BitInt(7))63 + (_BitInt(7))1;
+_BitInt(200) ovf200 = (_BitInt(200))((unsigned _BitInt(200))-1 >> 1) + (_BitInt(200))1;
+_BitInt(200) sh_ge = (_BitInt(200))1 << 200;
+_BitInt(200) sh_neg = (_BitInt(200))1 << -1;
+",
+    );
+    let mut oven = kiln_oven::Oven::new(kiln_oven::Budget::default());
+    tu.run(&mut oven).expect("items run");
+    assert_eq!(tu.int("repro"), 0);
+    assert_eq!(tu.int("u7_wrap"), 0);
+    assert_eq!(tu.int("u64_wrap"), 0);
+    assert_eq!(tu.int("u128_wrap"), 0);
+    assert_eq!(tu.int("u129_wrap"), 0);
+    assert_eq!(tu.int("u1024_wrap"), 0);
+    assert_eq!(tu.int("sz7"), 1);
+    assert_eq!(tu.int("sz200"), 32);
+    assert_eq!(tu.int("al200"), 8);
+    match tu.scalar("u200_max") {
+        kiln_ast::consts::Scalar::Int { signed: false, bits, .. } => {
+            assert_eq!(bits.width(), 200);
+            assert_eq!(bits.words(), &[u64::MAX, u64::MAX, u64::MAX, 0xff]);
+        }
+        other => panic!("expected u200 Int, got {other:?}"),
+    }
+    for bad in ["ovf7", "ovf200", "sh_ge", "sh_neg"] {
+        let d = tu.names[bad];
+        let st = tu.ast.decls.var(d).unwrap().eval.state();
+        assert!(
+            matches!(st, kiln_ast::decl::VarEvalState::NotConstant),
+            "{bad} must not fold via try_fold, got {st:?}"
+        );
+    }
+}
