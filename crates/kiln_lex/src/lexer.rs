@@ -16,6 +16,39 @@ use crate::unicode::{
 };
 use kiln_source::symbol::Interner;
 
+#[cfg(debug_assertions)]
+thread_local! {
+    /// Bytes scanned by [`next_special`] and [`Lexer::next`] on this thread
+    /// ([`lex_scan_bytes`]).
+    static LEX_SCAN_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[inline]
+fn note_lex_scan_bytes(n: usize) {
+    #[cfg(debug_assertions)]
+    LEX_SCAN_BYTES.with(|c| c.set(c.get().saturating_add(n as u64)));
+    #[cfg(not(debug_assertions))]
+    let _ = n;
+}
+
+/// Total bytes scanned by [`next_special`] and [`Lexer::next`] on this thread
+/// in debug builds (`None` when debug assertions are disabled), used by
+/// `token_end` scaling tests to catch O(n²) phase-2 scans (WP-3770).
+#[doc(hidden)]
+#[cfg(debug_assertions)]
+#[must_use]
+pub fn lex_scan_bytes() -> Option<u64> {
+    Some(LEX_SCAN_BYTES.with(std::cell::Cell::get))
+}
+
+/// [`lex_scan_bytes`] without debug assertions: not counted.
+#[doc(hidden)]
+#[cfg(not(debug_assertions))]
+#[must_use]
+pub fn lex_scan_bytes() -> Option<u64> {
+    None
+}
+
 /// The position of the first `\` or `?` at or after `from` (the bytes
 /// phase 2 can act on), or the end of `bytes`.
 fn next_special(bytes: &[u8], from: usize) -> usize {
@@ -33,10 +66,12 @@ fn next_special(bytes: &[u8], from: usize) -> usize {
         }
         i += 8;
     }
-    bytes
+    let res = bytes
         .get(i..)
         .and_then(|rest| rest.iter().position(|&c| c == b'\\' || c == b'?'))
-        .map_or(bytes.len(), |k| i + k)
+        .map_or(bytes.len(), |k| i + k);
+    note_lex_scan_bytes(res.saturating_sub(from));
+    res
 }
 
 /// Result of reading a universal-character-name at a decoded `\`.
@@ -176,6 +211,13 @@ impl<'a> Lexer<'a> {
     /// Sets the mode for the next token (see [`LexMode`]).
     pub fn set_mode(&mut self, mode: LexMode) {
         self.mode = mode;
+    }
+
+    /// Disables the post-token phase-2 dirty scan (`next_special` to EOF) for
+    /// single-token span queries such as [`crate::token_end`] that discard
+    /// `TokFlags::NEEDS_CLEANING` and lexer diagnostics (WP-3770).
+    pub(crate) fn skip_phase2_scan(&mut self) {
+        self.clean_until = usize::MAX;
     }
 
     /// The current mode.
@@ -509,6 +551,7 @@ impl<'a> Lexer<'a> {
             e
         };
         self.pos = end;
+        note_lex_scan_bytes(end.saturating_sub(start));
         let literal = matches!(
             kind,
             TokKind::CharLit(_)

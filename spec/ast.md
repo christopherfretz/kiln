@@ -7021,8 +7021,48 @@ This section is the promise kiln makes, and where it makes none.
   expressions (to find the nodes of 21.2 with nothing written: capture
   initializers, the names unwritten calls call by, synthesized array
   bounds), keeping them in a hash set: per node of the tree a one-word
-  kind test at view time, and a set entry only for a node found; `get`
-  reads only the tree and the set.
+  kind test at view time, and a set entry only for a node found. An
+  expression extent never covers declaration specifiers: for a
+  variable's declaration range (such as `int e` in `for (int e : v)`),
+  read its `VarDecl`'s `DeclExtent.full` from the declaration-extent
+  table (§19.2).
+- **Complexity and memoisation (WP-3770)**: an all-nodes extent pass
+  through one `WrittenExtents` (or `ExprExtents`) view is O(n) total
+  across left-deep, right-deep, conditional, member-call,
+  `MEMBER_SYNTAX`, overloaded-operator, and brace-elided initializer
+  chains. `WrittenExtents` owns a lazily allocated `RefCell<ExtentMemo>`
+  with three per-`ExprId` dense value/distance pairs (`first` +
+  `first_dist`, `last` + `last_dist`, `written` + `written_dist`) and a
+  shared `state: Vec<u8>` known-bit table, filled bottom-up along each
+  walked spine so every node on a spine is answered by one walk and
+  every subsequent query on that spine is O(1). Wrapper unwrapping
+  (`written_node`) and operand spines (`written_first` / `written_last`)
+  keep their separate `MAX_STEPS` (`2^20`) budgets; a cutoff records
+  only the queried root as `None` (never poisoning closer nodes along
+  the path), and memo hits check the cached step distance against the
+  budget so pre-order, reverse-order, and unmemoised walks agree
+  identically even past the limit. Each direction allocates its table
+  only when a walk in that direction exceeds `MEMO_SHALLOW` (8) steps:
+  - **Zero cost when unused or shallow**: `Ast` carries no memo field
+    (0 bytes and 0 work during parsing, sema, or codegen; no PCH or
+    module-image change), `WrittenExtents::new` allocates 0 memo bytes,
+    and single shallow queries or trees with no spine deeper than 8
+    steps allocate 0 memo bytes.
+  - **Memory cost when spilled**: 1 byte/`ExprId` (`state`) plus
+    8 bytes/`ExprId` (4 B value + 4 B step distance) per spilled
+    direction — 9 bytes/`ExprId` if only one direction spills,
+    17 bytes/`ExprId` when both `first` and `last` spill, and at most
+    25 bytes/`ExprId` if `written_node` also spills (on
+    `<bits/stdc++.h>`, 390,917 expressions: 0 B without extents,
+    6.34 MiB for `first` + `last`, at most 9.32 MiB if all three spill).
+  - **Interior-mutability trade-off**: placing `RefCell<ExtentMemo>` in
+    the view rather than in `Ast` preserves `&Ast` and keeps `Ast`
+    `Send + Sync` with zero default-compile overhead; `WrittenExtents`
+    (and `ExprExtents` / `StmtExtents`) remain `Send` and become `!Sync`
+    (each thread builds its own view over `&Ast`). `kiln_lex::token_end`
+    also disables the lexer's to-EOF phase-2 dirty scan
+    (`skip_phase2_scan`), so client byte-range dumps (`ExprExtents::dump`,
+    `-fkiln-dump-expr-extents`) stay O(n) in file length too.
 - `kiln_parse::ExprExtents::new(ast, sm, interner, lex_options)` is the
   client's view: its `written_extent(e)` is `WrittenExtents::get` when
   the pair is one file range by the rule of spec/lex.md "Token ranges"
@@ -7321,9 +7361,8 @@ members), in the order of the AST dump walk (`kiln_ast::dump::
 written_exprs`): `<kind> TAB <file> TAB <begin> TAB <end>`, byte offsets
 of `ExprExtents::written_range`, `end` exclusive. A `None` has `-` for
 `end`, and for `begin` the offset of the node's own location when that
-is file text (else `-`, with `-` for the file). A `Some` that were no
-file range would print `<kind> TAB ! TAB unmapped TAB -`; the harness
-fails on one.
+is file text (else `-`, with `-` for the file). Every printed `Some` is
+a valid file range by construction (`ExprExtents::written_range`).
 
 ### 21.5 Tests
 
@@ -7337,8 +7376,16 @@ pasted token), `crates/kiln_driver/src/snap_tests.rs`
 `crates/kiln_driver/tests/front_end.rs`
 (`dependent_construct_paren_extent_bmi_round_trip`),
 `tests/conformance/expr.type.conv/dependent-paren-list-aggregate-run.cpp`,
-and `cargo xtask extents` (stage 1 in `ci`); the xtask
-test `the_none_table_is_the_baselines_kinds` holds the table of 21.3 to
+`crates/kiln_parse/tests/extent_scaling.rs`
+(`left_deep_add_chain`, `right_deep_assign_chain`,
+`nested_conditional_chains`, `call_chains`,
+`operator_and_elided_list_chains`,
+`cutoff_preorder_matches_reverse_order`), `kiln_ast::expr_extent::tests`
+(`written_extents_is_send`,
+`extent_memo_lazy_allocation_and_exact_bytes`),
+`crates/kiln_lex/tests/token_end.rs` (`token_end_scaling_is_linear`),
+and `cargo xtask extents` (stage 1 in `ci`); the xtask test
+`the_none_table_is_the_baselines_kinds` holds the table of 21.3 to
 exactly the kinds of the baseline.
 
 ## 22. Builtin-macro literals (WP-2821)

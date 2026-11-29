@@ -1700,6 +1700,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   and substituted elements (`TemplateTables::pack_index_origin` /
   `pack_index_written`, also routed through `DiagNames::write_expr`) as
   `pack...[index]`, matching clang 22.
+- Written expression extents (`kiln_ast::expr_extent::WrittenExtents`,
+  `kiln_parse::ExprExtents`, `-fkiln-dump-expr-extents`, spec/ast.md §21,
+  WP-3770) are now O(n) total across all nodes of deep left-recursive,
+  right-recursive, conditional, member-call, explicit-object
+  (`ExprFlags::MEMBER_SYNTAX`), overloaded-operator, and brace-elided
+  initializer chains instead of O(n²). `WrittenExtents` memoises
+  `written_first`, `written_last`, and `written_node` bottom-up along each
+  walked spine in a lazily allocated `RefCell<ExtentMemo>` (0 bytes when
+  unused or shallow, 9–25 bytes/`ExprId` only for spilled directions, with
+  separate `MAX_STEPS` budgets for wrapper unwrapping and operand walks and
+  order-invariant cutoff behaviour; `Ast` stays `Send + Sync` with zero
+  default-compile cost), `ExprArena::last_child`
+  avoids per-step `Vec` allocation, `ExprExtents::dump` computes each node's
+  range once, and `kiln_lex::token_end` skips the to-EOF phase-2 dirty scan
+  (`Lexer::skip_phase2_scan`) so dumping 20,000-term `+` and `=` chains drops
+  from 3.00 s / 20.82 s to 0.06 s / 0.06 s in release builds with identical
+  output.
 - `[temp.friend]/5` member friend class templates (`template<class T>
   template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
   `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,

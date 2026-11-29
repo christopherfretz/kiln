@@ -28,7 +28,7 @@ mod unicode_tables;
 pub use diag::{LexDiag, LexDiagKind, LexSeverity};
 pub use dump::{dump, dump_source, dump_token};
 pub use kiln_source::symbol::{Interner, Symbol};
-pub use lexer::Lexer;
+pub use lexer::{Lexer, lex_scan_bytes};
 pub use options::{CStd, LexMode, LexOptions, Std};
 pub use spelling::{clean, source_offset, spelling};
 pub use token::{Encoding, Punct, TokFlags, TokKind, Token};
