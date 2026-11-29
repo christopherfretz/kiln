@@ -18,19 +18,20 @@ impl TypeContext {
     /// Appends to `out` the root of every expression written in type `q`
     /// as written (spec/types.md §8.4), in pre-order over the type's
     /// structure: a constant array's written bound (§7.2 "Written
-    /// bounds"), a dependent or variable array's bound, the operand of
-    /// `decltype(e)`, `typeof(e)`, `noexcept(e)` in a function type, a
-    /// pack index, a splice, a dependent vector size or address space, and
-    /// every expression argument of a template-id written in it. It
-    /// descends into the types `q` is written of (elements, pointees,
-    /// referees, a member pointer's class, return and parameter types,
-    /// qualifiers' types, template-id type arguments, a pack expansion's
-    /// pattern, an attributed type's modified type, an adjusted
-    /// parameter's declared array type), never into what a name denotes
-    /// (a typedef's, alias's or using-declaration's type, a class, a
-    /// deduced or substituted type) nor into a canonical profile, whose
-    /// expression belongs to another declaration. An expression's own
-    /// subexpressions are `ExprArena::children`'s.
+    /// bounds"), a dependent or variable array's bound, a dependent
+    /// `_BitInt`'s width, the operand of `decltype(e)`, `typeof(e)`,
+    /// `noexcept(e)` in a function type, a pack index, a splice, a
+    /// dependent vector size or address space, and every expression
+    /// argument of a template-id written in it. It descends into the
+    /// types `q` is written of (elements, pointees, referees, a member
+    /// pointer's class, return and parameter types, qualifiers' types,
+    /// template-id type arguments, a pack expansion's pattern, an
+    /// attributed type's modified type, an adjusted parameter's declared
+    /// array type), never into what a name denotes (a typedef's, alias's
+    /// or using-declaration's type, a class, a deduced or substituted
+    /// type) nor into a canonical profile, whose expression belongs to
+    /// another declaration. An expression's own subexpressions are
+    /// `ExprArena::children`'s.
     pub fn written_exprs(&self, q: QualType, out: &mut Vec<ExprId>) {
         self.written_exprs_in(q, out, 0);
     }
@@ -85,6 +86,7 @@ impl TypeContext {
                 }
                 self.written_exprs_in(elem, out, d);
             }
+            TypeView::DependentBitInt { width, .. } => operand(width, out),
             TypeView::DependentSizedArray { elem, size }
             | TypeView::DependentVector { elem, size, .. }
             | TypeView::DependentAddrSpace { pointee: elem, space: size } => {

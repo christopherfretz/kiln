@@ -395,6 +395,17 @@ fn dependent() {
     let p = f.ctx.profile(&[4, 5], e, TypeFlags::DEPENDENT_INSTANTIATION);
     let d = f.ctx.decltype_type(e, QualType::ERROR, Some(p));
     assert_eq!(f.p(d), "decltype(T())");
+    // _BitInt(N + 1) and _BitInt(M + 1) share one canonical profile but print their own written widths.
+    let e1 = f.n.expr("N + 1");
+    let e2 = f.n.expr("M + 1");
+    let bp = f.ctx.profile(&[6, 7], e1, TypeFlags::DEPENDENT_INSTANTIATION);
+    let b1 = f.ctx.dependent_bit_int(true, e1, bp);
+    let b2 = f.ctx.dependent_bit_int(true, e2, bp);
+    let ub2 = f.ctx.dependent_bit_int(false, e2, bp);
+    assert_eq!(f.p(b1), "_BitInt(N + 1)");
+    assert_eq!(f.p(b2), "_BitInt(M + 1)");
+    assert_eq!(f.p(ub2), "unsigned _BitInt(M + 1)");
+    assert_eq!(f.canon(b2), "_BitInt(N + 1)");
     // void (Ts...)
     let exp = f.ctx.pack_expansion(ts, None);
     let fv = f.func(QualType::VOID, &[exp]);

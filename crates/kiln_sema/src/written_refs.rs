@@ -445,19 +445,16 @@ impl Sema<'_, '_> {
         {
             let mut t = t.without_quals();
             // A name a dependent `using typename T::x;` declared (an
-            // `UnresolvedUsing` type, elaborated without a keyword) has no
-            // §5.8 location of its own (no diagnostic needs it): the
-            // substituter finds its occurrence by this one.
-            if let TypeView::Elaborated {
-                keyword: kiln_ast::types::TagKeyword::None,
-                nns: None,
-                named,
-            } = self.ast.types.view(t.ty())
-                && matches!(self.ast.types.view(named.ty()), TypeView::UnresolvedUsing(_))
-            {
-                t = named.without_quals();
+            // `UnresolvedUsing` type, elaborated with or without a keyword
+            // or qualifier, e.g. `Ty` or `typename DT::Ty`) has no §5.8
+            // location of its own (no diagnostic needs it): the substituter
+            // finds its occurrence by this one (WP-3731).
+            let mut inner = t;
+            while let TypeView::Elaborated { named, .. } = self.ast.types.view(inner.ty()) {
+                inner = named.without_quals();
             }
-            if matches!(self.ast.types.view(t.ty()), TypeView::UnresolvedUsing(_)) {
+            if matches!(self.ast.types.view(inner.ty()), TypeView::UnresolvedUsing(_)) {
+                t = inner;
                 self.note_written_loc(crate::templ::written::WrittenKey::Type(t), range.lo);
             }
             self.ast.written_refs.note_pattern_node(PatternNode::Type(t, range.lo), id);
@@ -1216,9 +1213,13 @@ impl Sema<'_, '_> {
     /// The overload set `from` goes on as the set `to`.
     #[inline]
     pub(crate) fn retarget_written_ref(&mut self, from: ExprId, to: ExprId) {
-        if self.ast.written_refs.has_pending() && self.inst.stack.is_empty() {
-            self.ast.written_refs.retarget(from, to);
-        } else if self.ast.written_refs.has_spec_pending() {
+        if self.inst.stack.is_empty() {
+            if self.ast.written_refs.has_pending() || self.ast.written_refs.has_pattern_nodes() {
+                self.ast.written_refs.retarget(from, to);
+            }
+        } else if self.ast.written_refs.has_spec_pending()
+            || self.ast.written_refs.has_pattern_nodes()
+        {
             self.ast.written_refs.retarget_spec(from, to);
         }
     }

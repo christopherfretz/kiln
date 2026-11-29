@@ -10,6 +10,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Public conservative side-effect query
+  `kiln_parse::has_side_effects(&Ast, ExprId) -> bool`
+  (`kiln_ast::side_effects::has_side_effects`, spec/ast.md §28, WP-3708):
+  runs on a finished `Ast` without a live `Sema` and returns `false` only
+  when evaluating the expression (outside unevaluated operands and lambda
+  bodies) writes no object, calls only visibly effect-free functions
+  (`__attribute__((const))`/`pure` non-virtual or devirtualized, trivial
+  special members, or known-pure builtins), cannot throw, and reads no
+  `volatile` object. Dependent, erroneous, macro-expanded, `StmtExpr`,
+  `VAArgExpr`, virtual non-final, and explicitly throwing calls answer
+  `true`; `Sema::has_possible_side_effects` delegates to the shared walker
+  preserving clang's warning behaviour.
 - Friend declarations' function-relevant decl-specifiers (`constexpr`,
   `consteval`, `inline`) and their token locations are now recorded on
   `FriendForm` (spec/ast.md §23.1, §23.2, §23.5, §23.6, WP-3732):
@@ -24,6 +36,26 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `-fkiln-dump-friend-forms` prints `constexpr@<loc>`, `consteval@<loc>`, and
   `inline@<loc>`. Carried through template instantiation, PCH snapshots
   (`FORMAT_VERSION` 196), and module declaration images (`IMAGE_VERSION` 108).
+- Inclusion directives in skipped conditional groups in the preprocessing
+  record (`PpRecord::skipped_inclusions()`, `SkippedIncIx`,
+  `SkippedInclusion`, `SkippedIncOperandKind`, spec/pp.md "Preprocessing
+  record", WP-3728): records `#include`, `#include_next`, `#import`, and
+  `#embed` directives encountered inside skipped groups with their kind, `#`
+  and logical-line end locations, raw operand (`HeaderName`, unexpanded
+  `Macro`, or `Malformed` with zero diagnostics), innermost enclosing skipped
+  conditional (`CondIx`), and include context (`parent()` / `inclusion_of`).
+  Live `incs()` and recording-off scanning are unchanged (zero allocation and
+  one branch when off). Dumped by `-fkiln-dump-pp-record` as `skipped-inc`
+  lines and carried by recording PCH snapshots (`FORMAT_VERSION` 197).
+- Written width expression sugar on dependent `_BitInt(expr)` types
+  (`TypeView::DependentBitInt`, `TypeContext::dependent_bit_int`,
+  spec/types.md §5.2, §7.2, §8.4, §21, WP-3736): `DependentBitInt` now keeps
+  each spelling's written width `ExprId` as sugar (`ExprOperand::Expr`, stored
+  inline in `TypeNode::data` with `AUX_PROFILE` clear) while canonicalizing by
+  expression profile (`ExprOperand::Profile`, `AUX_PROFILE` set), printing each
+  spelling's written width and reporting it through `TypeContext::written_exprs`.
+  Carried across PCH snapshots (schema unchanged, `FORMAT_VERSION` 195) and
+  C++20 module images (`IMAGE_VERSION` 109, `ExTy::DepBitInt`).
 - Written extents of clauses (`kiln_ast::clause_extents::ClauseExtents`,
   `kiln_parse::clause_extent::ClauseExtents`, `ParseOptions::clause_extents`,
   `FrontEndOptions::clause_extents`, `-fkiln-clause-extents`, spec/ast.md §27,
@@ -1525,7 +1557,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `checkFloatingPointResult` (spec/oven.md, spec/parse.md, spec/codegen.md,
   WP-3742): `ColdExprData::fp_env` records per-expression environment
   dependence (empty on the default path, carried across template
-  instantiation and PCH snapshots, bumping PCH `FORMAT_VERSION` to 197;
+  instantiation and PCH snapshots, bumping PCH `FORMAT_VERSION` to 199;
   BMI `IMAGE_VERSION` unchanged at 108), and `softfloat::*_rm_exact` tracks
   IEEE exact/exception status so exact operations (`1.0 + 1.0`, exact casts,
   `-x`, `(int)3.5`, `(bool)x`, `fabs`/`copysign`/`fmin`/`fmax`) and directed
@@ -1559,6 +1591,62 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   member template (at the declaration outside a template and at instantiation
   inside one) and record a `FriendForm` row (`FriendFormKind::Class`,
   `qualifier: None`, with the friend's written `heads`).
+- `typeof_unqual` / `__typeof_unqual__` (C23 6.7.3.6, `TypeContext::typeof_unqual_strip`,
+  spec/types.md §5.3, spec/sema.md §5.8, WP-3735): now strips every top-level
+  qualifier — cv, `restrict`, `_Atomic`, and address spaces (`ExtQual`, both
+  `address_space(N)` and `opencl_*`) — rather than only cv/`restrict` via
+  `TypeContext::unqualified`, covering type and expression operands, C23 and
+  C++ modes, array element cv/address-space stripping (keeping `_Atomic` on
+  array elements and qualifiers on pointer pointees, matching clang 19/22), and
+  dependent operands upon instantiation.
+- Dependent `typeof_unqual(T)` canonicalization (`TypeContext::typeof_type`,
+  spec/types.md §5.3, WP-3736): a dependent `typeof_unqual(T)` now gets its own
+  canonical dependent `TypeOf` node over `canonical(T)`, distinct from `T`, and
+  collapses to the stripped type only once non-dependent (while plain
+  `typeof(T)` still canonicalizes to `T`). Dependent expressions profiling `T`
+  vs `__typeof_unqual__(T)` no longer merge into one profile, and function
+  templates differing only there are distinct overloads rather than
+  redeclarations.
+- Written-reference `found=` shadows for members found through a member
+  using-declaration (spec/ast.md §18.2, WP-3731): `Sema::member_of_object` now
+  preserves `DeclRefExtra::found_decl` on `Field` and anonymous-union
+  `IndirectField` `MemberExpr`s (`Sema::member_pointer_of` and
+  `Sema::undo_dependent_implicit_member` preserve it when converting to a
+  `DeclRefExpr`), `Sema::address_of` calls `retarget_written_ref` (updating
+  pending entries and pattern-node links) when converting an implicit qualified
+  member overload set (`&DD::h` inside `DD`) to an `UnresolvedLookupExpr`,
+  `Sema::widen_function_template_id_dn` keeps `ovl.ule_found` for unqualified
+  member function template-ids (`mt<int>(1)`), `Sema::note_var_template_id_shadow`
+  preserves the using-shadow on variable template-id `DeclRefExpr` /
+  `UnresolvedLookupExpr` nodes (and through template substitution), and
+  dependent member class/alias template-ids (`typename X::template NT<int>`)
+  and elaborated `UnresolvedUsing` types (`typename DT::Ty`) preserve their
+  using-shadow `SpecRef` rows. Member accesses now record the `UsingShadow` in
+  `found=` across implicit `this`, explicit `this->`, `o.m` / `p->m` /
+  `(&o)->m`, qualified `DD::m` / `o.DD::m` / `p->DD::m`, pointer-to-member
+  `&DD::m` / `&DD::h` / `&DD::mt<int>`, overloaded member calls, static
+  members, member templates, nested types and enumerators, dependent/template
+  `SpecRef` and keyed `SubstRef` rows, PCH snapshots, and C++20 module
+  declaration images (also allowing `Payload::Indirect` class using-shadows and
+  member `VarTemplate` `Payload::Member` targets in `bmi_image`, with no
+  snapshot or image format version change).
+- Redeclared class and variable template partial specializations now retain
+  each redeclaration as its own `DeclId` in the redeclaration chain with its
+  own `PartialSpecInfo` (`params`, `args`, `canonical`) and
+  `TemplateTables::args_as_written`, while `TemplateTables::partials_of`
+  updates the entity's slot in place to the most recent declaration's row
+  (spec/ast.md §8.3, spec/sema-templates.md §4.4, WP-3740). Partial
+  specialization matching, partial ordering, and constraint satisfaction now
+  use the most recent declaration's template head and associated constraints
+  at the point of the match (following clang 19/22 when lookup sees a
+  different overload set between a forward declaration and its definition or
+  later redeclaration, while preserving clang's in-class member partial
+  specialization behavior for class templates and libstdc++ 14
+  `std::iterator_traits<_Tp*>`). Carried through PCH snapshots
+  (`FORMAT_VERSION` 198, removing `TemplState::partial_def_loc` and
+  `partial_def_head`) and C++20 module declaration images (`IMAGE_VERSION`
+  110, each redeclaration carried directly in `ClassSpecs` with `prev` and
+  its own head constraints).
 - Argument-dependent lookup (`Sema::assoc_class`, `AssocSet`,
   spec/sema-overload.md §2.2, WP-3730): presence in `AssocSet::classes` is now
   tracked separately from `expanded` (direct enclosing class and own

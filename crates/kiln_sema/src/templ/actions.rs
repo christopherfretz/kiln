@@ -962,12 +962,12 @@ impl Sema<'_, '_> {
         // using-declaration.
         // (Each element is checked against the node's own declaration.)
         self.ast.note_unresolved_found(r, &found.found);
-        // A qualified member template-id (`C::f<int>`) keeps its naming
-        // class, so the call or address resolving it checks the access
-        // of the template it selects ([class.access]/4, clang's
-        // `UnresolvedLookupExpr::getNamingClass`), as for `C::f`.
-        if qualifier.is_some()
-            && let Some(naming) = found.naming
+        // A member template-id (`C::f<int>` or unqualified `f<int>` in a
+        // member body) keeps its naming class and using-shadows, so the call
+        // or address resolving it checks the access of the template it selects
+        // ([class.access]/4, clang's `UnresolvedLookupExpr::getNamingClass`)
+        // and written refs preserve `found=` (WP-3731).
+        if let Some(naming) = found.naming
             && found.found.len() == decls.len()
             && self.ast.unresolved_decls(r) == decls
         {
@@ -975,6 +975,45 @@ impl Sema<'_, '_> {
             self.ovl.ule_found.insert(r, crate::overload::UleFound { found, naming: Some(naming) });
         }
         r
+    }
+
+    /// Records the using-shadow that lookup of `name` (in `qual`, if any)
+    /// found for the variable template-id `e` naming `tmpl` (WP-3731): on a
+    /// non-dependent `DeclRefExpr`, refines `DeclRefExtra::found_decl`; on a
+    /// dependent `UnresolvedLookupExpr`, records `unresolved_found` and
+    /// `ule_found`.
+    pub fn note_var_template_id_shadow(
+        &mut self,
+        e: ExprId,
+        name: Symbol,
+        qual: Option<DeclId>,
+        tmpl: DeclId,
+    ) {
+        let Some(shadow) = self.written_template_shadow(name, qual, tmpl) else { return };
+        let naming = qual.filter(|&q| self.kind_of(q) == DeclKind::CXXRecord);
+        self.apply_var_template_shadow(e, shadow, naming);
+    }
+
+    /// Applies the using-shadow `shadow` to variable template-id `e`
+    /// (`DeclRefExpr` or dependent `UnresolvedLookupExpr`, WP-3731).
+    pub(crate) fn apply_var_template_shadow(
+        &mut self,
+        e: ExprId,
+        shadow: DeclId,
+        naming: Option<DeclId>,
+    ) {
+        match self.ast.exprs.get(e).kind() {
+            ExprKind::DeclRefExpr => {
+                let _ = self.ast.exprs.refine_decl_ref_found(e, shadow);
+            }
+            ExprKind::UnresolvedLookupExpr => {
+                self.ast.note_unresolved_found(e, &[shadow]);
+                self.ovl
+                    .ule_found
+                    .insert(e, crate::overload::UleFound { found: vec![shadow], naming });
+            }
+            _ => {}
+        }
     }
 
     /// True if the unqualified `name`, followed by `<`, is assumed to name
@@ -2928,8 +2967,8 @@ impl Sema<'_, '_> {
             let own = self.injected_params_template(c).unwrap_or(tmpl);
             return self.injected_type_of(own);
         }
-        if self.ast.partial_spec_info(first).is_some() {
-            return self.partial_injected_type(first);
+        if self.ast.partial_spec_info(c).is_some() {
+            return self.partial_injected_type(c);
         }
         Some(self.tag_type(c))
     }
@@ -2990,8 +3029,8 @@ impl Sema<'_, '_> {
         {
             return q;
         }
-        if self.ast.partial_spec_info(first).is_some()
-            && let Some(q) = self.partial_injected_type(first)
+        if self.ast.partial_spec_info(class).is_some()
+            && let Some(q) = self.partial_injected_type(class)
         {
             return q;
         }

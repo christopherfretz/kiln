@@ -179,7 +179,14 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 193 (WP-3721) `TemplateTables::explicit_inst_qualifiers` for
 /// ordered written qualifiers of every explicit instantiation.
 /// version 194 (WP-3702) `StmtArena::end_locs` for statement written extents.
-pub(crate) const FORMAT_VERSION: u32 = 197;
+/// version 197 (WP-3728) `PpRecord::skipped_inclusions` for inclusion
+/// directives in skipped conditional groups.
+/// version 198 (WP-3740) dropped `TemplState::partial_def_loc` and
+/// `TemplState::partial_def_head` now that each partial specialization
+/// redeclaration has its own `DeclId` and `PartialSpecInfo`.
+/// version 199 (WP-3742) `ColdExprData::fp_env`, the per-expression
+/// dynamic floating-point environment non-manifest folds decline on.
+pub(crate) const FORMAT_VERSION: u32 = 199;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

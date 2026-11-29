@@ -19,7 +19,7 @@ use kiln_ast::ids::{
 };
 use kiln_ast::names::{DeclNameView, OverloadedOperator};
 use kiln_ast::types::{
-    ArgView, BuiltinType, ExprOperand, RefQual, TemplateName, TypeView, VectorKind,
+    ArgView, BuiltinType, ExprOperand, RefQual, TemplateName, TypeOfOperand, TypeView, VectorKind,
 };
 use kiln_source::fx::FxHashMap;
 
@@ -3735,9 +3735,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // `DB <expression> _` / `DU <expression> _`: `_BitInt(N)` of a
             // template parameter (clang `mangleType(const
             // DependentBitIntType *)`).
-            TypeView::DependentBitInt { signed, width } => {
-                self.dependent_bitint(signed, ast.types.expr_origin(q.ty(), width));
-            }
+            TypeView::DependentBitInt { signed, width } => self.dependent_bitint(q, signed, width),
             TypeView::TemplateTypeParm(d) => {
                 let (depth, idx) = ast
                     .template_parm(d)
@@ -3776,7 +3774,13 @@ impl<'a, 'b> Mangler<'a, 'b> {
             TypeView::DeducedTemplateSpecialization { name, deduced: None } => {
                 self.template_name(name);
             }
-            // A type-dependent GNU `typeof(e)` (clang: a bare vendor name).
+            // A dependent `typeof_unqual(T)` (canonical dependent node):
+            // vendor-extended type carrying its operand so distinct
+            // template parameters mangle distinctly; a type-dependent
+            // GNU `typeof(e)` mangles as clang's bare `u6typeof`.
+            TypeView::TypeOf { operand: TypeOfOperand::Type(t), unqual: true, .. } => {
+                self.vendor_unary("typeof_unqual", t);
+            }
             TypeView::TypeOf { .. } => self.out.push_str("u6typeof"),
             // A type pack substituted into a pattern that still names an
             // unexpanded dependent pack (`tl<T, U>...` in a member template
@@ -3786,11 +3790,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             TypeView::SubstTemplateTypeParmPack { .. } => self.out.push_str("_SUBSTPACK_"),
             // A dependent transform: `u <vendor builtin name> I <base> E`.
             TypeView::UnaryTransform { kind, base, .. } => {
-                self.out.push('u');
-                self.source_name(kind.spelling());
-                self.out.push('I');
-                self.ty(base);
-                self.out.push('E');
+                self.vendor_unary(kind.spelling(), base);
             }
             // Never reached by a mangled name (audit, WP-1355): the sugar
             // views and a deduced placeholder canonicalize away; `Invalid`
@@ -3802,6 +3802,14 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // (spec/reflection.md §8.3).
             _ => self.out.push_str("u7unknown"),
         }
+    }
+
+    fn vendor_unary(&mut self, name: &str, operand: QualType) {
+        self.out.push('u');
+        self.source_name(name);
+        self.out.push('I');
+        self.ty(operand);
+        self.out.push('E');
     }
 
     /// <pointer-to-member-type> ::= M <class type> <member type>; a

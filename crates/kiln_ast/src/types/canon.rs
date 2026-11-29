@@ -180,6 +180,54 @@ impl TypeContext {
         Self::uq(t)
     }
 
+    /// `q` with every top-level qualifier removed for C23/GNU
+    /// `typeof_unqual` (C23 6.7.3.6): cv, `restrict`, address spaces
+    /// (`ExtQual`), and `_Atomic` (`Atomic`). On an array type, cv,
+    /// `restrict`, and address spaces are stripped from the element type
+    /// recursively (`_Atomic` on an array element is kept, matching clang
+    /// 19/22's `getUnqualifiedArrayType` + `getAtomicUnqualifiedType`).
+    /// Expects a canonical, non-dependent `c`.
+    pub fn typeof_unqual_strip(&mut self, mut c: QualType) -> QualType {
+        loop {
+            c = c.without_quals();
+            match self.view(c.ty()) {
+                TypeView::ExtQual { base, .. } => c = self.canonical(base),
+                TypeView::Atomic(inner) => c = self.canonical(inner),
+                _ => break,
+            }
+        }
+        if !self.kind(c.ty()).is_array() {
+            return c;
+        }
+        self.strip_array_quals(c)
+    }
+
+    fn strip_array_quals(&mut self, c: QualType) -> QualType {
+        let mut cur = c.without_quals();
+        while let TypeView::ExtQual { base, .. } = self.view(cur.ty()) {
+            cur = self.canonical(base).without_quals();
+        }
+        match self.view(cur.ty()) {
+            TypeView::ConstantArray(a) => {
+                let e = self.strip_array_quals(self.canonical(a.elem));
+                if e == a.elem { cur } else { self.constant_array(e, a.size, a.size_expr) }
+            }
+            TypeView::IncompleteArray(e) => {
+                let ue = self.strip_array_quals(self.canonical(e));
+                if ue == e { cur } else { self.incomplete_array(ue) }
+            }
+            TypeView::VariableArray { elem, size } => {
+                let ue = self.strip_array_quals(self.canonical(elem));
+                if ue == elem { cur } else { self.variable_array(ue, size) }
+            }
+            TypeView::DependentSizedArray { elem, size } => {
+                let ue = self.strip_array_quals(self.canonical(elem));
+                if ue == elem { cur } else { Self::uq(self.dsa_rebuild(cur.ty(), ue, size)) }
+            }
+            _ => cur,
+        }
+    }
+
     // ----- pointers and references ------------------------------------
 
     /// `T*`.
@@ -367,14 +415,27 @@ impl TypeContext {
         t.into()
     }
 
-    /// `_BitInt(expr)` with a value-dependent width.
-    pub fn dependent_bit_int(&mut self, signed: bool, width: ProfileId) -> QualType {
+    /// `_BitInt(expr)` with a value-dependent width whose profile is
+    /// `width`: keeps `expr` as written sugar, canonicalized by `width`
+    /// (spec/types.md §5.2, §7.2).
+    pub fn dependent_bit_int(&mut self, signed: bool, expr: ExprId, width: ProfileId) -> QualType {
         let t: TypeId = {
             let flags = sem(self.profile_flags(width)) | TypeFlags::DEPENDENT_INSTANTIATION;
-            let key = Key::inline(TypeKind::DependentBitInt, u16::from(signed), width.raw());
-            self.intern_with(key, flags, |_| None)
+            let key = Key::inline(TypeKind::DependentBitInt, u16::from(signed), expr.raw());
+            self.intern_with(key, flags, |ctx| {
+                let c = Self::uq(ctx.dependent_bit_int_canonical(signed, width));
+                ctx.note_expr_origin(c.ty(), expr);
+                Some(c)
+            })
         };
         t.into()
+    }
+
+    fn dependent_bit_int_canonical(&mut self, signed: bool, width: ProfileId) -> TypeId {
+        let flags = sem(self.profile_flags(width)) | TypeFlags::DEPENDENT_INSTANTIATION;
+        let key =
+            Key::inline(TypeKind::DependentBitInt, u16::from(signed) | AUX_PROFILE, width.raw());
+        self.intern_with(key, flags, |_| None)
     }
 
     /// `_Complex T`. A half-precision `T` (`_Float16`, `__bf16`) also
@@ -1095,20 +1156,29 @@ impl TypeContext {
                 }
                 None => self.intern_with(key, self.qflags(underlying), |ctx| {
                     let c = ctx.canonical(underlying);
-                    Some(if unqual { ctx.unqualified(c) } else { c })
+                    Some(if unqual { ctx.typeof_unqual_strip(c) } else { c })
                 }),
             }
         };
         t.into()
     }
 
-    /// `typeof(type)` / `typeof_unqual(type)`.
+    /// `typeof(type)` / `typeof_unqual(type)`. A dependent
+    /// `typeof_unqual(T)` gets its own canonical dependent node
+    /// (`TypeOf` over `canonical(T)`), distinct from `T`, and collapses
+    /// to the qualifier-stripped type only once the operand is
+    /// non-dependent; plain `typeof(T)` still canonicalizes to `T`.
     pub fn typeof_type(&mut self, ty: QualType, unqual: bool) -> QualType {
         let t: TypeId = {
             let aux = TYPEOF_TYPE | if unqual { TYPEOF_UNQUAL } else { 0 };
             self.intern_with(Key::pair(TypeKind::TypeOf, aux, raw(ty), 0), self.qflags(ty), |ctx| {
-                let c = ctx.canonical(ty);
-                Some(if unqual { ctx.unqualified(c) } else { c })
+                if unqual && ctx.is_dependent(ty) {
+                    let c = ctx.canon_if(ty)?;
+                    Some(Self::uq(ctx.typeof_type(c, true)))
+                } else {
+                    let c = ctx.canonical(ty);
+                    Some(if unqual { ctx.typeof_unqual_strip(c) } else { c })
+                }
             })
         };
         t.into()

@@ -75,6 +75,9 @@ int h1 = F(2);
 #pragma pop_macro(\"A\")
 #define CAT(a, b) a##b
 int CAT(x, y) = A;
+#if 0
+#include \"skipped_hdr.h\"
+#endif
 #endif
 ";
 
@@ -134,6 +137,7 @@ fn pch_snapshot_carries_the_record() {
             "pop h.h:",
             "query h.h:",
             "made h.h:",
+            "skipped-inc h.h:",
             "inc t.cpp:0 include \"h.h\" name t.cpp:9..t.cpp:14 skipped-guard file h.h",
         ] {
             assert!(snap.stdout.contains(line), "{line}:\n{}", snap.stdout);

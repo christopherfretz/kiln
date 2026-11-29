@@ -1670,8 +1670,29 @@ One global `specializations: FxHashMap<(DeclId /*first decl of template*/,
 ArgListId /*canonical*/), DeclId>` for class, function, variable, alias
 (alias specializations are types, not entries) and partial
 specializations (keyed by their canonical pattern args; listed per
-template in `partials: DeclId -> ListId`). The template decl's payload
-lists its specializations in creation order (dump order, ast-dump.md §5).
+template in `partials_of: FxHashMap<DeclId, Vec<u32>>`). The template
+decl's payload lists its specializations in creation order (dump order,
+ast-dump.md §5).
+
+**Per-declaration partial specialization heads (WP-3740).** Each
+redeclaration of a class or variable template partial specialization is
+its own `DeclId` linked into the partial specialization's redeclaration
+chain (`Ast::prev`, `Ast::first`, `Ast::latest`, `Ast::definition`,
+`Ast::redecls_of`), built by `AstBuilder::class_partial_spec_redecl` /
+`AstBuilder::var_partial_spec_redecl`, with its own `PartialSpecInfo` row
+(`Ast::partial_spec_info(d)` returns that declaration's own `params`,
+`args`, and `canonical`, analogous to clang's per-declaration
+`getTemplateParameters()`). `TemplateTables::partials_of` keeps one slot
+per partial specialization in declaration order and updates it in place to
+the most recent declaration's row so matching and ordering read the most
+recent head at the point of use, while a tooling client reading any
+earlier or later declaration sees that declaration's own template
+parameter list, requires-clause, and `args_as_written`. Carried by PCH
+snapshots (`FORMAT_VERSION` 198) and C++20 module declaration images
+(`IMAGE_VERSION` 110, where each redeclaration is its own `ClassSpec`
+record with `prev` pointing to the earlier declaration and its own
+`ConsRec` head constraint). Tests:
+`crates/kiln_parse/tests/redeclared_partial_head.rs`.
 
 **Arguments as written (WP-3016, WP-3142).** The key, `SpecInfo.args`
 and `PartialSpecInfo.args` hold the converted arguments (a non-type
@@ -2769,7 +2790,7 @@ field `Ast::written_refs`. Built in stages:
 |---|---|---|
 | `range` | `Span` (8) | the name as written: `lo` the start of its first token, `hi` the end of its last token, as kiln token locations (macro provenance intact, §18.5). The name only: `a::b::f` is three entries. An operator-function-id (`operator==`, `operator""_x`, `operator new[]`) is one entry over all its tokens; a destructor name `~T` has the range of `T`; an operator use is its operator token (`[` or `(` of a subscript or call, the closing token in the leads, §18.11.2) and a ud-suffix the suffix within its literal token (§18.13) |
 | `entity` | `Option<DeclId>` (4) | the declaration the name denotes after resolution: for an overloaded name, the function overload resolution selected (a function template specialization when it selected one); through a using-shadow, the underlying declaration. `None` for a dependent name in a template pattern and for a name whose resolution failed (flags tell which) |
-| `found` | `Option<DeclId>` (4) | what lookup found when it differs from `entity`: the using-shadow (`found_decl` of the reference), or the function or variable template whose specialization `entity` is |
+| `found` | `Option<DeclId>` (4) | what lookup found when it differs from `entity`: the using-shadow (`found_decl` of the reference), or the function or variable template whose specialization `entity` is. Member accesses found through a member using-declaration record the using-shadow in `found` across every form (WP-3731): implicit `this` (`m`, `g()`, `mt<int>()`), explicit `this->m`, `o.m` / `p->m` / `(&o)->m`, qualified `D::m` / `o.D::m` / `p->D::m`, pointer-to-member `&D::m` / `&D::g` / `&D::h` / `&D::mt<int>` (inside and outside the class, including overloaded member functions), static members, member templates (function, static function, variable, class, alias), nested types and enumerators, anonymous-union `IndirectField`s, overloaded member calls (the selected candidate's shadow when the base overload wins, none when the derived class's own overload wins), and dependent/template `SpecRef` and `SubstRef` rows (including dependent bases `using Base<T>::m;` and `using typename Base<T>::Ty;`); direct inheritance without a using-declaration leaves `found` empty |
 | `enclosing` | `Option<DeclId>` (4) | the innermost declaration whose source extent contains the name's first token (§18.3); `None` only when the table was filled without a TU |
 | `qualifier` | `RefQualifier` (4) | for a name written after `::`: the entry of the component immediately to its left, `GLOBAL` for a leading `::`, or `SPECIFIER` after a `decltype(...)::` or splice specifier, which has no entry (§18.11.2, WP-2828); `NONE` for an unqualified name |
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
@@ -3437,11 +3458,15 @@ sets the class or a non-dependent base declares),
 `template-id-concepts`, and the carriage goldens `template-id-pch`,
 `template-id-pch-include`, `template-id-module-image` and
 `template-id-module-replay`; `crates/kiln_parse/tests/written_refs.rs`
-`rename_claims_dependent_template_ids` and `label_uses_and_decl_keys`;
+`rename_claims_dependent_template_ids`, `label_uses_and_decl_keys`,
+`member_using_shadow_records_found`, and
+`member_using_shadow_templates_and_types_record_found`;
 stage 6: the `operators-*` tests and `udl`, §18.13.9; WP-3688: `labels`,
 `labels-module-image`, `labels-module-replay`, and
 `crates/kiln_parse/tests/decl_extents.rs`
-`label_decl_extents_forward_local_and_attributed`).
+`label_decl_extents_forward_local_and_attributed`; WP-3731:
+`member-using-shadow`, `member-using-shadow-template`,
+`member-using-shadow-module-image`, `member-using-shadow-module-replay`).
 
 ### 18.7 Lookup provenance (WP-2130)
 
@@ -7829,3 +7854,67 @@ the opt-in table rather than re-lexed at view time because:
   (`snapshot_round_trip_clause_extents`), and
   `crates/kiln_driver/tests/front_end.rs`
   (`clause_extents_option_and_module_image`).
+
+
+## 28. Expression side-effect query (WP-3708)
+
+For tooling clients (requested by a tooling client — e.g. refactoring tools
+deciding whether an expression may be duplicated, dropped, reordered, or
+hoisted), kiln exposes a conservative side-effect query over a finished
+`Ast`, without requiring a live `Sema`:
+
+- `kiln_ast::side_effects::has_side_effects(ast: &Ast, e: ExprId) -> bool`
+- Re-exported at the client entry point as
+  `kiln_parse::has_side_effects(ast: &Ast, e: ExprId) -> bool`.
+
+### 28.1 Contract
+
+`has_side_effects(ast, e)` returns **`false` only if** evaluating `e`
+(outside nested unevaluated operands and lambda bodies):
+
+- **writes no object**: no assignment, compound assignment,
+  increment/decrement, `va_arg`, atomic operation, or modifying call;
+- **calls no function unless the call is visibly effect-free**:
+  `__attribute__((const))`/`__attribute__((pure))` (not virtual unless
+  devirtualized by a qualifier or `final` method/class), a trivial special
+  member, or a builtin known to be pure (`CONST`/`PURE` builtins and
+  `__builtin_is_constant_evaluated`);
+- **cannot throw**: no `throw`, no `dynamic_cast` to a reference, no `new`
+  (allocation counts as an effect too), no `delete`, no potentially-evaluated
+  `typeid`, and no call that may throw (including `const`/`pure` functions
+  explicitly declared `noexcept(false)` or with a dynamic exception
+  specification);
+- **reads no `volatile` object** (including through `LValueToRValue` and
+  `LValueToRValueBitCast` / `__builtin_bit_cast`).
+
+**`true` is always permitted.** The query is conservative, so any dependent,
+erroneous, template-only, unlowered, statement-expression (`StmtExpr`), or
+unknown node answers `true`. Macro expansions are not exempt. Constructors
+and destructors of temporaries, default arguments and default member
+initializers used by `e`, and lambda capture initializers all count.
+
+### 28.2 Instantiated code and member qualifiers
+
+- An expression inside a template instantiation answers for its instantiated
+  types (e.g. a call to an instantiated member carrying
+  `__attribute__((const))` or a trivial copy of `T = int` answers `false`).
+- A `const`-qualified member function is **not** effect-free by itself (it
+  may write `mutable` members or globals) and answers `true` unless it also
+  carries `__attribute__((const))` or `__attribute__((pure))`.
+- The uninstantiated template pattern answers `true` wherever an expression
+  is dependent.
+
+### 28.3 Relation to sema warnings and oven
+
+- `Sema::has_possible_side_effects` (`crates/kiln_sema/src/side_effects.rs`)
+  is a thin wrapper over
+  `kiln_ast::side_effects::has_possible_side_effects_clang`, preserving
+  clang's `Expr::HasSideEffects(IncludePossibleEffects=true)` warning
+  behaviour for `-Wassume` and evaluated `typeid`. The narrower
+  `Sema::has_side_effects` (`-Wunevaluated-expression`) is internal only.
+- `kiln_oven`'s `compile/builtins.rs::has_side_effects` (for
+  `__builtin_constant_p`) has a different contract (calls are evaluated by
+  the constant evaluator rather than rejected up front) and stays separate.
+- **Tests**: `crates/kiln_parse/tests/side_effects.rs`
+  (`contract_table_core_expressions`, `template_pattern_and_instantiations`,
+  `erroneous_expression_is_true`).

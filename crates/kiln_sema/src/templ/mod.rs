@@ -234,13 +234,6 @@ pub struct TemplState {
     /// ([`DiagId::sema_template_params_for_non_template`]): the
     /// declaration is invalid.
     pub(crate) head_mismatch: bool,
-    /// Where each partial specialization declared before its definition
-    /// was defined: the redefinition note points there (kiln reuses the
-    /// first declaration, clang adds a redeclaration).
-    pub(crate) partial_def_loc: kiln_source::fx::FxHashMap<DeclId, Loc>,
-    /// The template-head of each such definition (WP-1352: the
-    /// declaration image writes it with the definition's record).
-    pub(crate) partial_def_head: kiln_source::fx::FxHashMap<DeclId, TemplateParamListId>,
     /// The template-id being re-formed by substitution names a template
     /// template parameter whose arguments as written hold a pack
     /// expansion (`TT<Ts...>`): an alias template substituted for it
@@ -1811,7 +1804,7 @@ impl Sema<'_, '_> {
                 let first = self.ast.first(c);
                 let list = match self.ast.described_template(first) {
                     Some(t) => self.ast.template_info(t).map(|i| i.params),
-                    None => self.ast.partial_spec_info(first).map(|(_, p)| p.params),
+                    None => self.ast.partial_spec_info(self.ast.latest(c)).map(|(_, p)| p.params),
                 };
                 if let Some(list) = list {
                     slots.push(ScopeSlot::Params(list));
@@ -1883,12 +1876,9 @@ impl Sema<'_, '_> {
     }
 
     /// "previous definition is here" on partial specialization `p`'s
-    /// definition ([`TemplState::partial_def_loc`]).
+    /// definition.
     pub(crate) fn note_prev_partial_def(&self, msg: kiln_diag::Diag, p: DeclId) -> kiln_diag::Diag {
-        let loc = match self.templ.partial_def_loc.get(&p) {
-            Some(&l) => l,
-            None => self.ast.decls.get(self.ast.definition(p).unwrap_or(p)).loc(),
-        };
+        let loc = self.ast.decls.get(self.ast.definition(p).unwrap_or(p)).loc();
         msg.with_note(self.diag(DiagId::note_previous_definition, loc))
     }
 

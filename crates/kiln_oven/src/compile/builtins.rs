@@ -208,6 +208,12 @@ fn is_pure_call(ast: &Ast, e: ExprId) -> bool {
 /// its own (clang `Expr::HasSideEffects` without its treatment of calls:
 /// a called function is evaluated, and a failure in it makes the result
 /// 0). `__builtin_constant_p` of such an argument is 0 without evaluating it.
+///
+/// Intentionally separate from [`kiln_ast::side_effects::has_side_effects`]
+/// (WP-3708): the public query conservatively rejects arbitrary calls,
+/// volatile reads, non-trivial constructors/destructors, and dependent
+/// nodes, whereas `__builtin_constant_p` evaluates calls and lets the
+/// constant evaluator fold or fail them.
 pub(super) fn has_side_effects(ast: &Ast, e: ExprId) -> bool {
     side_effects_outside(ast, e, &[])
 }
