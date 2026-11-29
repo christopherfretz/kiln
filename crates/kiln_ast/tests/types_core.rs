@@ -554,3 +554,47 @@ fn dependent_bit_int_keeps_written_width_sugar() {
     ctx.written_exprs(ctx.canonical(a), &mut exprs);
     assert!(exprs.is_empty());
 }
+
+#[test]
+fn dependent_dtst_canonicalizes_per_template() {
+    use kiln_ast::types::{Nns, TemplateName, TypeView};
+    let mut ctx = TypeContext::default();
+    let tmpl_a = ctx.template_name_of(DeclId::new(10));
+    let tmpl_k = ctx.template_name_of(DeclId::new(20));
+    let nns = ctx.nns(Nns::Namespace { prefix: None, ns: DeclId::new(30) });
+    let qual_a =
+        ctx.template_name(TemplateName::Qualified { nns, template_kw: false, underlying: tmpl_a });
+
+    let dep_a = ctx.deduced_template_specialization(tmpl_a, Some(QualType::DEPENDENT));
+    let dep_qual_a = ctx.deduced_template_specialization(qual_a, Some(QualType::DEPENDENT));
+    let dep_k = ctx.deduced_template_specialization(tmpl_k, Some(QualType::DEPENDENT));
+    let unded_a = ctx.deduced_template_specialization(tmpl_a, None);
+    let concrete_a = ctx.deduced_template_specialization(tmpl_a, Some(INT));
+
+    // Distinct templates get distinct canonical DTSTs; qualified and bare share one.
+    assert_ne!(ctx.canonical(dep_a), ctx.canonical(dep_k));
+    assert_ne!(ctx.canonical(dep_a), QualType::DEPENDENT);
+    assert_eq!(ctx.canonical(dep_a), dep_a);
+    assert_eq!(ctx.canonical(dep_qual_a), dep_a);
+    assert!(ctx.is_canonical(dep_a.ty()));
+    assert!(!ctx.is_canonical(dep_qual_a.ty()));
+    // Deduced-as-dependent vs undeduced stay distinct with matching flags.
+    assert_ne!(ctx.canonical(dep_a), ctx.canonical(unded_a));
+    assert!(ctx.is_dependent(dep_a));
+    assert!(!ctx.flags(dep_a.ty()).contains(TypeFlags::UNDEDUCED));
+    assert!(!ctx.is_dependent(unded_a));
+    assert!(ctx.flags(unded_a.ty()).contains(TypeFlags::UNDEDUCED));
+    // Non-dependent deduced DTST still canonicalizes to its deduced type.
+    assert_eq!(ctx.canonical(concrete_a), INT);
+    // `desugar_once` stops at dependent DTST and steps through concrete DTST.
+    assert_eq!(ctx.desugar_once(dep_a), dep_a);
+    assert_eq!(ctx.desugar_once(dep_qual_a), dep_qual_a);
+    assert_eq!(ctx.desugar_once(concrete_a), INT);
+    assert_eq!(
+        ctx.view(ctx.canonical(dep_a).ty()),
+        TypeView::DeducedTemplateSpecialization {
+            name: tmpl_a,
+            deduced: Some(QualType::DEPENDENT)
+        }
+    );
+}
