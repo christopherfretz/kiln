@@ -57,6 +57,13 @@ fn is_va_opt(t: &PpTok, va_opt: Symbol) -> bool {
     t.ident() == Some(va_opt)
 }
 
+/// Whether `[cpp.stringize]/2` emits a single space before token `k` (`t`):
+/// white space before the first token is deleted; any leading white space or
+/// newline before a later token becomes a single space.
+fn stringize_space_before(k: usize, t: &PpTok) -> bool {
+    k > 0 && (t.has(TokFlags::LEADING_SPACE) || t.has(TokFlags::START_OF_LINE))
+}
+
 /// Where the tokens being pasted live (the expansion being built).
 pub(crate) struct PasteCx {
     pub(crate) exp_base: Option<Loc>,
@@ -1119,7 +1126,7 @@ impl Preprocessor<'_, '_> {
             if t.is_eof() {
                 break;
             }
-            if k > 0 && (t.has(TokFlags::LEADING_SPACE) || t.has(TokFlags::START_OF_LINE)) {
+            if stringize_space_before(k, t) {
                 s.push(' ');
             }
             let sp = self.spelling(&t.tok);
@@ -1148,6 +1155,17 @@ impl Preprocessor<'_, '_> {
             TokKind::StringLit(Encoding::Ordinary)
         };
         let r = self.scratch_tok(&s, kind, span, name, EntryKind::Stringize);
+        if let Some(rec) = self.record.as_deref_mut()
+            && rec.is_full()
+        {
+            rec.stringize_spaces(
+                r.span.lo,
+                toks.iter()
+                    .take_while(|t| !t.is_eof())
+                    .enumerate()
+                    .map(|(k, t)| stringize_space_before(k, t)),
+            );
+        }
         if self.builtin_lits.is_some() && r.span.lo != span.lo {
             let ops: Vec<Loc> =
                 toks.iter().take_while(|t| !t.is_eof()).map(|t| t.tok.span.lo).collect();

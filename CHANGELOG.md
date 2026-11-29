@@ -10,6 +10,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- `PpRecord::stringized_tokens(sm, loc)` exposes, for any `MadeKind::Stringize`
+  made token (`#x` or `#__VA_OPT__( )`), the tokens the stringizer saw paired
+  with the exact white-space-before flag it used (`false` for the first token;
+  `LEADING_SPACE || START_OF_LINE` at stringize time for subsequent tokens,
+  never re-derived from raw source; `Some(empty)` for empty/omitted arguments,
+  `None` for non-stringize locations and `PpRecordScope::Structure`;
+  `spec/pp.md` "Preprocessing record", WP-3720, requested by a tooling client).
+  Stored sparsely at stringize time (0 bytes when recording is off, in
+  `Structure` scope, or for stringizations with no internal spaces; 8 bytes
+  inline up to 31 tokens, overflow packed bitset past 31; +0 B on
+  `<bits/stdc++.h>`), carried through PCH snapshots (`FORMAT_VERSION` 205; BMI
+  `IMAGE_VERSION` unchanged).
 - Stated and tested the pattern AST and written-reference contract for
   qualified dependent calls (`N::f(t)`, `N::g(t)`, `N::ft(t)`, `N::ov(t)`,
   `N::h<T>(v)`, `N::h<int>(t)`, `N::template h<T>(v)`, global `::`
