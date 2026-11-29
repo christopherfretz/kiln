@@ -623,6 +623,23 @@ struct Coverage {
     partial: usize,
 }
 
+fn check_stringize_made(sm: &SourceManager, rec: &PpRecord, base: Loc, m: &kiln_pp::Made<'_>) {
+    let toks: Vec<_> = rec
+        .stringized_tokens(sm, base)
+        .expect("a `Stringize` made entry answers stringized_tokens()")
+        .collect();
+    let exp_len = if m.va_opt {
+        m.operands.len()
+    } else {
+        let arg = m.arg.expect("a `#x` without its argument") as usize;
+        m.exp.and_then(|e| rec.args(e).nth(arg)).map_or(0, |a| a.toks.len())
+    };
+    assert_eq!(toks.len(), exp_len);
+    if let Some(&(_, first_space)) = toks.first() {
+        assert!(!first_space, "first stringized token never has space_before");
+    }
+}
+
 /// The stage-3 completeness checks (spec/pp.md "Preprocessing record",
 /// coverage): every token spelled in scratch space derives to a made
 /// entry with its derivation (a paste's operands, a `#x`'s argument, a
@@ -664,8 +681,11 @@ fn check_complete(sm: &SourceManager, rec: &PpRecord, toks: &[Loc]) -> Coverage 
                     assert!(sm.is_macro_loc(op), "an operand is a macro location");
                 }
             }
-            MadeKind::Stringize if m.va_opt => cov.made_rows += 1,
-            MadeKind::Stringize => assert!(m.arg.is_some(), "a `#x` without its argument"),
+            MadeKind::Stringize if m.va_opt => {
+                cov.made_rows += 1;
+                check_stringize_made(sm, rec, base, &m);
+            }
+            MadeKind::Stringize => check_stringize_made(sm, rec, base, &m),
             _ => assert!(m.operands.is_empty()),
         }
         // `mades_of` is a scan: check a prefix.
@@ -1916,8 +1936,10 @@ const unsigned char b[] = {
             assert_eq!(rec.origin(&sm, ml), Origin::Unknown);
             assert_eq!(rec.made(&sm, ml), None);
         }
+        assert!(rec.stringized_tokens(&sm, ml).is_none());
     }
     assert_eq!(rec.made(&sm, file_loc), None);
+    assert!(rec.stringized_tokens(&sm, file_loc).is_none());
     assert_eq!(rec.mades().count(), 0);
     assert_eq!(rec.mades_of(e0).count(), 0);
     assert_eq!(rec.made_text(&sm, paste_loc), Some("v1"));
