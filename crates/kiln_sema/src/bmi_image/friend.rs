@@ -25,11 +25,14 @@ use kiln_ast::friend_form::{
     FriendDeclSpecBits, FriendDeclSpecLocs, FriendFormFlags, FriendFormKind,
 };
 use kiln_source::Loc;
+use kiln_source::fx::FxHashMap;
 
 use crate::Sema;
-use kiln_ast::{DeclHead, DeclId};
+use kiln_ast::{DeclHead, DeclId, TemplateParamListId};
 
-use super::{DEP, DeclRec, Image, NONE, Payload, Res, W, Writer, bad};
+use super::{
+    DEP, DeclRec, FriendClassRec, FriendHeadRec, Image, NONE, Payload, Res, W, Writer, bad,
+};
 
 /// The friend kind of record `d` (bits 2–3 of its owner byte).
 pub(super) fn kind_bits(d: &DeclRec) -> u8 {
@@ -142,7 +145,12 @@ impl Writer<'_, '_, '_> {
                 ) {
                     return Err("a friend member function");
                 }
-                let row = ast.decls.friend_form_row(d);
+                let row = ast.decls.friend_form_row(d).copied();
+                if let Some(r) = row
+                    && r.kind == FriendFormKind::Class
+                {
+                    return self.friend_class_row(t, r);
+                }
                 let specs = row.map_or(0, |r| r.specs.bits());
                 if specs != 0
                     && let Some(r) = row
@@ -171,7 +179,7 @@ impl Writer<'_, '_, '_> {
                 } else {
                     [NONE; 3]
                 };
-                Payload::Friend { target, ty: None, owned: NONE, specs, spec_locs }
+                Payload::Friend { target, ty: None, owned: NONE, specs, spec_locs, class_row: None }
             }
             FriendTarget::Type { ty, owned_tag } => {
                 let owned = match owned_tag {
@@ -184,8 +192,58 @@ impl Writer<'_, '_, '_> {
                     owned,
                     specs: 0,
                     spec_locs: [NONE; 3],
+                    class_row: None,
                 }
             }
+        })
+    }
+
+    /// Encodes a `FriendFormKind::Class` friend targeting class template `t`
+    /// with its written qualifier and own template-head (WP-3782).
+    fn friend_class_row(&mut self, t: DeclId, r: kiln_ast::friend_form::FriendForm) -> W<Payload> {
+        let ast = &self.s.ast;
+        if ast.decls.get(t).kind() != DeclKind::ClassTemplate
+            || !r.specs.is_empty()
+            || r.args.is_some()
+        {
+            return Err("a friend class template with an unsupported form");
+        }
+        let target = self.recs.get(&t).copied().ok_or("a friend outside the image")?;
+        let heads: Vec<TemplateParamListId> =
+            ast.lists.iter::<TemplateParamListId>(r.heads).collect();
+        if heads.len() > 1 {
+            return Err("a friend class template with multiple own heads");
+        }
+        let head = if let Some(&hid) = heads.first() {
+            let list = *ast.templates.param_list(hid);
+            let params = self.template_params(&list)?;
+            Some(FriendHeadRec {
+                tloc: self.loc(list.template_loc)?,
+                langle: self.loc(list.l_angle)?,
+                rangle: self.loc(list.r_angle)?,
+                depth: list.depth,
+                params,
+            })
+        } else {
+            None
+        };
+        let qual = match r.qualifier {
+            Some(q) => self.nns_steps(q)?,
+            None => Vec::new(),
+        };
+        let qual_loc = if r.qualifier.is_some() && r.qualifier_loc.is_valid() {
+            self.loc(r.qualifier_loc)?
+        } else {
+            NONE
+        };
+        let name_loc = if r.name_loc.is_valid() { self.loc(r.name_loc)? } else { NONE };
+        Ok(Payload::Friend {
+            target,
+            ty: None,
+            owned: NONE,
+            specs: 0,
+            spec_locs: [NONE; 3],
+            class_row: Some(Box::new(FriendClassRec { name_loc, qual, qual_loc, head })),
         })
     }
 
@@ -221,10 +279,21 @@ impl Writer<'_, '_, '_> {
     }
 }
 
-/// The checks of a friend declaration record `i` (`d`): in a class that
-/// is not a template, naming a befriended record declared by it.
-pub(super) fn validate_friend(img: &Image, i: usize, d: &DeclRec) -> Res<()> {
-    let Payload::Friend { target, ty, owned, specs, spec_locs } = d.payload else { return Ok(()) };
+/// The checks of a friend declaration record `i` (`d`): in a class, naming a
+/// befriended record declared by it or (when `class_row` is `Some`) an earlier
+/// class template with its own carried template-head.
+pub(super) fn validate_friend(
+    img: &Image,
+    i: usize,
+    d: &DeclRec,
+    pats: &FxHashMap<u32, u32>,
+    cowners: &FxHashMap<u32, u32>,
+    claimed: &mut [bool],
+) -> Res<()> {
+    let Payload::Friend { target, ty, owned, specs, spec_locs, class_row } = &d.payload else {
+        return Ok(());
+    };
+    let (target, ty, owned, specs, spec_locs) = (*target, *ty, *owned, *specs, *spec_locs);
     let specs_ok = specs & !FriendDeclSpecBits::ALL.bits() == 0
         && (ty.is_none() || specs == 0)
         && (specs & FriendDeclSpecBits::CONSTEXPR.bits() != 0 || spec_locs[0] == NONE)
@@ -235,6 +304,54 @@ pub(super) fn validate_friend(img: &Image, i: usize, d: &DeclRec) -> Res<()> {
     // `Friend` records are dependent.
     let dep_class = class.is_some_and(|c| c.flags & DEP != 0);
     let in_class = class.is_some_and(|c| matches!(c.payload, Payload::Record { def: Some(_), .. }));
+    if let Some(cr) = class_row {
+        let target_ok = (target as usize) < i
+            && img
+                .decls
+                .get(target as usize)
+                .is_some_and(|r| matches!(r.payload, Payload::Template { kind: 1, .. }));
+        let qual_ok =
+            super::steps_ok(img, &cr.qual, i) && (!cr.qual.is_empty() || cr.qual_loc == NONE);
+        let ok = in_class
+            && specs == 0
+            && spec_locs == [NONE; 3]
+            && ty.is_none()
+            && owned == NONE
+            && target_ok
+            && qual_ok
+            && d.name == NONE
+            && d.prev == NONE
+            && d.lexical == NONE
+            && (d.flags & DEP != 0) == (dep_class || cr.head.is_some());
+        if !ok {
+            return bad("bad friend declaration");
+        }
+        if let Some(h) = &cr.head {
+            let lvl = super::membertempl::level(img, pats, cowners, d.ctx);
+            if lvl != Some(usize::from(h.depth)) || h.params.len() > usize::from(u16::MAX) {
+                return bad("bad friend declaration");
+            }
+            for (k, &x) in h.params.iter().enumerate() {
+                let parm_ok = (x as usize) < i
+                    && img.decls.get(x as usize).is_some_and(|r| {
+                        r.ctx == d.ctx
+                            && match &r.payload {
+                                Payload::Ttp { depth: pd, index, .. }
+                                | Payload::Nttp { depth: pd, index, .. } => {
+                                    *pd == h.depth && usize::from(*index) == k
+                                }
+                                Payload::Tttp(t) => t.depth == h.depth && usize::from(t.index) == k,
+                                _ => false,
+                            }
+                    });
+                if !parm_ok || claimed[x as usize] {
+                    return bad("bad friend template parameter list");
+                }
+                claimed[x as usize] = true;
+            }
+        }
+        return Ok(());
+    }
     let declared_here = |x: u32, fn_ok: bool| {
         (x as usize) < i
             && img.decls.get(x as usize).is_some_and(|r| {

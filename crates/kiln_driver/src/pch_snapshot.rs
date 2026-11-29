@@ -205,7 +205,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 207 (WP-3784) `TypeView::BitInt::width_expr`,
 /// `TypeView::Vector::size_expr`, `TemplateTables::explicit_inst_types`, and
 /// `ColdExprData::dtor_written_type`.
-pub(crate) const FORMAT_VERSION: u32 = 207;
+/// version 208 (WP-3782) `WrittenRefsSection::friend_head_refs` and
+/// `HeadBuild::refs` for friend class template head written-reference ranges.
+pub(crate) const FORMAT_VERSION: u32 = 208;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

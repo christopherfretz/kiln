@@ -4,11 +4,12 @@
 //! a template argument (clang's `TypeLoc` children, which kiln keeps as
 //! type sugar).
 
-use super::args::ArgView;
+use super::args::{ArgView, TemplateArg};
 use super::context::{ExprOperand, TypeContext, TypeOfOperand, TypeView};
 use super::func::{ExcSpec, FuncProto};
+use super::names::TemplateName;
 use super::nns::Nns;
-use crate::ids::{ArgListId, DeclId, ExprId, NnsId, QualType, TemplateParamListId};
+use crate::ids::{ArgListId, DeclId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId};
 
 /// How deep [`TypeContext::written_exprs`] descends (a written type is
 /// never this deep; the bound keeps a malformed one finite).
@@ -260,17 +261,54 @@ impl TypeContext {
         self.written_args_in(args, out, 0);
     }
 
+    /// Appends to `out` the expressions written in a single template argument
+    /// `a` (type, expression, pack, or a qualified/dependent template template
+    /// argument's nested-name-specifier).
+    pub fn written_arg_expr(&self, a: TemplateArg, out: &mut Vec<ExprId>) {
+        self.written_arg_in(a, out, 0);
+    }
+
     fn written_args_in(&self, args: ArgListId, out: &mut Vec<ExprId>, depth: u32) {
         if depth > MAX_DEPTH {
             return;
         }
         for &a in self.args(args) {
-            match a.view() {
-                ArgView::Type(t) => self.written_exprs_in(t, out, depth + 1),
-                ArgView::Expr { expr, .. } => out.push(expr),
-                ArgView::Pack(l) => self.written_args_in(l, out, depth + 1),
-                _ => {}
+            self.written_arg_in(a, out, depth);
+        }
+    }
+
+    fn written_arg_in(&self, a: TemplateArg, out: &mut Vec<ExprId>, depth: u32) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        match a.view() {
+            ArgView::Type(t) => self.written_exprs_in(t, out, depth + 1),
+            ArgView::Expr { expr, .. } => out.push(expr),
+            ArgView::Pack(l) => self.written_args_in(l, out, depth + 1),
+            ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
+                self.written_template_name_exprs(n, out, depth + 1);
             }
+            _ => {}
+        }
+    }
+
+    fn written_template_name_exprs(&self, n: TemplateNameId, out: &mut Vec<ExprId>, depth: u32) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        match self.template_name_view(n) {
+            TemplateName::Qualified { nns, underlying, .. } => {
+                self.written_nns_exprs_in(nns, out, depth + 1);
+                self.written_template_name_exprs(underlying, out, depth + 1);
+            }
+            TemplateName::DependentIdentifier { nns, .. }
+            | TemplateName::DependentOperator { nns, .. } => {
+                self.written_nns_exprs_in(nns, out, depth + 1);
+            }
+            TemplateName::Using { underlying, .. } => {
+                self.written_template_name_exprs(underlying, out, depth + 1);
+            }
+            _ => {}
         }
     }
 
@@ -302,6 +340,23 @@ impl TypeContext {
             Nns::Splice(e) => out.push(e),
             _ => {}
         }
+    }
+
+    /// Whether [`Self::written_exprs`] already walks a top-level
+    /// nested-name-specifier carried inside `q` (`Elaborated { nns: Some(_) }`,
+    /// `DependentName`, or `DependentTemplateSpecialization`).
+    pub(crate) fn carries_written_nns(&self, mut q: QualType) -> bool {
+        for _ in 0..16 {
+            match self.view(q.ty()) {
+                TypeView::PackExpansion { pattern, .. }
+                | TypeView::Elaborated { nns: None, named: pattern, .. } => q = pattern,
+                TypeView::Elaborated { nns: Some(_), .. }
+                | TypeView::DependentName { .. }
+                | TypeView::DependentTemplateSpecialization { .. } => return true,
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn written_fn_params_exc(&self, p: &FuncProto, out: &mut Vec<ExprId>, depth: u32) {
@@ -366,8 +421,9 @@ impl crate::Ast {
     ///   its deduced return type);
     /// - a `Typedef`/`TypeAlias`'s underlying type, an `Enum`'s fixed
     ///   underlying type, a `CXXRecord`'s base-specifier types, and a
-    ///   `Friend`'s written type, `FriendTarget::Type`, and `FriendForm`
-    ///   (qualifier, template-id arguments, requires-clauses);
+    ///   `Friend`'s own template-heads (outermost first), contracts, written
+    ///   type, `FriendTarget::Type`, and `FriendForm` (qualifier, template-id
+    ///   arguments, trailing requires-clause);
     /// - `d`'s own declarator or `using` qualifier
     ///   ([`crate::decl::DeclArena::decl_qualifier`],
     ///   [`Self::using_qualifier`]);
@@ -392,6 +448,10 @@ impl crate::Ast {
             for a in self.lists.iter::<crate::annot::AnnId>(self.annots.of_decl(d)) {
                 out.push(self.annots.get(a).expr);
             }
+            return;
+        }
+        if n.kind() == DeclKind::Friend {
+            self.friend_written_exprs(d, out);
             return;
         }
         // Own declarator / using qualifier (not template->pattern forwarding,
@@ -492,39 +552,105 @@ impl crate::Ast {
         for a in self.lists.iter::<crate::annot::AnnId>(self.annots.of_decl(d)) {
             out.push(self.annots.get(a).expr);
         }
-        if n.kind() == DeclKind::Friend {
-            self.friend_written_exprs(d, out);
-        }
     }
 
+    /// Expressions written in a `Friend` declaration (spec/ast.md §23.4,
+    /// spec/types.md §8.4; WP-3782, WP-3784): first its own template-heads
+    /// outermost first (type-constraints, template template parameter heads,
+    /// non-type parameter types, own written default arguments, and head
+    /// requires-clauses), then any friend contracts, attributes/annotations,
+    /// its target type (using `written_decl_type` when refined by a late-parsed
+    /// exception specification) or `FriendForm` / `decl_qualifier` qualifier
+    /// (without double-walking an NNS already carried by the target type),
+    /// template arguments, and trailing requires-clause.
     fn friend_written_exprs(&self, d: DeclId, out: &mut Vec<ExprId>) {
         use crate::decl::FriendTarget;
-        if let Some(w) = self.decls.written_decl_type(d) {
-            self.types.written_exprs(w, out);
+        for h in self.friend_own_heads(d) {
+            self.template_head_written_exprs(h, out, 0);
         }
         if let Some(&c) = self.decls.cold.contracts.get(d) {
             for s in self.lists.iter::<crate::ids::StmtId>(c) {
                 out.push(self.stmts.contract_cond(s));
             }
         }
-        if let FriendTarget::Type { ty, .. } = self.decls.friend_target(d) {
-            self.types.written_exprs(ty, out);
+        for a in self.lists.iter::<crate::ids::AttrId>(self.attrs.of_decl(d)) {
+            self.attr_written_exprs(a, out);
         }
-        if let Some(ff) = self.decls.friend_form_row(d) {
-            if let Some(q) = ff.qualifier {
-                self.types.written_nns_exprs(q, out);
+        for a in self.lists.iter::<crate::annot::AnnId>(self.annots.of_decl(d)) {
+            out.push(self.annots.get(a).expr);
+        }
+        let row = self.decls.friend_form_row(d).copied();
+        let qual = row.and_then(|r| r.qualifier).or_else(|| self.decls.decl_qualifier(d));
+        match self.decls.friend_target(d) {
+            FriendTarget::Type { ty, .. } => {
+                // `written_decl_type(d)`, when set (late-parsed exception
+                // spec on a dependent friend function), refines `ty` and
+                // already contains all of `ty`'s written expressions.
+                let target_ty = self.decls.written_decl_type(d).unwrap_or(ty);
+                // Walk `qual` only when `target_ty` does not already wrap it
+                // (e.g. a function friend kept with its type only; for a class
+                // friend, `Elaborated`/`DependentName` already wraps the NNS).
+                if let Some(q) = qual
+                    && !self.types.carries_written_nns(target_ty)
+                {
+                    self.types.written_nns_exprs(q, out);
+                }
+                self.types.written_exprs(target_ty, out);
             }
-            if let Some(a) = ff.args {
-                self.types.written_arg_exprs(a, out);
-            }
-            if let Some(r) = ff.requires {
-                out.push(r);
-            }
-            for tpl_id in self.lists.iter::<TemplateParamListId>(ff.heads) {
-                if let Some(r) = self.templates.param_list(tpl_id).requires {
-                    out.push(r);
+            FriendTarget::Decl(_) => {
+                if let Some(w) = self.decls.written_decl_type(d) {
+                    self.types.written_exprs(w, out);
+                }
+                if let Some(q) = qual {
+                    self.types.written_nns_exprs(q, out);
                 }
             }
+        }
+        if let Some(r) = row {
+            if let Some(args) = r.args {
+                self.types.written_arg_exprs(args, out);
+            }
+            if let Some(req) = r.requires {
+                out.push(req);
+            }
+        }
+    }
+
+    /// Expressions written in template-head `h` in source order: per parameter
+    /// its type-constraint, nested template-template parameter head, non-type
+    /// parameter type, and own written default argument, then the head's
+    /// requires-clause.
+    fn template_head_written_exprs(
+        &self,
+        h: TemplateParamListId,
+        out: &mut Vec<ExprId>,
+        depth: u32,
+    ) {
+        use crate::decl::DeclKind;
+        if depth > MAX_DEPTH {
+            return;
+        }
+        let list = *self.templates.param_list(h);
+        for p in self.lists.iter::<DeclId>(list.params) {
+            if let Some(info) = self.template_parm(p).copied() {
+                if let Some(c) = info.constraint {
+                    out.push(c);
+                }
+                if let Some(inner) = info.params {
+                    self.template_head_written_exprs(inner, out, depth + 1);
+                }
+            }
+            if self.decls.get(p).kind() == DeclKind::NonTypeTemplateParm
+                && let Some(ty) = self.decls.get(p).ty()
+            {
+                self.types.written_exprs(ty, out);
+            }
+            if let Some(&arg) = self.templates.defaults.get(p) {
+                self.types.written_arg_expr(arg, out);
+            }
+        }
+        if let Some(req) = list.requires {
+            out.push(req);
         }
     }
 

@@ -188,6 +188,33 @@ impl Sema<'_, '_> {
         self.heads_match_in(new, old, false)
     }
 
+    /// Like [`Self::check_template_heads_match`], substituting `prev`'s
+    /// deferred `member_constraints` when `prev` is a member template of a
+    /// class template specialization (whose `TemplateParamList` keeps its
+    /// pattern's unsubstituted constraints at the pattern's depth;
+    /// `[temp.over.link]/6`, WP-3782).
+    pub(crate) fn check_template_heads_match_against(
+        &mut self,
+        new: TemplateParamListId,
+        old: TemplateParamListId,
+        prev: DeclId,
+    ) -> bool {
+        if !self.inst.concepts.member_constraints.contains_key(&prev) {
+            return self.check_template_heads_match(new, old);
+        }
+        let mut cmp = self.member_cmp_constraints(prev);
+        if cmp.is_empty() {
+            return self.check_template_heads_match(new, old);
+        }
+        for (&k, &v) in &self.friend_cmp_constraints {
+            cmp.entry(k).or_insert(v);
+        }
+        let saved = std::mem::replace(&mut self.friend_cmp_constraints, cmp);
+        let ok = self.check_template_heads_match(new, old);
+        self.friend_cmp_constraints = saved;
+        ok
+    }
+
     /// [`Self::check_template_heads_match`]; `nested`: the lists of a
     /// template template parameter (clang's
     /// `TPL_TemplateTemplateParmMatch`), which carry no requires-clause

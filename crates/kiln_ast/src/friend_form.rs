@@ -17,10 +17,11 @@ use std::fmt::Write as _;
 use kiln_source::{FileId, Loc, SourceManager};
 
 use crate::Ast;
-use crate::decl::{ConstexprKind, DeclArena, DeclKind, FriendTarget};
+use crate::decl::{ConstexprKind, DeclArena, DeclKind, FriendKind, FriendTarget};
 use crate::ids::{ArgListId, DeclId, ExprId, ListId, NnsId, TemplateParamListId};
 use crate::names::DeclName;
 use crate::slot::AlreadySet;
+use crate::written_refs::{WrittenRef, WrittenRefId};
 
 /// What kind of friend a row describes (spec/ast.md §23.2).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
@@ -529,6 +530,108 @@ impl DeclArena {
     }
 }
 
+/// The written references of one template-head of a friend declaration
+/// (spec/ast.md §23.4, §18; WP-3782).
+#[derive(Clone, Copy, Debug)]
+pub struct FriendHeadRefSlice<'a> {
+    ast: &'a Ast,
+    head: TemplateParamListId,
+    start: u32,
+    len: u32,
+}
+
+impl<'a> FriendHeadRefSlice<'a> {
+    /// The template parameter list this slice belongs to.
+    pub fn head(self) -> TemplateParamListId {
+        self.head
+    }
+
+    /// The half-open index range into [`Ast::written_refs`] (empty when
+    /// recording was off or the head contains no written names).
+    pub fn range(self) -> std::ops::Range<usize> {
+        let lo = self.start as usize;
+        lo..lo + self.len as usize
+    }
+
+    /// Number of written references in this head.
+    pub fn len(self) -> usize {
+        self.len as usize
+    }
+
+    /// Whether this head has no written references.
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    /// The written reference rows in this head, in recording order.
+    pub fn refs(self) -> &'a [WrittenRef] {
+        self.ast.written_refs.slice(self.range())
+    }
+
+    /// The `(WrittenRefId, &WrittenRef)` pairs in this head, in recording
+    /// order.
+    pub fn iter(self) -> impl ExactSizeIterator<Item = (WrittenRefId, &'a WrittenRef)> + 'a {
+        let lo = self.start as usize;
+        self.refs()
+            .iter()
+            .enumerate()
+            .map(move |(offset, r)| (WrittenRefId::from_index(lo + offset), r))
+    }
+}
+
+/// The written references of a friend declaration's own template-heads,
+/// outermost head first, with a per-head split (spec/ast.md §23.4, §18;
+/// WP-3782).
+#[derive(Clone, Debug)]
+pub struct FriendHeadRefs<'a> {
+    ast: &'a Ast,
+    heads: Vec<(TemplateParamListId, u32, u32)>,
+}
+
+impl<'a> FriendHeadRefs<'a> {
+    /// Per-head slices, outermost head first, one entry per own head of the
+    /// friend declaration (matching `FriendForm::heads` when present).
+    pub fn heads(&self) -> impl ExactSizeIterator<Item = FriendHeadRefSlice<'a>> + '_ {
+        self.heads.iter().map(|&(head, start, len)| FriendHeadRefSlice {
+            ast: self.ast,
+            head,
+            start,
+            len,
+        })
+    }
+
+    /// Number of own template-heads on this friend declaration.
+    pub fn head_count(&self) -> usize {
+        self.heads.len()
+    }
+
+    /// The `i`-th head's slice (0 is outermost), if present.
+    pub fn head(&self, i: usize) -> Option<FriendHeadRefSlice<'a>> {
+        self.heads.get(i).map(|&(head, start, len)| FriendHeadRefSlice {
+            ast: self.ast,
+            head,
+            start,
+            len,
+        })
+    }
+
+    /// All written references across every own head, outermost head first,
+    /// in recording order.
+    pub fn iter(&self) -> impl Iterator<Item = (WrittenRefId, &'a WrittenRef)> + '_ {
+        self.heads().flat_map(FriendHeadRefSlice::iter)
+    }
+
+    /// Total number of written references across all own heads.
+    pub fn len(&self) -> usize {
+        self.heads.iter().map(|&(_, _, len)| len as usize).sum()
+    }
+
+    /// Whether there are no written references across all own heads.
+    pub fn is_empty(&self) -> bool {
+        self.heads.iter().all(|&(_, _, len)| len == 0)
+    }
+}
+
 impl Ast {
     /// The written form of `Friend` `fd` (spec/ast.md §23).
     pub fn friend_form(&self, fd: DeclId) -> FriendFormAnswer<'_> {
@@ -540,6 +643,49 @@ impl Ast {
                 None => FriendFormAnswer::None,
             },
         }
+    }
+
+    /// The own template-heads of `Friend` declaration `fd`, outermost head
+    /// first (spec/ast.md §23.4; WP-3782): `FriendForm::heads` when the row
+    /// has any, else the head of a friend-declared `ClassTemplate` or
+    /// `FunctionTemplate` target (`FriendTarget::Decl(t)` whose pattern has
+    /// `FriendKind != None`). Empty for non-friends and non-template friends.
+    pub fn friend_own_heads(&self, fd: DeclId) -> Vec<TemplateParamListId> {
+        if self.decls.get(fd).kind() != DeclKind::Friend {
+            return Vec::new();
+        }
+        if let Some(row) = self.decls.friend_form_row(fd)
+            && !self.lists.is_empty(row.heads)
+        {
+            return self.lists.iter::<TemplateParamListId>(row.heads).collect();
+        }
+        if let FriendTarget::Decl(t) = self.decls.friend_target(fd)
+            && let Some(info) = self.template_info(t)
+            && matches!(
+                self.decls.get(t).kind(),
+                DeclKind::ClassTemplate | DeclKind::FunctionTemplate
+            )
+            && info.pattern.is_some_and(|p| self.decls.get(p).misc().friend() != FriendKind::None)
+        {
+            return vec![info.params];
+        }
+        Vec::new()
+    }
+
+    /// The written references in `Friend` declaration `fd`'s own
+    /// template-heads, outermost head first, with a per-head split
+    /// (spec/ast.md §23.4, §18; WP-3782). Computed from the AST's recorded
+    /// per-head ranges, never from location spans.
+    pub fn friend_head_refs(&self, fd: DeclId) -> FriendHeadRefs<'_> {
+        let heads = self
+            .friend_own_heads(fd)
+            .into_iter()
+            .map(|h| {
+                let (start, len) = self.written_refs.friend_head_range(h).unwrap_or((0, 0));
+                (h, start, len)
+            })
+            .collect();
+        FriendHeadRefs { ast: self, heads }
     }
 
     /// The `-fkiln-dump-friend-forms` dump (spec/ast.md §23.5): one line

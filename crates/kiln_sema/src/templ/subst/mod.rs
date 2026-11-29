@@ -224,6 +224,12 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// `note_written_spec_oper` computes ADL on the unconverted operands
     /// (spec/ast.md §18.13.7, WP-3789).
     pub(crate) oper_operands: Option<(kiln_ast::ExprId, [kiln_ast::ExprId; 2], u8)>,
+    /// `(lo, hi)`: template parameter levels `lo <= depth < hi` are kept
+    /// unsubstituted (retained at a non-colliding depth) while substituting a
+    /// friend class template's constraints for equivalence comparison against
+    /// a member class template whose semantic context owns only levels `< lo`
+    /// (`check_friend_class_head`; WP-3782).
+    pub(crate) unsubst_range: Option<(u16, u16)>,
 }
 
 impl std::fmt::Debug for Substituter<'_, '_, '_> {
@@ -280,6 +286,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             ci_rebuild: None,
             param_attrs_from: None,
             oper_operands: None,
+            unsubst_range: None,
         }
     }
 
@@ -454,6 +461,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
 
     /// What template parameter `(depth, index)` becomes.
     pub(crate) fn lookup(&self, depth: u16, index: u16) -> ArgLookup {
+        if let Some((lo, hi)) = self.unsubst_range
+            && depth >= lo
+            && depth < hi
+        {
+            return ArgLookup::Retain(0x7fffu16.saturating_sub(hi - depth));
+        }
         let types = &self.sema.ast.types;
         let r = self.args.lookup(depth, index, |l, i| types.args(l).get(i).copied());
         if !matches!(r, ArgLookup::Retain(_)) {

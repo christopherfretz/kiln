@@ -146,7 +146,7 @@ impl Writer<'_, '_, '_> {
     }
 
     /// The parameter records of template head `list`.
-    fn template_params(&self, list: &TemplateParamList) -> W<Vec<u32>> {
+    pub(super) fn template_params(&self, list: &TemplateParamList) -> W<Vec<u32>> {
         let mut params = Vec::new();
         for p in self.s.ast.lists.iter::<DeclId>(list.params) {
             params.push(*self.recs.get(&p).ok_or(super::tttp::PARM_OUTSIDE)?);

@@ -535,3 +535,460 @@ fn self_befriended_class_template_module_codegen() {
     assert_eq!(code, 0, "{err}");
     assert!(obj.exists());
 }
+
+/// Snapshot of one `Friend` declaration's head expressions and per-head
+/// written references (using spelling positions and roles, independent of
+/// internal ids).
+type FriendHeadSummary =
+    (Vec<String>, Vec<Vec<(String, u32, u32, kiln_ast::written_refs::RefRole)>>);
+
+fn collect_friend_head_summaries(
+    ast: &kiln_ast::Ast,
+    sm: &kiln_source::SourceManager,
+) -> Vec<FriendHeadSummary> {
+    let names = AstNames::new(ast);
+    let mut out = Vec::new();
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() != DeclKind::Friend {
+            continue;
+        }
+        let hr = ast.friend_head_refs(d);
+        if hr.head_count() == 0 {
+            continue;
+        }
+        let mut exprs = Vec::new();
+        ast.decl_written_exprs(d, &mut exprs);
+        let expr_strs: Vec<String> = exprs
+            .into_iter()
+            .map(|e| {
+                let mut s = String::new();
+                names.write_expr(e, &mut s);
+                s
+            })
+            .collect();
+        let per_head: Vec<Vec<(String, u32, u32, kiln_ast::written_refs::RefRole)>> = hr
+            .heads()
+            .map(|h| {
+                h.iter()
+                    .map(|(_, w)| {
+                        let lc = sm.line_col(sm.spelling_loc(w.range.lo)).unwrap();
+                        let file = sm.file_name(lc.file);
+                        let base = file.rsplit(['/', '\\']).next().unwrap_or(file).to_owned();
+                        (base, lc.line, lc.col, w.role)
+                    })
+                    .collect()
+            })
+            .collect();
+        out.push((expr_strs, per_head));
+    }
+    out
+}
+
+/// §23.4 / §18.10.1 (WP-3782): `decl_written_exprs(friend)` and
+/// `Ast::friend_head_refs(friend)` give the exact same answer before and after
+/// a PCH snapshot round trip (covering qualified, unqualified, nested heads,
+/// macro expansion, and `#include` inside a head).
+#[test]
+fn friend_head_reach_survives_pch_snapshot() {
+    let dir = scratch("head-pch");
+    std::fs::write(dir.join("mid.inc"), "MyType k, C<Box<K>> U\n").unwrap();
+    let hdr = "#pragma once\n\
+namespace N {\n\
+  using MyType = int;\n\
+  constexpr int K = 1;\n\
+  constexpr int M = 2;\n\
+  template<int> struct Box {};\n\
+  template<class T, class B> concept C = true;\n\
+  template<int, C<Box<K>> U> struct X;\n\
+  template<int k> requires C<MyType, Box<M>> struct Y;\n\
+  template<class T> struct O { template<int U> requires C<T, Box<M>> && (U == M) struct In {}; };\n\
+  template<class Outer> struct S {\n\
+    template<\n\
+#include \"mid.inc\"\n\
+    > friend struct N::X;\n\
+    template<MyType k> requires C<MyType, Box<M>> friend struct Y;\n\
+    template<class T> requires C<T, Box<K>> template<int U> requires C<T, Box<M>> && (U == M) friend struct O<T>::In;\n\
+  };\n\
+}\n";
+    let main = "N::S<int> inst;\n";
+    std::fs::write(dir.join("p.h"), hdr).unwrap();
+    std::fs::write(dir.join("m.cpp"), main).unwrap();
+
+    let direct_args: Vec<String> = ["-fsyntax-only", "-std=c++26", "-include", "p.h", "m.cpp"]
+        .iter()
+        .map(|&s| s.to_owned())
+        .collect();
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.working_directory = Some(dir.clone());
+    let r = run_front_end("kiln++", &direct_args, opts, |fe| {
+        let before = collect_friend_head_summaries(fe.ast, fe.sm);
+        // Full AST + written-refs section snapshot round trip (the exact
+        // sections carried in a `.pch` snapshot).
+        let ast_bytes = kiln_snap::to_bytes(fe.ast);
+        let mut w = kiln_snap::Writer::new();
+        fe.ast.put_written_refs(&mut w);
+        let ref_bytes = w.into_bytes();
+        let mut after: kiln_ast::Ast =
+            kiln_snap::from_bytes(&ast_bytes).expect("Ast snapshot decode");
+        let mut rd = kiln_snap::Reader::new(&ref_bytes);
+        after.get_written_refs(&mut rd, (true, false), 0).expect("written_refs decode");
+        let restored = collect_friend_head_summaries(&after, fe.sm);
+        (before, restored)
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+    let (direct, restored) = r.value.unwrap();
+    assert!(direct.len() >= 3, "expected at least 3 pattern friends: {direct:?}");
+    // Verify `#include "mid.inc"` spelling file is preserved.
+    assert!(direct[0].1[0].iter().any(|(f, l, _, _)| f == "mid.inc" && *l == 1), "{:?}", direct[0]);
+    // Verify nested heads split into 2 heads.
+    assert_eq!(direct[2].1.len(), 2, "{:?}", direct[2]);
+    assert_eq!(restored, direct);
+
+    // End-to-end real `.pch` build + consumer restore-vs-replay check.
+    let (code, _, err) = kiln(
+        &dir,
+        &["-std=c++26", "-fkiln-written-refs", "-x", "c++-header", "p.h", "-o", "p.pch"],
+    );
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-pch-snapshot=check",
+            "-include-pch",
+            "p.pch",
+            "m.cpp",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("snapshot-timing: restore"), "the snapshot was not restored:\n{err}");
+}
+
+/// §23.4 / §18.10.2 (WP-3782): `decl_written_exprs(friend)` and
+/// `Ast::friend_head_refs(friend)` survive a module-image round trip both when
+/// carried directly in the declaration image (unqualified friend class
+/// template) and when replayed (qualified / nested-head friend class template).
+#[test]
+fn friend_head_reach_survives_module_image() {
+    let dir = scratch("head-image");
+    // 1. Declaration-image carried unqualified friend class template.
+    let img_unit = "export module fh_img;\n\
+export using MyType = int;\n\
+export constexpr int K = 1;\n\
+export template<int> struct Box {};\n\
+export struct S {\n\
+  template<MyType k> friend struct UX;\n\
+  template<Box<K>* p> friend struct UY;\n\
+};\n";
+    std::fs::write(dir.join("fh_img.cppm"), img_unit).unwrap();
+    std::fs::write(dir.join("use_img.cpp"), "import fh_img;\nS s;\n").unwrap();
+    let pcm1 = dir.join("fh_img.pcm");
+    let pcm1_s = pcm1.to_str().unwrap();
+    let (code, _, err) = kiln(
+        &dir,
+        &[
+            "-v",
+            "-std=c++26",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "fh_img.cppm",
+            "-o",
+            pcm1_s,
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("with a declaration image of "), "{err}");
+    let mfile1 = format!("-fmodule-file=fh_img={pcm1_s}");
+    let (code, _, err) = kiln(
+        &dir,
+        &[
+            "-v",
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            &mfile1,
+            "use_img.cpp",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("imported 'fh_img' from its declaration image"), "{err}");
+
+    let run = |args: &[String]| {
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = true;
+        opts.working_directory = Some(dir.clone());
+        let r =
+            run_front_end("kiln++", args, opts, |fe| collect_friend_head_summaries(fe.ast, fe.sm))
+                .unwrap();
+        assert_eq!(r.errors, 0, "{:?}", r.first_error);
+        r.value.unwrap()
+    };
+
+    let direct1 = run(&["-fsyntax-only", "-std=c++26", "-x", "c++-module", "fh_img.cppm"]
+        .iter()
+        .map(|&s| s.to_owned())
+        .collect::<Vec<_>>());
+    let imported1 =
+        run(&["-fsyntax-only", "-std=c++26", "-fkiln-bmi-image", &mfile1, "use_img.cpp"]
+            .iter()
+            .map(|&s| s.to_owned())
+            .collect::<Vec<_>>());
+    assert_eq!(direct1.len(), 2, "{direct1:?}");
+    assert_eq!(imported1, direct1);
+}
+
+/// §23.1 / §23.4 / §23.5 (WP-3782): a non-template class containing a
+/// qualified friend class template (`template<...> requires ... friend struct
+/// N::X;`) or an unqualified enclosing-member friend class template
+/// (`template<...> friend struct In;`) stays a declaration image (both with
+/// `written_refs` off and on) and reproduces `Ast::friend_form`,
+/// `decl_written_exprs`, and `Ast::friend_head_refs` identically to a direct
+/// parse.
+#[test]
+fn qualified_class_friend_survives_module_image() {
+    let dir = scratch("class-friend-image");
+    let unit = "export module fh_qimg;\n\
+export namespace N {\n\
+  using MyType = int;\n\
+  constexpr int K = 1;\n\
+  template<MyType V> concept C = (V == K);\n\
+  template<MyType V> requires C<V> struct X;\n\
+}\n\
+export struct S {\n\
+  template<N::MyType k> requires N::C<k> friend struct N::X;\n\
+};\n\
+export struct O {\n\
+  template<class U> struct In;\n\
+  struct Inner {\n\
+    template<class U> friend struct In;\n\
+  };\n\
+};\n";
+    std::fs::write(dir.join("fh_qimg.cppm"), unit).unwrap();
+    std::fs::write(dir.join("use_qimg.cpp"), "import fh_qimg;\nS s;\nO::Inner inner;\n").unwrap();
+
+    // Stays a declaration image both with written_refs OFF and ON.
+    let mut mfile_on = String::new();
+    for (tag, with_refs) in [("off", false), ("on", true)] {
+        let pcm = dir.join(format!("fh_qimg_{tag}.pcm"));
+        let pcm_s = pcm.to_str().unwrap();
+        let mut pre: Vec<&str> = vec!["-v", "-std=c++26", "-fkiln-bmi-image"];
+        if with_refs {
+            pre.push("-fkiln-written-refs");
+        }
+        pre.extend(["--precompile", "-x", "c++-module", "fh_qimg.cppm", "-o", pcm_s]);
+        let (code, _, err) = kiln(&dir, &pre);
+        assert_eq!(code, 0, "{tag}:\n{err}");
+        assert!(err.contains("with a declaration image of "), "{tag} expected image:\n{err}");
+        let mfile = format!("-fmodule-file=fh_qimg={pcm_s}");
+        let mut imp: Vec<&str> = vec!["-v", "-std=c++26", "-fsyntax-only", "-fkiln-bmi-image"];
+        if with_refs {
+            imp.push("-fkiln-written-refs");
+        }
+        imp.extend([&mfile, "use_qimg.cpp"]);
+        let (code, _, err) = kiln(&dir, &imp);
+        assert_eq!(code, 0, "{tag}:\n{err}");
+        assert!(err.contains("imported 'fh_qimg' from its declaration image"), "{tag}:\n{err}");
+        if with_refs {
+            mfile_on = mfile;
+        }
+    }
+
+    let run = |args: &[String]| {
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = true;
+        opts.working_directory = Some(dir.clone());
+        let r = run_front_end("kiln++", args, opts, |fe| {
+            let rows: Vec<(FriendFormKind, bool, usize)> = fe
+                .ast
+                .decls
+                .ids()
+                .filter(|&d| fe.ast.decls.get(d).kind() == DeclKind::Friend)
+                .map(|d| {
+                    let FriendFormAnswer::Row(v) = fe.ast.friend_form(d) else {
+                        panic!("expected carried FriendFormKind::Class row");
+                    };
+                    (v.kind(), v.qualifier().is_some(), v.heads().len())
+                })
+                .collect();
+            (rows, collect_friend_head_summaries(fe.ast, fe.sm))
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "{:?}", r.first_error);
+        r.value.unwrap()
+    };
+
+    let direct = run(&["-fsyntax-only", "-std=c++26", "-x", "c++-module", "fh_qimg.cppm"]
+        .iter()
+        .map(|&s| s.to_owned())
+        .collect::<Vec<_>>());
+    let imported =
+        run(&["-fsyntax-only", "-std=c++26", "-fkiln-bmi-image", &mfile_on, "use_qimg.cpp"]
+            .iter()
+            .map(|&s| s.to_owned())
+            .collect::<Vec<_>>());
+    assert_eq!(direct.0, vec![(FriendFormKind::Class, true, 1), (FriendFormKind::Class, false, 1)]);
+    assert_eq!(direct.1.len(), 2, "{:?}", direct.1);
+    assert_eq!(imported, direct);
+}
+
+/// §23.4 / §18.10.2 (WP-3782): qualified and nested-head friend class
+/// templates preserve `decl_written_exprs(friend)` and
+/// `Ast::friend_head_refs(friend)` across C++20 module import (via replay),
+/// matching a direct parse field by field for both pattern and instantiated
+/// friends.
+#[test]
+fn friend_head_reach_survives_module_replay() {
+    let dir = scratch("head-mod-replay");
+    let run = |args: &[String]| {
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = true;
+        opts.working_directory = Some(dir.clone());
+        let r =
+            run_front_end("kiln++", args, opts, |fe| collect_friend_head_summaries(fe.ast, fe.sm))
+                .unwrap();
+        assert_eq!(r.errors, 0, "{:?}", r.first_error);
+        r.value.unwrap()
+    };
+    let qual_unit = "export module fh_qual;\n\
+export namespace N {\n\
+  using MyType = int;\n\
+  constexpr int K = 1;\n\
+  template<int V> concept C = (V == K);\n\
+  template<MyType k> requires C<k> struct X;\n\
+  template<class T> struct O { template<int U> requires C<U> struct In {}; };\n\
+  template<class W> struct S {\n\
+    template<MyType k> requires C<k> friend struct N::X;\n\
+    template<class T> template<W U> requires C<U> friend struct O<T>::In;\n\
+  };\n\
+}\n";
+    std::fs::write(dir.join("fh_qual.cppm"), qual_unit).unwrap();
+    std::fs::write(dir.join("use_qual.cpp"), "import fh_qual;\nN::S<int> s;\n").unwrap();
+    // Direct parse in a subdirectory with the same basename (`fh_qual.cppm`)
+    // and identical declaration line/column numbers, plus `N::S<int> s;`.
+    let direct_dir = dir.join("direct");
+    std::fs::create_dir_all(&direct_dir).unwrap();
+    let direct_src = format!("{qual_unit}N::S<int> s;\n");
+    std::fs::write(direct_dir.join("fh_qual.cppm"), &direct_src).unwrap();
+
+    let pcm2 = dir.join("fh_qual.pcm");
+    let pcm2_s = pcm2.to_str().unwrap();
+    let (code, _, err) = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "fh_qual.cppm",
+            "-o",
+            pcm2_s,
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let mfile2 = format!("-fmodule-file=fh_qual={pcm2_s}");
+    let direct2 = run(&[
+        "-fsyntax-only",
+        "-std=c++26",
+        "-x",
+        "c++-module",
+        direct_dir.join("fh_qual.cppm").to_str().unwrap(),
+    ]
+    .iter()
+    .map(|&s| s.to_owned())
+    .collect::<Vec<_>>());
+    let imported2 =
+        run(&["-fsyntax-only", "-std=c++26", "-fkiln-bmi-image", &mfile2, "use_qual.cpp"]
+            .iter()
+            .map(|&s| s.to_owned())
+            .collect::<Vec<_>>());
+    // Pattern friends (2) + instantiated friends in N::S<int> (2), matching
+    // direct parse field by field (expressions and per-head spelling refs).
+    assert_eq!(direct2.len(), 4, "{direct2:?}");
+    assert_eq!(imported2, direct2);
+}
+
+/// §23.4 / §18.10.2 (WP-3782): rowed function-template friends (both
+/// `constexpr` hidden friends and qualified `N::f` friends) stay a declaration
+/// image when `written_refs` is off OR on (`image.fallback == None`), and
+/// imported `Ast::friend_head_refs` match direct parse field by field.
+#[test]
+fn function_template_friend_survives_module_image() {
+    let dir = scratch("fn-friend-image");
+    let unit = "export module fnfriend_img;\n\
+export template<class T> concept C = true;\n\
+export namespace N { template<C U> void f(U); }\n\
+export struct S {\n\
+  template<C U> friend constexpr bool g(S, U) { return true; }\n\
+  template<C U> friend void N::f(U);\n\
+};\n";
+    std::fs::write(dir.join("fnfriend_img.cppm"), unit).unwrap();
+    std::fs::write(dir.join("use_fnfriend.cpp"), "import fnfriend_img;\nS s;\n").unwrap();
+
+    let mut mfile_on = String::new();
+    for (tag, with_refs) in [("off", false), ("on", true)] {
+        let pcm = dir.join(format!("fnfriend_img_{tag}.pcm"));
+        let pcm_s = pcm.to_str().unwrap();
+        let mut pre: Vec<&str> = vec!["-v", "-std=c++26", "-fkiln-bmi-image"];
+        if with_refs {
+            pre.push("-fkiln-written-refs");
+        }
+        pre.extend(["--precompile", "-x", "c++-module", "fnfriend_img.cppm", "-o", pcm_s]);
+        let (code, _, err) = kiln(&dir, &pre);
+        assert_eq!(code, 0, "{tag}:\n{err}");
+        assert!(
+            err.contains("with a declaration image of "),
+            "{tag} expected declaration image (no fallback):\n{err}"
+        );
+        let mfile = format!("-fmodule-file=fnfriend_img={pcm_s}");
+        let mut imp: Vec<&str> = vec!["-v", "-std=c++26", "-fsyntax-only", "-fkiln-bmi-image"];
+        if with_refs {
+            imp.push("-fkiln-written-refs");
+        }
+        imp.extend([&mfile, "use_fnfriend.cpp"]);
+        let (code, _, err) = kiln(&dir, &imp);
+        assert_eq!(code, 0, "{tag}:\n{err}");
+        assert!(
+            err.contains("imported 'fnfriend_img' from its declaration image"),
+            "{tag}:\n{err}"
+        );
+        if with_refs {
+            mfile_on = mfile;
+        }
+    }
+
+    let run = |args: &[String]| {
+        let mut opts = FrontEndOptions::default();
+        opts.written_refs = true;
+        opts.working_directory = Some(dir.clone());
+        let r =
+            run_front_end("kiln++", args, opts, |fe| collect_friend_head_summaries(fe.ast, fe.sm))
+                .unwrap();
+        assert_eq!(r.errors, 0, "{:?}", r.first_error);
+        r.value.unwrap()
+    };
+
+    let direct = run(&["-fsyntax-only", "-std=c++26", "-x", "c++-module", "fnfriend_img.cppm"]
+        .iter()
+        .map(|&s| s.to_owned())
+        .collect::<Vec<_>>());
+    let imported =
+        run(&["-fsyntax-only", "-std=c++26", "-fkiln-bmi-image", &mfile_on, "use_fnfriend.cpp"]
+            .iter()
+            .map(|&s| s.to_owned())
+            .collect::<Vec<_>>());
+    assert_eq!(direct.len(), 2, "{direct:?}");
+    // Both friends carry their written ref to concept `C` on line 5 and line 6.
+    assert!(!direct[0].1[0].is_empty(), "expected head ref for g: {:?}", direct[0]);
+    assert!(!direct[1].1[0].is_empty(), "expected head ref for N::f: {:?}", direct[1]);
+    assert_eq!(imported, direct);
+}

@@ -10,6 +10,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Friend class template head reachability (`Ast::decl_written_exprs(friend)`
+  and `Ast::friend_head_refs(friend)` returning `FriendHeadRefs<'_>` /
+  `FriendHeadRefSlice<'_>`, spec/ast.md §23.4.1, §18.10, WP-3782, requested by
+  a tooling client): every written expression and written reference in a
+  friend class template's own template-heads (non-type parameter types,
+  type/non-type/template template default arguments, type-constraints, head
+  requires-clauses, and nested `[temp.friend]/5` heads; both unqualified and
+  qualified forms, patterns and instantiations) is reachable directly from the
+  `Friend` declaration outermost head first with a per-head split matching
+  `FriendForm::heads`, computed from recorded parser head ranges rather than
+  location spans so multiple friends in one macro invocation and heads
+  interrupted by `#include` keep exact attribution and spelling locations.
+  Zero bytes in `WrittenRefs::friend_head_refs` when `written_refs` is off;
+  carried identically across PCH snapshots (`FORMAT_VERSION` 208) and C++20
+  module declaration images (`IMAGE_VERSION` 116, which also carries
+  `FriendFormKind::Class` rows and their own template-head and `K_HEAD`
+  requires-clause on `Payload::Friend` and accepts both class-template and
+  function-template friends in `RefsRec::friend_head_refs` so non-template
+  classes with qualified/enclosing-member friend class templates or rowed
+  function-template friends stay declaration images whether `written_refs` is
+  on or off). Instantiated qualified and enclosing-member friend class
+  templates also record their `FriendFormKind::Class` row unconditionally
+  (with their substituted head when valid, or keeping the pattern head on
+  mismatch or substitution failure, regardless of `written_refs`), and hard
+  head-substitution errors are diagnosed rather than SFINAE-suppressed.
 - `PpRecord::stringized_tokens(sm, loc)` exposes, for any `MadeKind::Stringize`
   made token (`#x` or `#__VA_OPT__( )`), the tokens the stringizer saw paired
   with the exact white-space-before flag it used (`false` for the first token;
@@ -1833,7 +1858,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     `co_yield` and initial/final suspend points remain in the token-less table
     with no main-table or spec-table row).
   - PCH `FORMAT_VERSION` (205) and BMI `IMAGE_VERSION` (113) are unchanged.
-
+- Unqualified enclosing-member and qualified friend class template head checks
+  against member class templates of class template specializations
+  (`O<T>::S<W>` befriending `In` with a requires-clause such as
+  `requires(U u) { f(u); }`, `[temp.over.link]/6`, `[temp.friend]/1`,
+  `[temp.constr.decl]`, WP-3782) now substitute the target template's deferred
+  `member_constraints` (`check_template_heads_match_against` in
+  `check_friend_class_template_head` and `Substituter::check_friend_class_head`)
+  and keep lexical-only enclosing class template parameters unsubstituted when
+  comparing constraints against a member class template's semantic context
+  instead of comparing a depth-0 over-substituted friend head against an
+  unsubstituted pattern-depth constraint: matching requires-clauses (including
+  enclosing-template parameters `T` and matching concrete arguments) are now
+  accepted and grant friendship while diverging lookups (e.g., an intervening
+  `static void f(int);`) and lexical-only parameter mismatches (`Same<U, W>`
+  vs `Same<U, T>` even when `T` and `W` both instantiate to `int`) are
+  rejected with clang 19's `requires clause differs in template redeclaration`
+  diagnostic and exact instantiation/previous-declaration notes, recording the
+  `FriendForm` row with its `heads` on both pattern and instantiation either
+  way.
 - Eliminated discarded conversion and compile-time counting expression nodes
   that were left unreachable in `Ast::exprs` (spec/ast.md §5.1, WP-3771,
   requested by a tooling client): `Sema::comparison`, `Sema::additive`, and

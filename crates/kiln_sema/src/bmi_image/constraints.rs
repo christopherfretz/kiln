@@ -101,6 +101,18 @@ impl Writer<'_, '_, '_> {
                     v.push((K_HEAD, r));
                 }
             }
+            // A `FriendFormKind::Class` friend's own template-head requires-clause
+            // (WP-3782): kind 1 on the `Friend` record.
+            DeclKind::Friend => {
+                if let Some(row) = ast.decls.friend_form_row(d)
+                    && row.kind == kiln_ast::friend_form::FriendFormKind::Class
+                    && let Some(h) =
+                        ast.lists.iter::<kiln_ast::ids::TemplateParamListId>(row.heads).next()
+                    && let Some(r) = t.param_list(h).requires
+                {
+                    v.push((K_HEAD, r));
+                }
+            }
             DeclKind::Concept => {
                 let info = ast.template_info(d).ok_or("a malformed concept")?;
                 // A concept merged with another unit's (`act_concept`) is
@@ -229,6 +241,7 @@ pub(super) fn validate_constraints(img: &Image) -> Res<()> {
             (K_HEAD, Payload::Record { .. } | Payload::Var { .. }) => {
                 super::classtempl::partial_of(img, r.decl).is_some()
             }
+            (K_HEAD, Payload::Friend { class_row: Some(cr), .. }) => cr.head.is_some(),
             (K_CONCEPT, Payload::Template { kind, .. }) => *kind == CONCEPT_KIND,
             _ => false,
         };
@@ -262,6 +275,8 @@ impl Sema<'_, '_> {
                     } else if let Some((_, p)) = self.ast.partial_spec_info(d) {
                         // A partial specialization's (WP-1342).
                         let l = p.params;
+                        self.builder().set_param_list_requires(l, e);
+                    } else if let Some(l) = self.ast.friend_own_heads(d).into_iter().next() {
                         self.builder().set_param_list_requires(l, e);
                     }
                 }

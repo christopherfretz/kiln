@@ -482,11 +482,13 @@ fn enclosing_member_friend_class_template_row() {
         (param_names, has_req)
     });
     assert!(p.errors.is_empty(), "{:?}", p.errors);
-    assert_eq!(param_names.len(), 2);
+    assert_eq!(param_names.len(), 3);
     assert!(param_names[0].ends_with('V'), "{param_names:?}");
     assert!(param_names[1].ends_with('C'), "{param_names:?}");
-    assert_eq!(has_req, vec![true, false]);
+    assert!(param_names[2].ends_with('C'), "{param_names:?}");
+    assert_eq!(has_req, vec![true, false, false]);
     let want = "5:41 FriendForm class name 'In'@5:48 heads 1\n\
+                11:26 FriendForm class name 'sentinel'@11:32 heads 1\n\
                 11:26 FriendForm class name 'sentinel'@11:32 heads 1\n";
     assert_eq!(p.dump, want);
 }
