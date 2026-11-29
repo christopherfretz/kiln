@@ -1717,6 +1717,26 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`Lexer::skip_phase2_scan`) so dumping 20,000-term `+` and `=` chains drops
   from 3.00 s / 20.82 s to 0.06 s / 0.06 s in release builds with identical
   output.
+- Expression written extents for C++20 rewritten comparisons and C++26 expansion
+  statements (`WrittenExtents`, `kiln_ast::dump::written_exprs`,
+  `StmtExtents`, spec/ast.md §21, §26, WP-3769): semantic-form outer and inner
+  operators of `CXXRewrittenBinaryOperator` (`UnaryOperator('!')`,
+  `CXXOperatorCallExpr`, `BinaryOperator`, across `<`, `>`, `<=`, `>=`,
+  reversed `0 < a` / `b < a` / `b <=> a`, builtin-`int` `<=>`, `!=`, reversed
+  `!=` and `==`, and zero-tag conversions) now span the full written comparison
+  (`w0 .. w1`) instead of truncating to `a <` / `!= b` or returning an inverted
+  range, while compiler-synthesized `0` operands (and any implicit conversion
+  or constructor wrapper around them) return `None` while preserving written
+  `0` operands. For `CXXExpansionStmt` (`template for`),
+  `CXXExpansionSelectExpr` explicitly returns `None`, `written_exprs`
+  (`-fkiln-dump-expr-extents`) walks the written pattern of expanded
+  `CXXExpansionStmt`s (mirroring `for_each_written_expr` and `written_stmts`),
+  synthesized `prelude`/`expansions` expressions (`__begin`, `__iter = __begin + i`
+  index literals, `*__iter`, destructuring `__u` binding references and
+  `static_cast`s) return `None` instead of slicing `:`, and the leading
+  synthesized `DeclStmt`s of each `expansions` compound (the first two for
+  iterating expansions, the first one otherwise) are marked unwritten in
+  `StmtExtents` while preserving non-compound `DeclStmt` bodies.
 - `[temp.friend]/5` member friend class templates (`template<class T>
   template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
   `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,
