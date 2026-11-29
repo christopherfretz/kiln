@@ -2015,3 +2015,192 @@ int run() { TD<int> t{}; return t.f() + use_t(t); }
         }
     });
 }
+
+const TEMPLATE_HEAD_SRC: &str = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept C = sizeof(U) > 0;
+template <class T, C<typename T::X> U = int> int ctf() { return 0; }
+int ctf_ = ctf<n::S>();
+template <class T, C<typename T::X> auto V = 1> int ntf() { return V; }
+int ntf_ = ntf<n::S>();
+template <class T> struct DE { T t; };
+template <class T> explicit(sizeof(typename T::X) > 0) DE(T) -> DE<T>;
+DE de{n::S{}};
+enum E { e0 };
+int *mk(E);
+template <class T, decltype(mk(T{})) *P = nullptr> int np() { return 0; }
+int np_ = np<E>();
+template <class T, typename T::X *P> int np_exp() { return 0; }
+int np_exp_ = np_exp<n::S, nullptr>();
+template <auto V> struct Tag {};
+template <class T, C<typename T::X> auto V> int ntf_ded(T, Tag<V>) { return V; }
+int ntf_ded_ = ntf_ded(n::S{}, Tag<1>{});
+template <class T, C<typename T::X> auto V> struct K { static constexpr auto v = V; };
+int k_ = K<n::S, 1>::v;
+template <class T, typename T::X *P> struct KN { static constexpr auto p = P; };
+auto kn_ = KN<n::S, nullptr>::p;
+template <class T, C<typename T::X> U> struct KC { using type = U; };
+KC<n::S, int>::type kc_ = 0;
+template <class T, C<typename T::X> auto V> int vk = V;
+int vk_ = vk<n::S, 1>;
+template <class T, typename T::X *P> int vn = 0;
+int vn_ = vn<n::S, nullptr>;
+template <class T, C<typename T::X> U> int vc = 0;
+int vc_ = vc<n::S, int>;
+template <class T> struct CE { template <class U> explicit(sizeof(typename U::X) > 0) CE(U) {} };
+CE<int> ce{n::S{}};
+template <n::S::X *P> struct TtpArg {};
+template <class T, template <typename T::X *P> class TT> struct TtpHost {};
+TtpHost<n::S, TtpArg> th_;
+template <class T, template <typename T::X *P> class TT> int ttp_fn() { return 0; }
+int ttp_fn_ = ttp_fn<n::S, TtpArg>();
+template <class T, C<n::S::X> auto V = 1> int nd_ntf() { return V; }
+int nd_ntf_ = nd_ntf<int>();
+template <class T, n::S::X *P = nullptr> int nd_np() { return 0; }
+int nd_np_ = nd_np<int>();
+template <class T> struct ND { T t; };
+template <class T> explicit(sizeof(n::S::X) > 0) ND(T) -> ND<T>;
+ND nd_de{1};
+template <class T, typename T::missing *P = nullptr> int sf_np(int) { return 1; }
+template <class T> int sf_np(long) { return 2; }
+int sf_np_ = sf_np<n::S>(0);
+template <class T> struct SF { T t; SF(T, long) {} };
+template <class T> explicit(sizeof(typename T::missing) > 0) SF(T, int) -> SF<T>;
+template <class T> SF(T, long) -> SF<T>;
+SF sf_de{n::S{}, 0};
+";
+
+/// WP-3743: §18.9 per-specialization `SpecRef` rows for template-head entries
+/// (NTTP type, NTTP placeholder type-constraint, TTP head NTTP type) and
+/// deferred `explicit(expr)` specifiers (deduction guide and constructor
+/// templates), plus class/variable template forms, SFINAE negative cases and
+/// non-dependent controls.
+#[test]
+fn template_head_and_guide_explicit_spec_refs() {
+    with_ast(TEMPLATE_HEAD_SRC, |ast, sm| {
+        use kiln_ast::decl::DeclKind as K;
+        use kiln_ast::types::TypeNames;
+        let t = &ast.written_refs;
+        let names = kiln_ast::diag_names::DiagNames::of_ast(ast).canonical_args();
+        let sx = (2, 40); // n::S::X (not Base::X at (1, 22))
+        let mk = (12, 6); // int *mk(E)
+        let check_one = |at: (u32, u32), want_entity: (u32, u32), want_spec: &str, want_kind: K| {
+            let id = entry_at(t, sm, at);
+            let rows: Vec<_> = t.specs_of(id).map(|(_, r)| *r).collect();
+            assert_eq!(rows.len(), 1, "{want_spec} at {at:?}: expected 1 row, got {rows:?}");
+            let e = rows[0].entity.unwrap_or_else(|| panic!("{want_spec}: missing entity"));
+            assert_eq!(line_col(sm, ast.decls.get(e).loc()), want_entity, "{want_spec}: entity");
+            assert_eq!(ast.decls.get(rows[0].spec).kind(), want_kind, "{want_spec}: kind");
+            let mut spec_s = String::new();
+            names.write_decl_name(rows[0].spec, true, &mut spec_s);
+            if !ast.decls.get(rows[0].spec).kind().is_function()
+                && let Some((_, info)) = ast.spec_info(rows[0].spec)
+            {
+                names.write_spec_args(&names, rows[0].spec, info.print_args, &mut spec_s);
+            }
+            assert_eq!(spec_s, want_spec, "{want_spec}: spec key");
+            rows[0]
+        };
+        for &(at, entity, spec, kind) in &[
+            // Controls: type-parameter type-constraint (`ctf`, `KC`, `vc`).
+            ((4, 34), sx, "ctf", K::Function),
+            ((24, 34), sx, "KC", K::CXXRecord),
+            ((30, 34), sx, "vc", K::Var),
+            // NTTP placeholder type-constraint (matches ctf/KC/vc key kind, single row).
+            ((6, 34), sx, "ntf", K::Function),
+            ((18, 34), sx, "ntf_ded", K::Function),
+            ((20, 34), sx, "K", K::CXXRecord),
+            ((26, 34), sx, "vk", K::Var),
+            // Deduction guide and constructor template explicit-specifiers.
+            ((9, 48), sx, "<deduction guide for DE><n::S>", K::CXXDeductionGuide),
+            ((32, 79), sx, "CE<int>::CE<n::S>", K::CXXConstructor),
+            // NTTP types: function (explicit), class, variable, TTP head.
+            ((15, 32), sx, "np_exp<n::S, nullptr>", K::Function),
+            ((22, 32), sx, "KN", K::ClassTemplate),
+            ((28, 32), sx, "vn", K::VarTemplate),
+            ((35, 42), sx, "TtpHost", K::ClassTemplate),
+            ((37, 42), sx, "ttp_fn<n::S, TtpArg>", K::Function),
+        ] {
+            let _ = check_one(at, entity, spec, kind);
+        }
+        // NTTP type with ADL call (`np<E>()`).
+        let np_row = check_one((13, 29), mk, "np<E, nullptr>", K::Function);
+        let adl = t.adl_set_of(np_row.adl.expect("np mk ADL set"));
+        let enums: Vec<_> =
+            adl.enums().iter().map(|&d| line_col(sm, ast.decls.get(d).loc())).collect();
+        assert_eq!(enums, [(11, 6)], "E in ADL set");
+
+        // Non-dependent controls and SFINAE failures record no SpecRef rows.
+        for &(at, label) in &[
+            ((39, 28), "nd_ntf non-dependent"),
+            ((41, 26), "nd_np non-dependent"),
+            ((44, 42), "nd_de non-dependent"),
+            ((46, 32), "sf_np SFINAE"),
+            ((50, 48), "sf_de SFINAE"),
+        ] {
+            assert_eq!(t.specs_of(entry_at(t, sm, at)).count(), 0, "{label}: no SpecRef rows");
+        }
+    });
+}
+
+/// WP-3743 follow-up: sugared constrained NTTP placeholders
+/// (`__attribute__((unused))` / `__attribute__((annotate_type(...)))`, both
+/// accepted by clang 19 and 22) peel outer type sugar via `desugar_top`
+/// without canonicalizing `Auto::args`, so the constraint is both enforced
+/// (unsatisfied calls rejected) and recorded as a §18.9 `SpecRef` row.
+#[test]
+fn sugared_nttp_placeholder_constraint_enforced_and_recorded() {
+    let sugared_ok = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept SameSz = sizeof(T) == sizeof(U);
+template <class T, SameSz<typename T::X> auto __attribute__((unused)) V = 1>
+int ntf_unused() { return V; }
+template <class T, SameSz<typename T::X> auto __attribute__((annotate_type(\"x\"))) V = 1>
+int ntf_annot() { return V; }
+int ok1 = ntf_unused<n::S>();
+int ok2 = ntf_annot<n::S>();
+";
+    with_ast(sugared_ok, |ast, sm| {
+        use kiln_ast::decl::DeclKind as K;
+        let t = &ast.written_refs;
+        for &(at, name) in &[((4, 39), "ntf_unused"), ((6, 39), "ntf_annot")] {
+            let id = entry_at(t, sm, at);
+            let rows: Vec<_> = t.specs_of(id).map(|(_, r)| *r).collect();
+            assert_eq!(rows.len(), 1, "{name}: expected 1 SpecRef row, got {rows:?}");
+            let e = rows[0].entity.expect("entity");
+            assert_eq!(line_col(sm, ast.decls.get(e).loc()), (2, 40), "{name}: n::S::X");
+            assert_eq!(ast.decls.get(rows[0].spec).kind(), K::Function, "{name}: kind");
+        }
+    });
+    let sugared_fail = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept SameSz = sizeof(T) == sizeof(U);
+template <class T, SameSz<typename T::X> auto __attribute__((unused)) V = 1>
+int ntf_unused() { return V; }
+template <class T, SameSz<typename T::X> auto __attribute__((annotate_type(\"x\"))) V = 1>
+int ntf_annot() { return V; }
+int bad1 = ntf_unused<n::S, 'a'>();
+int bad2 = ntf_annot<n::S, 'a'>();
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", sugared_fail.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let _tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert!(
+        engine.error_count() >= 2,
+        "expected both unsatisfied sugared NTTP constraints to be rejected, got {} error(s)",
+        engine.error_count()
+    );
+    let msgs: Vec<String> = sink.diagnostics().iter().map(|d| d.message.clone()).collect();
+    assert!(
+        msgs.iter().filter(|m| m.contains("no matching function for call")).count() >= 2,
+        "expected constraint rejection for both sugared NTTPs, got: {msgs:?}"
+    );
+}
