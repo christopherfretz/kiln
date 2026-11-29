@@ -305,7 +305,15 @@ impl Sema<'_, '_> {
         let mut cands: Vec<(DeclId, DeclId)> = decls
             .iter()
             .enumerate()
-            .map(|(i, &d)| (d, extra.as_ref().and_then(|x| x.found.get(i).copied()).unwrap_or(d)))
+            .map(|(i, &d)| {
+                let f = extra
+                    .as_ref()
+                    .and_then(|x| x.found.get(i).copied())
+                    .filter(|&f| f != d)
+                    .or_else(|| self.ast.unresolved_shadow(ule, i))
+                    .unwrap_or(d);
+                (d, f)
+            })
             .collect();
         if adl {
             let at = self.begin_loc(callee);

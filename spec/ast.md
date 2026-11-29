@@ -4958,6 +4958,47 @@ precomputed into the set: its declarations appear as rows with
 `how=adl` (§18.9), as do hidden friends, which ordinary lookup never
 finds ([class.friend]/7) and so are never elements.
 
+**Qualified dependent calls (WP-3719).** For a qualified callee in a
+dependent call, kiln matches `clang++-19` and `clang++-22` on both the
+pattern AST node and the written-reference entry:
+
+- **Single non-template function** (`N::f(t)`, `::f(t)`, or through a
+  using-declaration `using M::f;` inside `N`): resolved at the template
+  definition to a `DeclRefExpr` whose `DeclRefExtra::qualifier` keeps
+  the written nested-name-specifier (`N::` or `::`) and whose
+  `DeclRefExtra::found_decl` is the `UsingShadow` when reached through a
+  using-declaration; the enclosing `CallExpr` is dependent through its
+  argument. The entry is not `DEPENDENT`: `entity` is the function's
+  first declaration, `found` is the `UsingShadow` if any,
+  `how == Qualified`, `qualifier` is `Entry` or `Global`,
+  `found_at_definition` is `None`, and no per-specialization row is
+  recorded.
+- **Several overloads, a single function template, an overload set with
+  a function template, or any function template-id** (`N::g(t)`,
+  `N::ft(t)`, `N::ov(t)`, `N::h<T>(v)`, `N::h<int>(t)`,
+  `N::template h<T>(v)`, and global `::g(t)`, `::ft(t)`, `::h<T>(t)`,
+  `::h<int>(t)` — including a single function template with concrete
+  explicit template arguments called with a dependent argument): an
+  `UnresolvedLookupExpr` with ADL clear (`aux() == 0`; qualified names
+  suppress argument-dependent lookup, [basic.lookup.argdep]/1) and the
+  qualifier kept in `templates.expr_nns` (`NnsKind::Namespace`,
+  `NnsKind::Type`, or `NnsKind::Global`). The entry is `DEPENDENT`
+  (`entity == None`, `how == None`, `qualifier` `Entry` or `Global`),
+  and `found_at_definition` is `Some` with a closed set (`flags == 0`,
+  `is_closed()`, `!adl()`, `how == Qualified`) holding every declaration
+  qualified lookup found. Each element's `decl` is the first declaration
+  and `found` is the `UsingShadow` when lookup reached it through a
+  using-declaration (`using M::f;` inside `N`), else `decl`; each
+  instantiation's `SpecRef` row selects an element of the set and keeps
+  that `UsingShadow` in `found` when the selected candidate was reached
+  through one.
+- **Dependent qualifier** (`T::f(t)`, `B<T>::f(t)` — a
+  `DependentScopeDeclRefExpr` storing its nested-name-specifier on the
+  node; `this->B<T>::mf(t)` — a `CXXDependentScopeMemberExpr` with its
+  qualifier in `templates.expr_nns`): no lookup runs at the definition,
+  so the entry is `DEPENDENT` with `found_at_definition == None` and all
+  resolution is per specialization (§18.9).
+
 #### 18.12.3 The element
 
 `FoundDecl { decl, found }` (8 bytes), as `oper_lookup::OperCandidate`
@@ -5068,7 +5109,10 @@ still 28 bytes, interning, a popped row, truncation, off),
 `written_refs_carry.rs` (`found_sets_round_trip_and_are_validated`),
 `crates/kiln_sema/src/bmi_image/refs.rs` (the sets and rows round trip
 and are validated), `crates/kiln_parse/tests/written_refs.rs`
-(`rename_by_found_set`: all subjects, none, mixed),
+(`rename_by_found_set`: all subjects, none, mixed;
+`qualified_dependent_call_forms`: AST kind, ADL bit, `expr_nns`/qualifier,
+entry state, closed found sets, using-shadows, and `SpecRef` rows across
+qualified dependent call shapes, WP-3719),
 `crates/kiln_parse/tests/written_refs_accounting.rs`
 (`spec_rows_agree_with_definition_sets`: §18.12.4 over the corpus and
 the §18.8 directories), and `tests/conformance/written_refs/found-*.cpp`:
@@ -5076,7 +5120,8 @@ one visible declaration (`found-one`), three through a declaration, a
 using-declaration and a using-directive (`found-several`), none
 (`found-none`), a hidden friend (`found-hidden-friend`), a later
 overload (`found-later-overload`), closed sets and a block-scope
-declaration (`found-closed`), members of the current instantiation
+declaration (`found-closed`), every qualified dependent call form
+(`found-qualified-calls`, WP-3719), members of the current instantiation
 (`found-this`) and with a dependent base, an unknown specialization and
 a dependent using-declarator (`found-this-base`), every `this->`,
 qualified and unqualified form in a class with a dependent base, closed
