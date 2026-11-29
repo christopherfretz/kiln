@@ -1621,6 +1621,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   initializers) remain unchanged. Codegen's prepass drops its coarse
   `involves_float` skip and now folds exact FP operations under constrained
   scopes as clang does.
+- Explicit specializations and explicit instantiations of members of class
+  template specializations after a friend declaration names the member
+  (`[temp.expl.spec]/1`, `[temp.explicit]/3`, `[class.friend]/7`,
+  spec/sema-class.md §2.4, WP-3709), and failed qualified friend declarations
+  left in lookup (`[class.friend]/4`, WP-3752): `AstBuilder::add` no longer
+  registers `FriendKind::Declared` declarations (qualified friends, whether
+  matched or failed, and unqualified friends redeclaring an already-visible
+  declaration) in the target scope's lookup table, while `AstBuilder::latest_of`,
+  `AstBuilder::template_decl`, `Ast::contract_first`, `Sema::visible_to_ordinary`,
+  `Sema::member_of_spec_candidate`, `Sema::most_constrained_member_match`, and
+  `Sema::act_on_explicit_{member,function}_inst` keep the member's
+  `MemberSpecInfo` and non-friend redeclaration notes intact. Requested by a
+  tooling client; PCH `FORMAT_VERSION` and BMI `IMAGE_VERSION` unchanged.
 - Qualified friend class templates (`template<...> friend class N::X;`,
   member templates of classes, explicit specializations, implicit
   specializations after `template<>`, current instantiations, and targets

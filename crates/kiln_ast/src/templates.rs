@@ -1796,7 +1796,19 @@ impl AstBuilder<'_> {
         // is dependent only inside an outer template.
         let depth = self.ast.templates.dependent_depth;
         self.ast.templates.dependent_depth = depth.saturating_sub(1);
-        let d2 = self.add(h, kind, None, Payload::None(i), prev);
+        let replaces = prev.and_then(|_| {
+            let mut cur = self.ast.prev(pattern);
+            while let Some(p) = cur {
+                if self.ast.decls.get(p).misc().friend() != FriendKind::Declared
+                    && let Some(t) = self.ast.described_template(p)
+                {
+                    return Some(t);
+                }
+                cur = self.ast.prev(p);
+            }
+            prev
+        });
+        let d2 = self.add(h, kind, None, Payload::None(i), replaces);
         self.ast.templates.dependent_depth = depth;
         debug_assert_eq!(d, d2);
         let linked = self.ast.decls.set_templ(pattern, TemplLink::new(TemplLinkKind::Pattern, i));
