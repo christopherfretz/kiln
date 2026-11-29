@@ -1012,7 +1012,7 @@ impl Sema<'_, '_> {
             concept: Some(c),
             args,
             ..
-        } = self.ast.types.canonical_view(ty)
+        } = self.ast.types.view(ty.ty())
         else {
             return;
         };

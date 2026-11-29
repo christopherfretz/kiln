@@ -10,6 +10,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Per-specialization `SpecRef` rows (`spec/ast.md` §18.9.2, §18.9.4, WP-3743)
+  are now recorded for dependent names in template-head entries and deferred
+  `explicit(expr)` specifiers: non-type template parameter types (including
+  inside template-template parameter heads), NTTP placeholder type-constraints
+  (in function, class, and variable templates, matching the type-parameter
+  type-constraint key), and deduction-guide and constructor/conversion template
+  `explicit(expr)` specifiers (keyed by the specialization). No `SpecRef` rows
+  are added for non-dependent forms or SFINAE failures; rows round-trip through
+  PCH snapshots and module declaration images with no format version bump.
 - Friend declarations' function-relevant decl-specifiers (`constexpr`,
   `consteval`, `inline`) and their token locations are now recorded on
   `FriendForm` (spec/ast.md §23.1, §23.2, §23.5, §23.6, WP-3732):

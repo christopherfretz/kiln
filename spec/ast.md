@@ -3972,7 +3972,26 @@ instantiation stack (§8.4) from the innermost frame:
 - a function template's signature substituted with deduced or explicit
   arguments ([temp.deduct.general]/5): the specialization it forms
   (`len<Sized>`), which `get_function_spec_signature` sets as the key
-  of the substitution it runs;
+  of the substitution it runs; the same specialization is set by
+  `finish_function_spec_explicit` for a deferred dependent
+  *explicit-specifier* (`explicit(expr)` on a deduction guide template,
+  constructor template or conversion function template, e.g.
+  `<deduction guide for DE><n::S>`, `CE<int>::CE<n::S>`, WP-3743);
+- a non-type template parameter's type substituted with prior template
+  arguments (`PriorArgSubstitution`, [temp.arg.general]; also in a
+  template-template parameter's head during template-template argument
+  matching, WP-3743): for a bare constrained placeholder
+  (`C<typename T::X> auto V`), whose type-constraint is an associated
+  constraint of the template ([temp.param]/5), the constraint key below
+  (the template's templated declaration, matching `C<typename T::X> U`
+  and `ConstraintsCheck`, e.g. `ntf`, `K`, `vk`); for any other
+  non-type parameter type (such as `decltype(mk(T{})) *P` or
+  `typename T::X *P`), the template whose parameter it is (`KN`, `vn`,
+  `TtpHost`), except for a function template's deduction, where
+  `deduce_spec` re-keys the rows to the specialization it formed
+  (`np<E, nullptr>`, `np_exp<n::S, nullptr>`, `ttp_fn<n::S, TtpArg>`)
+  or drops them when deduction fails (`end_written_spec_deduction`,
+  §18.9.3), as for a function template's default template argument;
 - a variable template specialization's initializer ([temp.inst]/7): the
   variable template specialization (`scale_of<Feet>`);
 - an alias template's aliased type: an alias template specialization is
@@ -4261,6 +4280,19 @@ in the keyed table, under its `PartialMatch` key (§18.14).
 - **Constraints.** No site of its own: an atom's substitution and a
   requirement's rebuild are `Substituter::expr` and `ty_node` as
   anywhere, and `written_spec_key` gives them §18.9.2's constraint key.
+  `attach_nttp_type_constraint` builds a constrained placeholder
+  non-type parameter's immediately-declared constraint from the written
+  `Auto` type (`view`, not `canonical_view`) so its dependent arguments
+  keep their pattern-node `TypeId`s (WP-3743).
+- **Template-head types and deferred `explicit(expr)`.** A dependent
+  non-type template parameter type substituted under
+  `PriorArgSubstitution` (`nttp_arg_param_type`), a template-template
+  parameter head's dependent non-type parameter type substituted during
+  template-template argument matching (`ttp22_nttp_type`,
+  `ttp_nttp_type`), and a function or deduction-guide template's
+  deferred `explicit(expr)` (`finish_function_spec_explicit`) route
+  through `Substituter::ty` / `Substituter::expr` as anywhere, keyed by
+  `written_spec_key` / `set_spec_key` per §18.9.2 (WP-3743).
 
 #### 18.9.5 The dump
 
@@ -4340,7 +4372,11 @@ another merges into it, a SFINAE drop removes one specialization's rows
 only, truncation drops the rows and pattern nodes of the entries it
 drops), `crates/kiln_parse/tests/written_refs.rs` (rename by table:
 `specs_naming` finds both instantiated uses of a member `size` and not
-the other class's; the rows with the uses swapped, compared sorted),
+the other class's; the rows with the uses swapped, compared sorted;
+`template_head_and_guide_explicit_spec_refs` for WP-3743),
+`crates/kiln_driver/tests/written_refs_carry.rs`
+(`template_head_and_guide_explicit_round_trip_through_pch`,
+`template_head_and_guide_explicit_round_trip_through_module_image`),
 and `tests/conformance/written_refs/inst-*.cpp`, one per family: a
 member call on a dependent object (`inst-member-call`), dependent
 qualified names and their qualifier components (`inst-qualified`),
@@ -4356,7 +4392,10 @@ failure (`inst-sfinae`), an instantiation error (`inst-error`),
 function template default template arguments used by deduction, with
 several candidates, carried by a precompiled header and a module
 image (`inst-default-targ`, `inst-default-targ-pch`,
-`inst-default-targ-module-*`), a dependent call with one candidate, viable or not, in a constraint, a deduction and a body
+`inst-default-targ-module-*`), template-head entries (NTTP type, NTTP
+placeholder type-constraint, TTP head NTTP type) and deferred
+`explicit(expr)` on deduction guide and constructor templates
+(`inst-template-head`, WP-3743), a dependent call with one candidate, viable or not, in a constraint, a deduction and a body
 (`inst-adl-single`, `inst-adl-single-error`),
 using-directives at file, namespace and block scope, with
 argument-dependent lookup and both (`inst-udir`), dependent types a
