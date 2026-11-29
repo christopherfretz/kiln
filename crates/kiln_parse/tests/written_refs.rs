@@ -1842,3 +1842,176 @@ void use_ft() { ft(1); ft(2.0); }
         assert_eq!(t.subst_rows_of(l_id).count(), 0, "no SubstRef rows for pattern-local label");
     });
 }
+
+/// WP-3731: a member found through a member using-declaration records its
+/// `UsingShadow` in `found` across every member-access form (non-template,
+/// template `SpecRef`, and keyed `SubstRef`), while a direct base member
+/// without a using-declaration records no `found`.
+#[test]
+fn member_using_shadow_records_found() {
+    let src = "\
+struct B { int m; int g(); int h(); union { int u; }; };
+struct DD : B {
+  using B::m;
+  using B::g;
+  using B::h;
+  using B::u;
+  int h(int);
+  int f() {
+    auto pm = &DD::m;
+    int (DD::*ph0)() = &DD::h;
+    int (DD::*ph1)(int) = &DD::h;
+    return m + this->m + DD::m + g() + h() + h(1) + u + (this->*pm) + (this->*ph0)() + (this->*ph1)(1);
+  }
+};
+struct Direct : B { int f() { return m + this->m + g(); } };
+int out(DD d, DD *p, Direct c) { return d.m + p->m + d.DD::m + d.u + c.m; }
+template <class T> struct TB { T m; int h(); };
+template <class T> struct TD : TB<T> {
+  using TB<T>::m;
+  using TB<T>::h;
+  int h(int);
+  int f() { int (TD::*p0)() = &TD::h; return m + this->m + TD::m + (this->*p0)(); }
+};
+template <class X> X make();
+template <class X, class = void> struct HasM { static constexpr int v = 0; };
+template <class X> struct HasM<X, decltype(void(make<X>().m))> { static constexpr int v = 1; };
+static_assert(HasM<TD<int>>::v == 1);
+static_assert(HasM<Direct>::v == 1);
+int run() { return TD<int>{}.f(); }
+";
+    with_keys(src, |ast, sm| {
+        let t = &ast.written_refs;
+        let is_shadow =
+            |d: kiln_ast::DeclId| ast.decls.get(d).kind() == kiln_ast::decl::DeclKind::UsingShadow;
+        // Inside DD::f: &DD::m, &DD::h (base), &DD::h (derived), m, this->m, DD::m, g(), h(), h(1), u.
+        for at in [(9, 20), (10, 29), (12, 12), (12, 22), (12, 30), (12, 34), (12, 40), (12, 53)] {
+            let r = t.get(entry_at(t, sm, at));
+            assert!(r.entity.is_some(), "resolved at {at:?}");
+            let f = r.found.unwrap_or_else(|| panic!("expected using-shadow at {at:?}"));
+            assert!(is_shadow(f), "expected UsingShadow at {at:?}");
+        }
+        // Derived overloads (&DD::h -> ph1, h(1)) have no shadow.
+        for at in [(11, 32), (12, 46)] {
+            let r = t.get(entry_at(t, sm, at));
+            assert!(r.entity.is_some(), "resolved at {at:?}");
+            assert_eq!(r.found, None, "derived overload must not have found= at {at:?}");
+        }
+        // Direct control has no shadow.
+        for at in [(15, 38), (15, 48), (15, 52), (16, 72)] {
+            let r = t.get(entry_at(t, sm, at));
+            assert!(r.entity.is_some(), "resolved at {at:?}");
+            assert_eq!(r.found, None, "control must not have found= at {at:?}");
+        }
+        // Outside: d.m, p->m, d.DD::m, d.u.
+        for at in [(16, 43), (16, 50), (16, 60), (16, 66)] {
+            let r = t.get(entry_at(t, sm, at));
+            let f = r.found.unwrap_or_else(|| panic!("expected using-shadow at {at:?}"));
+            assert!(is_shadow(f), "expected UsingShadow at {at:?}");
+        }
+        // Template SpecRef rows in TD<int>::f: &TD::h, m, this->m, TD::m.
+        for at in [(22, 36), (22, 46), (22, 56), (22, 64)] {
+            let id = entry_at(t, sm, at);
+            let rows: Vec<_> = t.specs_of(id).collect();
+            assert_eq!(rows.len(), 1, "one SpecRef at {at:?}");
+            let f = rows[0].1.found.unwrap_or_else(|| panic!("expected SpecRef found= at {at:?}"));
+            assert!(is_shadow(f), "expected UsingShadow SpecRef at {at:?}");
+        }
+        // Keyed SubstRef rows in HasM: TD<int> has shadow, Direct has none.
+        let hm = entry_at(t, sm, (26, 59));
+        let krows: Vec<_> = t.subst_rows_of(hm).collect();
+        assert_eq!(krows.len(), 2, "two SubstRef rows");
+        assert_eq!(krows.iter().filter(|(_, r)| r.found.is_some_and(is_shadow)).count(), 1);
+        assert_eq!(krows.iter().filter(|(_, r)| r.found.is_none()).count(), 1);
+    });
+}
+
+/// WP-3731: member templates (function, static variable, class/alias) and
+/// nested types/enumerators found through a member using-declaration also
+/// record their `UsingShadow` in `found` (non-template and template `SpecRef`).
+#[test]
+fn member_using_shadow_templates_and_types_record_found() {
+    let src = "\
+struct B {
+  using Ty = int;
+  enum E { EV = 1 };
+  template <class U> int mt(U) { return 1; }
+  template <class U> static constexpr int vt = 2;
+  template <class U> struct NT { U v; };
+};
+struct DD : B {
+  using B::Ty;
+  using B::EV;
+  using B::mt;
+  using B::vt;
+  using B::NT;
+  int f() {
+    Ty a = EV;
+    NT<int> n{1};
+    return a + n.v + mt(1) + mt<int>(1) + vt<int> + DD::vt<int>;
+  }
+};
+int out(DD d) {
+  DD::Ty a = DD::EV;
+  return a + (&d)->mt<int>(1) + d.vt<int> + DD::vt<int>;
+}
+template <class T> struct TB {
+  using Ty = T;
+  template <class U> int mt(U) { return 1; }
+  template <class U> static constexpr int vt = 2;
+  template <class U> struct NT { U v; };
+};
+template <class T> struct TD : TB<T> {
+  using typename TB<T>::Ty;
+  using TB<T>::mt;
+  using TB<T>::vt;
+  using TB<T>::NT;
+  int f() {
+    Ty a = 1;
+    typename TD::Ty b = 2;
+    return a + b + mt(1) + this->template mt<int>(1) + TD::template vt<int>;
+  }
+};
+template <class X> int use_t(X x) {
+  typename X::Ty a = 1;
+  typename X::template NT<int> n{1};
+  return a + n.v + (&x)->template mt<int>(1) + X::template vt<int>;
+}
+int run() { TD<int> t{}; return t.f() + use_t(t); }
+";
+    with_keys(src, |ast, sm| {
+        let t = &ast.written_refs;
+        let is_shadow =
+            |d: kiln_ast::DeclId| ast.decls.get(d).kind() == kiln_ast::decl::DeclKind::UsingShadow;
+        // Inside DD::f: Ty, EV, NT, mt(1), mt<int>(1), vt<int>, DD::vt<int>.
+        for at in [(15, 5), (15, 12), (16, 5), (17, 22), (17, 30), (17, 43), (17, 57)] {
+            let r = t.get(entry_at(t, sm, at));
+            assert!(r.entity.is_some(), "resolved at {at:?}");
+            let f = r.found.unwrap_or_else(|| panic!("expected using-shadow at {at:?}"));
+            assert!(is_shadow(f), "expected UsingShadow at {at:?}");
+        }
+        // Outside out: DD::Ty, DD::EV, (&d)->mt<int>(1), d.vt<int>, DD::vt<int>.
+        for at in [(21, 7), (21, 18), (22, 20), (22, 35), (22, 49)] {
+            let r = t.get(entry_at(t, sm, at));
+            assert!(r.entity.is_some(), "resolved at {at:?}");
+            let f = r.found.unwrap_or_else(|| panic!("expected using-shadow at {at:?}"));
+            assert!(is_shadow(f), "expected UsingShadow at {at:?}");
+        }
+        // Template SpecRef rows in TD<int>::f: Ty, typename TD::Ty, mt(1), this->template mt<int>(1), TD::template vt<int>.
+        for at in [(36, 5), (37, 18), (38, 20), (38, 43), (38, 69)] {
+            let id = entry_at(t, sm, at);
+            let rows: Vec<_> = t.specs_of(id).collect();
+            assert_eq!(rows.len(), 1, "one SpecRef at {at:?}");
+            let f = rows[0].1.found.unwrap_or_else(|| panic!("expected SpecRef found= at {at:?}"));
+            assert!(is_shadow(f), "expected UsingShadow SpecRef at {at:?}");
+        }
+        // Dependent SpecRef rows in use_t<TD<int>>: X::Ty, X::template NT<int>, (&x)->template mt<int>(1), X::template vt<int>.
+        for at in [(42, 15), (43, 24), (44, 35), (44, 60)] {
+            let id = entry_at(t, sm, at);
+            let rows: Vec<_> = t.specs_of(id).collect();
+            assert_eq!(rows.len(), 1, "one SpecRef at {at:?}");
+            let f = rows[0].1.found.unwrap_or_else(|| panic!("expected SpecRef found= at {at:?}"));
+            assert!(is_shadow(f), "expected UsingShadow SpecRef at {at:?}");
+        }
+    });
+}

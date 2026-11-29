@@ -23,7 +23,7 @@
 29:9-29:10  nns  'n' -> n@13:11 in=v@29:12
 29:12-29:13  using-decl  'v' -> n::v@14:35 q=29:9 in=v@29:12
 30:12-30:13  type  'T' -> T@28:17 in=never@28:25
-30:10-30:11  expr  'v' -> n::v@14:35 in=never@28:25
+30:10-30:11  expr  'v' -> n::v@14:35 found=v@29:12 in=never@28:25
 30:20-30:21  nns  'n' -> n@13:11 in=never@28:25
 30:25-30:26  type  'T' -> T@28:17 in=never@28:25
 30:23-30:24  expr  'g' -> (dependent) q=30:20 in=never@28:25 def=1

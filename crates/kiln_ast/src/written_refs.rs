@@ -1451,10 +1451,15 @@ impl WrittenRefs {
     }
 
     /// The overload set `from` is resolved as the set `to` (an implicit
-    /// member call of a template-id): the entry naming `from` follows.
+    /// member call of a template-id, or `&C::f` converting an implicit
+    /// member overload set to an `UnresolvedLookupExpr`): the entry naming
+    /// `from` and any pattern-node link follow.
     pub fn retarget(&mut self, from: ExprId, to: ExprId) {
         if let Some(id) = self.pending.remove(&from) {
             self.pending.insert(to, id);
+        }
+        if let Some(id) = self.spec_nodes.remove(&PatternNode::Expr(from)) {
+            self.spec_nodes.insert(PatternNode::Expr(to), id);
         }
     }
 
@@ -1904,6 +1909,9 @@ impl WrittenRefs {
         }
         if let Some(p) = self.subst.pending.remove(&from) {
             self.subst.pending.insert(to, p);
+        }
+        if let Some(id) = self.spec_nodes.remove(&PatternNode::Expr(from)) {
+            self.spec_nodes.insert(PatternNode::Expr(to), id);
         }
     }
 

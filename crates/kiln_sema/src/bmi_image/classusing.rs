@@ -80,6 +80,7 @@ pub(super) fn class_using_rec_ok(img: &Image, class: &DeclRec, d: &DeclRec, i: u
                             // so (an inheriting declarator is refused).
                             Payload::Function { kind, .. } => matches!(kind, 1 | 4),
                             Payload::Field { .. }
+                            | Payload::Indirect { .. }
                             | Payload::Var { .. }
                             | Payload::Typedef { .. }
                             | Payload::Record { .. }
