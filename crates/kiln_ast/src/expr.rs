@@ -1615,7 +1615,67 @@ pub struct ColdExprData {
     /// exception status depends on the dynamic environment (WP-3742).
     /// Recorded by the builder from [`ExprArena::fp_env_scope`].
     pub fp_env: ColdMap<ExprId, bool>,
+    /// Source-order token locations of a concatenated `StringLiteral` (two or
+    /// more tokens, `[lex.string]/7`; clang's `StringLiteral::getStrTokenLoc`,
+    /// spec/ast.md §5.3, WP-3716). Each `ListId` holds the raw `Loc` words of
+    /// every piece in source order (macro locations kept as given by the
+    /// preprocessor). Single-token literals are absent (their one location is
+    /// the node's own `loc`).
+    pub string_token_locs: ColdMap<ExprId, ListId>,
 }
+
+/// Iterator over the source-order string-literal token locations of a
+/// `StringLiteral` expression ([`ExprArena::string_token_locs`],
+/// [`crate::Ast::string_token_locs`]; clang's
+/// `getStrTokenLoc(0..getNumConcatenated())`, WP-3716).
+#[derive(Clone, Debug)]
+pub struct StringTokenLocs<'a>(StringTokenLocsInner<'a>);
+
+#[derive(Clone, Debug)]
+enum StringTokenLocsInner<'a> {
+    Empty,
+    One(Option<Loc>),
+    Many(std::slice::Iter<'a, u32>),
+}
+
+impl Iterator for StringTokenLocs<'_> {
+    type Item = Loc;
+
+    fn next(&mut self) -> Option<Loc> {
+        match &mut self.0 {
+            StringTokenLocsInner::Empty => None,
+            StringTokenLocsInner::One(l) => l.take(),
+            StringTokenLocsInner::Many(it) => it.next().map(|&w| Loc::from_raw(w)),
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let n = self.len();
+        (n, Some(n))
+    }
+}
+
+impl DoubleEndedIterator for StringTokenLocs<'_> {
+    fn next_back(&mut self) -> Option<Loc> {
+        match &mut self.0 {
+            StringTokenLocsInner::Empty => None,
+            StringTokenLocsInner::One(l) => l.take(),
+            StringTokenLocsInner::Many(it) => it.next_back().map(|&w| Loc::from_raw(w)),
+        }
+    }
+}
+
+impl ExactSizeIterator for StringTokenLocs<'_> {
+    fn len(&self) -> usize {
+        match &self.0 {
+            StringTokenLocsInner::Empty => 0,
+            StringTokenLocsInner::One(l) => usize::from(l.is_some()),
+            StringTokenLocsInner::Many(it) => it.len(),
+        }
+    }
+}
+
+impl core::iter::FusedIterator for StringTokenLocs<'_> {}
 
 /// The predefined identifier a `PredefinedExpr` names ([dcl.fct.def.general]/8
 /// and the GNU spellings; clang `PredefinedIdentKind`).
@@ -1811,6 +1871,7 @@ impl Default for ColdExprData {
             default_arg_rewritten: ColdMap::new("default_arg_rewritten"),
             fp_round: ColdMap::new("fp_round"),
             fp_env: ColdMap::new("fp_env"),
+            string_token_locs: ColdMap::new("string_token_locs"),
         }
     }
 }
@@ -2129,6 +2190,51 @@ impl ExprArena {
     pub fn string_kind(&self, e: ExprId) -> StringKind {
         StringKind::from_u8(self.expect_kind(e, ExprKind::StringLiteral).aux)
             .expect("invariant: the builder stores a valid StringKind in aux")
+    }
+
+    /// Number of concatenated string-literal tokens of `e` (clang's
+    /// `StringLiteral::getNumConcatenated`; spec/ast.md §5.3, WP-3716).
+    /// Returns `1` for a single-token `StringLiteral` (including the
+    /// `StringLiteral` child of a non-dependent `PredefinedExpr`), `k >= 2`
+    /// for a concatenation of `k` tokens, and `0` for any non-`StringLiteral`.
+    pub fn string_token_count(&self, e: ExprId, lists: &IdLists) -> u32 {
+        let n = self.get(e);
+        if n.kind != ExprKind::StringLiteral {
+            return 0;
+        }
+        match self.cold.string_token_locs.get(e) {
+            Some(&list) => u32::try_from(lists.len(list)).unwrap_or(u32::MAX),
+            None => 1,
+        }
+    }
+
+    /// The `index`-th string-literal token location of `e` (0-based, source
+    /// order; clang's `StringLiteral::getStrTokenLoc(index)`, spec/ast.md
+    /// §5.3, WP-3716). Returns `None` if `e` is not a `StringLiteral` or
+    /// `index >= self.string_token_count(e, lists)`.
+    pub fn string_token_loc(&self, e: ExprId, lists: &IdLists, index: u32) -> Option<Loc> {
+        let n = self.get(e);
+        if n.kind != ExprKind::StringLiteral {
+            return None;
+        }
+        match self.cold.string_token_locs.get(e) {
+            Some(&list) => lists.get(list).get(index as usize).map(|&w| Loc::from_raw(w)),
+            None => (index == 0).then_some(n.loc),
+        }
+    }
+
+    /// Source-order locations of every string-literal token of `e` (clang's
+    /// `getStrTokenLoc(0..getNumConcatenated())`; spec/ast.md §5.3, WP-3716).
+    /// Empty for any non-`StringLiteral`.
+    pub fn string_token_locs<'a>(&'a self, e: ExprId, lists: &'a IdLists) -> StringTokenLocs<'a> {
+        let n = self.get(e);
+        if n.kind != ExprKind::StringLiteral {
+            return StringTokenLocs(StringTokenLocsInner::Empty);
+        }
+        match self.cold.string_token_locs.get(e) {
+            Some(&list) => StringTokenLocs(StringTokenLocsInner::Many(lists.get(list).iter())),
+            None => StringTokenLocs(StringTokenLocsInner::One(Some(n.loc))),
+        }
     }
 
     /// The value of a `CXXBoolLiteralExpr`.
@@ -2845,6 +2951,9 @@ impl ExprArena {
         }
         if let Some(&x) = cold.fp_env.get(e) {
             let _ = cold.fp_env.insert(id, x);
+        }
+        if let Some(&x) = cold.string_token_locs.get(e) {
+            let _ = cold.string_token_locs.insert(id, x);
         }
     }
 
@@ -3828,6 +3937,7 @@ impl HeapSize for ExprArena {
         r.push(self.cold.default_arg_rewritten.mem_row().prefixed("cold"));
         r.push(self.cold.fp_round.mem_row().prefixed("cold"));
         r.push(self.cold.fp_env.mem_row().prefixed("cold"));
+        r.push(self.cold.string_token_locs.mem_row().prefixed("cold"));
         r
     }
 }
@@ -4100,7 +4210,16 @@ impl ExprArena {
                 lists.checked_get(l).is_some_and(|v| v.iter().all(|&i| (i as usize) < base_specs))
             })
         });
-        if ok { Ok(()) } else { Err("cast path out of range") }
+        if ok {
+            let toks_ok = self
+                .cold
+                .string_token_locs
+                .iter()
+                .all(|(_, &l)| lists.checked_get(l).is_some_and(|v| v.len() >= 2));
+            if toks_ok { Ok(()) } else { Err("string token locations list out of range") }
+        } else {
+            Err("cast path out of range")
+        }
     }
 }
 

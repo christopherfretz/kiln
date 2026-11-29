@@ -3386,6 +3386,8 @@ impl Sema<'_, '_> {
         let e = self.builder().string_literal(ty, kind, id, loc);
         if let [_, .., (_, end)] = pieces {
             self.builder().record_end_loc(e, *end);
+            let locs: Vec<Loc> = pieces.iter().map(|(_, l)| *l).collect();
+            self.builder().record_string_token_locs(e, &locs);
         }
         e
     }

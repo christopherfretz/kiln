@@ -201,6 +201,7 @@ const COLD_MAP_NAMES: &[&str] = &[
     "source_loc",
     "splice_args",
     "string_maker",
+    "string_token_locs",
     "subst_failed",
     "syntactic_list",
     "template_defaults",

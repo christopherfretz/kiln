@@ -1055,6 +1055,59 @@ Names are clang's (the dump prints them). (M2) marks the M2 subset.
 | reflection (M6) | `CXXReflectExpr` (`^^`: operand type/decl/namespace/expr → `ReflectionId` when non-dependent), `CXXSpliceExpr` (`[: e :]` in expression position; designated entity once evaluated; a dependent `template [: e :] < args >` keeps its arguments in the cold `splice_args` map, `Exprs::splice_template_args`, WP-482) |
 | recovery | `RecoveryExpr` (children kept; `ERROR` dependence; type if known) |
 
+**Concatenated `StringLiteral` token locations** (WP-3716; clang's
+`StringLiteral::getNumConcatenated` and `StringLiteral::getStrTokenLoc`).
+Adjacent string-literal tokens (`"a" "b" MACRO "c"`, `[lex.string]/7`)
+form one `StringLiteral` expression whose node `loc` is the first token
+and whose `cold.end_loc` is the last token. Every token's location is kept
+in source order, always (not gated on `written_refs`):
+- **Storage.** Single-token literals store nothing extra (0 bytes in the
+  cold table; their single location is the node's own `loc`). Concatenations
+  of two or more tokens store a `ListId` of raw `Loc` words in
+  `ColdExprData::string_token_locs: ColdMap<ExprId, ListId>` via
+  `AstBuilder::record_string_token_locs` (called from
+  `Sema::act_on_string_literal`).
+- **Macro pieces.** Each piece keeps the `Loc` the preprocessor gave the
+  token: a macro location for a token expanded from a macro (whose
+  `SourceManager::spelling_loc` is inside the macro definition and
+  `expansion_loc` is at the macro invocation), matching clang's
+  `getStrTokenLoc(i)`.
+- **Paths preserved.** User-defined string literals (`string_udl`, where
+  the pieces are rebuilt without the ud-suffix), unevaluated strings built
+  as `StringLiteral` nodes (`static_assert` messages, `= delete("...")`,
+  attribute string arguments — `extern "C"` produces no `StringLiteral`,
+  matching clang's `LinkageSpecDecl`), and template instantiations
+  (`Substituter::expr` shares `StringLiteral` nodes, keeping the written
+  locations). A `PredefinedExpr` (`__func__`, `__FUNCTION__`,
+  `__PRETTY_FUNCTION__`) is not itself a `StringLiteral` (count `0`, empty
+  locations); its child `ExprArena::predefined_name(e)` (when
+  non-dependent) is a single-token `StringLiteral` at the keyword's `loc`
+  (count `1`, `[loc]`), matching clang's
+  `PredefinedExpr::getFunctionName()->getNumConcatenated() == 1`.
+- **Read API.** `ExprArena::string_token_count(e, lists) -> u32`,
+  `ExprArena::string_token_loc(e, lists, index) -> Option<Loc>`, and
+  `ExprArena::string_token_locs(e, lists) -> StringTokenLocs<'_>` (an
+  `ExactSizeIterator + DoubleEndedIterator + FusedIterator` over `Loc`),
+  forwarded on `Ast` as `Ast::string_token_count(e)`,
+  `Ast::string_token_loc(e, index)`, and `Ast::string_token_locs(e)`.
+  Non-`StringLiteral` expressions return `0` / `None` / empty. `-fdump-ast`
+  is unchanged (clang's `-ast-dump` does not print individual token
+  locations).
+- **Serialization.** Carried by PCH snapshots (`FORMAT_VERSION` 202;
+  `ExprArena::check_restored_paths` checks each stored `ListId` is in
+  bounds with length `>= 2`) and C++20 module declaration images
+  (`IMAGE_VERSION` 111, `COLD_STR_TOKS` bit 19, `F::LocL`, spec/modules.md
+  §11.11).
+Tests: `crates/kiln_parse/tests/string_token_locs.rs`
+(`single_token_string_literal`, `three_tokens_on_one_line`,
+`tokens_across_lines`, `macro_piece_in_the_middle`, `mixed_encodings`,
+`string_udl`, `unevaluated_strings`,
+`template_instantiation_keeps_written_token_locs`,
+`predefined_expr_and_func`, `snapshot_round_trip_keeps_token_locs`),
+`crates/kiln_driver/tests/front_end.rs`
+(`string_token_locs_pch_round_trip`,
+`string_token_locs_module_image_round_trip`).
+
 **Reserved expression kinds** (WP-2026). `UserDefinedLiteral`,
 `EmbedExpr` and `UnresolvedMemberExpr` are in `ExprKind` but nothing
 constructs them: a user-defined literal is a plain `CallExpr`
