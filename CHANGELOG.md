@@ -1634,6 +1634,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `Sema::act_on_explicit_{member,function}_inst` keep the member's
   `MemberSpecInfo` and non-friend redeclaration notes intact. Requested by a
   tooling client; PCH `FORMAT_VERSION` and BMI `IMAGE_VERSION` unchanged.
+- Dependent CTAD placeholders (`TypeView::DeducedTemplateSpecialization` with
+  `deduced: Some(QualType::DEPENDENT)`, requested by a tooling client,
+  spec/types.md §5.3, WP-3710): `TypeContext::dtst_node` now canonicalizes a
+  dependent CTAD placeholder to the canonical `DeducedTemplateSpecialization`
+  of `canonical_template_name(name)` (with `DEPENDENT` / `INSTANTIATION_DEPENDENT`
+  flags and no `UNDEDUCED`, matching clang's
+  `ASTContext::getDeducedTemplateSpecializationType` and
+  `DeducedType::isDeduced`) instead of collapsing every template's dependent
+  CTAD placeholder to the single generic `QualType::DEPENDENT` node, while
+  non-dependent deductions still canonicalize to their deduced type.
+  `TypeContext::desugar_once` and type printing now stop at dependent CTAD
+  placeholders (printing the template name instead of `<dependent type>`),
+  `Sema::build_decl_ref` gives CTAD non-type template parameter references
+  (`template<C V>`) their dependent DTST, `Mangler::ty` handles dependent and
+  undeduced DTSTs directly without duplicate substitutions or pattern
+  `abi_tag`s (fixing `new A(t)` substitution numbering and `abi_tag` mangling
+  against clang), and `profile_expr` drops the redundant `ctad_word`
+  workaround. No PCH `FORMAT_VERSION` or BMI `IMAGE_VERSION` bump.
 - Qualified friend class templates (`template<...> friend class N::X;`,
   member templates of classes, explicit specializations, implicit
   specializations after `template<>`, current instantiations, and targets

@@ -534,7 +534,7 @@ Reserved depths (spec/sema-templates.md Q15, 2026-10-28): `AUTO_DEPTH = 0x7FFD` 
 | `TypeOf` | O | S or S/C | aux = `TYPEOF_UNQUAL` \| `TYPEOF_TYPE` \| `AUX_PROFILE`, pairs [ExprId / QualType / ProfileId, underlying] | `__typeof__`, `typeof_unqual` (GNU/C23 ext); non-dependent `typeof_unqual` strips every top-level qualifier (cv, `restrict`, address spaces, `_Atomic`; on arrays, strips cv/`restrict`/address spaces from element types recursively while keeping `_Atomic` on elements, via `TypeContext::typeof_unqual_strip`, WP-3735); a dependent `typeof_unqual(T)` is its own canonical dependent `TypeOf` node over `canonical(T)`, distinct from `T`, collapsing to the stripped type only once non-dependent, while `typeof(T)` still canonicalizes to `T` (WP-3736). Tests: `ext.gnu.typeof/unqual-qualifiers.cpp`, `ext.gnu.typeof/c23-typeof-unqual.c`, `ext.gnu.typeof/dependent-unqual-canonical.cpp` |
 | `UnaryTransform` | I | S or S/C | aux = transform, pairs [base, result or 0] | `__underlying_type`, `__remove_cvref`, `__decay`, `__make_signed`, ... (clang builtins libc++ 19 uses when `__has_builtin` says so) |
 | `Auto` | I | S or C | aux = keyword (auto, decltype(auto), `__auto_type`) \| pack bit, triples [deduced or 0, concept `DeclId` or 0, ArgListId or 0] | undeduced ⇒ canonical (placeholder, flag `UNDEDUCED`), constraint included; deduced ⇒ sugar for the deduced type |
-| `DeducedTemplateSpecialization` | I | S or C | pairs [TemplateNameId, deduced or 0] | CTAD placeholder |
+| `DeducedTemplateSpecialization` | I | S or C | pairs [TemplateNameId, deduced or 0] | CTAD placeholder; when `deduced` is `None` (undeduced, flag `UNDEDUCED`) or `Some(QualType::DEPENDENT)` (deduced as dependent, flags `DEPENDENT` \| `INSTANTIATION_DEPENDENT`, no `UNDEDUCED`, matching clang `DeducedType::isDeduced`), canonicalizes to the `DeducedTemplateSpecialization` of `canonical_template_name(name)` with the same `deduced` (clang `ASTContext::getDeducedTemplateSpecializationType`, WP-3710) rather than collapsing to `QualType::DEPENDENT`; when `deduced` is any other `Some(d)`, canonicalizes to `canonical(d)`; `desugar_once` stops at `None` and `Some(QualType::DEPENDENT)`. Tests: `types_core::dependent_dtst_canonicalizes_per_template`, `dependent_ctad_canonical.rs`, `dcl.type.class.deduct/dependent-ctad-overload-redecl-run.cpp`, `dcl.type.class.deduct/dependent-ctad-redecl-mismatch.cpp`, `tests/mangle/dependent_ctad_decltype.cpp` |
 | `Attributed` | I | S | aux = attribute kind, pairs [modified, equivalent] | type attributes (nullability, `noderef`, calling conventions); canonical = canonical(equivalent) |
 | `Splice` dep | O | S or S/C | pairs [operand ExprId, designated QualType or 0] | P2996 `typename [: r :]` (*M6*); canonical = designated type, or a dependent node keyed by the operand's profile |
 | `UnresolvedUsing` dep | D | C | data = `UnresolvedUsingTypename` `DeclId` | clang's `UnresolvedUsingType` (WP-179): the member type `x` of a dependent `using typename B<T>::x;`, one canonical node per declaration; prints as the declaration's name (scoped when desugared). The declaration's `ty` wraps it in keyword-less `Elaborated` sugar, as clang's type for the name as written |
@@ -1248,16 +1248,18 @@ written without the keyword prints fully qualified (`Q<O::J>`,
 `Q<ns::T2>` for `T2` found by a using-directive) (WP-300;
 `tests/conformance/temp.names/template-keyword-qualified-printing.cpp`).
 
-An undeduced CTAD placeholder (`DeducedTemplateSpecialization` with no
-deduced type) prints with the spelling of the **first** placeholder formed
-for its template in the translation unit (`N::A`, `A`, `::A`, or the bare
-name of a deduction guide's declarator), because clang uniques these types
-on the canonical template declaration. `TypeTable` records that spelling
-in `first_dtst_names` (keyed by the canonical template name;
-`note_dtst_spelling`) and the printer asks `dtst_display_name`. The node
-keeps its written name; a deduced placeholder prints the deduced type.
-Dependent names and names that resolve to no template are not recorded
-(WP-320; `tests/conformance/dcl.type.class.deduct/placeholder-spelling*.cpp`).
+An undeduced or dependent-deduced CTAD placeholder
+(`DeducedTemplateSpecialization` with `deduced` `None` or
+`Some(QualType::DEPENDENT)`) prints with the spelling of the **first**
+placeholder formed for its template in the translation unit (`N::A`, `A`,
+`::A`, or the bare name of a deduction guide's declarator), because clang
+uniques these types on the canonical template declaration. `TypeTable`
+records that spelling in `first_dtst_names` (keyed by the canonical template
+name; `note_dtst_spelling`) and the printer asks `dtst_display_name`. The
+node keeps its written name; a concretely deduced placeholder prints the
+deduced type. Dependent names and names that resolve to no template are not
+recorded (WP-320, WP-3710; `tests/conformance/dcl.type.class.deduct/placeholder-spelling*.cpp`,
+`crates/kiln_parse/tests/dependent_ctad_canonical.rs`).
 A dependent type whose canonical form would name
 `type-parameter-D-I` gets no `aka` (clang's `Desugar` keeps the
 parameter's name, which the canonical printer cannot). The `aka` is
