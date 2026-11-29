@@ -12,7 +12,6 @@ use kiln_abi::Target;
 use kiln_ast::consts::ConstStore;
 use kiln_ast::decl::{DeclFlags, DeclKind, VarStorage};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind, UnaryOp};
-use kiln_ast::fp::FpOptions;
 use kiln_ast::static_init::{StaticDestruction, StaticInit};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::types::{RecordLayout, TypeFlags, TypeView};
@@ -158,8 +157,8 @@ impl SemaBridge for Bridge<'_> {
 }
 
 /// Folds every candidate expression of the translation unit.
-pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target, fp: FpOptions) -> Folds {
-    let (cands, inits, c_static, imm, statics, dtors, ps_args, arr_lists, fams, no_trial) = {
+pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds {
+    let (cands, inits, c_static, imm, statics, dtors, ps_args, arr_lists, fams) = {
         let mut c = Collect {
             ast,
             compat: oven.clang_compat(),
@@ -174,23 +173,9 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target, fp: FpOpt
             arr_lists: Vec::new(),
             fams: Vec::new(),
             cover: None,
-            no_trial: FxHashSet::default(),
-            float_checked: FxHashSet::default(),
-            fp,
         };
         c.tu();
-        (
-            c.out,
-            c.inits,
-            c.c_static,
-            c.imm,
-            c.statics,
-            c.dtors,
-            c.ps_args,
-            c.arr_lists,
-            c.fams,
-            c.no_trial,
-        )
+        (c.out, c.inits, c.c_static, c.imm, c.statics, c.dtors, c.ps_args, c.arr_lists, c.fams)
     };
     let mut b =
         Bridge { ast, abi: target, cxx_year: oven.cxx_year(), aligns: FxHashMap::default() };
@@ -209,21 +194,15 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target, fp: FpOpt
         if !tried.insert(e) {
             continue;
         }
-        // In an FP-constrained scope a trial fold of FP arithmetic is not
-        // done (clang `checkFloatingPointResult` fails an inexact result
-        // under the dynamic rounding mode, any exception under strict
-        // exceptions; kiln does not track the status, spec/codegen.md
-        // "Floating-point semantics"); a constant initializer's
-        // evaluation is in a constant context, which is unaffected.
-        let trial_ok = !no_trial.contains(&e);
-        if !trial_ok && !inits.contains_key(&e) {
-            continue;
-        }
         // A constant initializer is manifestly constant-evaluated
         // ([expr.const]/20, clang `EvaluateAsInitializer`); anything else
         // is a trial fold (`__builtin_is_constant_evaluated()` is false),
         // lax as clang's `EvaluateAsRValue`: a `const double` or
-        // `const _Atomic(int)` variable reads as its value.
+        // `const _Atomic(int)` variable reads as its value. Under an
+        // environment-dependent FP scope (`ColdExprData::fp_env`), the Oven's
+        // non-manifest folds decline inexact/exception-raising FP operations
+        // while still folding exact results and manifest initializers
+        // (WP-3742).
         // A C static's initializer is evaluated in a constant context
         // (clang: every C variable `hasConstantInitialization`).
         oven.set_fold_c_static(c_static.contains(&e));
@@ -263,7 +242,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target, fp: FpOpt
                 // uses nor its destruction see the value. Scalars,
                 // vectors and initializer lists (spec/codegen.md "Static
                 // initialization").
-                None if trial_ok && (is_scalar(b.ast, var) || is_init_list(b.ast, e)) => {
+                None if is_scalar(b.ast, var) || is_init_list(b.ast, e) => {
                     // An address cast to an integer stays one
                     // (`static intptr_t i = (intptr_t)&g;`, C23 6.6p9).
                     oven.set_fold_addr_int(true);
@@ -579,17 +558,6 @@ struct Collect<'a> {
     /// being walked: an array list, or a variable initializer whose value
     /// is emitted as a constant when it folds.
     cover: Option<ExprId>,
-    /// The candidates of FP scopes whose results depend on the dynamic
-    /// environment ([`FpOptions::env_dependent`]) that involve floating
-    /// values: never trial-folded ([`prepass`]).
-    no_trial: FxHashSet<ExprId>,
-    /// The candidates already tested by [`involves_float`]: under an
-    /// environment-dependent command line every enclosing block is
-    /// strict, and each would test its nested blocks' candidates again
-    /// (quadratic in the nesting depth).
-    float_checked: FxHashSet<ExprId>,
-    /// The command line's FP options.
-    fp: FpOptions,
 }
 
 impl Collect<'_> {
@@ -724,18 +692,8 @@ impl Collect<'_> {
         let n = *ast.stmts.get(s);
         match n.kind() {
             StmtKind::CompoundStmt => {
-                let strict = ast.stmts.compound_fp(s).apply(self.fp).env_dependent();
-                let from = self.out.len();
                 for &c in ast.lists.get(ast.stmts.compound_body(s)) {
                     self.stmt(StmtId::new(c));
-                }
-                if strict {
-                    for i in from..self.out.len() {
-                        let e = self.out[i];
-                        if self.float_checked.insert(e) && involves_float(ast, e) {
-                            self.no_trial.insert(e);
-                        }
-                    }
                 }
             }
             StmtKind::DeclStmt => {
@@ -1140,67 +1098,6 @@ impl Collect<'_> {
 /// const-emittable is `CEK_AsValueOrReference`, so `tryEmitAsConstant`
 /// folds its value when the referent is constant; `const int& a = {}` at
 /// namespace scope reads as `0`, WP-233).
-/// Whether expression `e` performs a floating-point operation that may
-/// raise an exception or round: arithmetic, a comparison, a conversion
-/// or a call yielding a floating value (reading a `const double` does
-/// not).
-fn involves_float(ast: &Ast, e: ExprId) -> bool {
-    let float = |x: ExprId| {
-        let q = ast.exprs.get(x).ty();
-        ast.types.is_floating(q)
-            || ast.types.as_complex(q).is_some_and(|c| ast.types.is_floating(c))
-    };
-    let mut work = vec![e];
-    let mut kids = Vec::new();
-    // The initializers already queued: a chain of `const` locals reads
-    // each one's initializer from every later one.
-    let mut inits = FxHashSet::default();
-    while let Some(x) = work.pop() {
-        kids.clear();
-        ast.exprs.children_into(x, &ast.lists, &mut kids);
-        let k = ast.exprs.get(x).kind();
-        let op = match k {
-            ExprKind::BinaryOperator
-            | ExprKind::CompoundAssignOperator
-            | ExprKind::UnaryOperator => kids.iter().any(|&o| float(o)),
-            _ if k.is_cast() => matches!(
-                ast.exprs.cast_kind(x),
-                CastKind::IntegralToFloating
-                    | CastKind::FloatingToIntegral
-                    | CastKind::FloatingToBoolean
-                    | CastKind::FloatingCast
-                    | CastKind::FloatingComplexCast
-                    | CastKind::IntegralComplexToFloatingComplex
-                    | CastKind::FloatingComplexToIntegralComplex
-            ),
-            ExprKind::CallExpr => float(x),
-            // An automatic `const` variable's initializer is evaluated
-            // again at the read (static and `constexpr` ones have their
-            // value from a constant context).
-            ExprKind::DeclRefExpr => {
-                let d = ast.exprs.decl(x);
-                if ast.decls.get(d).kind() == DeclKind::Var
-                    && is_local(ast, d)
-                    && !is_static_local(ast, d)
-                    && let Some(v) = ast.decls.var(d)
-                    && !v.spec.is_constexpr()
-                    && let Some(init) = v.init
-                    && inits.insert(init)
-                {
-                    work.push(init);
-                }
-                false
-            }
-            _ => false,
-        };
-        if op {
-            return true;
-        }
-        work.extend_from_slice(&kids);
-    }
-    false
-}
-
 pub(crate) fn refers_to_const_var(ast: &Ast, mut e: ExprId) -> bool {
     // Through parentheses and no-op casts (the xvalue of an implicitly
     // movable `return x;`): clang's `VisitCastExpr` visits a `CK_NoOp`

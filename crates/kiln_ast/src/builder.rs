@@ -1316,6 +1316,9 @@ impl<'a> AstBuilder<'a> {
         {
             let _ = self.ast.exprs.cold.fp_round.insert(e, r);
         }
+        if self.ast.exprs.fp_env_scope && kind.may_fp_env() {
+            let _ = self.ast.exprs.cold.fp_env.insert(e, true);
+        }
         e
     }
 
