@@ -354,3 +354,90 @@ fn written_refs_agree_with_rows() {
     assert!(p.errors.is_empty(), "{:?}", p.errors);
     assert!(checked >= 6, "{checked}");
 }
+
+/// §23.2.1 (WP-3723): a qualified friend class template-id keeps its written
+/// qualifier in its `FriendTarget::Type`, both outside and inside a class
+/// template (pattern and instantiation), alongside `friend typename
+/// T::template X<int>;`, `friend struct T::template X<int>;`, and C++11
+/// tagless `friend m::Y;` / `friend m::X<int>;`.
+#[test]
+fn qualified_friend_class_template_id_and_types() {
+    let src = "namespace m {\n\
+                 template <class T> struct X {};\n\
+                 struct Y {};\n\
+               }\n\
+               struct Outer {\n\
+                 template <class U> struct X {};\n\
+               };\n\
+               struct Plain {\n\
+                 friend struct m::X<int>;\n\
+                 friend class m::template X<int>;\n\
+                 friend m::Y;\n\
+                 friend m::X<int>;\n\
+               };\n\
+               template <class T> struct Tmpl {\n\
+                 friend class m::X<int>;\n\
+                 friend class m::X<T>;\n\
+                 friend typename T::template X<int>;\n\
+                 friend struct T::template X<int>;\n\
+                 friend m::Y;\n\
+                 friend m::X<T>;\n\
+               };\n\
+               Tmpl<Outer> inst;\n";
+    let (p, (plain, pat, spec)) = parse_with(src, false, |ast, _| {
+        let names = AstNames::new(ast);
+        let o = kiln_ast::types::PrintOptions::default();
+        let friend_tys = |cls: DeclId| -> Vec<String> {
+            ast.decls
+                .members(cls)
+                .filter(|&m| ast.decls.get(m).kind() == DeclKind::Friend)
+                .map(|m| match ast.decls.friend_target(m) {
+                    FriendTarget::Type { ty, .. } => {
+                        kiln_ast::types::print_type(&ast.types, &names, ty, o)
+                    }
+                    FriendTarget::Decl(d) => panic!("unexpected Decl friend {}", name(ast, d)),
+                })
+                .collect()
+        };
+        let mut plain = Vec::new();
+        let mut pat = Vec::new();
+        let mut spec = Vec::new();
+        for d in ast.decls.ids() {
+            if ast.decls.get(d).kind() != DeclKind::CXXRecord || ast.definition(d) != Some(d) {
+                continue;
+            }
+            let Some(sym) = ast.decls.get(d).name().as_ident() else { continue };
+            match ast.symbols().as_str(sym) {
+                "Plain" => plain = friend_tys(d),
+                "Tmpl" if ast.spec_info(d).is_none() => pat = friend_tys(d),
+                "Tmpl" => spec = friend_tys(d),
+                _ => {}
+            }
+        }
+        (plain, pat, spec)
+    });
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    assert_eq!(plain, vec!["struct m::X<int>", "class m::X<int>", "m::Y", "m::X<int>",]);
+    assert_eq!(
+        pat,
+        vec![
+            "class m::X<int>",
+            "class m::X<T>",
+            "typename T::template X<int>",
+            "struct T::template X<int>",
+            "m::Y",
+            "m::X<T>",
+        ]
+    );
+    assert_eq!(
+        spec,
+        vec![
+            "class m::X<int>",
+            "class m::X<Outer>",
+            "typename Outer::template X<int>",
+            "struct Outer::template X<int>",
+            "m::Y",
+            "m::X<Outer>",
+        ]
+    );
+}

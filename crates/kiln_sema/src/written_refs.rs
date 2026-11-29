@@ -1032,8 +1032,9 @@ impl Sema<'_, '_> {
     }
 
     /// The lookup of entry `r`'s name `name` re-run in its provenance
-    /// form (§18.7.1): the scope walk, or the qualified walk in the scope
-    /// its qualifier names.
+    /// form (§18.7.1, §18.9.1): the scope walk (skipping class scopes for
+    /// operator expressions, sharing [`Sema::lookup_operator_name`]'s rule),
+    /// or the qualified walk in the scope its qualifier names.
     pub(crate) fn written_walk(
         &self,
         r: &WrittenRef,
@@ -1041,6 +1042,9 @@ impl Sema<'_, '_> {
         kind: crate::lookup::LookupKind,
     ) -> Option<(crate::lookup::Found, crate::lookup::WalkProvenance)> {
         Some(match r.qualifier.link() {
+            QualLink::None if r.role == RefRole::Operator => {
+                self.lookup_operator_name_provenance(name)
+            }
             QualLink::None => self.lookup_name_provenance(name, kind),
             // The scope a `decltype(e)::` or splice names is not kept
             // with the entry (WP-2828), and an unqualified walk would be

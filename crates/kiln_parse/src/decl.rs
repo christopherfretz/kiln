@@ -3370,7 +3370,14 @@ impl Parser<'_, '_> {
                 ds.tag_declares = true;
             }
             ds.tag_qual_nns = qual.map(|q| q.nns);
-            ty
+            if let (TagUse::Friend, Some(q)) = (use_, qual) {
+                // A friend keeps its qualifier as written (`friend struct
+                // m::X<int>;`, `friend class m::X<T>;`): its type is the
+                // friend's written form (spec/ast.md §23.2.1).
+                self.s.friend_elaborated_type(ty, q.nns, q.loc)
+            } else {
+                ty
+            }
         } else {
             if use_ == TagUse::Definition {
                 self.skip_class_body();

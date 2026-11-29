@@ -434,7 +434,20 @@ impl Sema<'_, '_> {
     /// The unqualified lookup of an operator function name for an operator
     /// expression ([over.match.oper]/3.2): class scopes are skipped.
     pub(crate) fn lookup_operator_name(&self, dname: DeclName) -> Found {
-        self.lookup_name_scoped(dname, LookupKind::Ordinary, true)
+        self.lookup_operator_name_walk(dname, false).0
+    }
+
+    /// [`Sema::lookup_operator_name`] with the provenance of its scope walk
+    /// (spec/ast.md §18.7.3, §18.9.1).
+    pub(crate) fn lookup_operator_name_provenance(
+        &self,
+        dname: DeclName,
+    ) -> (Found, WalkProvenance) {
+        self.lookup_operator_name_walk(dname, true)
+    }
+
+    fn lookup_operator_name_walk(&self, dname: DeclName, prov: bool) -> (Found, WalkProvenance) {
+        self.lookup_name_walk(dname, LookupKind::Ordinary, true, prov)
     }
 
     /// The declarations block scope `s` gives for `name` when `raw` is
