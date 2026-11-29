@@ -10,6 +10,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Stated and tested the pattern AST and written-reference contract for
+  qualified dependent calls (`N::f(t)`, `N::g(t)`, `N::ft(t)`, `N::ov(t)`,
+  `N::h<T>(v)`, `N::h<int>(t)`, `N::template h<T>(v)`, global `::`
+  counterparts, dependent qualifiers `T::f(t)` / `B<T>::f(t)` /
+  `this->B<T>::mf(t)`, and namespace using-declarations `using M::f;`;
+  spec/ast.md §18.12.2, §18.12.7, WP-3719): single non-template targets
+  resolve at the definition to a `DeclRefExpr` with no found set, while
+  overloaded sets, function templates, and function template-ids stay a
+  no-ADL `UnresolvedLookupExpr` keeping `expr_nns` and a closed
+  `how=Qualified` found set, matching `clang++-19` and `clang++-22`. Added
+  client API test `qualified_dependent_call_forms` and golden
+  `found-qualified-calls`.
 - Public conservative side-effect query
   `kiln_parse::has_side_effects(&Ast, ExprId) -> bool`
   (`kiln_ast::side_effects::has_side_effects`, spec/ast.md §28, WP-3708):
@@ -1546,6 +1558,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- `UnresolvedLookupExpr` using-shadows stored in `templates.unresolved_found`
+  (spec/ast.md §8.8) are now read as fallback alongside `ovl.ule_found` in
+  `Sema::note_pattern_found`, `Sema::written_var_template`,
+  `Sema::resolve_overload_call`, and `Sema::ule_candidates` (spec/ast.md
+  §18.12.2, WP-3719): qualified dependent calls and template-ids naming a
+  function template or mixed overload set through a namespace
+  using-declaration (`using M::u_ft; ... N::u_ft(t)`, `N::u_ov(t)`,
+  `N::u_ft<T>(v)`, `N::u_ft<int>(t)`) now preserve the `UsingShadow` in
+  both `FoundDecl::found` (`def=... found=`) and resolved `DeclRefExpr` /
+  `SpecRef` `found=` entries.
 - Qualified friend class templates (`template<...> friend class N::X;`,
   member templates of classes, explicit specializations, implicit
   specializations after `template<>`, current instantiations, and targets
