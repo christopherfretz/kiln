@@ -926,9 +926,22 @@ impl Substituter<'_, '_, '_> {
         }
         ds.friend = friend;
         // A friend redeclaring a static member function takes its storage
-        // from the member; none is written ([class.friend]/6).
+        // from the member; none is written ([class.friend]/6). Keep its
+        // written decl-specifier token locations when available so a friend
+        // that stays dependent preserves them (WP-3732).
         if friend.is_some() {
             ds.storage = None;
+            if let Some(locs) = self.sema.friend_form_spec_locs(d) {
+                if ds.constexpr.is_some() && locs.constexpr_loc.is_valid() {
+                    ds.constexpr = Some(locs.constexpr_loc);
+                }
+                if ds.consteval.is_some() && locs.consteval_loc.is_valid() {
+                    ds.consteval = Some(locs.consteval_loc);
+                }
+                if ds.inline.is_some() && locs.inline_loc.is_valid() {
+                    ds.inline = Some(locs.inline_loc);
+                }
+            }
         }
         let mut dr = self.pattern_declarator(d, ctx)?;
         if friend.is_some() {
@@ -2225,12 +2238,20 @@ impl Substituter<'_, '_, '_> {
             let c = row.entity.and_then(|e| self.sema.declaring_class(e)).ok_or(SubstFail)?;
             if self.sema.in_dependent_class(c) { self.find_instantiated_decl(c, loc)? } else { c }
         };
+        let cx = row.specs.constexpr_kind();
         if let Some(h) = head {
             // Its head keeps the pattern's parameters: equivalence does
             // not look at their depth.
-            return Ok(Some(self.sema.befriend_special_template(record, class, kind, ty, h, loc)));
+            return Ok(Some(self.sema.befriend_special_template(
+                record,
+                class,
+                (kind, cx),
+                ty,
+                h,
+                loc,
+            )));
         }
-        Ok(self.sema.befriend_special_member(record, class, (kind, None), ty, loc))
+        Ok(self.sema.befriend_special_member(record, class, (kind, Some(cx)), ty, loc))
     }
 
     /// A friend declaration of the pattern ([temp.friend]).

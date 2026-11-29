@@ -21,7 +21,10 @@
 //! befriended by a qualified name still fall back.
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
-use kiln_ast::friend_form::{FriendFormFlags, FriendFormKind};
+use kiln_ast::friend_form::{
+    FriendDeclSpecBits, FriendDeclSpecLocs, FriendFormFlags, FriendFormKind,
+};
+use kiln_source::Loc;
 
 use crate::Sema;
 use kiln_ast::{DeclHead, DeclId};
@@ -139,15 +142,44 @@ impl Writer<'_, '_, '_> {
                 ) {
                     return Err("a friend member function");
                 }
+                let row = ast.decls.friend_form_row(d);
+                let specs = row.map_or(0, |r| r.specs.bits());
+                if specs != 0
+                    && let Some(r) = row
+                    && (r.qualifier.is_some()
+                        || r.args.is_some()
+                        || r.kind != FriendFormKind::Function)
+                {
+                    return Err("a qualified or template-id friend with decl-specifiers");
+                }
                 let target = self.recs.get(&t).copied().ok_or("a friend outside the image")?;
-                Payload::Friend { target, ty: None, owned: NONE }
+                let spec_locs = if specs != 0 {
+                    let locs = ast.decls.friend_spec_locs(d).unwrap_or(FriendDeclSpecLocs::NONE);
+                    let enc = |bit: FriendDeclSpecBits, l: Loc| -> W<u32> {
+                        if specs & bit.bits() != 0 && l.is_valid() { self.loc(l) } else { Ok(NONE) }
+                    };
+                    [
+                        enc(FriendDeclSpecBits::CONSTEXPR, locs.constexpr_loc)?,
+                        enc(FriendDeclSpecBits::CONSTEVAL, locs.consteval_loc)?,
+                        enc(FriendDeclSpecBits::INLINE, locs.inline_loc)?,
+                    ]
+                } else {
+                    [NONE; 3]
+                };
+                Payload::Friend { target, ty: None, owned: NONE, specs, spec_locs }
             }
             FriendTarget::Type { ty, owned_tag } => {
                 let owned = match owned_tag {
                     None => NONE,
                     Some(o) => self.recs.get(&o).copied().ok_or("a friend outside the image")?,
                 };
-                Payload::Friend { target: NONE, ty: Some(self.qref(ty)?), owned }
+                Payload::Friend {
+                    target: NONE,
+                    ty: Some(self.qref(ty)?),
+                    owned,
+                    specs: 0,
+                    spec_locs: [NONE; 3],
+                }
             }
         })
     }
@@ -187,7 +219,12 @@ impl Writer<'_, '_, '_> {
 /// The checks of a friend declaration record `i` (`d`): in a class that
 /// is not a template, naming a befriended record declared by it.
 pub(super) fn validate_friend(img: &Image, i: usize, d: &DeclRec) -> Res<()> {
-    let Payload::Friend { target, ty, owned } = d.payload else { return Ok(()) };
+    let Payload::Friend { target, ty, owned, specs, spec_locs } = d.payload else { return Ok(()) };
+    let specs_ok = specs & !FriendDeclSpecBits::ALL.bits() == 0
+        && (ty.is_none() || specs == 0)
+        && (specs & FriendDeclSpecBits::CONSTEXPR.bits() != 0 || spec_locs[0] == NONE)
+        && (specs & FriendDeclSpecBits::CONSTEVAL.bits() != 0 || spec_locs[1] == NONE)
+        && (specs & FriendDeclSpecBits::INLINE.bits() != 0 || spec_locs[2] == NONE);
     let class = img.decls.get(d.ctx as usize);
     // In a class, or in a class template's pattern (WP-1307), whose
     // `Friend` records are dependent.
@@ -209,6 +246,7 @@ pub(super) fn validate_friend(img: &Image, i: usize, d: &DeclRec) -> Res<()> {
             })
     };
     let ok = in_class
+        && specs_ok
         && d.name == NONE
         && d.prev == NONE
         && d.lexical == NONE
