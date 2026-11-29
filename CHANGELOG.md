@@ -10,6 +10,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Public conservative side-effect query
+  `kiln_parse::has_side_effects(&Ast, ExprId) -> bool`
+  (`kiln_ast::side_effects::has_side_effects`, spec/ast.md §28, WP-3708):
+  runs on a finished `Ast` without a live `Sema` and returns `false` only
+  when evaluating the expression (outside unevaluated operands and lambda
+  bodies) writes no object, calls only visibly effect-free functions
+  (`__attribute__((const))`/`pure` non-virtual or devirtualized, trivial
+  special members, or known-pure builtins), cannot throw, and reads no
+  `volatile` object. Dependent, erroneous, macro-expanded, `StmtExpr`,
+  `VAArgExpr`, virtual non-final, and explicitly throwing calls answer
+  `true`; `Sema::has_possible_side_effects` delegates to the shared walker
+  preserving clang's warning behaviour.
 - Friend declarations' function-relevant decl-specifiers (`constexpr`,
   `consteval`, `inline`) and their token locations are now recorded on
   `FriendForm` (spec/ast.md §23.1, §23.2, §23.5, §23.6, WP-3732):
@@ -1572,6 +1584,29 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   vs `__typeof_unqual__(T)` no longer merge into one profile, and function
   templates differing only there are distinct overloads rather than
   redeclarations.
+- Written-reference `found=` shadows for members found through a member
+  using-declaration (spec/ast.md §18.2, WP-3731): `Sema::member_of_object` now
+  preserves `DeclRefExtra::found_decl` on `Field` and anonymous-union
+  `IndirectField` `MemberExpr`s (`Sema::member_pointer_of` and
+  `Sema::undo_dependent_implicit_member` preserve it when converting to a
+  `DeclRefExpr`), `Sema::address_of` calls `retarget_written_ref` (updating
+  pending entries and pattern-node links) when converting an implicit qualified
+  member overload set (`&DD::h` inside `DD`) to an `UnresolvedLookupExpr`,
+  `Sema::widen_function_template_id_dn` keeps `ovl.ule_found` for unqualified
+  member function template-ids (`mt<int>(1)`), `Sema::note_var_template_id_shadow`
+  preserves the using-shadow on variable template-id `DeclRefExpr` /
+  `UnresolvedLookupExpr` nodes (and through template substitution), and
+  dependent member class/alias template-ids (`typename X::template NT<int>`)
+  and elaborated `UnresolvedUsing` types (`typename DT::Ty`) preserve their
+  using-shadow `SpecRef` rows. Member accesses now record the `UsingShadow` in
+  `found=` across implicit `this`, explicit `this->`, `o.m` / `p->m` /
+  `(&o)->m`, qualified `DD::m` / `o.DD::m` / `p->DD::m`, pointer-to-member
+  `&DD::m` / `&DD::h` / `&DD::mt<int>`, overloaded member calls, static
+  members, member templates, nested types and enumerators, dependent/template
+  `SpecRef` and keyed `SubstRef` rows, PCH snapshots, and C++20 module
+  declaration images (also allowing `Payload::Indirect` class using-shadows and
+  member `VarTemplate` `Payload::Member` targets in `bmi_image`, with no
+  snapshot or image format version change).
 - Redeclared class and variable template partial specializations now retain
   each redeclaration as its own `DeclId` in the redeclaration chain with its
   own `PartialSpecInfo` (`params`, `args`, `canonical`) and
