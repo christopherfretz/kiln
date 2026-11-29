@@ -15,8 +15,8 @@ use kiln_ast::types::RecordLayout;
 use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StmtId};
 use kiln_diag::Diag;
 use kiln_oven::{
-    Budget, EvalContext, EvalFailure, MetaCtx, MetaError, MetaOp, MetaOut, Oven, SemaBridge,
-    Subobject, SubobjectId,
+    Budget, EvalContext, EvalFailure, FoldFlags, FoldPolicy, FoldValue, MetaCtx, MetaError, MetaOp,
+    MetaOut, Oven, SemaBridge, Subobject, SubobjectId,
 };
 use kiln_source::{Loc, Span};
 
@@ -481,6 +481,44 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.defined_body(f)
     }
 
+    /// Reliance flag bits recorded by the most recent [`Sema::eval_const`],
+    /// [`Sema::fold_constant_init`], or [`Sema::static_init_eval`] call
+    /// (WP-3772).
+    #[inline]
+    pub(crate) fn last_eval_rejected(&self) -> u8 {
+        self.oven.as_ref().map_or(0, |o| o.last_rejected().bits())
+    }
+
+    /// Clears `Oven::last_rejected` before early-return paths (such as
+    /// `carried_lookup` hits) so a previous evaluation's flags never leak onto
+    /// an unrelated declaration or expression (WP-3772).
+    #[inline]
+    fn clear_last_eval_rejected(&mut self) {
+        if let Some(o) = self.oven.as_mut() {
+            o.clear_last_rejected();
+        }
+    }
+
+    /// Stamps `bits` onto pre-evaluated variable `v` in `Ast::eval_rejected`,
+    /// strictly gated to `-fclang-compat < 22` so compat-22 TUs keep
+    /// `Ast::eval_rejected == None` (WP-3772).
+    #[inline]
+    pub(crate) fn note_var_eval_rejected(&mut self, v: DeclId, bits: u8) {
+        if self.clang_compat < 22 && bits != 0 {
+            self.ast.note_var_eval_rejected(v, bits);
+        }
+    }
+
+    /// Stamps `bits` onto pre-evaluated expression `e` in `Ast::eval_rejected`,
+    /// strictly gated to `-fclang-compat < 22` so compat-22 TUs keep
+    /// `Ast::eval_rejected == None` (WP-3772).
+    #[inline]
+    pub(crate) fn note_expr_eval_rejected(&mut self, e: ExprId, bits: u8) {
+        if self.clang_compat < 22 && bits != 0 {
+            self.ast.note_expr_eval_rejected(e, bits);
+        }
+    }
+
     /// Evaluates the constant expression `e` in a manifestly
     /// constant-evaluated context described by `ctx` (recorded in the
     /// statistics; diagnostics the evaluation itself reports, such as
@@ -490,12 +528,24 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// If `e` is not a constant expression or exceeds a limit; the
     /// failure's notes explain why ([`Sema::with_failure_notes`]).
     pub fn eval_const(&mut self, e: ExprId, ctx: EvalContext) -> Result<ConstValueId, EvalFailure> {
+        self.clear_last_eval_rejected();
         if !self.eval_stack_ok(e) {
             return Err(EvalFailure::silent(kiln_oven::FailKind::NotConstant));
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
         if let Some(v) = self.carried_lookup(e, &ctx) {
+            if self.clang_compat < 22 && self.ast.has_eval_rejected() {
+                let mut bits = self.ast.expr_eval_rejected(e);
+                if let Some(obj) = ctx.object {
+                    bits |= self.ast.var_eval_rejected(obj);
+                }
+                if bits != 0
+                    && let Some(o) = self.oven.as_mut()
+                {
+                    o.set_last_rejected_bits(bits);
+                }
+            }
             return Ok(v);
         }
         if let Some(f) = ctx.object.and_then(|v| self.host_failed_init(v)) {
@@ -528,6 +578,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         at: Option<ExprId>,
     ) -> Result<ConstValueId, EvalFailure> {
         let Some(at) = at else { return self.eval_const(e, ctx) };
+        self.clear_last_eval_rejected();
         if !self.eval_stack_ok(e) {
             return Err(EvalFailure::silent(kiln_oven::FailKind::NotConstant));
         }
@@ -606,6 +657,26 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.with_oven(None, |oven, b| oven.try_fold(b, e))
     }
 
+    /// As [`Sema::try_fold`], delegating to [`Oven::try_fold_checked`]
+    /// (spec/oven.md "Checked silent folds", WP-3772).
+    #[cfg_attr(feature = "op-stats", track_caller)]
+    pub fn try_fold_checked(&mut self, e: ExprId, policy: FoldPolicy) -> Option<FoldValue> {
+        #[cfg(feature = "op-stats")]
+        let _caller = kiln_oven::trial_stats::CallerGuard::new(
+            "try_fold_checked",
+            std::panic::Location::caller(),
+        );
+        if self.ast.expr_eval_rejected(e) == 0
+            && let Some(value) = self.early_immediate_value(e)
+        {
+            return Some(FoldValue { value, flags: FoldFlags::NONE });
+        }
+        if !self.eval_stack_ok(e) {
+            return None;
+        }
+        self.with_oven(None, |oven, b| oven.try_fold_checked(b, e, policy))
+    }
+
     /// The value of `e` if it is a constant expression evaluated in a
     /// manifestly constant-evaluated context ([`Oven::fold_manifest`]):
     /// for a note that shows the value of a subexpression of a constant
@@ -620,6 +691,20 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.with_oven(None, |oven, b| oven.fold_manifest(b, e))
     }
 
+    /// As [`Sema::fold_manifest`], delegating to [`Oven::fold_manifest_checked`]
+    /// (spec/oven.md "Checked silent folds", WP-3772).
+    pub fn fold_manifest_checked(&mut self, e: ExprId, policy: FoldPolicy) -> Option<FoldValue> {
+        if self.ast.expr_eval_rejected(e) == 0
+            && let Some(value) = self.early_immediate_value(e)
+        {
+            return Some(FoldValue { value, flags: FoldFlags::NONE });
+        }
+        if !self.eval_stack_ok(e) {
+            return None;
+        }
+        self.with_oven(None, |oven, b| oven.fold_manifest_checked(b, e, policy))
+    }
+
     /// [`Sema::fold_manifest`] of integral `e`, as an integer (clang
     /// `EvaluateAsInt(InConstantContext=true)`, `EvaluateKnownConstInt`).
     pub(crate) fn fold_int_manifest(&mut self, e: ExprId) -> Option<i128> {
@@ -631,6 +716,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// initializer ([basic.start.static]/2; [`Oven::fold_constant_init`]):
     /// for a reference, the pointer to the object it binds. Silent.
     pub(crate) fn fold_constant_init(&mut self, e: ExprId, var: DeclId) -> Option<ConstValueId> {
+        self.clear_last_eval_rejected();
         if !self.eval_stack_ok(e) {
             return None;
         }
@@ -646,6 +732,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         var: DeclId,
         fallback: bool,
     ) -> kiln_oven::StaticInitEval {
+        self.clear_last_eval_rejected();
         self.with_oven(None, |oven, b| oven.static_init(b, e, var, fallback))
     }
 
@@ -756,6 +843,27 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             kiln_oven::trial_stats::CallerGuard::new("fold_rvalue", std::panic::Location::caller());
         let _t = self.trace_fold("EvaluateAsRValue", e);
         self.fold_rvalue_untraced(e)
+    }
+
+    /// As [`Sema::fold_rvalue`], delegating to [`Oven::fold_rvalue_checked`]
+    /// (spec/oven.md "Checked silent folds", WP-3772).
+    #[cfg_attr(feature = "op-stats", track_caller)]
+    pub fn fold_rvalue_checked(&mut self, e: ExprId, policy: FoldPolicy) -> Option<FoldValue> {
+        #[cfg(feature = "op-stats")]
+        let _caller = kiln_oven::trial_stats::CallerGuard::new(
+            "fold_rvalue_checked",
+            std::panic::Location::caller(),
+        );
+        let _t = self.trace_fold("EvaluateAsRValue", e);
+        if self.ast.expr_eval_rejected(e) == 0
+            && let Some(value) = self.early_immediate_value(e)
+        {
+            return Some(FoldValue { value, flags: FoldFlags::NONE });
+        }
+        if !self.eval_stack_ok(e) {
+            return None;
+        }
+        self.with_oven(None, |oven, b| oven.fold_rvalue_checked(b, e, policy))
     }
 
     /// The time-trace span of a fold of `e` that clang traces as `name`

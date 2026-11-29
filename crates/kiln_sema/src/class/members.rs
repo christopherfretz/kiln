@@ -561,11 +561,15 @@ impl Sema<'_, '_> {
             // `eval_int`, whose `i128` cannot hold every `unsigned
             // __int128` (`~(unsigned __int128)0`, WP-275).
             let r = self.eval_const(e, ctx);
+            let rej = self.last_eval_rejected();
             // The value is the variable's evaluated value, as the
             // out-of-line form's constant-initialization check records
             // it (spec/ast.md §9.2, WP-2504).
             if self.ast.decls.begin_eval(v).is_ok() {
                 self.ast.decls.finish_eval(v, r.as_ref().ok().copied());
+                if r.is_ok() {
+                    self.note_var_eval_rejected(v, rej);
+                }
             }
             if let Err(f) = r {
                 if self.clang_compat >= 22 {

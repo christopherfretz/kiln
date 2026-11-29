@@ -273,6 +273,11 @@ impl Oven {
                 if fr.memo
                     && let Some(p) = self.run.pending.pop()
                 {
+                    if self.run.checking
+                        && let Some(outer) = self.run.pending_rej.pop()
+                    {
+                        self.run.rejected |= crate::FoldFlags::from_bits(outer);
+                    }
                     self.mem.peak = self.mem.peak.max(p.peak_saved);
                     self.mem.arena_peak = self.mem.arena_peak.max(p.arena_saved);
                     self.run.maxd = self.run.maxd.max(p.maxd_saved);

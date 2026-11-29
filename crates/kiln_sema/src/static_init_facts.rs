@@ -172,11 +172,15 @@ impl Sema<'_, '_> {
                     return not_evaluated(NotEvaluatedWhy::Stack);
                 }
                 let eval = self.static_init_eval(e, holder, fallback && !(static_local && fp_env));
+                let rej = self.last_eval_rejected();
                 // The constant-initialization result is the variable's
                 // evaluated value; a resource limit gives no verdict.
                 if self.ast.decls.begin_eval(holder).is_ok() {
                     match eval {
-                        StaticInitEval::Constant(v) => self.ast.decls.finish_eval(holder, Some(v)),
+                        StaticInitEval::Constant(v) => {
+                            self.ast.decls.finish_eval(holder, Some(v));
+                            self.note_var_eval_rejected(holder, rej);
+                        }
                         StaticInitEval::NotConstant(
                             FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit,
                         ) => self.ast.decls.abort_eval(holder),

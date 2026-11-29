@@ -74,6 +74,153 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 pub use failure::{EvalFailure, FailKind, Note, Overflow};
 
+/// Behaviour a checked non-silent manifest evaluation at `-fclang-compat=22`
+/// rejects that a silent fold relied on to produce its value (spec/oven.md
+/// "Checked silent folds", WP-3772).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FoldFlags(u8);
+
+impl FoldFlags {
+    /// No rejected behaviour was relied on.
+    pub const NONE: Self = Self(0);
+    /// An out-of-range conversion to an unscoped enumeration without a fixed
+    /// underlying type ([expr.static.cast]/10, WP-394), or a read of a
+    /// pre-evaluated out-of-range enum constant.
+    pub const ENUM_RANGE: Self = Self(1 << 0);
+    /// An operation disallowed in a core constant expression (`Op::Cce`) that
+    /// a non-manifest fold continued past (such as `reinterpret_cast` or an
+    /// equivalent pointer/integer cast, non-constexpr C library functions in
+    /// C++, pre-C++20 non-constexpr trivial default constructors or
+    /// `new`/`delete`, or C flexible array member decay).
+    pub const NON_CONSTANT_OP: Self = Self(1 << 1);
+    /// A lax read of a `const` variable not usable in constant expressions or
+    /// of a refolded non-constant initializer (`fold_rvalue`), or a fold-mode
+    /// redirect of a lambda capture or P2686-unrepresentable variable.
+    pub const LAX_READ: Self = Self(1 << 2);
+    /// An explicit codegen/C-static fold extension (`set_fold_float_ub`,
+    /// `set_fold_leaks`, `set_fold_c_static`) was relied on.
+    pub const FOLD_EXTENSION: Self = Self(1 << 3);
+
+    /// Raw 4-bit mask (`0..=0xF`).
+    #[inline]
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    #[inline]
+    pub(crate) const fn from_bits(bits: u8) -> Self {
+        Self(bits & 0x0F)
+    }
+
+    /// True when no rejected behaviour was relied on.
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// True when any rejected behaviour was relied on.
+    #[inline]
+    pub const fn any(self) -> bool {
+        self.0 != 0
+    }
+
+    /// True when every bit in `other` is set in `self`.
+    #[inline]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    /// True when any bit in `other` is set in `self`.
+    #[inline]
+    pub const fn intersects(self, other: Self) -> bool {
+        (self.0 & other.0) != 0
+    }
+
+    /// Bitwise union of two flag sets.
+    #[inline]
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+impl std::ops::BitOr for FoldFlags {
+    type Output = Self;
+    #[inline]
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl std::ops::BitOrAssign for FoldFlags {
+    #[inline]
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
+impl std::ops::BitAnd for FoldFlags {
+    type Output = Self;
+    #[inline]
+    fn bitand(self, rhs: Self) -> Self {
+        Self(self.0 & rhs.0)
+    }
+}
+
+/// How a checked silent fold handles reliance on behaviour a checked
+/// evaluation rejects (spec/oven.md "Checked silent folds", WP-3772).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FoldPolicy {
+    /// Return the value together with [`FoldFlags`] recording any rejected
+    /// behaviour relied on.
+    Report,
+    /// Decline with `None` if the evaluation relied on any rejected behaviour.
+    Strict,
+}
+
+/// The value produced by a checked silent fold, together with [`FoldFlags`]
+/// recording whether the evaluation relied on behaviour a checked evaluation
+/// rejects (spec/oven.md "Checked silent folds", WP-3772).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FoldValue {
+    /// The folded constant value.
+    pub value: ConstValueId,
+    /// Rejected behaviours relied on during the evaluation ([`FoldFlags::NONE`]
+    /// when none).
+    pub flags: FoldFlags,
+}
+
+impl FoldValue {
+    /// True when the evaluation relied on any behaviour a checked evaluation
+    /// rejects.
+    #[inline]
+    pub const fn relied_on_rejected(self) -> bool {
+        self.flags.any()
+    }
+
+    /// Returns `Some(self.value)` iff no rejected behaviour was relied on,
+    /// otherwise `None`.
+    #[inline]
+    pub const fn strict_value(self) -> Option<ConstValueId> {
+        if self.flags.is_empty() { Some(self.value) } else { None }
+    }
+}
+
+/// Applies `policy` to a completed silent fold result and its reliance flags.
+#[inline]
+fn apply_fold_policy(
+    value: Option<ConstValueId>,
+    flags: FoldFlags,
+    policy: FoldPolicy,
+) -> Option<FoldValue> {
+    let value = value?;
+    if policy == FoldPolicy::Strict && flags.any() {
+        None
+    } else {
+        Some(FoldValue { value, flags })
+    }
+}
+
 /// The result of [`Oven::static_init`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StaticInitEval {
@@ -694,6 +841,24 @@ pub struct Oven {
     /// The translation unit's language standard as its year
     /// ([`Oven::set_cxx_year`]).
     cxx_year: u32,
+    /// The next outermost or nested evaluation is a checked silent fold
+    /// (`Oven::try_fold_checked`, `fold_rvalue_checked`,
+    /// `fold_manifest_checked`; WP-3772).
+    checking_next: bool,
+    /// Whether any static global allocation carries [`mem::flags::UNVERIFIED_INIT`]
+    /// from an unchecked `eval_var_init` and must be verified before a checked
+    /// silent fold runs (transient; zero heap/push cost in normal compiles,
+    /// WP-3772).
+    pub(crate) has_unverified_vars: bool,
+    /// Reliance flags recorded by the last [`Oven::evaluate`],
+    /// [`Oven::fold_constant_init`], or [`Oven::static_init`] call (transient;
+    /// read by sema to enforce WP-3787 at compat 22 and to tag pre-evaluated
+    /// constants in `Ast::eval_rejected` at compat < 22, WP-3772).
+    last_rejected: FoldFlags,
+    /// Per-`TypeId` cache for `Ast::*_eval_rejected_cached` keyed by
+    /// `Ast::eval_rejected_cache_key()` (`(ast_instance_id, expr_gen)`;
+    /// transient, empty in compat-22 and clean compat-19 TUs, WP-3772).
+    type_rej_cache: ((u64, u64), FxHashMap<kiln_ast::ids::TypeId, u8>),
     /// The next outermost or nested evaluation reports
     /// `-Wconstant-evaluated` though silent ([`Oven::warn_constant_evaluated`]).
     cev_warn_next: bool,
@@ -914,6 +1079,10 @@ impl Oven {
             clang_compat: 22,
             host: host::Host::default(),
             cxx_year: 2026,
+            checking_next: false,
+            has_unverified_vars: false,
+            last_rejected: FoldFlags::NONE,
+            type_rej_cache: ((0, 0), FxHashMap::default()),
             cev_warn_next: false,
             ub_check_next: false,
             inject_depth: 0,
@@ -1110,9 +1279,20 @@ impl Oven {
 
     /// Whether the running evaluation evaluates FP operations in a constant
     /// context (manifestly constant-evaluated, or a C static initializer:
-    /// clang `Info.InConstantContext`, WP-3742).
-    pub(crate) fn fp_in_const_ctx(&self) -> bool {
-        self.run.const_context || self.fold_c_static
+    /// clang `Info.InConstantContext`, WP-3742). When accepted only via
+    /// `fold_c_static` outside a constant context, records
+    /// [`FoldFlags::FOLD_EXTENSION`] and marks the run impure (WP-3772).
+    #[inline]
+    pub(crate) fn fp_in_const_ctx(&mut self) -> bool {
+        if self.run.const_context {
+            return true;
+        }
+        if self.fold_c_static {
+            self.run.impure += 1;
+            self.run.rejected |= FoldFlags::FOLD_EXTENSION;
+            return true;
+        }
+        false
     }
 
     /// Whether the running evaluation is plainly constant-evaluated
@@ -1121,7 +1301,7 @@ impl Oven {
     /// trial (`__builtin_constant_p`'s operand, [`Oven::try_fold`],
     /// codegen's folds). The gate of every injecting operation.
     pub fn plain(&self) -> bool {
-        self.run.plain && !self.run.fold && !self.trial_forbids_effects()
+        self.run.plain && !self.run.is_fold() && !self.trial_forbids_effects()
     }
 
     /// Whether an open trial forbids the running evaluation effects no
@@ -1184,6 +1364,12 @@ impl Oven {
         self.run.impure
     }
 
+    /// Total number of function-call memoization hits across all evaluations
+    /// on this Oven so far (monotonic). O(1).
+    pub fn memo_hits(&self) -> u64 {
+        self.memo.hits
+    }
+
     /// Opens a transactional trial (spec/oven.md "Trial evaluation",
     /// `TrialMode::Transactional`) around bridge work that may evaluate
     /// nested constants (`std::meta::can_substitute`): every effect is
@@ -1229,6 +1415,117 @@ impl Oven {
         }
     }
 
+    /// Reliance flags recorded by the most recent [`Oven::evaluate`],
+    /// [`Oven::fold_constant_init`], or [`Oven::static_init`] call (WP-3772).
+    /// On a compat-22 AST, non-silent [`Oven::evaluate`] rejects flagged
+    /// operations directly so `Ok` results leave this [`FoldFlags::NONE`];
+    /// silent [`Oven::fold_constant_init`] and [`Oven::static_init`] can
+    /// record non-empty flags at compat 22 (e.g. `ENUM_RANGE` or
+    /// `FOLD_EXTENSION`). Sema only stamps `Ast::eval_rejected` when
+    /// `clang_compat < 22`.
+    #[inline]
+    pub fn last_rejected(&self) -> FoldFlags {
+        self.last_rejected
+    }
+
+    /// Clears [`Oven::last_rejected`] before early-return paths in sema
+    /// (e.g. `carried_lookup` hits) so a previous evaluation's flags never
+    /// leak onto an unrelated declaration or expression (WP-3772).
+    #[inline]
+    pub fn clear_last_rejected(&mut self) {
+        self.last_rejected = FoldFlags::NONE;
+    }
+
+    /// Sets [`Oven::last_rejected`] explicitly from a 4-bit reliance mask
+    /// (e.g. when a carried result already carries reliance flags in
+    /// `Ast::eval_rejected`; WP-3772).
+    #[inline]
+    pub fn set_last_rejected_bits(&mut self, bits: u8) {
+        self.last_rejected = FoldFlags::from_bits(bits);
+    }
+
+    /// First register slot above every live frame on the stack (`0` when
+    /// idle, `self.ctx_depth == 0`). Used by `eval_nested` and nested
+    /// `verify_unchecked_vars` calls so they never overwrite a suspended
+    /// outer evaluation's live registers (WP-3772).
+    #[inline]
+    pub(crate) fn nested_frame_base(&self) -> u32 {
+        if self.ctx_depth == 0 {
+            return 0;
+        }
+        self.stack.iter().map(|f| f.fb + self.funcs[f.func as usize].nregs + 1).max().unwrap_or(0)
+    }
+
+    #[inline]
+    fn type_rej_cache_mut(&mut self, ast: &Ast) -> &mut FxHashMap<kiln_ast::ids::TypeId, u8> {
+        let key = ast.eval_rejected_cache_key();
+        if self.type_rej_cache.0 != key {
+            self.type_rej_cache.1.clear();
+            self.type_rej_cache.0 = key;
+        }
+        &mut self.type_rej_cache.1
+    }
+
+    /// Cached `Ast::decl_ref_eval_rejected_cached` (O(1) null check when
+    /// `!ast.has_eval_rejected()`; WP-3772).
+    #[inline]
+    pub(crate) fn eval_rejected_decl_ref(&mut self, ast: &Ast, e: ExprId) -> u8 {
+        if !ast.has_eval_rejected() {
+            return 0;
+        }
+        ast.decl_ref_eval_rejected_cached(e, self.type_rej_cache_mut(ast))
+    }
+
+    /// Cached `Ast::member_eval_rejected_cached` (O(1) null check when
+    /// `!ast.has_eval_rejected()`; WP-3772).
+    #[inline]
+    pub(crate) fn eval_rejected_member(&mut self, ast: &Ast, e: ExprId) -> u8 {
+        if !ast.has_eval_rejected() {
+            return 0;
+        }
+        ast.member_eval_rejected_cached(e, self.type_rej_cache_mut(ast))
+    }
+
+    /// Cached `Ast::type_eval_rejected_cached` (O(1) null check when
+    /// `!ast.has_eval_rejected()`; WP-3772).
+    #[inline]
+    pub(crate) fn eval_rejected_type(&mut self, ast: &Ast, ty: QualType) -> u8 {
+        if !ast.has_eval_rejected() {
+            return 0;
+        }
+        ast.type_eval_rejected_cached(ty, self.type_rej_cache_mut(ast))
+    }
+
+    /// Cached written-type check across a call argument expression and up to
+    /// 8 implicit wrapper layers (`ImplicitCastExpr`, `ParenExpr`,
+    /// `MaterializeTemporaryExpr`, `ExprWithCleanups`, `CXXBindTemporaryExpr`,
+    /// single-arg `CXXConstructExpr` / `CXXTemporaryObjectExpr`; WP-3772).
+    #[inline]
+    pub(crate) fn eval_rejected_expr_arg(&mut self, ast: &Ast, mut cur: ExprId) -> u8 {
+        use kiln_ast::expr::ExprKind;
+        if !ast.has_eval_rejected() {
+            return 0;
+        }
+        let cache = self.type_rej_cache_mut(ast);
+        let mut rej = 0u8;
+        for _ in 0..8 {
+            rej |= ast.type_eval_rejected_cached(ast.exprs.get(cur).ty(), cache);
+            cur = match ast.exprs.get(cur).kind() {
+                ExprKind::ImplicitCastExpr
+                | ExprKind::ParenExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::ExprWithCleanups
+                | ExprKind::CXXBindTemporaryExpr => ast.exprs.operand(cur),
+                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
+                    let kids = ast.exprs.children(cur, &ast.lists);
+                    if kids.len() == 1 { kids[0] } else { break }
+                }
+                _ => break,
+            };
+        }
+        rej
+    }
+
     /// Evaluates the constant expression `e` (a manifestly
     /// constant-evaluated context; recorded in [`Oven::stats`]).
     pub fn evaluate(
@@ -1246,9 +1543,27 @@ impl Oven {
         // designated object's value (which need not be readable: a
         // non-const variable's; WP-640).
         self.addr_next = self.void_next && is_glvalue(bridge.ast(), e);
+        // At compat < 22, once the AST holds a pre-evaluated constant with
+        // reliance flags, check reads/memos transitively so dependent
+        // constexpr values inherit those flags (zero cost at compat 22 or on
+        // clean compat-19 TUs; WP-3772).
+        let track_c19 = self.clang_compat < 22 && bridge.ast().has_eval_rejected();
+        let saved_checking = if track_c19 {
+            if self.has_unverified_vars {
+                let base = self.nested_frame_base();
+                self.verify_unchecked_vars(bridge, base);
+            }
+            Some(std::mem::replace(&mut self.checking_next, true))
+        } else {
+            None
+        };
         let host = self.host_enter(HostMode::Allowed);
         let (r, c) = self.eval_ctx(bridge, e, ctx.object, false, ctx.enum_range_check, true);
         self.host_leave(host);
+        if let Some(prev) = saved_checking {
+            self.checking_next = prev;
+        }
+        self.last_rejected = c.rejected;
         self.plain_next = false;
         self.void_next = false;
         self.addr_next = false;
@@ -1494,6 +1809,40 @@ impl Oven {
         r
     }
 
+    /// As [`Oven::try_fold`], reporting whether the whole evaluation relied on
+    /// behaviour a non-silent manifest evaluation at `-fclang-compat=22`
+    /// rejects (spec/oven.md "Checked silent folds", WP-3772).
+    ///
+    /// With [`FoldPolicy::Report`], returns `Some(FoldValue { value, flags })`;
+    /// with [`FoldPolicy::Strict`], returns `None` when `flags.any()`.
+    pub fn try_fold_checked(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        policy: FoldPolicy,
+    ) -> Option<FoldValue> {
+        #[cfg(feature = "op-stats")]
+        let trial = trial_stats::begin(bridge.ast(), Some(e), self.memo.hits);
+        if self.has_unverified_vars {
+            let base = self.nested_frame_base();
+            self.verify_unchecked_vars(bridge, base);
+        }
+        let saved = std::mem::replace(&mut self.checking_next, true);
+        let saved_mask = self.mem.check_mask;
+        self.mem.set_checking(true);
+        let host = self.host_enter(HostMode::Silent);
+        let r = match self.leaf_first(bridge, e) {
+            Some(v) => v.map(|value| FoldValue { value, flags: FoldFlags::NONE }),
+            None => self.trial_eval_checked(bridge, e, policy),
+        };
+        self.host_leave(host);
+        self.mem.check_mask = saved_mask;
+        self.checking_next = saved;
+        #[cfg(feature = "op-stats")]
+        trial_stats::end(trial, "try_fold_checked", r.is_some(), self.memo.hits);
+        r
+    }
+
     /// As [`Oven::try_fold`], manifestly constant-evaluated
     /// ([expr.const]/22: `__builtin_is_constant_evaluated()` yields true,
     /// `if consteval` takes its compound statement): clang's
@@ -1514,6 +1863,31 @@ impl Oven {
             self.reclaim_failed(mark);
         }
         r
+    }
+
+    /// As [`Oven::fold_manifest`], with [`FoldPolicy`] reliance
+    /// reporting/rejection (spec/oven.md "Checked silent folds", WP-3772).
+    pub fn fold_manifest_checked(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        policy: FoldPolicy,
+    ) -> Option<FoldValue> {
+        if self.has_unverified_vars {
+            let base = self.nested_frame_base();
+            self.verify_unchecked_vars(bridge, base);
+        }
+        let mark = self.trial_mark();
+        let saved = std::mem::replace(&mut self.checking_next, true);
+        let host = self.host_enter(HostMode::Silent);
+        let (r, c) = self.eval_ctx(bridge, e, None, true, false, true);
+        self.host_leave(host);
+        self.checking_next = saved;
+        let v = r.ok();
+        if v.is_none() {
+            self.reclaim_failed(mark);
+        }
+        apply_fold_policy(v, c.rejected, policy)
     }
 
     /// As [`Oven::try_fold`], laxly (clang `Expr::EvaluateAsRValue`, as
@@ -1538,6 +1912,43 @@ impl Oven {
         self.host_leave(host);
         #[cfg(feature = "op-stats")]
         trial_stats::end(trial, "fold_rvalue", r.is_some(), self.memo.hits);
+        self.run.lax = false;
+        self.mem.lax = false;
+        r
+    }
+
+    /// As [`Oven::fold_rvalue`], with [`FoldPolicy`] reliance
+    /// reporting/rejection (spec/oven.md "Checked silent folds", WP-3772).
+    pub fn fold_rvalue_checked(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        policy: FoldPolicy,
+    ) -> Option<FoldValue> {
+        if self.ctx_depth != 0 {
+            return self.try_fold_checked(bridge, e, policy);
+        }
+        if self.has_unverified_vars {
+            let base = self.nested_frame_base();
+            self.verify_unchecked_vars(bridge, base);
+        }
+        self.run.lax = true;
+        self.mem.lax = true;
+        #[cfg(feature = "op-stats")]
+        let trial = trial_stats::begin(bridge.ast(), Some(e), self.memo.hits);
+        let saved = std::mem::replace(&mut self.checking_next, true);
+        let saved_mask = self.mem.check_mask;
+        self.mem.set_checking(true);
+        let host = self.host_enter(HostMode::Silent);
+        let r = match self.leaf_first(bridge, e) {
+            Some(v) => v.map(|value| FoldValue { value, flags: FoldFlags::NONE }),
+            None => self.trial_eval_checked(bridge, e, policy),
+        };
+        self.host_leave(host);
+        self.mem.check_mask = saved_mask;
+        self.checking_next = saved;
+        #[cfg(feature = "op-stats")]
+        trial_stats::end(trial, "fold_rvalue_checked", r.is_some(), self.memo.hits);
         self.run.lax = false;
         self.mem.lax = false;
         r
@@ -1671,7 +2082,9 @@ impl Oven {
     /// initializer ([basic.start.static]/2, manifestly constant-evaluated:
     /// `__builtin_is_constant_evaluated()` yields true); `None` if it is
     /// not a constant expression. Silent and not recorded in the
-    /// statistics, like [`Oven::try_fold`].
+    /// statistics, like [`Oven::try_fold`]. Records any reliance flags in
+    /// [`Oven::last_rejected`] without turning checked mode on in normal
+    /// compat-22 or clean compat-19 compiles.
     pub fn fold_constant_init(
         &mut self,
         bridge: &mut dyn SemaBridge,
@@ -1680,9 +2093,28 @@ impl Oven {
     ) -> Option<ConstValueId> {
         #[cfg(feature = "op-stats")]
         let trial = trial_stats::begin(bridge.ast(), Some(e), self.memo.hits);
+        // At compat < 22, once the AST already holds a pre-evaluated constant
+        // with reliance flags, check reads transitively so dependent `const`
+        // integral/enum variables inherit those flags (zero cost at compat 22
+        // or on clean compat-19 TUs; WP-3772).
+        let track_c19 = self.clang_compat < 22 && bridge.ast().has_eval_rejected();
+        let saved_checking = if track_c19 {
+            if self.has_unverified_vars {
+                let base = self.nested_frame_base();
+                self.verify_unchecked_vars(bridge, base);
+            }
+            Some(std::mem::replace(&mut self.checking_next, true))
+        } else {
+            None
+        };
         let host = self.host_enter(HostMode::Speculative);
-        let r = self.eval_ctx(bridge, e, Some(var), true, false, true).0.ok();
+        let (r, c) = self.eval_ctx(bridge, e, Some(var), true, false, true);
         self.host_leave(host);
+        if let Some(prev) = saved_checking {
+            self.checking_next = prev;
+        }
+        self.last_rejected = c.rejected;
+        let r = r.ok();
         #[cfg(feature = "op-stats")]
         trial_stats::end(trial, "fold_constant_init", r.is_some(), self.memo.hits);
         r
@@ -1706,9 +2138,23 @@ impl Oven {
     ) -> StaticInitEval {
         let modes = (self.fold_float_ub, self.fold_leaks);
         (self.fold_float_ub, self.fold_leaks) = (true, true);
+        let track_c19 = self.clang_compat < 22 && bridge.ast().has_eval_rejected();
+        let saved_checking = if track_c19 {
+            if self.has_unverified_vars {
+                let base = self.nested_frame_base();
+                self.verify_unchecked_vars(bridge, base);
+            }
+            Some(std::mem::replace(&mut self.checking_next, true))
+        } else {
+            None
+        };
         let host = self.host_enter(HostMode::Speculative);
-        let r = self.eval_ctx(bridge, e, Some(var), true, false, true).0;
+        let (r, c) = self.eval_ctx(bridge, e, Some(var), true, false, true);
         self.host_leave(host);
+        if let Some(prev) = saved_checking {
+            self.checking_next = prev;
+        }
+        self.last_rejected = c.rejected;
         let r = match r {
             Ok(v) if automatic_referent(bridge.ast(), v).is_none() => StaticInitEval::Constant(v),
             // Constant, but with no constant form: dynamic, as codegen
@@ -1902,7 +2348,7 @@ impl Oven {
         let host = self.host_enter(HostMode::Silent);
         self.begin_outermost(true, false, const_context);
         // clang requires no notes at all (`VarDecl::evaluateDestruction`).
-        self.run.fold = false;
+        self.run.fold = 0;
         self.run.fold_outer = false;
         let r = self.destroy_var(bridge, var, value);
         self.end_outermost();
@@ -2115,6 +2561,29 @@ impl Oven {
         r
     }
 
+    /// Checked variant of [`Oven::trial_eval`], applying `policy` to the
+    /// evaluation's [`FoldFlags`].
+    fn trial_eval_checked(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        policy: FoldPolicy,
+    ) -> Option<FoldValue> {
+        let mark = self.trial_mark();
+        let (r, c) = self.eval_ctx(bridge, e, None, true, false, false);
+        let v = r.ok();
+        if v.is_none() {
+            self.reclaim_failed(mark);
+        }
+        apply_fold_policy(v, c.rejected, policy)
+    }
+
+    /// Combines the current evaluation's VM-side and memory-side reliance flags.
+    #[inline]
+    pub(crate) fn current_rejected(&self) -> FoldFlags {
+        self.run.rejected | FoldFlags::from_bits(self.mem.rejected_hit.get())
+    }
+
     /// Runs one evaluation context: the outermost one, or one nested in a
     /// bridge callback of the running one (R-OVEN-1). The cost is the
     /// context's own: what its nested contexts cost is excluded (they have
@@ -2150,7 +2619,7 @@ impl Oven {
         let frozen0 = bridge.consts().content_bytes();
         let hits0 = self.memo.hits;
         let inner0 = std::mem::take(&mut self.inner);
-        let (r, c) = if self.ctx_depth == 0 {
+        let (r, c, rejected) = if self.ctx_depth == 0 {
             self.eval_outermost(bridge, e, object, silent, enum_check, const_context)
         } else {
             self.eval_nested(bridge, e, object, silent, enum_check, const_context)
@@ -2177,6 +2646,7 @@ impl Oven {
             frozen: frozen.saturating_sub(inner.frozen),
             memo_hits: memo_hits.saturating_sub(inner.memo_hits),
             wall_us: wall_us.saturating_sub(inner.wall_us),
+            rejected,
         };
         // Every context, recorded or not (`-fconstexpr-stats`' trials).
         self.stats.note_job(cost.steps, cost.wall_us, r.is_ok());
@@ -2212,11 +2682,12 @@ impl Oven {
         silent: bool,
         enum_check: bool,
         const_context: bool,
-    ) -> (Result<ConstValueId, EvalFailure>, vm::Counters) {
+    ) -> (Result<ConstValueId, EvalFailure>, vm::Counters, FoldFlags) {
         self.begin_outermost(silent, enum_check, const_context);
         let r = self.run_job(bridge, e, object, 0);
+        let rejected = self.current_rejected();
         let c = self.end_outermost();
-        (r, c)
+        (r, c, rejected)
     }
 
     /// Starts the outermost context: globals resolved provisionally are
@@ -2228,12 +2699,16 @@ impl Oven {
         self.run.silent = silent;
         self.run.enum_check = enum_check;
         self.run.const_context = const_context;
-        self.run.fold = silent && !const_context;
-        self.run.fold_outer = self.run.fold;
+        self.run.fold = u8::from(silent && !const_context);
+        self.run.fold_outer = self.run.is_fold();
         self.run.cev_warn = std::mem::take(&mut self.cev_warn_next);
         self.run.ub_check = std::mem::take(&mut self.ub_check_next);
         self.run.potential = std::mem::take(&mut self.potential_next);
         self.run.contracts_off = std::mem::take(&mut self.contracts_off_next);
+        self.run.checking = std::mem::take(&mut self.checking_next);
+        self.mem.set_checking(self.run.checking);
+        self.run.rejected = FoldFlags::NONE;
+        self.mem.clear_rejected();
         self.contract_violated = false;
         self.run.overflows.clear();
         self.run.plain = std::mem::take(&mut self.plain_next);
@@ -2259,6 +2734,11 @@ impl Oven {
     fn end_outermost(&mut self) -> vm::Counters {
         self.ctx_depth = 0;
         self.run.plain = false;
+        self.run.fold_outer = false;
+        self.run.checking = false;
+        self.mem.set_checking(false);
+        self.run.rejected = FoldFlags::NONE;
+        self.mem.clear_rejected();
         let mut c = self.run.counters;
         c.bytes = self.mem.allocated;
         c.peak = self.mem.peak;
@@ -2289,7 +2769,7 @@ impl Oven {
         silent: bool,
         enum_check: bool,
         const_context: bool,
-    ) -> (Result<ConstValueId, EvalFailure>, vm::Counters) {
+    ) -> (Result<ConstValueId, EvalFailure>, vm::Counters, FoldFlags) {
         // The enclosing calls ran an evaluation a cached result would skip.
         self.run.impure += 1;
         // Inside a session's run: the translation unit's limits, from
@@ -2313,7 +2793,7 @@ impl Oven {
             if let Some(s) = sess {
                 self.session_nested_end(s);
             }
-            return (Err(f), vm::Counters::default());
+            return (Err(f), vm::Counters::default(), FoldFlags::NONE);
         }
         let run = (
             self.run.silent,
@@ -2328,7 +2808,11 @@ impl Oven {
             self.run.depth_base,
             self.run.ub_check,
             self.run.inj_anchor,
+            self.run.checking,
+            self.mem.check_mask,
+            self.run.rejected,
         );
+        let saved_mem_rej = self.mem.save_rejected();
         let mem = (
             self.mem.allocated,
             self.mem.peak,
@@ -2342,21 +2826,20 @@ impl Oven {
         let (live0, arena0, steps0, held0) =
             (self.mem.live_bytes(), self.mem.arena(), self.run.counters.steps, self.mem.held());
         // Registers above every live frame's.
-        let fb = self
-            .stack
-            .iter()
-            .map(|f| f.fb + self.funcs[f.func as usize].nregs + 1)
-            .max()
-            .unwrap_or(0);
+        let fb = self.nested_frame_base();
         let ctx = self.ctx_depth;
         self.ctx_depth += 1;
         self.run.silent = silent;
         self.run.enum_check = enum_check;
         self.run.const_context = const_context;
-        self.run.fold = silent && !const_context;
+        self.run.fold = u8::from(silent && !const_context);
         self.run.cev_warn = std::mem::take(&mut self.cev_warn_next);
         self.run.plain = std::mem::take(&mut self.plain_next);
         self.run.ub_check = false;
+        self.run.checking = std::mem::take(&mut self.checking_next);
+        self.mem.set_checking(self.run.checking);
+        self.run.rejected = FoldFlags::NONE;
+        self.mem.clear_rejected();
         let start = if sess.is_some() { 0 } else { steps0 };
         self.run.counters = vm::Counters { steps: start, ..vm::Counters::default() };
         self.run.maxd = 0;
@@ -2372,6 +2855,7 @@ impl Oven {
         self.mem.heap_allocs = 0;
         self.mem.ctx = ctx;
         let r = self.run_job(bridge, e, object, fb);
+        let rejected = self.current_rejected();
         let maxd = self.run.maxd;
         let steps1 = self.run.counters.steps;
         let c = vm::Counters {
@@ -2405,7 +2889,11 @@ impl Oven {
             self.run.depth_base,
             self.run.ub_check,
             self.run.inj_anchor,
+            self.run.checking,
+            self.mem.check_mask,
+            self.run.rejected,
         ) = run;
+        self.mem.restore_rejected(saved_mem_rej);
         // A run is not charged for the nested evaluation (§5).
         let steps = if sess.is_some() { steps0 } else { steps1 };
         self.run.counters = vm::Counters { steps, ..counters };
@@ -2431,7 +2919,7 @@ impl Oven {
                 self.session_charge(now);
             }
         }
-        (r, c)
+        (r, c, rejected)
     }
 }
 
@@ -2449,9 +2937,90 @@ struct Cost {
     frozen: u64,
     memo_hits: u64,
     wall_us: u64,
+    rejected: FoldFlags,
 }
 
 /// Whether `e` is a glvalue ([basic.lval]/1).
 fn is_glvalue(ast: &Ast, e: ExprId) -> bool {
     ast.exprs.get(e).value_category().is_glvalue()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fold_flags_and_policy_helpers() {
+        let mut f = FoldFlags::NONE;
+        assert!(f.is_empty());
+        assert!(!f.any());
+        f |= FoldFlags::ENUM_RANGE;
+        assert!(f.any());
+        assert!(f.contains(FoldFlags::ENUM_RANGE));
+        assert!(!f.contains(FoldFlags::LAX_READ));
+        let both = f | FoldFlags::NON_CONSTANT_OP;
+        assert!(both.contains(FoldFlags::ENUM_RANGE));
+        assert!(both.contains(FoldFlags::NON_CONSTANT_OP));
+        assert!(both.intersects(FoldFlags::NON_CONSTANT_OP | FoldFlags::FOLD_EXTENSION));
+        assert_eq!(both & FoldFlags::ENUM_RANGE, FoldFlags::ENUM_RANGE);
+
+        let all = FoldFlags::ENUM_RANGE
+            | FoldFlags::NON_CONSTANT_OP
+            | FoldFlags::LAX_READ
+            | FoldFlags::FOLD_EXTENSION;
+        assert_eq!(all.bits(), 0x0F);
+        assert_eq!(u16::from(all.bits()) << mem::flags::REJECTED_SHIFT, mem::flags::REJECTED_MASK);
+
+        let cv = ConstValueId::new(1);
+        let clean = FoldValue { value: cv, flags: FoldFlags::NONE };
+        assert!(!clean.relied_on_rejected());
+        assert_eq!(clean.strict_value(), Some(cv));
+        assert_eq!(apply_fold_policy(Some(cv), FoldFlags::NONE, FoldPolicy::Report), Some(clean));
+        assert_eq!(apply_fold_policy(Some(cv), FoldFlags::NONE, FoldPolicy::Strict), Some(clean));
+
+        let tainted = FoldValue { value: cv, flags: FoldFlags::ENUM_RANGE };
+        assert!(tainted.relied_on_rejected());
+        assert_eq!(tainted.strict_value(), None);
+        assert_eq!(
+            apply_fold_policy(Some(cv), FoldFlags::ENUM_RANGE, FoldPolicy::Report),
+            Some(tainted)
+        );
+        assert_eq!(apply_fold_policy(Some(cv), FoldFlags::ENUM_RANGE, FoldPolicy::Strict), None);
+        assert_eq!(apply_fold_policy(None, FoldFlags::NONE, FoldPolicy::Report), None);
+    }
+
+    #[test]
+    fn memory_rejected_bits_propagate_on_reads_only() {
+        let mut m = Memory::new(1 << 20);
+        let d = DeclId::new(1);
+        let fl = mem::flags::CONST
+            | (u16::from(FoldFlags::ENUM_RANGE.bits()) << mem::flags::REJECTED_SHIFT);
+        let p = m.alloc_static(ty::OTy(0), 4, fl, mem::Origin::Global(d));
+        assert_eq!(m.rejected_hit.get(), 0);
+
+        // Unchecked mode ignores REJECTED_MASK on the fast path.
+        assert!(m.check(p, 4, false).is_ok());
+        assert_eq!(m.rejected_hit.get(), 0);
+
+        // Checked mode propagates REJECTED_MASK on reads only.
+        m.set_checking(true);
+        assert!(m.check(p, 4, true).is_ok());
+        assert_eq!(m.rejected_hit.get(), 0);
+
+        assert!(m.check(p, 4, false).is_ok());
+        assert_eq!(FoldFlags::from_bits(m.rejected_hit.get()), FoldFlags::ENUM_RANGE);
+
+        // Lax read on an EXTERNAL + LAX_READ static allocation records LAX_READ.
+        m.clear_rejected();
+        m.lax = true;
+        let q = m.alloc_static_in(
+            ty::OTy(0),
+            4,
+            mem::flags::EXTERNAL | mem::flags::CONST,
+            mem::Origin::External(d),
+            mem::LAX_READ,
+        );
+        assert!(m.check(q, 4, false).is_ok());
+        assert_eq!(FoldFlags::from_bits(m.rejected_hit.get()), FoldFlags::LAX_READ);
+    }
 }

@@ -190,6 +190,9 @@ impl Snap for Ast {
             split_greaters,
             builtin_literals: _,
             static_init_facts: _,
+            eval_rejected,
+            instance_id: _,
+            eval_rejected_gen: _,
             symbols,
             inst,
         } = self;
@@ -221,6 +224,7 @@ impl Snap for Ast {
         decl_extents.put(w);
         clause_extents.put(w);
         split_greaters.put(w);
+        eval_rejected.put(w);
         inst.put(w);
     }
 
@@ -253,6 +257,7 @@ impl Snap for Ast {
         let decl_extents: crate::decl_extents::DeclExtents = timed(r, "Ast.decl_extents")?;
         let clause_extents: crate::clause_extents::ClauseExtents = timed(r, "Ast.clause_extents")?;
         let split_greaters = timed(r, "Ast.split_greaters")?;
+        let eval_rejected = timed(r, "Ast.eval_rejected")?;
         let inst = timed(r, "Ast.inst")?;
         let ast = Ast {
             types,
@@ -286,6 +291,9 @@ impl Snap for Ast {
             split_greaters,
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
+            eval_rejected,
+            instance_id: super::next_ast_id(),
+            eval_rejected_gen: 0,
             symbols,
             inst,
         };
@@ -324,6 +332,7 @@ impl Snap for Ast {
         .field::<crate::decl_extents::DeclExtents>("decl_extents")
         .field::<crate::clause_extents::ClauseExtents>("clause_extents")
         .field::<kiln_source::fx::FxHashSet<kiln_source::Loc>>("split_greaters")
+        .field::<Option<Box<super::EvalRejected>>>("eval_rejected")
         .field::<InstantiationMeter>("inst")
         .finish();
     fn schema(s: &mut Schema) {
@@ -357,6 +366,7 @@ impl Snap for Ast {
             .field::<crate::decl_extents::DeclExtents>("decl_extents")
             .field::<crate::clause_extents::ClauseExtents>("clause_extents")
             .field::<kiln_source::fx::FxHashSet<kiln_source::Loc>>("split_greaters")
+            .field::<Option<Box<super::EvalRejected>>>("eval_rejected")
             .field::<InstantiationMeter>("inst");
         if s.register::<Self>(d) {
             Arc::<Interner>::schema(s);
@@ -386,6 +396,7 @@ impl Snap for Ast {
             crate::decl_extents::DeclExtents::schema(s);
             crate::clause_extents::ClauseExtents::schema(s);
             kiln_source::fx::FxHashSet::<kiln_source::Loc>::schema(s);
+            Option::<Box<super::EvalRejected>>::schema(s);
             InstantiationMeter::schema(s);
         }
     }

@@ -9185,7 +9185,9 @@ impl Sema<'_, '_> {
         }
         match self.eval_const(e, EvalContext::init(v, loc)) {
             Ok(cv) => {
+                let rej = self.last_eval_rejected();
                 self.ast.decls.finish_eval(v, Some(cv));
+                self.note_var_eval_rejected(v, rej);
                 self.report_early_odr_uses(v);
                 self.module_check_constexpr_exposure(v, cv);
             }
@@ -9232,8 +9234,28 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let cv = self.fold_constant_init(e, v);
-        self.ast.decls.finish_eval(v, cv);
+        match self.fold_constant_init(e, v) {
+            Some(cv) => {
+                let rej = self.last_eval_rejected();
+                if rej == 0 {
+                    self.ast.decls.finish_eval(v, Some(cv));
+                } else if self.clang_compat >= 22 {
+                    // At compat >= 22, an initializer that relied on rejected
+                    // behaviour (e.g. out-of-range unscoped enum conversion) is
+                    // NOT a constant initializer (clang 22
+                    // `CheckCompleteVariableDeclaration`, WP-3787): record
+                    // `NotConstant` so `static_assert` rejects it.
+                    self.ast.decls.finish_eval(v, None);
+                } else {
+                    // At compat < 22, keep the constant value (matching clang 19)
+                    // and record its reliance bits on the AST for checked silent
+                    // folds.
+                    self.ast.decls.finish_eval(v, Some(cv));
+                    self.note_var_eval_rejected(v, rej);
+                }
+            }
+            None => self.ast.decls.finish_eval(v, None),
+        }
     }
 
     /// Remembers where `constinit` was written on `v`.

@@ -167,6 +167,7 @@ impl Oven {
             return busy(&format!("funcs: function {i} is being compiled"));
         }
         let next = [
+            ("checking_next", self.checking_next),
             ("cev_warn_next", self.cev_warn_next),
             ("ub_check_next", self.ub_check_next),
             ("contracts_off_next", self.contracts_off_next),
@@ -232,6 +233,10 @@ impl Oven {
             clang_compat: _,
             host: _,
             cxx_year: _,
+            checking_next: _,
+            has_unverified_vars: _,
+            last_rejected: _,
+            type_rej_cache: _,
             cev_warn_next: _,
             ub_check_next: _,
             inject_depth: _,
@@ -521,6 +526,11 @@ impl Oven {
         self.refl_seen = refl_seen;
         self.dms = dms;
         self.udesig = udesig;
+        self.has_unverified_vars =
+            self.mem.statics.iter().any(|a| a.flags & mem::flags::UNVERIFIED_INIT != 0);
+        self.last_rejected = crate::FoldFlags::NONE;
+        self.type_rej_cache.0 = (0, 0);
+        self.type_rej_cache.1.clear();
         Ok(())
     }
 

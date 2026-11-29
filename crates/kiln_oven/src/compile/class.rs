@@ -1025,6 +1025,17 @@ impl Compiler<'_> {
     /// `CXXConstructExpr` / `CXXTemporaryObjectExpr` `e` initializing the
     /// object (or array of objects) of type `ty` at `p`.
     pub(super) fn construct(&mut self, e: ExprId, p: u32, ty: OTy) {
+        let rej = {
+            let ast = self.b.ast();
+            let mut r = self.o.eval_rejected_type(ast, ast.exprs.get(e).ty());
+            if ast.has_eval_rejected() {
+                for &arg in ast.lists.get(ast.exprs.construct_args(e)) {
+                    r |= self.o.eval_rejected_expr_arg(ast, ExprId::new(arg));
+                }
+            }
+            r
+        };
+        self.emit_note_rejected(rej);
         let ast = self.ast();
         if self.cur_fn.is_some() && self.has_virtual_bases(e) && !self.constructs_literal(e) {
             // clang `CheckLiteralType`: an object of a class with a
@@ -1584,6 +1595,17 @@ impl Compiler<'_> {
         let md = ast.exprs.decl(callee);
         let arrow = ast.exprs.get(callee).has(ExprFlags::ARROW);
         let qualified = ast.exprs.decl_ref_extra(callee).is_some_and(|x| x.qualifier.is_some());
+        let rej = {
+            let ast = self.b.ast();
+            let mut r = self.o.eval_rejected_member(ast, callee);
+            if ast.has_eval_rejected() {
+                for &arg in &args {
+                    r |= self.o.eval_rejected_expr_arg(ast, arg);
+                }
+            }
+            r
+        };
+        self.emit_note_rejected(rej);
         self.method_call(e, callee, md, obj, arrow, qualified, &args, sret)
     }
 

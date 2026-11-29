@@ -273,6 +273,8 @@ impl Sema<'_, '_> {
             // subobject of the value.
             Ok(v) if self.invalid_template_arg_base(v, false, at) => Err(()),
             Ok(v) => {
+                let rej = self.last_eval_rejected();
+                self.note_expr_eval_rejected(e, rej);
                 self.builder().template_param_object(cty, v);
                 Ok(TemplateArg::value(canon, v))
             }
@@ -429,6 +431,10 @@ impl Sema<'_, '_> {
         let a = self.builder().unary(UnaryOp::AddrOf, c, pt, loc, ExprFlags::NONE);
         let a = self.act_on_constant_full_expr(a);
         let r = self.eval_const(a, EvalContext::converted(at));
+        if r.is_ok() {
+            let rej = self.last_eval_rejected();
+            self.note_expr_eval_rejected(e, rej);
+        }
         // The Oven reports the address of an automatic variable as a
         // pointer: here it is the reference's referent.
         let r = r.map_err(|mut f| {
@@ -749,9 +755,28 @@ impl Sema<'_, '_> {
                 let at = self.ety(a);
                 if self.ast.types.canonical(at) == self.ast.types.canonical(ty) {
                     Some(a)
-                } else {
+                } else if let Ok(c) =
                     crate::conv::implicit_convert(self, a, ty, crate::conv::ConvCtx::Initialization)
-                        .ok()
+                {
+                    Some(c)
+                } else if self.ast.types.pointee(at).is_some_and(|p| self.ast.types.is_function(p))
+                    && self.ast.types.pointee(ty).is_some_and(|p| self.ast.types.is_void(p))
+                {
+                    // Compat-19 function-pointer-to-`void *` NTTP argument:
+                    // clang 19's `BuildExpressionFromDeclTemplateArgument`
+                    // wraps `&fn` in an `ImplicitCastExpr <BitCast>`.
+                    Some(self.builder().cast(
+                        ExprKind::ImplicitCastExpr,
+                        CastKind::BitCast,
+                        a,
+                        ty,
+                        ValueCategory::PRValue,
+                        None,
+                        loc,
+                        ExprFlags::NONE,
+                    ))
+                } else {
+                    None
                 }
             }
             // A non-null pointer to member: `&C::m` of the member's own

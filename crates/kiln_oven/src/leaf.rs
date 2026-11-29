@@ -279,6 +279,9 @@ impl Oven {
             }
             ExprKind::ConstantExpr => {
                 let ast = b.ast();
+                if self.checking_next && ast.expr_eval_rejected(e) != 0 {
+                    return None;
+                }
                 let scalar = ast.exprs.constant_value(e).and_then(|c| ast.consts.scalar(c));
                 let x = ast.exprs.operand(e);
                 match scalar {
@@ -288,6 +291,9 @@ impl Oven {
                 }
             }
             ExprKind::DeclRefExpr => {
+                if self.checking_next && self.eval_rejected_decl_ref(b.ast(), e) != 0 {
+                    return None;
+                }
                 let ast = b.ast();
                 let c = ast.decls.enumerator(ast.exprs.decl(e)).and_then(|x| x.value)?;
                 canon(ast.consts.scalar(c).and_then(|x| scalar_bits(&x)).unwrap_or(0), w, s)
@@ -442,8 +448,11 @@ impl Oven {
             if self.types.kind(t) != tk {
                 return None;
             }
+            if self.checking_next && self.eval_rejected_decl_ref(b.ast(), x) != 0 {
+                return None;
+            }
             let a = self.mem.alloc_of(Ptr::decode(p)).ok()?;
-            let bad = flags::EXTERNAL | flags::RESOLVING | flags::TRACKED;
+            let bad = self.mem.check_mask | flags::RESOLVING | flags::TRACKED;
             let ok = a.flags & flags::CONST != 0
                 && a.flags & bad == 0
                 && a.frame != LAX_READ

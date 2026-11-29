@@ -1782,6 +1782,8 @@ impl Sema<'_, '_> {
                 Err(())
             }
             Ok(v) => {
+                let rej = self.last_eval_rejected();
+                self.note_expr_eval_rejected(e, rej);
                 // Integral values are re-interned at the canonical type so
                 // equal arguments have equal ids (the specialization key).
                 let canon = self.ast.types.canonical(pty);
