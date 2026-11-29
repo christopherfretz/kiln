@@ -25,12 +25,14 @@ use std::collections::HashMap;
 
 use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::Loc;
+use kiln_source::fx::FxHashMap;
 
 use super::{
-    AdlSet, AdlSetId, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec, PatternNode,
-    QualLink, REF_DEPENDENT, REF_GROUP, RefExtra, RefLead, RefRole, RootSlot, RootTag, SPEC_DEAD,
-    SpecRef, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD,
-    TokenLessSelection, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
+    PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, RefExtra, RefLead, RefRole, RootSlot, RootTag,
+    SPEC_DEAD, SpecRef, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable,
+    TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection, Unrecorded, WrittenRef,
+    WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::ids::{DeclId, ExprId};
@@ -264,34 +266,14 @@ impl WrittenRefs {
                 return Err("an argument-dependent set interned twice");
             }
         }
-        // Found sets: rows by entry, once each, of known sets; each set a
-        // run of the elements, interned once.
-        let rows_ok = s.found_rows.windows(2).all(|w| w[0].0 < w[1].0)
-            && s.found_rows.iter().all(|&(id, f)| entry_ok(id) && f.index() < s.found_sets.len());
-        if !rows_ok {
-            return Err("a found-set row out of order or out of range");
-        }
-        let mut found_index: HashMap<FoundKey, FoundSetId> =
-            HashMap::with_capacity(s.found_sets.len());
-        for (i, f) in s.found_sets.iter().enumerate() {
-            let (lo, len) = (f.start as usize, f.len as usize);
-            let Some(list) = s.found_decls.get(lo..lo.saturating_add(len)) else {
-                return Err("a found set past its elements");
-            };
-            if found_index
-                .insert((f.how, f.flags, list.into()), FoundSetId::from_index(i))
-                .is_some()
-            {
-                return Err("a found set interned twice");
-            }
-        }
+        let found_index = Self::validate_found(&s, entry_ok)?;
         if !groups_ok(&s) {
             return Err(
                 "a declarator group out of order, of one, past its declarations, or a shared entry without its group",
             );
         }
         let spec_seen = Self::validate_specs(&s.specs)?;
-        let (token_less_seen, token_less_pattern) =
+        let (token_less_seen, token_less_pattern, token_less_by_cause) =
             Self::validate_token_less(&s.token_less, set_ok)?;
         Ok(WrittenRefs {
             on,
@@ -323,8 +305,34 @@ impl WrittenRefs {
             token_less: s.token_less,
             token_less_seen,
             token_less_pattern,
+            token_less_by_cause,
             ..WrittenRefs::default()
         })
+    }
+
+    fn validate_found(
+        s: &WrittenRefsSection,
+        entry_ok: impl Fn(WrittenRefId) -> bool,
+    ) -> Result<HashMap<FoundKey, FoundSetId>, &'static str> {
+        let rows_ok = s.found_rows.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.found_rows.iter().all(|&(id, f)| entry_ok(id) && f.index() < s.found_sets.len());
+        if !rows_ok {
+            return Err("a found-set row out of order or out of range");
+        }
+        let mut found_index = HashMap::with_capacity(s.found_sets.len());
+        for (i, f) in s.found_sets.iter().enumerate() {
+            let (lo, len) = (f.start as usize, f.len as usize);
+            let Some(list) = s.found_decls.get(lo..lo.saturating_add(len)) else {
+                return Err("a found set past its elements");
+            };
+            if found_index
+                .insert((f.how, f.flags, list.into()), FoundSetId::from_index(i))
+                .is_some()
+            {
+                return Err("a found set interned twice");
+            }
+        }
+        Ok(found_index)
     }
 
     fn validate_specs(specs: &[SpecRef]) -> Result<HashMap<SpecRef, u32>, &'static str> {
@@ -345,22 +353,39 @@ impl WrittenRefs {
             return Err("a token-less selection's ADL set id out of range");
         }
         let mut seen = HashMap::with_capacity(rows.len());
-        let mut pattern = std::collections::HashSet::new();
+        let mut pattern = FxHashMap::default();
+        let mut by_cause: FxHashMap<TokenLessCause, CauseIndices> = FxHashMap::default();
         for (i, r) in rows.iter().enumerate() {
             if r.flags & TOKEN_LESS_DEAD == 0 {
-                if seen.insert(*r, i as u32).is_some() {
+                let idx = i as u32;
+                if seen.insert(*r, idx).is_some() {
                     return Err("a token-less selection kept twice");
                 }
-                pattern.insert((r.spec, r.loc, r.role, r.index, r.entity));
+                *pattern.entry((r.spec, r.loc, r.role, r.index, r.entity)).or_insert(0) += 1;
+                if r.cause != TokenLessCause::None {
+                    match by_cause.entry(r.cause) {
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            e.insert(CauseIndices::One(idx));
+                        }
+                        std::collections::hash_map::Entry::Occupied(mut e) => match e.get_mut() {
+                            CauseIndices::One(prev) => {
+                                let a = *prev;
+                                *e.get_mut() = CauseIndices::Many(vec![a, idx]);
+                            }
+                            CauseIndices::Many(v) => v.push(idx),
+                        },
+                    }
+                }
             }
         }
-        Ok((seen, pattern))
+        Ok((seen, pattern, by_cause))
     }
 }
 
 type TokenLessIndices = (
     HashMap<TokenLessSelection, u32>,
-    std::collections::HashSet<crate::written_refs::TokenLessKey>,
+    FxHashMap<TokenLessKey, u32>,
+    FxHashMap<TokenLessCause, CauseIndices>,
 );
 
 impl Ast {

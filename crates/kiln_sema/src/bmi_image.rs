@@ -7377,6 +7377,7 @@ mod tests {
                     body::StmtRec { kind: 0, aux: 0, loc: 104, words: vec![2, 0, 1, 120] },
                 ],
                 fp: Vec::new(),
+                stmt_opers: Vec::new(),
             },
             attrs: attrs::Attrs::default(),
             scopes: scope::Scopes::default(),

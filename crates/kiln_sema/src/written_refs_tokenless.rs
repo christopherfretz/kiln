@@ -70,9 +70,6 @@ impl Sema<'_, '_> {
     /// written tokens and must not inherit an unrelated caller's instantiation
     /// frame (spec/ast.md §18.15.2).
     fn in_implicit_special_def(&self) -> bool {
-        if !self.special.cmp.defining.is_empty() {
-            return true;
-        }
         let depth = self.inst.stack.len();
         self.synth.iter().any(|c| {
             c.inst_depth == depth

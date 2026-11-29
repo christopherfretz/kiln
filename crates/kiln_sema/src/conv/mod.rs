@@ -230,7 +230,9 @@ pub(crate) fn cast_to(
         );
         if s.records_written_refs() && crate::written_refs_tokenless::is_builtin_conversion_cast(ck)
         {
-            s.ast.written_refs.replace_token_less_cause(
+            let floor = s.token_less_replace_floor();
+            s.ast.written_refs.replace_token_less_cause_since(
+                floor,
                 kiln_ast::written_refs::TokenLessCause::Expr(e),
                 kiln_ast::written_refs::TokenLessCause::Expr(id),
             );
@@ -1459,7 +1461,9 @@ fn qualify_prvalue(s: &mut Sema<'_, '_>, e: ExprId, to: QualType) -> ExprId {
             kiln_ast::expr::ExprFlags::NONE,
         );
         if s.records_written_refs() {
-            s.ast.written_refs.replace_token_less_cause(
+            let floor = s.token_less_replace_floor();
+            s.ast.written_refs.replace_token_less_cause_since(
+                floor,
                 kiln_ast::written_refs::TokenLessCause::Expr(e),
                 kiln_ast::written_refs::TokenLessCause::Expr(new_cast),
             );

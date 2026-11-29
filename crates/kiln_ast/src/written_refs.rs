@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
 
+use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::ids::{ArgListId, DeclId, ExprId, QualType, RawId, StmtId};
@@ -857,15 +858,28 @@ pub struct WrittenRefs {
     /// Live token-less selections by content, so duplicates are kept once.
     token_less_seen: HashMap<TokenLessSelection, u32>,
     /// Live token-less selections indexed by `(spec, loc, role, index, entity)`
-    /// for O(1) pattern and enclosing-specialization deduplication without
-    /// colliding on distinct entities at the same source location. Rebuilt on
-    /// restore.
-    token_less_pattern: HashSet<TokenLessKey>,
+    /// with live-row reference counts for O(1) incremental maintenance on
+    /// push, rollback, truncate, and rekey, and O(1) pattern/enclosing-spec
+    /// deduplication without colliding on distinct entities at the same source
+    /// location. Rebuilt on restore.
+    token_less_pattern: FxHashMap<TokenLessKey, u32>,
+    /// Live token-less row indices indexed by non-`None` cause, in ascending
+    /// index order, for O(1) `replace_token_less_cause` without scanning dead
+    /// or unrelated rows. Rebuilt on restore.
+    token_less_by_cause: FxHashMap<TokenLessCause, CauseIndices>,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
 /// selections (§18.15.3).
 pub(crate) type TokenLessKey = (Option<DeclId>, Loc, TokenLessRole, u32, Option<DeclId>);
+
+/// Live row index(es) for one non-`None` [`TokenLessCause`], stored inline
+/// for the common single-row case (no per-cause `Vec` allocation).
+#[derive(Clone, Debug)]
+pub(crate) enum CauseIndices {
+    One(u32),
+    Many(Vec<u32>),
+}
 
 /// The keyed table of spec/ast.md §18.14, part of [`WrittenRefs`].
 #[derive(Clone, Debug, Default)]
@@ -2309,6 +2323,90 @@ impl WrittenRefs {
         self.token_less.len() as u32
     }
 
+    #[inline]
+    fn token_less_key(r: &TokenLessSelection) -> TokenLessKey {
+        (r.spec, r.loc, r.role, r.index, r.entity)
+    }
+
+    #[inline]
+    fn inc_token_less_pattern(&mut self, key: TokenLessKey) {
+        *self.token_less_pattern.entry(key).or_insert(0) += 1;
+    }
+
+    #[inline]
+    fn dec_token_less_pattern(&mut self, key: TokenLessKey) {
+        if let std::collections::hash_map::Entry::Occupied(mut e) =
+            self.token_less_pattern.entry(key)
+        {
+            let count = e.get_mut();
+            if *count <= 1 {
+                e.remove();
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+
+    #[inline]
+    fn index_token_less_cause(&mut self, cause: TokenLessCause, idx: u32) {
+        if cause == TokenLessCause::None {
+            return;
+        }
+        match self.token_less_by_cause.entry(cause) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(CauseIndices::One(idx));
+            }
+            std::collections::hash_map::Entry::Occupied(mut e) => match e.get_mut() {
+                CauseIndices::One(prev) => {
+                    let a = *prev;
+                    let v = if a <= idx { vec![a, idx] } else { vec![idx, a] };
+                    *e.get_mut() = CauseIndices::Many(v);
+                }
+                CauseIndices::Many(v) => {
+                    if v.last().is_none_or(|&last| last <= idx) {
+                        v.push(idx);
+                    } else {
+                        let pos = v.partition_point(|&x| x < idx);
+                        v.insert(pos, idx);
+                    }
+                }
+            },
+        }
+    }
+
+    #[inline]
+    fn unindex_token_less_cause(&mut self, cause: TokenLessCause, idx: u32) {
+        if cause == TokenLessCause::None {
+            return;
+        }
+        if let std::collections::hash_map::Entry::Occupied(mut e) =
+            self.token_less_by_cause.entry(cause)
+        {
+            let remove_entry = match e.get_mut() {
+                CauseIndices::One(a) => *a == idx,
+                CauseIndices::Many(v) => {
+                    if v.last() == Some(&idx) {
+                        v.pop();
+                    } else if let Some(pos) = v.iter().rposition(|&x| x == idx) {
+                        v.remove(pos);
+                    }
+                    if v.is_empty() {
+                        true
+                    } else {
+                        if v.len() == 1 {
+                            let only = v[0];
+                            *e.get_mut() = CauseIndices::One(only);
+                        }
+                        false
+                    }
+                }
+            };
+            if remove_entry {
+                e.remove();
+            }
+        }
+    }
+
     /// Records a token-less selection row (§18.15, WP-3706). No-op when
     /// recording is off or an identical live row is already present.
     pub fn push_token_less(&mut self, mut row: TokenLessSelection) -> bool {
@@ -2320,38 +2418,58 @@ impl WrittenRefs {
             return false;
         }
         let idx = self.token_less.len() as u32;
-        self.token_less_pattern.insert((row.spec, row.loc, row.role, row.index, row.entity));
+        self.inc_token_less_pattern(Self::token_less_key(&row));
+        self.index_token_less_cause(row.cause, idx);
         self.token_less.push(row);
         self.token_less_seen.insert(row, idx);
         true
     }
 
-    /// Replaces the cause of the most recent live token-less row matching
-    /// `old_cause` with `new_cause` (used when `qualify_prvalue` or `cast_to`
-    /// replaces a freshly built `ImplicitCastExpr`).
+    /// Replaces the cause of the most recent live token-less row matching `old`
+    /// with `new` (used when `qualify_prvalue` or `cast_to` replaces a freshly
+    /// built `ImplicitCastExpr`).
     pub fn replace_token_less_cause(&mut self, old: TokenLessCause, new: TokenLessCause) {
-        if !self.on || old == new {
+        self.replace_token_less_cause_since(0, old, new);
+    }
+
+    /// Like [`replace_token_less_cause`](Self::replace_token_less_cause), but
+    /// ignores rows recorded before `min_mark` (for example, before an
+    /// enclosing speculative capture opened).
+    pub fn replace_token_less_cause_since(
+        &mut self,
+        min_mark: u32,
+        old: TokenLessCause,
+        new: TokenLessCause,
+    ) {
+        if !self.on || old == new || old == TokenLessCause::None {
             return;
         }
-        for i in (0..self.token_less.len()).rev() {
-            let r = self.token_less[i];
-            if r.flags & TOKEN_LESS_DEAD != 0 {
-                continue;
-            }
-            if r.cause == old {
-                if self.token_less_seen.get(&r) == Some(&(i as u32)) {
-                    self.token_less_seen.remove(&r);
-                }
-                let mut updated = r;
-                updated.cause = new;
-                if self.token_less_seen.contains_key(&updated) {
-                    self.token_less[i].flags |= TOKEN_LESS_DEAD;
-                } else {
-                    self.token_less[i] = updated;
-                    self.token_less_seen.insert(updated, i as u32);
-                }
-                break;
-            }
+        crate::expr::note_search_steps(1);
+        let Some(idx) = self.token_less_by_cause.get(&old).and_then(|slot| match slot {
+            CauseIndices::One(i) => Some(*i),
+            CauseIndices::Many(v) => v.last().copied(),
+        }) else {
+            return;
+        };
+        if idx < min_mark {
+            return;
+        }
+        let i = idx as usize;
+        let r = self.token_less[i];
+        debug_assert!(r.flags & TOKEN_LESS_DEAD == 0 && r.cause == old);
+        if self.token_less_seen.get(&r) == Some(&idx) {
+            self.token_less_seen.remove(&r);
+        }
+        self.unindex_token_less_cause(old, idx);
+        let mut updated = r;
+        updated.cause = new;
+        if self.token_less_seen.contains_key(&updated) {
+            self.token_less[i].flags |= TOKEN_LESS_DEAD;
+            self.dec_token_less_pattern(Self::token_less_key(&r));
+        } else {
+            self.token_less[i] = updated;
+            self.token_less_seen.insert(updated, idx);
+            self.index_token_less_cause(new, idx);
         }
     }
 
@@ -2366,16 +2484,7 @@ impl WrittenRefs {
         index: u32,
         entity: Option<DeclId>,
     ) -> bool {
-        self.token_less_pattern.contains(&(spec, loc, role, index, entity))
-    }
-
-    fn rebuild_token_less_pattern(&mut self) {
-        self.token_less_pattern.clear();
-        for r in &self.token_less {
-            if r.flags & TOKEN_LESS_DEAD == 0 {
-                self.token_less_pattern.insert((r.spec, r.loc, r.role, r.index, r.entity));
-            }
-        }
+        self.token_less_pattern.contains_key(&(spec, loc, role, index, entity))
     }
 
     /// The distinct specialization keys of live token-less rows recorded
@@ -2383,6 +2492,7 @@ impl WrittenRefs {
     pub fn token_less_keys_since(&self, mark: u32) -> Vec<DeclId> {
         let mut keys = Vec::new();
         for r in self.token_less.iter().skip(mark as usize) {
+            crate::expr::note_search_steps(1);
             if r.flags & TOKEN_LESS_DEAD == 0
                 && let Some(s) = r.spec
                 && !keys.contains(&s)
@@ -2396,19 +2506,17 @@ impl WrittenRefs {
     /// Drops live token-less rows recorded since `mark` whose `spec` satisfies
     /// `drop` (discarded speculative captures, §18.15.1).
     pub fn drop_token_less_matching(&mut self, mark: u32, drop: impl Fn(Option<DeclId>) -> bool) {
-        let mut changed = false;
         for i in mark as usize..self.token_less.len() {
+            crate::expr::note_search_steps(1);
             let r = self.token_less[i];
             if r.flags & TOKEN_LESS_DEAD == 0 && drop(r.spec) {
                 if self.token_less_seen.get(&r) == Some(&(i as u32)) {
                     self.token_less_seen.remove(&r);
                 }
                 self.token_less[i].flags |= TOKEN_LESS_DEAD;
-                changed = true;
+                self.dec_token_less_pattern(Self::token_less_key(&r));
+                self.unindex_token_less_cause(r.cause, i as u32);
             }
-        }
-        if changed {
-            self.rebuild_token_less_pattern();
         }
     }
 
@@ -2421,26 +2529,25 @@ impl WrittenRefs {
     /// Moves live token-less rows recorded since `mark` under specialization
     /// `from` to `to` (default template argument deduction, §18.9.3).
     pub fn rekey_token_less_since(&mut self, mark: u32, from: DeclId, to: DeclId) {
-        let mut changed = false;
         for i in mark as usize..self.token_less.len() {
+            crate::expr::note_search_steps(1);
             let r = self.token_less[i];
             if r.flags & TOKEN_LESS_DEAD == 0 && r.spec == Some(from) {
                 if self.token_less_seen.get(&r) == Some(&(i as u32)) {
                     self.token_less_seen.remove(&r);
                 }
+                self.dec_token_less_pattern(Self::token_less_key(&r));
                 let mut updated = r;
                 updated.spec = Some(to);
                 if self.token_less_seen.contains_key(&updated) {
                     self.token_less[i].flags |= TOKEN_LESS_DEAD;
+                    self.unindex_token_less_cause(r.cause, i as u32);
                 } else {
                     self.token_less[i] = updated;
                     self.token_less_seen.insert(updated, i as u32);
+                    self.inc_token_less_pattern(Self::token_less_key(&updated));
                 }
-                changed = true;
             }
-        }
-        if changed {
-            self.rebuild_token_less_pattern();
         }
     }
 
@@ -2480,13 +2587,26 @@ impl WrittenRefs {
     pub fn token_less_mem(&self) -> (u64, u64) {
         let row = size_of::<TokenLessSelection>() as u64;
         let seen = (size_of::<(TokenLessSelection, u32)>() as u64) * 2;
-        let pat = (size_of::<TokenLessKey>() as u64) * 2;
+        let pat = (size_of::<(TokenLessKey, u32)>() as u64) * 2;
+        let by_cause = (size_of::<(TokenLessCause, CauseIndices)>() as u64) * 2;
+        let (many_live, many_res) =
+            self.token_less_by_cause.values().fold((0u64, 0u64), |(l, r), slot| match slot {
+                CauseIndices::One(_) => (l, r),
+                CauseIndices::Many(v) => (
+                    l + v.len() as u64 * size_of::<u32>() as u64,
+                    r + v.capacity() as u64 * size_of::<u32>() as u64,
+                ),
+            });
         let live = self.token_less.len() as u64 * row
             + self.token_less_seen.len() as u64 * seen
-            + self.token_less_pattern.len() as u64 * pat;
+            + self.token_less_pattern.len() as u64 * pat
+            + self.token_less_by_cause.len() as u64 * by_cause
+            + many_live;
         let reserved = self.token_less.capacity() as u64 * row
             + self.token_less_seen.capacity() as u64 * seen
-            + self.token_less_pattern.capacity() as u64 * pat;
+            + self.token_less_pattern.capacity() as u64 * pat
+            + self.token_less_by_cause.capacity() as u64 * by_cause
+            + many_res;
         (live, reserved)
     }
 
@@ -2504,15 +2624,17 @@ impl WrittenRefs {
         let tl = m.token_less as usize;
         if tl < self.token_less.len() {
             for i in tl..self.token_less.len() {
+                crate::expr::note_search_steps(1);
                 let r = self.token_less[i];
-                if r.flags & TOKEN_LESS_DEAD == 0
-                    && self.token_less_seen.get(&r) == Some(&(i as u32))
-                {
-                    self.token_less_seen.remove(&r);
+                if r.flags & TOKEN_LESS_DEAD == 0 {
+                    if self.token_less_seen.get(&r) == Some(&(i as u32)) {
+                        self.token_less_seen.remove(&r);
+                    }
+                    self.dec_token_less_pattern(Self::token_less_key(&r));
+                    self.unindex_token_less_cause(r.cause, i as u32);
                 }
             }
             self.token_less.truncate(tl);
-            self.rebuild_token_less_pattern();
         }
         let n = m.entries as usize;
         self.truncate_subst(m);
@@ -4009,5 +4131,103 @@ mod tests {
         );
         t.truncate(m);
         assert_eq!(t.token_less_len(), 1);
+    }
+
+    #[test]
+    fn token_less_pattern_refcounts_and_cause_index() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let base = TokenLessSelection {
+            cause: TokenLessCause::Expr(ExprId::new(1)),
+            loc: Loc::from_raw(10),
+            spec: Some(DeclId::new(5)),
+            entity: Some(DeclId::new(2)),
+            found: None,
+            udir: None,
+            adl: None,
+            index: 0,
+            role: TokenLessRole::BuiltinConversion,
+            how: RefLookup::Builtin,
+            flags: 0,
+        };
+        let row2 = TokenLessSelection { cause: TokenLessCause::Expr(ExprId::new(2)), ..base };
+        assert!(t.push_token_less(base));
+        let mark_after_first = t.token_less_mark();
+        assert!(t.push_token_less(row2));
+        // Two live rows share the same pattern key (refcount = 2).
+        assert!(t.has_token_less_key(
+            Some(DeclId::new(5)),
+            Loc::from_raw(10),
+            TokenLessRole::BuiltinConversion,
+            0,
+            Some(DeclId::new(2)),
+        ));
+        // Replacing a cause recorded before `min_mark` is a no-op (capture floor).
+        t.replace_token_less_cause_since(
+            mark_after_first,
+            TokenLessCause::Expr(ExprId::new(1)),
+            TokenLessCause::Expr(ExprId::new(99)),
+        );
+        assert_eq!(t.token_less_for(TokenLessCause::Expr(ExprId::new(1))).count(), 1);
+        assert_eq!(t.token_less_for(TokenLessCause::Expr(ExprId::new(99))).count(), 0);
+        // Replacing row2's cause to collide with row1 marks row2 dead and decrements refcount 2->1.
+        t.replace_token_less_cause_since(
+            mark_after_first,
+            TokenLessCause::Expr(ExprId::new(2)),
+            TokenLessCause::Expr(ExprId::new(1)),
+        );
+        assert_eq!(t.token_less_len(), 1);
+        assert!(t.has_token_less_key(
+            Some(DeclId::new(5)),
+            Loc::from_raw(10),
+            TokenLessRole::BuiltinConversion,
+            0,
+            Some(DeclId::new(2)),
+        ));
+        // Rekeying row1 from spec 5 to spec 6 removes key(5) and adds key(6).
+        t.rekey_token_less_since(0, DeclId::new(5), DeclId::new(6));
+        assert!(!t.has_token_less_key(
+            Some(DeclId::new(5)),
+            Loc::from_raw(10),
+            TokenLessRole::BuiltinConversion,
+            0,
+            Some(DeclId::new(2)),
+        ));
+        assert!(t.has_token_less_key(
+            Some(DeclId::new(6)),
+            Loc::from_raw(10),
+            TokenLessRole::BuiltinConversion,
+            0,
+            Some(DeclId::new(2)),
+        ));
+        // Dropping row1 decrements refcount 1->0 and removes key(6) + cause index.
+        t.drop_token_less_since(0, |d| d == DeclId::new(6));
+        assert_eq!(t.token_less_len(), 0);
+        assert!(!t.has_token_less_key(
+            Some(DeclId::new(6)),
+            Loc::from_raw(10),
+            TokenLessRole::BuiltinConversion,
+            0,
+            Some(DeclId::new(2)),
+        ));
+        // Unrecorded cause lookup is O(1) even with many live rows in the table.
+        for i in 10..210u32 {
+            assert!(t.push_token_less(TokenLessSelection {
+                cause: TokenLessCause::Expr(ExprId::new(i)),
+                loc: Loc::from_raw(i),
+                spec: None,
+                ..base
+            }));
+        }
+        let before = crate::expr::search_steps().unwrap_or(0);
+        for k in 0..50u32 {
+            t.replace_token_less_cause(
+                TokenLessCause::Expr(ExprId::new(9000 + k)),
+                TokenLessCause::Expr(ExprId::new(9500 + k)),
+            );
+        }
+        if let Some(after) = crate::expr::search_steps() {
+            assert_eq!(after - before, 50, "missed replace_token_less_cause must be O(1)");
+        }
     }
 }

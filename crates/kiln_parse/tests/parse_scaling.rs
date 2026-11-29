@@ -219,3 +219,73 @@ fn nested_designated_lists() {
         s
     });
 }
+
+/// Asserts linear scaling with `written_refs` recording enabled (WP-3706).
+#[track_caller]
+fn assert_linear_written_refs(what: &str, n: usize, generate: impl Fn(usize) -> String) {
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let small = cost(what, generate(n), opts.clone());
+    let large = cost(what, generate(4 * n), opts);
+    if kiln_ast::expr::walk_steps().is_some() {
+        let r = ratio(small.steps, large.steps);
+        eprintln!("{what} (written_refs): {} -> {} steps, {r:.2}x", small.steps, large.steps);
+        assert!(
+            r <= MAX_RATIO,
+            "{what} (written_refs): {} steps at N = {n}, {} at 4N: {r:.2}x (limit {MAX_RATIO}x)",
+            small.steps,
+            large.steps
+        );
+    }
+}
+
+/// WP-3706: many `enable_if_t<...> = 0` template deductions and SFINAE
+/// rollbacks with `written_refs` enabled must scale linearly (incremental
+/// `token_less_pattern` refcounts, never rebuilding the full pattern set per
+/// `rekey_token_less_since` or `drop_token_less_matching`).
+#[test]
+fn token_less_deduction_rekey_scaling() {
+    assert_linear_written_refs("token_less deduction rekey", 80, |n| {
+        let mut s = String::from(
+            "template <bool B, class T = int> struct enable_if {};\n\
+             template <class T> struct enable_if<true, T> { using type = T; };\n\
+             template <bool B, class T = int> using enable_if_t = typename enable_if<B, T>::type;\n\
+             template <class T, class = decltype(T{}.x + 1L), enable_if_t<(sizeof(T) == 0), int> = 0>\n\
+             int pick(T) { return 0; }\n\
+             template <class T, class = decltype(T{}.x + 1L), enable_if_t<(sizeof(T) > 0), int> = 0>\n\
+             int pick(T t) { long y = t.x; return int(y); }\n",
+        );
+        for k in 0..n {
+            let _ = writeln!(s, "struct S{k} {{ short x; int pad[{k} + 1]; }};");
+        }
+        s.push_str("int run() {\n  int acc = 0;\n");
+        for k in 0..n {
+            let _ = writeln!(s, "  acc += pick(S{k}{{1, {{}}}});");
+        }
+        s.push_str("  return acc;\n}\n");
+        s
+    });
+}
+
+/// WP-3706: repeated same-kind implicit cast folds (`c + 1L` in a template
+/// instantiated many times) where the non-dependent cast row was dedup-skipped
+/// must scale linearly (`replace_token_less_cause` indexed by cause, O(1)).
+#[test]
+fn token_less_replace_cause_fold_scaling() {
+    assert_linear_written_refs("token_less replace_cause fold", 80, |n| {
+        let mut s = String::from(
+            "template <class T> long fold_it(T x, unsigned char c) {\n\
+               long y = x.v;\n\
+               return (c + 1L) + y;\n\
+             }\n",
+        );
+        for k in 0..n {
+            let _ = writeln!(s, "struct K{k} {{ short v; }};");
+        }
+        s.push_str("long run(unsigned char c) {\n  long acc = 0;\n");
+        for k in 0..n {
+            let _ = writeln!(s, "  acc += fold_it(K{k}{{1}}, c);");
+        }
+        s.push_str("  return acc;\n}\n");
+        s
+    });
+}

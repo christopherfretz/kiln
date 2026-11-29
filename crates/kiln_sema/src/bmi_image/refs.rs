@@ -1264,9 +1264,9 @@ impl Sema<'_, '_> {
             let _ = self.ast.written_refs.push_token_less(TokenLessSelection {
                 cause,
                 loc: loc(l),
-                spec: dec(spec),
-                entity: dec(entity),
-                found: dec(found),
+                spec: dec(spec).map(|d| self.ast.first(d)),
+                entity: dec(entity).map(|d| self.ast.first(d)),
+                found: dec(found).map(|d| self.ast.first(d)),
                 udir: dec(udir),
                 adl,
                 index,

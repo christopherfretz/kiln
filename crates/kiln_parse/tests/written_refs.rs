@@ -2701,3 +2701,44 @@ void f(n::P p) {
     assert_eq!(ast.token_less_naming(found).count(), 1);
     assert_eq!(ast.token_less_naming(latest).count(), 1);
 }
+
+/// WP-3706: instantiating a template member (`W<int>::operator==`) from inside
+/// a defaulted comparison (`S::operator==`) must NOT suppress token-less rows
+/// of the nested template instantiation (instantiation depth > synth depth).
+#[test]
+fn token_less_nested_instantiation_inside_defaulted_comparison() {
+    use kiln_ast::written_refs::TokenLessRole;
+    let src = r"
+template<class T> struct W {
+    T v;
+    constexpr bool operator==(const W& o) const { long x = v; return x == o.v; }
+};
+struct S {
+    W<int> w;
+    bool operator==(const S&) const = default;
+};
+bool f(const S& a, const S& b) { return a == b; }
+";
+    let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    let convs: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::BuiltinConversion)
+        .collect();
+    assert!(
+        !convs.is_empty(),
+        "W<int>::operator=='s int -> long builtin-conversion row must not be suppressed by S's defaulted ==:\n{dump}"
+    );
+    assert!(
+        dump.contains("spec=W<int>::operator==@"),
+        "expected W<int>::operator== specialization on builtin-conversion row:\n{dump}"
+    );
+    let cmps: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::DefaultedCmpMember)
+        .collect();
+    assert_eq!(
+        cmps.len(),
+        1,
+        "S::operator== must still record its defaulted-cmp-member row:\n{dump}"
+    );
+}
