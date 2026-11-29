@@ -14,7 +14,7 @@ use crate::cond::{IfContext, IfEvaluator};
 use crate::include::{EmbedRequest, IncludeKind, IncludeRequest, ResolvedInclude};
 use crate::macros::MacroDef;
 use crate::preprocessor::{Cond, Frame, Marker, Preprocessor};
-use crate::record::{CondKind, CondOutcome, DefSource, IncKind, IncOutcome};
+use crate::record::{CondKind, CondOutcome, DefSource, IncKind, IncOutcome, SkippedIncOperandKind};
 use crate::tok::{PpFlags, PpTok};
 
 /// The directive names the core dispatches on.
@@ -1483,6 +1483,12 @@ impl Preprocessor<'_, '_> {
                     enter
                 }
                 Dir::Elif | Dir::Elifdef | Dir::Elifndef => self.skipped_elif(&name, d, hash),
+                Dir::Include | Dir::IncludeNext | Dir::Import | Dir::Embed
+                    if self.record.is_some() =>
+                {
+                    self.record_skipped_inclusion(d, hash, &name, top);
+                    false
+                }
                 _ => {
                     self.finish_directive();
                     false
@@ -1495,6 +1501,76 @@ impl Preprocessor<'_, '_> {
         self.quiet_lex = old_q;
         let end = self.cur_file_ref().map_or(start, |f| f.base.with_offset(f.lx.offset()));
         self.callbacks.source_range_skipped(Span::new(start, end));
+    }
+
+    /// Records an `#include`, `#include_next`, `#import`, or `#embed` directive
+    /// met inside a skipped conditional group while preprocessing-record
+    /// capture is enabled (spec/pp.md "Preprocessing record", WP-3728). Runs
+    /// with `quiet_lex == true` so malformed operands never diagnose, and never
+    /// expands macros or performs header lookup.
+    fn record_skipped_inclusion(&mut self, d: Dir, hash: Loc, name: &PpTok, top: usize) {
+        if self.dir_eod.is_none()
+            && let Frame::File(f) = &mut self.frames[top]
+            && f.back.is_empty()
+        {
+            f.lx.set_mode(LexMode::HeaderName);
+        }
+        let first = self.lex_raw_from(top);
+        let (operand_kind, operand, written) = match first.kind {
+            TokKind::Eod | TokKind::Eof => {
+                (SkippedIncOperandKind::Malformed, Span::empty(name.tok.span.hi), String::new())
+            }
+            TokKind::HeaderName => {
+                let sp = self.spelling(&first);
+                if sp.len() >= 3 {
+                    (SkippedIncOperandKind::HeaderName, first.span, sp.into_owned())
+                } else {
+                    (SkippedIncOperandKind::Malformed, first.span, String::new())
+                }
+            }
+            TokKind::Identifier(_) => {
+                let lo = first.span.lo;
+                let mut hi = first.span.hi;
+                let mut buf = self.spelling(&first).into_owned();
+                loop {
+                    let t = self.lex_raw_from(top);
+                    if matches!(t.kind, TokKind::Eod | TokKind::Eof) {
+                        break;
+                    }
+                    hi = t.span.hi;
+                    if t.flags.contains(TokFlags::LEADING_SPACE) {
+                        buf.push(' ');
+                    }
+                    buf.push_str(&self.spelling(&t));
+                }
+                (SkippedIncOperandKind::Macro, Span::new(lo, hi), buf)
+            }
+            _ => {
+                let lo = first.span.lo;
+                let mut hi = first.span.hi;
+                loop {
+                    let t = self.lex_raw_from(top);
+                    if matches!(t.kind, TokKind::Eod | TokKind::Eof) {
+                        break;
+                    }
+                    hi = t.span.hi;
+                }
+                (SkippedIncOperandKind::Malformed, Span::new(lo, hi), String::new())
+            }
+        };
+        self.finish_directive();
+        let kind = match d {
+            Dir::IncludeNext => IncKind::IncludeNext,
+            Dir::Import => IncKind::Import,
+            Dir::Embed => IncKind::Embed,
+            _ => IncKind::Include,
+        };
+        let end = self.dir_end;
+        let cond = self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
+        let parent = self.cur_file_ref().map_or(u32::MAX, |f| f.rec_inc);
+        if let Some(r) = self.record.as_deref_mut() {
+            r.push_skipped_inc(kind, hash, end, operand, written, operand_kind, cond, parent);
+        }
     }
 
     /// `#elif*` inside a skipped group; true if its group is entered.
