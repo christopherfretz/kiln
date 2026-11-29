@@ -682,6 +682,7 @@ impl Sema<'_, '_> {
         let _ = spec_head;
         if let Some((ext, template_loc)) = inst {
             let inst_loc = ext.unwrap_or(template_loc);
+            self.record_fn_inst_written_args(m.spec, d, name_loc);
             if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
                 self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, d.qualifier_nns);
                 return Ok(None);
@@ -1211,6 +1212,30 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Appends `(loc, w)` for an explicit instantiation of function template
+    /// specialization `spec` that wrote `<...>`, seeding any earlier explicit
+    /// specialization redeclarations' written arguments in source order on
+    /// first insertion (spec/ast.md §8.3, WP-3766).
+    fn record_fn_inst_written_args(&mut self, spec: DeclId, d: &Declarator, loc: Loc) {
+        let Some(sid) = &d.spec_id else { return };
+        let w = self.ast.types.arg_list(&sid.args);
+        let first = self.ast.first(spec);
+        if !self.ast.templates.has_spec_written_args_extra(first) {
+            let mut prior: Vec<(Loc, ArgListId)> = self
+                .ast
+                .redecls_of(first)
+                .filter_map(|r| {
+                    Some((self.ast.decls.get(r).loc(), self.ast.templates.args_as_written(r)?))
+                })
+                .collect();
+            prior.reverse();
+            for (ploc, pw) in prior {
+                self.ast.templates.push_spec_written_args(first, ploc, pw);
+            }
+        }
+        self.ast.templates.push_spec_written_args(first, loc, w);
+    }
+
     /// `[extern] template R f<args>(params);` for specialization `m.spec`
     /// ([temp.explicit]; §4.5): an explicit instantiation definition
     /// instantiates the definition (now or at the end of the translation
@@ -1616,6 +1641,10 @@ impl Sema<'_, '_> {
         if let Some(sid) = &d.spec_id {
             let w = self.ast.types.arg_list(&sid.args);
             self.ast.templates.set_args_as_written(f, w, false);
+            let first = self.ast.first(f);
+            if self.ast.templates.has_spec_written_args_extra(first) {
+                self.ast.templates.push_spec_written_args(first, name_loc, w);
+            }
         }
         // Its namespace definition is the one it is written in or its
         // qualifier names, not its template's (clang's `DeclContext` of a

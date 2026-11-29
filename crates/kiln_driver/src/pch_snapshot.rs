@@ -194,7 +194,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// token locations of concatenated `StringLiteral`s.
 /// version 203 (WP-3706) `WrittenRefsSection::token_less` for token-less
 /// selections (spec/ast.md §18.15).
-pub(crate) const FORMAT_VERSION: u32 = 203;
+/// version 204 (WP-3766) `TemplateTables::spec_written_args` for
+/// per-declaration written template arguments of explicit specializations and
+/// explicit instantiations.
+pub(crate) const FORMAT_VERSION: u32 = 204;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
