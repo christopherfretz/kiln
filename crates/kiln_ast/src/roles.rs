@@ -1149,6 +1149,7 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("ColdExprData", "splice_args", E, Role::ArgList),
     cold("ColdExprData", "default_arg_rewritten", E, E),
     cold("ColdExprData", "fp_round", E, Role::Record("fp::FpRound")),
+    cold("ColdExprData", "string_token_locs", E, Role::List(&L)),
     cold("Ast", "contract_sites", S, Role::Record("stmt::ContractSite")),
     cold("ColdDeclData", "lexical_ctx", D, D),
     cold("ColdDeclData", "begin_loc", D, L),

@@ -184,7 +184,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 198 (WP-3740) dropped `TemplState::partial_def_loc` and
 /// `TemplState::partial_def_head` now that each partial specialization
 /// redeclaration has its own `DeclId` and `PartialSpecInfo`.
-pub(crate) const FORMAT_VERSION: u32 = 198;
+/// version 199 (WP-3716) `ColdExprData::string_token_locs` for source-order
+/// token locations of concatenated `StringLiteral`s.
+pub(crate) const FORMAT_VERSION: u32 = 199;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

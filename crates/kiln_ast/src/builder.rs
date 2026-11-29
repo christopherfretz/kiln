@@ -1496,6 +1496,20 @@ impl<'a> AstBuilder<'a> {
         let _ = self.ast.exprs.cold.end_loc.insert(e, end);
     }
 
+    /// Records the source-order locations of every string-literal token of a
+    /// concatenated `StringLiteral` (two or more tokens; clang's
+    /// `StringLiteral::getStrTokenLoc`, spec/ast.md §5.3, WP-3716). A
+    /// single-token literal stores nothing in the cold table (its one location
+    /// is the node's own `loc`).
+    pub fn record_string_token_locs(&mut self, e: ExprId, locs: &[Loc]) {
+        if locs.len() < 2 {
+            return;
+        }
+        let raw: Vec<u32> = locs.iter().map(|l| l.to_raw()).collect();
+        let list = self.ast.lists.push_raw(&raw);
+        let _ = self.ast.exprs.cold.string_token_locs.insert(e, list);
+    }
+
     /// `true` / `false` ([lex.bool]).
     pub fn bool_literal(&mut self, ty: QualType, value: bool, loc: Loc) -> ExprId {
         let deps = self.type_deps(ty);

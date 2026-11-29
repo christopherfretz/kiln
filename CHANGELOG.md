@@ -10,6 +10,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Concatenated `StringLiteral` token locations in source order
+  (`Ast::string_token_count`, `Ast::string_token_loc`,
+  `Ast::string_token_locs`, and the corresponding `ExprArena` accessors
+  returning `StringTokenLocs<'_>`, spec/ast.md §5.3, WP-3716; clang's
+  `StringLiteral::getNumConcatenated` / `getStrTokenLoc`): single-token
+  literals add nothing (0 bytes in the cold table; their one location is
+  the node's `loc`), while concatenations of two or more tokens store a
+  `ListId` of raw `Loc` words in `ColdExprData::string_token_locs`,
+  keeping macro locations intact and preserving locations through
+  user-defined literals, unevaluated strings, and template instantiation.
+  Carried by PCH snapshots (`FORMAT_VERSION` 199) and C++20 module
+  declaration images (`IMAGE_VERSION` 111, `COLD_STR_TOKS` bit 19).
 - Public conservative side-effect query
   `kiln_parse::has_side_effects(&Ast, ExprId) -> bool`
   (`kiln_ast::side_effects::has_side_effects`, spec/ast.md §28, WP-3708):

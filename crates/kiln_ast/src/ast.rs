@@ -2002,4 +2002,27 @@ impl Ast {
             _ => None,
         }
     }
+
+    /// Number of concatenated string-literal tokens of `e` (clang's
+    /// `StringLiteral::getNumConcatenated`; spec/ast.md §5.3, WP-3716).
+    /// Returns `1` for a single-token `StringLiteral`, `k >= 2` for a
+    /// concatenation of `k` tokens, and `0` for any non-`StringLiteral`.
+    pub fn string_token_count(&self, e: ExprId) -> u32 {
+        self.exprs.string_token_count(e, &self.lists)
+    }
+
+    /// The `index`-th string-literal token location of `e` (0-based, source
+    /// order; clang's `StringLiteral::getStrTokenLoc(index)`, spec/ast.md
+    /// §5.3, WP-3716). Returns `None` if `e` is not a `StringLiteral` or
+    /// `index >= self.string_token_count(e)`.
+    pub fn string_token_loc(&self, e: ExprId, index: u32) -> Option<kiln_source::Loc> {
+        self.exprs.string_token_loc(e, &self.lists, index)
+    }
+
+    /// Source-order locations of every string-literal token of `e` (clang's
+    /// `getStrTokenLoc(0..getNumConcatenated())`; spec/ast.md §5.3, WP-3716).
+    /// Empty for any non-`StringLiteral`.
+    pub fn string_token_locs(&self, e: ExprId) -> crate::expr::StringTokenLocs<'_> {
+        self.exprs.string_token_locs(e, &self.lists)
+    }
 }
