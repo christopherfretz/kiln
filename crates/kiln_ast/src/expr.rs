@@ -3610,6 +3610,13 @@ impl ExprArena {
         first.0
     }
 
+    /// The last of [`ExprArena::children`], allocating nothing.
+    pub fn last_child(&self, e: ExprId, lists: &IdLists) -> Option<ExprId> {
+        let mut last = LastChild(None);
+        self.children_each(e, lists, &mut last);
+        last.0
+    }
+
     /// A `GenericSelectionExpr`'s children: the controlling expression
     /// (not a type operand), then every association's expression.
     fn generic_children(n: &ExprNode, lists: &IdLists, v: &mut impl Extend<ExprId>) {
@@ -3754,6 +3761,18 @@ impl Extend<ExprId> for FirstChild {
     fn extend<I: IntoIterator<Item = ExprId>>(&mut self, it: I) {
         if self.0.is_none() {
             self.0 = it.into_iter().next();
+        }
+    }
+}
+
+/// The [`Extend`] sink of [`ExprArena::last_child`]: keeps the last
+/// element it is given.
+struct LastChild(Option<ExprId>);
+
+impl Extend<ExprId> for LastChild {
+    fn extend<I: IntoIterator<Item = ExprId>>(&mut self, it: I) {
+        if let Some(last) = it.into_iter().last() {
+            self.0 = Some(last);
         }
     }
 }

@@ -104,3 +104,53 @@ fn inclusion_ranges_and_lexer_agreement() {
     assert_eq!(token_end(&sm, &interner, Loc::INVALID, cxx()), None);
     assert_eq!(token_end(&sm, &interner, Loc::from_raw(u32::MAX), cxx()), None);
 }
+
+/// Calling `token_end` on every token in an N-token file scans O(N) bytes
+/// total (not O(N^2) from phase-2 `next_special` scans to EOF; WP-3770).
+#[test]
+#[allow(clippy::cast_precision_loss, reason = "a ratio of counts")]
+fn token_end_scaling_is_linear() {
+    let measure = |n: usize| -> u64 {
+        let mut src = String::with_capacity(n * 4);
+        for i in 0..n {
+            if i > 0 {
+                src.push_str(" + ");
+            }
+            src.push('x');
+        }
+        let sm = SourceManager::new();
+        let interner = Interner::new();
+        let f = sm.add_virtual("scale.cpp", src).unwrap();
+        let mut locs = Vec::with_capacity(n * 2);
+        let mut lx = Lexer::new(&sm, &interner, f, sm.loc(f, 0), cxx());
+        loop {
+            let t = lx.next();
+            if t.kind == TokKind::Eof {
+                break;
+            }
+            locs.push(t.span.lo);
+        }
+        let before = kiln_lex::lex_scan_bytes().unwrap_or(0);
+        for &lo in &locs {
+            let end = token_end(&sm, &interner, lo, cxx()).expect("token end");
+            assert_eq!(sm.same_entry_distance(lo, end), Some(1));
+        }
+        let after = kiln_lex::lex_scan_bytes().unwrap_or(0);
+        after - before
+    };
+
+    let n = 500;
+    let b1 = measure(n);
+    let b4 = measure(4 * n);
+    if kiln_lex::lex_scan_bytes().is_none() {
+        return; // release builds do not count lex scan bytes
+    }
+    assert!(b1 > 0, "expected lex_scan_bytes to record non-zero scan work");
+    let ratio = b4 as f64 / b1 as f64;
+    println!("token_end: N={n} -> {b1} B; 4N={} -> {b4} B ({ratio:.2}x)", 4 * n);
+    assert!(
+        ratio <= 4.5,
+        "token_end scan bytes not linear: N={n} scanned {b1} B, 4N={} scanned {b4} B (ratio {ratio:.2}x)",
+        4 * n
+    );
+}

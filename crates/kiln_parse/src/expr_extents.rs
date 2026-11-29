@@ -79,21 +79,15 @@ impl<'a> ExprExtents<'a> {
     /// `<kind> TAB <file> TAB <begin> TAB <end>` with byte offsets, `end`
     /// exclusive. A `None` extent has `-` for `end`, and for `begin` the
     /// offset of the node's own location when that is file text (else
-    /// `-`, with `-` for `file`). A `Some` that is not one file range
-    /// (which [`Self::written_extent`] never gives) would print
-    /// `<kind> TAB ! TAB <what> TAB -`.
+    /// `-`, with `-` for `file`). Every printed `Some` is a valid file
+    /// range by construction ([`Self::written_range`]).
     pub fn dump(&self) -> String {
         let mut out = String::new();
         for e in kiln_ast::dump::written_exprs(self.ast) {
             let kind = self.ast.exprs.get(e).kind();
             let _ = write!(out, "{kind:?}\t");
-            if self.written_extent(e).is_some() {
-                match self.written_range(e) {
-                    Some((f, b, x)) => {
-                        let _ = writeln!(out, "{}\t{b}\t{x}", self.sm.file_name(f));
-                    }
-                    None => out.push_str("!\tunmapped\t-\n"),
-                }
+            if let Some((f, b, x)) = self.written_range(e) {
+                let _ = writeln!(out, "{}\t{b}\t{x}", self.sm.file_name(f));
             } else {
                 let loc = self.ast.exprs.get(e).loc();
                 match self.sm.offset_of(loc).filter(|_| loc.is_file()) {

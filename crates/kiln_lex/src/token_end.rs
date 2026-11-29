@@ -58,6 +58,7 @@ pub fn token_end(
     let len = u32::try_from(text.len()).ok()?;
     let mut lx = Lexer::new_in_range(sm, interner, file, pos..len, base, o);
     lx.set_mode(LexMode::Normal);
+    lx.skip_phase2_scan();
     let t = lx.next();
     (t.kind != TokKind::Eof && t.span.lo == loc).then_some(t.span.hi)
 }
