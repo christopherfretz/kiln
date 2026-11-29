@@ -1098,6 +1098,7 @@ pub static ATTR_ROLES: &[AttrRoles] = {
 /// Every cold side map (`ColdMap` field) of the AST.
 pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("OperLookups", "by_expr", E, Role::Side("oper_lookup::OperLookups sets")),
+    cold("OperLookups", "by_stmt", S, Role::Side("oper_lookup::OperLookups sets")),
     cold("AnnotArena", "of_decl", D, Role::List(&Role::Annotation)),
     cold(
         "AnnotArena",
@@ -1149,6 +1150,8 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("ColdExprData", "splice_args", E, Role::ArgList),
     cold("ColdExprData", "default_arg_rewritten", E, E),
     cold("ColdExprData", "fp_round", E, Role::Record("fp::FpRound")),
+    cold("ColdExprData", "fp_env", E, v("environment-dependent FP scope flag")),
+    cold("ColdExprData", "string_token_locs", E, Role::List(&L)),
     cold("Ast", "contract_sites", S, Role::Record("stmt::ContractSite")),
     cold("ColdDeclData", "lexical_ctx", D, D),
     cold("ColdDeclData", "begin_loc", D, L),

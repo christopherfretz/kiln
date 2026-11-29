@@ -14,9 +14,9 @@
 //! (an address space on the parameter, a Swift-ABI parameter's type).
 
 use kiln_ast::types::Nns;
-use kiln_ast::{DeclId, NnsId, QualType};
+use kiln_ast::{ArgListId, DeclId, NnsId, QualType};
 
-use super::{Image, NnsRec, Payload, QRef, Rd, Res, W, Wr, Writer, bad};
+use super::{ArgRec, Image, NnsRec, Payload, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
 use crate::templ::written::{NestedParam, WrittenKey};
 
@@ -197,9 +197,109 @@ impl Writer<'_, '_, '_> {
         self.img.explicit_inst_qualifiers = rows;
         Ok(())
     }
+
+    /// Carries `TemplateTables::spec_written_args` for every carried
+    /// declaration that has an overflow row, excluding explicit class
+    /// template instantiations (which carry their own list in
+    /// `ExplInst::written_args`; spec/ast.md §8.3, spec/modules.md §11.11,
+    /// WP-3766), in ascending record order.
+    pub(super) fn spec_written_args(&mut self) -> W<()> {
+        let mut pairs: Vec<_> = self
+            .s
+            .ast
+            .templates
+            .spec_written_args_extra_iter()
+            .filter(|&(d, list)| !list.is_empty() && !self.is_explicit_class_inst(d))
+            .filter_map(|(d, list)| self.recs.get(&d).map(|&r| (r, list.to_vec())))
+            .collect();
+        pairs.sort_unstable_by_key(|&(r, _)| r);
+        let mut rows = Vec::with_capacity(pairs.len());
+        for (r, list) in pairs {
+            let mut entries = Vec::with_capacity(list.len());
+            for (loc, args) in list {
+                let loc = self.loc(loc)?;
+                let recs = self.written_arg_recs(args)?;
+                entries.push((loc, recs));
+            }
+            rows.push((r, entries));
+        }
+        self.img.spec_written_args = rows;
+        Ok(())
+    }
 }
 
 pub(super) type ExplInstQualRow = (u32, Vec<(u32, Vec<NnsRec>)>);
+pub(super) type SpecWrittenArgsRow = (u32, Vec<(u32, Vec<ArgRec>)>);
+
+pub(super) fn encode_spec_written_args(w: &mut Wr, rows: &[SpecWrittenArgsRow]) {
+    w.len(rows.len());
+    for (r, list) in rows {
+        w.u32(*r);
+        w.len(list.len());
+        for (loc, args) in list {
+            w.u32(*loc);
+            w.args(args);
+        }
+    }
+}
+
+pub(super) fn decode_spec_written_args(r: &mut Rd<'_>) -> Res<Vec<SpecWrittenArgsRow>> {
+    let n = r.count(8)?;
+    let mut v = Vec::with_capacity(n);
+    for _ in 0..n {
+        let rec = r.u32()?;
+        let m = r.count(4)?;
+        let mut list = Vec::with_capacity(m);
+        for _ in 0..m {
+            let loc = r.u32()?;
+            let args = r.args()?;
+            list.push((loc, args));
+        }
+        v.push((rec, list));
+    }
+    Ok(v)
+}
+
+/// The section's template-name locations, for the decoder's offset check.
+pub(super) fn spec_written_args_locs(img: &Image, offs: &mut Vec<u32>) {
+    for (_, list) in &img.spec_written_args {
+        offs.extend(list.iter().map(|(l, _)| *l));
+    }
+}
+
+/// Checks one written template argument record against `img` and `qref_ok`.
+pub(super) fn written_arg_rec_ok(img: &Image, a: &ArgRec, qref_ok: &dyn Fn(QRef) -> bool) -> bool {
+    match *a {
+        ArgRec::Type(q) => qref_ok(q),
+        ArgRec::Value(q, _) => super::spec::value_ty_ok(img, q),
+        ArgRec::Expr(e, _) => img
+            .texprs
+            .get(e as usize)
+            .is_some_and(|b| super::body::validate_section(img, b, 0, qref_ok, true).is_ok()),
+        ArgRec::Template(d, _) => super::tttp::tname_rec(img, d),
+        ArgRec::DepTemplate(t, _) => {
+            qref_ok(QRef { ty: t, quals: 0 }) && super::tttp::dep_tname_ty(img, t)
+        }
+        ArgRec::Pack(_) => false,
+    }
+}
+
+/// Checks each `spec_written_args` entry: ascending distinct declaration
+/// records, non-empty list, each written argument list valid.
+pub(super) fn validate_spec_written_args(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
+    let mut last = None;
+    for (r, list) in &img.spec_written_args {
+        let entries_ok = !list.is_empty()
+            && list
+                .iter()
+                .all(|(_, args)| args.iter().all(|a| written_arg_rec_ok(img, a, qref_ok)));
+        if last.is_some_and(|l| l >= *r) || (*r as usize) >= img.decls.len() || !entries_ok {
+            return bad("bad specialization written arguments row");
+        }
+        last = Some(*r);
+    }
+    Ok(())
+}
 
 pub(super) fn encode_explicit_inst_qualifiers(w: &mut Wr, rows: &[ExplInstQualRow]) {
     w.len(rows.len());
@@ -531,6 +631,47 @@ impl Sema<'_, '_> {
             }
         }
     }
+
+    /// Rebuilds one written template argument list from image [`ArgRec`]s
+    /// (WP-3766).
+    pub(super) fn image_written_arg_list(
+        &mut self,
+        img: &Image,
+        tys: &mut Vec<QualType>,
+        ids: &[DeclId],
+        args: &[ArgRec],
+    ) -> ArgListId {
+        let mut out = Vec::with_capacity(args.len());
+        for a in args {
+            let ta = if let ArgRec::Expr(i, p) = *a {
+                let _ = self.image_record_section(img, tys, ids, i);
+                self.image_expr_arg(i, p)
+            } else {
+                let ty = self.image_ty(img, tys, ids, a.q());
+                self.image_targ(ids, ty, a)
+            };
+            out.push(ta);
+        }
+        self.ast.types.arg_list(&out)
+    }
+
+    /// Enters `img`'s `spec_written_args` rows into
+    /// `TemplateTables::spec_written_args` (WP-3766).
+    pub(super) fn image_spec_written_args(
+        &mut self,
+        img: &Image,
+        tys: &mut Vec<QualType>,
+        ids: &[DeclId],
+        main: &super::Locs,
+    ) {
+        for (rec, list) in &img.spec_written_args {
+            let Some(&d) = ids.get(*rec as usize) else { continue };
+            for (loc, args) in list {
+                let al = self.image_written_arg_list(img, tys, ids, args);
+                self.builder().push_spec_written_args(d, main.get(*loc), al);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -679,6 +820,44 @@ mod tests {
             ("type step out of range", |i| {
                 i.explicit_inst_qualifiers[0].1[0].1 =
                     vec![NnsRec::Ty(QRef { ty: 9999, quals: 0 }, false)];
+            }),
+        ];
+        for (what, mutate) in corrupt {
+            let mut bad = img.clone();
+            mutate(&mut bad);
+            assert!(decode(&encode(&bad)).is_err(), "{what}");
+        }
+    }
+
+    /// spec/ast.md §8.3, spec/modules.md §11.11 (WP-3766):
+    /// `spec_written_args` round-trips; a duplicate record, out-of-range
+    /// record, empty list, out-of-range type argument, or out-of-range
+    /// expression section is rejected.
+    #[test]
+    fn spec_written_args_round_trip() {
+        type Corrupt = (&'static str, fn(&mut Image));
+        let mut img = template_sample();
+        let t = QRef { ty: BUILTINS + 1 + 3, quals: 0 };
+        let f = img
+            .decls
+            .iter()
+            .position(|d| matches!(d.payload, Payload::Function { .. }))
+            .expect("a function record") as u32;
+        img.spec_written_args =
+            vec![(f, vec![(10, vec![ArgRec::Type(t)]), (20, vec![ArgRec::Type(t)])])];
+        assert_eq!(decode(&encode(&img)), Ok(img.clone()));
+        let corrupt: [Corrupt; 5] = [
+            ("duplicate", |i| {
+                let row = i.spec_written_args[0].clone();
+                i.spec_written_args.push(row);
+            }),
+            ("record out of range", |i| i.spec_written_args[0].0 = 9999),
+            ("empty list", |i| i.spec_written_args[0].1.clear()),
+            ("type arg out of range", |i| {
+                i.spec_written_args[0].1[0].1 = vec![ArgRec::Type(QRef { ty: 9999, quals: 0 })];
+            }),
+            ("expr section out of range", |i| {
+                i.spec_written_args[0].1[0].1 = vec![ArgRec::Expr(9999, false)];
             }),
         ];
         for (what, mutate) in corrupt {

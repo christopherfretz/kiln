@@ -8,6 +8,7 @@ use crate::subst_failed::Stash;
 use kiln_ast::decl::{DeclFlags, DeclKind, InitStyle, VarSpec};
 use kiln_ast::expr::{BinaryOp, ExprKind, Radix, StorageDuration, UnaryOp};
 use kiln_ast::names::DeclName;
+use kiln_ast::oper_lookup::OperSetId;
 use kiln_ast::stmt::RangeForData;
 use kiln_ast::types::AutoKeyword;
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType, StmtId};
@@ -50,6 +51,12 @@ pub struct RangeForHead {
     loop_var: DeclId,
     colon: Loc,
     loc: Loc,
+    /// Transient recording info for §18.15 token-less selections.
+    is_array: bool,
+    begin_call: Option<ExprId>,
+    end_call: Option<ExprId>,
+    deref: Option<ExprId>,
+    oper_set: Option<OperSetId>,
 }
 
 /// clang's `BeginEndFunction` (the `%select{begin|end}` argument).
@@ -95,6 +102,9 @@ struct Parts {
     /// clang `BFRK_Build`: the array-parameter and dereference recoveries
     /// apply (not while checking the dereferenced range).
     build: bool,
+    /// Definition-context operator candidates (`!=`, `==`, `++`, `*`) for a
+    /// dependent range-for being instantiated.
+    oper_set: Option<OperSetId>,
 }
 
 impl Sema<'_, '_> {
@@ -248,8 +258,17 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Option<RangeForHead> {
         let depth = self.clang_scope_depth() / 2;
-        let parts =
-            Parts { init, range: loop_var, loop_var, colon, loc, temps, depth, build: true };
+        let parts = Parts {
+            init,
+            range: loop_var,
+            loop_var,
+            colon,
+            loc,
+            temps,
+            depth,
+            build: true,
+            oper_set: None,
+        };
         let name = self.intern(&format!("__range{depth}"));
         self.for_range_from_init(parts, range, name)
     }
@@ -384,11 +403,20 @@ impl Sema<'_, '_> {
 
     /// clang `BuildCXXForRangeStmt` for a statement without `__begin`
     /// and `__end` yet: `parts.range` is the initialized `__range`.
+    fn build_for_range(&mut self, parts: &Parts) -> Option<RangeForHead> {
+        let tl = self.token_less_rollback_mark();
+        let res = self.build_for_range_inner(parts);
+        if res.is_none() {
+            self.rollback_token_less(tl);
+        }
+        res
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "one step per statement of clang's BuildCXXForRangeStmt"
     )]
-    fn build_for_range(&mut self, parts: &Parts) -> Option<RangeForHead> {
+    fn build_for_range_inner(&mut self, parts: &Parts) -> Option<RangeForHead> {
         let range_var = parts.range;
         let loop_var = parts.loop_var;
         let colon = parts.colon;
@@ -403,6 +431,11 @@ impl Sema<'_, '_> {
             loop_var,
             colon,
             loc: parts.loc,
+            is_array: false,
+            begin_call: None,
+            end_call: None,
+            deref: None,
+            oper_set: parts.oper_set,
         };
         if self.is_dependent_type(range_var_ty) {
             // The range is implicitly used as a placeholder; the loop
@@ -461,7 +494,8 @@ impl Sema<'_, '_> {
         let end_sym = self.intern(&format!("__end{}", parts.depth));
         let begin_var = self.implicit_range_var(begin_sym, auto, colon);
         let end_var = self.implicit_range_var(end_sym, auto, colon);
-        let (begin_expr, end_expr) = if self.ast.types.is_array(range_ty) {
+        let is_array = self.ast.types.is_array(range_ty);
+        let (begin_expr, end_expr) = if is_array {
             // [stmt.ranged]/1.1: `__range` and `__range + __bound`.
             let (failed, stash) = self.capturing(|s| {
                 s.finish_range_var(
@@ -542,11 +576,17 @@ impl Sema<'_, '_> {
         let same = self.ast.types.canonical(begin_ty) == self.ast.types.canonical(end_ty);
         head.begin = Some(begin_var);
         head.end = Some(end_var);
+        let oper_set = parts.oper_set;
         // `__begin != __end`, contextually converted to `bool`.
         let (cond, stash) = self.capturing(|s| {
             let b = s.build_decl_ref(begin_var, colon);
             let e = s.build_decl_ref(end_var, colon);
+            let prev = s.oper_override.take();
+            if let Some(id) = oper_set {
+                s.oper_override = Some((crate::overload::oper::OperCands::Set(id), true));
+            }
             let ne = s.act_on_binary(BinaryOp::NE, b, e, colon);
+            s.oper_override = prev;
             if s.is_err_expr(ne) {
                 return None;
             }
@@ -571,7 +611,12 @@ impl Sema<'_, '_> {
         // `++__begin`.
         let (inc, stash) = self.capturing(|s| {
             let b = s.build_decl_ref(begin_var, colon);
+            let prev = s.oper_override.take();
+            if let Some(id) = oper_set {
+                s.oper_override = Some((crate::overload::oper::OperCands::Set(id), true));
+            }
             let inc = s.act_on_unary(UnaryOp::PreInc, b, colon);
+            s.oper_override = prev;
             if s.is_err_expr(inc) { None } else { Some(s.act_on_full_expr(inc)) }
         });
         let Some(inc) = inc else {
@@ -584,7 +629,12 @@ impl Sema<'_, '_> {
         // `*__begin`.
         let (deref, stash) = self.capturing(|s| {
             let b = s.build_decl_ref(begin_var, colon);
+            let prev = s.oper_override.take();
+            if let Some(id) = oper_set {
+                s.oper_override = Some((crate::overload::oper::OperCands::Set(id), true));
+            }
             let d = s.act_on_unary(UnaryOp::Deref, b, colon);
+            s.oper_override = prev;
             (!s.is_err_expr(d)).then_some(d)
         });
         let Some(deref) = deref else {
@@ -594,8 +644,14 @@ impl Sema<'_, '_> {
             return None;
         };
         self.release(stash, Vec::new());
+        head.is_array = is_array;
+        if !is_array {
+            head.begin_call = Some(begin_expr);
+            head.end_call = Some(end_expr);
+        }
         head.cond = Some(cond);
         head.inc = Some(inc);
+        head.deref = Some(deref);
         if !self.ast.decls.get(loop_var).has(DeclFlags::INVALID) {
             let ((), stash) = self.capturing(|s| s.act_on_init(loop_var, Initializer::Expr(deref)));
             let bad = self.ast.decls.get(loop_var).has(DeclFlags::INVALID)
@@ -713,11 +769,13 @@ impl Sema<'_, '_> {
                 return true;
             }
         }
+        let tl = self.token_less_rollback_mark();
         let ((b, e), _) = self.capturing(|s| {
             let b = s.begin_end_call(Bef::Begin, false, range, colon).0;
             let e = s.begin_end_call(Bef::End, false, range, colon).0;
             (b, e)
         });
+        self.rollback_token_less(tl);
         matches!((b, e), (Status::Success, Status::Success))
     }
 
@@ -988,6 +1046,7 @@ impl Sema<'_, '_> {
         range_loc: Loc,
     ) -> Option<RangeForHead> {
         let range_ty = self.ety(range_init);
+        let tl = self.token_less_rollback_mark();
         let (head, stash) = self.capturing(|s| {
             let adjusted = s.act_on_unary(UnaryOp::Deref, range_init, range_loc);
             if s.is_err_expr(adjusted) {
@@ -1002,10 +1061,14 @@ impl Sema<'_, '_> {
                 temps: Vec::new(),
                 depth: parts.depth,
                 build: false,
+                oper_set: parts.oper_set,
             };
             s.for_range_from_init_unchecked(retry, adjusted)
         });
-        let head = head?;
+        let Some(head) = head else {
+            self.rollback_token_less(tl);
+            return None;
+        };
         let msg =
             self.diag(DiagId::sema_for_range_dereference, range_loc).arg(self.ty_arg(range_ty));
         self.emit(msg);
@@ -1052,7 +1115,24 @@ impl Sema<'_, '_> {
             body,
             colon: head.colon,
         };
-        self.builder().cxx_for_range_stmt(data, head.loc)
+        let stmt = self.builder().cxx_for_range_stmt(data, head.loc);
+        if head.begin.is_none() {
+            self.note_dependent_range_for_opers(stmt, head.oper_set);
+        } else if self.records_written_refs() {
+            self.note_token_less_range_for(
+                stmt,
+                head.loc,
+                head.colon,
+                head.is_array,
+                head.begin_call,
+                head.end_call,
+                head.cond,
+                head.inc,
+                head.deref,
+                head.oper_set,
+            );
+        }
+        stmt
     }
 
     /// Instantiates a range-based `for` ([temp.inst]; clang
@@ -1071,9 +1151,19 @@ impl Sema<'_, '_> {
         colon: Loc,
         loc: Loc,
         depth: usize,
+        oper_set: Option<OperSetId>,
     ) -> Option<RangeForHead> {
-        let parts =
-            Parts { init, range: loop_var, loop_var, colon, loc, temps, depth, build: true };
+        let parts = Parts {
+            init,
+            range: loop_var,
+            loop_var,
+            colon,
+            loc,
+            temps,
+            depth,
+            build: true,
+            oper_set,
+        };
         self.for_range_from_init(parts, range, range_name)
     }
 

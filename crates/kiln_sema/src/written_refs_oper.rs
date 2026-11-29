@@ -373,7 +373,7 @@ impl Sema<'_, '_> {
 
     /// `f` with what lookup found when it differs: the template of an
     /// allocation function template's specialization.
-    fn written_fn_found(&self, f: DeclId) -> (DeclId, Option<DeclId>) {
+    pub(crate) fn written_fn_found(&self, f: DeclId) -> (DeclId, Option<DeclId>) {
         (f, self.ast.spec_info(f).map(|(_, i)| i.template).filter(|&t| t != f))
     }
 
@@ -408,7 +408,7 @@ impl Sema<'_, '_> {
     /// pointer to member): overload resolution may run on it
     /// ([over.match.oper]/1).
     fn written_could_overload(&self, o: ExprId) -> bool {
-        self.overloadable_operand(o) || self.is_dependent_overloadable(self.ety(o))
+        self.could_overload_operand(o)
     }
 
     /// Whether the type-dependent operator expression `x` built from
@@ -935,7 +935,7 @@ impl Sema<'_, '_> {
     /// Peels implicit conversions (including a user-defined conversion
     /// call `c.operator T()`) off an operator operand so ADL sees the
     /// pre-conversion class or enumeration expression.
-    fn written_oper_unconverted(&self, mut e: ExprId) -> ExprId {
+    pub(crate) fn written_oper_unconverted(&self, mut e: ExprId) -> ExprId {
         let ex = &self.ast.exprs;
         for _ in 0..32 {
             match ex.get(e).kind() {
@@ -965,7 +965,7 @@ impl Sema<'_, '_> {
 
     /// The arguments of `CXXOperatorCallExpr` `c` with implicit conversions
     /// peeled, for re-running ADL at the recording site.
-    fn written_call_unconverted_args(&self, c: ExprId) -> Vec<ExprId> {
+    pub(crate) fn written_call_unconverted_args(&self, c: ExprId) -> Vec<ExprId> {
         self.ast
             .lists
             .iter::<ExprId>(self.ast.exprs.call_args(c))
@@ -995,7 +995,7 @@ impl Sema<'_, '_> {
     /// The function a resolved callee `callee` names and what lookup
     /// found when it differs (the using-shadow, or the template of a
     /// specialization); `None` for an unresolved or dependent callee.
-    fn written_callee(&self, callee: ExprId) -> Option<(DeclId, Option<DeclId>)> {
+    pub(crate) fn written_callee(&self, callee: ExprId) -> Option<(DeclId, Option<DeclId>)> {
         let c = self.written_oper_peel(callee);
         if !matches!(self.ast.exprs.get(c).kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
             return None;
@@ -1264,7 +1264,7 @@ impl Sema<'_, '_> {
     /// overloaded comparison of a `<=>` result with zero if any, whether
     /// the first is the reversed synthesized candidate, and the written
     /// operands of `x` (unconverted, for ADL).
-    fn written_rewritten_calls(
+    pub(crate) fn written_rewritten_calls(
         &self,
         x: ExprId,
         at: Loc,

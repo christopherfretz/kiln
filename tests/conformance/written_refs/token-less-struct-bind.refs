@@ -1,0 +1,106 @@
+10:11-10:17  type  'size_t' -> std::size_t@8:7 in=std::tuple_element@10:37
+17:13-17:16  nns  'std' -> std@7:11 in=n::PMem::get@17:33
+17:18-17:24  type  'size_t' -> std::size_t@8:7 q=17:13 in=n::PMem::get@17:33
+18:19-18:20  expr  'I' -> I@17:25 in=n::PMem::get@17:33
+18:34-18:35  expr  'a' -> n::PMem::a@15:7 in=n::PMem::get@17:33
+19:17-19:18  expr  'b' -> n::PMem::b@16:10 in=n::PMem::get@17:33
+26:11-26:14  nns  'std' -> std@7:11 in=n::get@26:31
+26:16-26:22  type  'size_t' -> std::size_t@8:7 q=26:11 in=n::get@26:31
+26:41-26:45  type  'PAdl' -> n::PAdl@22:8 in=p@26:47
+27:17-27:18  expr  'I' -> I@26:23 in=n::get@26:31
+27:32-27:33  expr  'p' -> p@26:47 in=n::get@26:31
+27:34-27:35  member  'a' -> n::PAdl::a@23:7 in=n::get@26:31
+28:15-28:16  expr  'p' -> p@26:47 in=n::get@26:31
+28:17-28:18  member  'b' -> n::PAdl::b@24:10 in=n::get@26:31
+37:31-37:32  nns  'n' -> n@13:11 in=std::tuple_size@37:20
+37:34-37:38  type  'PMem' -> n::PMem@14:8 q=37:31 in=std::tuple_size@37:20
+37:20-37:30  spec-target  'tuple_size' -> std::tuple_size@9:27 in=std::tuple_size@37:20
+37:59-37:65  type  'size_t' -> std::size_t@8:7 in=std::tuple_size<n::PMem>::value@37:66
+38:37-38:38  nns  'n' -> n@13:11 in=std::tuple_element@38:20
+38:40-38:44  type  'PMem' -> n::PMem@14:8 q=38:37 in=std::tuple_element@38:20
+38:20-38:33  spec-target  'tuple_element' -> std::tuple_element@10:37 in=std::tuple_element@38:20
+39:37-39:38  nns  'n' -> n@13:11 in=std::tuple_element@39:20
+39:40-39:44  type  'PMem' -> n::PMem@14:8 q=39:37 in=std::tuple_element@39:20
+39:20-39:33  spec-target  'tuple_element' -> std::tuple_element@10:37 in=std::tuple_element@39:20
+40:31-40:32  nns  'n' -> n@13:11 in=std::tuple_size@40:20
+40:34-40:38  type  'PAdl' -> n::PAdl@22:8 q=40:31 in=std::tuple_size@40:20
+40:20-40:30  spec-target  'tuple_size' -> std::tuple_size@9:27 in=std::tuple_size@40:20
+40:59-40:65  type  'size_t' -> std::size_t@8:7 in=std::tuple_size<n::PAdl>::value@40:66
+41:37-41:38  nns  'n' -> n@13:11 in=std::tuple_element@41:20
+41:40-41:44  type  'PAdl' -> n::PAdl@22:8 q=41:37 in=std::tuple_element@41:20
+41:20-41:33  spec-target  'tuple_element' -> std::tuple_element@10:37 in=std::tuple_element@41:20
+42:37-42:38  nns  'n' -> n@13:11 in=std::tuple_element@42:20
+42:40-42:44  type  'PAdl' -> n::PAdl@22:8 q=42:37 in=std::tuple_element@42:20
+42:20-42:33  spec-target  'tuple_element' -> std::tuple_element@10:37 in=std::tuple_element@42:20
+45:14-45:15  nns  'n' -> n@13:11 in=pm@45:22
+45:17-45:21  type  'PMem' -> n::PMem@14:8 q=45:14 in=pm@45:22
+45:26-45:27  nns  'n' -> n@13:11 in=pa@45:34
+45:29-45:33  type  'PAdl' -> n::PAdl@22:8 q=45:26 in=pa@45:34
+45:38-45:39  nns  'n' -> n@13:11 in=ag@45:45
+45:41-45:44  type  'Agg' -> n::Agg@30:8 q=45:38 in=ag@45:45
+46:19-46:21  expr  'pm' -> pm@45:22 in=(anonymous)@46:8
+47:19-47:21  expr  'pa' -> pa@45:34 in=(anonymous)@47:8
+49:19-49:22  expr  'arr' -> arr@48:7 in=(anonymous)@49:8
+50:19-50:21  expr  'ag' -> ag@45:45 in=(anonymous)@50:8
+51:9-51:11  expr  'm0' -> m0@46:9 in=non_dep@45:6
+51:19-51:21  expr  'm1' -> m1@46:13 in=non_dep@45:6
+51:29-51:31  expr  'a0' -> a0@47:9 in=non_dep@45:6
+51:39-51:41  expr  'a1' -> a1@47:13 in=non_dep@45:6
+51:49-51:51  expr  'r0' -> r0@49:9 in=non_dep@45:6
+51:59-51:61  expr  'r1' -> r1@49:13 in=non_dep@45:6
+51:69-51:71  expr  'g0' -> g0@50:9 in=non_dep@45:6
+51:79-51:81  expr  'g1' -> g1@50:13 in=non_dep@45:6
+54:34-54:35  type  'T' -> T@54:17 in=t@54:37
+55:17-55:18  expr  't' -> t@54:37 in=(anonymous)@55:8
+56:9-56:10  expr  'x' -> x@55:9 in=dep_bind@54:25
+56:18-56:19  expr  'y' -> y@55:12 in=dep_bind@54:25
+59:14-59:15  nns  'n' -> n@13:11 in=pm@59:22
+59:17-59:21  type  'PMem' -> n::PMem@14:8 q=59:14 in=pm@59:22
+59:26-59:27  nns  'n' -> n@13:11 in=pa@59:34
+59:29-59:33  type  'PAdl' -> n::PAdl@22:8 q=59:26 in=pa@59:34
+59:38-59:39  nns  'n' -> n@13:11 in=ag@59:45
+59:41-59:44  type  'Agg' -> n::Agg@30:8 q=59:38 in=ag@59:45
+61:3-61:11  expr  'dep_bind' -> dep_bind<n::PMem>@54:25 found=dep_bind@54:25 in=use_dep@59:6 adl-ns=n@13:11 adl-cls=n::PMem@14:8
+61:12-61:14  expr  'pm' -> pm@59:22 in=use_dep@59:6
+62:3-62:11  expr  'dep_bind' -> dep_bind<n::PAdl>@54:25 found=dep_bind@54:25 in=use_dep@59:6 adl-ns=n@13:11 adl-cls=n::PAdl@22:8
+62:12-62:14  expr  'pa' -> pa@59:34 in=use_dep@59:6
+63:3-63:11  expr  'dep_bind' -> dep_bind<n::Agg>@54:25 found=dep_bind@54:25 in=use_dep@59:6 adl-ns=n@13:11 adl-cls=n::Agg@30:8
+63:12-63:14  expr  'ag' -> ag@59:45 in=use_dep@59:6
+64:3-64:11  expr  'dep_bind' -> dep_bind<int[2]>@54:25 found=dep_bind@54:25 in=use_dep@59:6 adl-ns=
+64:12-64:15  expr  'arr' -> arr@60:7 in=use_dep@59:6
+token-less  18:24  builtin-conversion -> (builtin) how=builtin
+token-less  27:22  builtin-conversion -> (builtin) how=builtin
+token-less  37:74  builtin-conversion -> (builtin) how=builtin
+token-less  38:34  builtin-conversion -> (builtin) how=builtin
+token-less  39:34  builtin-conversion -> (builtin) how=builtin
+token-less  40:74  builtin-conversion -> (builtin) how=builtin
+token-less  41:34  builtin-conversion -> (builtin) how=builtin
+token-less  42:34  builtin-conversion -> (builtin) how=builtin
+token-less  46:8  tuple-size -> std::tuple_size<PMem>@37:20 found=std::tuple_size@9:27 how=qualified
+token-less  46:8  tuple-element[0] -> std::tuple_element<0, PMem>@38:20 found=std::tuple_element@10:37 how=qualified
+token-less  46:8  tuple-element[1] -> std::tuple_element<1, PMem>@39:20 found=std::tuple_element@10:37 how=qualified
+token-less  46:8  get[0] -> n::PMem::get<0UL>@17:33 found=n::PMem::get@17:33 how=member
+token-less  46:8  get[1] -> n::PMem::get<1UL>@17:33 found=n::PMem::get@17:33 how=member
+token-less  47:8  tuple-size -> std::tuple_size<PAdl>@40:20 found=std::tuple_size@9:27 how=qualified
+token-less  47:8  tuple-element[0] -> std::tuple_element<0, PAdl>@41:20 found=std::tuple_element@10:37 how=qualified
+token-less  47:8  tuple-element[1] -> std::tuple_element<1, PAdl>@42:20 found=std::tuple_element@10:37 how=qualified
+token-less  47:8  get[0] -> n::get<0UL>@26:31 found=n::get@26:31 how=adl adl-ns=n@13:11 adl-cls=n::PAdl@22:8
+token-less  47:8  get[1] -> n::get<1UL>@26:31 found=n::get@26:31 how=adl adl-ns=n@13:11 adl-cls=n::PAdl@22:8
+token-less  49:8  get[0] -> (builtin) how=builtin
+token-less  49:8  get[1] -> (builtin) how=builtin
+token-less  50:8  get[0] -> (builtin) how=builtin
+token-less  50:8  get[1] -> (builtin) how=builtin
+token-less  55:8  tuple-size -> std::tuple_size<n::PAdl>@40:20 found=std::tuple_size@9:27 spec=dep_bind<n::PAdl>@54:25 how=qualified
+token-less  55:8  tuple-size -> std::tuple_size<n::PMem>@37:20 found=std::tuple_size@9:27 spec=dep_bind<n::PMem>@54:25 how=qualified
+token-less  55:8  tuple-element[0] -> std::tuple_element<0, n::PAdl>@41:20 found=std::tuple_element@10:37 spec=dep_bind<n::PAdl>@54:25 how=qualified
+token-less  55:8  tuple-element[0] -> std::tuple_element<0, n::PMem>@38:20 found=std::tuple_element@10:37 spec=dep_bind<n::PMem>@54:25 how=qualified
+token-less  55:8  tuple-element[1] -> std::tuple_element<1, n::PAdl>@42:20 found=std::tuple_element@10:37 spec=dep_bind<n::PAdl>@54:25 how=qualified
+token-less  55:8  tuple-element[1] -> std::tuple_element<1, n::PMem>@39:20 found=std::tuple_element@10:37 spec=dep_bind<n::PMem>@54:25 how=qualified
+token-less  55:8  get[0] -> (builtin) spec=dep_bind<int[2]>@54:25 how=builtin
+token-less  55:8  get[0] -> (builtin) spec=dep_bind<n::Agg>@54:25 how=builtin
+token-less  55:8  get[0] -> n::get<0UL>@26:31 found=n::get@26:31 spec=dep_bind<n::PAdl>@54:25 how=adl adl-ns=n@13:11 adl-cls=n::PAdl@22:8
+token-less  55:8  get[0] -> n::PMem::get<0UL>@17:33 found=n::PMem::get@17:33 spec=dep_bind<n::PMem>@54:25 how=member
+token-less  55:8  get[1] -> (builtin) spec=dep_bind<int[2]>@54:25 how=builtin
+token-less  55:8  get[1] -> (builtin) spec=dep_bind<n::Agg>@54:25 how=builtin
+token-less  55:8  get[1] -> n::get<1UL>@26:31 found=n::get@26:31 spec=dep_bind<n::PAdl>@54:25 how=adl adl-ns=n@13:11 adl-cls=n::PAdl@22:8
+token-less  55:8  get[1] -> n::PMem::get<1UL>@17:33 found=n::PMem::get@17:33 spec=dep_bind<n::PMem>@54:25 how=member

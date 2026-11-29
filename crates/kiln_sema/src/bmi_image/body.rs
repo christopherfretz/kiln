@@ -140,6 +140,17 @@ pub(super) struct StmtRec {
     pub(super) words: Vec<u32>,
 }
 
+/// Definition-context operator lookup set of a dependent statement
+/// (`CXXForRangeStmt`, `OperLookups::by_stmt`, WP-3706): statement index in
+/// `Bodies::stmts`, candidate declarations, and found declarations (same
+/// length; both `Dc::Lookup`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct StmtOperRec {
+    pub(super) stmt: u32,
+    pub(super) decls: Vec<u32>,
+    pub(super) found: Vec<u32>,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(super) struct Bodies {
     pub(super) consts: Vec<ConstRec>,
@@ -151,6 +162,9 @@ pub(super) struct Bodies {
     /// record's `aux` is 0 for none, `i` for entry `i - 1` (WP-1923,
     /// [`super::fpstate`]).
     pub(super) fp: Vec<kiln_ast::fp::FpOverride>,
+    /// Definition-context operator lookup sets of dependent `CXXForRangeStmt`
+    /// records (`OperLookups::by_stmt`, WP-3706), in ascending `stmt` order.
+    pub(super) stmt_opers: Vec<StmtOperRec>,
 }
 
 /// Cold annotations carried: `end_loc`, `cast_written`, `trait_rhs_loc`,
@@ -211,12 +225,24 @@ const COLD_DESIG: u32 = 32768;
 /// expression (the templates' `oper_lookups`, WP-2021;
 /// [temp.dep.candidate]/1): the functions and what lookup found for each,
 /// two [`F::DL`]s of [`Dc::Lookup`] of one length, only on
-/// `UnaryOperator`, `BinaryOperator`, `CompoundAssignOperator` and
-/// `CXXFoldExpr` (the fold's operator, WP-2625). An
-/// empty set (a lookup that found nothing) is carried too: the importer's
-/// instantiation then has argument-dependent lookup only, where a missing
-/// one would look the operator up again.
+/// `UnaryOperator`, `BinaryOperator`, `CompoundAssignOperator`,
+/// `CXXFoldExpr` (the fold's operator, WP-2625), and `DependentCoawaitExpr`
+/// (WP-3706). An empty set (a lookup that found nothing) is carried too: the
+/// importer's instantiation then has argument-dependent lookup only, where a
+/// missing one would look the operator up again.
 const COLD_OPER: u32 = 65536;
+
+/// Expression kinds permitted to carry [`COLD_OPER`].
+fn cold_oper_ok(k: ExprKind) -> bool {
+    matches!(
+        k,
+        ExprKind::UnaryOperator
+            | ExprKind::BinaryOperator
+            | ExprKind::CompoundAssignOperator
+            | ExprKind::CXXFoldExpr
+            | ExprKind::DependentCoawaitExpr
+    )
+}
 /// What lookup found for each declaration of an unresolved name (the
 /// templates' `unresolved_found`, WP-3400; spec/ast.md §8.8): the
 /// using-shadows, an [`F::DL`] of [`Dc::Lookup`] as long as the name's,
@@ -227,6 +253,10 @@ const COLD_SHADOWS: u32 = 131_072;
 /// was substituted from (the templates' `pack_index_written`, WP-3582;
 /// spec/sema-templates.md §7.4): an [`F::E`], on any kind.
 const COLD_PACK_INDEX: u32 = 262_144;
+/// Source-order token locations of a concatenated `StringLiteral` (two or more
+/// tokens; `ColdExprData::string_token_locs`, WP-3716; spec/ast.md §5.3): an
+/// [`F::LocL`], only on `StringLiteral`.
+const COLD_STR_TOKS: u32 = 524_288;
 
 // ---------------------------------------------------------------------------
 // The schema
@@ -293,11 +323,12 @@ pub(super) enum F {
     Loc,
     /// A [`QRef`] (two words).
     Qt,
-    /// Counted lists of expressions, statements, declarations, types.
+    /// Counted lists of expressions, statements, declarations, types, locations.
     EL,
     SL,
     DL(Dc),
     QL,
+    LocL,
     /// A cast's base path: 0 none, else 1 + the number of steps, then
     /// each step's (class record, base position) pair.
     Path,
@@ -793,6 +824,7 @@ fn layout(shape: [Slot; 2], cold: u32) -> Vec<F> {
         (COLD_OPER, F::DL(Dc::Lookup)),
         (COLD_SHADOWS, F::DL(Dc::Lookup)),
         (COLD_PACK_INDEX, F::E),
+        (COLD_STR_TOKS, F::LocL),
     ] {
         if cold & bit != 0 {
             v.push(f);
@@ -809,7 +841,7 @@ fn tokens<'w>(fields: &[F], words: &'w [u32]) -> Option<Vec<(F, &'w [u32])>> {
     for &f in fields {
         let n = match f {
             F::Qt => 2,
-            F::EL | F::SL | F::DL(_) => 1 + *words.get(p)? as usize,
+            F::EL | F::SL | F::DL(_) | F::LocL => 1 + *words.get(p)? as usize,
             F::QL | F::AL | F::Desig => 1 + 2 * (*words.get(p)? as usize),
             F::Gen | F::GenT => {
                 (*words.get(p)? as usize).checked_mul(4)?.checked_add(1 + gen_ctrl_words(f))?
@@ -938,6 +970,12 @@ pub(super) fn encode_bodies(w: &mut Wr, b: &Bodies) {
     for o in &b.fp {
         super::fpstate::encode_fp(w, o);
     }
+    w.len(b.stmt_opers.len());
+    for o in &b.stmt_opers {
+        w.u32(o.stmt);
+        words(w, &o.decls);
+        words(w, &o.found);
+    }
 }
 
 fn decode_arena<T>(r: &mut Rd<'_>, min: usize, one: impl Fn(&mut Rd<'_>) -> Res<T>) -> Res<Vec<T>> {
@@ -1044,6 +1082,15 @@ pub(super) fn decode_bodies(r: &mut Rd<'_>) -> Res<Bodies> {
     b.fp.reserve(nf);
     for _ in 0..nf {
         b.fp.push(super::fpstate::decode_fp(r)?);
+    }
+    let nso = r.count(12)?;
+    b.stmt_opers.reserve(nso);
+    for _ in 0..nso {
+        b.stmt_opers.push(StmtOperRec {
+            stmt: r.u32()?,
+            decls: decode_words(r)?,
+            found: decode_words(r)?,
+        });
     }
     Ok(b)
 }
@@ -1446,7 +1493,7 @@ pub(super) fn validate_section(
     texpr: bool,
 ) -> Res<()> {
     let (ne, ns) = (b.exprs.len(), b.stmts.len());
-    if texpr && (ne == 0 || ns != 0) {
+    if texpr && (ne == 0 || ns != 0 || !b.stmt_opers.is_empty()) {
         return bad("bad expression section");
     }
     // Since WP-1343 a section may name a function or requires-expression
@@ -1482,6 +1529,7 @@ pub(super) fn validate_section(
             F::EL => w[1..].iter().all(|&x| (x as usize) < e_lim),
             F::SL => w[1..].iter().all(|&x| (x as usize) < s_lim),
             F::DL(dc) => w[1..].iter().all(|&x| dok(x, dc)),
+            F::LocL => w[0] >= 2,
             F::QL => {
                 w[1..].chunks(2).all(|q| q[1] <= 7 && qref_ok(QRef { ty: q[0], quals: q[1] as u8 }))
             }
@@ -1599,6 +1647,21 @@ pub(super) fn validate_section(
         }
         hi[i] = h;
     }
+    let mut prev_stmt: Option<u32> = None;
+    for o in &b.stmt_opers {
+        let Some(s) = b.stmts.get(o.stmt as usize) else {
+            return bad("bad statement operator lookup");
+        };
+        if STMT_KINDS.get(usize::from(s.kind)) != Some(&StmtKind::CXXForRangeStmt)
+            || prev_stmt.is_some_and(|p| o.stmt <= p)
+            || o.decls.len() != o.found.len()
+            || !o.decls.iter().all(|&w| dok(w, Dc::Lookup))
+            || !o.found.iter().all(|&w| dok(w, Dc::Lookup))
+        {
+            return bad("bad statement operator lookup");
+        }
+        prev_stmt = Some(o.stmt);
+    }
     for (i, e) in b.exprs.iter().enumerate() {
         let Some(&k) = EXPR_KINDS.get(usize::from(e.kind)) else {
             return bad("unknown expression kind");
@@ -1622,14 +1685,8 @@ pub(super) fn validate_section(
             || (e.cold & COLD_MEMBER != 0 && k != ExprKind::MemberExpr)
             || (e.cold & COLD_ARRAY != 0 && k != ExprKind::ArrayTypeTraitExpr)
             || (e.cold & COLD_PACK != 0 && k != ExprKind::IntegerLiteral)
-            || (e.cold & COLD_OPER != 0
-                && !matches!(
-                    k,
-                    ExprKind::UnaryOperator
-                        | ExprKind::BinaryOperator
-                        | ExprKind::CompoundAssignOperator
-                        | ExprKind::CXXFoldExpr
-                ))
+            || (e.cold & COLD_STR_TOKS != 0 && k != ExprKind::StringLiteral)
+            || (e.cold & COLD_OPER != 0 && !cold_oper_ok(k))
             || e.deps & !ExprDeps::TYPE_VALUE_INST.with(ExprDeps::UNEXPANDED_PACK).bits() != 0
         {
             return bad("bad expression bits");
@@ -1770,6 +1827,7 @@ pub(super) fn section_locs(b: &Bodies, out: &mut Vec<u32>) {
         for (f, w) in tokens(&rec_layout(e.kind, e.bits, e.cold), &e.words).unwrap_or_default() {
             match f {
                 F::Loc => out.push(w[0]),
+                F::LocL => out.extend_from_slice(&w[1..]),
                 F::Desig => out.extend(w[1..].chunks(2).map(|d| d[1])),
                 F::Gen | F::GenT => {
                     out.push(w[gen_ctrl_words(f)]);
@@ -1873,6 +1931,7 @@ pub(super) enum Fv {
     EL(ListId),
     SL(ListId),
     DL(ListId, Dc),
+    LocL(ListId),
     /// What unresolved name `e` found (sema's `ule_found`, WP-1342),
     /// written as an [`F::DL`] of [`Dc::Lookup`].
     Found(ExprId),
@@ -1934,8 +1993,8 @@ impl Writer<'_, '_, '_> {
         Ok(match f {
             F::Raw => Fv::Raw(raw),
             F::Bool if raw <= 1 => Fv::Raw(raw),
-            // `F::Desig` is only a cold annotation, never a slot.
-            F::Bool | F::Desig => return Err(BAD),
+            // `F::Desig` and `F::LocL` are only cold annotations, never slots.
+            F::Bool | F::Desig | F::LocL => return Err(BAD),
             F::E => Fv::E(Some(ExprId::from_raw(raw).ok_or(BAD)?)),
             F::OE => Fv::E(ExprId::from_raw(raw)),
             F::S => Fv::S(Some(StmtId::from_raw(raw).ok_or(BAD)?)),
@@ -2065,29 +2124,23 @@ impl Writer<'_, '_, '_> {
     /// The cold annotations of expression `e` (its mask; the fields go
     /// to `v`, in mask order).
     fn cold_fields(&self, e: ExprId, v: &mut Vec<Fv>) -> u32 {
+        fn push_loc(cold: &mut u32, v: &mut Vec<Fv>, bit: u32, loc: Option<&Loc>) {
+            if let Some(&l) = loc {
+                *cold |= bit;
+                v.push(Fv::Loc(l));
+            }
+        }
         let ast = &self.s.ast;
         let (c, t) = (&ast.exprs.cold, &ast.templates);
         let mut cold = 0u32;
-        if let Some(&l) = c.end_loc.get(e) {
-            cold |= COLD_END;
-            v.push(Fv::Loc(l));
-        }
+        push_loc(&mut cold, v, COLD_END, c.end_loc.get(e));
         if let Some(&q) = c.cast_written.get(e) {
             cold |= COLD_WRITTEN;
             v.push(Fv::Qt(q));
         }
-        if let Some(&l) = c.trait_rhs_loc.get(e) {
-            cold |= COLD_RHS;
-            v.push(Fv::Loc(l));
-        }
-        if let Some(&l) = t.expr_begin.get(e) {
-            cold |= COLD_BEGIN;
-            v.push(Fv::Loc(l));
-        }
-        if let Some(&l) = t.member_op_loc.get(e) {
-            cold |= COLD_OP;
-            v.push(Fv::Loc(l));
-        }
+        push_loc(&mut cold, v, COLD_RHS, c.trait_rhs_loc.get(e));
+        push_loc(&mut cold, v, COLD_BEGIN, t.expr_begin.get(e));
+        push_loc(&mut cold, v, COLD_OP, t.member_op_loc.get(e));
         // The written form of a pattern's semantic list (WP-1350) shares
         // the slot: a list is never a default argument use.
         if let Some(r) = ast.exprs.default_arg_rewritten(e).or_else(|| ast.exprs.syntactic_list(e))
@@ -2095,19 +2148,13 @@ impl Writer<'_, '_, '_> {
             cold |= COLD_REWRITE;
             v.push(Fv::E(Some(r)));
         }
-        if let Some(&l) = self.s.templ.fold_ellipsis.get(&e) {
-            cold |= COLD_ELLIPSIS;
-            v.push(Fv::Loc(l));
-        }
+        push_loc(&mut cold, v, COLD_ELLIPSIS, self.s.templ.fold_ellipsis.get(&e));
         let (nns, targs) = (t.expr_nns.get(e).copied(), t.expr_targs.get(e).copied());
         if nns.is_some() || targs.is_some() {
             cold |= COLD_LOOKUP;
             v.extend([Fv::Nns(nns), Fv::TA(targs)]);
         }
-        if let Some(&l) = t.template_kw.get(e) {
-            cold |= COLD_TEMPLATE_KW;
-            v.push(Fv::Loc(l));
-        }
+        push_loc(&mut cold, v, COLD_TEMPLATE_KW, t.template_kw.get(e));
         if let Some(sv) = ast.exprs.source_loc_values(e)
             && matches!(
                 ast.exprs.get(e).kind(),
@@ -2167,6 +2214,10 @@ impl Writer<'_, '_, '_> {
             cold |= COLD_PACK_INDEX;
             v.push(Fv::E(Some(i)));
         }
+        if let Some(&l) = c.string_token_locs.get(e) {
+            cold |= COLD_STR_TOKS;
+            v.push(Fv::LocL(l));
+        }
         cold
     }
 
@@ -2217,6 +2268,7 @@ impl Writer<'_, '_, '_> {
                     || (c.designators.contains(e) && k != ExprKind::DesignatedInitExpr)
                     || (c.syntactic_list.contains(e) && k != ExprKind::InitListExpr)
                     || (c.array_trait.contains(e) && k != ExprKind::ArrayTypeTraitExpr)
+                    || (c.string_token_locs.contains(e) && k != ExprKind::StringLiteral)
                     // A builtin call's own values, and a default argument
                     // or member initializer use's, are computed again
                     // (WP-1310).
@@ -2399,7 +2451,22 @@ impl Writer<'_, '_, '_> {
                 let loc = self.loc(ast.stmts.get(s).loc())?;
                 let i =
                     u32::try_from(self.img.bodies.stmts.len()).map_err(|_| "a body too large")?;
+                let stmt_oper = if let Some(id) = ast.templates.oper_lookups.set_of_stmt(s) {
+                    let cs = ast.templates.oper_lookups.candidates(id).to_vec();
+                    let mut decls = Vec::with_capacity(cs.len());
+                    let mut found = Vec::with_capacity(cs.len());
+                    for c in cs {
+                        decls.push(self.dref(c.decl, Dc::Lookup)?);
+                        found.push(self.dref(c.found, Dc::Lookup)?);
+                    }
+                    Some(StmtOperRec { stmt: i, decls, found })
+                } else {
+                    None
+                };
                 self.img.bodies.stmts.push(StmtRec { kind, aux, loc, words });
+                if let Some(o) = stmt_oper {
+                    self.img.bodies.stmt_opers.push(o);
+                }
                 self.bs.smap.insert(s, i);
             }
         }
@@ -2473,6 +2540,13 @@ impl Writer<'_, '_, '_> {
                 for w in items {
                     let d = DeclId::from_raw(w).ok_or("a malformed body")?;
                     out.push(self.dref(d, dc)?);
+                }
+            }
+            Fv::LocL(l) => {
+                let items: Vec<u32> = lists.get(l).to_vec();
+                out.push(items.len() as u32);
+                for w in items {
+                    out.push(self.loc(Loc::from_raw(w))?);
                 }
             }
             Fv::Ovl(e, found) => self.ovl_member_words(e, found, out)?,
@@ -2566,6 +2640,10 @@ impl Writer<'_, '_, '_> {
 
     pub(super) fn expr_word(&self, e: ExprId) -> W<u32> {
         self.bs.emap.get(&e).copied().ok_or("a malformed body")
+    }
+
+    pub(super) fn stmt_word(&self, s: StmtId) -> W<u32> {
+        self.bs.smap.get(&s).copied().ok_or("a malformed body")
     }
 
     /// A `_Generic`'s operand list `l` as an [`F::Gen`] / [`F::GenT`]
@@ -3394,6 +3472,38 @@ impl Sema<'_, '_> {
             let id = self.ast.stmts.push(StmtNode::new(k, aux, loc, a, bb));
             debug_assert_eq!(id, built.stmt(i as u32));
         }
+        for o in &b.stmt_opers {
+            let mut cs = Vec::with_capacity(o.decls.len());
+            for (&d, &f) in o.decls.iter().zip(&o.found) {
+                let decl = DeclId::from_raw(self.image_val(
+                    img,
+                    tys,
+                    ids,
+                    params,
+                    &built,
+                    &strs,
+                    main,
+                    F::D(Dc::Lookup),
+                    &[d],
+                ));
+                let found = DeclId::from_raw(self.image_val(
+                    img,
+                    tys,
+                    ids,
+                    params,
+                    &built,
+                    &strs,
+                    main,
+                    F::D(Dc::Lookup),
+                    &[f],
+                ));
+                if let (Some(decl), Some(found)) = (decl, found) {
+                    cs.push(kiln_ast::oper_lookup::OperCandidate { decl, found });
+                }
+            }
+            let set = self.ast.templates.oper_lookups.intern(&cs);
+            let _ = self.ast.templates.oper_lookups.set_stmt(built.stmt(o.stmt), set);
+        }
         built
     }
 
@@ -3616,6 +3726,11 @@ impl Sema<'_, '_> {
         {
             let _ = self.ast.templates.pack_index_written.insert(id, i);
         }
+        if e.cold & COLD_STR_TOKS != 0
+            && let Some(l) = ListId::from_raw(next())
+        {
+            let _ = self.ast.exprs.cold.string_token_locs.insert(id, l);
+        }
         if let Some(w) = rewrite
             && k == ExprKind::InitListExpr
         {
@@ -3837,6 +3952,10 @@ impl Sema<'_, '_> {
             }
             F::DL(_) => {
                 let v: Vec<u32> = w[1..].iter().map(|&x| decl(self, x)).collect();
+                self.ast.lists.push_raw(&v).raw()
+            }
+            F::LocL => {
+                let v: Vec<u32> = w[1..].iter().map(|&x| main.get(x).to_raw()).collect();
                 self.ast.lists.push_raw(&v).raw()
             }
             F::QL => {
@@ -4212,5 +4331,81 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn cold_oper_accepts_dependent_coawait() {
+        assert!(super::cold_oper_ok(kiln_ast::expr::ExprKind::UnaryOperator));
+        assert!(super::cold_oper_ok(kiln_ast::expr::ExprKind::BinaryOperator));
+        assert!(super::cold_oper_ok(kiln_ast::expr::ExprKind::CompoundAssignOperator));
+        assert!(super::cold_oper_ok(kiln_ast::expr::ExprKind::CXXFoldExpr));
+        assert!(super::cold_oper_ok(kiln_ast::expr::ExprKind::DependentCoawaitExpr));
+        assert!(!super::cold_oper_ok(kiln_ast::expr::ExprKind::IntegerLiteral));
+    }
+
+    #[test]
+    fn stmt_opers_round_trip_and_validation() {
+        use super::super::tests::sample;
+        use super::super::{NONE, decode, encode};
+        use super::{STMT_KINDS, StmtOperRec, StmtRec};
+        use kiln_ast::stmt::StmtKind;
+        type Mut = fn(&mut super::super::Image, u32, u32);
+
+        let mut img = sample();
+        let rf_kind =
+            STMT_KINDS.iter().position(|&k| k == StmtKind::CXXForRangeStmt).expect("range-for")
+                as u8;
+        let null_kind =
+            STMT_KINDS.iter().position(|&k| k == StmtKind::NullStmt).expect("null stmt") as u8;
+        // Build a minimal valid CXXForRangeStmt: Side::RangeFor =
+        // [init:OS, range:D(Var), begin:OD(Var), end:OD(Var), cond:OE, inc:OE, loop_var:D(Var), body:S, colon:Loc].
+        // Record 0 is a namespace, record 7 is a function, let's check which record in sample() is a Var or Lookup!
+        // We can test with empty decls/found (an empty definition-context set) and a NullStmt body at index 0.
+        let var_rec = img
+            .decls
+            .iter()
+            .position(|d| matches!(d.payload, super::super::Payload::Var { .. }))
+            .expect("sample has a Var") as u32;
+        let fn_rec = img
+            .decls
+            .iter()
+            .position(|d| matches!(d.payload, super::super::Payload::Function { .. }))
+            .expect("sample has a Function") as u32;
+        let body_idx = img.bodies.stmts.len() as u32;
+        img.bodies.stmts.push(StmtRec { kind: null_kind, aux: 0, loc: 0, words: Vec::new() });
+        let rf_idx = img.bodies.stmts.len() as u32;
+        img.bodies.stmts.push(StmtRec {
+            kind: rf_kind,
+            aux: 0,
+            loc: 0,
+            words: vec![NONE, var_rec, NONE, NONE, NONE, NONE, var_rec, body_idx, 0],
+        });
+        img.bodies.stmt_opers.push(StmtOperRec {
+            stmt: rf_idx,
+            decls: vec![fn_rec],
+            found: vec![fn_rec],
+        });
+        let bytes = encode(&img);
+        assert_eq!(decode(&bytes).as_ref(), Ok(&img));
+
+        // Validation catches non-range-for stmt, out-of-range stmt, duplicate/unordered stmt, mismatched lengths, bad lookup decl.
+        let bad_cases: [(&str, Mut); 5] = [
+            ("non-range-for stmt", |im, body_i, _| im.bodies.stmt_opers[0].stmt = body_i),
+            ("out-of-range stmt", |im, _, _| im.bodies.stmt_opers[0].stmt = 9999),
+            ("duplicate stmt", |im, _, rf_i| {
+                im.bodies.stmt_opers.push(StmtOperRec {
+                    stmt: rf_i,
+                    decls: Vec::new(),
+                    found: Vec::new(),
+                });
+            }),
+            ("mismatched decls/found lengths", |im, _, _| im.bodies.stmt_opers[0].found.clear()),
+            ("bad lookup decl", |im, _, _| im.bodies.stmt_opers[0].decls[0] = 9999),
+        ];
+        for (what, mutate) in bad_cases {
+            let mut bad = img.clone();
+            mutate(&mut bad, body_idx, rf_idx);
+            assert!(decode(&encode(&bad)).is_err(), "{what}");
+        }
     }
 }

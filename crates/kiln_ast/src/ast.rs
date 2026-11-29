@@ -773,6 +773,63 @@ impl Ast {
         self.templates.explicit_inst_qualifiers(self.first(d)).iter().copied()
     }
 
+    /// Every written template argument list of explicit specialization or
+    /// explicit instantiation `d`, in source order, as `(name_loc, args)`
+    /// (spec/ast.md §8.3, WP-3766).
+    ///
+    /// Covers only declarations that write a template argument list: deduced
+    /// explicit specializations (e.g. `template<> void g(int);`) and deduced
+    /// explicit instantiations are omitted, while a written `f<>` yields an
+    /// entry whose [`ArgListId`] is empty.
+    ///
+    /// Keys on `self.first(d)`, so passing any declaration of the entity
+    /// returns the same sequence. Independent of `-fclang-compat`: unlike
+    /// [`crate::templates::TemplateTables::args_as_written`] (which keeps
+    /// clang's single slot), every declaration's written arguments (including
+    /// type sugar such as `__typeof_unqual__`, aliases, and `decltype`, and
+    /// unevaluated non-type expressions) are preserved.
+    ///
+    /// Single-declaration class explicit specializations and instantiations,
+    /// single-declaration variable explicit specializations, and pure
+    /// redeclared function explicit specializations store nothing in the
+    /// overflow map (`TemplateTables::spec_written_args`); variable explicit
+    /// instantiations and function explicit instantiations that write `<...>`
+    /// record an overflow row.
+    pub fn spec_written_args(&self, d: DeclId) -> crate::templates::SpecWrittenArgs<'_> {
+        use crate::templates::SpecWrittenArgs;
+        let first = self.first(d);
+        if let Some(extra) = self.templates.spec_written_args_extra(first) {
+            return SpecWrittenArgs::Borrowed(extra);
+        }
+        if self.latest(first) == first {
+            if let Some(w) = self.templates.args_as_written(first) {
+                return SpecWrittenArgs::One([(self.decls.get(first).loc(), w)]);
+            }
+            return SpecWrittenArgs::Borrowed(&[]);
+        }
+        let mut found: Option<(kiln_source::Loc, crate::ids::ArgListId)> = None;
+        let mut many: Option<Vec<(kiln_source::Loc, crate::ids::ArgListId)>> = None;
+        for r in self.redecls_of(first) {
+            let Some(w) = self.templates.args_as_written(r) else { continue };
+            let entry = (self.decls.get(r).loc(), w);
+            if let Some(ref mut v) = many {
+                v.push(entry);
+            } else if let Some(prev) = found {
+                many = Some(vec![prev, entry]);
+            } else {
+                found = Some(entry);
+            }
+        }
+        if let Some(mut v) = many {
+            v.reverse();
+            SpecWrittenArgs::Owned(v)
+        } else if let Some(entry) = found {
+            SpecWrittenArgs::One([entry])
+        } else {
+            SpecWrittenArgs::Borrowed(&[])
+        }
+    }
+
     /// The written name of the member access `e` (spec/ast.md §5.10,
     /// WP-2020): its nested-name-specifier, its explicit template
     /// arguments and, for an overloaded access (a `MemberExpr` of
@@ -1097,27 +1154,30 @@ impl Ast {
                     .member_spec_info(first)
                     .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
         };
+        let first_written = || {
+            let mut found = None;
+            for r in self.redecls_of(first) {
+                if r != first && self.decls.get(r).misc().friend() == crate::decl::FriendKind::None
+                {
+                    found = Some(r);
+                }
+            }
+            found
+        };
         if first == f {
             // A call names the specialization's first declaration, the
             // one made before it was explicitly specialized: its
             // assertions are those of the first written declaration
             // (WP-1520; a caller-side check needs them).
             if self.latest(f) != f && explicit(first) {
-                return self.redecls_of(f).find(|&r| self.prev(r) == Some(first)).unwrap_or(f);
+                return first_written().unwrap_or(f);
             }
             return f;
         }
         if !explicit(first) {
             return first;
         }
-        let mut d = f;
-        while let Some(p) = self.prev(d) {
-            if p == first {
-                return d;
-            }
-            d = p;
-        }
-        first
+        first_written().unwrap_or(first)
     }
 
     /// When the function contract assertions of `f` were written on
@@ -2001,5 +2061,28 @@ impl Ast {
             } => self.exprs.string_maker(origin).map(|m| (m, origin)),
             _ => None,
         }
+    }
+
+    /// Number of concatenated string-literal tokens of `e` (clang's
+    /// `StringLiteral::getNumConcatenated`; spec/ast.md §5.3, WP-3716).
+    /// Returns `1` for a single-token `StringLiteral`, `k >= 2` for a
+    /// concatenation of `k` tokens, and `0` for any non-`StringLiteral`.
+    pub fn string_token_count(&self, e: ExprId) -> u32 {
+        self.exprs.string_token_count(e, &self.lists)
+    }
+
+    /// The `index`-th string-literal token location of `e` (0-based, source
+    /// order; clang's `StringLiteral::getStrTokenLoc(index)`, spec/ast.md
+    /// §5.3, WP-3716). Returns `None` if `e` is not a `StringLiteral` or
+    /// `index >= self.string_token_count(e)`.
+    pub fn string_token_loc(&self, e: ExprId, index: u32) -> Option<kiln_source::Loc> {
+        self.exprs.string_token_loc(e, &self.lists, index)
+    }
+
+    /// Source-order locations of every string-literal token of `e` (clang's
+    /// `getStrTokenLoc(0..getNumConcatenated())`; spec/ast.md §5.3, WP-3716).
+    /// Empty for any non-`StringLiteral`.
+    pub fn string_token_locs(&self, e: ExprId) -> crate::expr::StringTokenLocs<'_> {
+        self.exprs.string_token_locs(e, &self.lists)
     }
 }

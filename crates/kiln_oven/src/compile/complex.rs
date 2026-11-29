@@ -313,8 +313,10 @@ impl Compiler<'_> {
             TyKind::Float(k) => {
                 self.konst(one, crate::arith::int_to_float(k, 1, true));
                 let fop = if inc { Op::FAdd } else { Op::FSub };
-                let rc = super::round_code(self.ast().exprs.fp_round(e));
-                self.emit_at(fop, float_code(k) | rc << 4, &[new, old[0], one], e);
+                let exprs = &self.ast().exprs;
+                let rc = super::round_code(exprs.fp_round(e));
+                let env = u32::from(exprs.fp_env(e));
+                self.emit_at(fop, float_code(k) | rc << 4 | env << 7, &[new, old[0], one], e);
             }
             k => {
                 let (w, s) = int_of(k).unwrap_or((32, true));
@@ -387,7 +389,10 @@ impl Compiler<'_> {
                 // `handleFloatFloatBinOp` rounds in the declared mode; the
                 // full complex forms below (`cx_op`) round to nearest, as
                 // clang's `APFloat` operators do.
-                let fr = fc | super::round_code(self.ast().exprs.fp_round(e)) << 4;
+                let exprs = &self.ast().exprs;
+                let fr = fc
+                    | super::round_code(exprs.fp_round(e)) << 4
+                    | u32::from(exprs.fp_env(e)) << 7;
                 match (sub, lreal, rreal) {
                     // (a)(c + id), (a + ib)(c): `handleFloatFloatBinOp`.
                     (cx::MUL, true, _) => {

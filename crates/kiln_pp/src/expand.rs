@@ -134,6 +134,7 @@ impl Preprocessor<'_, '_> {
     /// [`Self::add_exp`]) is a `kind` row of expansion `e`.
     pub(crate) fn rec_entry(&mut self, base: Loc, spelling: Loc, kind: EntryKind, e: u32) {
         if let Some(r) = self.record.as_deref_mut()
+            && r.is_full()
             && base != spelling
         {
             r.entry(base, kind, e);
@@ -281,10 +282,11 @@ impl Preprocessor<'_, '_> {
     /// `HandleMacroExpandedIdentifier`).
     #[allow(clippy::too_many_lines)]
     fn expand_macro(&mut self, t: PpTok, def: &Def) -> Option<PpTok> {
-        let parent = if self.record.is_some() { self.rec_parent() } else { u32::MAX };
+        let full = self.rec_full();
+        let parent = if full { self.rec_parent() } else { u32::MAX };
         if let Some(b) = def.builtin {
             self.callbacks.macro_expands(&t.tok, def, t.tok.span);
-            if self.record.is_some() {
+            if full {
                 self.rec_builtin = Some((Rc::clone(def), parent));
             }
             return self.expand_builtin(t, b);
@@ -307,7 +309,7 @@ impl Preprocessor<'_, '_> {
             }
         }
         def.used.set(true);
-        let rec = if self.record.is_some() {
+        let rec = if full {
             self.rec_expansion(def, t.tok.span.lo, end_tok, parent, args.as_mut())
         } else {
             u32::MAX
@@ -889,14 +891,18 @@ impl Preprocessor<'_, '_> {
             k += 1;
         }
         let lo = vc.loc.unwrap_or(close.lo);
-        if let Some(r) = self.record.as_deref_mut() {
+        if let Some(r) = self.record.as_deref_mut()
+            && r.is_full()
+        {
             r.ops_clear();
             for t in cat.iter().take_while(|t| !t.is_eof()) {
                 r.op(t.tok.span.lo);
             }
         }
         let mut r = self.stringify(&cat, vc.charify, Span::new(lo, close.hi), cx.name_span);
-        if let Some(rec) = self.record.as_deref_mut() {
+        if let Some(rec) = self.record.as_deref_mut()
+            && rec.is_full()
+        {
             rec.made_ops(r.tok.span.lo, false, true);
         }
         self.give_buf(cat);
@@ -990,7 +996,9 @@ impl Preprocessor<'_, '_> {
         let mut buf = std::mem::take(&mut self.paste_buf);
         // While recording: the operands' locations before pasting.
         let mut invalid = false;
-        if let Some(r) = self.record.as_deref_mut() {
+        if let Some(r) = self.record.as_deref_mut()
+            && r.is_full()
+        {
             r.ops_clear();
             r.op(start);
         }
@@ -1020,7 +1028,9 @@ impl Preprocessor<'_, '_> {
                     }
                 }
             }
-            if let Some(r) = self.record.as_deref_mut() {
+            if let Some(r) = self.record.as_deref_mut()
+                && r.is_full()
+            {
                 r.op(rhs.tok.span.lo);
             }
             if self.builtin_lits.is_some() && mark.is_none() {
@@ -1064,7 +1074,9 @@ impl Preprocessor<'_, '_> {
             ExpansionKind::Macro { name: cx.name_span },
         );
         self.rec_entry(l, lhs.tok.span.lo, EntryKind::Paste, self.rec_cur);
-        if let Some(r) = self.record.as_deref_mut() {
+        if let Some(r) = self.record.as_deref_mut()
+            && r.is_full()
+        {
             r.made_ops(l, invalid, false);
         }
         if let Some(m) = mark {
@@ -1624,7 +1636,7 @@ impl Preprocessor<'_, '_> {
         tok: PpTok,
         operand: &mut Option<(String, Span)>,
     ) -> (u32, Option<PpTok>) {
-        let rec = self.record.is_some();
+        let rec = self.rec_full();
         let mut next = None;
         let v = if let Some(first) = self.feature_ident(&tok) {
             let colons = self.lex_unexpanded();
@@ -1665,7 +1677,7 @@ impl Preprocessor<'_, '_> {
     fn feature_op(&mut self, b: Builtin, tok: PpTok) -> OpResult {
         let mut next = None;
         // While recording: the operand's text and last token.
-        let rec = self.record.is_some();
+        let rec = self.rec_full();
         let mut operand: Option<(String, Span)> = None;
         let value = match b {
             Builtin::IsIdentifier => {
@@ -1779,7 +1791,7 @@ impl Preprocessor<'_, '_> {
             cur = self.lex_unexpanded();
         }
         let Some(name) = self.string_value(&toks) else { return (false, Some(cur)) };
-        if self.record.is_some() {
+        if self.rec_full() {
             let hi = toks.last().map_or(first.tok.span.hi, |t| t.span.hi);
             *operand = Some((name.clone(), Span::new(first.tok.span.lo, hi)));
         }

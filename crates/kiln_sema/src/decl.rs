@@ -430,11 +430,14 @@ impl Sema<'_, '_> {
     /// ([namespace.memdef]/3; clang `Redeclarable::setPreviousDecl`
     /// carries `IDNS_Ordinary` over from the previous declaration).
     pub(crate) fn visible_to_ordinary(&self, ctx: DeclId, name: DeclName, p: DeclId) -> bool {
-        let t = self.ast.described_template(p);
-        self.ast
-            .lookup_local(ctx, name)
-            .iter_with_flags()
-            .any(|(x, fl)| (x == p || Some(x) == t) && !fl.contains(LookupFlags::ADL_ONLY))
+        let fp = self.ast.first(p);
+        let ft = self.ast.described_template(p).map(|t| self.ast.first(t));
+        self.ast.lookup_local(ctx, name).iter_with_flags().any(|(x, fl)| {
+            !fl.contains(LookupFlags::ADL_ONLY) && {
+                let fx = self.ast.first(x);
+                fx == fp || Some(fx) == ft
+            }
+        })
     }
 
     /// Whether a parameter of function `f` has a default argument.
@@ -3623,13 +3626,15 @@ impl Sema<'_, '_> {
     /// or out-of-line declaration is compared to and whose location and
     /// exception specification its diagnostics name. The new declaration
     /// still joins the chain after the latest one.
-    fn skip_friend_redecls(&self, p: DeclId) -> DeclId {
+    pub(crate) fn skip_friend_redecls(&self, p: DeclId) -> DeclId {
         let friend = |d: DeclId| {
-            let ctx = self.ast.decls.get(d).ctx();
-            self.ast
-                .decls
-                .lexical_ctx(d)
-                .is_some_and(|l| Some(l) != ctx && is_tag_kind(self.kind_of(l)))
+            let n = self.ast.decls.get(d);
+            n.misc().friend() != FriendKind::None
+                || self
+                    .ast
+                    .decls
+                    .lexical_ctx(d)
+                    .is_some_and(|l| Some(l) != n.ctx() && is_tag_kind(self.kind_of(l)))
         };
         let mut x = p;
         for _ in 0..100_000 {
@@ -11439,29 +11444,40 @@ impl Sema<'_, '_> {
             self.pending_friend_class_head = Some((head, nloc));
             return p;
         }
-        let prev = self
-            .ast
-            .lookup_local(ns, DeclName::ident(n))
-            .iter()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .find(|&d| is_tag_kind(self.kind_of(d)) || self.kind_of(d) == DeclKind::ClassTemplate);
+        let local_raw: Vec<DeclId> = self.ast.lookup_local(ns, DeclName::ident(n)).iter().collect();
+        let prev =
+            local_raw.iter().copied().rev().find(|&d| {
+                is_tag_kind(self.kind_of(d)) || self.kind_of(d) == DeclKind::ClassTemplate
+            });
         // Else a class template that ordinary lookup finds in a namespace
         // nested in `ns` (an unnamed namespace's, through its implicit
-        // using-directive) is the one redeclared, in its own namespace
+        // using-directive, or a nested namespace's through a using-declarator
+        // in `ns`) is the one redeclared, in its own namespace
         // (clang `CheckClassTemplate`: `OutermostContext->Encloses`).
         let (prev, ns) = if let Some(d) = prev {
             (Some(d), ns)
         } else {
-            let nested = self.lookup_name(n, LookupKind::All).decls.last().and_then(|&d| {
+            let nested_in_ns = |d: DeclId| {
                 let c = self.ast.decls.get(d).ctx()?;
                 (self.kind_of(d) == DeclKind::ClassTemplate
                     && self.kind_of(c) == DeclKind::Namespace
                     && self.ast.first(c) != self.ast.first(ns)
                     && self.encloses(ns, c))
                 .then_some((d, c))
-            });
+            };
+            let nested = self
+                .lookup_name(n, LookupKind::All)
+                .decls
+                .last()
+                .copied()
+                .and_then(nested_in_ns)
+                .or_else(|| {
+                    local_raw
+                        .iter()
+                        .copied()
+                        .filter(|&d| self.kind_of(d) == DeclKind::UsingShadow)
+                        .find_map(|s| nested_in_ns(self.ast.strip_shadow(s)))
+                });
             nested.map_or((None, ns), |(d, c)| (Some(d), c))
         };
         let prev = prev.map(|d| self.pattern_of(d).unwrap_or(d));
@@ -11499,6 +11515,12 @@ impl Sema<'_, '_> {
                 return p;
             }
         }
+        if prev.is_none()
+            && let Some(d) =
+                self.friend_class_template_using_conflict(keyword, &local_raw, (kw, nloc), ns)
+        {
+            return d;
+        }
         let mut h = DeclHead::new(ns, DeclName::ident(n), nloc);
         h.lexical = Some(self.ctx);
         h.misc = h.misc.with_friend(FriendKind::Undeclared);
@@ -11506,6 +11528,37 @@ impl Sema<'_, '_> {
         let d = self.builder().record(h, Self::tag_kind_of(keyword), None);
         self.friend_class_template = self.finish_template_pattern(d);
         d
+    }
+
+    /// [temp.friend]/1, [dcl.meaning.general]/3.5, [namespace.udecl]/11,
+    /// [basic.scope.scope]/4, /6: an unqualified friend class template that
+    /// matches no prior declaration in `ns` (nor a class template of a
+    /// namespace `ns` encloses) declares a new class template in `ns`, which
+    /// conflicts with any using-declarator of the same name in `ns` (clang
+    /// `CheckClassTemplate` / `CheckUsingShadowDecl`). Recovers with an invalid
+    /// anonymous record neither registered in `ns`'s lookup nor recorded as a
+    /// friend.
+    fn friend_class_template_using_conflict(
+        &mut self,
+        keyword: TagKeyword,
+        local_raw: &[DeclId],
+        (kw, nloc): (Loc, Loc),
+        ns: DeclId,
+    ) -> Option<DeclId> {
+        let s = local_raw.iter().copied().find(|&d| self.kind_of(d) == DeclKind::UsingShadow)?;
+        let t = self.ast.strip_shadow(s);
+        let msg = self
+            .diag(DiagId::sema_using_decl_conflict_reverse, kw)
+            .with_note(self.diag(DiagId::note_using_decl_target, self.decl_loc(t)))
+            .with_note(self.diag(DiagId::note_using_decl, self.decl_loc(s)));
+        self.emit(msg);
+        self.templ.cur = None;
+        let mut h = DeclHead::new(ns, DeclName::EMPTY, nloc);
+        h.lexical = Some(self.ctx);
+        h.misc = h.misc.with_friend(FriendKind::Undeclared);
+        let d = self.namespace_tag_record(h, Self::tag_kind_of(keyword), None);
+        self.invalidate(d);
+        Some(d)
     }
 
     /// `template<class U> friend class N::X;` ([temp.friend]/1,

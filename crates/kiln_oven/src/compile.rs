@@ -4805,9 +4805,10 @@ impl Compiler<'_> {
                 let bits = crate::arith::int_to_float(k, 1, true);
                 self.konst(one, bits);
                 let rc = round_code(self.ast().exprs.fp_round(e));
+                let env = u32::from(self.ast().exprs.fp_env(e));
                 self.emit_at(
                     if inc { Op::FAdd } else { Op::FSub },
-                    float_code(k) | rc << 4,
+                    float_code(k) | rc << 4 | env << 7,
                     &[new, old, one],
                     e,
                 );
@@ -5057,7 +5058,14 @@ impl Compiler<'_> {
     fn compare(&mut self, e: ExprId, kinds: (TyKind, TyKind), c: u32, dst: u32, ra: u32, rb: u32) {
         match kinds {
             (TyKind::Float(k), _) => {
-                self.emit_at(Op::FCmp, float_code(k) | c << 4, &[dst, ra, rb], e);
+                let exprs = &self.ast().exprs;
+                let constrained = u32::from(exprs.fp_env(e) || exprs.fp_round(e).is_some());
+                self.emit_at(
+                    Op::FCmp,
+                    float_code(k) | c << 4 | constrained << 8,
+                    &[dst, ra, rb],
+                    e,
+                );
             }
             (TyKind::Ptr(p), _) | (_, TyKind::Ptr(p)) => {
                 self.emit_at(Op::PtrCmp, c, &[dst, ra, rb, p.0], e);
@@ -5276,8 +5284,10 @@ impl Compiler<'_> {
         match self.kind(ty) {
             TyKind::Float(k) => match float_op(iop) {
                 Some(fop) => {
-                    let rc = round_code(self.ast().exprs.fp_round(e));
-                    self.emit_at(fop, float_code(k) | rc << 4, &[dst, ra, rb], e);
+                    let exprs = &self.ast().exprs;
+                    let rc = round_code(exprs.fp_round(e));
+                    let env = u32::from(exprs.fp_env(e));
+                    self.emit_at(fop, float_code(k) | rc << 4 | env << 7, &[dst, ra, rb], e);
                 }
                 None => unreachable!(
                     "sema accepts only `+ - * /` on a floating operand ([expr.mul]/2, [expr.shift]/1, [expr.bit.and]/1): {iop:?}"
@@ -5318,8 +5328,10 @@ impl Compiler<'_> {
             }
             (TyKind::Int { .. } | TyKind::Bool, TyKind::Float(k)) => {
                 let (w, s) = int_of(fk).unwrap_or((32, true));
-                let rc = round_code(self.ast().exprs.fp_round(e));
-                let aux = w | u32::from(s) << 8 | float_code(k) << 9 | rc << 13;
+                let exprs = &self.ast().exprs;
+                let rc = round_code(exprs.fp_round(e));
+                let env = u32::from(exprs.fp_env(e));
+                let aux = w | u32::from(s) << 8 | float_code(k) << 9 | rc << 13 | env << 16;
                 self.emit_at(Op::IToF, aux, &[dst, src], e);
             }
             (TyKind::Float(k), TyKind::Bool) => {
@@ -5330,8 +5342,10 @@ impl Compiler<'_> {
                 self.emit_at(Op::FToI, aux, &[dst, src], e);
             }
             (TyKind::Float(a), TyKind::Float(b)) => {
-                let rc = round_code(self.ast().exprs.fp_round(e));
-                let aux = float_code(a) | float_code(b) << 4 | rc << 8;
+                let exprs = &self.ast().exprs;
+                let rc = round_code(exprs.fp_round(e));
+                let env = u32::from(exprs.fp_env(e));
+                let aux = float_code(a) | float_code(b) << 4 | rc << 8 | env << 11;
                 self.emit_at(Op::FCast, aux, &[dst, src], e);
             }
             (TyKind::Ptr(_), TyKind::Bool) => {
@@ -5343,6 +5357,7 @@ impl Compiler<'_> {
                     self.emit(Op::Mov, 0, &[dst, src]);
                 }
             }
+            (TyKind::Opaque, _) | (_, TyKind::Opaque) => self.trap(e, ""),
             (fk, tk) => unreachable!(
                 "`convert` converts between arithmetic types, or a pointer to `bool` or to a pointer (its callers: the scalar cast kinds, and the complex, vector element and compound assignment conversions), not {fk:?} to {tk:?}"
             ),

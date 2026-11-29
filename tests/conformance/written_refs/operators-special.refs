@@ -20,3 +20,5 @@
 26:32-26:33  expr  'x' -> x@26:20 in=use(A, A, Callable)::(lambda)::operator()@26:12
 27:3-27:4  expr  'g' -> g@26:8 in=use@19:6
 27:4-27:5  operator  '(' -> use(A, A, Callable)::(lambda)::operator()<int>@26:12 found=use(A, A, Callable)::(lambda)::operator()@26:12 close=27:6 in=use@19:6 how=member
+token-less  12:8  defaulted-cmp-member[0] -> (builtin) how=builtin
+token-less  23:3  conversion-function -> Callable::operator int (*)(int)@16:3 how=member

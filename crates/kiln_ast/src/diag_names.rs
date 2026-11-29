@@ -541,6 +541,10 @@ impl TypeNames for DiagNames<'_> {
     }
 
     fn write_expr(&self, expr: ExprId, out: &mut String) {
+        if self.ast.templates.pack_index_origin.contains(expr) {
+            TypeNames::write_expr(self.ast, expr, out);
+            return;
+        }
         let n = self.ast.exprs.get(expr);
         match n.kind() {
             // clang `VisitDeclRefExpr`: the qualifier as written, then the

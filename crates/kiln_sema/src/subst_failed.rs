@@ -69,6 +69,7 @@ pub(crate) struct DiagCapture {
     pub(crate) held: Vec<Diag>,
     pub(crate) checks: bool,
     pub(crate) serial: u32,
+    pub(crate) token_less_mark: u32,
 }
 
 /// The diagnostics a capture held ([`Sema::capturing`]): the caller
@@ -313,8 +314,22 @@ impl Sema<'_, '_> {
             l.serial = l.serial.wrapping_add(1).max(1);
             l.serial
         };
-        let c = DiagCapture { depth: self.inst.stack.len(), held: Vec::new(), checks, serial };
+        let c = DiagCapture {
+            depth: self.inst.stack.len(),
+            held: Vec::new(),
+            checks,
+            serial,
+            token_less_mark: self.ast.written_refs.token_less_mark(),
+        };
         self.diag_capture.replace(Some(c))
+    }
+
+    /// Lower bound on `token_less` row indices that `replace_token_less_cause`
+    /// may retarget: inside a diagnostic capture, rows recorded before the
+    /// capture opened are immutable so a discarded capture cannot corrupt them.
+    #[inline]
+    pub(crate) fn token_less_replace_floor(&self) -> u32 {
+        self.diag_capture.borrow().as_ref().map_or(0, |c| c.token_less_mark)
     }
 
     /// Closes the capture [`Self::open_capture`] opened, restoring `old`;
@@ -499,6 +514,7 @@ impl Sema<'_, '_> {
         if !signature.is_empty() && self.records_written_refs() {
             let set: kiln_source::fx::FxHashSet<DeclId> = signature.into_iter().collect();
             self.ast.written_refs.drop_specs_since(0, |k| set.contains(&k));
+            self.ast.written_refs.drop_token_less_since(0, |k| set.contains(&k));
         }
     }
 

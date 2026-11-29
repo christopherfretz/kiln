@@ -760,3 +760,526 @@ export struct DD : B {\n\
     let shadow_count = used.stdout.matches("found=DD::u@umod.cppm:4:10").count();
     assert_eq!(shadow_count, 5, "expected 5 IndirectField shadow refs, got:\n{}", used.stdout);
 }
+
+/// spec/ast.md §18.9.2, §18.10.1 (WP-3743): `SpecRef` rows for NTTP types,
+/// NTTP placeholder type-constraints, and deduction-guide explicit-specifiers
+/// survive a PCH round-trip, both carried from the prefix and recorded in the
+/// consumer.
+#[test]
+fn template_head_and_guide_explicit_round_trip_through_pch() {
+    let dir = scratch("templ-head-pch");
+    let hdr = "\
+struct Base { struct X { int m; }; };
+namespace n {
+struct S : Base { struct X { int m; }; };
+struct U : Base { struct X { int m; }; };
+}
+template <class T, class U> concept C = sizeof(U) > 0;
+template <class T, C<typename T::X> auto V = 1> int ntf() { return V; }
+template <class T> struct DE { T t; };
+template <class T> explicit(sizeof(typename T::X) > 0) DE(T) -> DE<T>;
+enum E { e0 };
+int *mk(E);
+template <class T, decltype(mk(T{})) *P = nullptr> int np() { return 0; }
+template <class T, typename T::X *P> struct KN { static constexpr auto p = P; };
+inline int pre_ntf = ntf<n::S>();
+inline DE pre_de{n::S{}};
+inline int pre_np = np<E>();
+inline auto pre_kn = KN<n::S, nullptr>::p;
+";
+    let body = "\
+int post_ntf = ntf<n::U>();
+DE post_de{n::U{}};
+auto post_kn = KN<n::U, nullptr>::p;
+";
+    std::fs::write(dir.join("h.h"), hdr).unwrap();
+    std::fs::write(dir.join("u.cpp"), body).unwrap();
+    let pch = kiln(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH dump parity");
+    for needle in [
+        "type  'X' -> n::S::X@h.h:3:26 spec=ntf@h.h:7:53",
+        "type  'X' -> n::U::X@h.h:4:26 spec=ntf@h.h:7:53",
+        "type  'X' -> n::S::X@h.h:3:26 spec=<deduction guide for DE><n::S>@h.h:9:56",
+        "type  'X' -> n::U::X@h.h:4:26 spec=<deduction guide for DE><n::U>@h.h:9:56",
+        "expr  'mk' -> mk@h.h:11:6 spec=np<E, nullptr>@h.h:12:56",
+        "type  'X' -> n::S::X@h.h:3:26 spec=KN@h.h:13:45",
+        "type  'X' -> n::U::X@h.h:4:26 spec=KN@h.h:13:45",
+    ] {
+        assert!(via_pch.stdout.contains(needle), "missing {needle:?} in:\n{}", via_pch.stdout);
+    }
+}
+
+/// spec/ast.md §18.9.2, §18.10.2 (WP-3743): `SpecRef` rows for NTTP types,
+/// NTTP placeholder type-constraints, and deduction-guide explicit-specifiers
+/// survive a module declaration image (`-fkiln-bmi-image`) round-trip.
+#[test]
+fn template_head_and_guide_explicit_round_trip_through_module_image() {
+    let dir = scratch("templ-head-bmi");
+    let mod_src = "\
+export module thm;
+export struct Base { struct X { int m; }; };
+export namespace n {
+struct S : Base { struct X { int m; }; };
+struct U : Base { struct X { int m; }; };
+}
+export template <class T, class U> concept C = sizeof(U) > 0;
+export template <class T, C<typename T::X> auto V = 1> int ntf() { return V; }
+export template <class T> struct DE { T t; };
+export template <class T> explicit(sizeof(typename T::X) > 0) DE(T) -> DE<T>;
+export template <class T, decltype(sizeof(typename T::X)) V = 0> int np() { return static_cast<int>(V); }
+export template <class T, decltype(sizeof(typename T::X)) N> struct KN { static constexpr auto v = N; };
+export inline int pre_ntf = ntf<n::S>();
+export inline DE pre_de{n::S{}};
+export inline int pre_np = np<n::S>();
+export inline auto pre_kn = KN<n::S, 1>::v;
+";
+    let imp_src = "\
+import thm;
+int post_ntf = ntf<n::U>();
+DE post_de{n::U{}};
+int post_np = np<n::U>();
+auto post_kn = KN<n::U, 2>::v;
+";
+    std::fs::write(dir.join("thm.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "thm.cppm",
+            "-o",
+            "thm.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let used = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=thm=thm.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(used.code, 0, "{}", used.stderr);
+    assert!(used.stderr.contains("imported 'thm' from its declaration image"), "{}", used.stderr);
+    for needle in [
+        "type  'X' -> n::S::X@thm.cppm:4:26 spec=ntf@thm.cppm:8:60",
+        "type  'X' -> n::U::X@thm.cppm:5:26 spec=ntf@thm.cppm:8:60",
+        "type  'X' -> n::S::X@thm.cppm:4:26 spec=<deduction guide for DE><n::S>@thm.cppm:10:63",
+        "type  'X' -> n::U::X@thm.cppm:5:26 spec=<deduction guide for DE><n::U>@thm.cppm:10:63",
+        "type  'X' -> n::S::X@thm.cppm:4:26 spec=np<n::S, 0UL>@thm.cppm:11:70",
+        "type  'X' -> n::U::X@thm.cppm:5:26 spec=np<n::U, 0UL>@thm.cppm:11:70",
+        "type  'X' -> n::S::X@thm.cppm:4:26 spec=KN@thm.cppm:12:69",
+        "type  'X' -> n::U::X@thm.cppm:5:26 spec=KN@thm.cppm:12:69",
+    ] {
+        assert!(used.stdout.contains(needle), "missing {needle:?} in:\n{}", used.stdout);
+    }
+}
+
+const TOKEN_LESS_BODY: &str = r"
+using size_t = decltype(sizeof 0);
+namespace std {
+template <class T> struct tuple_size;
+template <size_t I, class T> struct tuple_element;
+}
+namespace tl {
+struct S { S(int); operator bool() const; };
+struct V { int a[2]; int *begin(); int *end(); };
+struct W { int a[2]; };
+int *begin(W &);
+int *end(W &);
+struct P { int x, y; };
+template <size_t I> int get(const P &);
+struct T { static void *operator new(size_t); static void operator delete(void *); ~T(); };
+struct M { bool operator==(const M &) const; };
+struct R { M m; bool operator==(const R &) const = default; };
+}
+namespace std {
+template <> struct tuple_size<tl::P> { static constexpr size_t value = 2; };
+template <> struct tuple_element<0, tl::P> { using type = int; };
+template <> struct tuple_element<1, tl::P> { using type = int; };
+}
+namespace tl {
+inline void work(V &v, W &w, P &p) {
+  for (auto x : v) (void)x;
+  for (auto x : w) (void)x;
+  auto [a, b] = p; (void)a; (void)b;
+  S s = 1;
+  if (s) {}
+  T *tp = new T;
+  delete tp;
+}
+template <class X> void dep_work(X &x) {
+  for (auto e : x) (void)e;
+}
+}
+";
+
+/// WP-3706: token-less selections (range-for, structured bindings, implicit
+/// conversions, new/delete, defaulted comparisons) survive both a PCH snapshot
+/// and a C++20 BMI module image round-trip, matching text-include and replay
+/// dumps identically.
+#[test]
+fn token_less_pch_and_module_round_trip() {
+    let dir = scratch("token-less-carry");
+    check_token_less_pch(&dir);
+    check_token_less_module(&dir);
+}
+
+fn check_token_less_pch(dir: &Path) {
+    // 1. PCH round-trip: header precompiled with -fkiln-written-refs vs -include.
+    std::fs::write(dir.join("tl.h"), TOKEN_LESS_BODY).unwrap();
+    std::fs::write(
+        dir.join("use_pch.cpp"),
+        "void call(tl::V &v, tl::W &w) { tl::dep_work(v); tl::dep_work(w); }\n",
+    )
+    .unwrap();
+    let pch = kiln(
+        dir,
+        &["-std=c++20", "-fkiln-written-refs", "-x", "c++-header", "tl.h", "-o", "tl.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "tl.pch",
+            "use_pch.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let via_inc = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "tl.h",
+            "use_pch.cpp",
+        ],
+    );
+    assert_eq!(via_inc.code, 0, "{}", via_inc.stderr);
+    assert_eq!(via_pch.stdout, via_inc.stdout, "PCH dump differs from -include dump");
+    assert!(via_pch.stdout.contains("token-less  "), "expected token-less rows in PCH dump");
+    assert!(via_pch.stdout.contains("defaulted-cmp-member[0]"), "missing defaulted-cmp-member");
+    assert!(via_pch.stdout.contains("range-begin -> tl::begin@"), "missing ADL range-begin");
+    assert!(via_pch.stdout.contains("get[0] -> tl::get<0UL>@"), "missing ADL get[0]");
+}
+
+fn check_token_less_module(dir: &Path) {
+    // 2. Module image round-trip: BMI image vs replay (uses global new/delete
+    //    because the BMI declaration image does not yet encode class-specific
+    //    allocation functions; PCH above covers class-specific operator new/delete).
+    let mod_body = TOKEN_LESS_BODY.replace(
+        "struct T { static void *operator new(size_t); static void operator delete(void *); ~T(); };",
+        "struct T { ~T(); };",
+    );
+    let mod_src = format!("export module tlmod;\nexport {{\n{mod_body}\n}}\n");
+    std::fs::write(dir.join("tlmod.cppm"), &mod_src).unwrap();
+    std::fs::write(
+        dir.join("use_mod.cpp"),
+        "import tlmod;\nvoid call(tl::V &v, tl::W &w) { tl::dep_work(v); tl::dep_work(w); }\n",
+    )
+    .unwrap();
+    let pcm = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "tlmod.cppm",
+            "-o",
+            "tlmod.pcm",
+        ],
+    );
+    assert_eq!(pcm.code, 0, "{}", pcm.stderr);
+    let via_img = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=tlmod=tlmod.pcm",
+            "use_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'tlmod' from its declaration image"),
+        "expected BMI image import, got:\n{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=tlmod=tlmod.pcm",
+            "use_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image dump differs from replay dump");
+    assert!(
+        via_img.stdout.contains("defaulted-cmp-member[0]"),
+        "missing defaulted-cmp-member in BMI"
+    );
+    assert!(
+        via_img.stdout.contains("converting-ctor -> tl::S::S@"),
+        "missing converting-ctor in BMI"
+    );
+    assert!(via_img.stdout.contains("destructor -> tl::T::~T@"), "missing destructor in BMI");
+}
+
+/// WP-3706: `OperLookups::by_stmt` for dependent `CXXForRangeStmt` is carried
+/// in BMI declaration images: an importer instantiating an exported template's
+/// range-for finds non-exported, non-ADL definition-context `operator!=`,
+/// `operator++`, `operator*` (recording `how=unqualified`, matching replay)
+/// and does NOT see non-ADL operators declared only in the importer.
+#[test]
+fn range_for_stmt_oper_lookup_survives_module_image() {
+    let dir = scratch("range-for-oper-bmi");
+    let mod_src = "\
+export module rfmod;\n\
+export namespace n {\n\
+struct It { int *p; };\n\
+struct R { int a[2]; It begin(); It end(); };\n\
+struct It2 { int *p; };\n\
+struct R2 { int a[2]; It2 begin(); It2 end(); };\n\
+}\n\
+bool operator!=(n::It a, n::It b) { return a.p != b.p; }\n\
+n::It &operator++(n::It &a) { ++a.p; return a; }\n\
+int operator*(n::It a) { return *a.p; }\n\
+export template <class T> void dep_for(T &r) {\n\
+  for (auto x : r) (void)x;\n\
+}\n";
+    let imp_ok = "\
+import rfmod;\n\
+void use(n::R &r) { dep_for(r); }\n";
+    // Importer declares non-ADL operators for n::It2 AFTER import: must NOT be
+    // visible to dep_for's definition-context lookup.
+    let imp_bad = "\
+import rfmod;\n\
+bool operator!=(n::It2 a, n::It2 b) { return a.p != b.p; }\n\
+n::It2 &operator++(n::It2 &a) { ++a.p; return a; }\n\
+int operator*(n::It2 a) { return *a.p; }\n\
+void use_bad(n::R2 &r) { dep_for(r); }\n";
+    std::fs::write(dir.join("rfmod.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("use_ok.cpp"), imp_ok).unwrap();
+    std::fs::write(dir.join("use_bad.cpp"), imp_bad).unwrap();
+
+    let pcm = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "rfmod.cppm",
+            "-o",
+            "rfmod.pcm",
+        ],
+    );
+    assert_eq!(pcm.code, 0, "{}", pcm.stderr);
+
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=rfmod=rfmod.pcm",
+            "use_ok.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "BMI image import failed:\n{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'rfmod' from its declaration image"),
+        "expected BMI image import, got:\n{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=rfmod=rfmod.pcm",
+            "use_ok.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image dump differs from replay dump");
+    assert!(
+        via_img.stdout.contains("range-ne -> operator!=@rfmod.cppm:8:6")
+            && via_img.stdout.contains("how=unqualified"),
+        "expected definition-context range-ne row:\n{}",
+        via_img.stdout
+    );
+
+    // Negative check: non-ADL operators declared in the importer are NOT found.
+    let bad_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fmodule-file=rfmod=rfmod.pcm",
+            "use_bad.cpp",
+        ],
+    );
+    assert_ne!(
+        bad_img.code, 0,
+        "importer-declared non-ADL operators must not be found in imported dep_for"
+    );
+    assert!(
+        bad_img.stderr.contains("imported 'rfmod' from its declaration image"),
+        "expected BMI image import on negative case, got:\n{}",
+        bad_img.stderr
+    );
+}
+
+/// WP-3706: when an importer declares (or implicitly predeclares) a global
+/// `operator new` / `operator delete` before importing a module whose BMI
+/// declaration image also carries them and records token-less selections
+/// referencing them, BMI import links the module's record onto the importer's
+/// redeclaration chain (`ids[r] != ast.first(ids[r])`). `image_token_less`
+/// must normalize `entity`, `found`, and `spec` through `ast.first(...)` so
+/// imported rows match replay and uphold the canonical-first-decl invariant.
+#[test]
+fn token_less_bmi_import_normalizes_entity_and_found_to_first_decl() {
+    fn tl_lines(out: &str) -> Vec<&str> {
+        out.lines().filter(|l| l.starts_with("token-less")).collect()
+    }
+    let dir = scratch("token-less-bmi-first-decl");
+    let mod_src = "\
+export module normmod;\n\
+export extern \"C++\" void *operator new(__SIZE_TYPE__, int);\n\
+export inline void use_in_mod() {\n\
+  int *p = new (1) int;\n\
+  delete p;\n\
+}\n";
+    let imp_src = "\
+void *operator new(__SIZE_TYPE__, int);\n\
+import normmod;\n\
+void use_in_imp() {\n\
+  int *p = new (1) int;\n\
+  delete p;\n\
+}\n";
+    std::fs::write(dir.join("normmod.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+
+    let pcm = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "normmod.cppm",
+            "-o",
+            "normmod.pcm",
+        ],
+    );
+    assert_eq!(pcm.code, 0, "{}", pcm.stderr);
+
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=normmod=normmod.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "BMI image import failed:\n{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'normmod' from its declaration image"),
+        "expected BMI image import, got:\n{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=normmod=normmod.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(
+        tl_lines(&via_img.stdout),
+        tl_lines(&via_replay.stdout),
+        "BMI image token-less rows differ from replay:\nIMG:\n{}\nREPLAY:\n{}",
+        tl_lines(&via_img.stdout).join("\n"),
+        tl_lines(&via_replay.stdout).join("\n"),
+    );
+    // Both normmod's and imp's placement operator new rows must point to the
+    // importer's first declaration at 1:7 (NOT normmod.cppm:2:27).
+    assert!(
+        via_img.stdout.contains("normmod.cppm:4:10  operator-new -> operator new@1:7"),
+        "imported operator-new must normalize entity to importer's first decl:\n{}",
+        tl_lines(&via_img.stdout).join("\n")
+    );
+}

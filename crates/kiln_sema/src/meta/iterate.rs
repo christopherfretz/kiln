@@ -87,6 +87,7 @@ impl Sema<'_, '_> {
             return Some(Err(()));
         };
         let loc = n.loc();
+        let tl = self.token_less_rollback_mark();
         let (body, stash) = self.in_inst_context(ctx, |s| {
             s.capturing(|s| {
                 s.scopes.push(Scope::new(ScopeKind::Function, None));
@@ -95,10 +96,11 @@ impl Sema<'_, '_> {
                 s.meta_iter_body(ft, &params, &iter, loc)
             })
         });
-        if self.stash_has_error(&stash) {
+        if self.stash_has_error(&stash) || body.is_none() {
+            self.rollback_token_less(tl);
             return Some(Err(()));
         }
-        Some(body.ok_or(()))
+        Some(Ok(body.expect("checked above")))
     }
 
     fn meta_iter_body(

@@ -53,6 +53,10 @@ pub(super) struct ExplInst {
     /// source order: `(directive_loc, written_qualifier_steps)` where empty
     /// steps mean unqualified (`None`; WP-3721).
     qualifiers: Vec<(u32, Vec<super::NnsRec>)>,
+    /// Overflow per-declaration written template arguments `(name_loc, args)`
+    /// in source order when this class explicit instantiation has more than
+    /// one written declaration; empty when declared once (WP-3766).
+    written_args: Vec<(u32, Vec<ArgRec>)>,
 }
 
 /// The section, in declaration order of the specializations.
@@ -154,6 +158,19 @@ impl Writer<'_, '_, '_> {
             };
             qualifiers.push((qloc, steps));
         }
+        let mut written_args = Vec::new();
+        if let Some(extra) = ast
+            .templates
+            .spec_written_args_extra(d)
+            .map(<[(kiln_source::Loc, kiln_ast::ArgListId)]>::to_vec)
+        {
+            written_args.reserve(extra.len());
+            for (wloc, wlist) in extra {
+                let wloc = self.loc(wloc)?;
+                let recs = self.written_arg_recs(wlist)?;
+                written_args.push((wloc, recs));
+            }
+        }
         let k = self.img.explinsts.insts.len() as u32;
         let before = self.img.attrs.insts.len();
         for a in own_attrs {
@@ -170,6 +187,7 @@ impl Writer<'_, '_, '_> {
             owner,
             definition,
             qualifiers,
+            written_args,
         });
         Ok(())
     }
@@ -192,6 +210,11 @@ pub(super) fn encode_explicit_insts(w: &mut Wr, s: &ExplInsts) {
             if !steps.is_empty() {
                 w.steps(steps);
             }
+        }
+        w.len(x.written_args.len());
+        for (wloc, wargs) in &x.written_args {
+            w.u32(*wloc);
+            w.args(wargs);
         }
     }
 }
@@ -217,6 +240,13 @@ pub(super) fn decode_explicit_insts(r: &mut Rd) -> Res<ExplInsts> {
             let steps = if has != 0 { r.steps()? } else { Vec::new() };
             qualifiers.push((qloc, steps));
         }
+        let wn = r.count(4)?;
+        let mut written_args = Vec::with_capacity(wn);
+        for _ in 0..wn {
+            let wloc = r.u32()?;
+            let wargs = r.args()?;
+            written_args.push((wloc, wargs));
+        }
         insts.push(ExplInst {
             template,
             args,
@@ -225,6 +255,7 @@ pub(super) fn decode_explicit_insts(r: &mut Rd) -> Res<ExplInsts> {
             owner: bits & 3,
             definition: bits & 4 != 0,
             qualifiers,
+            written_args,
         });
     }
     Ok(ExplInsts { insts })
@@ -248,6 +279,7 @@ pub(super) fn explicit_inst_locs(img: &Image, offs: &mut Vec<u32>) {
     for x in &img.explinsts.insts {
         offs.push(x.loc);
         offs.extend(x.qualifiers.iter().map(|(l, _)| *l));
+        offs.extend(x.written_args.iter().map(|(l, _)| *l));
     }
 }
 
@@ -280,10 +312,14 @@ pub(super) fn validate_explicit_insts(img: &Image, qref_ok: &dyn Fn(QRef) -> boo
                         .iter()
                         .all(|st| !matches!(st, super::NnsRec::Ty(q, _) if !qref_ok(*q))))
         });
+        let written_ok = x.written_args.iter().all(|(_, wargs)| {
+            wargs.iter().all(|a| super::written::written_arg_rec_ok(img, a, qref_ok))
+        });
         if !matches!(tmpl, Some(Payload::Template { kind: 1, .. }))
             || !lex_ok
             || !args_ok
             || !quals_ok
+            || !written_ok
         {
             return bad("bad explicit instantiation");
         }
@@ -329,6 +365,10 @@ impl Sema<'_, '_> {
                         self.image_nns(img, steps, ids, &mut qt)
                     };
                     self.builder().push_explicit_inst_qualifier(spec, main.get(*qloc), nns);
+                }
+                for (wloc, wargs) in &x.written_args {
+                    let list = self.image_written_arg_list(img, tys, ids, wargs);
+                    self.builder().push_spec_written_args(spec, main.get(*wloc), list);
                 }
                 self.image_inst_attrs(img, k as u32, spec, main);
             }

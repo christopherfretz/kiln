@@ -456,6 +456,9 @@ impl Sema<'_, '_> {
             ValueCategory::PRValue,
             None,
         );
+        if self.records_written_refs() {
+            self.note_token_less_converting_ctor(x, c);
+        }
         if ctx == ConvCtx::Argument {
             return Some(self.maybe_bind_temporary(x));
         }

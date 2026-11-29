@@ -66,3 +66,4 @@
 51:5-51:6  expr  'v' -> v@30:17 in=use@30:6
 51:6-51:7  operator  '(' -> lib::V::operator()@12:7 close=51:11 in=use@30:6 how=member
 51:4-51:5  operator  '[' -> lib::V::operator[]@11:8 close=51:12 in=use@30:6 how=member
+token-less  44:3  conversion-function -> lib::V::operator int@18:3 how=member

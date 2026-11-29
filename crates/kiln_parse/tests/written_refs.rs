@@ -2015,3 +2015,1252 @@ int run() { TD<int> t{}; return t.f() + use_t(t); }
         }
     });
 }
+
+const TEMPLATE_HEAD_SRC: &str = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept C = sizeof(U) > 0;
+template <class T, C<typename T::X> U = int> int ctf() { return 0; }
+int ctf_ = ctf<n::S>();
+template <class T, C<typename T::X> auto V = 1> int ntf() { return V; }
+int ntf_ = ntf<n::S>();
+template <class T> struct DE { T t; };
+template <class T> explicit(sizeof(typename T::X) > 0) DE(T) -> DE<T>;
+DE de{n::S{}};
+enum E { e0 };
+int *mk(E);
+template <class T, decltype(mk(T{})) *P = nullptr> int np() { return 0; }
+int np_ = np<E>();
+template <class T, typename T::X *P> int np_exp() { return 0; }
+int np_exp_ = np_exp<n::S, nullptr>();
+template <auto V> struct Tag {};
+template <class T, C<typename T::X> auto V> int ntf_ded(T, Tag<V>) { return V; }
+int ntf_ded_ = ntf_ded(n::S{}, Tag<1>{});
+template <class T, C<typename T::X> auto V> struct K { static constexpr auto v = V; };
+int k_ = K<n::S, 1>::v;
+template <class T, typename T::X *P> struct KN { static constexpr auto p = P; };
+auto kn_ = KN<n::S, nullptr>::p;
+template <class T, C<typename T::X> U> struct KC { using type = U; };
+KC<n::S, int>::type kc_ = 0;
+template <class T, C<typename T::X> auto V> int vk = V;
+int vk_ = vk<n::S, 1>;
+template <class T, typename T::X *P> int vn = 0;
+int vn_ = vn<n::S, nullptr>;
+template <class T, C<typename T::X> U> int vc = 0;
+int vc_ = vc<n::S, int>;
+template <class T> struct CE { template <class U> explicit(sizeof(typename U::X) > 0) CE(U) {} };
+CE<int> ce{n::S{}};
+template <n::S::X *P> struct TtpArg {};
+template <class T, template <typename T::X *P> class TT> struct TtpHost {};
+TtpHost<n::S, TtpArg> th_;
+template <class T, template <typename T::X *P> class TT> int ttp_fn() { return 0; }
+int ttp_fn_ = ttp_fn<n::S, TtpArg>();
+template <class T, C<n::S::X> auto V = 1> int nd_ntf() { return V; }
+int nd_ntf_ = nd_ntf<int>();
+template <class T, n::S::X *P = nullptr> int nd_np() { return 0; }
+int nd_np_ = nd_np<int>();
+template <class T> struct ND { T t; };
+template <class T> explicit(sizeof(n::S::X) > 0) ND(T) -> ND<T>;
+ND nd_de{1};
+template <class T, typename T::missing *P = nullptr> int sf_np(int) { return 1; }
+template <class T> int sf_np(long) { return 2; }
+int sf_np_ = sf_np<n::S>(0);
+template <class T> struct SF { T t; SF(T, long) {} };
+template <class T> explicit(sizeof(typename T::missing) > 0) SF(T, int) -> SF<T>;
+template <class T> SF(T, long) -> SF<T>;
+SF sf_de{n::S{}, 0};
+";
+
+/// WP-3743: §18.9 per-specialization `SpecRef` rows for template-head entries
+/// (NTTP type, NTTP placeholder type-constraint, TTP head NTTP type) and
+/// deferred `explicit(expr)` specifiers (deduction guide and constructor
+/// templates), plus class/variable template forms, SFINAE negative cases and
+/// non-dependent controls.
+#[test]
+fn template_head_and_guide_explicit_spec_refs() {
+    with_ast(TEMPLATE_HEAD_SRC, |ast, sm| {
+        use kiln_ast::decl::DeclKind as K;
+        use kiln_ast::types::TypeNames;
+        let t = &ast.written_refs;
+        let names = kiln_ast::diag_names::DiagNames::of_ast(ast).canonical_args();
+        let sx = (2, 40); // n::S::X (not Base::X at (1, 22))
+        let mk = (12, 6); // int *mk(E)
+        let check_one = |at: (u32, u32), want_entity: (u32, u32), want_spec: &str, want_kind: K| {
+            let id = entry_at(t, sm, at);
+            let rows: Vec<_> = t.specs_of(id).map(|(_, r)| *r).collect();
+            assert_eq!(rows.len(), 1, "{want_spec} at {at:?}: expected 1 row, got {rows:?}");
+            let e = rows[0].entity.unwrap_or_else(|| panic!("{want_spec}: missing entity"));
+            assert_eq!(line_col(sm, ast.decls.get(e).loc()), want_entity, "{want_spec}: entity");
+            assert_eq!(ast.decls.get(rows[0].spec).kind(), want_kind, "{want_spec}: kind");
+            let mut spec_s = String::new();
+            names.write_decl_name(rows[0].spec, true, &mut spec_s);
+            if !ast.decls.get(rows[0].spec).kind().is_function()
+                && let Some((_, info)) = ast.spec_info(rows[0].spec)
+            {
+                names.write_spec_args(&names, rows[0].spec, info.print_args, &mut spec_s);
+            }
+            assert_eq!(spec_s, want_spec, "{want_spec}: spec key");
+            rows[0]
+        };
+        for &(at, entity, spec, kind) in &[
+            // Controls: type-parameter type-constraint (`ctf`, `KC`, `vc`).
+            ((4, 34), sx, "ctf", K::Function),
+            ((24, 34), sx, "KC", K::CXXRecord),
+            ((30, 34), sx, "vc", K::Var),
+            // NTTP placeholder type-constraint (matches ctf/KC/vc key kind, single row).
+            ((6, 34), sx, "ntf", K::Function),
+            ((18, 34), sx, "ntf_ded", K::Function),
+            ((20, 34), sx, "K", K::CXXRecord),
+            ((26, 34), sx, "vk", K::Var),
+            // Deduction guide and constructor template explicit-specifiers.
+            ((9, 48), sx, "<deduction guide for DE><n::S>", K::CXXDeductionGuide),
+            ((32, 79), sx, "CE<int>::CE<n::S>", K::CXXConstructor),
+            // NTTP types: function (explicit), class, variable, TTP head.
+            ((15, 32), sx, "np_exp<n::S, nullptr>", K::Function),
+            ((22, 32), sx, "KN", K::ClassTemplate),
+            ((28, 32), sx, "vn", K::VarTemplate),
+            ((35, 42), sx, "TtpHost", K::ClassTemplate),
+            ((37, 42), sx, "ttp_fn<n::S, TtpArg>", K::Function),
+        ] {
+            let _ = check_one(at, entity, spec, kind);
+        }
+        // NTTP type with ADL call (`np<E>()`).
+        let np_row = check_one((13, 29), mk, "np<E, nullptr>", K::Function);
+        let adl = t.adl_set_of(np_row.adl.expect("np mk ADL set"));
+        let enums: Vec<_> =
+            adl.enums().iter().map(|&d| line_col(sm, ast.decls.get(d).loc())).collect();
+        assert_eq!(enums, [(11, 6)], "E in ADL set");
+
+        // Non-dependent controls and SFINAE failures record no SpecRef rows.
+        for &(at, label) in &[
+            ((39, 28), "nd_ntf non-dependent"),
+            ((41, 26), "nd_np non-dependent"),
+            ((44, 42), "nd_de non-dependent"),
+            ((46, 32), "sf_np SFINAE"),
+            ((50, 48), "sf_de SFINAE"),
+        ] {
+            assert_eq!(t.specs_of(entry_at(t, sm, at)).count(), 0, "{label}: no SpecRef rows");
+        }
+    });
+}
+
+/// WP-3743 follow-up: sugared constrained NTTP placeholders
+/// (`__attribute__((unused))` / `__attribute__((annotate_type(...)))`, both
+/// accepted by clang 19 and 22) peel outer type sugar via `desugar_top`
+/// without canonicalizing `Auto::args`, so the constraint is both enforced
+/// (unsatisfied calls rejected) and recorded as a §18.9 `SpecRef` row.
+#[test]
+fn sugared_nttp_placeholder_constraint_enforced_and_recorded() {
+    let sugared_ok = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept SameSz = sizeof(T) == sizeof(U);
+template <class T, SameSz<typename T::X> auto __attribute__((unused)) V = 1>
+int ntf_unused() { return V; }
+template <class T, SameSz<typename T::X> auto __attribute__((annotate_type(\"x\"))) V = 1>
+int ntf_annot() { return V; }
+int ok1 = ntf_unused<n::S>();
+int ok2 = ntf_annot<n::S>();
+";
+    with_ast(sugared_ok, |ast, sm| {
+        use kiln_ast::decl::DeclKind as K;
+        let t = &ast.written_refs;
+        for &(at, name) in &[((4, 39), "ntf_unused"), ((6, 39), "ntf_annot")] {
+            let id = entry_at(t, sm, at);
+            let rows: Vec<_> = t.specs_of(id).map(|(_, r)| *r).collect();
+            assert_eq!(rows.len(), 1, "{name}: expected 1 SpecRef row, got {rows:?}");
+            let e = rows[0].entity.expect("entity");
+            assert_eq!(line_col(sm, ast.decls.get(e).loc()), (2, 40), "{name}: n::S::X");
+            assert_eq!(ast.decls.get(rows[0].spec).kind(), K::Function, "{name}: kind");
+        }
+    });
+    let sugared_fail = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept SameSz = sizeof(T) == sizeof(U);
+template <class T, SameSz<typename T::X> auto __attribute__((unused)) V = 1>
+int ntf_unused() { return V; }
+template <class T, SameSz<typename T::X> auto __attribute__((annotate_type(\"x\"))) V = 1>
+int ntf_annot() { return V; }
+int bad1 = ntf_unused<n::S, 'a'>();
+int bad2 = ntf_annot<n::S, 'a'>();
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", sugared_fail.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let _tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert!(
+        engine.error_count() >= 2,
+        "expected both unsatisfied sugared NTTP constraints to be rejected, got {} error(s)",
+        engine.error_count()
+    );
+    let msgs: Vec<String> = sink.diagnostics().iter().map(|d| d.message.clone()).collect();
+    assert!(
+        msgs.iter().filter(|m| m.contains("no matching function for call")).count() >= 2,
+        "expected constraint rejection for both sugared NTTPs, got: {msgs:?}"
+    );
+}
+
+type LineCol = (u32, u32);
+type FoundPair = (LineCol, Option<LineCol>);
+
+fn check_qualified_resolved(
+    ast: &kiln_ast::Ast,
+    sm: &SourceManager,
+    callees: &std::collections::BTreeMap<LineCol, kiln_ast::ExprId>,
+    at: LineCol,
+    want_decl: LineCol,
+    want_shadow: Option<LineCol>,
+    global: bool,
+) {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::NnsKind;
+    use kiln_ast::written_refs::{QualLink, REF_DEPENDENT, RefLookup};
+
+    let t = &ast.written_refs;
+    let pos = |d: kiln_ast::DeclId| line_col(sm, ast.decls.get(d).loc());
+    let expr = *callees.get(&at).unwrap_or_else(|| panic!("no callee at {at:?}"));
+    assert_eq!(ast.exprs.get(expr).kind(), ExprKind::DeclRefExpr, "at {at:?}");
+    let extra =
+        ast.exprs.decl_ref_extra(expr).unwrap_or_else(|| panic!("DeclRefExtra missing at {at:?}"));
+    let nns = extra.qualifier.unwrap_or_else(|| panic!("qualifier missing at {at:?}"));
+    let want_nns = if global { NnsKind::Global } else { NnsKind::Namespace };
+    assert_eq!(ast.types.nns_kind(nns), want_nns, "NNS kind at {at:?}");
+    assert_eq!(extra.found_decl.map(pos), want_shadow, "DeclRefExtra::found_decl at {at:?}");
+    let id = entry_at(t, sm, at);
+    let r = t.get(id);
+    assert_eq!(r.flags & REF_DEPENDENT, 0, "resolved entry not DEPENDENT at {at:?}");
+    assert_eq!(r.entity.map(pos), Some(want_decl), "entity at {at:?}");
+    assert_eq!(r.found.map(pos), want_shadow, "entry.found at {at:?}");
+    assert_eq!(r.how, RefLookup::Qualified, "entry.how at {at:?}");
+    if global {
+        assert_eq!(r.qualifier.link(), QualLink::Global, "global qualifier at {at:?}");
+    } else {
+        assert!(matches!(r.qualifier.link(), QualLink::Entry(_)), "entry qualifier at {at:?}");
+    }
+    assert!(
+        t.found_at_definition(id).is_none(),
+        "resolved call has no found_at_definition at {at:?}"
+    );
+    assert_eq!(t.specs_of(id).count(), 0, "resolved call has no SpecRef at {at:?}");
+}
+
+fn check_qualified_ule(
+    ast: &kiln_ast::Ast,
+    sm: &SourceManager,
+    callees: &std::collections::BTreeMap<LineCol, kiln_ast::ExprId>,
+    at: LineCol,
+    want_elems: &[FoundPair],
+    global: bool,
+) {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::NnsKind;
+    use kiln_ast::written_refs::{QualLink, REF_DEPENDENT, RefLookup};
+
+    let t = &ast.written_refs;
+    let pos = |d: kiln_ast::DeclId| line_col(sm, ast.decls.get(d).loc());
+    let expr = *callees.get(&at).unwrap_or_else(|| panic!("no callee at {at:?}"));
+    let node = ast.exprs.get(expr);
+    assert_eq!(node.kind(), ExprKind::UnresolvedLookupExpr, "at {at:?}");
+    assert_eq!(node.aux(), 0, "qualified ULE must have adl=false at {at:?}");
+    let nns = *ast
+        .templates
+        .expr_nns
+        .get(expr)
+        .unwrap_or_else(|| panic!("expr_nns missing on ULE at {at:?}"));
+    let want_nns = if global { NnsKind::Global } else { NnsKind::Namespace };
+    assert_eq!(ast.types.nns_kind(nns), want_nns, "NNS kind on ULE at {at:?}");
+    let id = entry_at(t, sm, at);
+    let r = t.get(id);
+    assert_ne!(r.flags & REF_DEPENDENT, 0, "ULE entry must be DEPENDENT at {at:?}");
+    assert_eq!(r.entity, None, "DEPENDENT entry has no entity at {at:?}");
+    assert_eq!(r.how, RefLookup::None, "DEPENDENT entry how is None at {at:?}");
+    if global {
+        assert_eq!(r.qualifier.link(), QualLink::Global, "global qualifier at {at:?}");
+    } else {
+        assert!(matches!(r.qualifier.link(), QualLink::Entry(_)), "entry qualifier at {at:?}");
+    }
+    let set = t
+        .found_at_definition(id)
+        .unwrap_or_else(|| panic!("expected found_at_definition at {at:?}"));
+    assert!(set.is_closed(), "expected closed set at {at:?}, flags={}", set.flags);
+    assert!(!set.adl(), "qualified call must not set ADL flag at {at:?}");
+    assert_eq!(set.flags, 0, "expected flags==0 at {at:?}");
+    assert_eq!(set.how, RefLookup::Qualified, "expected how==Qualified at {at:?}");
+    let mut got: Vec<FoundPair> = set
+        .decls
+        .iter()
+        .map(|el| {
+            let sh = if el.found == el.decl {
+                None
+            } else {
+                assert_eq!(
+                    ast.decls.get(el.found).kind(),
+                    DeclKind::UsingShadow,
+                    "expected UsingShadow in FoundDecl at {at:?}"
+                );
+                Some(pos(el.found))
+            };
+            (pos(el.decl), sh)
+        })
+        .collect();
+    got.sort_unstable();
+    let mut want = want_elems.to_vec();
+    want.sort_unstable();
+    assert_eq!(got, want, "found_at_definition elements at {at:?}");
+
+    let specs: Vec<_> = t.specs_of(id).collect();
+    assert_eq!(specs.len(), 1, "one SpecRef at {at:?}");
+    let (_, sr) = specs[0];
+    let origin = ast.spec_origin(sr).expect("spec_origin");
+    assert!(set.contains(origin), "spec_origin in closed set at {at:?}");
+    if let Some((_, Some(sh_pos))) = want.iter().find(|(d, _)| *d == pos(origin)) {
+        assert_eq!(
+            sr.found.map(pos),
+            Some(*sh_pos),
+            "SpecRef.found should be UsingShadow at {at:?}"
+        );
+    }
+}
+
+fn check_qualified_dep(
+    ast: &kiln_ast::Ast,
+    sm: &SourceManager,
+    callees: &std::collections::BTreeMap<LineCol, kiln_ast::ExprId>,
+    at: LineCol,
+    want_kind: kiln_ast::expr::ExprKind,
+) {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::ids::RawId;
+    use kiln_ast::written_refs::REF_DEPENDENT;
+
+    let t = &ast.written_refs;
+    let expr = *callees.get(&at).unwrap_or_else(|| panic!("no callee at {at:?}"));
+    let node = ast.exprs.get(expr);
+    assert_eq!(node.kind(), want_kind, "at {at:?}");
+    match want_kind {
+        ExprKind::DependentScopeDeclRefExpr => {
+            assert!(
+                kiln_ast::ids::NnsId::from_raw(node.a()).is_some(),
+                "DependentScopeDeclRefExpr NNS at {at:?}"
+            );
+        }
+        ExprKind::CXXDependentScopeMemberExpr => {
+            assert!(
+                ast.templates.expr_nns.get(expr).is_some(),
+                "CXXDependentScopeMemberExpr expr_nns at {at:?}"
+            );
+        }
+        _ => unreachable!(),
+    }
+    let id = entry_at(t, sm, at);
+    let r = t.get(id);
+    assert_ne!(r.flags & REF_DEPENDENT, 0, "dep-qual entry DEPENDENT at {at:?}");
+    assert_eq!(r.entity, None, "dep-qual entry entity None at {at:?}");
+    assert!(t.found_at_definition(id).is_none(), "dep-qual call has no found_at_definition");
+    assert_eq!(t.specs_of(id).count(), 1, "one SpecRef for dep-qual at {at:?}");
+}
+
+const QUALIFIED_CALL_SHAPES: &str = "\
+namespace M {
+void u_f(int);
+void u_g(int);
+void u_g(long);
+template <class T> void u_ft(T);
+void u_ov(int);
+template <class T> void u_ov(T);
+template <class T> void u_ho(T);
+template <class T, class U> void u_ho(T, U);
+template <class T> void u_mix(T);
+}
+namespace N {
+void f(int);
+void g(int);
+void g(long);
+template <class T> void ft(T);
+void ov(int);
+template <class T> void ov(T);
+template <class T> void h(T);
+template <class T> void ho(T);
+template <class T, class U> void ho(T, U);
+using M::u_f;
+using M::u_g;
+using M::u_ft;
+using M::u_ov;
+using M::u_ho;
+using M::u_mix;
+void u_mix(int);
+}
+void gf(int);
+void gg(int);
+void gg(long);
+template <class T> void gft(T);
+template <class T> void gh(T);
+template <class T> void gho(T);
+template <class T, class U> void gho(T, U);
+template <class T> struct B {
+  static void f(T);
+  void mf(T);
+};
+template <class T> void calls(T t, int v) {
+  N::f(t);
+  N::g(t);
+  N::ft(t);
+  N::ov(t);
+  N::h<T>(v);
+  N::ho<T>(v);
+  N::h<int>(t);
+  N::ho<int>(t);
+  N::template h<T>(v);
+  N::template ho<T>(v);
+  N::template h<int>(t);
+  ::gf(t);
+  ::gg(t);
+  ::gft(t);
+  ::gh<T>(t);
+  ::gh<T>(v);
+  ::gh<int>(t);
+  ::gho<T>(t);
+  ::gho<int>(t);
+  T::f(t);
+  B<T>::f(t);
+  N::u_f(t);
+  N::u_g(t);
+  N::u_ft(t);
+  N::u_ov(t);
+  N::u_mix(t);
+  N::u_ft<T>(v);
+  N::u_ft<int>(t);
+  N::u_ho<T>(v);
+  N::u_ho<int>(t);
+}
+template <class T> struct D : B<T> {
+  void m(T t) {
+    B<T>::f(t);
+    T::f(t);
+    this->B<T>::mf(t);
+  }
+};
+struct Arg {
+  Arg(int);
+  operator int() const;
+  static void f(Arg);
+};
+void use() {
+  calls(Arg{0}, 1);
+  D<Arg>{}.m(Arg{0});
+}
+";
+
+/// WP-3719: qualified dependent call forms (`spec/ast.md` §18.12.2):
+/// verifies per shape the pattern AST expression kind (`DeclRefExpr` vs
+/// `UnresolvedLookupExpr` vs `DependentScopeDeclRefExpr` /
+/// `CXXDependentScopeMemberExpr`), `adl` flag, qualifier (`expr_nns` /
+/// `DeclRefExtra::qualifier` / NNS), written-reference entry state,
+/// `found_at_definition` (`None` vs closed set with `how == Qualified`
+/// and exact `(decl, found)` elements including using-shadows), and
+/// instantiated `SpecRef` rows.
+#[test]
+fn qualified_dependent_call_forms() {
+    use kiln_ast::expr::ExprKind;
+
+    with_ast(QUALIFIED_CALL_SHAPES, |ast, sm| {
+        let mut callees: std::collections::BTreeMap<LineCol, kiln_ast::ExprId> =
+            std::collections::BTreeMap::new();
+        for raw in 1..ast.exprs.len() {
+            let e = kiln_ast::ExprId::new(raw as u32);
+            if ast.exprs.get(e).kind() != ExprKind::CallExpr {
+                continue;
+            }
+            let callee = ast.exprs.callee(e);
+            let lc = line_col(sm, ast.exprs.get(callee).loc());
+            if (42..=71).contains(&lc.0) || (75..=77).contains(&lc.0) {
+                callees.entry(lc).or_insert(callee);
+            }
+        }
+
+        // Resolved single non-template calls (`DeclRefExpr`, no found set).
+        for &(at, decl, sh, global) in &[
+            ((42, 6), (13, 6), None, false),
+            ((53, 5), (30, 6), None, true),
+            ((63, 6), (2, 6), Some((22, 10)), false),
+        ] {
+            check_qualified_resolved(ast, sm, &callees, at, decl, sh, global);
+        }
+
+        // Closed-set `UnresolvedLookupExpr` calls (`adl == false`, `expr_nns`, `how == Qualified`).
+        let ules: &[(LineCol, &[FoundPair], bool)] = &[
+            ((43, 6), &[((14, 6), None), ((15, 6), None)], false),
+            ((44, 6), &[((16, 25), None)], false),
+            ((45, 6), &[((17, 6), None), ((18, 25), None)], false),
+            ((46, 6), &[((19, 25), None)], false),
+            ((47, 6), &[((20, 25), None), ((21, 34), None)], false),
+            ((48, 6), &[((19, 25), None)], false),
+            ((49, 6), &[((20, 25), None), ((21, 34), None)], false),
+            ((50, 15), &[((19, 25), None)], false),
+            ((51, 15), &[((20, 25), None), ((21, 34), None)], false),
+            ((52, 15), &[((19, 25), None)], false),
+            ((54, 5), &[((31, 6), None), ((32, 6), None)], true),
+            ((55, 5), &[((33, 25), None)], true),
+            ((56, 5), &[((34, 25), None)], true),
+            ((57, 5), &[((34, 25), None)], true),
+            ((58, 5), &[((34, 25), None)], true),
+            ((59, 5), &[((35, 25), None), ((36, 34), None)], true),
+            ((60, 5), &[((35, 25), None), ((36, 34), None)], true),
+            ((64, 6), &[((3, 6), Some((23, 10))), ((4, 6), Some((23, 10)))], false),
+            ((65, 6), &[((5, 25), Some((24, 10)))], false),
+            ((66, 6), &[((6, 6), Some((25, 10))), ((7, 25), Some((25, 10)))], false),
+            ((67, 6), &[((10, 25), Some((27, 10))), ((28, 6), None)], false),
+            ((68, 6), &[((5, 25), Some((24, 10)))], false),
+            ((69, 6), &[((5, 25), Some((24, 10)))], false),
+            ((70, 6), &[((8, 25), Some((26, 10))), ((9, 34), Some((26, 10)))], false),
+            ((71, 6), &[((8, 25), Some((26, 10))), ((9, 34), Some((26, 10)))], false),
+        ];
+        for &(at, elems, global) in ules {
+            check_qualified_ule(ast, sm, &callees, at, elems, global);
+        }
+
+        // Dependent-qualifier calls (`DependentScopeDeclRefExpr` / `CXXDependentScopeMemberExpr`).
+        for &(at, kind) in &[
+            ((61, 6), ExprKind::DependentScopeDeclRefExpr),
+            ((62, 9), ExprKind::DependentScopeDeclRefExpr),
+            ((75, 11), ExprKind::DependentScopeDeclRefExpr),
+            ((76, 8), ExprKind::DependentScopeDeclRefExpr),
+            ((77, 17), ExprKind::CXXDependentScopeMemberExpr),
+        ] {
+            check_qualified_dep(ast, sm, &callees, at, kind);
+        }
+    });
+}
+
+/// WP-3706: client read API (`Ast::token_less_selections`, `Ast::token_less_for`,
+const TOKEN_LESS_API_SRC: &str = r"
+using size_t = decltype(sizeof 0);
+namespace std {
+template <class T> struct tuple_size;
+template <size_t I, class T> struct tuple_element;
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+namespace n {
+struct S { S(int); operator bool() const; };
+struct V { int a[2]; int *begin(); int *end(); };
+struct W { int a[2]; };
+int *begin(W &);
+int *end(W &);
+struct P { int x, y; };
+template <size_t I> int get(const P &);
+struct T { static void *operator new(size_t); static void operator delete(void *); ~T(); };
+struct M { bool operator==(const M &) const; };
+}
+namespace std {
+template <> struct tuple_size<n::P> { static constexpr size_t value = 2; };
+template <> struct tuple_element<0, n::P> { using type = int; };
+template <> struct tuple_element<1, n::P> { using type = int; };
+}
+struct Ready {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+struct Task {
+  struct promise_type {
+    Task get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+struct R { n::M m; bool operator==(const R &) const = default; };
+Task coro() { co_await Ready{}; }
+void f(n::V &v, n::W &w, n::P &p, int i) {
+  for (auto x : v) (void)x;
+  for (auto x : w) (void)x;
+  int arr[2] = {1, 2};
+  for (auto x : arr) (void)x;
+  auto [a, b] = p; (void)a; (void)b;
+  n::S s = 1;
+  if (s) {}
+  double d = i; (void)d;
+  n::T *tp = new n::T;
+  delete tp;
+}
+";
+
+/// `Ast::token_less_naming`, `Ast::token_less_adl_set`) across every role.
+#[test]
+fn token_less_selections_through_the_api() {
+    use kiln_ast::written_refs::{RefLookup, TokenLessCause, TokenLessRole};
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", TOKEN_LESS_API_SRC.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: true, ..ParseOptions::default() };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine.error_count(), 0);
+    let ast = &tu.ast;
+    let all: Vec<_> = ast.token_less_selections().copied().collect();
+    assert!(!all.is_empty());
+
+    // Every recorded row is reachable via Ast::token_less_for(row.cause).
+    for row in &all {
+        assert!(
+            ast.token_less_for(row.cause).any(|r| r == row),
+            "row not found via token_less_for: {row:?}"
+        );
+    }
+
+    // Range-for: member, ADL with associated set, and built-in array.
+    let range_begins: Vec<_> = all.iter().filter(|r| r.role == TokenLessRole::RangeBegin).collect();
+    assert_eq!(range_begins.len(), 3);
+    assert!(
+        range_begins
+            .iter()
+            .any(|r| r.how == RefLookup::Member && matches!(r.cause, TokenLessCause::Stmt(_)))
+    );
+    let adl_begin = range_begins.iter().find(|r| r.how == RefLookup::Adl).expect("ADL begin");
+    let adl_set = ast.token_less_adl_set(adl_begin).expect("ADL set on begin(w)");
+    assert!(!adl_set.namespaces().is_empty() && !adl_set.classes().is_empty());
+    assert!(range_begins.iter().any(|r| r.how == RefLookup::Builtin && r.entity.is_none()));
+
+    // Structured bindings: tuple_size, tuple_element[0..1], ADL get[0..1].
+    assert!(all.iter().any(|r| r.role == TokenLessRole::TupleSize && r.found.is_some()));
+    assert_eq!(all.iter().filter(|r| r.role == TokenLessRole::TupleElement).count(), 2);
+    let gets: Vec<_> = all.iter().filter(|r| r.role == TokenLessRole::Get).collect();
+    assert_eq!(gets.len(), 2);
+    assert!(gets.iter().all(|r| r.how == RefLookup::Adl && ast.token_less_adl_set(r).is_some()));
+
+    // Conversions: converting ctor, conversion function, built-in conversion.
+    let ctor_row =
+        all.iter().find(|r| r.role == TokenLessRole::ConvertingCtor).expect("converting ctor");
+    assert!(matches!(ctor_row.cause, TokenLessCause::Expr(_)));
+    let ctor_decl = ctor_row.entity.expect("ctor entity");
+    assert!(ast.token_less_naming(ctor_decl).any(|r| r == ctor_row));
+    assert!(
+        all.iter()
+            .any(|r| r.role == TokenLessRole::ConversionFunction && r.how == RefLookup::Member)
+    );
+    assert!(
+        all.iter()
+            .any(|r| r.role == TokenLessRole::BuiltinConversion && r.how == RefLookup::Builtin)
+    );
+
+    // new / delete + destructor.
+    assert!(all.iter().any(|r| r.role == TokenLessRole::OperatorNew && r.how == RefLookup::Member));
+    assert!(
+        all.iter().any(|r| r.role == TokenLessRole::OperatorDelete && r.how == RefLookup::Member)
+    );
+    assert!(all.iter().any(|r| r.role == TokenLessRole::Destructor && r.how == RefLookup::Member));
+
+    // Coroutine hooks.
+    for role in [
+        TokenLessRole::OperatorCoAwait,
+        TokenLessRole::AwaitReady,
+        TokenLessRole::AwaitSuspend,
+        TokenLessRole::AwaitResume,
+        TokenLessRole::PromiseGetReturnObject,
+        TokenLessRole::PromiseInitialSuspend,
+        TokenLessRole::PromiseFinalSuspend,
+        TokenLessRole::PromiseReturnVoid,
+        TokenLessRole::PromiseUnhandledException,
+    ] {
+        assert!(all.iter().any(|r| r.role == role), "missing coroutine role {role:?}");
+    }
+
+    // Defaulted comparison member.
+    let cmp_row = all
+        .iter()
+        .find(|r| r.role == TokenLessRole::DefaultedCmpMember)
+        .expect("defaulted cmp member");
+    assert!(matches!(cmp_row.cause, TokenLessCause::Decl(_)));
+    assert_eq!(cmp_row.how, RefLookup::Member);
+    assert_eq!(cmp_row.index, 0);
+    let _ = sm;
+}
+
+/// WP-3706: with `written_refs` off, no token-less selections are recorded
+/// and nothing is allocated.
+#[test]
+fn token_less_off_records_nothing() {
+    let src = r"
+struct S { S(int); operator bool() const; };
+struct V { int a[2]; int *begin(); int *end(); };
+struct R { int x; bool operator==(const R &) const = default; };
+void f(V &v) {
+  for (auto x : v) (void)x;
+  S s = 1;
+  if (s) {}
+  int *p = new int;
+  delete p;
+}
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: false, ..ParseOptions::default() };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine.error_count(), 0);
+    let ast = &tu.ast;
+    assert_eq!(ast.token_less_selections().count(), 0);
+    assert_eq!(ast.written_refs.token_less_mem(), (0, 0));
+}
+
+fn parse_tl(src: &str, std: kiln_lex::Std, allow_errors: bool) -> (kiln_ast::Ast, String) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { std, written_refs: true, ..ParseOptions::default() };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    if !allow_errors {
+        assert_eq!(engine.error_count(), 0, "unexpected errors");
+    }
+    let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+    (tu.ast, dump)
+}
+
+const CORO_TRIAL_SRC: &str = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct Ready {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+struct S { operator int() const { return 1; } };
+struct NeedTwo { NeedTwo(int, int); };
+struct TaskFallback {
+  struct promise_type {
+    promise_type() = default;
+    promise_type(NeedTwo);
+    TaskFallback get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+struct TaskMatch {
+  struct promise_type {
+    promise_type() = default;
+    promise_type(int);
+    TaskMatch get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+TaskFallback coro_fallback(S s) { (void)s; co_return; }
+TaskMatch coro_match(S s) { (void)s; co_return; }
+";
+
+const BAD_SUSPEND_SRC: &str = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct BadAw {
+  int await_ready() const noexcept { return 1; }
+  double await_suspend(std::coroutine_handle<>) const noexcept { return 0.0; }
+  void await_resume() const noexcept {}
+};
+struct BadTask {
+  struct promise_type {
+    BadTask get_return_object() { return {}; }
+    BadAw initial_suspend() noexcept { return {}; }
+    BadAw final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+BadTask bad_coro() { co_return; }
+";
+
+/// WP-3706: discarded speculative Sema captures (`static_cast` to
+/// array `perform_init`, coroutine promise-ctor trial, failed `build_suspend`,
+/// `enable_if` probe) roll back their token-less rows instead of leaving rows
+/// pointing at orphaned nodes.
+#[test]
+fn token_less_discarded_captures_roll_back() {
+    use kiln_ast::written_refs::TokenLessRole;
+    // 1. Failing `static_cast<Bad[2]>(s)` runs `perform_init` inside a capture
+    //    which converts `s` via `S::operator int()` before failing.
+    let cast_src = r"
+struct S { operator int() const; };
+struct Bad { int a; int b; };
+void f(S s) { (void)static_cast<Bad[2]>(s); }
+";
+    let (ast, _) = parse_tl(cast_src, kiln_lex::Std::Cxx20, true);
+    assert_eq!(
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::ConversionFunction).count(),
+        0,
+        "discarded static_cast-to-array perform_init must not leak ConversionFunction rows"
+    );
+
+    // 2. Coroutine promise constructor trial (`build_promise`).
+    let (ast, _) = parse_tl(CORO_TRIAL_SRC, kiln_lex::Std::Cxx20, false);
+    let convs: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::ConversionFunction)
+        .collect();
+    assert_eq!(
+        convs.len(),
+        1,
+        "only coro_match's real act_on_init should record ConversionFunction: {convs:?}"
+    );
+
+    // 3. `enable_if` conversion probe.
+    let enable_if_src = r#"
+struct From { operator int() const; };
+void pick(int x) __attribute__((enable_if(false, "no")));
+void pick(From);
+void g(From f) { pick(f); }
+"#;
+    let (ast, _) = parse_tl(enable_if_src, kiln_lex::Std::Cxx20, false);
+    assert_eq!(
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::ConversionFunction).count(),
+        0,
+        "enable_if conversion probe must not leak ConversionFunction rows"
+    );
+
+    // 4. Failed `build_suspend` (bad `await_suspend` return type).
+    let (ast, _) = parse_tl(BAD_SUSPEND_SRC, kiln_lex::Std::Cxx20, true);
+    assert_eq!(
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::AwaitReady).count(),
+        0,
+        "failed build_suspend must roll back its token-less rows"
+    );
+}
+
+/// WP-3706: skipped rows (type-trait checks and repeated
+/// instantiations of a non-dependent template body) decide to skip before
+/// computing or interning ADL sets.
+#[test]
+fn token_less_skipped_rows_do_not_intern_adl_sets() {
+    let base = r"
+namespace n {
+  struct It { int *p; };
+  bool operator!=(It a, It b) { return a.p != b.p; }
+  It &operator++(It &a) { ++a.p; return a; }
+  int &operator*(It a) { return *a.p; }
+  struct R { int a[2]; };
+  It begin(R &r) { return {r.a}; }
+  It end(R &r) { return {r.a + 2}; }
+}
+template <class T> void f(n::R &r) {
+  for (auto x : r) (void)x;
+  (void)sizeof(T);
+}
+void g(n::R &r) { f<int>(r); }
+";
+    let extra = r"
+namespace n {
+  struct It { int *p; };
+  bool operator!=(It a, It b) { return a.p != b.p; }
+  It &operator++(It &a) { ++a.p; return a; }
+  int &operator*(It a) { return *a.p; }
+  struct R { int a[2]; };
+  It begin(R &r) { return {r.a}; }
+  It end(R &r) { return {r.a + 2}; }
+}
+namespace m {
+  struct S {};
+  struct T { T(S); };
+}
+template <class T> void f(n::R &r) {
+  for (auto x : r) (void)x;
+  (void)sizeof(T);
+}
+static_assert(__is_constructible(m::T, m::S));
+void g(n::R &r) {
+  f<int>(r);
+  f<long>(r);
+  f<short>(r);
+}
+";
+    let (ast1, _) = parse_tl(base, kiln_lex::Std::Cxx20, false);
+    let (ast2, _) = parse_tl(extra, kiln_lex::Std::Cxx20, false);
+    assert_eq!(
+        ast1.written_refs.adl_set_count(),
+        ast2.written_refs.adl_set_count(),
+        "repeated instantiations of non-dependent body and type-trait checks must not intern extra ADL sets"
+    );
+    assert_eq!(ast1.token_less_selections().count(), ast2.token_less_selections().count());
+}
+
+/// WP-3706: dependent range-for iterator operators and
+/// `operator co_await` use template-definition ordinary lookup candidates
+/// (`ord_override`), not a `using namespace` added after the template.
+#[test]
+fn token_less_template_oper_uses_def_context_lookup() {
+    use kiln_ast::written_refs::{RefLookup, TokenLessRole};
+    let src = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct Ready {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+struct Task {
+  struct promise_type {
+    Task get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+namespace n {
+  struct It { int *p; };
+  bool operator!=(It a, It b) { return a.p != b.p; }
+  It &operator++(It &a) { ++a.p; return a; }
+  int &operator*(It a) { return *a.p; }
+  struct R { int a[2]; };
+  It begin(R &r) { return {r.a}; }
+  It end(R &r) { return {r.a + 2}; }
+  struct Aw {};
+  Ready operator co_await(Aw) { return {}; }
+}
+namespace before {
+  struct It { int *p; };
+  bool operator!=(It a, It b) { return a.p != b.p; }
+  It &operator++(It &a) { ++a.p; return a; }
+  int &operator*(It a) { return *a.p; }
+  struct R { int a[2]; };
+  It begin(R &r) { return {r.a}; }
+  It end(R &r) { return {r.a + 2}; }
+}
+using namespace before;
+template <class T> void rf(T &r) {
+  for (auto x : r) (void)x;
+}
+template <class T> Task cf(T x) {
+  co_await x;
+}
+using namespace n;
+void g(n::R &r, before::R &br) {
+  rf(r);
+  rf(br);
+  cf(n::Aw{});
+}
+";
+    let (ast, _) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    for role in [TokenLessRole::RangeNe, TokenLessRole::RangeInc, TokenLessRole::RangeDeref] {
+        let rows: Vec<_> = ast.token_less_selections().filter(|r| r.role == role).collect();
+        assert_eq!(rows.len(), 2, "two instantiations for {role:?}");
+        assert!(
+            rows.iter().any(|r| r.how == RefLookup::Adl && r.udir.is_none()),
+            "namespace n (using-directive after template) must be pure ADL for {role:?}: {rows:?}"
+        );
+        assert!(
+            rows.iter().any(|r| r.how == RefLookup::Both && r.udir.is_some()),
+            "namespace before (using-directive before template) must be Both + udir for {role:?}: {rows:?}"
+        );
+    }
+    let coawait_rows: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::OperatorCoAwait && r.entity.is_some())
+        .collect();
+    assert_eq!(coawait_rows.len(), 1);
+    assert_eq!(coawait_rows[0].how, RefLookup::Adl);
+    assert_eq!(coawait_rows[0].udir, None);
+}
+
+/// WP-3706: in a coroutine function template with a
+/// non-dependent return type, promise lifecycle hooks and implicit
+/// `initial_suspend`/`final_suspend` awaits are both resolved consistently per
+/// specialization, and distinct `InitAw`/`FinAw` awaiters at the same `floc`
+/// never collide.
+#[test]
+fn token_less_coroutine_template_consistency() {
+    use kiln_ast::written_refs::TokenLessRole;
+    let src = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct InitAw {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+struct FinAw {
+  bool await_ready() const noexcept { return false; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+struct Task {
+  struct promise_type {
+    Task get_return_object() { return {}; }
+    InitAw initial_suspend() noexcept { return {}; }
+    FinAw final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+template <class T> Task f0() { co_return; }
+template <class T> Task f1(T) { co_return; }
+void g() {
+  f0<int>();
+  f0<long>();
+  f1(1);
+  f1(2L);
+}
+";
+    let (ast, _) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    // 4 specializations (f0<int>, f0<long>, f1<int>, f1<long>):
+    // - 4 PromiseGetReturnObject rows (all spec.is_some())
+    // - 8 AwaitReady rows (2 per spec: InitAw + FinAw at the same floc, all spec.is_some())
+    let gro: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::PromiseGetReturnObject)
+        .collect();
+    assert_eq!(gro.len(), 4);
+    assert!(gro.iter().all(|r| r.spec.is_some()));
+    let ready: Vec<_> =
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::AwaitReady).collect();
+    assert_eq!(ready.len(), 8);
+    assert!(ready.iter().all(|r| r.spec.is_some()));
+}
+
+/// WP-3706: compiler-synthesized implicit special members
+/// (`UncheckedDerivedToBase`, `BitCast` for `__builtin_memcpy`) do not leak
+/// `BuiltinConversion` rows attributed to an unrelated caller specialization,
+/// while default member initializers instantiated from them still record under
+/// the owning class specialization.
+#[test]
+fn token_less_implicit_special_members_not_attributed_to_caller() {
+    use kiln_ast::written_refs::TokenLessRole;
+    let src = r"
+struct B { int b; };
+struct D : B { int x; };
+struct U { int a[4]; };
+struct S { S(int); };
+template <class T> struct WithDmi { T m = 1; };
+template <class T> void copy_it(T a) {
+  T b = a;
+  b = a;
+}
+template <class T> void make_dmi() {
+  WithDmi<T> w;
+  (void)w;
+}
+void g(D d, U u) {
+  copy_it(d);
+  copy_it(u);
+  make_dmi<S>();
+}
+";
+    let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    assert_eq!(
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::BuiltinConversion).count(),
+        0,
+        "implicit special member bodies must not leak BuiltinConversion rows:\n{dump}"
+    );
+    let ctors: Vec<_> =
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::ConvertingCtor).collect();
+    assert_eq!(ctors.len(), 1, "WithDmi<S> DMI ConvertingCtor must still be recorded:\n{dump}");
+    assert!(
+        dump.contains("spec=WithDmi<S>::m@"),
+        "DMI ConvertingCtor must be keyed to WithDmi<S>::m, not make_dmi<S>:\n{dump}"
+    );
+}
+
+/// WP-3706: selections inside a generic lambda nested in a
+/// function template that depend only on the outer template parameter `T` are
+/// recorded once per outer specialization (`f_lam<int>`, `f_lam<long>`) and are
+/// not duplicated per `operator()<X>` instantiation.
+#[test]
+fn token_less_generic_lambda_enclosing_spec_dedup() {
+    use kiln_ast::written_refs::TokenLessRole;
+    let src = r"
+struct S { S(int); };
+template <class T> struct Box { Box(int); };
+template <class T> struct R { int a[2]; int *begin(); int *end(); };
+template <class T> void f_lam() {
+  auto lam = [](auto x) {
+    S s = 1;
+    Box<T> b = 2;
+    R<T> r{};
+    for (auto e : r) (void)e;
+    T *p = new T;
+    delete p;
+    Box<decltype(x)> c = 3;
+    (void)x; (void)s; (void)b; (void)c;
+  };
+  lam(1);
+  lam(2L);
+}
+void g() {
+  f_lam<int>();
+  f_lam<long>();
+}
+";
+    let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    let begins: Vec<_> =
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::RangeBegin).collect();
+    assert_eq!(
+        begins.len(),
+        2,
+        "range-begin depends only on T (f_lam<int> / f_lam<long>), not operator()<X>:\n{dump}"
+    );
+    let dtors: Vec<_> =
+        ast.token_less_selections().filter(|r| r.role == TokenLessRole::Destructor).collect();
+    assert_eq!(
+        dtors.len(),
+        2,
+        "delete p depends only on T (f_lam<int> / f_lam<long>), not operator()<X>:\n{dump}"
+    );
+    let nondep_ctors: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::ConvertingCtor && r.spec.is_none())
+        .collect();
+    assert_eq!(nondep_ctors.len(), 1, "S s = 1 recorded once with spec: None:\n{dump}");
+}
+
+/// WP-3706: empty aggregate structured binding emits no
+/// spurious `TupleSize` row, and `found` is normalized to the first
+/// declaration so `Ast::token_less_naming` matches both first and later
+/// redeclarations.
+#[test]
+fn token_less_empty_struct_bind_and_found_normalization() {
+    use kiln_ast::written_refs::TokenLessRole;
+    // Empty C++26 structured binding pack on an empty aggregate: no TupleSize row.
+    let empty_src = r"
+struct Empty {};
+template <class T> void f(T e) {
+  auto [...xs] = e;
+}
+void g() { f(Empty{}); }
+";
+    let (ast, _) = parse_tl(empty_src, kiln_lex::Std::Cxx26, false);
+    assert_eq!(
+        ast.token_less_selections()
+            .filter(|r| matches!(r.role, TokenLessRole::TupleSize | TokenLessRole::Get))
+            .count(),
+        0,
+        "empty aggregate structured binding must not emit a fake TupleSize row"
+    );
+
+    // Redeclared function template `n::get`: `found` must be normalized to the
+    // first declaration, and `token_less_naming` must match both declarations.
+    let redecl_src = r"
+using size_t = decltype(sizeof 0);
+namespace std {
+template <class T> struct tuple_size;
+template <size_t I, class T> struct tuple_element;
+}
+namespace n {
+struct P { int x; };
+template <size_t I> int get(const P &);
+template <size_t I> int get(const P &p) { return p.x; }
+}
+namespace std {
+template <> struct tuple_size<n::P> { static constexpr size_t value = 1; };
+template <> struct tuple_element<0, n::P> { using type = int; };
+}
+void f(n::P p) {
+  auto [a] = p;
+  (void)a;
+}
+";
+    let (ast, _) = parse_tl(redecl_src, kiln_lex::Std::Cxx20, false);
+    let get_row =
+        ast.token_less_selections().find(|r| r.role == TokenLessRole::Get).expect("Get row");
+    let found = get_row.found.expect("get template in found");
+    assert_eq!(found, ast.first(found), "found must be normalized to first declaration");
+    let latest = ast.latest(found);
+    assert_ne!(found, latest, "test requires a redeclared function template");
+    assert_eq!(ast.token_less_naming(found).count(), 1);
+    assert_eq!(ast.token_less_naming(latest).count(), 1);
+}
+
+/// WP-3706: instantiating a template member (`W<int>::operator==`) from inside
+/// a defaulted comparison (`S::operator==`) must NOT suppress token-less rows
+/// of the nested template instantiation (instantiation depth > synth depth).
+#[test]
+fn token_less_nested_instantiation_inside_defaulted_comparison() {
+    use kiln_ast::written_refs::TokenLessRole;
+    let src = r"
+template<class T> struct W {
+    T v;
+    constexpr bool operator==(const W& o) const { long x = v; return x == o.v; }
+};
+struct S {
+    W<int> w;
+    bool operator==(const S&) const = default;
+};
+bool f(const S& a, const S& b) { return a == b; }
+";
+    let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    let convs: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::BuiltinConversion)
+        .collect();
+    assert!(
+        !convs.is_empty(),
+        "W<int>::operator=='s int -> long builtin-conversion row must not be suppressed by S's defaulted ==:\n{dump}"
+    );
+    assert!(
+        dump.contains("spec=W<int>::operator==@"),
+        "expected W<int>::operator== specialization on builtin-conversion row:\n{dump}"
+    );
+    let cmps: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| r.role == TokenLessRole::DefaultedCmpMember)
+        .collect();
+    assert_eq!(
+        cmps.len(),
+        1,
+        "S::operator== must still record its defaulted-cmp-member row:\n{dump}"
+    );
+}

@@ -745,12 +745,17 @@ impl Sema<'_, '_> {
                 return Err(f);
             }
             let mut bad = None;
-            let r = self.in_sfinae_held(
+            // Written-reference rows from substituting prior arguments into
+            // a parameter's type or TTP head are re-keyed to the formed
+            // specialization once deduction succeeds (`deduce_spec`;
+            // spec/ast.md §18.9.2, §18.9.3).
+            let r = self.in_sfinae_frame(
                 FrameKind::ExplicitArgSubstitution,
                 ft,
                 None,
                 loc,
                 &mut held,
+                true,
                 |s| {
                     let mut wi = 0usize;
                     for (i, &parm) in params.iter().enumerate() {
@@ -1263,12 +1268,13 @@ impl Sema<'_, '_> {
                 if self.kind_of(p) == DeclKind::TemplateTemplateParm {
                     let prior: Vec<TemplateArg> = d.args[..=j].to_vec();
                     let shown = self.ast.types.arg_list(&prior);
-                    let r = self.in_sfinae_held(
+                    let r = self.in_sfinae_frame(
                         FrameKind::DeducedArgSubstitution,
                         ft,
                         Some(shown),
                         loc,
                         &mut held,
+                        true,
                         |s| s.check_deduced_template_template_arg(ft, depth, p, j, &prior, loc),
                     );
                     match r {
@@ -1294,12 +1300,13 @@ impl Sema<'_, '_> {
                 {
                     let prior: Vec<TemplateArg> = d.args[..j].to_vec();
                     let shown = self.ast.types.arg_list(&prior);
-                    let r = self.in_sfinae_held(
+                    let r = self.in_sfinae_frame(
                         FrameKind::DeducedArgSubstitution,
                         ft,
                         Some(shown),
                         loc,
                         &mut held,
+                        true,
                         |s| s.nttp_type(ft, depth, p, &prior, loc),
                     );
                     match r {

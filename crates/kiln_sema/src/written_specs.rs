@@ -55,6 +55,9 @@ impl Sema<'_, '_> {
                 FrameKind::AliasTemplate | FrameKind::DefaultTemplateArg => {
                     return Some(f.template);
                 }
+                FrameKind::PriorArgSubstitution => {
+                    return Some(self.prior_arg_spec_key(f.entity, f.template));
+                }
                 k if k.is_constraint_substitution() || k.is_satisfaction_check() => {
                     match self.kind_of(f.entity) {
                         DeclKind::RequiresExprBody => {}
@@ -82,6 +85,22 @@ impl Sema<'_, '_> {
                 self.pattern_of(entity).unwrap_or(entity)
             }
             _ => entity,
+        }
+    }
+
+    /// The key of a name resolved while substituting prior template
+    /// arguments into non-type parameter `parm`'s type for `template`
+    /// (§18.9.2): a constrained placeholder parameter's type-constraint is
+    /// an associated constraint of `template`, so it uses the constraint
+    /// key (matching `ConstraintsCheck`); any other non-type parameter's
+    /// type uses `template` (re-keyed to the formed specialization by
+    /// `deduce_spec` for a function template, as for a default template
+    /// argument).
+    pub(crate) fn prior_arg_spec_key(&self, parm: DeclId, template: DeclId) -> DeclId {
+        if self.ast.template_parm(parm).is_some_and(|i| i.constraint.is_some()) {
+            self.constraint_spec_key(template)
+        } else {
+            template
         }
     }
 
@@ -675,11 +694,12 @@ impl Sema<'_, '_> {
             || matches!(self.kind_of(c), DeclKind::FunctionTemplate)
     }
 
-    /// The per-specialization table's mark at the start of a SFINAE
-    /// frame (`None` when nothing is recorded).
+    /// The per-specialization and token-less tables' mark at the start of a
+    /// SFINAE frame (`None` when nothing is recorded).
     #[inline]
-    pub(crate) fn written_spec_mark(&self) -> Option<u32> {
-        self.records_written_refs().then(|| self.ast.written_refs.spec_mark())
+    pub(crate) fn written_spec_mark(&self) -> Option<(u32, u32)> {
+        self.records_written_refs()
+            .then(|| (self.ast.written_refs.spec_mark(), self.ast.written_refs.token_less_mark()))
     }
 
     /// A SFINAE frame of template `ft` ended (`failed`: with a
@@ -688,24 +708,33 @@ impl Sema<'_, '_> {
     /// it formed; what nested instantiations recorded stays (§18.9.3).
     /// A deduction's default template argument keeps its own on success
     /// until the deduction ends ([`Self::end_written_spec_deduction`]).
-    pub(crate) fn end_written_spec_sfinae(&mut self, mark: u32, ft: DeclId, failed: bool) {
+    pub(crate) fn end_written_spec_sfinae(&mut self, mark: (u32, u32), ft: DeclId, failed: bool) {
+        let (smark, tlmark) = mark;
         let ft = self.ast.first(ft);
+        let should_drop = |k: DeclId| {
+            self.ast.first(k) == ft
+                || (failed
+                    && self.ast.spec_info(k).is_some_and(|(_, i)| self.ast.first(i.template) == ft))
+        };
         let drop: Vec<DeclId> = self
             .ast
             .written_refs
-            .spec_keys_since(mark)
+            .spec_keys_since(smark)
             .into_iter()
-            .filter(|&k| {
-                self.ast.first(k) == ft
-                    || (failed
-                        && self
-                            .ast
-                            .spec_info(k)
-                            .is_some_and(|(_, i)| self.ast.first(i.template) == ft))
-            })
+            .filter(|&k| should_drop(k))
+            .collect();
+        let tl_drop: Vec<DeclId> = self
+            .ast
+            .written_refs
+            .token_less_keys_since(tlmark)
+            .into_iter()
+            .filter(|&k| should_drop(k))
             .collect();
         if !drop.is_empty() {
-            self.ast.written_refs.drop_specs_since(mark, |k| drop.contains(&k));
+            self.ast.written_refs.drop_specs_since(smark, |k| drop.contains(&k));
+        }
+        if !tl_drop.is_empty() {
+            self.ast.written_refs.drop_token_less_since(tlmark, |k| tl_drop.contains(&k));
         }
     }
 
@@ -717,28 +746,47 @@ impl Sema<'_, '_> {
     /// nothing (§18.9.3).
     pub(crate) fn end_written_spec_deduction(
         &mut self,
-        mark: u32,
+        mark: (u32, u32),
         ft: DeclId,
         spec: Option<DeclId>,
     ) {
+        let (smark, tlmark) = mark;
         let ft = self.ast.first(ft);
         let own: Vec<DeclId> = self
             .ast
             .written_refs
-            .spec_keys_since(mark)
+            .spec_keys_since(smark)
             .into_iter()
             .filter(|&k| self.ast.first(k) == ft)
             .collect();
-        if own.is_empty() {
-            return;
+        if !own.is_empty() {
+            match spec {
+                Some(s) => {
+                    for k in own {
+                        self.ast.written_refs.rekey_specs_since(smark, k, s);
+                    }
+                }
+                None => self.ast.written_refs.drop_specs_since(smark, |k| own.contains(&k)),
+            }
         }
-        match spec {
-            Some(s) => {
-                for k in own {
-                    self.ast.written_refs.rekey_specs_since(mark, k, s);
+        let tl_own: Vec<DeclId> = self
+            .ast
+            .written_refs
+            .token_less_keys_since(tlmark)
+            .into_iter()
+            .filter(|&k| self.ast.first(k) == ft)
+            .collect();
+        if !tl_own.is_empty() {
+            match spec {
+                Some(s) => {
+                    for k in tl_own {
+                        self.ast.written_refs.rekey_token_less_since(tlmark, k, s);
+                    }
+                }
+                None => {
+                    self.ast.written_refs.drop_token_less_since(tlmark, |k| tl_own.contains(&k));
                 }
             }
-            None => self.ast.written_refs.drop_specs_since(mark, |k| own.contains(&k)),
         }
     }
 }

@@ -66,3 +66,12 @@
 47:42-47:43  type  'V' -> V@11:8 in=use@43:5
 47:40-47:41  template  'E' -> E@34:27 in=use@43:5
 47:47-47:51  member  'more' -> E<V>::more@36:7 in=use@43:5
+token-less  30:26  builtin-conversion -> (builtin) spec=D<W>::get@30:5 how=builtin
+token-less  31:13  builtin-conversion -> (builtin) spec=D<W>::field@31:5 how=builtin
+token-less  32:13  builtin-conversion -> (builtin) spec=D<V>::small@32:5 how=builtin
+token-less  32:13  builtin-conversion -> (builtin) spec=D<W>::small@32:5 how=builtin
+token-less  47:15  builtin-conversion -> (builtin) how=builtin
+token-less  47:32  builtin-conversion -> (builtin) how=builtin
+token-less  47:38  builtin-conversion -> (builtin) how=builtin
+token-less  47:45  converting-ctor -> D<V>::D@25:27 how=member
+token-less  47:51  builtin-conversion -> (builtin) how=builtin

@@ -15,3 +15,5 @@
 23:50-23:51  expr  'k' -> k@23:32 in=Path::s@23:26
 24:28-24:29  expr  's' -> Path::s<char>@22:26 found=Path::s@22:26 in=Path::len@24:7
 24:40-24:41  expr  's' -> Path::s<wchar_t>@23:26 found=Path::s@23:26 in=Path::len@24:7
+token-less  8:49  builtin-conversion -> (builtin) how=builtin
+token-less  22:45  builtin-conversion -> (builtin) how=builtin
