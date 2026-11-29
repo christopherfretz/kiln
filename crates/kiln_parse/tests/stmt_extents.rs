@@ -218,6 +218,80 @@ int f(int x) {
     assert_eq!(exps.len(), 3);
     for es in exps {
         assert_eq!(tree.get(es), None, "synthesized expansion compound must be None");
+        // Inside each expansion compound, the synthesized element DeclStmt is
+        // None while the instantiated body keeps the pattern body's extent.
+        let inner: Vec<StmtId> =
+            p.tu.ast.lists.iter::<StmtId>(p.tu.ast.stmts.compound_body(es)).collect();
+        assert_eq!(inner.len(), 2);
+        assert_eq!(p.tu.ast.stmts.get(inner[0]).kind(), StmtKind::DeclStmt);
+        assert_eq!(tree.get(inner[0]), None, "synthesized expansion DeclStmt must be None");
+        let client = StmtExtents::new(&p.tu.ast, &p.sm, &p.interner, LexOptions::new(p.std));
+        let (file, lo, hi) =
+            client.written_range(inner[1]).expect("instantiated expansion body extent");
+        assert_eq!(&p.sm.text(file)[lo as usize..hi as usize], "{ sum += v; }");
+    }
+}
+
+#[test]
+fn expansion_stmt_non_compound_decl_body() {
+    let src = r"
+constexpr int arr[] = {1, 2};
+void f() { template for (constexpr auto e : arr) static_assert(e > 0); }
+
+struct IR {
+    int a[2] = {1, 2};
+    constexpr const int *begin() const { return a; }
+    constexpr const int *end() const { return a + 2; }
+};
+void f_iter() { template for (constexpr auto e : IR{}) static_assert(e > 0); }
+
+struct Q { int a, b; };
+void k(Q q) { int s = 0; template for (auto e : q) int y = (s += e); }
+";
+    let p = parse_with(src, Std::Cxx26, false);
+    let tree = TreeStmtExtents::new(&p.tu.ast);
+    let client = StmtExtents::new(&p.tu.ast, &p.sm, &p.interner, LexOptions::new(p.std));
+
+    let exps: Vec<StmtId> = (1..=p.tu.ast.stmts.len())
+        .map(|i| StmtId::new(i as u32))
+        .filter(|&s| p.tu.ast.stmts.get(s).kind() == StmtKind::CXXExpansionStmt)
+        .collect();
+    assert_eq!(exps.len(), 3);
+
+    // 1. Destructuring array expansion with `static_assert(e > 0);` body.
+    let arr_data = p.tu.ast.stmts.expansion_data(exps[0]);
+    for comp in p.tu.ast.lists.iter::<StmtId>(arr_data.expansions) {
+        let inner: Vec<StmtId> =
+            p.tu.ast.lists.iter::<StmtId>(p.tu.ast.stmts.compound_body(comp)).collect();
+        assert_eq!(inner.len(), 2);
+        assert_eq!(tree.get(inner[0]), None, "synthesized element DeclStmt must be None");
+        let (file, lo, hi) =
+            client.written_range(inner[1]).expect("body static_assert DeclStmt extent");
+        assert_eq!(&p.sm.text(file)[lo as usize..hi as usize], "static_assert(e > 0);");
+    }
+
+    // 2. Iterating range expansion with `static_assert(e > 0);` body.
+    let iter_data = p.tu.ast.stmts.expansion_data(exps[1]);
+    for comp in p.tu.ast.lists.iter::<StmtId>(iter_data.expansions) {
+        let inner: Vec<StmtId> =
+            p.tu.ast.lists.iter::<StmtId>(p.tu.ast.stmts.compound_body(comp)).collect();
+        assert_eq!(inner.len(), 3);
+        assert_eq!(tree.get(inner[0]), None, "synthesized __iter DeclStmt must be None");
+        assert_eq!(tree.get(inner[1]), None, "synthesized element DeclStmt must be None");
+        let (file, lo, hi) =
+            client.written_range(inner[2]).expect("body static_assert DeclStmt extent");
+        assert_eq!(&p.sm.text(file)[lo as usize..hi as usize], "static_assert(e > 0);");
+    }
+
+    // 3. Destructuring struct expansion with `int y = (s += e);` body.
+    let destr_data = p.tu.ast.stmts.expansion_data(exps[2]);
+    for comp in p.tu.ast.lists.iter::<StmtId>(destr_data.expansions) {
+        let inner: Vec<StmtId> =
+            p.tu.ast.lists.iter::<StmtId>(p.tu.ast.stmts.compound_body(comp)).collect();
+        assert_eq!(inner.len(), 2);
+        assert_eq!(tree.get(inner[0]), None, "synthesized element DeclStmt must be None");
+        let (file, lo, hi) = client.written_range(inner[1]).expect("body DeclStmt extent");
+        assert_eq!(&p.sm.text(file)[lo as usize..hi as usize], "int y = (s += e);");
     }
 }
 

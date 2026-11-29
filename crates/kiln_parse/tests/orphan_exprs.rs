@@ -1,0 +1,708 @@
+//! Arena reachability for expressions (spec/ast.md §5.1, WP-3771):
+//! verifies that sema does not leave unreachable expression nodes in
+//! `ast.exprs` from discarded conversions or redundant builds.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use kiln_ast::dump::{DumpOptions, dump};
+use kiln_ast::expr::ExprKind;
+use kiln_ast::{Ast, RawId};
+use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
+use kiln_lex::Std;
+use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
+use kiln_sema::target::{Arch, Target};
+use kiln_source::SourceManager;
+use kiln_source::symbol::Interner;
+
+fn parse_ast(src: &str, opts: &ParseOptions) -> (Ast, SourceManager, Vec<String>, bool) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let dopts = DiagOptions { clang_compat: opts.clang_compat, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &dopts, sink.clone());
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
+    drop(engine);
+    let mut diags = Vec::new();
+    let mut has_error = false;
+    for d in sink.take() {
+        if matches!(d.level, Level::Error | Level::Fatal) {
+            has_error = true;
+        }
+        diags.push(d.message);
+    }
+    (tu.ast, sm, diags, has_error)
+}
+
+#[track_caller]
+fn assert_no_orphans(src: &str) {
+    let opts = ParseOptions::default();
+    let (ast, sm, diags, has_error) = parse_ast(src, &opts);
+    assert!(!has_error, "unexpected errors for {src:?}: {diags:?}");
+    let orphans = ast.unreachable_exprs();
+    if !orphans.is_empty() {
+        let mut dump_buf = Vec::new();
+        let dopts = DumpOptions { ids: true, sources: Some(&sm), ..DumpOptions::default() };
+        let _ = dump(&ast, &dopts, &mut dump_buf);
+        let dump_str = String::from_utf8_lossy(&dump_buf);
+        let details: Vec<String> = orphans
+            .iter()
+            .map(|&e| {
+                let n = ast.exprs.get(e);
+                let loc = sm
+                    .line_col(n.loc())
+                    .map_or_else(|| "-".to_owned(), |lc| format!("{}:{}", lc.line, lc.col));
+                let extra = if n.kind() == ExprKind::ImplicitCastExpr {
+                    format!(" <{:?}>", ast.exprs.cast_kind(e))
+                } else {
+                    String::new()
+                };
+                format!("e{} {:?}{extra} @{loc}", e.raw(), n.kind())
+            })
+            .collect();
+        panic!(
+            "found {} unreachable expr(s) out of {}:\n  {}\n\nsource:\n{src}\n\ndump:\n{dump_str}",
+            orphans.len(),
+            ast.exprs.len(),
+            details.join("\n  ")
+        );
+    }
+}
+
+#[test]
+fn repro_constexpr_unsigned_gt_zero() {
+    assert_no_orphans("constexpr unsigned kb = 5; int g() { return kb > 0; }");
+}
+
+#[test]
+fn repro_non_constexpr_binary_lvalues() {
+    assert_no_orphans(
+        "int kb = 5;
+         int rhs = 7;
+         int f1() { return kb < 0; }
+         int f2() { return 0 < kb; }
+         int f3() { return kb < rhs; }
+         int f4() { return kb + rhs; }
+         int f5() { return kb - rhs; }",
+    );
+}
+
+#[test]
+fn repro_ordinary_call_callee_no_orphan_casts() {
+    // Ordinary C++ unqualified call `on(kb)` builds a transient
+    // `UnresolvedLookupExpr` carrier for ADL before arguments are parsed
+    // (spec/ast.md §5.1), then resolves it to `DeclRefExpr`; it must leave no
+    // orphan `ImplicitCastExpr` on `kb` or the callee.
+    let src = "int kb = 5;\nbool on(int);\nint g() { return on(kb); }\n";
+    let (ast, _sm, diags, has_error) = parse_ast(src, &ParseOptions::default());
+    assert!(!has_error, "unexpected errors: {diags:?}");
+    let orphans = ast.unreachable_exprs();
+    assert_eq!(
+        orphans.len(),
+        1,
+        "expected only the transient ADL UnresolvedLookupExpr: {orphans:?}"
+    );
+    assert_eq!(ast.exprs.get(orphans[0]).kind(), ExprKind::UnresolvedLookupExpr);
+}
+
+#[test]
+fn c_mode_ordinary_call_has_zero_orphans() {
+    let src = "int kb = 5;\nint on(int);\nint g(void) { return on(kb); }\n";
+    let opts = ParseOptions { c: Some(kiln_lex::CStd::C17), ..ParseOptions::default() };
+    let (ast, _sm, diags, has_error) = parse_ast(src, &opts);
+    assert!(!has_error, "unexpected errors: {diags:?}");
+    assert!(
+        ast.unreachable_exprs().is_empty(),
+        "C call should leave no unreachable exprs: {:?}",
+        ast.unreachable_exprs()
+    );
+}
+
+#[test]
+fn c_style_and_const_casts() {
+    assert_no_orphans(
+        "unsigned u = 5; int s = 3; const int* cp = &s; int a[4];
+         int    c1() { return (int)u; }
+         double c2() { return (double)s; }
+         void*  c3() { return (void*)a; }
+         int*   c4() { return (int*)cp; }
+         int*   c5() { return const_cast<int*>(cp); }",
+    );
+}
+
+#[test]
+fn expansion_counting_leaves_no_orphan_literals() {
+    // Non-contiguous class iterators (both integral `diff` and class `Diff`)
+    // counted at compile time in `expansion_runtime_size` (non-constexpr
+    // `template for`) and `expansion_count_elements` / `expansion_size`
+    // (constexpr `template for`): compile-time counting must not allocate
+    // unattached `IntegerLiteral`s and must evaluate exact element counts.
+    let src = "struct It {
+                 int v;
+                 constexpr int operator*() const { return v; }
+                 constexpr It operator+(int n) const { return {v + n}; }
+                 constexpr int operator-(It o) const { return v - o.v; }
+                 constexpr bool operator!=(It o) const { return v != o.v; }
+                 constexpr It& operator++() { ++v; return *this; }
+               };
+               template <int N> struct FixedSeq {
+                 int dummy = 0;
+                 constexpr It begin() const { return {0}; }
+                 constexpr It end() const { return {N}; }
+               };
+               struct Seq {
+                 int lo, hi;
+                 constexpr It begin() const { return {lo}; }
+                 constexpr It end() const { return {hi}; }
+               };
+               constexpr int run_empty() {
+                 FixedSeq<0> s{};
+                 int sum = 0;
+                 template for (auto x : s) { sum += x; }
+                 return sum;
+               }
+               constexpr int run_small() {
+                 FixedSeq<3> s{};
+                 int sum = 0;
+                 template for (auto x : s) { sum += x; }
+                 return sum;
+               }
+               constexpr int run_large() {
+                 FixedSeq<20> s{};
+                 int sum = 0;
+                 template for (auto x : s) { sum += x; }
+                 return sum;
+               }
+               constexpr int run_constexpr() {
+                 int sum = 0;
+                 template for (constexpr auto x : Seq{0, 10}) { sum += x; }
+                 return sum;
+               }
+               static_assert(run_empty() == 0);
+               static_assert(run_small() == 3);
+               static_assert(run_large() == 190);
+               static_assert(run_constexpr() == 45);";
+    let opts = ParseOptions { std: Std::Cxx26, ..ParseOptions::default() };
+    let (ast, _sm, diags, has_error) = parse_ast(src, &opts);
+    assert!(!has_error, "unexpected errors: {diags:?}");
+    let orphan_lits: Vec<_> = ast
+        .unreachable_exprs()
+        .into_iter()
+        .filter(|&e| ast.exprs.get(e).kind() == ExprKind::IntegerLiteral)
+        .collect();
+    assert!(
+        orphan_lits.is_empty(),
+        "expansion compile-time counting left {} orphan IntegerLiteral(s): {orphan_lits:?}",
+        orphan_lits.len()
+    );
+}
+
+#[test]
+fn expansion_counting_probes_are_constant_and_recorded() {
+    // Total counting-probe orphans for integer-diff `count_iterating_range` must
+    // be O(1) independent of N (not O(N) per element), and every prepared
+    // counting evaluation must be recorded in `oven.stats()`.
+    let opts = ParseOptions { std: Std::Cxx26, ..ParseOptions::default() };
+    let count_orphans = |n: usize| -> (usize, usize) {
+        let s = format!(
+            "struct It {{
+               int v;
+               constexpr int operator*() const {{ return v; }}
+               constexpr It operator+(int k) const {{ return {{v + k}}; }}
+               constexpr int operator-(It o) const {{ return v - o.v; }}
+               constexpr bool operator!=(It o) const {{ return v != o.v; }}
+               constexpr It& operator++() {{ ++v; return *this; }}
+             }};
+             struct Seq {{
+               int dummy = 0;
+               constexpr It begin() const {{ return {{0}}; }}
+               constexpr It end() const {{ return {{{n}}}; }}
+             }};
+             int run() {{
+               Seq s{{}};
+               int sum = 0;
+               template for (auto x : s) {{ sum += x; }}
+               return sum;
+             }}"
+        );
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", s).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        drop(engine);
+        let diags = sink.take();
+        assert!(diags.is_empty(), "N={n} errors: {diags:?}");
+        let orphans = tu.ast.unreachable_exprs();
+        assert!(
+            !orphans.iter().any(|&e| tu.ast.exprs.get(e).kind() == ExprKind::IntegerLiteral),
+            "N={n}: unexpected orphan IntegerLiteral"
+        );
+        (orphans.len(), tu.oven.stats().records().len())
+    };
+    let (orphans_3, stats_3) = count_orphans(3);
+    let (orphans_20, stats_20) = count_orphans(20);
+    assert_eq!(
+        orphans_3, orphans_20,
+        "counting-probe orphans must be O(1) in N (N=3 had {orphans_3}, N=20 had {orphans_20})"
+    );
+    assert!(
+        stats_20 >= stats_3 + 17,
+        "prepared expansion counting evaluations must be recorded in oven.stats() (N=3: {stats_3}, N=20: {stats_20})"
+    );
+}
+
+#[test]
+fn expansion_non_integer_diff_types() {
+    // Non-integer difference types (`struct Diff { int n; }`, constructor
+    // `Diff(int)`, and `enum class Diff : int {}`) must not fail narrowing when
+    // counting iterating expansion statements (WP-3771).
+    let src = "
+struct AggDiff { int n; };
+struct AggIt {
+    int v;
+    constexpr int operator*() const { return v; }
+    constexpr AggIt operator+(AggDiff d) const { return {v + d.n}; }
+    constexpr AggDiff operator-(AggIt o) const { return {v - o.v}; }
+    constexpr bool operator!=(AggIt o) const { return v != o.v; }
+    constexpr AggIt& operator++() { ++v; return *this; }
+};
+struct AggSeq {
+    int d = 0;
+    constexpr AggIt begin() const { return {0}; }
+    constexpr AggIt end() const { return {3}; }
+};
+constexpr int f_agg() {
+    AggSeq s{};
+    int sum = 0;
+    template for (auto x : s) { sum += x; }
+    return sum;
+}
+static_assert(f_agg() == 3);
+
+struct CtorDiff {
+    int n;
+    constexpr CtorDiff(int x) : n(x) {}
+};
+struct CtorIt {
+    int v;
+    constexpr int operator*() const { return v; }
+    constexpr CtorIt operator+(CtorDiff d) const { return {v + d.n}; }
+    constexpr CtorDiff operator-(CtorIt o) const { return CtorDiff(v - o.v); }
+    constexpr bool operator!=(CtorIt o) const { return v != o.v; }
+    constexpr CtorIt& operator++() { ++v; return *this; }
+};
+struct CtorSeq {
+    int d = 0;
+    constexpr CtorIt begin() const { return {0}; }
+    constexpr CtorIt end() const { return {4}; }
+};
+constexpr int f_ctor() {
+    CtorSeq s{};
+    int sum = 0;
+    template for (auto x : s) { sum += x; }
+    return sum;
+}
+static_assert(f_ctor() == 6);
+
+enum class EnumDiff : int {};
+struct EnumIt {
+    int v;
+    constexpr int operator*() const { return v; }
+    constexpr EnumIt operator+(EnumDiff d) const { return {v + static_cast<int>(d)}; }
+    constexpr EnumDiff operator-(EnumIt o) const { return static_cast<EnumDiff>(v - o.v); }
+    constexpr bool operator!=(EnumIt o) const { return v != o.v; }
+    constexpr EnumIt& operator++() { ++v; return *this; }
+};
+struct EnumSeq {
+    int d = 0;
+    constexpr EnumIt begin() const { return {0}; }
+    constexpr EnumIt end() const { return {4}; }
+};
+constexpr int f_enum() {
+    EnumSeq s{};
+    int sum = 0;
+    template for (auto x : s) { sum += x; }
+    return sum;
+}
+static_assert(f_enum() == 6);
+";
+    let opts = ParseOptions { std: Std::Cxx26, ..ParseOptions::default() };
+    let (_ast, _sm, diags, has_error) = parse_ast(src, &opts);
+    assert!(!has_error, "non-integer diff types must not trigger narrowing errors: {diags:?}");
+}
+
+#[test]
+fn expansion_consteval_iterator_operators() {
+    // `consteval` `operator+` or `operator!=` on an expansion-statement
+    // iterator must not queue pending immediate invocations against the
+    // synthetic counting index or escalate an enclosing `constexpr` function
+    // (WP-3771).
+    let src = "
+struct AddIt {
+    int v;
+    constexpr int operator*() const { return v; }
+    consteval AddIt operator+(int k) const { return {k}; }
+    constexpr int operator-(AddIt o) const { return v - o.v; }
+    constexpr bool operator!=(AddIt o) const { return v != o.v; }
+    constexpr AddIt& operator++() { ++v; return *this; }
+};
+struct AddSeq {
+    int d = 0;
+    constexpr AddIt begin() const { return {0}; }
+    constexpr AddIt end() const { return {3}; }
+};
+constexpr int run_add() {
+    AddSeq s{};
+    int sum = 0;
+    template for (auto x : s) { sum += x; }
+    return sum;
+}
+int call_add_runtime() { return run_add(); }
+int direct_add_runtime() {
+    AddSeq s{};
+    int sum = 0;
+    template for (auto x : s) { sum += x; }
+    return sum;
+}
+static_assert(run_add() == 3);
+
+struct NeIt {
+    int v;
+    constexpr int operator*() const { return v; }
+    constexpr NeIt operator+(int k) const { return {v + k}; }
+    constexpr int operator-(NeIt o) const { return v - o.v; }
+    consteval bool operator!=(NeIt o) const { return v != o.v; }
+    constexpr NeIt& operator++() { ++v; return *this; }
+};
+struct NeSeq {
+    int d = 0;
+    constexpr NeIt begin() const { return {0}; }
+    constexpr NeIt end() const { return {3}; }
+};
+constexpr int run_ne() {
+    NeSeq s{};
+    int sum = 0;
+    template for (auto x : s) { sum += x; }
+    return sum;
+}
+int call_ne_runtime() { return run_ne(); }
+int direct_ne_runtime() {
+    NeSeq s{};
+    int sum = 0;
+    template for (auto x : s) { sum += x; }
+    return sum;
+}
+static_assert(run_ne() == 3);
+";
+    let opts = ParseOptions { std: Std::Cxx26, ..ParseOptions::default() };
+    let (_ast, _sm, diags, has_error) = parse_ast(src, &opts);
+    assert!(!has_error, "consteval iterator operators in expansion statement failed: {diags:?}");
+}
+
+#[test]
+fn expansion_wide_bitint_diff_type() {
+    // `_BitInt(256)` is a memory-backed `WideInt`, not a `u128` scalar:
+    // iterating expansion counting must fall back cleanly instead of binding a
+    // scalar register to it (WP-3771).
+    let src = "
+using WideDiff = _BitInt(256);
+struct WideIt {
+    int v;
+    constexpr int operator*() const { return v; }
+    constexpr WideIt operator+(WideDiff d) const {
+        WideDiff z = d + static_cast<WideDiff>(0);
+        return {v + (z > static_cast<WideDiff>(0) ? static_cast<int>(z) : 0)};
+    }
+    constexpr WideDiff operator-(WideIt o) const { return static_cast<WideDiff>(v - o.v); }
+    constexpr bool operator!=(WideIt o) const { return v != o.v; }
+    constexpr WideIt& operator++() { ++v; return *this; }
+};
+struct WideSeq {
+    int d = 0;
+    constexpr WideIt begin() const { return {0}; }
+    constexpr WideIt end() const { return {3}; }
+};
+constexpr int run_wide() {
+    WideSeq s{};
+    int sum = 0;
+    template for (auto x : s) { sum += x; }
+    return sum;
+}
+static_assert(run_wide() == 3);
+";
+    let opts = ParseOptions { std: Std::Cxx26, ..ParseOptions::default() };
+    let (_ast, _sm, diags, has_error) = parse_ast(src, &opts);
+    assert!(!has_error, "wide _BitInt(256) diff type failed: {diags:?}");
+}
+
+#[test]
+fn cast_builtin_alias_fn_is_rejected() {
+    // Casting a `__clang_arm_builtin_alias` function must still diagnose
+    // `builtin functions must be directly called` across C-style, functional,
+    // `static_cast`, and C casts (WP-3771).
+    let check = |label: &str, src: &str, opts: ParseOptions| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let mut ppo = kiln_pp::PpOptions::new(opts.std);
+        ppo.c = opts.c;
+        ppo.parser_pragmas = true;
+        let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &interner, ppo);
+        pp.enter_main_file(file);
+        let _ = kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            Target::for_arch(Arch::AArch64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        drop(engine);
+        let diags: Vec<String> = sink.take().into_iter().map(|d| d.message).collect();
+        let count = diags
+            .iter()
+            .filter(|m| m.contains("builtin functions must be directly called"))
+            .count();
+        assert_eq!(
+            count, 1,
+            "{label}: expected exactly 1 builtin-fn-use diagnostic, got {count}: {diags:?}"
+        );
+    };
+    let decl = "void f1() __attribute__((__clang_arm_builtin_alias(__builtin_sve_svcntw)));\n";
+    let cxx20 = ParseOptions { std: Std::Cxx20, ..ParseOptions::default() };
+    let c17 = ParseOptions { c: Some(kiln_lex::CStd::C17), ..ParseOptions::default() };
+    check("C-style (bool)f1", &format!("{decl}bool g() {{ return (bool)f1; }}"), cxx20.clone());
+    check("functional bool(f1)", &format!("{decl}bool g() {{ return bool(f1); }}"), cxx20.clone());
+    check(
+        "static_cast<bool>(f1)",
+        &format!("{decl}bool g() {{ return static_cast<bool>(f1); }}"),
+        cxx20.clone(),
+    );
+    check(
+        "const_cast<int*>(f1)",
+        &format!("{decl}int* g() {{ return const_cast<int*>(f1); }}"),
+        cxx20.clone(),
+    );
+    check(
+        "const_cast<bool>(f1)",
+        &format!("{decl}bool g() {{ return const_cast<bool>(f1); }}"),
+        cxx20,
+    );
+    check("C (_Bool)f1", &format!("{decl}_Bool g(void) {{ return (_Bool)f1; }}"), c17);
+}
+
+#[test]
+fn binary_arithmetic_mixed_signedness() {
+    assert_no_orphans(
+        "unsigned u = 5; int s = 3;
+         unsigned f_add() { return u + s; }
+         unsigned f_sub() { return u - s; }
+         unsigned f_mul() { return u * s; }
+         unsigned f_div() { return u / s; }
+         unsigned f_rem() { return u % s; }
+         unsigned f_and() { return u & s; }
+         unsigned f_or()  { return u | s; }
+         unsigned f_xor() { return u ^ s; }",
+    );
+}
+
+#[test]
+fn comparisons_scalar_and_pointer() {
+    assert_no_orphans(
+        "unsigned u = 5; int s = 3; double d = 1.0; int a[4]; int* p = a;
+         bool c1() { return u < s; }
+         bool c2() { return u <= s; }
+         bool c3() { return u > s; }
+         bool c4() { return u >= s; }
+         bool c5() { return u == s; }
+         bool c6() { return u != s; }
+         bool c7() { return u < d; }
+         bool c8() { return p == a; }
+         bool c9() { return p != nullptr; }",
+    );
+}
+
+#[test]
+fn compound_assignments() {
+    assert_no_orphans(
+        "void f(unsigned& u, int s, short& h, int* p) {
+             u += s;
+             u -= s;
+             u *= s;
+             h += 2u;
+             h <<= 1;
+             p += s;
+         }",
+    );
+}
+
+#[test]
+fn conditional_operator_mixed_types() {
+    assert_no_orphans(
+        "unsigned u = 5; int s = 3; double d = 1.0;
+         unsigned f1(bool b) { return b ? u : s; }
+         double   f2(bool b) { return b ? u : d; }
+         int      f3(bool b) { return b ? s : s; }",
+    );
+}
+
+#[test]
+fn constexpr_var_reads_and_default_args() {
+    // Unqualified call `f()` builds a transient `UnresolvedLookupExpr` for
+    // ADL; neither `kb + 1` in the default arg nor `f() + kb` may leave any
+    // orphan `ImplicitCastExpr`.
+    let src = "constexpr unsigned kb = 5;
+               constexpr int f(int x = kb + 1) { return x; }
+               int g() { return f() + kb; }";
+    let (ast, _sm, diags, has_error) = parse_ast(src, &ParseOptions::default());
+    assert!(!has_error, "unexpected errors: {diags:?}");
+    let orphans = ast.unreachable_exprs();
+    assert_eq!(orphans.len(), 1, "expected only the ADL UnresolvedLookupExpr for f(): {orphans:?}");
+    assert_eq!(ast.exprs.get(orphans[0]).kind(), ExprKind::UnresolvedLookupExpr);
+}
+
+#[test]
+fn pointer_arithmetic() {
+    assert_no_orphans(
+        "int a[4];
+         int* f(int i) { return a + i; }
+         int* g(int i) { return i + a; }
+         long h(int* p, int* q) { return p - q; }",
+    );
+}
+
+fn collect_cpp_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = rd.filter_map(Result::ok).collect();
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_cpp_files(&path, out);
+        } else if path.extension().and_then(|s| s.to_str()) == Some("cpp") {
+            out.push(path);
+        }
+    }
+}
+
+/// Sweeps `tests/conformance/` (error-free standalone C++ TUs) and reports
+/// total expressions, total unreachable expressions, breakdown by `ExprKind`,
+/// and top files. Run with `--ignored --nocapture`.
+#[test]
+#[ignore = "full conformance corpus orphan sweep; run explicitly with --ignored --nocapture"]
+fn conformance_corpus_orphan_sweep() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance");
+    let mut files = Vec::new();
+    collect_cpp_files(&root, &mut files);
+
+    let mut tested = 0usize;
+    let mut skipped_directive = 0usize;
+    let mut skipped_error = 0usize;
+    let mut tus_with_orphans = 0usize;
+    let mut total_exprs = 0usize;
+    let mut total_orphans = 0usize;
+    let mut by_kind: BTreeMap<String, usize> = BTreeMap::new();
+    let mut top_files: Vec<(usize, usize, String)> = Vec::new();
+
+    for path in &files {
+        let Ok(src) = std::fs::read_to_string(path) else { continue };
+        // Skip multi-TU / module / PCH / compile-fail / header-dependent tests.
+        let mut skip = false;
+        let mut opts = ParseOptions::default();
+        for line in src.lines().take(60) {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("//@") {
+                let rest = rest.trim();
+                if rest.starts_with("expect: compile-fail")
+                    || rest.starts_with("module:")
+                    || rest.starts_with("header-unit:")
+                    || rest.starts_with("pch:")
+                    || rest.starts_with("args:")
+                {
+                    skip = true;
+                    break;
+                }
+                if let Some(std_val) = rest.strip_prefix("std:") {
+                    let s = std_val.trim();
+                    opts.std = match s {
+                        "c++98" => Std::Cxx98,
+                        "c++03" => Std::Cxx03,
+                        "c++11" => Std::Cxx11,
+                        "c++14" => Std::Cxx14,
+                        "c++17" => Std::Cxx17,
+                        "c++20" => Std::Cxx20,
+                        "c++23" => Std::Cxx23,
+                        "c++26" | "c++2c" => Std::Cxx26,
+                        _ => opts.std,
+                    };
+                }
+            }
+        }
+        if skip || src.contains("#include <") || src.contains("#include \"") {
+            skipped_directive += 1;
+            continue;
+        }
+        let (ast, _sm, _diags, has_error) = parse_ast(&src, &opts);
+        if has_error {
+            skipped_error += 1;
+            continue;
+        }
+        tested += 1;
+        let n_exprs = ast.exprs.len();
+        total_exprs += n_exprs;
+        let orphans = ast.unreachable_exprs();
+        if !orphans.is_empty() {
+            tus_with_orphans += 1;
+            total_orphans += orphans.len();
+            for &e in &orphans {
+                let n = ast.exprs.get(e);
+                let label = if n.kind() == ExprKind::ImplicitCastExpr {
+                    format!("ImplicitCastExpr<{:?}>", ast.exprs.cast_kind(e))
+                } else {
+                    format!("{:?}", n.kind())
+                };
+                *by_kind.entry(label).or_default() += 1;
+            }
+            let rel = path.strip_prefix(&root).unwrap_or(path).display().to_string();
+            top_files.push((orphans.len(), n_exprs, rel));
+        }
+    }
+
+    eprintln!("=== Conformance corpus orphan sweep ===");
+    eprintln!(
+        "files={} tested={} skipped_directive={} skipped_error={}",
+        files.len(),
+        tested,
+        skipped_directive,
+        skipped_error
+    );
+    eprintln!(
+        "tus_with_orphans={tus_with_orphans}/{tested} total_exprs={total_exprs} total_orphans={total_orphans}"
+    );
+    let mut kinds: Vec<_> = by_kind.into_iter().collect();
+    kinds.sort_by_key(|b| std::cmp::Reverse(b.1));
+    eprintln!("By ExprKind:");
+    for (k, c) in &kinds {
+        eprintln!("  {c:>7}  {k}");
+    }
+    top_files.sort_by_key(|b| std::cmp::Reverse(b.0));
+    eprintln!("Top 30 files:");
+    for (o, tot, f) in top_files.iter().take(30) {
+        eprintln!("  {o:>5}/{tot:<6}  {f}");
+    }
+}

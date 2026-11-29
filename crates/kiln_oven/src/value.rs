@@ -485,6 +485,37 @@ impl Oven {
         }
     }
 
+    /// Evaluates a stub compiled by [`Oven::compile_with_int`] with its
+    /// integer parameter set to `val`.
+    pub(crate) fn eval_with_int(
+        &mut self,
+        b: &mut dyn SemaBridge,
+        func: u32,
+        cond: ExprId,
+        val: u128,
+        fb: u32,
+    ) -> Result<ConstValueId, EvalFailure> {
+        self.run.object = None;
+        let need = fb as usize + self.funcs[func as usize].nregs as usize + 1;
+        self.grow_regs(need);
+        self.regs[fb as usize] = val;
+        self.let_pending.clear();
+        self.exec(b, func, fb)?;
+        let v = self.regs[fb as usize];
+        let RetKind::Scalar(ty) = self.funcs[func as usize].ret else {
+            return Err(EvalFailure::silent(FailKind::NotConstant));
+        };
+        let loc = expr_loc(b.ast(), cond);
+        let r = self.freeze_scalar(b, ty, v, loc).map_err(|f| match f {
+            Freeze::Fault(k) => EvalFailure::silent(k),
+            Freeze::Notes(notes) => EvalFailure { kind: FailKind::NotConstant, notes },
+        });
+        match self.leak_notes(b) {
+            None => r,
+            Some(notes) => Err(EvalFailure { kind: FailKind::NotConstant, notes }),
+        }
+    }
+
     /// Runs a call of function `f` without arguments at `at`
     /// ([`crate::Oven::evaluate_call`]): its result, frozen.
     pub(crate) fn eval_call(
