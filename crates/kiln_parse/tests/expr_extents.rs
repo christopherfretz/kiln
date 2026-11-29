@@ -1463,3 +1463,434 @@ fn instantiated_expressions_keep_pattern_written_extents() {
     check_fn_tmpl_constructs(&p, &client, fn_pat, &fn_specs);
     check_box_member_constructs(&p, &client, &box_specs);
 }
+
+/// WP-3724: every form of `CXXUnresolvedConstructExpr` (`T(a, b)`, `T(a)`,
+/// `T()`, `T{a, b}`, `T{a}`, `T{}`, pack expansion `T(as...)`, dependent
+/// argument `A(u, b)`, multi-token dependent type, nested template, and
+/// aggregate with non-trivial destructor) keeps its written extent in both
+/// the pattern and every specialization, matching the direct non-template
+/// expression.
+const DEPENDENT_CONSTRUCT: &str = r"
+struct A { int x, y; };
+struct D { int v; ~D() {} };
+struct AD { D d; int y; };
+struct C {
+  int x, y;
+  C() : x(0), y(0) {}
+  C(int a) : x(a), y(0) {}
+  C(int a, int b) : x(a), y(b) {}
+};
+struct Wrap { using type = A; };
+template <class U> struct Pair { U x, y; };
+using R = int&;
+
+// Direct non-template baselines:
+A direct_agg_2(int a, int b) { return A(a, b); }
+A direct_agg_1(int a) { return A(a); }
+A direct_agg_0() { return A(); }
+A direct_agg_brace_2(int a, int b) { return A{a, b}; }
+A direct_agg_brace_0() { return A{}; }
+AD direct_agg_dtor_2(int a, int b) { return AD(D{a}, b); }
+
+C direct_ctor_2(int a, int b) { return C(a, b); }
+C direct_ctor_1(int a) { return C(a); }
+C direct_ctor_0() { return C(); }
+C direct_ctor_brace_2(int a, int b) { return C{a, b}; }
+C direct_ctor_brace_0() { return C{}; }
+
+int direct_scalar_1(int a) { return int(a); }
+int direct_scalar_0() { return int(); }
+int direct_scalar_brace_1(int a) { return int{a}; }
+int direct_scalar_brace_0() { return int{}; }
+
+int& direct_ref_1(int& x) { return R(x); }
+int& direct_ref_brace(int& x) { return R{x}; }
+
+// Template patterns:
+template <class T> T t_2(int a, int b) { return T(a, b); }
+template <class T> T t_1(int a) { return T(a); }
+template <class T> T t_0() { return T(); }
+template <class T> T t_brace_2(int a, int b) { return T{a, b}; }
+template <class T> T t_brace_1(int a) { return T{a}; }
+template <class T> T t_brace_0() { return T{}; }
+template <class T> T t_ref_1(int& x) { return T(x); }
+template <class T> T t_ref_brace(int& x) { return T{x}; }
+template <class T> T t_dtor_2(int a, int b) { return T(D{a}, b); }
+template <class T, class... As> T t_pack(As... as) { return T(as...); }
+template <class U> A t_dep_arg(U u, int b) { return A(u, b); }
+template <class W> typename W::type t_nested_ty(int a, int b) { return typename W::type(a, b); }
+template <class U> struct Outer {
+  template <class T> static T make(U a, int b) { return T(a, b); }
+};
+template <class U> A t_nested_lambda(U a, int b) {
+  auto f = [&](auto tag) { using T = decltype(tag); return T(a, b); };
+  return f(A{});
+}
+template <class U> auto t_ctad(U a, U b) { return Pair(a, b); }
+
+void use_dependent_constructs(int a, int b) {
+  (void)t_2<A>(a, b);
+  (void)t_1<A>(a);
+  (void)t_0<A>();
+  (void)t_brace_2<A>(a, b);
+  (void)t_brace_0<A>();
+  (void)t_dtor_2<AD>(a, b);
+  (void)t_pack<A>(a, b);
+  (void)t_pack<A>(a);
+  (void)t_pack<A>();
+  (void)t_dep_arg(a, b);
+  (void)t_nested_ty<Wrap>(a, b);
+  (void)Outer<int>::make<A>(a, b);
+  (void)t_nested_lambda(a, b);
+  (void)t_ctad(a, b);
+
+  (void)t_2<C>(a, b);
+  (void)t_1<C>(a);
+  (void)t_0<C>();
+  (void)t_brace_2<C>(a, b);
+  (void)t_brace_0<C>();
+
+  (void)t_1<int>(a);
+  (void)t_0<int>();
+  (void)t_brace_1<int>(a);
+  (void)t_brace_0<int>();
+
+  (void)t_ref_1<R>(a);
+  (void)t_ref_brace<R>(a);
+}
+";
+
+fn assert_no_none_construct_nodes(label: &str, nodes: &SpecNodeList) {
+    use kiln_ast::expr::ExprKind;
+    for &(_, k, ref t) in nodes {
+        if matches!(
+            k,
+            ExprKind::CXXUnresolvedConstructExpr
+                | ExprKind::CXXParenListInitExpr
+                | ExprKind::CXXFunctionalCastExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXScalarValueInitExpr
+                | ExprKind::InitListExpr
+        ) {
+            assert!(t.is_some(), "{label}: {k:?} has None extent in {nodes:?}");
+        }
+    }
+}
+
+fn fn_body_nodes(p: &Parsed, client: &ExprExtents<'_>, fn_decl: kiln_ast::DeclId) -> SpecNodeList {
+    let ast = &p.tu.ast;
+    let body = ast.decls.function(fn_decl).and_then(|f| f.body).expect("body");
+    body_exprs(ast, body)
+        .into_iter()
+        .map(|e| {
+            let txt = client
+                .written_range(e)
+                .map(|(f, b, end)| p.sm.text(f)[b as usize..end as usize].to_owned());
+            (e, ast.exprs.get(e).kind(), txt)
+        })
+        .collect()
+}
+
+fn find_named_decl(p: &Parsed, kind: kiln_ast::decl::DeclKind, name: &str) -> kiln_ast::DeclId {
+    let ast = &p.tu.ast;
+    (1..=ast.decls.len())
+        .map(|i| kiln_ast::DeclId::new(u32::try_from(i).unwrap()))
+        .find(|&d| {
+            ast.decls.get(d).kind() == kind
+                && ast
+                    .decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|id| p.interner.as_str(id) == name)
+        })
+        .unwrap_or_else(|| panic!("missing {kind:?} `{name}`"))
+}
+
+fn check_direct_construct_baselines(p: &Parsed, client: &ExprExtents<'_>) {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+
+    let direct_cases: &[(&str, &[(ExprKind, &str)])] = &[
+        (
+            "direct_agg_2",
+            &[
+                (ExprKind::CXXFunctionalCastExpr, "A(a, b)"),
+                (ExprKind::CXXParenListInitExpr, "(a, b)"),
+            ],
+        ),
+        (
+            "direct_agg_1",
+            &[(ExprKind::CXXFunctionalCastExpr, "A(a)"), (ExprKind::CXXParenListInitExpr, "A(a)")],
+        ),
+        ("direct_agg_0", &[(ExprKind::CXXTemporaryObjectExpr, "A()")]),
+        (
+            "direct_agg_brace_2",
+            &[(ExprKind::CXXFunctionalCastExpr, "A{a, b}"), (ExprKind::InitListExpr, "{a, b}")],
+        ),
+        (
+            "direct_agg_brace_0",
+            &[(ExprKind::CXXFunctionalCastExpr, "A{}"), (ExprKind::InitListExpr, "{}")],
+        ),
+        (
+            "direct_agg_dtor_2",
+            &[
+                (ExprKind::CXXFunctionalCastExpr, "AD(D{a}, b)"),
+                (ExprKind::CXXParenListInitExpr, "(D{a}, b)"),
+            ],
+        ),
+        ("direct_ctor_2", &[(ExprKind::CXXTemporaryObjectExpr, "C(a, b)")]),
+        (
+            "direct_ctor_1",
+            &[(ExprKind::CXXFunctionalCastExpr, "C(a)"), (ExprKind::CXXConstructExpr, "a")],
+        ),
+        ("direct_ctor_0", &[(ExprKind::CXXTemporaryObjectExpr, "C()")]),
+        ("direct_ctor_brace_2", &[(ExprKind::CXXTemporaryObjectExpr, "C{a, b}")]),
+        ("direct_ctor_brace_0", &[(ExprKind::CXXTemporaryObjectExpr, "C{}")]),
+        ("direct_scalar_1", &[(ExprKind::CXXFunctionalCastExpr, "int(a)")]),
+        ("direct_scalar_0", &[(ExprKind::CXXScalarValueInitExpr, "int()")]),
+        (
+            "direct_scalar_brace_1",
+            &[(ExprKind::CXXFunctionalCastExpr, "int{a}"), (ExprKind::InitListExpr, "{a}")],
+        ),
+        (
+            "direct_scalar_brace_0",
+            &[(ExprKind::CXXFunctionalCastExpr, "int{}"), (ExprKind::InitListExpr, "{}")],
+        ),
+        ("direct_ref_1", &[(ExprKind::CXXFunctionalCastExpr, "R(x)")]),
+        ("direct_ref_brace", &[(ExprKind::CXXFunctionalCastExpr, "R{x}")]),
+    ];
+    for &(name, expected) in direct_cases {
+        let nodes = fn_body_nodes(p, client, find_named_decl(p, DeclKind::Function, name));
+        assert_no_none_construct_nodes(name, &nodes);
+        for &(k, txt) in expected {
+            assert_has_node(&nodes, k, txt);
+        }
+    }
+}
+
+fn check_tmpl_construct(
+    p: &Parsed,
+    client: &ExprExtents<'_>,
+    name: &str,
+    pat_expected: &[(kiln_ast::expr::ExprKind, &str)],
+    spec_expected: &[&[(kiln_ast::expr::ExprKind, &str)]],
+) {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+
+    let ast = &p.tu.ast;
+    let tmpl = find_named_decl(p, DeclKind::FunctionTemplate, name);
+    let pat = ast.template_info(tmpl).unwrap().pattern.unwrap();
+    let pat_nodes = fn_body_nodes(p, client, pat);
+    assert_no_none_construct_nodes(&format!("{name} pattern"), &pat_nodes);
+    for &(e, k, ref txt) in &pat_nodes {
+        if k == ExprKind::CXXUnresolvedConstructExpr {
+            let open = ast
+                .exprs
+                .unresolved_construct_open_loc(e)
+                .unwrap_or_else(|| panic!("{name} pattern: missing open_loc on {txt:?}"));
+            let (f, off) = p.sm.offset_of(open).expect("valid file offset for open_loc");
+            let ch = p.sm.text(f).as_bytes()[off as usize] as char;
+            let expected_open = if ast.exprs.get(e).aux() != 0 { '{' } else { '(' };
+            assert_eq!(
+                ch, expected_open,
+                "{name} pattern: open_loc points at {ch:?}, expected {expected_open:?} for {txt:?}"
+            );
+        }
+    }
+    for &(k, txt) in pat_expected {
+        assert_has_node(&pat_nodes, k, txt);
+    }
+    let specs = ast.templates.specs_of(tmpl);
+    assert_eq!(specs.len(), spec_expected.len(), "{name}: unexpected specialization count");
+    for (i, (&sp, &exp)) in specs.iter().zip(spec_expected.iter()).enumerate() {
+        let nodes = fn_body_nodes(p, client, sp);
+        assert_no_none_construct_nodes(&format!("{name}[{i}]"), &nodes);
+        for &(k, txt) in exp {
+            assert_has_node(&nodes, k, txt);
+        }
+    }
+}
+
+fn check_nested_dependent_constructs(p: &Parsed, client: &ExprExtents<'_>) {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+
+    let ast = &p.tu.ast;
+    let outer_tmpl = find_named_decl(p, DeclKind::ClassTemplate, "Outer");
+    let outer_pat = ast.template_info(outer_tmpl).unwrap().pattern.unwrap();
+    let find_make = |rec: kiln_ast::DeclId| -> kiln_ast::DeclId {
+        ast.members(rec)
+            .find(|&m| {
+                ast.decls.get(m).kind() == DeclKind::FunctionTemplate
+                    && ast
+                        .decls
+                        .get(m)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|id| p.interner.as_str(id) == "make")
+            })
+            .expect("Outer::make")
+    };
+    let outer_pat_make = ast.template_info(find_make(outer_pat)).unwrap().pattern.unwrap();
+    let outer_pat_nodes = fn_body_nodes(p, client, outer_pat_make);
+    assert_no_none_construct_nodes("Outer::make pattern", &outer_pat_nodes);
+    assert_has_node(&outer_pat_nodes, ExprKind::CXXUnresolvedConstructExpr, "T(a, b)");
+    let outer_spec = ast.templates.specs_of(outer_tmpl)[0];
+    let make_spec = ast.templates.specs_of(find_make(outer_spec))[0];
+    let make_spec_nodes = fn_body_nodes(p, client, make_spec);
+    assert_no_none_construct_nodes("Outer<int>::make<A>", &make_spec_nodes);
+    assert_has_node(&make_spec_nodes, ExprKind::CXXFunctionalCastExpr, "T(a, b)");
+    assert_has_node(&make_spec_nodes, ExprKind::CXXParenListInitExpr, "(a, b)");
+
+    let lam_tmpl = find_named_decl(p, DeclKind::FunctionTemplate, "t_nested_lambda");
+    let lam_spec = ast.templates.specs_of(lam_tmpl)[0];
+    let lam_spec_nodes = fn_body_nodes(p, client, lam_spec);
+    let lam_expr = lam_spec_nodes
+        .iter()
+        .find(|(_, k, _)| *k == ExprKind::LambdaExpr)
+        .expect("instantiated generic lambda")
+        .0;
+    let lam_class = ast.exprs.lambdas.get(ast.exprs.lambda_id(lam_expr)).closure;
+    let call_op_tmpl = ast
+        .members(lam_class)
+        .find(|&m| ast.decls.get(m).kind() == DeclKind::FunctionTemplate)
+        .expect("generic lambda operator() template");
+    let call_op_spec = ast.templates.specs_of(call_op_tmpl)[0];
+    let call_op_nodes = fn_body_nodes(p, client, call_op_spec);
+    assert_no_none_construct_nodes("t_nested_lambda operator()<A>", &call_op_nodes);
+    assert_has_node(&call_op_nodes, ExprKind::CXXFunctionalCastExpr, "T(a, b)");
+    assert_has_node(&call_op_nodes, ExprKind::CXXParenListInitExpr, "(a, b)");
+}
+
+#[test]
+fn dependent_construct_instantiations_keep_extents() {
+    use kiln_ast::expr::ExprKind;
+
+    let p = parse_src(DEPENDENT_CONSTRUCT);
+    let client = ExprExtents::new(
+        &p.tu.ast,
+        &p.sm,
+        &p.interner,
+        LexOptions::new(ParseOptions::default().std),
+    );
+    check_direct_construct_baselines(&p, &client);
+
+    let check = |name, pat, specs| check_tmpl_construct(&p, &client, name, pat, specs);
+    check(
+        "t_2",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "T(a, b)")],
+        &[
+            &[
+                (ExprKind::CXXFunctionalCastExpr, "T(a, b)"),
+                (ExprKind::CXXParenListInitExpr, "(a, b)"),
+            ],
+            &[(ExprKind::CXXTemporaryObjectExpr, "T(a, b)")],
+        ],
+    );
+    check(
+        "t_1",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "T(a)")],
+        &[
+            &[(ExprKind::CXXFunctionalCastExpr, "T(a)"), (ExprKind::CXXParenListInitExpr, "T(a)")],
+            &[(ExprKind::CXXFunctionalCastExpr, "T(a)"), (ExprKind::CXXConstructExpr, "a")],
+            &[(ExprKind::CXXFunctionalCastExpr, "T(a)")],
+        ],
+    );
+    check(
+        "t_0",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "T()")],
+        &[
+            &[(ExprKind::CXXTemporaryObjectExpr, "T()")],
+            &[(ExprKind::CXXTemporaryObjectExpr, "T()")],
+            &[(ExprKind::CXXScalarValueInitExpr, "T()")],
+        ],
+    );
+    check(
+        "t_brace_2",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "T{a, b}"), (ExprKind::InitListExpr, "{a, b}")],
+        &[
+            &[(ExprKind::CXXFunctionalCastExpr, "T{a, b}"), (ExprKind::InitListExpr, "{a, b}")],
+            &[(ExprKind::CXXTemporaryObjectExpr, "T{a, b}")],
+        ],
+    );
+    check(
+        "t_brace_1",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "T{a}"), (ExprKind::InitListExpr, "{a}")],
+        &[&[(ExprKind::CXXFunctionalCastExpr, "T{a}"), (ExprKind::InitListExpr, "{a}")]],
+    );
+    check(
+        "t_brace_0",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "T{}"), (ExprKind::InitListExpr, "{}")],
+        &[
+            &[(ExprKind::CXXFunctionalCastExpr, "T{}"), (ExprKind::InitListExpr, "{}")],
+            &[(ExprKind::CXXTemporaryObjectExpr, "T{}")],
+            &[(ExprKind::CXXFunctionalCastExpr, "T{}"), (ExprKind::InitListExpr, "{}")],
+        ],
+    );
+    check(
+        "t_ref_1",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "T(x)")],
+        &[&[(ExprKind::CXXFunctionalCastExpr, "T(x)")]],
+    );
+    check(
+        "t_ref_brace",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "T{x}"), (ExprKind::InitListExpr, "{x}")],
+        &[&[(ExprKind::CXXFunctionalCastExpr, "T{x}")]],
+    );
+    check_extra_dependent_constructs(&p, &client);
+    check_nested_dependent_constructs(&p, &client);
+}
+
+fn check_extra_dependent_constructs(p: &Parsed, client: &ExprExtents<'_>) {
+    use kiln_ast::expr::ExprKind;
+    let check = |name, pat, specs| check_tmpl_construct(p, client, name, pat, specs);
+    check(
+        "t_dtor_2",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "T(D{a}, b)")],
+        &[&[
+            (ExprKind::CXXFunctionalCastExpr, "T(D{a}, b)"),
+            (ExprKind::CXXParenListInitExpr, "(D{a}, b)"),
+        ]],
+    );
+    check(
+        "t_pack",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "T(as...)")],
+        &[
+            &[
+                (ExprKind::CXXFunctionalCastExpr, "T(as...)"),
+                (ExprKind::CXXParenListInitExpr, "(as...)"),
+            ],
+            &[
+                (ExprKind::CXXFunctionalCastExpr, "T(as...)"),
+                (ExprKind::CXXParenListInitExpr, "T(as...)"),
+            ],
+            &[(ExprKind::CXXTemporaryObjectExpr, "T(as...)")],
+        ],
+    );
+    check(
+        "t_dep_arg",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "A(u, b)")],
+        &[&[
+            (ExprKind::CXXFunctionalCastExpr, "A(u, b)"),
+            (ExprKind::CXXParenListInitExpr, "(u, b)"),
+        ]],
+    );
+    check(
+        "t_nested_ty",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "typename W::type(a, b)")],
+        &[&[
+            (ExprKind::CXXFunctionalCastExpr, "typename W::type(a, b)"),
+            (ExprKind::CXXParenListInitExpr, "(a, b)"),
+        ]],
+    );
+    check(
+        "t_ctad",
+        &[(ExprKind::CXXUnresolvedConstructExpr, "Pair(a, b)")],
+        &[&[
+            (ExprKind::CXXFunctionalCastExpr, "Pair(a, b)"),
+            (ExprKind::CXXParenListInitExpr, "(a, b)"),
+        ]],
+    );
+}

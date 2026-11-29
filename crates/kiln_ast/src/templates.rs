@@ -2486,7 +2486,8 @@ impl AstBuilder<'_> {
 
     /// `T(args)` / `T{args}` with a dependent `T` or a type-dependent
     /// argument ([expr.type.conv]): `CXXUnresolvedConstructExpr`; `list`
-    /// for the braced form. It is type-dependent only when `T` is
+    /// for the braced form, `open` is the opening `(` or `{`, `rparen`
+    /// is the closing `)` or `}`. It is type-dependent only when `T` is
     /// ([temp.dep.expr]/3: `int(t)` has type `int`); a type-dependent
     /// argument makes it value-dependent (clang `computeDependence`).
     pub fn unresolved_construct(
@@ -2495,6 +2496,7 @@ impl AstBuilder<'_> {
         args: &[ExprId],
         list: bool,
         loc: Loc,
+        open: Loc,
         rparen: Loc,
     ) -> ExprId {
         // [temp.dep.expr]/3: with a placeholder for a deduced type
@@ -2538,6 +2540,9 @@ impl AstBuilder<'_> {
         );
         if node_ty != ty {
             let _ = self.ast.exprs.cold.cast_written.insert(e, ty);
+        }
+        if open.is_valid() {
+            let _ = self.ast.exprs.cold.trait_rhs_loc.insert(e, open);
         }
         let _ = self.ast.exprs.cold.end_loc.insert(e, rparen);
         e

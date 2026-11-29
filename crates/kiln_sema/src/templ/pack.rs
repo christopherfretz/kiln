@@ -735,9 +735,12 @@ impl Substituter<'_, '_, '_> {
             return match op {
                 BinaryOp::LAnd => Ok(self.sema.act_on_bool_literal(true, ellipsis)),
                 BinaryOp::LOr => Ok(self.sema.act_on_bool_literal(false, ellipsis)),
-                BinaryOp::Comma => {
-                    Ok(self.sema.act_on_value_init_cast(QualType::VOID, ellipsis, ellipsis))
-                }
+                BinaryOp::Comma => Ok(self.sema.act_on_value_init_cast(
+                    QualType::VOID,
+                    ellipsis,
+                    Loc::INVALID,
+                    ellipsis,
+                )),
                 _ => {
                     let d = self.sema.diag(DiagId::sema_fold_empty, ellipsis).arg(op.spelling());
                     self.sema.emit(d);
