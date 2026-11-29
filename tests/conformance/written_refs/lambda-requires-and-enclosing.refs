@@ -16,11 +16,9 @@
 35:57-35:58  type  'U' -> U@35:22 in=f(type-parameter-0-0)::(lambda)::operator()@35:13
 35:62-35:63  operator  '>' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@35:13 def=0+adl
 35:62-35:63  operator  '>' -> (builtin) spec=f(A)::(lambda)::operator()@35:13 how=builtin
-35:48-35:50  operator  '&&' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@35:13 def=0+adl
 35:80-35:81  expr  'u' -> u@35:27 in=f(type-parameter-0-0)::(lambda)::operator()@35:13
 35:82-35:83  member  'm' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@35:13
 35:82-35:83  member  'm' -> n::A::m@22:17 spec=f(A)::(lambda)::operator()@35:13
-35:66-35:68  operator  '&&' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@35:13 def=0+adl
 35:99-35:100  expr  'u' -> u@35:27 in=f(type-parameter-0-0)::(lambda)::operator()@35:13
 36:36-36:37  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@36:14
 36:41-36:42  type  'U' -> U@36:23 in=f(type-parameter-0-0)::(lambda)::operator()@36:14
@@ -31,7 +29,6 @@
 36:53-36:54  type  'U' -> U@36:23 in=f(type-parameter-0-0)::(lambda)::operator()@36:14
 36:58-36:59  operator  '>' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@36:14 def=0+adl
 36:58-36:59  operator  '>' -> (builtin) spec=f(A)::(lambda)::operator()@36:14 how=builtin
-36:44-36:46  operator  '&&' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@36:14 def=0+adl
 36:64-36:65  type  'U' -> U@36:23 in=u@36:66
 36:78-36:79  expr  'u' -> u@36:66 in=f(type-parameter-0-0)::(lambda)::operator()@36:14
 37:41-37:42  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
@@ -147,11 +144,9 @@
 44:52-44:53  type  'T' -> T@34:17 in=f(type-parameter-0-0)::(lambda)::operator()@44:13
 44:57-44:58  operator  '>' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@44:13 def=0+adl
 44:57-44:58  operator  '>' -> (builtin) spec=f(A)::(lambda)::operator()@44:13 how=builtin
-44:43-44:45  operator  '&&' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@44:13 def=0+adl
 44:75-44:76  expr  't' -> t@34:29 in=f(type-parameter-0-0)::(lambda)::operator()@44:13
 44:77-44:78  member  'm' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@44:13
 44:77-44:78  member  'm' -> n::A::m@22:17 spec=f(A)::(lambda)::operator()@44:13
-44:61-44:63  operator  '&&' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@44:13 def=0+adl
 44:94-44:95  expr  'x' -> x@44:22 in=f(type-parameter-0-0)::(lambda)::operator()@44:13
 45:44-45:45  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@45:22
 45:49-45:50  type  'T' -> T@34:17 in=f(type-parameter-0-0)::(lambda)::operator()@45:22
@@ -162,7 +157,6 @@
 45:58-45:60  expr  'ov' def=n::ov@28:15
 45:61-45:62  type  'T' -> T@34:17 in=f(type-parameter-0-0)::(lambda)::operator()@45:22
 45:66-45:67  operator  '>' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@45:22 def=0+adl
-45:52-45:54  operator  '&&' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@45:22 def=0+adl
 45:80-45:81  expr  'x' -> x@45:31 in=f(type-parameter-0-0)::(lambda)::operator()@45:22
 46:36-46:37  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@46:14
 46:41-46:42  type  'T' -> T@34:17 in=f(type-parameter-0-0)::(lambda)::operator()@46:14
@@ -175,7 +169,6 @@
 46:53-46:54  type  'T' -> T@34:17 in=f(type-parameter-0-0)::(lambda)::operator()@46:14
 46:58-46:59  operator  '>' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@46:14 def=0+adl
 46:58-46:59  operator  '>' -> (builtin) spec=f(A)::(lambda)::operator()@46:14 how=builtin
-46:44-46:46  operator  '&&' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@46:14 def=0+adl
 46:65-46:66  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@46:14
 46:68-46:70  expr  'ov' -> (dependent) q=46:65 in=f(type-parameter-0-0)::(lambda)::operator()@46:14 def=2
 46:68-46:70  expr  'ov' def=n::ov@27:15
@@ -184,7 +177,6 @@
 46:71-46:72  type  'U' -> U@46:23 in=f(type-parameter-0-0)::(lambda)::operator()@46:14
 46:76-46:77  operator  '>' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@46:14 def=0+adl
 46:76-46:77  operator  '>' -> (builtin) spec=f(A)::(lambda)::operator()@46:14 how=builtin
-46:62-46:64  operator  '&&' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@46:14 def=0+adl
 46:82-46:83  type  'U' -> U@46:23 in=u@46:84
 46:96-46:97  expr  'u' -> u@46:84 in=f(type-parameter-0-0)::(lambda)::operator()@46:14
 47:29-47:30  type  'U' -> U@47:26 in=u@47:31
@@ -256,7 +248,6 @@
 65:58-65:59  type  'U' -> U@65:23 in=non_templ()::(lambda)::operator()@65:14
 65:63-65:64  operator  '>' -> (dependent) in=non_templ()::(lambda)::operator()@65:14 def=0+adl
 65:63-65:64  operator  '>' -> (builtin) spec=non_templ()::(lambda)::operator()@65:14 how=builtin
-65:49-65:51  operator  '&&' -> (dependent) in=non_templ()::(lambda)::operator()@65:14 def=0+adl
 65:77-65:78  expr  'u' -> u@65:28 in=non_templ()::(lambda)::operator()@65:14
 66:36-66:37  nns  'n' -> n@17:11 in=non_templ()::(lambda)::operator()@66:14
 66:41-66:42  type  'U' -> U@66:23 in=non_templ()::(lambda)::operator()@66:14
@@ -267,7 +258,6 @@
 66:53-66:54  type  'U' -> U@66:23 in=non_templ()::(lambda)::operator()@66:14
 66:58-66:59  operator  '>' -> (dependent) in=non_templ()::(lambda)::operator()@66:14 def=0+adl
 66:58-66:59  operator  '>' -> (builtin) spec=non_templ()::(lambda)::operator()@66:14 how=builtin
-66:44-66:46  operator  '&&' -> (dependent) in=non_templ()::(lambda)::operator()@66:14 def=0+adl
 66:64-66:65  type  'U' -> U@66:23 in=u@66:66
 66:78-66:79  expr  'u' -> u@66:66 in=non_templ()::(lambda)::operator()@66:14
 67:26-67:27  type  'U' -> U@67:23 in=u@67:28
@@ -296,7 +286,6 @@
 74:55-74:56  type  'T' -> T@73:17 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16
 74:60-74:61  operator  '>' -> (dependent) in=nested(type-parameter-0-0)::(lambda)::operator()@74:16 def=0+adl
 74:60-74:61  operator  '>' -> (builtin) spec=nested(A)::(lambda)::operator()@74:16 how=builtin
-74:46-74:48  operator  '&&' -> (dependent) in=nested(type-parameter-0-0)::(lambda)::operator()@74:16 def=0+adl
 75:40-75:41  nns  'n' -> n@17:11 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18
 75:45-75:46  type  'T' -> T@73:17 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18
 75:43-75:44  concept  'C' -> n::C@18:28 q=75:40 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18
@@ -395,7 +384,6 @@
 97:68-97:69  type  'U' -> U@97:25 in=Box::run(type-parameter-0-0)::(lambda)::operator()@97:16
 97:73-97:74  operator  '>' -> (dependent) in=Box::run(type-parameter-0-0)::(lambda)::operator()@97:16 def=0+adl
 97:73-97:74  operator  '>' -> (builtin) spec=Box<n::A>::run(A)::(lambda)::operator()@97:16 how=builtin
-97:59-97:61  operator  '&&' -> (dependent) in=Box::run(type-parameter-0-0)::(lambda)::operator()@97:16 def=0+adl
 97:79-97:80  type  'U' -> U@97:25 in=u@97:81
 97:93-97:94  expr  'u' -> u@97:81 in=Box::run(type-parameter-0-0)::(lambda)::operator()@97:16
 98:46-98:51  member  'mem_f' -> (dependent) in=Box::run(type-parameter-0-0)::(lambda)::operator()@98:16 def=2
@@ -426,7 +414,6 @@
 99:68-99:69  type  'T' -> T@93:17 in=Box::run(type-parameter-0-0)::(lambda)::operator()@99:16
 99:73-99:74  operator  '>' -> (dependent) in=Box::run(type-parameter-0-0)::(lambda)::operator()@99:16 def=0+adl
 99:73-99:74  operator  '>' -> (builtin) spec=Box<n::A>::run(A)::(lambda)::operator()@99:16 how=builtin
-99:59-99:61  operator  '&&' -> (dependent) in=Box::run(type-parameter-0-0)::(lambda)::operator()@99:16 def=0+adl
 99:87-99:88  expr  'x' -> x@99:25 in=Box::run(type-parameter-0-0)::(lambda)::operator()@99:16
 100:11-100:14  expr  'bm2' -> Box::bm2@98:10 in=Box::run@96:8
 101:5-101:8  expr  'bm1' -> Box::bm1@97:10 in=Box::run@96:8
