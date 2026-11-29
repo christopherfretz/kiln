@@ -525,6 +525,59 @@ fn ill_formed_friend_class_template_row() {
     );
 }
 
+/// §23.1 (WP-3744): [temp.friend]/5 member friend class templates keep their
+/// `FriendForm` rows (`FriendFormKind::Class`, qualifier, both outer and inner
+/// `heads`, `EVERY_SPEC | DEPENDENT`) whether valid or ill-formed (both at the
+/// declaration and at instantiation), marking ill-formed ones invalid.
+#[test]
+fn member_friend_class_template_rows() {
+    let src = "template <class T> struct O {\n\
+                 template <class U> struct In {};\n\
+                 template <int N> struct Y {};\n\
+               };\n\
+               struct Plain {\n\
+                 template <class T> template <class V> friend struct O<T>::In;\n\
+                 template <class T> template <int V> friend struct O<T>::In;\n\
+               };\n\
+               template <class W> struct Dep {\n\
+                 template <class T> template <W N> friend struct O<T>::Y;\n\
+               };\n\
+               Dep<int> ok;\n\
+               Dep<long> bad;\n";
+    let (p, rows) = parse_with(src, false, |ast, _| {
+        let mut rows = Vec::new();
+        for (fd, _) in ast.decls.friend_forms() {
+            let FriendFormAnswer::Row(v) = ast.friend_form(fd) else { panic!() };
+            rows.push((
+                v.kind(),
+                v.qualifier().is_some(),
+                v.heads().len(),
+                v.has(FriendFormFlags::EVERY_SPEC),
+                v.has(FriendFormFlags::DEPENDENT),
+                v.has(FriendFormFlags::UNSUPPORTED),
+                ast.decls.get(fd).has(DeclFlags::INVALID),
+            ));
+        }
+        rows
+    });
+    assert_eq!(p.errors.len(), 2, "{:?}", p.errors);
+    assert_eq!(
+        rows,
+        vec![
+            // Plain: valid matched member class template (no -Wunsupported-friend).
+            (FriendFormKind::Class, true, 2, true, true, false, false),
+            // Plain: ill-formed inner head (no -Wunsupported-friend, INVALID).
+            (FriendFormKind::Class, true, 2, true, true, false, true),
+            // Dep<W> pattern (deferred, emits -Wunsupported-friend).
+            (FriendFormKind::Class, true, 2, true, true, true, false),
+            // Dep<int> instantiation (valid).
+            (FriendFormKind::Class, true, 2, true, true, true, false),
+            // Dep<long> instantiation (ill-formed inner head, INVALID).
+            (FriendFormKind::Class, true, 2, true, true, true, true),
+        ]
+    );
+}
+
 /// §23.2 (WP-3732): a dependent special-member friend records `constexpr` with
 /// its token location on its `FriendForm` row; the same declaration without
 /// `constexpr` has none, and after instantiating `S<int>` the pattern row and

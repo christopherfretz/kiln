@@ -10,6 +10,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Conformance tests and specification coverage pinning qualified friend
+  function template constraint matching (`[temp.over.link]/6`,
+  `[temp.friend]/1`, `[dcl.meaning]/1`, spec/sema-templates.md §4.8,
+  WP-3738): a constrained qualified friend function template
+  (`template<class U> requires C<U> friend void A<V>::g(U);`) does not
+  match an unconstrained member across non-template, explicit-specialization,
+  and dependent qualifiers (kiln and GCC reject all three; clang 19 and 22
+  diverge for template-scoped qualifiers while rejecting the non-template
+  form), with matching unconstrained and constrained valid controls granting
+  access.
 - Friend declarations' function-relevant decl-specifiers (`constexpr`,
   `consteval`, `inline`) and their token locations are now recorded on
   `FriendForm` (spec/ast.md §23.1, §23.2, §23.5, §23.6, WP-3732):
@@ -1514,6 +1524,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- `[temp.friend]/5` member friend class templates (`template<class T>
+  template<...> friend struct O<T>::In;`, `[temp.over.link]/6`,
+  `[dcl.type.elab]/5`, spec/sema-templates.md §4.8, spec/ast.md §23.1,
+  WP-3744) now check their inner template-head (kind, arity, pack, non-type
+  parameter type, template template parameter head, type-constraint, and
+  requires-clause) and template-vs-non-template kind both at the declaration
+  / instantiation when a unique class template pattern is named
+  (`declare_member_friend_class` → `check_member_friend_class` at depth 0,
+  `Substituter::check_instantiated_member_friend_class` when a class
+  template instantiates to depth 0) and at access time in
+  `member_friend_match_uncached` (via `member_friend_template_of`,
+  `member_friend_heads_match`, and `member_friend_constraints_match`,
+  covering forward-declared templates and non-pattern qualifiers such as
+  `O<T*>`). Ill-formed friends keep their `FriendForm` row, are marked
+  `DeclFlags::INVALID`, and grant no access; valid depth-0 matched member
+  class template friends emit no `-Wunsupported-friend` warning (matching
+  clang 19 and 22).
 - Qualified friend class templates (`template<...> friend class N::X;`,
   member templates of classes, explicit specializations, implicit
   specializations after `template<>`, current instantiations, and targets

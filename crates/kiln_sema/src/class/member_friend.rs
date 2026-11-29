@@ -15,7 +15,7 @@ use kiln_ast::decl::{DeclKind, FriendTarget};
 use kiln_ast::friend_form::{FriendDeclSpecLocs, FriendForm, FriendFormFlags, FriendFormKind};
 use kiln_ast::ids::{ArgListId, TemplateParamListId};
 use kiln_ast::names::{DeclName, DeclNameKind, OverloadedOperator};
-use kiln_ast::types::{Nns, TemplateArg, TypeFlags, TypeView};
+use kiln_ast::types::{Nns, TagKeyword, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -84,6 +84,38 @@ impl MemberFriend {
     pub(crate) fn depth(&self) -> u16 {
         self.depth
     }
+
+    /// The number of parameters in the friend's own outermost head.
+    pub(crate) fn params(&self) -> u16 {
+        self.params
+    }
+}
+
+/// Declaration-time check outcome for a [temp.friend]/5 member friend class.
+enum MemberFriendClassCheck {
+    /// Ill-formed (diagnostic already emitted): invalidate and do not register.
+    Invalid,
+    /// Matched a pattern member class template at depth 0 with equivalent head
+    /// (clang accepts without `-Wunsupported-friend`).
+    MatchedTemplate,
+    /// Not checkable yet (forward-declared template, dependent enclosing class,
+    /// non-pattern specialization, or non-template member class): emit
+    /// `-Wunsupported-friend` and check at instantiation/access time.
+    Deferred,
+}
+
+/// What a [temp.friend]/5 member friend class resolves to in a unique class
+/// template pattern (primary or partial specialization) at instantiation time.
+pub(crate) enum MemberFriendClassTarget {
+    /// A member class template (when the friend's outer parameters match the
+    /// pattern's in identity order).
+    Template(DeclId),
+    /// A non-template member declaration (e.g. a nested class) where a class
+    /// template was expected.
+    NonTemplate(DeclId),
+    /// Target pattern or member cannot be determined statically (checked at
+    /// access time).
+    None,
 }
 
 /// The parts of a [`MemberFriend`]'s written form its matching reads,
@@ -209,7 +241,7 @@ impl Sema<'_, '_> {
         if !self.has_pending_head() {
             return None;
         }
-        let TypeView::DependentName { nns, name, .. } = self.ast.types.view(base.ty()) else {
+        let TypeView::DependentName { keyword, nns, name } = self.ast.types.view(base.ty()) else {
             return None;
         };
         let (template, args, path) = self.member_friend_shape(nns)?;
@@ -223,16 +255,12 @@ impl Sema<'_, '_> {
             self.builder().friend(record, loc, FriendTarget::Type { ty: base, owned_tag: None });
         let name = DeclName::ident(name);
         let at = ds.dependent_tag_name.unwrap_or(loc);
+        let inner_list = heads.get(1).copied();
         let mut row = FriendForm::new(FriendFormKind::Class, name, at);
         row.qualifier = Some(nns);
         row.qualifier_loc = loc;
         row.heads = self.friend_heads_list(&heads);
         row.flags |= FriendFormFlags::EVERY_SPEC | FriendFormFlags::DEPENDENT;
-        if path.is_empty() && self.member_friend_kind_mismatch(template, name, false, at) {
-            self.invalidate(fd);
-            self.record_friend_form(fd, row, FriendDeclSpecLocs::NONE);
-            return Some(fd);
-        }
         let mf = MemberFriend {
             depth,
             params,
@@ -242,10 +270,180 @@ impl Sema<'_, '_> {
             args,
             path,
         };
-        self.warn_unsupported_friend(nns, record, at);
+        let kw = if ds.keyword == TagKeyword::None { keyword } else { ds.keyword };
+        match self.check_member_friend_class(&mf, kw, name, inner_list, at) {
+            MemberFriendClassCheck::Invalid => {
+                self.invalidate(fd);
+                self.record_friend_form(fd, row, FriendDeclSpecLocs::NONE);
+                return Some(fd);
+            }
+            MemberFriendClassCheck::MatchedTemplate => {}
+            MemberFriendClassCheck::Deferred => {
+                self.warn_unsupported_friend(nns, record, at);
+            }
+        }
         self.record_friend_form(fd, row, FriendDeclSpecLocs::NONE);
         self.register_member_friend(fd, mf);
         Some(fd)
+    }
+
+    /// [temp.friend]/5, [temp.over.link]/6, [dcl.type.elab]/5: checks a member
+    /// friend class declaration against the primary template / partial
+    /// specialization pattern it names (when defined and uniquely matched at
+    /// depth 0). Diagnoses kind mismatches, missing/extra inner template-heads,
+    /// and inner template-head / requires-clause mismatches (WP-3744).
+    fn check_member_friend_class(
+        &mut self,
+        mf: &MemberFriend,
+        keyword: TagKeyword,
+        name: DeclName,
+        inner_list: Option<TemplateParamListId>,
+        at: Loc,
+    ) -> MemberFriendClassCheck {
+        if mf.path.is_empty() && self.member_friend_kind_mismatch(mf.template, name, false, at) {
+            return MemberFriendClassCheck::Invalid;
+        }
+        let Some((class, _, identity)) = self.member_friend_pattern_class(mf, at) else {
+            return MemberFriendClassCheck::Deferred;
+        };
+        let found: Vec<DeclId> = self
+            .ast
+            .lookup_local(class, name)
+            .iter_with_inline()
+            .map(|(x, _)| self.ast.strip_shadow(x))
+            .collect();
+        if let Some(inner) = inner_list {
+            if let Some(&t) = found.iter().find(|&&x| self.kind_of(x) == DeclKind::ClassTemplate) {
+                if mf.depth > 0 || !identity {
+                    return MemberFriendClassCheck::Deferred;
+                }
+                let latest = self.ast.latest(t);
+                let Some(prev) = self.head_comparable_decl(latest) else {
+                    return MemberFriendClassCheck::Deferred;
+                };
+                let Some(old) = self.ast.template_info(prev).map(|i| i.params) else {
+                    return MemberFriendClassCheck::Deferred;
+                };
+                if self.ast.templates.param_list(inner).depth
+                    != self.ast.templates.param_list(old).depth
+                {
+                    return MemberFriendClassCheck::Deferred;
+                }
+                return if self.check_template_heads_match(inner, old) {
+                    MemberFriendClassCheck::MatchedTemplate
+                } else {
+                    MemberFriendClassCheck::Invalid
+                };
+            }
+            if mf.depth == 0
+                && let Some(&first) = found.first()
+                && found.iter().all(|&x| {
+                    let k = self.kind_of(x);
+                    k.is_function()
+                        || matches!(
+                            k,
+                            DeclKind::CXXRecord
+                                | DeclKind::FunctionTemplate
+                                | DeclKind::Var
+                                | DeclKind::Field
+                                | DeclKind::VarTemplate
+                        )
+                })
+            {
+                let msg = self
+                    .diag(DiagId::sema_redefinition_different_kind, at)
+                    .arg(self.decl_name_str(name));
+                let msg = self.note_prev(msg, first, true);
+                self.emit(msg);
+                return MemberFriendClassCheck::Invalid;
+            }
+            return MemberFriendClassCheck::Deferred;
+        }
+        if mf.depth == 0
+            && let Some(&t) = found.iter().find(|&&x| self.kind_of(x) == DeclKind::ClassTemplate)
+            && !found.iter().any(|&x| self.kind_of(x) == DeclKind::CXXRecord)
+        {
+            self.diagnose_member_friend_template_without_head(t, name, keyword, at);
+            return MemberFriendClassCheck::Invalid;
+        }
+        MemberFriendClassCheck::Deferred
+    }
+
+    /// Diagnoses a [temp.friend]/5 class friend without an inner head naming a
+    /// member class template (`template<class T> friend struct O<T>::In;`).
+    pub(crate) fn diagnose_member_friend_template_without_head(
+        &mut self,
+        target: DeclId,
+        name: DeclName,
+        keyword: TagKeyword,
+        at: Loc,
+    ) {
+        let kw = if keyword == TagKeyword::None { "class" } else { keyword.spelling() };
+        let note = self.diag(DiagId::note_declared_at, self.ast.decls.get(target).loc());
+        let msg = self
+            .diag(DiagId::sema_tag_reference_non_tag, at)
+            .arg(6u8)
+            .arg(self.decl_name_str(name))
+            .arg(kw)
+            .with_note(note);
+        self.emit(msg);
+    }
+
+    /// Resolves the target of an instantiated [temp.friend]/5 member friend
+    /// class (at `depth == 0`) in its unique class template pattern so
+    /// `Substituter` can check the inner head or template-vs-non-template kind.
+    pub(crate) fn member_friend_class_inst_target(
+        &mut self,
+        nns: NnsId,
+        params: u16,
+        name: DeclName,
+        loc: Loc,
+    ) -> MemberFriendClassTarget {
+        let Some((template, args, path)) = self.member_friend_shape(nns) else {
+            return MemberFriendClassTarget::None;
+        };
+        let probe = MemberFriend {
+            depth: 0,
+            params,
+            fn_params: Vec::new(),
+            enclosing: None,
+            template,
+            args,
+            path,
+        };
+        let Some((class, _, identity)) = self.member_friend_pattern_class(&probe, loc) else {
+            return MemberFriendClassTarget::None;
+        };
+        let found: Vec<DeclId> = self
+            .ast
+            .lookup_local(class, name)
+            .iter_with_inline()
+            .map(|(x, _)| self.ast.strip_shadow(x))
+            .collect();
+        if let Some(&t) = found.iter().find(|&&x| self.kind_of(x) == DeclKind::ClassTemplate) {
+            return if identity {
+                MemberFriendClassTarget::Template(t)
+            } else {
+                MemberFriendClassTarget::None
+            };
+        }
+        if let Some(&first) = found.first()
+            && found.iter().all(|&x| {
+                let k = self.kind_of(x);
+                k.is_function()
+                    || matches!(
+                        k,
+                        DeclKind::CXXRecord
+                            | DeclKind::FunctionTemplate
+                            | DeclKind::Var
+                            | DeclKind::Field
+                            | DeclKind::VarTemplate
+                    )
+            })
+        {
+            return MemberFriendClassTarget::NonTemplate(first);
+        }
+        MemberFriendClassTarget::None
     }
 
     /// `template<int M> friend struct Bq<sizeof(T)>::Z;` in a class
@@ -482,12 +680,17 @@ impl Sema<'_, '_> {
         nns: NnsId,
         ty: QualType,
         (depth, outer): (u16, &MultiLevelArgs),
+        valid: bool,
         loc: Loc,
     ) -> Option<DeclId> {
         let record = self.current_class()?.record;
         let (template, args, path) = self.member_friend_shape(nns)?;
         let fd = self.builder().friend(record, loc, FriendTarget::Type { ty, owned_tag: None });
         self.record_instantiated_friend_form(pfd, fd, Some(nns));
+        if !valid {
+            self.invalidate(fd);
+            return Some(fd);
+        }
         // The head and requires-clause keep the pattern's levels: the
         // arguments of every level outside the friend's own head, when
         // this instantiation substitutes them all (else the constraints
@@ -648,11 +851,11 @@ impl Sema<'_, '_> {
             return Grant::No;
         }
         let e_ty = n.ty();
-        // A member template is befriended only by a friend with a
-        // template head of its own, and the other way round
-        // ([temp.over.link]/4; WP-1098).
+        // A member template (function or class) is befriended only by a friend
+        // with a template head of its own, and the other way round
+        // ([temp.over.link]/4; WP-1098, WP-3744).
         let e_tmpl = self.member_friend_template_of(e);
-        if form.fn_ty.is_some() && e_tmpl.is_some() != form.inner_head {
+        if e_tmpl.is_some() != form.inner_head {
             return Grant::No;
         }
         // A member of the pattern or of a partial specialization: some
@@ -668,7 +871,9 @@ impl Sema<'_, '_> {
             {
                 return Grant::No;
             }
-            let Some(fty) = form.fn_ty else { return Grant::Yes };
+            if form.fn_ty.is_none() && e_tmpl.is_none() {
+                return Grant::Yes;
+            }
             let deduced = s.ast.types.arg_list(&d.args);
             let mut levels = Self::outer_levels(mf.template, mf.depth);
             levels.push(deduced, mf.template, LevelMode::Substitute);
@@ -680,8 +885,9 @@ impl Sema<'_, '_> {
             let mut e_ty = e_ty;
             if let Some(t) = e_tmpl {
                 // The friend's own head names the member template's
-                // parameters: equivalent heads, then equivalent types
-                // with the friend's parameters renamed to the member's.
+                // parameters: equivalent heads, equivalent constraints, and
+                // (for a function template) equivalent types with the friend's
+                // parameters renamed to the member's.
                 let Some((inner, own)) =
                     form.inner_list.zip(s.ast.template_info(t).map(|i| i.params))
                 else {
@@ -696,6 +902,9 @@ impl Sema<'_, '_> {
                     Some(false) => return Grant::No,
                     None => unknown = true,
                 }
+                if form.fn_ty.is_none() {
+                    return if unknown { Grant::Speculative } else { Grant::Yes };
+                }
                 levels.push(renamed, mf.template, LevelMode::Substitute);
                 e_ty = s.pattern_of(t).and_then(|p| s.ast.decls.get(p).ty());
             } else {
@@ -705,6 +914,9 @@ impl Sema<'_, '_> {
                     None => unknown = true,
                 }
             }
+            let Some(fty) = form.fn_ty else {
+                return if unknown { Grant::Speculative } else { Grant::Yes };
+            };
             let Ok(t) = Substituter::new(s, &levels).ty(fty, loc) else { return Grant::No };
             // A special member's or a deallocation function's exception
             // specification may be implicit ([except.spec]/8, /9).
@@ -741,11 +953,14 @@ impl Sema<'_, '_> {
     /// head of its own) and, among several, of its type. `None` when no
     /// single pattern or member is named: `A<T, int>`, a member not
     /// declared in the pattern, overloads the type does not tell apart.
-    pub(crate) fn member_friend_pattern_member(&mut self, fd: DeclId) -> Option<DeclId> {
-        let mf = self.member_friends.by_friend.get(&fd).cloned()?;
-        let form = self.mf_form(fd)?;
-        let fty = form.fn_ty?;
-        let loc = self.ast.decls.get(fd).loc();
+    /// The unique defined class pattern (`A<args>::path...`) that `mf` names by
+    /// renaming its outer parameters, together with the renamed parameter
+    /// arguments and whether the renaming is the identity permutation.
+    fn member_friend_pattern_class(
+        &mut self,
+        mf: &MemberFriend,
+        loc: Loc,
+    ) -> Option<(DeclId, Vec<TemplateArg>, bool)> {
         let t = mf.template;
         let mut cands: Vec<(DeclId, Vec<DeclId>, Vec<TemplateArg>)> = Vec::new();
         if let Some(p) = self.pattern_of(t) {
@@ -761,20 +976,32 @@ impl Sema<'_, '_> {
         }
         let mut hit = None;
         for (pat, params, args) in cands {
-            if let Some(renamed) = self.member_friend_renames(&mf, &params, &args, loc) {
+            if let Some(renamed) = self.member_friend_renames(mf, &params, &args, loc) {
                 if hit.is_some() {
                     return None;
                 }
-                hit = Some((pat, renamed));
+                let identity = renamed.len() == params.len()
+                    && renamed.iter().zip(&params).all(|(&a, &p)| self.arg_names_param(p, a));
+                hit = Some((pat, renamed, identity));
             }
         }
-        let (pat, renamed) = hit?;
+        let (pat, renamed, identity) = hit?;
         let mut class = self.ast.definition(pat)?;
         for &sym in &mf.path {
             let found = self.lookup_in(class, sym, crate::lookup::LookupKind::All).decls;
             let inner = found.into_iter().find(|&d| self.kind_of(d) == DeclKind::CXXRecord)?;
             class = self.ast.definition(inner)?;
         }
+        Some((class, renamed, identity))
+    }
+
+    pub(crate) fn member_friend_pattern_member(&mut self, fd: DeclId) -> Option<DeclId> {
+        let mf = self.member_friends.by_friend.get(&fd).cloned()?;
+        let form = self.mf_form(fd)?;
+        let fty = form.fn_ty?;
+        let loc = self.ast.decls.get(fd).loc();
+        let t = mf.template;
+        let (class, renamed, _) = self.member_friend_pattern_class(&mf, loc)?;
         let members: Vec<DeclId> = self
             .lookup_in_dn(class, form.name, crate::lookup::LookupKind::All)
             .decls
@@ -851,19 +1078,21 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The member function template `e` (its pattern, the template or a
-    /// specialization of it) belongs to.
+    /// The member function or class template `e` (its pattern, the template,
+    /// a partial specialization, or a specialization of it) belongs to.
     fn member_friend_template_of(&self, e: DeclId) -> Option<DeclId> {
-        if self.kind_of(e) == DeclKind::FunctionTemplate {
-            return Some(e);
-        }
-        if let Some(t) = self.ast.described_template(self.ast.first(e)) {
-            return Some(t);
-        }
-        self.ast
-            .spec_info(e)
-            .map(|(_, si)| si.template)
-            .filter(|&t| self.kind_of(t) == DeclKind::FunctionTemplate)
+        let t = if matches!(self.kind_of(e), DeclKind::FunctionTemplate | DeclKind::ClassTemplate) {
+            Some(e)
+        } else if let Some(t) = self.ast.described_template(self.ast.first(e)) {
+            Some(t)
+        } else if let Some((_, p)) = self.ast.partial_spec_info(e) {
+            Some(p.template)
+        } else {
+            self.ast.spec_info(e).map(|(_, si)| si.template).filter(|&t| {
+                matches!(self.kind_of(t), DeclKind::FunctionTemplate | DeclKind::ClassTemplate)
+            })
+        };
+        t.map(|t| self.ast.first(t))
     }
 
     /// [temp.over.link]/6: the friend's member template head `inner`
@@ -890,7 +1119,10 @@ impl Sema<'_, '_> {
         for (&x, &y) in pi.iter().zip(&po) {
             let (kx, ky) = (self.kind_of(x), self.kind_of(y));
             let (ix, iy) = (self.ast.template_parm(x).copied(), self.ast.template_parm(y).copied());
-            if kx != ky || ix.map(|i| i.pack) != iy.map(|i| i.pack) {
+            if kx != ky
+                || self.ttp_kind(x) != self.ttp_kind(y)
+                || ix.map(|i| i.pack) != iy.map(|i| i.pack)
+            {
                 return None;
             }
             match kx {
@@ -905,7 +1137,8 @@ impl Sema<'_, '_> {
                 DeclKind::TemplateTemplateParm => {
                     let (a, b) = (ix.and_then(|i| i.params), iy.and_then(|i| i.params));
                     match (a, b) {
-                        (Some(a), Some(b)) if self.heads_equivalent(a, b) => {}
+                        (Some(a), Some(b))
+                            if self.member_friend_heads_match(a, b, levels, loc).is_some() => {}
                         (None, None) => {}
                         _ => return None,
                     }
