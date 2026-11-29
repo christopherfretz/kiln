@@ -7069,11 +7069,14 @@ This section is the promise kiln makes, and where it makes none.
   of the last token of `e` as written, on the finished tree, or `None`.
   A `Some` is exact for every kind: there is no fallback to the node's
   own location. The two locations are token starts and may be macro
-  locations. `new` makes one pass over the lambdas and one over the
-  expressions (to find the nodes of 21.2 with nothing written: capture
+  locations. `new` makes one pass over the lambdas, the expressions, and
+  the statements (to find the nodes of 21.2 with nothing written: capture
   initializers, the names unwritten calls call by, synthesized array
-  bounds), keeping them in a hash set: per node of the tree a one-word
-  kind test at view time, and a set entry only for a node found. An
+  bounds, synthesized `0` operands of rewritten `<=>` comparisons, and
+  compiler-synthesized expansion-statement expressions, plus the
+  semantic-form operators of `CXXRewrittenBinaryOperator`s), keeping them
+  in hash sets/maps: per node of the tree a one-word kind test at view
+  time, and a set/map entry only for a node found. An
   expression extent never covers declaration specifiers: for a
   variable's declaration range (such as `int e` in `for (int e : v)`),
   read its `VarDecl`'s `DeclExtent.full` from the declaration-extent
@@ -7202,16 +7205,20 @@ This section is the promise kiln makes, and where it makes none.
   inside them.
 - **Nothing written**: `CXXDefaultArgExpr`, `CXXDefaultInitExpr`,
   `ImplicitValueInitExpr`, `NoInitExpr`, `ArrayInitLoopExpr`,
-  `ArrayInitIndexExpr`, `OpaqueValueExpr`, an implicit `CoawaitExpr`
-  (an initial or final suspend point), an implicit `CXXThisExpr`
-  (also the object of `X::~X()` in a member function), the initializer
-  of an implicit lambda capture and of a variable length array bound's
-  capture, a reference to an implicitly declared variable (a coroutine's
-  promise), a member access whose object the compiler made (an awaiter)
-  a call with no written parentheses that is not a user-defined
-  literal, the name such a call calls by (a coroutine's
-  `from_address`), and an array bound `new` takes from an array typedef
-  or completes from the initializer (`new int[]{1, 2}`) are `None`.
+  `ArrayInitIndexExpr`, `OpaqueValueExpr`, `CXXExpansionSelectExpr`, an
+  implicit `CoawaitExpr` (an initial or final suspend point), an implicit
+  `CXXThisExpr` (also the object of `X::~X()` in a member function), the
+  initializer of an implicit lambda capture and of a variable length
+  array bound's capture, a reference to an implicitly declared variable
+  (a coroutine's promise, a range-`for`'s range), a member access whose
+  object the compiler made (an awaiter), a call with no written parentheses
+  that is not a user-defined literal, the name such a call calls by (a
+  coroutine's `from_address`), an array bound `new` takes from an array
+  typedef or completes from the initializer (`new int[]{1, 2}`), the
+  synthesized `0` operand (and any implicit conversion or constructor
+  wrapper around it) of a `<=>`-rewritten comparison, and the
+  compiler-synthesized expressions of an expanded `CXXExpansionStmt` are
+  `None`.
 - **Calls without parentheses**: a user-defined literal (`12_k`,
   `"ab" "cd"_sv`) is its literal, through the last piece of a
   concatenation; an implicit conversion function call (`int i = s;`)
@@ -7313,10 +7320,36 @@ This section is the promise kiln makes, and where it makes none.
     lambda capture initializers, compiler-synthesized operator and
     conversion callees, rewritten comparison internals, and
     `SubstNonTypeTemplateParmExpr` follow the bullets above.
-- **Rewritten operators** (`a != b` as `!(a == b)`, a comparison
-  through `<=>`): the `CXXRewrittenBinaryOperator` has the written
-  extent, from its first written operand to its last; the nodes built
-  inside it are ordinary nodes, whose implicit parts are `None`.
+- **Rewritten operators** (WP-3769; `a != b` as `!(a == b)`, reversed
+  `b == a` / `b != a`, and comparisons `<`, `<=`, `>`, `>=`, reversed
+  `<=>` through `<=>`): `CXXRewrittenBinaryOperator` has the written
+  extent from its first written operand to its last (`w0 .. w1`). Its
+  semantic-form outer operator (`UnaryOperator('!')`, outer
+  `CXXOperatorCallExpr` or `BinaryOperator`, or reversed
+  `CXXOperatorCallExpr('==')`) and its inner rewritten `CXXOperatorCallExpr`
+  (`==` or `<=>`, including when its operands are in reversed order) take
+  that same full written extent `w0 .. w1` (never a half-expression such
+  as `a <` or `!= b`, and never an inverted range). The synthesized `0`
+  operand of a `<=>` rewrite — together with any implicit conversion,
+  `ConstantExpr`, or `CXXConstructExpr` wrapping it — and the synthesized
+  operator callees are `None`, while written operands (including a written
+  `0` in `0 < a`) keep their own written extents.
+- **Expansion statements** (WP-3769; `template for`):
+  `CXXExpansionSelectExpr` (the pattern initializer of the
+  for-range-declaration) has nothing written and is `None`. In
+  `-fkiln-dump-expr-extents` (`kiln_ast::dump::written_exprs`), an
+  expanded `CXXExpansionStmt` walks its written pattern (`init`, `decl`,
+  `exprs`, `range_init`, `body`) rather than its desugared `prelude` and
+  `expansions`, mirroring `for_each_written_expr` and `written_stmts`.
+  When a client queries `WrittenExtents` directly across an expanded
+  `CXXExpansionStmt`'s `prelude` and `expansions` (in either a
+  non-template function or a template specialization), written range
+  initializers, enumerating element initializers, and instantiated pattern
+  body expressions keep their written extents, while compiler-synthesized
+  expressions (`__begin`, iterating `__iter = __begin + i` including its
+  synthesized index literal and `*__iter`, destructuring `BindingDecl`
+  expressions and holding-variable initializers, and destructuring element
+  references or `static_cast`s) are `None`.
 - **Implicit-this member access** (`x` in a member function) begins at
   the member's name; with a qualifier (`B::x`, `T::x` naming a member of
   a dependent base) at the qualifier, whose begin the parser records; a
@@ -7381,8 +7414,8 @@ the baseline, not this table, is the gate.
 | `BinaryOperator` | 11038/27448 | M (most: test macros over comparisons); a range-`for`'s `__begin != __end`; a defaulted comparison's operations |
 | `CStyleCastExpr` | 623/2112 | M |
 | `CXXBindTemporaryExpr`, `MaterializeTemporaryExpr`, `ExprWithCleanups`, `ConstantExpr`, `ImplicitCastExpr` | 2294/2930, 2430/4618, 1434/3265, 9/1180, 8891/56549 | W; M |
-| `CXXBoolLiteralExpr`, `CXXNullPtrLiteralExpr`, `GNUNullExpr`, `FloatingLiteral`, `IntegerLiteral`, `StringLiteral` | 417/1912, 1/561, 1/54, 152/1029, 9938/39112, 344/2919 | M |
-| `CXXConstructExpr` | 3862/6314 | M; a default construction (`S s;`, an element or member with no initializer): nothing written |
+| `CXXBoolLiteralExpr`, `CXXNullPtrLiteralExpr`, `GNUNullExpr`, `FloatingLiteral`, `IntegerLiteral`, `StringLiteral` | 417/1912, 1/561, 1/54, 152/1029, 9938/39112, 344/2919 | M (`IntegerLiteral`: also synthesized `0` of a `<=>`-rewritten comparison) |
+| `CXXConstructExpr` | 3862/6314 | M; a default construction (`S s;`, an element or member with no initializer): nothing written; zero-tag construction around a synthesized `0` in a `<=>`-rewritten comparison |
 | `CXXDefaultArgExpr`, `CXXDefaultInitExpr` | 352/352, 522/522 | nothing written: the parameter's or member's default |
 | `CXXDependentScopeMemberExpr` | 38/531 | M |
 | `CXXFoldExpr` | 5/151 | the fold of a constrained pack (`C... Ts`, 21.2): no parentheses written |
@@ -7408,8 +7441,9 @@ the baseline, not this table, is the gate.
 With `-fsyntax-only`, one line per expression node of every written body
 and initializer (function bodies; variable, field, enumerator, parameter
 and template-parameter initializers; constraint and `noexcept`
-expressions; template patterns, not instantiations; no implicit
-members), in the order of the AST dump walk (`kiln_ast::dump::
+expressions; template patterns, not instantiations; pattern parts of
+expanded `CXXExpansionStmt`s, not their desugared `prelude`/`expansions`;
+no implicit members), in the order of the AST dump walk (`kiln_ast::dump::
 written_exprs`): `<kind> TAB <file> TAB <begin> TAB <end>`, byte offsets
 of `ExprExtents::written_range`, `end` exclusive. A `None` has `-` for
 `end`, and for `begin` the offset of the node's own location when that
@@ -7421,9 +7455,12 @@ a valid file range by construction (`ExprExtents::written_range`).
 `crates/kiln_parse/tests/expr_extents.rs` (every kind of 21.2,
 `explicit_object_member_calls_begin_at_the_object`,
 `instantiated_expressions_keep_pattern_written_extents`,
-`dependent_construct_instantiations_keep_extents`, and the
+`dependent_construct_instantiations_keep_extents`,
+`rewritten_comparison_semantic_forms_cover_written_extent`,
+`expansion_statement_expression_extents`, and the
 macro cases: an argument, a whole invocation, a part of a body, a
-pasted token), `crates/kiln_driver/src/snap_tests.rs`
+pasted token), `tests/conformance/class.compare/rewritten-extents.cpp`,
+`crates/kiln_driver/src/snap_tests.rs`
 (`dependent_construct_paren_extent_pch_round_trip`),
 `crates/kiln_driver/tests/front_end.rs`
 (`dependent_construct_paren_extent_bmi_round_trip`),
@@ -8162,8 +8199,12 @@ All 26 `StmtKind`s of §6 are covered:
     `__begin`, `__end`, and loop variable live in `RangeForData` as
     `DeclId`s, not `DeclStmt`s).
   - `CXXExpansionStmt`: `template` through the pattern `body`; its
-    desugared `prelude` and synthesized `expansions` compounds are marked
-    unwritten and return `None`.
+    desugared `prelude`, synthesized `expansions` compounds, and the
+    leading synthesized declaration statements of each expansion compound
+    (the first two for iterating expansions, the first one otherwise) are
+    marked unwritten and return `None` (while the instantiated body inside
+    each compound, even when it is itself a `DeclStmt`, retains the pattern
+    body's extent).
   - `CoroutineBodyStmt` and all its synthesized slots (`promise_stmt`,
     `on_exception`, `on_fallthrough`, `return_stmt`,
     `return_on_alloc_failure`, `param_moves`) and any implicit `CoreturnStmt`

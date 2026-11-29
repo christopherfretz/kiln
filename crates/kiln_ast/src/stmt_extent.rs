@@ -73,8 +73,27 @@ impl<'a> StmtExtents<'a> {
             match ast.stmts.get(s).kind() {
                 StmtKind::CXXExpansionStmt => {
                     let x = ast.stmts.expansion_data(s);
+                    let prefix_n =
+                        if ast.stmts.expansion_form(s) == crate::stmt::ExpansionForm::Iterating {
+                            2
+                        } else {
+                            1
+                        };
                     unwritten.extend(ast.lists.iter::<StmtId>(x.prelude));
-                    unwritten.extend(ast.lists.iter::<StmtId>(x.expansions));
+                    for comp in ast.lists.iter::<StmtId>(x.expansions) {
+                        unwritten.insert(comp);
+                        if ast.stmts.get(comp).kind() == StmtKind::CompoundStmt {
+                            for st in ast
+                                .lists
+                                .iter::<StmtId>(ast.stmts.compound_body(comp))
+                                .take(prefix_n)
+                            {
+                                if ast.stmts.get(st).kind() == StmtKind::DeclStmt {
+                                    unwritten.insert(st);
+                                }
+                            }
+                        }
+                    }
                 }
                 StmtKind::CoroutineBodyStmt => {
                     let c = ast.stmts.coroutine_body(s);
