@@ -279,6 +279,22 @@ fn const_int(ast: &Ast, v: kiln_ast::ConstValueId) -> Option<u128> {
     }
 }
 
+/// `(size, align)` in bytes of `_BitInt(width)` when `SemaBridge::opaque_size_align`
+/// returns `(0, _)` (its default): matches `kiln_abi::Target::bit_int_size_align_bits`
+/// (alignment is `bit_ceil(clamp(width, 8, max_align))`, 64 bits on x86-64 and
+/// 128 bits on aarch64; widths > 128 are x86-64 only so 64-bit aligned).
+fn bit_int_size_align(target: &kiln_ast::types::TargetTypes, width: u32) -> (u64, u32) {
+    let max_align_bits = match target.long_double {
+        FloatFormat::X87Extended => 64,
+        _ if width > 128 => 64,
+        _ => 128,
+    };
+    let w = u64::from(width.max(1));
+    let align_bits = w.clamp(8, max_align_bits).next_power_of_two();
+    let size = w.div_ceil(align_bits).saturating_mul(align_bits) / 8;
+    (size, (align_bits / 8) as u32)
+}
+
 /// The float kind of a builtin floating type on the target.
 pub(crate) fn float_kind(b: BuiltinType, long_double: FloatFormat) -> Option<FloatKind> {
     Some(match b {
@@ -901,12 +917,17 @@ impl Types {
             // `_BitInt(N)` (spec/oven.md "`_BitInt`"): N <= 128 is an
             // ordinary integer of width N in its ABI-sized slot (the KBC
             // integer opcodes wrap to the width in `aux`); a wider one is a
-            // memory-resident `WideInt` (`crate::bigint`).
+            // memory-resident `WideInt` (`crate::bigint`). If the bridge leaves
+            // `opaque_size_align` at its default `(0, 1)`, derive the target
+            // size and alignment from `TargetTypes` (WP-3758).
             TypeView::BitInt { signed, width } => {
-                let (size, align) = bridge.opaque_size_align(c);
+                let (size, align) = match bridge.opaque_size_align(c) {
+                    (0, _) => bit_int_size_align(bridge.ast().types.target(), width),
+                    sa => sa,
+                };
                 let kind = match u8::try_from(width) {
-                    Ok(w) if w <= 128 => TyKind::Int { width: w, signed },
-                    _ if size >= u64::from(width).div_ceil(64) * 8 => {
+                    Ok(w) if (1..=128).contains(&w) => TyKind::Int { width: w, signed },
+                    _ if width > 128 && size >= u64::from(width).div_ceil(64) * 8 => {
                         TyKind::WideInt { width, signed }
                     }
                     _ => TyKind::Opaque,
