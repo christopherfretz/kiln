@@ -56,5 +56,5 @@ token-less  50:24  defaulted-cmp-member[0] -> (builtin) how=builtin
 token-less  50:24  defaulted-cmp-member[1] -> n::Mem::operator<=>@21:24 how=member
 token-less  50:24  defaulted-cmp-member[1] -> n::Mem::operator==@20:8 how=member
 token-less  55:8  defaulted-cmp-member[0] -> (builtin) spec=Box<int>@53:27 how=builtin
-token-less  55:8  defaulted-cmp-member[0] -> n::Mem::operator==@20:8 spec=Box<n::Mem>@53:27 how=member
 token-less  55:8  defaulted-cmp-member[0] -> n::operator==@24:6 spec=Box<n::Adl>@53:27 how=adl adl-ns=n@18:11 adl-cls=n::Adl@23:8
+token-less  55:8  defaulted-cmp-member[0] -> n::Mem::operator==@20:8 spec=Box<n::Mem>@53:27 how=member

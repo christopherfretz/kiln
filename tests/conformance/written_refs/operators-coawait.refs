@@ -184,21 +184,21 @@ token-less  85:25  promise-unhandled-exception -> task::promise_type::unhandled_
 token-less  85:38  builtin-conversion -> (builtin) spec=await<Glob>@85:25 how=builtin
 token-less  85:38  builtin-conversion -> (builtin) spec=await<Mem>@85:25 how=builtin
 token-less  85:38  builtin-conversion -> (builtin) spec=await<ns::Free>@85:25 how=builtin
-token-less  85:38  operator-co-await -> (builtin) spec=await<Plain>@85:25 how=builtin adl-ns=:: adl-cls=Plain@36:8
-token-less  85:38  operator-co-await -> Mem::operator co_await@42:9 spec=await<Mem>@85:25 how=member
-token-less  85:38  operator-co-await -> ns::operator co_await@48:7 spec=await<ns::Free>@85:25 how=adl adl-ns=ns@46:11 adl-cls=ns::Free@47:8
 token-less  85:38  operator-co-await -> operator co_await@45:7 spec=await<Glob>@85:25 how=both adl-ns=:: adl-cls=Glob@44:8
-token-less  85:38  await-ready -> Plain::await_ready@37:8 spec=await<Plain>@85:25 how=member
+token-less  85:38  operator-co-await -> Mem::operator co_await@42:9 spec=await<Mem>@85:25 how=member
+token-less  85:38  operator-co-await -> (builtin) spec=await<Plain>@85:25 how=builtin adl-ns=:: adl-cls=Plain@36:8
+token-less  85:38  operator-co-await -> ns::operator co_await@48:7 spec=await<ns::Free>@85:25 how=adl adl-ns=ns@46:11 adl-cls=ns::Free@47:8
 token-less  85:38  await-ready -> Ready::await_ready@32:8 spec=await<Glob>@85:25 how=member
 token-less  85:38  await-ready -> Ready::await_ready@32:8 spec=await<Mem>@85:25 how=member
+token-less  85:38  await-ready -> Plain::await_ready@37:8 spec=await<Plain>@85:25 how=member
 token-less  85:38  await-ready -> Ready::await_ready@32:8 spec=await<ns::Free>@85:25 how=member
-token-less  85:38  await-suspend -> Plain::await_suspend@38:8 spec=await<Plain>@85:25 how=member
 token-less  85:38  await-suspend -> Ready::await_suspend@33:8 spec=await<Glob>@85:25 how=member
 token-less  85:38  await-suspend -> Ready::await_suspend@33:8 spec=await<Mem>@85:25 how=member
+token-less  85:38  await-suspend -> Plain::await_suspend@38:8 spec=await<Plain>@85:25 how=member
 token-less  85:38  await-suspend -> Ready::await_suspend@33:8 spec=await<ns::Free>@85:25 how=member
-token-less  85:38  await-resume -> Plain::await_resume@39:7 spec=await<Plain>@85:25 how=member
 token-less  85:38  await-resume -> Ready::await_resume@34:8 spec=await<Glob>@85:25 how=member
 token-less  85:38  await-resume -> Ready::await_resume@34:8 spec=await<Mem>@85:25 how=member
+token-less  85:38  await-resume -> Plain::await_resume@39:7 spec=await<Plain>@85:25 how=member
 token-less  85:38  await-resume -> Ready::await_resume@34:8 spec=await<ns::Free>@85:25 how=member
 token-less  85:47  builtin-conversion -> (builtin) spec=await<Plain>@85:25 how=builtin
 token-less  87:25  builtin-conversion -> (builtin) spec=discard<Mem>@87:25 how=builtin

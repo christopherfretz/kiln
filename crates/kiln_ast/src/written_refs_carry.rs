@@ -351,9 +351,7 @@ impl WrittenRefs {
                 if seen.insert(*r, i as u32).is_some() {
                     return Err("a token-less selection kept twice");
                 }
-                if r.spec.is_none() {
-                    pattern.insert((r.loc, r.role, r.index));
-                }
+                pattern.insert((r.spec, r.loc, r.role, r.index, r.entity));
             }
         }
         Ok((seen, pattern))
@@ -362,7 +360,7 @@ impl WrittenRefs {
 
 type TokenLessIndices = (
     HashMap<TokenLessSelection, u32>,
-    std::collections::HashSet<(Loc, crate::written_refs::TokenLessRole, u32)>,
+    std::collections::HashSet<crate::written_refs::TokenLessKey>,
 );
 
 impl Ast {
@@ -1058,7 +1056,13 @@ mod tests {
         back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
         let rows: Vec<_> = back.token_less_selections().copied().collect();
         assert_eq!(rows, vec![row]);
-        assert!(back.written_refs.has_pattern_token_less(Loc::from_raw(5), TokenLessRole::Get, 2));
+        assert!(back.written_refs.has_token_less_key(
+            None,
+            Loc::from_raw(5),
+            TokenLessRole::Get,
+            2,
+            Some(d1),
+        ));
         // Invalid ADL set id rejected.
         let mut bad = ast.written_refs.section();
         bad.token_less[0].adl = Some(AdlSetId(std::num::NonZeroU32::new(99).unwrap()));

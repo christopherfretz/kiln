@@ -856,11 +856,16 @@ pub struct WrittenRefs {
     token_less: Vec<TokenLessSelection>,
     /// Live token-less selections by content, so duplicates are kept once.
     token_less_seen: HashMap<TokenLessSelection, u32>,
-    /// Non-dependent token-less selections recorded with `spec: None`
-    /// (`(loc, role, index)`), so template instantiations do not duplicate
-    /// non-dependent selections from the pattern. Rebuilt on restore.
-    token_less_pattern: HashSet<(Loc, TokenLessRole, u32)>,
+    /// Live token-less selections indexed by `(spec, loc, role, index, entity)`
+    /// for O(1) pattern and enclosing-specialization deduplication without
+    /// colliding on distinct entities at the same source location. Rebuilt on
+    /// restore.
+    token_less_pattern: HashSet<TokenLessKey>,
 }
+
+/// Dedup index key `(spec, loc, role, index, entity)` for live token-less
+/// selections (§18.15.3).
+pub(crate) type TokenLessKey = (Option<DeclId>, Loc, TokenLessRole, u32, Option<DeclId>);
 
 /// The keyed table of spec/ast.md §18.14, part of [`WrittenRefs`].
 #[derive(Clone, Debug, Default)]
@@ -2315,17 +2320,15 @@ impl WrittenRefs {
             return false;
         }
         let idx = self.token_less.len() as u32;
-        if row.spec.is_none() {
-            self.token_less_pattern.insert((row.loc, row.role, row.index));
-        }
+        self.token_less_pattern.insert((row.spec, row.loc, row.role, row.index, row.entity));
         self.token_less.push(row);
         self.token_less_seen.insert(row, idx);
         true
     }
 
     /// Replaces the cause of the most recent live token-less row matching
-    /// `old_cause` with `new_cause` (used when `qualify_prvalue` retypes a
-    /// freshly built `ImplicitCastExpr`).
+    /// `old_cause` with `new_cause` (used when `qualify_prvalue` or `cast_to`
+    /// replaces a freshly built `ImplicitCastExpr`).
     pub fn replace_token_less_cause(&mut self, old: TokenLessCause, new: TokenLessCause) {
         if !self.on || old == new {
             return;
@@ -2352,11 +2355,27 @@ impl WrittenRefs {
         }
     }
 
-    /// True if a non-dependent (`spec: None`) token-less selection has
-    /// already been recorded for `(loc, role, index)`.
+    /// True if a live token-less selection has already been recorded for
+    /// `(spec, loc, role, index, entity)`.
     #[inline]
-    pub fn has_pattern_token_less(&self, loc: Loc, role: TokenLessRole, index: u32) -> bool {
-        self.token_less_pattern.contains(&(loc, role, index))
+    pub fn has_token_less_key(
+        &self,
+        spec: Option<DeclId>,
+        loc: Loc,
+        role: TokenLessRole,
+        index: u32,
+        entity: Option<DeclId>,
+    ) -> bool {
+        self.token_less_pattern.contains(&(spec, loc, role, index, entity))
+    }
+
+    fn rebuild_token_less_pattern(&mut self) {
+        self.token_less_pattern.clear();
+        for r in &self.token_less {
+            if r.flags & TOKEN_LESS_DEAD == 0 {
+                self.token_less_pattern.insert((r.spec, r.loc, r.role, r.index, r.entity));
+            }
+        }
     }
 
     /// The distinct specialization keys of live token-less rows recorded
@@ -2374,26 +2393,35 @@ impl WrittenRefs {
         keys
     }
 
-    /// Drops the token-less rows recorded since `mark` whose specialization
-    /// `drop` selects (SFINAE rollback, §18.9.3 / §18.15.1).
-    pub fn drop_token_less_since(&mut self, mark: u32, drop: impl Fn(DeclId) -> bool) {
+    /// Drops live token-less rows recorded since `mark` whose `spec` satisfies
+    /// `drop` (discarded speculative captures, §18.15.1).
+    pub fn drop_token_less_matching(&mut self, mark: u32, drop: impl Fn(Option<DeclId>) -> bool) {
+        let mut changed = false;
         for i in mark as usize..self.token_less.len() {
             let r = self.token_less[i];
-            if r.flags & TOKEN_LESS_DEAD == 0
-                && let Some(s) = r.spec
-                && drop(s)
-            {
+            if r.flags & TOKEN_LESS_DEAD == 0 && drop(r.spec) {
                 if self.token_less_seen.get(&r) == Some(&(i as u32)) {
                     self.token_less_seen.remove(&r);
                 }
                 self.token_less[i].flags |= TOKEN_LESS_DEAD;
+                changed = true;
             }
         }
+        if changed {
+            self.rebuild_token_less_pattern();
+        }
+    }
+
+    /// Drops the token-less rows recorded since `mark` whose specialization
+    /// `drop` selects (SFINAE rollback, §18.9.3 / §18.15.1).
+    pub fn drop_token_less_since(&mut self, mark: u32, drop: impl Fn(DeclId) -> bool) {
+        self.drop_token_less_matching(mark, |s| s.is_some_and(&drop));
     }
 
     /// Moves live token-less rows recorded since `mark` under specialization
     /// `from` to `to` (default template argument deduction, §18.9.3).
     pub fn rekey_token_less_since(&mut self, mark: u32, from: DeclId, to: DeclId) {
+        let mut changed = false;
         for i in mark as usize..self.token_less.len() {
             let r = self.token_less[i];
             if r.flags & TOKEN_LESS_DEAD == 0 && r.spec == Some(from) {
@@ -2408,7 +2436,11 @@ impl WrittenRefs {
                     self.token_less[i] = updated;
                     self.token_less_seen.insert(updated, i as u32);
                 }
+                changed = true;
             }
+        }
+        if changed {
+            self.rebuild_token_less_pattern();
         }
     }
 
@@ -2448,7 +2480,7 @@ impl WrittenRefs {
     pub fn token_less_mem(&self) -> (u64, u64) {
         let row = size_of::<TokenLessSelection>() as u64;
         let seen = (size_of::<(TokenLessSelection, u32)>() as u64) * 2;
-        let pat = (size_of::<(Loc, TokenLessRole, u32)>() as u64) * 2;
+        let pat = (size_of::<TokenLessKey>() as u64) * 2;
         let live = self.token_less.len() as u64 * row
             + self.token_less_seen.len() as u64 * seen
             + self.token_less_pattern.len() as u64 * pat;
@@ -2480,12 +2512,7 @@ impl WrittenRefs {
                 }
             }
             self.token_less.truncate(tl);
-            self.token_less_pattern.clear();
-            for r in &self.token_less {
-                if r.flags & TOKEN_LESS_DEAD == 0 && r.spec.is_none() {
-                    self.token_less_pattern.insert((r.loc, r.role, r.index));
-                }
-            }
+            self.rebuild_token_less_pattern();
         }
         let n = m.entries as usize;
         self.truncate_subst(m);
@@ -2960,7 +2987,7 @@ impl WrittenRefs {
         canon_decl: &dyn Fn(DeclId, &mut String),
         out: &mut String,
     ) {
-        type TokenLessSortKey = (String, u32, u32, u8, u32);
+        type TokenLessSortKey = (String, u32, u32, u8, u32, String, String);
         let loc_key = |l: Loc| match sm.line_col(sm.spelling_loc(l)) {
             Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
             Some(lc) => {
@@ -2982,6 +3009,7 @@ impl WrittenRefs {
             let use_canon = r.spec.is_some();
             let fmt_names = if use_canon { canon } else { names };
             let fmt_decl: &dyn Fn(DeclId, &mut String) = if use_canon { canon_decl } else { decl };
+            let entity_start = l.len();
             match r.entity {
                 Some(d) => {
                     if !ast.decls.get(d).kind().is_function() && ast.spec_info(d).is_some() {
@@ -2993,14 +3021,19 @@ impl WrittenRefs {
                 None if r.how == RefLookup::Builtin => l.push_str("(builtin)"),
                 None => l.push_str("(none)"),
             }
+            let entity_str = l[entity_start..].to_owned();
             if let Some(f) = r.found {
                 l.push_str(" found=");
                 fmt_decl(f, &mut l);
             }
-            if let Some(s) = r.spec {
+            let spec_str = if let Some(s) = r.spec {
                 l.push_str(" spec=");
+                let spec_start = l.len();
                 Self::write_spec_decl(s, ast, canon, pos, &mut l);
-            }
+                l[spec_start..].to_owned()
+            } else {
+                String::new()
+            };
             dump_rewrite_flags(r.flags, &mut l);
             if r.how != RefLookup::None {
                 l.push_str(" how=");
@@ -3014,7 +3047,7 @@ impl WrittenRefs {
             }
             l.push('\n');
             let (f, ln, col) = loc_key(r.loc);
-            lines.push(((f, ln, col, r.role as u8, r.index), l));
+            lines.push(((f, ln, col, r.role as u8, r.index, spec_str, entity_str), l));
         }
         lines.sort();
         lines.dedup();
@@ -3214,7 +3247,8 @@ impl crate::Ast {
         &self,
         decl: DeclId,
     ) -> impl Iterator<Item = &TokenLessSelection> + '_ {
-        self.written_refs.token_less_naming(decl)
+        let first = self.first(decl);
+        self.written_refs.token_less_naming(first)
     }
 
     /// The associated ADL set of a token-less selection, if ADL ran.
@@ -3927,7 +3961,20 @@ mod tests {
         assert!(t.push_token_less(row));
         assert!(!t.push_token_less(row));
         assert_eq!(t.token_less_len(), 1);
-        assert!(t.has_pattern_token_less(Loc::from_raw(10), TokenLessRole::ConvertingCtor, 0));
+        assert!(t.has_token_less_key(
+            None,
+            Loc::from_raw(10),
+            TokenLessRole::ConvertingCtor,
+            0,
+            Some(DeclId::new(2)),
+        ));
+        assert!(!t.has_token_less_key(
+            None,
+            Loc::from_raw(10),
+            TokenLessRole::ConvertingCtor,
+            0,
+            Some(DeclId::new(99)),
+        ));
         t.replace_token_less_cause(
             TokenLessCause::Expr(ExprId::new(1)),
             TokenLessCause::Expr(ExprId::new(9)),

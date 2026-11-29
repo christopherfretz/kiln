@@ -157,8 +157,8 @@ token-less  97:29  promise-unhandled-exception -> VoidTask::promise_type::unhand
 token-less  97:29  promise-unhandled-exception -> VoidTask::promise_type::unhandled_exception@93:10 spec=dep_await<aw_ns::AdlAw>@97:29 how=member
 token-less  98:3  builtin-conversion -> (builtin) spec=dep_await<MemAw>@97:29 how=builtin
 token-less  98:3  builtin-conversion -> (builtin) spec=dep_await<aw_ns::AdlAw>@97:29 how=builtin
-token-less  98:3  operator-co-await -> (builtin) spec=dep_await<Ready>@97:29 how=builtin adl-ns=:: adl-cls=Ready@24:8
 token-less  98:3  operator-co-await -> MemAw::operator co_await@30:9 spec=dep_await<MemAw>@97:29 how=member
+token-less  98:3  operator-co-await -> (builtin) spec=dep_await<Ready>@97:29 how=builtin adl-ns=:: adl-cls=Ready@24:8
 token-less  98:3  operator-co-await -> aw_ns::operator co_await@34:7 spec=dep_await<aw_ns::AdlAw>@97:29 how=adl adl-ns=aw_ns@32:11 adl-cls=aw_ns::AdlAw@33:8
 token-less  98:3  await-ready -> Ready::await_ready@25:8 spec=dep_await<MemAw>@97:29 how=member
 token-less  98:3  await-ready -> Ready::await_ready@25:8 spec=dep_await<Ready>@97:29 how=member

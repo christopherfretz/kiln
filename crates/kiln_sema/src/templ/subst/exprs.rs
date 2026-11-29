@@ -1414,11 +1414,13 @@ impl Substituter<'_, '_, '_> {
             // `TransformCoyieldExpr`); the coroutine is built in the
             // instantiation's body.
             ExprKind::DependentCoawaitExpr | ExprKind::CoawaitExpr => {
+                let ord = self.sema.ast.templates.oper_lookups.set_of(e);
                 let o = ex(self).coawait_operand(e, &self.sema.ast.lists);
                 let o = self.expr(o)?;
-                Ok(self.sema.build_coawait(o, loc))
+                Ok(self.sema.build_coawait_with_ord(o, loc, ord))
             }
             ExprKind::CoyieldExpr => {
+                let ord = self.sema.ast.templates.oper_lookups.set_of(e);
                 let o = ex(self).coawait_operand(e, &self.sema.ast.lists);
                 let o = match self.braced_source(o) {
                     Some(b) => {
@@ -1427,7 +1429,7 @@ impl Substituter<'_, '_, '_> {
                     }
                     None => self.expr(o)?,
                 };
-                Ok(self.sema.build_coyield(o, loc))
+                Ok(self.sema.build_coyield_with_ord(o, loc, ord))
             }
             ExprKind::CXXFoldExpr => self.fold(e, loc, end),
             ExprKind::SizeOfPackExpr => self.size_of_pack(e, loc, end),

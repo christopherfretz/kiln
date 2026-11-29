@@ -56,11 +56,11 @@ token-less  30:13  operator-new -> operator new@? how=qualified
 token-less  30:13  operator-delete -> operator delete@? how=qualified
 token-less  31:3  operator-delete -> operator delete@? how=qualified
 token-less  31:3  destructor -> (builtin) how=builtin
-token-less  35:10  operator-new -> n::T::operator new@14:16 spec=dep_new_del<n::T>@34:25 how=member
 token-less  35:10  operator-new -> operator new@? spec=dep_new_del<int>@34:25 how=qualified
-token-less  35:10  operator-delete -> n::T::operator delete@15:15 spec=dep_new_del<n::T>@34:25 how=member
+token-less  35:10  operator-new -> n::T::operator new@14:16 spec=dep_new_del<n::T>@34:25 how=member
 token-less  35:10  operator-delete -> operator delete@? spec=dep_new_del<int>@34:25 how=qualified
-token-less  36:3  operator-delete -> n::T::operator delete@15:15 spec=dep_new_del<n::T>@34:25 how=member
+token-less  35:10  operator-delete -> n::T::operator delete@15:15 spec=dep_new_del<n::T>@34:25 how=member
 token-less  36:3  operator-delete -> operator delete@? spec=dep_new_del<int>@34:25 how=qualified
+token-less  36:3  operator-delete -> n::T::operator delete@15:15 spec=dep_new_del<n::T>@34:25 how=member
 token-less  36:3  destructor -> (builtin) spec=dep_new_del<int>@34:25 how=builtin
 token-less  36:3  destructor -> n::T::~T@16:3 spec=dep_new_del<n::T>@34:25 how=member

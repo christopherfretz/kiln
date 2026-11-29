@@ -924,15 +924,12 @@ keys  key=partial:HasField@165:27<NBD<int>, void> rows=2
 keys  key=partial:HasField@165:27<NBD<int>, void> root[0]=NBD<int>
 keys  key=partial:HasField@165:27<NBD<int>, void> root[1]=decltype(void(make<NBD<int>>().m))
 token-less  19:17  builtin-conversion -> (builtin) spec=Base<int>@16:8 how=builtin
-token-less  33:8  builtin-conversion -> (builtin) how=builtin
 token-less  59:24  builtin-conversion -> (builtin) spec=DT<int>::f@50:7 how=builtin
 token-less  63:35  builtin-conversion -> (builtin) spec=DT<int>::f@50:7 how=builtin
 token-less  63:39  builtin-conversion -> (builtin) spec=DT<int>::f@50:7 how=builtin
 token-less  71:66  builtin-conversion -> (builtin) spec=DT<int>::f@50:7 how=builtin
-token-less  87:8  builtin-conversion -> (builtin) how=builtin
 token-less  100:25  builtin-conversion -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 token-less  115:27  builtin-conversion -> (builtin) how=builtin
-token-less  121:8  builtin-conversion -> (builtin) how=builtin
 token-less  130:21  builtin-conversion -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 token-less  130:21  builtin-conversion -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 token-less  142:25  builtin-conversion -> (builtin) spec=use_dep_types<DT<int>>@141:5 how=builtin

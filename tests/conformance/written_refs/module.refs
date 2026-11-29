@@ -114,8 +114,8 @@ token-less  refs_mod.cppm:48:12  operator-new -> operator new@? how=qualified
 token-less  refs_mod.cppm:48:12  operator-delete -> operator delete@? how=qualified
 token-less  refs_mod.cppm:50:35  operator-delete -> geo::Pool::operator delete@refs_mod.cppm:44:15 spec=geo::cycle<geo::Pool>@refs_mod.cppm:50:25 how=member
 token-less  refs_mod.cppm:50:35  operator-delete -> operator delete@? spec=geo::cycle<int>@refs_mod.cppm:50:25 how=qualified
-token-less  refs_mod.cppm:50:35  destructor -> (builtin) spec=geo::cycle<int>@refs_mod.cppm:50:25 how=builtin
 token-less  refs_mod.cppm:50:35  destructor -> geo::Pool::~Pool@refs_mod.cppm:42:8 spec=geo::cycle<geo::Pool>@refs_mod.cppm:50:25 how=member
+token-less  refs_mod.cppm:50:35  destructor -> (builtin) spec=geo::cycle<int>@refs_mod.cppm:50:25 how=builtin
 token-less  refs_mod.cppm:50:42  operator-new -> geo::Pool::operator new@refs_mod.cppm:43:16 spec=geo::cycle<geo::Pool>@refs_mod.cppm:50:25 how=member
 token-less  refs_mod.cppm:50:42  operator-new -> operator new@? spec=geo::cycle<int>@refs_mod.cppm:50:25 how=qualified
 token-less  refs_mod.cppm:50:42  operator-delete -> geo::Pool::operator delete@refs_mod.cppm:44:15 spec=geo::cycle<geo::Pool>@refs_mod.cppm:50:25 how=member

@@ -6088,10 +6088,21 @@ test) in recording order:
 | `how` | `RefLookup` (1) | how lookup found `entity`: `Member`, `Qualified`, `Unqualified`, `Adl`, `Both`, `Builtin`, or `None` |
 | `flags` | `u8` (1) | `REF_REWRITTEN` and `REF_REVERSED` for rewritten/reversed comparisons (`RangeNe`, `DefaultedCmpMember`); `TOKEN_LESS_DEAD` (`0x80`) for rows dropped by SFINAE rollback (never exposed through the read API) |
 
-Exact duplicate rows are kept once. Tentative-parse rollback
-(`WrittenRefs::truncate`) truncates `token_less` back to the mark;
-SFINAE deduction failure drops rows recorded for the failed template or
-specialization just like `SpecRef` (§18.9.3).
+Exact duplicate rows are kept once. `WrittenRefs::truncate` truncates
+`token_less` back to a `RefMark` if a caller rewinds a mark (the
+parser's tentative disambiguator is token-only and creates no AST or
+Sema nodes). Discarded speculative Sema captures (`Sema::capturing`
+trials whose AST nodes are thrown away — e.g. `static_cast`-to-array
+`perform_init`, coroutine promise-constructor trials and failed
+`build_suspend`, failed `build_for_range` / `has_begin_end` /
+`rebuild_with_dereference`, `verify_paren_aggregate_init`, `enable_if`
+conversion probes, `two_phase_call` / `two_phase_operator`, and
+expansion-statement fallback probes) roll back the token-less rows
+recorded at the caller's specialization level since the capture began
+(`Sema::rollback_token_less` -> `WrittenRefs::drop_token_less_matching`),
+while preserving rows from any nested template instantiation that
+succeeded and was cached. SFINAE deduction failure drops rows recorded
+for the failed template or specialization just like `SpecRef` (§18.9.3).
 
 #### 18.15.2 Roles and causes
 
@@ -6108,9 +6119,9 @@ can query `Ast::token_less_for(cause)` directly:
 | `Get` (`get`) | `Decl(Var)` (`DecompositionDecl`) | one per binding index `I` | member `e.get<I>()` (`Member`), ADL `get<I>(e)` (`Adl` + ADL set, `found` = template/shadow), or built-in (`None`, `Builtin`) for array, vector, complex, or aggregate member decomposition; `index = I` |
 | `ConvertingCtor` (`converting-ctor`) | `Expr(ImplicitCastExpr)` (`ConstructorConversion`) or `Expr(CXXConstructExpr)` (reference binding / copy-list) | the implicit conversion expression itself is the point of conversion | selected `CXXConstructor` (`found` = ctor template or using-shadow, `Member`) |
 | `ConversionFunction` (`conversion-function`) | `Expr(ImplicitCastExpr)` (`UserDefinedConversion`) | the `UserDefinedConversion` cast wraps the implicit `operator T()` call | selected `CXXConversion` (`found` = template or using-shadow, `Member`) |
-| `BuiltinConversion` (`builtin-conversion`) | `Expr(ImplicitCastExpr)` | the `ImplicitCastExpr` performs the built-in standard conversion | `None`, `Builtin` for value/type-converting standard conversions (`IntegralCast`, `IntegralToFloating`, `IntegralToBoolean`, `PointerToBoolean`, `DerivedToBase`, `NullToPointer`, etc.; excludes `LValueToRValue`, `NoOp`, array/function decays, and `ToVoid`) |
+| `BuiltinConversion` (`builtin-conversion`) | `Expr(ImplicitCastExpr)` | the `ImplicitCastExpr` performs the built-in standard conversion | `None`, `Builtin` for value/type-converting standard conversions (`IntegralCast`, `IntegralToFloating`, `IntegralToBoolean`, `PointerToBoolean`, `DerivedToBase`, `NullToPointer`, etc.; excludes `LValueToRValue`, `NoOp`, array/function decays, `ToVoid`, and compiler-internal casts synthesized directly inside implicit special-member / defaulted-comparison / inheriting-constructor bodies) |
 | `OperatorNew` (`operator-new`) | `Expr(CXXNewExpr)` or `Stmt(CoroutineBodyStmt)` | the `new`-expression or coroutine body owns the allocation lookup | selected `operator new`/`operator new[]` (`found` = template/shadow); `Member` for class/promise-scope, `Qualified` for global |
-| `OperatorDelete` (`operator-delete`) | `Expr(CXXDeleteExpr)`, `Expr(CXXNewExpr)` (placement delete), or `Stmt(CoroutineBodyStmt)` | the `delete`-expression, placement `new`, or coroutine body owns the deallocation lookup | selected `operator delete`/`operator delete[]` (`found` = template/shadow); `Member` for class/promise-scope, `Qualified` for global |
+| `OperatorDelete` (`operator-delete`) | `Expr(CXXDeleteExpr)`, `Expr(CXXNewExpr)` (usual or placement deallocation for constructor-exception cleanup, [expr.new]/25), or `Stmt(CoroutineBodyStmt)` | the `delete`-expression, `new`-expression cleanup, or coroutine body owns the deallocation lookup | selected `operator delete`/`operator delete[]` (`found` = template/shadow); `Member` for class/promise-scope, `Qualified` for global |
 | `Destructor` (`destructor`) | `Expr(CXXDeleteExpr)` | the `delete`-expression invokes the element destructor ([expr.delete]/6) | selected `CXXDestructor` (`Member`) for class element types (unless skipped by non-virtual destroying delete), or `None` (`Builtin`) for non-class element types |
 | `AwaitTransform` (`await-transform`) | `Expr(CoawaitExpr)` | the await-expression invokes `promise.await_transform(e)` ([expr.await]/3.2) | selected `await_transform` (`found` = template/shadow, `Member`) |
 | `OperatorCoAwait` (`operator-co-await`) | `Expr(CoawaitExpr)` or `Expr(CoyieldExpr)` | the await/yield expression (including `initial_suspend`/`final_suspend` implicit awaits) invokes `operator co_await` ([expr.await]/3.3) | selected `operator co_await` (`Member`/`Adl`/`Both`/`Unqualified`, `udir`, ADL set) or `None` (`Builtin`) when the awaitable is its own awaiter |
@@ -6127,12 +6138,29 @@ Following §18.9:
 - A selection that does **not** depend on a template parameter (even
   inside a template definition) is resolved once at definition time and
   recorded once with `spec: None`. Instantiations of the template do not
-  record duplicate rows for it.
+  record duplicate rows for it (deduplicated by `(spec, loc, role,
+  index, entity)` against both the top-level pattern `spec: None` and
+  any enclosing specialization owning a nested template such as a
+  generic lambda's `operator()`).
 - A selection that **does** depend on a template parameter is resolved
   per specialization and recorded with `spec: Some(spec)` where `spec`
   is `Sema::written_spec_key()` (§18.9.2). No pattern-level row is
   emitted for it beyond what §18.9 already records for dependent written
-  tokens.
+  tokens. Coroutine function templates defer coroutine-traits, promise,
+  and awaiter protocol resolution until instantiation (even when the
+  return type is non-dependent), so all coroutine hooks — promise calls,
+  implicit `initial_suspend`/`final_suspend` awaits, and explicit
+  `co_await`/`co_yield`/`co_return` — are recorded consistently per
+  specialization.
+- Compiler-synthesized implicit special-member bodies (`SynthKind::Special`
+  / `Comparison` / `Inheriting` at the synthesis depth) suppress
+  internal token-less rows (such as `UncheckedDerivedToBase` or
+  `BitCast` for `__builtin_memcpy`) so lazy synthesis inside an
+  unrelated template instantiation never attributes rows to the caller's
+  specialization; deeper template instantiations triggered from them
+  (such as default member initializers) still record normally, and
+  defaulted comparisons record their `DefaultedCmpMember` rows
+  explicitly.
 
 #### 18.15.4 Read API and dump
 

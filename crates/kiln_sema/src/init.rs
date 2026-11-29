@@ -1797,7 +1797,9 @@ impl Sema<'_, '_> {
     ) -> bool {
         let braced = self.braced_args.clone();
         self.enter_unevaluated();
+        let tl = self.token_less_rollback_mark();
         let (e, _) = self.capturing(|s| s.paren_aggregate_init(ty, args, at, rparen));
+        self.rollback_token_less(tl);
         self.exit_unevaluated();
         self.braced_args = braced;
         !self.is_err_expr(e)

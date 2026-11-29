@@ -384,8 +384,12 @@ impl Sema<'_, '_> {
         f: impl Fn(&mut Self, RangeBind) -> Option<T>,
     ) -> Option<T> {
         let attempt = |s: &mut Self, bind: RangeBind| {
+            let tl = s.token_less_rollback_mark();
             let (r, stash) = s.capturing(|s| f(s, bind));
             let r = r.filter(|_| !s.stash_has_error(&stash));
+            if r.is_none() {
+                s.rollback_token_less(tl);
+            }
             (r, stash)
         };
         let glvalue = self.ast.exprs.get(e).value_category().is_glvalue();
@@ -687,6 +691,7 @@ impl Sema<'_, '_> {
         diff: QualType,
         colon: Loc,
     ) -> Option<OnePass> {
+        let tl = self.token_less_rollback_mark();
         let (r, stash) = self.capturing(|s| {
             if !s.expansion_more(begin, end, colon)? {
                 return Some(OnePass::Elements(Vec::new()));
@@ -703,6 +708,7 @@ impl Sema<'_, '_> {
             Some(OnePass::Capped)
         });
         if r.is_none() || self.stash_has_error(&stash) {
+            self.rollback_token_less(tl);
             return None;
         }
         self.release(stash, Vec::new());
@@ -842,6 +848,7 @@ impl Sema<'_, '_> {
                 _ => self.is_lib_contiguous_iterator(bt),
             };
         if contiguous {
+            let tl = self.token_less_rollback_mark();
             let (r, stash) = self.capturing(|s| {
                 let d = s.act_on_binary(BinaryOp::Sub, e, b, colon);
                 if s.is_err_expr(d) || !s.ast.types.is_integral(s.ety(d)) {
@@ -854,6 +861,7 @@ impl Sema<'_, '_> {
                 self.release(stash, Vec::new());
                 return r;
             }
+            self.rollback_token_less(tl);
         }
         for i in 0..MAX_ITERATING {
             let it = if i == 0 {

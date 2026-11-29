@@ -217,7 +217,25 @@ pub(crate) fn cast_to(
         && s.ast.exprs.cast_path(e).is_none()
     {
         let inner = s.ast.exprs.operand(e);
-        return raw_cast(s, ck, inner, to, ValueCategory::PRValue, None);
+        let loc = s.ast.exprs.get(inner).loc();
+        let id = s.ast.builder().cast(
+            ExprKind::ImplicitCastExpr,
+            ck,
+            inner,
+            to,
+            ValueCategory::PRValue,
+            None,
+            loc,
+            kiln_ast::expr::ExprFlags::NONE,
+        );
+        if s.records_written_refs() && crate::written_refs_tokenless::is_builtin_conversion_cast(ck)
+        {
+            s.ast.written_refs.replace_token_less_cause(
+                kiln_ast::written_refs::TokenLessCause::Expr(e),
+                kiln_ast::written_refs::TokenLessCause::Expr(id),
+            );
+        }
+        return id;
     }
     raw_cast(s, ck, e, to, ValueCategory::PRValue, path)
 }

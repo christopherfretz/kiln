@@ -98,9 +98,9 @@ token-less  55:8  tuple-element[1] -> std::tuple_element<1, n::PAdl>@42:20 found
 token-less  55:8  tuple-element[1] -> std::tuple_element<1, n::PMem>@39:20 found=std::tuple_element@10:37 spec=dep_bind<n::PMem>@54:25 how=qualified
 token-less  55:8  get[0] -> (builtin) spec=dep_bind<int[2]>@54:25 how=builtin
 token-less  55:8  get[0] -> (builtin) spec=dep_bind<n::Agg>@54:25 how=builtin
-token-less  55:8  get[0] -> n::PMem::get<0UL>@17:33 found=n::PMem::get@17:33 spec=dep_bind<n::PMem>@54:25 how=member
 token-less  55:8  get[0] -> n::get<0UL>@26:31 found=n::get@26:31 spec=dep_bind<n::PAdl>@54:25 how=adl adl-ns=n@13:11 adl-cls=n::PAdl@22:8
+token-less  55:8  get[0] -> n::PMem::get<0UL>@17:33 found=n::PMem::get@17:33 spec=dep_bind<n::PMem>@54:25 how=member
 token-less  55:8  get[1] -> (builtin) spec=dep_bind<int[2]>@54:25 how=builtin
 token-less  55:8  get[1] -> (builtin) spec=dep_bind<n::Agg>@54:25 how=builtin
-token-less  55:8  get[1] -> n::PMem::get<1UL>@17:33 found=n::PMem::get@17:33 spec=dep_bind<n::PMem>@54:25 how=member
 token-less  55:8  get[1] -> n::get<1UL>@26:31 found=n::get@26:31 spec=dep_bind<n::PAdl>@54:25 how=adl adl-ns=n@13:11 adl-cls=n::PAdl@22:8
+token-less  55:8  get[1] -> n::PMem::get<1UL>@17:33 found=n::PMem::get@17:33 spec=dep_bind<n::PMem>@54:25 how=member
