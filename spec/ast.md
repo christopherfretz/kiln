@@ -3903,10 +3903,16 @@ a separate table: the main table keeps one entry per written name.
   (§18.7.3's walk, the scopes of the definition) and the directive it
   was found through, if any, is remembered per (entry, candidate); a
   row whose `entity` (or `found`, for a specialization of a found
-  template) is one of them gets that directive. A dependent qualified
-  or member name looks its name up in a class at instantiation (a
-  namespace is never dependent) and gets none. A row whose `how` is
-  `Both` keeps the directive of its ordinary half.
+  template) is one of them gets that directive. For an `Operator` entry
+  (both non-dependent entries in `written_lookup_provenance` and
+  dependent `pattern_udir` walks), the unqualified provenance walk skips
+  class scopes (`Sema::lookup_operator_name_provenance`, sharing
+  `Sema::lookup_operator_name`'s [over.match.oper]/3.2 rule), so a
+  member `operator@` declared in an enclosing class does not stop the
+  walk from reaching a namespace-scope using-directive (WP-3722). A
+  dependent qualified or member name looks its name up in a class at
+  instantiation (a namespace is never dependent) and gets none. A row
+  whose `how` is `Both` keeps the directive of its ordinary half.
 - **Kept once.** A row with the same content as a live row is not added
   again (a name rebuilt by two paths for one specialization, an alias
   template substituted twice with the same result). `naming_class` is
@@ -5530,6 +5536,7 @@ a UCN, raw and prefixed strings; `operator_entries_through_the_api`),
 join; the UDL callee joins its `ud-suffix` entry), and
 `tests/conformance/written_refs/`: `operators.cpp`,
 `operators-provenance.cpp` (WP-2920, WP-3701),
+`operators-udir-class.cpp` (WP-3722: operator `udir=` inside classes declaring a member `operator@`, nested classes, member templates, dependent `SpecRef`/`SubstRef` rows, and control),
 `operators-rewritten.cpp`, `operators-arrow.cpp`,
 `operators-comma.cpp`, `operators-special.cpp`, `udl.cpp`,
 `operators-macros.cpp`, `operators-requires.cpp`,
@@ -6982,8 +6989,14 @@ A class friend's written form is its type: `FriendTarget::Type` keeps
 the elaborated type with its keyword and the qualifier as written
 (`friend struct ::G;` is `struct ::G`, `friend struct
 Bq<sizeof(sizeof(f(T())))>::Y;` is `struct Bq<sizeof (sizeof
-(f(T())))>::Y` over `Bq<8>::Y`), as clang's dump shows it. A row adds
-only an own head (`Class`, with `qualifier` the same specifier).
+(f(T())))>::Y` over `Bq<8>::Y`, and a qualified class template-id
+`friend struct m::X<int>;` / `friend class m::X<T>;` / `friend class
+m::template X<int>;` is `struct m::X<int>` / `class m::X<T>` / `class
+m::X<int>`, WP-3723; likewise `friend typename T::template X<int>;`,
+`friend struct T::template X<int>;`, and C++11 tagless `friend m::Y;` /
+`friend m::X<int>;` keep their written qualifier), as clang's dump shows
+it. A row adds only an own head (`Class`, with `qualifier` the same
+specifier).
 
 ### 23.3 The entity
 
@@ -7064,7 +7077,8 @@ the other kiln dumps) prints one line per row in declaration order:
 [temp.friend]/5 friends (`UNSUPPORTED`), `::` and a non-templated class;
 pairs differing only in an instantiation-dependent expression or a
 head's constraint; a trailing requires-clause; `template`; the
-instantiated target `h<int>`; the written-reference agreement) and
+instantiated target `h<int>`; the written-reference agreement;
+`qualified_friend_class_template_id_and_types` for WP-3723) and
 `crates/kiln_driver/tests/friend_forms_carry.rs` (the dump option's
 golden, a snapshot round trip in order, `NotCarried` through a module
 image). A head's default argument cannot tell two rows apart in valid

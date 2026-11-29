@@ -1501,6 +1501,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   expansions, fold expressions, and nothing-written nodes) is now documented in
   spec/ast.md §21.2 and tested across three-way function-template and
   class-template-member specializations.
+- Written-reference `udir=` provenance for operator expressions inside a class
+  declaring a member `operator@` of the same name (spec/ast.md §18.9.1,
+  WP-3722): `Sema::written_walk` now dispatches unqualified `RefRole::Operator`
+  lookups through `Sema::lookup_operator_name_provenance`, sharing
+  `Sema::lookup_operator_name`'s `[over.match.oper]/3.2` rule (skipping class
+  scopes) so both direct entries and dependent `pattern_udir` (`SpecRef` /
+  `SubstRef`) rows reach namespace-scope using-directives past enclosing member
+  operators.
+- Qualified friend class template-ids (`friend struct m::X<int>;`, `friend
+  class m::X<T>;`, `friend class m::template X<int>;`) now preserve their
+  written nested-name-specifier on `FriendTarget::Type`'s `Elaborated` type
+  via `Sema::friend_elaborated_type` in `parse_class_template_id_tag`,
+  matching plain elaborated class friends (spec/ast.md §23.2.1, WP-3723).
 - Dependent class template-ids containing a parameter pack or pack expansion
   argument now convert non-expansion non-type arguments whose parameter type
   is known in their canonical type, matching clang's
