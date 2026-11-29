@@ -254,7 +254,8 @@ impl Oven {
         }
         let t = self.types.intern(b, n.ty());
         let tk = self.types.kind(t);
-        // A `_BitInt` wider than 128 bits traps in the full path.
+        // A `_BitInt` wider than 128 bits (`TyKind::WideInt`) is memory-class
+        // and evaluates on the full path (`compile/wide.rs`, `vm/wide.rs`).
         if !matches!(tk, TyKind::Bool | TyKind::Int { width: ..=128, .. }) {
             return None;
         }

@@ -67,6 +67,9 @@ pub struct TargetTypes {
     /// The widest atomic operation, in bytes, the target inlines (clang
     /// `MaxAtomicInlineWidth` / 8; 0 for an unknown target).
     pub max_atomic_inline_bytes: u8,
+    /// Upper clamp, in bits, of `_BitInt(N)` alignment (64 on x86-64,
+    /// 128 on `AArch64`; clang `TargetInfo::getBitIntMaxAlign`).
+    pub bit_int_max_align_bits: u16,
 }
 
 impl Default for TargetTypes {
@@ -81,6 +84,7 @@ impl Default for TargetTypes {
             intptr_t: TypeId::LONG,
             pointer_bytes: 0,
             max_atomic_inline_bytes: 0,
+            bit_int_max_align_bits: 128,
         }
     }
 }
@@ -90,6 +94,16 @@ impl TargetTypes {
     /// and for the placeholder builtins).
     pub fn builtin_size_align(&self, b: BuiltinType) -> (u16, u16) {
         self.size_align[b as usize]
+    }
+
+    /// `(size, align)` in bits of `_BitInt(width)`: the alignment is
+    /// `bit_ceil(clamp(width, 8, bit_int_max_align_bits))` and the size is
+    /// the width rounded up to it (clang `getBitIntAlign`/`getBitIntWidth`).
+    pub fn bit_int_size_align_bits(&self, width: u32) -> (u64, u64) {
+        let w = u64::from(width.max(1));
+        let max_align = u64::from(self.bit_int_max_align_bits).max(8);
+        let align = w.clamp(8, max_align).next_power_of_two();
+        (w.div_ceil(align).saturating_mul(align), align)
     }
 }
 

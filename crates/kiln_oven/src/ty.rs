@@ -928,12 +928,20 @@ impl Types {
             // `_BitInt(N)` (spec/oven.md "`_BitInt`"): N <= 128 is an
             // ordinary integer of width N in its ABI-sized slot (the KBC
             // integer opcodes wrap to the width in `aux`); a wider one is a
-            // memory-resident `WideInt` (`crate::bigint`).
+            // memory-resident `WideInt` (`crate::bigint`). If the bridge leaves
+            // `opaque_size_align` at its default `(0, 1)`, derive the target
+            // size and alignment from `TargetTypes` (WP-3758).
             TypeView::BitInt { signed, width } => {
-                let (size, align) = bridge.opaque_size_align(c);
+                let (size, align) = match bridge.opaque_size_align(c) {
+                    (0, _) => {
+                        let (sb, ab) = bridge.ast().types.target().bit_int_size_align_bits(width);
+                        (sb / 8, (ab / 8) as u32)
+                    }
+                    sa => sa,
+                };
                 let kind = match u8::try_from(width) {
-                    Ok(w) if w <= 128 => TyKind::Int { width: w, signed },
-                    _ if size >= u64::from(width).div_ceil(64) * 8 => {
+                    Ok(w) if (1..=128).contains(&w) => TyKind::Int { width: w, signed },
+                    _ if width > 128 && size >= u64::from(width).div_ceil(64) * 8 => {
                         TyKind::WideInt { width, signed }
                     }
                     _ => TyKind::Opaque,

@@ -34,6 +34,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   by `pattern_nodes_join_definition_sets` in
   `crates/kiln_parse/tests/written_refs_accounting.rs` and
   `tests/conformance/written_refs/found-node-join.cpp`.
+- Non-manifest `Oven::try_fold` (and `Oven::fold_rvalue`) now folds `_BitInt(N)`
+  scalars of every width (narrow `N <= 128` and wide `N > 128`, signed and
+  unsigned) even when a client `SemaBridge` leaves `opaque_size_align` at its
+  default `(0, 1)` (spec/oven.md "Trial folds" and "`_BitInt`", WP-3758,
+  requested by a tooling client): `TargetTypes` gains `bit_int_max_align_bits`
+  and `bit_int_size_align_bits` (shared by `kiln_abi::Target` and
+  `kiln_oven::ty` as a single source of truth) when `opaque_size_align` returns
+  `(0, _)`, preventing wide `_BitInt` types from degrading to `TyKind::Opaque`
+  and narrow `_BitInt` types from getting size 0; `Compiler::convert` also
+  declines `TyKind::Opaque` cleanly rather than panicking. Widths `<= 128` stay
+  on the allocation-free leaf fast path and widths `> 128` decline cleanly to
+  the full arbitrary-width path (`TyKind::WideInt` / `crate::bigint`). PCH
+  `FORMAT_VERSION` 201 (BMI `IMAGE_VERSION` unchanged).
 - Public conservative side-effect query
   `kiln_parse::has_side_effects(&Ast, ExprId) -> bool`
   (`kiln_ast::side_effects::has_side_effects`, spec/ast.md §28, WP-3708):
