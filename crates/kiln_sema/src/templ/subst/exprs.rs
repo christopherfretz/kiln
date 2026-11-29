@@ -72,14 +72,19 @@ impl Substituter<'_, '_, '_> {
         }
         self.check_stack(|s| s.sema.ast.exprs.get(e).loc())?;
         self.sema.subst_expr_depth += 1;
-        // An operation keeps its pattern's rounding mode (clang's
-        // `TreeTransform` sets `CurFPFeatures` from the pattern node).
+        // An operation keeps its pattern's rounding mode and FP environment
+        // (clang's `TreeTransform` sets `CurFPFeatures` from the pattern node).
         let exprs = &mut self.sema.ast.exprs;
         let round = exprs.round_scope;
-        let scoped =
-            (round.is_some() || !exprs.cold.fp_round.is_empty()) && exprs.get(e).kind().may_round();
+        let fp_env = exprs.fp_env_scope;
+        let scoped = (round.is_some()
+            || fp_env
+            || !exprs.cold.fp_round.is_empty()
+            || !exprs.cold.fp_env.is_empty())
+            && exprs.get(e).kind().may_fp_env();
         if scoped {
             exprs.round_scope = exprs.fp_round(e);
+            exprs.fp_env_scope = exprs.fp_env(e);
         }
         // A dependent name's resolution in this specialization (spec/ast.md
         // §18.9): one test of the switch while nothing is recorded.
@@ -90,6 +95,7 @@ impl Substituter<'_, '_, '_> {
         }
         if scoped {
             self.sema.ast.exprs.round_scope = round;
+            self.sema.ast.exprs.fp_env_scope = fp_env;
         }
         self.sema.subst_expr_depth -= 1;
         if let Some(errors) = written {

@@ -1514,6 +1514,29 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Non-manifest Oven folds (`Oven::try_fold`, `Oven::fold_rvalue`,
+  `Oven::fold_for_overflow`, `Sema::try_fold`, non-manifest
+  `__builtin_constant_p`, warning folds, and automatic non-usable `const`
+  local reads) now decline floating-point operations whose result or
+  exception status depends on the dynamic floating-point environment
+  (`#pragma STDC FENV_ACCESS ON`, `-frounding-math`,
+  `-ffp-exception-behavior=strict`/`maytrap`, `#pragma clang fp exceptions`,
+  `#pragma float_control(except, on)`), matching clang's
+  `checkFloatingPointResult` (spec/oven.md, spec/parse.md, spec/codegen.md,
+  WP-3742): `ColdExprData::fp_env` records per-expression environment
+  dependence (empty on the default path, carried across template
+  instantiation and PCH snapshots, bumping PCH `FORMAT_VERSION` to 197;
+  BMI `IMAGE_VERSION` unchanged at 108), and `softfloat::*_rm_exact` tracks
+  IEEE exact/exception status so exact operations (`1.0 + 1.0`, exact casts,
+  `-x`, `(int)3.5`, `(bool)x`, `fabs`/`copysign`/`fmin`/`fmax`) and directed
+  `#pragma STDC FENV_ROUND` modes alone still fold, while inexact results,
+  overflow, underflow, division by zero, invalid ops, signaling NaNs, and
+  unordered NaN comparisons decline. Manifestly constant-evaluated contexts
+  (`constexpr`, `static_assert`, template arguments, `if constexpr`,
+  `consteval`, `fold_manifest`, static-storage initializers, and C static
+  initializers) remain unchanged. Codegen's prepass drops its coarse
+  `involves_float` skip and now folds exact FP operations under constrained
+  scopes as clang does.
 - Qualified friend class templates (`template<...> friend class N::X;`,
   member templates of classes, explicit specializations, implicit
   specializations after `template<>`, current instantiations, and targets

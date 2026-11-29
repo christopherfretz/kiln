@@ -479,6 +479,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.lib_builtin_name = kiln_pp::is_library_builtin;
     s.clang_constexpr_builtin = clang_constexpr_builtin;
     s.fp = opts.fp;
+    s.sync_round_scope();
     s.fp_eval_on_command_line = opts.fp_eval_on_command_line;
     s.complex_promoted = opts.complex_promoted;
     s.sve = opts.sve;

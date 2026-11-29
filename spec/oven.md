@@ -124,6 +124,43 @@ the evaluator's flattened type table.
   `tests/conformance/cfenv.syn/fenv-round-run.cpp`; operands fuzzed
   against clang 22 on aarch64 and x86-64 (every mode, all six formats,
   literals, conversions, compound assignment, `++`/`--`).
+  **Dynamic FP environment in non-manifest folds** (WP-3742, clang
+  `checkFloatingPointResult`): an expression built under an
+  environment-dependent FP scope (`FpOptions::env_dependent`: `#pragma
+  STDC FENV_ACCESS ON`, `-frounding-math`,
+  `-ffp-exception-behavior=strict`/`maytrap`, `#pragma clang fp
+  exceptions`, `#pragma float_control(except, on)`) is recorded in
+  `ColdExprData::fp_env` (`ExprArena::fp_env`, empty on the default path,
+  preserved across template instantiation and PCH snapshots). The Oven
+  compiler encodes that flag in KBC aux bits: bit 7 of
+  `FAdd`/`FSub`/`FMul`/`FDiv` and `wide::TO_FLOAT`, bit 11 of `FCast`,
+  bit 16 of `IToF`, `bi::FP_ENV` (bit 10 of `sub`) on P0533 `bi::FP_MATH`
+  calls (excluding quiet `SIGNBIT` and `isgreater`..`isunordered`), and
+  bit 8 of `FCmp` when the expression is constrained (`fp_env` or
+  `fp_round`). On the default path the bit is clear (zero allocation,
+  unchanged host float path). When set, non-manifest folds
+  (`try_fold`, `fold_rvalue`, `fold_for_overflow`, non-manifest
+  `__builtin_constant_p`, automatic non-usable `const` local initializers
+  in `resolve_var_in`, i.e. `!self.run.const_context && !self.fold_c_static`)
+  check IEEE status via `softfloat::*_rm_exact` and decline (`None`) on
+  any non-`opOK` status (inexact, overflow, underflow, division by zero,
+  invalid operation, signaling NaN operand), on unordered NaN comparisons
+  (`FCmp`), and on env-dependent P0533 math builtins. Exact results
+  (`1.0 + 1.0`, exact casts/conversions, `-x`, `(int)3.5`, `(bool)x`,
+  `fabs`, `copysign`, `fmin`/`fmax`, quiet NaN casts) still fold, and a
+  directed `#pragma STDC FENV_ROUND` alone still folds in that mode
+  (except unordered NaN comparisons, as in clang). Manifestly
+  constant-evaluated contexts (`constexpr`, `static_assert`, template
+  arguments, `if constexpr`, `consteval`, `fold_manifest`,
+  `fold_constant_init`, static-storage initializers, C static
+  initializers) evaluate in the declared/default mode unchanged, marking
+  non-`opOK` ops impure so memoized results never leak across modes.
+  Tests: `crates/kiln_driver/tests/fp_env_fold.rs`,
+  `tests/conformance/cpp.pragma/fenv-access-fold-warnings.cpp`,
+  `tests/conformance/cfenv.syn/rounding-math-fold-warnings.cpp`,
+  `tests/conformance/cfenv.syn/fp-except-strict-fold-warnings.cpp`,
+  `tests/conformance/cfenv.syn/ir-fenv-access-fold.cpp`,
+  `tests/conformance/cfenv.syn/ir-fenv-access-c23-fold.c`.
 - Compilation is lazy, per function, on first call. A function that cannot
   be called in a constant expression (not constexpr, or no body) compiles
   to a one-instruction stub that traps with clang's note on call, so sema

@@ -179,7 +179,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 193 (WP-3721) `TemplateTables::explicit_inst_qualifiers` for
 /// ordered written qualifiers of every explicit instantiation.
 /// version 194 (WP-3702) `StmtArena::end_locs` for statement written extents.
-pub(crate) const FORMAT_VERSION: u32 = 196;
+pub(crate) const FORMAT_VERSION: u32 = 197;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

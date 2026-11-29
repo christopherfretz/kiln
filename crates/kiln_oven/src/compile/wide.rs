@@ -529,7 +529,9 @@ impl Compiler<'_> {
             unreachable!("wide floating compound assignment without an operation: {e:?}");
         };
         let k = ak::COMPOUND;
-        let fx = self.float_x(ct) | super::round_code(self.ast().exprs.fp_round(e)) << 4;
+        let fx = self.float_x(ct)
+            | super::round_code(self.ast().exprs.fp_round(e)) << 4
+            | u32::from(self.ast().exprs.fp_env(e)) << 7;
         let rt = self.ety(rhs);
         let b = self.reg();
         if self.o.types.wide(rt).is_some() {
@@ -690,8 +692,10 @@ impl Compiler<'_> {
             }
             CastKind::IntegralToFloating => {
                 let a = self.wide_place(op);
-                // x >> 4: the `FENV_ROUND` mode (`round_code`).
-                let x = self.float_x(ty) | super::round_code(self.ast().exprs.fp_round(e)) << 4;
+                // x >> 4: the `FENV_ROUND` mode (`round_code`); bit 7: `fp_env`.
+                let x = self.float_x(ty)
+                    | super::round_code(self.ast().exprs.fp_round(e)) << 4
+                    | u32::from(self.ast().exprs.fp_env(e)) << 7;
                 self.wide(wide::TO_FLOAT, 0, [dst, a, 0], ot, x, e);
             }
             // Otherwise a wide operand with a narrow result is an integral
@@ -1095,7 +1099,9 @@ impl Compiler<'_> {
         match self.kind(to) {
             TyKind::Bool => self.wide(wide::TO_BOOL, 0, [dst, src, 0], from, 0, e),
             TyKind::Float(_) => {
-                let x = self.float_x(to);
+                let x = self.float_x(to)
+                    | super::round_code(self.ast().exprs.fp_round(e)) << 4
+                    | u32::from(self.ast().exprs.fp_env(e)) << 7;
                 self.wide(wide::TO_FLOAT, 0, [dst, src, 0], from, x, e);
             }
             _ => {

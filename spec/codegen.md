@@ -1292,15 +1292,21 @@ Normative detail: spec/landed/codegen/WP-806.md ([expr.pre]/6, C23
   the pattern's `FPOptionsOverride` (`Ast::default_arg_fp`). In a
   caller whose own state is not constrained the argument's operations
   stay plain (no `strictfp`), as in clang.
-- Folding under a constrained scope: a constant initializer
+- Folding under a constrained scope (WP-3742): a constant initializer
   (static storage, `constexpr`, a `const` integral) is evaluated in a
-  constant context, in the default environment ([expr.const]: clang's
-  `checkFloatingPointResult` accepts any result there); a trial fold (a
-  condition, an automatic `const` variable's initializer read through its
-  name) of an expression with an FP operation is not attempted, where
-  clang's fails on an inexact result under the dynamic mode or any
-  exception under strict exceptions. Deviation: kiln does not track the
-  status, so an exact result clang would fold is computed at run time.
+  constant context, in the declared/default environment ([expr.const]:
+  clang's `checkFloatingPointResult` accepts any result there); a
+  non-manifest fold (a condition, `__builtin_constant_p`, an automatic
+  `const` variable's initializer read through its name, warning folds)
+  delegates to the Oven's per-expression IEEE status check
+  (`ColdExprData::fp_env`, spec/oven.md "Dynamic FP environment in
+  non-manifest folds"), declining inexact results, overflow, underflow,
+  division by zero, invalid operations, signaling NaNs and unordered NaN
+  comparisons while folding exact results (`1.0 + 1.0`), matching clang
+  19 and 22.
+  Tests: `tests/conformance/cpp.pragma/ir-fenv-access-constants.cpp`,
+  `tests/conformance/cfenv.syn/ir-fenv-access-fold.cpp`,
+  `tests/conformance/cfenv.syn/ir-fenv-access-c23-fold.c`.
 - A directed `FENV_ROUND` mode alone is not environment-dependent
   (`FpOptions::env_dependent`: the dynamic mode, observed exceptions or
   FENV_ACCESS ON are): trial folds go ahead and the Oven evaluates every
