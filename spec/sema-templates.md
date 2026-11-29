@@ -3694,16 +3694,18 @@ reports a dropped statement, part or declaration lookup.
     a member class template defined outside its class) is not matched:
     the enclosing heads matched it, so the head is the friend's own
     (`qualifier_names_class_template`;
-    `temp.friend/friend-template-current-instantiation-out-of-line-run.cpp`). When the qualifier is dependent but names none of the
-    friend's own parameters (`template <int M> friend struct
-    Bq<sizeof(T)>::Z;`), the head is the befriended class template's, a
+    `temp.friend/friend-template-current-instantiation-out-of-line-run.cpp`). When the qualifier is dependent (`template <int M> friend struct
+    Bq<sizeof(T)>::Z;`, `template <class U> friend class T::X;`,
+    `template <class U> friend class T::Y::X;`) and does not name the
+    friend's own parameters, the head is the befriended class template's, a
     member of a class the definition cannot name: clang ignores the
     friend with `-Wunsupported-friend`, "dependent nested name specifier
     'Bq<sizeof(T)>' for friend template declaration is not supported;
     ignoring this friend declaration", at the name (`'Bq<sizeof(T)>::'`
     under `-fclang-compat=19`), and so does kiln: no `Friend` is declared
     (`ignore_dependent_friend_class_template`;
-    `temp.friend/friend-template-qualifier-*.cpp`).
+    `temp.friend/friend-template-qualifier-*.cpp`,
+    `temp.friend/qualified-friend-class-template-dependent-qual{,-19}.cpp`).
   - An operator-function-id or literal-operator-id (`template <class T>
     friend void *A<T>::operator new(std::size_t);`) is matched by name
     like any other member function (WP-1737), and a deallocation
@@ -10974,10 +10976,31 @@ explicit specialization errors remain. The blockers are:
     it against that declaration, under the instantiation note (clang's
     `TemplateDeclInstantiator::VisitClassTemplateDecl`; WP-167, tests
     `temp.friend/friend-template-constrained-head.cpp` and
-    `friend-template-head-differs.cpp`). Deviation: clang compares
-    with the latest instantiated friend, so with two instantiated
-    dependent friends of one template it can diagnose (and note) where
-    kiln does not.
+    `friend-template-head-differs.cpp`). Qualified friend class
+    templates (`template<...> friend class N::X;`, member templates of
+    non-template classes, explicit specializations, implicit
+    specializations after `template<>`, current instantiations, and
+    targets reached through namespace aliases or using-declarations;
+    WP-3733) and unqualified friend class templates naming an enclosing
+    member class template (`template<...> friend struct In;`, including
+    injected-class-names; WP-3737) do not chain a redeclaration onto
+    the target; their own head is kept on the `Friend`'s `FriendForm`
+    row (`heads`, spec/ast.md §23.1). Outside a template (head depth
+    0), `declare_friend_type` → `check_friend_class_template_head`
+    checks that head against `head_comparable_decl(latest(t))` via
+    `check_template_heads_match` at the declaration; inside a template
+    (head depth > 0), the check runs at instantiation in
+    `Substituter::friend_decl` → `check_friend_class_head` using the
+    row's `heads`. On mismatch, the `Friend` declaration is marked
+    `DeclFlags::INVALID` and no friendship is granted (its `FriendForm`
+    row is preserved). Tests:
+    `temp.friend/qualified-friend-class-template-head.cpp`,
+    `temp.friend/qualified-friend-class-template-head-inst.cpp`,
+    `temp.friend/qualified-friend-class-template-dependent-qual{,-19}.cpp`,
+    `temp.friend/unqualified-enclosing-member-friend-class-template-head.cpp`.
+    Deviation: clang compares with the latest instantiated friend, so
+    with two instantiated dependent friends of one template it can
+    diagnose (and note) where kiln does not.
 - Canonical dependent types and dependent template arguments use real
   profiles. Equivalent alias template redeclarations therefore chain,
   e.g. libc++ `__swap_result_t` in `__utility/swap.h:33`. Function

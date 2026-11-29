@@ -1688,8 +1688,8 @@ the most recent declaration's row so matching and ordering read the most
 recent head at the point of use, while a tooling client reading any
 earlier or later declaration sees that declaration's own template
 parameter list, requires-clause, and `args_as_written`. Carried by PCH
-snapshots (`FORMAT_VERSION` 197) and C++20 module declaration images
-(`IMAGE_VERSION` 109, where each redeclaration is its own `ClassSpec`
+snapshots (`FORMAT_VERSION` 198) and C++20 module declaration images
+(`IMAGE_VERSION` 110, where each redeclaration is its own `ClassSpec`
 record with `prev` pointing to the earlier declaration and its own
 `ConsRec` head constraint). Tests:
 `crates/kiln_parse/tests/redeclared_partial_head.rs`.
@@ -6977,13 +6977,24 @@ row, in any class (templated or not), when
   Z<T>::Z();`);
 - it is a qualified class friend with a template-head of its own
   (`template <class U> friend class N::X;`, `template <class U> friend
-  class A<U>::In;`).
+  class A<U>::In;`), or an unqualified friend class template naming an
+  enclosing member class template (`template <class U> friend struct In;`,
+  `FriendFormKind::Class`, `qualifier: None`, `heads` holding the
+  friend's own head; WP-3737).
 
 `friend void f(int);`, `template <class U> friend void f(U);` and
 `friend class C;` without those specifiers have none: the target declaration
 (or type) is their whole written form. A qualified class friend without a head
 of its own has none either: its target type keeps the elaborated type with the
 qualifier as written (§23.2.1).
+
+An ill-formed qualified or enclosing-member friend class template whose
+template-head or requires-clause does not match its target (WP-3733,
+WP-3737) keeps its `FriendForm` row (with its written qualifier and
+`heads`), marks the `Friend` declaration `DeclFlags::INVALID`, and
+grants no friendship — matching the existing policy for ill-formed
+`[temp.friend]/5` friends (`declare_member_friend_class` /
+`declare_member_friend_fn`).
 
 A friend an instantiation declares in a class that is not itself a
 pattern has a row only while it is still matched per specialization
@@ -7118,7 +7129,9 @@ head's constraint; a trailing requires-clause; `template`; the
 instantiated target `h<int>`; the written-reference agreement;
 `qualified_friend_class_template_id_and_types` for WP-3723;
 `dependent_special_member_constexpr_specifier` and
-`friend_decl_specifiers_all_kinds` for WP-3732) and
+`friend_decl_specifiers_all_kinds` for WP-3732;
+`enclosing_member_friend_class_template_row` and
+`ill_formed_friend_class_template_row` for WP-3733/WP-3737) and
 `crates/kiln_driver/tests/friend_forms_carry.rs` (the dump option's
 golden, a snapshot round trip in order, `NotCarried` through a module
 image, `specifier_rows_survive_a_snapshot`,

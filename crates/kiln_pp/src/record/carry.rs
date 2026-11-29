@@ -15,7 +15,9 @@ use std::rc::Rc;
 use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::{FileId, Loc};
 
-use super::{DefEnd, DefIx, IX_MASK, ImageUnit, IncOutcome, NONE, PpRecord, RecordFlags, ptr};
+use super::{
+    DefEnd, DefIx, IX_MASK, ImageUnit, IncKind, IncOutcome, NONE, PpRecord, RecordFlags, ptr,
+};
 use crate::Preprocessor;
 use crate::macros::MacroDef;
 
@@ -82,7 +84,11 @@ impl PpRecord {
         let below = |v: u32, n: usize| (v as usize) < n;
         let opt = |v: u32, n: usize| v == NONE || below(v, n);
         let masked = |v: u32, n: usize| v & IX_MASK == IX_MASK || below(v & IX_MASK, n);
-        if ne >= IX_MASK as usize || nc >= IX_MASK as usize || ni >= IX_MASK as usize {
+        if ne >= IX_MASK as usize
+            || nc >= IX_MASK as usize
+            || ni >= IX_MASK as usize
+            || self.skipped_inclusions.len() >= IX_MASK as usize
+        {
             return Err("a table past its index space");
         }
         let mut params = 0usize;
@@ -145,6 +151,15 @@ impl PpRecord {
                 || i.file.is_some_and(|f| !file(f))
             {
                 return Err("an inclusion row out of range");
+            }
+        }
+        for s in &self.skipped_inclusions {
+            let kind_ok = matches!(
+                s.kind,
+                IncKind::Include | IncKind::IncludeNext | IncKind::Import | IncKind::Embed
+            );
+            if !kind_ok || !opt(s.cond, nc) || !opt(s.parent, ni) {
+                return Err("a skipped inclusion row out of range");
             }
         }
         let res_sorted = self.resources.windows(2).all(|w| w[0].0 < w[1].0);

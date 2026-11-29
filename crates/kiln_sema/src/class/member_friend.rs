@@ -267,8 +267,9 @@ impl Sema<'_, '_> {
         let TypeView::DependentName { nns, .. } = self.ast.types.view(base.ty()) else {
             return false;
         };
-        let Some((_, args, _)) = self.member_friend_shape(nns) else { return false };
-        if self.member_friend_head(&args).is_some() {
+        if let Some((_, args, _)) = self.member_friend_shape(nns)
+            && self.member_friend_head(&args).is_some()
+        {
             return false;
         }
         self.take_open_heads();
