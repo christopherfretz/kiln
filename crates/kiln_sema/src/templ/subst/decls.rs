@@ -2302,8 +2302,9 @@ impl Substituter<'_, '_, '_> {
             let nns = self.nns(q, loc)?;
             let ty = self.ty(ty, loc)?;
             let depth = self.args.retained_depth(mf.depth());
+            let valid = self.check_instantiated_member_friend_class(row, &mf, nns, ty, depth, loc);
             let at = (depth, self.args);
-            return Ok(self.sema.instantiate_member_friend((d, &mf), nns, ty, at, loc));
+            return Ok(self.sema.instantiate_member_friend((d, &mf), nns, ty, at, valid, loc));
         }
         if let (Some(row), Some(fty)) = (row, fn_ty)
             && row.flags.contains(kiln_ast::friend_form::FriendFormFlags::DEPENDENT)
@@ -2468,6 +2469,60 @@ impl Substituter<'_, '_, '_> {
             return self.sema.check_template_heads_match(list, old);
         }
         true
+    }
+
+    /// [temp.friend]/5, [temp.over.link]/6, [dcl.type.elab]/5: when a class
+    /// template carrying a member friend class (`template<class T>
+    /// [template<...>] friend struct O<T>::In;`) is instantiated to `depth ==
+    /// 0`, checks the friend's inner head (or missing/extra inner head) against
+    /// the target member class template in `O`'s unique pattern (WP-3744).
+    fn check_instantiated_member_friend_class(
+        &mut self,
+        row: Option<kiln_ast::friend_form::FriendForm>,
+        mf: &crate::class::member_friend::MemberFriend,
+        nns: kiln_ast::NnsId,
+        ty: QualType,
+        depth: u16,
+        loc: Loc,
+    ) -> bool {
+        use crate::class::member_friend::MemberFriendClassTarget;
+        if depth != 0 {
+            return true;
+        }
+        let Some(row) = row.filter(|r| r.kind == kiln_ast::friend_form::FriendFormKind::Class)
+        else {
+            return true;
+        };
+        let inner = self.sema.ast.lists.iter::<TemplateParamListId>(row.heads).nth(1);
+        match self.sema.member_friend_class_inst_target(nns, mf.params(), row.name, loc) {
+            MemberFriendClassTarget::Template(t) => {
+                if let Some(inner) = inner {
+                    self.check_friend_class_head(t, Some(inner))
+                } else {
+                    let kw = match self.sema.ast.types.view(ty.ty()) {
+                        TypeView::DependentName { keyword, .. } => keyword,
+                        _ => TagKeyword::Class,
+                    };
+                    self.sema.diagnose_member_friend_template_without_head(
+                        t,
+                        row.name,
+                        kw,
+                        row.name_loc,
+                    );
+                    false
+                }
+            }
+            MemberFriendClassTarget::NonTemplate(first) if inner.is_some() => {
+                let msg = self
+                    .sema
+                    .diag(kiln_diag::DiagId::sema_redefinition_different_kind, row.name_loc)
+                    .arg(self.sema.decl_name_str(row.name));
+                let msg = self.sema.note_prev(msg, first, true);
+                self.sema.emit(msg);
+                false
+            }
+            MemberFriendClassTarget::NonTemplate(_) | MemberFriendClassTarget::None => true,
+        }
     }
 
     /// Template parameter list `list` of a friend class template
