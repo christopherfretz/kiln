@@ -71,7 +71,7 @@ pub use modules::{
     DirectiveKind, DirectiveParts, ImageImport, ModuleDirective, ModuleOptions, StdModuleCache,
     StdModuleFile, has_module_lines, header_unit_key, header_unit_key_in,
 };
-pub use options::{ClangCompat, MetaHint, MetaHintLib, MetaProbe, PpOptions};
+pub use options::{ClangCompat, MetaHint, MetaHintLib, MetaProbe, PpOptions, PpRecordScope};
 pub use predef::{
     ArmTarget, CmdMacro, OptLevel, PCH_LINE, PicModel, PredefConfig, build_predefines,
 };

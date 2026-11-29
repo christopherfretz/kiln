@@ -238,3 +238,203 @@ fn named_module_image_is_named() {
     assert!(o.stdout.contains("def n.cppm:25 NV file"), "{}", o.stdout);
     assert!(o.stdout.ends_with("\nrecord complete\n"), "{}", o.stdout);
 }
+
+/// WP-3729: `Structure` scope across PCH snapshots (same-scope, Full -> Structure
+/// narrowing, Structure -> Full narrower-scope note) and invalid flag rejection.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pch_snapshot_structure_scope_and_cross_scope() {
+    let d = tree("struct-pch", &[("h.h", H), ("t.cpp", MAIN)]);
+
+    // Invalid `-fkiln-pp-record=` value is rejected.
+    let bad = run(&d, &["-fkiln-pp-record=bogus", "-fsyntax-only", "t.cpp"]);
+    assert_ne!(bad.code, 0, "expected error for invalid scope");
+
+    // Plain `-include h.h` dump in Structure scope is the reference.
+    let plain_struct = ok(
+        &d,
+        &[
+            "-include",
+            "h.h",
+            "-fkiln-pp-record=structure",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "t.cpp",
+        ],
+    );
+    assert!(plain_struct.stdout.ends_with("\nrecord complete\n"), "{}", plain_struct.stdout);
+    for forbidden in ["def ", "undef ", "push ", "pop ", "exp ", "made ", "query ", "read "] {
+        assert!(
+            !plain_struct.stdout.lines().any(|l| l.starts_with(forbidden)),
+            "unexpected `{forbidden}` in Structure dump:\n{}",
+            plain_struct.stdout
+        );
+    }
+    assert!(plain_struct.stdout.contains("skipped-inc h.h:"), "{}", plain_struct.stdout);
+    assert!(
+        plain_struct.stdout.contains(
+            "inc t.cpp:0 include \"h.h\" name t.cpp:9..t.cpp:14 skipped-guard file h.h\n"
+        ),
+        "{}",
+        plain_struct.stdout
+    );
+
+    // 1. Structure PCH -> Structure consumer: identical to `-include h.h`.
+    let p = ok(
+        &d,
+        &[
+            "-fkiln-pp-record=structure",
+            "-fkiln-pch-snapshot=write",
+            "-v",
+            "-x",
+            "c++-header",
+            "h.h",
+            "-o",
+            "h.pch",
+        ],
+    );
+    assert!(p.stderr.contains("snapshot written"), "{}", p.stderr);
+    let same_scope = ok(
+        &d,
+        &[
+            "-include-pch",
+            "h.pch",
+            "-fkiln-pch-snapshot=load",
+            "-v",
+            "-fkiln-pp-record=structure",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "t.cpp",
+        ],
+    );
+    assert!(same_scope.stderr.contains("snapshot matches; restoring it"), "{}", same_scope.stderr);
+    assert!(!same_scope.stderr.contains("preprocessing record"), "{}", same_scope.stderr);
+    assert_eq!(same_scope.stdout, plain_struct.stdout);
+
+    // 2. Structure PCH -> Full consumer: restores snapshot, emits note, record is `restored`.
+    let wider_consumer = ok(
+        &d,
+        &[
+            "-include-pch",
+            "h.pch",
+            "-fkiln-pch-snapshot=load",
+            "-v",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "t.cpp",
+        ],
+    );
+    assert!(
+        wider_consumer.stderr.contains("snapshot matches; restoring it"),
+        "{}",
+        wider_consumer.stderr
+    );
+    assert!(
+        wider_consumer.stderr.contains("-fkiln-pp-record=structure"),
+        "expected note mentioning structure scope:\n{}",
+        wider_consumer.stderr
+    );
+    assert!(
+        wider_consumer.stdout.ends_with("\nrecord incomplete: restored\n"),
+        "{}",
+        wider_consumer.stdout
+    );
+
+    // 3. Full PCH -> Structure consumer: narrowed cleanly, identical to `-include h.h`.
+    ok(
+        &d,
+        &[
+            "-fkiln-pp-record=full",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "h.h",
+            "-o",
+            "h.pch",
+        ],
+    );
+    let narrowed_consumer = ok(
+        &d,
+        &[
+            "-include-pch",
+            "h.pch",
+            "-fkiln-pch-snapshot=load",
+            "-v",
+            "-fkiln-pp-record=structure",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "t.cpp",
+        ],
+    );
+    assert!(
+        narrowed_consumer.stderr.contains("snapshot matches; restoring it"),
+        "{}",
+        narrowed_consumer.stderr
+    );
+    assert!(
+        !narrowed_consumer.stderr.contains("preprocessing record"),
+        "{}",
+        narrowed_consumer.stderr
+    );
+    assert_eq!(narrowed_consumer.stdout, plain_struct.stdout);
+}
+
+/// WP-3729: `Structure` scope with header-unit imports and named-module
+/// declaration images (`images` kept for `inclusion_of`).
+#[test]
+fn structure_scope_modules_and_header_unit() {
+    let d_hu = tree("struct-hu", &[("hu.h", HU), ("u.cpp", HU_USE)]);
+    ok(&d_hu, &["-std=c++20", "-fmodule-header", "hu.h"]);
+    for extra in [&["-fmodule-file=hu.pcm"][..], &[][..]] {
+        let mut a = vec![
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-pp-record=structure",
+            "-fkiln-dump-pp-record",
+        ];
+        a.extend_from_slice(extra);
+        a.push("u.cpp");
+        let out = ok(&d_hu, &a).stdout;
+        assert!(out.ends_with("\nrecord complete\n"), "{out}");
+        assert!(out.contains("inc u.cpp:0 header-import \"hu.h\""), "{out}");
+        assert!(out.contains("cond hu.h:0 ifndef taken guard"), "{out}");
+        for forbidden in ["def ", "exp ", "read "] {
+            assert!(!out.lines().any(|l| l.starts_with(forbidden)), "{forbidden}:\n{out}");
+        }
+    }
+
+    let d_img = tree("struct-image", &[("n.cppm", N), ("u.cpp", N_USE)]);
+    ok(&d_img, &["-std=c++20", "-fkiln-bmi-image", "--precompile", "n.cppm", "-o", "N.pcm"]);
+    let o_img = ok(
+        &d_img,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-pp-record=structure",
+            "-fkiln-dump-pp-record",
+            "-fmodule-file=N=N.pcm",
+            "u.cpp",
+        ],
+    );
+    assert!(o_img.stderr.contains("imported 'N' from its declaration image"), "{}", o_img.stderr);
+    assert!(o_img.stdout.contains("image u.cpp:7 N files n.cppm\n"), "{}", o_img.stdout);
+    assert!(o_img.stdout.ends_with("\nrecord incomplete: imported\n"), "{}", o_img.stdout);
+    assert!(!o_img.stdout.lines().any(|l| l.starts_with("def ") || l.starts_with("exp ")));
+
+    let o_rep = ok(
+        &d_img,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-pp-record=structure",
+            "-fkiln-dump-pp-record",
+            "-fmodule-file=N=N.pcm",
+            "u.cpp",
+        ],
+    );
+    assert!(!o_rep.stdout.contains("image "), "{}", o_rep.stdout);
+    assert!(!o_rep.stdout.lines().any(|l| l.starts_with("def ") || l.starts_with("exp ")));
+    assert_eq!(o_rep.stdout, "record complete\n");
+}

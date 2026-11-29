@@ -32,6 +32,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   diverge for template-scoped qualifiers while rejecting the non-template
   form), with matching unconstrained and constrained valid controls granting
   access.
+- Lean `Structure` scope for the preprocessing record (`PpRecordScope::Full`
+  default, `PpRecordScope::Structure`, `PpOptions::pp_record_scope`,
+  `FrontEndOptions::pp_record_scope`, `PpRecord::scope()`, and driver flags
+  `-fkiln-pp-record=structure` / `-fkiln-pp-record=full`, spec/pp.md
+  "Preprocessing record", WP-3729): records only inclusions (with instances
+  and `#embed` resources, `IncOutcome::SkippedGuard { def: Option<DefIx> }`),
+  skipped-group inclusions, conditionals (with `enclosing` and `cond_at`),
+  `#pragma once`, and declaration-image imports (for `inclusion_of`), skipping
+  all macro and stage-3 recording work. Every query over an unstored table
+  returns its empty/`None`/`Unknown` answer without panicking;
+  `-fkiln-dump-pp-record` prints only the kept sections in `Structure` scope.
+  Carried in PCH snapshots (`FORMAT_VERSION` 200, narrowing `Full` PCHs to
+  `Structure` cleanly and reporting `RecordCarry::NarrowerScope` for a
+  `Structure` PCH loaded by a `Full` consumer); cuts `pp.record` bytes by
+  65.6% (9.78 MB to 3.37 MB) and recording peak RSS overhead by ~63% (+7.58 MiB
+  to +2.80 MiB) on `<bits/stdc++.h>` (`-std=c++2c`).
 - Friend declarations' function-relevant decl-specifiers (`constexpr`,
   `consteval`, `inline`) and their token locations are now recorded on
   `FriendForm` (spec/ast.md §23.1, §23.2, §23.5, §23.6, WP-3732):
