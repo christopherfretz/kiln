@@ -1923,7 +1923,13 @@ records the unqualified lookup of its operator name, and for `==`, `!=`,
 ([over.match.oper]/3.4), at the definition (the `Ast`'s
 `templates.oper_lookups`, keyed by the dependent expression and interned by
 content, spec/ast.md §8.5, WP-2021; `=`, `[]`, `()` and `->` have no
-non-member candidates and record nothing). A fold-expression records the
+non-member candidates and record nothing). A dependent `co_await`
+(`DependentCoawaitExpr`) or `co_yield` (dependent `CoyieldExpr`) always
+records the definition-context lookup set for `operator co_await`
+regardless of the operand's type (WP-3805), since `await_transform` /
+`yield_value` may produce a class awaitable from a non-overloadable operand
+(`int`, `T*`, braced-init-list;
+`expr.await/dependent-coawait-nonoverloadable-{two-phase,ok}.cpp`). A fold-expression records the
 set of its operator the same way (`act_fold`, WP-2625; clang's
 `CXXFoldExpr` callee): the instantiation combines the elements, and
 rebuilds a fold over an unexpanded slice, with it (`fold_combine`),

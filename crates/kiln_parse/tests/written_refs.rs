@@ -4580,3 +4580,151 @@ fn member_operator_adl_sets_and_no_entry_forms() {
         assert_eq!(t.adl_set(ids[0]).is_some(), has_adl, "{label}: ADL set presence mismatch");
     }
 }
+
+const DEPENDENT_COAWAIT_NONOV_SRC: &str = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct Ready {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+namespace m { struct Aw {}; }
+namespace u_before {
+  struct UAw {};
+  Ready operator co_await(m::Aw) { return {}; }
+  Ready operator co_await(UAw) { return {}; }
+}
+namespace u_after {
+  struct AdlAw {};
+  Ready operator co_await(AdlAw) { return {}; }
+}
+template <class A> struct Task {
+  struct promise_type {
+    Task get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+    A await_transform(int) { return {}; }
+    A await_transform(int *) { return {}; }
+    A yield_value(int) { return {}; }
+  };
+};
+using namespace u_before;
+template <class A, class T> Task<A> dep_coawait_nonov(T *p) {
+  co_await 1;
+  co_await p;
+  co_yield 1;
+}
+using namespace u_after;
+void use(int *p) {
+  dep_coawait_nonov<m::Aw>(p);
+  dep_coawait_nonov<u_before::UAw>(p);
+  dep_coawait_nonov<u_after::AdlAw>(p);
+}
+";
+
+/// WP-3805: dependent `co_await` / `co_yield` with non-overloadable operands
+/// (`int`, `T*`) record definition-context lookup sets for `operator co_await`
+/// and definition-context `using namespace` directives (`SpecRef::udir`),
+/// ignoring `using namespace` directives added after the template.
+#[test]
+fn dependent_coawait_nonoverloadable_def_set_and_udir() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{RefLookup, RefRole, TokenLessRole};
+    let src = DEPENDENT_COAWAIT_NONOV_SRC;
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles cleanly");
+    let ast = &tu.ast;
+
+    // Every DependentCoawaitExpr and dependent CoyieldExpr records a
+    // definition-context `dependent_oper_candidates` set even for `int`/`T*`.
+    let mut dep_coawaits = 0usize;
+    let mut dep_coyields = 0usize;
+    for raw in 1..=ast.exprs.len() as u32 {
+        let e = kiln_ast::ExprId::new(raw);
+        let n = ast.exprs.get(e);
+        if n.kind() == ExprKind::DependentCoawaitExpr {
+            dep_coawaits += 1;
+            let cands = ast
+                .dependent_oper_candidates(e)
+                .expect("DependentCoawaitExpr must record dependent_oper_candidates");
+            assert_eq!(cands.len(), 2, "definition context has 2 operator co_await in u_before");
+        } else if n.kind() == ExprKind::CoyieldExpr && n.is_type_dependent() {
+            dep_coyields += 1;
+            let cands = ast
+                .dependent_oper_candidates(e)
+                .expect("dependent CoyieldExpr must record dependent_oper_candidates");
+            assert_eq!(cands.len(), 2, "definition context has 2 operator co_await in u_before");
+        }
+    }
+    assert_eq!(dep_coawaits, 2);
+    assert_eq!(dep_coyields, 1);
+
+    let line_of = |pat: &str| {
+        src.lines().position(|l| l.contains(pat)).unwrap_or_else(|| panic!("missing {pat}")) as u32
+            + 1
+    };
+    let l_coawait_int = line_of("co_await 1;");
+    let l_coawait_ptr = line_of("co_await p;");
+    let l_coyield_int = line_of("co_yield 1;");
+
+    // Check `SpecRef` rows on both `co_await 1` and `co_await p`.
+    let t = &ast.written_refs;
+    let coawait_entries: Vec<_> = t
+        .iter()
+        .filter(|&(_, r)| {
+            r.role == RefRole::Operator
+                && matches!(line_col(&sm, r.range.lo).0, l if l == l_coawait_int || l == l_coawait_ptr)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(coawait_entries.len(), 2, "two dependent co_await entries");
+    for id in coawait_entries {
+        let rows: Vec<_> = t.specs_of(id).map(|(_, r)| *r).collect();
+        assert_eq!(rows.len(), 3, "three specializations per co_await");
+        let unqual =
+            rows.iter().find(|r| r.how == RefLookup::Unqualified).expect("Unqualified row");
+        assert!(unqual.udir.is_some(), "Unqualified row via using namespace u_before needs udir");
+        let both = rows.iter().find(|r| r.how == RefLookup::Both).expect("Both row");
+        assert!(both.udir.is_some(), "Both row via using namespace u_before needs udir");
+        let adl = rows.iter().find(|r| r.how == RefLookup::Adl).expect("Adl row");
+        assert!(adl.udir.is_none(), "Adl row via u_after (after template) must not get udir");
+    }
+
+    // Token-less `OperatorCoAwait` for `co_yield 1` with `u_after::AdlAw` must
+    // also be pure ADL (no `udir` from `using namespace u_after` after template).
+    let coyield_tl: Vec<_> = ast
+        .token_less_selections()
+        .filter(|r| {
+            r.role == TokenLessRole::OperatorCoAwait
+                && r.entity.is_some()
+                && line_col(&sm, r.loc).0 == l_coyield_int
+        })
+        .collect();
+    assert_eq!(coyield_tl.len(), 3, "three token-less OperatorCoAwait rows for co_yield 1");
+    assert!(
+        coyield_tl.iter().any(|r| r.how == RefLookup::Adl && r.udir.is_none()),
+        "co_yield 1 with u_after::AdlAw must be pure Adl without udir: {coyield_tl:?}"
+    );
+    assert!(
+        coyield_tl.iter().any(|r| r.how == RefLookup::Unqualified && r.udir.is_some()),
+        "co_yield 1 with m::Aw must be Unqualified with udir: {coyield_tl:?}"
+    );
+    assert!(
+        coyield_tl.iter().any(|r| r.how == RefLookup::Both && r.udir.is_some()),
+        "co_yield 1 with u_before::UAw must be Both with udir: {coyield_tl:?}"
+    );
+}
