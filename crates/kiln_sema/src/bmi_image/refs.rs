@@ -62,6 +62,7 @@ const GROUP_BYTES: usize = 1 + 2 * 4;
 const KEY_BYTES: usize = 2 + 4 + 4 + 4 + 1 + 4 + 4;
 const KEY_ROW_BYTES: usize = 6 * 4 + 2;
 const TOKEN_LESS_BYTES: usize = 1 + 8 * 4 + 3;
+const FRIEND_HEAD_REF_BYTES: usize = 4 * 4;
 
 /// One entry: `lo, hi, entity, found, enclosing, qualifier, udir, adl`
 /// (declaration words, the qualifier an earlier entry's index,
@@ -142,6 +143,10 @@ pub(super) struct RefsRec {
     keys_left_out: [u32; 2],
     /// Token-less selections (spec/ast.md §18.15, WP-3706).
     token_less: Vec<TokenLessRec>,
+    /// Friend template-head written-reference ranges (`[friend_rec, head_idx,
+    /// start, len]`, sorted by `(friend_rec, head_idx)`; spec/ast.md §23.4,
+    /// §18.10.2; WP-3782).
+    friend_head_refs: Vec<[u32; 4]>,
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
@@ -352,7 +357,42 @@ impl Writer<'_, '_, '_> {
         }
         self.ref_keys(&map, &mut memo, &mut out);
         self.ref_token_less(&mut memo, &mut out)?;
+        self.ref_friend_heads(&map, &mut out)?;
         self.img.refs = Refs::Table(Box::new(out));
+        Ok(())
+    }
+
+    /// Friend template-head written-reference ranges (`[friend_rec, head_idx,
+    /// start, len]`, spec/ast.md §23.4, §18.10.2; WP-3782).
+    fn ref_friend_heads(&self, map: &[u32], out: &mut RefsRec) -> W<()> {
+        let ast = &self.s.ast;
+        if ast.written_refs.friend_head_refs_rows().is_empty() {
+            return Ok(());
+        }
+        let mut rows: Vec<[u32; 4]> = Vec::new();
+        for (&d, &rec) in &self.recs {
+            if ast.decls.get(d).kind() != kiln_ast::decl::DeclKind::Friend {
+                continue;
+            }
+            for (idx, h) in ast.friend_own_heads(d).into_iter().enumerate() {
+                let Some((start, len)) = ast.written_refs.friend_head_range(h) else { continue };
+                if len == 0 {
+                    continue;
+                }
+                let first = map.get(start as usize).copied().unwrap_or(NONE);
+                if first == NONE {
+                    continue;
+                }
+                for k in 0..len {
+                    if map.get((start + k) as usize).copied() != Some(first + k) {
+                        return Err("a friend head reference split across the preamble");
+                    }
+                }
+                rows.push([rec, idx as u32, first, len]);
+            }
+        }
+        rows.sort_unstable();
+        out.friend_head_refs = rows;
         Ok(())
     }
 
@@ -710,10 +750,23 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
     }
     encode_keys(&mut b, t);
     encode_token_less(&mut b, &t.token_less);
+    encode_friend_head_refs(&mut b, &t.friend_head_refs);
     // A recorded table is never empty (its six counts): the length
     // tells it from the table off.
     w.len(b.0.len());
     w.0.extend_from_slice(&b.0);
+}
+
+/// The section's friend template-head written-reference ranges
+/// (spec/ast.md §23.4, §18.10.2; WP-3782).
+fn encode_friend_head_refs(b: &mut Wr, rows: &[[u32; 4]]) {
+    b.len(rows.len());
+    for &[friend, idx, start, len] in rows {
+        b.u32(friend);
+        b.u32(idx);
+        b.u32(start);
+        b.u32(len);
+    }
 }
 
 /// The section's token-less selection rows (spec/ast.md §18.15).
@@ -865,6 +918,9 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
             how: r.u8()?,
             flags: r.u8()?,
         });
+    }
+    for _ in 0..r.count(FRIEND_HEAD_REF_BYTES)? {
+        t.friend_head_refs.push([r.u32()?, r.u32()?, r.u32()?, r.u32()?]);
     }
     if !r.0.is_empty() {
         return bad("trailing bytes in the written references");
@@ -1020,11 +1076,66 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_groups
         && ok_keys
         && ok_token_less
+        && friend_head_refs_ok(img, t, ne)
     {
         Ok(())
     } else {
         bad("bad written references")
     }
+}
+
+/// Friend template-head written-reference ranges: strictly ordered by
+/// `(friend, head_idx)`, pointing at `Payload::Friend` records that carry a
+/// template-head, with non-empty in-range slices (spec/ast.md §23.4, §18.10.2;
+/// WP-3782).
+fn friend_head_refs_ok(img: &Image, t: &RefsRec, ne: u32) -> bool {
+    t.friend_head_refs.windows(2).all(|w| (w[0][0], w[0][1]) < (w[1][0], w[1][1]))
+        && t.friend_head_refs.iter().all(|&[friend, head_idx, start, len]| {
+            let has_head = img.decls.get(friend as usize).is_some_and(|d| match &d.payload {
+                super::Payload::Friend { class_row: Some(cr), .. } => {
+                    head_idx == 0 && cr.head.is_some()
+                }
+                super::Payload::Friend { target, class_row: None, .. } => {
+                    head_idx == 0
+                        && *target != NONE
+                        && img.decls.get(*target as usize).is_some_and(|r| {
+                            matches!(r.payload, super::Payload::Template { kind: 0 | 1, .. })
+                        })
+                }
+                _ => false,
+            });
+            has_head && len > 0 && u64::from(start) + u64::from(len) <= u64::from(ne)
+        })
+}
+
+/// Validates that `pushed[start..start + len]` is a non-empty, strictly
+/// contiguous run of [`WrittenRefId`]s (`lo, lo + 1, ..., lo + len - 1`),
+/// returning `(lo, lo + len)`.
+fn contiguous_friend_head_range(pushed: &[WrittenRefId], start: u32, len: u32) -> Res<(u32, u32)> {
+    let s = start as usize;
+    let l = len as usize;
+    let Some(end) = s.checked_add(l) else {
+        return bad("friend head reference range overflow");
+    };
+    let Some(slice) = pushed.get(s..end) else {
+        return bad("friend head reference range out of bounds");
+    };
+    let Some(&first) = slice.first() else {
+        return bad("empty friend head reference range");
+    };
+    let lo = first.index() as u32;
+    for (k, &id) in slice.iter().enumerate() {
+        let Some(want) = lo.checked_add(k as u32) else {
+            return bad("friend head reference id overflow");
+        };
+        if id.index() as u32 != want {
+            return bad("non-contiguous friend head reference ids");
+        }
+    }
+    let Some(hi) = lo.checked_add(len) else {
+        return bad("friend head reference range overflow");
+    };
+    Ok((lo, hi))
 }
 
 /// Keys of known kinds and outcomes over records and argument lists
@@ -1237,6 +1348,14 @@ impl Sema<'_, '_> {
         self.image_groups(t, &dec);
         self.image_keys(img, tys, cx, t, &pushed, (&dec, &set));
         self.image_token_less(cx, t, &loc, (&dec, &set));
+        for &[friend_rec, head_idx, start, len] in &t.friend_head_refs {
+            if let Some(&fd) = cx.ids.get(friend_rec as usize)
+                && let Some(&head) = self.ast.friend_own_heads(fd).get(head_idx as usize)
+                && let Ok((lo, hi)) = contiguous_friend_head_range(&pushed, start, len)
+            {
+                self.ast.written_refs.record_friend_head_refs(head, lo, hi);
+            }
+        }
     }
 
     /// The unit's token-less selections (spec/ast.md §18.15).
@@ -1606,6 +1725,7 @@ mod tests {
             ],
             keys_left_out: [1, 3],
             token_less: Vec::new(),
+            friend_head_refs: Vec::new(),
         }));
         img
     }
@@ -1797,5 +1917,37 @@ mod tests {
             assert!(decode(&encode(&bad)).is_err(), "{what}");
             assert!(decode_with(&encode(&bad), false).is_ok(), "{what}");
         }
+    }
+
+    #[test]
+    fn friend_head_refs_contiguity_is_validated() {
+        let mut table = kiln_ast::written_refs::WrittenRefs::default();
+        table.set_on(true);
+        let dummy = || WrittenRef {
+            range: Span::new(Loc::INVALID, Loc::INVALID),
+            entity: None,
+            found: None,
+            enclosing: None,
+            qualifier: RefQualifier::NONE,
+            role: RefRole::Expr,
+            flags: 0,
+            how: RefLookup::Unqualified,
+        };
+        let ids: Vec<WrittenRefId> = (0..5).map(|_| table.push(dummy()).unwrap()).collect();
+
+        // Contiguous slice succeeds.
+        assert_eq!(contiguous_friend_head_range(&ids, 1, 3), Ok((1, 4)));
+        assert_eq!(contiguous_friend_head_range(&ids, 0, 1), Ok((0, 1)));
+
+        // Non-contiguous gap, reversed order, empty, and out-of-bounds slices fail.
+        let with_gap = vec![ids[0], ids[1], ids[3]];
+        assert!(contiguous_friend_head_range(&with_gap, 0, 3).is_err());
+        assert_eq!(contiguous_friend_head_range(&with_gap, 0, 2), Ok((0, 2)));
+
+        let reversed = vec![ids[2], ids[1]];
+        assert!(contiguous_friend_head_range(&reversed, 0, 2).is_err());
+
+        assert!(contiguous_friend_head_range(&ids, 0, 0).is_err());
+        assert!(contiguous_friend_head_range(&ids, 3, 5).is_err());
     }
 }

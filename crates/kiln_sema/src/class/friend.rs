@@ -1125,6 +1125,9 @@ impl Sema<'_, '_> {
                 }
                 row.heads = self.friend_heads_list(head.as_slice());
                 self.record_friend_form(fd, row, FriendDeclSpecLocs::NONE);
+            } else if let Some(info) = self.ast.template_info(t) {
+                let h = info.params;
+                self.record_friend_head_refs_for(&[h]);
             }
             return Some(fd);
         }
@@ -1206,7 +1209,7 @@ impl Sema<'_, '_> {
         if self.ast.templates.param_list(old).depth != depth {
             return true;
         }
-        self.check_template_heads_match(head, old)
+        self.check_template_heads_match_against(head, old, prev)
     }
 
     /// C++11 [class.friend]/3 allows a friend type declaration without a

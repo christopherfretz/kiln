@@ -4773,7 +4773,10 @@ names to be carried.
   the shared entries (`groups`, `group_decls`, §18.3.1, WP-3144); the
   substitution keys, their rows and their roots (one span per key and
   the slots) and the expanded nodes (§18.14.5, WP-3540, WP-3541): a key
-  is carried with its rows and its root, or not at all. Maps are
+  is carried with its rows and its root, or not at all; the token-less
+  selections (§18.15, WP-3706); and the friend template-head written-ref
+  ranges (`friend_head_refs`: sorted `(TemplateParamListId, start, len)`,
+  §23.4, WP-3782, PCH `FORMAT_VERSION` 208). Maps are
   written as their entries sorted by key, so the bytes do not depend on
   hashing.
   **Rebuilt** on read: the set index, the found-set index and the row
@@ -4815,7 +4818,11 @@ names to be carried.
   pattern nodes of its dependent entries and their found sets
   (§18.12.6), and, with keys on, the substitution keys with their rows
   and roots (§18.14.5): a key is carried with its rows and its root, or
-  not at all (left out and counted). The preamble's names (the
+  not at all (left out and counted), the token-less selections (§18.15),
+  and the friend template-head written-ref ranges (`friend_head_refs`:
+  sorted `[friend_rec, head_idx, start, len]` for carried `Friend`
+  declarations whose own heads have recorded refs, §23.4, WP-3782, BMI
+  `IMAGE_VERSION` 116). The preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
   preamble (spec/modules.md §11.11 "Imports and re-exports") and
@@ -4889,7 +4896,7 @@ the length and skips the section. Measured in §18.10.6.
 `crates/kiln_ast/src/written_refs_carry.rs` (off writes one byte and a
 reader that does not record skips the section; an empty section read
 with recording on is a prefix gap; a qualifier after its entry is
-rejected), `crates/kiln_sema/src/snap.rs` (the table off adds one byte
+rejected; `friend_head_refs_round_trip_and_validate` for WP-3782), `crates/kiln_sema/src/snap.rs` (the table off adds one byte
 after the AST's own encoding, on leaves that encoding unchanged),
 `crates/kiln_sema/src/bmi_image/refs.rs` (the section round trips; off
 it is one empty word after the image without it; skipped undecoded;
@@ -7908,11 +7915,19 @@ grants no friendship — matching the existing policy for ill-formed
 `declare_member_friend_fn`).
 
 A friend an instantiation declares in a class that is not itself a
-pattern has a row only while it is still matched per specialization
-(`DEPENDENT`, below): a fully instantiated friend's target is
-`FriendTarget::Decl` of the exact entity (`h<int>` for `friend void
-h<>(T);` in `S<int>`). Such a row is a copy of the pattern's with the
-substituted qualifier.
+pattern has a row while it is still matched per specialization
+(`DEPENDENT`, below) or when it is an instantiated qualified or
+enclosing-member friend class template (`FriendFormKind::Class`, whose
+row carries its substituted qualifier and substituted `heads` whether
+valid or `INVALID`, stored regardless of whether `written_refs` is
+enabled — adding one 40-byte `FriendForm` row, one 4-byte
+`friend_form_decls` entry, one `ColdMap<DeclId, u32>` entry, and one
+4-byte `heads` list word over the substituted `TemplateParamList`
+already built by `check_friend_class_head`; WP-3782): a fully
+instantiated function friend's target is `FriendTarget::Decl` of the
+exact entity (`h<int>` for `friend void h<>(T);` in `S<int>`). Such a
+row is a copy of the pattern's with the substituted qualifier (and
+substituted heads for a class template friend).
 
 ### 23.2 The row
 
@@ -7996,6 +8011,47 @@ specialization's keeps its found set.
 `DeclArena::friend_forms()` lists `(Friend, row)` pairs in declaration
 order.
 
+#### 23.4.1 Head reach (`decl_written_exprs` and `Ast::friend_head_refs`, WP-3782)
+
+Every written expression and written reference in a friend class
+template's own template-heads is reachable directly from the `Friend`
+declaration without consulting location spans:
+
+- **Own heads (`Ast::friend_own_heads(fd)`).** Outermost head first:
+  `FriendForm::heads` when the friend's row has any (qualified,
+  enclosing-member, and `[temp.friend]/5` class template friends, both
+  pattern and instantiation), else `[info.params]` when `fd`'s target is
+  `FriendTarget::Decl(t)` for a friend-declared `ClassTemplate` or
+  `FunctionTemplate` (`pattern.misc().friend() != FriendKind::None`,
+  covering unqualified namespace-scope friend templates and imported
+  declaration-image friends).
+- **Written expressions (`Ast::decl_written_exprs(fd, out)`).** For a
+  `Friend` declaration, walks every head in `friend_own_heads(fd)`
+  outermost first — per parameter: its type-constraint
+  (`TemplateParmInfo::constraint`), nested template template parameter
+  head (`TemplateParmInfo::params`, recursively), non-type parameter
+  type (`TypeContext::written_exprs`), and own written default argument
+  (`TemplateTables::defaults`, covering type, non-type, and
+  qualified/dependent template template default arguments), then the
+  head's requires-clause (`TemplateParamList::requires`) — followed by
+  the friend's target type or `FriendForm` qualifier, template
+  arguments, and trailing requires-clause.
+- **Written references (`Ast::friend_head_refs(fd)`).** Returns a
+  `FriendHeadRefs<'_>` with one `FriendHeadRefSlice<'_>` per
+  `TemplateParamListId` in `friend_own_heads(fd)`, outermost head first
+  (`heads()`, `head_count()`, `head(i)`, `iter()`, `len()`, `is_empty()`).
+  Each `FriendHeadRefSlice<'_>` exposes `head()`, `range()` (half-open
+  index range into `Ast::written_refs`), `refs()` (`&[WrittenRef]`),
+  `iter()` (`(WrittenRefId, &WrittenRef)` in recording order), `len()`,
+  and `is_empty()`. Ranges are recorded from the parser's open
+  `HeadBuild` span (`act_on_template_params_start`..`act_template_head`)
+  into `WrittenRefs::friend_head_refs` (0 bytes when `written_refs` is
+  off) and aliased onto substituted friend heads during instantiation —
+  never computed from source locations — so shared macro invocations
+  (multiple friends from one expansion) and heads interrupted by
+  `#include` attribute every name strictly to its owning friend and
+  head while preserving spelling locations.
+
 Sema matches friends from the row (spec/sema-class.md §2.4): a
 specialization's name, arguments, found templates and location; a
 special member's kind, head and qualifier; a [temp.friend]/5 friend's
@@ -8010,12 +8066,25 @@ state beside it: the substitution levels and caches of
 
 A snapshot (PCH) carries the rows, the row map, and
 `ColdDeclData::friend_spec_locs` with the `Ast` (`Snap`), in order
-(`pch_snapshot` `FORMAT_VERSION` 196). A module declaration image
-(`IMAGE_VERSION` 108) carries `specs` and `spec_locs` on `Payload::Friend` for
-unqualified function/template friends with specifiers (reconstructing their
-`FriendForm` row on import), falls back to source replay for dependent or
-qualified/template-id friends with specifiers (preserving their full row), and
+(`pch_snapshot` `FORMAT_VERSION` 196), and carries
+`WrittenRefs::friend_head_refs` in `WrittenRefsSection`
+(`FORMAT_VERSION` 208, §18.10.1, WP-3782). A module declaration image
+(`IMAGE_VERSION` 108; `IMAGE_VERSION` 116 for `Payload::Friend`'s
+`class_row` carrying `FriendFormKind::Class` rows with their own
+template-head and `K_HEAD` requires-clause, plus
+`RefsRec::friend_head_refs`, §18.10.2, WP-3782) carries `specs` and
+`spec_locs` on `Payload::Friend` for unqualified function/template
+friends with specifiers (reconstructing their `FriendForm` row on
+import), carries `FriendFormKind::Class` rows and their own
+template-head (and `friend_head_refs` when `written_refs` is on) for
+non-dependent qualified and enclosing-member friend class templates as
+well as image-carried unqualified friend class templates (staying a
+declaration image whether `written_refs` is on or off), falls back to
+source replay for dependent (`[temp.friend]/5` / `MemberFriend`) or
+qualified/template-id friends with specifiers (preserving their full row
+and head refs), and
 still answers `NotCarried` for image-carried friends without specifiers
+or `FriendFormKind::Class` metadata
 (`bmi_image/friend.rs`, phase 2 of the design: row WP-3230).
 
 ### 23.6 The dump
@@ -8043,12 +8112,25 @@ instantiated target `h<int>`; the written-reference agreement;
 `friend_decl_specifiers_all_kinds` for WP-3732;
 `enclosing_member_friend_class_template_row` and
 `ill_formed_friend_class_template_row` for WP-3733/WP-3737;
-`member_friend_class_template_rows` for WP-3744) and
+`member_friend_class_template_rows` for WP-3744),
+`crates/kiln_parse/tests/friend_head_reach.rs` (macro A/B attribution,
+`#include` inside a head, every covered head part, nested heads per-head
+split, `O<T>::S<W>` / `O<int>::S<char>` pattern & instantiation with and
+without `-DB`, qualified & unqualified in class template pattern &
+instantiation, failed head substitution keeping the pattern head;
+WP-3782),
+`tests/conformance/temp.friend/unqualified-enclosing-member-friend-requires-lookup-{mismatch,valid}.cpp`,
+`tests/conformance/temp.friend/enclosing-member-friend-requires-{lexical-param-mismatch,outer-param-valid,concrete-arg-valid}.cpp`
+(WP-3782), and
 `crates/kiln_driver/tests/friend_forms_carry.rs` (the dump option's
 golden, a snapshot round trip in order, `NotCarried` through a module
 image, `specifier_rows_survive_a_snapshot`,
-`specifier_rows_survive_module_image`, and
-`dependent_specifier_row_survives_module_import` for WP-3732). A head's default argument cannot tell two rows apart in valid
+`specifier_rows_survive_module_image`,
+`dependent_specifier_row_survives_module_import` for WP-3732, and
+`friend_head_reach_survives_pch_snapshot`,
+`friend_head_reach_survives_module_image`,
+`qualified_class_friend_survives_module_image`, and
+`friend_head_reach_survives_module_replay` for WP-3782). A head's default argument cannot tell two rows apart in valid
 code: a friend class template declaration has none, and a friend
 function template declaration with one must be a definition
 ([temp.param]/12), which a qualified friend never is ([class.friend]/6).

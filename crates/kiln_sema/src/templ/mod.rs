@@ -82,6 +82,10 @@ pub(crate) struct HeadBuild {
     /// [`Sema::module_check_head_exposure`] checks the declaration that
     /// takes it ([basic.link]/14; WP-1855).
     uses: Option<(DeclId, Loc)>,
+    /// Half-open range of `Ast::written_refs` entries parsed while this head
+    /// was open (`(start, end)` at `act_on_template_params_start` ..
+    /// `act_template_head`; spec/ast.md §23.4; WP-3782).
+    refs: (u32, u32),
 }
 
 /// What a class of an out-of-line declaration's qualifier expects of
@@ -211,6 +215,7 @@ impl HeadBuild {
             taken: false,
             invented: false,
             uses: None,
+            refs: (0, 0),
         }
     }
 }
@@ -720,6 +725,7 @@ impl Sema<'_, '_> {
         if self.in_local_scope() {
             self.error(DiagId::sema_template_outside_namespace_or_class, template_loc);
         }
+        let ref_start = self.ast.written_refs.len() as u32;
         self.templ.heads.push(HeadBuild {
             template_loc,
             l_angle,
@@ -729,6 +735,7 @@ impl Sema<'_, '_> {
             taken: false,
             invented: false,
             uses: None,
+            refs: (ref_start, ref_start),
         });
         self.scopes.push(Scope::new(ScopeKind::TemplateParams, None));
         self.ast.templates.dependent_depth += 1;
@@ -752,6 +759,7 @@ impl Sema<'_, '_> {
             taken: true,
             invented: false,
             uses: None,
+            refs: (0, 0),
         });
         let f = self.func.as_ref().map(|f| f.decl);
         self.templ.expansions_open.push((f, self.ast.templates.dependent_depth));
@@ -1031,6 +1039,7 @@ impl Sema<'_, '_> {
     /// (`template<class> class TT`): its parameters are one level deeper.
     pub fn act_on_template_template_params_start(&mut self, template_loc: Loc, l_angle: Loc) {
         let depth = self.template_depth();
+        let ref_start = self.ast.written_refs.len() as u32;
         self.templ.heads.push(HeadBuild {
             template_loc,
             l_angle,
@@ -1040,6 +1049,7 @@ impl Sema<'_, '_> {
             taken: true,
             invented: false,
             uses: None,
+            refs: (ref_start, ref_start),
         });
         self.scopes.push(Scope::new(ScopeKind::TemplateParams, None));
         self.ast.templates.dependent_depth += 1;
@@ -1256,8 +1266,10 @@ impl Sema<'_, '_> {
             &h.params,
             requires,
         );
+        let ref_end = self.ast.written_refs.len() as u32;
         if let Some(h) = self.templ.heads.last_mut() {
             h.list = Some(l);
+            h.refs.1 = ref_end;
         }
         l
     }
@@ -1564,6 +1576,21 @@ impl Sema<'_, '_> {
         }
         open.reverse();
         open
+    }
+
+    /// Records the written-reference ranges of the friend's own template-heads
+    /// from the currently open [`HeadBuild`] frames (spec/ast.md §23.4, §18;
+    /// WP-3782). No-op when written-reference recording is off.
+    pub(crate) fn record_friend_head_refs_for(&mut self, heads: &[TemplateParamListId]) {
+        if !self.records_written_refs() || heads.is_empty() {
+            return;
+        }
+        for &list in heads {
+            if let Some(h) = self.templ.heads.iter().rev().find(|h| h.list == Some(list)) {
+                let (lo, hi) = h.refs;
+                self.ast.written_refs.record_friend_head_refs(list, lo, hi);
+            }
+        }
     }
 
     /// The parameter list of an untaken invented head innermost around
@@ -2105,6 +2132,7 @@ impl Sema<'_, '_> {
             taken: true,
             invented: false,
             uses: None,
+            refs: (0, 0),
         });
         let mut s = Scope::new(ScopeKind::TemplateParams, None);
         for p in params {
@@ -2179,6 +2207,7 @@ impl Sema<'_, '_> {
                 taken: false,
                 invented: true,
                 uses: None,
+                refs: (0, 0),
             });
             self.ast.templates.dependent_depth += 1;
             self.templ.invented = 0;

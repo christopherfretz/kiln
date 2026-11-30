@@ -16,7 +16,7 @@ use std::num::NonZeroU32;
 use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
-use crate::ids::{ArgListId, DeclId, ExprId, QualType, RawId, StmtId};
+use crate::ids::{ArgListId, DeclId, ExprId, QualType, RawId, StmtId, TemplateParamListId};
 use crate::mem::MemRow;
 use crate::types::TypeNames;
 
@@ -37,7 +37,7 @@ impl WrittenRefId {
         (self.0.get() - 1) as usize
     }
 
-    fn from_index(i: usize) -> Self {
+    pub(crate) fn from_index(i: usize) -> Self {
         // Below the qualifier's global bit (`RefQualifier`).
         let n = u32::try_from(i + 1)
             .ok()
@@ -420,7 +420,7 @@ impl FoundSetId {
         (self.0.get() - 1) as usize
     }
 
-    fn from_index(i: usize) -> Self {
+    pub(crate) fn from_index(i: usize) -> Self {
         let n = u32::try_from(i + 1).expect("found sets exhausted");
         FoundSetId(NonZeroU32::new(n).expect("index + 1 is never 0"))
     }
@@ -867,6 +867,11 @@ pub struct WrittenRefs {
     /// index order, for O(1) `replace_token_less_cause` without scanning dead
     /// or unrelated rows. Rebuilt on restore.
     token_less_by_cause: FxHashMap<TokenLessCause, CauseIndices>,
+    /// Contiguous ranges of `entries` belonging to friend template-heads
+    /// (`(head, start, len)`, sorted by `TemplateParamListId`; spec/ast.md
+    /// §23.4, §18; WP-3782). Empty (0 bytes) when recording is off or no
+    /// friend template-head was recorded.
+    friend_head_refs: Vec<(TemplateParamListId, u32, u32)>,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -1029,7 +1034,7 @@ impl SpecRefId {
         (self.0.get() - 1) as usize
     }
 
-    fn from_index(i: usize) -> Self {
+    pub(crate) fn from_index(i: usize) -> Self {
         let n = u32::try_from(i + 1).expect("per-specialization table exhausted");
         SpecRefId(NonZeroU32::new(n).expect("index + 1 is never 0"))
     }
@@ -1097,7 +1102,7 @@ impl SubstKeyId {
         (self.0.get() - 1) as usize
     }
 
-    fn from_index(i: usize) -> Self {
+    pub(crate) fn from_index(i: usize) -> Self {
         let n = u32::try_from(i + 1).expect("substitution key table exhausted");
         SubstKeyId(NonZeroU32::new(n).expect("index + 1 is never 0"))
     }
@@ -1444,6 +1449,62 @@ impl WrittenRefs {
     /// The entry `id`.
     pub fn get(&self, id: WrittenRefId) -> &WrittenRef {
         &self.entries[id.index()]
+    }
+
+    /// The contiguous slice of entries in `range`, clamped to the table.
+    pub fn slice(&self, range: std::ops::Range<usize>) -> &[WrittenRef] {
+        let hi = range.end.min(self.entries.len());
+        let lo = range.start.min(hi);
+        &self.entries[lo..hi]
+    }
+
+    /// Records the half-open range `start..end` of `entries` belonging to
+    /// friend template-head `head` (spec/ast.md §23.4, §18; WP-3782).
+    /// No-op when recording is off.
+    pub fn record_friend_head_refs(&mut self, head: TemplateParamListId, start: u32, end: u32) {
+        if !self.on {
+            return;
+        }
+        let hi = (end as usize).min(self.entries.len()) as u32;
+        let lo = start.min(hi);
+        let len = hi - lo;
+        let at = match self.friend_head_refs.last() {
+            Some(&(h, _, _)) if h < head => self.friend_head_refs.len(),
+            _ => self.friend_head_refs.partition_point(|&(h, _, _)| h < head),
+        };
+        if let Some(slot) = self.friend_head_refs.get_mut(at)
+            && slot.0 == head
+        {
+            *slot = (head, lo, len);
+        } else {
+            self.friend_head_refs.insert(at, (head, lo, len));
+        }
+    }
+
+    /// Associates instantiated friend template-head `to` with the same
+    /// written-reference range as pattern head `from` (spec/ast.md §23.4;
+    /// WP-3782). No-op when recording is off or `from` has no range.
+    pub fn alias_friend_head_refs(&mut self, from: TemplateParamListId, to: TemplateParamListId) {
+        if !self.on || from == to {
+            return;
+        }
+        if let Some((start, len)) = self.friend_head_range(from) {
+            self.record_friend_head_refs(to, start, start + len);
+        }
+    }
+
+    /// The `(start, len)` range in `entries` recorded for friend template-head
+    /// `head`, if any (spec/ast.md §23.4; WP-3782).
+    pub fn friend_head_range(&self, head: TemplateParamListId) -> Option<(u32, u32)> {
+        let at = self.friend_head_refs.binary_search_by_key(&head, |&(h, _, _)| h).ok()?;
+        let (_, start, len) = self.friend_head_refs[at];
+        Some((start, len))
+    }
+
+    /// All recorded friend template-head ranges, sorted by
+    /// `TemplateParamListId`.
+    pub fn friend_head_refs_rows(&self) -> &[(TemplateParamListId, u32, u32)] {
+        &self.friend_head_refs
     }
 
     /// Every entry with its id, in recording order.
@@ -2665,6 +2726,11 @@ impl WrittenRefs {
             let end = self.groups.iter().map(|g| (g.start + g.len) as usize).max().unwrap_or(0);
             self.group_decls.truncate(end);
         }
+        if !self.friend_head_refs.is_empty() {
+            self.friend_head_refs.retain(|&(_, start, len)| {
+                start <= m.entries && start.saturating_add(len) <= m.entries
+            });
+        }
     }
 
     /// Declaration `d`, whose names were parsed after `m`, claims them:
@@ -2786,6 +2852,7 @@ impl WrittenRefs {
         let (tl_live, tl_reserved) = self.token_less_mem();
         let grow = size_of::<DeclGroupRec>() as u64;
         let gdecl = size_of::<DeclId>() as u64;
+        let fhr = size_of::<(TemplateParamListId, u32, u32)>() as u64;
         Some(MemRow::new(
             "written_refs",
             self.entries.len() as u64,
@@ -2799,7 +2866,8 @@ impl WrittenRefs {
                 + found_live
                 + tl_live
                 + self.groups.len() as u64 * grow
-                + self.group_decls.len() as u64 * gdecl,
+                + self.group_decls.len() as u64 * gdecl
+                + self.friend_head_refs.len() as u64 * fhr,
             self.entries.capacity() as u64 * sz
                 + self.pending.capacity() as u64 * pend
                 + self.designators.capacity() as u64 * desig
@@ -2810,7 +2878,8 @@ impl WrittenRefs {
                 + found_reserved
                 + tl_reserved
                 + self.groups.capacity() as u64 * grow
-                + self.group_decls.capacity() as u64 * gdecl,
+                + self.group_decls.capacity() as u64 * gdecl
+                + self.friend_head_refs.capacity() as u64 * fhr,
         ))
     }
 

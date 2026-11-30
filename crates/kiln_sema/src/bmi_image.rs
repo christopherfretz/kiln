@@ -104,7 +104,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 115;
+pub(crate) const IMAGE_VERSION: u32 = 116;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -674,13 +674,15 @@ enum Payload {
     /// (`target` [`NONE`]) with the class record its elaborated
     /// specifier declared, `owned`, or [`NONE`]; `specs` and `spec_locs`
     /// carry `FriendForm::specs` (`constexpr`/`consteval`/`inline`) and their
-    /// token locations when non-empty (WP-3732).
+    /// token locations when non-empty (WP-3732); `class_row` carries a
+    /// `FriendFormKind::Class` row and its own template-head (WP-3782).
     Friend {
         target: u32,
         ty: Option<QRef>,
         owned: u32,
         specs: u8,
         spec_locs: [u32; 3],
+        class_row: Option<Box<FriendClassRec>>,
     },
     /// A dependent using-declarator in a class template (WP-1345,
     /// [`depusing`]): `typename` written, and the qualifier.
@@ -704,6 +706,34 @@ enum Payload {
     Asm {
         string: u32,
     },
+}
+
+/// The written `FriendFormKind::Class` metadata carried on a `Payload::Friend`
+/// record for a qualified or enclosing-member friend class template
+/// (spec/ast.md §23.1, §23.5; WP-3782).
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct FriendClassRec {
+    /// Location of the befriended template's name (`FriendForm::name_loc`).
+    name_loc: u32,
+    /// Optional nested-name-specifier (`FriendForm::qualifier`), empty when
+    /// unqualified (enclosing-member friend).
+    qual: Vec<NnsRec>,
+    /// Location where `qual` begins, or [`NONE`] when unqualified.
+    qual_loc: u32,
+    /// The friend's own template-head (`FriendForm::heads`), when present.
+    head: Option<FriendHeadRec>,
+}
+
+/// A friend class template's own template-head (`TemplateParamList`) carried
+/// on [`FriendClassRec`] (its requires-clause, if any, is carried by
+/// `Constraints` with `K_HEAD`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct FriendHeadRec {
+    tloc: u32,
+    langle: u32,
+    rangle: u32,
+    depth: u16,
+    params: Vec<u32>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -1404,7 +1434,7 @@ fn encode_decl(w: &mut Wr, d: &DeclRec) {
         | Payload::UsingDir { ns: x }
         | Payload::NsAlias { target: x }
         | Payload::UsingEnum { e: x } => w.u32(*x),
-        Payload::Friend { target, ty, owned, specs, spec_locs } => {
+        Payload::Friend { target, ty, owned, specs, spec_locs, class_row } => {
             w.u32(*target);
             match ty {
                 None => w.u8(0),
@@ -1418,6 +1448,34 @@ fn encode_decl(w: &mut Wr, d: &DeclRec) {
             if *specs != 0 {
                 for &l in spec_locs {
                     w.u32(l);
+                }
+            }
+            match class_row {
+                None => w.u8(0),
+                Some(cr) => {
+                    w.u8(1);
+                    w.u32(cr.name_loc);
+                    if cr.qual.is_empty() {
+                        w.u8(0);
+                    } else {
+                        w.u8(1);
+                        w.steps(&cr.qual);
+                        w.u32(cr.qual_loc);
+                    }
+                    match &cr.head {
+                        None => w.u8(0),
+                        Some(h) => {
+                            w.u8(1);
+                            w.u32(h.tloc);
+                            w.u32(h.langle);
+                            w.u32(h.rangle);
+                            w.u16(h.depth);
+                            w.len(h.params.len());
+                            for &p in &h.params {
+                                w.u32(p);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2016,7 +2074,36 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
             let owned_tag = r.u32()?;
             let specs = r.u8()?;
             let spec_locs = if specs == 0 { [NONE; 3] } else { [r.u32()?, r.u32()?, r.u32()?] };
-            Payload::Friend { target, ty, owned: owned_tag, specs, spec_locs }
+            let class_row = match r.u8()? {
+                0 => None,
+                1 => {
+                    let name_loc = r.u32()?;
+                    let (qual, qual_loc) = match r.u8()? {
+                        0 => (Vec::new(), NONE),
+                        1 => (r.steps()?, r.u32()?),
+                        _ => return bad("bad flag byte"),
+                    };
+                    let head = match r.u8()? {
+                        0 => None,
+                        1 => {
+                            let tloc = r.u32()?;
+                            let langle = r.u32()?;
+                            let rangle = r.u32()?;
+                            let depth = r.u16()?;
+                            let n = r.count(4)?;
+                            let mut params = Vec::with_capacity(n);
+                            for _ in 0..n {
+                                params.push(r.u32()?);
+                            }
+                            Some(FriendHeadRec { tloc, langle, rangle, depth, params })
+                        }
+                        _ => return bad("bad flag byte"),
+                    };
+                    Some(Box::new(FriendClassRec { name_loc, qual, qual_loc, head }))
+                }
+                _ => return bad("bad flag byte"),
+            };
+            Payload::Friend { target, ty, owned: owned_tag, specs, spec_locs, class_row }
         }
         _ => return bad("unknown declaration kind"),
     };
@@ -2102,7 +2189,18 @@ fn decl_refs(d: &DeclRec) -> Vec<QRef> {
             })
             .collect(),
         Payload::Ttp { default, .. } => default.iter().copied().collect(),
-        Payload::Friend { ty, .. } | Payload::Binding { ty, .. } => ty.iter().copied().collect(),
+        Payload::Friend { ty, class_row, .. } => {
+            let mut v: Vec<QRef> = ty.iter().copied().collect();
+            if let Some(cr) = class_row {
+                for st in &cr.qual {
+                    if let NnsRec::Ty(q, _) = st {
+                        v.push(*q);
+                    }
+                }
+            }
+            v
+        }
+        Payload::Binding { ty, .. } => ty.iter().copied().collect(),
         Payload::Spec { args, .. } => args.iter().map(|a| a.q()).collect(),
         Payload::Record { def: Some(d), .. } => d.bases.iter().map(|b| b.ty).collect(),
         Payload::Function { ty, params, inits, .. } => std::iter::once(*ty)
@@ -3575,7 +3673,9 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
                     return bad("bad using-enum-declaration");
                 }
             }
-            Payload::Friend { .. } => friend::validate_friend(img, i, d)?,
+            Payload::Friend { .. } => {
+                friend::validate_friend(img, i, d, &pats, &cowners, &mut claimed)?;
+            }
             Payload::DepUsing { .. } => {
                 if d.prev != NONE || !depusing::dep_using_ok(img, d) {
                     return bad("bad dependent using-declaration");
@@ -6028,7 +6128,15 @@ impl Sema<'_, '_> {
                     Payload::Template { tloc, using, langle, rangle, .. } => {
                         offs.extend([*tloc, *using, *langle, *rangle]);
                     }
-                    Payload::Friend { spec_locs, .. } => offs.extend(*spec_locs),
+                    Payload::Friend { spec_locs, class_row, .. } => {
+                        offs.extend(*spec_locs);
+                        if let Some(cr) = class_row {
+                            offs.extend([cr.name_loc, cr.qual_loc]);
+                            if let Some(h) = &cr.head {
+                                offs.extend([h.tloc, h.langle, h.rangle]);
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -6449,7 +6557,7 @@ impl Sema<'_, '_> {
                     asms.push((d, *string));
                     d
                 }
-                Payload::Friend { target, ty, owned, specs, spec_locs } => {
+                Payload::Friend { target, ty, owned, specs, spec_locs, class_row } => {
                     let t = match ty {
                         None => FriendTarget::Decl(ids[*target as usize]),
                         Some(q) => FriendTarget::Type {
@@ -6458,7 +6566,34 @@ impl Sema<'_, '_> {
                         },
                     };
                     let fd = self.builder().friend(ctx, h.loc, t);
-                    if *specs != 0 {
+                    if let Some(cr) = class_row {
+                        let decl_target = ids[*target as usize];
+                        let name = self.ast.decls.get(decl_target).name();
+                        let mut row = kiln_ast::friend_form::FriendForm::new(
+                            kiln_ast::friend_form::FriendFormKind::Class,
+                            name,
+                            lo(self, cr.name_loc),
+                        );
+                        if !cr.qual.is_empty() {
+                            row.qualifier = self.image_nns(img, &cr.qual, &ids, &mut |s, q| {
+                                s.image_ty(img, &mut tys, &ids, q)
+                            });
+                            row.qualifier_loc = lo(self, cr.qual_loc);
+                            if matches!(cr.qual.first(), Some(NnsRec::Global)) {
+                                row.flags |= kiln_ast::friend_form::FriendFormFlags::GLOBAL;
+                            }
+                        }
+                        if let Some(fh) = &cr.head {
+                            let ps: Vec<DeclId> =
+                                fh.params.iter().map(|&p| ids[p as usize]).collect();
+                            let (tl, ll, rl) =
+                                (lo(self, fh.tloc), lo(self, fh.langle), lo(self, fh.rangle));
+                            let list =
+                                self.builder().template_param_list(tl, ll, rl, fh.depth, &ps, None);
+                            row.heads = self.ast.lists.push(&[list]);
+                        }
+                        let _ = self.ast.decls.set_friend_form(fd, row);
+                    } else if *specs != 0 {
                         let decl_target = ids[*target as usize];
                         let name = self.ast.decls.get(decl_target).name();
                         let mut row = kiln_ast::friend_form::FriendForm::new(

@@ -35,7 +35,7 @@ use super::{
     WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
-use crate::ids::{DeclId, ExprId};
+use crate::ids::{DeclId, ExprId, TemplateParamListId};
 
 /// The snapshot form of a recorded table: its state fields, each map as
 /// its entries sorted by key (so the bytes do not depend on hashing).
@@ -68,6 +68,9 @@ pub struct WrittenRefsSection {
     expanded_nodes: Vec<PatternNode>,
     /// Token-less selections (§18.15, WP-3706), live rows only.
     token_less: Vec<TokenLessSelection>,
+    /// Friend template-head written-reference ranges (`(head, start, len)`,
+    /// sorted by `TemplateParamListId`; §23.4, WP-3782).
+    friend_head_refs: Vec<(TemplateParamListId, u32, u32)>,
 }
 
 /// The schema hash of the section's payload, which `Sema`'s snapshot root
@@ -129,6 +132,7 @@ impl WrittenRefs {
                 v
             },
             token_less: self.token_less_selections().copied().collect(),
+            friend_head_refs: self.friend_head_refs.clone(),
         }
     }
 
@@ -275,6 +279,13 @@ impl WrittenRefs {
         let spec_seen = Self::validate_specs(&s.specs)?;
         let (token_less_seen, token_less_pattern, token_less_by_cause) =
             Self::validate_token_less(&s.token_less, set_ok)?;
+        let fhr_ok = s.friend_head_refs.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.friend_head_refs
+                .iter()
+                .all(|&(_, start, len)| (start as usize).saturating_add(len as usize) <= n);
+        if !fhr_ok {
+            return Err("a friend head reference range out of order or out of range");
+        }
         Ok(WrittenRefs {
             on,
             no_nodes: false,
@@ -306,6 +317,7 @@ impl WrittenRefs {
             token_less_seen,
             token_less_pattern,
             token_less_by_cause,
+            friend_head_refs: s.friend_head_refs,
             ..WrittenRefs::default()
         })
     }
@@ -1107,5 +1119,64 @@ mod tests {
         let mut back = new_ast();
         let mut rd = Reader::new(&bytes);
         assert!(back.get_written_refs(&mut rd, (true, false), 0).is_err());
+    }
+
+    #[test]
+    fn friend_head_refs_round_trip_and_validate() {
+        let mut ast = new_ast();
+        let h1 = ast.builder().template_param_list(
+            Loc::from_raw(1),
+            Loc::from_raw(2),
+            Loc::from_raw(3),
+            0,
+            &[],
+            None,
+        );
+        let h2 = ast.builder().template_param_list(
+            Loc::from_raw(4),
+            Loc::from_raw(5),
+            Loc::from_raw(6),
+            0,
+            &[],
+            None,
+        );
+        ast.written_refs.set_on(true);
+        let _ = ast.written_refs.push(entry(RefQualifier::NONE));
+        let _ = ast.written_refs.push(entry(RefQualifier::NONE));
+        ast.written_refs.record_friend_head_refs(h1, 0, 1);
+        ast.written_refs.record_friend_head_refs(h2, 1, 2);
+        let bytes = put(&ast);
+
+        let mut back = new_ast();
+        let _ = back.builder().template_param_list(
+            Loc::from_raw(1),
+            Loc::from_raw(2),
+            Loc::from_raw(3),
+            0,
+            &[],
+            None,
+        );
+        let _ = back.builder().template_param_list(
+            Loc::from_raw(4),
+            Loc::from_raw(5),
+            Loc::from_raw(6),
+            0,
+            &[],
+            None,
+        );
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        assert_eq!(back.written_refs.friend_head_range(h1), Some((0, 1)));
+        assert_eq!(back.written_refs.friend_head_range(h2), Some((1, 1)));
+
+        // Out-of-order friend_head_refs rejected.
+        let mut bad = ast.written_refs.section();
+        bad.friend_head_refs.swap(0, 1);
+        assert!(WrittenRefs::from_section(bad, true).is_err());
+
+        // Out-of-range slice rejected.
+        let mut oob = ast.written_refs.section();
+        oob.friend_head_refs[1] = (h2, 1, 5);
+        assert!(WrittenRefs::from_section(oob, true).is_err());
     }
 }
