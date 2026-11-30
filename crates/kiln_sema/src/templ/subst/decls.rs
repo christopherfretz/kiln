@@ -2692,7 +2692,10 @@ impl Substituter<'_, '_, '_> {
     /// Template parameter list `list` of a friend class template
     /// substituted with its type-constraints and requires-clause
     /// ([`Self::param_list`] keeps those unsubstituted).
-    fn friend_head(&mut self, list: TemplateParamListId) -> SubstResult<TemplateParamListId> {
+    pub(crate) fn friend_head(
+        &mut self,
+        list: TemplateParamListId,
+    ) -> SubstResult<TemplateParamListId> {
         let sub = self.param_list(list)?;
         let l = *self.sema.ast.templates.param_list(sub);
         let old = self.sema.ast.templates.param_list(list).params;

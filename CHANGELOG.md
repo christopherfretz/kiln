@@ -1684,13 +1684,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   path is unchanged (`cargo xtask pgo-profile`, README.md "For
   packagers").
 
-### Fixed
+### Fixed (WP-3795)
 
 - Non-manifest Oven evaluations (`Oven::try_fold`, `Oven::fold_rvalue`) now
   preserve manifestly constant-evaluated semantics inside every manifest
   context they reach and restore the ambient flag on exit (`spec/oven.md`
   "Manifestly constant-evaluated context", `docs/design/expr-eval.md` package
-  A, WP-3795, requested by a tooling client):
+  A, requested by a tooling client):
   - `Op::IsConstEval` aux 4/8 around re-run block-scope `constexpr` locals
     (references, C++26 structured bindings, classes with `mutable` members or
     virtual table pointers, member pointers, vectors, complex numbers, wide
@@ -1714,6 +1714,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     (`tests/conformance/meta.const.eval/eval-mode-shapes-run.cpp`,
     `eval-mode-structured-binding-run.cpp`). No PCH or BMI format version
     change.
+
+### Fixed (WP-3799)
+
+- Qualified function and friend declarations naming a namespace with inline namespaces now bind to the first corresponding declaration in first-declaration order (`pick_prev_function_first`, semantic context set to the matched inline namespace, `friend_fn_candidate` updated; `spec/sema.md`, requested by a tooling client).
+- Non-type template parameters now drop top-level cv-qualifiers per `[temp.param]/6` (`adjust_nttp_type` on creation and substitution, `nttp_types_equivalent` across class, function, variable, alias, friend, and partial specialization heads; `spec/sema-templates.md`, requested by a tooling client).
+- Qualified redeclarations and qualified friend declarations in a namespace no longer search namespaces nominated by using-directives (`prev_candidates_dn` and `act_on_qualified_friend_class_template` use `lookup_in_dn`/`lookup_in`, diagnosing unmatched friends with `friend declaration of '...' does not match any declaration in namespace '...'`; `spec/sema.md`, requested by a tooling client).
+
+### Fixed
+
 - Per-specialization (`SpecRef`) operator rows in the written-reference table
   (`spec/ast.md` §18.13.7, WP-3789) now compute their ADL associated set
   (`adl_ns`, `adl_cls`, `adl_enum`) and `how` provenance on the unconverted
@@ -1736,6 +1745,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   index) instead of `compound_assign(x).rhs`, which had attached a spurious ADL
   set to built-in `int += int` in `token-less-range-for.cpp`. No PCH or BMI
   format version change.
+- Written-reference rows for `co_await` now carry their operator ADL set when
+  no `operator co_await` applies, and non-dependent plain `co_await` gets a
+  `REF_BUILTIN` entry (`spec/ast.md` §18.13.6, §18.13.7, WP-3790, requested by
+  a tooling client):
+  - `Sema::written_oper_sels` computes the post-`await_transform` awaitable's
+    associated ADL set (`Sema::written_coawait_builtin_adl` over
+    `CoawaitParts::common` peeled of temporary materialization) for
+    `SPEC_BUILTIN` rows of dependent `co_await` specializations instead of
+    recording `adl=None`, matching `[expr.await]/3.3`, `[over.match.oper]/1`,
+    and the token-less `OperatorCoAwait` row.
+  - `Sema::note_written_coawait` records a `REF_BUILTIN` (`how=builtin`)
+    main-table entry carrying that same post-`await_transform` ADL set when a
+    non-dependent `co_await` applies no `operator co_await` (while member
+    `operator co_await` keeps `how=member` with no ADL set, non-member
+    `operator co_await` keeps `how=adl`/`how=both` with its ADL set, and
+    `co_yield` and initial/final suspend points remain in the token-less table
+    with no main-table or spec-table row).
+  - PCH `FORMAT_VERSION` (205) and BMI `IMAGE_VERSION` (113) are unchanged.
+
 - Eliminated discarded conversion and compile-time counting expression nodes
   that were left unreachable in `Ast::exprs` (spec/ast.md §5.1, WP-3771,
   requested by a tooling client): `Sema::comparison`, `Sema::additive`, and
