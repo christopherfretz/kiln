@@ -3343,14 +3343,31 @@ instantiation unless stated.
     object in a space is in that space. In template argument deduction
     the space of `P` is a qualifier like cv: unless qualifiers are
     ignored `A` must be in the same space (`Underqualified`), and the
-    deduced type drops it. The constant evaluator does not model spaces
+    deduced type drops it. Top-level non-reference deduction (`auto`,
+    `new auto`, `auto(x)`, template argument deduction from a call
+    `[temp.deduct.call]/2`, generic lambdas, abbreviated function
+    templates, range-for, init-captures, CTAD, conversion operator
+    templates, and dependent `address_space(N)` after substitution;
+    WP-3800) drops the address space along with top-level cv-qualifiers
+    while keeping `_Atomic`, array element spaces on array-to-pointer
+    decay, and pointee spaces under `auto *` / `T *`. Reference and
+    forwarding-reference deduction (`auto &`, `const auto &`, `auto &&`,
+    `T &`, `const T &`, `T &&`) and `decltype(auto)` keep the address
+    space; an explicit address space written on `auto` (`AS1 auto`,
+    `AS1 auto &`, `AS1 auto *`) applies to the deduced type and must
+    match under a pointer or reference (`AS1 auto &&` and `AS1 T &&` are
+    not forwarding references). Structured bindings over a reference to
+    an address-space-qualified class propagate the space to non-reference
+    member bindings. The constant evaluator does not model spaces
     (an `AddressSpaceConversion` is a no-op, and the Oven interns the
     unspaced type); codegen gives the IR (spec/codegen.md) and kiln_abi
     the vendor qualifier mangling (`U3AS<N>`, `U8CLglobal`, `U7CLlocal`,
     ...; `address_space(0)` mangles as the default space; a dependent
     space `U2ASI <expression> E` then the pointee's own cv, the node's
     outer cv not mangled, as clang). Tests
-    `tests/conformance/ext.clang.address_space/`.
+    `tests/conformance/ext.clang.address_space/` (including
+    `address-space-deduction.cpp`, `address-space-deduction-errors.cpp`,
+    `address-space-deduction-module.cpp`, `address-space-deduction-ir.cpp`).
   - `mode(M)` (GNU syntax; `vector.rs`, WP-799; clang `handleModeAttr`,
     `parseModeAttrArg`) takes one identifier (`__M__` is `M`) and is
     consumed into the declared type like `vector_size`. Modes:
