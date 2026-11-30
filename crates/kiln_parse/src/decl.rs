@@ -507,24 +507,13 @@ impl Parser<'_, '_> {
         }
         self.expect_closing(Punct::RBrace, Punct::LBrace, open);
         if self.ext_on() {
-            // `namespace a::b::c { }`: every namespace it opens gets the
-            // whole definition and the one brace pair; `b` and `c` are
-            // qualified by the names before theirs (§19.4).
-            let first = name_spans.first().map_or(Loc::INVALID, |s| s.lo);
-            for (i, &ns) in opened.iter().enumerate() {
-                self.ext_body(Some(ns), open);
-                let name = name_spans.get(i).copied().unwrap_or_default();
-                let qual = if i == 0 { Loc::INVALID } else { first };
-                if let Some(e) = self.ext_row(ns) {
-                    e.name = name;
-                    e.qual = qual;
-                }
-                let kw = if names.is_empty() { inline_kw } else { names.get(i).and_then(|x| x.2) };
-                if let Some(kw) = kw {
-                    self.s.ast.decl_extents.set_written_inline(ns, kw);
-                }
-            }
-            self.ext_finish(&opened, begin);
+            // The `inline` each opening wrote (§19.4).
+            let kws: Vec<Option<Loc>> = if names.is_empty() {
+                vec![inline_kw]
+            } else {
+                names.iter().map(|x| x.2).collect()
+            };
+            self.ext_namespace_rows(&opened, &name_spans, &kws, open, begin);
         }
         for ns in opened.into_iter().rev() {
             self.s.act_on_finish_namespace(ns);

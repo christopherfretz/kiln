@@ -473,7 +473,10 @@ INL namespace m {}
     assert_eq!(at(&sm, kw), (2, 1));
     assert_eq!(ast.written_inline(a[1]), None, "the extension writes none");
     assert_eq!(ast.first(a[1]), a[0], "the extension redeclares a");
-    assert!(ast.decls.namespace(a[1]).is_some_and(|n| n.is_inline()), "a stays inline");
+    assert!(
+        ast.decls.namespace(a[1]).is_some_and(kiln_ast::decl::NamespaceData::is_inline),
+        "a stays inline"
+    );
     assert_eq!(ast.written_inline(find(ast, "x", "Namespace")), None);
     let y = ast.written_inline(find(ast, "y", "Namespace")).expect("y");
     assert_eq!(at(&sm, y), (4, 14));

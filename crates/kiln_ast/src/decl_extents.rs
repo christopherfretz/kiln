@@ -558,6 +558,23 @@ impl DeclExtents {
         ))
     }
 
+    /// The dump's ` inline=` (and ` inline-exp=`) of table row `r`
+    /// (§19.4, WP-3850).
+    fn dump_inline(
+        &self,
+        r: usize,
+        sm: &SourceManager,
+        pos: &dyn Fn(Loc) -> String,
+        out: &mut String,
+    ) {
+        let Ok(k) = self.inlines.binary_search_by_key(&(r as u32), |&(x, _)| x) else { return };
+        let kw = self.inlines[k].1;
+        let _ = write!(out, " inline={}", pos(kw));
+        if sm.is_macro_loc(kw) {
+            let _ = write!(out, " inline-exp={}", pos(sm.expansion_loc(kw)));
+        }
+    }
+
     /// The dump (spec/ast.md §19.7): one line per declaration with
     /// extents, in declaration-id order; a module or import declaration's
     /// line comes before the row of the first declaration made after it.
@@ -647,13 +664,7 @@ impl DeclExtents {
             if sm.is_macro_loc(e.full.lo) {
                 let _ = write!(out, " exp={}", pos(sm.expansion_loc(e.full.lo)));
             }
-            if let Ok(k) = self.inlines.binary_search_by_key(&(r as u32), |&(x, _)| x) {
-                let kw = self.inlines[k].1;
-                let _ = write!(out, " inline={}", pos(kw));
-                if sm.is_macro_loc(kw) {
-                    let _ = write!(out, " inline-exp={}", pos(sm.expansion_loc(kw)));
-                }
-            }
+            self.dump_inline(r, sm, &pos, &mut out);
             for &(_, a) in self.attrs_at(r) {
                 let _ = write!(out, " attr={}@{}", written_attr_name(a), range(a.span));
             }

@@ -119,6 +119,34 @@ impl Parser<'_, '_> {
     /// Completes the rows of `decls`, one declaration that began at
     /// `begin` and ends at the last token consumed: `full`, `end`, and
     /// `own` where no narrower part was recorded.
+    /// The rows of the namespaces one definition opens (spec/ast.md
+    /// §19.4): `namespace a::b::c { }` gives each the whole definition and
+    /// the one brace pair, `b` and `c` qualified by the names before
+    /// theirs; `kws[i]` is the `inline` the `i`th opening wrote (WP-3850).
+    pub(crate) fn ext_namespace_rows(
+        &mut self,
+        opened: &[DeclId],
+        name_spans: &[Span],
+        kws: &[Option<Loc>],
+        open: Loc,
+        begin: Loc,
+    ) {
+        let first = name_spans.first().map_or(Loc::INVALID, |s| s.lo);
+        for (i, &ns) in opened.iter().enumerate() {
+            self.ext_body(Some(ns), open);
+            let name = name_spans.get(i).copied().unwrap_or_default();
+            let qual = if i == 0 { Loc::INVALID } else { first };
+            if let Some(e) = self.ext_row(ns) {
+                e.name = name;
+                e.qual = qual;
+            }
+            if let Some(&Some(kw)) = kws.get(i) {
+                self.s.ast.decl_extents.set_written_inline(ns, kw);
+            }
+        }
+        self.ext_finish(opened, begin);
+    }
+
     pub(crate) fn ext_finish(&mut self, decls: &[DeclId], begin: Loc) {
         if !self.ext_on() || decls.is_empty() {
             return;
