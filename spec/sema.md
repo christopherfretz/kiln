@@ -996,6 +996,21 @@ translation unit that fails costs about what it costs clang:
     using-declaration target in that namespace or its inline namespaces with
     `sema_using_decl_conflict_reverse` (`declaration conflicts with target of
     using declaration already in scope`).
+  In addition (WP-3819):
+  - under `[temp.inst]/4` and `[basic.def.odr]/1`, instantiating a class
+    template (or partial specialization / nested class of one) that defines a
+    friend function defines that function even before its body is instantiated
+    on odr-use (`Sema::instantiated_friend_definition`, matching clang's
+    `isThisDeclarationInstantiatedFromAFriendDefinition`): `act_on_start_function_def`
+    and `deleted_impl` check the redeclaration chain for an already-instantiated
+    friend declaration whose pattern carries a body (or delayed body) and
+    diagnose a later namespace-scope definition (or `= delete`) with
+    `sema_redefinition` (`redefinition of '...'`) and a `previous definition is
+    here` note at the friend definition, while uninstantiated class templates,
+    distinct dependent friend signatures, declaration-only friends, and
+    out-of-class explicit specializations of non-friend member functions remain
+    valid; `friend_prior_definition` shares the same helper for the reverse
+    order and duplicate instantiations.
   Tests:
   `class.friend/qualified-friend-inline-ns.cpp`,
   `class.friend/qualified-friend-inline-ns-constrained.cpp`,
@@ -1007,6 +1022,8 @@ translation unit that fails costs about what it costs clang:
   `temp.friend/qualified-friend-sibling-inline-ns-errors.cpp`,
   `temp.friend/qualified-friend-inline-ns-run.cpp`,
   `temp.friend/friend-using-target-and-hidden-conflict-errors.cpp`,
+  `temp.friend/friend-redefinition-namespace-scope.cpp`,
+  `temp.friend/friend-redefinition-namespace-scope-valid.cpp`,
   `dcl.meaning/qualified-redecl-using-directive-errors.cpp`,
   `dcl.meaning/qualified-expl-spec-using-directive.cpp`,
   `dcl.meaning/qualified-var-using-errors.cpp`,
@@ -10259,9 +10276,21 @@ clang `CheckExtVectorComponent`, `getEncodedElementAccess`):
   inherits the flag and any `explicit(expr)` operand from the previous
   declaration (`class/special/declare.rs`). Copy-initialization does
   not consider it, and the "explicit constructor is not a candidate"
-  note points at the first declaration (`overload/diag.rs`). This
-  covers `complex<float> cf = cd;`. Test:
-  `tests/conformance/over.match.copy/explicit-ctor-out-of-line-definition.cpp`.
+  note points at the first declaration (`overload/diag.rs`). Writing
+  `explicit` or `explicit(bool)` out of class — including on an
+  out-of-class explicit specialization (declaration or definition) of a
+  constructor template, conversion function template, member template of
+  a class template, or `operator=` template (`act_on_special` calling
+  `check_explicit_spec` before `act_on_explicit_special_template_spec`;
+  WP-3823) — is diagnosed with `sema_explicit_out_of_class` (`'explicit'
+  can only be specified inside the class definition`), and an in-class
+  explicit specialization of `operator=` with `explicit` is diagnosed
+  with `sema_explicit_non_ctor_or_conv` (`'explicit' can only be applied
+  to a constructor or conversion function`). This covers
+  `complex<float> cf = cd;`. Tests:
+  `tests/conformance/over.match.copy/explicit-ctor-out-of-line-definition.cpp`,
+  `tests/conformance/dcl.fct.spec/explicit-out-of-class-spec.cpp`,
+  `tests/conformance/dcl.fct.spec/explicit-out-of-class-spec-valid.cpp`.
 - **The underlying type of an incomplete enumeration** ([dcl.enum]/5,
   [meta.trans.other]): `__underlying_type(E)` for an enumeration
   without a fixed underlying type, before its `}`, is an error.

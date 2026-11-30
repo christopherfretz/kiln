@@ -2067,13 +2067,7 @@ impl Substituter<'_, '_, '_> {
         {
             return Some(def);
         }
-        self.sema.ast.redecls_of(f).filter(|&y| y != f).find(|&y| {
-            self.sema
-                .ast
-                .instantiated_from(y)
-                .and_then(|p| self.sema.ast.decls.function(p))
-                .is_some_and(|x| x.body.is_some())
-        })
+        self.sema.instantiated_friend_definition(f)
     }
 
     /// [class.friend]/10: a friend that redeclares a member function
