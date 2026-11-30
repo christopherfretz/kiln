@@ -1338,6 +1338,7 @@ impl Preprocessor<'_, '_> {
                 }
                 match b.get(i) {
                     Some(b'\r') if b.get(i + 1) == Some(&b'\n') => i += 2,
+                    Some(b'\n') if b.get(i + 1) == Some(&b'\r') => i += 2,
                     Some(b'\n' | b'\r') => i += 1,
                     _ => break,
                 }

@@ -74,7 +74,9 @@ impl<'a> Src<'a> {
             q += 1;
         }
         match self.byte(q)? {
-            b'\n' => Some((q + 1, q != after)),
+            b'\n' => {
+                Some((if self.byte(q + 1) == Some(b'\r') { q + 2 } else { q + 1 }, q != after))
+            }
             b'\r' => {
                 Some((if self.byte(q + 1) == Some(b'\n') { q + 2 } else { q + 1 }, q != after))
             }
