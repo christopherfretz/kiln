@@ -1497,3 +1497,132 @@ int run() {
         "missing ns_eq operator entry in {op_lines:?}"
     );
 }
+
+const COAWAIT_CARRY_BODY: &str = "\
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } void *address() const noexcept { return nullptr; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct Ready {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+namespace d { struct Aw {}; }
+namespace x {
+struct X {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  int await_resume() const noexcept { return 1; }
+};
+}
+struct task {
+  struct promise_type {
+    task get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    x::X await_transform(d::Aw) { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+inline task direct() { co_await d::Aw{}; }
+template <class T> task cot(T t) { co_await t; }
+";
+
+fn assert_coawait_adl_rows(label: &str, out: &str) {
+    assert!(
+        out.lines().any(|l| {
+            l.contains("operator  'co_await' -> (builtin) in=direct@")
+                && l.contains("how=builtin adl-ns=x@")
+                && l.contains("adl-cls=x::X@")
+        }),
+        "missing REF_BUILTIN co_await row with ADL set through {label}:\n{out}"
+    );
+    assert!(
+        out.lines().any(|l| {
+            l.contains("operator  'co_await' -> (builtin) spec=cot<d::Aw>@")
+                && l.contains("how=builtin adl-ns=x@")
+                && l.contains("adl-cls=x::X@")
+        }),
+        "missing SPEC_BUILTIN co_await row with ADL set through {label}:\n{out}"
+    );
+}
+
+/// WP-3790: plain `co_await` `REF_BUILTIN` entries (with their post-`await_transform`
+/// ADL set) and dependent `co_await` `SPEC_BUILTIN` rows instantiated by a consumer
+/// or module importer carry cleanly through both PCH snapshots and BMI module
+/// imports without any schema change.
+#[test]
+fn coawait_adl_carries_through_pch_and_bmi_image() {
+    let dir = scratch("wp3790-coawait-carry");
+    std::fs::write(dir.join("co.h"), COAWAIT_CARRY_BODY).unwrap();
+    std::fs::write(dir.join("use.cpp"), "task x2 = cot(d::Aw{});\n").unwrap();
+
+    let made_pch = kiln(
+        &dir,
+        &["-std=c++20", "-fkiln-written-refs", "-x", "c++-header", "co.h", "-o", "co.h.pch"],
+    );
+    assert_eq!(made_pch.code, 0, "{}", made_pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "co.h.pch",
+            "use.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    assert!(
+        via_pch.stderr.contains("matches; restoring it"),
+        "expected PCH snapshot restore:\n{}",
+        via_pch.stderr
+    );
+    let via_inc = kiln(
+        &dir,
+        &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "-include", "co.h", "use.cpp"],
+    );
+    assert_eq!(via_inc.code, 0, "{}", via_inc.stderr);
+    assert_eq!(via_pch.stdout, via_inc.stdout, "PCH dump diverged from -include dump");
+    assert_coawait_adl_rows("PCH", &via_pch.stdout);
+
+    // Same pattern through a C++20 module import (note: BMI declaration images
+    // fall back to module replay for coroutine bodies per `bmi_image/body.rs`).
+    let mod_src = format!("export module co_mod;\nexport {{\n{COAWAIT_CARRY_BODY}}}\n");
+    std::fs::write(dir.join("co_mod.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("imp.cpp"), "import co_mod;\ntask x2 = cot(d::Aw{});\n").unwrap();
+    let made_mod = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "co_mod.cppm",
+            "-o",
+            "co_mod.pcm",
+        ],
+    );
+    assert_eq!(made_mod.code, 0, "{}", made_mod.stderr);
+    let via_mod = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=co_mod=co_mod.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(via_mod.code, 0, "{}", via_mod.stderr);
+    assert_coawait_adl_rows("module import", &via_mod.stdout);
+}
