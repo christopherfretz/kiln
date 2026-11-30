@@ -1130,7 +1130,8 @@ impl Sema<'_, '_> {
                     let tx = self.ast.decls.get(x).ty()?;
                     let ty = self.ast.decls.get(y).ty()?;
                     let tx = Substituter::new(self, levels).ty(tx, loc).ok()?;
-                    if self.ast.types.canonical(tx) != self.ast.types.canonical(ty) {
+                    let tx = self.adjust_nttp_type(tx);
+                    if !self.nttp_types_equivalent(tx, ty) {
                         return None;
                     }
                 }

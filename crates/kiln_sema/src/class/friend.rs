@@ -539,7 +539,7 @@ impl Sema<'_, '_> {
             row.heads = self.friend_heads_list(head.as_slice());
             if pending.is_some_and(|p| p.1) {
                 row.flags |= FriendFormFlags::DEPENDENT;
-                row.entity = self.friend_fn_candidate(d, dname, ty, head.is_some());
+                row.entity = self.friend_fn_candidate(f, d, dname, ty, head);
             }
             self.record_friend_form(fd, row, spec_locs);
         }

@@ -965,7 +965,12 @@ impl Sema<'_, '_> {
         let (depth, index) = (self.cur_depth(), self.next_param_index());
         // `int... N` keeps the type `int` (as clang); only a type with
         // unexpanded packs (`Ts... Vs`) becomes a pack expansion.
-        let mut ty = p.ty;
+        // [temp.param]/6: top-level cv-qualifiers are dropped on the parameter
+        // (clang `CheckNonTypeTemplateParameterType`), after checking the
+        // written type so diagnostics on `const void` / non-literal classes
+        // keep the written qualifiers.
+        let adj_ty = self.adjust_nttp_type(p.ty);
+        let mut ty = adj_ty;
         if pack
             && self.ast.types.flags(ty.ty()).contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
         {
@@ -979,10 +984,10 @@ impl Sema<'_, '_> {
             self.diagnose_unexpanded_declarator(ty, "non-type template parameter type", at)
         };
         self.declarator_type_invalid = false;
-        if unexpanded || !self.check_nttp_type(ty, p.loc) {
+        if unexpanded || !self.check_nttp_type(p.ty, p.loc) {
             self.invalidate(d);
         } else {
-            self.attach_nttp_type_constraint(d, p.ty, p.type_loc, pack);
+            self.attach_nttp_type_constraint(d, adj_ty, p.type_loc, pack);
         }
         self.push_template_param(d);
         d

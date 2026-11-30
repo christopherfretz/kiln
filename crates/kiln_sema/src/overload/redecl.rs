@@ -51,10 +51,34 @@ impl Sema<'_, '_> {
     /// up here").
     #[cfg_attr(feature = "op-stats", track_caller)]
     pub(crate) fn pick_prev_function(&mut self, cands: &[DeclId], new: NewFn) -> Option<DeclId> {
+        self.pick_prev_function_dir(cands, new, false)
+    }
+
+    /// [`Self::pick_prev_function`] scanning `cands` in first-declaration order
+    /// (first match wins): qualified namespace lookup (`LookupQualifiedName` +
+    /// `CheckFunctionDeclaration`) sees both a namespace and its inline
+    /// namespace set in order of first declaration, and clang binds to the
+    /// first corresponding declaration ([dcl.meaning]/1, [namespace.qual]).
+    #[cfg_attr(feature = "op-stats", track_caller)]
+    pub(crate) fn pick_prev_function_first(
+        &mut self,
+        cands: &[DeclId],
+        new: NewFn,
+    ) -> Option<DeclId> {
+        self.pick_prev_function_dir(cands, new, true)
+    }
+
+    #[cfg_attr(feature = "op-stats", track_caller)]
+    fn pick_prev_function_dir(
+        &mut self,
+        cands: &[DeclId],
+        new: NewFn,
+        first: bool,
+    ) -> Option<DeclId> {
         #[cfg(feature = "op-stats")]
         let (at, before) =
             (std::panic::Location::caller(), crate::templ::deduce_stats::prev_begin());
-        let r = self.pick_prev_function_in(cands, new);
+        let r = self.pick_prev_function_in(cands, new, first);
         #[cfg(feature = "op-stats")]
         {
             let scope = cands.first().and_then(|&d| self.ast.decls.get(d).ctx());
@@ -69,7 +93,12 @@ impl Sema<'_, '_> {
         r
     }
 
-    fn pick_prev_function_in(&mut self, cands: &[DeclId], new: NewFn) -> Option<DeclId> {
+    fn pick_prev_function_in(
+        &mut self,
+        cands: &[DeclId],
+        new: NewFn,
+        first: bool,
+    ) -> Option<DeclId> {
         let mut other = None;
         let mut invalid = None;
         let mut found = |s: &Self, d: DeclId| {
@@ -80,7 +109,9 @@ impl Sema<'_, '_> {
                 true
             }
         };
-        for (i, &d) in cands.iter().rev().enumerate() {
+        let len = cands.len();
+        for i in 0..len {
+            let d = if first { cands[i] } else { cands[len - 1 - i] };
             // The position of a hit; cleared below when there is none.
             #[cfg(feature = "op-stats")]
             crate::templ::deduce_stats::prev_hit(Some(i));
@@ -439,7 +470,7 @@ impl Sema<'_, '_> {
                 DeclKind::NonTypeTemplateParm => {
                     let (tx, ty) = (self.ast.decls.get(x).ty(), self.ast.decls.get(y).ty());
                     match (tx, ty) {
-                        (Some(tx), Some(ty)) => self.ast.types.same_type(tx, ty),
+                        (Some(tx), Some(ty)) => self.nttp_types_equivalent(tx, ty),
                         _ => false,
                     }
                 }

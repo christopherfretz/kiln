@@ -1684,6 +1684,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   path is unchanged (`cargo xtask pgo-profile`, README.md "For
   packagers").
 
+### Fixed (WP-3799)
+
+- Qualified function and friend declarations naming a namespace with inline namespaces now bind to the first corresponding declaration in first-declaration order (`pick_prev_function_first`, semantic context set to the matched inline namespace, `friend_fn_candidate` updated; `spec/sema.md`, requested by a tooling client).
+- Non-type template parameters now drop top-level cv-qualifiers per `[temp.param]/6` (`adjust_nttp_type` on creation and substitution, `nttp_types_equivalent` across class, function, variable, alias, friend, and partial specialization heads; `spec/sema-templates.md`, requested by a tooling client).
+- Qualified redeclarations and qualified friend declarations in a namespace no longer search namespaces nominated by using-directives (`prev_candidates_dn` and `act_on_qualified_friend_class_template` use `lookup_in_dn`/`lookup_in`, diagnosing unmatched friends with `friend declaration of '...' does not match any declaration in namespace '...'`; `spec/sema.md`, requested by a tooling client).
+
 ### Fixed
 
 - Per-specialization (`SpecRef`) operator rows in the written-reference table

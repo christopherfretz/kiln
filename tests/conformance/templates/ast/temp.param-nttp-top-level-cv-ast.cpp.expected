@@ -1,0 +1,39 @@
+TranslationUnitDecl
+|-TypeAliasDecl referenced I 'int'
+|-TypeAliasDecl referenced CI 'const int'
+|-VarDecl referenced K 'const int' constexpr cinit value=1
+| `-IntegerLiteral 'int' 1
+|-ClassTemplateDecl X
+| |-NonTypeTemplateParmDecl 'int' depth 0 index 0
+| `-CXXRecordDecl struct X
+|-ClassTemplateDecl X
+| |-NonTypeTemplateParmDecl 'int' depth 0 index 0 k
+| `-CXXRecordDecl struct X
+|-ClassTemplateDecl X
+| |-NonTypeTemplateParmDecl 'int' depth 0 index 0 k
+| `-CXXRecordDecl struct X
+|-ClassTemplateDecl T1
+| |-NonTypeTemplateParmDecl 'I':'int' depth 0 index 0 k
+| `-CXXRecordDecl struct T1
+|-ClassTemplateDecl T2
+| |-NonTypeTemplateParmDecl 'int' depth 0 index 0 k
+| `-CXXRecordDecl struct T2
+|-ClassTemplateDecl T3
+| |-NonTypeTemplateParmDecl 'int' depth 0 index 0 k
+| `-CXXRecordDecl struct T3
+|-ClassTemplateDecl T4
+| |-NonTypeTemplateParmDecl 'int *' depth 0 index 0 p
+| `-CXXRecordDecl struct T4
+|-ClassTemplateDecl T5
+| |-NonTypeTemplateParmDecl 'const int *' depth 0 index 0 p
+| `-CXXRecordDecl struct T5
+|-ClassTemplateDecl T6
+| |-NonTypeTemplateParmDecl 'const int &' depth 0 index 0 r
+| `-CXXRecordDecl struct T6
+|-ClassTemplateDecl T7
+| |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+| |-NonTypeTemplateParmDecl 'T' depth 0 index 1 v
+| `-CXXRecordDecl struct T7
+`-ClassTemplateDecl T8
+  |-NonTypeTemplateParmDecl 'auto' depth 0 index 0 v
+  `-CXXRecordDecl struct T8

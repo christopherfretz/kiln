@@ -11026,7 +11026,17 @@ explicit specialization errors remain. The blockers are:
     - pack (`sema_template_parameter_pack_non_pack` /
       `note_template_parameter_pack_here`);
     - non-type parameter type (`sema_template_nontype_parm_different_type`
-      / `note_template_nontype_parm_prev_declaration`);
+      / `note_template_nontype_parm_prev_declaration`): top-level
+      cv-qualifiers are ignored per [temp.param]/6 (`adjust_nttp_type` drops
+      top-level qualifiers and decays array/function types on parameter
+      creation and substitution after checking the written type, matching
+      clang's `CheckNonTypeTemplateParameterType`, and
+      `nttp_types_equivalent` compares canonical types ignoring top-level
+      qualifiers across `check_template_heads_match`, `heads_equivalent`, and
+      `member_friend_heads_match`; WP-3799; Tests:
+      `templates/equiv/temp.param-nttp-top-level-cv.cpp`,
+      `templates/equiv/temp.param-nttp-pack-auto-constraint.cpp`,
+      `templates/ast/temp.param-nttp-top-level-cv-ast.cpp`);
     - nested template template heads (`which = 1`);
     - type-constraint (`sema_template_different_type_constraint`);
     - requires-clause (`sema_template_different_requires_clause`);
