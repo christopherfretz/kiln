@@ -208,6 +208,10 @@ pub struct DeclExtents {
     /// The written attributes of rows ([`WrittenAttr`]; WP-2541): `(row,
     /// attribute)`, ascending by row, a row's in source order.
     attrs: Vec<(u32, WrittenAttr)>,
+    /// The `inline` keyword written on a namespace opening (spec/ast.md
+    /// §19.4; WP-3850): `(row, keyword)`, ascending by row, only for the
+    /// rows of openings that wrote it.
+    inlines: Vec<(u32, Loc)>,
 }
 
 impl DeclExtents {
@@ -304,6 +308,40 @@ impl DeclExtents {
         self.attrs.insert(at, (r, a));
     }
 
+    /// The `inline` keyword written on namespace opening `d` (spec/ast.md
+    /// §19.4; WP-3850): its token location as the lexer gave it (a macro
+    /// location when it comes from a macro: the source manager's
+    /// `spelling_loc` and `expansion_loc` map it). `None` when the opening
+    /// wrote none, even if the namespace is inline through an earlier
+    /// opening ([namespace.def.general]/3), and when `d` has no row.
+    pub fn written_inline(&self, d: DeclId) -> Option<Loc> {
+        let r = u32::try_from(self.row_of(d)?).ok()?;
+        let k = self.inlines.binary_search_by_key(&r, |&(x, _)| x).ok()?;
+        Some(self.inlines[k].1)
+    }
+
+    /// The `inline` written on the `n`th row of `d` ([`Self::rows_of`]
+    /// order); [`Self::written_inline`] is the last row's.
+    pub fn row_written_inline(&self, d: DeclId, n: usize) -> Option<Loc> {
+        let r = u32::try_from(self.row_indices(d).nth(n)?).ok()?;
+        let k = self.inlines.binary_search_by_key(&r, |&(x, _)| x).ok()?;
+        Some(self.inlines[k].1)
+    }
+
+    /// Records `kw` as the `inline` written on namespace opening `d`'s
+    /// last row; nothing when off, when `d` has no row or `kw` is invalid.
+    pub fn set_written_inline(&mut self, d: DeclId, kw: Loc) {
+        if !self.on || !kw.is_valid() {
+            return;
+        }
+        let Some(r) = self.row_of(d) else { return };
+        let r = r as u32;
+        match self.inlines.binary_search_by_key(&r, |&(x, _)| x) {
+            Ok(k) => self.inlines[k].1 = kw,
+            Err(k) => self.inlines.insert(k, (r, kw)),
+        }
+    }
+
     /// Every row, by declaration in declaration-id order, a declaration's
     /// rows in source order ([`Self::rows_of`]).
     pub fn iter(&self) -> impl Iterator<Item = (DeclId, &DeclExtent)> + '_ {
@@ -374,6 +412,7 @@ impl DeclExtents {
         self.more.shrink_to_fit();
         self.modules.shrink_to_fit();
         self.attrs.shrink_to_fit();
+        self.inlines.shrink_to_fit();
     }
 
     /// `d`'s row, created empty when it has none; `None` when off.
@@ -418,6 +457,7 @@ impl DeclExtents {
             if r + 1 == self.rows.len() {
                 self.rows.pop();
                 self.attrs.retain(|&(x, _)| (x as usize) < r);
+                self.inlines.retain(|&(x, _)| (x as usize) < r);
             }
         } else if r + 1 == self.rows.len() {
             self.truncate(ExtentMark(r as u32));
@@ -447,6 +487,7 @@ impl DeclExtents {
         // A later row's first row is before it.
         self.more.retain(|&(_, r)| r < n);
         self.attrs.retain(|&(r, _)| r < n);
+        self.inlines.retain(|&(r, _)| r < n);
         for r in &mut self.index {
             if *r > n {
                 *r = 0;
@@ -479,6 +520,11 @@ impl DeclExtents {
         if !attrs_ok {
             return Err("declaration extent attributes out of order");
         }
+        let inlines_ok = self.inlines.iter().all(|&(r, _)| (r as usize) < self.rows.len())
+            && self.inlines.windows(2).all(|w| w[0].0 < w[1].0);
+        if !inlines_ok {
+            return Err("declaration extent written inlines out of order");
+        }
         if self.modules.iter().any(|m| m.before as usize > decls + 1) {
             return Err("module declaration extent past the decl arena");
         }
@@ -493,6 +539,7 @@ impl DeclExtents {
         let sz = size_of::<DeclExtent>() as u64;
         let msz = size_of::<ModuleDeclExtent>() as u64;
         let asz = size_of::<(u32, WrittenAttr)>() as u64;
+        let isz = size_of::<(u32, Loc)>() as u64;
         Some(MemRow::new(
             "decl_extents",
             (self.rows.len() + self.modules.len()) as u64,
@@ -500,12 +547,14 @@ impl DeclExtents {
                 + self.index.len() as u64 * 4
                 + self.more.len() as u64 * 8
                 + self.modules.len() as u64 * msz
-                + self.attrs.len() as u64 * asz,
+                + self.attrs.len() as u64 * asz
+                + self.inlines.len() as u64 * isz,
             self.rows.capacity() as u64 * sz
                 + self.index.capacity() as u64 * 4
                 + self.more.capacity() as u64 * 8
                 + self.modules.capacity() as u64 * msz
-                + self.attrs.capacity() as u64 * asz,
+                + self.attrs.capacity() as u64 * asz
+                + self.inlines.capacity() as u64 * isz,
         ))
     }
 
@@ -597,6 +646,13 @@ impl DeclExtents {
             }
             if sm.is_macro_loc(e.full.lo) {
                 let _ = write!(out, " exp={}", pos(sm.expansion_loc(e.full.lo)));
+            }
+            if let Ok(k) = self.inlines.binary_search_by_key(&(r as u32), |&(x, _)| x) {
+                let kw = self.inlines[k].1;
+                let _ = write!(out, " inline={}", pos(kw));
+                if sm.is_macro_loc(kw) {
+                    let _ = write!(out, " inline-exp={}", pos(sm.expansion_loc(kw)));
+                }
             }
             for &(_, a) in self.attrs_at(r) {
                 let _ = write!(out, " attr={}@{}", written_attr_name(a), range(a.span));
@@ -816,5 +872,42 @@ mod tests {
         // Declaration 2 needs an arena of at least two declarations.
         assert_eq!(t.check_restored(2), Ok(()));
         assert!(t.check_restored(1).is_err());
+    }
+
+    /// The `inline` written on a namespace opening (spec/ast.md §19.4,
+    /// WP-3850): nothing when off or without a row, one per row, dropped
+    /// with its row by a rollback or a forgotten declaration, and counted
+    /// in the memory row.
+    #[test]
+    fn written_inline_is_per_row() {
+        let kw = |x| Loc::from_raw(x);
+        let mut t = DeclExtents::default();
+        t.set(row_id(2), row(1, 2));
+        t.set_written_inline(row_id(2), kw(1));
+        assert_eq!(t.written_inline(row_id(2)), None, "off");
+        t.set_on(true);
+        t.set_written_inline(row_id(2), kw(1));
+        assert_eq!(t.written_inline(row_id(2)), None, "no row");
+        t.set(row_id(2), row(1, 2));
+        t.set(row_id(3), row(3, 4));
+        let before = t.mem_row().map(|r| r.live_bytes);
+        t.set_written_inline(row_id(3), kw(3));
+        t.set_written_inline(row_id(2), kw(1));
+        t.set_written_inline(row_id(2), Loc::INVALID);
+        assert_eq!(t.written_inline(row_id(2)), Some(kw(1)));
+        assert_eq!(t.written_inline(row_id(3)), Some(kw(3)));
+        assert_eq!(t.row_written_inline(row_id(3), 0), Some(kw(3)));
+        assert_eq!(t.row_written_inline(row_id(3), 1), None);
+        assert_eq!(t.mem_row().map(|r| r.live_bytes), before.map(|b| b + 16));
+        assert_eq!(t.check_restored(4), Ok(()));
+        let m = t.mark();
+        t.set(row_id(4), row(5, 6));
+        t.set_written_inline(row_id(4), kw(5));
+        t.truncate(m);
+        assert!(t.inlines.iter().all(|&(r, _)| (r as usize) < t.rows.len()));
+        t.forget(row_id(3));
+        assert_eq!(t.written_inline(row_id(3)), None);
+        assert_eq!(t.written_inline(row_id(2)), Some(kw(1)));
+        assert_eq!(t.inlines.len(), 1);
     }
 }

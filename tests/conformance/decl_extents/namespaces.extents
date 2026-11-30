@@ -7,8 +7,8 @@ Namespace 'a::b'  full=14:1-16:2 } name=14:14-14:15 'b' qual=14:11 body=14:19-16
 Namespace 'a::b::c'  full=14:1-16:2 } name=14:17-14:18 'c' qual=14:11 body=14:19-16:2
 Var 'a::b::c::z'  full=15:1-15:7 ; own=15:5-15:6 name=15:5-15:6 'z' specs-end=15:4
 Namespace 'a'  full=17:1-17:26 } name=17:11-17:12 'a' body=17:24-17:26
-Namespace 'a::v2'  full=17:1-17:26 } name=17:21-17:23 'v2' qual=17:11 body=17:24-17:26
-Namespace 'v1'  full=18:1-22:2 } name=18:18-18:20 'v1' body=18:21-22:2
+Namespace 'a::v2'  full=17:1-17:26 } name=17:21-17:23 'v2' qual=17:11 body=17:24-17:26 inline=17:14
+Namespace 'v1'  full=18:1-22:2 } name=18:18-18:20 'v1' body=18:21-22:2 inline=18:1
 Namespace 'v1::(anonymous namespace)'  full=19:1-21:2 } body=19:11-21:2
 Var 'v1::(anonymous namespace)::hidden'  full=20:1-20:12 ; own=20:5-20:11 name=20:5-20:11 'hidden' specs-end=20:4
 Namespace 'old'  full=23:1-23:32 } name=23:26-23:29 'old' body=23:30-23:32

@@ -25,6 +25,8 @@
 //! A row's written attributes ([`WrittenAttr`], an explicit
 //! instantiation's; WP-2541) follow the rows: each names its row by the
 //! row's index in the section, with its kind, syntax and two locations.
+//! So does the `inline` written on a namespace opening's row (WP-3850):
+//! the row's index and the keyword's location.
 
 use super::{Image, NONE, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
@@ -69,6 +71,9 @@ pub(super) struct Extents {
     /// The rows' written attributes, ascending by entry, a row's in
     /// source order.
     attrs: Vec<AttrEntry>,
+    /// The `inline` written on a namespace opening's row: (entry index,
+    /// location), ascending by entry (WP-3850).
+    inlines: Vec<(u32, u32)>,
 }
 
 fn module_locs_of(e: &ModuleDeclExtent) -> [Loc; MLOCS] {
@@ -133,6 +138,7 @@ impl Writer<'_, '_, '_> {
         recs.sort_unstable();
         let mut out = Vec::new();
         let mut attrs = Vec::new();
+        let mut inlines = Vec::new();
         for (i, d) in recs {
             let ast = &self.s.ast;
             let params: Vec<DeclId> = match ast.decls.function(d) {
@@ -150,6 +156,12 @@ impl Writer<'_, '_, '_> {
                         None => self.miss(i, "a declaration extent the image does not carry")?,
                     }
                     let at = u32::try_from(out.len() - 1).unwrap_or(NONE);
+                    if let Some(kw) = self.s.ast.decl_extents.row_written_inline(x, n) {
+                        match self.loc(kw) {
+                            Ok(o) => inlines.push((at, o)),
+                            Err(_) => self.miss(i, "a written inline the image does not carry")?,
+                        }
+                    }
                     let was: Vec<WrittenAttr> = self.s.ast.decl_extents.row_attrs(x, n).collect();
                     for a in was {
                         match (self.loc(a.span.lo), self.loc(a.span.hi)) {
@@ -175,6 +187,7 @@ impl Writer<'_, '_, '_> {
         }
         self.img.extents.entries = out;
         self.img.extents.attrs = attrs;
+        self.img.extents.inlines = inlines;
         Ok(())
     }
 
@@ -216,6 +229,11 @@ pub(super) fn encode_extents(w: &mut Wr, s: &Extents) {
         w.u32(lo);
         w.u32(hi);
     }
+    w.u32(u32::try_from(s.inlines.len()).unwrap_or(u32::MAX));
+    for &(row, o) in &s.inlines {
+        w.u32(row);
+        w.u32(o);
+    }
 }
 
 pub(super) fn decode_extents(r: &mut Rd) -> Res<Extents> {
@@ -253,7 +271,15 @@ pub(super) fn decode_extents(r: &mut Rd) -> Res<Extents> {
         let syntax = u8::try_from(ks >> 16).or_else(|_| bad("bad written attribute"))?;
         attrs.push((row, (ks & 0xffff) as u16, syntax, r.u32()?, r.u32()?));
     }
-    Ok(Extents { entries, module, attrs })
+    let ni = r.u32()? as usize;
+    if ni.saturating_mul(8) > r.0.len() {
+        return bad("length exceeds the section");
+    }
+    let mut inlines = Vec::with_capacity(ni);
+    for _ in 0..ni {
+        inlines.push((r.u32()?, r.u32()?));
+    }
+    Ok(Extents { entries, module, attrs, inlines })
 }
 
 /// The section's records are in range and ascending, a parameter's
@@ -282,7 +308,13 @@ pub(super) fn validate_extents(img: &Image) -> Res<()> {
                 && lo != NONE
                 && hi != NONE
         })
-        && img.extents.attrs.windows(2).all(|w| w[0].0 <= w[1].0);
+        && img.extents.attrs.windows(2).all(|w| w[0].0 <= w[1].0)
+        // A written inline names a row (not a requires-expression
+        // parameter's), at most once, in order (WP-3850).
+        && img.extents.inlines.iter().all(|&(r, o)| {
+            e.get(r as usize).is_some_and(|x| x.0 != REQ) && o != NONE
+        })
+        && img.extents.inlines.windows(2).all(|w| w[0].0 < w[1].0);
     if ok { Ok(()) } else { bad("bad declaration extents") }
 }
 
@@ -293,6 +325,7 @@ pub(super) fn extent_offsets(img: &Image, offs: &mut Vec<u32>) {
     }
     offs.extend(img.extents.module.iter().flatten().copied().filter(|&o| o != NONE));
     offs.extend(img.extents.attrs.iter().flat_map(|&(_, _, _, lo, hi)| [lo, hi]));
+    offs.extend(img.extents.inlines.iter().map(|&(_, o)| o));
 }
 
 impl Sema<'_, '_> {
@@ -386,6 +419,10 @@ impl Sema<'_, '_> {
                         let Some(syntax) = super::attrs::syntax_of(syntax) else { continue };
                         let span = Span::new(at(a), at(b));
                         table.add_attr(d, WrittenAttr { kind: AttrKind(kind), syntax, span });
+                    }
+                    // The `inline` written on a namespace opening (WP-3850).
+                    if let Ok(k) = img.extents.inlines.binary_search_by_key(&row, |x| x.0) {
+                        table.set_written_inline(d, at(img.extents.inlines[k].1));
                     }
                 }
             }

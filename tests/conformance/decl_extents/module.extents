@@ -32,4 +32,8 @@ CXXRecord 'geo::Box'  full=extents_mod.cppm:21:1-extents_mod.cppm:21:26 ; own=ex
 CXXRecord 'geo::Box'  full=extents_mod.cppm:22:1-extents_mod.cppm:22:66 ; own=extents_mod.cppm:22:10-extents_mod.cppm:22:65 name=extents_mod.cppm:22:56-extents_mod.cppm:22:65 'Box<long>' attr=Visibility@extents_mod.cppm:22:32-extents_mod.cppm:22:53
 ParmVar '(anonymous)'  full=extents_mod.cppm:23:66-extents_mod.cppm:23:70 - own=extents_mod.cppm:23:70-extents_mod.cppm:23:70 specs-end=extents_mod.cppm:23:70
 Function 'geo::twice<long>'  full=extents_mod.cppm:23:1-extents_mod.cppm:23:72 ; own=extents_mod.cppm:23:54-extents_mod.cppm:23:71 name=extents_mod.cppm:23:54-extents_mod.cppm:23:65 'twice<long>' specs-end=extents_mod.cppm:23:53 attr=Visibility@extents_mod.cppm:23:25-extents_mod.cppm:23:46
+Export '(anonymous)'  full=extents_mod.cppm:25:1-extents_mod.cppm:25:47 }
+Namespace 'geo'  full=extents_mod.cppm:25:1-extents_mod.cppm:25:47 } name=extents_mod.cppm:25:18-extents_mod.cppm:25:21 'geo' body=extents_mod.cppm:25:33-extents_mod.cppm:25:47
+Namespace 'geo::v2'  full=extents_mod.cppm:25:1-extents_mod.cppm:25:47 } name=extents_mod.cppm:25:30-extents_mod.cppm:25:32 'v2' qual=extents_mod.cppm:25:18 body=extents_mod.cppm:25:33-extents_mod.cppm:25:47 inline=extents_mod.cppm:25:23
+Function 'geo::v2f'  full=extents_mod.cppm:25:35-extents_mod.cppm:25:45 ; own=extents_mod.cppm:25:39-extents_mod.cppm:25:44 name=extents_mod.cppm:25:39-extents_mod.cppm:25:42 'v2f' specs-end=extents_mod.cppm:25:38
 Function 'use'  full=11:1-11:45 } own=11:5-11:45 name=11:5-11:8 'use' body=11:11-11:45 specs-end=11:4

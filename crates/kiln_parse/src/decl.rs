@@ -413,7 +413,9 @@ impl Parser<'_, '_> {
     /// `[inline] namespace [A::B::]N { ... }` ([namespace.def]).
     fn parse_namespace(&mut self) {
         let begin = self.ext_begin();
-        let inline = self.eat_kw(Kw::Inline).is_some();
+        // The `inline` written on this opening (spec/ast.md §19.4).
+        let inline_kw = self.eat_kw(Kw::Inline);
+        let inline = inline_kw.is_some();
         let ns_loc = self.bump().span.lo;
         let ns_amark = self.s.ast.clause_extents.attr_mark();
         let mut attrs = Vec::new();
@@ -441,15 +443,15 @@ impl Parser<'_, '_> {
             return;
         }
         let mut names = Vec::new();
-        // Each name's span (spec/ast.md §19.4).
+        // Each name's span and written `inline` (spec/ast.md §19.4).
         let mut name_spans = Vec::new();
         if let Some(n) = self.ident() {
             let l = self.bump().span.lo;
-            names.push((n, l, inline));
+            names.push((n, l, inline_kw));
             name_spans.push(Span::new(l, self.prev_end()));
             while self.at(Punct::ColonColon) {
                 self.bump();
-                let inl = self.eat_kw(Kw::Inline).is_some();
+                let inl = self.eat_kw(Kw::Inline);
                 let Some(n) = self.ident() else {
                     self.error_here(DiagId::parse_expected_namespace_name);
                     self.skip_unsupported_declaration();
@@ -488,8 +490,8 @@ impl Parser<'_, '_> {
             }
             opened.push(ns);
         }
-        for (n, l, inl) in names {
-            opened.push(self.s.act_on_start_namespace(Some((n, l)), inl, ns_loc, open));
+        for &(n, l, inl) in &names {
+            opened.push(self.s.act_on_start_namespace(Some((n, l)), inl.is_some(), ns_loc, open));
         }
         self.apply_namespace_attrs(&opened, &attrs, first_attr_loc, ns_amark);
         self.bump();
@@ -516,6 +518,10 @@ impl Parser<'_, '_> {
                 if let Some(e) = self.ext_row(ns) {
                     e.name = name;
                     e.qual = qual;
+                }
+                let kw = if names.is_empty() { inline_kw } else { names.get(i).and_then(|x| x.2) };
+                if let Some(kw) = kw {
+                    self.s.ast.decl_extents.set_written_inline(ns, kw);
                 }
             }
             self.ext_finish(&opened, begin);

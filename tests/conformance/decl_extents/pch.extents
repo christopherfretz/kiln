@@ -8,6 +8,8 @@ CXXMethod 'pch_ns::Box::get'  full=extents_pch.h:7:3-extents_pch.h:7:34 } own=ex
 LinkageSpec '(anonymous)'  full=extents_pch.h:10:1-extents_pch.h:10:27 ;
 ParmVar '(anonymous)'  full=extents_pch.h:10:22-extents_pch.h:10:25 - own=extents_pch.h:10:25-extents_pch.h:10:25 specs-end=extents_pch.h:10:25
 Function 'pch_c'  full=extents_pch.h:10:1-extents_pch.h:10:27 ; own=extents_pch.h:10:16-extents_pch.h:10:26 name=extents_pch.h:10:16-extents_pch.h:10:21 'pch_c' specs-end=extents_pch.h:10:15
+Namespace 'pch_v1'  full=extents_pch.h:11:1-extents_pch.h:11:36 } name=extents_pch.h:11:18-extents_pch.h:11:24 'pch_v1' body=extents_pch.h:11:25-extents_pch.h:11:36 inline=extents_pch.h:11:1
+Var 'pv'  full=extents_pch.h:11:27-extents_pch.h:11:34 ; own=extents_pch.h:11:31-extents_pch.h:11:33 name=extents_pch.h:11:31-extents_pch.h:11:33 'pv' specs-end=extents_pch.h:11:30
 Var 'boxed'  full=8:1-8:27 ; own=8:18-8:26 name=8:18-8:23 'boxed' specs-end=8:17
 ParmVar 'v'  full=9:15-9:20 - own=9:19-9:20 name=9:19-9:20 'v' specs-end=9:18
 Function 'after_pch'  full=9:1-9:54 } own=9:5-9:54 name=9:5-9:14 'after_pch' body=9:22-9:54 specs-end=9:4

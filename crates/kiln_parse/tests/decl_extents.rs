@@ -443,3 +443,53 @@ void f() {
         "label with leading C++11 attribute"
     );
 }
+
+/// The `inline` written on each namespace opening (spec/ast.md §19.4,
+/// WP-3850): per opening, not the namespace's inlineness
+/// ([namespace.def.general]/3: an extension may omit it), so the second
+/// opening of `a` has none although `a` is inline; the inline component
+/// of a nested definition, an unnamed inline namespace, and an `inline`
+/// from a macro (spelled in the `#define`, expanded at its use). Off, no
+/// opening has one.
+#[test]
+fn written_inline_is_per_opening() {
+    const SRC: &str = "\
+#define INL inline
+inline namespace a {}
+namespace a {}
+namespace x::inline y {}
+inline namespace {}
+INL namespace m {}
+";
+    let at = |sm: &SourceManager, l: kiln_source::Loc| {
+        let lc = sm.line_col(l).expect("a file location");
+        (lc.line, lc.col)
+    };
+    let (sm, _, tu) = parse_src(SRC, true);
+    let ast = &tu.ast;
+    let a = find_all(ast, "a", "Namespace");
+    assert_eq!(a.len(), 2, "two openings of a");
+    let kw = ast.written_inline(a[0]).expect("the first opening writes inline");
+    assert_eq!(at(&sm, kw), (2, 1));
+    assert_eq!(ast.written_inline(a[1]), None, "the extension writes none");
+    assert_eq!(ast.first(a[1]), a[0], "the extension redeclares a");
+    assert!(ast.decls.namespace(a[1]).is_some_and(|n| n.is_inline()), "a stays inline");
+    assert_eq!(ast.written_inline(find(ast, "x", "Namespace")), None);
+    let y = ast.written_inline(find(ast, "y", "Namespace")).expect("y");
+    assert_eq!(at(&sm, y), (4, 14));
+    let anon = (1..=ast.decls.len() as u32)
+        .map(DeclId::new)
+        .find(|&d| {
+            let n = ast.decls.get(d);
+            n.kind() == DeclKind::Namespace && n.name() == kiln_ast::names::DeclName::EMPTY
+        })
+        .expect("the unnamed namespace");
+    assert_eq!(at(&sm, ast.written_inline(anon).expect("unnamed")), (5, 1));
+    let m = ast.written_inline(find(ast, "m", "Namespace")).expect("m");
+    assert!(sm.is_macro_loc(m));
+    assert_eq!(at(&sm, sm.spelling_loc(m)), (1, 13));
+    assert_eq!(at(&sm, sm.expansion_loc(m)), (6, 1));
+    let (_, _, off) = parse_src(SRC, false);
+    let a_off = find(&off.ast, "a", "Namespace");
+    assert_eq!(off.ast.written_inline(a_off), None);
+}
