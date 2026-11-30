@@ -196,7 +196,16 @@ impl Sema<'_, '_> {
             self.ast.lookup_local(class, name).iter().collect()
         } else {
             let q = d.qualifier?;
-            self.prev_candidates_dn(name, Some(q))
+            let ctx = if self.kind_of(q) == DeclKind::CXXRecord {
+                self.ast.definition(q).unwrap_or(q)
+            } else {
+                q
+            };
+            self.lookup_in_dn(ctx, name, crate::lookup::LookupKind::Ordinary)
+                .found
+                .into_iter()
+                .filter(|&x| self.kind_of(x) != DeclKind::UsingShadow)
+                .collect()
         };
         let cands: Vec<DeclId> = found
             .into_iter()

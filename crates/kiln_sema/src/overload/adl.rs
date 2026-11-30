@@ -432,7 +432,7 @@ impl Sema<'_, '_> {
         if in_assoc(d) {
             return true;
         }
-        let mut cur = Some(self.pattern_of(d).unwrap_or(d));
+        let mut cur = Some(self.ast.latest(self.pattern_of(d).unwrap_or(d)));
         while let Some(x) = cur {
             if in_assoc(x) {
                 return true;

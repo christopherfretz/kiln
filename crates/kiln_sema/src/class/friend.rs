@@ -218,13 +218,97 @@ impl Sema<'_, '_> {
         // here.
         let width = usize::from(u16::MAX) + 1;
         let mut used = vec![false; width];
-        (0..u32::from(l.depth)).any(|depth| {
+        if (0..u32::from(l.depth)).any(|depth| {
             used.fill(false);
             for &c in &cs {
                 self.mark_used_expr(c, depth, &mut used, 0);
+                self.mark_used_enclosing_constraint_refs(c, depth, &mut used, 0);
             }
             used.contains(&true)
-        })
+        }) {
+            return true;
+        }
+        cs.iter().any(|&c| self.constraint_names_enclosing_member_template(c, 0))
+    }
+
+    /// Marks enclosing template parameters referenced through a `DeclRefExpr`'s
+    /// written nested-name-specifier (`S::B`) inside a friend's constraint
+    /// ([temp.friend]/9, WP-3806).
+    fn mark_used_enclosing_constraint_refs(
+        &self,
+        e: kiln_ast::ExprId,
+        depth: u32,
+        used: &mut [bool],
+        lvl: u32,
+    ) {
+        if lvl > 256 {
+            return;
+        }
+        let n = self.ast.exprs.get(e);
+        match n.kind() {
+            kiln_ast::expr::ExprKind::DeclRefExpr => {
+                if let Some(q) = self.ast.exprs.decl_ref_extra(e).and_then(|x| x.qualifier) {
+                    self.mark_used_nns(q, depth, used, lvl + 1);
+                }
+            }
+            kiln_ast::expr::ExprKind::RequiresExpr => {
+                let Some(rq) = self.ast.requires_of(e) else { return };
+                for r in self.ast.templates.requirements(rq) {
+                    if let kiln_ast::templates::Requirement::Simple(x)
+                    | kiln_ast::templates::Requirement::Nested(x)
+                    | kiln_ast::templates::Requirement::Compound { expr: x, .. } = *r
+                    {
+                        self.mark_used_enclosing_constraint_refs(x, depth, used, lvl + 1);
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+        for k in self.ast.exprs.children(e, &self.ast.lists) {
+            self.mark_used_enclosing_constraint_refs(k, depth, used, lvl + 1);
+        }
+    }
+
+    /// True if constraint expression `e` contains an `UnresolvedLookupExpr`
+    /// naming a member (e.g. static variable template `K<T>` or static member
+    /// function template `fn(T{})`) of an enclosing templated class
+    /// ([temp.friend]/9; clang's `UnresolvedLookupExpr::getNamingClass()`,
+    /// WP-3806).
+    fn constraint_names_enclosing_member_template(&self, e: kiln_ast::ExprId, lvl: u32) -> bool {
+        if lvl > 256 {
+            return false;
+        }
+        let n = self.ast.exprs.get(e);
+        match n.kind() {
+            kiln_ast::expr::ExprKind::UnresolvedLookupExpr => {
+                let cands = kiln_ast::ids::ListId::new(n.b());
+                if self.ast.lists.iter::<DeclId>(cands).any(|cand| {
+                    let c = self.ast.decls.get(cand).ctx();
+                    self.in_templated_class(c)
+                }) {
+                    return true;
+                }
+            }
+            kiln_ast::expr::ExprKind::RequiresExpr => {
+                let Some(rq) = self.ast.requires_of(e) else { return false };
+                return self.ast.templates.requirements(rq).iter().any(|r| {
+                    matches!(
+                        *r,
+                        kiln_ast::templates::Requirement::Simple(x)
+                            | kiln_ast::templates::Requirement::Nested(x)
+                            | kiln_ast::templates::Requirement::Compound { expr: x, .. }
+                        if self.constraint_names_enclosing_member_template(x, lvl + 1)
+                    )
+                });
+            }
+            _ => {}
+        }
+        self.ast
+            .exprs
+            .children(e, &self.ast.lists)
+            .into_iter()
+            .any(|k| self.constraint_names_enclosing_member_template(k, lvl + 1))
     }
 
     /// [`Sema::declare_friend`]: true (after reporting it) if a friend
@@ -1491,11 +1575,24 @@ impl Sema<'_, '_> {
         fd
     }
 
-    /// What lookup of a friend's template-id name finds ([temp.friend]/1.3:
-    /// ordinary lookup, or qualified lookup in its nested-name-specifier).
+    /// What lookup of a friend's template-id name finds ([temp.friend]/1.3,
+    /// [dcl.meaning.general]/2: ordinary lookup when unqualified; direct
+    /// member lookup without using-directives, using-declarations, or base
+    /// classes when qualified; WP-3806).
     fn friend_spec_lookup(&self, name: DeclName, qualifier: Option<DeclId>) -> Vec<DeclId> {
         match qualifier {
-            Some(q) => self.lookup_qualified_dn(q, name, LookupKind::Ordinary).decls,
+            Some(q) => {
+                let ctx = if self.kind_of(q) == DeclKind::CXXRecord {
+                    self.ast.definition(q).unwrap_or(q)
+                } else {
+                    q
+                };
+                self.lookup_in_dn(ctx, name, LookupKind::Ordinary)
+                    .found
+                    .into_iter()
+                    .filter(|&d| self.kind_of(d) != DeclKind::UsingShadow)
+                    .collect()
+            }
             None => self.lookup_name_dn(name, LookupKind::Ordinary).decls,
         }
     }
