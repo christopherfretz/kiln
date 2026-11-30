@@ -192,7 +192,13 @@ impl Sema<'_, '_> {
             let t = if top {
                 let base = if lvalue { self.ast.types.pointer_to(a) } else { a };
                 let q = declared.quals();
-                if q.is_empty() { base } else { self.ast.types.qualify(base, q) }
+                let base = if q.is_empty() { base } else { self.ast.types.qualify(base, q) };
+                let space = self.ast.types.addr_space(declared);
+                if space == kiln_ast::types::AddrSpace::DEFAULT {
+                    base
+                } else {
+                    self.ast.types.with_addr_space(base, space)
+                }
             } else {
                 let Some(t) = self.deduce_from_parts(declared, a, lvalue) else { continue };
                 t
@@ -492,6 +498,14 @@ impl Sema<'_, '_> {
     ) -> Option<(AutoKeyword, QualType)> {
         let (mut d, mut a) = (declared, actual);
         for _ in 0..256 {
+            let ds = self.ast.types.addr_space(d);
+            if ds != kiln_ast::types::AddrSpace::DEFAULT {
+                if self.ast.types.addr_space(a) != ds {
+                    return None;
+                }
+                d = self.ast.types.without_addr_space(d);
+                a = self.ast.types.without_addr_space(a);
+            }
             let av = self.ast.types.canonical_view(a);
             match (self.ast.types.canonical_view(d), av) {
                 (TypeView::Auto { keyword, deduced: None, .. }, _) => {
@@ -608,7 +622,8 @@ impl Sema<'_, '_> {
     pub(crate) fn placeholder_step(&self, t: QualType) -> Option<QualType> {
         match self.ast.types.canonical_view(t) {
             TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => Some(p),
-            TypeView::MemberPointer { pointee, .. } => Some(pointee),
+            TypeView::MemberPointer { pointee, .. }
+            | TypeView::DependentAddrSpace { pointee, .. } => Some(pointee),
             TypeView::Function(f) => Some(f.ret()),
             // An array's element (`auto (*p)[1] = &v;`,
             // [dcl.type.auto.deduct]/2.1: every occurrence in the declared
@@ -617,6 +632,7 @@ impl Sema<'_, '_> {
             TypeView::IncompleteArray(e)
             | TypeView::DependentSizedArray { elem: e, .. }
             | TypeView::VariableArray { elem: e, .. } => Some(e),
+            TypeView::ExtQual { base, .. } => Some(base),
             _ => None,
         }
     }
@@ -643,9 +659,9 @@ impl Sema<'_, '_> {
     pub(crate) fn contained_placeholder(&self, t: QualType) -> Option<QualType> {
         let mut cur = t;
         for _ in 0..256 {
-            let c = self.ast.types.canonical(cur).ty();
+            let u = self.ast.types.canonical_unspaced(cur);
             if let Some(TypeView::Auto { deduced: None, .. }) =
-                self.ast.types.view_if(c, TypeKind::Auto)
+                self.ast.types.view_if(u.ty(), TypeKind::Auto)
             {
                 return Some(self.ast.types.canonical(cur));
             }
@@ -759,19 +775,32 @@ impl Sema<'_, '_> {
         let t = &self.ast.types;
         // The declarator nodes as written first (their sugar survives),
         // then the canonical type.
-        let (view, q) = match t.view(declared.ty()) {
-            v @ (TypeView::Pointer(_)
-            | TypeView::LValueRef(_)
-            | TypeView::RValueRef(_)
-            | TypeView::MemberPointer { .. }
-            | TypeView::Function(_)
-            | TypeView::ConstantArray(_)
-            | TypeView::IncompleteArray(_)
-            | TypeView::Paren(_)) => (v, declared.quals()),
-            _ => (t.canonical_view(declared), t.canonical(declared).quals()),
+        let (view, q) = if let v @ (TypeView::Pointer(_)
+        | TypeView::LValueRef(_)
+        | TypeView::RValueRef(_)
+        | TypeView::MemberPointer { .. }
+        | TypeView::Function(_)
+        | TypeView::ConstantArray(_)
+        | TypeView::IncompleteArray(_)
+        | TypeView::ExtQual { .. }
+        | TypeView::Paren(_)) = t.view(declared.ty())
+        {
+            (v, declared.quals())
+        } else {
+            let c = t.canonical(declared);
+            (t.view(c.ty()), c.quals())
         };
         let r = match view {
             TypeView::Auto { deduced: None, .. } => with,
+            TypeView::ExtQual { base, word } => {
+                let inner = self.replace_placeholder(base, with);
+                self.ast.types.with_addr_space(inner, kiln_ast::types::AddrSpace(word))
+            }
+            TypeView::DependentAddrSpace { pointee, space: ExprOperand::Profile(p) } => {
+                let Some(e) = self.ast.types.profile_expr(p) else { return declared };
+                let inner = self.replace_placeholder(pointee, with);
+                self.ast.types.dependent_addr_space(inner, e, p)
+            }
             TypeView::Function(f) => {
                 let ret = self.replace_placeholder(f.ret(), with);
                 let params = self.ast.types.params(&f).to_vec();

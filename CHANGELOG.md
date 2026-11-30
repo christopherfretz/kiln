@@ -1684,6 +1684,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   path is unchanged (`cargo xtask pgo-profile`, README.md "For
   packagers").
 
+### Fixed (WP-3800)
+
+- Deduction from an lvalue qualified with an address space (`__attribute__((address_space(N)))` or OpenCL spaces) now drops the top-level address space along with cv-qualifiers across `auto`, `new auto`, template argument deduction from a call, generic lambdas, abbreviated function templates, range-for, init-captures, CTAD, conversion operator templates, and dependent `address_space(N)` after substitution, while keeping `_Atomic`, pointee spaces under `auto *` / `T *`, reference and forwarding-reference spaces (`auto &`, `const auto &`, `auto &&`, `T &`, `const T &`, `T &&`), `decltype(auto)`, and structured-binding member spaces (`deduce.rs`, `templ/auto.rs`, `templ/deduce_call.rs`, `new_delete.rs`, `struct_bind.rs`; `spec/sema.md`, requested by a tooling client).
+
 ### Fixed (WP-3799)
 
 - Qualified function and friend declarations naming a namespace with inline namespaces now bind to the first corresponding declaration in first-declaration order (`pick_prev_function_first`, semantic context set to the matched inline namespace, `friend_fn_candidate` updated; `spec/sema.md`, requested by a tooling client).

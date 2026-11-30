@@ -1479,8 +1479,8 @@ OpenCL space (and the default one) LLVM address space 0
   load of such a reference no `!nonnull` (clang adds both only in address
   space 0, where null is not a valid address).
 
-Tests `tests/conformance/ext.clang.address_space/address-space-ir-x86_64.cpp`
-and `address-space-ir-aarch64.cpp`.
+Tests `tests/conformance/ext.clang.address_space/address-space-ir-x86_64.cpp`,
+`address-space-ir-aarch64.cpp`, and `address-space-deduction-ir.cpp`.
 
 ### 3.4 Target builtins (`arm.rs`; WP-724, WP-846)
 
