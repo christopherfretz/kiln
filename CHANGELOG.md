@@ -1730,6 +1730,53 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Attached written expressions across all eight previously-orphaned expression
+  groups are now reachable from declaration, type, and expression walks
+  (spec/ast.md §5.11, spec/types.md §8.4, spec/modules.md §11.11, WP-3784,
+  requested by a tooling client):
+  - `Ast::decl_written_exprs` now walks written template-id arguments
+    (`args_as_written` and `spec_written_args`, deduped across redeclarations)
+    so converted non-type template arguments (`S<n::k>`) and explicit
+    instantiation template-id arguments (`template void g<f(1L)>();`) reach
+    their written expressions without altering `-fdump-ast`; walks declarator
+    qualifiers (`decl_qualifier`, `using_qualifier`, `explicit_inst_qualifiers`)
+    via the newly public `TypeContext::written_nns_exprs`; walks
+    `TemplateTables::explicit_inst_types` (`Ast::explicit_inst_written_types`)
+    for explicit instantiation declarator types (`noexcept(expr)`); walks
+    `Friend` written types (including late-parsed `noexcept(expr)` and contract
+    specifiers on friend specializations via `act_on_friend_exception_spec` with
+    the friend declarator's parameter scope re-entered for `FriendTarget::Type`),
+    `FriendTarget::Type`, and `FriendForm`; and walks `Typedef`/`TypeAlias` and
+    fixed `Enum` underlying types, `CXXRecord` bases, constructor base-initializer
+    types, `conversion_spec_target`, `alignment`, `explicit_expr`, attributes
+    (`Ast::attr_written_exprs`, including on bindings and `auto` placeholders),
+    and P3394 annotations.
+  - Non-dependent `TypeView::BitInt` (`Shape::Pair`) and `TypeView::Vector`
+    (`Shape::Triple`) now keep their written width/size expressions
+    (`width_expr` / `size_expr`, via `TypeContext::bit_int_written` and
+    `vector_written`, canonicalizing to `None`) so `_BitInt(N)` (direct and via
+    macro) and `vector_size` / `ext_vector_type` / NEON / SVE arguments are
+    walked by `TypeContext::written_exprs` without changing printed types;
+    `TypeContext::same_ignoring_written_exprs` preserves clang's diagnostic
+    same-type elision in `ty_arg_pair` and `second_ty_arg`.
+  - `ColdExprData::dtor_written_type` (`ExprArena::dtor_written_type`) keeps
+    the written destroyed type of destructor `MemberExpr`s (`p->~X<f(1L)>()`)
+    when it contains written expressions; `CXXNewExpr` preserves pre-deduction
+    placeholder types (`new C<f(1L)> auto(0)`) in `cast_written`; multi-redecl
+    deduced returns keep each redeclaration's own written return type; and
+    `Ast::expr_written_exprs` exposes a single walk over all expression type,
+    qualifier, template-argument, destructor, pack-indexing, rewritten-binary,
+    and syntactic-list operands.
+  - Carried across PCH snapshots (`FORMAT_VERSION` 207) and BMI module
+    declaration images (`IMAGE_VERSION` 115: `explicit_inst_types`,
+    `ExTy::WrittenBitInt` with width validation, `ExTy::WrittenVector`,
+    `COLD_DTOR_WRITTEN`, and `Payload::Friend` in `written_decls`; external
+    friend template specializations continue to fall back to replay per
+    `validate_friend`). Memory overhead on `<bits/stdc++.h>` is +392 bytes live
+    (+0.0009%). Added `written_expr_completeness.rs` (including an identity-based
+    check and a non-ignored `written_refs/` regression gate),
+    `written-expr-owners.cpp`, conformance tests for dependent friend replay and
+    vector diagnostic elision, and PCH/BMI carry tests in `written_args_image.rs`.
 - Per-specialization (`SpecRef`) operator rows in the written-reference table
   (`spec/ast.md` §18.13.7, WP-3789) now compute their ADL associated set
   (`adl_ns`, `adl_cls`, `adl_enum`) and `how` provenance on the unconverted

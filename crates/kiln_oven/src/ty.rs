@@ -931,7 +931,7 @@ impl Types {
             // memory-resident `WideInt` (`crate::bigint`). If the bridge leaves
             // `opaque_size_align` at its default `(0, 1)`, derive the target
             // size and alignment from `TargetTypes` (WP-3758).
-            TypeView::BitInt { signed, width } => {
+            TypeView::BitInt { signed, width, .. } => {
                 let (size, align) = match bridge.opaque_size_align(c) {
                     (0, _) => {
                         let (sb, ab) = bridge.ast().types.target().bit_int_size_align_bits(width);

@@ -1063,9 +1063,9 @@ impl Substituter<'_, '_, '_> {
                 self.sema.act_on_atomic_type(v, at).ok_or(SubstFail)
             }
             // [temp.inst] for clang's vector types (spec/types.md §1).
-            TypeView::Vector { elem, count, kind } => {
+            TypeView::Vector { elem, count, kind, size_expr } => {
                 let e = self.ty(elem, loc)?;
-                Ok(self.sema.ast.types.vector(e, count, kind))
+                Ok(self.sema.ast.types.vector_written(e, count, kind, size_expr))
             }
             // A canonical one names its size by profile: its first
             // expression stands for it (as for `decltype`, above).

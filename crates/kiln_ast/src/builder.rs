@@ -3956,6 +3956,16 @@ impl<'a> AstBuilder<'a> {
         self.ast.templates.push_explicit_inst_qualifier(first, directive_loc, nns);
     }
 
+    /// Appends one explicit instantiation's written declarator type
+    /// `(directive_loc, ty)` to the canonical first declaration of `d`, in
+    /// source order ([`Ast::explicit_inst_written_types`], spec/ast.md §8.3,
+    /// WP-3784). Callers should record `ty` only when
+    /// `types.has_written_exprs(ty)` holds.
+    pub fn push_explicit_inst_type(&mut self, d: DeclId, directive_loc: Loc, ty: QualType) {
+        let first = self.ast.first(d);
+        self.ast.templates.push_explicit_inst_type(first, directive_loc, ty);
+    }
+
     /// Appends one declaration's written template arguments `(loc, args)` to
     /// the overflow `spec_written_args` table for the canonical first
     /// declaration of `d`, in source order ([`Ast::spec_written_args`],
@@ -3970,6 +3980,13 @@ impl<'a> AstBuilder<'a> {
     /// the same cast is ignored.
     pub fn set_cast_written_type(&mut self, e: ExprId, ty: QualType) {
         let _ = self.ast.exprs.cold.cast_written.insert(e, ty);
+    }
+
+    /// Records the destroyed type as written `ty` of destructor `MemberExpr`
+    /// `e` ([`crate::expr::ColdExprData::dtor_written_type`], spec/ast.md
+    /// §5.11, WP-3784); a second record for `e` is ignored.
+    pub fn set_dtor_written_type(&mut self, e: ExprId, ty: QualType) {
+        let _ = self.ast.exprs.cold.dtor_written_type.insert(e, ty);
     }
 
     /// `dynamic_cast<T>(v)` ([expr.dynamic.cast]); `ck` is `Dynamic`, or

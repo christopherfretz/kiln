@@ -64,7 +64,7 @@ impl Sema<'_, '_> {
     pub(crate) fn vector_parts(&self, q: QualType) -> Option<VecParts> {
         let c = self.ast.types.canonical(q).ty();
         match self.ast.types.view_if(c, TypeKind::Vector) {
-            Some(TypeView::Vector { elem, count, kind }) => {
+            Some(TypeView::Vector { elem, count, kind, .. }) => {
                 Some(VecParts { elem: self.ast.types.canonical(elem).without_quals(), count, kind })
             }
             _ => None,
@@ -295,7 +295,11 @@ impl Sema<'_, '_> {
     /// vector details only for the first occurrence of a type.
     pub(crate) fn ty_arg_pair(&self, a: QualType, b: QualType) -> (String, String) {
         let first = self.ty_arg(a);
-        let second = if a == b { format!("'{}'", self.ty_str(b)) } else { self.ty_arg(b) };
+        let second = if self.ast.types.same_ignoring_written_exprs(a, b) {
+            format!("'{}'", self.ty_str(b))
+        } else {
+            self.ty_arg(b)
+        };
         (first, second)
     }
 
@@ -1557,7 +1561,11 @@ impl Sema<'_, '_> {
             self.ext_vector_typedefs
                 .iter()
                 .copied()
-                .find(|&td| self.ast.decls.typedef(td).is_some_and(|x| x.underlying == v))
+                .find(|&td| {
+                    self.ast.decls.typedef(td).is_some_and(|x| {
+                        self.ast.types.same_ignoring_written_exprs(x.underlying, v)
+                    })
+                })
                 .and_then(|td| self.ast.decls.get(td).ty())
                 .unwrap_or(v)
         };

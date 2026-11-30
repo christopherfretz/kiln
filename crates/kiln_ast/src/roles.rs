@@ -338,7 +338,7 @@ pub static TYPE_ROLES: [TypeRoles; TypeKind::COUNT] = {
     [
         ty(K::Invalid, Z, Z, &[]),
         ty(K::Builtin, Z, en("types::BuiltinType", 95), &[]),
-        ty(K::BitInt, B, v("width in bits"), &[]),
+        ty(K::BitInt, B, PAIR, &[v("width in bits"), OE]),
         ty(K::DependentBitInt, Role::Bits(&[bit("signed", 0), PROFILE_BIT]), PROFILED, &[]),
         ty(K::Pointer, Z, T, &[]),
         ty(K::LValueRef, Z, T, &[]),
@@ -354,7 +354,7 @@ pub static TYPE_ROLES: [TypeRoles; TypeKind::COUNT] = {
         ty(K::Enum, B, D, &[]),
         ty(K::Complex, Z, T, &[]),
         ty(K::Atomic, Z, T, &[]),
-        ty(K::Vector, en("types::VectorKind", 5), PAIR, &[T, v("element count")]),
+        ty(K::Vector, en("types::VectorKind", 5), TRIPLE, &[T, v("element count"), OE]),
         ty(
             K::DependentVector,
             Role::Bits(&[
@@ -1139,6 +1139,7 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("ColdExprData", "union_field", E, D),
     cold("ColdExprData", "cast_written", E, T),
     cold("ColdExprData", "compound_literal_written", E, T),
+    cold("ColdExprData", "dtor_written_type", E, T),
     cold(
         "ColdExprData",
         "offsetof_pattern",

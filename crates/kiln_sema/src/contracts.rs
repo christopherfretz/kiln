@@ -311,7 +311,8 @@ impl Sema<'_, '_> {
     /// keeps a declaration's written types).
     fn contract_result_type(&mut self, f: DeclId, loc: Loc, definition: bool) -> QualType {
         let f = self.contract_fn(f);
-        let ty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
+        let ty =
+            self.ast.decls.get(f).ty().or_else(|| self.friend_fn_ty(f)).unwrap_or(QualType::ERROR);
         let t = &self.ast.types;
         let Some(ret) =
             t.proto_of(ty.ty()).or_else(|| t.proto(ty)).map(kiln_ast::types::FuncProto::ret)
@@ -415,6 +416,10 @@ impl Sema<'_, '_> {
         let Some(f) = f else { return };
         let f = self.contract_fn(f);
         if self.ast.decls.function(f).is_none() {
+            if self.kind_of(f) == DeclKind::Friend && !stmts.is_empty() {
+                let list = self.ast.lists.push(stmts);
+                let _ = self.ast.decls.cold.contracts.insert(f, list);
+            }
             return;
         }
         let mut first = self.ast.contract_first(f);

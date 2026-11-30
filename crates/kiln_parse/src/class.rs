@@ -57,6 +57,13 @@ pub(crate) struct LateFnParts {
     /// The *function-contract-specifier-seq* and what the declaration
     /// is ([dcl.contract.func]/6), replayed with the noexcept-specifier.
     pub(crate) contracts: Option<(LateToks, ContractDeclKind)>,
+    /// The enclosing `Friend` declaration when these late parts belong to a
+    /// friend declarator (WP-3784).
+    pub(crate) friend_decl: Option<DeclId>,
+    /// Parameter declarations of a `FriendTarget::Type` friend declarator
+    /// (such as a dependent friend specialization) re-entered for late
+    /// `noexcept` / contract replay (WP-3784).
+    pub(crate) friend_params: Vec<DeclId>,
     pub(crate) delay_args: bool,
     pub(crate) delay_noexcept: bool,
 }
@@ -818,14 +825,11 @@ impl Parser<'_, '_> {
     /// (clang's `ParseLexedMethodDeclaration`).
     fn replay_method(&mut self, f: DeclId, parts: LateFnParts) {
         self.trace(|p| format!("start_delayed_method({})", p.decl_name(f)));
-        self.s.act_on_start_delayed_method(f);
-        let params: Vec<DeclId> = self
-            .s
-            .ast
-            .decls
-            .function(f)
-            .map(|x| self.s.ast.lists.iter::<DeclId>(x.params).collect())
-            .unwrap_or_default();
+        self.s.act_on_start_delayed_method_params(f, &parts.friend_params);
+        let params: Vec<DeclId> = self.s.ast.decls.function(f).map_or_else(
+            || parts.friend_params.clone(),
+            |x| self.s.ast.lists.iter::<DeclId>(x.params).collect(),
+        );
         for (i, t) in parts.default_args {
             self.begin_replay(t.toks, t.end);
             let wmark = self.s.written_ref_mark();
@@ -875,6 +879,7 @@ impl Parser<'_, '_> {
         }
         if let Some(t) = parts.noexcept {
             self.begin_replay(t.toks, t.end);
+            let wmark = self.s.written_ref_mark();
             // [expr.prim.this]/2: `this` may appear in a member
             // function's noexcept-specifier.
             let this = self.s.act_on_start_delayed_exception_spec(f);
@@ -884,7 +889,13 @@ impl Parser<'_, '_> {
                 self.error_here(DiagId::parse_except_spec_unparsed);
             }
             self.trace(|_| "exception_spec".to_owned());
-            self.s.act_on_exception_spec(f, spec);
+            let owner = if let Some(fd) = parts.friend_decl {
+                self.s.act_on_friend_exception_spec(fd, f, spec)
+            } else {
+                self.s.act_on_exception_spec(f, spec);
+                f
+            };
+            self.s.claim_written_refs(wmark, Some(owner));
             self.finish_replay();
         }
         if let Some((t, how)) = parts.contracts {
@@ -2027,10 +2038,20 @@ impl Parser<'_, '_> {
                 }
                 self.ext_member(decl, target, &d, specs_end, &mut ext_decls);
             }
-            if !parts.is_empty()
-                && let Some(f) = target
-            {
-                self.push_late(LateItem::Method { f, parts });
+            if !parts.is_empty() {
+                if let Some(fd) = decl
+                    && self.s.ast.decls.get(fd).kind() == DeclKind::Friend
+                {
+                    parts.friend_decl = Some(fd);
+                    if target.is_none()
+                        && let Some(ps) = d.function_params()
+                    {
+                        parts.friend_params = ps.iter().filter_map(|p| p.decl).collect();
+                    }
+                }
+                if let Some(f) = target.or(parts.friend_decl) {
+                    self.push_late(LateItem::Method { f, parts });
+                }
             }
             if !self.next_declarator(&mut tmpl_group) {
                 break;

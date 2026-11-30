@@ -2949,3 +2949,70 @@ fn pp_record_header_unit_import() {
     let out = dump(&["-fsyntax-only", "-fkiln-dump-pp-record", "u.cpp"]);
     assert!(out.contains(&format!("{row} entered file h.h ctx i1\n")), "{out}");
 }
+
+/// WP-3784: `bmi_image/friend.rs` mirrors `validate_friend`'s `declared_here`
+/// invariant: prior-declared `friend void f()`, `template<class T> friend void g(T)`,
+/// and `friend struct A` still produce a declaration image, while an external
+/// function template specialization (`friend void g<>(S)`, which `validate_friend`
+/// already rejected with `an internal image inconsistency` on `main`) falls back
+/// cleanly with `a friend targeting a declaration outside the class`.
+#[test]
+fn image_friend_prior_decls_carried_and_external_spec_clean_fallback() {
+    let d = scratch("image-friend-fn-spec");
+    std::fs::write(
+        d.join("m_carried.cppm"),
+        "export module m_friend_carried;\n\
+         export void f();\n\
+         export template<class T> void g(T);\n\
+         export struct A {};\n\
+         export struct S {\n\
+           friend void f();\n\
+           template<class T> friend void g(T);\n\
+           friend struct A;\n\
+         };\n",
+    )
+    .unwrap();
+    let ok_img = kiln(
+        &d,
+        &["-std=c++20", "-v", "-fkiln-bmi-image", "--precompile", "m_carried.cppm", "-o", "mc.pcm"],
+    );
+    assert_eq!(ok_img.code, 0, "{}", ok_img.stderr);
+    assert!(
+        ok_img.stderr.contains("with a declaration image of "),
+        "expected declaration image for carried friends:\n{}",
+        ok_img.stderr
+    );
+
+    std::fs::write(
+        d.join("m_spec.cppm"),
+        "export module m_friend_spec;\n\
+         export struct S;\n\
+         export template<class T> void g(T);\n\
+         export struct S {\n\
+           friend void g<>(S);\n\
+         private:\n\
+           int secret = 42;\n\
+         };\n\
+         export template<class T> void g(T s) { (void)s.secret; }\n",
+    )
+    .unwrap();
+    let spec_img = kiln(
+        &d,
+        &["-std=c++20", "-v", "-fkiln-bmi-image", "--precompile", "m_spec.cppm", "-o", "ms.pcm"],
+    );
+    assert_eq!(spec_img.code, 0, "{}", spec_img.stderr);
+    assert!(
+        spec_img.stderr.contains("a friend targeting a declaration outside the class"),
+        "expected clean fallback reason (not internal inconsistency):\n{}",
+        spec_img.stderr
+    );
+    assert!(
+        !spec_img.stderr.contains("internal image inconsistency"),
+        "unexpected internal inconsistency:\n{}",
+        spec_img.stderr
+    );
+    std::fs::write(d.join("u.cpp"), "import m_friend_spec;\nvoid use() { S s; g(s); }\n").unwrap();
+    let u =
+        kiln(&d, &["-std=c++20", "-fsyntax-only", "-fmodule-file=m_friend_spec=ms.pcm", "u.cpp"]);
+    assert_eq!(u.code, 0, "{}", u.stderr);
+}

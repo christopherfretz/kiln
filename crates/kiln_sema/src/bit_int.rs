@@ -51,7 +51,7 @@ impl Sema<'_, '_> {
             return QualType::ERROR;
         }
         let Ok(n) = u32::try_from(n) else { return QualType::ERROR };
-        self.ast.types.bit_int(!unsigned, n)
+        self.ast.types.bit_int_written(!unsigned, n, Some(width))
     }
 
     /// The value of the non-dependent `_BitInt` width `w` (clang

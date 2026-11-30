@@ -625,7 +625,7 @@ impl<'a> CPrinter<'a> {
                 });
                 self.space_before_ph();
             }
-            TypeView::BitInt { signed, width } => {
+            TypeView::BitInt { signed, width, .. } => {
                 if !signed {
                     self.push("unsigned ");
                 }
@@ -702,7 +702,7 @@ impl<'a> CPrinter<'a> {
                 self.push(")");
                 self.space_before_ph();
             }
-            TypeView::Vector { elem, count, kind } => {
+            TypeView::Vector { elem, count, kind, .. } => {
                 match kind {
                     VectorKind::Generic => {
                         let _ =
@@ -761,7 +761,7 @@ impl<'a> CPrinter<'a> {
             }
             TypeView::Function(_) => self.function_after(t),
             TypeView::Complex(e) => self.after(e),
-            TypeView::Vector { elem, count, kind } => {
+            TypeView::Vector { elem, count, kind, .. } => {
                 self.after(elem);
                 if kind == VectorKind::Ext {
                     let _ = write!(self.out, " __attribute__((ext_vector_type({count})))");

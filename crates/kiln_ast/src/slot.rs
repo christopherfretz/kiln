@@ -160,6 +160,7 @@ const COLD_MAP_NAMES: &[&str] = &[
     "designators",
     "dtor_delete",
     "dtor_delete_this",
+    "dtor_written_type",
     "end_loc",
     "explicit_expr",
     "expr_begin",
