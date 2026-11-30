@@ -1,16 +1,16 @@
 // `co_await` in the written-reference table (spec/ast.md §18.13.6,
-// stage 6c): the keyword names the `operator co_await` applied to the
-// operand ([expr.await]/3.3: a member, or a non-member found by
-// unqualified or argument-dependent lookup), or to the result of the
-// promise's `await_transform` ([expr.await]/3.2). When none applies (the
-// awaitable is the awaiter) the keyword has no entry. The calls of
-// `await_transform`, `await_ready`, `await_suspend` and `await_resume`,
-// `co_yield`'s `yield_value` ([expr.yield]/1) and the initial and final
-// suspend points ([dcl.fct.def.coroutine]/5) have no token of their own:
-// no entry. In a coroutine template the keyword is a DEPENDENT entry whose
-// found set is the definition's unqualified lookup of `operator co_await`
-// (flag ADL), with a row per specialization: the `operator co_await`
-// applied, or `(builtin)` when none applies; a discarded `if constexpr`
+// stage 6c, WP-3790): the keyword names the `operator co_await` applied to
+// the operand ([expr.await]/3.3: member or non-member via unqualified/ADL
+// lookup), or to the promise's `await_transform` result ([expr.await]/3.2).
+// When none applies (the awaitable is its own awaiter) the keyword gets a
+// `REF_BUILTIN` entry (`how=builtin`) carrying the awaitable's ADL set. The
+// calls of `await_transform`, `await_ready`, `await_suspend`, `await_resume`,
+// `co_yield`'s `yield_value` ([expr.yield]/1) and initial/final suspend
+// points ([dcl.fct.def.coroutine]/5) have no token of their own: no entry.
+// In a coroutine template the keyword is a DEPENDENT entry whose found set
+// is the definition's unqualified lookup of `operator co_await` (flag ADL),
+// with a row per specialization: the `operator co_await` applied, or
+// `(builtin)` with its ADL set when none applies; a discarded `if constexpr`
 // branch ([stmt.if]/2) has none.
 //@ std: c++20
 //@ written-refs: operators-coawait.refs
