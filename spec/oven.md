@@ -1120,6 +1120,41 @@ asks whether the evaluation is manifestly constant-evaluated.
     function is a distinct object per invocation, created at run time.
   - Tests: `tests/conformance/lex.phases/p4143-*.cpp`,
     `tests/conformance/expr.const/p4143-*.cpp`.
+- **Nested manifestly constant-evaluated contexts inside non-manifest
+  evaluations** (WP-3795, [expr.const.defns]/1, [meta.const.eval]/2):
+  each manifestly constant-evaluated context reached inside a non-manifest
+  evaluation (`try_fold`, `fold_rvalue`) evaluates with
+  `RunState::const_context` true and restores the enclosing flag on exit,
+  including:
+  - immediate invocations (evaluated by sema and read as values),
+    template arguments, array bounds, `if constexpr` conditions, and reads
+    of constant-initialized namespace-scope or static member variables
+    (`eval_var_init` with `manifest` true);
+  - block-scope `constexpr` locals: those with a recorded value are
+    materialized directly ("Constexpr locals"), while re-run `constexpr`
+    locals (references, structured bindings, classes with `mutable`
+    members or virtual table pointers, member pointers, vectors, complex
+    numbers, wide integers, pointers to temporaries/locals/labels) run
+    inside the `Op::IsConstEval` aux 4/8 bracket, which saves
+    `const_context` (bit 33 of the saved register alongside `plain`,
+    `nested_frame`, and the injection window), sets `const_context` true,
+    and restores it on exit;
+  - block-scope potentially-constant variables (`const` non-volatile
+    integral or enumeration type, or reference type; `[expr.const]/4`):
+    a recorded value is materialized like a `constexpr` local; otherwise,
+    when the initializer can observe `const_context` (calls, constructors,
+    default arguments/initializers, statement expressions, lambdas, or
+    dynamic-FP-environment operations), `Compiler::decl_const_local`
+    (`bi::CONST_LOCAL`) attempts standalone constant initialization in
+    non-manifest evaluations (`resolve_global`, manifest true) and uses
+    the constant-initialized value if it succeeds, falling back to
+    ambient-mode initialization when the evaluation is already manifest
+    or the initializer is not constant (e.g. reads a parameter or binds a
+    non-static object). Plain initializers that cannot observe
+    `const_context` emit no extra instructions.
+  Tests: `crates/kiln_driver/tests/oven_eval_mode.rs`,
+  `tests/conformance/meta.const.eval/eval-mode-shapes-run.cpp`,
+  `tests/conformance/meta.const.eval/eval-mode-structured-binding-run.cpp`.
 - **Memoization:** a function whose body uses `IsConstEval` for the
   builtin is never memoized (the warning is a side effect); every memo
   key carries the context (bit 31 of the function word), so a call cached

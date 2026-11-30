@@ -1,6 +1,6 @@
 # Design: evaluating an expression node of a finished unit (WP-3700)
 
-Status: design, decided (§10); packages A and B approved, nothing implemented yet. Builds on spec/eval-session.md
+Status: design, decided (§10); package A done (WP-3795), package B approved. Builds on spec/eval-session.md
 (the evaluation session, WP-1995) and spec/oven.md "Manifestly
 constant-evaluated context" (WP-063). Everything marked *read* was
 checked in the tree at the time of writing; everything marked *to
@@ -901,7 +901,7 @@ package A).
 
 | package | content | exit criteria |
 |---|---|---|
-| **A. Mode correctness in the Oven** | the §3.4 fix (the constexpr-local bracket saves, sets and restores `const_context`); verify the `const` local row; the conformance shapes of §8.3 that need no session, driven through `try_fold`/`fold_manifest` in unit tests | the shapes pass in both modes; clang 19 run-time values agree where one exists; bench/oven counters unchanged |
+| **A. Mode correctness in the Oven** *(done, WP-3795)* | the §3.4 fix (the constexpr-local bracket saves, sets and restores `const_context`); constant-initialized block-scope `const`/reference locals (`bi::CONST_LOCAL` + recorded materialization); the conformance shapes of §8.3 that need no session, driven through `try_fold`/`fold_manifest`/`fold_constant_init` in unit tests and corpus run tests | done: all shapes pass in both modes (`crates/kiln_driver/tests/oven_eval_mode.rs`, `tests/conformance/meta.const.eval/eval-mode-*.cpp`); clang 19/22 and GCC 16 run-time values agree; bench/oven counters unchanged |
 | **B. `eval_expr`, `Refuse` only** | `ExprRequest`/`ExprReport`/`ExprError`, `Oven::session_eval`, root validation, budgets and cancellation, `Bool`/`Int`/`Void` results, `Reason`, the bridge gates and `Need`, `unit_stamp`, the oracle helper | client tests 1-3, 5 (`Refuse` half), 6, 10, 11; oracle clean in every test; no allocation on the small-result path |
 | **C. `Str` and tokens** | the freeze-decode-truncate read for other results, `Str` rules, the token table, `token_value`, `clear_tokens`, `kept()` row | client tests 7, 8; token table memory reported |
 | **D. `Commit`** | the policy, nested-work charging as for runs, `unit_changed`, notes on request | client tests 4 (primary), 5 (`Commit` half), 9; the session's determinism tests extended to `eval_expr` |

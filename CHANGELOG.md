@@ -1686,6 +1686,34 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Non-manifest Oven evaluations (`Oven::try_fold`, `Oven::fold_rvalue`) now
+  preserve manifestly constant-evaluated semantics inside every manifest
+  context they reach and restore the ambient flag on exit (`spec/oven.md`
+  "Manifestly constant-evaluated context", `docs/design/expr-eval.md` package
+  A, WP-3795, requested by a tooling client):
+  - `Op::IsConstEval` aux 4/8 around re-run block-scope `constexpr` locals
+    (references, C++26 structured bindings, classes with `mutable` members or
+    virtual table pointers, member pointers, vectors, complex numbers, wide
+    integers, and local/temporary/label pointers) now saves `RunState::const_context`
+    in bit 33 of its saved register, sets it true for the initializer, and
+    restores it on exit, so e.g. `constexpr M m{0, std::is_constant_evaluated()};`
+    with a `mutable` member yields `true` (and allows dynamic-FP-environment
+    operations) even under `try_fold`.
+  - Block-scope potentially-constant locals (`const` non-volatile integral or
+    enumeration variables and references, `[expr.const]/4`, e.g. the
+    `[meta.const.eval]` `const int n` / `int m` pair) materialize a recorded
+    value when present and otherwise try standalone constant initialization
+    (`bi::CONST_LOCAL` via `resolve_global`, manifest true) during non-manifest
+    evaluations when their initializer can observe `const_context`, falling
+    back to ambient-mode initialization when already manifest or when constant
+    initialization fails (e.g. parameter-dependent or non-static reference);
+    plain initializers emit no extra instructions and manifest `bench/oven`
+    counters are unchanged.
+  - Added full session-free §8.3 mode-conformance unit tests
+    (`crates/kiln_driver/tests/oven_eval_mode.rs`) and runtime corpus tests
+    (`tests/conformance/meta.const.eval/eval-mode-shapes-run.cpp`,
+    `eval-mode-structured-binding-run.cpp`). No PCH or BMI format version
+    change.
 - Per-specialization (`SpecRef`) operator rows in the written-reference table
   (`spec/ast.md` §18.13.7, WP-3789) now compute their ADL associated set
   (`adl_ns`, `adl_cls`, `adl_enum`) and `how` provenance on the unconverted

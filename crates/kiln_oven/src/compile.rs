@@ -3847,27 +3847,130 @@ impl Compiler<'_> {
 
     fn decl_one(&mut self, d: DeclId) {
         // A constexpr local's initializer is a constant expression of its
-        // own ([expr.const]/22): not part of a consteval block's plainly
-        // constant-evaluated evaluation (spec/consteval-blocks.md §3).
+        // own ([expr.const]/22): manifestly constant-evaluated, never
+        // plainly (spec/consteval-blocks.md §3, spec/oven.md).
         let ast = self.b.ast();
-        let constexpr_local = ast.decls.get(d).kind() == DeclKind::Var
-            && is_local_var(ast, d)
-            && ast.decls.var(d).is_some_and(|v| v.spec.is_constexpr());
-        if !constexpr_local {
+        let n = *ast.decls.get(d);
+        if n.kind() != DeclKind::Var || !is_local_var(ast, d) {
             return self.decl_one_var(d);
         }
-        // The value sema recorded when it checked the initializer at its
-        // point (`check_constexpr_init`): materialized, the initializer is
-        // not evaluated again (spec/oven.md "Constexpr locals", WP-1673).
-        if let Some(how) = self.recorded_local(d)
-            && self.decl_materialized(d, how)
-        {
+        let Some(v) = ast.decls.var(d).copied() else {
+            return self.decl_one_var(d);
+        };
+        if v.spec.is_constexpr() {
+            // The value sema recorded when it checked the initializer at its
+            // point (`check_constexpr_init`): materialized, the initializer is
+            // not evaluated again (spec/oven.md "Constexpr locals", WP-1673).
+            if let Some(how) = self.recorded_local(d)
+                && self.decl_materialized(d, how)
+            {
+                return;
+            }
+            let saved = self.reg();
+            self.emit(Op::IsConstEval, 4, &[saved]);
+            self.decl_one_var(d);
+            self.emit(Op::IsConstEval, 8, &[saved]);
             return;
         }
-        let saved = self.reg();
-        self.emit(Op::IsConstEval, 4, &[saved]);
+        // A block-scope variable potentially usable in constant expressions
+        // ([expr.const]/4: `const` non-volatile integral/enumeration or
+        // reference): materialize a recorded value if present, and when its
+        // initializer can observe `const_context`, try standalone constant
+        // initialization in non-manifest evaluations (WP-3795).
+        if let Some(init) = v.init
+            && let Some(q) = n.ty()
+            && !n.has(kiln_ast::decl::DeclFlags::INVALID)
+            && !ast.decls.is_decomposition(d)
+            && !ast.decls.is_holding_var(d)
+            && is_const_usable_type(ast, q)
+        {
+            if let Some(how) = self.recorded_local(d)
+                && self.decl_materialized(d, how)
+            {
+                return;
+            }
+            if may_observe_const_context(self.b.ast(), init) {
+                return self.decl_const_local(d, q, init);
+            }
+        }
         self.decl_one_var(d);
-        self.emit(Op::IsConstEval, 8, &[saved]);
+    }
+
+    /// Initializes a non-`constexpr` block-scope potentially-constant local
+    /// (`const` non-volatile integral/enumeration or reference) whose
+    /// initializer may observe `const_context`: in a non-manifest evaluation,
+    /// tries standalone constant initialization via `bi::CONST_LOCAL`, falling
+    /// back to ambient-mode `decl_one_var` when the evaluation is already
+    /// manifest or the initializer is not constant (WP-3795).
+    fn decl_const_local(&mut self, d: DeclId, q: QualType, init: ExprId) {
+        let is_ref = is_reference_var(self.b.ast(), d);
+        let ty = self.ty(q);
+        if self.o.types.wide(ty).is_some() {
+            return self.decl_one_var(d);
+        }
+        let g = self.o.global_index(self.b.ast(), d);
+        let ok = self.reg();
+        let val = self.reg();
+        let loc = self.begin(init);
+        self.emit_site(
+            Op::Builtin,
+            crate::kbc::bi::CONST_LOCAL | u32::from(is_ref) << 8,
+            &[ok, val, 0, 0, g, ty.0],
+            init,
+            loc,
+        );
+        if is_ref {
+            let to_fallback = self.jmp_if(ok, false);
+            if let Some(&slot) = self.refl_refs.get(&d) {
+                let p = if slot == u32::MAX {
+                    let p = self.reg();
+                    self.alloc_var(p, ty, d, false);
+                    p
+                } else {
+                    slot
+                };
+                self.emit(Op::InitStore, 0, &[p, val, ty.0]);
+            }
+            let to_done = self.jmp();
+            self.patch_here(to_fallback);
+            self.decl_one_var(d);
+            if let Some(Local::Mem(r2)) = self.locals.get(&d).copied() {
+                self.emit(Op::Mov, 0, &[val, r2]);
+            }
+            self.patch_here(to_done);
+            self.locals.insert(d, Local::Mem(val));
+            return;
+        }
+        let mem_p = match self.locals.get(&d).copied() {
+            Some(Local::Mem(p)) => Some(p),
+            _ if self.needs_mem(d, ty) => {
+                let mut is_const = const_object(self.b.ast(), q);
+                if is_const && self.is_late_const(ty) {
+                    is_const = false;
+                    self.late_const.insert(d);
+                }
+                let p = self.reg();
+                self.alloc_var(p, ty, d, is_const);
+                self.locals.insert(d, Local::Mem(p));
+                Some(p)
+            }
+            _ => None,
+        };
+        let to_fallback = self.jmp_if(ok, false);
+        if let Some(p) = mem_p {
+            self.emit_at(Op::InitStore, 0, &[p, val, ty.0], init);
+            self.end_local_init(d, p, ty);
+        }
+        let to_done = self.jmp();
+        self.patch_here(to_fallback);
+        self.decl_one_var(d);
+        if mem_p.is_none() {
+            if let Some(Local::Reg(r2)) = self.locals.get(&d).copied() {
+                self.emit(Op::Mov, 0, &[val, r2]);
+            }
+            self.locals.insert(d, Local::Reg(val));
+        }
+        self.patch_here(to_done);
     }
 
     fn decl_one_var(&mut self, d: DeclId) {
@@ -4147,6 +4250,61 @@ enum Recorded {
     Ptr(kiln_ast::ConstValueId),
     /// A class or array object, copied from its thawed static object.
     Obj(kiln_ast::ConstValueId),
+}
+
+/// Whether a non-`constexpr` variable of type `q` is potentially usable in
+/// constant expressions (`[expr.const]/4`): a reference, or a `const`
+/// non-volatile integral or enumeration type.
+fn is_const_usable_type(ast: &kiln_ast::Ast, q: QualType) -> bool {
+    if ast.types.is_reference(q) {
+        return true;
+    }
+    let quals = ast.types.effective_quals(q);
+    quals.is_const()
+        && !quals.is_volatile()
+        && (ast.types.is_integral(q) || matches!(ast.types.canonical_view(q), TypeView::Enum(_)))
+}
+
+/// Whether evaluating expression `root` can observe `RunState::const_context`
+/// (a call, constructor, default argument/initializer, statement expression,
+/// lambda, or dynamic-FP-environment operation). Plain initializers like
+/// `const int n = x + 1;` return false and pay nothing.
+fn may_observe_const_context(ast: &kiln_ast::Ast, root: ExprId) -> bool {
+    let mut stack = vec![root];
+    let mut budget = 256u32;
+    while let Some(e) = stack.pop() {
+        if budget == 0 {
+            return true;
+        }
+        budget -= 1;
+        if ast.exprs.fp_env(e) {
+            return true;
+        }
+        match ast.exprs.get(e).kind() {
+            ExprKind::CallExpr
+            | ExprKind::CXXMemberCallExpr
+            | ExprKind::CXXOperatorCallExpr
+            | ExprKind::UserDefinedLiteral
+            | ExprKind::CXXConstructExpr
+            | ExprKind::CXXTemporaryObjectExpr
+            | ExprKind::CXXNewExpr
+            | ExprKind::CXXDeleteExpr
+            | ExprKind::CXXDefaultArgExpr
+            | ExprKind::CXXDefaultInitExpr
+            | ExprKind::StmtExpr
+            | ExprKind::LambdaExpr => return true,
+            ExprKind::UnaryExprOrTypeTraitExpr
+            | ExprKind::CXXNoexceptExpr
+            | ExprKind::RequiresExpr
+            | ExprKind::TypeTraitExpr
+            | ExprKind::ArrayTypeTraitExpr
+            | ExprKind::ExpressionTraitExpr
+            | ExprKind::ConstantExpr => continue,
+            _ => {}
+        }
+        stack.extend(ast.exprs.children(e, &ast.lists));
+    }
+    false
 }
 
 // ---- expressions ---------------------------------------------------------

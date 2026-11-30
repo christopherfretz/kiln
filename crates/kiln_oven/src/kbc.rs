@@ -178,9 +178,11 @@ ops! {
     // 1 when the enclosing function is `std::is_constant_evaluated`
     // (the `-Wconstant-evaluated` warning names that call instead).
     // aux = 2: `__kiln_plainly_constant_evaluated()` (the run's plain
-    // bit); aux = 4: saves the plain bit to [dst] and clears it; aux = 8:
-    // restores it from [dst] (around a constexpr local's initializer);
-    // aux = 16: the context alone, never diagnosed (`if consteval`).
+    // bit); aux = 4: saves `plain`, `nested_frame`, `const_context` and
+    // the injection window to [dst], clears `plain` and sets
+    // `const_context` true; aux = 8: restores them from [dst] (around a
+    // re-run constexpr local's initializer); aux = 16: the context alone,
+    // never diagnosed (`if consteval`).
     // aux = 32: marks the run impure after `^^x` of an automatic
     // variable ([dst] is untouched).
     IsConstEval = 1,
@@ -709,6 +711,14 @@ pub(crate) mod bi {
     /// holding the call's arguments (raw, not a register read); `t1` and
     /// `t2` the element types of `in` and `bin`.
     pub const HOST_CALL: u32 = 48;
+    /// A block-scope potentially-constant variable (`const` non-volatile
+    /// integral/enumeration or reference, WP-3795) in a non-manifest
+    /// evaluation: operands `[ok, val, 0, 0, global, ty]`, sub 1 for a
+    /// reference. Immediately yields 0 when `const_context` is already
+    /// true; otherwise tries standalone constant initialization via
+    /// `resolve_global(global)`, writes the value to `[val]` and yields 1
+    /// if constant-initialized, else 0 (fall back to ambient initialization).
+    pub const CONST_LOCAL: u32 = 49;
 
     /// sub of `MEMCMP`/`MEMCHR`: the `w` form (elements compared as
     /// `wchar_t`, no narrow-character restriction).

@@ -777,6 +777,35 @@ impl Oven {
         if aux & 0xff == crate::kbc::bi::HOST_CALL {
             return self.exec_host_call(b, pc, fb + arg(1), (OTy(t1), OTy(t2)));
         }
+        if aux & 0xff == crate::kbc::bi::CONST_LOCAL {
+            if self.run.const_context {
+                return Ok(0);
+            }
+            let dst = fb + arg(1);
+            let cur = self.stack[self.stack.len() - 1].func;
+            let top = fb + self.funcs[cur as usize].nregs as usize + 1;
+            let p = self.resolve_global(b, t1, top as u32);
+            if p == 0 {
+                return Ok(0);
+            }
+            let Ok(a) = self.mem.alloc_of(Ptr::decode(p)) else {
+                return Ok(0);
+            };
+            if a.flags & (flags::EXTERNAL | flags::RESOLVING) != 0 {
+                return Ok(0);
+            }
+            let Ok(v) = self.load_desig(p, 0, OTy(t2), ak::READ) else {
+                return Ok(0);
+            };
+            if aux >> 8 != 0
+                && let Some(target) = self.mem.alloc_any(Ptr::decode(v as u64))
+                && matches!(target.origin, Origin::Unknown(_))
+            {
+                return Ok(0);
+            }
+            self.regs[dst] = v;
+            return Ok(1);
+        }
         let (a, bb, c) = (reg(1), reg(2), reg(3));
         if aux & 0xff == crate::kbc::bi::THAW_PTR {
             let cur = self.stack[self.stack.len() - 1].func;
@@ -2317,11 +2346,13 @@ impl Oven {
                     // `__kiln_plainly_constant_evaluated()` (WP-473).
                     reg!(0) = u128::from(self.plain());
                 } else if aux & 4 != 0 {
-                    // A constexpr local's initializer: its own
-                    // evaluation, never plainly (spec/consteval-blocks.md §3).
+                    // A constexpr local's initializer: its own manifestly
+                    // constant-evaluated evaluation, never plainly
+                    // (spec/consteval-blocks.md §3, spec/oven.md).
                     let run = &mut self.run;
                     let saved = u128::from(std::mem::take(&mut run.plain))
                         | u128::from(run.nested_frame) << 1
+                        | u128::from(std::mem::replace(&mut run.const_context, true)) << 33
                         | u128::from(run.inj_lo) << 64
                         | u128::from(run.inj_hi) << 96;
                     reg!(0) = saved;
@@ -2339,6 +2370,7 @@ impl Oven {
                     let saved = reg!(0);
                     self.run.plain = saved & 1 != 0;
                     self.run.nested_frame = (saved >> 1) as u32;
+                    self.run.const_context = saved >> 33 & 1 != 0;
                     self.run.inj_lo = (saved >> 64) as u32;
                     self.run.inj_hi = (saved >> 96) as u32;
                 } else if aux & 16 != 0 {
