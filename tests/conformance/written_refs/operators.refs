@@ -27,16 +27,16 @@
 32:3-32:4  expr  'v' -> v@30:17 in=use@30:6
 32:4-32:5  operator  '(' -> lib::V::operator()@12:7 close=32:9 in=use@30:6 how=member
 33:5-33:6  expr  'v' -> v@30:17 in=use@30:6
-33:3-33:5  operator  '++' -> lib::V::operator++@13:6 in=use@30:6 how=member
+33:3-33:5  operator  '++' -> lib::V::operator++@13:6 in=use@30:6 how=member adl-ns=lib@9:11 adl-cls=lib::V@10:8
 34:3-34:4  expr  'v' -> v@30:17 in=use@30:6
-34:4-34:6  operator  '++' -> lib::V::operator++@14:5 in=use@30:6 how=member
+34:4-34:6  operator  '++' -> lib::V::operator++@14:5 in=use@30:6 how=member adl-ns=lib@9:11 adl-cls=lib::V@10:8
 35:3-35:4  expr  'v' -> v@30:17 in=use@30:6
 35:5-35:6  operator  '=' -> lib::V::operator=@15:6 in=use@30:6 how=member
 36:3-36:4  expr  'v' -> v@30:17 in=use@30:6
 36:8-36:9  expr  'u' -> u@30:27 in=use@30:6
-36:5-36:7  operator  '+=' -> lib::V::operator+=@16:6 in=use@30:6 how=member
+36:5-36:7  operator  '+=' -> lib::V::operator+=@16:6 in=use@30:6 how=member adl-ns=lib@9:11 adl-cls=lib::V@10:8
 37:4-37:5  expr  'v' -> v@30:17 in=use@30:6
-37:3-37:4  operator  '!' -> lib::V::operator!@17:8 in=use@30:6 how=member
+37:3-37:4  operator  '!' -> lib::V::operator!@17:8 in=use@30:6 how=member adl-ns=lib@9:11 adl-cls=lib::V@10:8
 38:4-38:5  expr  'v' -> v@30:17 in=use@30:6
 38:3-38:4  operator  '-' -> lib::operator-@20:3 in=use@30:6 how=adl adl-ns=lib@9:11 adl-cls=lib::V@10:8
 39:3-39:4  expr  'v' -> v@30:17 in=use@30:6

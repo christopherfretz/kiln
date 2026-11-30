@@ -886,7 +886,23 @@ impl Sema<'_, '_> {
                 .iter::<ExprId>(self.ast.exprs.call_args(c))
                 .next()
                 .and_then(|a| self.written_oper_object_class(a));
-            return OperSel::Fn(t, flags, Some(RefLookup::Member), naming, None);
+            let adl_set = if !self.is_c()
+                && crate::overload::oper::has_nonmember_candidates(
+                    self.ast.exprs.operator_call_op(c),
+                ) {
+                let owned;
+                let args: &[ExprId] = if let Some(a) = adl_override {
+                    a
+                } else {
+                    owned = self.written_call_unconverted_args(c);
+                    &owned
+                };
+                let a = self.adl_associated_set(args, n.loc());
+                Some(AdlSet::new(&a.namespaces, &a.classes, &a.enums))
+            } else {
+                None
+            };
+            return OperSel::Fn(t, flags, Some(RefLookup::Member), naming, adl_set);
         }
         let is_adl = n.has(ExprFlags::ADL);
         let mut how = is_adl.then_some(RefLookup::Adl);
@@ -1159,6 +1175,14 @@ impl Sema<'_, '_> {
         let adl = n.has(ExprFlags::ADL);
         let Some(id) = self.push_written_oper(tok, target, close, flags) else { return };
         if matches!(self.kind_of(target.0), DeclKind::CXXMethod | DeclKind::CXXConversion) {
+            if !self.is_c()
+                && crate::overload::oper::has_nonmember_candidates(
+                    self.ast.exprs.operator_call_op(call),
+                )
+            {
+                let a = self.adl_associated_set(adl_args, n.loc());
+                self.ast.written_refs.set_adl(id, AdlSet::new(&a.namespaces, &a.classes, &a.enums));
+            }
             return;
         }
         if !self.is_c() {
