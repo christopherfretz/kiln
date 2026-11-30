@@ -397,7 +397,13 @@ impl<'a> Preprocessor<'a, '_> {
                         j += 1;
                     }
                     let nl = match b.get(j) {
-                        Some(b'\n') => 1,
+                        Some(b'\n') => {
+                            if b.get(j + 1) == Some(&b'\r') {
+                                2
+                            } else {
+                                1
+                            }
+                        }
                         Some(b'\r') => {
                             if b.get(j + 1) == Some(&b'\n') {
                                 2

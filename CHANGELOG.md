@@ -1521,6 +1521,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   import`. The driver never sets the field. (An in-memory header's
   header-unit key is computed with no file-system call since WP-2621.)
 
+### Changed (performance) (WP-3802)
+
+- Bounded the lexer's phase-2 clean-run scan (`next_special` in
+  `crates/kiln_lex/src/lexer.rs`, requested by a tooling client,
+  `spec/lex.md` "Performance obligations"): `Lexer::next` now scans from
+  `max(start, clean_until)` up to `end` plus an adaptive chunk starting at
+  `0` and growing `64 -> 256 -> 1024 -> 4096` bytes, clamped to the lexer's
+  range end. A per-token `Lexer::new_in_range` query (such as coverage
+  mapping's `tok_end`/`scan`/`eq_default` or external range-lexer callers)
+  now scans O(token length) bytes instead of scanning to the next `\`/`?` or
+  EOF (80k-line splice-free repro: 2009 ms → 1.9 ms release, 15.97× → 4.00×
+  scan-byte ratio for 4× N), while full-file lexing keeps zero rescanning
+  and byte-identical tokens and diagnostics on `<bits/stdc++.h>`.
+- Matched clang's `Lexer::getEscapedNewLineSize` for `\<LF><CR>` line
+  splices (`\n\r` after `\` or trigraph `??/` with optional horizontal
+  whitespace, under both `-fclang-compat=22` and `-fclang-compat=19`):
+  `n>\<LF><CR>>1` lexes `>>`, `a\<LF><CR>b` and `1\<LF><CR>0` stay single
+  tokens, string literals and `//` comments continue across `\<LF><CR>`, and
+  block comment `*/`, `#error`/`#warning` text, and leading `__LINE__`
+  splices agree with `clang++-19 -E` and `clang++-22 -E`. PCH
+  `FORMAT_VERSION` (206) and BMI `IMAGE_VERSION` (114) unchanged.
+
 ### Changed
 
 - `Ast::decl_qualifier(d)` now returns only the written nested-name-specifier

@@ -165,14 +165,26 @@ not NFC_QC=Yes (full normalization); recording a diagnostic. `spelling()` borrow
   `??x` punctuator sequence records `TrigraphIgnored`. A trigraph is never
   formed across a splice (phase 1 precedes phase 2).
 - Line splice: `\` (or `??/` with trigraphs), optional horizontal whitespace
-  (`BackslashNewlineSpace`, still spliced, as clang), newline. Splices may
-  occur anywhere, including inside tokens and `//` comments. A splice at end
-  of file records `BackslashNewlineEof`. A splice is not whitespace.
+  (`BackslashNewlineSpace`, still spliced, as clang), newline. Following
+  clang (`Lexer::getEscapedNewLineSize`, under both `-fclang-compat=22` and
+  `-fclang-compat=19`; WP-3802), both `\r\n` and `\n\r` after the backslash
+  are consumed as one line splice (GCC 14/16 instead ends the splice at
+  `\n` and leaves the `\r` as a separate line ending; unescaped `\n\r`
+  remains two line endings for line numbering). Splices may occur anywhere,
+  including inside tokens, string literals, `//` comments, block comment
+  closers (`*/`), and `#error`/`#warning` text. A splice at end of file
+  records `BackslashNewlineEof`. A splice is not whitespace.
 - Splicing is not applied inside a raw string body ([lex.pptoken]/3.1): the
   body is lexed from the raw bytes.
 - Phase-2 work is not done during decoding of the common case: tokens are
   scanned after lexing and `NEEDS_CLEANING` is set iff a splice (or a
-  translated trigraph) occurs in the token's bytes outside a raw body.
+  translated trigraph) occurs in the token's bytes outside a raw body. The
+  clean-run cursor (`clean_until`) scans from `max(start, clean_until)` up
+  to `end` plus a bounded adaptive chunk (`0` on the first refill, growing
+  `64 -> 256 -> 1024 -> 4096` bytes, clamped to the lexer's range end), so
+  no byte is rescanned and a lexer over a range scans at most the bytes it
+  lexes plus a constant (`<= 4 KiB`; `0` extra bytes for a single-token
+  lexer; WP-3802).
 - A file not ending in newline records `NoNewlineAtEof` (whole-file lexers
   only).
 - NUL is whitespace (`NullCharacter`). Non-ASCII whitespace (U+0085, U+00A0,
@@ -409,12 +421,26 @@ kiln-only `raw_string_literal` (`wide_raw_string_literal`, …), `other`,
 
 ## Performance obligations
 - Zero allocation per token (see Allocation).
+- Cost rule (WP-3802): a lexer over a range (`Lexer::new` or
+  `Lexer::new_in_range`) scans at most the bytes it lexes plus a constant
+  (never scanning to the end of the buffer for a single-token query), with
+  no rescanning of bytes already known clean during a full-file lex.
 - Lexing all libc++ headers in under 1.5× clang's raw lexer time; measured
   by the bench harness once it carries a lexer benchmark.
 
 ## Tests
 - Per-rule tests: `crates/kiln_lex/tests/*.rs` (one file per area; each
-  test names its standard section).
+  test names its standard section). Phase-2 clean-scan boundary and
+  `\<LF><CR>` clang-parity tests (WP-3802): `tests/phases.rs`
+  (`lex_phases_2_chunk_boundary_straddle`,
+  `lex_phases_2_splice_immediately_after_chunk_boundary`,
+  `lex_phases_2_trigraphs_question_and_splices_after_clean_run`,
+  `lex_phases_2_splice_lf_cr_clang_parity`), `tests/token_end.rs`
+  (`per_token_lexer_scaling_is_linear`, `token_end_client_repro_is_linear`,
+  and `#[ignore]` timing harnesses
+  `bench_per_token_lexer_and_token_end_scaling`,
+  `bench_full_file_bits_stdc_lex`), and `kiln_pp` `tests/print.rs`
+  (`preprocess_splice_lf_cr_clang_parity`).
 - Goldens: in-crate (`src/golden_tests.rs`), `dump_source` output
   cross-checked against `clang-19 -cc1 -std=c++26 -dump-tokens` modulo the
   deviations above.
