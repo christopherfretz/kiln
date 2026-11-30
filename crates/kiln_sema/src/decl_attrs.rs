@@ -25,7 +25,9 @@ pub(crate) fn attr_name(node: &AttrNode) -> Option<&'static str> {
     Some(match node.kind {
         AttrKind::NODISCARD if node.is_standard_nodiscard() => "nodiscard",
         AttrKind::NODISCARD => "warn_unused_result",
-        AttrKind::ALIGNED if node.syntax == AttrSyntax::Keyword => "alignas",
+        AttrKind::ALIGNED if node.syntax == AttrSyntax::Keyword => {
+            if node.flags & AttrNode::ALIGNAS_C11 != 0 { "_Alignas" } else { "alignas" }
+        }
         AttrKind::ALIGNED => "aligned",
         AttrKind::ASSUME => "assume",
         AttrKind::CARRIES_DEPENDENCY => "carries_dependency",

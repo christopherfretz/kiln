@@ -726,7 +726,13 @@ impl Sema<'_, '_> {
                 // (annotations were rejected above).
                 AttrKind::ANNOTATION => continue,
                 _ => {
-                    if sub_kind != StmtKind::DeclStmt {
+                    if sub_kind == StmtKind::LabelStmt
+                        && node.kind == AttrKind::ALIGNED
+                        && node.syntax == kiln_ast::attr::AttrSyntax::Keyword
+                    {
+                        let label = self.ast.stmts.label_decl(sub);
+                        self.check_alignas_subject(label, &mut vec![a]);
+                    } else if sub_kind != StmtKind::DeclStmt {
                         self.act_on_stmt_decl_attrs(&[a], false);
                     }
                     continue;

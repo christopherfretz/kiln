@@ -831,6 +831,9 @@ pub struct AttrNode {
 }
 
 impl AttrNode {
+    /// [`AttrKind::ALIGNED`] flag (bit 2): written with the C11 `_Alignas`
+    /// keyword spelling rather than `alignas`.
+    pub const ALIGNAS_C11: u8 = 4;
     /// `[[assume]]` flag (bit 2): the assumption has possible side
     /// effects and is ignored (clang `-Wassume`): neither assumed by
     /// codegen nor checked by constant evaluation. For `ASSUME`, `a` is

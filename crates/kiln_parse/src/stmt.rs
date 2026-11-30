@@ -232,6 +232,8 @@ impl Parser<'_, '_> {
                 }
                 StmtKind::LabelStmt => {
                     self.s.reject_annotations_in(&attrs, Some("a label"));
+                    let label = self.s.ast.stmts.label_decl(s);
+                    self.s.check_alignas_subject(label, &mut attrs);
                     self.s.ast.clause_extents.bind_attrs_range(
                         amark,
                         amark_end,

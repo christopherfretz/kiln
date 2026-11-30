@@ -711,15 +711,27 @@ impl Parser<'_, '_> {
     /// `__attribute__((...))`) into `out`.
     pub(crate) fn parse_attributes(&mut self, out: &mut Vec<AttrId>) {
         let held = self.s.hold_unknown_attrs();
-        self.parse_attributes_held(out);
+        self.parse_attributes_held(out, true);
         self.s.release_unknown_attrs(held);
     }
 
-    fn parse_attributes_held(&mut self, out: &mut Vec<AttrId>) {
+    /// Parses a sequence of tag-key attribute-specifiers (after `struct`,
+    /// `class`, `union`, or `enum`): omits `_Alignas` and C `alignas`, which
+    /// are declaration specifiers rather than tag attributes (C11/C23 6.7.5).
+    pub(crate) fn parse_tag_attributes(&mut self, out: &mut Vec<AttrId>) {
+        let held = self.s.hold_unknown_attrs();
+        self.parse_attributes_held(out, false);
+        self.s.release_unknown_attrs(held);
+    }
+
+    fn parse_attributes_held(&mut self, out: &mut Vec<AttrId>, allow_c_alignas: bool) {
         loop {
             if self.at_cxx11_attr() {
                 self.parse_cxx11_attributes(out);
-            } else if self.at_kw(Kw::Alignas) {
+            } else if self.at_kw(Kw::Alignas)
+                && (allow_c_alignas
+                    || (!self.s.is_c() && self.spelling_of(&self.tok()) == "alignas"))
+            {
                 self.parse_alignas(out);
             } else if self.at_kw(Kw::Attribute) {
                 self.parse_gnu_attributes(out);
@@ -1738,7 +1750,9 @@ impl Parser<'_, '_> {
     /// `alignas ( type-id )` / `alignas ( constant-expression )` ([dcl.align]).
     fn parse_alignas(&mut self, out: &mut Vec<AttrId>) {
         self.c_keyword_extension();
-        let loc = self.bump().span.lo;
+        let kw_tok = self.bump();
+        let loc = kw_tok.span.lo;
+        let is_c11 = self.spelling_of(&kw_tok) == "_Alignas";
         let Some(open) = self.expect(Punct::LParen) else { return };
         let begin = self.tok().span.lo;
         // clang `ParseAlignArgument`: `isTypeIdInParens`, the same test as
@@ -1762,7 +1776,7 @@ impl Parser<'_, '_> {
         };
         self.expect_closing(Punct::RParen, Punct::LParen, open);
         let last = self.prev_lo();
-        let name = self.s.intern("alignas");
+        let name = self.s.intern(if is_c11 { "_Alignas" } else { "alignas" });
         let kept = if let Some(a) =
             self.s.act_on_attribute(AttrSyntax::Keyword, None, name, &[arg], loc)
         {
