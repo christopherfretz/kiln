@@ -1318,11 +1318,15 @@ impl Sema<'_, '_> {
             let mutable =
                 self.ast.decls.field(f).is_some_and(kiln_ast::decl::FieldData::is_mutable);
             let fq = if mutable { q - Quals::CONST } else { q };
-            let bty = if fq.is_empty() || self.ast.types.is_reference(fty) {
+            let mut bty = if fq.is_empty() || self.ast.types.is_reference(fty) {
                 fty
             } else {
                 self.ast.types.qualify(fty, fq)
             };
+            let space = self.ast.types.addr_space(dty);
+            if space != kiln_ast::types::AddrSpace::DEFAULT && !self.ast.types.is_reference(fty) {
+                bty = self.ast.types.with_addr_space(bty, space);
+            }
             self.ast.decls.set_ty(b, bty);
             let _ = self.ast.decls.set_binding(b, e, None);
         }

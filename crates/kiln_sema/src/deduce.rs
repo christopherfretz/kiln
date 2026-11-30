@@ -367,9 +367,11 @@ impl Sema<'_, '_> {
     }
 
     /// The keyword of an undeduced placeholder type `q` (`auto`,
-    /// `decltype(auto)`), if `q` is one.
+    /// `decltype(auto)`), if `q` is one (looking through a top-level
+    /// address space so `AS1 auto` deduces as a top-level placeholder).
     pub(crate) fn undeduced_keyword(&self, q: QualType) -> Option<AutoKeyword> {
-        match self.ast.types.view(self.ast.types.canonical(q).ty()) {
+        let c = self.ast.types.without_addr_space(self.ast.types.canonical(q));
+        match self.ast.types.view(c.ty()) {
             TypeView::Auto { keyword, deduced: None, .. } => Some(keyword),
             _ => None,
         }
@@ -377,8 +379,9 @@ impl Sema<'_, '_> {
 
     /// The type deduced for the placeholder `declared` from `e`
     /// ([dcl.type.auto.deduct]/4): for `auto`, the decayed type of `e`
-    /// without top-level cv-qualifiers, plus the cv-qualifiers written
-    /// on `declared`; for `decltype(auto)`, `decltype(e)`.
+    /// without top-level qualifiers (cv and address space), plus the
+    /// qualifiers written on `declared`; for `decltype(auto)`,
+    /// `decltype(e)`.
     pub(crate) fn deduce_placeholder(&mut self, declared: QualType, e: ExprId) -> QualType {
         if self.is_err_expr(e) {
             return QualType::ERROR;
@@ -388,11 +391,17 @@ impl Sema<'_, '_> {
             // the `const` `constexpr` adds ([dcl.constexpr]/6), which a
             // reference ignores.
             let t = self.decltype_of(e);
-            let q = declared.quals();
-            if q.is_empty() || t == QualType::ERROR || self.ast.types.is_reference(t) {
+            if t == QualType::ERROR || self.ast.types.is_reference(t) {
                 return t;
             }
-            return self.ast.types.qualify(t, q);
+            let q = declared.quals();
+            let t = if q.is_empty() { t } else { self.ast.types.qualify(t, q) };
+            let space = self.ast.types.addr_space(declared);
+            return if space == kiln_ast::types::AddrSpace::DEFAULT {
+                t
+            } else {
+                self.ast.types.with_addr_space(t, space)
+            };
         }
         let ety = self.ast.exprs.get(e).ty();
         let t = &self.ast.types;
@@ -402,11 +411,16 @@ impl Sema<'_, '_> {
         } else if t.is_function(ety) {
             self.ast.types.pointer_to(ety)
         } else {
-            let c = self.ast.types.canonical(ety);
-            if self.ast.types.effective_quals(ety).is_empty() { ety } else { c.without_quals() }
+            crate::conv::strip_cv(self, ety)
         };
         let q = declared.quals();
-        if q.is_empty() { base } else { self.ast.types.qualify(base, q) }
+        let base = if q.is_empty() { base } else { self.ast.types.qualify(base, q) };
+        let space = self.ast.types.addr_space(declared);
+        if space == kiln_ast::types::AddrSpace::DEFAULT {
+            base
+        } else {
+            self.ast.types.with_addr_space(base, space)
+        }
     }
 
     /// True if `q` is an undeduced `auto` under zero or more pointer and
@@ -464,6 +478,7 @@ impl Sema<'_, '_> {
                     && lvalue
                     && self.undeduced_keyword(p).is_some()
                     && t.canonical(p).quals().is_empty()
+                    && t.addr_space(p) == kiln_ast::types::AddrSpace::DEFAULT
                 {
                     return Some(self.ast.types.lvalue_ref_to(ety));
                 }
@@ -476,7 +491,7 @@ impl Sema<'_, '_> {
             }
             _ => {
                 // A non-reference P: A decays and loses its top-level cv
-                // ([temp.deduct.call]/2).
+                // and address space ([temp.deduct.call]/2).
                 let a = if t.is_array(ety) {
                     let el = t.element(ety).unwrap_or(QualType::ERROR);
                     self.ast.types.pointer_to(el)
@@ -485,6 +500,12 @@ impl Sema<'_, '_> {
                 } else {
                     crate::conv::strip_cv(self, ety)
                 };
+                let space = self.ast.types.addr_space(declared);
+                if space != kiln_ast::types::AddrSpace::DEFAULT {
+                    let inner_p = self.ast.types.without_addr_space(declared);
+                    let r = self.deduce_match(inner_p, a)?;
+                    return Some(self.ast.types.with_addr_space(r, space));
+                }
                 self.deduce_match(declared, a)
             }
         }
@@ -505,7 +526,13 @@ impl Sema<'_, '_> {
             Some(_) => {
                 let p = self.ast.types.pointer_to(fty);
                 let q = declared.quals();
-                Some(if q.is_empty() { p } else { self.ast.types.qualify(p, q) })
+                let p = if q.is_empty() { p } else { self.ast.types.qualify(p, q) };
+                let space = self.ast.types.addr_space(declared);
+                Some(if space == kiln_ast::types::AddrSpace::DEFAULT {
+                    p
+                } else {
+                    self.ast.types.with_addr_space(p, space)
+                })
             }
             None => self.deduce_from_parts(declared, fty, true),
         }
@@ -535,14 +562,24 @@ impl Sema<'_, '_> {
             v @ (TypeView::Pointer(_)
             | TypeView::MemberPointer { .. }
             | TypeView::Function(_)
-            | TypeView::ConstantArray(_)) => v,
-            _ => t.canonical_view(p),
+            | TypeView::ConstantArray(_)
+            | TypeView::ExtQual { .. }) => v,
+            _ => t.view(t.canonical(p).ty()),
         };
         match view {
+            TypeView::ExtQual { base, word } => {
+                if t.addr_space(a).0 != word {
+                    return None;
+                }
+                let pb = QualType::new(base.ty(), base.quals_bits() | pq.bits());
+                let ab = t.without_addr_space(a);
+                let inner = self.deduce_match(pb, ab)?;
+                Some(self.ast.types.with_addr_space(inner, kiln_ast::types::AddrSpace(word)))
+            }
             TypeView::Auto { keyword, deduced: None, concept, args, pack } => {
                 let aq = self.ast.types.effective_quals(a);
                 let rest = Quals::from_bits(aq.bits() & !pq.bits());
-                let base = crate::conv::strip_cv(self, a);
+                let base = self.ast.types.unqualified(a);
                 let mut leaf =
                     if rest.is_empty() { base } else { self.ast.types.qualify(base, rest) };
                 // An array keeps the deduced `auto` as sugar, as clang's

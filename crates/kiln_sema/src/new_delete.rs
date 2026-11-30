@@ -971,19 +971,7 @@ impl Sema<'_, '_> {
         // As `Sema::deduce_from`: clang's `DeduceAutoType` resolves a
         // function template-id again.
         self.rerun_template_id_single(e);
-        let t = &self.ast.types;
-        let base = if t.is_array(ety) {
-            let el = t.element(ety).unwrap_or(QualType::ERROR);
-            self.ast.types.pointer_to(el)
-        } else if t.is_function(ety) {
-            self.ast.types.pointer_to(ety)
-        } else if t.effective_quals(ety).is_empty() {
-            ety
-        } else {
-            self.ast.types.canonical(ety).without_quals()
-        };
-        let q = declared.quals();
-        Some(if q.is_empty() { base } else { self.ast.types.qualify(base, q) })
+        Some(self.deduce_placeholder(declared, e))
     }
 
     /// True if `t` is, or is a compound type built on, an undeduced

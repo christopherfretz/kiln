@@ -1856,6 +1856,7 @@ impl Sema<'_, '_> {
             TypeView::RValueRef(inner)
                 if a.vk == ValueCategory::LValue
                     && inner.quals().is_empty()
+                    && t.addr_space(inner) == kiln_ast::types::AddrSpace::DEFAULT
                     && matches!(t.canonical_view(inner),
                         TypeView::CanonTemplateTypeParm { depth: x, .. } if x as u16 == depth) =>
             {
@@ -1869,7 +1870,7 @@ impl Sema<'_, '_> {
                 } else if t.is_function(a.ty) {
                     t.pointer_to(a.ty)
                 } else {
-                    t.unqualified(a.ty)
+                    crate::conv::strip_cv(self, a.ty)
                 }
             }
         }
@@ -2014,11 +2015,12 @@ impl Sema<'_, '_> {
             if self.ast.types.is_reference(ret) {
                 x
             } else {
-                p = self.ast.types.unqualified(p);
-                self.ast.types.unqualified(x)
+                p = crate::conv::strip_cv(self, p);
+                crate::conv::strip_cv(self, x)
             }
         } else {
-            // /3: A not a reference: decay P, else drop its top-level cv.
+            // /3: A not a reference: decay P, else drop its top-level cv
+            // and address space.
             let t = &mut self.ast.types;
             if t.is_array(p) {
                 let e = t.element(p).unwrap_or(QualType::ERROR);
@@ -2026,9 +2028,9 @@ impl Sema<'_, '_> {
             } else if t.is_function(p) {
                 p = t.pointer_to(p);
             } else {
-                p = self.ast.types.unqualified(p);
+                p = crate::conv::strip_cv(self, p);
             }
-            self.ast.types.unqualified(to)
+            crate::conv::strip_cv(self, to)
         };
         let mut tdf = TdfFlags::NONE;
         if a_ref.is_some() {
@@ -2099,6 +2101,7 @@ impl Sema<'_, '_> {
             TypeView::RValueRef(inner)
                 if a.vk == ValueCategory::LValue
                     && inner.quals().is_empty()
+                    && t.addr_space(inner) == kiln_ast::types::AddrSpace::DEFAULT
                     && matches!(t.canonical_view(inner),
                         TypeView::CanonTemplateTypeParm { depth, index, .. }
                             if depth as u16 == d.depth && index >= d.class_params) =>
@@ -2114,9 +2117,11 @@ impl Sema<'_, '_> {
                 flags = flags.union(TdfFlags::PARAM_WITH_REFERENCE_TYPE);
             }
             _ => {
-                // /2: P's top-level cv is ignored (`void f(const T t)`; the
-                // written prototype keeps it, clang
-                // `AdjustFunctionParmAndArgTypesForDeduction`; WP-231).
+                // /2: P's top-level cv and address space are ignored
+                // (`void f(const T t)`; the written prototype keeps them,
+                // clang `AdjustFunctionParmAndArgTypesForDeduction`; WP-231,
+                // WP-3800).
+                p = t.without_addr_space(p);
                 p = t.unqualified(p);
                 if t.is_array(at) {
                     let e = t.element(at).unwrap_or(QualType::ERROR);
@@ -2124,6 +2129,7 @@ impl Sema<'_, '_> {
                 } else if t.is_function(at) {
                     at = t.pointer_to(at);
                 } else {
+                    at = t.without_addr_space(at);
                     at = t.unqualified(at);
                 }
                 at = t.canonical(at);
@@ -2247,7 +2253,9 @@ impl Sema<'_, '_> {
         let cp = t.canonical(p);
         let (index, cand) = match t.canonical_view(cp) {
             TypeView::RValueRef(inner)
-                if a.vk == ValueCategory::LValue && inner.quals().is_empty() =>
+                if a.vk == ValueCategory::LValue
+                    && inner.quals().is_empty()
+                    && t.addr_space(inner) == kiln_ast::types::AddrSpace::DEFAULT =>
             {
                 let Some(i) = parm(t, t.canonical(inner)) else { return };
                 (i, t.lvalue_ref_to(a.ty))
@@ -2267,7 +2275,8 @@ impl Sema<'_, '_> {
                 if t.is_array(a.ty) || t.is_function(a.ty) {
                     return;
                 }
-                (i, t.unqualified(a.ty))
+                let u = t.without_addr_space(a.ty);
+                (i, t.unqualified(u))
             }
         };
         if !undeduced.get(index).copied().unwrap_or(false) {
