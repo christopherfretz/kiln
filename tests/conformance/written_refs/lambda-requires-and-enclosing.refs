@@ -67,7 +67,7 @@
 37:104-37:105  expr  't' -> t@34:29 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
 37:108-37:109  expr  't' -> t@34:29 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
 37:106-37:107  operator  '+' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@37:20 def=0+adl
-37:106-37:107  operator  '+' -> n::A::operator+@23:17 spec=f<n::A>@34:25 how=member
+37:106-37:107  operator  '+' -> n::A::operator+@23:17 spec=f<n::A>@34:25 how=member adl-ns=n@17:11 adl-cls=n::A@19:8
 37:101-37:102  operator  '+' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@37:20 def=0+adl
 37:101-37:102  operator  '+' -> (builtin) spec=f<n::A>@34:25 how=builtin
 37:113-37:114  expr  'x' -> x@37:29 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
@@ -127,7 +127,7 @@
 41:77-41:78  expr  't' -> t@34:29 in=(lambda at tests/conformance/written_refs/lambda-requires-and-enclosing.cpp:40:22)::v@41:20
 41:81-41:82  expr  't' -> t@34:29 in=(lambda at tests/conformance/written_refs/lambda-requires-and-enclosing.cpp:40:22)::v@41:20
 41:79-41:80  operator  '+' -> (dependent) in=(lambda at tests/conformance/written_refs/lambda-requires-and-enclosing.cpp:40:22)::v@41:20 def=0+adl
-41:79-41:80  operator  '+' -> n::A::operator+@23:17 spec=f<n::A>@34:25 how=member
+41:79-41:80  operator  '+' -> n::A::operator+@23:17 spec=f<n::A>@34:25 how=member adl-ns=n@17:11 adl-cls=n::A@19:8
 41:74-41:75  operator  '+' -> (dependent) in=(lambda at tests/conformance/written_refs/lambda-requires-and-enclosing.cpp:40:22)::v@41:20 def=0+adl
 41:74-41:75  operator  '+' -> (builtin) spec=f<n::A>@34:25 how=builtin
 42:12-42:13  expr  'v' -> (lambda at tests/conformance/written_refs/lambda-requires-and-enclosing.cpp:40:22)::v@41:20 in=f(type-parameter-0-0)::(lambda)::operator()@40:22

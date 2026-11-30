@@ -94,7 +94,7 @@ impl Writer<'_, '_, '_> {
                 pointee: self.qref(pointee)?,
                 class: self.qref(QualType::unqual(class))?,
             },
-            TypeView::Vector { elem, count, kind } => {
+            TypeView::Vector { elem, count, kind, .. } => {
                 DepTy::Vector { elem: self.qref(elem)?, count, kind: kind as u8 }
             }
             TypeView::ExtQual { base, word } => DepTy::Space { base: self.qref(base)?, word },

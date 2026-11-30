@@ -1,0 +1,145 @@
+11:33-11:34  nns  'R' -> R@10:17 in=std::coroutine_traits::promise_type@11:9
+11:36-11:48  type  'promise_type' -> (dependent) q=11:33 in=std::coroutine_traits::promise_type@11:9
+11:36-11:48  type  'promise_type' -> Task<m::Aw>::promise_type@45:10 spec=std::coroutine_traits<Task<m::Aw>, int *>@10:39
+11:36-11:48  type  'promise_type' -> Task<u_after::AdlAw>::promise_type@45:10 spec=std::coroutine_traits<Task<u_after::AdlAw>, int *>@10:39
+11:36-11:48  type  'promise_type' -> Task<u_before::UAw>::promise_type@45:10 spec=std::coroutine_traits<Task<u_before::UAw>, int *>@10:39
+14:20-14:36  spec-target  'coroutine_handle' -> std::coroutine_handle@13:34 in=std::coroutine_handle@14:20
+15:10-15:26  type  'coroutine_handle' -> std::coroutine_handle@14:20 in=std::coroutine_handle<>::from_address@15:27 how=injected
+18:46-18:62  base  'coroutine_handle' -> std::coroutine_handle@13:34 in=std::coroutine_handle@18:27 how=injected
+19:10-19:26  type  'coroutine_handle' -> std::coroutine_handle@18:27 in=std::coroutine_handle::from_address@19:27 how=injected
+25:22-25:25  nns  'std' -> std@9:11 in=(anonymous)@25:45
+25:27-25:43  template  'coroutine_handle' -> std::coroutine_handle@13:34 q=25:22 in=(anonymous)@25:45
+35:1-35:6  type  'Ready' -> Ready@23:8 in=u_before::operator co_await@35:7
+35:25-35:26  nns  'm' -> m@29:11 in=(anonymous)@35:30
+35:28-35:30  type  'Aw' -> m::Aw@30:8 q=35:25 in=(anonymous)@35:30
+36:1-36:6  type  'Ready' -> Ready@23:8 in=u_before::operator co_await@36:7
+36:25-36:28  type  'UAw' -> u_before::UAw@34:8 in=(anonymous)@36:28
+41:1-41:6  type  'Ready' -> Ready@23:8 in=u_after::operator co_await@41:7
+41:25-41:30  type  'AdlAw' -> u_after::AdlAw@40:8 in=(anonymous)@41:30
+46:5-46:9  type  'Task' -> Task@44:27 in=Task::promise_type::get_return_object@46:10 how=injected
+47:5-47:10  type  'Ready' -> Ready@23:8 in=Task::promise_type::initial_suspend@47:11
+48:5-48:10  type  'Ready' -> Ready@23:8 in=Task::promise_type::final_suspend@48:11
+51:5-51:6  type  'A' -> A@44:17 in=Task::promise_type::await_transform@51:7
+52:5-52:6  type  'A' -> A@44:17 in=Task::promise_type::await_transform@52:7
+53:5-53:6  type  'A' -> A@44:17 in=Task::promise_type::yield_value@53:7
+57:17-57:25  using-directive  'u_before' -> u_before@33:11 in=(tu)
+59:34-59:35  type  'A' -> A@59:17 in=dep_coro@59:37
+59:29-59:33  template  'Task' -> Task@44:27 in=dep_coro@59:37
+59:46-59:47  type  'T' -> T@59:26 in=p@59:49
+60:3-60:11  operator  'co_await' -> (dependent) in=dep_coro@59:37 def=2+adl
+60:3-60:11  operator  'co_await' def=u_before::operator co_await@35:7 udir=u_before@57:1
+60:3-60:11  operator  'co_await' def=u_before::operator co_await@36:7 udir=u_before@57:1
+60:3-60:11  operator  'co_await' -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8
+60:3-60:11  operator  'co_await' -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8
+60:3-60:11  operator  'co_await' -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8
+61:12-61:13  expr  'p' -> p@59:49 in=dep_coro@59:37
+61:3-61:11  operator  'co_await' -> (dependent) in=dep_coro@59:37 def=2+adl
+61:3-61:11  operator  'co_await' def=u_before::operator co_await@35:7 udir=u_before@57:1
+61:3-61:11  operator  'co_await' def=u_before::operator co_await@36:7 udir=u_before@57:1
+61:3-61:11  operator  'co_await' -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8
+61:3-61:11  operator  'co_await' -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8
+61:3-61:11  operator  'co_await' -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8
+65:17-65:24  using-directive  'u_after' -> u_after@39:11 in=(tu)
+68:12-68:13  nns  'm' -> m@29:11 in=use@67:6
+68:15-68:17  type  'Aw' -> m::Aw@30:8 q=68:12 in=use@67:6
+68:3-68:11  expr  'dep_coro' -> dep_coro<m::Aw, int>@59:37 found=dep_coro@59:37 in=use@67:6 adl-ns=
+68:19-68:20  expr  'p' -> p@67:15 in=use@67:6
+69:12-69:20  nns  'u_before' -> u_before@33:11 in=use@67:6
+69:22-69:25  type  'UAw' -> u_before::UAw@34:8 q=69:12 in=use@67:6
+69:3-69:11  expr  'dep_coro' -> dep_coro<u_before::UAw, int>@59:37 found=dep_coro@59:37 in=use@67:6 adl-ns=
+69:27-69:28  expr  'p' -> p@67:15 in=use@67:6
+70:12-70:19  nns  'u_after' -> u_after@39:11 in=use@67:6
+70:21-70:26  type  'AdlAw' -> u_after::AdlAw@40:8 q=70:12 in=use@67:6
+70:3-70:11  expr  'dep_coro' -> dep_coro<u_after::AdlAw, int>@59:37 found=dep_coro@59:37 in=use@67:6 adl-ns=
+70:28-70:29  expr  'p' -> p@67:15 in=use@67:6
+token-less  16:43  builtin-conversion -> (builtin) how=builtin
+token-less  59:37  builtin-conversion -> (builtin) spec=dep_coro<m::Aw, int>@59:37 how=builtin
+token-less  59:37  builtin-conversion -> (builtin) spec=dep_coro<u_after::AdlAw, int>@59:37 how=builtin
+token-less  59:37  builtin-conversion -> (builtin) spec=dep_coro<u_before::UAw, int>@59:37 how=builtin
+token-less  59:37  operator-new -> operator new@? spec=dep_coro<m::Aw, int>@59:37 how=qualified
+token-less  59:37  operator-new -> operator new@? spec=dep_coro<u_after::AdlAw, int>@59:37 how=qualified
+token-less  59:37  operator-new -> operator new@? spec=dep_coro<u_before::UAw, int>@59:37 how=qualified
+token-less  59:37  operator-delete -> operator delete@? spec=dep_coro<m::Aw, int>@59:37 how=qualified
+token-less  59:37  operator-delete -> operator delete@? spec=dep_coro<u_after::AdlAw, int>@59:37 how=qualified
+token-less  59:37  operator-delete -> operator delete@? spec=dep_coro<u_before::UAw, int>@59:37 how=qualified
+token-less  59:37  operator-co-await -> (builtin) spec=dep_coro<m::Aw, int>@59:37 how=builtin adl-ns=:: adl-cls=Ready@23:8
+token-less  59:37  operator-co-await -> (builtin) spec=dep_coro<u_after::AdlAw, int>@59:37 how=builtin adl-ns=:: adl-cls=Ready@23:8
+token-less  59:37  operator-co-await -> (builtin) spec=dep_coro<u_before::UAw, int>@59:37 how=builtin adl-ns=:: adl-cls=Ready@23:8
+token-less  59:37  await-ready -> Ready::await_ready@24:8 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  59:37  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  59:37  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  59:37  await-suspend -> Ready::await_suspend@25:8 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  59:37  await-suspend -> Ready::await_suspend@25:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  59:37  await-suspend -> Ready::await_suspend@25:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  59:37  await-resume -> Ready::await_resume@26:8 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  59:37  await-resume -> Ready::await_resume@26:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  59:37  await-resume -> Ready::await_resume@26:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  59:37  promise-get-return-object -> Task<m::Aw>::promise_type::get_return_object@46:10 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  59:37  promise-get-return-object -> Task<u_after::AdlAw>::promise_type::get_return_object@46:10 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  59:37  promise-get-return-object -> Task<u_before::UAw>::promise_type::get_return_object@46:10 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  59:37  promise-initial-suspend -> Task<m::Aw>::promise_type::initial_suspend@47:11 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  59:37  promise-initial-suspend -> Task<u_after::AdlAw>::promise_type::initial_suspend@47:11 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  59:37  promise-initial-suspend -> Task<u_before::UAw>::promise_type::initial_suspend@47:11 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  59:37  promise-final-suspend -> Task<m::Aw>::promise_type::final_suspend@48:11 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  59:37  promise-final-suspend -> Task<u_after::AdlAw>::promise_type::final_suspend@48:11 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  59:37  promise-final-suspend -> Task<u_before::UAw>::promise_type::final_suspend@48:11 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  59:37  promise-return-void -> Task<m::Aw>::promise_type::return_void@49:10 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  59:37  promise-return-void -> Task<u_after::AdlAw>::promise_type::return_void@49:10 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  59:37  promise-return-void -> Task<u_before::UAw>::promise_type::return_void@49:10 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  59:37  promise-unhandled-exception -> Task<m::Aw>::promise_type::unhandled_exception@50:10 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  59:37  promise-unhandled-exception -> Task<u_after::AdlAw>::promise_type::unhandled_exception@50:10 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  59:37  promise-unhandled-exception -> Task<u_before::UAw>::promise_type::unhandled_exception@50:10 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  60:3  builtin-conversion -> (builtin) spec=dep_coro<m::Aw, int>@59:37 how=builtin
+token-less  60:3  builtin-conversion -> (builtin) spec=dep_coro<u_after::AdlAw, int>@59:37 how=builtin
+token-less  60:3  builtin-conversion -> (builtin) spec=dep_coro<u_before::UAw, int>@59:37 how=builtin
+token-less  60:3  await-transform -> Task<m::Aw>::promise_type::await_transform@51:7 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  60:3  await-transform -> Task<u_after::AdlAw>::promise_type::await_transform@51:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  60:3  await-transform -> Task<u_before::UAw>::promise_type::await_transform@51:7 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  60:3  operator-co-await -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 how=unqualified udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8
+token-less  60:3  operator-co-await -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8
+token-less  60:3  operator-co-await -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8
+token-less  60:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  60:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  60:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  60:3  await-suspend -> Ready::await_suspend@25:8 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  60:3  await-suspend -> Ready::await_suspend@25:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  60:3  await-suspend -> Ready::await_suspend@25:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  60:3  await-resume -> Ready::await_resume@26:8 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  60:3  await-resume -> Ready::await_resume@26:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  60:3  await-resume -> Ready::await_resume@26:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  61:3  builtin-conversion -> (builtin) spec=dep_coro<m::Aw, int>@59:37 how=builtin
+token-less  61:3  builtin-conversion -> (builtin) spec=dep_coro<u_after::AdlAw, int>@59:37 how=builtin
+token-less  61:3  builtin-conversion -> (builtin) spec=dep_coro<u_before::UAw, int>@59:37 how=builtin
+token-less  61:3  await-transform -> Task<m::Aw>::promise_type::await_transform@52:7 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  61:3  await-transform -> Task<u_after::AdlAw>::promise_type::await_transform@52:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  61:3  await-transform -> Task<u_before::UAw>::promise_type::await_transform@52:7 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  61:3  operator-co-await -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 how=unqualified udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8
+token-less  61:3  operator-co-await -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8
+token-less  61:3  operator-co-await -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8
+token-less  61:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  61:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  61:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  61:3  await-suspend -> Ready::await_suspend@25:8 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  61:3  await-suspend -> Ready::await_suspend@25:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  61:3  await-suspend -> Ready::await_suspend@25:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  61:3  await-resume -> Ready::await_resume@26:8 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  61:3  await-resume -> Ready::await_resume@26:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  61:3  await-resume -> Ready::await_resume@26:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  62:3  builtin-conversion -> (builtin) spec=dep_coro<m::Aw, int>@59:37 how=builtin
+token-less  62:3  builtin-conversion -> (builtin) spec=dep_coro<u_after::AdlAw, int>@59:37 how=builtin
+token-less  62:3  builtin-conversion -> (builtin) spec=dep_coro<u_before::UAw, int>@59:37 how=builtin
+token-less  62:3  operator-co-await -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 how=unqualified udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8
+token-less  62:3  operator-co-await -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8
+token-less  62:3  operator-co-await -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8
+token-less  62:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  62:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  62:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  62:3  await-suspend -> Ready::await_suspend@25:8 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  62:3  await-suspend -> Ready::await_suspend@25:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  62:3  await-suspend -> Ready::await_suspend@25:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  62:3  await-resume -> Ready::await_resume@26:8 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  62:3  await-resume -> Ready::await_resume@26:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  62:3  await-resume -> Ready::await_resume@26:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
+token-less  62:3  promise-yield-value -> Task<m::Aw>::promise_type::yield_value@53:7 spec=dep_coro<m::Aw, int>@59:37 how=member
+token-less  62:3  promise-yield-value -> Task<u_after::AdlAw>::promise_type::yield_value@53:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
+token-less  62:3  promise-yield-value -> Task<u_before::UAw>::promise_type::yield_value@53:7 spec=dep_coro<u_before::UAw, int>@59:37 how=member

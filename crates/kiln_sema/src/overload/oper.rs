@@ -173,7 +173,7 @@ impl OperCands {
 
 /// Operators whose candidates include non-member functions found by
 /// unqualified lookup ([over.match.oper]/3.2: not `=`, `[]`, `()`, `->`).
-fn has_nonmember_candidates(op: OO) -> bool {
+pub(crate) fn has_nonmember_candidates(op: OO) -> bool {
     !matches!(op, OO::Equal | OO::Subscript | OO::Call | OO::Arrow)
 }
 
@@ -290,7 +290,9 @@ impl Sema<'_, '_> {
     /// non-member operator functions unqualified lookup finds here, at the
     /// definition; its instantiation adds argument-dependent lookup only.
     /// Nothing is recorded when no operand can instantiate to a class or
-    /// enumeration type ([over.match.oper]/1: overload resolution never runs).
+    /// enumeration type ([over.match.oper]/1: overload resolution never runs),
+    /// except for `operator co_await`, where `await_transform` or `yield_value`
+    /// may produce a class awaitable from any operand type (WP-3805).
     /// The set is the `Ast`'s (`templates.oper_lookups`, interned by
     /// content; spec/ast.md §8.5, WP-2021), so it outlives sema and a
     /// module image carries it. A dependent expression rebuilt by a
@@ -298,7 +300,7 @@ impl Sema<'_, '_> {
     pub(crate) fn note_dependent_oper(&mut self, e: ExprId, op: Option<OO>, operands: &[ExprId]) {
         let rebuilt = self.oper_override.take();
         let Some(op) = op.filter(|&o| has_nonmember_candidates(o)) else { return };
-        if !operands.iter().any(|&o| self.could_overload_operand(o)) {
+        if op != OO::Coawait && !operands.iter().any(|&o| self.could_overload_operand(o)) {
             return;
         }
         let set = match rebuilt {

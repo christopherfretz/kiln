@@ -2391,7 +2391,10 @@ impl Substituter<'_, '_, '_> {
     /// namespace-scope friend class template is instantiated as a substituted
     /// redeclaration whose lexical context is the specialization (WP-3781),
     /// while a qualified or enclosing-member friend resolves to the target
-    /// template and checks its written head against the target's.
+    /// template, checks its written head against the target's, invalidates the
+    /// friend on mismatch, and records the instantiated `FriendFormKind::Class`
+    /// row (with its substituted head and aliased written-ref range) either way
+    /// (spec/ast.md §23.1, §23.4; WP-3782).
     fn friend_class_template(
         &mut self,
         t: DeclId,
@@ -2416,13 +2419,29 @@ impl Substituter<'_, '_, '_> {
         let written_head = row
             .filter(|r| r.kind == kiln_ast::friend_form::FriendFormKind::Class)
             .and_then(|r| self.sema.ast.lists.iter::<TemplateParamListId>(r.heads).last());
-        let ok = self.check_friend_class_head(t, written_head);
+        let (ok, sub_head) = self.check_friend_class_head(t, written_head);
         let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(t));
         if ok {
             let first = self.sema.ast.first(t);
             self.sema.push_friend(first);
         } else {
             self.sema.invalidate(fd);
+        }
+        if let Some(mut inst_row) =
+            row.filter(|r| r.kind == kiln_ast::friend_form::FriendFormKind::Class)
+        {
+            if let Some(q) = inst_row.qualifier
+                && let Ok(sq) = self.nns(q, loc)
+            {
+                inst_row.qualifier = Some(sq);
+            }
+            if let Some(sh) = sub_head {
+                if let Some(wh) = written_head {
+                    self.sema.ast.written_refs.alias_friend_head_refs(wh, sh);
+                }
+                inst_row.heads = self.sema.friend_heads_list(&[sh]);
+            }
+            let _ = self.sema.ast.decls.set_friend_form(fd, inst_row);
         }
         Ok(Some(fd))
     }
@@ -2501,7 +2520,8 @@ impl Substituter<'_, '_, '_> {
         let tag_kind = self.sema.ast.decls.record(pat_rec).map_or(TagKind::Struct, |r| r.tag);
         let ns = pat_node.ctx().unwrap_or(self.sema.ast.tu);
 
-        let list = self.friend_head(info.params)?;
+        let list = self.friend_head(info.params, None)?;
+        self.sema.ast.written_refs.alias_friend_head_refs(info.params, list);
         let depth = self.sema.ast.templates.param_list(list).depth;
         let (prev_tmpl, ns) =
             if depth == 0 { self.find_prev_friend_class_template(ns, name) } else { (None, ns) };
@@ -2585,54 +2605,81 @@ impl Substituter<'_, '_, '_> {
     /// `TemplateDeclInstantiator::VisitClassTemplateDecl`). For qualified and
     /// enclosing-member friends (where `t` is the target itself rather than a
     /// friend redeclaration), `written_head` carries the friend's own head
-    /// from its `FriendForm` row. A head whose substitution fails is not
-    /// compared.
+    /// from its `FriendForm` row. Returns `(ok, substituted_head)`; a head
+    /// whose substitution fails is not compared.
     fn check_friend_class_head(
         &mut self,
         t: DeclId,
         written_head: Option<TemplateParamListId>,
-    ) -> bool {
+    ) -> (bool, Option<TemplateParamListId>) {
         let latest = self.sema.ast.latest(t);
-        let Some(prev) = self.sema.head_comparable_decl(latest) else { return true };
+        let Some(prev) = self.sema.head_comparable_decl(latest) else { return (true, None) };
         let head = |s: &Self, d: DeclId| s.sema.ast.template_info(d).map(|i| i.params);
-        let Some(old) = head(self, prev) else { return true };
+        let Some(old) = head(self, prev) else { return (true, None) };
         let new = if let Some(h) = written_head {
             h
         } else {
             if prev == t {
-                return true;
+                return (true, None);
             }
-            let Some(h) = head(self, t) else { return true };
+            let Some(h) = head(self, t) else { return (true, None) };
             h
         };
         if new == old {
-            return true;
+            return (true, None);
         }
         let l = *self.sema.ast.templates.param_list(new);
         if self.args.retained_depth(l.depth) != self.sema.ast.templates.param_list(old).depth {
-            return true;
+            return (true, None);
         }
-        if !self.sema.push_inst_frame(FrameKind::ConstraintSubstitution, t, t, l.template_loc) {
-            return true;
-        }
-        if let Some(fr) = self.sema.inst.stack.frames.last_mut() {
-            fr.sfinae = Some(true);
-        }
-        self.sema.push_sfinae_state();
-        let list = self.friend_head(new).ok();
-        let st = self.sema.pop_sfinae_state();
-        self.sema.pop_inst_frame();
+        let unsubst = self.friend_constraint_unsubst_range(prev, l.depth);
+        let errs_before = self.sema.diags.error_count();
+        let list = self.friend_head(new, unsubst).ok();
+        let had_err = self.sema.diags.error_count() != errs_before;
         if let Some(list) = list {
             self.sema.note_scratch_head(list);
         }
-        if let Some(list) = list.filter(|_| st.errors == 0) {
-            let ok = self.sema.check_template_heads_match(list, old);
+        if let Some(list) = list.filter(|_| !had_err) {
+            let ok = self.sema.check_template_heads_match_against(list, old, prev);
             if ok {
                 self.sema.check_template_param_list(DeclKind::ClassTemplate, list, Some(prev));
             }
-            return ok;
+            // Do not store a failed comparison head (which may carry fake
+            // `0x7fff` depths from `unsubst_range`): keep the pattern head.
+            return (ok, ok.then_some(list));
         }
-        true
+        (false, None)
+    }
+
+    /// For a friend class template targeting `prev` (a member class template
+    /// of a concrete class `ctx`), returns the lexical-only template levels
+    /// `sem_levels..head_depth` that belong to enclosing class templates
+    /// outside `prev`'s semantic context. Those levels must not be substituted
+    /// when checking constraint equivalence against `prev`
+    /// (`[temp.over.link]/6`, matching clang's
+    /// `AreConstraintExpressionsEqual`, which substitutes only each
+    /// declaration's semantic-context arguments; WP-3782).
+    fn friend_constraint_unsubst_range(&self, prev: DeclId, head_depth: u16) -> Option<(u16, u16)> {
+        let ctx = self.sema.ast.decls.get(prev).ctx()?;
+        if self.sema.kind_of(ctx) != DeclKind::CXXRecord
+            || self.sema.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return None;
+        }
+        let sem_levels = match self.sema.inst.concepts.member_constraints.get(&prev) {
+            Some((_, outer))
+                if outer.depth() <= self.args.depth()
+                    && self.args.levels.iter().zip(&outer.levels).all(|(a, b)| {
+                        a.mode == b.mode
+                            && self.sema.ast.first(a.assoc) == self.sema.ast.first(b.assoc)
+                    }) =>
+            {
+                outer.depth()
+            }
+            _ => 0,
+        };
+        let lo = u16::try_from(sem_levels).ok()?;
+        (lo < head_depth).then_some((lo, head_depth))
     }
 
     /// [temp.friend]/5, [temp.over.link]/6, [dcl.type.elab]/5: when a class
@@ -2661,7 +2708,7 @@ impl Substituter<'_, '_, '_> {
         match self.sema.member_friend_class_inst_target(nns, mf.params(), row.name, loc) {
             MemberFriendClassTarget::Template(t) => {
                 if let Some(inner) = inner {
-                    self.check_friend_class_head(t, Some(inner))
+                    self.check_friend_class_head(t, Some(inner)).0
                 } else {
                     let kw = match self.sema.ast.types.view(ty.ty()) {
                         TypeView::DependentName { keyword, .. } => keyword,
@@ -2691,27 +2738,36 @@ impl Substituter<'_, '_, '_> {
 
     /// Template parameter list `list` of a friend class template
     /// substituted with its type-constraints and requires-clause
-    /// ([`Self::param_list`] keeps those unsubstituted).
+    /// ([`Self::param_list`] keeps those unsubstituted). When
+    /// `unsubst_constraints` is `Some((lo, hi))`, levels `lo..hi` are kept
+    /// unsubstituted while substituting constraints so lexical-only enclosing
+    /// parameters do not falsely match the target's semantic-context arguments.
     pub(crate) fn friend_head(
         &mut self,
         list: TemplateParamListId,
+        unsubst_constraints: Option<(u16, u16)>,
     ) -> SubstResult<TemplateParamListId> {
         let sub = self.param_list(list)?;
         let l = *self.sema.ast.templates.param_list(sub);
         let old = self.sema.ast.templates.param_list(list).params;
         let old: Vec<DeclId> = self.sema.ast.lists.iter::<DeclId>(old).collect();
         let params: Vec<DeclId> = self.sema.ast.lists.iter::<DeclId>(l.params).collect();
-        for (&p, &o) in params.iter().zip(&old) {
-            // An unconstrained parameter is diagnosed at its first token.
-            if let Some(&b) = self.sema.ast.decls.cold.begin_loc.get(o) {
-                let _ = self.sema.ast.decls.cold.begin_loc.insert(p, b);
+        let saved_unsubst = std::mem::replace(&mut self.unsubst_range, unsubst_constraints);
+        let res = (|| -> SubstResult<Option<kiln_ast::ExprId>> {
+            for (&p, &o) in params.iter().zip(&old) {
+                // An unconstrained parameter is diagnosed at its first token.
+                if let Some(&b) = self.sema.ast.decls.cold.begin_loc.get(o) {
+                    let _ = self.sema.ast.decls.cold.begin_loc.insert(p, b);
+                }
+                if let Some(c) = self.sema.ast.template_parm(p).and_then(|i| i.constraint) {
+                    let c = self.expr(c)?;
+                    self.sema.builder().set_parm_constraint(p, c);
+                }
             }
-            if let Some(c) = self.sema.ast.template_parm(p).and_then(|i| i.constraint) {
-                let c = self.expr(c)?;
-                self.sema.builder().set_parm_constraint(p, c);
-            }
-        }
-        let requires = l.requires.map(|r| self.constraint_expr(r)).transpose()?;
+            l.requires.map(|r| self.constraint_expr(r)).transpose()
+        })();
+        self.unsubst_range = saved_unsubst;
+        let requires = res?;
         if requires == l.requires {
             return Ok(sub);
         }

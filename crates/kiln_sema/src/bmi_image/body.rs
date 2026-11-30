@@ -261,6 +261,10 @@ const COLD_STR_TOKS: u32 = 524_288;
 /// spec/oven.md "Checked silent folds"): an [`F::Raw`] holding non-zero 4-bit
 /// `FoldFlags`, only present when non-zero (0 bytes on clean expressions).
 const COLD_EVAL_REJECTED: u32 = 1_048_576;
+/// The destroyed type as written of a destructor `MemberExpr`
+/// (`ColdExprData::dtor_written_type`, WP-3784; spec/ast.md §5.11): an
+/// [`F::Qt`], only on `MemberExpr`.
+const COLD_DTOR_WRITTEN: u32 = 2_097_152;
 
 // ---------------------------------------------------------------------------
 // The schema
@@ -830,6 +834,7 @@ fn layout(shape: [Slot; 2], cold: u32) -> Vec<F> {
         (COLD_PACK_INDEX, F::E),
         (COLD_STR_TOKS, F::LocL),
         (COLD_EVAL_REJECTED, F::Raw),
+        (COLD_DTOR_WRITTEN, F::Qt),
     ] {
         if cold & bit != 0 {
             v.push(f);
@@ -1691,6 +1696,7 @@ pub(super) fn validate_section(
             || (e.cold & COLD_ARRAY != 0 && k != ExprKind::ArrayTypeTraitExpr)
             || (e.cold & COLD_PACK != 0 && k != ExprKind::IntegerLiteral)
             || (e.cold & COLD_STR_TOKS != 0 && k != ExprKind::StringLiteral)
+            || (e.cold & COLD_DTOR_WRITTEN != 0 && k != ExprKind::MemberExpr)
             || (e.cold & COLD_OPER != 0 && !cold_oper_ok(k))
             || e.deps & !ExprDeps::TYPE_VALUE_INST.with(ExprDeps::UNEXPANDED_PACK).bits() != 0
         {
@@ -2238,6 +2244,10 @@ impl Writer<'_, '_, '_> {
         if rej != 0 {
             cold |= COLD_EVAL_REJECTED;
             v.push(Fv::Raw(u32::from(rej)));
+        }
+        if let Some(&q) = c.dtor_written_type.get(e) {
+            cold |= COLD_DTOR_WRITTEN;
+            v.push(Fv::Qt(q));
         }
         cold
     }
@@ -3755,6 +3765,11 @@ impl Sema<'_, '_> {
         if e.cold & COLD_EVAL_REJECTED != 0 {
             let bits = next() as u8;
             self.ast.note_expr_eval_rejected(id, bits);
+        }
+        if e.cold & COLD_DTOR_WRITTEN != 0
+            && let Some(q) = QualType::from_raw(next())
+        {
+            let _ = self.ast.exprs.cold.dtor_written_type.insert(id, q);
         }
         if let Some(w) = rewrite
             && k == ExprKind::InitListExpr

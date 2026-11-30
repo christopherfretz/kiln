@@ -1816,7 +1816,13 @@ impl Sema<'_, '_> {
         }
     }
 
-    fn mark_used_nns(&self, n: kiln_ast::NnsId, depth: u32, used: &mut [bool], lvl: u32) {
+    pub(crate) fn mark_used_nns(
+        &self,
+        n: kiln_ast::NnsId,
+        depth: u32,
+        used: &mut [bool],
+        lvl: u32,
+    ) {
         let t = &self.ast.types;
         if lvl > 256 || !t.nns_flags(n).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             return;

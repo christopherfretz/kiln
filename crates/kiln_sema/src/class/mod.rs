@@ -489,6 +489,40 @@ impl Sema<'_, '_> {
         self.set_member_exception_spec(f, spec);
     }
 
+    /// Replays a late-parsed exception specification on friend declaration
+    /// `fd` (whose target function, if any, is `f`, or `f == fd` when the
+    /// friend target is a dependent type; WP-3784). Returns the declaration
+    /// that owns the parsed specification (`f` when `f` had a deferred
+    /// specification slot, else `fd`, whose `written_decl_type` keeps `spec`
+    /// when it contains a written expression).
+    pub fn act_on_friend_exception_spec(&mut self, fd: DeclId, f: DeclId, spec: ExcSpec) -> DeclId {
+        if f != fd && self.set_member_exception_spec_applied(f, spec) {
+            return f;
+        }
+        let Some(base_ty) = self
+            .ast
+            .decls
+            .written_decl_type(fd)
+            .or_else(|| match self.ast.decls.friend_target(fd) {
+                kiln_ast::decl::FriendTarget::Type { ty, .. } => Some(ty),
+                kiln_ast::decl::FriendTarget::Decl(t) => {
+                    let t = self.pattern_of(t).unwrap_or(t);
+                    self.ast.decls.get(t).ty()
+                }
+            })
+            .filter(|&t| self.ast.types.is_function(t))
+        else {
+            return fd;
+        };
+        let nty = self.with_exc_spec(base_ty, spec);
+        if self.ast.types.has_written_exprs(nty)
+            && !self.ast.decls.cold.written_decl_type.refine(fd, nty)
+        {
+            self.builder().set_written_decl_type(fd, nty);
+        }
+        fd
+    }
+
     /// Starts recording the first `this` used (the trailing return type
     /// of a member function declarator, parsed with `this` in scope as
     /// clang's `CXXThisScopeRAII` does whether or not the function is
@@ -605,7 +639,7 @@ impl Sema<'_, '_> {
     /// object. Returns whether a `this` scope was entered, for
     /// [`Sema::act_on_end_this_scope`].
     pub fn act_on_start_delayed_exception_spec(&mut self, f: DeclId) -> bool {
-        if self.kind_of(f) == DeclKind::Function {
+        if matches!(self.kind_of(f), DeclKind::Function | DeclKind::Friend) {
             return false;
         }
         if self.is_static_method(f) {
@@ -732,13 +766,19 @@ impl Sema<'_, '_> {
     /// visible ([basic.scope.param]). Paired with
     /// [`Sema::act_on_finish_delayed_method`].
     pub fn act_on_start_delayed_method(&mut self, f: DeclId) {
+        self.act_on_start_delayed_method_params(f, &[]);
+    }
+
+    /// Like [`Sema::act_on_start_delayed_method`], falling back to
+    /// `extra_params` when `f` has no function payload (such as a
+    /// `FriendTarget::Type` friend declaration replaying its late
+    /// `noexcept` or contract specifier; WP-3784).
+    pub fn act_on_start_delayed_method_params(&mut self, f: DeclId, extra_params: &[DeclId]) {
         self.scopes.push(Scope::new(ScopeKind::Prototype, None));
-        let params: Vec<DeclId> = self
-            .ast
-            .decls
-            .function(f)
-            .map(|x| self.ast.lists.iter::<DeclId>(x.params).collect())
-            .unwrap_or_default();
+        let params: Vec<DeclId> = self.ast.decls.function(f).map_or_else(
+            || extra_params.to_vec(),
+            |x| self.ast.lists.iter::<DeclId>(x.params).collect(),
+        );
         for p in params {
             if let Some(sym) = self.ast.decls.get(p).name().as_ident() {
                 self.push_local(sym, p);

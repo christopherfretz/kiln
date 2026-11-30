@@ -299,7 +299,7 @@ impl Sema<'_, '_> {
                     return;
                 };
                 self.ast.written_refs.note_pattern_node(PatternNode::Oper(x, 0), id);
-                self.note_written_coawait_found(id);
+                self.note_written_oper_found(id, x);
             }
             ExprKind::CoawaitExpr => {
                 if let Some(c) = self.written_coawait_call(x) {
@@ -324,25 +324,6 @@ impl Sema<'_, '_> {
             }
             _ => {}
         }
-    }
-
-    /// The found set of the dependent `co_await` entry `id`: the
-    /// non-member `operator co_await` functions unqualified lookup finds
-    /// at the definition ([over.match.oper]/3.2), flag `ADL`.
-    fn note_written_coawait_found(&mut self, id: WrittenRefId) {
-        let found = self.lookup_operator_name(DeclName::operator(OO::Coawait));
-        let mut elems: Vec<FoundDecl> = Vec::new();
-        for (&d, &f) in found.decls.iter().zip(found.found.iter()) {
-            let target = self.ast.strip_shadow(d);
-            let decl = self.ast.first(target);
-            if elems.iter().any(|e| e.decl == decl) {
-                continue;
-            }
-            let found = if f != d && f != target { f } else { decl };
-            elems.push(FoundDecl { decl, found });
-        }
-        let s = self.ast.written_refs.intern_found(&elems, RefLookup::Unqualified, FOUND_ADL);
-        self.ast.written_refs.set_found(id, s);
     }
 
     /// The `operator co_await` call of the resolved await-expression `x`
@@ -886,7 +867,23 @@ impl Sema<'_, '_> {
                 .iter::<ExprId>(self.ast.exprs.call_args(c))
                 .next()
                 .and_then(|a| self.written_oper_object_class(a));
-            return OperSel::Fn(t, flags, Some(RefLookup::Member), naming, None);
+            let adl_set = if !self.is_c()
+                && crate::overload::oper::has_nonmember_candidates(
+                    self.ast.exprs.operator_call_op(c),
+                ) {
+                let owned;
+                let args: &[ExprId] = if let Some(a) = adl_override {
+                    a
+                } else {
+                    owned = self.written_call_unconverted_args(c);
+                    &owned
+                };
+                let a = self.adl_associated_set(args, n.loc());
+                Some(AdlSet::new(&a.namespaces, &a.classes, &a.enums))
+            } else {
+                None
+            };
+            return OperSel::Fn(t, flags, Some(RefLookup::Member), naming, adl_set);
         }
         let is_adl = n.has(ExprFlags::ADL);
         let mut how = is_adl.then_some(RefLookup::Adl);
@@ -1159,6 +1156,14 @@ impl Sema<'_, '_> {
         let adl = n.has(ExprFlags::ADL);
         let Some(id) = self.push_written_oper(tok, target, close, flags) else { return };
         if matches!(self.kind_of(target.0), DeclKind::CXXMethod | DeclKind::CXXConversion) {
+            if !self.is_c()
+                && crate::overload::oper::has_nonmember_candidates(
+                    self.ast.exprs.operator_call_op(call),
+                )
+            {
+                let a = self.adl_associated_set(adl_args, n.loc());
+                self.ast.written_refs.set_adl(id, AdlSet::new(&a.namespaces, &a.classes, &a.enums));
+            }
             return;
         }
         if !self.is_c() {

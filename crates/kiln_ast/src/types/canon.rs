@@ -405,12 +405,29 @@ impl TypeContext {
 
     /// `_BitInt(N)` / `unsigned _BitInt(N)`.
     pub fn bit_int(&mut self, signed: bool, width: u32) -> QualType {
+        self.bit_int_written(signed, width, None)
+    }
+
+    /// `_BitInt(N)` / `unsigned _BitInt(N)` keeping the written width
+    /// expression `width_expr` as sugar (canonicalized to `width_expr: None`;
+    /// spec/types.md §8.4, WP-3784).
+    pub fn bit_int_written(
+        &mut self,
+        signed: bool,
+        width: u32,
+        width_expr: Option<ExprId>,
+    ) -> QualType {
         let t: TypeId = {
-            self.intern_with(
-                Key::inline(TypeKind::BitInt, u16::from(signed), width),
-                TypeFlags::NONE,
-                |_| None,
-            )
+            let key = Key::pair(
+                TypeKind::BitInt,
+                u16::from(signed),
+                width,
+                width_expr.map_or(0, ExprId::raw),
+            );
+            self.intern_with(key, TypeFlags::NONE, |ctx| {
+                width_expr?;
+                Some(ctx.bit_int(signed, width))
+            })
         };
         t.into()
     }
@@ -467,11 +484,33 @@ impl TypeContext {
 
     /// A vector of `count` elements.
     pub fn vector(&mut self, elem: QualType, count: u32, kind: VectorKind) -> QualType {
+        self.vector_written(elem, count, kind, None)
+    }
+
+    /// A vector of `count` elements keeping the written size/count attribute
+    /// argument `size_expr` as sugar (canonicalized to `size_expr: None`;
+    /// spec/types.md §8.4, WP-3784).
+    pub fn vector_written(
+        &mut self,
+        elem: QualType,
+        count: u32,
+        kind: VectorKind,
+        size_expr: Option<ExprId>,
+    ) -> QualType {
         let t: TypeId = {
-            let key = Key::pair(TypeKind::Vector, kind as u16, raw(elem), count);
+            let key = Key::triple(
+                TypeKind::Vector,
+                kind as u16,
+                raw(elem),
+                count,
+                size_expr.map_or(0, ExprId::raw),
+            );
             self.intern_with(key, self.qflags(elem), |ctx| {
-                let ce = ctx.canon_if(elem)?;
-                Some(Self::uq(ctx.vector(ce, count, kind)))
+                let ce = ctx.canon_if(elem);
+                if ce.is_none() && size_expr.is_none() {
+                    return None;
+                }
+                Some(ctx.vector(ce.unwrap_or(elem), count, kind))
             })
         };
         t.into()

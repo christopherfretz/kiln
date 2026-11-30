@@ -35,8 +35,8 @@
 33:25-33:26  operator  '+' -> (builtin) spec=member_use<MidDer>@32:24 how=builtin
 33:34-33:35  expr  't' -> t@32:44 in=member_use@32:24
 33:36-33:37  operator  '+' -> (dependent) in=member_use@32:24 def=0+adl
-33:36-33:37  operator  '+' -> MidBase::operator+@26:7 spec=member_use<MidBase>@32:24 how=member
-33:36-33:37  operator  '+' -> MidBase::operator+@26:7 spec=member_use<MidDer>@32:24 naming=MidDer@30:8 how=member
+33:36-33:37  operator  '+' -> MidBase::operator+@26:7 spec=member_use<MidBase>@32:24 how=member adl-ns=:: adl-cls=MidBase@22:8
+33:36-33:37  operator  '+' -> MidBase::operator+@26:7 spec=member_use<MidDer>@32:24 naming=MidDer@30:8 how=member adl-ns=:: adl-cls=MidDer@30:8,MidBase@22:8
 33:31-33:32  operator  '+' -> (dependent) in=member_use@32:24 def=0+adl
 33:31-33:32  operator  '+' -> (builtin) spec=member_use<MidBase>@32:24 how=builtin
 33:31-33:32  operator  '+' -> (builtin) spec=member_use<MidDer>@32:24 how=builtin

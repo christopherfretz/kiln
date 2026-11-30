@@ -21,7 +21,7 @@
 64:53-64:55  operator  '==' -> (dependent) in=dep_eq@64:25 def=0+adl
 64:53-64:55  operator  '==' -> (builtin) spec=dep_eq<int>@64:25 how=builtin
 64:53-64:55  operator  '==' -> (builtin) spec=dep_eq<n::E>@64:25 how=builtin adl-ns=n@13:11 adl-enum=n::E@15:6
-64:53-64:55  operator  '==' -> mem::M::operator==@25:8 spec=dep_eq<mem::M>@64:25 how=member
+64:53-64:55  operator  '==' -> mem::M::operator==@25:8 spec=dep_eq<mem::M>@64:25 how=member adl-ns=mem@23:11 adl-cls=mem::M@24:8
 64:53-64:55  operator  '==' -> n::operator==@19:6 spec=dep_eq<n::S>@64:25 how=adl adl-ns=n@13:11 adl-cls=n::S@14:8
 65:32-65:33  type  'T' -> T@65:17 in=a@65:34
 65:46-65:47  expr  'a' -> a@65:34 in=dep_add@65:24
@@ -92,7 +92,7 @@
 92:46-92:48  type  'Sc' -> sc::Sc@55:12 q=92:42 in=s2@92:49
 93:13-93:15  expr  'm1' -> m1@91:23 in=r1@93:8
 93:19-93:21  expr  'm2' -> m2@91:34 in=r1@93:8
-93:16-93:18  operator  '==' -> mem::M::operator==@25:8 in=r1@93:8 how=member
+93:16-93:18  operator  '==' -> mem::M::operator==@25:8 in=r1@93:8 how=member adl-ns=mem@23:11 adl-cls=mem::M@24:8
 94:13-94:14  expr  'h' -> h@91:45 in=r2@94:8
 94:15-94:17  operator  '==' -> hid::operator==@31:15 in=r2@94:8 how=adl adl-ns=hid@29:11 adl-cls=hid::H@30:8
 95:18-95:19  expr  'h' -> h@91:45 in=r3@95:8

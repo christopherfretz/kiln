@@ -103,6 +103,7 @@ impl Sema<'_, '_> {
 
     /// The friend's own template-heads, outermost first, as a row list.
     pub(crate) fn friend_heads_list(&mut self, heads: &[TemplateParamListId]) -> ListId {
+        self.record_friend_head_refs_for(heads);
         self.ast.lists.push(heads)
     }
 
@@ -195,7 +196,16 @@ impl Sema<'_, '_> {
             self.ast.lookup_local(class, name).iter().collect()
         } else {
             let q = d.qualifier?;
-            self.prev_candidates_dn(name, Some(q))
+            let ctx = if self.kind_of(q) == DeclKind::CXXRecord {
+                self.ast.definition(q).unwrap_or(q)
+            } else {
+                q
+            };
+            self.lookup_in_dn(ctx, name, crate::lookup::LookupKind::Ordinary)
+                .found
+                .into_iter()
+                .filter(|&x| self.kind_of(x) != DeclKind::UsingShadow)
+                .collect()
         };
         let cands: Vec<DeclId> = found
             .into_iter()
@@ -328,7 +338,7 @@ impl Sema<'_, '_> {
             let trapped = s.sfinae_errors();
             let mut sub = crate::templ::subst::Substituter::new(s, &levels);
             let Ok(sty) = sub.ty(new.ty, loc) else { return };
-            let Ok(shead) = sub.friend_head(head) else { return };
+            let Ok(shead) = sub.friend_head(head, None) else { return };
             let strailing = match new.requires {
                 Some(r) => match sub.constraint_expr(r) {
                     Ok(sr) => Some(sr),

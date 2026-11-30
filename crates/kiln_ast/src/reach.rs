@@ -421,6 +421,9 @@ impl<'a> Reach<'a> {
             if let Some(args) = ast.templates.args_as_written(d) {
                 self.mark_args(args);
             }
+            for (_, ty) in ast.explicit_inst_written_types(d) {
+                self.mark_qual(ty);
+            }
             if let Some((_, ps)) = ast.partial_spec_info(d) {
                 self.mark_args(ps.args);
                 let pl = ast.templates.param_list(ps.params);
@@ -688,6 +691,9 @@ impl<'a> Reach<'a> {
         if let Some(&t) = ast.exprs.cold.compound_literal_written.get(e) {
             self.mark_qual(t);
         }
+        if let Some(&t) = ast.exprs.cold.dtor_written_type.get(e) {
+            self.mark_qual(t);
+        }
         if let Some((t, comps)) = ast.exprs.offsetof_pattern(e) {
             self.mark_qual(t);
             for comp in comps {
@@ -922,13 +928,23 @@ impl<'a> Reach<'a> {
             | TypeView::Paren(x)
             | TypeView::Complex(x)
             | TypeView::Atomic(x)
-            | TypeView::Vector { elem: x, .. }
             | TypeView::ExtQual { base: x, .. }
             | TypeView::PackExpansion { pattern: x, .. }
             | TypeView::Typedef { underlying: x, .. }
             | TypeView::Using { underlying: x, .. }
             | TypeView::InjectedClassName { injected: x, .. }
             | TypeView::SubstTemplateTypeParm { replacement: x, .. } => self.mark_qual(x),
+            TypeView::BitInt { width_expr, .. } => {
+                if let Some(e) = width_expr {
+                    self.mark_expr(e);
+                }
+            }
+            TypeView::Vector { elem, size_expr, .. } => {
+                self.mark_qual(elem);
+                if let Some(e) = size_expr {
+                    self.mark_expr(e);
+                }
+            }
             TypeView::QualifiedArray { base, .. } => self.mark_type(base),
             TypeView::MemberPointer { pointee, class } => {
                 self.mark_qual(pointee);
@@ -1035,7 +1051,6 @@ impl<'a> Reach<'a> {
             }
             TypeView::Invalid
             | TypeView::Builtin(_)
-            | TypeView::BitInt { .. }
             | TypeView::Record { .. }
             | TypeView::Enum { .. }
             | TypeView::TemplateTypeParm(_)

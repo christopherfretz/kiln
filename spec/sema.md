@@ -930,10 +930,49 @@ translation unit that fails costs about what it costs clang:
   to the first matching entity (matching clang's `CheckFunctionDeclaration`
   over `LookupQualifiedName`), setting the redeclaration's semantic context
   to that entity's namespace while keeping the written qualifier on
-  `written_ns`, `FriendForm`, and `written_refs` (WP-3799). Tests:
+  `written_ns`, `FriendForm`, and `written_refs` (WP-3799). In addition
+  (WP-3806):
+  - a qualified friend function or function template in a namespace separates
+    `UsingShadow`s from direct/inline-namespace declarations and hidden friends
+    (`lookup_in_dn(...).found` + `redecl_candidates`), diagnosing a match on a
+    using-declaration target with `sema_using_decl_friend` (`cannot befriend
+    target of using declaration`) rather than befriending it (and deferring
+    inside a class template until instantiation, as clang does);
+  - a qualified friend function template specialization (`friend_spec_lookup`)
+    searches only direct/inline-namespace or direct class members without
+    using-directives, using-declarations, or base classes;
+  - a qualified friend class template with a class qualifier
+    (`act_on_qualified_friend_class_template`) searches only that class itself
+    (`lookup_in`), never base classes, diagnosing misses on non-dependent
+    classes with `sema_friend_def_no_match`, while a namespace qualifier naming
+    a using-declaration to a class template (`using M::C;`) is accepted;
+  - a qualified out-of-line variable definition (`diagnose_no_member_var`) uses
+    `lookup_in` rather than `lookup_qualified`, diagnosing a variable only
+    reachable through a using-directive with `sema_no_member`;
+  - deferred qualified friend matching in a templated class (`deferred_friend`)
+    also consults hidden friends (`redecl_candidates`), `friend_of_any` walks
+    from `Ast::latest` so ADL sees hidden friends redeclared by qualified
+    friends, and `in_templated_class` walks semantic `ctx()` on non-friend
+    records so out-of-line member class definitions (`template<class V> struct
+    N::O<V>::In`) are recognized as templated classes;
+  - `[temp.friend]/9` (`constraints_name_enclosing`) also detects enclosing
+    template dependence via `DeclRefExpr` nested-name-specifiers (`S::B`) and
+    `UnresolvedLookupExpr` candidates whose enclosing class is a templated
+    class (member variable/function templates `K<T>`, `fn(T{})`);
+  - an unqualified friend function or function template inside a templated
+    class diagnoses kind conflicts against non-tag, non-function entities
+    (e.g. class templates) in the enclosing namespace at definition time
+    (`sema_redefinition_different_kind`).
+  Tests:
   `class.friend/qualified-friend-inline-ns.cpp`,
   `class.friend/qualified-friend-inline-ns-constrained.cpp`,
   `class.friend/qualified-friend-using-directive.cpp`,
+  `temp.friend/qualified-friend-using-decl-errors.cpp`,
+  `temp.friend/qualified-friend-spec-and-base-errors.cpp`,
+  `temp.friend/friend-enclosing-constraint-and-kind-conflict-errors.cpp`,
+  `temp.friend/qualified-friend-hidden-ool-and-using-run.cpp`,
+  `dcl.meaning/qualified-redecl-using-directive-errors.cpp`,
+  `dcl.meaning/qualified-expl-spec-using-directive.cpp`,
   `crates/kiln_parse/tests/friend_forms.rs`
   (`qualified_friend_inline_namespace_row_and_written_refs`). A qualified *variable* declarator whose lookup finds
   more than one variable or function entity (`int Z::t;` with `t` in
@@ -13780,10 +13819,25 @@ never sees a half-built coroutine.
 
 **Templates.** In a template pattern Sema checks only the context; it
 keeps `DependentCoawaitExpr` (operand only), a one-operand
-`CoyieldExpr` and a `CoreturnStmt` without promise call. Instantiation
-rebuilds each through `build_coawait`/`build_coyield`/`build_coreturn`,
+`CoyieldExpr` and a `CoreturnStmt` without promise call. Both
+`DependentCoawaitExpr` and dependent `CoyieldExpr` record the
+definition-context unqualified lookup set for `operator co_await` in
+`templates.oper_lookups` (`note_dependent_oper`, [temp.dep.candidate]/1,
+WP-3805) regardless of whether the written operand has an overloadable
+type (`int`, `T*`, braced-init-list), because `await_transform` or
+`yield_value` can produce a class awaitable at instantiation; a late
+non-ADL `operator co_await` declared after the template is rejected via
+`two_phase_operator` rather than found by point-of-instantiation lookup
+(matching clang 19/22; the implicit `initial_suspend`/`final_suspend`
+awaits are built at instantiation without a pattern expression, also as
+clang). Instantiation rebuilds each through
+`build_coawait_with_ord`/`build_coyield_with_ord`/`build_coreturn`,
 which builds the coroutine as above in the instantiated function.
-Coroutine lambdas follow the same rules (spec/sema-lambda.md).
+Coroutine lambdas follow the same rules (spec/sema-lambda.md). Tests:
+`tests/conformance/expr.await/dependent-coawait-two-phase.cpp`,
+`tests/conformance/expr.await/dependent-coawait-nonoverloadable-two-phase.cpp`,
+`tests/conformance/expr.await/dependent-coawait-nonoverloadable-ok.cpp`,
+`tests/conformance/written_refs/operators-coawait-udir.cpp`.
 
 ### 7.14 Uninitialized locals (`uninit.rs`, WP-862)
 

@@ -96,6 +96,12 @@ pub(super) enum ExTy {
     /// `e` (WP-3736); `canon` for the canonical form (the width's
     /// profile).
     DepBitInt { signed: bool, e: u32, canon: bool },
+    /// `_BitInt(N)` / `unsigned _BitInt(N)` with optional written width
+    /// expression `e` (`NONE` when canonical; spec/types.md §8.4, WP-3784).
+    WrittenBitInt { signed: bool, width: u32, e: u32 },
+    /// A vector of `count` elements keeping its written size/count attribute
+    /// argument `e` (spec/types.md §8.4, WP-3784).
+    WrittenVector { elem: QRef, count: u32, kind: u8, e: u32 },
 }
 
 pub(super) fn encode_ex(w: &mut Wr, x: &ExTy) {
@@ -158,6 +164,19 @@ pub(super) fn encode_ex(w: &mut Wr, x: &ExTy) {
             w.u8(u8::from(*signed) | u8::from(*canon) << 1);
             w.u32(*e);
         }
+        ExTy::WrittenBitInt { signed, width, e } => {
+            w.u8(10);
+            w.u8(u8::from(*signed));
+            w.u32(*width);
+            w.u32(*e);
+        }
+        ExTy::WrittenVector { elem, count, kind, e } => {
+            w.u8(11);
+            w.q(*elem);
+            w.u32(*count);
+            w.u8(*kind);
+            w.u32(*e);
+        }
     }
 }
 
@@ -212,6 +231,27 @@ pub(super) fn decode_ex(r: &mut Rd<'_>) -> Res<ExTy> {
             }
             ExTy::DepBitInt { signed: f & 1 != 0, canon: f & 2 != 0, e: r.u32()? }
         }
+        10 => {
+            const MAX_BITINT_WIDTH: u32 = 8_388_608;
+            let s = r.u8()?;
+            if s > 1 {
+                return bad("bad written bitint type");
+            }
+            let signed = s != 0;
+            let width = r.u32()?;
+            let min = if signed { 2 } else { 1 };
+            if width < min || width > MAX_BITINT_WIDTH {
+                return bad("bad written bitint width");
+            }
+            ExTy::WrittenBitInt { signed, width, e: r.u32()? }
+        }
+        11 => {
+            let (elem, count, kind, e) = (r.q()?, r.u32()?, r.u8()?, r.u32()?);
+            if VectorKind::from_u8(kind) as u8 != kind {
+                return bad("bad written vector type");
+            }
+            ExTy::WrittenVector { elem, count, kind, e }
+        }
         _ => return bad("bad expression type"),
     })
 }
@@ -224,11 +264,12 @@ pub(super) fn ex_refs(x: &ExTy) -> Vec<QRef> {
         | ExTy::DepVector { elem, .. }
         | ExTy::DepSpace { pointee: elem, .. }
         | ExTy::KeptArray { elem, .. }
-        | ExTy::WrittenArray { elem, .. } => vec![*elem],
+        | ExTy::WrittenArray { elem, .. }
+        | ExTy::WrittenVector { elem, .. } => vec![*elem],
         ExTy::Decayed { original, adjusted } => vec![*original, *adjusted],
         ExTy::PackN { pattern, .. } => vec![*pattern],
         ExTy::TypeOf { ty, .. } => vec![*ty],
-        ExTy::DepBitInt { .. } => Vec::new(),
+        ExTy::DepBitInt { .. } | ExTy::WrittenBitInt { .. } => Vec::new(),
     }
 }
 
@@ -317,10 +358,13 @@ fn ty_texprs(t: &TyRec) -> Vec<u32> {
             | ExTy::DepSpace { e, .. }
             | ExTy::KeptArray { e, .. }
             | ExTy::WrittenArray { e, .. }
-            | ExTy::DepBitInt { e, .. },
+            | ExTy::DepBitInt { e, .. }
+            | ExTy::WrittenVector { e, .. },
         ) => out.push(*e),
         TyRec::Func { exc, nx, .. } if *exc >= NX_FALSE => out.push(*nx),
-        TyRec::Ex(ExTy::TypeOf { e, .. }) if *e != NONE => out.push(*e),
+        TyRec::Ex(ExTy::TypeOf { e, .. } | ExTy::WrittenBitInt { e, .. }) if *e != NONE => {
+            out.push(*e);
+        }
         TyRec::Tst { args, .. }
         | TyRec::Dep(DepTy::Tmpl { args, .. })
         | TyRec::Placeholder { args, .. } => {
@@ -420,6 +464,17 @@ impl Writer<'_, '_, '_> {
                     ExprOperand::Profile(p) => (first(p)?, true),
                 };
                 ExTy::DepBitInt { signed, e: self.texpr(expr)?, canon }
+            }
+            TypeView::BitInt { signed, width, width_expr } => {
+                let e = match width_expr {
+                    Some(s) => self.texpr(s)?,
+                    None => NONE,
+                };
+                ExTy::WrittenBitInt { signed, width, e }
+            }
+            TypeView::Vector { elem, count, kind, size_expr: Some(s) } => {
+                let elem = self.qref(elem)?;
+                ExTy::WrittenVector { elem, count, kind: kind as u8, e: self.texpr(s)? }
             }
             TypeView::DependentSizedArray { elem, size } => {
                 let (expr, canon) = match size {
@@ -766,6 +821,20 @@ impl Sema<'_, '_> {
                 let q = self.ast.types.dependent_bit_int(signed, e, p);
                 if canon { self.ast.types.canonical(q) } else { q }
             }
+            ExTy::WrittenBitInt { signed, width, e } => {
+                let expr = if e == NONE {
+                    None
+                } else {
+                    let Some(expr) = self.image_texpr(e) else { return QualType::ERROR };
+                    Some(expr)
+                };
+                self.ast.types.bit_int_written(signed, width, expr)
+            }
+            ExTy::WrittenVector { elem, count, kind, e } => {
+                let elem = qt(self, elem);
+                let Some(e) = self.image_texpr(e) else { return QualType::ERROR };
+                self.ast.types.vector_written(elem, count, VectorKind::from_u8(kind), Some(e))
+            }
         }
     }
 }
@@ -814,6 +883,11 @@ mod tests {
             ExTy::WrittenArray { elem: q, size: 2, e: 8 },
             ExTy::DepBitInt { signed: true, e: 9, canon: false },
             ExTy::DepBitInt { signed: false, e: 10, canon: true },
+            ExTy::WrittenBitInt { signed: true, width: 2, e: NONE },
+            ExTy::WrittenBitInt { signed: true, width: 16, e: NONE },
+            ExTy::WrittenBitInt { signed: false, width: 1, e: 11 },
+            ExTy::WrittenBitInt { signed: false, width: 8_388_608, e: 11 },
+            ExTy::WrittenVector { elem: q, count: 4, kind: 0, e: 12 },
         ] {
             assert_eq!(round(&x), x);
         }
@@ -821,7 +895,8 @@ mod tests {
 
     #[test]
     fn bad_ex_types_are_rejected() {
-        // A canonical decltype without a profile, a bad flag, a bad tag.
+        // A canonical decltype without a profile, a bad flag, a bad tag,
+        // and out-of-range WrittenBitInt widths (0, signed 1, > 8_388_608).
         for bytes in [
             &[0u8, 0, 0, 0, 0, 3, 0, 0, 0, 0, 2][..],
             &[0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 4],
@@ -829,6 +904,17 @@ mod tests {
             &[3],
         ] {
             assert!(decode_ex(&mut Rd(bytes)).is_err());
+        }
+        for bad_bi in [
+            ExTy::WrittenBitInt { signed: false, width: 0, e: NONE },
+            ExTy::WrittenBitInt { signed: true, width: 0, e: NONE },
+            ExTy::WrittenBitInt { signed: true, width: 1, e: NONE },
+            ExTy::WrittenBitInt { signed: false, width: 8_388_609, e: NONE },
+            ExTy::WrittenBitInt { signed: true, width: 8_388_609, e: NONE },
+        ] {
+            let mut w = Wr(Vec::new());
+            encode_ex(&mut w, &bad_bi);
+            assert!(decode_ex(&mut Rd(&w.0)).is_err(), "{bad_bi:?}");
         }
     }
 }

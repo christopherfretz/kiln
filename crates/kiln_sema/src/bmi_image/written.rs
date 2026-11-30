@@ -226,10 +226,38 @@ impl Writer<'_, '_, '_> {
         self.img.spec_written_args = rows;
         Ok(())
     }
+
+    /// Carries `TemplateTables::explicit_inst_types` for every carried
+    /// declaration that has one (spec/ast.md §8.3, spec/modules.md §11.11,
+    /// WP-3784), in ascending record order.
+    pub(super) fn explicit_inst_types(&mut self) -> W<()> {
+        let mut pairs: Vec<_> = self
+            .s
+            .ast
+            .templates
+            .explicit_inst_types_iter()
+            .filter(|&(_, list)| !list.is_empty())
+            .filter_map(|(d, list)| self.recs.get(&d).map(|&r| (r, list.to_vec())))
+            .collect();
+        pairs.sort_unstable_by_key(|&(r, _)| r);
+        let mut rows = Vec::with_capacity(pairs.len());
+        for (r, list) in pairs {
+            let mut entries = Vec::with_capacity(list.len());
+            for (loc, ty) in list {
+                let loc = self.loc(loc)?;
+                let ty = self.qref(ty)?;
+                entries.push((loc, ty));
+            }
+            rows.push((r, entries));
+        }
+        self.img.explicit_inst_types = rows;
+        Ok(())
+    }
 }
 
 pub(super) type ExplInstQualRow = (u32, Vec<(u32, Vec<NnsRec>)>);
 pub(super) type SpecWrittenArgsRow = (u32, Vec<(u32, Vec<ArgRec>)>);
+pub(super) type ExplInstTypeRow = (u32, Vec<(u32, QRef)>);
 
 pub(super) fn encode_spec_written_args(w: &mut Wr, rows: &[SpecWrittenArgsRow]) {
     w.len(rows.len());
@@ -367,6 +395,56 @@ pub(super) fn validate_explicit_inst_qualifiers(
     Ok(())
 }
 
+pub(super) fn encode_explicit_inst_types(w: &mut Wr, rows: &[ExplInstTypeRow]) {
+    w.len(rows.len());
+    for (r, list) in rows {
+        w.u32(*r);
+        w.len(list.len());
+        for (loc, ty) in list {
+            w.u32(*loc);
+            w.q(*ty);
+        }
+    }
+}
+
+pub(super) fn decode_explicit_inst_types(r: &mut Rd<'_>) -> Res<Vec<ExplInstTypeRow>> {
+    let n = r.count(8)?;
+    let mut v = Vec::with_capacity(n);
+    for _ in 0..n {
+        let rec = r.u32()?;
+        let m = r.count(9)?;
+        let mut list = Vec::with_capacity(m);
+        for _ in 0..m {
+            let loc = r.u32()?;
+            let ty = r.q()?;
+            list.push((loc, ty));
+        }
+        v.push((rec, list));
+    }
+    Ok(v)
+}
+
+/// The section's directive locations, for the decoder's offset check.
+pub(super) fn explicit_inst_type_locs(img: &Image, offs: &mut Vec<u32>) {
+    for (_, list) in &img.explicit_inst_types {
+        offs.extend(list.iter().map(|(l, _)| *l));
+    }
+}
+
+/// Checks each `explicit_inst_types` entry: ascending distinct declaration
+/// records, non-empty list, each type ref in range.
+pub(super) fn validate_explicit_inst_types(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
+    let mut last = None;
+    for (r, list) in &img.explicit_inst_types {
+        let entries_ok = !list.is_empty() && list.iter().all(|(_, q)| qref_ok(*q));
+        if last.is_some_and(|l| l >= *r) || (*r as usize) >= img.decls.len() || !entries_ok {
+            return bad("bad explicit instantiation type row");
+        }
+        last = Some(*r);
+    }
+    Ok(())
+}
+
 pub(super) fn encode_decl_qualifiers(w: &mut Wr, rows: &[(u32, Vec<NnsRec>)]) {
     w.len(rows.len());
     for (r, steps) in rows {
@@ -418,15 +496,18 @@ pub(super) fn decode_written_decls(r: &mut Rd<'_>) -> Res<Vec<(u32, QRef)>> {
     Ok(v)
 }
 
-/// Checks each `written_decls` entry: ascending distinct variable or
-/// function records, each type in range.
+/// Checks each `written_decls` entry: ascending distinct variable, function,
+/// or friend records, each type in range.
 pub(super) fn validate_written_decls(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
     let mut last = None;
     for &(r, q) in &img.written_decls {
         let ok = last.is_none_or(|l| l < r)
             && qref_ok(q)
             && img.decls.get(r as usize).is_some_and(|d| {
-                matches!(d.payload, Payload::Var { .. } | Payload::Function { .. })
+                matches!(
+                    d.payload,
+                    Payload::Var { .. } | Payload::Function { .. } | Payload::Friend { .. }
+                )
             });
         if !ok {
             return bad("bad written declaration type row");
@@ -672,6 +753,24 @@ impl Sema<'_, '_> {
             }
         }
     }
+
+    /// Enters `img`'s `explicit_inst_types` rows into
+    /// `TemplateTables::explicit_inst_types` (WP-3784).
+    pub(super) fn image_explicit_inst_types(
+        &mut self,
+        img: &Image,
+        tys: &mut Vec<QualType>,
+        ids: &[DeclId],
+        main: &super::Locs,
+    ) {
+        for (rec, list) in &img.explicit_inst_types {
+            let Some(&d) = ids.get(*rec as usize) else { continue };
+            for (loc, ty) in list {
+                let ty = self.image_ty(img, tys, ids, *ty);
+                self.builder().push_explicit_inst_type(d, main.get(*loc), ty);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -858,6 +957,39 @@ mod tests {
             }),
             ("expr section out of range", |i| {
                 i.spec_written_args[0].1[0].1 = vec![ArgRec::Expr(9999, false)];
+            }),
+        ];
+        for (what, mutate) in corrupt {
+            let mut bad = img.clone();
+            mutate(&mut bad);
+            assert!(decode(&encode(&bad)).is_err(), "{what}");
+        }
+    }
+
+    /// spec/ast.md §8.3, spec/modules.md §11.11 (WP-3784):
+    /// `explicit_inst_types` round-trips; a duplicate record, out-of-range
+    /// record, empty list, or out-of-range type ref is rejected.
+    #[test]
+    fn explicit_inst_types_round_trip() {
+        type Corrupt = (&'static str, fn(&mut Image));
+        let mut img = template_sample();
+        let t = QRef { ty: BUILTINS + 1 + 3, quals: 0 };
+        let f = img
+            .decls
+            .iter()
+            .position(|d| matches!(d.payload, Payload::Function { .. }))
+            .expect("a function record") as u32;
+        img.explicit_inst_types = vec![(f, vec![(10, t), (20, t)])];
+        assert_eq!(decode(&encode(&img)), Ok(img.clone()));
+        let corrupt: [Corrupt; 4] = [
+            ("duplicate", |i| {
+                let row = i.explicit_inst_types[0].clone();
+                i.explicit_inst_types.push(row);
+            }),
+            ("record out of range", |i| i.explicit_inst_types[0].0 = 9999),
+            ("empty list", |i| i.explicit_inst_types[0].1.clear()),
+            ("type ref out of range", |i| {
+                i.explicit_inst_types[0].1[0].1 = QRef { ty: 9999, quals: 0 };
             }),
         ];
         for (what, mutate) in corrupt {
