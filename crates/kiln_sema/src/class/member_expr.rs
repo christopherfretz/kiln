@@ -1890,10 +1890,20 @@ impl Sema<'_, '_> {
             let canon = self.ast.types.canonical(destroyed).ty();
             let dn = self.ast.names.destructor(canon);
             let DtorObject { base, b, ty, arrow, .. } = obj;
-            return self.member_access(base, b, ty, def, arrow, dn, None, name_loc);
+            let e = self.member_access(base, b, ty, def, arrow, dn, None, name_loc);
+            return self.note_dtor_written_type(e, destroyed);
         }
         let q = qual.map_or(DtorQual::None, DtorQual::Written);
         self.finish_member_destructor(obj, destroyed, None, q, loc, name_loc, op_loc)
+    }
+
+    fn note_dtor_written_type(&mut self, e: ExprId, destroyed: QualType) -> ExprId {
+        if self.ast.exprs.get(e).kind() == ExprKind::MemberExpr
+            && self.ast.types.has_written_exprs(destroyed)
+        {
+            self.builder().set_dtor_written_type(e, destroyed);
+        }
+        e
     }
 
     /// True if `a` and `b` are the same type ignoring top-level cv.
@@ -2205,7 +2215,8 @@ impl Sema<'_, '_> {
                 self.ensure_implicit(c, crate::class::special::SpecialKind::Dtor);
             }
             let dn = self.ast.names.destructor(canon);
-            return self.member_access(base, b, obj_ty, def, arrow, dn, Some(q), name_loc);
+            let e = self.member_access(base, b, obj_ty, def, arrow, dn, Some(q), name_loc);
+            return self.note_dtor_written_type(e, destroyed);
         }
         if let Some(def) = def {
             if !same {
@@ -2225,7 +2236,8 @@ impl Sema<'_, '_> {
             self.ensure_implicit(def, crate::class::special::SpecialKind::Dtor);
             let canon = self.ast.types.canonical(self.class_type(def)).ty();
             let dn = self.ast.names.destructor(canon);
-            return self.member_access(base, b, obj_ty, def, arrow, dn, None, name_loc);
+            let e = self.member_access(base, b, obj_ty, def, arrow, dn, None, name_loc);
+            return self.note_dtor_written_type(e, destroyed);
         }
         // A vector type is destroyed like a scalar (clang
         // `BuildPseudoDestructorExpr` accepts `isVectorType`; libstdc++'s

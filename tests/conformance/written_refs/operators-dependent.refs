@@ -37,15 +37,15 @@
 49:3-49:4  expr  'a' -> a@48:33 in=bump@48:25
 49:5-49:7  operator  '+=' -> (dependent) in=bump@48:25 def=0+adl
 49:5-49:7  operator  '+=' -> (builtin) spec=bump<int>@48:25 how=builtin
-49:5-49:7  operator  '+=' -> lib::S::operator+=@21:6 spec=bump<lib::S>@48:25 how=member
+49:5-49:7  operator  '+=' -> lib::S::operator+=@21:6 spec=bump<lib::S>@48:25 how=member adl-ns=lib@18:11 adl-cls=lib::S@19:8
 50:5-50:6  expr  'a' -> a@48:33 in=bump@48:25
 50:3-50:5  operator  '++' -> (dependent) in=bump@48:25 def=0+adl
 50:3-50:5  operator  '++' -> (builtin) spec=bump<int>@48:25 how=builtin
-50:3-50:5  operator  '++' -> lib::S::operator++@22:6 spec=bump<lib::S>@48:25 how=member
+50:3-50:5  operator  '++' -> lib::S::operator++@22:6 spec=bump<lib::S>@48:25 how=member adl-ns=lib@18:11 adl-cls=lib::S@19:8
 51:3-51:4  expr  'a' -> a@48:33 in=bump@48:25
 51:4-51:6  operator  '++' -> (dependent) in=bump@48:25 def=0+adl
 51:4-51:6  operator  '++' -> (builtin) spec=bump<int>@48:25 how=builtin
-51:4-51:6  operator  '++' -> lib::S::operator++@23:5 spec=bump<lib::S>@48:25 how=member
+51:4-51:6  operator  '++' -> lib::S::operator++@23:5 spec=bump<lib::S>@48:25 how=member adl-ns=lib@18:11 adl-cls=lib::S@19:8
 52:3-52:4  expr  'a' -> a@48:33 in=bump@48:25
 52:7-52:8  expr  'a' -> a@48:33 in=bump@48:25
 52:5-52:6  operator  '=' -> (dependent) in=bump@48:25
@@ -63,7 +63,7 @@
 55:47-55:48  expr  'a' -> a@55:30 in=lt@55:25
 55:51-55:52  expr  'b' -> b@55:35 in=lt@55:25
 55:49-55:50  operator  '<' -> (dependent) in=lt@55:25 def=0+adl
-55:49-55:50  operator  '<' -> lib::A::operator<=>@33:5 spec=lt<lib::A>@55:25 rewritten how=member
+55:49-55:50  operator  '<' -> lib::A::operator<=>@33:5 spec=lt<lib::A>@55:25 rewritten how=member adl-ns=lib@18:11 adl-cls=lib::A@32:8
 55:49-55:50  operator  '<' -> lib::operator<@30:15 spec=lt<lib::A>@55:25 rewritten how=adl adl-ns=lib@18:11 adl-cls=lib::R@29:8
 56:29-56:30  type  'T' -> T@56:17 in=a@56:31
 56:48-56:49  expr  'a' -> a@56:31 in=rev@56:25

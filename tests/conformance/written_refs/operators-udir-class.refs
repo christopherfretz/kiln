@@ -31,7 +31,7 @@
 30:34-30:35  expr  'u' -> u@30:22 in=C::g_unqual@30:8
 30:36-30:38  operator  '==' -> n::operator==@19:6 in=C::g_unqual@30:8 udir=n@22:1 adl-ns=a@12:11 adl-cls=a::U@13:8
 31:54-31:59  expr  'other' -> other@31:23 in=C::g_mem@31:8
-31:51-31:53  operator  '==' -> C::operator==@28:8 in=C::g_mem@31:8 how=member
+31:51-31:53  operator  '==' -> C::operator==@28:8 in=C::g_mem@31:8 how=member adl-ns=:: adl-cls=C@27:8
 34:29-34:30  expr  's' -> s@34:17 in=C::Nested::h@34:10
 34:31-34:33  operator  '==' -> n::operator==@18:6 in=C::Nested::h@34:10 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8
 37:43-37:44  expr  'x' -> x@37:31 in=C::m@37:27

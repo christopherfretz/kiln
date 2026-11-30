@@ -1811,3 +1811,184 @@ fn coawait_adl_carries_through_pch_and_bmi_image() {
     assert_eq!(via_mod.code, 0, "{}", via_mod.stderr);
     assert_coawait_adl_rows("module import", &via_mod.stdout);
 }
+
+/// spec/ast.md §18.10, §18.13.7 (WP-3791): member-operator associated ADL sets
+/// (both main-table and per-specialization rows, including rewritten
+/// comparisons and compound assignment) survive PCH snapshot restore and BMI
+/// declaration image + replay, while member-only `=`, `[]`, `()` and `->` carry
+/// no ADL set.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests both PCH snapshot and BMI module image round-trips"
+)]
+fn member_operator_adl_round_trips_through_pch_and_module_image() {
+    // 1. PCH snapshot round-trip.
+    {
+        let dir = scratch("member-oper-adl-pch");
+        let hdr = "\
+struct B {
+  int v;
+  bool operator==(B) const { return true; }
+  B &operator+=(B) { return *this; }
+  B &operator=(B) { return *this; }
+  int operator[](int) const { return 1; }
+};
+namespace n1 { struct D1 : B {}; }
+template <class T, class U> auto dep_eq(T x, U y) { return x == y; }
+template <class T, class U> auto dep_ne(T x, U y) { return x != y; }
+template <class T, class U> auto dep_aa(T &x, U y) { return x += y; }
+template <class T, class U> auto dep_as(T &x, U y) { return x = y; }
+inline void hdr_use(B b, n1::D1 d) {
+  (void)(b == d);
+  (void)(b != d);
+  (void)(b += d);
+  (void)(b = d);
+  (void)(d[0]);
+}
+";
+        let main = "\
+void tu_use(B b, n1::D1 d) {
+  (void)dep_eq(b, d);
+  (void)dep_ne(b, d);
+  (void)dep_aa(b, d);
+  (void)dep_as(b, d);
+}
+";
+        std::fs::write(dir.join("h.h"), hdr).unwrap();
+        std::fs::write(dir.join("m.cpp"), main).unwrap();
+        let plain = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "-include",
+                "h.h",
+                "m.cpp",
+            ],
+        );
+        assert_eq!(plain.code, 0, "{}", plain.stderr);
+        let made = kiln(
+            &dir,
+            &["-std=c++20", "-fkiln-written-refs", "-x", "c++-header", "h.h", "-o", "h.pch"],
+        );
+        assert_eq!(made.code, 0, "{}", made.stderr);
+        let via_pch = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "m.cpp",
+            ],
+        );
+        assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+        assert!(via_pch.stderr.contains("snapshot-timing: restore"), "{}", via_pch.stderr);
+        assert_eq!(via_pch.stdout, plain.stdout, "PCH dump differs from -include");
+        for needle in [
+            "operator  '==' -> B::operator==@h.h:3:8 in=hdr_use@h.h:13:13 how=member adl-ns=::,n1@h.h:8:11 adl-cls=B@h.h:1:8,n1::D1@h.h:8:23",
+            "operator  '!=' -> B::operator==@h.h:3:8 in=hdr_use@h.h:13:13 rewritten how=member adl-ns=::,n1@h.h:8:11 adl-cls=B@h.h:1:8,n1::D1@h.h:8:23",
+            "operator  '+=' -> B::operator+=@h.h:4:6 in=hdr_use@h.h:13:13 how=member adl-ns=::,n1@h.h:8:11 adl-cls=B@h.h:1:8,n1::D1@h.h:8:23",
+            "operator  '==' -> B::operator==@h.h:3:8 spec=dep_eq<B, n1::D1>@h.h:9:34 how=member adl-ns=::,n1@h.h:8:11 adl-cls=B@h.h:1:8,n1::D1@h.h:8:23",
+            "operator  '!=' -> B::operator==@h.h:3:8 spec=dep_ne<B, n1::D1>@h.h:10:34 rewritten how=member adl-ns=::,n1@h.h:8:11 adl-cls=B@h.h:1:8,n1::D1@h.h:8:23",
+            "operator  '+=' -> B::operator+=@h.h:4:6 spec=dep_aa<B, n1::D1>@h.h:11:34 how=member adl-ns=::,n1@h.h:8:11 adl-cls=B@h.h:1:8,n1::D1@h.h:8:23",
+        ] {
+            assert!(via_pch.stdout.contains(needle), "missing {needle:?} in:\n{}", via_pch.stdout);
+        }
+        // Member-only `=` and `[]` carry no ADL set.
+        for line in via_pch.stdout.lines() {
+            if line.contains("operator  '='") || line.contains("operator  '['") {
+                assert!(!line.contains("adl-"), "unexpected ADL set on member-only op: {line}");
+            }
+        }
+    }
+
+    // 2. Module BMI image & replay round-trip.
+    {
+        let dir = scratch("member-oper-adl-bmi");
+        let mod_src = "\
+export module mop;
+export struct B {
+  int v;
+  bool operator==(B) const { return true; }
+  B &operator+=(B) { return *this; }
+  B &operator=(B) { return *this; }
+  int operator[](int) const { return 1; }
+};
+export namespace n1 { struct D1 : B {}; }
+export template <class T, class U> auto dep_eq(T x, U y) { return x == y; }
+export template <class T, class U> auto dep_ne(T x, U y) { return x != y; }
+export template <class T, class U> auto dep_aa(T &x, U y) { return x += y; }
+export template <class T, class U> auto dep_as(T &x, U y) { return x = y; }
+export inline void mod_use(B b, n1::D1 d) {
+  (void)(b == d);
+  (void)(b != d);
+  (void)(b += d);
+  (void)(b = d);
+  (void)(d[0]);
+}
+";
+        let imp_src = "\
+import mop;
+void imp_use(B b, n1::D1 d) {
+  (void)dep_eq(b, d);
+  (void)dep_ne(b, d);
+  (void)dep_aa(b, d);
+  (void)dep_as(b, d);
+}
+";
+        std::fs::write(dir.join("mop.cppm"), mod_src).unwrap();
+        std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+        let made = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-fkiln-written-refs",
+                "-x",
+                "c++-module",
+                "mop.cppm",
+                "-o",
+                "mop.pcm",
+            ],
+        );
+        assert_eq!(made.code, 0, "{}", made.stderr);
+        let used = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-v",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=mop=mop.pcm",
+                "imp.cpp",
+            ],
+        );
+        assert_eq!(used.code, 0, "{}", used.stderr);
+        assert!(
+            used.stderr.contains("imported 'mop' from its declaration image"),
+            "{}",
+            used.stderr
+        );
+        for needle in [
+            "operator  '==' -> B::operator==@mop.cppm:4:8 in=mod_use@mop.cppm:14:20 how=member adl-ns=::,n1@mop.cppm:9:18 adl-cls=B@mop.cppm:2:15,n1::D1@mop.cppm:9:30",
+            "operator  '!=' -> B::operator==@mop.cppm:4:8 in=mod_use@mop.cppm:14:20 rewritten how=member adl-ns=::,n1@mop.cppm:9:18 adl-cls=B@mop.cppm:2:15,n1::D1@mop.cppm:9:30",
+            "operator  '+=' -> B::operator+=@mop.cppm:5:6 in=mod_use@mop.cppm:14:20 how=member adl-ns=::,n1@mop.cppm:9:18 adl-cls=B@mop.cppm:2:15,n1::D1@mop.cppm:9:30",
+            "operator  '==' -> B::operator==@mop.cppm:4:8 spec=dep_eq<B, n1::D1>@mop.cppm:10:41 how=member adl-ns=::,n1@mop.cppm:9:18 adl-cls=B@mop.cppm:2:15,n1::D1@mop.cppm:9:30",
+            "operator  '!=' -> B::operator==@mop.cppm:4:8 spec=dep_ne<B, n1::D1>@mop.cppm:11:41 rewritten how=member adl-ns=::,n1@mop.cppm:9:18 adl-cls=B@mop.cppm:2:15,n1::D1@mop.cppm:9:30",
+            "operator  '+=' -> B::operator+=@mop.cppm:5:6 spec=dep_aa<B, n1::D1>@mop.cppm:12:41 how=member adl-ns=::,n1@mop.cppm:9:18 adl-cls=B@mop.cppm:2:15,n1::D1@mop.cppm:9:30",
+        ] {
+            assert!(used.stdout.contains(needle), "missing {needle:?} in:\n{}", used.stdout);
+        }
+        for line in used.stdout.lines() {
+            if line.contains("operator  '='") || line.contains("operator  '['") {
+                assert!(!line.contains("adl-"), "unexpected ADL set on member-only op: {line}");
+            }
+        }
+    }
+}

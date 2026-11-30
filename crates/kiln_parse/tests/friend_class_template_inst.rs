@@ -165,13 +165,19 @@ Q<int> q;
 
         // FriendForm consistency: unqualified namespace friend has no row
         // (its target declaration is its whole written form); qualified
-        // pattern friend keeps its Class row.
+        // pattern friend Q and its instantiation Q<int> both keep a Class row
+        // (spec/ast.md §23.1, WP-3782).
         assert!(matches!(ast.friend_form(s_friend), FriendFormAnswer::None));
-        let q_pat_rows: Vec<_> = ast.decls.friend_forms().collect();
-        assert_eq!(q_pat_rows.len(), 1, "only qualified pattern friend Q has a FriendForm row");
-        let (q_pat_fd, _) = q_pat_rows[0];
-        let FriendFormAnswer::Row(v) = ast.friend_form(q_pat_fd) else { panic!() };
-        assert_eq!(v.entity().map(|e| ast.first(e)), Some(ny));
+        let q_rows: Vec<_> = ast.decls.friend_forms().collect();
+        assert_eq!(
+            q_rows.len(),
+            2,
+            "qualified pattern Q and instantiated Q<int> each have a FriendForm row"
+        );
+        for &(q_fd, _) in &q_rows {
+            let FriendFormAnswer::Row(v) = ast.friend_form(q_fd) else { panic!() };
+            assert_eq!(v.entity().map(|e| ast.first(e)), Some(ny));
+        }
 
         // Written references: qualified friend's name points at N::Y's pattern.
         let elab_refs: Vec<_> = ast

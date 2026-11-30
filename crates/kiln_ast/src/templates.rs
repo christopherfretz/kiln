@@ -477,6 +477,13 @@ pub struct TemplateTables {
     /// `directive_loc` is the `extern` or `template` keyword and `None` means
     /// unqualified (spec/ast.md §4.2, WP-3721).
     explicit_inst_qualifiers: FxHashMap<DeclId, Vec<(Loc, Option<NnsId>)>>,
+    /// Explicit instantiation declarator types that carry written expressions
+    /// (such as `noexcept(expr)` or parameter/return expressions on
+    /// `template void g<int>(int) noexcept(noexcept(f(1L)));`), keyed by the
+    /// canonical first `DeclId`, in source order: `(directive_loc, ty)`
+    /// (spec/ast.md §8.3, WP-3784). Populated only when
+    /// `types.has_written_exprs(ty)` holds.
+    explicit_inst_types: FxHashMap<DeclId, Vec<(Loc, QualType)>>,
     /// Members of class specializations explicitly instantiated by a
     /// definition (`template void X<int>::f();`), keyed by the
     /// declaration they follow in their lexical context (the context
@@ -633,6 +640,7 @@ impl Default for TemplateTables {
             specs: Vec::new(),
             member_specs: Vec::new(),
             explicit_inst_qualifiers: FxHashMap::default(),
+            explicit_inst_types: FxHashMap::default(),
             explicit_member_insts: FxHashMap::default(),
             end_of_tu_defs: Vec::new(),
             ref_var_insts: Vec::new(),
@@ -901,6 +909,25 @@ impl TemplateTables {
         self.explicit_inst_qualifiers.iter().map(|(&d, v)| (d, v.as_slice()))
     }
 
+    /// Appends one explicit instantiation's `(directive_loc, ty)` to `first`,
+    /// in source order (spec/ast.md §8.3, WP-3784).
+    pub fn push_explicit_inst_type(&mut self, first: DeclId, directive_loc: Loc, ty: QualType) {
+        self.explicit_inst_types.entry(first).or_default().push((directive_loc, ty));
+    }
+
+    /// Written declarator types of explicit instantiations targeting `first`,
+    /// in source order (WP-3784).
+    pub fn explicit_inst_types(&self, first: DeclId) -> &[(Loc, QualType)] {
+        self.explicit_inst_types.get(&first).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every entity with explicit instantiation written-type records (WP-3784).
+    pub fn explicit_inst_types_iter(
+        &self,
+    ) -> impl Iterator<Item = (DeclId, &[(Loc, QualType)])> + '_ {
+        self.explicit_inst_types.iter().map(|(&d, v)| (d, v.as_slice()))
+    }
+
     /// The members explicitly instantiated right after `after`, in order.
     pub fn explicit_member_insts_after(&self, after: DeclId) -> &[DeclId] {
         self.explicit_member_insts.get(&after).map_or(&[], Vec::as_slice)
@@ -1079,6 +1106,20 @@ impl HeapSize for TemplateTables {
         let mut row = MemRow::of_map("templ.spec_written_args", &self.spec_written_args);
         row.live_bytes += swa_live;
         row.reserved_bytes += swa_res;
+        r.push(row);
+        let eit_live = self
+            .explicit_inst_types
+            .values()
+            .map(|v| v.len() * size_of::<(Loc, QualType)>())
+            .sum::<usize>() as u64;
+        let eit_res = self
+            .explicit_inst_types
+            .values()
+            .map(|v| v.capacity() * size_of::<(Loc, QualType)>())
+            .sum::<usize>() as u64;
+        let mut row = MemRow::of_map("templ.explicit_inst_types", &self.explicit_inst_types);
+        row.live_bytes += eit_live;
+        row.reserved_bytes += eit_res;
         r.push(row);
         r
     }

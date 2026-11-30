@@ -1514,9 +1514,9 @@ struct NodeJoinCounts {
     oper_tokens_joined: usize,
     exc_oper_rebuilt_subst: usize,
     exc_oper_table_only: usize,
+    exc_oper_coyield: usize,
     rev_adl_total: usize,
     rev_joined: usize,
-    exc_rev_coawait: usize,
 }
 
 impl NodeJoinCounts {
@@ -1537,9 +1537,9 @@ impl NodeJoinCounts {
         self.oper_tokens_joined += other.oper_tokens_joined;
         self.exc_oper_rebuilt_subst += other.exc_oper_rebuilt_subst;
         self.exc_oper_table_only += other.exc_oper_table_only;
+        self.exc_oper_coyield += other.exc_oper_coyield;
         self.rev_adl_total += other.rev_adl_total;
         self.rev_joined += other.rev_joined;
-        self.exc_rev_coawait += other.exc_rev_coawait;
     }
 }
 
@@ -1918,6 +1918,11 @@ fn pattern_node_join(
                     counts.exc_oper_table_only += 1;
                 } else if !in_w && pattern_oper_locs.contains(&n.loc()) {
                     counts.exc_oper_rebuilt_subst += 1;
+                } else if n.kind() == ExprKind::CoyieldExpr {
+                    // `co_yield` records its `operator co_await` lookup set for
+                    // two-phase lookup (WP-3805) but has no written-ref entry
+                    // of its own (it is token-less, §18.13.6).
+                    counts.exc_oper_coyield += 1;
                 } else {
                     bad.push((
                         at(),
@@ -1947,7 +1952,6 @@ fn pattern_node_join(
             bad.push((at(), format!("DEPENDENT+ADL entry ({:?}) has no pattern node", r.role)));
             continue;
         }
-        let mut is_coawait = false;
         let mut ok = true;
         for &pn in pns {
             match pn {
@@ -1980,8 +1984,6 @@ fn pattern_node_join(
                             ));
                             ok = false;
                         }
-                    } else if ast.exprs.get(e).kind() == ExprKind::DependentCoawaitExpr {
-                        is_coawait = true;
                     } else {
                         bad.push((
                             at(),
@@ -2003,11 +2005,7 @@ fn pattern_node_join(
             }
         }
         if ok {
-            if is_coawait {
-                counts.exc_rev_coawait += 1;
-            } else {
-                counts.rev_joined += 1;
-            }
+            counts.rev_joined += 1;
         }
     }
 
@@ -2057,8 +2055,8 @@ fn pattern_nodes_join_definition_sets() {
         "pattern-node join: {} TUs | ULE(ADL)={} (joined={}, non-ADL checked={}, \
          exc: resolved_at_def={}, failed_call={}, synthetic_subscript={}, unattached={}, \
          rebuilt_call={}, sfinae_recovery={}, table_only={}) | \
-         oper={} (joined={} [{} tokens], exc: rebuilt_subst={}, table_only={}) | \
-         reverse DEPENDENT+ADL={} (joined={}, exc: co_await={}) | {} mismatches",
+         oper={} (joined={} [{} tokens], exc: rebuilt_subst={}, table_only={}, coyield={}) | \
+         reverse DEPENDENT+ADL={} (joined={}) | {} mismatches",
         counts.tus,
         counts.ule_adl_total,
         counts.ule_joined,
@@ -2075,9 +2073,9 @@ fn pattern_nodes_join_definition_sets() {
         counts.oper_tokens_joined,
         counts.exc_oper_rebuilt_subst,
         counts.exc_oper_table_only,
+        counts.exc_oper_coyield,
         counts.rev_adl_total,
         counts.rev_joined,
-        counts.exc_rev_coawait,
         bad.len(),
     );
     assert!(

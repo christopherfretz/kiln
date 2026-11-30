@@ -1628,7 +1628,8 @@ written", is an interface change (docs/AGENTS.md rule 4).
 | `sizeof` / `alignof` type operand (`__alignof`, `__datasizeof`, `vec_step` the same) | `UnaryExprOrTypeTraitExpr` | `ExprArena::trait_type_arg(e)` |
 | type trait operands | `TypeTraitExpr` | `ExprArena::type_trait_args(e)` (a `ListId` of `QualType`s) |
 | `typeid` type operand | `CXXTypeidExpr` | `ExprArena::typeid_operand(e)` (`TypeidOperand::Type`) |
-| `new`'s allocated type | `CXXNewExpr` | `ExprArena::new_extra(e).allocated_ty` (an array new's element type; its first bound is `array_size`, an expression, §5.7) |
+| `new`'s allocated type | `CXXNewExpr` | `ExprArena::new_extra(e).allocated_ty` (an array new's element type; its first bound is `array_size`, an expression, §5.7); when a placeholder or CTAD type (`new C<f(1L)> auto(0)`) carried written expressions before deduction, `ExprArena::cast_written_type(e)` keeps the pre-deduction written type (WP-3784) |
+| a destructor call's written destroyed type | `MemberExpr` | `ExprArena::dtor_written_type(e)` (`ColdExprData::dtor_written_type`, WP-3784), recorded only when the destroyed type (`p->~X<f(1L)>()`, `p->~decltype(f(1L))()`) contains a written expression; AST dumps stay unchanged |
 | a compound literal's type | `CompoundLiteralExpr` | `ExprArena::compound_literal_written_type(e)` |
 | a name's explicit template arguments | `DeclRefExpr`, `MemberExpr`; in a pattern `UnresolvedLookupExpr`, `CXXDependentScopeMemberExpr`, `DependentScopeDeclRefExpr` | `ExprArena::decl_ref_extra(e).template_args`; an overloaded member access's `Ast::member_access_name(e).template_args` (§5.10); a dependent name's `TemplateTables::expr_targs` |
 | a concept-id's arguments | `ConceptSpecializationExpr` | `ExprArena::concept_spec_args(e)` |
@@ -1652,10 +1653,88 @@ name's, a value-initialization `T()` and a temporary object `T{...}`.
 A declaration's type is no operand: spec/types.md §8.4 and
 `Ast::decl_written_exprs` cover it (nothing for a deduced variable).
 
+**Written-expression walks and completeness (WP-3784).** Together,
+`Ast::decl_written_exprs(d, out)`, `Ast::expr_written_exprs(e, out)`,
+`Ast::attr_written_exprs(a, out)`, `TypeContext::written_exprs(q, out)`,
+`TypeContext::written_arg_exprs(args, out)`,
+`TypeContext::written_nns_exprs(n, out)`, `kiln_ast::dump::for_each_written_expr`,
+and `kiln_ast::dump::written_stmts` reach every live, attached written
+expression in a unit under its owning declaration or type (all eight
+previously-orphaned groups 0–7 below; the remaining unattached/folded arena
+nodes are enumerated exhaustively in the table that follows):
+
+| group | written expression | slot | owner |
+|---|---|---|---|
+| 0 | converted non-type template argument (`S<n::k>`) | `TypeView::TemplateSpecialization`, `args_as_written`, `spec_written_args`, `DeclRefExtra::template_args`, `expr_targs` | owning declaration or type |
+| 1 | `noexcept(expr)` on explicit instantiation or friend specialization | `TemplateTables::explicit_inst_types` (`Ast::explicit_inst_written_types(d)`), `ColdDeclData::written_decl_type` on `Friend` (including late-parsed `act_on_friend_exception_spec`, with declarator parameters in scope for `FriendTarget::Type`) | explicit instantiation (`first(d)`) / `Friend` declaration |
+| 2 | declarator qualifier template arguments (`int X<f(1L)>::m = 0;`) | `ColdDeclData::decl_qualifier`, `TemplateTables::explicit_inst_qualifiers` (walked via `written_nns_exprs`) | redeclared member / explicit instantiation |
+| 3 | `_BitInt(N)` width (direct and via macro `#define SZ f(1L)`) | `TypeView::BitInt::width_expr` (`TypeContext::bit_int_written`) | the type (walked by `TypeContext::written_exprs` and `decl_written_exprs`) |
+| 4 | placeholder type-constraint arguments (`C<f(1L)> auto x`, deduced return, `new C<f(1L)> auto(0)`) | `ColdDeclData::written_decl_type` (per-redecl for multi-redecl deduced returns), `ColdExprData::cast_written` on `CXXNewExpr` | variable / function / `CXXNewExpr` |
+| 5 | explicit instantiation template-id arguments (`template void g<f(1L)>();`) | `TemplateTables::spec_written_args` / `args_as_written` (walked in `decl_written_exprs`) | explicit instantiation (`first(d)`) |
+| 6 | destructor name template arguments (`p->~X<f(1L)>()`) | `ColdExprData::dtor_written_type` (`ExprArena::dtor_written_type(e)`) | `MemberExpr` (walked by `Ast::expr_written_exprs`) |
+| 7 | `vector_size` / `ext_vector_type` / NEON / SVE attribute argument | `TypeView::Vector::size_expr` (`TypeContext::vector_written`) | the type (walked by `TypeContext::written_exprs` and `decl_written_exprs`) |
+
+`Ast::decl_written_exprs(d, out)` also walks `Typedef`/`TypeAlias` underlying
+types, fixed `Enum` underlying types, `CXXRecord` base specifiers and base
+annotations, constructor base-initializer types (`ctor_inits`),
+`conversion_spec_target`, `Friend` written types/`FriendTarget::Type`/`FriendForm`/contracts,
+`ColdDeclData::alignment` and `explicit_expr`, declaration attributes
+(`Ast::attr_written_exprs`, including on `Binding` and `auto`-placeholder
+variables), and P3394 annotations (`AnnArena::of_decl`).
+`Ast::expr_written_exprs(e, out)` walks every expression's type operands,
+qualifiers, template-argument lists, `dtor_written_type`, `cast_written_type`,
+`InitListExpr::syntactic_list`, `OffsetOfExpr` (designator, pattern, and layout
+indices), `GenericSelectionExpr`, `CXXPseudoDestructorExpr`, `RequiresExpr`,
+`PackIndexingExpr` (pack, index, origin, and written forms),
+`CXXRewrittenBinaryOperator`, `OpaqueValueExpr`, `CXXReflectExpr` type
+operands, `size_of_pack_partial`, and `splice_args`.
+PCH snapshots carry all new slots (`FORMAT_VERSION` 207); module declaration
+images carry them in `IMAGE_VERSION` 115 (`explicit_inst_types`,
+`ExTy::WrittenBitInt`, `ExTy::WrittenVector`, `COLD_DTOR_WRITTEN`, and
+`Payload::Friend` in `written_decls`). For group 1 external friend template
+specializations (`friend void g<short>(short) noexcept(...)`), `validate_friend`
+(`bmi_image/friend.rs`) deliberately carries only `Payload::Friend` targets
+declared lexically inside the befriending class, so modules containing an
+external friend specialization fall back to token-stream replay, which preserves
+`written_decl_type` on the imported `Friend` declaration.
+
+*Exhaustive audit of remaining unattached / excluded arena nodes:* across 3,629
+standalone conformance TUs (391,535 expressions with a written extent), 2,252
+uncovered written extents remain (0 unclassified; in the 145-TU
+`tests/conformance/written_refs/` client suite: 52 uncovered written extents
+out of 13,269, with 0 live-in-`reach.rs` nodes missed). Every remaining node
+falls into one of ten categories left unattached by design:
+
+| # | category | conformance count | `written_refs/` count | reason left unattached |
+|---|---|---:|---:|---|
+| 1 | Synthetic NTTP `template_param_arg` (`DeclRefExpr` / `PackExpansionExpr`) | 454 | 3 | Synthesized at a `NonTypeTemplateParm`'s own declaration location for injected-class-name `X<P...>`; never written as an expression. |
+| 2 | `GCCAsmStmt` folded `StringLiteral` | 77 | 4 | Inline-asm template, constraint, and clobber strings are interned as `StringLitId` payloads on `GCCAsmStmt`; the parsed `StringLiteral` nodes are discarded. |
+| 3 | Attribute / pragma folded scalar or `DeclId` argument | 851 | 0 | Arguments of scalar/resolved attributes (`visibility`, `section`, `target`, `init_priority`, `constructor`/`destructor`, `regparm`, `code_align`, `min_vector_width`, `address_space`, `pass_object_size`, `cleanup`, redeclared `aligned`, statement `clang::annotate`) are folded into scalar/type/decl payloads rather than kept as `ExprId`s. |
+| 4 | Lowered / folded builtin expressions (`__atomic_*`, `__c11_atomic_*`, `__builtin_shufflevector`, `__builtin_has_attribute`) | 271 | 0 | Atomic and shufflevector builtins lower to `AtomicExpr` / `ShuffleVectorExpr` discarding the callee `DeclRefExpr`; `__builtin_has_attribute` folds directly to a `CXXBoolLiteralExpr`, discarding its unevaluated subject and attribute arguments. |
+| 5 | Thread-safety attribute discarded expressions | 22 | 1 | Parsed with `set_pattern_nodes(false)` solely to populate `written_refs` (§18.8) and intentionally not attached to the AST. |
+| 6 | Synthesized `consteval`-block, P3394 annotation, P2741 `static_assert` message, and token-less desugaring probes | 147 | 8 | Synthetic `consteval` block wrappers, P3394 `[[=...]]` `CXXConstructExpr`s, P2741 `static_assert` message `size()`/`data()` probe `MemberExpr`s, range-for `:` ADL `UnresolvedLookupExpr`s, and structured-binding `[` `DeclRefExpr`s. |
+| 7 | C99 / GNU designated-initializer array indices, overridden subexpressions, and unwrapped `InitListExpr`s | 124 | 0 | Array designator index literals (`[1 ... 3]`, `.a[1]`), earlier C99 designated initializers overridden by a later designator, and single-element/scalar brace lists (`(int){{5}}`, `f({x})`) unwrapped to their inner expression. |
+| 8 | Discarded member-access / overload / conversion / declarator carriers | 149 | 30 | Transient `MemberExpr` / `CXXDependentScopeMemberExpr` / `CXXOperatorCallExpr` carriers replaced during explicit-object call, member variable-template, qualified-member-pointer (`&R::m`), or overload resolution; discarded non-function declarator default arguments (`catch (void (*e)(int = 4))`), transparent `__extension__` wrappers, and rebuilt unknown-bound variable-template refs. |
+| 9 | Template / concept / pack / SFINAE / NTTP-conversion trial & canonical-profile expressions | 134 | 1 | Folded `sizeof...(pack)` and `__integer_pack(N)` expansion nodes, fold-constraint normalization/satisfaction probes, synthetic `&` wrappers built during reference-NTTP conversion, and canonical-profile / alias-converted copies intentionally excluded by `TypeContext::written_exprs` (spec/types.md §8.4). |
+| 10 | Discarded out-of-line head / friend qualifier / delegating-ctor / `noreturn` sugar | 23 | 5 | Out-of-line constrained member template-head `requires` clauses checked against the class template and dropped, unowned dependent friend template qualifiers, delegating-ctor `decltype(s0)` (no target `TypeId` on `CtorInitKind::Delegating`), GNU `noreturn` rebuilding a `decltype(fn)` prototype, and folded C++11 destructor `noexcept(false)`. |
+| | **Total (0 unclassified)** | **2,252** | **52** | |
+
 Tests: `crates/kiln_parse/tests/written_bounds.rs`
 `every_type_operand_is_kept_as_written` (each operand in plain code and
 in a function template's pattern and instance),
-`a_compound_literal_keeps_its_unknown_bound`.
+`a_compound_literal_keeps_its_unknown_bound`;
+`crates/kiln_parse/tests/written_expr_completeness.rs`
+(`group0_converted_nontype_template_arg_reaches_written_expr` through
+`group7_vector_size_attribute_argument`,
+`group1_dependent_friend_spec_late_noexcept_and_contract`,
+`completeness_check_all_groups_zero_orphans` [identity-based `ExprId` check],
+`regression_gate_written_refs_corpus_orphans`, `sweep_conformance_orphans`);
+`crates/kiln_parse/tests/written_args_image.rs`
+(`wp3784_written_expr_slots_survive_module_image_and_pch`);
+`tests/conformance/written_refs/written-expr-owners.cpp`;
+`tests/conformance/temp.friend/dependent-friend-spec-late-noexcept.cpp`;
+`tests/conformance/dcl.contract.func/dependent-friend-spec-contract.cpp`;
+`tests/conformance/ext.vector/same-type-elision-written-expr.cpp`.
 
 ## 6. Statements
 ```rust
@@ -4694,7 +4773,10 @@ names to be carried.
   the shared entries (`groups`, `group_decls`, §18.3.1, WP-3144); the
   substitution keys, their rows and their roots (one span per key and
   the slots) and the expanded nodes (§18.14.5, WP-3540, WP-3541): a key
-  is carried with its rows and its root, or not at all. Maps are
+  is carried with its rows and its root, or not at all; the token-less
+  selections (§18.15, WP-3706); and the friend template-head written-ref
+  ranges (`friend_head_refs`: sorted `(TemplateParamListId, start, len)`,
+  §23.4, WP-3782, PCH `FORMAT_VERSION` 208). Maps are
   written as their entries sorted by key, so the bytes do not depend on
   hashing.
   **Rebuilt** on read: the set index, the found-set index and the row
@@ -4736,7 +4818,11 @@ names to be carried.
   pattern nodes of its dependent entries and their found sets
   (§18.12.6), and, with keys on, the substitution keys with their rows
   and roots (§18.14.5): a key is carried with its rows and its root, or
-  not at all (left out and counted). The preamble's names (the
+  not at all (left out and counted), the token-less selections (§18.15),
+  and the friend template-head written-ref ranges (`friend_head_refs`:
+  sorted `[friend_rec, head_idx, start, len]` for carried `Friend`
+  declarations whose own heads have recorded refs, §23.4, WP-3782, BMI
+  `IMAGE_VERSION` 116). The preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
   preamble (spec/modules.md §11.11 "Imports and re-exports") and
@@ -4810,7 +4896,7 @@ the length and skips the section. Measured in §18.10.6.
 `crates/kiln_ast/src/written_refs_carry.rs` (off writes one byte and a
 reader that does not record skips the section; an empty section read
 with recording on is a prefix gap; a qualifier after its entry is
-rejected), `crates/kiln_sema/src/snap.rs` (the table off adds one byte
+rejected; `friend_head_refs_round_trip_and_validate` for WP-3782), `crates/kiln_sema/src/snap.rs` (the table off adds one byte
 after the AST's own encoding, on leaves that encoding unchanged),
 `crates/kiln_sema/src/bmi_image/refs.rs` (the section round trips; off
 it is one empty word after the image without it; skipped undecoded;
@@ -5172,7 +5258,7 @@ instantiated. The found set is that result.
 | `this->a(t)`, `C::a(t)`, `a(t)` (implicit `this`), `this->mt(t)`, `this->template mt<T>(t)`: members of the current instantiation (`CXXDependentScopeMemberExpr`, or an overloaded member access) | class member lookup in the current instantiation: members of the pattern class and its non-dependent bases | none when the class searched has no dependent base, or declares the name itself (its declaration set is the result, a base's member of the name is hidden, [class.member.lookup]/2; a using-declaration of a non-dependent base's member counts, one of a dependent base's member does not; WP-3450); else `DEPENDENT_BASE`: the instantiation looks the name up again, and a different result is ill-formed ([temp.dep.type]/6; not diagnosed, §18.12.6) |
 | a name a dependent using-declarator introduces (`using B<T>::bm; ... bm(t)`) | the class's lookup result, the `UnresolvedUsingValue` an element | `UNRESOLVED_USING`: what it names exists per specialization only |
 | `T::x`, `B<T>::bm(t)` (a dependent qualifier), `t.m(t)`, `this->bm(t)` naming nothing the class declares in a class with a dependent base (a member of an unknown specialization), `using B<T>::bm;` itself, `typename T::ty`, a dependent nested-name-specifier component | no set (`None`): no lookup runs at the definition; all knowledge is per specialization (§18.9) | |
-| a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; for `co_await`, the unqualified lookup of `operator co_await` re-run at the recording site) | `ADL` |
+| a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; for `co_await`, recorded unconditionally even for non-overloadable operands, WP-3805) | `ADL` |
 | a dependent `t[i]`, `t(x)`, `t->m`, `t = u`, `new T`, `delete p` (§18.13.6) | no set: no definition-context lookup ([over.match.oper]/3.1: member candidates only; [expr.new]/12, [expr.delete]/9: the class's scope, then the global scope) | |
 
 An unqualified name in a class template with a dependent base: the
@@ -5375,11 +5461,14 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   `(Pred<Ts>::value && ...)`) keeps its candidate set and `operator` entry
   (while a fold over `bool` concept-ids such as `(A<Ts> && ...)` already
   records neither because `bool` cannot overload).
-- **Dependent `co_await` (reverse direction).** `PatternNode::Oper(e, 0)`
-  of a `DependentCoawaitExpr` has an `ADL` found set from the
-  definition's unqualified lookup of `operator co_await` (§18.12.2),
-  computed at the recording site rather than stored in
-  `dependent_oper_candidates`.
+- **Dependent `co_yield` (forward direction).** A dependent `CoyieldExpr`
+  records its definition-context `operator co_await` lookup set in
+  `dependent_oper_candidates` for two-phase lookup (WP-3805), but has no
+  written-reference entry of its own (`co_yield`'s `operator co_await` is
+  recorded as a token-less selection, §18.13.6, §18.15). Every
+  `DependentCoawaitExpr` now unconditionally records
+  `dependent_oper_candidates` and joins its `PatternNode::Oper(e, 0)`
+  entry in both directions (WP-3805).
 
 The invariant is tested over the written-reference corpus and the §18.8
 directories (`pattern_nodes_join_definition_sets`), and the full
@@ -5528,12 +5617,53 @@ no entity, flag `REF_BUILTIN` (bit 6, `64`, distinct from
 `REF_UNRESOLVED` and `REF_GROUP`), `how=builtin`, dumped `(builtin)`,
 and the associated ADL set when non-member ADL ran (not for member-only
 `[]`; WP-3701). It is the non-dependent counterpart of §18.13.6's
-`SPEC_BUILTIN` rows. An operator with no class or enumeration operand
-(`1 + 2`, `p + 1` on a pointer), an operator that is never overloadable
-(`?:`, `.*`, `sizeof`), `=` on an enumeration (member-only; no user
-assignment operator can exist for an enumeration), `&C::m`, and a normal
-function call `f(s)` run no operator overload resolution and have no
-entry. A call the compiler makes with no written token of its own has no
+`SPEC_BUILTIN` rows. Built-in `,`, `&&`, `||`, unary `&`, compound
+assignments (`+=`, etc.), `++`/`--`, and `->*` with a class or
+enumeration operand all run operator overload resolution with ADL
+([over.match.oper]/1-2) and therefore get a `REF_BUILTIN` entry with
+their associated set. A row exists only when operator overload resolution ran; the following
+forms run no operator overload resolution (or record no main-table
+entry) and therefore have no entry (WP-3791):
+
+- an operator with no class or enumeration operand (`1 + 2`, `p + 1` on
+  a pointer, `cp ->* pm` on a pointer to class and a pointer to member;
+  [over.match.oper]/1);
+- an operator that is never overloadable (`?:`, `.*`, `::`, `.`,
+  `sizeof`, `alignof`, `typeid`, `noexcept`, casts, GNU `__real__`,
+  `__imag__`, `__extension__`);
+- simple assignment `=` with a non-class left operand: for `e1 = e2` on
+  an enumeration, resolution runs among built-in candidates only (no
+  non-member lookup); kiln records no entry; for `i = c` / `i = e`
+  (`int = class` or `int = enum`), clang's DR507 path performs no
+  operator overload resolution for built-in assignment to a non-class
+  left operand;
+- subscript `[]` with no class operand, including `p[e]` and `e[p]` with
+  an enumeration index (`operator[]` is member-only, [over.sub]/1, and
+  clang runs operator overload resolution for `[]` only when an operand
+  has class type; `p[c]` and `s[0]` when the class has no `operator[]`
+  and converts to a pointer do run overload resolution and get a
+  `REF_BUILTIN` entry with no ADL set);
+- unary `&` forming a pointer to member (`&C::m`, [expr.unary.op]/3:
+  never invokes `operator&` even when `m` has class or enumeration
+  type);
+- a normal function call `f(s)` or pointer-to-function call `fp(s)`
+  whose callee does not have class type ([over.call.object] applies only
+  to a class object callee);
+- built-in `p->m` whose left operand is a pointer rather than a class
+  object ([over.ref]/1, member-only);
+- logical `&&` and `||` on a constraint's normalization spine
+  ([temp.constr.op]/1, WP-3775: constraint conjunctions and disjunctions
+  never perform operator overload resolution);
+- any operator in C mode (`-x c`, where operator overloading does not
+  exist).
+
+For `co_await e` where no `operator co_await` applies (the awaitable is
+its own awaiter), overload resolution still ran on the post-`await_transform`
+awaitable, so `co_await` gets a `REF_BUILTIN` (`how=builtin`) main-table
+entry — or a `SPEC_BUILTIN` spec-table row in templates — carrying that
+awaitable's associated ADL set (§18.13.6, WP-3790).
+
+A call the compiler makes with no written token of its own has no
 main-table entry (its range would collide with the operand's own name);
 instead, implicit conversions, range-for iterator operations,
 structured-binding `tuple_size`/`tuple_element`/`get`, `new`/`delete`
@@ -5689,9 +5819,10 @@ type-dependent operand is a dependent name ([temp.dep.general]/2,
   token has rows, keyed by `Ast::written_spec_key()` (a generic
   lambda's call operator specialization, a concept for a
   requirement's satisfaction check): the operator function selected,
-  `how=member` for a member (a member operator, `operator[]`,
-  `operator()`, `operator->`, a surrogate's conversion function; no ADL
-  set), `how=adl`, `how=both`, or `unqualified` with the associated ADL
+  `how=member` for a member (carrying the non-member associated ADL set
+  for every operator other than member-only `=`, `[]`, `()`, surrogate
+  calls and `->`, which run no non-member lookup and have no ADL set;
+  WP-3791), `how=adl`, `how=both`, or `unqualified` with the associated ADL
   set for a non-member candidate (re-running `adl_lookup_explained`
   against the entry's definition-context found set, WP-2920), `udir=`
   for one the definition's using-directive made visible (both for
@@ -5802,26 +5933,26 @@ would get a `SPEC_BUILTIN` row; every valid specialization selects one
 non-dependent new- or delete-expression in a template (`new int`) is
 resolved at the definition and has no rows.
 
-**Await-expressions (stage 6c, WP-2911, WP-3790).** The `co_await`
-keyword of `co_await e` names the `operator co_await` applied
-([expr.await]/3.3: a member, `how=member` with no ADL set; or a
-non-member found by unqualified lookup, by argument-dependent lookup
-alone `how=adl`, or by both `how=both`, with its associated ADL set) to
-the operand or to the result of the promise's `await_transform`
-([expr.await]/3.2). The associated ADL set is always computed on the
-awaitable — the operand after `await_transform` when the promise has
-one, before any `operator co_await` conversion — matching
-[over.match.oper]/1 and [expr.await]/3.3. When no `operator co_await`
-applies (the awaitable is its own awaiter), the `co_await` keyword gets
-a `REF_BUILTIN` entry (`how=builtin`, dumped `(builtin)`) carrying the
-awaitable's associated ADL set, matching the built-in forms of other
-operators (WP-3701) and the token-less `OperatorCoAwait` row (§18.15).
-The calls of `await_transform`, `await_ready`, `await_suspend`,
-`await_resume` and the promise's other members, `co_yield` (which
-evaluates `co_await promise.yield_value(e)` per [expr.yield]/1 without
-`await_transform`, invoking `yield_value` and looking up
-`operator co_await` on its result) and the initial and final suspend
-points ([dcl.fct.def.coroutine]/5, which invoke
+**Await-expressions (stage 6c, WP-2911, WP-3790, WP-3791).** The
+`co_await` keyword of `co_await e` names the `operator co_await` applied
+([expr.await]/3.3: a member, `how=member`, carrying the awaitable's
+non-member ADL set per WP-3791; or a non-member found by unqualified
+lookup, by argument-dependent lookup alone `how=adl`, or by both
+`how=both`, with its associated ADL set) to the operand or to the result
+of the promise's `await_transform` ([expr.await]/3.2). The associated
+ADL set is always computed on the awaitable — the operand after
+`await_transform` when the promise has one, before any `operator co_await`
+conversion — matching [over.match.oper]/1 and [expr.await]/3.3. When no
+`operator co_await` applies (the awaitable is its own awaiter), the
+`co_await` keyword gets a `REF_BUILTIN` entry (`how=builtin`, dumped
+`(builtin)`) carrying the awaitable's associated ADL set, matching the
+built-in forms of other operators (WP-3701) and the token-less
+`OperatorCoAwait` row (§18.15). The calls of `await_transform`,
+`await_ready`, `await_suspend`, `await_resume` and the promise's other
+members, `co_yield` (which evaluates `co_await promise.yield_value(e)`
+per [expr.yield]/1 without `await_transform`, invoking `yield_value` and
+looking up `operator co_await` on its result) and the initial and final
+suspend points ([dcl.fct.def.coroutine]/5, which invoke
 `initial_suspend`/`final_suspend` and look up `operator co_await` on
 their results) have no `co_await` token of their own and therefore have
 no main-table or spec-table entry; their `promise-yield-value`,
@@ -5829,16 +5960,15 @@ no main-table or spec-table entry; their `promise-yield-value`,
 `operator-co-await` selections (with their ADL sets) are recorded in
 the token-less selections table (§18.15). In a coroutine template every
 await-expression is a `DependentCoawaitExpr` (the promise is known only
-per specialization): a `DEPENDENT` entry whose found set is the
-unqualified lookup of `operator co_await` at the definition, re-run at
-the recording site (flag `ADL`), with the pattern node
+per specialization): a `DEPENDENT` entry whose found set (and
+template-definition using-directives, WP-3805) is taken from
+`dependent_oper_candidates` (flag `ADL`), with the pattern node
 `PatternNode::Oper(e, 0)`; each specialization that reaches it has a
-row naming the `operator co_await` applied (with `how` and ADL set for
-non-members, or `how=member` with no ADL set for a member), or a
-`SPEC_BUILTIN` row (`how=builtin`) carrying the awaitable's
-post-`await_transform` associated ADL set when none applies. A
-discarded `if constexpr` branch has none, as for any dependent
-operator.
+row naming the `operator co_await` applied (with `how` and the
+awaitable's associated ADL set, including for `how=member` per WP-3791),
+or a `SPEC_BUILTIN` row (`how=builtin`) carrying the awaitable's
+post-`await_transform` associated ADL set when none applies. A discarded
+`if constexpr` branch has none, as for any dependent operator.
 
 #### 18.13.7 Recording sites, `how` and the operator join
 
@@ -5888,10 +6018,22 @@ operator.
   ones come from the same `note_written_spec_oper` hook, which reads the
   rebuilt expressions the same way. Off, each site is one branch on
   `records_written_refs()`.
-- **`how` and associated sets (WP-2920, WP-3701, WP-3789).** `member` when the
-  function is a member (a member candidate, [over.match.oper]/3.1;
-  `operator[]`, `operator()`, `operator->`, a surrogate's conversion
-  function), with no associated set. For a non-member operator call
+- **`how` and associated sets (WP-2920, WP-3701, WP-3789, WP-3791).**
+  `member` when the function is a member (a member candidate,
+  [over.match.oper]/3.1, [expr.await]/3.3; `operator[]`, `operator()`,
+  `operator->`, a surrogate's conversion function). For every operator
+  other than `=`, `[]`, `()` and `->` (including rewritten/reversed
+  comparisons, the secondary comparison with zero of a rewritten `<=>`,
+  compound assignment, unary operators, `->*`, and `co_await`),
+  non-member candidates are still looked up with argument-dependent
+  lookup ([over.match.oper]/3.2, [expr.await]/3.3), so a member row in
+  both the main table and the per-specialization table carries that
+  associated set (`Sema::adl_associated_set` on the unconverted
+  operands, in clang's order rule). For `=`, `[]`, `()` (including
+  surrogate calls) and `->`, only member candidates exist
+  ([over.ass]/1, [over.sub]/1, [over.call]/1, [over.ref]/1): no
+  non-member lookup runs, and the row carries no associated set
+  (`None`). For a non-member operator call
   (including rewritten/reversed comparisons, where the operator name is
   the one actually looked up — `operator==` for a rewritten `!=`,
   `operator<=>` for a rewritten `<` — and `operator co_await`), the
@@ -6043,15 +6185,19 @@ join; the UDL callee joins its `ud-suffix` entry), and
 `tests/conformance/written_refs/`: `operators.cpp`,
 `operators-provenance.cpp` (WP-2920, WP-3701),
 `operators-spec-adl-unconverted.cpp` (WP-3789: per-specialization operator ADL sets computed on unconverted substituted operands across binary, converting-ctor, unary, compound assignment, rewritten/reversed comparisons, fold, built-in, explicit cast, ADL-only, and member-only forms),
+`operators-member-adl.cpp` (WP-3791: member-operator non-member ADL sets across all operator categories in main and spec tables, and none on `=`, `[]`, `()`, `->`),
 `operators-udir-class.cpp` (WP-3722: operator `udir=` inside classes declaring a member `operator@`, nested classes, member templates, dependent `SpecRef`/`SubstRef` rows, and control),
 `operators-rewritten.cpp`, `operators-arrow.cpp`,
 `operators-comma.cpp`, `operators-special.cpp`, `udl.cpp`,
-`operators-macros.cpp`, `operators-requires.cpp`,
-`operators-errors.cpp`, and the carriage goldens;
+`operators-macros.cpp`, `operators-requires.cpp`, `operators-errors.cpp`,
+and the carriage goldens (`written_refs_carry.rs`:
+`member_operator_adl_round_trips_through_pch_and_module_image`);
 `tests/conformance/over.match.oper/adl-unconverted-derived-run.cpp` (WP-3789: runtime selection of non-member operators found only through a derived operand's namespace);
+`tests/conformance/over.match.oper/member-oper-adl-derived-run.cpp` (WP-3791: runtime selection of non-member ADL operators beating base-class member operators);
 `crates/kiln_parse/tests/written_refs.rs`
 (`operator_provenance_and_builtin_entries_through_the_api`,
-`spec_operator_adl_set_matches_main_on_unconverted_operands`).
+`spec_operator_adl_set_matches_main_on_unconverted_operands`,
+`member_operator_adl_sets_and_no_entry_forms`).
 
 Stage 6b (WP-2910): `crates/kiln_ast/src/written_refs.rs`
 (`operator_nodes_and_builtin_rows`: an operator token's node apart from
@@ -7772,11 +7918,19 @@ grants no friendship — matching the existing policy for ill-formed
 `declare_member_friend_fn`).
 
 A friend an instantiation declares in a class that is not itself a
-pattern has a row only while it is still matched per specialization
-(`DEPENDENT`, below): a fully instantiated friend's target is
-`FriendTarget::Decl` of the exact entity (`h<int>` for `friend void
-h<>(T);` in `S<int>`). Such a row is a copy of the pattern's with the
-substituted qualifier.
+pattern has a row while it is still matched per specialization
+(`DEPENDENT`, below) or when it is an instantiated qualified or
+enclosing-member friend class template (`FriendFormKind::Class`, whose
+row carries its substituted qualifier and substituted `heads` whether
+valid or `INVALID`, stored regardless of whether `written_refs` is
+enabled — adding one 40-byte `FriendForm` row, one 4-byte
+`friend_form_decls` entry, one `ColdMap<DeclId, u32>` entry, and one
+4-byte `heads` list word over the substituted `TemplateParamList`
+already built by `check_friend_class_head`; WP-3782): a fully
+instantiated function friend's target is `FriendTarget::Decl` of the
+exact entity (`h<int>` for `friend void h<>(T);` in `S<int>`). Such a
+row is a copy of the pattern's with the substituted qualifier (and
+substituted heads for a class template friend).
 
 ### 23.2 The row
 
@@ -7860,6 +8014,47 @@ specialization's keeps its found set.
 `DeclArena::friend_forms()` lists `(Friend, row)` pairs in declaration
 order.
 
+#### 23.4.1 Head reach (`decl_written_exprs` and `Ast::friend_head_refs`, WP-3782)
+
+Every written expression and written reference in a friend class
+template's own template-heads is reachable directly from the `Friend`
+declaration without consulting location spans:
+
+- **Own heads (`Ast::friend_own_heads(fd)`).** Outermost head first:
+  `FriendForm::heads` when the friend's row has any (qualified,
+  enclosing-member, and `[temp.friend]/5` class template friends, both
+  pattern and instantiation), else `[info.params]` when `fd`'s target is
+  `FriendTarget::Decl(t)` for a friend-declared `ClassTemplate` or
+  `FunctionTemplate` (`pattern.misc().friend() != FriendKind::None`,
+  covering unqualified namespace-scope friend templates and imported
+  declaration-image friends).
+- **Written expressions (`Ast::decl_written_exprs(fd, out)`).** For a
+  `Friend` declaration, walks every head in `friend_own_heads(fd)`
+  outermost first — per parameter: its type-constraint
+  (`TemplateParmInfo::constraint`), nested template template parameter
+  head (`TemplateParmInfo::params`, recursively), non-type parameter
+  type (`TypeContext::written_exprs`), and own written default argument
+  (`TemplateTables::defaults`, covering type, non-type, and
+  qualified/dependent template template default arguments), then the
+  head's requires-clause (`TemplateParamList::requires`) — followed by
+  the friend's target type or `FriendForm` qualifier, template
+  arguments, and trailing requires-clause.
+- **Written references (`Ast::friend_head_refs(fd)`).** Returns a
+  `FriendHeadRefs<'_>` with one `FriendHeadRefSlice<'_>` per
+  `TemplateParamListId` in `friend_own_heads(fd)`, outermost head first
+  (`heads()`, `head_count()`, `head(i)`, `iter()`, `len()`, `is_empty()`).
+  Each `FriendHeadRefSlice<'_>` exposes `head()`, `range()` (half-open
+  index range into `Ast::written_refs`), `refs()` (`&[WrittenRef]`),
+  `iter()` (`(WrittenRefId, &WrittenRef)` in recording order), `len()`,
+  and `is_empty()`. Ranges are recorded from the parser's open
+  `HeadBuild` span (`act_on_template_params_start`..`act_template_head`)
+  into `WrittenRefs::friend_head_refs` (0 bytes when `written_refs` is
+  off) and aliased onto substituted friend heads during instantiation —
+  never computed from source locations — so shared macro invocations
+  (multiple friends from one expansion) and heads interrupted by
+  `#include` attribute every name strictly to its owning friend and
+  head while preserving spelling locations.
+
 Sema matches friends from the row (spec/sema-class.md §2.4): a
 specialization's name, arguments, found templates and location; a
 special member's kind, head and qualifier; a [temp.friend]/5 friend's
@@ -7874,12 +8069,25 @@ state beside it: the substitution levels and caches of
 
 A snapshot (PCH) carries the rows, the row map, and
 `ColdDeclData::friend_spec_locs` with the `Ast` (`Snap`), in order
-(`pch_snapshot` `FORMAT_VERSION` 196). A module declaration image
-(`IMAGE_VERSION` 108) carries `specs` and `spec_locs` on `Payload::Friend` for
-unqualified function/template friends with specifiers (reconstructing their
-`FriendForm` row on import), falls back to source replay for dependent or
-qualified/template-id friends with specifiers (preserving their full row), and
+(`pch_snapshot` `FORMAT_VERSION` 196), and carries
+`WrittenRefs::friend_head_refs` in `WrittenRefsSection`
+(`FORMAT_VERSION` 208, §18.10.1, WP-3782). A module declaration image
+(`IMAGE_VERSION` 108; `IMAGE_VERSION` 116 for `Payload::Friend`'s
+`class_row` carrying `FriendFormKind::Class` rows with their own
+template-head and `K_HEAD` requires-clause, plus
+`RefsRec::friend_head_refs`, §18.10.2, WP-3782) carries `specs` and
+`spec_locs` on `Payload::Friend` for unqualified function/template
+friends with specifiers (reconstructing their `FriendForm` row on
+import), carries `FriendFormKind::Class` rows and their own
+template-head (and `friend_head_refs` when `written_refs` is on) for
+non-dependent qualified and enclosing-member friend class templates as
+well as image-carried unqualified friend class templates (staying a
+declaration image whether `written_refs` is on or off), falls back to
+source replay for dependent (`[temp.friend]/5` / `MemberFriend`) or
+qualified/template-id friends with specifiers (preserving their full row
+and head refs), and
 still answers `NotCarried` for image-carried friends without specifiers
+or `FriendFormKind::Class` metadata
 (`bmi_image/friend.rs`, phase 2 of the design: row WP-3230).
 
 ### 23.6 The dump
@@ -7907,12 +8115,25 @@ instantiated target `h<int>`; the written-reference agreement;
 `friend_decl_specifiers_all_kinds` for WP-3732;
 `enclosing_member_friend_class_template_row` and
 `ill_formed_friend_class_template_row` for WP-3733/WP-3737;
-`member_friend_class_template_rows` for WP-3744) and
+`member_friend_class_template_rows` for WP-3744),
+`crates/kiln_parse/tests/friend_head_reach.rs` (macro A/B attribution,
+`#include` inside a head, every covered head part, nested heads per-head
+split, `O<T>::S<W>` / `O<int>::S<char>` pattern & instantiation with and
+without `-DB`, qualified & unqualified in class template pattern &
+instantiation, failed head substitution keeping the pattern head;
+WP-3782),
+`tests/conformance/temp.friend/unqualified-enclosing-member-friend-requires-lookup-{mismatch,valid}.cpp`,
+`tests/conformance/temp.friend/enclosing-member-friend-requires-{lexical-param-mismatch,outer-param-valid,concrete-arg-valid}.cpp`
+(WP-3782), and
 `crates/kiln_driver/tests/friend_forms_carry.rs` (the dump option's
 golden, a snapshot round trip in order, `NotCarried` through a module
 image, `specifier_rows_survive_a_snapshot`,
-`specifier_rows_survive_module_image`, and
-`dependent_specifier_row_survives_module_import` for WP-3732). A head's default argument cannot tell two rows apart in valid
+`specifier_rows_survive_module_image`,
+`dependent_specifier_row_survives_module_import` for WP-3732, and
+`friend_head_reach_survives_pch_snapshot`,
+`friend_head_reach_survives_module_image`,
+`qualified_class_friend_survives_module_image`, and
+`friend_head_reach_survives_module_replay` for WP-3782). A head's default argument cannot tell two rows apart in valid
 code: a friend class template declaration has none, and a friend
 function template declaration with one must be a definition
 ([temp.param]/12), which a qualified friend never is ([class.friend]/6).

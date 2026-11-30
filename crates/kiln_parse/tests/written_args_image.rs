@@ -344,3 +344,204 @@ fn an_adjusted_parameter_keeps_its_written_bound() {
         ast.types.canonical(ast.decls.get(params[1]).ty().unwrap())
     );
 }
+
+/// WP-3784: every written-expression slot added for groups 0-7 (`_BitInt`
+/// width, `vector_size` arg, explicit-instantiation `noexcept` type, friend
+/// specialization `noexcept` type, destructor written type, `new C<...> auto`,
+/// declarator qualifier, explicit-instantiation template-id args, converted
+/// non-type template args) survives both a BMI declaration image (without
+/// replay) and a PCH snapshot.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers all 8 WP-3784 groups across PCH and BMI")]
+fn wp3784_written_expr_slots_survive_module_image_and_pch() {
+    const WP3784_SHAPES: &str = "\
+@constexpr int f(int) { return 4; }
+@constexpr int f(long) { return 8; }
+@namespace n { constexpr int k = 1; }
+@template<int N> struct S {};
+template<> struct S<n::k> {};
+@template<class T> void g(T) noexcept(noexcept(f(T()))) {}
+extern template void g<long>(long) noexcept(noexcept(f(1L)));
+@struct Host {
+  friend void hf(short) noexcept(noexcept(f(1L)));
+};
+@template<int N> struct X { static int m; ~X() {} };
+template<> struct X<8> { static int m; ~X() {} };
+inline int X<f(1L)>::m = 1;
+@_BitInt(f(1L)) bi_var = 0;
+@template<class T, int N> concept C = true;
+@inline int *c_new() { return new C<f(1L)> auto(0); }
+@template<int N> void h() {}
+extern template void h<f(1L)>();
+@inline void destroy(X<8> *p) { p->~X<f(1L)>(); }
+@typedef int vec_t __attribute__((vector_size(f(1L))));
+@vec_t v_gnu;
+";
+    const WP3784_USE: &str = "int use() { X<8> x; destroy(&x); int *p = c_new(); delete p; return bi_var == 0 ? 0 : 1; }\n";
+
+    let summary = |ast: &Ast| -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (name, kind) in [
+            ("S", DeclKind::CXXRecord),
+            ("g", DeclKind::Function),
+            ("hf", DeclKind::Function),
+            ("m", DeclKind::Var),
+            ("bi_var", DeclKind::Var),
+            ("h", DeclKind::Function),
+            ("vec_t", DeclKind::Typedef),
+        ] {
+            for d in named(ast, name, kind) {
+                let wb = written_bounds(ast, d);
+                if !wb.is_empty() {
+                    out.push((format!("{name} {kind:?}"), wb));
+                }
+            }
+        }
+        // Expression written slots: `p->~X<f(1L)>()` and `new C<f(1L)> auto(0)`.
+        for e in (1..=ast.exprs.len() as u32).map(ExprId::new) {
+            let k = ast.exprs.get(e).kind();
+            if matches!(k, ExprKind::MemberExpr | ExprKind::CXXNewExpr) {
+                let mut roots = Vec::new();
+                ast.expr_written_exprs(e, &mut roots);
+                if !roots.is_empty() {
+                    let mut s = String::new();
+                    for r in roots {
+                        expr(ast, r, &mut s);
+                        s.push_str("; ");
+                    }
+                    out.push((format!("{k:?}"), s));
+                }
+            }
+        }
+        out.sort();
+        out
+    };
+
+    let src_plain = format!("{}{WP3784_USE}", WP3784_SHAPES.replace('@', ""));
+    let (tu_src, _, _) = parse(&src_plain, false, Vec::new());
+    let want = summary(&tu_src.ast);
+    assert!(want.iter().any(|(k, v)| k == "S CXXRecord" && v.contains("=k")), "{want:?}");
+    assert!(
+        want.iter().any(|(k, v)| k == "g Function" && v.contains("CXXNoexceptExpr")),
+        "{want:?}"
+    );
+    assert!(
+        want.iter().any(|(k, v)| k == "hf Function" && v.contains("CXXNoexceptExpr")),
+        "{want:?}"
+    );
+    assert!(want.iter().any(|(k, v)| k == "m Var" && v.contains("=f")), "{want:?}");
+    assert!(want.iter().any(|(k, v)| k == "bi_var Var" && v.contains("=f")), "{want:?}");
+    assert!(want.iter().any(|(k, v)| k == "h Function" && v.contains("=f")), "{want:?}");
+    assert!(want.iter().any(|(k, v)| k == "vec_t Typedef" && v.contains("=f")), "{want:?}");
+    assert!(want.iter().any(|(k, v)| k == "MemberExpr" && v.contains("=f")), "{want:?}");
+    assert!(want.iter().any(|(k, v)| k == "CXXNewExpr" && v.contains("=f")), "{want:?}");
+
+    // PCH snapshot round-trip (also verifies friend specialization noexcept).
+    let src_friend_spec = "\
+constexpr int f(long) { return 8; }
+template<class T> void g(T) noexcept(noexcept(f(T()))) {}
+struct Host { friend void g<short>(short) noexcept(noexcept(f(1L))); };
+";
+    let (tu_fs, _, _) = parse(src_friend_spec, false, Vec::new());
+    let fs_snap = kiln_snap::to_bytes(&tu_fs.ast);
+    let fs_restored = kiln_snap::from_bytes::<Ast>(&fs_snap).expect("friend spec PCH decodes");
+    let has_friend_nx = |ast: &Ast| {
+        (1..=ast.decls.len() as u32)
+            .map(DeclId::new)
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .any(|d| written_bounds(ast, d).contains("CXXNoexceptExpr"))
+    };
+    assert!(has_friend_nx(&tu_fs.ast));
+    assert!(has_friend_nx(&fs_restored), "friend spec noexcept lost in PCH");
+
+    let snap = kiln_snap::to_bytes(&tu_src.ast);
+    let restored = kiln_snap::from_bytes::<Ast>(&snap).expect("PCH snapshot decodes");
+    assert_eq!(summary(&restored), want, "PCH snapshot mismatch");
+
+    // BMI module image round-trip (no replay).
+    let iface = format!("export module m3784;\n{}", WP3784_SHAPES.replace('@', "export "));
+    let (tu_mod, capsule, _) = parse(&iface, true, Vec::new());
+    let image = tu_mod.image.expect("module image");
+    assert_eq!(image.fallback, None, "module carried by image without fallback");
+    let mut capsule = capsule.expect("module capsule");
+    capsule
+        .sections
+        .push(kiln_pp::bmi::Section { tag: kiln_pp::bmi::SECTION_IMAGE, bytes: image.bytes });
+    let dir = std::env::temp_dir().join(format!("kiln-wp3784-image-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pcm = dir.join("m3784.pcm");
+    std::fs::write(&pcm, kiln_pp::bmi::write(&capsule)).unwrap();
+    let user = format!("import m3784;\n{WP3784_USE}");
+    let (got, _, imports) = parse(&user, false, vec![("m3784".to_owned(), pcm)]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(imports, [None], "imported from BMI image without replay");
+    let got_summary = summary(&got.ast);
+    assert!(
+        got_summary.iter().any(|(k, v)| k == "S CXXRecord" && v.contains("=k")),
+        "{got_summary:?}"
+    );
+    assert!(
+        got_summary.iter().any(|(k, v)| k == "g Function"
+            && v.contains("CXXNoexceptExpr")
+            && v.contains("IntegerLiteral=1")),
+        "{got_summary:?}"
+    );
+    assert!(
+        got_summary.iter().any(|(k, v)| k == "hf Function" && v.contains("CXXNoexceptExpr")),
+        "{got_summary:?}"
+    );
+    assert!(got_summary.iter().any(|(k, v)| k == "m Var" && v.contains("=f")), "{got_summary:?}");
+    assert!(
+        got_summary.iter().any(|(k, v)| k == "bi_var Var" && v.contains("=f")),
+        "{got_summary:?}"
+    );
+    assert!(
+        got_summary.iter().any(|(k, v)| k == "h Function" && v.contains("=f")),
+        "{got_summary:?}"
+    );
+    assert!(
+        got_summary.iter().any(|(k, v)| k == "vec_t Typedef" && v.contains("=f")),
+        "{got_summary:?}"
+    );
+    assert!(
+        got_summary.iter().any(|(k, v)| k == "MemberExpr" && v.contains("=f")),
+        "{got_summary:?}"
+    );
+    assert!(
+        got_summary.iter().any(|(k, v)| k == "CXXNewExpr" && v.contains("=f")),
+        "{got_summary:?}"
+    );
+
+    // Group 1 friend specialization in a module interface: `validate_friend`
+    // (`bmi_image/friend.rs`) only carries `Payload::Friend` targets declared
+    // lexically inside the befriending class, so an external friend template
+    // specialization deliberately falls back to replay, which carries
+    // `written_decl_type` (`CXXNoexceptExpr`) onto the imported `Friend` decl.
+    let fs_iface = "\
+export module m3784_fs;
+export constexpr int f(long) { return 8; }
+export template<class T> void g(T) noexcept(noexcept(f(T()))) {}
+export struct Host {
+  friend void g<short>(short) noexcept(noexcept(f(1L)));
+};
+";
+    let (tu_fs_mod, fs_capsule, _) = parse(fs_iface, true, Vec::new());
+    let fs_image = tu_fs_mod.image.expect("friend spec module image record");
+    assert!(
+        fs_image.fallback.is_some(),
+        "external friend specialization falls back to replay per validate_friend"
+    );
+    let fs_capsule = fs_capsule.expect("friend spec module capsule");
+    let dir = std::env::temp_dir().join(format!("kiln-wp3784-fs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pcm = dir.join("m3784_fs.pcm");
+    std::fs::write(&pcm, kiln_pp::bmi::write(&fs_capsule)).unwrap();
+    let (got_fs, _, fs_imports) = parse(
+        "import m3784_fs;\nvoid use_fs() { Host h; (void)h; }\n",
+        false,
+        vec![("m3784_fs".to_owned(), pcm)],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(fs_imports.is_empty(), "replayed without declaration image: {fs_imports:?}");
+    assert!(has_friend_nx(&got_fs.ast), "friend spec noexcept lost across module replay import");
+}

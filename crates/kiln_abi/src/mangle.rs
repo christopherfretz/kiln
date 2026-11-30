@@ -3723,14 +3723,14 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.out.push_str("U7_Atomic");
                 self.ty(e);
             }
-            TypeView::Vector { elem, count, kind }
+            TypeView::Vector { elem, count, kind, .. }
                 if matches!(kind, VectorKind::Neon | VectorKind::NeonPoly) =>
             {
                 let name = self.neon_vector_name(elem, count, kind == VectorKind::NeonPoly);
                 self.out.push_str(&name.len().to_string());
                 self.out.push_str(&name);
             }
-            TypeView::Vector { elem, count, kind } if kind.is_sve_fixed() => {
+            TypeView::Vector { elem, count, kind, .. } if kind.is_sve_fixed() => {
                 self.sve_fixed(elem, count, kind);
             }
             TypeView::Vector { elem, count, .. } => {
@@ -3741,7 +3741,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }
             // `Dv <dimension expression> _ <element type>` (dep.rs).
             TypeView::DependentVector { elem, size, .. } => self.dependent_vector(q, elem, size),
-            TypeView::BitInt { signed, width } => {
+            TypeView::BitInt { signed, width, .. } => {
                 self.out.push_str(if signed { "DB" } else { "DU" });
                 self.out.push_str(&width.to_string());
                 self.out.push('_');
