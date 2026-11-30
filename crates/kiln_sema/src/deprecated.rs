@@ -301,7 +301,8 @@ impl Sema<'_, '_> {
                     .namespace(self.ast.first(ns))
                     .is_some_and(kiln_ast::decl::NamespaceData::is_inline);
                 if name.is_empty() || !inline {
-                    let d = self.diag(DiagId::sema_abi_tag_namespace, attr.loc).arg(u32::from(inline));
+                    let d =
+                        self.diag(DiagId::sema_abi_tag_namespace, attr.loc).arg(u32::from(inline));
                     self.emit(d);
                     continue;
                 }
