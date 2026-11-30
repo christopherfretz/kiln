@@ -122,7 +122,20 @@ impl Sema<'_, '_> {
             return;
         }
         let node = PatternNode::Expr(pattern);
-        let Some(keys) = self.written_row_keys(w, Some(node)) else { return };
+        let Some(keys) = self.written_row_keys(w, Some(node)) else {
+            // Template-to-template transforms without a spec key (such as
+            // deduction-guide synthesis, §18.9.2): keep the pattern-node link
+            // on still-dependent rebuilt expressions so specializations of the
+            // synthesized template record rows (matching
+            // `Substituter::note_spec_still_dependent` for types).
+            match self.written_target(rebuilt) {
+                Target::Dependent(x) | Target::Overloaded(x) => {
+                    self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), w);
+                }
+                _ => {}
+            }
+            return;
+        };
         let peeled = self.written_target_peeled(rebuilt);
         let last_naming = self.ast.written_refs.take_last_naming(rebuilt, peeled);
         let nns = self.written_expr_qualifier(rebuilt);

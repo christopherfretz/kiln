@@ -581,6 +581,19 @@ impl Sema<'_, '_> {
         let ws = self.written_oper_entries(pattern);
         let Some(w) = ws[0] else { return };
         let Some(keys) = self.written_row_keys(w, Some(PatternNode::Oper(pattern, 0))) else {
+            // Template-to-template transforms without a spec key (such as
+            // deduction-guide synthesis, §18.9.2): preserve the pattern-node
+            // link on still-dependent rebuilt operator nodes so
+            // specializations of the synthesized template record rows.
+            if self.written_oper_still_dependent(rebuilt, arrow) {
+                for (slot, w) in (0u8..).zip(ws) {
+                    if let Some(w) = w {
+                        self.ast
+                            .written_refs
+                            .note_pattern_node(PatternNode::Oper(rebuilt, slot), w);
+                    }
+                }
+            }
             return;
         };
         let picks = if arrow {
@@ -610,6 +623,13 @@ impl Sema<'_, '_> {
         let ws = self.written_oper_entries(pattern);
         let Some(w0) = ws[0] else { return };
         let Some(keys) = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0))) else {
+            if self.ast.exprs.get(r).kind() == ExprKind::CXXFoldExpr {
+                for (slot, w) in (0u8..).zip(ws) {
+                    if let Some(w) = w {
+                        self.ast.written_refs.note_pattern_node(PatternNode::Oper(r, slot), w);
+                    }
+                }
+            }
             return;
         };
         let picks = if self.ast.exprs.get(r).kind() == ExprKind::CXXFoldExpr {
@@ -704,6 +724,31 @@ impl Sema<'_, '_> {
                     self.note_keyed_still_dependent(w, keys.key, node, new);
                 }
             }
+        }
+    }
+
+    /// Whether rebuilt operator expression `r` is still dependent (the
+    /// `OperSel::Dependent` cases of `written_oper_sels` / `written_arrow_sels`),
+    /// used to carry pattern-node links across template-to-template transforms
+    /// that have no spec key.
+    fn written_oper_still_dependent(&self, r: ExprId, arrow: bool) -> bool {
+        let x = self.written_oper_peel(r);
+        if self.is_err_expr(x) {
+            return false;
+        }
+        let n = *self.ast.exprs.get(x);
+        if arrow {
+            return n.is_type_dependent() && n.kind() == ExprKind::CXXDependentScopeMemberExpr;
+        }
+        if n.is_type_dependent() {
+            return true;
+        }
+        match n.kind() {
+            ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr => {
+                self.written_alloc_fn(x).is_none() && self.written_alloc_dependent(x)
+            }
+            ExprKind::DependentCoawaitExpr => true,
+            _ => false,
         }
     }
 
