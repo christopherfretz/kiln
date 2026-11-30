@@ -1686,6 +1686,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Per-specialization (`SpecRef`) operator rows in the written-reference table
+  (`spec/ast.md` §18.13.7, WP-3789) now compute their ADL associated set
+  (`adl_ns`, `adl_cls`, `adl_enum`) and `how` provenance on the unconverted
+  substituted operands rather than on arguments after implicit parameter
+  conversion (`[basic.lookup.argdep]/2`, `[over.match.oper]/3.2`). Previously,
+  when a non-member operator took a base class or converting-constructor target
+  by value (e.g., `bool operator==(B, B)` called with `n1::D1 : B` inside a
+  template specialization `pe<n1::D1>`), `written_call_unconverted_args` stopped
+  at the implicit `CXXConstructExpr`, dropping the derived class and its
+  namespace (`([::], [B])` instead of `([n1, ::], [D1, B])`) and misclassifying
+  converting-constructor calls as `how=both` instead of `how=unqualified`.
+  `Substituter` now passes the unconverted substituted operands directly to
+  `note_written_spec_oper` and `note_written_spec_fold` across binary, unary,
+  compound-assignment, rewritten/reversed comparison, fold, and built-in forms,
+  and `written_oper_unconverted` / `written_rewritten_calls` peel implicit
+  non-list `CXXConstructExpr` conversions for `operator co_await` and the
+  secondary comparison of rewritten `<=>` expressions while preserving explicit
+  temporaries and casts; also fixed `written_builtin_spec_adl`'s
+  `CompoundAssignOperator` fallback reading `ExprId::new(n.b())` (the extra-table
+  index) instead of `compound_assign(x).rhs`, which had attached a spurious ADL
+  set to built-in `int += int` in `token-less-range-for.cpp`. No PCH or BMI
+  format version change.
 - Eliminated discarded conversion and compile-time counting expression nodes
   that were left unreachable in `Ast::exprs` (spec/ast.md §5.1, WP-3771,
   requested by a tooling client): `Sema::comparison`, `Sema::additive`, and

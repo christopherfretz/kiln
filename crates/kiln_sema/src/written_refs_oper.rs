@@ -533,12 +533,18 @@ impl Sema<'_, '_> {
     }
 
     /// The substituter rebuilt the pattern expression `pattern` as
-    /// `rebuilt`: when `pattern` is a dependent operator's node, what its
-    /// token selected in the current specialization is that entry's row
-    /// (spec/ast.md §18.13.6). A fold-expression's rows are made per
+    /// `rebuilt` from the unconverted substituted `operands`: when
+    /// `pattern` is a dependent operator's node, what its token selected in
+    /// the current specialization is that entry's row (spec/ast.md
+    /// §18.13.6, §18.13.7, WP-3789). A fold-expression's rows are made per
     /// application ([`Self::note_written_spec_fold`]). Callers test
     /// `WrittenRefs::has_pattern_nodes` first.
-    pub(crate) fn note_written_spec_oper(&mut self, pattern: ExprId, rebuilt: ExprId) {
+    pub(crate) fn note_written_spec_oper(
+        &mut self,
+        pattern: ExprId,
+        rebuilt: ExprId,
+        operands: Option<&[ExprId]>,
+    ) {
         if rebuilt == pattern {
             return;
         }
@@ -550,6 +556,7 @@ impl Sema<'_, '_> {
             | ExprKind::ArraySubscriptExpr
             | ExprKind::CallExpr
             | ExprKind::CXXOperatorCallExpr
+            | ExprKind::CXXRewrittenBinaryOperator
             | ExprKind::CXXNewExpr
             | ExprKind::CXXDeleteExpr
             | ExprKind::DependentCoawaitExpr
@@ -566,7 +573,7 @@ impl Sema<'_, '_> {
             let at = self.ast.written_refs.get(w).range.lo;
             self.written_arrow_sels(w, rebuilt, at)
         } else {
-            self.written_oper_sels(w, rebuilt)
+            self.written_oper_sels(w, rebuilt, operands)
         };
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
@@ -576,10 +583,16 @@ impl Sema<'_, '_> {
     }
 
     /// One application `r` of the expansion of the fold-expression
-    /// `pattern` (or the fold it was rebuilt as, still over a pack): a
-    /// row of each of the fold's operator entries, one per distinct
-    /// resolution (rows are kept once, §18.9.1).
-    pub(crate) fn note_written_spec_fold(&mut self, pattern: ExprId, r: ExprId) {
+    /// `pattern` (or the fold it was rebuilt as, still over a pack), built
+    /// from the unconverted `operands`: a row of each of the fold's
+    /// operator entries, one per distinct resolution (rows are kept once,
+    /// §18.9.1).
+    pub(crate) fn note_written_spec_fold(
+        &mut self,
+        pattern: ExprId,
+        r: ExprId,
+        operands: Option<&[ExprId]>,
+    ) {
         let ws = self.written_oper_entries(pattern);
         let Some(w0) = ws[0] else { return };
         let Some(keys) = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0))) else {
@@ -588,7 +601,7 @@ impl Sema<'_, '_> {
         let picks = if self.ast.exprs.get(r).kind() == ExprKind::CXXFoldExpr {
             vec![OperSel::Dependent]
         } else {
-            self.written_oper_sels(w0, r)
+            self.written_oper_sels(w0, r, operands)
         };
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
@@ -686,8 +699,14 @@ impl Sema<'_, '_> {
     /// conversion function; a built-in operator, or a call of a function
     /// pointer, selects nothing (carrying the associated ADL set when
     /// overload resolution ran ADL on a class or enumeration operand,
-    /// WP-3701).
-    fn written_oper_sels(&mut self, w: WrittenRefId, r: ExprId) -> Vec<OperSel> {
+    /// WP-3701). `operands`, when supplied by the substituter, are the
+    /// substituted operands before any conversion (WP-3789).
+    fn written_oper_sels(
+        &mut self,
+        w: WrittenRefId,
+        r: ExprId,
+        operands: Option<&[ExprId]>,
+    ) -> Vec<OperSel> {
         let x = self.written_oper_peel(r);
         let n = *self.ast.exprs.get(x);
         if self.is_err_expr(x) {
@@ -697,12 +716,13 @@ impl Sema<'_, '_> {
             return vec![OperSel::Dependent];
         }
         match n.kind() {
-            ExprKind::CXXOperatorCallExpr => vec![self.written_call_sel(w, x, 0, None)],
+            ExprKind::CXXOperatorCallExpr => vec![self.written_call_sel(w, x, 0, operands)],
             ExprKind::CXXRewrittenBinaryOperator => {
                 match self.written_rewritten_calls(x, n.loc()) {
                     Some((first, second, reversed, written)) => {
                         let flags = REF_REWRITTEN | if reversed { REF_REVERSED } else { 0 };
-                        let mut v = vec![self.written_call_sel(w, first, flags, Some(&written))];
+                        let first_ops = operands.unwrap_or(&written);
+                        let mut v = vec![self.written_call_sel(w, first, flags, Some(first_ops))];
                         if let Some(c) = second {
                             v.push(self.written_call_sel(w, c, REF_REWRITTEN, None));
                         }
@@ -743,31 +763,49 @@ impl Sema<'_, '_> {
                 Some(c) => vec![self.written_call_sel(w, c, 0, None)],
                 None => vec![OperSel::Builtin(None)],
             },
-            _ => vec![OperSel::Builtin(self.written_builtin_spec_adl(x))],
+            _ => vec![OperSel::Builtin(self.written_builtin_spec_adl(x, operands))],
         }
     }
 
     /// The associated set for a dependent operator specialization that
     /// selected a built-in candidate on a class or enumeration operand
-    /// (`[over.match.oper]/1-2`, WP-3701); `None` when no overloadable
-    /// operand is present or the operator has no non-member lookup.
-    fn written_builtin_spec_adl(&mut self, x: ExprId) -> Option<AdlSet> {
+    /// (`[over.match.oper]/1-2`, WP-3701, WP-3789); `None` when no
+    /// overloadable operand is present or the operator has no non-member
+    /// lookup.
+    fn written_builtin_spec_adl(
+        &mut self,
+        x: ExprId,
+        operands: Option<&[ExprId]>,
+    ) -> Option<AdlSet> {
         if self.is_c() {
             return None;
         }
         let n = *self.ast.exprs.get(x);
-        let ops: Vec<ExprId> = match n.kind() {
+        let owned: Vec<ExprId>;
+        let ops: &[ExprId] = match n.kind() {
             ExprKind::BinaryOperator => {
                 let bop = self.ast.exprs.binary_op(x);
                 if matches!(bop, BinaryOp::PtrMemD | BinaryOp::Assign) {
                     return None;
                 }
-                let (l, r) = (ExprId::new(n.a()), ExprId::new(n.b()));
-                vec![self.written_oper_unconverted(l), self.written_oper_unconverted(r)]
+                if let Some(ops) = operands {
+                    ops
+                } else {
+                    let (l, r) = (ExprId::new(n.a()), ExprId::new(n.b()));
+                    owned =
+                        vec![self.written_oper_unconverted(l), self.written_oper_unconverted(r)];
+                    &owned
+                }
             }
             ExprKind::CompoundAssignOperator => {
-                let (l, r) = (ExprId::new(n.a()), ExprId::new(n.b()));
-                vec![self.written_oper_unconverted(l), self.written_oper_unconverted(r)]
+                if let Some(ops) = operands {
+                    ops
+                } else {
+                    let (l, r) = (ExprId::new(n.a()), self.ast.exprs.compound_assign(x).rhs);
+                    owned =
+                        vec![self.written_oper_unconverted(l), self.written_oper_unconverted(r)];
+                    &owned
+                }
             }
             ExprKind::UnaryOperator => {
                 let uop = self.ast.exprs.unary_op(x);
@@ -778,14 +816,19 @@ impl Sema<'_, '_> {
                 {
                     return None;
                 }
-                vec![self.written_oper_unconverted(self.ast.exprs.operand(x))]
+                if let Some(ops) = operands {
+                    ops
+                } else {
+                    owned = vec![self.written_oper_unconverted(self.ast.exprs.operand(x))];
+                    &owned
+                }
             }
             _ => return None,
         };
         if !ops.iter().any(|&o| self.overloadable_operand(o)) {
             return None;
         }
-        let a = self.adl_associated_set(&ops, n.loc());
+        let a = self.adl_associated_set(ops, n.loc());
         Some(AdlSet::new(&a.namespaces, &a.classes, &a.enums))
     }
 
@@ -933,8 +976,11 @@ impl Sema<'_, '_> {
     }
 
     /// Peels implicit conversions (including a user-defined conversion
-    /// call `c.operator T()`) off an operator operand so ADL sees the
-    /// pre-conversion class or enumeration expression.
+    /// call `c.operator T()` and an implicit copy/move/converting
+    /// `CXXConstructExpr`, leaving explicit `CXXTemporaryObjectExpr` /
+    /// `CXXFunctionalCastExpr` and list-initializations intact) off an
+    /// operator operand so ADL sees the pre-conversion class or
+    /// enumeration expression (WP-3789).
     pub(crate) fn written_oper_unconverted(&self, mut e: ExprId) -> ExprId {
         let ex = &self.ast.exprs;
         for _ in 0..32 {
@@ -951,6 +997,19 @@ impl Sema<'_, '_> {
                         }
                     }
                     e = ex.operand(e);
+                }
+                ExprKind::CXXConstructExpr => {
+                    let info = ex.construct_info(e);
+                    if !info.list
+                        && !info.std_init_list
+                        && let Some(arg0) =
+                            self.ast.lists.iter::<ExprId>(ex.construct_args(e)).next()
+                        && ex.get(arg0).kind() != ExprKind::CXXDefaultArgExpr
+                    {
+                        e = arg0;
+                        continue;
+                    }
+                    return e;
                 }
                 ExprKind::ImplicitCastExpr
                 | ExprKind::MaterializeTemporaryExpr
@@ -1282,7 +1341,7 @@ impl Sema<'_, '_> {
         // comparison with zero), else `s` itself.
         let mut kids = Vec::new();
         ex.children_into(s, &self.ast.lists, &mut kids);
-        let inner = kids.into_iter().map(|k| self.written_oper_peel(k)).find(|&k| {
+        let inner = kids.into_iter().map(|k| self.written_oper_unconverted(k)).find(|&k| {
             let n = ex.get(k);
             n.kind() == ExprKind::CXXOperatorCallExpr
                 && n.loc() == at

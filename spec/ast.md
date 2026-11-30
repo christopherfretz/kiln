@@ -5867,7 +5867,7 @@ operator.
   ones come from the same `note_written_spec_oper` hook, which reads the
   rebuilt expressions the same way. Off, each site is one branch on
   `records_written_refs()`.
-- **`how` and associated sets (WP-2920, WP-3701).** `member` when the
+- **`how` and associated sets (WP-2920, WP-3701, WP-3789).** `member` when the
   function is a member (a member candidate, [over.match.oper]/3.1;
   `operator[]`, `operator()`, `operator->`, a surrogate's conversion
   function), with no associated set. For a non-member operator call
@@ -5875,21 +5875,30 @@ operator.
   the one actually looked up — `operator==` for a rewritten `!=`,
   `operator<=>` for a rewritten `<` — and `operator co_await`), the
   recording site re-runs `Sema::adl_lookup_explained` on the
-  unconverted operands (seeded with `lookup_operator_name` when
+  unconverted operands in both the main table and the per-specialization
+  table (`[basic.lookup.argdep]/2`, `[over.match.oper]/3.2`): the parser
+  supplies the operands as written to `note_written_operator`, and the
+  substituter supplies the substituted unconverted operands to
+  `note_written_spec_oper` and `note_written_spec_fold` (while
+  `written_oper_unconverted` peels implicit conversions including
+  implicit copy/move/converting `CXXConstructExpr`s for `operator
+  co_await` and the secondary comparison of a rewritten `<=>`, leaving
+  explicit `CXXTemporaryObjectExpr` / cast expressions and
+  list-initializations intact), seeded with `lookup_operator_name` when
   `ExprFlags::ADL` is not set, or the entry's definition-context found
-  set for a dependent operator row), setting `how=adl`, `how=both`
+  set for a dependent operator row, setting `how=adl`, `how=both`
   (preserving `found=` and `udir=` from ordinary lookup), or
   `unqualified`, together with the associated set (`adl-ns=`,
   `adl-cls=`, `adl-enum=`, §18.7.4). For a selected built-in candidate
   on a class or enumeration operand (`REF_BUILTIN` on main entries,
   `SPEC_BUILTIN` on dependent rows), `how=builtin` and `adl_set` comes
-  from the shared `Sema::adl_associated_set` whenever non-member ADL
-  ran (none for member-only `[]`, or for dependent specializations with
-  only fundamental/pointer operands). User-defined literal lookup
-  ([over.literal]/2, [lex.ext]) is unqualified only: never `how=both`
-  and never an associated set. Re-running ADL runs only when
-  `records_written_refs()` is on: with recording off each site remains
-  one branch.
+  from the shared `Sema::adl_associated_set` on the same unconverted
+  operands whenever non-member ADL ran (none for member-only `[]`, or
+  for dependent specializations with only fundamental/pointer operands).
+  User-defined literal lookup ([over.literal]/2, [lex.ext]) is
+  unqualified only: never `how=both` and never an associated set.
+  Re-running ADL runs only when `records_written_refs()` is on: with
+  recording off each site remains one branch.
 - **The operator join.** For every `CXXOperatorCallExpr` of the code
   as written (`for_each_written_expr`, instantiations left out) that is
   not type-dependent, whose callee names a function and whose location
@@ -6012,13 +6021,16 @@ a UCN, raw and prefixed strings; `operator_entries_through_the_api`),
 join; the UDL callee joins its `ud-suffix` entry), and
 `tests/conformance/written_refs/`: `operators.cpp`,
 `operators-provenance.cpp` (WP-2920, WP-3701),
+`operators-spec-adl-unconverted.cpp` (WP-3789: per-specialization operator ADL sets computed on unconverted substituted operands across binary, converting-ctor, unary, compound assignment, rewritten/reversed comparisons, fold, built-in, explicit cast, ADL-only, and member-only forms),
 `operators-udir-class.cpp` (WP-3722: operator `udir=` inside classes declaring a member `operator@`, nested classes, member templates, dependent `SpecRef`/`SubstRef` rows, and control),
 `operators-rewritten.cpp`, `operators-arrow.cpp`,
 `operators-comma.cpp`, `operators-special.cpp`, `udl.cpp`,
 `operators-macros.cpp`, `operators-requires.cpp`,
 `operators-errors.cpp`, and the carriage goldens;
+`tests/conformance/over.match.oper/adl-unconverted-derived-run.cpp` (WP-3789: runtime selection of non-member operators found only through a derived operand's namespace);
 `crates/kiln_parse/tests/written_refs.rs`
-(`operator_provenance_and_builtin_entries_through_the_api`).
+(`operator_provenance_and_builtin_entries_through_the_api`,
+`spec_operator_adl_set_matches_main_on_unconverted_operands`).
 
 Stage 6b (WP-2910): `crates/kiln_ast/src/written_refs.rs`
 (`operator_nodes_and_builtin_rows`: an operator token's node apart from

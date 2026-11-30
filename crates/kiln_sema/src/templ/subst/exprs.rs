@@ -128,6 +128,7 @@ impl Substituter<'_, '_, '_> {
         // §18.9): one test of the switch while nothing is recorded.
         let written = self.sema.written_spec_errors();
         let r = self.expr_node(e);
+        let oper_ops = self.oper_operands.take().filter(|(p, _, _)| *p == e);
         if let Ok(r) = r {
             self.inherit_written_extent(e, r);
         }
@@ -140,7 +141,8 @@ impl Substituter<'_, '_, '_> {
             match r {
                 Ok(r) => {
                     self.sema.note_written_spec_expr(e, r);
-                    self.sema.note_written_spec_oper(e, r);
+                    let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
+                    self.sema.note_written_spec_oper(e, r, ops);
                 }
                 Err(_) => self.sema.note_written_spec_failed(e, errors),
             }
@@ -595,6 +597,7 @@ impl Substituter<'_, '_, '_> {
                 self.sema.oper_override = self.sema.oper_rebuild_set(e);
                 let r = self.sema.act_on_unary(op, o, loc);
                 self.sema.oper_override = None;
+                self.note_oper_operands(e, &[o]);
                 Ok(r)
             }
             ExprKind::BinaryOperator => {
@@ -720,7 +723,9 @@ impl Substituter<'_, '_, '_> {
                 {
                     let l = self.expr(l)?;
                     let il = self.braced_list(src)?;
-                    return Ok(self.sema.act_on_assign_list(b, l, &il, loc));
+                    let x = self.sema.act_on_assign_list(b, l, &il, loc);
+                    self.note_oper_operands(e, &[l]);
+                    return Ok(x);
                 }
                 // A braced argument of `f(…)` or `a[…]` ([expr.call]/7,
                 // [over.sub]) is a braced argument again.
@@ -745,7 +750,11 @@ impl Substituter<'_, '_, '_> {
                     // The `operator co_await` call of an await-expression
                     // ([expr.await]/3.3, [over.match.oper]/2): looked up
                     // again for the substituted operand.
-                    (OO::Coawait, &[a]) => Ok(self.sema.operator_coawait(a, loc)),
+                    (OO::Coawait, &[a]) => {
+                        let x = self.sema.operator_coawait(a, loc);
+                        self.note_oper_operands(e, &[a]);
+                        Ok(x)
+                    }
                     // [over.oper.unary], [over.inc]: a one-operand call
                     // (a postfix `++`/`--` has the extra `0`) of a unary
                     // operator function.
@@ -763,6 +772,7 @@ impl Substituter<'_, '_, '_> {
                         self.sema.oper_override = self.sema.oper_rebuild_set(e);
                         let r = self.sema.act_on_unary(u, a, loc);
                         self.sema.oper_override = None;
+                        self.note_oper_operands(e, &[a]);
                         Ok(r)
                     }
                     // [over.binary]: every two-operand call (the arms
@@ -776,6 +786,7 @@ impl Substituter<'_, '_, '_> {
                         self.sema.oper_override = self.sema.oper_rebuild_set(e);
                         let x = self.sema.act_on_binary(b, l, r, loc);
                         self.sema.oper_override = None;
+                        self.note_oper_operands(e, &[l, r]);
                         Ok(x)
                     }
                     // Only `()` and `[]` take other operand counts
@@ -797,7 +808,9 @@ impl Substituter<'_, '_, '_> {
                 };
                 let l = self.expr(l)?;
                 let r = self.expr(r)?;
-                Ok(self.sema.act_on_binary(op, l, r, loc))
+                let x = self.sema.act_on_binary(op, l, r, loc);
+                self.note_oper_operands(e, &[l, r]);
+                Ok(x)
             }
             ExprKind::UnresolvedLookupExpr if self.sema.var_ttp_ref(e).is_some() => {
                 // `V<args>` with `V` a variable template template
@@ -2759,7 +2772,7 @@ impl Substituter<'_, '_, '_> {
             match r {
                 Ok(r) => {
                     self.sema.note_written_spec_expr(c, r);
-                    self.sema.note_written_spec_oper(c, r);
+                    self.sema.note_written_spec_oper(c, r, None);
                 }
                 Err(_) => self.sema.note_written_spec_failed(c, errors),
             }
@@ -3429,12 +3442,15 @@ impl Substituter<'_, '_, '_> {
         let l = self.expr(l)?;
         if op.is_assignment() && self.sema.ast.exprs.get(r).kind() == ExprKind::InitListExpr {
             let il = self.init_list(r)?;
-            return Ok(self.sema.act_on_assign_list(op, l, &il, loc));
+            let x = self.sema.act_on_assign_list(op, l, &il, loc);
+            self.note_oper_operands(e, &[l]);
+            return Ok(x);
         }
         let r = self.expr(r)?;
         self.sema.oper_override = self.sema.oper_rebuild_set(e);
         let x = self.sema.act_on_binary(op, l, r, loc);
         self.sema.oper_override = None;
+        self.note_oper_operands(e, &[l, r]);
         Ok(x)
     }
 

@@ -3839,3 +3839,232 @@ fn unqualified_template_id_adl_flags() {
         );
     }
 }
+
+const SPEC_OPER_ADL_UNCONVERTED_SRC: &str = "\
+struct B { int v; };
+namespace n1 { struct D1 : B {}; }
+bool operator==(B, B) { return true; }
+int operator+(B, B) { return 1; }
+int operator-(B) { return 1; }
+bool operator!(B) { return true; }
+int operator++(B) { return 1; }
+int operator++(B, int) { return 1; }
+B &operator+=(B &a, B) { return a; }
+int operator-=(B, B) { return 1; }
+
+namespace n2 { struct X {}; }
+struct W { W(n2::X) {} };
+bool operator==(W, W) { return true; }
+
+namespace n3 {
+struct Sub {
+  int operator[](int) const { return 0; }
+  int operator()(int) const { return 0; }
+  B *operator->() { return &b; }
+  B b;
+};
+}
+
+struct BaseOrd {};
+bool operator<(BaseOrd, int) { return true; }
+namespace n4 {
+struct DerivedOrd : BaseOrd {};
+struct C : B {};
+DerivedOrd operator<=>(B, B) { return {}; }
+bool operator==(B, int) { return true; }
+}
+
+struct BiBase { operator int() const { return 1; } };
+namespace n5 { struct BiDer : BiBase {}; }
+
+namespace n6 {
+struct D6 : B {};
+int operator*(B, B) { return 7; }
+}
+
+namespace std {
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> {
+  static coroutine_handle from_address(void *) noexcept { return {}; }
+};
+template <class P> struct coroutine_handle {
+  static coroutine_handle from_address(void *) noexcept { return {}; }
+  operator coroutine_handle<void>() const noexcept { return {}; }
+};
+template <class R, class...> struct coroutine_traits {
+  using promise_type = typename R::promise_type;
+};
+}
+struct Suspend {
+  bool await_ready() noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) noexcept {}
+  void await_resume() noexcept {}
+};
+struct Task {
+  struct promise_type {
+    Task get_return_object() { return {}; }
+    Suspend initial_suspend() noexcept { return {}; }
+    Suspend final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+Suspend operator co_await(B) { return {}; }
+
+template <class T> auto dep_eq(T x) { return x == x; }          // L71
+template <class T> auto dep_add(T x) { return x + x; }          // L72
+template <class T> auto dep_eq_w(T x) { return x == x; }        // L73
+template <class T> auto dep_neg(T x) { return -x; }             // L74
+template <class T> auto dep_not(T x) { return !x; }             // L75
+template <class T> auto dep_preinc(T x) { return ++x; }         // L76
+template <class T> auto dep_postinc(T x) { return x++; }        // L77
+template <class T> auto dep_addassign(B &a, T y) { a += y; return a; } // L78
+template <class T> auto dep_subassign_list(T a) { return a -= {1}; } // L79
+template <class T> auto dep_sub(T x) { return x[0]; }           // L80
+template <class T> auto dep_call(T x) { return x(0); }          // L81
+template <class T> auto dep_arrow(T x) { return x->v; }         // L82
+template <class T> auto dep_ne(T x) { return x != x; }          // L83
+template <class T> auto dep_rev(T x) { return 1 == x; }         // L84
+template <class T> auto dep_lt(T x) { return x < x; }           // L85
+template <class... Ts> auto dep_fold(Ts... xs) { return (xs + ...); } // L86
+template <class T> auto dep_bi(T x) { return x + 1; }           // L87
+template <class U, class T> auto dep_cast(T x) { return U(x) == U(x); } // L88
+template <class T> auto dep_mul(T x) { return x * x; }          // L89
+template <class T> Task dep_coawait(T x) { co_await x; }        // L90
+
+Task main_coawait(n1::D1 d) { co_await d; }                     // L92
+
+void use(B b, n1::D1 d, n2::X x, n3::Sub s, n4::C c, n5::BiDer bd, n6::D6 d6) {
+  (void)dep_eq(d);              (void)(d == d);                 // L95
+  (void)dep_add(d);             (void)(d + d);                  // L96
+  (void)dep_eq_w(x);            (void)(x == x);                 // L97
+  (void)dep_neg(d);             (void)(-d);                     // L98
+  (void)dep_not(d);             (void)(!d);                     // L99
+  (void)dep_preinc(d);          (void)(++d);                    // L100
+  (void)dep_postinc(d);         (void)(d++);                    // L101
+  (void)dep_addassign(b, d);    (void)(b += d);                 // L102
+  (void)dep_subassign_list(d);  (void)(d -= {1});               // L103
+  (void)dep_sub(s);             (void)(s[0]);                   // L104
+  (void)dep_call(s);            (void)(s(0));                   // L105
+  (void)dep_arrow(s);           (void)(s->v);                   // L106
+  (void)dep_ne(d);              (void)(d != d);                 // L107
+  (void)dep_rev(c);             (void)(1 == c);                 // L108
+  (void)dep_lt(c);              (void)(c < c);                  // L109
+  (void)dep_fold(d, d);                                         // L110
+  (void)dep_bi(bd);             (void)(bd + 1);                 // L111
+  (void)dep_cast<B>(d);         (void)(B(d) == B(d));           // L112
+  (void)dep_mul(d6);            (void)(d6 * d6);                // L113
+  (void)dep_coawait(d);                                         // L114
+}
+";
+
+/// WP-3789 (spec/ast.md §18.13.7): a specialization's operator row must compute
+/// its ADL associated set (`adl_ns`, `adl_cls`, `adl_enum`) on the unconverted
+/// substituted operands, matching the main-table entry for a non-dependent
+/// operator with the same operand types across every operator form.
+#[test]
+fn spec_operator_adl_set_matches_main_on_unconverted_operands() {
+    use kiln_ast::written_refs::{AdlSet, RefLookup, WrittenRefId};
+
+    let sm = SourceManager::new();
+    let file =
+        sm.add_virtual("t.cpp", SPEC_OPER_ADL_UNCONVERTED_SRC.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles cleanly");
+
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+
+    let opers_on = |line: u32| -> Vec<WrittenRefId> {
+        t.iter()
+            .filter(|&(_, r)| r.role == RefRole::Operator && line_col(&sm, r.range.lo).0 == line)
+            .map(|(id, _)| id)
+            .collect()
+    };
+
+    let adl_parts = |s: Option<&AdlSet>| {
+        s.map(|a| (a.namespaces().to_vec(), a.classes().to_vec(), a.enums().to_vec()))
+    };
+
+    let pairs: &[(&str, u32, u32, usize, bool)] = &[
+        ("binary ==", 71, 95, 1, true),
+        ("binary +", 72, 96, 1, true),
+        ("converting-ctor ==", 73, 97, 1, true),
+        ("unary -", 74, 98, 1, true),
+        ("unary !", 75, 99, 1, true),
+        ("prefix ++", 76, 100, 1, true),
+        ("postfix ++", 77, 101, 1, true),
+        ("compound += (rhs derived-to-base)", 78, 102, 1, true),
+        // `act_on_assign_list` does not yet attach a definition-context found set
+        // (separate from ADL unconverted operands), so compare ADL sets directly.
+        ("compound -= (braced rhs)", 79, 103, 1, false),
+        ("member []", 80, 104, 1, true),
+        ("member ()", 81, 105, 1, true),
+        ("member ->", 82, 106, 1, true),
+        ("rewritten !=", 83, 107, 1, true),
+        ("reversed ==", 84, 108, 1, true),
+        ("rewritten < (spaceship + by-value <)", 85, 109, 2, true),
+        ("fold +", 86, 96, 1, true),
+        ("builtin + (udc)", 87, 111, 1, true),
+        ("explicit cast U(x) == U(x)", 88, 112, 1, true),
+        ("adl-only *", 89, 113, 1, true),
+        ("co_await", 90, 92, 1, true),
+    ];
+    for &(label, spec_line, main_line, expect_rows, check_how) in pairs {
+        let spec_entries = opers_on(spec_line);
+        assert_eq!(spec_entries.len(), 1, "{label}: one dependent operator entry on L{spec_line}");
+        let spec_rows: Vec<_> = t.specs_of(spec_entries[0]).map(|(_, r)| *r).collect();
+        let main_entries = opers_on(main_line);
+        assert_eq!(spec_rows.len(), expect_rows, "{label}: spec row count");
+        assert_eq!(main_entries.len(), expect_rows, "{label}: main entry count");
+        for i in 0..expect_rows {
+            let sr = &spec_rows[i];
+            let mr = t.get(main_entries[i]);
+            if check_how {
+                assert_eq!(sr.how, mr.how, "{label}[{i}]: how mismatch (spec vs main)");
+            }
+            assert_eq!(
+                adl_parts(t.spec_adl_set(sr)),
+                adl_parts(t.adl_set(main_entries[i])),
+                "{label}[{i}]: ADL set mismatch (spec vs main)"
+            );
+        }
+    }
+
+    // Extra spot checks: converting-ctor `==` must stay Unqualified (not Both)
+    // with only `n2`/`n2::X`, member-only ops have `None` ADL, `U(x) == U(x)`
+    // with `U = B` keeps only `::`/`B`, and `co_await` includes `n1`/`n1::D1`
+    // (not only `B`).
+    let eq_w_spec = t.specs_of(opers_on(73)[0]).next().expect("dep_eq_w spec").1;
+    assert_eq!(eq_w_spec.how, RefLookup::Unqualified);
+    assert_eq!(
+        t.spec_adl_set(eq_w_spec).map(|a| (a.namespaces().len(), a.classes().len())),
+        Some((1, 1)),
+        "converting-ctor == must have only [n2] and [n2::X]"
+    );
+
+    for (label, line) in [("[]", 80), ("()", 81), ("->", 82)] {
+        let r = t.specs_of(opers_on(line)[0]).next().expect(label).1;
+        assert_eq!(r.how, RefLookup::Member, "{label}");
+        assert!(t.spec_adl_set(r).is_none(), "{label} must have no ADL set");
+    }
+
+    let cast_spec = t.specs_of(opers_on(88)[0]).next().expect("dep_cast spec").1;
+    assert_eq!(
+        t.spec_adl_set(cast_spec).map(|a| (a.namespaces().len(), a.classes().len())),
+        Some((1, 1)),
+        "explicit U(x) == U(x) with U=B must have only [::] and [B]"
+    );
+
+    let coawait_spec = t.specs_of(opers_on(90)[0]).next().expect("dep_coawait spec").1;
+    assert_eq!(
+        t.spec_adl_set(coawait_spec).map(|a| (a.namespaces().len(), a.classes().len())),
+        Some((2, 2)),
+        "co_await on n1::D1 must have [n1, ::] and [n1::D1, B]"
+    );
+}
