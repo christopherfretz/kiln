@@ -214,7 +214,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 211 (WP-3828) `Stage3::dir_reads` (replacing `Stage3::cond_reads`)
 /// and `Stage3::has_inc_reads` so computed `#include`/`#include_next`/`#import`/
 /// `#embed` rows share the per-directive reads table with conditionals.
-pub(crate) const FORMAT_VERSION: u32 = 211;
+/// version 212 (WP-3831) two parse diagnostic IDs
+/// (`parse_attributes_on_namespace_alias`, `parse_nested_namespaces_with_attributes`).
+pub(crate) const FORMAT_VERSION: u32 = 212;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

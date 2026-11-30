@@ -268,6 +268,7 @@ impl Sema<'_, '_> {
             return;
         }
         self.take_annotations(ns, &mut attrs);
+        self.check_alignas_subject(ns, &mut attrs);
         self.check_internal_linkage_attrs(ns, &mut attrs);
         self.check_tls_model_attrs(ns, &mut attrs);
         self.check_code_model_attrs(ns, &mut attrs);

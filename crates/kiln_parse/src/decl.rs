@@ -417,12 +417,17 @@ impl Parser<'_, '_> {
         let ns_loc = self.bump().span.lo;
         let ns_amark = self.s.ast.clause_extents.attr_mark();
         let mut attrs = Vec::new();
+        let attrs_start = self.loc();
         self.parse_attributes(&mut attrs);
+        let attrs_before_name = !attrs.is_empty();
         if let Some(name) = self.ident()
             && self.peek_is(1, Punct::Equal)
         {
             let _ = ns_loc;
             self.s.reject_annotations_in(&attrs, Some("a namespace alias"));
+            if attrs.iter().any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION) {
+                self.s.error(DiagId::parse_attributes_on_namespace_alias, attrs_start);
+            }
             let nl = self.bump().span.lo;
             let name_hi = self.prev_end();
             self.bump();
@@ -463,7 +468,9 @@ impl Parser<'_, '_> {
             self.parse_gnu_attr_seq(&mut attrs);
             self.diagnose_and_skip_cxx11_attrs();
         }
+        let post_attrs_start = self.loc();
         self.parse_attributes(&mut attrs);
+        let first_attr_loc = if attrs_before_name { attrs_start } else { post_attrs_start };
         if !self.at(Punct::LBrace) {
             let _ = self.expect(Punct::LBrace);
             self.skip_unsupported_declaration();
@@ -484,13 +491,7 @@ impl Parser<'_, '_> {
         for (n, l, inl) in names {
             opened.push(self.s.act_on_start_namespace(Some((n, l)), inl, ns_loc, open));
         }
-        if let Some(&ns) = opened.last() {
-            self.s
-                .ast
-                .clause_extents
-                .bind_attrs_from(ns_amark, kiln_ast::clause_extents::AttrTarget::Decl(ns));
-            self.s.act_on_namespace_attrs(ns, &attrs);
-        }
+        self.apply_namespace_attrs(&opened, &attrs, first_attr_loc, ns_amark);
         self.bump();
         while !self.at(Punct::RBrace) && !self.at_eof() {
             self.parse_external_declaration();
@@ -521,6 +522,30 @@ impl Parser<'_, '_> {
         }
         for ns in opened.into_iter().rev() {
             self.s.act_on_finish_namespace(ns);
+        }
+    }
+
+    fn apply_namespace_attrs(
+        &mut self,
+        opened: &[DeclId],
+        attrs: &[AttrId],
+        first_attr_loc: Loc,
+        ns_amark: u32,
+    ) {
+        if opened.len() > 1
+            && attrs.iter().any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION)
+        {
+            self.s.error(DiagId::parse_nested_namespaces_with_attributes, first_attr_loc);
+            for _ in 0..opened.len() - 1 {
+                self.s.reject_alignas_nested_ns(attrs);
+            }
+        }
+        if let Some(&ns) = opened.last() {
+            self.s
+                .ast
+                .clause_extents
+                .bind_attrs_from(ns_amark, kiln_ast::clause_extents::AttrTarget::Decl(ns));
+            self.s.act_on_namespace_attrs(ns, attrs);
         }
     }
 
@@ -896,11 +921,12 @@ impl Parser<'_, '_> {
             let n_hi = self.prev_end();
             let ellipsis = self.eat(Punct::Ellipsis);
             let mut attrs = Vec::new();
-            if self.at_cxx11_attr() {
-                let at = self.peek(2).span.lo;
+            if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                let at = if self.at_kw(Kw::Alignas) { self.loc() } else { self.peek(2).span.lo };
                 self.s.error(DiagId::parse_cxx11_attr_placement, at);
             }
             self.parse_attributes(&mut attrs);
+            self.s.reject_alignas_attrs(&mut attrs);
             let if_exists = leading_if_exists || self.has_using_if_exists(&attrs);
             self.s.check_using_declarator_access(qual, name, nl);
             let d = if typename {
@@ -2691,18 +2717,20 @@ impl Parser<'_, '_> {
     /// instantiation's `template`.
     fn parse_tag_key_attrs(&mut self, keyword: TagKeyword, inst_head: bool) -> Vec<AttrId> {
         let mut attrs = Vec::new();
-        self.parse_attributes(&mut attrs);
+        self.parse_tag_attributes(&mut attrs);
         // clang `ParseClassSpecifier` (`ProhibitCXX11Attributes` of an
         // explicit instantiation; WP-2541): each standard attribute
         // after the class-key is "an attribute list cannot appear here",
         // at its name, and dropped (`template struct [[deprecated]]
-        // C<int>;`).
+        // C<int>;`, `template struct alignas(8) C<int>;`).
         if inst_head && keyword != TagKeyword::Enum {
             attrs.retain(|&a| {
                 let n = *self.s.ast.attrs.get(a);
                 // An annotation is the explicit instantiation's own
                 // ([dcl.attr.annotation]/3, P3394).
-                if n.syntax != AttrSyntax::Cxx11 || n.kind == AttrKind::ANNOTATION {
+                if !matches!(n.syntax, AttrSyntax::Cxx11 | AttrSyntax::Keyword)
+                    || n.kind == AttrKind::ANNOTATION
+                {
                     return true;
                 }
                 self.prohibit_attrs_at(Some(n.loc));
@@ -2713,7 +2741,7 @@ impl Parser<'_, '_> {
             let loc = self.loc();
             self.bump();
             attrs.push(self.s.act_on_class_nullable(loc));
-            self.parse_attributes(&mut attrs);
+            self.parse_tag_attributes(&mut attrs);
         }
         attrs
     }
@@ -3902,11 +3930,11 @@ impl Parser<'_, '_> {
                 nulls.push(NullSpec { kind, loc });
             } else if self.at_attr() {
                 // [dcl.ref]/1: these appertain to the reference type, and
-                // an annotation never appertains to a type
-                // ([dcl.attr.annotation]/1).
+                // non-type C++11/keyword attributes (such as `alignas`) or
+                // annotations ([dcl.attr.annotation]/1) cannot apply to types.
                 let mut attrs = Vec::new();
                 self.parse_attributes(&mut attrs);
-                self.s.reject_annotations_in(&attrs, None);
+                self.s.act_on_type_position_attrs(&mut attrs, true);
                 // A GNU declaration or function type attribute is kept
                 // for the declarator, as after a `*`
                 // ([`Parser::skip_type_position_attrs`]; clang

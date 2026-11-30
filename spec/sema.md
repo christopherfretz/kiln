@@ -4450,23 +4450,50 @@ instantiation unless stated.
     codegen through `var_align` (spec/codegen.md §3). Tests:
     `tests/conformance/dcl.align/{variable,member}-alignas.cpp`,
     `tests/codegen/alignas_variable.cpp`.
-  - `alignas` subjects ([dcl.align]/1, `check_alignas_subject`):
+  - `alignas` subjects ([dcl.align]/1, `check_alignas_subject`, WP-3831):
     allowed on a variable, a non-bit-field data member and a class. On
     a function parameter, a `register` variable, a `catch` variable, a
-    bit-field or an enumeration it is `'alignas' attribute cannot be
-    applied to {a function parameter|...}`; on any other declaration
-    `'alignas' attribute only applies to variables, data members and
-    tag types`; in an attribute-declaration (`alignas(8);`) it
-    appertains to nothing. The specifier is dropped. Written where only
-    type attributes may appear (`char alignas(8) c;`) it is `'alignas'
-    attribute cannot be applied to types` (the type-position rule
-    below).
+    bit-field (named or unnamed) or an enumeration it is `'alignas'
+    attribute cannot be applied to {a function parameter|...}` (or
+    `'_Alignas'` when written with the C11 `_Alignas` keyword); on any
+    other declaration — including namespaces (named, inline, unnamed,
+    reopened, and nested), labels (`alignas(8) L: ;`), concepts
+    (`concept C alignas(8) = true;`), functions, typedefs,
+    alias-declarations, enumerators, and using-directives/declarations
+    (leading or trailing) — `'alignas' attribute only applies to
+    variables, data members and tag types` (for `_Alignas`,
+    `'_Alignas' attribute only applies to variables and fields`); in an
+    attribute-declaration (`alignas(8);`) it appertains to nothing.
+    Nested namespace definitions with attributes additionally report
+    `attributes cannot be specified on a nested namespace definition`
+    and namespace aliases with attributes report `attributes cannot be
+    specified on namespace alias` (`[namespace.def]/1`,
+    `[namespace.alias]/1`). The specifier is dropped so invalid
+    positions inside templates are diagnosed once at template
+    definition time and not duplicated on instantiation. Written where
+    only type attributes may appear (`char alignas(8) c;`,
+    `int & alignas(8) r = x;`, `int && alignas(8) r = 1;`) it is
+    `'alignas' attribute cannot be applied to types` (the type-position
+    rule below). Explicit class instantiations prohibit `alignas` after
+    the class-key (`an attribute list cannot appear here`), and
+    `export module alignas(8) M;` rejects `alignas` before a module-name
+    with `an attribute list cannot appear here`. In C, `_Alignas` and
+    C23 `alignas` are declaration specifiers, not tag-key attributes
+    after `struct`/`union`/`enum`.
     A leading `alignas` follows the same placement rules as any C++11
     attribute (spec/parse.md, attribute placement): `an attribute list
     cannot appear here` before a namespace-definition, static_assert,
     alias-declaration and the rest, in every scope; before a
     using-directive or using-declaration it is subject-checked like any
     other attribute. Tests: `tests/conformance/dcl.align/alignas-*.cpp`,
+    `tests/conformance/dcl.align/alignas-invalid-positions-diag.cpp`,
+    `tests/conformance/dcl.align/alignas-valid-positions-run.cpp`,
+    `tests/conformance/dcl.align/alignas-namespace-after-name-diag.cpp`,
+    `tests/conformance/dcl.align/alignas-namespace-after-name-19-diag.cpp`,
+    `tests/conformance/module.unit/module-decl-alignas-diag.cpp`,
+    `tests/c/decl/alignas-invalid-positions-c11.c`,
+    `tests/c/decl/alignas-invalid-positions-c23.c`,
+    `tests/c/decl/alignas-tag-keyword-c.c`,
     `tests/conformance/dcl.attr.grammar/leading-attribute-placement*.cpp`.
   - Leading attributes on declarations without declarators
     ([dcl.pre]/5, [dcl.attr.grammar]/5; WP-324):
@@ -4727,7 +4754,9 @@ instantiation unless stated.
       are accepted on all of these (a deprecated alias warns at its
       uses).
     Not yet: parameters (`act_on_param_declarator` only checks
-    `alignas`) and namespace-definitions are not run through the table.
+    `alignas`) and namespace-definitions (`act_on_namespace_attrs`
+    checks `alignas` plus visibility/deprecated/abi_tag/etc.) are not
+    run through the general subject table.
     Test: `tests/conformance/dcl.attr.grammar/attribute-subjects.cpp`.
   - **`pass_object_size(t)`** / **`pass_dynamic_object_size(t)`** and
     **`overloadable`** (clang extensions; WP-803, `decl.rs`
