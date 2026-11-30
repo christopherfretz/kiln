@@ -5634,7 +5634,18 @@ impl Sema<'_, '_> {
             friend && d.qualifier.is_some() && !method && self.in_templated_class(Some(lexical));
         let deferred_friend =
             templated_friend && (self.templ.cur.is_some() || self.ast.types.is_dependent(ty)) && {
-                let found = self.prev_candidates_dn(dname, d.qualifier);
+                let mut found = self.prev_candidates_dn(dname, d.qualifier);
+                // Redeclaration lookup in a namespace also sees hidden friends
+                // declared by earlier classes ([namespace.memdef]/3; WP-3806).
+                if let Some(q) = d.qualifier
+                    && matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
+                {
+                    for (x, _) in self.redecl_candidates(q, dname, &new_fn) {
+                        if !self.is_dependent_friend_fn(x) && !found.contains(&x) {
+                            found.push(x);
+                        }
+                    }
+                }
                 !found.is_empty()
                     && found.iter().all(|&x| {
                         let k = self.kind_of(self.ast.strip_shadow(x));
@@ -5675,6 +5686,7 @@ impl Sema<'_, '_> {
         };
         let bad_local_friend = local_friend == LocalFriend::Invalid;
         invalid_redecl |= bad_local_friend;
+        let mut befriended_using = false;
         // An invalid declaration (an illegal storage class, an invalid
         // parameter) redeclares nothing either: clang checks it against no
         // previous declaration (`ActOnFunctionDeclarator`).
@@ -5693,9 +5705,38 @@ impl Sema<'_, '_> {
             Some(p)
         } else if friend && d.qualifier.is_none() && self.in_templated_class(Some(lexical)) {
             // A friend of a templated class redeclares nothing until
-            // instantiated (see `is_dependent_friend_fn`); a non-dependent
-            // one is checked against the using-declarators now (clang).
-            if new_fn.head.is_none() && !self.ast.types.is_dependent(ty) {
+            // instantiated (see `is_dependent_friend_fn`), but a kind conflict
+            // against a non-function, non-tag entity (e.g. a class template,
+            // variable, typedef, or namespace) in the enclosing namespace is
+            // diagnosed at definition time ([temp.pre]/7; WP-3806).
+            if let Some(other) = self
+                .ast
+                .lookup_local(ctx, dname)
+                .iter_with_inline()
+                .filter(|&(x, via_inline)| {
+                    !via_inline
+                        && self.ast.decls.get(x).misc().friend() != FriendKind::Undeclared
+                        && !self.ast.decls.get(x).has(DeclFlags::INVALID)
+                        && self.kind_of(x) != DeclKind::UsingShadow
+                })
+                .map(|(x, _)| x)
+                .find(|&x| {
+                    let k = self.kind_of(x);
+                    !is_tag_kind(k)
+                        && k.payload() != kiln_ast::decl::PayloadClass::Function
+                        && k != DeclKind::FunctionTemplate
+                })
+            {
+                let msg = self
+                    .diag(DiagId::sema_redefinition_different_kind, d.name_loc())
+                    .arg(fname.clone());
+                let msg = self.note_prev(msg, other, true);
+                self.emit(msg);
+                invalid_redecl = true;
+            }
+            // A non-dependent one is also checked against the namespace's
+            // using-declarators now (clang).
+            if !invalid_redecl && new_fn.head.is_none() && !self.ast.types.is_dependent(ty) {
                 let shadows: Vec<DeclId> = self
                     .ast
                     .lookup_local(ctx, dname)
@@ -5749,6 +5790,53 @@ impl Sema<'_, '_> {
             if prev.is_none() {
                 invalid_redecl |=
                     self.friend_befriends_using_target(&shadows, new_fn, d.name_loc());
+            }
+            prev
+        } else if friend
+            && !method
+            && let Some(q) = d.qualifier
+            && matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
+        {
+            // [namespace.udecl]/10, [dcl.meaning.general]/2: a qualified friend
+            // in a namespace searches direct/inline-namespace declarations and
+            // hidden friends, never namespaces nominated by using-directives,
+            // and cannot befriend the target of a using-declaration (WP-3806).
+            let raw = self.lookup_in_dn(q, dname, LookupKind::Ordinary).found;
+            let mut shadows: Vec<DeclId> = Vec::new();
+            let mut direct: Vec<DeclId> = Vec::new();
+            for x in raw {
+                if self.kind_of(x) == DeclKind::UsingShadow {
+                    shadows.push(x);
+                } else {
+                    direct.push(x);
+                }
+            }
+            let visible = direct.clone();
+            direct.retain(|&x| !self.is_dependent_friend_fn(x) || self.ast.first(x) != x);
+            direct.retain(|&x| {
+                self.clang_compat >= 22
+                    || !self.missing_typename_fns.contains(&x)
+                        && !self
+                            .pattern_of(x)
+                            .is_some_and(|p| self.missing_typename_fns.contains(&p))
+            });
+            let mut prev = self.pick_prev_function_first(&direct, new_fn);
+            if prev.is_none() {
+                let mut hidden: Vec<DeclId> = self
+                    .redecl_candidates(q, dname, &new_fn)
+                    .into_iter()
+                    .filter(|&(x, _)| {
+                        self.kind_of(x) != DeclKind::UsingShadow && !self.is_dependent_friend_fn(x)
+                    })
+                    .map(|(x, _)| x)
+                    .collect();
+                hidden.retain(|x| !visible.contains(x));
+                prev = self.pick_prev_function_first(&hidden, new_fn);
+            }
+            if prev.is_none() && self.friend_befriends_using_target(&shadows, new_fn, d.name_loc())
+            {
+                invalid_redecl = true;
+                befriended_using = true;
             }
             prev
         } else if method {
@@ -5964,6 +6052,7 @@ impl Sema<'_, '_> {
         } else if friend
             && d.qualifier.is_some()
             && !quiet_friend
+            && !befriended_using
             && (prev.is_none() || method && !matches_member)
         {
             let msg = self
@@ -8157,7 +8246,7 @@ impl Sema<'_, '_> {
     fn diagnose_no_member_var(&mut self, ctx: DeclId, d: &Declarator, name: Symbol) -> bool {
         let no_member = d.qualifier.is_some()
             && matches!(self.kind_of(ctx), DeclKind::Namespace | DeclKind::TranslationUnit)
-            && self.lookup_qualified(ctx, name, LookupKind::Ordinary).decls.is_empty();
+            && self.lookup_in(ctx, name, LookupKind::Ordinary).decls.is_empty();
         if no_member {
             let msg = self
                 .diag(DiagId::sema_no_member, d.name_loc())
@@ -9920,7 +10009,11 @@ impl Sema<'_, '_> {
                 DeclKind::TranslationUnit | DeclKind::Namespace => return false,
                 _ => {}
             }
-            cur = self.ast.decls.lexical_ctx(c);
+            cur = if self.ast.decls.get(c).misc().friend() == FriendKind::None {
+                self.ast.decls.get(c).ctx()
+            } else {
+                self.ast.decls.lexical_ctx(c)
+            };
         }
         false
     }
@@ -11643,14 +11736,31 @@ impl Sema<'_, '_> {
     ) -> Option<DeclId> {
         // [dcl.meaning]/1, [namespace.memdef]: a qualified friend in a
         // namespace searches that namespace and its inline namespace set,
-        // never namespaces nominated by using-directives.
+        // never namespaces nominated by using-directives; a class qualifier
+        // searches only that class itself, never base classes (WP-3806).
         let found = if matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
             self.lookup_in(q, n, LookupKind::All).decls
+        } else if self.kind_of(q) == DeclKind::CXXRecord {
+            let def = self.ast.definition(q).unwrap_or(q);
+            self.lookup_in(def, n, LookupKind::All).decls
         } else {
             self.lookup_qualified(q, n, LookupKind::All).decls
         };
         let t = found.iter().copied().find(|&d| self.kind_of(d) == DeclKind::ClassTemplate);
-        if t.is_none() && found.is_empty() && self.kind_of(q) != DeclKind::Namespace {
+        if t.is_none()
+            && found.is_empty()
+            && !matches!(
+                self.kind_of(q),
+                DeclKind::Namespace | DeclKind::TranslationUnit | DeclKind::CXXRecord
+            )
+        {
+            return None;
+        }
+        if t.is_none()
+            && found.is_empty()
+            && self.kind_of(q) == DeclKind::CXXRecord
+            && self.is_dependent_ctx(q)
+        {
             return None;
         }
         // The friend's own template head declares nothing; its equivalence
