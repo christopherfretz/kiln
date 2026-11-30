@@ -407,7 +407,7 @@ impl<'s, 'a, 'b> Pp<'s, 'a, 'b> {
                 self.cv(t.quals_bits());
                 self.ws(builtin_name(b));
             }
-            TypeView::BitInt { signed, width } => {
+            TypeView::BitInt { signed, width, .. } => {
                 self.cv(t.quals_bits());
                 if !signed {
                     self.ws("unsigned");

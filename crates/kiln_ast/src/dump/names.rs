@@ -1173,7 +1173,7 @@ impl<'a> AstNames<'a> {
                 20..=26 => self.float_kind(b).map_or(Shape::Unknown, Shape::Float),
                 _ => Shape::Unknown,
             },
-            TypeView::BitInt { signed, width } => {
+            TypeView::BitInt { signed, width, .. } => {
                 Shape::Int { width, signed, style: IntStyle::Cast }
             }
             TypeView::Pointer(p) => Shape::Pointer { pointee: Some(p), reference: false },

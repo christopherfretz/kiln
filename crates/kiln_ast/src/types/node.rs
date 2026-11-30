@@ -67,7 +67,6 @@ pub(crate) fn shape(kind: TypeKind) -> Shape {
     match kind {
         K::Invalid
         | K::Builtin
-        | K::BitInt
         | K::DependentBitInt
         | K::Pointer
         | K::LValueRef
@@ -83,10 +82,10 @@ pub(crate) fn shape(kind: TypeKind) -> Shape {
         | K::TemplateTypeParm
         | K::CanonTemplateTypeParm
         | K::DependentDecltype => Shape::Inline,
-        K::MemberPointer
+        K::BitInt
+        | K::MemberPointer
         | K::VariableArray
         | K::DependentSizedArray
-        | K::Vector
         | K::DependentVector
         | K::ExtQual
         | K::DependentAddrSpace
@@ -103,7 +102,8 @@ pub(crate) fn shape(kind: TypeKind) -> Shape {
         | K::DeducedTemplateSpecialization
         | K::Attributed
         | K::Splice => Shape::Pair,
-        K::SubstTemplateTypeParm
+        K::Vector
+        | K::SubstTemplateTypeParm
         | K::SubstTemplateTypeParmPack
         | K::TemplateSpecialization
         | K::DependentTemplateSpecialization

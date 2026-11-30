@@ -152,6 +152,11 @@ impl Writer<'_, '_, '_> {
                 {
                     return Err("a qualified or template-id friend with decl-specifiers");
                 }
+                if ast.decls.get(t).misc().friend() == FriendKind::None
+                    || ast.decls.lexical_ctx(t) != Some(class)
+                {
+                    return Err("a friend targeting a declaration outside the class");
+                }
                 let target = self.recs.get(&t).copied().ok_or("a friend outside the image")?;
                 let spec_locs = if specs != 0 {
                     let locs = ast.decls.friend_spec_locs(d).unwrap_or(FriendDeclSpecLocs::NONE);

@@ -945,6 +945,9 @@ impl Sema<'_, '_> {
             };
             let Some((i, info)) = self.ast.spec_info(v).map(|(i, s)| (i, *s)) else { return };
             self.builder().push_explicit_inst_qualifier(v, inst_loc, d.qualifier_nns);
+            if self.ast.types.has_written_exprs(declared.0) {
+                self.builder().push_explicit_inst_type(v, inst_loc, declared.0);
+            }
             let w = self.ast.types.arg_list(&sid.args);
             self.record_extra_spec_written_args(v, sid.loc, w);
             self.note_explicit_inst_named(v);
@@ -1006,6 +1009,9 @@ impl Sema<'_, '_> {
         };
         let m = self.note_explicit_inst_named(m);
         self.builder().push_explicit_inst_qualifier(m, inst_loc, d.qualifier_nns);
+        if self.ast.types.has_written_exprs(declared.0) {
+            self.builder().push_explicit_inst_type(m, inst_loc, declared.0);
+        }
         self.note_written_inst_target(name_loc, m);
         self.explicit_inst_attrs(m, attrs);
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);

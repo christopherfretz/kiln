@@ -829,7 +829,7 @@ impl Sema<'_, '_> {
                 crate::target::size_align(&self.ast, elem, self.abi()).map_or(8, |s| s.0 * 8);
             (elem, want / u32::try_from(ebits).unwrap_or(8), VectorKind::SveFixedData)
         };
-        let v = self.ast.types.vector(elem, count, kind);
+        let v = self.ast.types.vector_written(elem, count, kind, Some(bits));
         self.ast.types.qualify(v, kiln_ast::types::Quals::from_bits(ty.quals_bits()))
     }
 }

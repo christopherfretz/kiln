@@ -1576,7 +1576,7 @@ impl Printer<'_> {
                 self.push(name);
                 self.space_before_ph();
             }
-            TypeView::BitInt { signed, width } => {
+            TypeView::BitInt { signed, width, .. } => {
                 if !signed {
                     self.push("unsigned ");
                 }
@@ -1703,7 +1703,7 @@ impl Printer<'_> {
                 self.push(")");
                 self.space_before_ph();
             }
-            TypeView::Vector { elem, count, kind } => {
+            TypeView::Vector { elem, count, kind, .. } => {
                 match kind {
                     VectorKind::Generic => {
                         self.push("__attribute__((__vector_size__(");
@@ -2022,7 +2022,7 @@ impl Printer<'_> {
             }
             TypeView::Decayed { adjusted, .. } => self.after(adjusted),
             TypeView::Complex(e) => self.after(e),
-            TypeView::Vector { elem, count, kind } => {
+            TypeView::Vector { elem, count, kind, .. } => {
                 self.after(elem);
                 if kind == VectorKind::Ext {
                     self.push(" __attribute__((ext_vector_type(");

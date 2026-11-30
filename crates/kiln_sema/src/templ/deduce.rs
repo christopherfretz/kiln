@@ -1556,7 +1556,7 @@ impl Sema<'_, '_> {
             // check deduces the arguments against themselves).
             TypeView::DependentBitInt { signed, width } => {
                 let w = match av {
-                    TypeView::BitInt { signed: s, width: n } if s == signed => Ok(u64::from(n)),
+                    TypeView::BitInt { signed: s, width: n, .. } if s == signed => Ok(u64::from(n)),
                     TypeView::DependentBitInt { signed: s, width: aw } if s == signed => Err(aw),
                     _ => return mismatch(d),
                 };
@@ -1617,8 +1617,8 @@ impl Sema<'_, '_> {
                 let TypeView::Complex(ae) = av else { return mismatch(d) };
                 self.deduce_ty(pe, ae, TdfFlags::NONE, d, next)
             }
-            TypeView::Vector { elem: pe, count: pc, kind: pk } => {
-                let TypeView::Vector { elem: ae, count: ac, kind: ak } = av else {
+            TypeView::Vector { elem: pe, count: pc, kind: pk, .. } => {
+                let TypeView::Vector { elem: ae, count: ac, kind: ak, .. } = av else {
                     return mismatch(d);
                 };
                 if pc != ac || pk != ak {
@@ -1628,7 +1628,7 @@ impl Sema<'_, '_> {
             }
             TypeView::DependentVector { elem: pe, size, kind: pk } => {
                 let (ae, asize) = match av {
-                    TypeView::Vector { elem, count, kind } if kind == pk => {
+                    TypeView::Vector { elem, count, kind, .. } if kind == pk => {
                         (elem, Some(Ok(u64::from(count))))
                     }
                     TypeView::DependentVector { elem, size, kind } if kind == pk => {

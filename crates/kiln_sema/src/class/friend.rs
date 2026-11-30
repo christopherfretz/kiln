@@ -758,6 +758,9 @@ impl Sema<'_, '_> {
                     self.check_friend_constexpr_redecl(target, cx, at);
                 }
                 let fd = self.builder().friend(record, at, FriendTarget::Decl(target));
+                if self.ast.types.has_written_exprs(ty) {
+                    self.builder().set_written_decl_type(fd, ty);
+                }
                 let first = self.ast.first(target);
                 self.push_friend(first);
                 return Some(fd);
@@ -869,6 +872,9 @@ impl Sema<'_, '_> {
             return self.builder().friend(record, at, FriendTarget::Type { ty, owned_tag: None });
         };
         let fd = self.builder().friend(record, at, FriendTarget::Decl(t));
+        if self.ast.types.has_written_exprs(ty) {
+            self.builder().set_written_decl_type(fd, ty);
+        }
         let first = self.ast.first(t);
         self.push_friend(first);
         fd
@@ -1350,6 +1356,9 @@ impl Sema<'_, '_> {
             self.check_friend_access_noted(m.spec, loc, Some(loc));
         }
         let fd = self.befriend_spec(record, m.spec, loc);
+        if self.ast.types.has_written_exprs(ty) {
+            self.builder().set_written_decl_type(fd, ty);
+        }
         let (mut row, spec_locs) = self.friend_form_of(FriendFormKind::Specialization, ds, d, name);
         row.found = self.ast.lists.push(&templates);
         self.record_friend_form(fd, row, spec_locs);
@@ -1404,7 +1413,11 @@ impl Sema<'_, '_> {
         {
             self.check_friend_constexpr_redecl(m.spec, row.specs.constexpr_kind(), loc);
         }
-        Some(self.befriend_spec(record, m.spec, loc))
+        let fd = self.befriend_spec(record, m.spec, loc);
+        if self.ast.types.has_written_exprs(ty) {
+            self.builder().set_written_decl_type(fd, ty);
+        }
+        Some(fd)
     }
 
     /// `friend void A::f(int);` where `A::f` declares no non-template
@@ -1460,6 +1473,9 @@ impl Sema<'_, '_> {
         }
         self.templ.cur = None;
         let fd = self.befriend_spec(record, spec, loc);
+        if self.ast.types.has_written_exprs(ty) {
+            self.builder().set_written_decl_type(fd, ty);
+        }
         let (row, spec_locs) = self.friend_form_of(FriendFormKind::Function, ds, d, name);
         self.record_friend_form(fd, row, spec_locs);
         Some(fd)
