@@ -6686,6 +6686,49 @@ impl Cg<'_> {
         self.f.cl.pending_guard = self.destroy_cleanup(a, q).map(|c| (a.v, c));
     }
 
+    /// CWG 3135: when holding variable `d` is a potentially-constant object of
+    /// `const` non-volatile integral or enumeration type (represented as a
+    /// reference to its lifetime-extended temporary `t`) whose initializer was
+    /// constant-evaluated into `t`'s `LetData.value`, materializes that constant
+    /// into a fresh automatic slot instead of re-evaluating `get<I>` at runtime
+    /// in ambient mode (WP-3795).
+    fn emit_const_holding_object(&mut self, d: DeclId, init: ExprId) -> R<Option<V>> {
+        let ast = self.ast;
+        let mut e = init;
+        loop {
+            match ast.exprs.get(e).kind() {
+                ExprKind::ExprWithCleanups | ExprKind::ConstantExpr => e = ast.exprs.operand(e),
+                ExprKind::MaterializeTemporaryExpr => break,
+                _ => return Ok(None),
+            }
+        }
+        let Some(t) = ast.exprs.lifetime_extended_temporary(e) else { return Ok(None) };
+        if ast.holding_object(t).map(|x| ast.first(x)) != Some(ast.first(d)) {
+            return Ok(None);
+        }
+        let Some(tq) = ast.decls.get(t).ty() else { return Ok(None) };
+        let quals = ast.types.effective_quals(tq);
+        let is_const_int = quals.is_const()
+            && !quals.is_volatile()
+            && (ast.types.is_integral(tq) || ast.types.as_enum(tq).is_some());
+        if !is_const_int {
+            return Ok(None);
+        }
+        let Some(cv) = ast.decls.lifetime_extended(t).and_then(|l| l.value) else {
+            return Ok(None);
+        };
+        if kiln_oven::automatic_referent(ast, cv).is_some() {
+            return Ok(None);
+        }
+        let Ok(k) = self.const_value(cv, tq, Some(init), true) else { return Ok(None) };
+        let ty = self.mty(tq);
+        let align = self.ir_layout(ty).1;
+        let tmp = self.f.fir.alloca(ty, align);
+        let st = self.store(V::C(k), tmp, align, false);
+        self.tbaa_mark(st, tq, Tb::Type);
+        Ok(Some(tmp))
+    }
+
     /// clang `EmitAutoVarInit` for variable `d` of type `q` at `addr`.
     pub(crate) fn emit_var_init(
         &mut self,
@@ -6707,6 +6750,8 @@ impl Cg<'_> {
             };
             let p = if let Some(k) = k {
                 V::C(k)
+            } else if let Some(tmp) = self.emit_const_holding_object(d, init)? {
+                tmp
             } else {
                 self.auto_init_prefill(d, q, addr, init);
                 self.emit_ref_binding(init)?

@@ -184,9 +184,11 @@ ops! {
     // 1 when the enclosing function is `std::is_constant_evaluated`
     // (the `-Wconstant-evaluated` warning names that call instead).
     // aux = 2: `__kiln_plainly_constant_evaluated()` (the run's plain
-    // bit); aux = 4: saves the plain bit to [dst] and clears it; aux = 8:
-    // restores it from [dst] (around a constexpr local's initializer);
-    // aux = 16: the context alone, never diagnosed (`if consteval`).
+    // bit); aux = 4: saves `plain`, `nested_frame`, `const_context` and
+    // the injection window to [dst], clears `plain` and sets
+    // `const_context` true; aux = 8: restores them from [dst] (around a
+    // re-run constexpr local's initializer); aux = 16: the context alone,
+    // never diagnosed (`if consteval`).
     // aux = 32: marks the run impure after `^^x` of an automatic
     // variable ([dst] is untouched).
     IsConstEval = 1,
@@ -719,6 +721,19 @@ pub(crate) mod bi {
     /// pre-evaluated constant or dialect-accepted operation (WP-3772). No
     /// effect on unchecked folds or diagnostics; returns 0.
     pub const NOTE_REJECTED: u32 = 49;
+    /// A block-scope potentially-constant variable (`const` non-volatile
+    /// integral/enumeration, reference, or CWG 3135 holding object of `const`
+    /// non-volatile integral/enumeration type, WP-3795) in a non-manifest
+    /// evaluation: operands `[ok, val, 0, 0, global, ty]`, sub 0 = scalar,
+    /// sub 1 = reference, sub 2 = CWG 3135 holding object (`ty` is the
+    /// object's scalar type). Immediately yields 0 when `const_context` is
+    /// already true; otherwise reuses cached `globals[global].state` (or
+    /// runs strict `resolve_global(global)` once when `Unresolved`, charging
+    /// its work against the enclosing budget and failing with `NotConstant`
+    /// if a `MAX_NESTING` cutoff occurred), writes the value to `[val]` and
+    /// yields 1 if constant-initialized, else 0 (fall back to ambient
+    /// initialization).
+    pub const CONST_LOCAL: u32 = 50;
 
     /// sub of `MEMCMP`/`MEMCHR`: the `w` form (elements compared as
     /// `wchar_t`, no narrow-character restriction).

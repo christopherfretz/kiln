@@ -1784,6 +1784,53 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Deduction from an lvalue qualified with an address space (`__attribute__((address_space(N)))` or OpenCL spaces) now drops the top-level address space along with cv-qualifiers across `auto`, `new auto`, template argument deduction from a call, generic lambdas, abbreviated function templates, range-for, init-captures, CTAD, conversion operator templates, and dependent `address_space(N)` after substitution, while keeping `_Atomic`, pointee spaces under `auto *` / `T *`, reference and forwarding-reference spaces (`auto &`, `const auto &`, `auto &&`, `T &`, `const T &`, `T &&`), `decltype(auto)`, and structured-binding member spaces (`deduce.rs`, `templ/auto.rs`, `templ/deduce_call.rs`, `new_delete.rs`, `struct_bind.rs`; `spec/sema.md`, requested by a tooling client).
 
+### Fixed (WP-3795)
+
+- Non-manifest Oven evaluations (`Oven::try_fold`, `Oven::fold_rvalue`) now
+  preserve manifestly constant-evaluated semantics inside every manifest
+  context they reach and restore the ambient flag on exit (`spec/oven.md`
+  "Manifestly constant-evaluated context", `docs/design/expr-eval.md` package
+  A, requested by a tooling client):
+  - `Op::IsConstEval` aux 4/8 around re-run block-scope `constexpr` locals
+    (references, C++26 structured bindings, classes with `mutable` members or
+    virtual table pointers, member pointers, vectors, complex numbers, wide
+    integers, and local/temporary/label pointers) now saves `RunState::const_context`
+    in bit 33 of its saved register, sets it true for the initializer, and
+    restores it on exit, so e.g. `constexpr M m{0, std::is_constant_evaluated()};`
+    with a `mutable` member yields `true` (and allows dynamic-FP-environment
+    operations) even under `try_fold`.
+  - Block-scope potentially-constant locals (`const` non-volatile integral or
+    enumeration variables, references including structured-binding
+    decompositions and tuple-like holding references, and CWG 3135 tuple-like
+    holding objects of `const` non-volatile integral or enumeration type
+    `T_i`, `[expr.const]/4`, `[expr.const.init]/4`, e.g. the
+    `[meta.const.eval]` `const int n` / `int m` pair) materialize a recorded
+    value when present and otherwise reuse cached `globals[g].state` or try
+    strict (non-lax) standalone constant initialization once on `Unresolved`
+    (`bi::CONST_LOCAL` via `resolve_global` with `(run.lax, mem.lax) = (false,
+    false)` and `eval_var_init` using `lax_read`, manifest true, charging the
+    trial's work to the enclosing budget; sub-mode 2 initializes fresh
+    automatic holding objects for CWG 3135 paired with codegen's
+    `emit_const_holding_object`; resource-limit failures stay uncached and
+    propagate, while `MAX_NESTING` cutoffs keep a per-evaluation provisional
+    entry in `nesting_provisional` for O(1) sibling reuse and return
+    `NotConstant` from `bi::CONST_LOCAL`; failing non-limit trials still run
+    `refold_var_init` so `LAX_READ` caching is order-independent) during
+    non-manifest evaluations when their initializer can observe
+    `const_context`, falling back to ambient-mode initialization when already
+    manifest or when constant initialization fails (e.g. parameter-dependent
+    or non-static/local-temporary reference); plain initializers emit no extra
+    instructions and manifest `bench/oven` counters are unchanged.
+  - Added full session-free §8.3 mode-conformance unit tests
+    (`crates/kiln_driver/tests/oven_eval_mode.rs`) and runtime corpus tests
+    (`tests/conformance/meta.const.eval/eval-mode-shapes-run.cpp`,
+    `eval-mode-structured-binding-run.cpp`,
+    `eval-mode-decomp-const-local-run.cpp`,
+    `eval-mode-decomp-cwg3135-run.cpp`,
+    `eval-mode-refold-order-before-run.cpp`,
+    `eval-mode-refold-order-after-run.cpp`). No PCH or BMI format version
+    change.
+
 ### Fixed (WP-3799)
 
 - Qualified function and friend declarations naming a namespace with inline namespaces now bind to the first corresponding declaration in first-declaration order (`pick_prev_function_first`, semantic context set to the matched inline namespace, `friend_fn_candidate` updated; `spec/sema.md`, requested by a tooling client).
@@ -1792,6 +1839,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Dependent `co_await` and `co_yield` expressions with non-overloadable
+  operands (`int`, `T*`, braced-init-list) now record their definition-context
+  unqualified lookup set for `operator co_await` in `templates.oper_lookups`
+  (`Sema::note_dependent_oper`, `[temp.dep.candidate]/1`, `spec/sema.md`,
+  WP-3805, found in review). Previously, `note_dependent_oper` returned early
+  when no written operand could instantiate to a class or enumeration type,
+  leaving `ord = None` at instantiation so `operator_coawait_with_ord` fell
+  back to point-of-instantiation lookup on the class awaitable returned by
+  `await_transform` or `yield_value` and silently selected a late global
+  `operator co_await`. Instantiation now uses only the definition-context set
+  plus ADL and diagnoses late non-ADL `operator co_await` declarations via
+  `two_phase_operator` identically to `clang++-19`/`clang++-22`. Also unified
+  `Sema::note_written_coawait` onto `note_written_oper_found` so dependent
+  `co_await` entries record template-definition `using namespace` directives
+  via `note_pattern_udir` (`SpecRef::udir`) and agree with
+  `dependent_oper_candidates` in both directions. No PCH (`FORMAT_VERSION` 205)
+  or BMI (`IMAGE_VERSION` 113) format version change.
 - Attached written expressions across all eight previously-orphaned expression
   groups are now reachable from declaration, type, and expression walks
   (spec/ast.md §5.11, spec/types.md §8.4, spec/modules.md §11.11, WP-3784,
@@ -1856,6 +1920,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   via `note_pattern_udir` (`SpecRef::udir`) and agree with
   `dependent_oper_candidates` in both directions. No PCH (`FORMAT_VERSION` 205)
   or BMI (`IMAGE_VERSION` 113) format version change.
+
 - Per-specialization (`SpecRef`) operator rows in the written-reference table
   (`spec/ast.md` §18.13.7, WP-3789) now compute their ADL associated set
   (`adl_ns`, `adl_cls`, `adl_enum`) and `how` provenance on the unconverted
