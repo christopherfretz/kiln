@@ -1272,9 +1272,15 @@ family, and the `nonnull` attribute spellings.
    - arrays of references, functions, `void` or abstract types
    - functions returning arrays or functions
    - references to references, pointers to references
-   - array bounds: converted constant expressions of integral,
-     unscoped enumeration or `_Atomic` integral type, which must be
-     positive. A bound that is not a constant expression is a VLA (see
+   - array bounds: converted constant expressions of type `std::size_t`
+     ([dcl.array]/1, [expr.const]/12; WP-3803) from C++14, or contextual
+     implicit conversion to an integral or unscoped enumeration type in
+     C++11 (`Sema::convert_cce_integral` and `ContextualConv::IntegralConstant`
+     in `switch_conv.rs`, shared with later `new` array bounds, `_BitInt`
+     widths, `alignas`, bit-field widths, `case` labels, and enumerator
+     initializers), which must be non-negative (positive in C++). A bound
+     that is already integral, unscoped enumeration, or `_Atomic` integral
+     and is not a constant expression is a VLA (see
      below), except in a namespace- or class-scope declaration, where a bound that `OvenBridge::fold_rvalue_int`
      folds (lax mode: e.g. a `const _Atomic(int)` or `const` variable
      with a non-constant-expression initializer that is still a constant)
@@ -8786,10 +8792,16 @@ and aggregate element types.
   explicit conversion to type 'U'`, `array size expression has
   incomplete class type 'C'`, with `conversion to {integral|enumeration}
   type 'U' declared here` notes (WP-374; tests
-  `expr.new/array-bound-class-conversion{,-cxx11}.cpp`,
+  `expr.new/array-bound-class-conversion{,-cxx11,-run}.cpp`,
+  `expr.new/array-later-bound-class-conversion.cpp`,
+  `dcl.array/bound-class-conversion{,-cxx98,-cxx11}.cpp`,
+  `ast/dcl.array/bound-class-conversion-19.cpp`,
+  `expr.const/class-conversion-sites.cpp`,
   `expr.delete/class-operand-conversion-run.cpp`). A constant first bound that is
   negative, too large, or smaller than the number of initializers is an
-  error; later bounds are converted constant expressions. A `new T[]`
+  error; later bounds are converted constant expressions of type `size_t`
+  (`Sema::convert_cce_integral` in C++14+, `ContextualConv::IntegralConstant`
+  before C++14). A `new T[]`
   takes its bound from the initializer. In a parenthesized type-id a
   non-constant bound is clang's warning `when type is in parentheses,
   array cannot have dynamic size` (see the gaps below).
