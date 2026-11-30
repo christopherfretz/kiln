@@ -39,12 +39,8 @@ fn parse(src: &str) -> Unit {
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
     let target = Target::for_arch(Arch::X86_64);
     let ast = parse_file(&sm, &i, file, &engine, target, &ParseOptions::default());
-    let errors: Vec<String> = sink
-        .take()
-        .iter()
-        .filter(|d| d.level == Level::Error)
-        .map(|d| d.message.clone())
-        .collect();
+    let errors: Vec<String> =
+        sink.take().iter().filter(|d| d.level == Level::Error).map(|d| d.message.clone()).collect();
     assert!(errors.is_empty(), "unexpected errors: {errors:?}");
     drop(engine);
     Unit { ast, i, sm }

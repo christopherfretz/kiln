@@ -253,14 +253,12 @@ pub fn lookup_in_namespace(
             entities.push(e);
             let path = path.get_or_insert_with(|| chain(&parents, n, m)).clone();
             let head = path[0];
-            let directive = match first_dir.iter().find(|(h, _)| *h == head) {
-                Some(&(_, d)) => d,
-                None => {
-                    let d = directive_decl(ast, n, head);
-                    first_dir.push((head, d));
-                    d
-                }
-            };
+            let known = first_dir.iter().find(|(h, _)| *h == head).map(|&(_, d)| d);
+            let directive = known.unwrap_or_else(|| {
+                let d = directive_decl(ast, n, head);
+                first_dir.push((head, d));
+                d
+            });
             out.found.push(NsFound { decl, how: NsHow::Directive { path, directive, held } });
         });
         hit
