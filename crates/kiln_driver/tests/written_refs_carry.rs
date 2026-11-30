@@ -1992,3 +1992,155 @@ void imp_use(B b, n1::D1 d) {
         }
     }
 }
+
+/// spec/ast.md §18.9.2, §18.13.7 (WP-3794): `explicit(bool)` per-specialization
+/// rows and synthesized guide / explicit specialization semantics survive a PCH
+/// round-trip with identical dump output.
+#[test]
+fn explicit_bool_guides_and_specs_round_trip_through_pch() {
+    let dir = scratch("expl-bool-pch");
+    let hdr = "\
+namespace lib {
+  struct A {};
+  constexpr bool operator==(A, A) { return false; }
+}
+template <class T> struct K { template <class U> explicit(U{} == U{}) K(U); };
+template <class U> struct G { constexpr G(U) {} template <class V> constexpr G(V) {} };
+template <class U> explicit(U{} == U{}) G(U) -> G<U>;
+template <class T> using GA = G<T>;
+template <class T> struct H { constexpr explicit(T{} == T{}) H(T) {} };
+template <class T> struct HT { template <class U> constexpr explicit(U{} == U{}) HT(T, U) {} };
+struct S2 { template <class U> constexpr explicit(sizeof(U) > 0) S2(U) {} };
+template <> constexpr S2::S2(lib::A) {}
+";
+    let body = "\
+K<int> k(lib::A{});
+G g(lib::A{});
+GA ga = lib::A{};
+H h = lib::A{};
+HT ht = {1, lib::A{}};
+static_assert(!__is_convertible(lib::A, S2));
+";
+    std::fs::write(dir.join("h.h"), hdr).unwrap();
+    std::fs::write(dir.join("u.cpp"), body).unwrap();
+    let pch = kiln(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH dump parity");
+    for needle in [
+        "operator  '==' -> lib::operator==@h.h:3:18 spec=K<int>::K<lib::A>@h.h:5:71 how=adl",
+        "operator  '==' -> lib::operator==@h.h:3:18 spec=<deduction guide for G><lib::A>@h.h:7:41 how=adl",
+        "operator  '==' -> lib::operator==@h.h:3:18 spec=<deduction guide for GA><lib::A>@h.h:8:20 how=adl",
+        "operator  '==' -> lib::operator==@h.h:3:18 spec=<deduction guide for H><lib::A>@h.h:9:62 how=adl",
+        "operator  '==' -> lib::operator==@h.h:3:18 spec=H<lib::A>@h.h:9:27 how=adl",
+        "operator  '==' -> lib::operator==@h.h:3:18 spec=<deduction guide for HT><int, lib::A>@h.h:10:82 how=adl",
+        "operator  '==' -> lib::operator==@h.h:3:18 spec=HT<int>::HT<lib::A>@h.h:10:82 how=adl",
+    ] {
+        assert!(via_pch.stdout.contains(needle), "missing {needle:?} in:\n{}", via_pch.stdout);
+    }
+}
+
+/// spec/ast.md §18.9.2, §18.13.7 (WP-3794): `explicit(bool)` per-specialization
+/// rows and synthesized guide / explicit specialization semantics survive a
+/// C++20 module declaration image (`-fkiln-bmi-image`) round-trip.
+#[test]
+fn explicit_bool_guides_and_specs_round_trip_through_module_image() {
+    let dir = scratch("expl-bool-bmi");
+    let mod_src = "\
+export module expl_bool;
+export namespace lib {
+  struct A {};
+  constexpr bool operator==(A, A) { return false; }
+}
+export template <class T> struct K { template <class U> explicit(U{} == U{}) K(U); };
+export template <class U> struct G { constexpr G(U) {} template <class V> constexpr G(V) {} };
+export template <class U> explicit(U{} == U{}) G(U) -> G<U>;
+export template <class T> using GA = G<T>;
+export template <class T> struct H { constexpr explicit(T{} == T{}) H(T) {} };
+export template <class T> struct HT { template <class U> constexpr explicit(U{} == U{}) HT(T, U) {} };
+export struct S2 { template <class U> constexpr explicit(sizeof(U) > 0) S2(U) {} };
+";
+    let imp_src = "\
+import expl_bool;
+K<int> k(lib::A{});
+G g(lib::A{});
+GA ga = lib::A{};
+H h = lib::A{};
+HT ht = {1, lib::A{}};
+static_assert(!__is_convertible(lib::A, S2));
+";
+    std::fs::write(dir.join("expl_bool.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "expl_bool.cppm",
+            "-o",
+            "expl_bool.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let used = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=expl_bool=expl_bool.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(used.code, 0, "{}", used.stderr);
+    assert!(
+        used.stderr.contains("imported 'expl_bool' from its declaration image"),
+        "{}",
+        used.stderr
+    );
+    for needle in [
+        "operator  '==' -> lib::operator==@expl_bool.cppm:4:18 spec=K<int>::K<lib::A>@expl_bool.cppm:6:78 how=adl",
+        "operator  '==' -> lib::operator==@expl_bool.cppm:4:18 spec=<deduction guide for G><lib::A>@expl_bool.cppm:8:48 how=adl",
+        "operator  '==' -> lib::operator==@expl_bool.cppm:4:18 spec=<deduction guide for GA><lib::A>@expl_bool.cppm:9:27 how=adl",
+        "operator  '==' -> lib::operator==@expl_bool.cppm:4:18 spec=<deduction guide for H><lib::A>@expl_bool.cppm:10:69 how=adl",
+        "operator  '==' -> lib::operator==@expl_bool.cppm:4:18 spec=H<lib::A>@expl_bool.cppm:10:34 how=adl",
+        "operator  '==' -> lib::operator==@expl_bool.cppm:4:18 spec=<deduction guide for HT><int, lib::A>@expl_bool.cppm:11:89 how=adl",
+        "operator  '==' -> lib::operator==@expl_bool.cppm:4:18 spec=HT<int>::HT<lib::A>@expl_bool.cppm:11:89 how=adl",
+    ] {
+        assert!(used.stdout.contains(needle), "missing {needle:?} in:\n{}", used.stdout);
+    }
+}

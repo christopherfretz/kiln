@@ -4728,3 +4728,286 @@ fn dependent_coawait_nonoverloadable_def_set_and_udir() {
         "co_yield 1 with u_before::UAw must be Both with udir: {coyield_tl:?}"
     );
 }
+
+/// WP-3794: `explicit(bool)` per-specialization rows across constructor
+/// templates, conversion function templates, user/implicit/alias deduction
+/// guides, two-level member templates, explicit specializations, and
+/// deduced-but-unselected candidates, plus the AST link from a synthesized
+/// alias guide specialization back to the user deduction guide.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers all WP-3794 explicit(bool) shapes in one TU")]
+fn explicit_bool_spec_refs_and_alias_guide_link() {
+    let src = "\
+namespace lib {
+  struct A { static constexpr bool flag = false; };
+  struct B { static constexpr bool flag = true; };
+  constexpr bool operator==(A, A) { return false; }
+  constexpr bool operator==(B, B) { return true; }
+  constexpr bool pred(A) { return false; }
+}
+template <class T> struct K { template <class U> explicit(U{} == U{}) K(U); };
+K<int> k(lib::A{});
+template <class U> struct G { G(U); };
+template <class U> explicit(U{} == U{} || pred(U{}) || U::flag) G(U) -> G<U>;
+G g(lib::A{});
+template <class T> using GA = G<T>;
+GA ga = lib::A{};
+template <class T> struct H { explicit(T{} == T{}) H(T); };
+H h = lib::A{};
+template <class T> struct HT { template <class U> explicit(U{} == U{}) HT(T, U); };
+HT ht = {1, lib::A{}};
+struct Conv { template <class U> explicit(U{} == U{}) operator U() const; };
+lib::A a = Conv{};
+template <class T> struct MT { template <class U> explicit(T{} == T{} || U{} == U{}) MT(U); };
+MT<lib::A> mt(lib::B{});
+struct SpecCtor { template <class U> constexpr explicit(U{} == U{}) SpecCtor(U) {} };
+template <> constexpr SpecCtor::SpecCtor(lib::A) {}
+template <class T> struct SpecMem { template <class U> constexpr explicit(U{} == U{}) SpecMem(U) {} };
+template <> template <> constexpr SpecMem<int>::SpecMem(lib::A) {}
+struct SpecConv { template <class U> constexpr explicit(U{} == U{}) operator U() const { return {}; } };
+template <> constexpr SpecConv::operator lib::A() const { return {}; }
+template <class T> struct OnlyT { explicit(T{} == T{}) OnlyT(int); };
+OnlyT<lib::A> ot = 1;
+struct Multi { Multi(lib::B); template <class U> explicit(U{} == U{}) Multi(U, int = 0); };
+Multi m = lib::B{};
+";
+    with_ast(src, |ast, sm| {
+        use kiln_ast::decl::DeclKind as K;
+        use kiln_ast::types::TypeNames;
+        use kiln_ast::written_refs::RefRole;
+        let t = &ast.written_refs;
+        let names = kiln_ast::diag_names::DiagNames::of_ast(ast).canonical_args();
+        let spec_name = |d: kiln_ast::DeclId| {
+            let mut s = String::new();
+            names.write_decl_name(d, true, &mut s);
+            if !ast.decls.get(d).kind().is_function()
+                && let Some((_, info)) = ast.spec_info(d)
+            {
+                names.write_spec_args(&names, d, info.print_args, &mut s);
+            }
+            s
+        };
+        let eq_a = (4, 18); // lib::operator==(A, A)
+        let eq_b = (5, 18); // lib::operator==(B, B)
+        let pred_a = (6, 18); // lib::pred(A)
+        let flag_a = (2, 36); // lib::A::flag
+
+        let opers_on = |line: u32| -> Vec<kiln_ast::written_refs::WrittenRefId> {
+            t.iter()
+                .filter(|(_, r)| r.role == RefRole::Operator && line_col(sm, r.range.lo).0 == line)
+                .map(|(id, _)| id)
+                .collect()
+        };
+        let check_rows = |id: kiln_ast::written_refs::WrittenRefId,
+                          want: &[((u32, u32), &str, K)]| {
+            let rows: Vec<_> = t.specs_of(id).map(|(_, r)| *r).collect();
+            let got: Vec<_> = rows
+                .iter()
+                .map(|r| {
+                    let e = r.entity.expect("entity");
+                    (
+                        line_col(sm, ast.decls.get(e).loc()),
+                        spec_name(r.spec),
+                        ast.decls.get(r.spec).kind(),
+                    )
+                })
+                .collect();
+            let expect: Vec<_> = want.iter().map(|&(e, s, k)| (e, s.to_string(), k)).collect();
+            assert_eq!(got, expect, "rows mismatch for entry {id:?}");
+            rows
+        };
+
+        // 1. Ctor template in class template (line 8)
+        check_rows(opers_on(8)[0], &[(eq_a, "K<int>::K<lib::A>", K::CXXConstructor)]);
+
+        // 2 & 3. User guide + synthesized alias guide (line 11): ==, pred, flag
+        let guide_eq_rows = check_rows(
+            opers_on(11)[0],
+            &[
+                (eq_a, "<deduction guide for G><lib::A>", K::CXXDeductionGuide),
+                (eq_a, "<deduction guide for GA><lib::A>", K::CXXDeductionGuide),
+            ],
+        );
+        // Check `pred` (line 11, col 43) and `flag` (line 11, col 59) on user + alias guides.
+        let pred_id = entry_at(t, sm, (11, 43));
+        check_rows(
+            pred_id,
+            &[
+                (pred_a, "<deduction guide for G><lib::A>", K::CXXDeductionGuide),
+                (pred_a, "<deduction guide for GA><lib::A>", K::CXXDeductionGuide),
+            ],
+        );
+        let flag_id = entry_at(t, sm, (11, 59));
+        check_rows(
+            flag_id,
+            &[
+                (flag_a, "<deduction guide for G><lib::A>", K::CXXDeductionGuide),
+                (flag_a, "<deduction guide for GA><lib::A>", K::CXXDeductionGuide),
+            ],
+        );
+
+        // Verify the alias guide specialization's link back to the user guide!
+        let user_guide_spec = guide_eq_rows[0].spec;
+        let alias_guide_spec = guide_eq_rows[1].spec;
+        let (_, user_spec) = ast.spec_info(user_guide_spec).expect("user guide spec_info");
+        let (_, alias_spec) = ast.spec_info(alias_guide_spec).expect("alias guide spec_info");
+        let alias_tmpl = ast.template_info(alias_spec.template).expect("alias guide template_info");
+        assert_eq!(alias_tmpl.pattern, Some(alias_spec.from));
+        assert_eq!(ast.instantiated_from(alias_guide_spec), Some(alias_spec.from));
+        let user_pattern = ast
+            .instantiated_from(alias_spec.from)
+            .expect("alias guide pattern links back to user guide pattern");
+        assert_eq!(user_pattern, user_spec.from);
+        assert_eq!(ast.described_template(user_pattern), Some(user_spec.template));
+
+        // 4. Implicit guide from ctor with explicit(T{} == T{}) (line 15)
+        let h_rows = check_rows(
+            opers_on(15)[0],
+            &[
+                (eq_a, "<deduction guide for H><lib::A>", K::CXXDeductionGuide),
+                (eq_a, "H<lib::A>", K::CXXRecord),
+            ],
+        );
+        let (_, h_sinfo) = ast.spec_info(h_rows[0].spec).expect("implicit guide spec_info");
+        assert!(
+            ast.instantiated_from(h_sinfo.from)
+                .is_some_and(|c| ast.decls.get(c).kind() == K::CXXConstructor),
+            "implicit guide pattern should link back to its constructor"
+        );
+
+        // 5. Implicit guide from ctor template with explicit(U{} == U{}) (line 17)
+        check_rows(
+            opers_on(17)[0],
+            &[
+                (eq_a, "<deduction guide for HT><int, lib::A>", K::CXXDeductionGuide),
+                (eq_a, "HT<int>::HT<lib::A>", K::CXXConstructor),
+            ],
+        );
+
+        // 6. Conversion function template (line 19)
+        check_rows(opers_on(19)[0], &[(eq_a, "Conv::operator A<lib::A>", K::CXXConversion)]);
+
+        // 7. Two-level member template (line 21): T{} == T{}, U{} == U{}, and ||
+        let mt_ops = opers_on(21);
+        assert_eq!(mt_ops.len(), 3, "MT should have 3 operator entries (==, ==, ||)");
+        check_rows(
+            mt_ops[0],
+            &[
+                (eq_a, "MT<lib::A>", K::CXXRecord),
+                (eq_a, "MT<lib::A>::MT<lib::B>", K::CXXConstructor),
+            ],
+        );
+        check_rows(mt_ops[1], &[(eq_b, "MT<lib::A>::MT<lib::B>", K::CXXConstructor)]);
+
+        // 8. Explicit specializations (lines 23, 25, 27)
+        check_rows(opers_on(23)[0], &[(eq_a, "SpecCtor::SpecCtor<lib::A>", K::CXXConstructor)]);
+        check_rows(opers_on(25)[0], &[(eq_a, "SpecMem<int>::SpecMem<lib::A>", K::CXXConstructor)]);
+        check_rows(opers_on(27)[0], &[(eq_a, "SpecConv::operator A<lib::A>", K::CXXConversion)]);
+
+        // 9. Enclosing T-only control (line 29)
+        check_rows(opers_on(29)[0], &[(eq_a, "OnlyT<lib::A>", K::CXXRecord)]);
+
+        // 10. Deduced-but-unselected candidate (line 31)
+        check_rows(opers_on(31)[0], &[(eq_b, "Multi::Multi<lib::B>", K::CXXConstructor)]);
+    });
+}
+
+/// WP-3794 (MED-2): when alias CTAD first runs inside a function template
+/// instantiation, alias-guide synthesis must run under a
+/// `BuildingDeductionGuides` frame so the enclosing function specialization
+/// does not steal `SpecRef` rows from `explicit(bool)` (either when a
+/// parameter stays dependent or when the alias fixes it to a concrete type).
+#[test]
+fn alias_guide_explicit_bool_inside_fn_template_spec() {
+    let src = "\
+namespace lib {
+  struct A { static constexpr bool flag = false; };
+  constexpr bool operator==(A, A) { return false; }
+  constexpr bool pred(A) { return false; }
+}
+template <class U> struct G { G(U); };
+template <class U> explicit(pred(U{}) || U{} == U{} || U::flag) G(U) -> G<U>;
+template <class T> using GA = G<T>;
+template <class X> void f() { GA ga = X{}; (void)ga; }
+template void f<lib::A>();
+
+template <class U, class V> struct G2 { G2(U, V); };
+template <class U, class V> explicit(pred(V{}) || V{} == V{} || V::flag) G2(U, V) -> G2<U, V>;
+template <class T> using GA2 = G2<T, lib::A>;
+template <class X> void f2() { GA2 ga = {X{}, lib::A{}}; (void)ga; }
+template void f2<int>();
+";
+    with_ast(src, |ast, sm| {
+        use kiln_ast::decl::DeclKind as K;
+        use kiln_ast::types::TypeNames;
+        use kiln_ast::written_refs::RefRole;
+        let t = &ast.written_refs;
+        let names = kiln_ast::diag_names::DiagNames::of_ast(ast).canonical_args();
+        let spec_name = |d: kiln_ast::DeclId| {
+            let mut s = String::new();
+            names.write_decl_name(d, true, &mut s);
+            if !ast.decls.get(d).kind().is_function()
+                && let Some((_, info)) = ast.spec_info(d)
+            {
+                names.write_spec_args(&names, d, info.print_args, &mut s);
+            }
+            s
+        };
+        let pred_a = (4, 18);
+        let eq_a = (3, 18);
+        let flag_a = (2, 36);
+
+        let check = |id: kiln_ast::written_refs::WrittenRefId, entity_lc: (u32, u32)| {
+            let got: Vec<_> = t
+                .specs_of(id)
+                .map(|(_, r)| {
+                    let e = r.entity.expect("entity");
+                    (
+                        line_col(sm, ast.decls.get(e).loc()),
+                        spec_name(r.spec),
+                        ast.decls.get(r.spec).kind(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                got,
+                vec![(
+                    entity_lc,
+                    "<deduction guide for GA><lib::A>".to_owned(),
+                    K::CXXDeductionGuide
+                )],
+                "expected exact <deduction guide for GA><lib::A> owner without f<lib::A> stealing it"
+            );
+        };
+
+        // Line 7: `template <class U> explicit(pred(U{}) || U{} == U{} || U::flag) G(U) -> G<U>;`
+        check(entry_at(t, sm, (7, 29)), pred_a);
+        let eq_id = t
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Operator && line_col(sm, r.range.lo).0 == 7)
+            .map(|(id, _)| id)
+            .expect("operator== on line 7");
+        check(eq_id, eq_a);
+        check(entry_at(t, sm, (7, 59)), flag_a);
+
+        // Line 13: `template <class U, class V> explicit(pred(V{}) || V{} == V{} || V::flag) G2(U, V) -> G2<U, V>;`
+        // `V` becomes non-dependent (`lib::A`) during alias-guide synthesis for
+        // `GA2`; `f2<int>` must NOT steal these rows just because `GA2` was
+        // first used inside `f2<int>`.
+        let ga2_pred = entry_at(t, sm, (13, 38));
+        let ga2_eq = t
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Operator && line_col(sm, r.range.lo).0 == 13)
+            .map(|(id, _)| id)
+            .expect("operator== on line 13");
+        let ga2_flag = entry_at(t, sm, (13, 68));
+        for (label, id) in [("pred(V{})", ga2_pred), ("V{} == V{}", ga2_eq), ("V::flag", ga2_flag)]
+        {
+            let owners: Vec<_> = t.specs_of(id).map(|(_, r)| spec_name(r.spec)).collect();
+            assert!(
+                owners.is_empty(),
+                "alias-synthesis-resolved {label} must not be stolen by f2<int>: {owners:?}"
+            );
+        }
+    });
+}

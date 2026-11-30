@@ -4,7 +4,6 @@
 // arguments; `C c = {1, 0};` (V = int, sizeof 4) uses a non-explicit
 // guide in copy-list-initialization.
 //@ expect: run
-//@ xfail(kiln): WP-1737 follow-up, an implicit deduction guide keeps its constructor's unresolved explicit(b) as explicit
 //@ stdout: C 4 B
 #include <cstdio>
 template <typename V> struct C {
