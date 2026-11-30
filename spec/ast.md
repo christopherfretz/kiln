@@ -5607,12 +5607,53 @@ no entity, flag `REF_BUILTIN` (bit 6, `64`, distinct from
 `REF_UNRESOLVED` and `REF_GROUP`), `how=builtin`, dumped `(builtin)`,
 and the associated ADL set when non-member ADL ran (not for member-only
 `[]`; WP-3701). It is the non-dependent counterpart of §18.13.6's
-`SPEC_BUILTIN` rows. An operator with no class or enumeration operand
-(`1 + 2`, `p + 1` on a pointer), an operator that is never overloadable
-(`?:`, `.*`, `sizeof`), `=` on an enumeration (member-only; no user
-assignment operator can exist for an enumeration), `&C::m`, and a normal
-function call `f(s)` run no operator overload resolution and have no
-entry. A call the compiler makes with no written token of its own has no
+`SPEC_BUILTIN` rows. Built-in `,`, `&&`, `||`, unary `&`, compound
+assignments (`+=`, etc.), `++`/`--`, and `->*` with a class or
+enumeration operand all run operator overload resolution with ADL
+([over.match.oper]/1-2) and therefore get a `REF_BUILTIN` entry with
+their associated set. A row exists only when operator overload resolution ran; the following
+forms run no operator overload resolution (or record no main-table
+entry) and therefore have no entry (WP-3791):
+
+- an operator with no class or enumeration operand (`1 + 2`, `p + 1` on
+  a pointer, `cp ->* pm` on a pointer to class and a pointer to member;
+  [over.match.oper]/1);
+- an operator that is never overloadable (`?:`, `.*`, `::`, `.`,
+  `sizeof`, `alignof`, `typeid`, `noexcept`, casts, GNU `__real__`,
+  `__imag__`, `__extension__`);
+- simple assignment `=` with a non-class left operand: for `e1 = e2` on
+  an enumeration, resolution runs among built-in candidates only (no
+  non-member lookup); kiln records no entry; for `i = c` / `i = e`
+  (`int = class` or `int = enum`), clang's DR507 path performs no
+  operator overload resolution for built-in assignment to a non-class
+  left operand;
+- subscript `[]` with no class operand, including `p[e]` and `e[p]` with
+  an enumeration index (`operator[]` is member-only, [over.sub]/1, and
+  clang runs operator overload resolution for `[]` only when an operand
+  has class type; `p[c]` and `s[0]` when the class has no `operator[]`
+  and converts to a pointer do run overload resolution and get a
+  `REF_BUILTIN` entry with no ADL set);
+- unary `&` forming a pointer to member (`&C::m`, [expr.unary.op]/3:
+  never invokes `operator&` even when `m` has class or enumeration
+  type);
+- a normal function call `f(s)` or pointer-to-function call `fp(s)`
+  whose callee does not have class type ([over.call.object] applies only
+  to a class object callee);
+- built-in `p->m` whose left operand is a pointer rather than a class
+  object ([over.ref]/1, member-only);
+- logical `&&` and `||` on a constraint's normalization spine
+  ([temp.constr.op]/1, WP-3775: constraint conjunctions and disjunctions
+  never perform operator overload resolution);
+- any operator in C mode (`-x c`, where operator overloading does not
+  exist).
+
+For `co_await e` where no `operator co_await` applies (the awaitable is
+its own awaiter), overload resolution still ran on the post-`await_transform`
+awaitable, so `co_await` gets a `REF_BUILTIN` (`how=builtin`) main-table
+entry — or a `SPEC_BUILTIN` spec-table row in templates — carrying that
+awaitable's associated ADL set (§18.13.6, WP-3790).
+
+A call the compiler makes with no written token of its own has no
 main-table entry (its range would collide with the operand's own name);
 instead, implicit conversions, range-for iterator operations,
 structured-binding `tuple_size`/`tuple_element`/`get`, `new`/`delete`
@@ -5768,9 +5809,10 @@ type-dependent operand is a dependent name ([temp.dep.general]/2,
   token has rows, keyed by `Ast::written_spec_key()` (a generic
   lambda's call operator specialization, a concept for a
   requirement's satisfaction check): the operator function selected,
-  `how=member` for a member (a member operator, `operator[]`,
-  `operator()`, `operator->`, a surrogate's conversion function; no ADL
-  set), `how=adl`, `how=both`, or `unqualified` with the associated ADL
+  `how=member` for a member (carrying the non-member associated ADL set
+  for every operator other than member-only `=`, `[]`, `()`, surrogate
+  calls and `->`, which run no non-member lookup and have no ADL set;
+  WP-3791), `how=adl`, `how=both`, or `unqualified` with the associated ADL
   set for a non-member candidate (re-running `adl_lookup_explained`
   against the entry's definition-context found set, WP-2920), `udir=`
   for one the definition's using-directive made visible (both for
@@ -5881,26 +5923,26 @@ would get a `SPEC_BUILTIN` row; every valid specialization selects one
 non-dependent new- or delete-expression in a template (`new int`) is
 resolved at the definition and has no rows.
 
-**Await-expressions (stage 6c, WP-2911, WP-3790).** The `co_await`
-keyword of `co_await e` names the `operator co_await` applied
-([expr.await]/3.3: a member, `how=member` with no ADL set; or a
-non-member found by unqualified lookup, by argument-dependent lookup
-alone `how=adl`, or by both `how=both`, with its associated ADL set) to
-the operand or to the result of the promise's `await_transform`
-([expr.await]/3.2). The associated ADL set is always computed on the
-awaitable — the operand after `await_transform` when the promise has
-one, before any `operator co_await` conversion — matching
-[over.match.oper]/1 and [expr.await]/3.3. When no `operator co_await`
-applies (the awaitable is its own awaiter), the `co_await` keyword gets
-a `REF_BUILTIN` entry (`how=builtin`, dumped `(builtin)`) carrying the
-awaitable's associated ADL set, matching the built-in forms of other
-operators (WP-3701) and the token-less `OperatorCoAwait` row (§18.15).
-The calls of `await_transform`, `await_ready`, `await_suspend`,
-`await_resume` and the promise's other members, `co_yield` (which
-evaluates `co_await promise.yield_value(e)` per [expr.yield]/1 without
-`await_transform`, invoking `yield_value` and looking up
-`operator co_await` on its result) and the initial and final suspend
-points ([dcl.fct.def.coroutine]/5, which invoke
+**Await-expressions (stage 6c, WP-2911, WP-3790, WP-3791).** The
+`co_await` keyword of `co_await e` names the `operator co_await` applied
+([expr.await]/3.3: a member, `how=member`, carrying the awaitable's
+non-member ADL set per WP-3791; or a non-member found by unqualified
+lookup, by argument-dependent lookup alone `how=adl`, or by both
+`how=both`, with its associated ADL set) to the operand or to the result
+of the promise's `await_transform` ([expr.await]/3.2). The associated
+ADL set is always computed on the awaitable — the operand after
+`await_transform` when the promise has one, before any `operator co_await`
+conversion — matching [over.match.oper]/1 and [expr.await]/3.3. When no
+`operator co_await` applies (the awaitable is its own awaiter), the
+`co_await` keyword gets a `REF_BUILTIN` entry (`how=builtin`, dumped
+`(builtin)`) carrying the awaitable's associated ADL set, matching the
+built-in forms of other operators (WP-3701) and the token-less
+`OperatorCoAwait` row (§18.15). The calls of `await_transform`,
+`await_ready`, `await_suspend`, `await_resume` and the promise's other
+members, `co_yield` (which evaluates `co_await promise.yield_value(e)`
+per [expr.yield]/1 without `await_transform`, invoking `yield_value` and
+looking up `operator co_await` on its result) and the initial and final
+suspend points ([dcl.fct.def.coroutine]/5, which invoke
 `initial_suspend`/`final_suspend` and look up `operator co_await` on
 their results) have no `co_await` token of their own and therefore have
 no main-table or spec-table entry; their `promise-yield-value`,
@@ -5912,12 +5954,11 @@ per specialization): a `DEPENDENT` entry whose found set is the
 unqualified lookup of `operator co_await` at the definition, re-run at
 the recording site (flag `ADL`), with the pattern node
 `PatternNode::Oper(e, 0)`; each specialization that reaches it has a
-row naming the `operator co_await` applied (with `how` and ADL set for
-non-members, or `how=member` with no ADL set for a member), or a
-`SPEC_BUILTIN` row (`how=builtin`) carrying the awaitable's
-post-`await_transform` associated ADL set when none applies. A
-discarded `if constexpr` branch has none, as for any dependent
-operator.
+row naming the `operator co_await` applied (with `how` and the
+awaitable's associated ADL set, including for `how=member` per WP-3791),
+or a `SPEC_BUILTIN` row (`how=builtin`) carrying the awaitable's
+post-`await_transform` associated ADL set when none applies. A discarded
+`if constexpr` branch has none, as for any dependent operator.
 
 #### 18.13.7 Recording sites, `how` and the operator join
 
@@ -5967,10 +6008,22 @@ operator.
   ones come from the same `note_written_spec_oper` hook, which reads the
   rebuilt expressions the same way. Off, each site is one branch on
   `records_written_refs()`.
-- **`how` and associated sets (WP-2920, WP-3701, WP-3789).** `member` when the
-  function is a member (a member candidate, [over.match.oper]/3.1;
-  `operator[]`, `operator()`, `operator->`, a surrogate's conversion
-  function), with no associated set. For a non-member operator call
+- **`how` and associated sets (WP-2920, WP-3701, WP-3789, WP-3791).**
+  `member` when the function is a member (a member candidate,
+  [over.match.oper]/3.1, [expr.await]/3.3; `operator[]`, `operator()`,
+  `operator->`, a surrogate's conversion function). For every operator
+  other than `=`, `[]`, `()` and `->` (including rewritten/reversed
+  comparisons, the secondary comparison with zero of a rewritten `<=>`,
+  compound assignment, unary operators, `->*`, and `co_await`),
+  non-member candidates are still looked up with argument-dependent
+  lookup ([over.match.oper]/3.2, [expr.await]/3.3), so a member row in
+  both the main table and the per-specialization table carries that
+  associated set (`Sema::adl_associated_set` on the unconverted
+  operands, in clang's order rule). For `=`, `[]`, `()` (including
+  surrogate calls) and `->`, only member candidates exist
+  ([over.ass]/1, [over.sub]/1, [over.call]/1, [over.ref]/1): no
+  non-member lookup runs, and the row carries no associated set
+  (`None`). For a non-member operator call
   (including rewritten/reversed comparisons, where the operator name is
   the one actually looked up — `operator==` for a rewritten `!=`,
   `operator<=>` for a rewritten `<` — and `operator co_await`), the
@@ -6122,15 +6175,19 @@ join; the UDL callee joins its `ud-suffix` entry), and
 `tests/conformance/written_refs/`: `operators.cpp`,
 `operators-provenance.cpp` (WP-2920, WP-3701),
 `operators-spec-adl-unconverted.cpp` (WP-3789: per-specialization operator ADL sets computed on unconverted substituted operands across binary, converting-ctor, unary, compound assignment, rewritten/reversed comparisons, fold, built-in, explicit cast, ADL-only, and member-only forms),
+`operators-member-adl.cpp` (WP-3791: member-operator non-member ADL sets across all operator categories in main and spec tables, and none on `=`, `[]`, `()`, `->`),
 `operators-udir-class.cpp` (WP-3722: operator `udir=` inside classes declaring a member `operator@`, nested classes, member templates, dependent `SpecRef`/`SubstRef` rows, and control),
 `operators-rewritten.cpp`, `operators-arrow.cpp`,
 `operators-comma.cpp`, `operators-special.cpp`, `udl.cpp`,
-`operators-macros.cpp`, `operators-requires.cpp`,
-`operators-errors.cpp`, and the carriage goldens;
+`operators-macros.cpp`, `operators-requires.cpp`, `operators-errors.cpp`,
+and the carriage goldens (`written_refs_carry.rs`:
+`member_operator_adl_round_trips_through_pch_and_module_image`);
 `tests/conformance/over.match.oper/adl-unconverted-derived-run.cpp` (WP-3789: runtime selection of non-member operators found only through a derived operand's namespace);
+`tests/conformance/over.match.oper/member-oper-adl-derived-run.cpp` (WP-3791: runtime selection of non-member ADL operators beating base-class member operators);
 `crates/kiln_parse/tests/written_refs.rs`
 (`operator_provenance_and_builtin_entries_through_the_api`,
-`spec_operator_adl_set_matches_main_on_unconverted_operands`).
+`spec_operator_adl_set_matches_main_on_unconverted_operands`,
+`member_operator_adl_sets_and_no_entry_forms`).
 
 Stage 6b (WP-2910): `crates/kiln_ast/src/written_refs.rs`
 (`operator_nodes_and_builtin_rows`: an operator token's node apart from

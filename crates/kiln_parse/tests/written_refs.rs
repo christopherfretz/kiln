@@ -988,11 +988,12 @@ fn operator_entries_through_the_api() {
     });
 }
 
-/// spec/ast.md §18.13 (WP-2920, WP-3701) through the API: non-member
+/// spec/ast.md §18.13 (WP-2920, WP-3701, WP-3791) through the API: non-member
 /// operators carry `how=adl` / `how=both` and their associated sets, member
-/// operators carry `how=member` with no associated set, built-in candidates
-/// selected on class/enum operands carry `REF_BUILTIN`, `how=builtin` and
-/// their associated set, and fundamental-only operators carry no entry.
+/// operators (other than `=`, `[]`, `()`, `->`) carry `how=member` with the
+/// non-member ADL set, built-in candidates selected on class/enum operands
+/// carry `REF_BUILTIN`, `how=builtin` and their associated set, and
+/// fundamental-only operators carry no entry.
 #[test]
 fn operator_provenance_and_builtin_entries_through_the_api() {
     use kiln_ast::written_refs::{REF_BUILTIN, REF_REWRITTEN, REF_UNRESOLVED, RefLookup};
@@ -1046,7 +1047,10 @@ fn operator_provenance_and_builtin_entries_through_the_api() {
 
         let eq_mem = entry_at(t, sm, (13, 13));
         assert_eq!(t.get(eq_mem).how, RefLookup::Member);
-        assert!(t.adl_set(eq_mem).is_none());
+        assert_eq!(
+            t.adl_set(eq_mem).map(|s| (s.namespaces().len(), s.classes().len())),
+            Some((1, 1))
+        );
 
         // `1 + 2` has no class or enum operand: no entry at `(14, 12)`.
         assert!(
@@ -4140,12 +4144,12 @@ task x3 = cot(1);
 task x4 = cot(1L);
 ";
 
-/// WP-3790: `co_await` rows carry their operator ADL set (computed after
-/// `await_transform`, matching the token-less `OperatorCoAwait` row), and a
-/// plain non-dependent `co_await` with no `operator co_await` applied gets a
-/// `REF_BUILTIN` entry carrying that ADL set. `co_yield` has no main-table or
-/// spec-table token entry (its `yield_value` and implicit `operator co_await`
-/// live in the token-less table).
+/// WP-3790 + WP-3791: `co_await` rows carry their operator ADL set (computed after
+/// `await_transform`, matching the token-less `OperatorCoAwait` row), including
+/// `how=member` rows (WP-3791), and a plain non-dependent `co_await` with no
+/// `operator co_await` applied gets a `REF_BUILTIN` entry carrying that ADL set.
+/// `co_yield` has no main-table or spec-table token entry (its `yield_value` and
+/// implicit `operator co_await` live in the token-less table).
 #[test]
 fn coawait_builtin_and_spec_adl_through_the_api() {
     use kiln_ast::written_refs::{
@@ -4201,7 +4205,10 @@ fn coawait_builtin_and_spec_adl_through_the_api() {
     );
     let co_tr_mem = entry_at(t, &sm, (59, 3));
     assert_eq!(t.get(co_tr_mem).how, RefLookup::Member);
-    assert!(t.adl_set(co_tr_mem).is_none());
+    assert_eq!(
+        adl_names(t.adl_set(co_tr_mem).expect("ADL set on member co_await 1L (WP-3791)")),
+        (vec!["m".to_owned()], vec!["m::M".to_owned()])
+    );
 
     // 3. `co_yield d::Aw{}`: no main-table operator entry; token-less `OperatorCoAwait` carries `{x, x::X}`.
     assert!(
@@ -4248,5 +4255,328 @@ fn coawait_builtin_and_spec_adl_through_the_api() {
         (vec!["y".to_owned()], vec!["y::Y".to_owned()])
     );
     let mem_spec = specs.iter().find(|s| s.how == RefLookup::Member).expect("Member spec row");
-    assert!(mem_spec.adl.is_none());
+    assert_eq!(
+        adl_names(t.adl_set_of(mem_spec.adl.expect("ADL set on member cot<long> (WP-3791)"))),
+        (vec!["m".to_owned()], vec!["m::M".to_owned()])
+    );
+}
+
+/// spec/ast.md §18.13.1 & §18.13.7 (WP-3791) through the API:
+/// - Member operator rows in both the main table and the spec table carry the
+///   non-member ADL associated set for every operator except `=`, `[]`, `()`
+///   and `->` (which run no non-member lookup and carry `None`).
+/// - No-entry forms (fundamental operands, non-overloadable operators, `=` on
+///   an enum, `int = class`, `int = enum`, `p[enum]`, `enum[p]`, `&C::m`,
+///   normal/pointer calls, built-in `p->m`, constraint spine `&&`/`||`) record
+///   no `operator` entry.
+/// - Built-in forms where overload resolution DOES run (enum `,`, `&&`, `||`,
+///   unary `&`, `i += c`, `i += e`, `++r`, `mp ->* pm`, `p[c]`, `sp[0]`, and
+///   plain `co_await` on a class awaitable per WP-3790) DO record a
+///   `REF_BUILTIN` entry (with ADL set except for member-only `[]`).
+const MEMBER_OPER_ADL_SRC: &str = "\
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } void *address() const noexcept { return nullptr; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct Ready { bool await_ready() const noexcept { return true; } void await_suspend(std::coroutine_handle<>) const noexcept {} int await_resume() const noexcept { return 1; } };
+struct Tag {};
+namespace n2 {
+struct Ord { bool operator<(int) const { return true; } };
+struct DTag : Tag {};
+}
+struct B {
+  int v;
+  bool operator==(B) const { return true; }
+  bool operator==(Tag) const { return true; }
+  n2::Ord operator<=>(B) const { return {}; }
+  int operator+(B) const { return 1; }
+  int operator-() const { return 1; }
+  int operator++(int) { return 1; }
+  B &operator+=(B) { return *this; }
+  int operator->*(Tag) const { return 1; }
+  Ready operator co_await() const { return {}; }
+  B &operator=(B) { return *this; }
+  int operator[](int) const { return 1; }
+  int operator()(int) const { return 1; }
+  B *operator->() { return this; }
+};
+namespace n1 {
+struct D1 : B {};
+enum E { A = 0, B_E = 1 };
+struct C { int x; operator int() const { return 1; } };
+struct Ref { int x = 0; operator int&() { return x; } };
+struct Ptr { int a[2] = {1, 2}; operator int*() { return a; } };
+struct MPtr { C c; operator C*() { return &c; } };
+struct M { C c; };
+}
+struct Task { struct promise_type { Task get_return_object() { return {}; } Ready initial_suspend() noexcept { return {}; } Ready final_suspend() noexcept { return {}; } void return_void() {} void unhandled_exception() {} }; };
+template <class T> concept Tru = true;
+template <class T> requires (Tru<T> && Tru<T>) int constrained(T) { return 0; }
+template <class T, class U> auto dep_eq(T x, U y) { return x == y; }
+template <class T, class U> auto dep_ne(T x, U y) { return x != y; }
+template <class T, class U> auto dep_rev(T x, U y) { return x == y; }
+template <class T, class U> auto dep_lt(T x, U y) { return x < y; }
+template <class T, class U> auto dep_add(T x, U y) { return x + y; }
+template <class T> auto dep_neg(T x) { return -x; }
+template <class T> auto dep_postinc(T x) { return x++; }
+template <class T, class U> auto dep_addassign(T &x, U y) { return x += y; }
+template <class T, class U> auto dep_pm(T x, U y) { return x ->* y; }
+template <class T> Task dep_coawait(T x) { co_await x; }
+template <class T, class U> auto dep_assign(T &x, U y) { return x = y; }
+template <class T> auto dep_sub(T x) { return x[0]; }
+template <class T> auto dep_call(T x) { return x(0); }
+template <class T> auto dep_arrow(T x) { return x->v; }
+void fn(n1::C) {}
+void (*fp)(n1::C) = fn;
+Task direct_coro(n1::D1 d, Ready r) {
+  co_await d;
+  co_await r;
+}
+void f(B b, n1::D1 d, n2::DTag dt) {
+  (void)(b == d);
+  (void)(b != d);
+  (void)(dt == b);
+  (void)(b < d);
+  (void)(b + d);
+  (void)(-d);
+  (void)(d++);
+  (void)(b += d);
+  (void)(d ->* dt);
+  (void)(b = d);
+  (void)(d[0]);
+  (void)(d(0));
+  (void)(d->v);
+  (void)dep_eq(b, d);
+  (void)dep_ne(b, d);
+  (void)dep_rev(dt, b);
+  (void)dep_lt(b, d);
+  (void)dep_add(b, d);
+  (void)dep_neg(d);
+  (void)dep_postinc(d);
+  (void)dep_addassign(b, d);
+  (void)dep_pm(d, dt);
+  (void)dep_coawait(d);
+  (void)dep_assign(b, d);
+  (void)dep_sub(d);
+  (void)dep_call(d);
+  (void)dep_arrow(d);
+  (void)constrained(b);
+  n1::E e1 = n1::A, e2 = n1::B_E;
+  n1::C c{};
+  n1::Ref rf{};
+  n1::Ptr sp{};
+  n1::MPtr mp{};
+  int i = 0;
+  int arr[2] = {1, 2};
+  int *p = arr;
+  n1::C *cp = &c;
+  int n1::C::*pm = &n1::C::x;
+  (void)(1 + 2);
+  (void)(c ? 1 : 2);
+  (void)(c.*pm);
+  e1 = e2;
+  i = c;
+  i = e1;
+  (void)p[e1];
+  (void)e1[p];
+  (void)&n1::M::c;
+  fn(c);
+  fp(c);
+  (void)cp->x;
+  (void)(e1, e2);
+  (void)(e1 && e2);
+  (void)(e1 || e2);
+  (void)&e1;
+  (void)p[c];
+  (void)sp[0];
+  i += c;
+  i += e1;
+  ++rf;
+  (void)(mp ->* pm);
+}
+";
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers main, spec, member-only, no-entry, and builtin operator cases"
+)]
+fn member_operator_adl_sets_and_no_entry_forms() {
+    use kiln_ast::written_refs::{REF_BUILTIN, REF_DEPENDENT, RefLookup};
+
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", MEMBER_OPER_ADL_SRC.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+
+    let name_of = |d: kiln_ast::DeclId| -> String {
+        if d == ast.tu {
+            return "::".to_owned();
+        }
+        let n = ast.decls.get(d).name();
+        n.as_ident().map(|s| interner.as_str(s).to_owned()).unwrap_or_default()
+    };
+    let set_names =
+        |s: &kiln_ast::written_refs::AdlSet| -> (Vec<String>, Vec<String>, Vec<String>) {
+            (
+                s.namespaces().iter().map(|&d| name_of(d)).collect(),
+                s.classes().iter().map(|&d| name_of(d)).collect(),
+                s.enums().iter().map(|&d| name_of(d)).collect(),
+            )
+        };
+    let op_entries_on_line = |line: u32| -> Vec<kiln_ast::written_refs::WrittenRefId> {
+        t.iter()
+            .filter(|&(_, r)| r.role == RefRole::Operator && line_col(&sm, r.range.lo).0 == line)
+            .map(|(id, _)| id)
+            .collect()
+    };
+
+    // Main-table member operators that MUST carry the non-member ADL set.
+    let main_with_adl: &[(u32, &[&str], &[&str], &str)] = &[
+        (58, &["n1", "::"], &["D1", "B"], "co_await d"),
+        (62, &["::", "n1"], &["B", "D1"], "b == d"),
+        (63, &["::", "n1"], &["B", "D1"], "b != d (rewritten)"),
+        (64, &["n2", "::"], &["DTag", "Tag", "B"], "dt == b (reversed)"),
+        (66, &["::", "n1"], &["B", "D1"], "b + d"),
+        (67, &["n1", "::"], &["D1", "B"], "-d"),
+        (68, &["n1", "::"], &["D1", "B"], "d++"),
+        (69, &["::", "n1"], &["B", "D1"], "b += d"),
+        (70, &["n1", "::", "n2"], &["D1", "B", "DTag", "Tag"], "d ->* dt"),
+    ];
+    for &(line, want_ns, want_cls, label) in main_with_adl {
+        let ids = op_entries_on_line(line);
+        assert_eq!(ids.len(), 1, "expected 1 operator entry on line {line} ({label})");
+        let id = ids[0];
+        assert_eq!(t.get(id).how, RefLookup::Member, "{label}: expected how=member");
+        let adl = t.adl_set(id).unwrap_or_else(|| panic!("{label}: expected non-None ADL set"));
+        let (ns, cls, en) = set_names(adl);
+        assert_eq!(ns, want_ns, "{label}: namespaces mismatch");
+        assert_eq!(cls, want_cls, "{label}: classes mismatch");
+        assert!(en.is_empty(), "{label}: unexpected enums {en:?}");
+    }
+
+    // Rewritten `b < d` (line 65): two member entries (`B::operator<=>` and `n2::Ord::operator<`).
+    {
+        let ids = op_entries_on_line(65);
+        assert_eq!(ids.len(), 2, "b < d should have two rewritten member entries");
+        assert_eq!(t.get(ids[0]).how, RefLookup::Member);
+        assert_eq!(t.get(ids[1]).how, RefLookup::Member);
+        let (ns0, cls0, _) = set_names(t.adl_set(ids[0]).expect("b < d first ADL set"));
+        assert_eq!(ns0, &["::", "n1"]);
+        assert_eq!(cls0, &["B", "D1"]);
+        let (ns1, cls1, _) = set_names(t.adl_set(ids[1]).expect("b < d second ADL set"));
+        assert_eq!(ns1, &["n2"]);
+        assert_eq!(cls1, &["Ord"]);
+    }
+
+    // Main-table member-only operators (`=`, `[]`, `()`, `->`): NO ADL set.
+    for &(line, label) in &[(71, "b = d"), (72, "d[0]"), (73, "d(0)"), (74, "d->v")] {
+        let ids = op_entries_on_line(line);
+        assert_eq!(ids.len(), 1, "expected 1 operator entry on line {line} ({label})");
+        assert_eq!(t.get(ids[0]).how, RefLookup::Member, "{label}");
+        assert!(t.adl_set(ids[0]).is_none(), "{label}: member-only operator must have no ADL set");
+    }
+
+    // Spec-table member operators that MUST carry the non-member ADL set.
+    let spec_with_adl: &[(u32, &[&str], &[&str], &str)] = &[
+        (41, &["::", "n1"], &["B", "D1"], "dep_eq"),
+        (42, &["::", "n1"], &["B", "D1"], "dep_ne"),
+        (43, &["n2", "::"], &["DTag", "Tag", "B"], "dep_rev"),
+        (45, &["::", "n1"], &["B", "D1"], "dep_add"),
+        (46, &["n1", "::"], &["D1", "B"], "dep_neg"),
+        (47, &["n1", "::"], &["D1", "B"], "dep_postinc"),
+        (48, &["::", "n1"], &["B", "D1"], "dep_addassign"),
+        (49, &["n1", "::", "n2"], &["D1", "B", "DTag", "Tag"], "dep_pm"),
+        (50, &["n1", "::"], &["D1", "B"], "dep_coawait"),
+    ];
+    for &(line, want_ns, want_cls, label) in spec_with_adl {
+        let ids = op_entries_on_line(line);
+        assert_eq!(ids.len(), 1, "expected 1 dependent entry on line {line} ({label})");
+        assert_ne!(t.get(ids[0]).flags & REF_DEPENDENT, 0, "{label}");
+        let rows: Vec<_> = t.specs_of(ids[0]).map(|(_, r)| r).collect();
+        assert_eq!(rows.len(), 1, "{label}: expected 1 spec row");
+        assert_eq!(rows[0].how, RefLookup::Member, "{label}");
+        let adl = t.spec_adl_set(rows[0]).unwrap_or_else(|| panic!("{label}: expected spec ADL"));
+        let (ns, cls, en) = set_names(adl);
+        assert_eq!(ns, want_ns, "{label}: spec namespaces mismatch");
+        assert_eq!(cls, want_cls, "{label}: spec classes mismatch");
+        assert!(en.is_empty(), "{label}: unexpected enums {en:?}");
+    }
+
+    // Spec-table `dep_lt` (line 44): two member rows.
+    {
+        let ids = op_entries_on_line(44);
+        assert_eq!(ids.len(), 1);
+        let rows: Vec<_> = t.specs_of(ids[0]).map(|(_, r)| r).collect();
+        assert_eq!(rows.len(), 2, "dep_lt should have two rewritten member rows");
+        let (ns0, cls0, _) = set_names(t.spec_adl_set(rows[0]).expect("dep_lt row 0 ADL"));
+        assert_eq!(ns0, &["::", "n1"]);
+        assert_eq!(cls0, &["B", "D1"]);
+        let (ns1, cls1, _) = set_names(t.spec_adl_set(rows[1]).expect("dep_lt row 1 ADL"));
+        assert_eq!(ns1, &["n2"]);
+        assert_eq!(cls1, &["Ord"]);
+    }
+
+    // Spec-table member-only operators (`=`, `[]`, `()`, `->`): NO ADL set.
+    for &(line, label) in
+        &[(51, "dep_assign"), (52, "dep_sub"), (53, "dep_call"), (54, "dep_arrow")]
+    {
+        let ids = op_entries_on_line(line);
+        assert_eq!(ids.len(), 1, "{label}");
+        let rows: Vec<_> = t.specs_of(ids[0]).map(|(_, r)| r).collect();
+        assert_eq!(rows.len(), 1, "{label}");
+        assert_eq!(rows[0].how, RefLookup::Member, "{label}");
+        assert!(t.spec_adl_set(rows[0]).is_none(), "{label}: must have no spec ADL set");
+    }
+
+    // No-entry forms (spec/ast.md §18.13.1): zero `operator` entries on these lines.
+    for &(line, label) in &[
+        (40, "constraint spine &&"),
+        (100, "1 + 2"),
+        (101, "c ? 1 : 2"),
+        (102, "c.*pm"),
+        (103, "enum = enum"),
+        (104, "int = class"),
+        (105, "int = enum"),
+        (106, "p[enum]"),
+        (107, "enum[p]"),
+        (108, "&n1::M::c"),
+        (109, "fn(c)"),
+        (110, "fp(c)"),
+        (111, "cp->x"),
+    ] {
+        let ids = op_entries_on_line(line);
+        assert!(ids.is_empty(), "{label} (line {line}) must record no operator entry, got {ids:?}");
+    }
+
+    // Built-in forms where overload resolution DOES run (must record REF_BUILTIN).
+    for &(line, has_adl, label) in &[
+        (59, true, "plain co_await without operator co_await (WP-3790)"),
+        (112, true, "(e1, e2)"),
+        (113, true, "e1 && e2"),
+        (114, true, "e1 || e2"),
+        (115, true, "&e1"),
+        (116, false, "p[c]"),
+        (117, false, "sp[0]"),
+        (118, true, "i += c"),
+        (119, true, "i += e1"),
+        (120, true, "++rf"),
+        (121, true, "mp ->* pm"),
+    ] {
+        let ids = op_entries_on_line(line);
+        assert_eq!(ids.len(), 1, "{label} (line {line}) must record 1 builtin operator entry");
+        let r = t.get(ids[0]);
+        assert_eq!(r.flags & REF_BUILTIN, REF_BUILTIN, "{label}");
+        assert_eq!(r.how, RefLookup::Builtin, "{label}");
+        assert_eq!(t.adl_set(ids[0]).is_some(), has_adl, "{label}: ADL set presence mismatch");
+    }
 }

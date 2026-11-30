@@ -1523,6 +1523,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Changed
 
+- Member operator rows (`how=member`) in both the main written-reference table
+  and the per-specialization table now carry the non-member argument-dependent
+  lookup associated set (`adl_ns`, `adl_cls`, `adl_enum`, computed on the
+  unconverted operands in clang's order rule) for every operator other than
+  member-only `=`, `[]`, `()` (including surrogate calls) and `->`
+  (`[over.match.oper]/3.2`, `[expr.await]/3.3`, `spec/ast.md` §18.13.7,
+  WP-3791, requested by a tooling client) — covering binary arithmetic,
+  bitwise, logical, comma, relational/equality/three-way (including rewritten
+  and reversed comparisons and the secondary comparison of `<=>` with zero),
+  unary prefix/postfix, compound assignment, `->*`, folds, and `co_await`,
+  while `=`, `[]`, `()`, and `->` continue to carry no associated set (`None`).
+  `spec/ast.md` §18.13.1 now exhaustively lists the no-entry operator forms
+  (including `int = class`, `int = enum`, `p[e]`/`e[p]` with an enumeration
+  index, constraint-spine `&&`/`||`, and `co_await` with no `operator
+  co_await`) with their reasons. No PCH (`FORMAT_VERSION` 205) or BMI
+  (`IMAGE_VERSION` 113) format version change.
 - `Ast::decl_qualifier(d)` now returns only the written nested-name-specifier
   on `d`'s own declaration (declarator-id, tag head, `using` / `using enum`,
   or qualified `friend`); explicit instantiations moved to
