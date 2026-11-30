@@ -21,6 +21,11 @@ pub(crate) struct MemoKey {
     pub args: [u128; MAX_ARGS],
 }
 
+/// Bit in [`MemoVal::fold_flags`] recording that the entry was produced during
+/// a checked evaluation (`RunState::checking == true`) and its low 4 bits hold
+/// the exact [`crate::FoldFlags`] relied on by the call (WP-3772).
+pub(crate) const MEMO_VERIFIED: u8 = 0x80;
+
 /// What a call produced and cost.
 #[derive(Clone, Copy, Debug, Default, kiln_snap::Snap)]
 pub(crate) struct MemoVal {
@@ -34,6 +39,21 @@ pub(crate) struct MemoVal {
     pub arena: u64,
     /// Deepest nesting below the call (1: the call itself).
     pub depth: u32,
+    /// Low 4 bits: [`crate::FoldFlags`] relied on by the call; bit 7:
+    /// [`MEMO_VERIFIED`] (fits in the struct's existing tail padding; WP-3772).
+    pub fold_flags: u8,
+}
+
+impl MemoVal {
+    #[inline]
+    pub fn is_verified(self) -> bool {
+        self.fold_flags & MEMO_VERIFIED != 0
+    }
+
+    #[inline]
+    pub fn flags(self) -> crate::FoldFlags {
+        crate::FoldFlags::from_bits(self.fold_flags)
+    }
 }
 
 const NONE: u32 = u32::MAX;
@@ -177,6 +197,31 @@ impl Memo {
             self.push_front(i);
         }
         Some(self.entries[i as usize].val)
+    }
+
+    /// As [`Memo::get`], but when `require_verified` is true (checked silent
+    /// folds, WP-3772), ignores unverified entries so the caller re-evaluates
+    /// and upgrades them in-place.
+    #[inline]
+    pub fn get_checked(&mut self, key: &MemoKey, require_verified: bool) -> Option<MemoVal> {
+        if !require_verified {
+            return self.get(key);
+        }
+        let Some(&i) = self.map.get(key) else {
+            self.misses += 1;
+            return None;
+        };
+        let val = self.entries[i as usize].val;
+        if !val.is_verified() {
+            self.misses += 1;
+            return None;
+        }
+        self.hits += 1;
+        if self.head != i {
+            self.unlink(i);
+            self.push_front(i);
+        }
+        Some(val)
     }
 
     pub fn insert(&mut self, key: MemoKey, val: MemoVal) {

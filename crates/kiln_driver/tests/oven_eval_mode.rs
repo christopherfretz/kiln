@@ -19,7 +19,7 @@ use kiln_ast::types::RecordLayout;
 use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StmtId};
 use kiln_diag::{Diag, DiagEngine, DiagOptions, Level, MemorySink};
 use kiln_lex::{Interner, Std};
-use kiln_oven::{Budget, Oven, SemaBridge, Subobject, SubobjectId};
+use kiln_oven::{Budget, FoldFlags, FoldPolicy, Oven, SemaBridge, Subobject, SubobjectId};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_preprocessed_retained};
 use kiln_pp::{PpOptions, Preprocessor};
 use kiln_sema::Sema;
@@ -1151,6 +1151,59 @@ int r_agg_ref_dyn() {{ return f_agg_ref_dyn(0); }}
         for (name, nm, mf) in cases {
             let e = fn_return_expr(&sema.ast, name);
             assert_modes_int(sema, e, Some(nm), Some(mf), name);
+        }
+    });
+}
+
+#[test]
+fn const_local_interacts_cleanly_with_try_fold_checked() {
+    let src = format!(
+        r"{STD_ICE_PRELUDE}
+enum E {{ E0 = 0, E1 = 1 }};
+constexpr int f_enum_const() {{
+    const int n = std::is_constant_evaluated() ? static_cast<int>(static_cast<E>(99)) : 7;
+    return n;
+}}
+int r_enum_const() {{ return f_enum_const(); }}
+"
+    );
+    with_sema(&src, Std::Cxx23, |sema| {
+        let e = fn_return_expr(&sema.ast, "r_enum_const");
+        // At compat 19, `const int n` constant-initializes to 99 with ENUM_RANGE
+        // reliance; verify unchecked-then-checked Oven verifies cached
+        // CONST_LOCAL and reports ENUM_RANGE (and Strict declines).
+        {
+            let mut oven = Oven::new(Budget::default());
+            oven.set_clang_compat(19);
+            let mut b = ClientBridge { ast: &mut sema.ast };
+            let unchecked = oven.try_fold(&mut b, e).and_then(|v| scalar_int(&b.ast.consts, v));
+            assert_eq!(unchecked, Some(99), "compat-19 unchecked try_fold");
+
+            let rep = oven
+                .try_fold_checked(&mut b, e, FoldPolicy::Report)
+                .expect("compat-19 checked Report after unchecked");
+            assert_eq!(scalar_int(&b.ast.consts, rep.value), Some(99));
+            assert!(
+                rep.flags.contains(FoldFlags::ENUM_RANGE),
+                "unchecked-then-checked must verify cached CONST_LOCAL and report ENUM_RANGE (got {:?})",
+                rep.flags
+            );
+            assert!(
+                oven.try_fold_checked(&mut b, e, FoldPolicy::Strict).is_none(),
+                "Strict must decline on ENUM_RANGE reliance"
+            );
+        }
+        // At compat 22, out-of-range enum conversion rejects constant init of `n`
+        // (WP-3787), so `CONST_LOCAL` falls back to ambient and returns 7 cleanly.
+        {
+            let mut oven = Oven::new(Budget::default());
+            oven.set_clang_compat(22);
+            let mut b = ClientBridge { ast: &mut sema.ast };
+            let rep = oven
+                .try_fold_checked(&mut b, e, FoldPolicy::Report)
+                .expect("compat-22 checked Report falls back to ambient 7");
+            assert_eq!(scalar_int(&b.ast.consts, rep.value), Some(7));
+            assert_eq!(rep.flags, FoldFlags::NONE);
         }
     });
 }

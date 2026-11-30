@@ -216,6 +216,14 @@ pub fn automatic_referent(ast: &Ast, v: ConstValueId) -> Option<DeclId> {
     walk(ast, v, 0, &mut FxHashSet::default())
 }
 
+/// Result of [`Oven::check_global_init`].
+enum CheckGlobal {
+    /// Finished (with `true` if new reliance flag bits were added to the global).
+    Done(bool),
+    /// Bailed out due to nesting or an in-progress `RESOLVING` placeholder; retry later.
+    Deferred,
+}
+
 impl Oven {
     /// A top-level evaluation with registers from `fb`: `object` is the
     /// variable initialized.
@@ -381,10 +389,14 @@ impl Oven {
         // evaluation (checked after the result, as clang). Codegen's folds
         // outside a constant context only note it
         // ([`crate::Oven::set_fold_leaks`]).
-        let leaks_ok = self.fold_leaks && self.run.fold && !self.run.const_context;
+        let leaks_ok = self.fold_leaks && self.run.is_fold() && !self.run.const_context;
         let r = r.and_then(|cv| match self.leak_notes(b) {
             Some(n) if !leaks_ok => Err(Freeze::Notes(n)),
-            _ => Ok(cv),
+            Some(_) => {
+                self.run.rejected |= crate::FoldFlags::FOLD_EXTENSION;
+                Ok(cv)
+            }
+            None => Ok(cv),
         });
         let cv = r.map_err(|f| match f {
             Freeze::Fault(k) => EvalFailure::silent(k),
@@ -1779,6 +1791,8 @@ impl Oven {
             GKind::Capture(d, ty) => {
                 self.provisional.push(g);
                 if self.run.fold_outer && self.ctx_depth == 1 {
+                    self.run.impure += 1;
+                    self.run.rejected |= crate::FoldFlags::LAX_READ;
                     GKind::Var(d)
                 } else {
                     GKind::Capture(d, ty)
@@ -1789,6 +1803,8 @@ impl Oven {
             GKind::Unrepresentable(d) => {
                 self.provisional.push(g);
                 if self.run.fold_outer && self.ctx_depth == 1 {
+                    self.run.impure += 1;
+                    self.run.rejected |= crate::FoldFlags::LAX_READ;
                     GKind::Var(d)
                 } else {
                     GKind::Unrepresentable(d)
@@ -2114,7 +2130,11 @@ impl Oven {
         if let VarEvalState::Value(cv) = info.state {
             let ty = self.types.intern(b, info.ty);
             let size = self.types.size(ty);
-            let fl = flags::EXTERNAL | flags::CONST | self.static_flags(ty);
+            let mut fl = flags::EXTERNAL | flags::CONST | self.static_flags(ty);
+            let rej = b.ast().var_eval_rejected(d);
+            if rej != 0 {
+                fl |= u16::from(rej) << flags::REJECTED_SHIFT;
+            }
             let p =
                 self.mem.alloc_static_in(ty, size, fl, Origin::External(d), crate::mem::LAX_READ);
             self.globals[g as usize].state = GState::Resolved(p);
@@ -2154,7 +2174,12 @@ impl Oven {
         let hu = self.static_flags(ty);
         match info.state {
             VarEvalState::Value(cv) => {
-                let p = self.global_obj(ty, flags::CONST | hu, d);
+                let mut fl = flags::CONST | hu;
+                let rej = b.ast().var_eval_rejected(d);
+                if rej != 0 {
+                    fl |= u16::from(rej) << flags::REJECTED_SHIFT;
+                }
+                let p = self.global_obj(ty, fl, d);
                 self.globals[g as usize].state = GState::Resolved(p);
                 self.thaw_into(b, cv, p, top);
                 p
@@ -2281,7 +2306,9 @@ impl Oven {
             self.run.contracts_off,
             self.run.depth_base,
             self.run.maxd,
+            self.run.rejected,
         );
+        let saved_mem_rej = self.mem.save_rejected();
         let mark = self.mem.mark();
         // Its own evaluation context: its allocations are numbered
         // from 0, leak-checked and freed at its end.
@@ -2302,12 +2329,14 @@ impl Oven {
         // Constant initialization is manifestly constant-evaluated;
         // a re-fold after it failed is not.
         self.run.const_context = manifest;
-        self.run.fold = !manifest;
+        self.run.fold = u8::from(!manifest);
         self.run.cev_warn = false;
         self.run.ub_check = false;
         // Its own initialization: its contract assertions are evaluated
         // ([expr.const.init]/4.1 ignores only the variable's own).
         self.run.contracts_off = false;
+        self.run.rejected = crate::FoldFlags::NONE;
+        self.mem.clear_rejected();
         // Computing a variable's value for a read is a hidden, second
         // evaluation of its initializer: a host call there is speculative
         // (spec/host-calls.md §4). The re-fold of a `constexpr` variable
@@ -2329,6 +2358,7 @@ impl Oven {
         let inner_allocated = self.mem.allocated;
         let inner_peak = self.mem.peak;
         let inner_maxd = self.run.maxd;
+        let var_rejected = self.current_rejected();
         self.mem.free_heap_of(ctx, &self.types);
         self.mem.release(mark, &self.types);
         self.ctx_depth -= 1;
@@ -2348,7 +2378,9 @@ impl Oven {
             self.run.contracts_off,
             self.run.depth_base,
             self.run.maxd,
+            self.run.rejected,
         ) = saved;
+        self.mem.restore_rejected(saved_mem_rej);
         if charge {
             self.run.counters.steps = measured.0.steps;
             self.run.counters.calls += measured.0.calls;
@@ -2380,12 +2412,29 @@ impl Oven {
         }
         let a = self.mem.alloc_of_mut(Ptr::decode(p));
         a.frame = 0;
-        if let Ok(cv) = r {
-            a.flags = a.flags & !flags::RESOLVING | hu;
+        // At compat >= 22, an out-of-range unscoped enum conversion in a
+        // constant initializer makes the variable non-constant-initialized
+        // (clang 22 `VarDecl::evaluateValueImpl`, WP-3787): fail here so
+        // `resolve_var_in` falls back to `refold_var_init` (`LAX_READ`).
+        let rejected_const_init = self.clang_compat >= 22
+            && manifest
+            && !lax_read
+            && var_rejected.contains(crate::FoldFlags::ENUM_RANGE);
+        if let Ok(cv) = r
+            && !rejected_const_init
+        {
+            let unverified = if self.run.checking { 0 } else { flags::UNVERIFIED_INIT };
+            a.flags = a.flags & !flags::RESOLVING
+                | hu
+                | (u16::from(var_rejected.bits()) << flags::REJECTED_SHIFT)
+                | unverified;
             if lax_read {
                 a.flags |= flags::EXTERNAL;
                 a.origin = Origin::External(d);
                 a.frame = crate::mem::LAX_READ;
+            }
+            if !self.run.checking {
+                self.has_unverified_vars = true;
             }
             self.thaw_into(b, cv, p, top);
             Ok(p)
@@ -2394,6 +2443,185 @@ impl Oven {
             a.origin = Origin::External(d);
             Err(p)
         }
+    }
+
+    /// Verifies globals whose initializers were previously evaluated by
+    /// `eval_var_init` during an unchecked run (or inside an `Oven::trial`),
+    /// before a checked silent fold runs or resumes (WP-3772). Never touches
+    /// pre-evaluated `VarEvalState::Value` globals (those carry their reliance
+    /// directly from `Ast::eval_rejected`), never allocates in normal
+    /// compiles, and iterates to a fixed point across multi-global waves so
+    /// transitive dependencies are order-independent.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn verify_unchecked_vars(&mut self, b: &mut dyn SemaBridge, top: u32) {
+        self.has_unverified_vars = false;
+        let mut wave: Vec<u32> = Vec::new();
+        for (idx, g) in self.globals.iter().enumerate() {
+            let GState::Resolved(p) = g.state else { continue };
+            if self
+                .mem
+                .alloc_of(Ptr::decode(p))
+                .is_ok_and(|a| a.flags & flags::UNVERIFIED_INIT != 0)
+            {
+                wave.push(idx as u32);
+            }
+        }
+        if wave.is_empty() {
+            return;
+        }
+        let max_passes = wave.len().min(8);
+        for _ in 0..max_passes {
+            let mut changed = false;
+            let mut any_deferred = false;
+            for &g in wave.iter().rev() {
+                match self.check_global_init(b, g, top) {
+                    CheckGlobal::Done(gained) => changed |= gained,
+                    CheckGlobal::Deferred => any_deferred = true,
+                }
+            }
+            if any_deferred {
+                self.has_unverified_vars = true;
+            }
+            if wave.len() <= 1 || !changed {
+                break;
+            }
+        }
+    }
+
+    /// Re-evaluates global `g`'s initializer in checked mode to stamp any
+    /// reliance bits that an earlier unchecked `eval_var_init` could have
+    /// missed (e.g. via an unverified memo hit or trial-isolated run; WP-3772).
+    #[cold]
+    #[inline(never)]
+    fn check_global_init(&mut self, b: &mut dyn SemaBridge, g: u32, top: u32) -> CheckGlobal {
+        let GState::Resolved(p) = self.globals[g as usize].state else {
+            return CheckGlobal::Done(false);
+        };
+        let GKind::Var(d) = self.globals[g as usize].kind else {
+            return CheckGlobal::Done(false);
+        };
+        let info = var_info(b.ast(), d);
+        let Some(init) = info.init else {
+            return CheckGlobal::Done(false);
+        };
+        if self.run.nesting >= MAX_NESTING {
+            return CheckGlobal::Deferred;
+        }
+        let Ok(alloc) = self.mem.alloc_of(Ptr::decode(p)) else {
+            return CheckGlobal::Deferred;
+        };
+        if alloc.flags & flags::RESOLVING != 0 {
+            return CheckGlobal::Deferred;
+        }
+        let lax_read = alloc.frame == crate::mem::LAX_READ;
+        // Clear `UNVERIFIED_INIT` up front so nested trials inside `eval_at`
+        // cannot re-enter verification of `g`.
+        self.mem.alloc_of_mut(Ptr::decode(p)).flags &= !flags::UNVERIFIED_INIT;
+
+        // Match `resolve_var_in`'s `manifest` decision: `NotEvaluated` tries
+        // manifest constant-init first (when usable or non-local), falling
+        // back to non-manifest refold if constant-init fails.
+        let try_manifest =
+            info.state == VarEvalState::NotEvaluated && (info.usable || !is_local_var(b.ast(), d));
+        let eval_once = |oven: &mut Self, b: &mut dyn SemaBridge, manifest: bool| {
+            let saved = (
+                oven.run.counters,
+                oven.mem.allocated,
+                oven.mem.peak,
+                oven.run.object,
+                oven.run.silent,
+                oven.run.const_context,
+                oven.run.fold,
+                oven.run.fold_outer,
+                oven.run.cev_warn,
+                oven.run.ub_check,
+                oven.run.contracts_off,
+                oven.run.checking,
+                oven.mem.check_mask,
+                oven.run.rejected,
+                oven.run.lax,
+                oven.mem.lax,
+                oven.run.charge_var_init,
+                oven.run.var_limit,
+            );
+            let saved_mem_rej = oven.mem.save_rejected();
+            let mark = oven.mem.mark();
+            let heap = (oven.mem.heap_allocs, oven.mem.ctx);
+            let ctx = oven.ctx_depth;
+            oven.ctx_depth += 1;
+            oven.mem.ctx = ctx;
+            oven.mem.heap_allocs = 0;
+            oven.run.nesting += 1;
+            oven.run.counters = Counters::default();
+            oven.run.object = Some(d);
+            oven.run.silent = true;
+            oven.run.const_context = manifest;
+            oven.run.fold = u8::from(!manifest);
+            // Global initializer verification never redirects lambda captures
+            // via the outer fold mode even when invoked at rest (`ctx_depth == 0`,
+            // incremented to `1` above; WP-3772).
+            oven.run.fold_outer = false;
+            oven.run.cev_warn = false;
+            oven.run.ub_check = false;
+            oven.run.contracts_off = false;
+            oven.run.charge_var_init = false;
+            oven.run.var_limit = None;
+            oven.run.checking = true;
+            oven.mem.set_checking(true);
+            oven.run.rejected = crate::FoldFlags::NONE;
+            // Derive lax mode solely from the variable's own evaluation mode
+            // (`lax_read || info.lax`), never from the outer run.
+            let lax = lax_read || info.lax;
+            (oven.run.lax, oven.mem.lax) = (lax, lax);
+            oven.mem.clear_rejected();
+            let host = oven.host_enter(crate::host::HostMode::Silent);
+            let r = oven.unbound(|o| o.eval_at(b, init, Some(d), top));
+            oven.host_leave(host);
+            let var_rejected = oven.current_rejected();
+            oven.mem.free_heap_of(ctx, &oven.types);
+            oven.mem.release(mark, &oven.types);
+            oven.ctx_depth -= 1;
+            (oven.mem.heap_allocs, oven.mem.ctx) = heap;
+            oven.run.nesting -= 1;
+            (
+                oven.run.counters,
+                oven.mem.allocated,
+                oven.mem.peak,
+                oven.run.object,
+                oven.run.silent,
+                oven.run.const_context,
+                oven.run.fold,
+                oven.run.fold_outer,
+                oven.run.cev_warn,
+                oven.run.ub_check,
+                oven.run.contracts_off,
+                oven.run.checking,
+                oven.mem.check_mask,
+                oven.run.rejected,
+                oven.run.lax,
+                oven.mem.lax,
+                oven.run.charge_var_init,
+                oven.run.var_limit,
+            ) = saved;
+            oven.mem.restore_rejected(saved_mem_rej);
+            (r.is_ok(), var_rejected)
+        };
+
+        let (mut ok, mut var_rejected) = eval_once(self, b, try_manifest);
+        if !ok && try_manifest {
+            (ok, var_rejected) = eval_once(self, b, false);
+        }
+        let mut gained = false;
+        if ok && var_rejected.any() && self.mem.alloc_of(Ptr::decode(p)).is_ok() {
+            let a = self.mem.alloc_of_mut(Ptr::decode(p));
+            let add = u16::from(var_rejected.bits()) << flags::REJECTED_SHIFT;
+            if a.flags & add != add {
+                a.flags |= add;
+                gained = true;
+            }
+        }
+        CheckGlobal::Done(gained)
     }
 
     // ---- thawing ------------------------------------------------------------

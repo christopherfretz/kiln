@@ -138,8 +138,39 @@ pub struct Ast {
     /// shows them and codegen reads them. Off by default; a setting of
     /// the unit, transient in snapshots.
     pub static_init_facts: bool,
+    /// Reliance flags (`kiln_oven::FoldFlags` 4-bit mask) recorded by sema
+    /// for pre-evaluated constants (`VarDecl` initializers, `ConstantExpr`s,
+    /// non-type template arguments) that succeeded only by relying on
+    /// behaviour rejected at `-fclang-compat=22` (WP-3772). `None` in clean
+    /// and compat-22 translation units.
+    pub(crate) eval_rejected: Option<Box<EvalRejected>>,
+    /// Transient unique identity of this `Ast` instance (never serialized;
+    /// used with `eval_rejected_gen` to key `Oven::type_rej_cache`; WP-3772).
+    pub(crate) instance_id: u64,
+    /// Transient generation counter bumped on every change to
+    /// `eval_rejected.exprs` (never serialized; WP-3772).
+    pub(crate) eval_rejected_gen: u64,
     symbols: Arc<Interner>,
     inst: InstantiationMeter,
+}
+
+const TYPE_EVAL_REJ_DEPTH_LIMIT: u32 = 64;
+const TYPE_EVAL_REJ_HOP_LIMIT: u32 = 256;
+
+pub(crate) fn next_ast_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Reliance flags recorded by sema for pre-evaluated constants (WP-3772).
+#[derive(Clone, Debug, Default, PartialEq, Eq, kiln_snap::Snap)]
+pub struct EvalRejected {
+    /// Pre-evaluated `VarDecl`s (first declaration id) whose stored value
+    /// relied on rejected behaviour.
+    pub decls: kiln_source::fx::FxHashMap<DeclId, u8>,
+    /// Pre-evaluated `ConstantExpr`s and non-type template argument
+    /// expressions whose evaluation relied on rejected behaviour.
+    pub exprs: kiln_source::fx::FxHashMap<ExprId, u8>,
 }
 
 // A finished AST may be shared by reference across threads, as a tooling
@@ -547,9 +578,425 @@ impl Ast {
             split_greaters: kiln_source::fx::FxHashSet::default(),
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
+            eval_rejected: None,
+            instance_id: next_ast_id(),
+            eval_rejected_gen: 0,
             symbols,
             inst: InstantiationMeter::default(),
         }
+    }
+
+    /// True if sema recorded any pre-evaluated constant reliance flags in this
+    /// translation unit (always `false` in clean and compat-22 units; WP-3772).
+    #[inline]
+    pub fn has_eval_rejected(&self) -> bool {
+        self.eval_rejected.is_some()
+    }
+
+    /// Records non-zero reliance flag bits on pre-evaluated variable `d`
+    /// (keyed by its first declaration; WP-3772).
+    pub fn note_var_eval_rejected(&mut self, d: DeclId, bits: u8) {
+        if bits == 0 {
+            return;
+        }
+        let first = self.first(d);
+        let map = self.eval_rejected.get_or_insert_with(|| Box::new(EvalRejected::default()));
+        *map.decls.entry(first).or_insert(0) |= bits;
+    }
+
+    /// Records non-zero reliance flag bits on pre-evaluated expression `e`
+    /// (`ConstantExpr` or written non-type template argument; WP-3772).
+    pub fn note_expr_eval_rejected(&mut self, e: ExprId, bits: u8) {
+        if bits == 0 {
+            return;
+        }
+        let map = self.eval_rejected.get_or_insert_with(|| Box::new(EvalRejected::default()));
+        let entry = map.exprs.entry(e).or_insert(0);
+        let updated = *entry | bits;
+        if updated != *entry {
+            *entry = updated;
+            self.eval_rejected_gen = self.eval_rejected_gen.wrapping_add(1);
+        }
+    }
+
+    /// Reliance flag bits recorded on variable `d`'s pre-evaluated value
+    /// (`0` when clean; O(1) null check when [`Ast::has_eval_rejected`] is
+    /// false; WP-3772).
+    #[inline]
+    pub fn var_eval_rejected(&self, d: DeclId) -> u8 {
+        let Some(r) = self.eval_rejected.as_deref() else { return 0 };
+        r.decls.get(&self.first(d)).copied().unwrap_or(0)
+    }
+
+    /// Reliance flag bits recorded on expression `e` (`0` when clean; WP-3772).
+    #[inline]
+    pub fn expr_eval_rejected(&self, e: ExprId) -> u8 {
+        let Some(r) = self.eval_rejected.as_deref() else { return 0 };
+        r.exprs.get(&e).copied().unwrap_or(0)
+    }
+
+    /// Iterates `(first_decl, bits)` entries recorded in `Ast::eval_rejected`
+    /// (empty when `None`; used by BMI module image encoding, WP-3772).
+    pub fn eval_rejected_decls(&self) -> impl Iterator<Item = (DeclId, u8)> + '_ {
+        self.eval_rejected
+            .as_deref()
+            .into_iter()
+            .flat_map(|r| r.decls.iter().map(|(&d, &bits)| (d, bits)))
+    }
+
+    /// Iterates `(expr, bits)` entries recorded in `Ast::eval_rejected`
+    /// (empty when `None`; WP-3772).
+    pub fn eval_rejected_exprs(&self) -> impl Iterator<Item = (ExprId, u8)> + '_ {
+        self.eval_rejected
+            .as_deref()
+            .into_iter()
+            .flat_map(|r| r.exprs.iter().map(|(&e, &bits)| (e, bits)))
+    }
+
+    /// Transient cache key `(ast_instance_id, eval_rejected_expr_generation)`
+    /// for `Oven::type_rej_cache` (invalidates on any new `Ast` instance or
+    /// any change to `Ast::eval_rejected.exprs`, including merging new bits
+    /// into an existing entry; WP-3772).
+    #[inline]
+    pub fn eval_rejected_cache_key(&self) -> (u64, u64) {
+        (self.instance_id, self.eval_rejected_gen)
+    }
+
+    /// Reliance flag bits carried by a `DeclRefExpr`'s own flag, explicit
+    /// template arguments, or nested-name-specifier qualifier (`0` when clean;
+    /// O(1) null check when [`Ast::has_eval_rejected`] is false; WP-3772).
+    ///
+    /// Deliberately does NOT walk `e`'s type so reading an unrelated member
+    /// (`y.k`) on a variable of specialized type `Y<(void*)&fn>` is not
+    /// over-tainted.
+    #[inline]
+    pub fn decl_ref_eval_rejected(&self, e: ExprId) -> u8 {
+        if self.eval_rejected.is_none() {
+            return 0;
+        }
+        let mut cache = kiln_source::fx::FxHashMap::default();
+        self.decl_ref_eval_rejected_cached(e, &mut cache)
+    }
+
+    /// As [`Ast::decl_ref_eval_rejected`], reusing a per-`TypeId` `cache`
+    /// across lookups so shared type sugar is walked at most once (WP-3772).
+    #[inline]
+    pub fn decl_ref_eval_rejected_cached(
+        &self,
+        e: ExprId,
+        cache: &mut kiln_source::fx::FxHashMap<crate::ids::TypeId, u8>,
+    ) -> u8 {
+        if self.eval_rejected.is_none() {
+            return 0;
+        }
+        self.decl_ref_eval_rejected_slow(e, cache)
+    }
+
+    #[inline]
+    fn finish_eval_rejected_walk(&self, bits: u8, trunc: bool) -> u8 {
+        if !trunc {
+            return bits;
+        }
+        bits | self
+            .eval_rejected
+            .as_deref()
+            .map_or(0, |r| r.exprs.values().copied().fold(0u8, |a, b| a | b))
+    }
+
+    #[cold]
+    fn decl_ref_eval_rejected_slow(
+        &self,
+        e: ExprId,
+        cache: &mut kiln_source::fx::FxHashMap<crate::ids::TypeId, u8>,
+    ) -> u8 {
+        let mut bits = self.expr_eval_rejected(e);
+        let mut trunc = false;
+        if let Some(extra) = self.exprs.decl_ref_extra(e) {
+            if let Some(args) = extra.template_args {
+                let (b, t) = self.arg_list_eval_rejected(args, 0, cache);
+                bits |= b;
+                trunc |= t;
+            }
+            if let Some(nns) = extra.qualifier {
+                let (b, t) = self.nns_eval_rejected(nns, 0, cache);
+                bits |= b;
+                trunc |= t;
+            }
+        }
+        self.finish_eval_rejected_walk(bits, trunc)
+    }
+
+    /// Reliance flag bits carried by a `MemberExpr`'s own flag, explicit
+    /// template arguments, nested-name-specifier qualifier, and (for static
+    /// data members, enumerators, and member functions) the object's written
+    /// type (`z.v`, `z.get()`; WP-3772).
+    ///
+    /// Deliberately does NOT walk `base`'s type for non-static data members
+    /// (`y.k`, `z.k`) so unrelated field reads on a tainted specialization
+    /// stay clean.
+    #[inline]
+    pub fn member_eval_rejected(&self, e: ExprId) -> u8 {
+        if self.eval_rejected.is_none() {
+            return 0;
+        }
+        let mut cache = kiln_source::fx::FxHashMap::default();
+        self.member_eval_rejected_cached(e, &mut cache)
+    }
+
+    /// As [`Ast::member_eval_rejected`], reusing a per-`TypeId` `cache`
+    /// across lookups (WP-3772).
+    #[inline]
+    pub fn member_eval_rejected_cached(
+        &self,
+        e: ExprId,
+        cache: &mut kiln_source::fx::FxHashMap<crate::ids::TypeId, u8>,
+    ) -> u8 {
+        if self.eval_rejected.is_none() {
+            return 0;
+        }
+        self.member_eval_rejected_slow(e, cache)
+    }
+
+    #[cold]
+    fn member_eval_rejected_slow(
+        &self,
+        e: ExprId,
+        cache: &mut kiln_source::fx::FxHashMap<crate::ids::TypeId, u8>,
+    ) -> u8 {
+        let mut bits = self.expr_eval_rejected(e);
+        let mut trunc = false;
+        if let Some(name) = self.member_access_name(e) {
+            if let Some(args) = name.template_args {
+                let (b, t) = self.arg_list_eval_rejected(args, 0, cache);
+                bits |= b;
+                trunc |= t;
+            }
+            if let Some(nns) = name.qualifier {
+                let (b, t) = self.nns_eval_rejected(nns, 0, cache);
+                bits |= b;
+                trunc |= t;
+            }
+        }
+        let dk = self.decls.get(self.exprs.decl(e)).kind();
+        if matches!(dk, DeclKind::Var | DeclKind::EnumConstant | DeclKind::FunctionTemplate)
+            || dk.is_function()
+        {
+            let mut base = self.exprs.operand(e);
+            for _ in 0..8 {
+                let (b, t) = self.type_eval_rejected_depth(self.exprs.get(base).ty(), 0, cache);
+                bits |= b;
+                trunc |= t;
+                base = match self.exprs.get(base).kind() {
+                    ExprKind::ImplicitCastExpr
+                    | ExprKind::ParenExpr
+                    | ExprKind::MaterializeTemporaryExpr
+                    | ExprKind::ExprWithCleanups
+                    | ExprKind::CXXBindTemporaryExpr => self.exprs.operand(base),
+                    _ => break,
+                };
+            }
+        }
+        self.finish_eval_rejected_walk(bits, trunc)
+    }
+
+    /// Reliance flag bits carried by any written template arguments in `ty`
+    /// (`0` when clean; WP-3772).
+    #[inline]
+    pub fn type_eval_rejected(&self, ty: crate::ids::QualType) -> u8 {
+        if self.eval_rejected.is_none() {
+            return 0;
+        }
+        let mut cache = kiln_source::fx::FxHashMap::default();
+        self.type_eval_rejected_cached(ty, &mut cache)
+    }
+
+    /// As [`Ast::type_eval_rejected`], reusing a per-`TypeId` `cache` so
+    /// shared type sugar is walked at most once (WP-3772).
+    #[inline]
+    pub fn type_eval_rejected_cached(
+        &self,
+        ty: crate::ids::QualType,
+        cache: &mut kiln_source::fx::FxHashMap<crate::ids::TypeId, u8>,
+    ) -> u8 {
+        let Some(rej) = self.eval_rejected.as_deref() else {
+            return 0;
+        };
+        if rej.exprs.is_empty() {
+            return 0;
+        }
+        let (bits, trunc) = self.type_eval_rejected_depth(ty, 0, cache);
+        self.finish_eval_rejected_walk(bits, trunc)
+    }
+
+    fn arg_list_eval_rejected(
+        &self,
+        list: crate::ids::ArgListId,
+        depth: u32,
+        cache: &mut kiln_source::fx::FxHashMap<crate::ids::TypeId, u8>,
+    ) -> (u8, bool) {
+        if depth >= TYPE_EVAL_REJ_DEPTH_LIMIT {
+            return (0, true);
+        }
+        let mut bits = 0u8;
+        let mut trunc = false;
+        for a in self.types.args(list) {
+            match a.view() {
+                crate::types::ArgView::Expr { expr, .. } => {
+                    bits |= self.expr_eval_rejected(expr);
+                }
+                crate::types::ArgView::Pack(inner) => {
+                    let (b, t) = self.arg_list_eval_rejected(inner, depth + 1, cache);
+                    bits |= b;
+                    trunc |= t;
+                }
+                crate::types::ArgView::Type(q) => {
+                    let (b, t) = self.type_eval_rejected_depth(q, depth + 1, cache);
+                    bits |= b;
+                    trunc |= t;
+                }
+                _ => {}
+            }
+        }
+        (bits, trunc)
+    }
+
+    fn nns_eval_rejected(
+        &self,
+        mut nns: crate::ids::NnsId,
+        depth: u32,
+        cache: &mut kiln_source::fx::FxHashMap<crate::ids::TypeId, u8>,
+    ) -> (u8, bool) {
+        if depth >= TYPE_EVAL_REJ_DEPTH_LIMIT {
+            return (0, true);
+        }
+        let mut bits = 0u8;
+        let mut trunc = false;
+        let mut hops = 0u32;
+        while hops < TYPE_EVAL_REJ_DEPTH_LIMIT {
+            hops += 1;
+            let next = match self.types.nns_view(nns) {
+                crate::types::Nns::Type { prefix, ty, .. } => {
+                    let (b, t) = self.type_eval_rejected_depth(ty, depth + 1, cache);
+                    bits |= b;
+                    trunc |= t;
+                    prefix
+                }
+                crate::types::Nns::Namespace { prefix, .. }
+                | crate::types::Nns::NamespaceAlias { prefix, .. }
+                | crate::types::Nns::Identifier { prefix, .. } => prefix,
+                crate::types::Nns::Global | crate::types::Nns::Splice { .. } => None,
+            };
+            match next {
+                Some(p) => nns = p,
+                None => break,
+            }
+        }
+        if hops >= TYPE_EVAL_REJ_DEPTH_LIMIT {
+            trunc = true;
+        }
+        (bits, trunc)
+    }
+
+    fn type_eval_rejected_depth(
+        &self,
+        ty: crate::ids::QualType,
+        depth: u32,
+        cache: &mut kiln_source::fx::FxHashMap<crate::ids::TypeId, u8>,
+    ) -> (u8, bool) {
+        let start_tid = ty.ty();
+        if let Some(&cached) = cache.get(&start_tid) {
+            return (cached, false);
+        }
+        if depth >= TYPE_EVAL_REJ_DEPTH_LIMIT {
+            return (0, true);
+        }
+        let mut cur = ty;
+        let mut bits = 0u8;
+        let mut trunc = false;
+        let mut hops = 0u32;
+        loop {
+            let tid = cur.ty();
+            if tid != start_tid
+                && let Some(&cached) = cache.get(&tid)
+            {
+                bits |= cached;
+                break;
+            }
+            if hops >= TYPE_EVAL_REJ_HOP_LIMIT {
+                trunc = true;
+                break;
+            }
+            hops += 1;
+            let next = match self.types.view(tid) {
+                crate::types::TypeView::TemplateSpecialization { args, underlying, .. } => {
+                    let (b, t) = self.arg_list_eval_rejected(args, depth, cache);
+                    bits |= b;
+                    trunc |= t;
+                    underlying
+                }
+                crate::types::TypeView::Elaborated { nns, named, .. } => {
+                    if let Some(nns) = nns {
+                        let (b, t) = self.nns_eval_rejected(nns, depth, cache);
+                        bits |= b;
+                        trunc |= t;
+                    }
+                    Some(named)
+                }
+                crate::types::TypeView::Typedef { underlying, .. }
+                | crate::types::TypeView::Using { underlying, .. }
+                | crate::types::TypeView::Decltype { underlying, .. } => Some(underlying),
+                crate::types::TypeView::TypeOf { underlying, .. } => underlying,
+                crate::types::TypeView::Auto { deduced, args, .. } => {
+                    if let Some(args) = args {
+                        let (b, t) = self.arg_list_eval_rejected(args, depth, cache);
+                        bits |= b;
+                        trunc |= t;
+                    }
+                    deduced
+                }
+                crate::types::TypeView::DeducedTemplateSpecialization { deduced, .. } => deduced,
+                crate::types::TypeView::SubstTemplateTypeParm { replacement, .. } => {
+                    Some(replacement)
+                }
+                crate::types::TypeView::Paren(inner)
+                | crate::types::TypeView::Pointer(inner)
+                | crate::types::TypeView::LValueRef(inner)
+                | crate::types::TypeView::RValueRef(inner)
+                | crate::types::TypeView::IncompleteArray(inner)
+                | crate::types::TypeView::Atomic(inner)
+                | crate::types::TypeView::Complex(inner)
+                | crate::types::TypeView::ExtQual { base: inner, .. }
+                | crate::types::TypeView::Attributed { modified: inner, .. }
+                | crate::types::TypeView::Decayed { original: inner, .. } => Some(inner),
+                crate::types::TypeView::ConstantArray(ca) => Some(ca.elem),
+                crate::types::TypeView::QualifiedArray { base, .. } => Some(base.into()),
+                crate::types::TypeView::MemberPointer { pointee, class } => {
+                    let (b, t) = self.type_eval_rejected_depth(class.into(), depth + 1, cache);
+                    bits |= b;
+                    trunc |= t;
+                    Some(pointee)
+                }
+                crate::types::TypeView::UnaryTransform { base, result, .. } => {
+                    let (b, t) = self.type_eval_rejected_depth(base, depth + 1, cache);
+                    bits |= b;
+                    trunc |= t;
+                    result
+                }
+                crate::types::TypeView::PackIndexing { pattern, selected, .. } => {
+                    selected.or(Some(pattern))
+                }
+                crate::types::TypeView::Splice { designated, .. } => designated,
+                _ => None,
+            };
+            match next {
+                Some(n) if n.ty() != tid => cur = n,
+                _ => break,
+            }
+        }
+        if !trunc {
+            cache.insert(start_tid, bits);
+        }
+        (bits, trunc)
     }
 
     /// A builder appending to this AST.

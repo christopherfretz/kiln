@@ -128,7 +128,13 @@ ops! {
     PtrCmp = 4,
     // [dst, p]
     PtrToBool = 2,
-    // [dst, p, byte offset]
+    // [dst, p, byte offset]: aux 0 = field/base offset (null fails unless
+    // `fold_c_static`); aux 1 = null-preserving pointer base/closure offset
+    // (`class_cast`, `closure_member`: null stays null cleanly); aux 2 =
+    // `*p` dereference check at compat >= 22 (null fails with `NullDeref`);
+    // aux 3 = `*p` dereference check at compat < 22 (null stays null,
+    // records `NON_CONSTANT_OP`); aux 4 = `.` on lvalue at compat < 22
+    // (null stays null, records `NON_CONSTANT_OP`, non-null adds offset)
     Field = 3,
     // [dst, p, byte offset, derived type]: the derived-class object whose
     // base subobject is at `p` (`offset` bytes into it); aux 1 = a null
@@ -711,6 +717,10 @@ pub(crate) mod bi {
     /// holding the call's arguments (raw, not a register read); `t1` and
     /// `t2` the element types of `in` and `bin`.
     pub const HOST_CALL: u32 = 48;
+    /// Records reliance flags (`t1` = `FoldFlags::bits()`) for a compat-19
+    /// pre-evaluated constant or dialect-accepted operation (WP-3772). No
+    /// effect on unchecked folds or diagnostics; returns 0.
+    pub const NOTE_REJECTED: u32 = 49;
     /// A block-scope potentially-constant variable (`const` non-volatile
     /// integral/enumeration or reference, including structured-binding
     /// decompositions and tuple-like holding references, WP-3795) in a
@@ -721,7 +731,7 @@ pub(crate) mod bi {
     /// work against the enclosing budget and leaving transient nesting or
     /// limit failures uncached), writes the value to `[val]` and yields 1
     /// if constant-initialized, else 0 (fall back to ambient initialization).
-    pub const CONST_LOCAL: u32 = 49;
+    pub const CONST_LOCAL: u32 = 50;
 
     /// sub of `MEMCMP`/`MEMCHR`: the `w` form (elements compared as
     /// `wchar_t`, no narrow-character restriction).

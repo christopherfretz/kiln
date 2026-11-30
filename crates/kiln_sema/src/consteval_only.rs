@@ -518,13 +518,19 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(c) = self.fold_constant_init(init, v) else { return };
+        let rej = self.last_eval_rejected();
         if !self.ast.has_consteval_only_value(c) {
             return;
         }
         let ty = n.ty().unwrap_or(QualType::ERROR);
         if self.ast.types.is_reference(ty) {
             if self.ast.decls.begin_eval(v).is_ok() {
-                self.ast.decls.finish_eval(v, Some(c));
+                if self.clang_compat >= 22 && rej != 0 {
+                    self.ast.decls.finish_eval(v, None);
+                } else {
+                    self.ast.decls.finish_eval(v, Some(c));
+                    self.note_var_eval_rejected(v, rej);
+                }
                 self.immediate_vars.remove(&v);
             }
             return;

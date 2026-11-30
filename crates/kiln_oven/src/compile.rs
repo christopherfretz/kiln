@@ -4188,6 +4188,7 @@ impl Compiler<'_> {
         let ast = self.b.ast();
         let n = *ast.decls.get(d);
         let Some(init) = ast.decls.var(d).and_then(|v| v.init) else { return false };
+        let rej = ast.var_eval_rejected(d);
         let q = n.ty().unwrap_or(QualType::INT);
         let ty = self.ty(q);
         let p = match self.locals.get(&d).copied() {
@@ -4211,6 +4212,7 @@ impl Compiler<'_> {
                     Recorded::Ptr(cv) => self.thaw_ptr_into(init, cv, r, ty),
                     Recorded::Obj(_) => return false,
                 }
+                self.emit_note_rejected(rej);
                 self.locals.insert(d, Local::Reg(r));
                 return true;
             }
@@ -4229,9 +4231,26 @@ impl Compiler<'_> {
                 self.emit_at(Op::InitStore, 0, &[p, r, ty.0], init);
             }
         }
+        self.emit_note_rejected(rej);
         self.end_local_init(d, p, ty);
         self.next = m;
         true
+    }
+
+    /// Emits `bi::NOTE_REJECTED` when `bits != 0` (compat-19 pre-evaluated
+    /// constants or dialect acceptances; WP-3772). No-op when `bits == 0`.
+    #[inline]
+    pub(super) fn emit_note_rejected(&mut self, bits: u8) {
+        if bits != 0 {
+            self.emit_note_rejected_cold(bits);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn emit_note_rejected_cold(&mut self, bits: u8) {
+        let r = self.reg();
+        self.emit(Op::Builtin, crate::kbc::bi::NOTE_REJECTED, &[r, r, r, r, u32::from(bits), 0]);
     }
 
     /// `dst` = the pointer stored as constant `cv`, of pointer type `ty`,
@@ -4331,7 +4350,7 @@ fn int_of(k: TyKind) -> Option<(u32, bool)> {
 /// fixed underlying type, as clang's `EnumDecl::getValueRange` computes it
 /// from the enumerators' significant bits; `None` for other types (and
 /// ranges beyond 64 bits).
-fn enum_range(ast: &kiln_ast::Ast, q: QualType) -> Option<(i64, i64)> {
+pub(crate) fn enum_range(ast: &kiln_ast::Ast, q: QualType) -> Option<(i64, i64)> {
     let TypeView::Enum(d) = ast.types.canonical_view(q) else { return None };
     let d = ast.definition(d).unwrap_or(d);
     let data = ast.decls.enumeration(d)?;
@@ -4620,6 +4639,7 @@ impl Compiler<'_> {
                 let ptr = matches!(scalar, Some(Scalar::Pointer { .. }));
                 if let Some(v) = v {
                     self.konst(dst, v);
+                    self.emit_note_rejected(self.ast().expr_eval_rejected(e));
                 } else if let (true, Some(cv)) = (ptr, cv) {
                     // A pointer constant (a substituted template argument
                     // into a `define_static_array` object): thawed.
@@ -4633,21 +4653,25 @@ impl Compiler<'_> {
                         e,
                         loc,
                     );
+                    self.emit_note_rejected(self.ast().expr_eval_rejected(e));
                 } else {
                     let op = ast.exprs.operand(e);
                     self.rv_inner(op, dst);
                 }
             }
             ExprKind::DeclRefExpr => {
+                let rej = self.o.eval_rejected_decl_ref(self.b.ast(), e);
                 let ast = self.ast();
                 let d = ast.exprs.decl(e);
                 if let Some(v) = ast.decls.enumerator(d).and_then(|x| x.value) {
                     let bits = ast.consts.scalar(v).and_then(|s| scalar_bits(&s)).unwrap_or(0);
                     let (w, s) = int_of(self.kind(ty)).unwrap_or((64, true));
                     self.konst(dst, crate::arith::canon(bits, w, s));
+                    self.emit_note_rejected(rej);
                 } else if ast.decls.get(d).kind().is_function() {
                     let f = self.o.func_index(self.b.ast(), d);
                     self.konst(dst, u128::from(fn_ptr(f)));
+                    self.emit_note_rejected(rej);
                 } else {
                     unreachable!(
                         "a prvalue DeclRefExpr names an enumerator with its value or a function: a variable is an lvalue, a non-type template parameter is replaced by its argument, and a value-dependent enumerator is never evaluated (`value::eval_at`)"
@@ -4661,6 +4685,8 @@ impl Compiler<'_> {
             ExprKind::MemberExpr
                 if self.ast().decls.enumerator(self.ast().exprs.decl(e)).is_some() =>
             {
+                let rej = self.o.eval_rejected_member(self.b.ast(), e);
+                self.emit_note_rejected(rej);
                 let ast = self.ast();
                 let v = ast.decls.enumerator(ast.exprs.decl(e)).and_then(|x| x.value);
                 let bits = v.and_then(|v| ast.consts.scalar(v)).and_then(|s| scalar_bits(&s));
@@ -5782,22 +5808,30 @@ impl Compiler<'_> {
                             // and GCC 16.1 reject it; clang 19 folds it
                             // (WP-830).
                             self.cce(e, cce::PTR, dst, r, REINTERPRET_CONV);
-                        } else if tvoid && !fvoid {
-                            // `T *` to `void *` keeps the designated
-                            // subobject's type for a later placement new
-                            // (spec/oven.md "Construction").
-                            self.emit(Op::VoidCast, crate::kbc::VOID_TAG, &[dst, r, fp.0]);
-                        } else if tvoid || fp == tp || in_allocate {
-                            self.emit(Op::Mov, 0, &[dst, r]);
-                        } else if fvoid && !self.b.cxx26() {
-                            self.void_cast_pre26(e, op, dst, r);
-                        } else if fvoid {
-                            self.emit_at(Op::VoidCast, 0, &[dst, r, tp.0], e);
                         } else {
-                            // A function pointer included: a fold keeps
-                            // the function it designates (clang's invalid
-                            // designator; a call through it fails).
-                            self.cce(e, cce::PTR, dst, r, REINTERPRET_CONV);
+                            if func && fp != tp {
+                                // Compat 19 accepts `(void*)&fn`, but checked
+                                // silent folds report against the strictest
+                                // level (compat 22; WP-3772).
+                                self.emit_note_rejected(crate::FoldFlags::NON_CONSTANT_OP.bits());
+                            }
+                            if tvoid && !fvoid {
+                                // `T *` to `void *` keeps the designated
+                                // subobject's type for a later placement new
+                                // (spec/oven.md "Construction").
+                                self.emit(Op::VoidCast, crate::kbc::VOID_TAG, &[dst, r, fp.0]);
+                            } else if tvoid || fp == tp || in_allocate {
+                                self.emit(Op::Mov, 0, &[dst, r]);
+                            } else if fvoid && !self.b.cxx26() {
+                                self.void_cast_pre26(e, op, dst, r);
+                            } else if fvoid {
+                                self.emit_at(Op::VoidCast, 0, &[dst, r, tp.0], e);
+                            } else {
+                                // A function pointer included: a fold keeps
+                                // the function it designates (clang's invalid
+                                // designator; a call through it fails).
+                                self.cce(e, cce::PTR, dst, r, REINTERPRET_CONV);
+                            }
                         }
                     }
                     // A `reinterpret_cast` to or from a function pointer
@@ -6052,6 +6086,8 @@ impl Compiler<'_> {
                 self.lv_mem(e, Access::Read)
             }
             ExprKind::DeclRefExpr => {
+                let rej = self.o.eval_rejected_decl_ref(self.b.ast(), e);
+                self.emit_note_rejected(rej);
                 let d = self.ast().exprs.decl(e);
                 let f = self.o.func_index(self.b.ast(), d);
                 let r = self.reg();
@@ -6064,6 +6100,8 @@ impl Compiler<'_> {
             ExprKind::MemberExpr
                 if self.ast().decls.get(self.ast().exprs.decl(e)).kind().is_function() =>
             {
+                let rej = self.o.eval_rejected_member(self.b.ast(), e);
+                self.emit_note_rejected(rej);
                 let d = self.ast().exprs.decl(e);
                 let base = self.ast().exprs.operand(e);
                 if self.node(e).has(kiln_ast::expr::ExprFlags::ARROW) {
@@ -6312,6 +6350,8 @@ impl Compiler<'_> {
                 r
             }
             ExprKind::DeclRefExpr => {
+                let rej = self.o.eval_rejected_decl_ref(self.b.ast(), e);
+                self.emit_note_rejected(rej);
                 let d = self.ast().exprs.decl(e);
                 // A function lvalue ([expr.prim.id.unqual]/3) bound to a
                 // reference (`P&& p = f`): its place is its address.
@@ -6437,9 +6477,15 @@ impl Compiler<'_> {
             ExprKind::MemberExpr
                 if self.ast().decls.get(self.ast().exprs.decl(e)).kind().is_function() =>
             {
+                let rej = self.o.eval_rejected_member(self.b.ast(), e);
+                self.emit_note_rejected(rej);
                 Place::Mem(self.fn_lv(e))
             }
-            ExprKind::MemberExpr => self.member(e, acc),
+            ExprKind::MemberExpr => {
+                let rej = self.o.eval_rejected_member(self.b.ast(), e);
+                self.emit_note_rejected(rej);
+                self.member(e, acc)
+            }
             ExprKind::ArraySubscriptExpr
                 if self.o.clang_compat >= 22 && {
                     let [a, _] = self.ast().exprs.operands(e);
@@ -6556,14 +6602,14 @@ impl Compiler<'_> {
                     UnaryOp::Deref => {
                         let p = self.rv(x);
                         // clang 22 diagnoses `*null` at the `*`, even when
-                        // the lvalue is not accessed (`&*p`).
-                        if self.o.clang_compat >= 22 {
-                            let r = self.reg();
-                            self.emit_at(Op::Field, 2, &[r, p, 0], e);
-                            Place::Mem(r)
-                        } else {
-                            Place::Mem(p)
-                        }
+                        // the lvalue is not accessed (`&*p`); at compat 19
+                        // aux 3 accepts `*null` without failing while still
+                        // recording `NON_CONSTANT_OP` for checked silent folds
+                        // (WP-3772).
+                        let r = self.reg();
+                        let aux = if self.o.clang_compat >= 22 { 2 } else { 3 };
+                        self.emit_at(Op::Field, aux, &[r, p, 0], e);
+                        Place::Mem(r)
                     }
                     UnaryOp::Real | UnaryOp::Imag => self.real_imag_lv(e, acc),
                     UnaryOp::Extension => self.lv(x, acc),
@@ -6893,9 +6939,12 @@ impl Compiler<'_> {
         } else {
             let r = self.reg();
             // At clang 22 `*null` already failed at the `*`, so a null
-            // lvalue here (`p[0].m`) fails as `->` does.
-            let pass_null = !arrow && self.o.clang_compat < 22;
-            self.emit_at(Op::Field, u32::from(pass_null), &[r, p, fi.offset as u32], e);
+            // lvalue here (`p[0].m`) fails as `->` does. At compat < 22,
+            // aux 4 stays null like aux 1 (used by valid pointer
+            // derived-to-base `class_cast` and `closure_member`), while
+            // recording `NON_CONSTANT_OP` on null (WP-3772).
+            let aux = if !arrow && self.o.clang_compat < 22 { 4 } else { 0 };
+            self.emit_at(Op::Field, aux, &[r, p, fi.offset as u32], e);
             r
         };
         if union {
@@ -7144,6 +7193,7 @@ impl Compiler<'_> {
             // copied from its thawed value.
             ExprKind::ConstantExpr if let Some((cv, aggr)) = self.valued_leaf(e, ty) => {
                 if aggr {
+                    self.emit_note_rejected(self.ast().expr_eval_rejected(e));
                     return self.thaw_obj_init(e, cv, p, ty);
                 }
             }
@@ -7836,14 +7886,14 @@ impl Compiler<'_> {
     /// [expr.add]/4: clang 22 rejects binding a reference of type `rq`
     /// (in register `r`) to the object past the end (WP-948), for a
     /// variable or a data member (WP-1021); clang 19 and a parameter do
-    /// not check. clang notes the initializer's start (`arr[3]`).
+    /// not fail, though compat 19 still emits `Op::RefChk` with `aux = 1`
+    /// so checked silent folds report `NON_CONSTANT_OP` against compat 22
+    /// (WP-3772). clang notes the initializer's start (`arr[3]`).
     fn ref_chk(&mut self, r: u32, rq: QualType, init: ExprId) {
-        if self.o.clang_compat < 22 {
-            return;
-        }
         let pq = self.b.ast().types.pointee(rq).unwrap_or(rq);
         let ty = self.ty(pq);
-        let pc = self.emit(Op::RefChk, 0, &[r, ty.0]);
+        let aux = u32::from(self.o.clang_compat < 22);
+        let pc = self.emit(Op::RefChk, aux, &[r, ty.0]);
         let loc = self.begin(init);
         self.o.sites.push(Site { pc: pc as u32, loc, e: Some(init) });
     }
@@ -7912,7 +7962,9 @@ impl Compiler<'_> {
             // A `void` immediate invocation sema evaluated on its own: its
             // side effects ended with that evaluation (it is a full
             // constant expression, [expr.const]/16).
-            ExprKind::ConstantExpr if self.kind(ty) == TyKind::Void => {}
+            ExprKind::ConstantExpr if self.kind(ty) == TyKind::Void => {
+                self.emit_note_rejected(self.ast().expr_eval_rejected(e));
+            }
             // The empty list of `void{}` ([expr.type.conv]/2, CWG2351)
             // performs no initialization.
             ExprKind::InitListExpr if self.kind(ty) == TyKind::Void => {}
@@ -8123,6 +8175,37 @@ impl Compiler<'_> {
     }
 
     fn call(&mut self, e: ExprId, sret: Option<u32>) -> u32 {
+        let ast = self.ast();
+        let mut c0 = skip_parens(ast, ast.exprs.callee(e));
+        while ast.exprs.get(c0).kind().is_cast()
+            && matches!(
+                ast.exprs.cast_kind(c0),
+                CastKind::FunctionToPointerDecay | CastKind::BuiltinFnToFnPtr | CastKind::NoOp
+            )
+        {
+            c0 = skip_parens(ast, ast.exprs.operand(c0));
+        }
+        let callee_rej = {
+            let ast = self.b.ast();
+            let k = ast.exprs.get(c0).kind();
+            let mut rej = match k {
+                ExprKind::DeclRefExpr => self.o.eval_rejected_decl_ref(ast, c0),
+                ExprKind::MemberExpr => self.o.eval_rejected_member(ast, c0),
+                _ => 0,
+            };
+            // Walk argument written types on every call when the AST carries
+            // pre-evaluated compat-19 reliance flags (`h_int(z)`, `g(z)` where
+            // `z` has written type `Z<via(5)>` canonicalized with `Z<5>`),
+            // using `Oven::type_rej_cache` so each `TypeId` is walked at most
+            // once (WP-3772).
+            if ast.has_eval_rejected() {
+                for &arg in ast.lists.get(ast.exprs.call_args(e)) {
+                    rej |= self.o.eval_rejected_expr_arg(ast, ExprId::new(arg));
+                }
+            }
+            rej
+        };
+        self.emit_note_rejected(callee_rej);
         let r = self.call_inner(e, sret);
         // `std::is_within_lifetime(&u.m)` (WP-418): the call's verdict and
         // its argument's union designators, which the parameter loses

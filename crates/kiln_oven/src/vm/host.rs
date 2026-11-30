@@ -50,7 +50,9 @@ impl Oven {
             HostMode::Silent => return Err(Fault::Quiet),
             HostMode::Speculative => true,
             HostMode::Allowed => {
-                self.run.fold || self.mem.in_speculative_trial() || self.trial_forbids_effects()
+                self.run.is_fold()
+                    || self.mem.in_speculative_trial()
+                    || self.trial_forbids_effects()
             }
         };
         if speculative {

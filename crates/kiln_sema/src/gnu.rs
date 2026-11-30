@@ -240,9 +240,11 @@ impl Sema<'_, '_> {
         };
         match r {
             Ok((c, v)) => {
+                let rej = self.last_eval_rejected();
                 let ty = self.ast.exprs.get(c).ty();
                 let cv = self.int_const(ty, v);
                 let wrapped = self.builder().constant_expr(c, Some(cv));
+                self.note_expr_eval_rejected(wrapped, rej);
                 let e = self.builder().choose_expr(wrapped, lhs, rhs, Some(v != 0), loc);
                 self.builder().record_end_loc(e, rparen);
                 e

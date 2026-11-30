@@ -143,10 +143,11 @@ pub(crate) struct RunState {
     /// memoized.
     pub lax: bool,
     /// A fold (clang `EM_ConstantFold`: [`crate::Oven::try_fold`],
-    /// [`crate::Oven::fold_rvalue`], `__builtin_constant_p`): a cast a
-    /// constant expression may not perform ([expr.const]/5.15) does not
-    /// fail it; its pointer result points at nothing (`mem::NOWHERE`).
-    pub fold: bool,
+    /// [`crate::Oven::fold_rvalue`], `__builtin_constant_p`): `0` = off,
+    /// `1` = outer fold (`Op::Cce` continues and sets `NON_CONSTANT_OP`),
+    /// `2` = inside `Op::Fold` (`__builtin_constant_p(c) ? a : b`, where
+    /// even non-silent `Oven::evaluate` accepts `Op::Cce`; WP-3772).
+    pub fold: u8,
     /// The outermost context is a fold ([`RunState::fold`] as
     /// `begin_outermost` set it; a speculative trial does not change it):
     /// a by-copy capture named in a lambda body outside a call reads the
@@ -210,12 +211,28 @@ pub(crate) struct RunState {
     /// [`crate::Oven::check_contract_init`]). A skipped assertion makes
     /// the calls that reach it impure (not memoized).
     pub contracts_off: bool,
+    /// A checked silent fold (or compat-19 tainted `evaluate`) is running
+    /// (WP-3772): memo lookups require verified entries, and `pending_rej`
+    /// isolates per-call `FoldFlags`.
+    pub checking: bool,
+    /// Behaviours a checked evaluation rejects that this run relied on
+    /// (spec/oven.md "Checked silent folds", WP-3772).
+    pub rejected: crate::FoldFlags,
+    /// Saved outer `FoldFlags::bits()` per pending memoizable call while
+    /// `checking` is true (never touched in unchecked runs; WP-3772).
+    pub(crate) pending_rej: Vec<u8>,
 }
 
 impl RunState {
+    /// True when any fold mode (`1` = outer fold, `2` = `Op::Fold`) is active.
+    #[inline]
+    pub(crate) fn is_fold(&self) -> bool {
+        self.fold != 0
+    }
+
     /// No memoizable call is in progress (`Oven::snap_ready`).
     pub(crate) fn at_rest(&self) -> bool {
-        self.pending.is_empty()
+        self.pending.is_empty() && self.pending_rej.is_empty()
     }
 }
 
@@ -223,6 +240,7 @@ impl RunState {
     /// Heap bytes held (see `Oven::footprint`).
     pub(crate) fn footprint(&self) -> usize {
         self.pending.capacity() * size_of::<Pending>()
+            + self.pending_rej.capacity()
             + self.overflows.capacity() * size_of::<(u32, i128)>()
     }
 }
@@ -690,6 +708,7 @@ impl Oven {
         let saved_entry = self.run.entry;
         self.run.entry = entry;
         let pend = self.run.pending.len();
+        let pend_rej = self.run.pending_rej.len();
         let clean = self.cleanups.len();
         let excs = self.exc.lens();
         let exc_base = std::mem::replace(&mut self.exc.base, excs);
@@ -718,6 +737,13 @@ impl Oven {
                         self.mem.peak = self.mem.peak.max(p.peak_saved);
                         self.mem.arena_peak = self.mem.arena_peak.max(p.arena_saved);
                         self.run.maxd = self.run.maxd.max(p.maxd_saved);
+                    }
+                }
+                if self.run.pending_rej.len() > pend_rej {
+                    while self.run.pending_rej.len() > pend_rej {
+                        if let Some(outer) = self.run.pending_rej.pop() {
+                            self.run.rejected |= crate::FoldFlags::from_bits(outer);
+                        }
                     }
                 }
                 Err(f)
@@ -785,6 +811,10 @@ impl Oven {
         }
         if aux & 0xff == crate::kbc::bi::HOST_CALL {
             return self.exec_host_call(b, pc, fb + arg(1), (OTy(t1), OTy(t2)));
+        }
+        if aux & 0xff == crate::kbc::bi::NOTE_REJECTED {
+            self.run.rejected |= crate::FoldFlags::from_bits(t1 as u8);
+            return Ok(0);
         }
         if aux & 0xff == crate::kbc::bi::CONST_LOCAL {
             if self.run.const_context {
@@ -963,15 +993,27 @@ impl Oven {
         let (silent, fold, cev_warn) = (self.run.silent, self.run.fold, self.run.cev_warn);
         let ub_check = std::mem::replace(&mut self.run.ub_check, false);
         let lax = (self.run.lax, self.mem.lax);
+        let saved_checking = self.run.checking;
+        let saved_check_mask = self.mem.check_mask;
+        let saved_rej = self.run.rejected;
+        let saved_mem_rej = self.mem.save_rejected();
         self.run.entry = entry;
         self.run.silent = true;
+        // Speculative (`__builtin_constant_p` / `__builtin_object_size`) and
+        // contract-predicate (`Op::ContractTrial`) trials are silent in
+        // compat-22 `Oven::evaluate` itself, so their internal reliance flags
+        // must not merge into the outer evaluation (WP-3772).
+        self.run.checking = false;
+        self.mem.set_checking(false);
+        self.run.rejected = crate::FoldFlags::NONE;
+        self.mem.clear_rejected();
         if mode == TrialMode::Speculative {
             // clang `EvaluateBuiltinConstantP` folds (`FoldConstant`,
             // `EM_ConstantFold`): a read of a `const` variable not usable
             // in constant expressions is only noted, so it is lax too
             // (`__builtin_constant_p(d)` of a `const double d = 2.5;` is
             // true).
-            self.run.fold = true;
+            self.run.fold = 1;
             (self.run.lax, self.mem.lax) = (true, true);
         }
         self.run.cev_warn = false;
@@ -985,6 +1027,10 @@ impl Oven {
         } else {
             self.mem.rollback(&self.types);
         }
+        self.run.checking = saved_checking;
+        self.mem.check_mask = saved_check_mask;
+        self.run.rejected = saved_rej;
+        self.mem.restore_rejected(saved_mem_rej);
         self.run.silent = silent;
         self.run.fold = fold;
         (self.run.lax, self.mem.lax) = lax;
@@ -993,6 +1039,15 @@ impl Oven {
         self.run.entry = saved_entry;
         let v = self.regs[fb + val];
         self.regs[fb] = slot;
+        // A global lazily resolved inside the trial (while `checking` was off)
+        // stays resolved in static memory after the trial ends; verify it
+        // before returning to a checked outer evaluation (WP-3772).
+        if saved_checking && self.has_unverified_vars {
+            let top = self
+                .nested_frame_base()
+                .max((fb + self.funcs[func as usize].nregs as usize + 1) as u32);
+            self.verify_unchecked_vars(b, top);
+        }
         let out = match r {
             Ok(()) => Ok(Some(v)),
             Err((f, _)) if f.kind() != FailKind::NotConstant => Err(f),
@@ -1033,7 +1088,7 @@ impl Oven {
         not_constant: bool,
     ) -> Result<(), Fault> {
         self.contract_violated = true;
-        if !observe || !self.run.const_context || self.run.fold {
+        if !observe || !self.run.const_context || self.run.is_fold() {
             return Err(Fault::Trap(trap));
         }
         // A cached result would skip the diagnostic.
@@ -1383,9 +1438,12 @@ impl Oven {
                 Op::Field => {
                     let raw = reg!(1) as u64;
                     if raw == 0 {
-                        // aux 1 (`.` on `*null`): stay null, so the access
-                        // reports the dereferenced null pointer; aux 2 (the
-                        // `*` itself, at clang 22) fails here.
+                        // aux 0: `->` / non-null field offset (fails unless `fold_c_static`);
+                        // aux 1: valid null-preserving base/closure offset (`class_cast`,
+                        //        `closure_member`): null stays null cleanly;
+                        // aux 2: `*null` at compat >= 22: fails with `NullDeref`;
+                        // aux 3: `*null` at compat < 22: stays null, records `NON_CONSTANT_OP`;
+                        // aux 4: `.` on `*null` at compat < 22: stays null, records `NON_CONSTANT_OP`.
                         match aux {
                             // A C static initializer's fold goes on past
                             // the member of a null pointer with its offset
@@ -1394,14 +1452,24 @@ impl Oven {
                             // pointer that points at nothing.
                             0 if self.fold_c_static => {
                                 self.run.impure += 1;
+                                self.run.rejected |= crate::FoldFlags::FOLD_EXTENSION;
                                 let off = arg!(2) as u64;
                                 reg!(0) = if off == 0 { 0 } else { u128::from(NOWHERE | off) };
                             }
                             0 => fail!(Fault::NullField),
+                            1 => reg!(0) = 0,
                             2 => fail!(Fault::NullDeref),
-                            _ => reg!(0) = 0,
+                            3 | 4 => {
+                                // aux 3 (`*null` at compat < 22) or
+                                // aux 4 (`.` on `*null` at compat < 22): accepted at
+                                // compat 19, rejected at compat 22 (WP-3772).
+                                self.run.impure += 1;
+                                self.run.rejected |= crate::FoldFlags::NON_CONSTANT_OP;
+                                reg!(0) = 0;
+                            }
+                            _ => unreachable!("unexpected Op::Field aux {aux}"),
                         }
-                    } else if aux == 2 {
+                    } else if aux == 2 || aux == 3 {
                         // A dereference check: the pointer itself, with
                         // its union member designator (`vm/udesig.rs`).
                         reg!(0) = reg!(1);
@@ -1821,6 +1889,7 @@ impl Oven {
                 }
                 if oob {
                     self.run.impure += 1;
+                    self.run.rejected |= crate::FoldFlags::ENUM_RANGE;
                     if self.run.enum_check && !self.run.silent {
                         let v = if fs { raw.cast_signed().to_string() } else { raw.to_string() };
                         self.enum_range_diag(b, pc, &v, min, max);
@@ -1855,6 +1924,7 @@ impl Oven {
                         }
                     } else if div0 || nan {
                         self.run.impure += 1;
+                        self.run.rejected |= crate::FoldFlags::FOLD_EXTENSION;
                     }
                     reg!(0) = v;
                 } else {
@@ -1867,6 +1937,7 @@ impl Oven {
                             };
                             reg!(0) = v;
                             self.run.impure += 1;
+                            self.run.rejected |= crate::FoldFlags::FOLD_EXTENSION;
                         }
                         Err(e) => fail!(Fault::Float(e)),
                     }
@@ -1942,6 +2013,7 @@ impl Oven {
                     Err(FloatErr::Range) if self.fold_float_ub && self.fold_c_static => {
                         reg!(0) = arith::float_to_int_saturated(kind, a, width, signed);
                         self.run.impure += 1;
+                        self.run.rejected |= crate::FoldFlags::FOLD_EXTENSION;
                     }
                     Err(FloatErr::Range) => fail!(Fault::FloatRange { kind, bits: a }),
                     Err(e) => fail!(Fault::Float(e)),
@@ -2277,7 +2349,13 @@ impl Oven {
                         .alloc_of(p)
                         .is_ok_and(|a| p.past || u64::from(p.off) >= u64::from(a.size));
                 if past {
-                    fail!(Fault::Mem { f: MemFault::PastEnd, ak: ak::READ, ty, p: raw });
+                    if aux == 0 {
+                        fail!(Fault::Mem { f: MemFault::PastEnd, ak: ak::READ, ty, p: raw });
+                    }
+                    // aux 1 (compat < 22): accepted at compat 19, rejected at
+                    // compat 22 (WP-3772).
+                    self.run.impure += 1;
+                    self.run.rejected |= crate::FoldFlags::NON_CONSTANT_OP;
                 }
                 pc += 3;
             }
@@ -2482,13 +2560,13 @@ impl Oven {
                     // of a non-constant argument fails rather than
                     // folding to 0; a C static initializer's fold is a
                     // constant context ([`crate::Oven::set_fold_c_static`]).
-                    Ok(false)
-                        if aux & 2 != 0
-                            && self.run.lax
-                            && !self.run.const_context
-                            && !self.fold_c_static =>
-                    {
-                        fail!(Fault::Invalid)
+                    Ok(false) if aux & 2 != 0 && self.run.lax && !self.run.const_context => {
+                        if !self.fold_c_static {
+                            fail!(Fault::Invalid);
+                        }
+                        self.run.impure += 1;
+                        self.run.rejected |= crate::FoldFlags::FOLD_EXTENSION;
+                        reg!(0) = 0;
                     }
                     Ok(c) => reg!(0) = u128::from(c),
                     Err(f) => fail!(f),
@@ -2498,9 +2576,9 @@ impl Oven {
             Op::Fold => {
                 if aux == 1 {
                     reg!(0) = u128::from(self.run.fold);
-                    self.run.fold = true;
+                    self.run.fold = 2;
                 } else {
-                    self.run.fold = reg!(0) != 0;
+                    self.run.fold = reg!(0) as u8;
                 }
                 pc += 2;
             }
@@ -2570,11 +2648,14 @@ impl Oven {
                 pc += 4;
             }
             Op::Cce => {
-                if !self.run.fold {
+                if self.run.fold == 0 {
                     fail!(Fault::Trap(arg!(2) as u32));
                 }
                 match self.cce(aux, reg!(1)) {
                     Some(v) => {
+                        if self.run.fold == 1 {
+                            self.run.rejected |= crate::FoldFlags::NON_CONSTANT_OP;
+                        }
                         if aux != cce::CHECK {
                             reg!(0) = v;
                         }
@@ -2810,7 +2891,7 @@ impl Oven {
                 key.args[i] = self.regs[nb + p.reg as usize];
             }
             let c = self.run.counters;
-            if let Some(v) = self.memo.get(&key) {
+            if let Some(v) = self.memo.get_checked(&key, self.run.checking) {
                 let (live, arena) = (self.mem.live_bytes(), self.mem.arena());
                 if c.steps + v.steps <= self.budget.steps
                     && (self.sess.is_none() || c.steps + v.steps <= self.step_stop)
@@ -2820,6 +2901,7 @@ impl Oven {
                     if self.hooks.calls {
                         self.hook_memo_hit(callee, v.steps, v.peak);
                     }
+                    self.run.rejected |= v.flags();
                     self.run.counters.steps += v.steps;
                     self.run.counters.calls += v.calls;
                     self.mem.allocated += v.bytes;
@@ -2845,6 +2927,11 @@ impl Oven {
                 impure0: self.run.impure,
                 heap0: self.mem.heap_ops,
             });
+            if self.run.checking {
+                self.run.pending_rej.push(self.current_rejected().bits());
+                self.run.rejected = crate::FoldFlags::NONE;
+                self.mem.clear_rejected();
+            }
             self.mem.peak = live;
             self.mem.arena_peak = arena;
             self.run.maxd = active + 1;
@@ -2915,6 +3002,15 @@ impl Oven {
 
     fn finish_memo(&mut self, result: u128) {
         let Some(p) = self.run.pending.pop() else { return };
+        let fold_flags = if self.run.checking {
+            let own = self.current_rejected();
+            let outer = crate::FoldFlags::from_bits(self.run.pending_rej.pop().unwrap_or(0));
+            self.run.rejected = outer | own;
+            self.mem.clear_rejected();
+            crate::memo::MEMO_VERIFIED | own.bits()
+        } else {
+            0
+        };
         let c = self.run.counters;
         let val = MemoVal {
             result,
@@ -2924,6 +3020,7 @@ impl Oven {
             peak: self.mem.peak.saturating_sub(p.live0),
             arena: self.mem.arena_peak.saturating_sub(p.arena0),
             depth: self.run.maxd.saturating_sub(p.d0) + 1,
+            fold_flags,
         };
         // A call that allocated or freed heap memory is not pure (a cached
         // result would skip the allocation's accounting, or return a
@@ -3222,12 +3319,14 @@ impl Oven {
             && base != 0
             && let Ok(o) = u32::try_from(off)
         {
+            self.mem.note_rejected(crate::FoldFlags::FOLD_EXTENSION);
             return Ok(Ptr::with_off(base, u64::from(o), false));
         }
         let off = i64::try_from(off).map_err(|_| Fault::NullArith)?;
         let mut synth = self.synth.borrow_mut();
         let idx = u32::try_from(synth.len()).map_err(|_| Fault::NullArith)?;
         synth.push((base, off));
+        self.mem.note_rejected(crate::FoldFlags::FOLD_EXTENSION);
         Ok(crate::mem::synth_ptr(idx))
     }
 
@@ -3266,6 +3365,7 @@ impl Oven {
         if !self.fold_c_static || Ptr::alloc_key(p) != Ptr::alloc_key(q) {
             return Err(Fault::PtrSub);
         }
+        self.mem.note_rejected(crate::FoldFlags::FOLD_EXTENSION);
         let es = i64::from(self.types.size(elem).max(1) as u32);
         let at = |r: u64| {
             let x = Ptr::decode(r);
@@ -3406,6 +3506,7 @@ impl Oven {
             return Err(Fault::PtrSub);
         }
         self.run.impure += 1;
+        self.run.rejected |= crate::FoldFlags::FOLD_EXTENSION;
         let idx = u32::try_from(self.label_diffs.len()).map_err(|_| Fault::PtrSub)?;
         self.label_diffs.push((a, b));
         addr_int_pack(crate::mem::label_diff_ptr(idx), 0).ok_or(Fault::PtrSub)
@@ -5841,6 +5942,12 @@ impl Oven {
             } else if null_field && field.is_some() {
                 Err(Fault::NullField)
             } else {
+                if field.is_some() {
+                    // Compat 19 accepts `&(null->*mp)`, but compat 22 rejects
+                    // it (WP-3772).
+                    self.run.impure += 1;
+                    self.run.rejected |= crate::FoldFlags::NON_CONSTANT_OP;
+                }
                 Ok(0)
             };
         }

@@ -145,9 +145,12 @@ impl Sema<'_, '_> {
         let c = self.act_on_full_expr(c);
         match self.eval_const(c, EvalContext::converted(at)) {
             Ok(v) => {
+                let rej = self.last_eval_rejected();
                 let value = self.const_truth(v).unwrap_or(false);
                 let cv = self.int_const(QualType::BOOL, i128::from(value));
-                Some((self.builder().constant_expr(c, Some(cv)), value))
+                let ce = self.builder().constant_expr(c, Some(cv));
+                self.note_expr_eval_rejected(ce, rej);
+                Some((ce, value))
             }
             Err(f) => {
                 let d = self.diag(DiagId::sema_expr_not_cce, at).arg(what);

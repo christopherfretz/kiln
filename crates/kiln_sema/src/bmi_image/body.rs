@@ -257,6 +257,10 @@ const COLD_PACK_INDEX: u32 = 262_144;
 /// tokens; `ColdExprData::string_token_locs`, WP-3716; spec/ast.md §5.3): an
 /// [`F::LocL`], only on `StringLiteral`.
 const COLD_STR_TOKS: u32 = 524_288;
+/// Pre-evaluated constant reliance bits (`Ast::eval_rejected`, WP-3772;
+/// spec/oven.md "Checked silent folds"): an [`F::Raw`] holding non-zero 4-bit
+/// `FoldFlags`, only present when non-zero (0 bytes on clean expressions).
+const COLD_EVAL_REJECTED: u32 = 1_048_576;
 
 // ---------------------------------------------------------------------------
 // The schema
@@ -825,6 +829,7 @@ fn layout(shape: [Slot; 2], cold: u32) -> Vec<F> {
         (COLD_SHADOWS, F::DL(Dc::Lookup)),
         (COLD_PACK_INDEX, F::E),
         (COLD_STR_TOKS, F::LocL),
+        (COLD_EVAL_REJECTED, F::Raw),
     ] {
         if cold & bit != 0 {
             v.push(f);
@@ -1726,6 +1731,17 @@ pub(super) fn validate_section(
                 return bad("bad generic selection");
             }
         }
+        if e.cold & COLD_EVAL_REJECTED != 0 {
+            let tail = if e.kind == super::ovlmember::OVL_MEMBER {
+                super::ovlmember::OVL_FIELDS.len()
+            } else {
+                0
+            };
+            let bits = toks.get(toks.len().saturating_sub(1 + tail)).map_or(0, |t| t.1[0]);
+            if bits == 0 || bits & !0xF != 0 {
+                return bad("bad eval-rejected flags");
+            }
+        }
         if e.kind == super::ovlmember::OVL_MEMBER && !super::ovlmember::ovl_ok(&toks) {
             return bad("bad overloaded member access");
         }
@@ -2217,6 +2233,11 @@ impl Writer<'_, '_, '_> {
         if let Some(&l) = c.string_token_locs.get(e) {
             cold |= COLD_STR_TOKS;
             v.push(Fv::LocL(l));
+        }
+        let rej = self.s.ast.expr_eval_rejected(e);
+        if rej != 0 {
+            cold |= COLD_EVAL_REJECTED;
+            v.push(Fv::Raw(u32::from(rej)));
         }
         cold
     }
@@ -3730,6 +3751,10 @@ impl Sema<'_, '_> {
             && let Some(l) = ListId::from_raw(next())
         {
             let _ = self.ast.exprs.cold.string_token_locs.insert(id, l);
+        }
+        if e.cold & COLD_EVAL_REJECTED != 0 {
+            let bits = next() as u8;
+            self.ast.note_expr_eval_rejected(id, bits);
         }
         if let Some(w) = rewrite
             && k == ExprKind::InitListExpr

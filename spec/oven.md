@@ -497,7 +497,10 @@ pays nothing for it.
   (`Fault::EnumRange`, clang 22's CCEDiag): "integer value V is outside
   the valid range of values [MIN, MAX] for the enumeration type 'E'", so
   the expression is not a constant expression (WP-394;
-  `expr.const/5.8/enum-range-clang22.cpp`).
+  `expr.const/5.8/enum-range-clang22.cpp`). Silent folds (`try_fold`,
+  `fold_rvalue`, `fold_manifest`) keep accepting it; callers that need to
+  know when a silent fold relied on behaviour a checked evaluation rejects
+  use the checked silent-fold entry points below (WP-3772).
 - A local variable of non-literal type in a constexpr function
   ([dcl.constexpr]/3 before P2448R2) is a fault at level 19 in every mode;
   at level 22 in C++23 and later the check is skipped, as clang 22
@@ -567,6 +570,223 @@ pays nothing for it.
   `combined_source_client_and_sema`,
   `cached_layout_answers_and_missing_layout_declines`,
   `audit_client_roots_without_layout_never_panic`).
+  - **Checked silent folds** (WP-3772): existing `try_fold`, `fold_rvalue`,
+    and `fold_manifest` keep their exact signatures and behaviour at zero
+    cost when unused. Tooling clients that need to detect when a silent fold
+    depended on behaviour a non-silent manifest evaluation at
+    `-fclang-compat=22` rejects opt in via:
+    - `Oven::try_fold_checked(bridge, e, FoldPolicy) -> Option<FoldValue>`
+    - `Oven::fold_rvalue_checked(bridge, e, FoldPolicy) -> Option<FoldValue>`
+    - `Oven::fold_manifest_checked(bridge, e, FoldPolicy) -> Option<FoldValue>`
+    - Matching `Sema::try_fold_checked`, `Sema::fold_rvalue_checked`, and
+      `Sema::fold_manifest_checked` (re-exporting `FoldFlags`, `FoldPolicy`,
+      `FoldValue` from both `kiln_oven` and `kiln_sema`).
+    - `FoldValue { pub value: ConstValueId, pub flags: FoldFlags }` with
+      `relied_on_rejected() -> bool` and `strict_value() -> Option<ConstValueId>`.
+    - `FoldPolicy::Report` returns `Some(FoldValue { value, flags })` so the
+      client gets both the folded value and the exact reliance bitset;
+      `FoldPolicy::Strict` declines with `None` whenever `flags.any()`.
+    - `FoldFlags` (4-bit bitset): `NONE`, `ENUM_RANGE` (`1 << 0`),
+      `NON_CONSTANT_OP` (`1 << 1`), `LAX_READ` (`1 << 2`), and
+      `FOLD_EXTENSION` (`1 << 3`).
+    - **Whole-evaluation rule:** `FoldFlags` is accumulated across the entire
+      evaluation — every frame, including `constexpr` callees at any depth,
+      constructors, destructors (including full-expression cleanups), lambdas,
+      default member initializers, and inlined calls (`Op::InlCall`). The flag
+      is defined against the strictest supported compatibility level
+      (`-fclang-compat=22`) throughout, including under `-fclang-compat=19`
+      (while unchecked silent entry points and `Oven::evaluate` keep their
+      exact compat-level behaviour).
+      - *Leaf fast path* (`leaf.rs`): clean expressions in the leaf domain
+        answer directly with `FoldFlags::NONE`. Casts to enumeration types,
+        `reinterpret_cast`, and lax reads already decline to the full path;
+        when `checking_next` is true, pre-evaluated `ConstantExpr`s /
+        `DeclRefExpr`s tagged in `Ast::eval_rejected` and globals tagged with
+        `flags::REJECTED_MASK` (via `Memory::check_mask`) also decline to the
+        full path. Unchecked folds pay no `canonical_view` or `REJECTED_MASK`
+        penalty and keep the leaf fast path even on compat-19 out-of-range
+        enum globals.
+      - *Memoization and global cache hits*: `MemoVal` carries a `fold_flags`
+        byte in its existing tail padding (low 4 bits = `FoldFlags`, bit 7 =
+        `MEMO_VERIFIED`; PCH snapshot `FORMAT_VERSION` 206). Unchecked calls
+        insert unverified entries (`fold_flags == 0`) with the exact same
+        `Pending` layout and `finish_memo` check as before and hit any entry
+        (verified or unverified). Checked calls (`RunState::checking`) ignore
+        unverified memo hits, isolate per-call reliance via
+        `RunState::pending_rej`, upgrade the memo entry in-place to
+        `MEMO_VERIFIED | own_flags`, and OR `v.flags()` into `run.rejected`
+        on verified memo hits. For cached static globals (`globals` /
+        `Memory::statics`), the 4-bit `FoldFlags` mask rides in unused bits
+        12..15 of `Alloc::flags` (`flags::REJECTED_SHIFT` /
+        `flags::REJECTED_MASK`); `Memory::check_plain` tests `Memory::check_mask`
+        (`flags::EXTERNAL` when unchecked, `flags::EXTERNAL | flags::REJECTED_MASK`
+        when checked), so unchecked reads keep the fast path and memoization.
+        `Sema::fix_const_int_init` (WP-3787) and `check_consteval_only_var`
+        stay on unchecked `fold_constant_init` (no checked folds run in normal
+        compat-22 or clean compat-19 compiles), inspecting `last_eval_rejected`
+        so compat 22 records `VarEvalState::NotConstant` on out-of-range enum
+        initializers (matching `clang++-22`'s `static_assert` rejection), and
+        `eval_var_init` (`value.rs`) likewise rejects compat-22 out-of-range
+        enum constant initializers for local, variable-template, and
+        out-of-class template-static `const` integral/enum variables (matching
+        `clang++-22`).
+        Globals previously resolved by unchecked `eval_var_init` set the
+        static-only `flags::UNVERIFIED_INIT` bit (sharing heap-only
+        `flags::ARRAY_NEW`) and transient `Oven::has_unverified_vars` (zero
+        heap allocations or vector pushes in normal compiles); before a
+        checked fold runs or resumes after `Oven::trial`,
+        `verify_unchecked_vars` scans only allocations carrying
+        `UNVERIFIED_INIT` to a fixed point at `nested_frame_base()` (above all
+        live outer frames when `ctx_depth != 0`, `0` when idle, with
+        `run.fold_outer` cleared and `lax` derived solely from the variable's
+        own mode, retrying on nesting/resolving bail-out), with no branch on
+        `Op::GlobalAddr` and no re-evaluation of clean `VarEvalState::Value`
+        tables.
+      - *Unchecked caching soundness and compat-19 bytecode*: `GKind::Capture`
+        and `GKind::Unrepresentable` fold-outer redirects (`value.rs`) and
+        `fp_in_const_ctx` under `fold_c_static` (`lib.rs`, including the
+        `std::min`/`std::max` NaN fast path in `vm/fast.rs`) mark the
+        evaluation impure (`run.impure += 1`) in all modes so mode-dependent
+        fold results cannot leak via the memo table into stricter subsequent
+        evaluations (`Oven::evaluate` or non-`fold_c_static` folds). Cold
+        compat-19 rejected-behaviour paths (`Op::Field` null aux 3/4,
+        `Op::RefChk` aux 1, `MpAddr` null) likewise bump `run.impure` so they
+        are never cached unverified, while `bi::NOTE_REJECTED` leaves
+        `run.impure` untouched so frames above a tainted site still memoize
+        (`Memo::get_checked` skips unverified entries during checked runs,
+        `finish_memo` stores `MEMO_VERIFIED | own.bits()`, and every memo hit
+        replays `v.flags()` unconditionally). Valid null-preserving pointer
+        base/closure offsets (`Op::Field` aux 1 from `class_cast` and
+        `closure_member`) stay clean with zero taint and full memoization at
+        every compat level. At `-fclang-compat=19`, `*p` emits
+        `Op::Field` aux 3 and reference binding emits `Op::RefChk` aux 1
+        (dispatching one extra op per site on compat-19 bytecode, +392 B live /
+        0 B reserved on `<bits/stdc++.h>`, 0 extra ops at `-fclang-compat=22`).
+      - *Thawed, pre-evaluated, and module-imported constants*:
+        `Ast::eval_rejected` (`Option<Box<EvalRejected>>`, strictly gated on
+        `clang_compat < 22` in sema so it is guaranteed `None` in all
+        compat-22 TUs — including under `static_init_facts` — and in clean
+        compat-19 TUs) records reliance flags observed during sema's
+        compat-19 evaluations of `VarDecl` initializers (`constexpr` locals
+        materialized by `recorded_local`, `constexpr`/`const` globals resolved
+        directly or through thawed pointers / pointer NTTPs via
+        `thaw_ptr_raw`), `ConstantExpr`s (immediate invocations, `if constexpr`,
+        `case`, `__builtin_choose_expr`), and written non-type template
+        arguments (`h<via(5)>()`, `X<via(5)>::v`, `s.m<via(5)>()`,
+        `decltype(z)::v`, `h_int(z)`). `Sema::eval_const` clears
+        `last_rejected` on entry (before early returns such as
+        `carried_lookup`), and `carried_record` excludes compat-19 evaluations
+        that carried reliance flags so kind-2 module replays neither leak stale
+        flags onto clean results nor drop reliance on tainted ones. For
+        compat-19 function-pointer-to-`void *` NTTPs (`Y<(void*)&fn>`),
+        `nttp_value_expr` wraps `&fn` in `ImplicitCastExpr <BitCast>` (a
+        compat-19 fix matching `clang++-19`, where `main` previously gave
+        internal error `sema_nttp_value_no_expression`), so every
+        `SubstNonTypeTemplateParmExpr` replacement in instantiated members
+        (`decltype(y)::ok`) and deduced functions (`h(y)`) carries
+        `NON_CONSTANT_OP` directly. `decl_ref_eval_rejected` inspects only the
+        expression's own flag, explicit template arguments, and NNS qualifiers
+        (not `e.ty()`), while `member_eval_rejected` additionally walks
+        `base.ty()` for static data members, enumerators, and member functions
+        (`z.v`, `z.get()`, `y.get_k()`) — skipping `base.ty()` for non-static
+        data members so unrelated field reads (`y.k`, `z.k`) stay
+        `FoldFlags::NONE` and memoized. Calls (`call`, `member_call`,
+        `construct`) walk call-argument written types for every call (`h_int(z)`,
+        `g(z)`) through `Oven::type_rej_cache` (keyed by `Ast` instance identity
+        and `eval_rejected` expression generation; `Ast::eval_rejected` is
+        `pub(crate)` so mutations always bump the generation, and
+        `type_eval_rejected_depth` follows linear sugar iteratively up to 256
+        hops, recurses up to 64 branching levels, and falls back conservatively
+        to the union of recorded expression flags on truncation).
+        `Oven::static_init` enables checking under `track_c19` matching
+        `fold_constant_init` so memo hits preserve stored flags for
+        `static_init_facts`. When
+        `Ast::has_eval_rejected()` is true, `compile.rs` emits cold
+        `bi::NOTE_REJECTED` (zero effect on unchecked folds or diagnostics,
+        zero overhead when `eval_rejected` is `None`), and `resolve_var` /
+        `resolve_var_in` stamp `Alloc::flags` so thawed pointers and pointer
+        NTTPs inherit reliance on first checked read. C++20 module declaration
+        images (`IMAGE_VERSION` 114) carry both `Ast::eval_rejected.decls`
+        (empty count when `None`) and per-expression `COLD_EVAL_REJECTED` bits
+        (0 bytes on clean expressions).
+      - *Nested trial evaluations*: `Oven::trial` (`Op::Speculate` for
+        `__builtin_constant_p`/`__builtin_object_size`, and `Op::ContractTrial`)
+        saves and restores `checking`, `check_mask`, `run.rejected`, and
+        `mem.rejected_hit` without merging trial flags back into the outer
+        evaluation (since compat-22 `Oven::evaluate` itself runs speculative
+        and contract-predicate trials silently and accepts them). Any static
+        global lazily initialized by `eval_var_init` while `checking` was off
+        inside the trial carries `flags::UNVERIFIED_INIT`, and `Oven::trial`
+        verifies it via `verify_unchecked_vars` before returning to a checked
+        outer evaluation so subsequent reads outside the trial keep its
+        transitive flags. `eval_var_init` isolates its own flags and stamps
+        them onto the variable's allocation so address-only uses
+        (`&var != nullptr`) are not falsely poisoned while any read inherits
+        them. `RunState::fold` (`0` = off, `1` = outer fold, `2` = `Op::Fold`
+        inside `__builtin_constant_p(c) ? a : b`) distinguishes `Op::Fold`
+        (where compat-22 `Oven::evaluate` itself accepts `Op::Cce`, so no
+        `NON_CONSTANT_OP` is set, while `Op::EnumCheck` still sets
+        `ENUM_RANGE`) with no separate `bcp_fold` counter.
+    - **Inventory of silent/lax vs checked (`Oven::evaluate` at `-fclang-compat=22`) behaviours:**
+
+      | Case | Site(s) | Disposition |
+      |---|---|---|
+      | Out-of-range unscoped enum conversion (`[expr.static.cast]/10`, WP-394) | `vm.rs` (`Op::EnumCheck`), `value.rs` (`resolve_var*`, `eval_var_init`), `compile.rs` (`bi::NOTE_REJECTED` for compat-19 `Ast::eval_rejected`) | **Reported** (`FoldFlags::ENUM_RANGE`) at compat 19 and 22 |
+      | `reinterpret_cast` and equivalent pointer/integer/bitcast/lvalue-bitcast casts continued in fold mode (`[expr.const]/5.15`), including compat-19 `(void*)&fn` | `vm.rs` (`Op::Cce`, `bi::NOTE_REJECTED`), `compile.rs:5420,5590,6489`, `compile/wide.rs:282` | **Reported** (`FoldFlags::NON_CONSTANT_OP`, outside `Op::Fold`) at compat 19 and 22 |
+      | Compat-19 null dereference (`&*null`), null member access (`&(*null).m`, `&(null->*mp)`), and past-the-end reference binding (`RefChk`) | `compile.rs:6372,6709,7652`, `compile/mptr.rs:106`, `vm.rs` (`Op::Field`, `Op::MpAddr`, `Op::RefChk`) | **Reported** (`FoldFlags::NON_CONSTANT_OP`) at compat 19; **already a failure in silent mode** at compat 22 |
+      | Non-constexpr C library functions folded in C++ (`strlen`, `memcmp`, `strchr`, `memcpy`, WP-940) | `vm.rs` (`Op::Cce`), `compile.rs:8095` | **Reported** (`FoldFlags::NON_CONSTANT_OP`) |
+      | Pre-C++20 non-constexpr trivial default constructor (`C++17`) | `vm.rs` (`Op::Cce`), `compile/class.rs:1103` | **Reported** (`FoldFlags::NON_CONSTANT_OP`) |
+      | Pre-C++20 `new`/`delete` expression (`C++17`) | `vm.rs` (`Op::Cce`), `compile/new_delete.rs:138` | **Reported** (`FoldFlags::NON_CONSTANT_OP`) |
+      | C flexible/incomplete array member decay | `vm.rs` (`Op::Cce`), `compile.rs:1797` | **Reported** (`FoldFlags::NON_CONSTANT_OP`) |
+      | Lax read of non-constexpr `const` variable (`const double`, `const` class/array/pointer) or refolded non-constant variable (`fold_rvalue`) | `mem.rs` (`LAX_READ` in `check_ordered`), `value.rs:2079,2205` | **Reported** (`FoldFlags::LAX_READ`) |
+      | Fold-mode redirect of by-copy lambda capture or P2686-unrepresentable variable outside a call (`fold_outer`) | `value.rs:1751,1763` (`resolve_global`) | **Reported** (`FoldFlags::LAX_READ`) |
+      | Codegen/C-static fold extensions when explicitly enabled (`set_fold_float_ub`, `set_fold_leaks`, `set_fold_c_static`, including FP-environment ops via `fp_in_const_ctx` and the `Op::Speculate` lax non-constant exemption) | `lib.rs` (`fp_in_const_ctx`), `vm.rs` (`Op::Field`, `Op::FAdd..Op::FToI`, `Op::Speculate`, `ptr_add_synth`, `ptr_sub_synth`, `label_diff`), `vm/{wide,fast,builtins}.rs`, `value.rs:383` | **Reported** (`FoldFlags::FOLD_EXTENSION`) when enabled; **already a failure in silent mode** by default |
+      | Reliance carriers: memo hits (`MemoVal::fold_flags`), cached static globals (`Alloc::flags` bits 12..15), thawed pointers / pointer NTTPs (`thaw_ptr_raw` -> `resolve_var*`), compat-19 pre-evaluated `VarDecl`s / `ConstantExpr`s / NTTP arguments (`Ast::eval_rejected` + `bi::NOTE_REJECTED`) | `memo.rs`, `mem.rs`, `value.rs`, `compile.rs`, `kiln_ast/src/ast.rs`, `kiln_sema` | **Propagated** across fresh `Oven`s, unchecked-then-checked folds, and thawed/recorded constants without penalizing unchecked folds |
+      | Speculative (`__builtin_constant_p`, `__builtin_object_size`) and contract-predicate (`Op::ContractTrial`) trials | `vm.rs` (`Oven::trial`) | **Excluded by design**: isolated (never merged into outer flags), matching compat-22 `Oven::evaluate` |
+      | Signed integer overflow, div/rem by zero, bad shift, UB arithmetic | `vm.rs:1700`+, `arith.rs` | **Already a failure in silent mode** (only `fold_for_overflow` wraps via `vm.rs:2843`, which reports overflows directly) |
+      | Dynamic memory leaks (default `fold_leaks == false`), dangling/automatic/thread-local/consteval/past-end-ref pointer results, uninitialized subobjects, lifetime-extended temporary with non-trivial dtor | `value.rs:383,569,780,813,994,1059,1147,1321,1659` | **Already a failure in silent mode** (`self.run.silent` only suppresses note formatting) |
+      | Dynamic FP environment dependence in non-manifest folds (`fp_env`, WP-3742, when `fold_c_static` is off), mutating reflection ops, host calls | `vm.rs`, `vm/meta.rs:138`, `vm/host.rs:53` | **Already a failure in silent mode** (more restrictive than manifest `evaluate`) |
+      | Terminating contract violations; observe-semantic contract violations in non-manifest folds (`try_fold`/`fold_rvalue`) | `vm.rs:973` (`contract_violation`) | **Already a failure in silent mode** (observe-semantic violations in `fold_manifest` are also accepted with a warning by `evaluate`) |
+      | Constant destruction check on a `constexpr` variable's `object` | `value.rs:405` (`compile_destroy`) | **Out of scope**: only applies to `EvalContext::init(var)` (`object.is_some()`), not expression folds; checked via `has_constant_destruction` |
+      | `Op::Fold` inside `__builtin_constant_p(c) ? a : b` | `vm.rs` (`Op::Fold`, `RunState::fold == 2`), `compile/builtins.rs:481` | **Out of scope** for `NON_CONSTANT_OP`: `Oven::evaluate` itself enters `Op::Fold` and accepts `Op::Cce` there (`Op::EnumCheck` is still reported) |
+      | `Op::ContractSkip` (`contracts_off`) | `vm.rs:2457`, `lib.rs` `check_contract_init` | **Out of scope**: private to `check_contract_init`, never set in silent folds |
+      | `-Wconstant-evaluated` warning suppression (`always_true_diag`) | `vm.rs:626,2355` | **Out of scope**: warning only, never causes `Oven::evaluate` to reject |
+      | Compat-22 acceptances rejected by compat 19 (vector lanes, elementwise/reduction/x86 builtins, C++23 P2448R2 relaxed literal check, P2280 declared dynamic type, non-overlapping literal compare) | `compile.rs:6256,6271`, `compile/class.rs:63`, `compile/builtins.rs:1637,1678,1795`, `compile/vector.rs:174`, `compile/wide.rs:915,947`, `vm.rs:734,3571` | **Out of scope**: accepted by compat-22 `Oven::evaluate` |
+
+    - Tests: `crates/kiln_oven/src/lib.rs`
+      (`fold_flags_and_policy_helpers`,
+      `memory_rejected_bits_propagate_on_reads_only`),
+      `crates/kiln_driver/tests/try_fold_checked.rs`
+      (`enum_range_root_and_call_depths_compat_19_and_22`,
+      `leaf_fast_path_and_memo_and_global_cache`,
+      `pre_evaluated_constexpr_oob_enum_variable_compat_19`,
+      `inventoried_non_constant_ops_lax_reads_and_extensions`,
+      `pre_cxx20_non_constant_ops_reported`,
+      `nested_trials_and_abandoned_speculation_and_negative_controls`,
+      `sema_checked_fold_entrypoints`,
+      `review1_memo_hit_after_unchecked_fold_preserves_flags`,
+      `review2_thawed_pointer_and_pointer_nttp_to_tainted_global`,
+      `review3_compat19_sema_precomputed_non_enum_values`,
+      `review4_speculative_bcp_trials_produce_no_false_positives`,
+      `review5_and_6_unchecked_fast_path_memo_and_no_extra_diag`,
+      `review7_wp3787_const_int_init_static_assert_compat22`,
+      `review8_inventory_gaps_fp_env_and_speculate_fold_c_static`,
+      `review9_compat19_strictest_level_semantics`,
+      `round2_item1_compat22_no_eval_rejected_and_consistency`,
+      `round2_item2_nttp_reliance_through_instantiation`,
+      `round2_item3_module_image_carries_eval_rejected`,
+      `round2_item6_impure_prevents_unchecked_memo_leak`,
+      `round2_item7_trial_lazy_init_preserves_transitive_flags`,
+      `round4_item_a_null_derived_to_base_clean_and_memoized`,
+      `round4_item_b_nested_verify_preserves_outer_regs`,
+      `round4_item_c_carried_lookup_clears_stale_last_rejected`,
+      `round4_item_d_unrelated_member_of_tainted_nttp_clean_and_memoized`,
+      `round4_item_e_at_rest_verify_clears_stale_fold_outer`,
+      `round5_item3_type_rej_cache_invalidation`,
+      `round5_item4_static_init_propagates_memo_flags`,
+      `round6_item1_note_rejected_memoizes_both_orders`,
+      `round6_item2_deep_nested_template_nttp_taint`),
+      `tests/conformance/conv.ptr/null-derived-to-base-constexpr.cpp`.
   - **Trial-fold fast path** (WP-656, `leaf.rs`): an outermost
     `try_fold` or `fold_rvalue` first walks `e` directly, with no thunk
     compile, no VM run and no context set-up. Its domain is a prvalue
