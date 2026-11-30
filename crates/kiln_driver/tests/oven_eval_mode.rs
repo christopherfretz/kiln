@@ -884,6 +884,7 @@ int r_spend_then_const() {{ return spend_then_const(); }}
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn const_local_nesting_limit_does_not_poison_shallow_context() {
     std::thread::Builder::new()
         .name("const_local_nesting".into())
