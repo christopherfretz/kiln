@@ -200,8 +200,14 @@ impl<'a> AstBuilder<'a> {
         // [class.friend]/7, [namespace.memdef]/3: a friend redeclaring an
         // already-visible declaration, or any qualified friend (matched or
         // failed), neither replaces the existing lookup entry nor introduces
-        // one into the qualified scope (WP-3709, WP-3752).
-        if h.misc.friend() != FriendKind::Declared {
+        // one into the qualified scope (WP-3709, WP-3752). A friend class
+        // template declared in a dependent class is only a pattern until that
+        // class is instantiated, so it stays out of its namespace's lookup
+        // table ([temp.friend]/1, WP-3781).
+        let dep_friend_class_template = kind == DeclKind::ClassTemplate
+            && h.misc.friend() == FriendKind::Undeclared
+            && h.lexical.is_some_and(|l| self.ast.decls.get(l).has(DeclFlags::DEPENDENT_CTX));
+        if h.misc.friend() != FriendKind::Declared && !dep_friend_class_template {
             let adl_only = h.misc.friend() == FriendKind::Undeclared;
             self.register_name(h.ctx, h.name, d, prev, h.misc.name_independent(), adl_only);
         }

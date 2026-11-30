@@ -11480,31 +11480,41 @@ impl Sema<'_, '_> {
                 });
             nested.map_or((None, ns), |(d, c)| (Some(d), c))
         };
+        let dependent = head.is_some_and(|l| self.ast.templates.param_list(l).depth > 0);
         let prev = prev.map(|d| self.pattern_of(d).unwrap_or(d));
         if let Some(p) = prev {
             if self.ast.described_template(p).is_some() {
                 if self.tag_matches(p, keyword) {
-                    // A redeclaration of the template, lexically in the
-                    // class (clang's friend `ClassTemplateDecl`); the
-                    // befriended entity is its first declaration. It is
-                    // visible to ordinary lookup only if `p` is: a
-                    // redeclaration of a hidden friend template stays
-                    // hidden ([namespace.memdef]/3).
-                    let name = DeclName::ident(n);
-                    let k = if self.visible_to_ordinary(ns, name, p) {
-                        FriendKind::Declared
-                    } else {
-                        FriendKind::Undeclared
-                    };
-                    let mut h = DeclHead::new(ns, name, nloc);
-                    h.lexical = Some(self.ctx);
-                    h.misc = h.misc.with_friend(k);
-                    self.mark_pattern_next();
-                    let d = self.builder().record(h, Self::tag_kind_of(keyword), Some(p));
-                    self.friend_class_template = self.finish_template_pattern(d);
-                    return d;
+                    // Inside a templated class (`dependent`), the friend is
+                    // only a pattern and is instantiated into `ns` when the
+                    // enclosing class is instantiated ([temp.friend]/1,
+                    // WP-3781): do not link it into `p`'s redeclaration chain
+                    // here (clang `CheckClassTemplate`).
+                    if !dependent {
+                        // A redeclaration of the template, lexically in the
+                        // class (clang's friend `ClassTemplateDecl`); the
+                        // befriended entity is its first declaration. It is
+                        // visible to ordinary lookup only if `p` is: a
+                        // redeclaration of a hidden friend template stays
+                        // hidden ([namespace.memdef]/3).
+                        let name = DeclName::ident(n);
+                        let k = if self.visible_to_ordinary(ns, name, p) {
+                            FriendKind::Declared
+                        } else {
+                            FriendKind::Undeclared
+                        };
+                        let mut h = DeclHead::new(ns, name, nloc);
+                        h.lexical = Some(self.ctx);
+                        h.misc = h.misc.with_friend(k);
+                        self.mark_pattern_next();
+                        let latest = self.ast.latest(p);
+                        let d = self.builder().record(h, Self::tag_kind_of(keyword), Some(latest));
+                        self.friend_class_template = self.finish_template_pattern(d);
+                        return d;
+                    }
+                } else {
+                    self.diag_wrong_tag(sym_str(self, n), kw, p);
                 }
-                self.diag_wrong_tag(sym_str(self, n), kw, p);
             } else if head.is_some() {
                 // clang: "redefinition of 'X' as different kind of symbol".
                 let msg =

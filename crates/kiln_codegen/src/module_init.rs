@@ -16,6 +16,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, TemplLinkKind, VarStorage};
 use kiln_ast::modules::UnitKind;
 use kiln_ast::templates::SpecKind;
 use kiln_llvm::{FuncId, TypeId as LTy};
+use kiln_source::fx::FxHashSet;
 
 use crate::module::Cg;
 
@@ -50,8 +51,17 @@ impl Cg<'_> {
     fn units_with_own_inits(&self) -> Vec<bool> {
         let ast = self.ast;
         let mut own = vec![false; ast.modules.units.len()];
+        // Track visited contexts and template entities: a template may be
+        // redeclared (including as an instantiated unqualified friend class
+        // template inside one of its own or mutually-befriended
+        // specializations, WP-3781), so each context and template entity is
+        // visited at most once.
+        let mut seen = FxHashSet::default();
         let mut stack = vec![ast.tu];
         while let Some(ctx) = stack.pop() {
+            if !seen.insert(ctx) {
+                continue;
+            }
             for d in ast.decls.members(ctx) {
                 let n = ast.decls.get(d);
                 if n.has(DeclFlags::INVALID) || n.has(DeclFlags::DEPENDENT_CTX) {
@@ -76,10 +86,17 @@ impl Cg<'_> {
                     // `CheckCompleteVariableDeclaration`; WP-1669): the
                     // specializations of a class or variable template.
                     DeclKind::ClassTemplate => {
-                        stack.extend(ast.templates.specs_of(ast.first(d)).iter().copied());
+                        let first = ast.first(d);
+                        if seen.insert(first) {
+                            stack.extend(ast.templates.specs_of(first).iter().copied());
+                        }
                     }
                     DeclKind::VarTemplate => {
-                        for &s in ast.templates.specs_of(ast.first(d)) {
+                        let first = ast.first(d);
+                        if !seen.insert(first) {
+                            continue;
+                        }
+                        for &s in ast.templates.specs_of(first) {
                             let u = usize::from(ast.modules.owner(s).unit);
                             if u != 0
                                 && ast.decls.get(s).kind() == DeclKind::VarTemplateSpecialization
