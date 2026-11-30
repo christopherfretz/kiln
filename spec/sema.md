@@ -915,10 +915,27 @@ translation unit that fails costs about what it costs clang:
   unqualified declaration in the enclosing namespace never redeclares
   one, it declares a distinct entity, and a later use that finds both
   is ambiguous (clang's `FilterLookupForScope` without
-  `AllowInlineNamespace`; WP-179). A qualified declaration (`int I::x
-  = 1;`, `void N::f() {}`) and the template lookup of an explicit
-  specialization (`current_scope_with_inline_dn`, [temp.expl.spec]/3)
-  do see them. A qualified *variable* declarator whose lookup finds
+  `AllowInlineNamespace`; WP-179). A qualified declaration (`int I::x = 1;`,
+  `void N::f() {}`, `template<class T> friend int N::peek(const T&);`) and the
+  template lookup of an explicit specialization
+  (`current_scope_with_inline_dn`, [temp.expl.spec]/3) do see the nominated
+  namespace's inline namespace set, and never search namespaces nominated by
+  using-directives ([dcl.meaning]/1, [namespace.memdef]; `prev_candidates_dn`
+  and `act_on_qualified_friend_class_template` use `lookup_in_dn` / `lookup_in`
+  for namespace qualifiers, diagnosing unmatched qualified friends with
+  `sema_friend_def_no_match`; WP-3799). When a qualified function or friend
+  declaration names a namespace that declares corresponding entities both
+  directly and in an inline namespace (or in two inline namespaces), lookup
+  holds them in first-declaration order and `pick_prev_function_first` binds
+  to the first matching entity (matching clang's `CheckFunctionDeclaration`
+  over `LookupQualifiedName`), setting the redeclaration's semantic context
+  to that entity's namespace while keeping the written qualifier on
+  `written_ns`, `FriendForm`, and `written_refs` (WP-3799). Tests:
+  `class.friend/qualified-friend-inline-ns.cpp`,
+  `class.friend/qualified-friend-inline-ns-constrained.cpp`,
+  `class.friend/qualified-friend-using-directive.cpp`,
+  `crates/kiln_parse/tests/friend_forms.rs`
+  (`qualified_friend_inline_namespace_row_and_written_refs`). A qualified *variable* declarator whose lookup finds
   more than one variable or function entity (`int Z::t;` with `t` in
   both `Z` and an inline namespace of `Z`) is ambiguous:
   `redefinition of 't' as different kind of symbol`, note `previous
