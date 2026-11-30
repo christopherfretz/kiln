@@ -5514,9 +5514,10 @@ using-shadow lookup found it through):
   [over.literal]), role `ud-suffix`;
 - the `new` and `delete` keywords of a new- or delete-expression
   ([expr.new]/12, [expr.delete]/9), naming the allocation or
-  deallocation function, and the `co_await` keyword where an
-  `operator co_await` applies ([expr.await]/3.3), role `operator`
-  (stage 6c, WP-2911).
+  deallocation function, and the `co_await` keyword of an
+  await-expression ([expr.await]/3.3), naming the `operator co_await`
+  applied or recorded as `REF_BUILTIN` with its ADL set when none
+  applies, role `operator` (stage 6c, WP-2911, WP-3790).
 
 When overload resolution runs for an operator expression because an
 operand has class or enumeration type ([over.match.oper]/1-2) and
@@ -5801,24 +5802,41 @@ would get a `SPEC_BUILTIN` row; every valid specialization selects one
 non-dependent new- or delete-expression in a template (`new int`) is
 resolved at the definition and has no rows.
 
-**Await-expressions (stage 6c, WP-2911).** The `co_await` keyword of
-`co_await e` names the `operator co_await` applied ([expr.await]/3.3:
-a member, `how=member`; a non-member found by unqualified lookup, or by
-argument-dependent lookup alone, `how=adl`), to the operand or to the
-result of the promise's `await_transform` ([expr.await]/3.2). When none
-applies (the awaitable is its own awaiter) the keyword has no entry.
+**Await-expressions (stage 6c, WP-2911, WP-3790).** The `co_await`
+keyword of `co_await e` names the `operator co_await` applied
+([expr.await]/3.3: a member, `how=member` with no ADL set; or a
+non-member found by unqualified lookup, by argument-dependent lookup
+alone `how=adl`, or by both `how=both`, with its associated ADL set) to
+the operand or to the result of the promise's `await_transform`
+([expr.await]/3.2). The associated ADL set is always computed on the
+awaitable — the operand after `await_transform` when the promise has
+one, before any `operator co_await` conversion — matching
+[over.match.oper]/1 and [expr.await]/3.3. When no `operator co_await`
+applies (the awaitable is its own awaiter), the `co_await` keyword gets
+a `REF_BUILTIN` entry (`how=builtin`, dumped `(builtin)`) carrying the
+awaitable's associated ADL set, matching the built-in forms of other
+operators (WP-3701) and the token-less `OperatorCoAwait` row (§18.15).
 The calls of `await_transform`, `await_ready`, `await_suspend`,
-`await_resume` and the promise's other members, `co_yield` (its
-`yield_value` and any `operator co_await` applied to it,
-[expr.yield]/1) and the initial and final suspend points
-([dcl.fct.def.coroutine]/5) have no written token of their own: no
-entry. In a coroutine template every await-expression is a
-`DependentCoawaitExpr` (the promise is known only per specialization):
-a `DEPENDENT` entry whose found set is the unqualified lookup of
-`operator co_await` at the definition, re-run at the recording site
-(flag `ADL`), with the pattern node `PatternNode::Oper(e, 0)`; each
-specialization that reaches it has a row naming the `operator
-co_await` applied, or a `SPEC_BUILTIN` row when none applies. A
+`await_resume` and the promise's other members, `co_yield` (which
+evaluates `co_await promise.yield_value(e)` per [expr.yield]/1 without
+`await_transform`, invoking `yield_value` and looking up
+`operator co_await` on its result) and the initial and final suspend
+points ([dcl.fct.def.coroutine]/5, which invoke
+`initial_suspend`/`final_suspend` and look up `operator co_await` on
+their results) have no `co_await` token of their own and therefore have
+no main-table or spec-table entry; their `promise-yield-value`,
+`promise-initial-suspend`, `promise-final-suspend`, and implicit
+`operator-co-await` selections (with their ADL sets) are recorded in
+the token-less selections table (§18.15). In a coroutine template every
+await-expression is a `DependentCoawaitExpr` (the promise is known only
+per specialization): a `DEPENDENT` entry whose found set is the
+unqualified lookup of `operator co_await` at the definition, re-run at
+the recording site (flag `ADL`), with the pattern node
+`PatternNode::Oper(e, 0)`; each specialization that reaches it has a
+row naming the `operator co_await` applied (with `how` and ADL set for
+non-members, or `how=member` with no ADL set for a member), or a
+`SPEC_BUILTIN` row (`how=builtin`) carrying the awaitable's
+post-`await_transform` associated ADL set when none applies. A
 discarded `if constexpr` branch has none, as for any dependent
 operator.
 
@@ -5862,8 +5880,11 @@ operator.
   `::new` / `::delete`; the `co_await` site of the cast-expression
   parser calls `Sema::note_written_coawait`. The facts are read from the
   `CXXNewExpr` (`NewExtra::operator_new`), the `CXXDeleteExpr`
-  (`operator_delete`) and the `CoawaitExpr` (its awaiter, when it is an
-  `operator co_await` call at the keyword); the rows of the dependent
+  (`operator_delete`) and the `CoawaitExpr` (its awaiter when it is an
+  `operator co_await` call at the keyword, or `REF_BUILTIN` /
+  `SPEC_BUILTIN` with the associated ADL set of `parts.common` peeled
+  of temporary materialization — the post-`await_transform` awaitable —
+  when none applies; WP-3790); the rows of the dependent
   ones come from the same `note_written_spec_oper` hook, which reads the
   rebuilt expressions the same way. Off, each site is one branch on
   `records_written_refs()`.
@@ -6067,9 +6088,21 @@ destructor, an unevaluated operand), `operators-new-delete-dependent.cpp`
 (rows for a class's and the global functions, `::new`, placement, a
 value-dependent bound, a class template's members, a template never
 instantiated, a discarded branch), `operators-coawait.cpp` (member and
-non-member `operator co_await`, by ADL, none, through
+non-member `operator co_await`, by ADL, none as `REF_BUILTIN`, through
 `await_transform`, `co_yield`, and a coroutine template's rows with a
-`(builtin)` one), `operators-new-delete-errors.cpp`, and the carriage
+`(builtin)` one carrying its ADL set), `operators-coawait-adl.cpp`
+(WP-3790: dependent and non-dependent `co_await` with and without
+`await_transform`, member/ADL/both/plain `REF_BUILTIN`/`SPEC_BUILTIN`
+rows and their post-`await_transform` ADL sets, plus `co_yield` and
+suspend points in the token-less table),
+`tests/conformance/expr.await/await-transform-operator-coawait-adl-run.cpp`
+(`//@ expect: run`: verifies `operator co_await` ADL runs on the
+`await_transform`/`yield_value` result rather than the pre-transform
+operand), `crates/kiln_parse/tests/written_refs.rs`
+(`coawait_builtin_and_spec_adl_through_the_api`),
+`crates/kiln_driver/tests/written_refs_carry.rs`
+(`coawait_adl_carries_through_pch_and_bmi_image`),
+`operators-new-delete-errors.cpp`, and the carriage
 goldens (`Inputs/refs_pch.h`, `Inputs/refs_mod.cppm`: a class's own
 `new` and `delete`, `::new` and `::delete`, and a dependent
 `delete new T` the consumer instantiates, through the snapshot and the

@@ -1708,6 +1708,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   index) instead of `compound_assign(x).rhs`, which had attached a spurious ADL
   set to built-in `int += int` in `token-less-range-for.cpp`. No PCH or BMI
   format version change.
+- Written-reference rows for `co_await` now carry their operator ADL set when
+  no `operator co_await` applies, and non-dependent plain `co_await` gets a
+  `REF_BUILTIN` entry (`spec/ast.md` §18.13.6, §18.13.7, WP-3790, requested by
+  a tooling client):
+  - `Sema::written_oper_sels` computes the post-`await_transform` awaitable's
+    associated ADL set (`Sema::written_coawait_builtin_adl` over
+    `CoawaitParts::common` peeled of temporary materialization) for
+    `SPEC_BUILTIN` rows of dependent `co_await` specializations instead of
+    recording `adl=None`, matching `[expr.await]/3.3`, `[over.match.oper]/1`,
+    and the token-less `OperatorCoAwait` row.
+  - `Sema::note_written_coawait` records a `REF_BUILTIN` (`how=builtin`)
+    main-table entry carrying that same post-`await_transform` ADL set when a
+    non-dependent `co_await` applies no `operator co_await` (while member
+    `operator co_await` keeps `how=member` with no ADL set, non-member
+    `operator co_await` keeps `how=adl`/`how=both` with its ADL set, and
+    `co_yield` and initial/final suspend points remain in the token-less table
+    with no main-table or spec-table row).
+  - PCH `FORMAT_VERSION` (205) and BMI `IMAGE_VERSION` (113) are unchanged.
+
 - Eliminated discarded conversion and compile-time counting expression nodes
   that were left unreachable in `Ast::exprs` (spec/ast.md §5.1, WP-3771,
   requested by a tooling client): `Sema::comparison`, `Sema::additive`, and

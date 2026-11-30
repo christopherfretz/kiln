@@ -263,11 +263,13 @@ impl Sema<'_, '_> {
     /// Records the `co_await` keyword `tok` of the await-expression `e`
     /// the parser just built ([expr.await]/3.3, spec/ast.md §18.13.6): an
     /// entry naming the `operator co_await` applied (member or not) to the
-    /// operand, or to the result of the promise's `await_transform`; none
-    /// when no `operator co_await` applies (the awaitable is the awaiter).
-    /// The `await_transform`, `await_ready`, `await_suspend` and
-    /// `await_resume` calls, `co_yield` and the initial and final suspend
-    /// points have no token of their own: no entry. In a coroutine
+    /// operand, or to the result of the promise's `await_transform`; a
+    /// `REF_BUILTIN` entry (`how=builtin`) carrying the awaitable's ADL set
+    /// when no `operator co_await` applies (the awaitable is its own
+    /// awaiter; WP-3790). The `await_transform`, `await_ready`,
+    /// `await_suspend` and `await_resume` calls, `co_yield` and the initial
+    /// and final suspend points have no token of their own: no entry (their
+    /// selections live in the token-less table, §18.15). In a coroutine
     /// template (a `DependentCoawaitExpr`, its promise known only per
     /// specialization) a `DEPENDENT` entry with the definition's
     /// unqualified lookup of `operator co_await` as its found set (open to
@@ -303,6 +305,18 @@ impl Sema<'_, '_> {
                 if let Some(c) = self.written_coawait_call(x) {
                     let adl_args = self.written_call_unconverted_args(c);
                     self.push_written_oper_call(c, tok, Loc::INVALID, 0, &adl_args);
+                } else if let Some(id) = self.push_written_ref(
+                    tok,
+                    None,
+                    None,
+                    RefRole::Operator,
+                    RefQualifier::NONE,
+                    REF_BUILTIN,
+                ) {
+                    self.ast.written_refs.set_how(id, RefLookup::Builtin);
+                    if let Some(adl) = self.written_coawait_builtin_adl(x) {
+                        self.ast.written_refs.set_adl(id, adl);
+                    }
                 }
             }
             _ if self.is_err_expr(x) && !kids.iter().any(|&k| self.contains_errors(k)) => {
@@ -342,6 +356,25 @@ impl Sema<'_, '_> {
             && ex.operator_call_op(c) == OO::Coawait
             && ex.get(c).loc() == ex.get(x).loc())
         .then_some(c)
+    }
+
+    /// The associated ADL set of a resolved `CoawaitExpr` `x` when no
+    /// `operator co_await` applied ([expr.await]/3.3, [over.match.oper]/1,
+    /// WP-3790): computed on the awaitable (after `await_transform` when
+    /// the promise had one — `parts.common` before temporary
+    /// materialization).
+    fn written_coawait_builtin_adl(&mut self, x: ExprId) -> Option<AdlSet> {
+        if self.is_c() {
+            return None;
+        }
+        let parts = self.ast.exprs.coawait_parts(x, &self.ast.lists)?;
+        let a = self.written_oper_unconverted(parts.common);
+        if !self.overloadable_operand(a) {
+            return None;
+        }
+        let loc = self.ast.exprs.get(x).loc();
+        let set = self.adl_associated_set(&[a], loc);
+        Some(AdlSet::new(&set.namespaces, &set.classes, &set.enums))
     }
 
     /// The allocation or deallocation function of the new- or
@@ -761,7 +794,7 @@ impl Sema<'_, '_> {
             ExprKind::DependentCoawaitExpr => vec![OperSel::Dependent],
             ExprKind::CoawaitExpr => match self.written_coawait_call(x) {
                 Some(c) => vec![self.written_call_sel(w, c, 0, None)],
-                None => vec![OperSel::Builtin(None)],
+                None => vec![OperSel::Builtin(self.written_coawait_builtin_adl(x))],
             },
             _ => vec![OperSel::Builtin(self.written_builtin_spec_adl(x, operands))],
         }

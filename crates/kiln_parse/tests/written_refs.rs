@@ -4068,3 +4068,185 @@ fn spec_operator_adl_set_matches_main_on_unconverted_operands() {
         "co_await on n1::D1 must have [n1, ::] and [n1::D1, B]"
     );
 }
+
+const COAWAIT_ADL_SRC: &str = "\
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle;
+template <> struct coroutine_handle<void> { static coroutine_handle from_address(void *) noexcept { return {}; } void *address() const noexcept { return nullptr; } };
+template <class P> struct coroutine_handle : coroutine_handle<> { static coroutine_handle from_address(void *) noexcept { return {}; } };
+}
+struct Ready {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void await_resume() const noexcept {}
+};
+namespace d {
+struct Aw {};
+struct PlainAw {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  int await_resume() const noexcept { return 1; }
+};
+}
+namespace x {
+struct X {
+  bool await_ready() const noexcept { return true; }
+  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  int await_resume() const noexcept { return 2; }
+};
+}
+namespace y {
+struct Y {};
+Ready operator co_await(Y);
+}
+namespace m {
+struct M { Ready operator co_await() const { return {}; } };
+}
+struct task {
+  struct promise_type {
+    task get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    x::X await_transform(d::Aw) { return {}; }
+    y::Y await_transform(int) { return {}; }
+    m::M await_transform(long) { return {}; }
+    x::X yield_value(d::Aw) { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+struct plain_task {
+  struct promise_type {
+    plain_task get_return_object() { return {}; }
+    Ready initial_suspend() noexcept { return {}; }
+    Ready final_suspend() noexcept { return {}; }
+    void return_void() {}
+    void unhandled_exception() {}
+  };
+};
+task direct_transformed() {
+  co_await d::Aw{};
+  co_await 1;
+  co_await 1L;
+  co_yield d::Aw{};
+}
+plain_task direct_plain() {
+  co_await d::PlainAw{};
+}
+template <class T> task cot(T t) { co_await t; }
+task x2 = cot(d::Aw{});
+task x3 = cot(1);
+task x4 = cot(1L);
+";
+
+/// WP-3790: `co_await` rows carry their operator ADL set (computed after
+/// `await_transform`, matching the token-less `OperatorCoAwait` row), and a
+/// plain non-dependent `co_await` with no `operator co_await` applied gets a
+/// `REF_BUILTIN` entry carrying that ADL set. `co_yield` has no main-table or
+/// spec-table token entry (its `yield_value` and implicit `operator co_await`
+/// live in the token-less table).
+#[test]
+fn coawait_builtin_and_spec_adl_through_the_api() {
+    use kiln_ast::written_refs::{
+        REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, RefLookup, SPEC_BUILTIN, TokenLessRole,
+    };
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", COAWAIT_ADL_SRC.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "unexpected errors");
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+    let dump = t.dump(ast, &sm, Some(file));
+    let adl_names = |set: &kiln_ast::written_refs::AdlSet| -> (Vec<String>, Vec<String>) {
+        let q = |d| {
+            let mut s = String::new();
+            kiln_ast::types::TypeNames::write_decl_name(ast, d, true, &mut s);
+            s
+        };
+        (
+            set.namespaces().iter().map(|&d| q(d)).collect(),
+            set.classes().iter().map(|&d| q(d)).collect(),
+        )
+    };
+    let check_builtin = |pos: (u32, u32), ns: &str, cls: &str| {
+        let (id, r) = t
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Operator && line_col(&sm, r.range.lo) == pos)
+            .unwrap_or_else(|| panic!("missing REF_BUILTIN co_await entry at {pos:?}:\n{dump}"));
+        assert!(r.entity.is_none());
+        assert_eq!((r.flags & REF_BUILTIN, r.flags & REF_UNRESOLVED), (REF_BUILTIN, 0));
+        assert_eq!(r.how, RefLookup::Builtin);
+        assert_eq!(
+            adl_names(t.adl_set(id).expect("ADL set on REF_BUILTIN co_await")),
+            (vec![ns.to_owned()], vec![cls.to_owned()])
+        );
+    };
+
+    // 1. Non-dependent plain `co_await d::Aw{}` (transformed to `x::X`) and `co_await d::PlainAw{}`.
+    check_builtin((57, 3), "x", "x::X");
+    check_builtin((63, 3), "d", "d::PlainAw");
+
+    // 2. Non-dependent `co_await 1` (ADL `y::operator co_await`) and `co_await 1L` (member `m::M`).
+    let co_tr_adl = entry_at(t, &sm, (58, 3));
+    assert_eq!(t.get(co_tr_adl).how, RefLookup::Adl);
+    assert_eq!(
+        adl_names(t.adl_set(co_tr_adl).expect("ADL set on co_await 1")),
+        (vec!["y".to_owned()], vec!["y::Y".to_owned()])
+    );
+    let co_tr_mem = entry_at(t, &sm, (59, 3));
+    assert_eq!(t.get(co_tr_mem).how, RefLookup::Member);
+    assert!(t.adl_set(co_tr_mem).is_none());
+
+    // 3. `co_yield d::Aw{}`: no main-table operator entry; token-less `OperatorCoAwait` carries `{x, x::X}`.
+    assert!(
+        t.iter().all(|(_, r)| line_col(&sm, r.range.lo) != (60, 3)),
+        "co_yield must not record a main-table operator entry:\n{dump}"
+    );
+    let yield_tl = ast
+        .token_less_selections()
+        .find(|r| r.role == TokenLessRole::OperatorCoAwait && line_col(&sm, r.loc) == (60, 3))
+        .expect("token-less OperatorCoAwait for co_yield");
+    assert_eq!(yield_tl.how, RefLookup::Builtin);
+    assert_eq!(
+        adl_names(ast.token_less_adl_set(yield_tl).expect("ADL set on co_yield token-less row")),
+        (vec!["x".to_owned()], vec!["x::X".to_owned()])
+    );
+
+    // 4. Dependent `co_await t` in `cot`: `SPEC_BUILTIN` (`cot<d::Aw>`), ADL (`cot<int>`), Member (`cot<long>`).
+    let dep = entry_at(t, &sm, (65, 36));
+    assert_eq!(t.get(dep).flags & REF_DEPENDENT, REF_DEPENDENT);
+    let specs: Vec<_> = t.specs_of(dep).map(|(_, s)| *s).collect();
+    assert_eq!(specs.len(), 3, "expected 3 spec rows for cot:\n{dump}");
+
+    let bi_spec = specs.iter().find(|s| s.flags & SPEC_BUILTIN != 0).expect("SPEC_BUILTIN row");
+    assert!(bi_spec.entity.is_none());
+    assert_eq!(bi_spec.how, RefLookup::Builtin);
+    let bi_adl = bi_spec.adl.map_or_else(
+        || panic!("missing ADL set on SPEC_BUILTIN co_await row:\n{dump}"),
+        |id| t.adl_set_of(id),
+    );
+    assert_eq!(adl_names(bi_adl), (vec!["x".to_owned()], vec!["x::X".to_owned()]));
+    let tl_bi = ast
+        .token_less_selections()
+        .find(|r| {
+            r.role == TokenLessRole::OperatorCoAwait
+                && r.spec == Some(bi_spec.spec)
+                && line_col(&sm, r.loc) == (65, 36)
+        })
+        .expect("matching token-less OperatorCoAwait for cot<d::Aw>");
+    assert_eq!(ast.token_less_adl_set(tl_bi), Some(bi_adl));
+
+    let adl_spec = specs.iter().find(|s| s.how == RefLookup::Adl).expect("ADL spec row");
+    assert_eq!(
+        adl_names(t.adl_set_of(adl_spec.adl.expect("ADL set on cot<int>"))),
+        (vec!["y".to_owned()], vec!["y::Y".to_owned()])
+    );
+    let mem_spec = specs.iter().find(|s| s.how == RefLookup::Member).expect("Member spec row");
+    assert!(mem_spec.adl.is_none());
+}

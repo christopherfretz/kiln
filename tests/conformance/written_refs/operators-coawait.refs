@@ -30,6 +30,7 @@
 67:5-67:10  type  'Plain' -> Plain@36:8 in=ttask::promise_type::await_transform@67:11
 73:1-73:5  type  'task' -> task@51:8 in=direct@73:6
 74:12-74:17  type  'Plain' -> Plain@36:8 in=direct@73:6
+74:3-74:11  operator  'co_await' -> (builtin) in=direct@73:6 how=builtin adl-ns=:: adl-cls=Plain@36:8
 75:12-75:15  type  'Mem' -> Mem@41:8 in=direct@73:6
 75:3-75:11  operator  'co_await' -> Mem::operator co_await@42:9 in=direct@73:6 how=member
 76:12-76:16  type  'Glob' -> Glob@44:8 in=direct@73:6
@@ -39,12 +40,13 @@
 77:3-77:11  operator  'co_await' -> ns::operator co_await@48:7 in=direct@73:6 how=adl adl-ns=ns@46:11 adl-cls=ns::Free@47:8
 80:1-80:6  type  'ttask' -> ttask@61:8 in=transformed@80:7
 81:3-81:11  operator  'co_await' -> Mem::operator co_await@42:9 in=transformed@80:7 how=member
+82:3-82:11  operator  'co_await' -> (builtin) in=transformed@80:7 how=builtin adl-ns=:: adl-cls=Plain@36:8
 85:20-85:24  type  'task' -> task@51:8 in=await@85:25
 85:31-85:32  type  'T' -> T@85:17 in=t@85:33
 85:47-85:48  expr  't' -> t@85:33 in=await@85:25
 85:38-85:46  operator  'co_await' -> (dependent) in=await@85:25 def=1+adl
 85:38-85:46  operator  'co_await' def=operator co_await@45:7
-85:38-85:46  operator  'co_await' -> (builtin) spec=await<Plain>@85:25 how=builtin
+85:38-85:46  operator  'co_await' -> (builtin) spec=await<Plain>@85:25 how=builtin adl-ns=:: adl-cls=Plain@36:8
 85:38-85:46  operator  'co_await' -> Mem::operator co_await@42:9 spec=await<Mem>@85:25 how=member
 85:38-85:46  operator  'co_await' -> ns::operator co_await@48:7 spec=await<ns::Free>@85:25 how=adl adl-ns=ns@46:11 adl-cls=ns::Free@47:8
 85:38-85:46  operator  'co_await' -> operator co_await@45:7 spec=await<Glob>@85:25 how=both adl-ns=:: adl-cls=Glob@44:8
