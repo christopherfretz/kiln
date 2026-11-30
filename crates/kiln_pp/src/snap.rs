@@ -37,7 +37,7 @@
 //! | `if_ndef`, `disable_expand`, `in_args`, `arg_preexpand`, `parsing_if`, `va_scope`, `in_directive`, `dir_eod`, `quiet_lex`, `imacros_discard` | transient, at rest | no directive, argument, `#if` or `-imacros` file being read |
 //! | `name_gate` | at rest | must be off (`-fkiln-bmi-image` is not supported with snapshots) |
 //! | `record` | carried apart | not a field of this root: the driver writes it after every root ([`Preprocessor::snap_put_record`], spec/pp.md "Preprocessing record", stage 4) when the producer recorded; a restore marks the consumer's record `RESTORED` until [`Preprocessor::snap_restore_record`] replaces it |
-//! | `rec_cur`, `rec_builtin`, `rec_pragma`, `rec_inc`, `rec_import_at`, `rec_hu` | transient, at rest | the row being built: none between files |
+//! | `rec_cur`, `rec_builtin`, `rec_pragma`, `rec_inc`, `rec_inc_exp0`, `rec_import_at`, `rec_hu` | transient, at rest | the row being built: none between files |
 //! | `builtin_lits` | configuration + transient | kept when the consumer's options ask; the producer's entries are not carried (spec/ast.md §22.4) |
 
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -321,6 +321,7 @@ impl Preprocessor<'_, '_> {
             rec_pragma: _,
             dir_end: _,
             rec_inc: _,
+            rec_inc_exp0: _,
             rec_import_at: _,
             rec_hu: _,
             builtin_lits: _,

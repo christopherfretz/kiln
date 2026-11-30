@@ -19,10 +19,10 @@ use kiln_lex::{Interner, Std, TokKind};
 use kiln_pp::state::PpState;
 use kiln_pp::{
     ClangFeatures, CondIx, CondKind, CondOutcome, DefSource, DirGroup, ExpFlags, ExpIx,
-    HeaderSearch, IncContext, IncKind, IncOutcome, IncludeResolver, MadeKind, MemoryResolver,
-    ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, PpRecordScope, Preprocessor,
-    PrintOptions, ReadKind, RealFs, RecordCarry, RecordFlags, SearchDirSpec, SearchList,
-    SkippedIncIx, SkippedIncOperandKind, StackEvent, StackKind,
+    HeaderSearch, IncContext, IncIx, IncKind, IncOutcome, IncludeResolver, MadeKind,
+    MemoryResolver, ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, PpRecordScope,
+    Preprocessor, PrintOptions, ReadKind, ReadOwner, RealFs, RecordCarry, RecordFlags,
+    SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, StackEvent, StackKind,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{Loc, SourceManager};
@@ -470,8 +470,8 @@ fn include_contexts() {
             panic!("c's directive")
         };
         assert_eq!(c.parent(), Some(wi));
-        let ci = kiln_pp::IncIx::from_index(1);
-        let chain: Vec<_> = rec.context(ci).map(kiln_pp::IncIx::index).collect();
+        let ci = IncIx::from_index(1);
+        let chain: Vec<_> = rec.context(ci).map(IncIx::index).collect();
         assert_eq!(chain, [1, 0]);
         assert_eq!(rec.instances_of(c.file.unwrap()).count(), 1);
         // Each `M(...)` result token's context is that of its invocation.
@@ -743,7 +743,35 @@ fn check_complete(sm: &SourceManager, rec: &PpRecord, toks: &[Loc]) -> Coverage 
             .collect();
         assert_eq!(expanded, entered, "the expansions of `{text}`");
     }
+    check_inc_reads(rec, &in_dir);
     cov
+}
+
+fn check_inc_reads(rec: &PpRecord, in_dir: &[(Loc, ExpIx)]) {
+    for (i, inc) in rec.incs().iter().enumerate() {
+        let ix = IncIx::from_index(i);
+        let reads = rec.reads(ix);
+        assert!(
+            reads.iter().all(|r| matches!(r.kind(), ReadKind::Expanded(_))),
+            "inclusion reads are Expanded only: {reads:?}"
+        );
+        if !inc.hash.is_valid() || !inc.end.is_valid() {
+            continue;
+        }
+        let d = inc.directive();
+        let lo = in_dir.partition_point(|&(at, _)| at < d.lo);
+        let hi = in_dir.partition_point(|&(at, _)| at < d.hi);
+        let mut entered: Vec<ExpIx> = in_dir[lo..hi].iter().map(|&(_, e)| e).collect();
+        entered.sort_unstable_by_key(|e| e.index());
+        let expanded: Vec<ExpIx> = reads
+            .iter()
+            .filter_map(|r| match r.kind() {
+                ReadKind::Expanded(e) => Some(e),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(expanded, entered, "the expansions of inclusion {:?}", inc.written);
+    }
 }
 
 /// The token locations of [`with_record`]'s tokens.
@@ -1476,7 +1504,7 @@ fn skipped_inclusions_pragma_once_shape() {
             .find(|(_, i)| {
                 &*i.written == "\"x.h\"" && matches!(i.outcome, IncOutcome::Entered { .. })
             })
-            .map(|(i, _)| kiln_pp::IncIx::from_index(i))
+            .map(|(i, _)| IncIx::from_index(i))
             .expect("x.h entered");
         assert_eq!(row.parent(), Some(x_inc));
         assert_eq!(rec.inclusion_of(sm, row.hash), IncContext::Inclusion(x_inc));
@@ -1817,7 +1845,7 @@ const unsigned char emb[] = {
                 .iter()
                 .enumerate()
                 .find(|(_, x)| x.outcome == IncOutcome::Embedded)
-                .map(|(i, _)| kiln_pp::IncIx::from_index(i))
+                .map(|(i, _)| IncIx::from_index(i))
                 .expect("embedded row");
             assert_eq!(rec.resource(emb_ix), Some("res.bin"));
 
@@ -1950,6 +1978,11 @@ const unsigned char b[] = {
         assert!(rec.reads(c).is_empty());
         assert!(!rec.reads_partial(c));
     }
+    for i in 0..rec.incs().len() {
+        let ix = IncIx::from_index(i);
+        assert!(rec.reads(ix).is_empty());
+        assert!(rec.reads(ReadOwner::Inc(ix)).is_empty());
+    }
     assert_eq!(rec.queries().len(), 0);
     assert_eq!(rec.query(e0), None);
     assert!(rec.stack_events().is_empty());
@@ -2076,4 +2109,351 @@ int y = PX;
     let (carry_off, off_info) = consume(&s_struct, None);
     assert_eq!(carry_off, RecordCarry::Off);
     assert!(off_info.is_none());
+}
+
+/// WP-3828: computed `#include` directives carry `Expanded` reads in entry
+/// order for command-line `-D` macros, nested function-like + object-like
+/// macros, multi-token angled header names, and builtins; leftover identifiers
+/// after expansion are not reads; plain `#include` has `&[]`.
+#[test]
+fn inc_reads_computed_include_and_cmdline_macro() {
+    use kiln_pp::{CmdMacro, PredefConfig, build_predefines};
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let src = "\
+#define HDR <vec.h>
+#define PICK(x) x
+#define LT <
+#define NAME vec.h
+#define GT >
+#define STR(x) #x
+#define XSTR(x) STR(x)
+#define BAD not_a_header
+#include CFG
+#include PICK(HDR)
+#include LT NAME GT
+#include XSTR(__LINE__)
+#include BAD
+#include <vec.h>
+#include \"plain.h\"
+";
+    let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.predefines = build_predefines(
+        PREDEFINES,
+        &PredefConfig::new(true),
+        &[CmdMacro::Define("CFG=\"cfg_fast.h\"".into())],
+    );
+    opts.reproducible_time = Some(("Jan  1 2000".to_owned(), "00:00:00".to_owned()));
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    let r = MemoryResolver::new()
+        .with_header("cfg_fast.h", "int cfg = 1;\n")
+        .with_header("vec.h", "int vec = 1;\n")
+        .with_header("plain.h", "int plain = 1;\n")
+        .with_header("12", "int by_line = 1;\n");
+    pp.set_include_resolver(Box::new(r));
+    pp.enter_main_file(main);
+    let mut toks = Vec::new();
+    loop {
+        let t = pp.next();
+        if t.kind == TokKind::Eof {
+            break;
+        }
+        toks.push((t.span.lo, kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned()));
+    }
+    let rec = pp.record().unwrap();
+    check_complete(&sm, rec, &locs(&toks));
+
+    let read_names = |ix: IncIx| -> Vec<&str> {
+        rec.reads(ix)
+            .iter()
+            .map(|rd| {
+                assert!(matches!(rd.kind(), ReadKind::Expanded(_)), "only Expanded on inc");
+                interner.as_str(rd.name)
+            })
+            .collect()
+    };
+
+    assert_eq!(rec.incs().len(), 7);
+    // 0: `#include CFG` (-D command-line macro)
+    let i0 = IncIx::from_index(0);
+    assert_eq!(read_names(i0), ["CFG"]);
+    let rd0 = rec.reads(i0)[0];
+    let ReadKind::Expanded(e0) = rd0.kind() else { unreachable!() };
+    assert_eq!(Some(e0), rec.inc(i0).name_exp());
+    assert_eq!(rec.def(rd0.def().unwrap()).source, DefSource::CommandLine);
+    assert_eq!(rd0.at, rec.exp(e0).name);
+
+    // 1: `#include PICK(HDR)` (function-like wrapping object-like)
+    let i1 = IncIx::from_index(1);
+    assert_eq!(read_names(i1), ["PICK", "HDR"]);
+    let ReadKind::Expanded(e_pick) = rec.reads(i1)[0].kind() else { unreachable!() };
+    let ReadKind::Expanded(e_hdr) = rec.reads(i1)[1].kind() else { unreachable!() };
+    assert_eq!(rec.parent(e_hdr), Some(e_pick));
+    assert_eq!(rec.inc(i1).name_exp(), Some(e_pick));
+
+    // 2: `#include LT NAME GT`
+    let i2 = IncIx::from_index(2);
+    assert_eq!(read_names(i2), ["LT", "NAME", "GT"]);
+
+    // 3: `#include XSTR(__LINE__)` (builtin expanded in entry order: XSTR -> __LINE__ -> STR)
+    let i3 = IncIx::from_index(3);
+    assert_eq!(read_names(i3), ["XSTR", "__LINE__", "STR"]);
+    let rd_line = rec.reads(i3)[1];
+    assert_eq!(rec.def(rd_line.def().unwrap()).source, DefSource::Builtin);
+
+    // 4: `#include BAD` (malformed; leftover `not_a_header` is NOT a read)
+    let i4 = IncIx::from_index(4);
+    assert_eq!(rec.inc(i4).outcome, IncOutcome::Malformed);
+    assert_eq!(read_names(i4), ["BAD"]);
+
+    // 5 & 6: plain `#include <vec.h>` and `#include "plain.h"`
+    assert!(rec.reads(IncIx::from_index(5)).is_empty());
+    assert!(rec.reads(IncIx::from_index(6)).is_empty());
+
+    // Dump emits `read <inc_key> expanded ...` lines matching conditions.
+    let d = rec.dump(&sm, &interner, &[]);
+    assert!(d.contains("expanded CFG command-line:CFG"), "{d}");
+    assert!(d.contains("expanded PICK "), "{d}");
+    assert!(d.contains("expanded HDR "), "{d}");
+    assert!(d.contains("expanded __LINE__ builtin:__LINE__"), "{d}");
+}
+
+/// WP-3828: `#include_next` (in a header found via `-I`) and `#import` through
+/// computed macro operands carry their `Expanded` reads in entry order.
+#[test]
+fn inc_reads_include_next_and_import() {
+    use kiln_pp::MemoryFs;
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let mut fs = MemoryFs::new()
+        .with_file(
+            "/d1/wrap.h",
+            "#define NEXT_PICK(x) x\n#define NEXT_HDR \"wrap.h\"\n#include_next NEXT_PICK(NEXT_HDR)\n",
+        )
+        .with_file("/d2/wrap.h", "int from_next = 1;\n")
+        .with_file("/d1/imp.h", "int from_imp = 1;\n");
+    let specs =
+        [SearchDirSpec::new("/d1", DirGroup::Angled), SearchDirSpec::new("/d2", DirGroup::Angled)];
+    let search = SearchList::build(&specs, true, &mut fs);
+    let resolver = HeaderSearch::new(fs, search);
+
+    let src = "\
+#define IMP_HDR \"imp.h\"
+#include \"wrap.h\"
+#import IMP_HDR
+#import IMP_HDR
+";
+    let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    PREDEFINES.clone_into(&mut opts.predefines);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(resolver));
+    pp.enter_main_file(main);
+    let _ = all_locs(&mut pp);
+    let rec = pp.record().unwrap();
+    check_complete(&sm, rec, &[]);
+
+    let names = |ix: IncIx| -> Vec<&str> {
+        rec.reads(ix).iter().map(|rd| interner.as_str(rd.name)).collect()
+    };
+
+    assert_eq!(rec.incs().len(), 4);
+    // 0: plain `#include "wrap.h"`
+    assert_eq!(rec.inc(IncIx::from_index(0)).kind, IncKind::Include);
+    assert!(rec.reads(IncIx::from_index(0)).is_empty());
+    // 1: computed `#include_next NEXT_PICK(NEXT_HDR)` from /d1/wrap.h -> /d2/wrap.h
+    let i_next = IncIx::from_index(1);
+    assert_eq!(rec.inc(i_next).kind, IncKind::IncludeNext);
+    assert!(matches!(rec.inc(i_next).outcome, IncOutcome::Entered { .. }));
+    assert_eq!(names(i_next), ["NEXT_PICK", "NEXT_HDR"]);
+    // 2: first `#import IMP_HDR` (entered)
+    let i_imp1 = IncIx::from_index(2);
+    assert_eq!(rec.inc(i_imp1).kind, IncKind::Import);
+    assert!(matches!(rec.inc(i_imp1).outcome, IncOutcome::Entered { .. }));
+    assert_eq!(names(i_imp1), ["IMP_HDR"]);
+    // 3: second `#import IMP_HDR` (skipped-once, still carries read!)
+    let i_imp2 = IncIx::from_index(3);
+    assert_eq!(rec.inc(i_imp2).kind, IncKind::Import);
+    assert_eq!(rec.inc(i_imp2).outcome, IncOutcome::SkippedOnce);
+    assert_eq!(names(i_imp2), ["IMP_HDR"]);
+}
+
+/// WP-3828: `#embed` carries `Expanded` reads for both a computed resource
+/// operand and macros expanded inside `#embed` parameters (`limit`, `prefix`,
+/// `suffix`, `if_empty`, `clang::offset`), never `Left` reads for undefined
+/// identifiers, and `&[]` for plain `#embed` with no macro expansion.
+#[test]
+fn inc_reads_embed_operand_and_params() {
+    let src = "\
+#define RES \"res.bin\"
+#define EMPTY_RES \"empty.bin\"
+#define LIM 2
+#define ADD(a, b) ((a) + (b))
+#define PRE 10,
+#define SUF , 20
+#define FALLBACK 99
+unsigned char a[] = {
+#embed RES limit(ADD(LIM, 1)) prefix(PRE) suffix(SUF)
+};
+unsigned char b[] = {
+#embed EMPTY_RES if_empty(FALLBACK)
+};
+unsigned char c[] = {
+#embed \"res.bin\" limit(LIM)
+};
+unsigned char d[] = {
+#embed \"res.bin\" limit(UNDEF_ID)
+};
+unsigned char e[] = {
+#embed \"res.bin\"
+};
+";
+    let r = MemoryResolver::new().with_resource("res.bin", b"ABCD").with_resource("empty.bin", b"");
+    with_record(src, r, |sm, interner, rec, toks| {
+        check_complete(sm, rec, &locs(toks));
+        let names = |ix: IncIx| -> Vec<&str> {
+            rec.reads(ix)
+                .iter()
+                .map(|rd| {
+                    assert!(matches!(rd.kind(), ReadKind::Expanded(_)));
+                    interner.as_str(rd.name)
+                })
+                .collect()
+        };
+        assert_eq!(rec.incs().len(), 5);
+        for i in 0..5 {
+            assert_eq!(rec.inc(IncIx::from_index(i)).kind, IncKind::Embed);
+            assert_eq!(rec.inc(IncIx::from_index(i)).outcome, IncOutcome::Embedded);
+        }
+        // 0: computed operand + limit(ADD(LIM, 1)) + prefix(PRE) + suffix(SUF)
+        assert_eq!(names(IncIx::from_index(0)), ["RES", "ADD", "LIM", "PRE", "SUF"]);
+        // 1: computed empty resource + if_empty(FALLBACK)
+        assert_eq!(names(IncIx::from_index(1)), ["EMPTY_RES", "FALLBACK"]);
+        // 2: literal resource + macro in limit(LIM)
+        assert_eq!(rec.inc(IncIx::from_index(2)).name_exp(), None);
+        assert_eq!(names(IncIx::from_index(2)), ["LIM"]);
+        // 3: literal resource + undefined identifier in limit (NOT a Left read)
+        assert!(rec.reads(IncIx::from_index(3)).is_empty());
+        // 4: plain `#embed "res.bin"`
+        assert!(rec.reads(IncIx::from_index(4)).is_empty());
+    });
+}
+
+/// WP-3828: computed `#include` rows skipped by an include guard or `#pragma
+/// once` still carry their operand's reads, and interleaved conditionals and
+/// computed inclusions share the unified reads table with disjoint slices.
+#[test]
+fn inc_reads_skipped_guard_pragma_once_and_interleaved_conds() {
+    let src = "\
+#define CFG \"guarded.h\"
+#define ONCE \"once.h\"
+#define FLAG 1
+#if FLAG
+#include CFG
+#endif
+#if defined(GUARDED_H)
+#include CFG
+#endif
+#include ONCE
+#if FLAG
+#include ONCE
+#endif
+";
+    let r = MemoryResolver::new()
+        .with_header("guarded.h", "#ifndef GUARDED_H\n#define GUARDED_H\nint g = 1;\n#endif\n")
+        .with_header("once.h", "#pragma once\nint o = 1;\n");
+    with_record(src, r, |sm, interner, rec, toks| {
+        check_complete(sm, rec, &locs(toks));
+        let inc_names = |ix: IncIx| -> Vec<&str> {
+            rec.reads(ix).iter().map(|rd| interner.as_str(rd.name)).collect()
+        };
+        assert_eq!(rec.incs().len(), 4);
+        // 0: entered guarded.h
+        assert!(matches!(rec.inc(IncIx::from_index(0)).outcome, IncOutcome::Entered { .. }));
+        assert_eq!(inc_names(IncIx::from_index(0)), ["CFG"]);
+        // 1: skipped-guard guarded.h (STILL carries CFG!)
+        assert!(matches!(
+            rec.inc(IncIx::from_index(1)).outcome,
+            IncOutcome::SkippedGuard { def: Some(_) }
+        ));
+        assert_eq!(inc_names(IncIx::from_index(1)), ["CFG"]);
+        // 2: entered once.h
+        assert!(matches!(rec.inc(IncIx::from_index(2)).outcome, IncOutcome::Entered { .. }));
+        assert_eq!(inc_names(IncIx::from_index(2)), ["ONCE"]);
+        // 3: skipped-once once.h (STILL carries ONCE!)
+        assert_eq!(rec.inc(IncIx::from_index(3)).outcome, IncOutcome::SkippedOnce);
+        assert_eq!(inc_names(IncIx::from_index(3)), ["ONCE"]);
+
+        // Every evaluated conditional between/around the computed inclusions
+        // keeps its exact own reads via the same `reads()` accessor.
+        let cond_reads: Vec<Vec<&str>> = (0..rec.conds().len())
+            .filter_map(|i| {
+                let c = CondIx::from_index(i);
+                let rs = rec.reads(c);
+                (!rs.is_empty()).then(|| rs.iter().map(|rd| interner.as_str(rd.name)).collect())
+            })
+            .collect();
+        assert_eq!(
+            cond_reads,
+            vec![vec!["FLAG"], vec!["GUARDED_H"], vec!["GUARDED_H"], vec!["FLAG"]]
+        );
+    });
+}
+
+/// WP-3828: `PpRecordScope::Structure` stores zero inclusion reads (zero cost),
+/// `-E` output is identical across Off / Full / Structure, `bytes()` counts the
+/// directive-reads table, and `kiln_pp` snapshot round-trip preserves inclusion
+/// reads in `Full` scope and narrows them to empty in `Structure` scope.
+#[test]
+fn inc_reads_structure_scope_bytes_and_snapshot() {
+    let base = "#define CFG \"h.h\"\n";
+    let mut many = base.to_owned();
+    for _ in 0..100 {
+        many.push_str("#include CFG\n");
+    }
+    let resolver = || MemoryResolver::new().with_header("h.h", "#pragma once\nint h;\n");
+
+    let print = PrintOptions::default();
+    let e_off = run_with(&many, resolver(), print, |_| {});
+    let e_full = run_with(&many, resolver(), print, |o| {
+        o.pp_record = true;
+        o.pp_record_scope = PpRecordScope::Full;
+    });
+    let e_struct = run_with(&many, resolver(), print, |o| {
+        o.pp_record = true;
+        o.pp_record_scope = PpRecordScope::Structure;
+    });
+    assert_eq!((&e_off.text, &e_off.diags), (&e_full.text, &e_full.diags));
+    assert_eq!((&e_off.text, &e_off.diags), (&e_struct.text, &e_struct.diags));
+
+    let b0 = with_record(base, resolver(), |_, _, rec, _| rec.bytes());
+    let full_bytes = with_record(&many, resolver(), |_, _, rec, _| {
+        assert_eq!(rec.incs().len(), 100);
+        let inc_reads: usize =
+            (0..rec.incs().len()).map(|i| rec.reads(IncIx::from_index(i)).len()).sum();
+        assert_eq!(inc_reads, 100);
+        let floor = 100 * size_of::<kiln_pp::Read>() + 100 * size_of::<(u32, u32)>();
+        assert!(rec.bytes() >= b0 + floor, "{} < {b0} + {floor}", rec.bytes());
+        rec.bytes()
+    });
+    let struct_bytes = with_record_scope(
+        &many,
+        resolver(),
+        PpRecordScope::Structure,
+        |sm, interner, rec, toks| {
+            assert_eq!(rec.incs().len(), 100);
+            for i in 0..rec.incs().len() {
+                assert!(rec.reads(IncIx::from_index(i)).is_empty());
+            }
+            let d = rec.dump(sm, interner, toks);
+            assert!(!d.lines().any(|l| l.starts_with("read ")), "{d}");
+            rec.bytes()
+        },
+    );
+    assert!(struct_bytes < full_bytes, "struct={struct_bytes} full={full_bytes}");
 }

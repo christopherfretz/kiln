@@ -433,8 +433,11 @@ pub struct Preprocessor<'a, 'd> {
     /// line's newline, or the end of the file).
     pub(crate) dir_end: Loc,
     /// While recording: the inclusion row of the directive being read,
-    /// whose end is set when it finishes (`u32::MAX`: none).
+    /// whose end is set when it finishes (`u32::MAX`: none), and the
+    /// expansion count before its operand was expanded (`u32::MAX`: none or
+    /// `Structure` scope).
     pub(crate) rec_inc: u32,
+    pub(crate) rec_inc_exp0: u32,
     /// While recording: the first token of the module or import directive
     /// being read, and the header-unit import row it made (`u32::MAX`).
     pub(crate) rec_import_at: Loc,
@@ -538,6 +541,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             rec_pragma: u32::MAX,
             dir_end: Loc::INVALID,
             rec_inc: u32::MAX,
+            rec_inc_exp0: u32::MAX,
             rec_import_at: Loc::INVALID,
             rec_hu: u32::MAX,
             builtin_lits: None,
