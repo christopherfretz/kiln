@@ -30,7 +30,7 @@
 67:12-67:17  type  'Ready' -> Ready@24:8 in=direct_coro@66:6
 67:3-67:11  operator  'co_await' -> (builtin) in=direct_coro@66:6 how=builtin adl-ns=:: adl-cls=Ready@24:8
 68:12-68:17  type  'MemAw' -> MemAw@29:8 in=direct_coro@66:6
-68:3-68:11  operator  'co_await' -> MemAw::operator co_await@30:9 in=direct_coro@66:6 how=member
+68:3-68:11  operator  'co_await' -> MemAw::operator co_await@30:9 in=direct_coro@66:6 how=member adl-ns=:: adl-cls=MemAw@29:8
 69:12-69:17  nns  'aw_ns' -> aw_ns@32:11 in=direct_coro@66:6
 69:19-69:24  type  'AdlAw' -> aw_ns::AdlAw@33:8 q=69:12 in=direct_coro@66:6
 69:3-69:11  operator  'co_await' -> aw_ns::operator co_await@34:7 in=direct_coro@66:6 how=adl adl-ns=aw_ns@32:11 adl-cls=aw_ns::AdlAw@33:8
@@ -39,7 +39,7 @@
 72:23-72:26  type  'UAw' -> udir_aw::UAw@37:8 q=72:14 in=direct_coro@66:6
 72:5-72:13  operator  'co_await' -> udir_aw::operator co_await@38:7 in=direct_coro@66:6 how=both udir=udir_aw@71:5 adl-ns=udir_aw@36:11 adl-cls=udir_aw::UAw@37:8
 78:1-78:10  type  'TransTask' -> TransTask@55:8 in=transform_coro@78:11
-79:3-79:11  operator  'co_await' -> MemAw::operator co_await@30:9 in=transform_coro@78:11 how=member
+79:3-79:11  operator  'co_await' -> MemAw::operator co_await@30:9 in=transform_coro@78:11 how=member adl-ns=:: adl-cls=MemAw@29:8
 83:20-83:29  type  'TransTask' -> TransTask@55:8 in=dep_coro@83:30
 83:39-83:40  type  'A' -> A@83:17 in=a@83:41
 84:12-84:13  expr  'a' -> a@83:41 in=dep_coro@83:30
@@ -52,7 +52,7 @@
 98:12-98:13  expr  'a' -> a@97:41 in=dep_await@97:29
 98:3-98:11  operator  'co_await' -> (dependent) in=dep_await@97:29 def=0+adl
 98:3-98:11  operator  'co_await' -> (builtin) spec=dep_await<Ready>@97:29 how=builtin adl-ns=:: adl-cls=Ready@24:8
-98:3-98:11  operator  'co_await' -> MemAw::operator co_await@30:9 spec=dep_await<MemAw>@97:29 how=member
+98:3-98:11  operator  'co_await' -> MemAw::operator co_await@30:9 spec=dep_await<MemAw>@97:29 how=member adl-ns=:: adl-cls=MemAw@29:8
 98:3-98:11  operator  'co_await' -> aw_ns::operator co_await@34:7 spec=dep_await<aw_ns::AdlAw>@97:29 how=adl adl-ns=aw_ns@32:11 adl-cls=aw_ns::AdlAw@33:8
 102:3-102:12  expr  'dep_await' -> dep_await<MemAw>@97:29 found=dep_await@97:29 in=use_dep@101:6 how=both adl-ns=:: adl-cls=MemAw@29:8
 102:13-102:18  type  'MemAw' -> MemAw@29:8 in=use_dep@101:6

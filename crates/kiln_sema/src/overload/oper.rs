@@ -173,7 +173,7 @@ impl OperCands {
 
 /// Operators whose candidates include non-member functions found by
 /// unqualified lookup ([over.match.oper]/3.2: not `=`, `[]`, `()`, `->`).
-fn has_nonmember_candidates(op: OO) -> bool {
+pub(crate) fn has_nonmember_candidates(op: OO) -> bool {
     !matches!(op, OO::Equal | OO::Subscript | OO::Call | OO::Arrow)
 }
 
