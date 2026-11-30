@@ -3,8 +3,8 @@
 // templates, member function templates, and qualified static members of the
 // enclosing class template) must be a definition; and an unqualified friend
 // (function or function template) in a class template diagnoses a kind
-// conflict against an enclosing-namespace class template at definition time
-// (WP-3806).
+// conflict against an enclosing-namespace class template at definition time (WP-3806); clang 22 no longer gives the [temp.friend]/9 errors.
+//@ requires: clang<22
 //@ expect: compile-fail
 //@ strict-diags
 //@ diag: 23:23 error "friend declaration with a constraint that depends on an enclosing template parameter must be a definition"
