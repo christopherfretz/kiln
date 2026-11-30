@@ -171,6 +171,35 @@ fn ctad_ctor_guide_function(
     Ok(f)
 }
 
+/// The explicit-specifier `(explicit, expr)` of a synthesized guide
+/// ([over.match.class.deduct]/1, /3): substitutes a dependent `explicit(expr)`
+/// into the guide's template parameters and resolves it when it is no longer
+/// dependent (`explicit(false)` makes the guide non-explicit; a failing
+/// non-dependent condition drops the guide).
+fn ctad_guide_explicit(
+    s: &mut Substituter<'_, '_, '_>,
+    explicit: bool,
+    expr: Option<ExprId>,
+) -> SubstResult<(bool, Option<ExprId>)> {
+    if !explicit {
+        return Ok((false, None));
+    }
+    let Some(e) = expr else {
+        return Ok((true, None));
+    };
+    let x = s.sema.ast.exprs.get(e);
+    if !x.is_value_dependent() && !x.is_type_dependent() {
+        return Ok((true, Some(e)));
+    }
+    let e = if s.args.levels.is_empty() && s.locals.is_empty() { e } else { s.expr(e)? };
+    match s.sema.resolve_explicit(e) {
+        Ok(Some((c, true))) => Ok((true, Some(c))),
+        Ok(Some((_, false))) => Ok((false, None)),
+        Ok(None) => Ok((true, Some(e))),
+        Err(()) => Err(SubstFail),
+    }
+}
+
 /// The constraints `requires` (the constructor template's head and
 /// trailing requires-clauses) substituted, as a conjunction.
 fn ctad_guide_requires(
@@ -869,26 +898,34 @@ impl Sema<'_, '_> {
             .map(|&p| self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR))
             .collect();
         let trailing = ctor.and_then(|c| self.ast.templates.trailing_requires.get(c).copied());
+        let explicit_expr = ctor.and_then(|c| self.ast.decls.cold.explicit_expr.get(c).copied());
         let depth = self.ast.templates.param_list(params).depth + 1;
-        let shape = GuideShape {
-            ret,
-            cparams: &cparams,
-            ptys: &ptys,
-            variadic,
-            explicit,
-            depth,
-            implicit: true,
-        };
         let saved = self.ast.templates.dependent_depth;
         self.ast.templates.dependent_depth = u32::from(depth);
         let built = (|| {
             let mut s = Substituter::new(self, levels);
+            let (explicit, explicit_expr) = ctad_guide_explicit(&mut s, explicit, explicit_expr)?;
+            let shape = GuideShape {
+                ret,
+                cparams: &cparams,
+                ptys: &ptys,
+                variadic,
+                explicit,
+                depth,
+                implicit: true,
+            };
             let f = ctad_ctor_guide_function(&mut s, ctx, name, loc, &shape)?;
             let req = ctad_guide_requires(&mut s, [None, trailing], loc)?;
-            Ok::<_, SubstFail>((f, req))
+            Ok::<_, SubstFail>((f, req, explicit, explicit_expr))
         })();
         self.ast.templates.dependent_depth = saved;
-        let (f, requires) = built.ok()?;
+        let (f, requires, explicit, explicit_expr) = built.ok()?;
+        if explicit && let Some(e) = explicit_expr {
+            let _ = self.ast.decls.cold.explicit_expr.insert(f, e);
+        }
+        if let Some(c) = ctor {
+            self.ast.templates.set_instantiated_from(f, c);
+        }
         if let Some(r) = requires {
             let _ = self.ast.templates.trailing_requires.insert(f, r);
         }
@@ -983,6 +1020,7 @@ impl Sema<'_, '_> {
             .map(|&p| self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR))
             .collect();
         let trailing = self.ast.templates.trailing_requires.get(ctor).copied();
+        let explicit_expr = self.ast.decls.cold.explicit_expr.get(ctor).copied();
         let saved = self.ast.templates.dependent_depth;
         self.ast.templates.dependent_depth = u32::from(cl.depth) + 1;
         let built = (|| {
@@ -998,6 +1036,7 @@ impl Sema<'_, '_> {
                 &all,
                 cl.requires,
             );
+            let (explicit, explicit_expr) = ctad_guide_explicit(&mut s, explicit, explicit_expr)?;
             let shape = GuideShape {
                 ret,
                 cparams: &cparams,
@@ -1011,10 +1050,14 @@ impl Sema<'_, '_> {
             // later parameter types and the trailing requires-clause.
             let f = ctad_ctor_guide_function(&mut s, ctx, name, loc, &shape)?;
             let req = ctad_guide_requires(&mut s, [fl.requires, trailing], loc)?;
-            Ok::<_, SubstFail>((list, f, req))
+            Ok::<_, SubstFail>((list, f, req, explicit, explicit_expr))
         })();
         self.ast.templates.dependent_depth = saved;
-        let (list, f, requires) = built.ok()?;
+        let (list, f, requires, explicit, explicit_expr) = built.ok()?;
+        if explicit && let Some(e) = explicit_expr {
+            let _ = self.ast.decls.cold.explicit_expr.insert(f, e);
+        }
+        self.ast.templates.set_instantiated_from(f, ctor);
         if let Some(r) = requires {
             let _ = self.ast.templates.trailing_requires.insert(f, r);
         }
@@ -1438,7 +1481,7 @@ impl Sema<'_, '_> {
             inner.retain(|&g| !self.is_late_inherited_guide(g));
             let mut out = Vec::with_capacity(inner.len());
             for g in inner {
-                let Some(ng) = self.alias_guide(tmpl, rhs, g) else { continue };
+                let Some(ng) = self.alias_guide(tmpl, rhs, g, name_loc) else { continue };
                 // P2582: a guide formed from an inherited constructor's
                 // stays one ([over.match.best.general]/2.10).
                 if ng != g
@@ -1515,12 +1558,18 @@ impl Sema<'_, '_> {
     /// formed from guide `g` of the template `rhs` names
     /// ([over.match.class.deduct]/3, P1814), cached; `None` when `g`'s
     /// return type does not match `rhs`.
-    fn alias_guide(&mut self, alias: DeclId, rhs: QualType, g: DeclId) -> Option<DeclId> {
+    fn alias_guide(
+        &mut self,
+        alias: DeclId,
+        rhs: QualType,
+        g: DeclId,
+        name_loc: Loc,
+    ) -> Option<DeclId> {
         if let Some(&r) = self.templ.ctad_alias_cache.get(&(alias, g)) {
             return r;
         }
         let r = if self.kind_of(g) == DeclKind::FunctionTemplate {
-            self.build_alias_guide(alias, rhs, g, false).map(|r| r.0)
+            self.build_alias_guide(alias, rhs, g, false, name_loc).map(|r| r.0)
         } else {
             // A non-template guide: its return type is not dependent, so
             // its deducibility constraint is decided here.
@@ -1540,14 +1589,37 @@ impl Sema<'_, '_> {
     /// deducibility constraint is checked by
     /// [`Sema::deduce_call`](crate::Sema) through `templ.ctad_alias`.
     ///
+    /// Runs under a [`FrameKind::BuildingDeductionGuides`] frame (matching
+    /// [`Sema::implicit_guides`]) so template-to-template guide synthesis
+    /// has no enclosing `written_spec_key` even when first triggered from
+    /// inside a template instantiation.
+    ///
     /// `inherited`: `alias` is a class template inheriting constructors
     /// from base `rhs` (P2582, §6.6.1). The new guide's return type `R`
     /// is then replaced by `CC<R>::type` when the class template's
     /// arguments deduce from `R` here: that implies the deducibility
     /// constraint, which is not recorded, and `R` is returned beside the
     /// guide for its notes. Otherwise the return type stays `R`.
-    #[allow(clippy::too_many_lines, reason = "the [over.match.class.deduct]/3 steps in order")]
     pub(super) fn build_alias_guide(
+        &mut self,
+        alias: DeclId,
+        rhs: QualType,
+        g: DeclId,
+        inherited: bool,
+        name_loc: Loc,
+    ) -> Option<(DeclId, Option<QualType>)> {
+        if !self.push_inst_frame(FrameKind::BuildingDeductionGuides, alias, alias, name_loc) {
+            return None;
+        }
+        let out = self.build_alias_guide_inner(alias, rhs, g, inherited);
+        self.pop_inst_frame();
+        out
+    }
+
+    /// [`Sema::build_alias_guide`] once the [`FrameKind::BuildingDeductionGuides`]
+    /// frame is pushed.
+    #[allow(clippy::too_many_lines, reason = "the [over.match.class.deduct]/3 steps in order")]
+    fn build_alias_guide_inner(
         &mut self,
         alias: DeclId,
         rhs: QualType,
@@ -1757,12 +1829,16 @@ impl Sema<'_, '_> {
                 Some(fd) if aligned => s.sema.ast.lists.iter::<DeclId>(fd.params).collect(),
                 _ => Vec::new(),
             };
+            let src_explicit = s.sema.fn_spec(f).is_explicit();
+            let src_explicit_expr = s.sema.ast.decls.cold.explicit_expr.get(f).copied();
+            let (explicit, explicit_expr) =
+                ctad_guide_explicit(&mut s, src_explicit, src_explicit_expr)?;
             let shape = GuideShape {
                 ret: cc.unwrap_or(nret),
                 cparams: &cparams,
                 ptys: &nptys,
                 variadic,
-                explicit: s.sema.fn_spec(f).is_explicit(),
+                explicit,
                 depth: gl.depth + 1,
                 implicit: s.sema.ast.decls.get(f).has(DeclFlags::IMPLICIT),
             };
@@ -1806,10 +1882,18 @@ impl Sema<'_, '_> {
                     ctad_guide_requires(&mut s, [gl.requires, trailing], loc)?
                 }
             };
-            Ok::<_, SubstFail>((nf, req, cc.map(|_| nret)))
+            Ok::<_, SubstFail>((nf, req, cc.map(|_| nret), explicit, explicit_expr))
         })();
         self.ast.templates.dependent_depth = saved;
-        let (nf, requires, source_ret) = built.ok()?;
+        let (nf, requires, source_ret, explicit, explicit_expr) = built.ok()?;
+        if explicit && let Some(e) = explicit_expr {
+            let _ = self.ast.decls.cold.explicit_expr.insert(nf, e);
+        }
+        // Link the synthesized alias/inherited guide pattern back to the
+        // source guide pattern it was built from (without setting
+        // `instantiated_from` on `ng`, which `inst_template` reserves for
+        // instantiated member templates).
+        self.ast.templates.set_instantiated_from(nf, f);
         if let Some(r) = requires {
             let _ = self.ast.templates.trailing_requires.insert(nf, r);
         }
@@ -2172,7 +2256,7 @@ impl Sema<'_, '_> {
             OvlOutcome::Success(b) | OvlOutcome::Deleted(b) => {
                 let f = set.cand(b).func();
                 let pattern = set.cand(b).template.and_then(|t| self.pattern_of(t)).unwrap_or(f);
-                if how == CtadInit::CopyList && self.fn_spec(pattern).is_explicit() {
+                if how == CtadInit::CopyList && self.fn_spec(f).is_explicit() {
                     let implicit = self.ast.decls.get(pattern).has(DeclFlags::IMPLICIT);
                     let which = u8::from(!implicit);
                     let at = self.ast.decls.get(pattern).loc();
@@ -2437,7 +2521,14 @@ impl Sema<'_, '_> {
             );
         }
         if self.fn_spec(pattern).is_explicit() {
-            out.push_str("explicit ");
+            if let Some(&e) = self.ast.decls.cold.explicit_expr.get(pattern) {
+                let _ = std::fmt::Write::write_fmt(
+                    &mut out,
+                    format_args!("explicit({}) ", self.expr_text_as_written(e)),
+                );
+            } else {
+                out.push_str("explicit ");
+            }
         }
         let class = self.ast.decls.get(g).name();
         let class = match self.ast.names.view(class) {

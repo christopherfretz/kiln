@@ -71,7 +71,7 @@ impl Sema<'_, '_> {
                 if self.is_late_inherited_guide(g) {
                     continue;
                 }
-                if let Some(ng) = self.inherited_guide(tmpl, rhs, g) {
+                if let Some(ng) = self.inherited_guide(tmpl, rhs, g, name_loc) {
                     out.push(ng);
                 }
             }
@@ -167,12 +167,18 @@ impl Sema<'_, '_> {
     /// The guide of class template `c` formed from guide `g` of the
     /// template its direct base `rhs` names, cached with the alias guides;
     /// `None` when `g`'s return type does not match `rhs`.
-    fn inherited_guide(&mut self, c: DeclId, rhs: QualType, g: DeclId) -> Option<DeclId> {
+    fn inherited_guide(
+        &mut self,
+        c: DeclId,
+        rhs: QualType,
+        g: DeclId,
+        name_loc: Loc,
+    ) -> Option<DeclId> {
         if let Some(&r) = self.templ.ctad_alias_cache.get(&(c, g)) {
             return r;
         }
         let r = if self.kind_of(g) == DeclKind::FunctionTemplate {
-            self.build_alias_guide(c, rhs, g, true)
+            self.build_alias_guide(c, rhs, g, true, name_loc)
         } else {
             self.inherited_plain_guide(c, rhs, g)
         };
@@ -205,16 +211,22 @@ impl Sema<'_, '_> {
         let ctx = self.ast.decls.get(first).ctx().unwrap_or(self.ast.tu);
         let name = self.ast.names.deduction_guide(first);
         let n = *self.ast.decls.get(g);
+        let explicit = self.fn_spec(g).is_explicit();
         let shape = GuideShape {
             ret,
             cparams: &cparams,
             ptys: &ptys,
             variadic,
-            explicit: self.fn_spec(g).is_explicit(),
+            explicit,
             depth: 0,
             implicit: n.has(DeclFlags::IMPLICIT),
         };
-        Some((self.guide_function(ctx, name, n.loc(), &shape), Some(r)))
+        let nf = self.guide_function(ctx, name, n.loc(), &shape);
+        if explicit && let Some(&e) = self.ast.decls.cold.explicit_expr.get(g) {
+            let _ = self.ast.decls.cold.explicit_expr.insert(nf, e);
+        }
+        self.ast.templates.set_instantiated_from(nf, g);
+        Some((nf, Some(r)))
     }
 
     /// `CC<ret>::type` for class template `c` inheriting constructors from

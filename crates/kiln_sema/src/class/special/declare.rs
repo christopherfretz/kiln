@@ -536,17 +536,17 @@ impl Sema<'_, '_> {
             return None;
         }
         if matched.is_none()
-            && !in_class
+            && (!in_class || !self.in_template())
             && shape != Shape::Dtor
             && self.at_explicit_head()
             && self.templ.explicit_spec.is_some()
         {
-            // [temp.expl.spec]/1, [temp.deduct.decl]: likewise after
-            // `template<>`, the out-of-line declarator names an explicit
-            // specialization of a constructor (conversion function,
-            // `operator=`) template, deduced from its type (WP-668).
+            // [temp.expl.spec]/1, /2 (CWG727), [temp.deduct.decl]: after
+            // `template<>`, the declarator names an explicit specialization
+            // of a constructor (conversion function, `operator=`) template,
+            // deduced from its type (WP-668, WP-3794).
             let templates = if let Shape::Conv(_) = shape {
-                self.conversion_templates_of(ctx)
+                if in_class { Vec::new() } else { self.conversion_templates_of(ctx) }
             } else {
                 let found: Vec<DeclId> = self.ast.lookup_local(class, name).iter().collect();
                 self.function_templates_in(&found)

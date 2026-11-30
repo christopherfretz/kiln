@@ -4183,9 +4183,29 @@ instantiation stack (§8.4) from the innermost frame:
   (`len<Sized>`), which `get_function_spec_signature` sets as the key
   of the substitution it runs; the same specialization is set by
   `finish_function_spec_explicit` for a deferred dependent
-  *explicit-specifier* (`explicit(expr)` on a deduction guide template,
-  constructor template or conversion function template, e.g.
-  `<deduction guide for DE><n::S>`, `CE<int>::CE<n::S>`, WP-3743);
+  *explicit-specifier* (`explicit(expr)` on a constructor template,
+  conversion function template, user-written deduction guide template,
+  implicit deduction guide synthesized from a constructor or constructor
+  template, synthesized alias deduction guide, two-level member template
+  of a class template, or explicit specialization of a constructor or
+  conversion function template, e.g. `<deduction guide for DE><n::S>`,
+  `<deduction guide for GA><lib::A>`, `<deduction guide for H><lib::A>`,
+  `CE<int>::CE<n::S>`, `Conv::operator A<lib::A>`, WP-3743, WP-3794).
+  Synthesized alias and implicit deduction guides preserve their
+  source's value-dependent `explicit(expr)` (synthesizing under a
+  `BuildingDeductionGuides` frame where `written_spec_key()` is `None`,
+  carrying pattern-node links on still-dependent rebuilt nodes across
+  template-to-template guide synthesis while recording no `SpecRef` row
+  for a condition that becomes non-dependent during alias synthesis
+  itself) and record `Ast::instantiated_from`
+  on their guide pattern back to the source guide or constructor pattern
+  (so a client can follow `spec -> spec_info/instantiated_from -> guide
+  pattern -> instantiated_from -> source guide/constructor pattern ->
+  described_template`). Deduced-but-unselected candidates follow §18.9.3:
+  a specialization whose deduction and `explicit(expr)` substitution
+  succeed keeps its rows even if overload resolution later rejects it
+  (including when `explicit(true)` excludes it from copy-initialization),
+  while a substitution failure in `explicit(expr)` drops them;
 - a non-type template parameter's type substituted with prior template
   arguments (`PriorArgSubstitution`, [temp.arg.general]; also in a
   template-template parameter's head during template-template argument
@@ -4614,11 +4634,15 @@ drops), `crates/kiln_parse/tests/written_refs.rs` (rename by table:
 the other class's; the rows with the uses swapped, compared sorted;
 `template_head_and_guide_explicit_spec_refs` and
 `sugared_nttp_placeholder_constraint_enforced_and_recorded` for WP-3743;
+`explicit_bool_spec_refs_and_alias_guide_link` and
+`alias_guide_explicit_bool_inside_fn_template_spec` for WP-3794;
 `lambda_requires_and_enclosing_dependent_names` and
 `generic_lambda_conversion_checks_trailing_requires` for WP-3718),
 `crates/kiln_driver/tests/written_refs_carry.rs`
 (`template_head_and_guide_explicit_round_trip_through_pch`,
 `template_head_and_guide_explicit_round_trip_through_module_image`,
+`explicit_bool_guides_and_specs_round_trip_through_pch`,
+`explicit_bool_guides_and_specs_round_trip_through_module_image`,
 `lambda_requires_and_enclosing_round_trip_through_pch`,
 `lambda_requires_and_enclosing_round_trip_through_module_image`),
 and `tests/conformance/written_refs/inst-*.cpp`, one per family: a
@@ -4639,7 +4663,7 @@ image (`inst-default-targ`, `inst-default-targ-pch`,
 `inst-default-targ-module-*`), template-head entries (NTTP type, NTTP
 placeholder type-constraint, TTP head NTTP type) and deferred
 `explicit(expr)` on deduction guide and constructor templates
-(`inst-template-head`, WP-3743), a dependent call with one candidate, viable or not, in a constraint, a deduction and a body
+(`inst-template-head`, WP-3743; `inst-explicit-bool`, WP-3794), a dependent call with one candidate, viable or not, in a constraint, a deduction and a body
 (`inst-adl-single`, `inst-adl-single-error`),
 using-directives at file, namespace and block scope, with
 argument-dependent lookup and both (`inst-udir`), dependent types a
@@ -5872,7 +5896,27 @@ operator.
   (`note_written_spec_oper`, beside `note_written_spec_expr`) and by
   the fold expansion (`fold_combine` per application,
   `fold_applied_none` for an expansion applying none), all behind
-  `has_pattern_nodes()`.
+  `has_pattern_nodes()`. During template-to-template transforms without
+  a spec key (such as synthesizing an implicit or alias deduction guide
+  under a `BuildingDeductionGuides` frame carrying a value-dependent
+  `explicit(expr)`, WP-3794), still-dependent rebuilt expressions,
+  operator nodes, and fold nodes preserve their `PatternNode` links so
+  that each specialization formed later records its `SpecRef` row owned
+  by that specialization (for constructor templates, conversion function
+  templates, user/implicit/alias deduction guides, two-level member
+  templates, and explicit specializations; deduced-but-unselected
+  candidates follow §18.9.3: rows stay once deduction and
+  `explicit(expr)` succeed, and are dropped on SFINAE failure). A
+  condition that becomes non-dependent during alias-guide synthesis
+  itself (for example, `explicit(V{} == V{})` on `G2(U, V) -> G2<U, V>`
+  under `template <class U> using GA2 = G2<U, lib::A>`) records no
+  `SpecRef` row because `written_spec_key()` is `None` inside the
+  `BuildingDeductionGuides` frame (and any enclosing template
+  instantiation that first triggered alias CTAD cannot steal it).
+  Tests: `inst-explicit-bool`, `explicit_bool_spec_refs_and_alias_guide_link`,
+  `alias_guide_explicit_bool_inside_fn_template_spec`,
+  `explicit_bool_guides_and_specs_round_trip_through_pch`,
+  `explicit_bool_guides_and_specs_round_trip_through_module_image`.
 - **Stage 6c sites.** `parse_new_expr` and `parse_delete_expr`
   (`crates/kiln_parse/src/new_delete.rs`) call
   `Sema::note_written_new_delete` with the expression built, the

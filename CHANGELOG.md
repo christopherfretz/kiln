@@ -1684,6 +1684,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   path is unchanged (`cargo xtask pgo-profile`, README.md "For
   packagers").
 
+### Fixed (WP-3794)
+
+- Per-specialization (`SpecRef`) rows for dependent names, calls, operators, and folds inside `explicit(bool)` conditions are now preserved and recorded across synthesized implicit and alias deduction guides (as well as constructor templates, conversion function templates, two-level member templates, explicit specializations, and deduced-but-unselected candidates; `spec/ast.md` §18.9.2, §18.13.7, requested by a tooling client).
+- Synthesized implicit deduction guides (from constructors, constructor templates, and member class templates) and alias/inherited deduction guides now preserve, re-index, and evaluate value-dependent `explicit(bool)` specifiers per specialization under a `BuildingDeductionGuides` frame (`[over.match.class.deduct]/1, /3`, including dropping `explicit(true)` constructor-template guides such as `explicit(sizeof...(A) == 0)` during copy-initialization), check the evaluated specialization in copy-list-initialization (`ctad_outcome`), and link synthesized guide patterns back to their source guide or constructor via `Ast::instantiated_from`.
+- Explicit specializations of constructor templates (both out-of-line and in-class per CWG727), member constructor templates of class templates, and conversion function templates (including member conversion function templates of class templates) now preserve the template's evaluated `explicit(bool)` specifier in `Sema::explicit_spec_fnspec` (`[temp.expl.spec]`, `[dcl.fct.spec]`). No PCH (`FORMAT_VERSION = 205`) or BMI (`IMAGE_VERSION = 113`) format version change.
+
 ### Fixed (WP-3799)
 
 - Qualified function and friend declarations naming a namespace with inline namespaces now bind to the first corresponding declaration in first-declaration order (`pick_prev_function_first`, semantic context set to the matched inline namespace, `friend_fn_candidate` updated; `spec/sema.md`, requested by a tooling client).
