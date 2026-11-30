@@ -1,0 +1,386 @@
+//! Qualified lookup into a namespace on the finished unit
+//! ([namespace.qual]/2, [namespace.def.general]/7, [namespace.udir],
+//! [namespace.unnamed]/1, [namespace.udecl], [namespace.memdef]/3;
+//! spec/ast.md §4.3.1, WP-3848): `kiln_ast::lookup_in_namespace` read from
+//! the `Ast` alone after the translation unit, with no live sema. Each
+//! plain expectation matches what clang++-19 finds for the equivalent
+//! `N::name` (cross-checked with `static_assert`s on which declaration was
+//! used, and "no member named" for the empty results). The counterfactual
+//! cases (a declaration moved between namespaces) match clang on the
+//! source with the move made by hand.
+
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use kiln_ast::decl::DeclKind;
+use kiln_ast::names::{DeclName, OverloadedOperator};
+use kiln_ast::ns_lookup::{NsCounterfactual, NsHeld, NsHow, NsLookup, lookup_in_namespace};
+use kiln_ast::{Ast, DeclId};
+use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
+use kiln_parse::{ParseOptions, parse_file};
+use kiln_sema::target::{Arch, Target};
+use kiln_source::SourceManager;
+use kiln_source::symbol::Interner;
+
+/// A parsed unit: the `Ast` (sema dropped), its interner and sources.
+struct Unit {
+    ast: Ast,
+    i: Arc<Interner>,
+    sm: SourceManager,
+}
+
+/// Parses `src`, which must compile without errors (warnings allowed:
+/// an inline namespace reopened non-inline warns, as in clang).
+fn parse(src: &str) -> Unit {
+    let i = Arc::new(Interner::new());
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let target = Target::for_arch(Arch::X86_64);
+    let ast = parse_file(&sm, &i, file, &engine, target, &ParseOptions::default());
+    let errors: Vec<String> = sink
+        .take()
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .map(|d| d.message.clone())
+        .collect();
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+    drop(engine);
+    Unit { ast, i, sm }
+}
+
+impl Unit {
+    /// The namespace at path `p` (`"A::B"`; `""` is the translation
+    /// unit; an empty component is the unnamed namespace).
+    fn ns(&self, p: &str) -> DeclId {
+        let mut cur = self.ast.tu;
+        if p.is_empty() {
+            return cur;
+        }
+        for c in p.split("::") {
+            cur = if c.is_empty() {
+                self.ast
+                    .members(cur)
+                    .find(|&m| {
+                        let d = self.ast.decls.get(m);
+                        d.kind() == DeclKind::Namespace && d.name().is_empty()
+                    })
+                    .expect("an unnamed namespace")
+            } else {
+                self.ast
+                    .lookup_local(cur, self.id(c))
+                    .iter()
+                    .find(|&d| self.ast.decls.get(d).kind() == DeclKind::Namespace)
+                    .unwrap_or_else(|| panic!("namespace {c} in {p}"))
+            };
+        }
+        self.ast.first(cur)
+    }
+
+    fn id(&self, s: &str) -> DeclName {
+        DeclName::ident(self.i.intern(s))
+    }
+
+    /// The only declaration named `n` in namespace `p` (its own table).
+    fn decl(&self, p: &str, n: &str) -> DeclId {
+        let r = self.ast.lookup_local(self.ns(p), self.id(n));
+        r.single().unwrap_or_else(|| panic!("one {n} in {p}: {:?}", r.to_vec()))
+    }
+
+    fn line(&self, d: DeclId) -> u32 {
+        self.sm.line_col(self.ast.decls.get(d).loc()).map_or(0, |l| l.line)
+    }
+
+    fn name(&self, d: DeclId) -> String {
+        let n = self.ast.names.simple_spelling(self.ast.decls.get(d).name(), &self.i);
+        match n {
+            Some(s) if s.is_empty() => "(anon)".to_owned(),
+            Some(s) => s,
+            None => "?".to_owned(),
+        }
+    }
+
+    fn held(&self, h: NsHeld) -> String {
+        match h {
+            NsHeld::Own => "own".to_owned(),
+            NsHeld::Inline { via } => format!("inline({})", self.name(via)),
+            NsHeld::UsingDecl { shadow } => format!("using@{}", self.line(shadow)),
+        }
+    }
+
+    /// `name@line how` per declaration found, `; `-separated.
+    fn render(&self, r: &NsLookup) -> String {
+        let mut s = String::new();
+        for f in &r.found {
+            if !s.is_empty() {
+                s.push_str("; ");
+            }
+            write!(s, "{}@{} ", self.name(f.decl), self.line(f.decl)).unwrap();
+            match &f.how {
+                NsHow::Own => s.push_str("own"),
+                NsHow::Inline { via } => write!(s, "inline({})", self.name(*via)).unwrap(),
+                NsHow::UsingDecl { shadow } => write!(s, "using@{}", self.line(*shadow)).unwrap(),
+                NsHow::Directive { path, directive, held } => {
+                    let p: Vec<String> = path.iter().map(|&n| self.name(n)).collect();
+                    let d = directive.map_or("none".to_owned(), |d| {
+                        assert_eq!(self.ast.decls.get(d).kind(), DeclKind::UsingDirective);
+                        assert_eq!(self.ast.using_target(d), Some(path[0]));
+                        format!("@{}", self.line(d))
+                    });
+                    write!(s, "dir[{}]{d}/{}", p.join(","), self.held(*held)).unwrap();
+                }
+            }
+        }
+        s
+    }
+
+    /// The rendered plain lookup of `name` in `p`; also checks that an
+    /// empty counterfactual gives the identical answer.
+    fn q(&self, p: &str, name: DeclName) -> String {
+        let plain = lookup_in_namespace(&self.ast, self.ns(p), name, &NsCounterfactual::NONE);
+        let empty = NsCounterfactual { add: &[], remove: &[] };
+        assert_eq!(plain, lookup_in_namespace(&self.ast, self.ns(p), name, &empty));
+        self.render(&plain)
+    }
+
+    fn qi(&self, p: &str, n: &str) -> String {
+        self.q(p, self.id(n))
+    }
+
+    /// The rendered lookup under a counterfactual.
+    fn qc(&self, p: &str, n: &str, cf: &NsCounterfactual<'_>) -> String {
+        self.render(&lookup_in_namespace(&self.ast, self.ns(p), self.id(n), cf))
+    }
+}
+
+/// [namespace.qual]/2: N's own declarations, across its reopenings, the
+/// latest declaration of each entity, every member of an overload set in
+/// order of first declaration.
+#[test]
+fn own_declarations() {
+    let u = parse(
+        "namespace N {
+           int f(int);
+           void g();
+         }
+         namespace N {
+           int f(long);
+           void g();
+           int f(int);
+         }",
+    );
+    assert_eq!(u.qi("N", "f"), "f@8 own; f@6 own");
+    assert_eq!(u.qi("N", "g"), "g@7 own");
+    assert_eq!(u.qi("N", "nope"), "");
+}
+
+/// [namespace.def.general]/7: members of the inline namespace set, nested
+/// inline namespaces, and an inline namespace reopened without `inline`
+/// (still inline, [namespace.def.general]/3; clang warns).
+#[test]
+fn inline_namespace_members() {
+    let u = parse(
+        "namespace N {
+           inline namespace I {
+             inline namespace J { int g(); }
+             int h();
+           }
+           int h(int);
+         }
+         namespace N { inline namespace K {} }
+         namespace N { namespace K { int k; } }",
+    );
+    assert_eq!(u.qi("N", "g"), "g@3 inline(J)");
+    assert_eq!(u.qi("N::I", "g"), "g@3 inline(J)");
+    assert_eq!(u.qi("N", "h"), "h@4 inline(I); h@6 own");
+    assert_eq!(u.qi("N", "k"), "k@9 inline(K)");
+}
+
+/// [namespace.qual]/2, [namespace.udir]/4: a chain of three directives
+/// with a cycle (`A` nominates `B`, `B` nominates `A`) ends; each
+/// namespace is searched once; a name nowhere is not found.
+#[test]
+fn directive_chain_with_cycle() {
+    let u = parse(
+        "namespace A {} namespace B {}
+         namespace D { int x; }
+         namespace C { using namespace D; }
+         namespace A { using namespace B; }
+         namespace B { using namespace A; using namespace C; }",
+    );
+    assert_eq!(u.qi("A", "x"), "x@2 dir[B,C,D]@4/own");
+    assert_eq!(u.qi("B", "x"), "x@2 dir[C,D]@5/own");
+    assert_eq!(u.qi("A", "nope"), "");
+}
+
+/// [namespace.qual]/2: a name N declares hides its directive closure.
+#[test]
+fn own_name_hides_the_closure() {
+    let u = parse(
+        "namespace D { int x; int y; }
+         namespace H { using namespace D; int x; }",
+    );
+    assert_eq!(u.qi("H", "x"), "x@2 own");
+    assert_eq!(u.qi("H", "y"), "y@1 dir[D]@2/own");
+}
+
+/// Two directive chains reaching one declaration report it once, with a
+/// shortest chain, the first in declaration order. Sema's depth-first
+/// walk reaches `S` through `Q` first; the query reports `[S]`.
+#[test]
+fn two_paths_one_declaration() {
+    let u = parse(
+        "namespace S { int s; }
+         namespace Q { using namespace S; }
+         namespace P { using namespace Q; using namespace S; }
+         namespace S2 { int s2; }
+         namespace Q2 { using namespace S2; }
+         namespace R2 { using namespace S2; }
+         namespace P2 { using namespace R2; using namespace Q2; }
+         namespace S4 { int s4; }
+         namespace U { using S4::s4; }
+         namespace P4 { using namespace U; using namespace S4; }",
+    );
+    assert_eq!(u.qi("P", "s"), "s@1 dir[S]@3/own");
+    assert_eq!(u.qi("P2", "s2"), "s2@4 dir[R2,S2]@7/own");
+    // Same entity through `U`'s using-declaration and `S4` itself: once,
+    // `U` first in declaration order.
+    assert_eq!(u.qi("P4", "s4"), "s4@8 dir[U]@10/using@9");
+}
+
+/// [namespace.udecl]/1: a using-declaration in the searched namespace;
+/// the target is reported with its shadow.
+#[test]
+fn using_declaration_in_namespace() {
+    let u = parse(
+        "namespace D { int x; }
+         namespace UD { using D::x; }
+         namespace W { inline namespace V { using D::x; } }",
+    );
+    assert_eq!(u.qi("UD", "x"), "x@1 using@2");
+    assert_eq!(u.qi("W", "x"), "x@1 using@3");
+}
+
+/// [namespace.memdef]/3: a hidden friend is visible only to
+/// argument-dependent lookup, so neither `F::hf` nor `F2::hf` finds it.
+#[test]
+fn hidden_friend_not_found() {
+    let u = parse(
+        "namespace F { struct S { friend void hf(S); }; }
+         namespace F2 { using namespace F; }",
+    );
+    assert_eq!(u.qi("F", "hf"), "");
+    assert_eq!(u.qi("F2", "hf"), "");
+}
+
+/// The client's repro: `acme` nominates `other`, which declares
+/// `operator==(G, int)`; `legacy` declares no `operator==`.
+const REPRO: &str = "struct G { int v; };
+constexpr bool operator==(G, long) { return true; }
+namespace other { constexpr bool operator==(G, int) { return false; } }
+namespace acme { using namespace other; }
+namespace legacy { constexpr bool k() { return G{1} == 1; } }";
+
+/// [namespace.qual]/2 with an operator-function-id.
+#[test]
+fn operator_function_id_repro() {
+    let u = parse(REPRO);
+    let eq = DeclName::operator(OverloadedOperator::EqualEqual);
+    assert_eq!(u.q("acme", eq), "operator==@3 dir[other]@4/own");
+    assert_eq!(u.q("legacy", eq), "");
+    assert_eq!(u.q("", eq), "operator==@2 own");
+}
+
+/// [namespace.unnamed]/1: an unnamed namespace's members are found
+/// through the implicit using-directive in its parent.
+#[test]
+fn unnamed_namespace_member() {
+    let u = parse(
+        "namespace AN { namespace { int an; } }
+         namespace { int tan; }",
+    );
+    assert_eq!(u.qi("AN", "an"), "an@1 dir[(anon)]@1/own");
+    assert_eq!(u.qi("", "tan"), "tan@2 dir[(anon)]@2/own");
+}
+
+/// [namespace.udir]/2: a using-directive in a function body is not a
+/// member of the enclosing namespace; `FD::z` finds nothing.
+#[test]
+fn block_scope_directive_not_followed() {
+    let u = parse(
+        "namespace Z { int z; }
+         namespace FD { inline void fn() { using namespace Z; (void)z; } }",
+    );
+    assert_eq!(u.qi("FD", "z"), "");
+}
+
+/// A counterfactual with nothing in it is the plain answer (every `q`
+/// above checks it); here an `add` under another name changes nothing
+/// either: the repro's `k` moved into `acme` is no `operator==`.
+#[test]
+fn counterfactual_repro_move_of_k() {
+    let u = parse(REPRO);
+    let k = u.decl("legacy", "k");
+    let acme = u.ns("acme");
+    let cf = NsCounterfactual { add: &[(acme, k)], remove: &[k] };
+    let eq = DeclName::operator(OverloadedOperator::EqualEqual);
+    let r = lookup_in_namespace(&u.ast, acme, eq, &cf);
+    assert_eq!(u.render(&r), "operator==@3 dir[other]@4/own");
+    assert_eq!(u.qc("acme", "k", &cf), "k@5 own");
+    assert_eq!(u.qc("legacy", "k", &cf), "");
+}
+
+/// An added declaration is an own member of its destination, so it hides
+/// the destination's directive closure (`other::f`), and is found through
+/// a directive or an inline namespace reaching the destination.
+#[test]
+fn counterfactual_add_hides_closure() {
+    let u = parse(
+        "namespace other { int f(); }
+         namespace acme { using namespace other; inline namespace in {} }
+         namespace legacy { int f(int); }
+         namespace user { using namespace acme; }",
+    );
+    let f = u.decl("legacy", "f");
+    assert_eq!(u.qi("acme", "f"), "f@1 dir[other]@2/own");
+    let cf = NsCounterfactual { add: &[(u.ns("acme"), f)], remove: &[] };
+    assert_eq!(u.qc("acme", "f", &cf), "f@3 own");
+    assert_eq!(u.qc("user", "f", &cf), "f@3 dir[acme]@4/own");
+    let cf = NsCounterfactual { add: &[(u.ns("acme::in"), f)], remove: &[] };
+    assert_eq!(u.qc("acme", "f", &cf), "f@3 inline(in)");
+    assert_eq!(u.qc("user", "f", &cf), "f@3 dir[acme]@4/inline(in)");
+}
+
+/// A removal that empties a namespace's own set makes the lookup search
+/// its directive closure again; a removal reaches every redeclaration.
+#[test]
+fn counterfactual_remove_reopens_closure() {
+    let u = parse(
+        "namespace D { int x; }
+         namespace N { using namespace D; extern int x; }
+         namespace N { extern int x; }",
+    );
+    assert_eq!(u.qi("N", "x"), "x@3 own");
+    let x = u.ast.first(u.decl("N", "x"));
+    let cf = NsCounterfactual { add: &[], remove: &[x] };
+    assert_eq!(u.qc("N", "x", &cf), "x@1 dir[D]@2/own");
+}
+
+/// A move (add at the destination + remove at the source) seen from a
+/// namespace that nominates both the old and the new home.
+#[test]
+fn counterfactual_move_between_nominated_homes() {
+    let u = parse(
+        "namespace Old { int m(); int keep(); }
+         namespace New { int other(); }
+         namespace Q { using namespace Old; using namespace New; }",
+    );
+    let m = u.decl("Old", "m");
+    assert_eq!(u.qi("Q", "m"), "m@1 dir[Old]@3/own");
+    let cf = NsCounterfactual { add: &[(u.ns("New"), m)], remove: &[m] };
+    assert_eq!(u.qc("Q", "m", &cf), "m@1 dir[New]@3/own");
+    assert_eq!(u.qc("Old", "m", &cf), "");
+    assert_eq!(u.qc("New", "m", &cf), "m@1 own");
+    assert_eq!(u.qc("Q", "keep", &cf), "keep@1 dir[Old]@3/own");
+}

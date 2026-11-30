@@ -40,6 +40,7 @@ pub mod mem;
 pub mod modules;
 pub mod multiversion;
 pub mod names;
+pub mod ns_lookup;
 mod neon_builtins;
 pub mod oper_lookup;
 pub mod reach;
@@ -62,6 +63,7 @@ pub mod written_refs;
 mod x86_builtins;
 
 pub use ast::{Ast, UsingNamed};
+pub use ns_lookup::{NsCounterfactual, NsFound, NsHeld, NsHow, NsLookup, lookup_in_namespace};
 pub use builder::{AstBuilder, DeclHead};
 pub use ids::{
     AnnId, ArgListId, AttrId, BlobId, ConstValueId, DeclId, DmsId, ExprId, LambdaId, ListId, NnsId,

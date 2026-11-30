@@ -852,6 +852,92 @@ fields used by fewer than ~5% of decls of a kind go there.
   `has_no_using_directives()` read them. Adding one bumps the table
   generation. Block-scope directives are sema's scope stack.
 
+#### 4.3.1 Qualified lookup into a namespace on the finished unit (WP-3848)
+For tooling clients that read the `Ast` after the translation unit (no
+live sema), `kiln_ast::ns_lookup` answers `N::name` by [namespace.qual]/2:
+
+```rust
+pub fn lookup_in_namespace(ast: &Ast, ns: DeclId, name: DeclName,
+                           cf: &NsCounterfactual) -> NsLookup
+pub struct NsCounterfactual<'a> { pub add: &'a [(DeclId /*ns*/, DeclId /*decl*/)],
+                                  pub remove: &'a [DeclId] }
+pub struct NsLookup { pub found: Vec<NsFound> }
+pub struct NsFound { pub decl: DeclId, pub how: NsHow }
+pub enum NsHow { Own, Inline { via }, UsingDecl { shadow },
+                 Directive { path: Vec<DeclId>, directive: Option<DeclId>, held: NsHeld } }
+pub enum NsHeld { Own, Inline { via }, UsingDecl { shadow } }
+```
+
+- **Rule.** `ns` is a namespace, a namespace alias (followed) or the
+  translation unit (`::name`); `name` is any `DeclName` the tables key
+  (identifiers, operator-function-ids). The *own set* of a namespace `X`
+  is its table entry under `name` (all reopenings, and its inline
+  namespace set through the `VIA_INLINE` entries, [namespace.def.general]/7),
+  without `ADL_ONLY` hidden friends ([namespace.memdef]/3). If `N`'s own
+  set is not empty it is the result and the using-directive closure is not
+  searched. Otherwise the result is the union of the own sets of the
+  namespaces of `N`'s closure: the namespaces nominated by `N`'s
+  namespace-scope using-directives (those of its inline namespaces
+  included, §4.3), then transitively those nominated by each nominated
+  namespace whose own set is empty. Each namespace is searched once, so a
+  cycle ends; `N` itself is never searched again. Block-scope directives
+  are not in the tables and are not followed; an unnamed namespace is
+  reached through its implicit directive ([namespace.unnamed]/1).
+  The answer is the one at the end of the unit: point of declaration does
+  not matter (a position-aware variant is WP-3696 package 5a).
+- **Sets, never verdicts.** Every member of an overload set is returned;
+  ambiguity (two namespaces of the closure) is not resolved, a tag is not
+  hidden by a non-tag. Each entity is reported once (by first
+  declaration); `decl` is its latest declaration, or the target of a
+  using-shadow.
+- **How** (`NsHow`). `Own`: declared in `N`. `Inline { via }`: declared
+  in inline namespace `via` (first declaration) of `N`'s set, `via` the
+  innermost one. `UsingDecl { shadow }`: introduced by a
+  using-declaration of `N` or its inline set (the shadow's context says
+  which; this wins over `Inline`). `Directive { path, directive, held }`:
+  found through the closure; `path` lists the nominated namespaces (first
+  declarations) from the one `N`'s directive names to the one holding the
+  declaration, `held` how that namespace holds it (the three variants
+  above), and `directive` is the earliest `UsingDirective` declaration in
+  `N` (any reopening, its inline set, through `extern "C++"`/`export`
+  blocks) that nominates `path[0]` (`None` only when the `Ast` keeps no
+  declaration for the recorded edge).
+- **Order guarantees.** Own results: table order (order of first
+  declaration, §4.3), then counterfactual `add`s in slice order.
+  Directive results: the closure is walked breadth first, each
+  namespace's directives in declaration order, so `path` is a shortest
+  chain and, among chains of that length, the first in declaration order;
+  results come in that visiting order, each namespace's own set in its
+  order. An entity two chains reach is reported once, with the first
+  chain so found (the shortest).
+- **Counterfactual** (`NsCounterfactual`; `NsCounterfactual::NONE` = the
+  plain answer, with no extra work). Each `add (ns, d)` makes `d` an own
+  member of `ns` under `d`'s own name: it counts only when that name is
+  `name`, it hides `ns`'s closure like any own declaration, and it is
+  found through `ns`'s inline enclosing namespaces (`Inline { via: ns }`)
+  and through directives reaching `ns`. Each `remove d` drops every table
+  entry of `d`'s entity (same first declaration) wherever the unit
+  declares it; a using-shadow is its own entity (removing a target keeps
+  its shadows), and `add`s are never removed. A move is an `add` at the
+  destination plus a `remove` at the source; kiln applies the hiding and
+  the closure, the client does not.
+- **Shared with sema.** The closure walk is
+  `ns_lookup::walk_using_directive_closure(ast, ns, order, visit)`; sema's
+  qualified lookup (`Sema::lookup_qualified_walk`) calls it depth first
+  with its own per-namespace acceptance (lookup kind filter), the query
+  breadth first. Both visit the same set of namespaces.
+- **Cost.** Computed from the existing tables (`lookup_local`,
+  `using_dirs`, `inline_children`, member lists); nothing is stored, no
+  per-declaration memory. Finding `directive` scans the member lists of
+  `N`'s reopenings, once per distinct `path[0]`.
+- Tests: `crates/kiln_parse/tests/ns_qual_lookup.rs` (own declarations
+  over reopenings; nested inline namespaces and one reopened non-inline;
+  a three-directive chain with a cycle; own name hides the closure; two
+  chains to one declaration; using-declarations; hidden friend; an
+  operator-function-id; unnamed namespaces; a block-scope directive;
+  counterfactual add, remove and move), each cross-checked with
+  clang++-19 on the equivalent `N::name`.
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores

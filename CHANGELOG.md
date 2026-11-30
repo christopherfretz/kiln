@@ -8,6 +8,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3848)
+
+- `kiln_ast::lookup_in_namespace(ast, ns, name, cf)`: qualified lookup of
+  `N::name` on the finished unit ([namespace.qual]/2, spec/ast.md §4.3.1),
+  with no live sema. It returns the found set at the end of the unit, every
+  member of an overload set, each declaration with how it became visible
+  (`Own`, `Inline { via }`, `UsingDecl { shadow }`, or
+  `Directive { path, directive, held }` with a shortest chain of
+  using-directives). Hidden friends are not found. A counterfactual input
+  (`NsCounterfactual { add, remove }`) answers what the lookup would find if
+  declarations were moved between namespaces, with kiln applying the hiding
+  and the directive closure. Requested by a refactoring tool. The closure walk
+  (`ns_lookup::walk_using_directive_closure`) is now shared with sema's
+  qualified lookup, whose behaviour is unchanged. Nothing is stored.
+
 ## [1.4.0] - 2026-11-30
 
 A feature release with the work made since 1.3.0. Most of it is an
