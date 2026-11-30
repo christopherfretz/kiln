@@ -1429,17 +1429,9 @@ impl Sema<'_, '_> {
         if self.expr_is_value_dependent(e) || self.is_dependent_type(cond_ty) {
             return (e, None);
         }
-        let loc = self.ast.exprs.get(e).loc();
-        let narrowed = match self.case_cce_check(e, cond_ty) {
-            Ok(n) => n,
-            Err(r) => return r,
-        };
-        let conv = match conv::implicit_convert(self, e, cond_ty, ConvCtx::Initialization) {
-            Ok(c) => c,
-            Err(err) => {
-                self.emit_conv_error(err, loc);
-                return (e, None);
-            }
+        let (conv, pre_conv, mut narrowed) = match self.convert_case_expr(e, cond_ty) {
+            Ok(parts) => parts,
+            Err(r) => return (r, None),
         };
         let at = self.begin_loc(e);
         // [intro.execution]/5: the value is a full-expression, completed
@@ -1451,6 +1443,17 @@ impl Sema<'_, '_> {
         match self.eval_const(full, kiln_oven::EvalContext::converted(at)) {
             Ok(v) => {
                 let rej = self.last_eval_rejected();
+                if narrowed.is_none()
+                    && let Some(pre) = pre_conv
+                {
+                    let pty = conv::strip_cv(self, cond_ty);
+                    if self.ast.types.is_integral(pty) {
+                        narrowed = self
+                            .eval_int(pre, kiln_oven::EvalContext::converted(at))
+                            .ok()
+                            .filter(|&raw| !self.int_fits(pty, raw));
+                    }
+                }
                 // A value outside `i128` keeps its own (exact) constant
                 // and has no `i128` key.
                 let iv = self.const_int(v);
@@ -1486,6 +1489,66 @@ impl Sema<'_, '_> {
                 (full, None)
             }
         }
+    }
+
+    /// Converts a non-dependent `case` value expression to `cond_ty`, returning
+    /// `(converted, pre_conv_for_narrowing, folded_narrowing)`.
+    fn convert_case_expr(
+        &mut self,
+        e: ExprId,
+        cond_ty: QualType,
+    ) -> Result<(ExprId, Option<ExprId>, Option<i128>), ExprId> {
+        let loc = self.ast.exprs.get(e).loc();
+        let written = self.ast.exprs.get(e).ty();
+        if self.is_c() {
+            let narrowed = self.case_cce_check(e, cond_ty).map_err(|(r, _)| r)?;
+            let conv = match conv::implicit_convert(self, e, cond_ty, ConvCtx::Initialization) {
+                Ok(c) => c,
+                Err(err) => {
+                    self.emit_conv_error(err, loc);
+                    return Err(e);
+                }
+            };
+            return Ok((conv, None, narrowed));
+        }
+        if self.std < kiln_lex::Std::Cxx11
+            && written != QualType::OVERLOAD
+            && !self.ast.types.is_dependent(written)
+            && !self.is_error_type(written)
+            && !(self.ast.types.is_integral(conv::strip_cv(self, written))
+                || self.ast.types.as_enum(conv::strip_cv(self, written)).is_some())
+        {
+            let at = self.begin_loc(e);
+            let d = self
+                .diag(DiagId::sema_ice_not_integral, at)
+                .arg(self.ty_arg(written))
+                .range(self.expr_range(e));
+            self.emit(d);
+            return Err(self.recover_err(&[e], at));
+        }
+        if written == QualType::OVERLOAD || self.ast.types.is_dependent(written) {
+            let conv = match conv::implicit_convert(self, e, cond_ty, ConvCtx::Initialization) {
+                Ok(c) => c,
+                Err(err) => {
+                    self.emit_conv_error(err, loc);
+                    return Err(e);
+                }
+            };
+            return Ok((conv, None, None));
+        }
+        let Some((conv, pre)) = self.convert_cce_integral(e, cond_ty) else {
+            return Err(self.recover_err(&[e], self.begin_loc(e)));
+        };
+        let pty = conv::strip_cv(self, cond_ty);
+        let cty = conv::strip_cv(self, self.ast.exprs.get(pre).ty());
+        let t = &self.ast.types;
+        let narrowed = if t.is_integral(pty) && (t.is_integral(cty) || t.as_enum(cty).is_some()) {
+            self.fold_rvalue_int(pre).filter(|&raw| !self.int_fits(pty, raw))
+        } else {
+            None
+        };
+        let pre_conv = (self.ast.types.as_record(written).is_some() && pre != conv).then_some(pre);
+        Ok((conv, pre_conv, narrowed))
     }
 
     /// [stmt.switch]/2, [expr.const]/12 (clang

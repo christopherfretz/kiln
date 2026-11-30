@@ -197,7 +197,7 @@ impl Sema<'_, '_> {
 
     /// [`Sema::call_conversion_function`], a deleted function's error
     /// returned (for the caller's notes) rather than emitted.
-    fn conversion_function_call(
+    pub(crate) fn conversion_function_call(
         &mut self,
         e: ExprId,
         f: kiln_ast::DeclId,

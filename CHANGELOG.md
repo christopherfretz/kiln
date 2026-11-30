@@ -8,6 +8,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3803)
+
+- Array declarator bounds of class type (`int ca[CI{}];`) now undergo
+  converted-constant-expression conversion to `std::size_t` in C++14+
+  (`[dcl.array]/1`, `[expr.const]/12`) and contextual implicit conversion to an
+  integral or unscoped enumeration type in C++11, requested by a tooling client.
+  Shared `Sema::convert_cce_integral` and `ContextualConv::IntegralConstant`
+  (`switch_conv.rs`) also fix class-type bounds/operands in multidimensional
+  `new T[n][m]` later dimensions, `_BitInt(N)` widths, `alignas(N)`, bit-field
+  widths, enumerator initializers (both fixed and unfixed underlying types),
+  and `case` label narrowing/no-viable-conversion diagnostics. PCH
+  `FORMAT_VERSION` bumped to 209 (3 new ICE contextual-conversion `DiagId`s);
+  BMI `IMAGE_VERSION` (116) unchanged.
+
 ### Added
 
 - Friend class template head reachability (`Ast::decl_written_exprs(friend)`

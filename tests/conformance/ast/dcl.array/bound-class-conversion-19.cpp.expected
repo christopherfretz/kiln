@@ -1,0 +1,68 @@
+TranslationUnitDecl
+|-CXXRecordDecl referenced struct CI definition
+| `-CXXConversionDecl used constexpr operator int 'int () const' implicit-inline
+|   `-CompoundStmt
+|     `-ReturnStmt
+|       `-IntegerLiteral 'int' 2
+|-CXXRecordDecl referenced struct RunCI definition
+| `-CXXConversionDecl used operator int 'int () const'
+|-VarDecl ca 'int[2]'
+|-CXXRecordDecl struct BF definition
+| `-FieldDecl x 'int'
+|   `-ConstantExpr 'int' value=2
+|     `-ImplicitCastExpr 'int' <UserDefinedConversion>
+|       `-CXXMemberCallExpr 'int'
+|         `-MemberExpr '<bound member function type>' .operator int
+|           `-ImplicitCastExpr 'const CI' lvalue <NoOp>
+|             `-MaterializeTemporaryExpr 'CI' lvalue
+|               `-CXXFunctionalCastExpr 'CI' functional cast to CI <NoOp>
+|                 `-InitListExpr 'CI'
+|-EnumDecl E
+| `-EnumConstantDecl ev 'E' value=2
+|   `-ImplicitCastExpr 'unsigned int' <IntegralCast>
+|     `-ConstantExpr 'int' value=2
+|       `-ImplicitCastExpr 'int' <UserDefinedConversion>
+|         `-CXXMemberCallExpr 'int'
+|           `-MemberExpr '<bound member function type>' .operator int
+|             `-ImplicitCastExpr 'const CI' lvalue <NoOp>
+|               `-MaterializeTemporaryExpr 'CI' lvalue
+|                 `-CXXFunctionalCastExpr 'CI' functional cast to CI <NoOp>
+|                   `-InitListExpr 'CI'
+`-FunctionDecl f 'void ()'
+  `-CompoundStmt
+    |-DeclStmt
+    | `-VarDecl p1 'int *' cinit
+    |   `-ExprWithCleanups 'int *'
+    |     `-CXXNewExpr 'int *' array Function 'operator new[]' 'void *(unsigned long)'
+    |       `-ImplicitCastExpr 'unsigned long' <IntegralCast>
+    |         `-ImplicitCastExpr 'int' <UserDefinedConversion>
+    |           `-CXXMemberCallExpr 'int'
+    |             `-MemberExpr '<bound member function type>' .operator int
+    |               `-ImplicitCastExpr 'const CI' lvalue <NoOp>
+    |                 `-MaterializeTemporaryExpr 'CI' lvalue
+    |                   `-CXXFunctionalCastExpr 'CI' functional cast to CI <NoOp>
+    |                     `-InitListExpr 'CI'
+    |-DeclStmt
+    | `-VarDecl p2 'int *' cinit
+    |   `-ExprWithCleanups 'int *'
+    |     `-CXXNewExpr 'int *' array Function 'operator new[]' 'void *(unsigned long)'
+    |       `-ImplicitCastExpr 'unsigned long' <IntegralCast>
+    |         `-ImplicitCastExpr 'int' <UserDefinedConversion>
+    |           `-CXXMemberCallExpr 'int'
+    |             `-MemberExpr '<bound member function type>' .operator int
+    |               `-ImplicitCastExpr 'const RunCI' lvalue <NoOp>
+    |                 `-MaterializeTemporaryExpr 'RunCI' lvalue
+    |                   `-CXXFunctionalCastExpr 'RunCI' functional cast to RunCI <NoOp>
+    |                     `-InitListExpr 'RunCI'
+    `-DeclStmt
+      `-VarDecl p3 'int (*)[2]' cinit
+        `-ExprWithCleanups 'int (*)[2]'
+          `-CXXNewExpr 'int (*)[2]' array Function 'operator new[]' 'void *(unsigned long)'
+            `-ImplicitCastExpr 'unsigned long' <IntegralCast>
+              `-ImplicitCastExpr 'int' <UserDefinedConversion>
+                `-CXXMemberCallExpr 'int'
+                  `-MemberExpr '<bound member function type>' .operator int
+                    `-ImplicitCastExpr 'const RunCI' lvalue <NoOp>
+                      `-MaterializeTemporaryExpr 'RunCI' lvalue
+                        `-CXXFunctionalCastExpr 'RunCI' functional cast to RunCI <NoOp>
+                          `-InitListExpr 'RunCI'
