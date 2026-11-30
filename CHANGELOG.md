@@ -55,6 +55,36 @@ release changes what that page promises. The gate results will be in
   of a register value was taken", which rejected libstdc++'s
   `std::ranges::unique_copy` in constant evaluation (25 stdexec TUs).
 
+### Fixed (WP-3846)
+
+Regressions the 1.4.0 release gate's g++.dg row found, each fixed to
+clang 19's behaviour:
+
+- `f<int>(1)` and `D::f<int>(1)` in a class template that has both
+  `using T::f;` (a dependent base) and its own member template `f` are
+  resolved over the instantiated class's whole overload set again, the
+  base's member templates included (they were dropped since WP-3731: "no
+  matching member function"; `D::f<int>` had never worked).
+- `friend constexpr void f<>(int);` in a class template that is never
+  instantiated is accepted again; a friend template specialization's
+  `constexpr` is compared with the template's when the class is
+  instantiated (`[dcl.constexpr]/1`, WP-3732).
+- GNU `x ?: y` whose `x` names a member function without calling it, in a
+  class template, no longer crashes the instantiation ("OpaqueValueExpr
+  rebuilt") after its error.
+- A braced-init-list no longer deduces a pack from `std::initializer_list<B...>`
+  (`B` is the empty pack and the candidate fails, as in clang and GCC; it
+  was accepted since WP-1733).
+- `template class x {};` is clang's error "class cannot be defined in an
+  explicit instantiation" again (accepted since WP-1740).
+- A braced-init-list does not convert to an undefined (incomplete)
+  `std::initializer_list<E>`: no "layout not recognized" error for it, and
+  the initializer-list constructor is not viable (clang's "no matching
+  constructor").
+- An error at the end of a file that ends in a new-line is reported on its
+  last line (the final new-line, where clang places the end of the file),
+  not at column 1 of the line after it.
+
 ### Fixed (WP-3803)
 
 - Array declarator bounds of class type (`int ca[CI{}];`) now undergo

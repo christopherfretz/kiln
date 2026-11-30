@@ -734,7 +734,7 @@ error by default).
 **[over.ics.list]** (`InitListExpr` argument):
 | target | ICS |
 |---|---|
-| `std::initializer_list<X>` (or ref) | worst element ICS to `X`; identity if empty; any Bad → `Bad(InitList)` |
+| `std::initializer_list<X>` (or ref) | worst element ICS to `X`; identity if empty; any Bad → `Bad(InitList)`; an incomplete (undefined) `std::initializer_list<X>` → `Bad(InitList)` (clang `TryListConversion` checks completeness first; WP-3846) |
 | array `X[N]`/`X[]` | worst element ICS; too many elements → Bad |
 | non-aggregate class | `UserDefined` from [over.match.list] (`list_ctor` if phase 1 won) |
 | aggregate class, one undesignated element of that class or a class derived from it | the element's ICS to the class ([over.ics.list]/3, CWG2076; WP-724, `tests/conformance/over.ics.list/aggregate-single-element-of-class-run.cpp`) |

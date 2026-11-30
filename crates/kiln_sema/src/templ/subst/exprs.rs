@@ -2388,12 +2388,20 @@ impl Substituter<'_, '_, '_> {
     }
 
     fn implicit_dependent_member(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
+        let callee = std::mem::take(&mut self.as_callee);
         let name = self.sema.ast.dependent_member_name(e);
         let name = self.member_name(name, loc)?;
-        // Formed only by `Sema::act_on_id_expression_dn` (a dependent
+        // Formed by `Sema::act_on_id_expression_dn` (a dependent
         // conversion-function-id or a name a dependent using-declarator
-        // introduces), never with template arguments: `D::template f<A>`
-        // is a dependent-scope reference (`Sema::dep_member_nns`).
+        // introduces), and with template arguments by
+        // `Sema::widen_function_template_id_dn` (`using T::f;` beside a
+        // member template `f`, then `f<int>(x)`, WP-3846): `D::template
+        // f<A>` is a dependent-scope reference (`Sema::dep_member_nns`).
+        if let Some(l) = self.sema.ast.templates.expr_targs.get(e).copied()
+            && self.sema.ast.templates.expr_nns.get(e).is_none()
+        {
+            return self.implicit_member_template_id(name, l, loc, callee);
+        }
         let qual = match self.sema.ast.templates.expr_nns.get(e).copied() {
             Some(q) => {
                 let at = self.sema.ast.templates.expr_begin.get(e).copied();
@@ -2435,6 +2443,44 @@ impl Substituter<'_, '_, '_> {
             return Ok(self.sema.act_on_member_q(this, None, name, loc, loc, true));
         }
         Ok(self.sema.act_on_id_expression_dn(name, loc, qual))
+    }
+
+    /// `f<args>` naming the members of the instantiated class that a
+    /// dependent using-declarator and the class's own member templates
+    /// declare (`using T::f; template<class U> int f();`): the template-id
+    /// is formed again from the instantiation context, over the whole
+    /// overload set the name now finds (the base's members through the
+    /// instantiated using-declaration's shadows, [namespace.udecl]/1), as
+    /// the parser forms one in a non-template class (clang's
+    /// `TransformUnresolvedLookupExpr` over the `UnresolvedUsingValueDecl`).
+    /// Not called, it names its one specialization ([over.over]).
+    fn implicit_member_template_id(
+        &mut self,
+        name: DeclName,
+        l: ArgListId,
+        loc: Loc,
+        callee: bool,
+    ) -> SubstResult<ExprId> {
+        let found = self.sema.lookup_name_dn(name, crate::lookup::LookupKind::Ordinary);
+        // The class's own member template is always found (it made `f<`
+        // a template-id when the pattern was parsed).
+        let t = found.decls.iter().find_map(|&x| self.sema.template_of(x)).ok_or(SubstFail)?;
+        let l = self.args(l, loc)?;
+        let args = self.sema.ast.types.args(l).to_vec();
+        let tn = self.sema.template_name_for(t);
+        match self.sema.act_template_id(tn, &args, loc, loc) {
+            Ok(crate::templ::actions::TemplateIdRef::Overload(x)) => {
+                let x = self.sema.widen_function_template_id_dn(x, name, None);
+                if callee {
+                    self.sema.act_on_template_id_call_name(x);
+                    Ok(x)
+                } else {
+                    Ok(self.sema.resolve_single_template_id(x))
+                }
+            }
+            Ok(crate::templ::actions::TemplateIdRef::Value(x)) => Ok(x),
+            Ok(crate::templ::actions::TemplateIdRef::Type(_)) | Err(()) => Err(SubstFail),
+        }
     }
 
     /// [`Self::member_base`], except that an implicit `this` is not yet
@@ -2857,8 +2903,14 @@ impl Substituter<'_, '_, '_> {
                 let o = ex.operand(c);
                 return self.expr(o);
             }
-            if n.kind() == ExprKind::DependentScopeDeclRefExpr {
-                // `T::template f<A>(x)`: the call deduces the rest.
+            if n.kind() == ExprKind::DependentScopeDeclRefExpr
+                || (n.kind() == ExprKind::CXXDependentScopeMemberExpr
+                    && ExprId::from_raw(n.a()).is_none()
+                    && self.sema.ast.templates.expr_targs.get(c).is_some())
+            {
+                // `T::template f<A>(x)`, or `f<A>(x)` naming the members a
+                // dependent using-declarator declares: the call deduces
+                // the rest.
                 self.as_callee = true;
                 let r = self.expr(c);
                 self.as_callee = false;

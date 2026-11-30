@@ -1385,11 +1385,12 @@ impl Sema<'_, '_> {
                 None
             } else {
                 let explicit = Some(self.ast.types.arg_list(&sid.args));
-                let m = self.match_function_spec_in(&templates, explicit, name, ty, false, loc)?;
-                if !self.ast.decls.get(m.spec).has(kiln_ast::decl::DeclFlags::INVALID) {
-                    self.check_friend_constexpr_redecl(m.spec, cx, loc);
-                }
-                Some(m)
+                // Its `constexpr` agreement ([dcl.constexpr]/1) is checked
+                // when the class is instantiated, as the friend declares
+                // the specialization only then ([temp.inst]/4: GCC and
+                // clang accept `friend constexpr void f<>(int);` in a
+                // template never instantiated, WP-3846).
+                Some(self.match_function_spec_in(&templates, explicit, name, ty, false, loc)?)
             };
             let target = FriendTarget::Type { ty, owned_tag: None };
             let fd = self.builder().friend(record, loc, target);
@@ -1493,11 +1494,10 @@ impl Sema<'_, '_> {
         if !late_exc && !self.check_spec_exc_spec(m.spec, ty, loc, None) {
             return None;
         }
-        // [dcl.constexpr]/1: dependent friend template specializations were
-        // not matched at definition; compare their written specifier here
-        // (non-dependent ones were already checked in `declare_friend_spec`).
+        // [dcl.constexpr]/1: a friend template specialization of a class
+        // template's pattern declares it at instantiation, so its written
+        // specifier is compared here, dependent or not (WP-3846).
         if let Some(row) = self.ast.decls.friend_form_row(pattern).copied()
-            && row.flags.contains(FriendFormFlags::DEPENDENT)
             && !self.ast.decls.get(m.spec).has(kiln_ast::decl::DeclFlags::INVALID)
         {
             self.check_friend_constexpr_redecl(m.spec, row.specs.constexpr_kind(), loc);
