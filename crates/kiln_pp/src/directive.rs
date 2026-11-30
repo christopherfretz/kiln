@@ -156,7 +156,7 @@ impl<'a> Preprocessor<'a, '_> {
                     };
                     let at = Span::empty(name.tok.span.hi);
                     let parent = self.cur_file_ref().map_or(u32::MAX, |f| f.rec_inc);
-                    self.rec_inc_row(kind, self.dir_hash, at, None, u32::MAX, parent);
+                    self.rec_inc_row(kind, self.dir_hash, at, None, u32::MAX, parent, u32::MAX);
                     self.rec_inc_end();
                 }
                 return;
@@ -205,12 +205,15 @@ impl<'a> Preprocessor<'a, '_> {
     }
 
     /// While recording: the inclusion row of the directive being read ends
-    /// where it finished.
+    /// where it finished, and receives the `Expanded` reads entered while its
+    /// operand (and any `#embed` parameters) was expanded.
     fn rec_inc_end(&mut self) {
         let i = std::mem::replace(&mut self.rec_inc, u32::MAX);
+        let exp0 = std::mem::replace(&mut self.rec_inc_exp0, u32::MAX);
         let end = self.dir_end;
         if let Some(r) = self.record.as_deref_mut() {
             r.set_inc_end(i, end);
+            r.attach_inc_reads(i, exp0);
         }
     }
 
@@ -227,6 +230,7 @@ impl<'a> Preprocessor<'a, '_> {
     /// predefines' `#include` lines are `-include`s. Its end is set when
     /// the directive finishes (a header-unit import's by
     /// `module_directive`).
+    #[allow(clippy::too_many_arguments)]
     fn rec_inc_row(
         &mut self,
         kind: IncKind,
@@ -235,6 +239,7 @@ impl<'a> Preprocessor<'a, '_> {
         written: Option<&str>,
         name_exp: u32,
         parent: u32,
+        exp0: u32,
     ) -> u32 {
         if self.record.is_none() {
             return u32::MAX;
@@ -252,6 +257,7 @@ impl<'a> Preprocessor<'a, '_> {
         } else {
             self.rec_inc = i;
         }
+        self.rec_inc_exp0 = if i == u32::MAX { u32::MAX } else { exp0 };
         i
     }
 
@@ -295,7 +301,7 @@ impl<'a> Preprocessor<'a, '_> {
         let name = self.rec_file_span(ft.tok.span);
         let written = if ok { Some(self.spelling(&ft.tok).into_owned()) } else { None };
         let hash = if kind == IncKind::HeaderImport { self.rec_import_at } else { self.dir_hash };
-        self.rec_inc_row(kind, hash, name, written.as_deref(), name_exp, start.1)
+        self.rec_inc_row(kind, hash, name, written.as_deref(), name_exp, start.1, start.0)
     }
 
     /// Whether the directive line `# name ...` of an assembler-with-cpp

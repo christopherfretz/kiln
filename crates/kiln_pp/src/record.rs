@@ -28,7 +28,7 @@ use crate::options::PpRecordScope;
 mod carry;
 mod stage3;
 pub use carry::RecordCarry;
-pub use stage3::{Made, Query, Read, ReadKind, StackEvent, StackKind};
+pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
 
 /// A definition's index in [`PpRecord::defs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Snap)]
@@ -556,6 +556,12 @@ impl Inclusion {
     /// whose name lies in [`Inclusion::name`]).
     pub fn name_exp(&self) -> Option<ExpIx> {
         (self.name_exp != NONE).then_some(ExpIx(self.name_exp))
+    }
+
+    /// From the `#` (or `import`/`export`) to the end of the directive's
+    /// logical line (or `;` for a header-unit import).
+    pub fn directive(&self) -> Span {
+        Span::new(self.hash, self.end)
     }
 
     /// `<...>` (else `"..."`); `None` for a malformed directive.
@@ -2059,6 +2065,9 @@ impl<'r, 's> Dumper<'r, 's> {
                 self.ctx(out, x.hash);
             }
             out.push('\n');
+            if r.scope.is_full() {
+                self.write_inc_reads(out, IncIx(i as u32), i);
+            }
         }
     }
 

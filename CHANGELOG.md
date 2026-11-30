@@ -24,6 +24,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Computed `#include` / `#include_next` / `#import` / `#embed` (and header-unit
+  `import`) rows in `PpRecord` carry the macro reads of expanding their operand
+  (and any `#embed` parameters such as `limit(...)`, `clang::offset(...)`,
+  `prefix(...)`, `suffix(...)`, `if_empty(...)`) via the unified
+  `PpRecord::reads(owner: impl Into<ReadOwner>)` accessor accepting both
+  `CondIx` and `IncIx` (`spec/pp.md` "Condition and inclusion reads", WP-3828,
+  requested by a tooling client). Every macro expansion entered during the
+  directive (nested macros and builtins included) is recorded as `ReadKind::Expanded(e)`
+  in entry order — including skipped (`SkippedGuard`, `SkippedOnce`) and
+  malformed directives — while leftover identifiers are not reads and plain
+  non-computed directives carry `&[]`. Stored in one shared stage-3 table
+  (`Stage3::reads` + `Stage3::dir_reads`, 0 cost when off or in
+  `PpRecordScope::Structure`, dumped as `read <inc> expanded ...` lines under
+  `-fkiln-dump-pp-record`, and carried across PCH snapshots with
+  `FORMAT_VERSION` 211; BMI `IMAGE_VERSION` unchanged at 116).
 - Friend class template head reachability (`Ast::decl_written_exprs(friend)`
   and `Ast::friend_head_refs(friend)` returning `FriendHeadRefs<'_>` /
   `FriendHeadRefSlice<'_>`, spec/ast.md §23.4.1, §18.10, WP-3782, requested by

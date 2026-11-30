@@ -242,7 +242,7 @@ impl PpRecord {
         if !files.chain(image_files).all(|&f| file(f)) || !sym(self.va_opt) {
             return Err("a file id or symbol of the record is not allocated");
         }
-        self.s3.check(nd, ne, nc, sym, file)
+        self.s3.check(nd, ne, nc, ni, sym, file)
     }
 }
 
