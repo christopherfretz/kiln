@@ -1796,7 +1796,7 @@ impl Sema<'_, '_> {
                             // a GNU extension, but an error in a SFINAE
                             // context (`err_typecheck_zero_array_size`), so
                             // `int[0]` never matches `T[N]`.
-                            Some(Ok(0)) if self.inst.stack.is_sfinae() => {
+                            Some(Ok((0, _))) if self.inst.stack.is_sfinae() => {
                                 let l = self.begin_loc(*e);
                                 self.error(DiagId::sema_zero_array_size_sfinae, l);
                                 fail!();
@@ -1813,17 +1813,17 @@ impl Sema<'_, '_> {
                                 self.note_vla_type(*loc);
                                 self.ast.types.variable_array(ty, *e)
                             }
-                            Some(Ok(0)) => {
+                            Some(Ok((0, ce))) => {
                                 let l = self.begin_loc(*e);
                                 let msg = self.diag(DiagId::sema_zero_length_array, l);
                                 self.emit(msg.per_instantiation());
-                                let kept = Some(self.written_array_bound(*e));
+                                let kept = Some(self.written_array_bound(ce));
                                 self.ast.types.constant_array(ty, 0, kept)
                             }
                             // clang `BuildArrayType`: more than the
                             // maximum object size, before anything is laid
                             // out ([dcl.array]/1, [intro.memory]; WP-1456).
-                            Some(Ok(n)) if self.array_too_large(n, ty) => {
+                            Some(Ok((n, _))) if self.array_too_large(n, ty) => {
                                 let l = self.begin_loc(*e);
                                 let msg = self
                                     .diag(DiagId::sema_array_too_large, l)
@@ -1831,8 +1831,8 @@ impl Sema<'_, '_> {
                                 self.emit(msg);
                                 fail!();
                             }
-                            Some(Ok(n)) => {
-                                let kept = Some(self.written_array_bound(*e));
+                            Some(Ok((n, ce))) => {
+                                let kept = Some(self.written_array_bound(ce));
                                 self.ast.types.constant_array(ty, n, kept)
                             }
                             Some(Err(size)) => {
@@ -2044,9 +2044,12 @@ impl Sema<'_, '_> {
     }
 
     /// Evaluates an array bound ([dcl.array]/1): a converted constant
-    /// expression of type `std::size_t`; `Err(size)` for a variable length
-    /// array (GNU extension) with converted bound `size`.
-    fn array_bound(&mut self, e: ExprId, d: &Declarator) -> Option<Result<u64, ExprId>> {
+    /// expression of type `std::size_t` (C++14+) or contextual implicit
+    /// conversion to an integral or unscoped enumeration type (C++11);
+    /// `Ok((n, bound_expr))` for a constant array, `Err(size)` for a
+    /// variable length array (GNU extension) with converted bound `size`.
+    fn array_bound(&mut self, e: ExprId, d: &Declarator) -> Option<Result<(u64, ExprId), ExprId>> {
+        let mut e = e;
         let ety = self.ast.exprs.get(e).ty();
         let loc = self.begin_loc(e);
         if self.is_error_type(ety) {
@@ -2059,23 +2062,72 @@ impl Sema<'_, '_> {
         let integral =
             t.is_integral(vty) || t.as_enum(vty).is_some_and(|en| !self.is_scoped_enum(en));
         if !integral {
-            let msg = self.diag(DiagId::sema_array_size_non_int, loc).arg(self.ty_arg(ety));
-            self.emit(msg);
-            return None;
+            if self.is_c() || self.std < kiln_lex::Std::Cxx11 {
+                let msg = self.diag(DiagId::sema_array_size_non_int, loc).arg(self.ty_arg(ety));
+                self.emit(msg);
+                return None;
+            }
+            if self.std < kiln_lex::Std::Cxx14 {
+                if self.ast.types.as_record(ety).is_some() {
+                    match self.contextual_class_conversion(
+                        crate::switch_conv::ContextualConv::IntegralConstant,
+                        e,
+                        loc,
+                    ) {
+                        Some(c) if self.is_err_expr(c) => return None,
+                        Some(c) => e = c,
+                        None => {
+                            let msg = self
+                                .diag(DiagId::sema_array_size_non_int, loc)
+                                .arg(self.ty_arg(ety));
+                            self.emit(msg);
+                            return None;
+                        }
+                    }
+                } else {
+                    let msg = self.diag(DiagId::sema_array_size_non_int, loc).arg(self.ty_arg(ety));
+                    self.emit(msg);
+                    return None;
+                }
+            } else {
+                // C++14 [dcl.array]/1: converted constant expression of type `std::size_t`.
+                let size_t = self.size_type();
+                let (conv, pre) = self.convert_cce_integral(e, size_t)?;
+                let full = self.act_on_constant_full_expr(conv);
+                return match self.eval_int(full, EvalContext::converted(loc)) {
+                    Ok(v) => {
+                        let raw = if pre == conv {
+                            v
+                        } else {
+                            self.eval_int(pre, EvalContext::converted(loc)).unwrap_or(v)
+                        };
+                        if raw < 0 {
+                            self.emit_negative_array_size(d, loc);
+                            return None;
+                        }
+                        if raw > i128::from(u64::MAX >> 3) {
+                            let msg = self
+                                .diag(DiagId::sema_array_too_large, loc)
+                                .arg(self.element_count_text(raw));
+                            self.emit(msg);
+                            return None;
+                        }
+                        u64::try_from(raw).ok().map(|n| Ok((n, conv)))
+                    }
+                    Err(mut f) => {
+                        let at = Self::fold_lone_invalid(&mut f, loc);
+                        let msg = self.diag(DiagId::sema_expr_not_cce, at).arg("array size");
+                        self.emit(Self::with_failure_notes(msg, f));
+                        None
+                    }
+                };
+            }
         }
         let c = conv::decay(self, e);
         let c = self.act_on_constant_full_expr(c);
         match self.eval_int(c, EvalContext::new(EvalKind::Other, loc)) {
             Ok(v) if v < 0 => {
-                match d.name {
-                    Some((n, _)) => {
-                        let msg = self
-                            .diag(DiagId::sema_decl_negative_array_size, loc)
-                            .arg(sym_str(self, n));
-                        self.emit(msg);
-                    }
-                    None => self.error(DiagId::sema_typecheck_negative_array_size, loc),
-                }
+                self.emit_negative_array_size(d, loc);
                 None
             }
             Ok(v) => {
@@ -2098,11 +2150,22 @@ impl Sema<'_, '_> {
                 // no constant, as in clang).
                 if self.is_c() && conv::c_assign::c_not_ice_operand(self, c).is_some() {
                     let f = kiln_oven::EvalFailure::silent(kiln_oven::FailKind::NotConstant);
-                    return self.folded_array_bound(c, d, loc, f);
+                    return self.folded_array_bound(c, e, d, loc, f);
                 }
-                u64::try_from(v).ok().map(Ok)
+                u64::try_from(v).ok().map(|n| Ok((n, e)))
             }
-            Err(f) => self.folded_array_bound(c, d, loc, f),
+            Err(f) => self.folded_array_bound(c, e, d, loc, f),
+        }
+    }
+
+    fn emit_negative_array_size(&mut self, d: &Declarator, loc: Loc) {
+        match d.name {
+            Some((n, _)) => {
+                let msg =
+                    self.diag(DiagId::sema_decl_negative_array_size, loc).arg(sym_str(self, n));
+                self.emit(msg);
+            }
+            None => self.error(DiagId::sema_typecheck_negative_array_size, loc),
         }
     }
 
@@ -2120,10 +2183,11 @@ impl Sema<'_, '_> {
     fn folded_array_bound(
         &mut self,
         c: ExprId,
+        written: ExprId,
         d: &Declarator,
         loc: Loc,
         f: kiln_oven::EvalFailure,
-    ) -> Option<Result<u64, ExprId>> {
+    ) -> Option<Result<(u64, ExprId), ExprId>> {
         let at = d.name.map_or(d.loc, |(_, l)| l);
         // An alias-declaration's type-id is a typedef's declarator
         // (diagnosed at the alias name, by `act_on_alias_decl`).
@@ -2178,7 +2242,7 @@ impl Sema<'_, '_> {
         } else {
             self.error(DiagId::sema_vla_folded_to_constant, at);
         }
-        u64::try_from(v).ok().map(Ok)
+        u64::try_from(v).ok().map(|n| Ok((n, written)))
     }
 
     /// A bound that neither is a constant expression nor folds, in a
@@ -7637,12 +7701,12 @@ impl Sema<'_, '_> {
             return Some(w);
         }
         // clang `VerifyIntegerConstantExpression`: the width has integral
-        // or unscoped enumeration type (a class type converts below).
+        // or unscoped enumeration type (a class type converts contextually).
+        let w = self.convert_ice_class(w)?;
         let wt = self.ast.exprs.get(w).ty();
         let t = &self.ast.types;
         if !(t.is_integral(wt)
             || t.as_enum(wt).is_some_and(|en| !self.is_scoped_enum(en))
-            || t.as_record(wt).is_some()
             || self.is_error_type(wt))
         {
             let msg = self
@@ -7654,7 +7718,7 @@ impl Sema<'_, '_> {
         }
         let c = conv::decay(self, w);
         let errors = self.diags.error_count();
-        let c = self.act_on_constant_full_expr(c);
+        let c = self.act_on_ice_full_expr(c);
         if self.diags.error_count() > errors {
             // A member named without an object (clang returns an
             // invalid expression and drops the width).
@@ -12162,6 +12226,45 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// Applies class-type conversion to a non-C enumerator initializer:
+    /// converted constant expression for a fixed underlying type, contextual
+    /// integral constant expression otherwise. Returns `None` after an error.
+    fn convert_enumerator_init(
+        &mut self,
+        build: &EnumBuild,
+        ie: ExprId,
+    ) -> Option<(ExprId, Option<ExprId>)> {
+        let ity = self.ast.exprs.get(ie).ty();
+        if self.is_error_type(ity) || self.is_c() {
+            return Some((ie, None));
+        }
+        if let Some(f) = build.fixed {
+            let e = build.decl;
+            let ok_direct = self.ast.types.is_integral(ity)
+                || self
+                    .ast
+                    .types
+                    .as_enum(ity)
+                    .is_some_and(|en| !self.is_scoped_enum(en) || en == e);
+            if !ok_direct {
+                let (conv, pre) = self.convert_cce_integral(ie, f)?;
+                return Some((conv, Some(pre)));
+            }
+        } else if self.ast.types.as_record(ity).is_some() {
+            let c = self.convert_ice_class(ie)?;
+            if c == ie {
+                let d = self
+                    .diag(DiagId::sema_ice_not_integral, self.begin_loc(ie))
+                    .arg(self.ty_arg(ity))
+                    .range(self.expr_range(ie));
+                self.emit(d);
+                return None;
+            }
+            return Some((c, None));
+        }
+        Some((ie, None))
+    }
+
     /// The value and the converted initializer of an enumerator whose
     /// initializer is `ie` ([dcl.enum]/5).
     fn enumerator_init(&mut self, build: &EnumBuild, ie: ExprId) -> (Option<i128>, Option<ExprId>) {
@@ -12171,6 +12274,9 @@ impl Sema<'_, '_> {
         if self.expr_is_value_dependent(ie) {
             return (None, Some(ie));
         }
+        let Some((ie, pre_fixed)) = self.convert_enumerator_init(build, ie) else {
+            return (None, None);
+        };
         let ity = self.ast.exprs.get(ie).ty();
         let t = &self.ast.types;
         let ok_ty = t.is_integral(ity)
@@ -12191,14 +12297,21 @@ impl Sema<'_, '_> {
             let cty = if let Some(f) = build.fixed {
                 // [dcl.enum]/5: a converted constant expression, so a
                 // narrowing value is ill-formed ([expr.const]/12).
-                narrowed = self.fold_int(c).filter(|&raw| !self.fits(f, raw));
-                c = conv::implicit_convert(self, c, f, ConvCtx::Initialization).unwrap_or(c);
+                let check_e = pre_fixed.unwrap_or(c);
+                narrowed = self.fold_int(check_e).filter(|&raw| !self.fits(f, raw));
+                if pre_fixed.is_none() {
+                    c = conv::implicit_convert(self, c, f, ConvCtx::Initialization).unwrap_or(c);
+                }
                 f
             } else {
                 let cty = self.ast.exprs.get(c).ty();
                 if self.ast.types.as_enum(cty).is_some() { QualType::INT } else { cty }
             };
-            let c = self.act_on_constant_full_expr(c);
+            let c = if build.fixed.is_some() {
+                self.act_on_constant_full_expr(c)
+            } else {
+                self.act_on_ice_full_expr(c)
+            };
             // After the full-expression's conversion warnings, as in clang
             // (`BuildConvertedConstantExpression`).
             if let Some(raw) = narrowed {
@@ -12218,7 +12331,22 @@ impl Sema<'_, '_> {
                 EvalContext::new(EvalKind::Other, at)
             };
             let v = match self.eval_int(c, ctx) {
-                Ok(v) => Some(v),
+                Ok(v) => {
+                    if narrowed.is_none()
+                        && let Some(f) = build.fixed
+                        && let Some(pre) = pre_fixed
+                        && let Ok(raw) = self.eval_int(pre, EvalContext::converted(at))
+                        && !self.fits(f, raw)
+                    {
+                        let msg = self
+                            .diag(DiagId::sema_cce_narrowing_value, at)
+                            .arg("enumerator value")
+                            .arg(raw.to_string())
+                            .arg(self.ty_arg(cty));
+                        self.emit(msg);
+                    }
+                    Some(v)
+                }
                 // clang `CheckEnumConstant`: a converted constant
                 // expression `enumerator value is not a constant
                 // expression`; otherwise an integral constant expression
@@ -15701,6 +15829,7 @@ impl Sema<'_, '_> {
         if self.expr_is_value_dependent(e) {
             return Some(e);
         }
+        let e = self.convert_ice_class(e)?;
         let loc = self.ast.exprs.get(e).loc();
         let c = conv::lvalue_to_rvalue(self, e);
         // `alignas(*&i)` in a `[=]` body reads `i`, as a non-type template

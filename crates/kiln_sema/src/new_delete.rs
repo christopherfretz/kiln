@@ -1026,33 +1026,54 @@ impl Sema<'_, '_> {
     /// expression of type `std::size_t` ([expr.new]/6); `None` after a
     /// diagnostic.
     fn new_later_bound(&mut self, e: ExprId) -> Option<u64> {
+        let mut e = e;
         let ety = self.ast.exprs.get(e).ty();
         if self.is_error_type(ety) {
             return None;
         }
         let at = self.begin_loc(e);
         let size_t = self.size_type();
-        let t = &self.ast.types;
-        let integral =
-            t.is_integral(ety) || t.as_enum(ety).is_some_and(|en| !self.is_scoped_enum(en));
-        if !integral {
-            let id = if t.is_floating(ety) {
-                DiagId::sema_cce_conversion_not_allowed
-            } else {
-                DiagId::sema_cce_not_implicitly_convertible
-            };
-            let msg = self.diag(id, at).arg(self.ty_arg(ety)).arg(self.ty_arg(size_t));
-            self.emit(msg);
-            return None;
-        }
-        let c = conv::lvalue_to_rvalue(self, e);
-        let c = match conv::implicit_convert(self, c, size_t, ConvCtx::Initialization) {
-            Ok(c) => c,
-            Err(err) => {
-                self.emit_conv_error(err, at);
+        let c = if self.std < kiln_lex::Std::Cxx14 {
+            let mut ety = ety;
+            let t = &self.ast.types;
+            let mut integral =
+                t.is_integral(ety) || t.as_enum(ety).is_some_and(|en| !self.is_scoped_enum(en));
+            if !integral
+                && self.std >= kiln_lex::Std::Cxx11
+                && self.ast.types.as_record(ety).is_some()
+            {
+                match self.contextual_class_conversion(ContextualConv::IntegralConstant, e, at) {
+                    Some(c) if self.is_err_expr(c) => return None,
+                    Some(c) => {
+                        e = c;
+                        ety = self.ast.exprs.get(e).ty();
+                        integral = true;
+                    }
+                    None => {}
+                }
+            }
+            if !integral {
+                let id = if self.ast.types.is_floating(ety) {
+                    DiagId::sema_cce_conversion_not_allowed
+                } else {
+                    DiagId::sema_cce_not_implicitly_convertible
+                };
+                let msg = self.diag(id, at).arg(self.ty_arg(ety)).arg(self.ty_arg(size_t));
+                self.emit(msg);
                 return None;
             }
+            let c = conv::lvalue_to_rvalue(self, e);
+            match conv::implicit_convert(self, c, size_t, ConvCtx::Initialization) {
+                Ok(c) => c,
+                Err(err) => {
+                    self.emit_conv_error(err, at);
+                    return None;
+                }
+            }
+        } else {
+            self.convert_cce_integral(e, size_t)?.0
         };
+        let c = self.act_on_constant_full_expr(c);
         match self.eval_int(c, EvalContext::converted(at)) {
             Ok(v) => {
                 let n = u64::try_from(v).ok()?;

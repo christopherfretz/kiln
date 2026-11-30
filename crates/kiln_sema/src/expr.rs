@@ -663,6 +663,18 @@ impl Sema<'_, '_> {
     /// (clang's `ExprError` from `DiagnoseInstanceReference`): no "not a
     /// constant expression" follows the error.
     pub(crate) fn act_on_constant_full_expr(&mut self, e: ExprId) -> ExprId {
+        self.act_on_constant_full_expr_inner(e, true)
+    }
+
+    /// Like [`Sema::act_on_constant_full_expr`], for `VerifyIntegerConstantExpression`
+    /// sites (bit-field widths, unfixed enumerator initializers) where clang wraps
+    /// the expression in `ConstantExpr` without an `ExprWithCleanups` when no
+    /// non-trivial temporary destructors are bound.
+    pub(crate) fn act_on_ice_full_expr(&mut self, e: ExprId) -> ExprId {
+        self.act_on_constant_full_expr_inner(e, false)
+    }
+
+    fn act_on_constant_full_expr_inner(&mut self, e: ExprId, wrap_cleanups: bool) -> ExprId {
         if self.flush_member_refs() {
             let loc = self.ast.exprs.get(e).loc();
             return self.recover_err(&[e], loc);
@@ -683,6 +695,9 @@ impl Sema<'_, '_> {
         } else {
             None
         };
+        if !wrap_cleanups && !self.cleanup.side_effects {
+            self.cleanup.needs = false;
+        }
         // Only the names this constant expression uses are decided here
         // (clang keeps the potential odr-uses per expression evaluation
         // context): the later arguments of `f<0, k>()`, or the rest of an

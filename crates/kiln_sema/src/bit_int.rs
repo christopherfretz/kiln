@@ -59,11 +59,11 @@ impl Sema<'_, '_> {
     /// from the width of its type as clang's `getZExtValue` (so a
     /// negative width is huge). `None` after a diagnostic.
     fn bit_int_width_value(&mut self, w: ExprId) -> Option<u128> {
+        let w = self.convert_ice_class(w)?;
         let wt = self.ast.exprs.get(w).ty();
         let t = &self.ast.types;
         if !(t.is_integral(wt)
             || t.as_enum(wt).is_some_and(|en| !self.is_scoped_enum(en))
-            || t.as_record(wt).is_some()
             || self.is_error_type(wt))
         {
             let msg = self

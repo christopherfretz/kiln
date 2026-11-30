@@ -30,7 +30,8 @@ use kiln_source::Loc;
 
 use crate::Sema;
 use crate::conv::{self, ConvCtx};
-use crate::overload::{IcsOptions, OvlOutcome, SetKind};
+use crate::overload::ics::UdcVia;
+use crate::overload::{Ics, IcsOptions, OvlOutcome, SetKind};
 
 /// The operand a contextual implicit conversion applies to; it selects
 /// the target types and clang's diagnostic wording.
@@ -41,6 +42,10 @@ pub(crate) enum ContextualConv {
     /// A pre-C++14 new-expression array bound: integral or unscoped
     /// enumeration type.
     ArraySize,
+    /// An integral constant expression (C++11 array bound, `_BitInt`
+    /// width, `alignas`, bit-field width, unfixed enumerator): integral
+    /// or unscoped enumeration type.
+    IntegralConstant,
     /// A `delete` operand: pointer to object (or incomplete) type.
     Delete,
 }
@@ -50,6 +55,7 @@ impl ContextualConv {
         match self {
             ContextualConv::Switch => DiagId::sema_switch_incomplete_class_type,
             ContextualConv::ArraySize => DiagId::sema_array_size_incomplete_type,
+            ContextualConv::IntegralConstant => DiagId::sema_ice_incomplete_type,
             ContextualConv::Delete => DiagId::sema_delete_incomplete_class,
         }
     }
@@ -58,6 +64,7 @@ impl ContextualConv {
         match self {
             ContextualConv::Switch => DiagId::sema_switch_explicit_conversion,
             ContextualConv::ArraySize => DiagId::sema_array_size_explicit_conversion,
+            ContextualConv::IntegralConstant => DiagId::sema_ice_explicit_conversion,
             ContextualConv::Delete => DiagId::sema_delete_explicit_conversion,
         }
     }
@@ -66,6 +73,7 @@ impl ContextualConv {
         match self {
             ContextualConv::Switch => DiagId::sema_switch_multiple_conversions,
             ContextualConv::ArraySize => DiagId::sema_array_size_ambiguous_conversion,
+            ContextualConv::IntegralConstant => DiagId::sema_ice_ambiguous_conversion,
             ContextualConv::Delete => DiagId::sema_delete_ambiguous_conversion,
         }
     }
@@ -215,7 +223,7 @@ impl Sema<'_, '_> {
         let t = types.canonical(to);
         match kind {
             ContextualConv::Switch => types.is_integral(t) || types.as_enum(t).is_some(),
-            ContextualConv::ArraySize => {
+            ContextualConv::ArraySize | ContextualConv::IntegralConstant => {
                 types.is_integral(t) || types.as_enum(t).is_some_and(|en| !self.is_scoped_enum(en))
             }
             // A pointer to an object or incomplete type (`void *`
@@ -288,11 +296,165 @@ impl Sema<'_, '_> {
             ContextualConv::Switch => {
                 self.diag(DiagId::note_switch_conversion, at).arg(which).arg(self.ty_arg(to))
             }
-            ContextualConv::ArraySize => {
+            ContextualConv::ArraySize | ContextualConv::IntegralConstant => {
                 self.diag(DiagId::note_array_size_conversion, at).arg(which).arg(self.ty_arg(to))
             }
             ContextualConv::Delete => {
                 self.diag(DiagId::note_delete_conversion, at).arg(self.ty_arg(to))
+            }
+        }
+    }
+
+    /// Contextually converts a class-type operand of an integral constant
+    /// expression (`ContextualConv::IntegralConstant`). Returns `None` after
+    /// an already-diagnosed error (ambiguous or incomplete class); otherwise
+    /// `Some(converted_or_original)`.
+    pub(crate) fn convert_ice_class(&mut self, e: ExprId) -> Option<ExprId> {
+        if self.is_c()
+            || self.std < kiln_lex::Std::Cxx11
+            || self.ast.types.as_record(self.ety(e)).is_none()
+        {
+            return Some(e);
+        }
+        match self.contextual_class_conversion(
+            ContextualConv::IntegralConstant,
+            e,
+            self.begin_loc(e),
+        ) {
+            Some(c) if self.is_err_expr(c) => None,
+            Some(c) => Some(c),
+            None => Some(e),
+        }
+    }
+
+    /// Converts `e` to integral or enumeration target type `to` as a
+    /// converted constant expression ([expr.const]/12; clang
+    /// `BuildConvertedConstantExpression`). Returns `(converted, pre_cast)`
+    /// where `pre_cast` is the rvalue expression before the final standard
+    /// integral conversion (so callers can check signedness/narrowing on
+    /// the pre-conversion value); `None` after diagnosing an invalid or
+    /// disallowed conversion.
+    pub(crate) fn convert_cce_integral(
+        &mut self,
+        e: ExprId,
+        to: QualType,
+    ) -> Option<(ExprId, ExprId)> {
+        let written = self.ast.exprs.get(e).ty();
+        if self.is_error_type(written) {
+            return None;
+        }
+        let at = self.begin_loc(e);
+        let pty = conv::strip_cv(self, to);
+        let info = self.arg_info(e);
+        match self.try_implicit_conversion(&info, pty, IcsOptions::NONE) {
+            Ics::Ambiguous { .. } => {
+                let err = self.ambiguous_conversion(&info, pty, IcsOptions::NONE);
+                self.emit_conv_error(err, at);
+                None
+            }
+            Ics::Bad(_) => {
+                self.diagnose_cce_bad(e, written, pty, &info, at);
+                None
+            }
+            Ics::Standard(scs) => {
+                if !self.cce_second_allowed(&scs) {
+                    self.diagnose_cce_not_allowed(e, written, pty, at);
+                    return None;
+                }
+                self.cce_finish_integral(e, pty, at).map(|c| (c, e))
+            }
+            Ics::UserDefined(u) => {
+                if !self.cce_second_allowed(&u.after) {
+                    self.diagnose_cce_not_allowed(e, written, pty, at);
+                    return None;
+                }
+                if u.via == UdcVia::ConvFn
+                    && let (Some(f), Some(found)) = (u.func, u.found)
+                {
+                    let call = self.cce_call_conv_fn(e, f, found, pty, at)?;
+                    let pre = conv::lvalue_to_rvalue(self, call);
+                    self.cce_finish_integral(pre, pty, at).map(|c| (c, pre))
+                } else {
+                    self.cce_finish_integral(e, pty, at).map(|c| (c, c))
+                }
+            }
+            Ics::Ellipsis => None,
+        }
+    }
+
+    fn diagnose_cce_bad(
+        &mut self,
+        e: ExprId,
+        written: QualType,
+        pty: QualType,
+        info: &crate::overload::ArgInfo,
+        at: Loc,
+    ) {
+        if self.ast.types.as_record(written).is_some() {
+            let notes = self.udc_notes_of(info, pty, IcsOptions::NONE, false);
+            if !notes.is_empty() {
+                let (fa, ta) = self.ty_diff(written, pty);
+                let mut d = self
+                    .diag(DiagId::sema_no_viable_conversion, at)
+                    .arg(fa)
+                    .arg(ta)
+                    .range(self.expr_range(e));
+                for n in notes {
+                    d = d.with_note(n);
+                }
+                self.emit(d);
+                return;
+            }
+        }
+        let d = self
+            .diag(DiagId::sema_cce_not_implicitly_convertible, at)
+            .arg(self.ty_arg(written))
+            .arg(self.ty_arg(pty))
+            .range(self.expr_range(e));
+        self.emit(d);
+    }
+
+    fn diagnose_cce_not_allowed(&mut self, e: ExprId, written: QualType, pty: QualType, at: Loc) {
+        let d = self
+            .diag(DiagId::sema_cce_conversion_not_allowed, at)
+            .arg(self.ty_arg(written))
+            .arg(self.ty_arg(pty))
+            .range(self.expr_range(e));
+        self.emit(d);
+    }
+
+    fn cce_call_conv_fn(
+        &mut self,
+        e: ExprId,
+        f: DeclId,
+        found: DeclId,
+        pty: QualType,
+        at: Loc,
+    ) -> Option<ExprId> {
+        match self.conversion_function_call(e, f, found, pty, at) {
+            Ok(c) if self.is_err_expr(c) => None,
+            Ok(c) => Some(c),
+            Err(err) if err.id == DiagId::sema_conv_deleted_ctor => {
+                let mut msg = self.diag(DiagId::sema_use_deleted_function, at).arg("");
+                for n in err.notes {
+                    msg = msg.with_note(n);
+                }
+                self.emit(msg);
+                None
+            }
+            Err(err) => {
+                self.emit_conv_error(err, at);
+                None
+            }
+        }
+    }
+
+    fn cce_finish_integral(&mut self, e: ExprId, pty: QualType, at: Loc) -> Option<ExprId> {
+        match conv::implicit_convert(self, e, pty, ConvCtx::Initialization) {
+            Ok(c) => Some(c),
+            Err(err) => {
+                self.emit_conv_error(err, at);
+                None
             }
         }
     }
