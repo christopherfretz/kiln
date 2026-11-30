@@ -135,3 +135,36 @@ fn print_macros_dm() {
     sorted.sort_unstable();
     assert_eq!(sorted, out.lines().collect::<Vec<_>>());
 }
+
+/// [lex.phases]/1.2 (WP-3802): `-E` output treats `\<LF><CR>` (`\n\r` after
+/// backslash) as one line splice under both `-fclang-compat=22` and
+/// `-fclang-compat=19` (matching `clang++-19 -E` / `clang++-22 -E`).
+#[test]
+fn preprocess_splice_lf_cr_clang_parity() {
+    const NO_MARKERS: PrintOptions =
+        PrintOptions { line_markers: false, line_directives: false, ucn_as_utf8: false };
+    for clang19 in [false, true] {
+        let run = |src: &str| {
+            common::run_with(src, MemoryResolver::new(), NO_MARKERS, |o| {
+                o.clang19_escapes = clang19;
+            })
+        };
+        // 1. `n>\<LF><CR>>1` -> `n>>1`
+        common::expect(&run("n>\\\n\r>1\n"), "n>>1\n", &[]);
+        // 2. `a\<LF><CR>b` -> `ab` and `1\<LF><CR>0` -> `10`
+        common::expect(&run("a\\\n\rb\n1\\\n\r0\n"), "ab\n10\n", &[]);
+        // 3. String literal across `\<LF><CR>` is accepted (not unterminated).
+        common::expect(&run("const char* s = \"a\\\n\rb\";\n"), "const char* s = \"ab\";\n", &[]);
+        // 4. `//` comment across `\<LF><CR>` continues to the next line.
+        common::expect(&run("// hi\\\n\rstill comment\nint x;\n"), "int x;\n", &[]);
+        // 5. `#error` message text splices `\<LF><CR>`.
+        let err = run("#error a\\\n\rb\n");
+        assert!(
+            err.diags.iter().any(|d| d.contains("ab")),
+            "expected spliced #error message 'ab' (clang19={clang19}), got {:?}",
+            err.diags
+        );
+        // 6. Leading `\<LF><CR>` before `__LINE__` lands on line 3 (matching clang).
+        common::expect(&run("\\\n\r__LINE__\n"), "3\n", &[]);
+    }
+}

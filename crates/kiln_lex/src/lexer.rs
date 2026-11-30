@@ -49,15 +49,25 @@ pub fn lex_scan_bytes() -> Option<u64> {
     None
 }
 
-/// The position of the first `\` or `?` at or after `from` (the bytes
-/// phase 2 can act on), or the end of `bytes`.
-fn next_special(bytes: &[u8], from: usize) -> usize {
+/// Maximum lookahead beyond a token's end for the phase-2 clean scan
+/// ([`next_special`]), bounding every range lexer to `O(lexed_bytes + const)`
+/// while keeping full-file lexing amortized with zero rescanning (WP-3802).
+const MAX_CLEAN_CHUNK: usize = 4096;
+
+/// The position of the first `\` or `?` in `from..limit` (the bytes
+/// phase 2 can act on), or `limit.min(bytes.len())` if none occurs there.
+fn next_special(bytes: &[u8], from: usize, limit: usize) -> usize {
     const ONES: u64 = 0x0101_0101_0101_0101;
     const HIGHS: u64 = 0x8080_8080_8080_8080;
+    let limit = limit.min(bytes.len());
+    if from >= limit {
+        return from;
+    }
     // SWAR zero-byte test: nonzero iff some byte of `x` is zero.
     let zero = |x: u64| x.wrapping_sub(ONES) & !x & HIGHS;
+    let slice = &bytes[..limit];
     let mut i = from;
-    while let Some(w) = bytes.get(i..i + 8) {
+    while let Some(w) = slice.get(i..i + 8) {
         let mut word = [0u8; 8];
         word.copy_from_slice(w);
         let w = u64::from_le_bytes(word);
@@ -66,10 +76,10 @@ fn next_special(bytes: &[u8], from: usize) -> usize {
         }
         i += 8;
     }
-    let res = bytes
+    let res = slice
         .get(i..)
         .and_then(|rest| rest.iter().position(|&c| c == b'\\' || c == b'?'))
-        .map_or(bytes.len(), |k| i + k);
+        .map_or(limit, |k| i + k);
     note_lex_scan_bytes(res.saturating_sub(from));
     res
 }
@@ -130,6 +140,10 @@ pub struct Lexer<'a> {
     /// then need no phase-2 scan (the scan is the per-token hot spot on
     /// splice-free text).
     clean_until: usize,
+    /// Lookahead beyond `end` for the next [`next_special`] refill: starts at
+    /// `0` so a single-token range lexer scans only the token itself, then
+    /// grows up to [`MAX_CLEAN_CHUNK`] as the lexer advances.
+    clean_chunk: usize,
     diags: Vec<LexDiag>,
     scratch: String,
     /// Spans of the comments lexed since the last
@@ -198,7 +212,8 @@ impl<'a> Lexer<'a> {
             whole_file: false,
             eof_seen: false,
             raw_body: None,
-            clean_until: 0,
+            clean_until: pos,
+            clean_chunk: 0,
             diags: Vec::new(),
             scratch: String::new(),
             comments: None,
@@ -213,7 +228,7 @@ impl<'a> Lexer<'a> {
         self.mode = mode;
     }
 
-    /// Disables the post-token phase-2 dirty scan (`next_special` to EOF) for
+    /// Disables the post-token phase-2 dirty scan and diagnostics for
     /// single-token span queries such as [`crate::token_end`] that discard
     /// `TokFlags::NEEDS_CLEANING` and lexer diagnostics (WP-3770).
     pub(crate) fn skip_phase2_scan(&mut self) {
@@ -560,7 +575,14 @@ impl<'a> Lexer<'a> {
                 | TokKind::Unknown
         );
         if end > self.clean_until {
-            self.clean_until = next_special(self.src.bytes, start);
+            let scan_from = start.max(self.clean_until);
+            let limit = end.saturating_add(self.clean_chunk).min(self.src.len());
+            self.clean_until = next_special(self.src.bytes, scan_from, limit);
+            self.clean_chunk = if self.clean_chunk == 0 {
+                64
+            } else {
+                (self.clean_chunk * 4).min(MAX_CLEAN_CHUNK)
+            };
         }
         let dirty = match self.raw_body.take() {
             _ if end <= self.clean_until => false,
@@ -794,7 +816,9 @@ impl<'a> Lexer<'a> {
             if j != nl {
                 self.diag(LexDiagKind::BackslashNewlineSpace, bs, bs + 1);
             }
-            i = if bytes[nl] == b'\r' && bytes.get(nl + 1) == Some(&b'\n') {
+            i = if (bytes[nl] == b'\r' && bytes.get(nl + 1) == Some(&b'\n'))
+                || (bytes[nl] == b'\n' && bytes.get(nl + 1) == Some(&b'\r'))
+            {
                 nl + 2
             } else {
                 nl + 1
@@ -839,7 +863,10 @@ impl<'a> Lexer<'a> {
             let mut spaced = false;
             while j > body && matches!(bytes[j - 1], b'\n' | b'\r') {
                 let mut m = j - 1;
-                if bytes[m] == b'\n' && m > body && bytes[m - 1] == b'\r' {
+                if m > body
+                    && ((bytes[m] == b'\n' && bytes[m - 1] == b'\r')
+                        || (bytes[m] == b'\r' && bytes[m - 1] == b'\n'))
+                {
                     m -= 1;
                 }
                 let nl = m;
