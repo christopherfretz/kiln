@@ -141,6 +141,10 @@ impl Parser<'_, '_> {
             let tu = self.s.ast.tu;
             self.s.ast.decls.end_top_level_decl(tu);
             self.s.end_top_level_closures();
+            debug_assert!(
+                self.s.nttp_resolve_at_rest(),
+                "Sema.nttp_resolve leaked after top-level declaration"
+            );
         }
     }
 
@@ -156,6 +160,10 @@ impl Parser<'_, '_> {
         let phase = activity::enter(activity::Phase::Sema, Loc::INVALID);
         let pending = kiln_source::trace::Scope::new("PerformPendingInstantiations");
         self.s.end_of_tu_instantiations();
+        debug_assert!(
+            self.s.nttp_resolve_at_rest(),
+            "Sema.nttp_resolve leaked after end-of-TU instantiations"
+        );
         drop(pending);
         // Then clang's `ActOnEndOfTranslationUnit` checks (delegating
         // constructor cycles), after the pending instantiations as there.

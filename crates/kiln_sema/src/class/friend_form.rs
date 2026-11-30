@@ -70,7 +70,7 @@ impl Sema<'_, '_> {
             r.flags |= FriendFormFlags::TEMPLATE_KW;
         }
         if let Some(sid) = &d.spec_id {
-            r.args = Some(self.ast.types.arg_list(&sid.args));
+            r.args = Some(self.resolved_written_arg_list(&sid.args));
         }
         r.requires = d.trailing_requires;
         (r, spec_locs)

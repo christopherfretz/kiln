@@ -712,6 +712,7 @@ impl Sema<'_, '_> {
         let spec = if kind == 1 {
             let locs = vec![loc; list.len()];
             let spec = self.get_class_spec(tmpl, &list, &locs, loc).ok()?;
+            self.discard_resolved_nttp_exprs(&list);
             // WP-1358: the unit's partial specialization, before any
             // completion matches them.
             self.image_partial_sel(img, ids, i, spec);

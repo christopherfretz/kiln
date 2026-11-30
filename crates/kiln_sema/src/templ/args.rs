@@ -247,6 +247,9 @@ impl Sema<'_, '_> {
         let arg_locs = if arg_locs.is_empty() { &substituted[..] } else { arg_locs };
         let r = self.check_template_args_at(tmpl, written, arg_locs, loc);
         self.inst.template_id_loc = saved;
+        if r.is_err() {
+            self.discard_resolved_nttp_exprs(written);
+        }
         r
     }
 
@@ -509,6 +512,9 @@ impl Sema<'_, '_> {
         let saved = self.inst.template_id_loc.replace(loc);
         let r = self.check_dependent_template_args_in(tmpl, args, locs, loc);
         self.inst.template_id_loc = saved;
+        // Dependent template-ids keep their arguments as written; discard any
+        // resolved-expr entries noted while checking non-dependent NTTP args.
+        self.discard_resolved_nttp_exprs(args);
         r
     }
 
@@ -1508,6 +1514,8 @@ impl Sema<'_, '_> {
         // P2308R1 ([temp.arg.nontype]/1): a braced-init-list
         // copy-list-initializes the parameter (its type deduced first for
         // a class template placeholder).
+        let orig_e = e;
+        let mut resolved_written: Option<ExprId> = None;
         let e = match self.braced_template_arg(e) {
             Some(l) => {
                 if !self.is_ctad_placeholder(pty) && self.placeholder_keyword(pty).is_some() {
@@ -1528,6 +1536,7 @@ impl Sema<'_, '_> {
                 if self.is_err_expr(c) || self.has_errors_in(c) {
                     return Err(());
                 }
+                resolved_written = Some(c);
                 c
             }
             None => e,
@@ -1600,10 +1609,22 @@ impl Sema<'_, '_> {
         let t = &self.ast.types;
         if t.as_record(pty).is_some() {
             // [temp.param]/8: a template parameter object (§6.10).
-            return self.convert_class_nttp_arg(pty, e, at);
+            let r = self.convert_class_nttp_arg(pty, e, at);
+            if r.is_ok()
+                && let Some(rw) = resolved_written
+            {
+                self.note_resolved_nttp_expr(orig_e, rw);
+            }
+            return r;
         }
         if t.is_reference(pty) {
-            return self.convert_ref_nttp_arg(pty, e, at, Some(self.ast.decls.get(p).loc()));
+            let r = self.convert_ref_nttp_arg(pty, e, at, Some(self.ast.decls.get(p).loc()));
+            if r.is_ok()
+                && let Some(rw) = resolved_written
+            {
+                self.note_resolved_nttp_expr(orig_e, rw);
+            }
+            return r;
         }
         // An overload set resolves against the parameter's type
         // ([temp.arg.nontype]/2, [over.over]/1.5); with no match it has no
@@ -1623,6 +1644,7 @@ impl Sema<'_, '_> {
                 self.emit(d);
                 return Err(());
             };
+            resolved_written = Some(r);
             (r, self.ast.exprs.get(r).ty())
         } else {
             (e, ety)
@@ -1774,6 +1796,9 @@ impl Sema<'_, '_> {
             return Err(());
         }
         if let Some(v) = self.defining_class_member_ptr(c, pty) {
+            if let Some(rw) = resolved_written {
+                self.note_resolved_nttp_expr(orig_e, rw);
+            }
             return Ok(TemplateArg::value(self.ast.types.canonical(pty), v));
         }
         match self.eval_const(c, EvalContext::converted(at)) {
@@ -1782,6 +1807,9 @@ impl Sema<'_, '_> {
                 Err(())
             }
             Ok(v) => {
+                if let Some(rw) = resolved_written {
+                    self.note_resolved_nttp_expr(orig_e, rw);
+                }
                 let rej = self.last_eval_rejected();
                 self.note_expr_eval_rejected(e, rej);
                 // Integral values are re-interned at the canonical type so
@@ -2362,7 +2390,23 @@ impl Sema<'_, '_> {
             self.delayed_access_depth = delayed;
             self.act_on_end_template_param_default(saved);
             if checking.is_none() {
-                let r = r.and_then(|a| self.check_template_arg(tmpl, depth, p, a, at, prior));
+                let r = r.and_then(|a| {
+                    let cap_expr = match a.view() {
+                        ArgView::Expr { expr, .. } => Some(expr),
+                        _ => None,
+                    };
+                    if let Some(expr) = cap_expr {
+                        let inst_depth = self.inst.stack.len();
+                        self.nttp_resolve
+                            .capture
+                            .push(crate::templ::NttpCapture::for_expr(expr, inst_depth));
+                    }
+                    let res = self.check_template_arg(tmpl, depth, p, a, at, prior);
+                    if cap_expr.is_some() {
+                        let _ = self.nttp_resolve.capture.pop();
+                    }
+                    res
+                });
                 self.pop_inst_frame();
                 return r;
             }
@@ -2373,17 +2417,78 @@ impl Sema<'_, '_> {
         } else {
             def
         };
-        match checking {
-            Some(r_angle) => {
-                if !self.push_inst_frame(FrameKind::DefaultArgChecking, p, tmpl, r_angle) {
-                    return Err(());
-                }
-                let r = self.check_template_arg(tmpl, depth, p, a, at, prior);
-                self.pop_inst_frame();
-                r
-            }
-            _ => self.check_template_arg(tmpl, depth, p, a, at, prior),
+        let param_dep = self.default_param_is_dependent(tmpl, p);
+        // Always capture when checking an expression default so resolved-expr
+        // entries never leak into `resolved_exprs` (and dependent defaults
+        // never patch the pattern's `written_refs` row).
+        if let Some(r_angle) = checking
+            && !self.push_inst_frame(FrameKind::DefaultArgChecking, p, tmpl, r_angle)
+        {
+            return Err(());
         }
+        let cap_expr = match a.view() {
+            ArgView::Expr { expr, .. } => Some(expr),
+            _ => None,
+        };
+        if let Some(expr) = cap_expr {
+            let inst_depth = self.inst.stack.len();
+            self.nttp_resolve.capture.push(crate::templ::NttpCapture::for_expr(expr, inst_depth));
+        }
+        let r = self.check_template_arg(tmpl, depth, p, a, at, prior);
+        if checking.is_some() {
+            self.pop_inst_frame();
+        }
+        if cap_expr.is_some()
+            && let Some(cap) = self.nttp_resolve.capture.pop()
+            && r.is_ok()
+            && !dependent
+            && !param_dep
+        {
+            // Keep `TemplateTables::defaults` as the written
+            // `UnresolvedLookupExpr` (matching clang and keeping AST/PCH/BMI
+            // independent of use order), and patch only `written_refs`.
+            for (x, d, found, _) in cap.refs {
+                if self.ast.instantiated_from(tmpl).is_none()
+                    || self.ast.instantiated_from(d).is_none()
+                {
+                    self.resolve_pending_written_ref(x, d, found);
+                }
+            }
+        }
+        r
+    }
+
+    /// Whether the pattern parameter where `p`'s default argument was written
+    /// has a dependent type: for a member template instantiated from a class
+    /// template (`O<T>::I`), `p`'s type has already been substituted, so check
+    /// the originating pattern template's parameter instead (WP-3826).
+    fn default_param_is_dependent(&self, tmpl: DeclId, p: DeclId) -> bool {
+        let mut orig_tmpl = tmpl;
+        for _ in 0..64 {
+            let Some(from) = self.ast.instantiated_from(orig_tmpl) else {
+                break;
+            };
+            orig_tmpl = from;
+        }
+        let orig_p = if orig_tmpl == tmpl {
+            Some(p)
+        } else {
+            let idx = self.ast.template_parm(p).map(|pi| pi.index as usize);
+            idx.and_then(|i| {
+                let params = self.template_params(self.head_template(orig_tmpl));
+                if params
+                    .iter()
+                    .take(i)
+                    .any(|&q| self.ast.template_parm(q).is_some_and(|pi| pi.pack))
+                {
+                    return None;
+                }
+                params.get(i).copied()
+            })
+        };
+        orig_p.is_none_or(|op| {
+            self.ast.decls.get(op).ty().is_some_and(|t| self.ast.types.is_dependent(t))
+        })
     }
 
     /// Whether integer `v` is representable in integral type `ty`.

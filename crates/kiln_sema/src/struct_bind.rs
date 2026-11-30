@@ -830,6 +830,7 @@ impl Sema<'_, '_> {
         {
             match self.check_template_args(tmpl, &args, &[], loc) {
                 Ok(conv) => {
+                    self.discard_resolved_nttp_exprs(&args);
                     if let Some(&a) = self.ast.types.args(conv.sugared).first() {
                         args[0] = a;
                     }

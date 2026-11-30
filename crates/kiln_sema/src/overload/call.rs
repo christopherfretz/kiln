@@ -480,6 +480,7 @@ impl Sema<'_, '_> {
         self.ovl.lists.truncate(base);
         let r = self.finish_overloaded_call(&set, out, name, at, n.loc(), naming, nns, ule);
         self.end_set(set);
+        self.discard_explicit_nttp_resolutions(explicit);
         if explicit.is_some() && decls.is_empty() && self.ovl.binding_get != Some(ule) {
             self.diagnose_adl_only_template_id(n.loc());
         }
@@ -904,6 +905,10 @@ impl Sema<'_, '_> {
         single: bool,
     ) -> ExprId {
         self.resolve_written_ref(ule, d, Some(found), naming);
+        let explicit_targs = self.ast.templates.expr_targs.get(ule).copied();
+        if explicit_targs.is_some() {
+            self.commit_explicit_nttp_resolutions(explicit_targs, d);
+        }
         let instance = self.is_class_member_ref(d);
         if let Some(naming) = naming {
             // [class.access.base]/5: the object is `*this` for an
@@ -925,10 +930,13 @@ impl Sema<'_, '_> {
             // (`pick<X>()` through an implicit `this`) stay on the access,
             // so an instantiation names the specialization again with
             // them ([temp.arg.explicit]/1).
-            if let Some(targs) = self.ast.templates.expr_targs.get(ule).copied()
-                && self.ast.exprs.get(e).kind() == ExprKind::MemberExpr
-            {
-                let _ = self.ast.exprs.set_member_template_args(e, targs);
+            if let Some(targs) = explicit_targs {
+                if self.ast.exprs.get(e).kind() == ExprKind::MemberExpr {
+                    let targs = self.resolved_written_arg_list_id(targs);
+                    let _ = self.ast.exprs.set_member_template_args(e, targs);
+                } else {
+                    self.discard_resolved_nttp_exprs_in_list(targs);
+                }
             }
             self.keep_template_id_end(ule, e);
             return e;
@@ -939,12 +947,15 @@ impl Sema<'_, '_> {
         // deferred *noexcept-specifier* is not instantiated
         // ([temp.inst]/14).
         if single && self.diagnose_unsatisfied_use(d, loc) {
+            if let Some(targs) = explicit_targs {
+                self.discard_resolved_nttp_exprs_in_list(targs);
+            }
             return self.recover_err(&[], loc);
         }
         // clang `FixOverloadedFunctionReference`: the explicit template
         // arguments written on the name (`ok<int>(0)`) stay on the
         // reference, so a printed requirement shows them.
-        let targs = self.ast.templates.expr_targs.get(ule).copied();
+        let targs = explicit_targs.map(|l| self.resolved_written_arg_list_id(l));
         let e = if targs.is_some() && self.kind_of(d).is_function() {
             let extra = kiln_ast::expr::DeclRefExtra {
                 qualifier: nns,

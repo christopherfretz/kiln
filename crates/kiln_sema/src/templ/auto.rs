@@ -126,7 +126,10 @@ impl Sema<'_, '_> {
             }
             return self.deduce_from(declared, call).ok_or(AutoFail::Incompatible(call));
         }
-        let Some((d, _)) = self.single_member_template_spec(x) else {
+        let found = self.single_member_template_spec(x);
+        let explicit = self.ovl.members.get(&x).and_then(|m| m.targs);
+        self.discard_explicit_nttp_resolutions(explicit);
+        let Some((d, _)) = found else {
             return Err(AutoFail::Incompatible(e));
         };
         if !self.is_static_method(d) {
@@ -582,7 +585,10 @@ impl Sema<'_, '_> {
             self.ast.types.args(x).iter().any(|a| matches!(a.view(), ArgView::Expr { .. }))
         }) {
             match self.check_template_args(c, &args, &[], loc) {
-                Ok(conv) => self.settle_inst_sugar(conv.sugared),
+                Ok(conv) => {
+                    self.discard_resolved_nttp_exprs(&args);
+                    self.settle_inst_sugar(conv.sugared)
+                }
                 Err(()) => return false,
             }
         } else {
