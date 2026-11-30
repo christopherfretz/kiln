@@ -2716,6 +2716,11 @@ impl Oven {
         self.step_stop = self.budget.steps;
         self.run.nesting = 0;
         self.run.nesting_hits = 0;
+        if !self.run.nesting_provisional.is_empty() {
+            for (g, _) in self.run.nesting_provisional.drain() {
+                self.globals[g as usize].state = compile::GState::Unresolved;
+            }
+        }
         self.run.charge_var_init = false;
         self.run.var_limit = None;
         self.run.depth_base = 0;
@@ -2735,6 +2740,11 @@ impl Oven {
     /// Ends the outermost context: its cost; the frame and heap spaces
     /// are reset.
     fn end_outermost(&mut self) -> vm::Counters {
+        if !self.run.nesting_provisional.is_empty() {
+            for (g, _) in self.run.nesting_provisional.drain() {
+                self.globals[g as usize].state = compile::GState::Unresolved;
+            }
+        }
         self.ctx_depth = 0;
         self.run.plain = false;
         self.run.fold_outer = false;

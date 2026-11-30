@@ -3875,13 +3875,16 @@ impl Compiler<'_> {
         // A block-scope variable potentially usable in constant expressions
         // ([expr.const]/4: `const` non-volatile integral/enumeration or
         // reference, including structured-binding decompositions and
-        // tuple-like holding references): materialize a recorded value if
+        // tuple-like holding variables): materialize a recorded value if
         // present, and when its initializer can observe `const_context`, try
         // standalone constant initialization in non-manifest evaluations
-        // (WP-3795). Holding variables whose object is a lifetime-extended
-        // temporary (CWG 3135) and held decompositions with an unconditional
-        // automatic extended temporary cannot constant-bind to a static
-        // object and stay on the ambient path.
+        // (WP-3795). Under CWG 3135, a holding variable whose object is a
+        // lifetime-extended temporary `t` has object type `T_i` (not a
+        // reference): it is potentially-constant iff `T_i` is a `const`
+        // non-volatile integral or enumeration type ([expr.const.init]/4).
+        // Non-potentially-constant holding objects and held decompositions
+        // with an unconditional automatic extended temporary stay on the
+        // ambient path.
         if let Some(init) = v.init
             && let Some(q) = n.ty()
             && !n.has(kiln_ast::decl::DeclFlags::INVALID)
@@ -3892,26 +3895,84 @@ impl Compiler<'_> {
             {
                 return;
             }
-            let binds_local_temp = crate::value::holding_object_temp(self.b.ast(), d).is_some()
+            let holding_mte = crate::value::holding_object_temp_mte(self.b.ast(), d);
+            let holding_const_obj = holding_mte.and_then(|(t, mte)| {
+                let tq = self.b.ast().decls.get(t).ty()?;
+                (!self.b.ast().types.is_reference(tq) && is_const_usable_type(self.b.ast(), tq))
+                    .then_some((t, tq, mte))
+            });
+            let binds_local_temp = (holding_mte.is_some() && holding_const_obj.is_none())
                 || (self.held.is_some()
-                    && self
-                        .extended_temps(init, StorageDuration::Automatic)
-                        .iter()
-                        .any(|&(_, _, arm)| !arm));
+                    && self.extended_temps(init, StorageDuration::Automatic).iter().any(
+                        |&(m, _, arm)| !arm && holding_const_obj.is_none_or(|(_, _, hm)| m != hm),
+                    ));
             if !binds_local_temp && may_observe_const_context(self.b.ast(), init) {
-                return self.decl_const_local(d, q, init);
+                return self.decl_const_local(d, q, init, holding_const_obj);
             }
         }
         self.decl_one_var(d);
     }
 
     /// Initializes a non-`constexpr` block-scope potentially-constant local
-    /// (`const` non-volatile integral/enumeration or reference) whose
+    /// (`const` non-volatile integral/enumeration, reference, or CWG 3135
+    /// holding object of `const` non-volatile integral/enumeration type) whose
     /// initializer may observe `const_context`: in a non-manifest evaluation,
     /// tries standalone constant initialization via `bi::CONST_LOCAL`, falling
     /// back to ambient-mode `decl_one_var` when the evaluation is already
     /// manifest or the initializer is not constant (WP-3795).
-    fn decl_const_local(&mut self, d: DeclId, q: QualType, init: ExprId) {
+    fn decl_const_local(
+        &mut self,
+        d: DeclId,
+        q: QualType,
+        init: ExprId,
+        holding_const_obj: Option<(DeclId, QualType, ExprId)>,
+    ) {
+        if let Some((t, tq, mte)) = holding_const_obj {
+            let ty_t = self.ty(tq);
+            if self.o.types.wide(ty_t).is_some() {
+                return self.decl_one_var(d);
+            }
+            let ref_ty = self.ty(q);
+            let g = self.o.global_index(self.b.ast(), d);
+            let ok = self.reg();
+            let val = self.reg();
+            let loc = self.begin(init);
+            self.emit_site(
+                Op::Builtin,
+                crate::kbc::bi::CONST_LOCAL | (2 << 8),
+                &[ok, val, 0, 0, g, ty_t.0],
+                init,
+                loc,
+            );
+            let res = self.reg();
+            let to_fallback = self.jmp_if(ok, false);
+            let p = self.ext_temps.get(&mte).copied().unwrap_or_else(|| {
+                let r = self.reg();
+                self.alloc_var(r, ty_t, t, true);
+                r
+            });
+            self.emit_at(Op::InitStore, 0, &[p, val, ty_t.0], init);
+            if let Some(&slot) = self.refl_refs.get(&d) {
+                let sp = if slot == u32::MAX {
+                    let sp = self.reg();
+                    self.alloc_var(sp, ref_ty, d, false);
+                    sp
+                } else {
+                    slot
+                };
+                self.emit(Op::InitStore, 0, &[sp, p, ref_ty.0]);
+            }
+            self.emit(Op::Mov, 0, &[res, p]);
+            let to_done = self.jmp();
+            self.patch_here(to_fallback);
+            self.decl_one_var(d);
+            if let Some(Local::Mem(r2)) = self.locals.get(&d).copied() {
+                self.emit(Op::Mov, 0, &[res, r2]);
+            }
+            self.patch_here(to_done);
+            self.locals.insert(d, Local::Mem(res));
+            return;
+        }
         let is_ref = is_reference_var(self.b.ast(), d);
         let ty = self.ty(q);
         if self.o.types.wide(ty).is_some() {

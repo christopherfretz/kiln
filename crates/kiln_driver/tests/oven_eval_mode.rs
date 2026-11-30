@@ -949,9 +949,17 @@ int r_same_eval_indirect() { return (void)__builtin_constant_p(d0), leaf_indirec
                     let deep =
                         oven.fold_rvalue(&mut b, e_trig).and_then(|v| scalar_int(&b.ast.consts, v));
                     assert_eq!(
-                        deep,
-                        Some(17),
-                        "c0 must actually hit MAX_NESTING so leaf() falls back to 17"
+                        deep, None,
+                        "direct MAX_NESTING cutoff must fail fold (NotConstant), not return wrong ambient 17"
+                    );
+                    let static_after_first = oven.stats().totals().static_bytes;
+                    let deep2 =
+                        oven.fold_rvalue(&mut b, e_trig).and_then(|v| scalar_int(&b.ast.consts, v));
+                    assert_eq!(deep2, None);
+                    assert_eq!(
+                        oven.stats().totals().static_bytes,
+                        static_after_first,
+                        "retrying after direct MAX_NESTING cutoff must not leak static slots"
                     );
                     let v =
                         oven.try_fold(&mut b, e_leaf).and_then(|v| scalar_int(&b.ast.consts, v));
@@ -966,13 +974,26 @@ int r_same_eval_indirect() { return (void)__builtin_constant_p(d0), leaf_indirec
                     let deep =
                         oven.fold_rvalue(&mut b, e_trig).and_then(|v| scalar_int(&b.ast.consts, v));
                     assert_eq!(
-                        deep,
-                        Some(17),
-                        "d0 must actually hit MAX_NESTING so leaf_indirect() falls back to 17"
+                        deep, None,
+                        "indirect MAX_NESTING cutoff must fail fold (NotConstant), not return wrong ambient 17"
+                    );
+                    let static_after_first = oven.stats().totals().static_bytes;
+                    let deep2 =
+                        oven.fold_rvalue(&mut b, e_trig).and_then(|v| scalar_int(&b.ast.consts, v));
+                    assert_eq!(deep2, None);
+                    assert_eq!(
+                        oven.stats().totals().static_bytes,
+                        static_after_first,
+                        "retrying after indirect MAX_NESTING cutoff must not leak static slots"
                     );
                     let v =
                         oven.try_fold(&mut b, e_leaf).and_then(|v| scalar_int(&b.ast.consts, v));
                     assert_eq!(v, Some(13), "indirect MAX_NESTING must not poison leaf_indirect()");
+                    assert_eq!(
+                        oven.stats().totals().static_bytes,
+                        static_after_first,
+                        "shallow re-resolution after indirect MAX_NESTING must reuse static slots"
+                    );
                 }
                 // Case 3: direct & indirect MAX_NESTING hit followed by shallow call in the SAME try_fold.
                 {
@@ -1076,6 +1097,21 @@ constexpr int get(const TV& t) {{
 }}
 static constexpr TV tv1{{1, 10}};
 
+// Tuple-like where get<> returns prvalue int without reading its argument
+struct TVC {{ int x, y; }};
+namespace std {{
+template <> struct tuple_size<TVC> {{ static constexpr size_t value = 2; }};
+template <> struct tuple_size<const TVC> {{ static constexpr size_t value = 2; }};
+template <> struct tuple_element<0, TVC> {{ using type = int; }};
+template <> struct tuple_element<1, TVC> {{ using type = int; }};
+}}
+template <size_t I>
+constexpr int get(const TVC&) {{
+    return std::is_constant_evaluated() ? 101 : 1;
+}}
+static constexpr TVC tvc1{{1, 10}};
+static TVC mtvc1{{1, 10}};
+
 constexpr int f_agg_ref() {{
     const auto& [a, b] = std::is_constant_evaluated() ? p1 : p2;
     return a;
@@ -1116,6 +1152,23 @@ constexpr int f_tup_get_prval_ce_ref() {{
     const auto& [a, b] = tv1;
     return a;
 }}
+constexpr int f_tup_get_prval_ce_val() {{
+    const auto [a, b] = tv1;
+    return a;
+}}
+constexpr int f_tup_get_prval_const_val() {{
+    const auto [a, b] = tvc1;
+    return a;
+}}
+constexpr int f_tup_get_prval_nonconst_ref() {{
+    auto& [a, b] = mtvc1;
+    return a;
+}}
+constexpr int f_tup_get_prval_distinct_addr(int depth, const int* prev) {{
+    const auto& [a, b] = tv1;
+    if (depth == 0) return &a != prev ? a : -1;
+    return f_tup_get_prval_distinct_addr(0, &a);
+}}
 constexpr int f_agg_ref_dyn(int which) {{
     const auto& [a, b] = which ? p1 : (std::is_constant_evaluated() ? p1 : p2);
     return a;
@@ -1131,6 +1184,10 @@ int r_tup_comma_ref() {{ return f_tup_comma_ref(); }}
 int r_tup_get_ref_ce_ref() {{ return f_tup_get_ref_ce_ref(); }}
 int r_tup_get_ref_ce_val() {{ return f_tup_get_ref_ce_val(); }}
 int r_tup_get_prval_ce_ref() {{ return f_tup_get_prval_ce_ref(); }}
+int r_tup_get_prval_ce_val() {{ return f_tup_get_prval_ce_val(); }}
+int r_tup_get_prval_const_val() {{ return f_tup_get_prval_const_val(); }}
+int r_tup_get_prval_nonconst_ref() {{ return f_tup_get_prval_nonconst_ref(); }}
+int r_tup_get_prval_distinct_addr() {{ return f_tup_get_prval_distinct_addr(1, nullptr); }}
 int r_agg_ref_dyn() {{ return f_agg_ref_dyn(0); }}
 "
     );
@@ -1145,7 +1202,11 @@ int r_agg_ref_dyn() {{ return f_agg_ref_dyn(0); }}
             ("r_tup_comma_ref", 1, 1),
             ("r_tup_get_ref_ce_ref", 111, 111),
             ("r_tup_get_ref_ce_val", 111, 111),
-            ("r_tup_get_prval_ce_ref", 1, 101),
+            ("r_tup_get_prval_ce_ref", 101, 101),
+            ("r_tup_get_prval_ce_val", 1, 101),
+            ("r_tup_get_prval_const_val", 101, 101),
+            ("r_tup_get_prval_nonconst_ref", 1, 101),
+            ("r_tup_get_prval_distinct_addr", 101, 101),
             ("r_agg_ref_dyn", 2, 1),
         ];
         for (name, nm, mf) in cases {
@@ -1206,4 +1267,151 @@ int r_enum_const() {{ return f_enum_const(); }}
             assert_eq!(rep.flags, FoldFlags::NONE);
         }
     });
+}
+
+#[test]
+fn const_local_lax_fold_does_not_poison_strict_cache() {
+    let src = format!(
+        r"{STD_ICE_PRELUDE}
+constexpr int id(int x) {{ return x; }}
+const double cd = 0.0;
+constexpr int f() {{
+    const double d = 3.0;
+    const int n = id((int)d) + (std::is_constant_evaluated() ? 100 : 0);
+    return n;
+}}
+const int g_n = id((int)cd) + (std::is_constant_evaluated() ? 100 : 0);
+int r_lax_first() {{ return f() + (int)cd; }}
+int r_strict_second() {{ return f(); }}
+int r_g_n() {{ return g_n; }}
+"
+    );
+    with_sema(&src, Std::Cxx23, |sema| {
+        let e_lax = fn_return_expr(&sema.ast, "r_lax_first");
+        let e_strict = fn_return_expr(&sema.ast, "r_strict_second");
+        let e_gn = fn_return_expr(&sema.ast, "r_g_n");
+        let mut oven = Oven::new(Budget::default());
+        let mut b = ClientBridge { ast: &mut sema.ast };
+
+        // Lax fold FIRST must run CONST_LOCAL strictly (not read `const double d`
+        // laxly as constant-initialized): falls back to ambient -> 3 (not 103).
+        let lax_v = oven.fold_rvalue(&mut b, e_lax).and_then(|v| scalar_int(&b.ast.consts, v));
+        assert_eq!(lax_v, Some(3), "lax fold_rvalue must not treat `const double d` as constant");
+
+        // Strict try_fold SECOND on the same Oven must also see 3 (no cache poisoning).
+        let strict_v = oven.try_fold(&mut b, e_strict).and_then(|v| scalar_int(&b.ast.consts, v));
+        assert_eq!(strict_v, Some(3), "strict try_fold after lax fold must not see poisoned 103");
+
+        // File-scope `const int g_n` reading `const double cd` must also fail
+        // manifest init strictly and refold non-manifestly (0, not 100), so a
+        // subsequent strict try_fold declines it.
+        let gn_lax = oven.fold_rvalue(&mut b, e_gn).and_then(|v| scalar_int(&b.ast.consts, v));
+        assert_eq!(gn_lax, Some(0), "file-scope g_n must refold non-manifestly (0, not 100)");
+        let gn_strict = oven.try_fold(&mut b, e_gn).and_then(|v| scalar_int(&b.ast.consts, v));
+        assert_eq!(gn_strict, None, "strict try_fold must reject non-constant-initialized g_n");
+    });
+}
+
+#[test]
+fn nesting_limit_binary_dag_is_linear() {
+    // 600-level binary DAG `const int& r_i = pick(r_{i-1}, r_{i-1});` read from
+    // capture-less lambdas must stay O(N) (not ~2^511) when hitting MAX_NESTING
+    // and must not leak static slots across repeated evaluations.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            use std::fmt::Write;
+            let mut src = String::from(
+                r"
+static constexpr int base = 42;
+constexpr const int& pick(const int& a, const int& b) { return a; }
+constexpr int dag_read() {
+    const int& r0 = base;
+",
+            );
+            for i in 1..=600 {
+                let _ = writeln!(src, "    const int& r{i} = pick(r{}, r{});", i - 1, i - 1);
+            }
+            src.push_str(
+                r"
+    auto lam_read = []() { return r600; };
+    return lam_read();
+}
+constexpr int dag_addr() {
+    const int& r0 = base;
+",
+            );
+            for i in 1..=600 {
+                let _ = writeln!(src, "    const int& r{i} = pick(r{}, r{});", i - 1, i - 1);
+            }
+            src.push_str(
+                r"
+    auto lam_addr = []() { (void)&r600; return 1; };
+    static_assert(lam_addr() == 1);
+    return lam_addr();
+}
+constexpr int dag_shallow() {
+    const int& s0 = base;
+    const int& s1 = pick(s0, s0);
+    const int& s2 = pick(s1, s1);
+    auto lam = []() { return s2; };
+    static_assert(lam() == 42);
+    return lam();
+}
+int r_dag_read() { return dag_read(); }
+int r_dag_addr() { return dag_addr(); }
+int r_dag_shallow() { return dag_shallow(); }
+",
+            );
+
+            with_sema(&src, Std::Cxx23, |sema| {
+                let e_read = fn_return_expr(&sema.ast, "r_dag_read");
+                let e_addr = fn_return_expr(&sema.ast, "r_dag_addr");
+                let e_shallow = fn_return_expr(&sema.ast, "r_dag_shallow");
+                let mut oven = Oven::new(Budget::default());
+                let mut b = ClientBridge { ast: &mut sema.ast };
+
+                let t0 = std::time::Instant::now();
+                let loc = b.ast.exprs.get(e_read).loc();
+                let r_read = oven.evaluate(&mut b, e_read, kiln_oven::EvalContext::converted(loc));
+                let elapsed_read = t0.elapsed();
+                assert!(
+                    r_read.is_err(),
+                    "600-level ref DAG exceeds MAX_NESTING and cannot read base"
+                );
+                assert!(
+                    elapsed_read < std::time::Duration::from_secs(2),
+                    "600-level ref DAG must resolve in linear time, took {elapsed_read:?}"
+                );
+
+                // Non-faulting address-of on the 600-level DAG exercises `Ok`
+                // with nesting hits: must stay linear and reuse static slots on
+                // retry (no slot leak).
+                let t1 = std::time::Instant::now();
+                let r_addr1 =
+                    oven.try_fold(&mut b, e_addr).and_then(|v| scalar_int(&b.ast.consts, v));
+                let elapsed_addr = t1.elapsed();
+                assert_eq!(r_addr1, Some(1));
+                assert!(
+                    elapsed_addr < std::time::Duration::from_secs(2),
+                    "600-level ref DAG addr must resolve in linear time, took {elapsed_addr:?}"
+                );
+                let static_after_first = oven.stats().totals().static_bytes;
+                let r_addr2 =
+                    oven.try_fold(&mut b, e_addr).and_then(|v| scalar_int(&b.ast.consts, v));
+                assert_eq!(r_addr2, Some(1));
+                assert_eq!(
+                    oven.stats().totals().static_bytes,
+                    static_after_first,
+                    "re-evaluating nesting-tainted Ok DAG must reuse static slots"
+                );
+
+                let shallow =
+                    oven.try_fold(&mut b, e_shallow).and_then(|v| scalar_int(&b.ast.consts, v));
+                assert_eq!(shallow, Some(42));
+            });
+        })
+        .expect("spawn dag test thread")
+        .join()
+        .expect("dag test panicked");
 }

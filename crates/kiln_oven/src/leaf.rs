@@ -223,6 +223,11 @@ impl Oven {
             let g = self.global_index(b.ast(), d);
             if self.globals[g as usize].state == GState::Unresolved {
                 self.resolve_global(b, g, 0);
+                if !self.run.nesting_provisional.is_empty() {
+                    for (pg, _) in self.run.nesting_provisional.drain() {
+                        self.globals[pg as usize].state = GState::Unresolved;
+                    }
+                }
             }
         }
         if let Some(g) = placed {

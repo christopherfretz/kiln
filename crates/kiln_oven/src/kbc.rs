@@ -722,15 +722,17 @@ pub(crate) mod bi {
     /// effect on unchecked folds or diagnostics; returns 0.
     pub const NOTE_REJECTED: u32 = 49;
     /// A block-scope potentially-constant variable (`const` non-volatile
-    /// integral/enumeration or reference, including structured-binding
-    /// decompositions and tuple-like holding references, WP-3795) in a
-    /// non-manifest evaluation: operands `[ok, val, 0, 0, global, ty]`,
-    /// sub 1 for a reference. Immediately yields 0 when `const_context` is
+    /// integral/enumeration, reference, or CWG 3135 holding object of `const`
+    /// non-volatile integral/enumeration type, WP-3795) in a non-manifest
+    /// evaluation: operands `[ok, val, 0, 0, global, ty]`, sub 0 = scalar,
+    /// sub 1 = reference, sub 2 = CWG 3135 holding object (`ty` is the
+    /// object's scalar type). Immediately yields 0 when `const_context` is
     /// already true; otherwise reuses cached `globals[global].state` (or
-    /// runs `resolve_global(global)` once when `Unresolved`, charging its
-    /// work against the enclosing budget and leaving transient nesting or
-    /// limit failures uncached), writes the value to `[val]` and yields 1
-    /// if constant-initialized, else 0 (fall back to ambient initialization).
+    /// runs strict `resolve_global(global)` once when `Unresolved`, charging
+    /// its work against the enclosing budget and failing with `NotConstant`
+    /// if a `MAX_NESTING` cutoff occurred), writes the value to `[val]` and
+    /// yields 1 if constant-initialized, else 0 (fall back to ambient
+    /// initialization).
     pub const CONST_LOCAL: u32 = 50;
 
     /// sub of `MEMCMP`/`MEMCHR`: the `w` form (elements compared as
