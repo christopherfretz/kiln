@@ -1841,6 +1841,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `DeclRefExtra::template_args` odr-mark per instantiation
   (`templ/subst/shared.rs`, matching clang's `TransformDeclRefExpr`).
 
+### Fixed (WP-3831)
+
+- `alignas` (and C11 `_Alignas`) in positions it does not apply to (`[dcl.align]/1`, requested by a tooling client) is now diagnosed matching clang 19/22: namespace definitions (named, inline, unnamed, reopened, nested, and namespace aliases), unnamed bit-fields (including in templates and C11/C23), labels (`alignas(8) L: ;`, including alongside statement attributes and in templates), concepts (`concept C alignas(8) = true;`), reference declarator type positions (`int & alignas(8) r`, `int && alignas(8) r`), trailing using-declarator attributes (`using N::x alignas(8);`), explicit class instantiations (`template struct alignas(8) S<int>;`), module-declarations before the module-name (`export module alignas(8) M;`), and C11 `_Alignas` spelling/subject wording (`'_Alignas' attribute only applies to variables and fields`, plus rejecting `_Alignas` / C23 `alignas` after `struct`/`enum`). Valid positions (variables, data members, classes, type/pack/dependent operands, structured bindings, GNU `aligned` on namespaces) remain accepted without new warnings. PCH snapshot `FORMAT_VERSION` bumped to `212` for the two new parse diagnostic IDs (`parse_attributes_on_namespace_alias`, `parse_nested_namespaces_with_attributes`); BMI `IMAGE_VERSION` unchanged (`116`).
+
 ### Fixed (WP-3825)
 
 - Namespace-qualified friend functions and function templates whose lookup finds matching declarations in sibling inline namespaces (distinct target scopes per `[dcl.meaning.general]/2`) are now diagnosed as ambiguous with a note on each candidate (`reference to '...' is ambiguous`, standard-over-clang; `spec/sema.md`, found in review, and requested by a tooling client).

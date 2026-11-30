@@ -4350,8 +4350,13 @@ impl Sema<'_, '_> {
                 // to it.
                 self.reject_annotations_in(&ds.attrs, Some("an unnamed bit-field"));
                 self.reject_annotations_in(&d.attrs, Some("an unnamed bit-field"));
+                let mut attrs = self.non_vector_attrs(&ds.attrs);
+                attrs.extend(d.attrs.iter().copied());
                 let f = self.act_on_field(ds, ty, d, invalid);
                 self.set_member_access(f);
+                if !attrs.is_empty() {
+                    self.check_alignas_subject(f, &mut attrs);
+                }
                 return Some(f);
             }
             self.error(DiagId::parse_expected_unqualified_id, d.loc);
@@ -15590,6 +15595,8 @@ impl Sema<'_, '_> {
             AttrNode::FALLTHROUGH_SCOPED
         } else if kind == AttrKind::NODISCARD && scope_s.as_deref() == Some("clang") {
             AttrNode::CLANG_SCOPED
+        } else if kind == AttrKind::ALIGNED && syntax == AttrSyntax::Keyword && n == "_Alignas" {
+            AttrNode::ALIGNAS_C11
         } else {
             0
         };
@@ -16247,7 +16254,7 @@ impl Sema<'_, '_> {
     /// members and tag types" (`diagAppertainsToDecl` for the keyword),
     /// on the excluded variables, bit-fields and enumerations "cannot be
     /// applied to ..." (`validateAlignasAppliedType`).
-    pub(crate) fn check_alignas_subject(&mut self, d: DeclId, attrs: &mut Vec<AttrId>) {
+    pub fn check_alignas_subject(&mut self, d: DeclId, attrs: &mut Vec<AttrId>) {
         let kind = self.ast.decls.get(d).kind();
         let which = match kind {
             DeclKind::Var
@@ -16276,25 +16283,52 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Drops (and reports) every `alignas` / `_Alignas` specifier in `attrs`
+    /// where it applies to no declaration (concepts, trailing attributes on
+    /// using-declarators, etc.; `[dcl.align]/1`).
+    pub fn reject_alignas_attrs(&mut self, attrs: &mut Vec<AttrId>) {
+        self.reject_alignas_inner(attrs, u8::MAX, false);
+    }
+
+    /// Reports every `alignas` / `_Alignas` specifier in `attrs` for an outer
+    /// namespace of a nested namespace definition (`namespace alignas(8) A::B {}`),
+    /// allowing duplicate diagnostics at the same location to match clang.
+    pub fn reject_alignas_nested_ns(&mut self, attrs: &[AttrId]) {
+        let mut copy = attrs.to_vec();
+        self.reject_alignas_inner(&mut copy, u8::MAX, true);
+    }
+
     /// Drops (and reports) the `alignas` specifiers in `attrs`: `which`
     /// selects the "cannot be applied to" subject of
     /// `sema_alignas_wrong_decl_type`, `u8::MAX` the "only applies to"
     /// error.
     fn reject_alignas(&mut self, attrs: &mut Vec<AttrId>, which: u8) {
+        self.reject_alignas_inner(attrs, which, false);
+    }
+
+    fn reject_alignas_inner(&mut self, attrs: &mut Vec<AttrId>, which: u8, allow_dup: bool) {
         attrs.retain(|&a| {
             let node = *self.ast.attrs.get(a);
             if node.kind != AttrKind::ALIGNED || node.syntax != AttrSyntax::Keyword {
                 return true;
             }
-            let msg = if which == u8::MAX {
+            let c11 = node.flags & AttrNode::ALIGNAS_C11 != 0;
+            let spell = if c11 { "'_Alignas'" } else { "'alignas'" };
+            let mut msg = if which == u8::MAX {
+                let target = if c11 {
+                    "variables and fields"
+                } else {
+                    "variables, data members and tag types"
+                };
                 self.diag(DiagId::sema_attribute_wrong_decl_type_error, node.loc)
-                    .arg("'alignas'")
-                    .arg("variables, data members and tag types")
+                    .arg(spell)
+                    .arg(target)
             } else {
-                self.diag(DiagId::sema_alignas_wrong_decl_type, node.loc)
-                    .arg("'alignas'")
-                    .arg(which)
+                self.diag(DiagId::sema_alignas_wrong_decl_type, node.loc).arg(spell).arg(which)
             };
+            if allow_dup {
+                msg = msg.allow_duplicate();
+            }
             self.emit(msg);
             false
         });
@@ -16564,7 +16598,7 @@ pub(crate) fn attr_kind_of(
         ("carries_dependency", true, _) => AttrKind::CARRIES_DEPENDENCY,
         ("indeterminate", true, _) => AttrKind::INDETERMINATE,
         ("aligned", _, true) => AttrKind::ALIGNED,
-        ("alignas", _, _) if syntax == AttrSyntax::Keyword => AttrKind::ALIGNED, // not `[[alignas]]`
+        ("alignas" | "_Alignas", _, _) if syntax == AttrSyntax::Keyword => AttrKind::ALIGNED, // not `[[alignas]]`
         ("packed", _, true) => AttrKind::PACKED,
         ("used", _, true) => AttrKind::USED,
         // `GCC<"noinline">, CXX11<"clang", "noinline">` (the clang

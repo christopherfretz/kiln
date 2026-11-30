@@ -762,6 +762,7 @@ impl Parser<'_, '_> {
             let mut attrs = Vec::new();
             self.parse_attributes(&mut attrs);
             self.s.reject_annotations_in(&attrs, Some("a concept"));
+            self.s.reject_alignas_attrs(&mut attrs);
         }
         if self.eat(Punct::Equal).is_none() {
             let d = self.s.diag(DiagId::parse_expected, self.expected_loc()).arg("'='");

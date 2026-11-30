@@ -673,6 +673,9 @@ impl Preprocessor<'_, '_> {
                 }
             }
             _ => {
+                if !import {
+                    self.skip_prohibited_module_attrs(&mut t);
+                }
                 let at = t.span;
                 let Some((name, ns)) = self.read_module_name(&mut t, kw) else {
                     return DirectiveKind::Invalid;
@@ -707,6 +710,61 @@ impl Preprocessor<'_, '_> {
         };
         (parts.attrs, parts.semi) = self.skip_to_semi();
         kind
+    }
+
+    /// `[module.unit]/1`: diagnoses and skips any attribute-specifier-seq
+    /// (`alignas(...)` or `[[...]]`) written before the module-name.
+    fn skip_prohibited_module_attrs(&mut self, t: &mut Token) {
+        loop {
+            match t.kind {
+                TokKind::Identifier(s) if self.interner.as_str(s) == "alignas" => {
+                    self.emit(Diag::new(DiagId::parse_attributes_not_allowed, t.span));
+                    let next = self.lex_unexpanded().tok;
+                    if next.kind == TokKind::Punct(Punct::LParen) {
+                        let mut depth = 1u32;
+                        while depth > 0 {
+                            let tok = self.lex_unexpanded().tok;
+                            match tok.kind {
+                                TokKind::Punct(Punct::LParen) => depth += 1,
+                                TokKind::Punct(Punct::RParen) => depth -= 1,
+                                TokKind::Eod | TokKind::Eof => {
+                                    self.unlex_file_tok(tok);
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                        *t = self.lex_unexpanded().tok;
+                    } else {
+                        *t = next;
+                    }
+                }
+                TokKind::Punct(Punct::LSquare) => {
+                    let next = self.lex_unexpanded().tok;
+                    if next.kind == TokKind::Punct(Punct::LSquare) {
+                        self.emit(Diag::new(DiagId::parse_attributes_not_allowed, t.span));
+                        let mut depth = 2u32;
+                        while depth > 0 {
+                            let tok = self.lex_unexpanded().tok;
+                            match tok.kind {
+                                TokKind::Punct(Punct::LSquare) => depth += 1,
+                                TokKind::Punct(Punct::RSquare) => depth -= 1,
+                                TokKind::Eod | TokKind::Eof => {
+                                    self.unlex_file_tok(tok);
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                        *t = self.lex_unexpanded().tok;
+                    } else {
+                        self.unlex_file_tok(next);
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
     }
 
     /// `M.N` starting at `t`, and its range; leaves the token after it in
