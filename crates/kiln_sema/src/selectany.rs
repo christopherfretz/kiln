@@ -44,7 +44,7 @@ impl Sema<'_, '_> {
                 && let Some(prev) = self.ast.prev(d)
                 && !self.ast.is_selectany(prev)
                 && let Some(def) =
-                    self.ast.redecls_of(prev).find(|&r| r != d && self.is_var_definition(r))
+                    self.ast.redecls_of(prev).find(|&r| r != d && self.ast.is_var_definition(r))
             {
                 let prev_def =
                     self.diag(DiagId::note_previous_definition, self.ast.decls.get(def).loc());

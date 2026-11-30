@@ -1177,7 +1177,7 @@ impl Sema<'_, '_> {
                     let definition = has_alias
                         || has_ifunc
                         || (!kind.is_function()
-                            && self.is_var_definition(d)
+                            && self.ast.is_var_definition(d)
                             && !kiln_abi::mangle::has_internal_linkage(&self.ast, d));
                     if definition {
                         let msg = self
@@ -1266,7 +1266,7 @@ impl Sema<'_, '_> {
                         self.ast.decls.function(p).is_some_and(|f| f.body.is_some())
                             && !self.c_can_redefine_function(p)
                     } else {
-                        self.is_var_definition(p)
+                        self.ast.is_var_definition(p)
                     })
         });
         let Some(prev) = prev else { return };

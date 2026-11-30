@@ -13,6 +13,7 @@
 
 pub mod annot;
 pub mod ast;
+pub mod assoc;
 pub mod attr;
 pub mod builder;
 pub mod builtin_literals;
@@ -57,6 +58,7 @@ pub mod sve;
 mod sve_builtins;
 mod sve_checks;
 pub mod templates;
+mod var_def;
 pub mod types;
 pub mod written_refs;
 mod x86_builtins;

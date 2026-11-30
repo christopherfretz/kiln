@@ -70,7 +70,7 @@ impl Sema<'_, '_> {
             .iter()
             .copied()
             .find(|&r| with_init(self, r))
-            .or_else(|| earlier.iter().copied().find(|&r| self.is_var_definition(r)))
+            .or_else(|| earlier.iter().copied().find(|&r| self.ast.is_var_definition(r)))
         else {
             return true;
         };
