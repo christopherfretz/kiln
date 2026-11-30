@@ -19,7 +19,7 @@ has no LLVM FFI: it writes IR as text and runs LLVM's tools. On the
 command line and in its predefined macros kiln looks like clang, so build
 systems and standard libraries work with it unchanged.
 
-**Status:** version 1.3.0, Linux on aarch64 and x86_64 only. kiln passes
+**Status:** version 1.4.0, Linux on aarch64 and x86_64 only. kiln passes
 99.4% of libc++ 22.1.8's test suite (1.3.0 release gate). It is usable
 for experimenting and for constexpr-heavy code; it is not yet
 production-ready. What does not work yet is in
@@ -202,7 +202,7 @@ override_dh_auto_build:
 
 ## Status
 
-kiln is at version 1.3.0; what changed is in
+kiln is at version 1.4.0; what changed is in
 [CHANGELOG.md](CHANGELOG.md), and what a version promises in
 [docs/STABILITY.md](docs/STABILITY.md). The current milestone, M8, builds real open-source projects with kiln. The
 milestones are in [docs/ROADMAP.md](docs/ROADMAP.md).

@@ -8,6 +8,29 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-30
+
+A feature release with the work made since 1.3.0. Most of it is an
+opt-in API for tooling clients that rewrite source: a written-reference
+table (every name as written, with its lookup provenance, the set it
+found and its per-specialization rows), written extents of declarations,
+statements, clauses and expressions, a preprocessing record, the front
+end as a library call with a source overlay, and evaluation sessions
+(retained sessions, host calls, results as data). Each part is opt-in.
+Every "not yet implemented" and "not supported yet" site the static-gap
+inventory found is closed (WP-1719 and its rows,
+docs/status/static-gaps.md), among them the SVE, SME and FP8 ACLE
+intrinsics, function multiversioning, the floating-point environment
+pragmas and flags, header units as module files and the last TU-local
+exposures of module interfaces. Constant evaluation is faster (WP-1907,
+WP-1908, WP-1917, WP-1918, WP-1924), the release archives are kiln's
+profile-guided build (WP-1862), and the tooling work found and fixed a
+long list of correctness bugs (the Fixed sections). Some API changes
+break tooling clients (the Changed section); the crates have no stable
+API ([docs/STABILITY.md](docs/STABILITY.md)), and nothing in this
+release changes what that page promises. The gate results will be in
+`docs/status/release-1.4.0.md`.
+
 ### Fixed (WP-3803)
 
 - Array declarator bounds of class type (`int ca[CI{}];`) now undergo
