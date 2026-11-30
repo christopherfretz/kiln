@@ -135,7 +135,7 @@ impl Oven {
         // manifestly constant-evaluated evaluation, so its traits and
         // queries may instantiate and evaluate (WP-538). A `Mutating` op
         // still fails under any checkpoint: a rollback cannot undo it.
-        let trial = self.run.fold || self.mem.in_speculative_trial();
+        let trial = self.run.is_fold() || self.mem.in_speculative_trial();
         // Not under the innermost checkpoint when `substitute` opened it
         // for an instantiation's own evaluations
         // (`Oven::trial_begin_injecting`).

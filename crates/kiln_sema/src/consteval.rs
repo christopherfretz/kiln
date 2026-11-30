@@ -1122,6 +1122,10 @@ impl Sema<'_, '_> {
             EvalContext::new(EvalKind::Consteval, at),
             scope,
         );
+        if r.is_ok() && scope.is_none() {
+            let rej = self.last_eval_rejected();
+            self.note_expr_eval_rejected(c, rej);
+        }
         self.restore_immediate_state(saved);
         self.imm.last_pure = self.impure_evals() == before;
         if !self.imm.last_pure && self.in_template() {

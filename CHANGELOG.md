@@ -22,6 +22,44 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   inline up to 31 tokens, overflow packed bitset past 31; +0 B on
   `<bits/stdc++.h>`), carried through PCH snapshots (`FORMAT_VERSION` 205; BMI
   `IMAGE_VERSION` unchanged).
+- Opt-in checked silent folds (`Oven::try_fold_checked`,
+  `Oven::fold_rvalue_checked`, `Oven::fold_manifest_checked`,
+  `Sema::try_fold_checked`, `Sema::fold_rvalue_checked`,
+  `Sema::fold_manifest_checked`, `FoldFlags`, `FoldPolicy`, `FoldValue`,
+  spec/oven.md "Checked silent folds", WP-3772, WP-3787): report when a
+  silent fold relied on behaviour a non-silent manifest evaluation at the
+  strictest supported compat level (`-fclang-compat=22`) rejects
+  (`ENUM_RANGE`, `NON_CONSTANT_OP`, `LAX_READ`, `FOLD_EXTENSION`), letting
+  clients choose between value+flags (`FoldPolicy::Report`) and
+  decline-on-reliance (`FoldPolicy::Strict`). Covers all call depths
+  (callees, constructors, destructors, lambdas, default member initializers,
+  inlined calls), the leaf fast path, memo/global cache hits (via verified
+  `MemoVal` flags, `Alloc::flags` bits 12..15 gated by `Memory::check_mask`,
+  static-only `UNVERIFIED_INIT` verification, thawed pointers / pointer NTTPs,
+  and `Ast::eval_rejected` for compat-19 pre-evaluated `VarDecl`s /
+  `ConstantExpr`s / NTTP arguments, including instantiated/deduced pointer and
+  integer NTTPs without tainting unrelated members like `y.k`, per-`TypeId`
+  type-walk caching, and C++20 module images), excludes speculative
+  `__builtin_constant_p` and contract-predicate trials from outer flags while
+  still verifying globals lazily initialized inside trials, and marks
+  `fold_outer` capture/unrepresentable redirects and `fold_c_static`
+  `fp_in_const_ctx` ops impure in all modes so unchecked memo entries never
+  leak into stricter evaluations. Normal compiles run zero checked folds and
+  keep their existing fast paths, with two intentional normal-compile
+  behaviour fixes matching clang: (1) at `-fclang-compat=22` (WP-3787),
+  `Sema::fix_const_int_init`, `check_consteval_only_var`, and `eval_var_init`
+  reject out-of-range enum constant initializers for file-scope, local,
+  variable-template, and out-of-class template-static `const` integral/enum
+  variables (matching `clang++-22`); and (2) at `-fclang-compat=19`,
+  `nttp_value_expr`'s `ImplicitCastExpr <BitCast>` fallback accepts
+  function-pointer-to-`void *` NTTPs such as `Y<(void*)&fn>` (matching
+  `clang++-19`, whereas `main` previously gave internal error
+  `sema_nttp_value_no_expression`). At `-fclang-compat=19`, `*p` emits
+  `Op::Field` aux 3 and reference binding emits `Op::RefChk` aux 1
+  (dispatching one extra op per site on compat-19 bytecode, +392 B live / 0 B
+  reserved on `<bits/stdc++.h>`, 0 extra ops at `-fclang-compat=22`). PCH
+  snapshot `FORMAT_VERSION` bumped to 206 and BMI `IMAGE_VERSION` bumped to
+  114.
 - Stated and tested the pattern AST and written-reference contract for
   qualified dependent calls (`N::f(t)`, `N::g(t)`, `N::ft(t)`, `N::ov(t)`,
   `N::h<T>(v)`, `N::h<int>(t)`, `N::template h<T>(v)`, global `::`

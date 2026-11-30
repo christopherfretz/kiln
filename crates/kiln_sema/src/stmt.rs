@@ -944,9 +944,12 @@ impl Sema<'_, '_> {
         match self.eval_const(c, kiln_oven::EvalContext::new(kiln_oven::EvalKind::IfConstexpr, at))
         {
             Ok(v) => {
+                let rej = self.last_eval_rejected();
                 let value = self.const_truth(v).unwrap_or(false);
                 let cv = self.int_const(QualType::BOOL, i128::from(value));
-                self.builder().constant_expr(c, Some(cv))
+                let ce = self.builder().constant_expr(c, Some(cv));
+                self.note_expr_eval_rejected(ce, rej);
+                ce
             }
             Err(mut f) => {
                 let at = Self::fold_lone_invalid(&mut f, at);
@@ -1447,6 +1450,7 @@ impl Sema<'_, '_> {
         let full = self.act_on_constant_full_expr(conv);
         match self.eval_const(full, kiln_oven::EvalContext::converted(at)) {
             Ok(v) => {
+                let rej = self.last_eval_rejected();
                 // A value outside `i128` keeps its own (exact) constant
                 // and has no `i128` key.
                 let iv = self.const_int(v);
@@ -1455,6 +1459,7 @@ impl Sema<'_, '_> {
                     None => v,
                 };
                 let ce = self.builder().constant_expr(full, Some(cv));
+                self.note_expr_eval_rejected(ce, rej);
                 self.case_narrowing(narrowed, at, cond_ty);
                 if !invalid {
                     self.c_case_overflow(e, at);

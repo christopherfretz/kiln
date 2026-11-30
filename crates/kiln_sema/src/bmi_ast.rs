@@ -618,6 +618,11 @@ impl Sema<'_, '_> {
                     Err("an evaluation that changed the AST")
                 } else if (self.diags.error_count(), self.diags.warning_count()) != p.diags {
                     Err("an evaluation that emitted a diagnostic")
+                } else if self.clang_compat < 22 && self.last_eval_rejected() != 0 {
+                    // Compat-19 evaluations that relied on rejected behaviour
+                    // are not carried in kind-2 tables so importers re-evaluate
+                    // them with their exact reliance flags (WP-3772).
+                    Err("an evaluation that relied on compat-19 behaviour")
                 } else {
                     let ty = self.carried_type(e);
                     let vt = self.ast.consts.ty(*v);

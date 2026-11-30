@@ -104,7 +104,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 113;
+pub(crate) const IMAGE_VERSION: u32 = 114;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -766,6 +766,10 @@ struct Image {
     /// WP-2542: the split `>` tokens at carried locations (spec/ast.md
     /// §21.2), ascending.
     splits: Vec<u32>,
+    /// WP-3772: pre-evaluated variable reliance flags (`Ast::eval_rejected.decls`),
+    /// `(decl_rec, bits)` ascending by `decl_rec` (empty in all compat-22 and
+    /// clean compat-19 modules).
+    eval_rejected_decls: Vec<(u32, u8)>,
     /// WP-1934: the written-reference table (spec/ast.md §18.10.2), the
     /// last section.
     refs: refs::Refs,
@@ -1646,8 +1650,34 @@ fn encode(img: &Image) -> Vec<u8> {
     extents::encode_extents(&mut w, &img.extents);
     clauses::encode_clauses(&mut w, &img.clauses);
     splits::encode_splits(&mut w, &img.splits);
+    encode_eval_rejected_decls(&mut w, &img.eval_rejected_decls);
     refs::encode_refs(&mut w, &img.refs);
     w.0
+}
+
+fn encode_eval_rejected_decls(w: &mut Wr, rows: &[(u32, u8)]) {
+    w.len(rows.len());
+    for &(rec, bits) in rows {
+        w.u32(rec);
+        w.u8(bits);
+    }
+}
+
+fn decode_eval_rejected_decls(r: &mut Rd<'_>) -> Res<Vec<(u32, u8)>> {
+    let n = r.count(5)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let rec = r.u32()?;
+        let bits = r.u8()?;
+        if bits == 0 || bits & !0xF != 0 {
+            return bad("bad eval-rejected flags");
+        }
+        out.push((rec, bits));
+    }
+    if !out.windows(2).all(|w| w[0].0 < w[1].0) {
+        return bad("eval-rejected declarations not ascending");
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -2392,6 +2422,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.extents = extents::decode_extents(&mut r)?;
     img.clauses = clauses::decode_clauses(&mut r)?;
     img.splits = splits::decode_splits(&mut r)?;
+    img.eval_rejected_decls = decode_eval_rejected_decls(&mut r)?;
     img.refs = refs::decode_refs(&mut r, want_refs)?;
     if !r.0.is_empty() {
         return bad("trailing bytes");
@@ -2685,6 +2716,9 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
     declocs::validate_decl_locs(img)?;
     extents::validate_extents(img)?;
     clauses::validate_clauses(img)?;
+    if img.eval_rejected_decls.iter().any(|&(rec, _)| (rec as usize) >= nd) {
+        return bad("bad eval-rejected declaration");
+    }
     refs::validate_refs(img, &|q| qref_ok(q, nt))?;
     localexterns::validate_local_externs(img)?;
     explinst::validate_explicit_insts(img, &|q| qref_at(q, nd))?;
@@ -5160,9 +5194,35 @@ impl Writer<'_, '_, '_> {
         self.extents_section()?;
         self.clauses_section();
         self.refs_section()?;
+        self.eval_rejected_section();
         // Last: only locations the sections above carry.
         self.splits_section();
         Ok(())
+    }
+
+    /// Collects pre-evaluated variable reliance flags (`Ast::eval_rejected.decls`)
+    /// for declarations carried by the image (WP-3772; empty on clean/compat-22
+    /// modules).
+    fn eval_rejected_section(&mut self) {
+        if !self.s.ast.has_eval_rejected() {
+            return;
+        }
+        let mut out: Vec<(u32, u8)> = self
+            .s
+            .ast
+            .eval_rejected_decls()
+            .filter_map(|(d, bits)| self.recs.get(&d).map(|&r| (r, bits)))
+            .collect();
+        out.sort_unstable_by_key(|&(r, _)| r);
+        out.dedup_by(|b, a| {
+            if a.0 == b.0 {
+                a.1 |= b.1;
+                true
+            } else {
+                false
+            }
+        });
+        self.img.eval_rejected_decls = out;
     }
 
     /// The module unit's name, keyword and preamble words of the image.
@@ -6727,6 +6787,9 @@ impl Sema<'_, '_> {
                 self.ast.decls.finish_eval(v, value);
             }
         }
+        for &(rec, bits) in &img.eval_rejected_decls {
+            self.ast.note_var_eval_rejected(ids[rec as usize], bits);
+        }
         for (g, p) in img
             .decls
             .iter()
@@ -7396,6 +7459,7 @@ mod tests {
             extents: extents::Extents::default(),
             clauses: clauses::Clauses::default(),
             splits: Vec::new(),
+            eval_rejected_decls: Vec::new(),
             refs: refs::Refs::default(),
             explinsts: explinst::ExplInsts::default(),
             patinits: patinit::PatInits::default(),

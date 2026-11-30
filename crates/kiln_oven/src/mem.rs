@@ -292,6 +292,11 @@ pub(crate) mod flags {
     pub const RESOLVING: u16 = 8;
     /// A heap allocation made by an array form (`new[]`, `allocate`).
     pub const ARRAY_NEW: u16 = 16;
+    /// A static variable allocation whose initializer was evaluated by
+    /// `eval_var_init` while `checking` was false and has not yet been
+    /// verified for checked silent folds (WP-3772). Shares its bit with
+    /// [`ARRAY_NEW`], which only heap allocations carry.
+    pub const UNVERIFIED_INIT: u16 = ARRAY_NEW;
     /// A static object whose lifetime began outside the evaluation, with
     /// `mutable` subobjects: reads of them are diagnosed
     /// ([expr.const]/5.9, `Oven::mutable_path`).
@@ -340,6 +345,13 @@ pub(crate) mod flags {
     /// object for pointer comparison and subtraction
     /// (`Oven::made_twin`, spec/oven.md "Kiln-made strings", WP-3000).
     pub const MADE_STR: u16 = 2048;
+    /// Bit shift of the 4-bit [`crate::FoldFlags`] mask carried on static
+    /// [`super::Alloc::flags`] for globals whose initializer (or thawed
+    /// value) relied on behaviour a checked evaluation rejects (bits
+    /// 12..16; spec/oven.md "Checked silent folds", WP-3772).
+    pub const REJECTED_SHIFT: u32 = 12;
+    /// Mask of the [`crate::FoldFlags`] bits carried on [`super::Alloc::flags`].
+    pub const REJECTED_MASK: u16 = 0xF << REJECTED_SHIFT;
 }
 
 /// How a heap object was allocated, and how one is deallocated (clang's
@@ -907,6 +919,15 @@ pub(crate) struct Memory {
     /// A lax fold is running (`Oven::fold_rvalue`): a [`LAX_READ`] object
     /// may be read.
     pub lax: bool,
+    /// Refuse mask passed to [`Memory::check_plain`]: [`flags::EXTERNAL`] in
+    /// unchecked evaluations (so tainted compat-19 globals keep the fast path),
+    /// `flags::EXTERNAL | flags::REJECTED_MASK` during checked evaluations
+    /// (WP-3772).
+    pub check_mask: u16,
+    /// Bitmask of [`crate::FoldFlags`] recorded by memory reads (`LAX_READ`
+    /// or [`flags::REJECTED_MASK`]) and C-static pointer extensions during
+    /// the running evaluation (WP-3772).
+    pub rejected_hit: Cell<u8>,
     /// The base subobjects a constructor did not construct
     /// ([`Memory::set_unconstructed`]) in this evaluation, by pointer:
     /// their bytes are outside their lifetime while their derived object
@@ -971,9 +992,46 @@ impl Memory {
             life_frame: false,
             life_hi: 0,
             lax: false,
+            check_mask: flags::EXTERNAL,
+            rejected_hit: Cell::new(0),
             unconstructed: Vec::new(),
             trial: Trial::default(),
         }
+    }
+
+    /// Enables or disables checking `flags::REJECTED_MASK` on memory reads
+    /// (`check_plain` / `leaf_read`; WP-3772).
+    #[inline]
+    pub fn set_checking(&mut self, checking: bool) {
+        self.check_mask =
+            if checking { flags::EXTERNAL | flags::REJECTED_MASK } else { flags::EXTERNAL };
+    }
+
+    /// Records rejected-behaviour reliance observed through [`Memory`].
+    #[inline]
+    pub fn note_rejected(&self, flags: crate::FoldFlags) {
+        let bits = flags.bits();
+        if bits != 0 {
+            self.rejected_hit.set(self.rejected_hit.get() | bits);
+        }
+    }
+
+    /// Clears the per-evaluation rejected-behaviour tracking state.
+    #[inline]
+    pub fn clear_rejected(&self) {
+        self.rejected_hit.set(0);
+    }
+
+    /// Saves `rejected_hit` across a nested evaluation or trial.
+    #[inline]
+    pub fn save_rejected(&self) -> u8 {
+        self.rejected_hit.get()
+    }
+
+    /// Restores `rejected_hit` saved by [`Memory::save_rejected`].
+    #[inline]
+    pub fn restore_rejected(&self, saved: u8) {
+        self.rejected_hit.set(saved);
     }
 
     /// The pointer mark of a pointer about to be stored at `abs` of space
@@ -1573,7 +1631,7 @@ impl Memory {
     #[allow(clippy::inline_always)]
     #[inline(always)]
     pub fn check(&self, raw: u64, len: u64, write: bool) -> Result<(Sp, u64, &Alloc), MemFault> {
-        match self.check_plain(raw, len, flags::EXTERNAL) {
+        match self.check_plain(raw, len, self.check_mask) {
             Some(r) if r.2.flags & flags::TRACKED == 0 || self.live_at(r.0, r.1, len) => Ok(r),
             _ => self.check_slow(raw, len, write),
         }
@@ -1596,7 +1654,7 @@ impl Memory {
     #[cold]
     #[inline(never)]
     fn check_slow(&self, raw: u64, len: u64, write: bool) -> Result<(Sp, u64, &Alloc), MemFault> {
-        let r = match self.check_plain(raw, len, flags::EXTERNAL) {
+        let r = match self.check_plain(raw, len, self.check_mask) {
             Some(r) => r,
             None => self.check_ordered(raw, len, write)?,
         };
@@ -1621,7 +1679,7 @@ impl Memory {
         len: u64,
         write: bool,
     ) -> Result<(Sp, u64, &Alloc), MemFault> {
-        match self.check_plain(raw, len, flags::EXTERNAL) {
+        match self.check_plain(raw, len, self.check_mask) {
             Some(r) => Ok(r),
             None => self.check_ordered(raw, len, write),
         }
@@ -1690,9 +1748,12 @@ impl Memory {
                 MemFault::OutOfBounds
             });
         }
+        let mut lax_hit = false;
         if a.flags & flags::EXTERNAL != 0 {
             match a.origin {
-                Origin::External(_) if self.lax && !write && a.frame == LAX_READ => {}
+                Origin::External(_) if self.lax && !write && a.frame == LAX_READ => {
+                    lax_hit = true;
+                }
                 Origin::External(d) => return Err(MemFault::External(d, write)),
                 Origin::Unknown(d) => return Err(MemFault::Unknown(d)),
                 Origin::Let(t) => return Err(MemFault::Temporary(t)),
@@ -1704,6 +1765,15 @@ impl Memory {
         if a.base == UNBACKED {
             // Only External and Unknown objects are unbacked.
             return Err(MemFault::Stale);
+        }
+        if !write && self.check_mask != flags::EXTERNAL {
+            let mut rej = (a.flags >> flags::REJECTED_SHIFT) as u8;
+            if lax_hit {
+                rej |= crate::FoldFlags::LAX_READ.bits();
+            }
+            if rej != 0 {
+                self.note_rejected(crate::FoldFlags::from_bits(rej));
+            }
         }
         Ok((p.space(), u64::from(a.base) + u64::from(p.off), a))
     }

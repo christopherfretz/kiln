@@ -199,7 +199,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// explicit instantiations.
 /// version 205 (WP-3720) `Stage3::str_spaces` and `Stage3::str_space_bits` for
 /// per-token white-space-before flags on `Stringize` made tokens.
-pub(crate) const FORMAT_VERSION: u32 = 205;
+/// version 206 (WP-3772) `MemoVal::fold_flags` and `Ast::eval_rejected` for
+/// checked silent fold reliance propagation across memo hits and compat-19
+/// pre-evaluated constants.
+pub(crate) const FORMAT_VERSION: u32 = 206;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

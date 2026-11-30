@@ -197,7 +197,9 @@ pub use gnu::{OffsetofComponent, StmtExprScope};
 pub use implicit_fallthrough::AttrMacro;
 pub use init::{Designator, InitItem, InitList, InitValue, Initializer};
 pub use kiln_oven::profile::Level as ProfileLevel;
-pub use kiln_oven::{Budget, EvalContext, EvalFailure, EvalKind, Oven};
+pub use kiln_oven::{
+    Budget, EvalContext, EvalFailure, EvalKind, FoldFlags, FoldPolicy, FoldValue, Oven,
+};
 pub use kiln_oven::{HostCalls, HostError, HostOut};
 pub use never_constant::BuiltinQuery;
 pub use range_for::{RangeCollect, RangeForHead, RangeInit};
