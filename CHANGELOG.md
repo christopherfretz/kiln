@@ -1763,6 +1763,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   path is unchanged (`cargo xtask pgo-profile`, README.md "For
   packagers").
 
+### Fixed (WP-3819, WP-3823)
+
+- A friend function defined in an instantiated class template (or partial specialization / nested class of one) is now recognized as an existing definition by later namespace-scope definitions and `= delete` definitions even before the friend's body is instantiated on odr-use (`Sema::instantiated_friend_definition` in `act_on_start_function_def`, `deleted_impl`, and `friend_prior_definition`; `[temp.inst]/4`, `[basic.def.odr]/1`, diagnosing `redefinition of '...'` with a `previous definition is here` note at the friend definition while keeping uninstantiated class templates, distinct dependent friend signatures, declaration-only friends, and non-friend member specializations valid; `spec/sema.md`, WP-3819, requested by a tooling client).
+- Writing `explicit` or `explicit(bool)` on an out-of-class explicit specialization (declaration or definition) of a constructor template, conversion function template, member template of a class template, or `operator=` template now diagnoses `'explicit' can only be specified inside the class definition` (`[dcl.fct.spec]/4`, `act_on_special` running `check_explicit_spec` before `act_on_explicit_special_template_spec`; in-class explicit specializations of `operator=` with `explicit` diagnose `'explicit' can only be applied to a constructor or conversion function`; `spec/sema.md`, WP-3823, found in review). No PCH (`FORMAT_VERSION = 208`) or BMI (`IMAGE_VERSION = 116`) format version change.
+
 ### Fixed (WP-3825)
 
 - Namespace-qualified friend functions and function templates whose lookup finds matching declarations in sibling inline namespaces (distinct target scopes per `[dcl.meaning.general]/2`) are now diagnosed as ambiguous with a note on each candidate (`reference to '...' is ambiguous`, standard-over-clang; `spec/sema.md`, found in review, and requested by a tooling client).

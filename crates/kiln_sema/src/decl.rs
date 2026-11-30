@@ -10259,6 +10259,23 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// An instantiated friend function declaration in `f`'s redeclaration
+    /// chain (other than `f` itself) whose pattern carries a definition
+    /// ([temp.inst]/4, [basic.def.odr]/1; clang
+    /// `isThisDeclarationInstantiatedFromAFriendDefinition`): instantiating
+    /// the befriending class defined the function even before its body is
+    /// instantiated on use (WP-3819).
+    pub(crate) fn instantiated_friend_definition(&self, f: DeclId) -> Option<DeclId> {
+        self.ast.redecls_of(f).filter(|&y| y != f).find(|&y| {
+            self.ast.decls.get(y).misc().friend() != FriendKind::None
+                && !self.is_dependent_friend_fn(y)
+                && self.ast.instantiated_from(y).is_some_and(|p| {
+                    self.ast.decls.function(p).is_some_and(|x| x.body.is_some())
+                        || self.delayed_bodies.contains(&p)
+                })
+        })
+    }
+
     /// Starts the definition of function `f` at `{`: checks for a
     /// redefinition, opens the function scope with the parameters.
     #[allow(clippy::too_many_lines, reason = "one declaration's semantic checks in clang's order")]
@@ -10272,7 +10289,9 @@ impl Sema<'_, '_> {
         let deleted = Some(self.ast.first(f))
             .filter(|&p| p != f && self.is_deleted_fn(p))
             .map(|p| self.ast.prev(f).filter(|&q| self.is_deleted_fn(q)).unwrap_or(p));
-        if let Some(prev) = deleted.or_else(|| self.ast.definition(f))
+        if let Some(prev) = deleted
+            .or_else(|| self.ast.definition(f))
+            .or_else(|| self.instantiated_friend_definition(f))
             && prev != f
             && !self.is_dependent_friend_fn(f)
             && !self.is_dependent_friend_fn(prev)

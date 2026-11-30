@@ -552,6 +552,16 @@ impl Sema<'_, '_> {
                 self.function_templates_in(&found)
             };
             if !templates.is_empty() {
+                // [dcl.fct.spec]/4: `explicit` is allowed only on a
+                // constructor or conversion function inside its class
+                // definition (also checked before returning early for an
+                // explicit specialization of a member template; WP-3823).
+                let _ = self.check_explicit_spec(
+                    ds,
+                    d,
+                    true,
+                    matches!(shape, Shape::Ctor | Shape::Conv(_)),
+                );
                 return self
                     .act_on_explicit_special_template_spec(ds, d, &templates, name, ty, sloc);
             }

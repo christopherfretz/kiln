@@ -491,8 +491,12 @@ impl Sema<'_, '_> {
         }
         // A function already defined is redefined by `= delete`
         // ([basic.def.odr]/1; clang `CheckForFunctionRedefinition`;
-        // WP-1471).
-        if let Some(def) = self.ast.prev(f).and_then(|p| self.ast.definition(p))
+        // WP-1471, WP-3819).
+        if let Some(def) = self
+            .ast
+            .prev(f)
+            .and_then(|p| self.ast.definition(p))
+            .or_else(|| self.instantiated_friend_definition(f))
             && def != f
             && !self.is_deleted_fn(def)
         {
