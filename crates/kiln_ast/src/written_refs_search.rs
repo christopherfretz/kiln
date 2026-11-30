@@ -261,10 +261,13 @@ impl WrittenRefs {
         &self.search.spec_rows
     }
 
-    /// Drops the main-table search rows of entries at or after `n`.
+    /// Drops the search rows of entries at or after `n` and of the
+    /// per-specialization rows of those entries.
     pub(super) fn truncate_search(&mut self, n: usize) {
         let k = self.search.rows.partition_point(|&(id, _)| id.index() < n);
         self.search.rows.truncate(k);
+        let specs = &self.specs;
+        self.search.spec_rows.retain(|&(sid, _)| specs[sid.index()].entry.index() < n);
     }
 
     /// The ` search=` fields of a dump line (spec/ast.md §18.13.10): per
@@ -316,5 +319,100 @@ impl WrittenRefs {
                 out.push(')');
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DeclId;
+    use crate::written_refs::{
+        FoundDecl, RefLookup, RefMark, RefQualifier, RefRole, SpecRef, WrittenRef,
+    };
+    use kiln_source::{Loc, Span};
+
+    fn oper() -> WrittenRef {
+        WrittenRef {
+            range: Span::new(Loc::from_raw(5), Loc::from_raw(6)),
+            entity: None,
+            found: None,
+            enclosing: None,
+            qualifier: RefQualifier::NONE,
+            role: RefRole::Operator,
+            flags: 0,
+            how: RefLookup::None,
+        }
+    }
+
+    /// [over.match.oper]/3.4: the names each operator searches.
+    #[test]
+    fn names_per_operator() {
+        assert_eq!(
+            search_names(OO::ExclaimEqual, true),
+            [Some(OO::ExclaimEqual), Some(OO::EqualEqual)]
+        );
+        for op in [OO::Less, OO::Greater, OO::LessEqual, OO::GreaterEqual] {
+            assert_eq!(search_names(op, true), [Some(op), Some(OO::Spaceship)]);
+            assert_eq!(search_names(op, false), [Some(op), None], "no rewrites before C++20");
+        }
+        for op in [OO::EqualEqual, OO::Spaceship, OO::Plus, OO::Subscript, OO::Equal] {
+            assert_eq!(search_names(op, true), [Some(op), None]);
+        }
+        assert_eq!(search_names(OO::ExclaimEqual, false), [Some(OO::ExclaimEqual), None]);
+        assert!(search_reversible(OO::EqualEqual) && search_reversible(OO::Spaceship));
+        assert!(!search_reversible(OO::ExclaimEqual) && !search_reversible(OO::Less));
+        assert_eq!(size_of::<OperSearch>(), 12);
+    }
+
+    /// spec/ast.md §18.13.10: records are interned; an entry's record is
+    /// replaced, a row's first kept; nothing is recorded off; a truncation
+    /// drops the rows of the dropped entries.
+    #[test]
+    fn records_rows_and_truncation() {
+        let mut t = WrittenRefs::default();
+        let off = OperSearch { op: OO::Plus, mask: SEARCH_MEMBER, adl: [None; 2] };
+        let a = t.push(oper());
+        assert!(a.is_none(), "off records no entry");
+        t.set_on(true);
+        let a = t.push(oper()).unwrap();
+        let b = t.push(oper()).unwrap();
+        let tu = DeclId::new(1);
+        let found = t.intern_found(&[FoundDecl { decl: tu, found: tu }], RefLookup::Adl, 0);
+        let ne = OperSearch {
+            op: OO::ExclaimEqual,
+            mask: SEARCH_ALL & !SEARCH_MEMBER_REVERSED | (SEARCH_ALL << 4),
+            adl: [None, Some(found)],
+        };
+        assert!(ne.is_valid(1) && !ne.is_valid(0));
+        assert!(!OperSearch { mask: SEARCH_MEMBER << 4, ..off }.is_valid(0), "`+` has one name");
+        let names: Vec<_> = ne.names().map(|(n, bits, _)| (n, bits)).collect();
+        assert_eq!(names, [(OO::ExclaimEqual, 13), (OO::EqualEqual, SEARCH_ALL)]);
+        t.set_search(b, ne);
+        t.set_search(a, off);
+        t.set_search(a, ne);
+        assert_eq!(t.search(a), Some(&ne), "replaced");
+        assert_eq!(t.search_pool().len(), 2, "interned");
+        assert_eq!(t.search_rows().iter().map(|r| r.0).collect::<Vec<_>>(), [a, b]);
+        let spec = SpecRef {
+            entry: b,
+            spec: tu,
+            entity: None,
+            found: None,
+            adl: None,
+            udir: None,
+            naming_class: None,
+            flags: 0,
+            how: RefLookup::None,
+        };
+        let sid = t.push_spec(spec);
+        t.set_spec_search(sid, off);
+        t.set_spec_search(sid, ne);
+        assert_eq!(t.spec_search(sid), Some(&off), "a row keeps its first");
+        t.truncate(RefMark { entries: 1, decls: 0, token_less: 0 });
+        assert_eq!(t.search(a), Some(&ne));
+        assert!(t.search_rows().len() == 1 && t.spec_search_rows().is_empty());
+        let mut off_table = WrittenRefs::default();
+        off_table.set_search(a, ne);
+        assert!(off_table.search_rows().is_empty());
     }
 }

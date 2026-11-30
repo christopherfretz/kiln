@@ -1,0 +1,30 @@
+13:33-13:34  type  'P' -> legacy::P@10:8 in=a@13:36
+13:45-13:46  type  'P' -> legacy::P@10:8 in=b@13:48
+13:60-13:61  expr  'a' -> a@13:36 in=legacy::operator==@13:16
+13:62-13:63  member  'v' -> legacy::P::v@11:7 in=legacy::operator==@13:16
+13:67-13:68  expr  'b' -> b@13:48 in=legacy::operator==@13:16
+13:69-13:70  member  'v' -> legacy::P::v@11:7 in=legacy::operator==@13:16
+18:35-18:36  type  'Q' -> mem::Q@16:8 in=o@18:38 how=injected
+18:56-18:57  expr  'v' -> mem::Q::v@17:7 in=mem::Q::operator!=@18:18
+18:61-18:62  expr  'o' -> o@18:38 in=mem::Q::operator!=@18:18
+18:63-18:64  member  'v' -> mem::Q::v@17:7 in=mem::Q::operator!=@18:18
+22:27-22:28  type  'G' -> G@21:8 in=(anonymous)@22:28
+22:30-22:31  type  'G' -> G@21:8 in=(anonymous)@22:31
+24:44-24:45  type  'T' -> T@24:17 in=a@24:47
+24:56-24:57  type  'T' -> T@24:17 in=b@24:59
+24:71-24:72  expr  'a' -> a@24:47 in=ne@24:35
+24:76-24:77  expr  'b' -> b@24:59 in=ne@24:35
+24:73-24:75  operator  '!=' -> (dependent) in=ne@24:35 search=operator!=:unqualified search=operator==:unqualified def=1+adl
+24:73-24:75  operator  '!=' def=operator==@22:16
+24:73-24:75  operator  '!=' -> legacy::operator==@13:16 spec=ne<legacy::P>@24:35 rewritten how=adl adl-ns=legacy@9:11 adl-cls=legacy::P@10:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl(legacy::operator==@13:16)
+24:73-24:75  operator  '!=' -> mem::Q::operator!=@18:18 spec=ne<mem::Q>@24:35 how=member adl-ns=mem@15:11 adl-cls=mem::Q@16:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl()
+25:16-25:18  expr  'ne' -> ne<legacy::P>@24:35 found=ne@24:35 in=static_assert@25:1 adl-ns=legacy@9:11 adl-cls=legacy::P@10:8
+25:19-25:25  nns  'legacy' -> legacy@9:11 in=static_assert@25:1
+25:27-25:28  type  'P' -> legacy::P@10:8 q=25:19 in=static_assert@25:1
+25:33-25:39  nns  'legacy' -> legacy@9:11 in=static_assert@25:1
+25:41-25:42  type  'P' -> legacy::P@10:8 q=25:33 in=static_assert@25:1
+26:16-26:18  expr  'ne' -> ne<mem::Q>@24:35 found=ne@24:35 in=static_assert@26:1 adl-ns=mem@15:11 adl-cls=mem::Q@16:8
+26:19-26:22  nns  'mem' -> mem@15:11 in=static_assert@26:1
+26:24-26:25  type  'Q' -> mem::Q@16:8 q=26:19 in=static_assert@26:1
+26:30-26:33  nns  'mem' -> mem@15:11 in=static_assert@26:1
+26:35-26:36  type  'Q' -> mem::Q@16:8 q=26:30 in=static_assert@26:1

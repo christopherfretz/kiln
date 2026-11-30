@@ -672,6 +672,68 @@ mod tests {
         assert!(WrittenRefs::from_section(section, true).is_err(), "a set past its elements");
     }
 
+    /// spec/ast.md §18.13.10 (WP-3849): the operator search records and
+    /// rows round trip (the record index rebuilt); a record interned
+    /// twice, rows out of order and a row off an operator are rejected.
+    #[test]
+    fn operator_searches_round_trip_and_are_validated() {
+        use crate::names::OverloadedOperator as OO;
+        use crate::written_refs::{OperSearch, SEARCH_ADL, SEARCH_MEMBER};
+        let tu = DeclId::new(ast_tu_index());
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let op = WrittenRef { role: RefRole::Operator, ..entry(RefQualifier::NONE) };
+        let a = ast.written_refs.push(op).unwrap();
+        let b = ast.written_refs.push(op).unwrap();
+        let _plain = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        let el = FoundDecl { decl: tu, found: tu };
+        let f = ast.written_refs.intern_found(&[el], RefLookup::Adl, 0);
+        let ne = OperSearch {
+            op: OO::ExclaimEqual,
+            mask: SEARCH_MEMBER | SEARCH_ADL | ((SEARCH_MEMBER | SEARCH_ADL) << 4),
+            adl: [None, Some(f)],
+        };
+        let lt = OperSearch { op: OO::Less, mask: SEARCH_MEMBER, adl: [None; 2] };
+        ast.written_refs.set_search(a, ne);
+        ast.written_refs.set_search(b, lt);
+        let spec = SpecRef {
+            entry: a,
+            spec: tu,
+            entity: None,
+            found: None,
+            adl: None,
+            udir: None,
+            naming_class: None,
+            flags: 0,
+            how: RefLookup::None,
+        };
+        let sid = ast.written_refs.push_spec(spec);
+        ast.written_refs.set_spec_search(sid, lt);
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        assert_eq!(back.written_refs.search(a), Some(&ne));
+        assert_eq!(back.written_refs.search(b), Some(&lt));
+        assert_eq!(back.written_refs.spec_search(sid), Some(&lt));
+        let before = back.written_refs.search_pool().len();
+        back.written_refs.set_search(b, ne);
+        assert_eq!(back.written_refs.search_pool().len(), before, "the index is rebuilt");
+        let section = ast.written_refs.section();
+        let mut twice = section.clone();
+        twice.search_pool.push(twice.search_pool[0]);
+        assert!(WrittenRefs::from_section(twice, true).is_err(), "a record twice");
+        let mut order = section.clone();
+        order.search_rows.swap(0, 1);
+        assert!(WrittenRefs::from_section(order, true).is_err(), "rows out of order");
+        let mut plain = section.clone();
+        plain.search_rows[1].0 = WrittenRefId::from_index(2);
+        assert!(WrittenRefs::from_section(plain, true).is_err(), "a row off an operator");
+        let mut bad = section;
+        bad.search_pool[1].adl[0] = Some(f);
+        assert!(WrittenRefs::from_section(bad, true).is_err(), "a found set without ADL");
+    }
+
     /// spec/ast.md §18.3.1 (WP-3144): the declarator groups round trip;
     /// a group of one, groups out of order and a shared entry without its
     /// group are rejected.

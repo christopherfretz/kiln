@@ -1,0 +1,76 @@
+22:46-22:47  type  'T' -> T@22:17 in=(anonymous)@22:50
+22:52-22:53  type  'T' -> T@22:17 in=(anonymous)@22:56
+28:33-28:34  type  'P' -> legacy::P@25:8 in=a@28:36
+28:45-28:46  type  'P' -> legacy::P@25:8 in=b@28:48
+28:60-28:61  expr  'a' -> a@28:36 in=legacy::operator==@28:16
+28:62-28:63  member  'v' -> legacy::P::v@26:7 in=legacy::operator==@28:16
+28:67-28:68  expr  'b' -> b@28:48 in=legacy::operator==@28:16
+28:69-28:70  member  'v' -> legacy::P::v@26:7 in=legacy::operator==@28:16
+35:29-35:35  nns  'legacy' -> legacy@24:11 in=k@35:16
+35:37-35:38  type  'P' -> legacy::P@25:8 q=35:29 in=k@35:16
+35:45-35:51  nns  'legacy' -> legacy@24:11 in=k@35:16
+35:53-35:54  type  'P' -> legacy::P@25:8 q=35:45 in=k@35:16
+35:42-35:44  operator  '!=' -> legacy::operator==@28:16 in=k@35:16 rewritten how=adl adl-ns=legacy@24:11 adl-cls=legacy::P@25:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl(legacy::operator==@28:16)
+36:16-36:17  expr  'k' -> k@35:16 in=static_assert@36:1 adl-ns=
+41:35-41:36  type  'O' -> ord::O@39:8 in=o@41:38 how=injected
+42:13-42:14  type  'O' -> ord::O@39:8 in=ord::O::operator+@42:15 how=injected
+42:31-42:32  type  'O' -> ord::O@39:8 in=o@42:34 how=injected
+41:56-41:57  expr  'v' -> ord::O::v@40:7 in=ord::O::operator<=>@41:17
+41:60-41:61  expr  'o' -> o@41:38 in=ord::O::operator<=>@41:17
+41:62-41:63  member  'v' -> ord::O::v@40:7 in=ord::O::operator<=>@41:17
+42:53-42:54  expr  'v' -> ord::O::v@40:7 in=ord::O::operator+@42:15
+42:57-42:58  expr  'o' -> o@42:34 in=ord::O::operator+@42:15
+42:59-42:60  member  'v' -> ord::O::v@40:7 in=ord::O::operator+@42:15
+43:50-43:51  expr  'v' -> ord::O::v@40:7 in=ord::O::operator[]@43:17
+43:54-43:55  expr  'i' -> i@43:32 in=ord::O::operator[]@43:17
+49:21-49:24  nns  'ord' -> ord@38:11 in=lt@49:16
+49:26-49:27  type  'O' -> ord::O@39:8 q=49:21 in=lt@49:16
+49:33-49:36  nns  'ord' -> ord@38:11 in=lt@49:16
+49:38-49:39  type  'O' -> ord::O@39:8 q=49:33 in=lt@49:16
+49:31-49:32  operator  '<' -> ord::O::operator<=>@41:17 in=lt@49:16 rewritten how=member adl-ns=ord@38:11 adl-cls=ord::O@39:8 search=operator<:member+unqualified+adl() search=operator<=>:member+member-rev+unqualified+adl()
+50:15-50:17  expr  'lt' -> lt@49:16 in=static_assert@50:1
+51:21-51:24  nns  'ord' -> ord@38:11 in=cmp@51:15
+51:26-51:27  type  'O' -> ord::O@39:8 q=51:21 in=cmp@51:15
+51:35-51:38  nns  'ord' -> ord@38:11 in=cmp@51:15
+51:40-51:41  type  'O' -> ord::O@39:8 q=51:35 in=cmp@51:15
+51:31-51:34  operator  '<=>' -> ord::O::operator<=>@41:17 in=cmp@51:15 how=member adl-ns=ord@38:11 adl-cls=ord::O@39:8 search=operator<=>:member+member-rev+unqualified+adl()
+52:15-52:18  expr  'cmp' -> cmp@51:15 in=static_assert@52:1
+53:22-53:25  nns  'ord' -> ord@38:11 in=sum@53:15
+53:27-53:28  type  'O' -> ord::O@39:8 q=53:22 in=sum@53:15
+53:34-53:37  nns  'ord' -> ord@38:11 in=sum@53:15
+53:39-53:40  type  'O' -> ord::O@39:8 q=53:34 in=sum@53:15
+53:32-53:33  operator  '+' -> ord::O::operator+@42:15 in=sum@53:15 how=member adl-ns=ord@38:11 adl-cls=ord::O@39:8 search=operator+:member+unqualified+adl()
+53:45-53:46  member  'v' -> ord::O::v@40:7 in=sum@53:15
+54:15-54:18  expr  'sum' -> sum@53:15 in=static_assert@54:1
+55:21-55:24  nns  'ord' -> ord@38:11 in=sub@55:15
+55:26-55:27  type  'O' -> ord::O@39:8 q=55:21 in=sub@55:15
+55:30-55:31  operator  '[' -> ord::O::operator[]@43:17 close=55:32 in=sub@55:15 how=member search=operator[]:member
+56:15-56:18  expr  'sub' -> sub@55:15 in=static_assert@56:1
+58:3-58:6  nns  'ord' -> ord@38:11 in=a@58:10 shared=b@58:16
+58:8-58:9  type  'O' -> ord::O@39:8 q=58:3 in=a@58:10 shared=b@58:16
+59:3-59:4  expr  'a' -> a@58:10 in=assign@57:15
+59:7-59:8  expr  'b' -> b@58:16 in=assign@57:15
+59:5-59:6  operator  '=' -> ord::O::operator=@39:8 in=assign@57:15 how=member search=operator=:member
+60:10-60:11  expr  'a' -> a@58:10 in=assign@57:15
+60:12-60:13  member  'v' -> ord::O::v@40:7 in=assign@57:15
+62:15-62:21  expr  'assign' -> assign@57:15 in=static_assert@62:1 adl-ns=
+74:33-74:34  type  'Y' -> rev::Y@71:8 in=y@74:36
+74:45-74:46  type  'X' -> rev::X@68:8 in=x@74:48
+74:60-74:61  expr  'y' -> y@74:36 in=rev::operator==@74:16
+74:62-74:63  member  'v' -> rev::Y::v@72:7 in=rev::operator==@74:16
+74:67-74:68  expr  'x' -> x@74:48 in=rev::operator==@74:16
+74:69-74:70  member  'v' -> rev::X::v@69:7 in=rev::operator==@74:16
+76:21-76:24  nns  'rev' -> rev@67:11 in=r1@76:16
+76:26-76:27  type  'X' -> rev::X@68:8 q=76:21 in=r1@76:16
+76:34-76:37  nns  'rev' -> rev@67:11 in=r1@76:16
+76:39-76:40  type  'Y' -> rev::Y@71:8 q=76:34 in=r1@76:16
+76:31-76:33  operator  '==' -> rev::operator==@74:16 in=r1@76:16 rewritten reversed how=adl adl-ns=rev@67:11 adl-cls=rev::X@68:8,rev::Y@71:8 search=operator==:member+member-rev+unqualified+adl(rev::operator==@74:16)
+77:15-77:17  expr  'r1' -> r1@76:16 in=static_assert@77:1
+84:21-84:23  nns  'en' -> en@81:11 in=e1@84:16
+84:25-84:26  expr  'a' -> en::a@82:10 q=84:21 in=e1@84:16
+84:29-84:31  nns  'en' -> en@81:11 in=e1@84:16
+84:33-84:34  expr  'b' -> en::b@82:13 q=84:29 in=e1@84:16
+84:27-84:28  operator  '<' -> (builtin) in=e1@84:16 how=builtin adl-ns=en@81:11 adl-enum=en::E@82:6 search=operator<:unqualified+adl() search=operator<=>:unqualified+adl()
+85:15-85:17  expr  'e1' -> e1@84:16 in=static_assert@85:1
+token-less  84:25  builtin-conversion -> (builtin) how=builtin
+token-less  84:33  builtin-conversion -> (builtin) how=builtin
