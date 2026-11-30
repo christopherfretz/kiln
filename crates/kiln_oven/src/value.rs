@@ -23,7 +23,7 @@ use crate::{Oven, SemaBridge};
 
 /// Cap on nested global initializations evaluated on demand (a deeper
 /// chain reads the variable as unknown).
-const MAX_NESTING: u32 = 512;
+pub(crate) const MAX_NESTING: u32 = 512;
 
 /// Reusable buffers of the freezer (no allocation per evaluation once
 /// warm).
@@ -307,6 +307,7 @@ impl Oven {
             if u64::from(a.size) == info.size && a.ty == ty {
                 a.flags = fl;
                 a.origin = Origin::Global(d);
+                a.frame = 0;
                 let (base, size) = (u64::from(a.base), info.size);
                 self.mem.stat.set_init(base, size, false);
                 self.mem.stat.set_ptr(base, size, false);
@@ -1795,6 +1796,7 @@ impl Oven {
             }
             k => k,
         };
+        let nesting_hits0 = self.run.nesting_hits;
         let p = match kind {
             GKind::Str(s, ty, e) => self.alloc_string(b, s, ty, e),
             GKind::Capture(d, ty) => self.closure_copy_object(d, ty),
@@ -1828,13 +1830,17 @@ impl Oven {
                     // P2280R4 is a defect report: every mode from C++11
                     // (as GCC; clang 22 only from C++23, WP-1527).
                     let p = self.resolve_var(b, g, d, top);
-                    let p = self.bind_holding_object(b, d, p, top);
-                    let p = self.bind_unknown(b, d, p);
-                    match ty {
-                        Some(t) => _ = self.provisional_objs.insert(g, (t, p)),
-                        None => _ = self.provisional_objs.remove(&g),
+                    if self.run.var_limit.is_some() {
+                        p
+                    } else {
+                        let p = self.bind_holding_object(b, d, p, top);
+                        let p = self.bind_unknown(b, d, p);
+                        match ty {
+                            Some(t) => _ = self.provisional_objs.insert(g, (t, p)),
+                            None => _ = self.provisional_objs.remove(&g),
+                        }
+                        p
                     }
-                    p
                 };
                 if provisional {
                     self.provisional.push(g);
@@ -1842,7 +1848,13 @@ impl Oven {
                 p
             }
         };
-        if let GState::Unresolved = self.globals[g as usize].state {
+        if self.run.nesting_hits != nesting_hits0 || self.run.var_limit.is_some() {
+            // A `MAX_NESTING` cutoff or enclosing resource limit happened
+            // during resolution: leave the global unresolved so a shallower
+            // context or higher budget can retry without being poisoned.
+            self.globals[g as usize].state = GState::Unresolved;
+            self.run.impure += 1;
+        } else if let GState::Unresolved = self.globals[g as usize].state {
             self.globals[g as usize].state = GState::Resolved(p);
         }
         p
@@ -2150,8 +2162,13 @@ impl Oven {
             VarEvalState::NotConstant => match info.init {
                 // Not constant-initialized: a fold reads the value of its
                 // initializer evaluated non-manifestly (below).
-                Some(init) if (info.usable || info.lax) && self.run.nesting < MAX_NESTING => {
-                    self.refold_var_init(b, g, d, ty, init, top, hu)
+                Some(init) if info.usable || info.lax => {
+                    if self.run.nesting < MAX_NESTING {
+                        self.refold_var_init(b, g, d, ty, init, top, hu)
+                    } else {
+                        self.run.nesting_hits += 1;
+                        self.external(b, ty, d)
+                    }
                 }
                 _ => self.external(b, ty, d),
             },
@@ -2165,6 +2182,7 @@ impl Oven {
             VarEvalState::NotEvaluated => {
                 let Some(init) = info.init else { return self.external(b, ty, d) };
                 if self.run.nesting >= MAX_NESTING {
+                    self.run.nesting_hits += 1;
                     return self.external(b, ty, d);
                 }
                 // Automatic non-usable `const` variables (e.g. `const double
@@ -2173,8 +2191,10 @@ impl Oven {
                 // a constant context, so env-dependent FP operations decline
                 // (WP-3742).
                 let manifest = info.usable || !is_local_var(b.ast(), d);
+                let hits0 = self.run.nesting_hits;
                 match self.eval_var_init(b, g, d, ty, init, top, hu, lax_read, manifest) {
                     Ok(p) => p,
+                    Err(p) if self.run.var_limit.is_some() || self.run.nesting_hits != hits0 => p,
                     Err(_) if manifest && (info.usable && !lax_read || info.lax && lax_read) => {
                         self.refold_var_init(b, g, d, ty, init, top, hu)
                     }
@@ -2230,11 +2250,24 @@ impl Oven {
         lax_read: bool,
         manifest: bool,
     ) -> Result<u64, u64> {
-        let p = self.placeholder(g, ty, d);
-        self.globals[g as usize].state = GState::Resolved(p);
         // In a session's run: nested work, under the translation unit's
         // limits and recorded (spec/eval-session.md §5.1).
         let sess = if self.sess.is_some() { self.session_var_begin(b) } else { None };
+        let charge = self.run.charge_var_init && sess.is_none();
+        let depth_base = if charge {
+            let d0 = self.active_calls() + 1;
+            if d0 >= self.budget.depth {
+                if self.run.var_limit.is_none() {
+                    self.run.var_limit = Some(FailKind::DepthLimit);
+                }
+                return Err(0);
+            }
+            d0
+        } else {
+            self.run.depth_base
+        };
+        let p = self.placeholder(g, ty, d);
+        self.globals[g as usize].state = GState::Resolved(p);
         let saved = (
             self.run.counters,
             self.mem.allocated,
@@ -2246,6 +2279,8 @@ impl Oven {
             self.run.cev_warn,
             self.run.ub_check,
             self.run.contracts_off,
+            self.run.depth_base,
+            self.run.maxd,
         );
         let mark = self.mem.mark();
         // Its own evaluation context: its allocations are numbered
@@ -2256,7 +2291,12 @@ impl Oven {
         self.mem.ctx = ctx;
         self.mem.heap_allocs = 0;
         self.run.nesting += 1;
-        self.run.counters = Counters::default();
+        let steps0 = if charge { saved.0.steps } else { 0 };
+        self.run.counters = Counters { steps: steps0, ..Counters::default() };
+        self.run.depth_base = depth_base;
+        if charge {
+            self.run.maxd = 0;
+        }
         self.run.object = Some(d);
         self.run.silent = true;
         // Constant initialization is manifestly constant-evaluated;
@@ -2281,15 +2321,20 @@ impl Oven {
         } else {
             crate::host::HostMode::Speculative
         };
+        let nesting_hits0 = self.run.nesting_hits;
         let host = self.host_enter(mode);
         let r = self.unbound(|o| o.eval_at(b, init, Some(d), top));
         self.host_leave(host);
+        let inner_heap_allocs = self.mem.heap_allocs;
+        let inner_allocated = self.mem.allocated;
+        let inner_peak = self.mem.peak;
+        let inner_maxd = self.run.maxd;
         self.mem.free_heap_of(ctx, &self.types);
         self.mem.release(mark, &self.types);
         self.ctx_depth -= 1;
         (self.mem.heap_allocs, self.mem.ctx) = heap;
         self.run.nesting -= 1;
-        let measured = (self.run.counters, self.mem.peak);
+        let measured = (self.run.counters, inner_peak);
         (
             self.run.counters,
             self.mem.allocated,
@@ -2301,12 +2346,38 @@ impl Oven {
             self.run.cev_warn,
             self.run.ub_check,
             self.run.contracts_off,
+            self.run.depth_base,
+            self.run.maxd,
         ) = saved;
+        if charge {
+            self.run.counters.steps = measured.0.steps;
+            self.run.counters.calls += measured.0.calls;
+            self.run.counters.refl += measured.0.refl;
+            self.mem.allocated = inner_allocated;
+            self.mem.peak = self.mem.peak.max(inner_peak);
+            self.mem.heap_allocs += inner_heap_allocs;
+            self.run.maxd = self.run.maxd.max(inner_maxd);
+        }
+        let in_sess = sess.is_some();
         if let Some(sv) = sess {
             self.session_var_end(b, g, p, measured, sv);
         }
-        // The placeholder's storage now belongs to the variable.
-        self.globals[g as usize].slot = 0;
+        let hit_limit = charge
+            && r.as_ref().is_err_and(|f| {
+                matches!(f.kind, FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit)
+            });
+        if hit_limit
+            && let Err(ref f) = r
+            && self.run.var_limit.is_none()
+        {
+            self.run.var_limit = Some(f.kind);
+        }
+        let transient_err = r.is_err() && (hit_limit || self.run.nesting_hits != nesting_hits0);
+        // The placeholder's storage now belongs to the variable, unless this
+        // failed transiently outside a session (keep the slot for retry reuse).
+        if !transient_err || in_sess {
+            self.globals[g as usize].slot = 0;
+        }
         let a = self.mem.alloc_of_mut(Ptr::decode(p));
         a.frame = 0;
         if let Ok(cv) = r {

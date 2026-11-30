@@ -2240,6 +2240,9 @@ impl Oven {
         self.run.counters = vm::Counters::default();
         self.step_stop = self.budget.steps;
         self.run.nesting = 0;
+        self.run.nesting_hits = 0;
+        self.run.charge_var_init = false;
+        self.run.var_limit = None;
         self.run.depth_base = 0;
         if !self.run.injected.is_empty() {
             self.run.injected.clear();
@@ -2328,6 +2331,8 @@ impl Oven {
             self.run.depth_base,
             self.run.ub_check,
             self.run.inj_anchor,
+            self.run.charge_var_init,
+            self.run.var_limit,
         );
         let mem = (
             self.mem.allocated,
@@ -2357,6 +2362,8 @@ impl Oven {
         self.run.cev_warn = std::mem::take(&mut self.cev_warn_next);
         self.run.plain = std::mem::take(&mut self.plain_next);
         self.run.ub_check = false;
+        self.run.charge_var_init = false;
+        self.run.var_limit = None;
         let start = if sess.is_some() { 0 } else { steps0 };
         self.run.counters = vm::Counters { steps: start, ..vm::Counters::default() };
         self.run.maxd = 0;
@@ -2405,6 +2412,8 @@ impl Oven {
             self.run.depth_base,
             self.run.ub_check,
             self.run.inj_anchor,
+            self.run.charge_var_init,
+            self.run.var_limit,
         ) = run;
         // A run is not charged for the nested evaluation (§5).
         let steps = if sess.is_some() { steps0 } else { steps1 };

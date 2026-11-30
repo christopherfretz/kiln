@@ -712,11 +712,14 @@ pub(crate) mod bi {
     /// `t2` the element types of `in` and `bin`.
     pub const HOST_CALL: u32 = 48;
     /// A block-scope potentially-constant variable (`const` non-volatile
-    /// integral/enumeration or reference, WP-3795) in a non-manifest
-    /// evaluation: operands `[ok, val, 0, 0, global, ty]`, sub 1 for a
-    /// reference. Immediately yields 0 when `const_context` is already
-    /// true; otherwise tries standalone constant initialization via
-    /// `resolve_global(global)`, writes the value to `[val]` and yields 1
+    /// integral/enumeration or reference, including structured-binding
+    /// decompositions and tuple-like holding references, WP-3795) in a
+    /// non-manifest evaluation: operands `[ok, val, 0, 0, global, ty]`,
+    /// sub 1 for a reference. Immediately yields 0 when `const_context` is
+    /// already true; otherwise reuses cached `globals[global].state` (or
+    /// runs `resolve_global(global)` once when `Unresolved`, charging its
+    /// work against the enclosing budget and leaving transient nesting or
+    /// limit failures uncached), writes the value to `[val]` and yields 1
     /// if constant-initialized, else 0 (fall back to ambient initialization).
     pub const CONST_LOCAL: u32 = 49;
 

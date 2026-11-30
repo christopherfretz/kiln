@@ -9,6 +9,7 @@
 //! `Sema::try_fold`.
 #![forbid(unsafe_code)]
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use kiln_ast::consts::{ConstStore, IntBits, Scalar};
@@ -744,5 +745,412 @@ double static_fp = 1.0 / 3.0;
             .fold_manifest(&mut br, er)
             .expect("re-run constexpr local under FENV_ACCESS ON must fold in fold_manifest");
         assert_eq!(scalar_f64_bits(&br.ast.consts, mf_r), Some(want_bits));
+    });
+}
+
+#[test]
+fn const_local_loop_caching_static_bytes_and_steps() {
+    let src = format!(
+        r"{STD_ICE_PRELUDE}
+constexpr int work(int n) {{
+    int s = 0;
+    for (int i = 0; i < n; ++i) s += i;
+    return s;
+}}
+static constexpr int g1 = 10, g2 = 20;
+constexpr int loop_const_locals(int limit) {{
+    int sum = 0;
+    for (int i = 0; i < limit; ++i) {{
+        // Succeeding const local (expensive standalone trial).
+        const int c = std::is_constant_evaluated() ? work(200) : 0;
+        // Failing const local (depends on loop variable i).
+        const int f = std::is_constant_evaluated() ? i : (i + 1);
+        // Succeeding const reference local.
+        const int& rs = std::is_constant_evaluated() ? g1 : g2;
+        // Failing const reference local (depends on loop variable i).
+        const int& rf = std::is_constant_evaluated() ? i : g2;
+        sum += c + f + rs + rf;
+    }}
+    return sum;
+}}
+int r_small() {{ return loop_const_locals(2); }}
+int r_large() {{ return loop_const_locals(200); }}
+"
+    );
+    with_sema(&src, Std::Cxx23, |sema| {
+        let e_small = fn_return_expr(&sema.ast, "r_small");
+        let e_large = fn_return_expr(&sema.ast, "r_large");
+
+        let work200: i128 = (0..200).sum();
+        let expected = |n: i128| n * (work200 + 10 + 20) + (0..n).map(|i| i + 1).sum::<i128>();
+
+        let (steps_small, static_small) = {
+            let mut oven = Oven::new(Budget::default());
+            let mut b = ClientBridge { ast: &mut sema.ast };
+            let v = oven.try_fold(&mut b, e_small).and_then(|v| scalar_int(&b.ast.consts, v));
+            assert_eq!(v, Some(expected(2)), "r_small value");
+            (oven.stats().jobs().steps, oven.stats().totals().static_bytes)
+        };
+        let (steps_large, static_large) = {
+            let mut oven = Oven::new(Budget::default());
+            let mut b = ClientBridge { ast: &mut sema.ast };
+            let v = oven.try_fold(&mut b, e_large).and_then(|v| scalar_int(&b.ast.consts, v));
+            assert_eq!(v, Some(expected(200)), "r_large value");
+            (oven.stats().jobs().steps, oven.stats().totals().static_bytes)
+        };
+
+        // Trial runs once: static_bytes must not grow with loop bound N.
+        assert_eq!(
+            static_large, static_small,
+            "static_bytes must be constant across loop bounds (small={static_small}, large={static_large})"
+        );
+        // Trial cost (work(200) >= 200 steps) must be charged once to r_small.
+        assert!(
+            steps_small >= 200,
+            "trial steps must be charged to try_fold (got steps_small={steps_small})"
+        );
+        // Extra 198 iterations must not re-run work(200) (~39,600 steps).
+        let extra = steps_large.saturating_sub(steps_small);
+        assert!(
+            extra < 10_000,
+            "loop iterations must reuse cached CONST_LOCAL state (steps_small={steps_small}, steps_large={steps_large}, extra={extra})"
+        );
+    });
+}
+
+#[test]
+fn const_local_trial_budget_accounting_and_limit() {
+    let src = format!(
+        r"{STD_ICE_PRELUDE}
+constexpr int work(int n) {{
+    int s = 0;
+    for (int i = 0; i < n; ++i) s += i;
+    return s;
+}}
+constexpr int with_expensive_const() {{
+    const int c = std::is_constant_evaluated() ? work(400) : 0;
+    return c;
+}}
+constexpr int spend_then_const() {{
+    int pre = work(300);
+    return pre * 0 + with_expensive_const();
+}}
+int r_const() {{ return with_expensive_const(); }}
+int r_spend_then_const() {{ return spend_then_const(); }}
+"
+    );
+    with_sema(&src, Std::Cxx23, |sema| {
+        let e_const = fn_return_expr(&sema.ast, "r_const");
+        let e_spend = fn_return_expr(&sema.ast, "r_spend_then_const");
+        let work400: i128 = (0..400).sum();
+
+        // Tight budget: caller spends ~300 steps, trial needs ~400 -> combined
+        // > 600 must fail try_fold (not succeed and not fall back to 0).
+        // Then, on the SAME Oven, calling r_const() directly (~400 <= 600) must
+        // still succeed (limit failure must not poison the cached state).
+        {
+            let budget = Budget { steps: 600, ..Budget::default() };
+            let mut oven = Oven::new(budget);
+            let mut b = ClientBridge { ast: &mut sema.ast };
+            assert_eq!(
+                oven.try_fold(&mut b, e_spend),
+                None,
+                "enclosing + trial steps exceeding budget must fail try_fold"
+            );
+            let v = oven.try_fold(&mut b, e_const).and_then(|v| scalar_int(&b.ast.consts, v));
+            assert_eq!(
+                v,
+                Some(work400),
+                "step-limit failure on trial must not poison subsequent try_fold"
+            );
+        }
+
+        // Default budget: first try_fold charges trial once (>= 400 steps),
+        // second try_fold on the same Oven hits the cache (< 50 steps).
+        {
+            let mut oven = Oven::new(Budget::default());
+            let mut b = ClientBridge { ast: &mut sema.ast };
+            let v1 = oven.try_fold(&mut b, e_const).and_then(|v| scalar_int(&b.ast.consts, v));
+            assert_eq!(v1, Some(work400));
+            let steps1 = oven.stats().jobs().steps;
+            assert!(steps1 >= 400, "first try_fold must charge trial steps (got {steps1})");
+
+            let v2 = oven.try_fold(&mut b, e_const).and_then(|v| scalar_int(&b.ast.consts, v));
+            assert_eq!(v2, Some(work400));
+            let steps2 = oven.stats().jobs().steps - steps1;
+            assert!(steps2 < 50, "cached second try_fold must not re-run trial (got {steps2})");
+        }
+    });
+}
+
+#[test]
+fn const_local_nesting_limit_does_not_poison_shallow_context() {
+    std::thread::Builder::new()
+        .name("const_local_nesting".into())
+        .stack_size(256 << 20)
+        .spawn(|| {
+            // Build a chain of 512 nested non-constexpr `const` initializers so
+            // that the innermost initializer runs at `nesting == MAX_NESTING`
+            // (512) in a non-manifest context (via `refold_var_init`), where
+            // `leaf()` hits the nesting limit. Then evaluate `leaf()` at
+            // nesting 0 — both in the same `try_fold` and in a subsequent
+            // `try_fold` on the same `Oven`.
+            let mut src = format!(
+                r"{STD_ICE_PRELUDE}
+int dyn_v = 1;
+constexpr int leaf() {{
+    const int n = std::is_constant_evaluated() ? 13 : 17;
+    return n;
+}}
+// Indirect nesting-limit failure: `k` is a local `const int` (NotEvaluated in
+// sema, plain initializer so no CONST_LOCAL on `k`). At depth 511, `n`'s
+// eval_var_init runs at depth 512 and reading `k` via Op::GlobalAddr hits
+// MAX_NESTING.
+constexpr int leaf_indirect() {{
+    const int k = 13;
+    const int n = std::is_constant_evaluated() ? k : 17;
+    return n;
+}}
+// Fails manifest init (reads dyn_v), then refold_var_init runs non-manifestly
+// at nesting == 512 (for c511) and 511 (for c510_ind).
+const int c511 = std::is_constant_evaluated() ? dyn_v : leaf();
+const int c510_ind = std::is_constant_evaluated() ? dyn_v : leaf_indirect();
+"
+            );
+            // c0 -> c1 -> ... -> c510 -> c511: at c511's refold, nesting == 512.
+            for i in (0..511).rev() {
+                let _ = writeln!(src, "const int c{i} = c{};", i + 1);
+            }
+            // d0 -> d1 -> ... -> d509 -> c510_ind: at c510_ind's refold,
+            // nesting == 511, so leaf_indirect's `n` runs eval_var_init at
+            // nesting == 512 and reading `k` hits MAX_NESTING.
+            src.push_str("const int d509 = c510_ind;\n");
+            for i in (0..509).rev() {
+                let _ = writeln!(src, "const int d{i} = d{};", i + 1);
+            }
+            src.push_str(
+                r"
+int r_trigger_direct() { return c0; }
+int r_trigger_indirect() { return d0; }
+int r_leaf() { return leaf(); }
+int r_leaf_indirect() { return leaf_indirect(); }
+int r_same_eval_direct() { return (void)__builtin_constant_p(c0), leaf(); }
+int r_same_eval_indirect() { return (void)__builtin_constant_p(d0), leaf_indirect(); }
+",
+            );
+
+            with_sema(&src, Std::Cxx23, |sema| {
+                // Case 1: direct MAX_NESTING hit in separate fold, then shallow try_fold.
+                {
+                    let e_trig = fn_return_expr(&sema.ast, "r_trigger_direct");
+                    let e_leaf = fn_return_expr(&sema.ast, "r_leaf");
+                    let mut oven = Oven::new(Budget::default());
+                    let mut b = ClientBridge { ast: &mut sema.ast };
+                    let deep =
+                        oven.fold_rvalue(&mut b, e_trig).and_then(|v| scalar_int(&b.ast.consts, v));
+                    assert_eq!(
+                        deep,
+                        Some(17),
+                        "c0 must actually hit MAX_NESTING so leaf() falls back to 17"
+                    );
+                    let v =
+                        oven.try_fold(&mut b, e_leaf).and_then(|v| scalar_int(&b.ast.consts, v));
+                    assert_eq!(v, Some(13), "direct MAX_NESTING must not poison leaf()");
+                }
+                // Case 2: indirect MAX_NESTING hit (at depth 511 -> 512) in separate fold.
+                {
+                    let e_trig = fn_return_expr(&sema.ast, "r_trigger_indirect");
+                    let e_leaf = fn_return_expr(&sema.ast, "r_leaf_indirect");
+                    let mut oven = Oven::new(Budget::default());
+                    let mut b = ClientBridge { ast: &mut sema.ast };
+                    let deep =
+                        oven.fold_rvalue(&mut b, e_trig).and_then(|v| scalar_int(&b.ast.consts, v));
+                    assert_eq!(
+                        deep,
+                        Some(17),
+                        "d0 must actually hit MAX_NESTING so leaf_indirect() falls back to 17"
+                    );
+                    let v =
+                        oven.try_fold(&mut b, e_leaf).and_then(|v| scalar_int(&b.ast.consts, v));
+                    assert_eq!(v, Some(13), "indirect MAX_NESTING must not poison leaf_indirect()");
+                }
+                // Case 3: direct & indirect MAX_NESTING hit followed by shallow call in the SAME try_fold.
+                {
+                    let e_same = fn_return_expr(&sema.ast, "r_same_eval_direct");
+                    let mut oven = Oven::new(Budget::default());
+                    let mut b = ClientBridge { ast: &mut sema.ast };
+                    let v =
+                        oven.try_fold(&mut b, e_same).and_then(|v| scalar_int(&b.ast.consts, v));
+                    assert_eq!(v, Some(13), "same-eval direct MAX_NESTING must not poison leaf()");
+                }
+                {
+                    let e_same = fn_return_expr(&sema.ast, "r_same_eval_indirect");
+                    let mut oven = Oven::new(Budget::default());
+                    let mut b = ClientBridge { ast: &mut sema.ast };
+                    let v =
+                        oven.try_fold(&mut b, e_same).and_then(|v| scalar_int(&b.ast.consts, v));
+                    assert_eq!(
+                        v,
+                        Some(13),
+                        "same-eval indirect MAX_NESTING must not poison leaf_indirect()"
+                    );
+                }
+            });
+        })
+        .expect("spawn nesting test thread")
+        .join()
+        .expect("nesting test panicked");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn const_local_structured_bindings_and_holding_vars() {
+    let src = format!(
+        r"{STD_ICE_PRELUDE}
+using size_t = decltype(sizeof(0));
+namespace std {{
+template <class T> struct tuple_size;
+template <size_t I, class T> struct tuple_element;
+template <size_t I, class T> struct tuple_element<I, const T> {{
+    using type = const typename tuple_element<I, T>::type;
+}};
+}}
+
+struct P {{ int x, y; }};
+static constexpr P p1{{1, 10}};
+static constexpr P p2{{2, 20}};
+static P mp1{{1, 10}};
+static P mp2{{2, 20}};
+static constexpr int arr1[2] = {{1, 10}};
+static constexpr int arr2[2] = {{2, 20}};
+
+struct D {{
+    int v;
+    constexpr ~D() {{}}
+}};
+
+// Tuple-like with ref-returning get
+struct T {{ int x, y; }};
+namespace std {{
+template <> struct tuple_size<T> {{ static constexpr size_t value = 2; }};
+template <> struct tuple_size<const T> {{ static constexpr size_t value = 2; }};
+template <> struct tuple_element<0, T> {{ using type = int; }};
+template <> struct tuple_element<1, T> {{ using type = int; }};
+}}
+template <size_t I>
+constexpr const int& get(const T& t) {{
+    if constexpr (I == 0) return t.x;
+    else return t.y;
+}}
+static constexpr T t1{{1, 10}};
+static constexpr T t2{{2, 20}};
+
+// Tuple-like where get<> returns const int& and observes is_constant_evaluated()
+struct TR {{ int x, y; }};
+namespace std {{
+template <> struct tuple_size<TR> {{ static constexpr size_t value = 2; }};
+template <> struct tuple_size<const TR> {{ static constexpr size_t value = 2; }};
+template <> struct tuple_element<0, TR> {{ using type = const int&; }};
+template <> struct tuple_element<1, TR> {{ using type = const int&; }};
+}}
+static constexpr int k1 = 111;
+static constexpr int k2 = 222;
+template <size_t I>
+constexpr const int& get(const TR&) {{
+    return std::is_constant_evaluated() ? k1 : k2;
+}}
+static constexpr TR tr1{{1, 10}};
+
+// Tuple-like where get<> returns prvalue int and observes is_constant_evaluated()
+struct TV {{ int x, y; }};
+namespace std {{
+template <> struct tuple_size<TV> {{ static constexpr size_t value = 2; }};
+template <> struct tuple_size<const TV> {{ static constexpr size_t value = 2; }};
+template <> struct tuple_element<0, TV> {{ using type = int; }};
+template <> struct tuple_element<1, TV> {{ using type = int; }};
+}}
+template <size_t I>
+constexpr int get(const TV& t) {{
+    if constexpr (I == 0) return std::is_constant_evaluated() ? t.x + 100 : t.x;
+    else return std::is_constant_evaluated() ? t.y + 100 : t.y;
+}}
+static constexpr TV tv1{{1, 10}};
+
+constexpr int f_agg_ref() {{
+    const auto& [a, b] = std::is_constant_evaluated() ? p1 : p2;
+    return a;
+}}
+constexpr int f_agg_val() {{
+    const auto [a, b] = std::is_constant_evaluated() ? p1 : p2;
+    return a;
+}}
+constexpr int f_agg_mut_ref() {{
+    auto& [a, b] = std::is_constant_evaluated() ? mp1 : mp2;
+    return &a == &mp1.x ? 1 : 2;
+}}
+constexpr int f_arr_ref() {{
+    const auto& [a, b] = std::is_constant_evaluated() ? arr1 : arr2;
+    return a;
+}}
+constexpr int f_tup_ref() {{
+    const auto& [a, b] = std::is_constant_evaluated() ? t1 : t2;
+    return a;
+}}
+constexpr int f_tup_val() {{
+    const auto [a, b] = std::is_constant_evaluated() ? t1 : t2;
+    return a;
+}}
+constexpr int f_tup_comma_ref() {{
+    const auto& [a, b] = (D{{1}}, std::is_constant_evaluated() ? t1 : t2);
+    return a;
+}}
+constexpr int f_tup_get_ref_ce_ref() {{
+    const auto& [a, b] = tr1;
+    return a;
+}}
+constexpr int f_tup_get_ref_ce_val() {{
+    const auto [a, b] = tr1;
+    return a;
+}}
+constexpr int f_tup_get_prval_ce_ref() {{
+    const auto& [a, b] = tv1;
+    return a;
+}}
+constexpr int f_agg_ref_dyn(int which) {{
+    const auto& [a, b] = which ? p1 : (std::is_constant_evaluated() ? p1 : p2);
+    return a;
+}}
+
+int r_agg_ref() {{ return f_agg_ref(); }}
+int r_agg_val() {{ return f_agg_val(); }}
+int r_agg_mut_ref() {{ return f_agg_mut_ref(); }}
+int r_arr_ref() {{ return f_arr_ref(); }}
+int r_tup_ref() {{ return f_tup_ref(); }}
+int r_tup_val() {{ return f_tup_val(); }}
+int r_tup_comma_ref() {{ return f_tup_comma_ref(); }}
+int r_tup_get_ref_ce_ref() {{ return f_tup_get_ref_ce_ref(); }}
+int r_tup_get_ref_ce_val() {{ return f_tup_get_ref_ce_val(); }}
+int r_tup_get_prval_ce_ref() {{ return f_tup_get_prval_ce_ref(); }}
+int r_agg_ref_dyn() {{ return f_agg_ref_dyn(0); }}
+"
+    );
+    with_sema(&src, Std::Cxx23, |sema| {
+        let cases = [
+            ("r_agg_ref", 1, 1),
+            ("r_agg_val", 2, 1),
+            ("r_agg_mut_ref", 1, 1),
+            ("r_arr_ref", 1, 1),
+            ("r_tup_ref", 1, 1),
+            ("r_tup_val", 2, 1),
+            ("r_tup_comma_ref", 1, 1),
+            ("r_tup_get_ref_ce_ref", 111, 111),
+            ("r_tup_get_ref_ce_val", 111, 111),
+            ("r_tup_get_prval_ce_ref", 1, 101),
+            ("r_agg_ref_dyn", 2, 1),
+        ];
+        for (name, nm, mf) in cases {
+            let e = fn_return_expr(&sema.ast, name);
+            assert_modes_int(sema, e, Some(nm), Some(mf), name);
+        }
     });
 }

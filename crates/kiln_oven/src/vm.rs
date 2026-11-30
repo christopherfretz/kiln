@@ -117,6 +117,15 @@ pub(crate) struct RunState {
     pub impure: u64,
     /// Nested global initializations in progress.
     pub nesting: u32,
+    /// Number of times a nested variable initialization was declined at
+    /// `MAX_NESTING`, used to avoid caching a nesting-limited fallback.
+    pub nesting_hits: u64,
+    /// Charge `eval_var_init` work directly to the enclosing evaluation and
+    /// enforce its limits (active during `bi::CONST_LOCAL` outside sessions).
+    pub charge_var_init: bool,
+    /// Resource limit hit during a `charge_var_init` trial, propagated out of
+    /// `bi::CONST_LOCAL` as a fatal `Fault`.
+    pub var_limit: Option<FailKind>,
     /// The parameter object whose destructor an `EndParam` entered: the
     /// instruction executes again on its return and ends the object's
     /// lifetime without looking for its registration (0: none).
@@ -782,9 +791,46 @@ impl Oven {
                 return Ok(0);
             }
             let dst = fb + arg(1);
-            let cur = self.stack[self.stack.len() - 1].func;
-            let top = fb + self.funcs[cur as usize].nregs as usize + 1;
-            let p = self.resolve_global(b, t1, top as u32);
+            let g = t1 as usize;
+            let p = match self.globals[g].state {
+                GState::Resolved(p) => p,
+                GState::Bound(_) => {
+                    // The variable's own initializer is already running on the
+                    // stack: do not memoize or read an incomplete object.
+                    self.run.impure += 1;
+                    return Ok(0);
+                }
+                GState::Unresolved => {
+                    if self.run.nesting >= crate::value::MAX_NESTING {
+                        self.run.nesting_hits += 1;
+                        self.run.impure += 1;
+                        return Ok(0);
+                    }
+                    // The first execution pays the one-time trial cost and
+                    // caches the global's state; do not bake that one-time
+                    // cost into a memo entry for the enclosing call.
+                    self.run.impure += 1;
+                    let cur = self.stack[self.stack.len() - 1].func;
+                    let top = fb + self.funcs[cur as usize].nregs as usize + 1;
+                    let prev_charge = std::mem::replace(&mut self.run.charge_var_init, true);
+                    let prev_limit = self.run.var_limit.take();
+                    let p = self.resolve_global(b, t1, top as u32);
+                    let limit = self.run.var_limit.take();
+                    self.run.charge_var_init = prev_charge;
+                    if prev_limit.is_some() {
+                        self.run.var_limit = prev_limit;
+                    }
+                    if let Some(kind) = limit {
+                        return Err(match kind {
+                            FailKind::StepLimit => Fault::Steps(self.site(pc).loc),
+                            FailKind::DepthLimit => Fault::Depth,
+                            FailKind::MemoryLimit => Fault::Memory,
+                            _ => Fault::Invalid,
+                        });
+                    }
+                    p
+                }
+            };
             if p == 0 {
                 return Ok(0);
             }
@@ -799,7 +845,15 @@ impl Oven {
             };
             if aux >> 8 != 0
                 && let Some(target) = self.mem.alloc_any(Ptr::decode(v as u64))
-                && matches!(target.origin, Origin::Unknown(_))
+                && (matches!(target.origin, Origin::Unknown(_))
+                    || matches!(
+                        target.origin,
+                        Origin::Let(t)
+                            if b.ast()
+                                .decls
+                                .lifetime_extended(t)
+                                .is_some_and(|l| crate::compile::is_local_var(b.ast(), l.extending))
+                    ))
             {
                 return Ok(0);
             }
@@ -2416,6 +2470,11 @@ impl Oven {
                 pc += 7;
             }
             Op::Speculate => {
+                // Note: `speculate` / `trial` swallows `FailKind::NotConstant`
+                // without saving/restoring `const_context`, `plain`, or
+                // `nested_frame` (unreachable today: the `Op::IsConstEval` 4/8
+                // bracket only wraps re-run `constexpr` local initializers
+                // that sema has already checked constant).
                 let func = self.stack[self.stack.len() - 1].func;
                 match self.speculate(b, func, pc + 4, fb, arg!(1), aux & 1 != 0) {
                     // clang `EvaluateBuiltinConstantP` outside a

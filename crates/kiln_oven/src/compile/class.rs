@@ -404,7 +404,11 @@ impl Compiler<'_> {
     /// The `MaterializeTemporaryExpr`s whose temporaries initializer
     /// `init` of a local variable extends ([class.temporary]/6), with
     /// their types.
-    fn extended_temps(&mut self, init: ExprId, sd: StorageDuration) -> Vec<(ExprId, ExprId, bool)> {
+    pub(super) fn extended_temps(
+        &mut self,
+        init: ExprId,
+        sd: StorageDuration,
+    ) -> Vec<(ExprId, ExprId, bool)> {
         let ast = self.ast();
         let mut out = Vec::new();
         let mut work = vec![(init, false)];

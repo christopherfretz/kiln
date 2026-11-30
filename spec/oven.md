@@ -1140,21 +1140,26 @@ asks whether the evaluation is manifestly constant-evaluated.
     `nested_frame`, and the injection window), sets `const_context` true,
     and restores it on exit;
   - block-scope potentially-constant variables (`const` non-volatile
-    integral or enumeration type, or reference type; `[expr.const]/4`):
-    a recorded value is materialized like a `constexpr` local; otherwise,
-    when the initializer can observe `const_context` (calls, constructors,
-    default arguments/initializers, statement expressions, lambdas, or
-    dynamic-FP-environment operations), `Compiler::decl_const_local`
-    (`bi::CONST_LOCAL`) attempts standalone constant initialization in
-    non-manifest evaluations (`resolve_global`, manifest true) and uses
-    the constant-initialized value if it succeeds, falling back to
+    integral or enumeration type, or reference type including
+    structured-binding decompositions and tuple-like holding references;
+    `[expr.const]/4`): a recorded value is materialized like a `constexpr`
+    local; otherwise, when the initializer can observe `const_context`
+    (calls, constructors, default arguments/initializers, statement
+    expressions, lambdas, or dynamic-FP-environment operations) and does
+    not unconditionally bind a local temporary, `Compiler::decl_const_local`
+    (`bi::CONST_LOCAL`) reuses cached `globals[g].state` or runs standalone
+    constant initialization once on `Unresolved` (`resolve_global`,
+    manifest true, charging its work to the enclosing budget and leaving
+    `MAX_NESTING` or resource-limit failures uncached) and uses the
+    constant-initialized value if it succeeds, falling back to
     ambient-mode initialization when the evaluation is already manifest
     or the initializer is not constant (e.g. reads a parameter or binds a
     non-static object). Plain initializers that cannot observe
     `const_context` emit no extra instructions.
   Tests: `crates/kiln_driver/tests/oven_eval_mode.rs`,
   `tests/conformance/meta.const.eval/eval-mode-shapes-run.cpp`,
-  `tests/conformance/meta.const.eval/eval-mode-structured-binding-run.cpp`.
+  `tests/conformance/meta.const.eval/eval-mode-structured-binding-run.cpp`,
+  `tests/conformance/meta.const.eval/eval-mode-decomp-const-local-run.cpp`.
 - **Memoization:** a function whose body uses `IsConstEval` for the
   builtin is never memoized (the warning is a side effect); every memo
   key carries the context (bit 31 of the function word), so a call cached

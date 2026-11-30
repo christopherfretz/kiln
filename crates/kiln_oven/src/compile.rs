@@ -3874,14 +3874,17 @@ impl Compiler<'_> {
         }
         // A block-scope variable potentially usable in constant expressions
         // ([expr.const]/4: `const` non-volatile integral/enumeration or
-        // reference): materialize a recorded value if present, and when its
-        // initializer can observe `const_context`, try standalone constant
-        // initialization in non-manifest evaluations (WP-3795).
+        // reference, including structured-binding decompositions and
+        // tuple-like holding references): materialize a recorded value if
+        // present, and when its initializer can observe `const_context`, try
+        // standalone constant initialization in non-manifest evaluations
+        // (WP-3795). Holding variables whose object is a lifetime-extended
+        // temporary (CWG 3135) and held decompositions with an unconditional
+        // automatic extended temporary cannot constant-bind to a static
+        // object and stay on the ambient path.
         if let Some(init) = v.init
             && let Some(q) = n.ty()
             && !n.has(kiln_ast::decl::DeclFlags::INVALID)
-            && !ast.decls.is_decomposition(d)
-            && !ast.decls.is_holding_var(d)
             && is_const_usable_type(ast, q)
         {
             if let Some(how) = self.recorded_local(d)
@@ -3889,7 +3892,13 @@ impl Compiler<'_> {
             {
                 return;
             }
-            if may_observe_const_context(self.b.ast(), init) {
+            let binds_local_temp = crate::value::holding_object_temp(self.b.ast(), d).is_some()
+                || (self.held.is_some()
+                    && self
+                        .extended_temps(init, StorageDuration::Automatic)
+                        .iter()
+                        .any(|&(_, _, arm)| !arm));
+            if !binds_local_temp && may_observe_const_context(self.b.ast(), init) {
                 return self.decl_const_local(d, q, init);
             }
         }
