@@ -387,10 +387,21 @@ impl<'a> Reach<'a> {
             if let Some(e) = ast.file_scope_asm_string(d) {
                 self.mark_expr(e);
             }
-            if n.kind() == crate::decl::DeclKind::Friend
-                && let FriendTarget::Type { ty, .. } = ast.decls.friend_target(d)
-            {
-                self.mark_qual(ty);
+            if n.kind() == crate::decl::DeclKind::Friend {
+                if let FriendTarget::Type { ty, .. } = ast.decls.friend_target(d) {
+                    self.mark_qual(ty);
+                }
+                if let Some(row) = ast.decls.friend_form_row(d) {
+                    if let Some(q) = row.qualifier {
+                        self.mark_nns(q);
+                    }
+                    if let Some(args) = row.args {
+                        self.mark_args(args);
+                    }
+                    if let Some(req) = row.requires {
+                        self.mark_expr(req);
+                    }
+                }
             }
             if ast.decls.record(d).is_some() {
                 let first = ast.first(d);
@@ -420,6 +431,16 @@ impl<'a> Reach<'a> {
             }
             if let Some(args) = ast.templates.args_as_written(d) {
                 self.mark_args(args);
+            }
+            if let Some(extra) = ast.templates.spec_written_args_extra(d) {
+                for &(_, args) in extra {
+                    self.mark_args(args);
+                }
+            }
+            for (_, nns) in ast.explicit_inst_qualifiers(d) {
+                if let Some(q) = nns {
+                    self.mark_nns(q);
+                }
             }
             for (_, ty) in ast.explicit_inst_written_types(d) {
                 self.mark_qual(ty);

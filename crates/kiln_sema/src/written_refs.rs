@@ -859,6 +859,14 @@ impl Sema<'_, '_> {
         found: Option<DeclId>,
         naming: Option<DeclId>,
     ) {
+        if let Some(cap) = self.nttp_resolve.capture.last_mut()
+            && self.inst.stack.len() == cap.inst_depth
+            && self.ast.written_refs.has_pending()
+            && self.ast.written_refs.pending_for(x).is_some()
+        {
+            cap.refs.push((x, d, found, naming));
+            return;
+        }
         if self.ast.written_refs.has_pending()
             && self.inst.stack.is_empty()
             && let Some(id) = self.ast.written_refs.resolve(x, d, found)
@@ -866,6 +874,22 @@ impl Sema<'_, '_> {
             self.fill_written_provenance(id);
         } else if self.ast.written_refs.has_spec_pending() {
             self.resolve_written_spec(x, Some(d), found, naming);
+        }
+    }
+
+    /// Resolves a pending written-ref entry for `x` directly (used when
+    /// committing a non-dependent default template argument's overload
+    /// resolution even inside an outer instantiation frame, WP-3826).
+    pub(crate) fn resolve_pending_written_ref(
+        &mut self,
+        x: ExprId,
+        d: DeclId,
+        found: Option<DeclId>,
+    ) {
+        if self.ast.written_refs.has_pending()
+            && let Some(id) = self.ast.written_refs.resolve(x, d, found)
+        {
+            self.fill_written_provenance(id);
         }
     }
 

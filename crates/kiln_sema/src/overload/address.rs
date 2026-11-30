@@ -457,25 +457,34 @@ impl Sema<'_, '_> {
     /// `ResolveAddressOfOverloadedFunction` from `TryImplicitConversion`).
     pub(crate) fn address_match(&mut self, e: ExprId, target: QualType) -> Option<DeclId> {
         if let Some((x, _)) = self.implicit_member_operand(e) {
-            return match self.implicit_member_candidates(x, target).as_slice() {
+            let r = match self.implicit_member_candidates(x, target).as_slice() {
                 [(d, _)] => Some(*d),
                 _ => None,
             };
+            let explicit = self.ast.templates.expr_targs.get(x).copied();
+            self.discard_explicit_nttp_resolutions(explicit);
+            return r;
         }
         if let Some(x) = self.member_overload(e) {
-            return match self.member_address_candidates(x, target)[..] {
+            let r = match self.member_address_candidates(x, target)[..] {
                 [(d, _)] => Some(d),
                 _ => None,
             };
+            let explicit = self.ovl.members.get(&x).and_then(|m| m.targs);
+            self.discard_explicit_nttp_resolutions(explicit);
+            return r;
         }
         let (ule, _) = self.overload_operand(e)?;
         let direct = self.address_candidates(ule, target);
         let templates = self.address_template_candidates(ule, target);
         let loc = self.ast.exprs.get(ule).loc();
-        match self.prefer_non_templates(direct, templates, loc).as_slice() {
+        let r = match self.prefer_non_templates(direct, templates, loc).as_slice() {
             [(d, _)] => Some(*d),
             _ => None,
-        }
+        };
+        let explicit = self.ast.templates.expr_targs.get(ule).copied();
+        self.discard_explicit_nttp_resolutions(explicit);
+        r
     }
 
     /// The one specialization the function template-id `ule` names
@@ -484,7 +493,10 @@ impl Sema<'_, '_> {
     /// template argument explicit or defaulted (clang's
     /// `ResolveSingleFunctionTemplateSpecialization`).
     pub(crate) fn single_template_spec(&mut self, ule: ExprId) -> Option<(DeclId, DeclId)> {
-        self.single_template_spec_counted(ule).0
+        let r = self.single_template_spec_counted(ule).0;
+        let explicit = self.ast.templates.expr_targs.get(ule).copied();
+        self.discard_explicit_nttp_resolutions(explicit);
+        r
     }
 
     /// [`Self::single_template_spec`], with whether any of the set's
@@ -687,6 +699,8 @@ impl Sema<'_, '_> {
         let keys = self.lambda_mangle.end_probe_keys(outer);
         let keys = self.signature_keys(e, keys);
         let Some((d, f)) = found else {
+            let explicit = self.ast.templates.expr_targs.get(e).copied();
+            self.discard_explicit_nttp_resolutions(explicit);
             if !any {
                 for k in &keys {
                     let n = self.lambda_mangle.number_of(k);
@@ -782,6 +796,7 @@ impl Sema<'_, '_> {
                     }
                     let _ = s.deduce_funcaddr(d, Some(explicit), fnty, loc);
                 }
+                s.discard_explicit_nttp_resolutions(Some(explicit));
             });
         };
         if mismatched {
@@ -936,6 +951,8 @@ impl Sema<'_, '_> {
                 self.note_function_name_use(d, r, at, nns.is_none());
                 return Some(self.rebuild_over(e, x, r));
             }
+            let explicit = self.ast.templates.expr_targs.get(x).copied();
+            self.discard_explicit_nttp_resolutions(explicit);
             if !complain {
                 return None;
             }
@@ -988,6 +1005,8 @@ impl Sema<'_, '_> {
                 }
                 return Some(self.rebuild_over(e, ule, r));
             }
+            let explicit = self.ast.templates.expr_targs.get(ule).copied();
+            self.discard_explicit_nttp_resolutions(explicit);
             if !complain {
                 return None;
             }
@@ -1084,6 +1103,7 @@ impl Sema<'_, '_> {
                     Err(_) => {}
                 }
             }
+            self.discard_explicit_nttp_resolutions(explicit);
         }
         let mut notes: Vec<Diag> = Vec::with_capacity(cands.len());
         for &(d, _) in cands {
@@ -1252,6 +1272,8 @@ impl Sema<'_, '_> {
             self.keep_template_id_end(x, r);
             return Some(self.rebuild_parens(e, r));
         }
+        let explicit = self.ovl.members.get(&x).and_then(|m| m.targs);
+        self.discard_explicit_nttp_resolutions(explicit);
         if !complain {
             return None;
         }

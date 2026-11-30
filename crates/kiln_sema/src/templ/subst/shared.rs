@@ -73,8 +73,24 @@ impl Sema<'_, '_> {
         let Some(l) = self.ast.exprs.decl_ref_extra(x).and_then(|r| r.template_args) else {
             return;
         };
-        for &a in self.ast.types.args(l) {
+        let args = self.ast.types.args(l).to_vec();
+        for a in args {
             if let kiln_ast::types::ArgView::Expr { expr, .. } = a.view() {
+                // `&fn` as a non-type template argument points to the `&`
+                // (matching `note_template_arg_use(f, self.eloc(e))`).
+                if self.ast.exprs.get(expr).kind() == ExprKind::UnaryOperator
+                    && self.ast.exprs.unary_op(expr) == kiln_ast::expr::UnaryOp::AddrOf
+                {
+                    let inner = self.ast.exprs.operand(expr);
+                    let ik = self.ast.exprs.get(inner).kind();
+                    if matches!(ik, ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
+                        if ik == ExprKind::DeclRefExpr {
+                            self.recheck_shared_ref(inner);
+                        }
+                        self.reference_shared_name(inner, ik, self.eloc(expr), stack);
+                        continue;
+                    }
+                }
                 stack.push(expr);
             }
         }

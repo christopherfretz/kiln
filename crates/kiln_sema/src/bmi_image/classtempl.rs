@@ -913,6 +913,7 @@ impl Sema<'_, '_> {
             h.name = DeclName::EMPTY;
             return self.builder().record(h, tag, None);
         };
+        self.discard_resolved_nttp_exprs(&args);
         if let Some((k, _)) = self.ast.spec_info(spec) {
             self.ast.templates.update_spec(k, |s| {
                 s.kind = SpecKind::ExplicitSpecialization;
@@ -971,6 +972,7 @@ impl Sema<'_, '_> {
         let locs = vec![h.loc; args.len()];
         let spec =
             self.find_or_create_var_spec(tmpl, &args, &locs, h.loc, ty, vspec, false).ok()?;
+        self.discard_resolved_nttp_exprs(&args);
         self.image_set_written(img, tys, ids, c, al, spec);
         if let Some((k, _)) = self.ast.spec_info(spec) {
             self.ast.templates.update_spec(k, |s| {

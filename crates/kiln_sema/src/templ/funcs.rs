@@ -940,6 +940,7 @@ impl Sema<'_, '_> {
                 e = e.with_note(n);
             }
             self.emit(e);
+            self.discard_explicit_nttp_resolutions(explicit);
             return None;
         }
         if matches.len() > 1 {
@@ -964,7 +965,9 @@ impl Sema<'_, '_> {
                 })
             });
             if let Some(i) = best {
-                return Some(matches.swap_remove(i));
+                let m = matches.swap_remove(i);
+                self.commit_explicit_nttp_resolutions(explicit, m.spec);
+                return Some(m);
             }
             if inst {
                 // [temp.explicit]/4, [temp.func.order]: clang's
@@ -984,6 +987,7 @@ impl Sema<'_, '_> {
                     e = e.with_note(note);
                 }
                 self.emit(e);
+                self.discard_explicit_nttp_resolutions(explicit);
                 return None;
             }
             // clang lists the candidates last-declared first, except
@@ -1004,9 +1008,12 @@ impl Sema<'_, '_> {
                 e = e.with_note(note);
             }
             self.emit(e);
+            self.discard_explicit_nttp_resolutions(explicit);
             return None;
         }
-        matches.pop()
+        let m = matches.pop()?;
+        self.commit_explicit_nttp_resolutions(explicit, m.spec);
+        Some(m)
     }
 
     /// The exception specification of specialization `s`, instantiated if
@@ -1231,7 +1238,7 @@ impl Sema<'_, '_> {
     /// first insertion (spec/ast.md §8.3, WP-3766).
     fn record_fn_inst_written_args(&mut self, spec: DeclId, d: &Declarator, loc: Loc) {
         let Some(sid) = &d.spec_id else { return };
-        let w = self.ast.types.arg_list(&sid.args);
+        let w = self.resolved_written_arg_list(&sid.args);
         let first = self.ast.first(spec);
         if !self.ast.templates.has_spec_written_args_extra(first) {
             let mut prior: Vec<(Loc, ArgListId)> = self
@@ -1655,7 +1662,7 @@ impl Sema<'_, '_> {
         // template stays an expression), beside the converted ones of
         // its `SpecInfo` (spec/ast.md §8.3, WP-3142).
         if let Some(sid) = &d.spec_id {
-            let w = self.ast.types.arg_list(&sid.args);
+            let w = self.resolved_written_arg_list(&sid.args);
             self.ast.templates.set_args_as_written(f, w, false);
             let first = self.ast.first(f);
             if self.ast.templates.has_spec_written_args_extra(first) {
