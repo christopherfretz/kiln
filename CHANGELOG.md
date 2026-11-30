@@ -1692,6 +1692,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Dependent `co_await` and `co_yield` expressions with non-overloadable
+  operands (`int`, `T*`, braced-init-list) now record their definition-context
+  unqualified lookup set for `operator co_await` in `templates.oper_lookups`
+  (`Sema::note_dependent_oper`, `[temp.dep.candidate]/1`, `spec/sema.md`,
+  WP-3805, found in review). Previously, `note_dependent_oper` returned early
+  when no written operand could instantiate to a class or enumeration type,
+  leaving `ord = None` at instantiation so `operator_coawait_with_ord` fell
+  back to point-of-instantiation lookup on the class awaitable returned by
+  `await_transform` or `yield_value` and silently selected a late global
+  `operator co_await`. Instantiation now uses only the definition-context set
+  plus ADL and diagnoses late non-ADL `operator co_await` declarations via
+  `two_phase_operator` identically to `clang++-19`/`clang++-22`. Also unified
+  `Sema::note_written_coawait` onto `note_written_oper_found` so dependent
+  `co_await` entries record template-definition `using namespace` directives
+  via `note_pattern_udir` (`SpecRef::udir`) and agree with
+  `dependent_oper_candidates` in both directions. No PCH (`FORMAT_VERSION` 205)
+  or BMI (`IMAGE_VERSION` 113) format version change.
 - Per-specialization (`SpecRef`) operator rows in the written-reference table
   (`spec/ast.md` §18.13.7, WP-3789) now compute their ADL associated set
   (`adl_ns`, `adl_cls`, `adl_enum`) and `how` provenance on the unconverted

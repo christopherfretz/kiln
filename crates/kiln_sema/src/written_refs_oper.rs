@@ -299,7 +299,7 @@ impl Sema<'_, '_> {
                     return;
                 };
                 self.ast.written_refs.note_pattern_node(PatternNode::Oper(x, 0), id);
-                self.note_written_coawait_found(id);
+                self.note_written_oper_found(id, x);
             }
             ExprKind::CoawaitExpr => {
                 if let Some(c) = self.written_coawait_call(x) {
@@ -324,25 +324,6 @@ impl Sema<'_, '_> {
             }
             _ => {}
         }
-    }
-
-    /// The found set of the dependent `co_await` entry `id`: the
-    /// non-member `operator co_await` functions unqualified lookup finds
-    /// at the definition ([over.match.oper]/3.2), flag `ADL`.
-    fn note_written_coawait_found(&mut self, id: WrittenRefId) {
-        let found = self.lookup_operator_name(DeclName::operator(OO::Coawait));
-        let mut elems: Vec<FoundDecl> = Vec::new();
-        for (&d, &f) in found.decls.iter().zip(found.found.iter()) {
-            let target = self.ast.strip_shadow(d);
-            let decl = self.ast.first(target);
-            if elems.iter().any(|e| e.decl == decl) {
-                continue;
-            }
-            let found = if f != d && f != target { f } else { decl };
-            elems.push(FoundDecl { decl, found });
-        }
-        let s = self.ast.written_refs.intern_found(&elems, RefLookup::Unqualified, FOUND_ADL);
-        self.ast.written_refs.set_found(id, s);
     }
 
     /// The `operator co_await` call of the resolved await-expression `x`

@@ -13780,10 +13780,25 @@ never sees a half-built coroutine.
 
 **Templates.** In a template pattern Sema checks only the context; it
 keeps `DependentCoawaitExpr` (operand only), a one-operand
-`CoyieldExpr` and a `CoreturnStmt` without promise call. Instantiation
-rebuilds each through `build_coawait`/`build_coyield`/`build_coreturn`,
+`CoyieldExpr` and a `CoreturnStmt` without promise call. Both
+`DependentCoawaitExpr` and dependent `CoyieldExpr` record the
+definition-context unqualified lookup set for `operator co_await` in
+`templates.oper_lookups` (`note_dependent_oper`, [temp.dep.candidate]/1,
+WP-3805) regardless of whether the written operand has an overloadable
+type (`int`, `T*`, braced-init-list), because `await_transform` or
+`yield_value` can produce a class awaitable at instantiation; a late
+non-ADL `operator co_await` declared after the template is rejected via
+`two_phase_operator` rather than found by point-of-instantiation lookup
+(matching clang 19/22; the implicit `initial_suspend`/`final_suspend`
+awaits are built at instantiation without a pattern expression, also as
+clang). Instantiation rebuilds each through
+`build_coawait_with_ord`/`build_coyield_with_ord`/`build_coreturn`,
 which builds the coroutine as above in the instantiated function.
-Coroutine lambdas follow the same rules (spec/sema-lambda.md).
+Coroutine lambdas follow the same rules (spec/sema-lambda.md). Tests:
+`tests/conformance/expr.await/dependent-coawait-two-phase.cpp`,
+`tests/conformance/expr.await/dependent-coawait-nonoverloadable-two-phase.cpp`,
+`tests/conformance/expr.await/dependent-coawait-nonoverloadable-ok.cpp`,
+`tests/conformance/written_refs/operators-coawait-udir.cpp`.
 
 ### 7.14 Uninitialized locals (`uninit.rs`, WP-862)
 
