@@ -1799,6 +1799,33 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   path is unchanged (`cargo xtask pgo-profile`, README.md "For
   packagers").
 
+### Fixed (WP-3826)
+
+- Non-type template arguments naming an overload set, function template, member
+  pointer (`&C::m`), cast (`static_cast<int(*)(int)>(&g<int>)`), or class-NTTP
+  initializer (`Box{&C::m}`, `{&C::m}`, nested braces) in explicit
+  instantiations (function, class, variable, member), `extern template`,
+  explicit specializations, friend specializations, ordinary template-ids, and
+  partial specializations now attach the resolved `DeclRefExpr` / rebuilt
+  `UnaryOperator` / semantic `InitListExpr` in their written argument lists and
+  patch their `written_refs` row to the chosen declaration (`spec/ast.md` §5.11,
+  §8.3, requested by a tooling client). Instantiated non-dependent default
+  template arguments on non-dependent pattern parameters patch their
+  `written_refs` row while keeping `UnresolvedLookupExpr` in
+  `TemplateTables::defaults` (matching clang); dependent pattern parameters
+  (including member templates of class templates) stay `(dependent)`.
+  Speculative `ExplicitArgSubstitution` captures pending resolutions in
+  transient `Sema::nttp_resolve` (PCH `FORMAT_VERSION` 210; BMI `IMAGE_VERSION`
+  116 unchanged), cleared at rest and committed only for the winning candidate;
+  `Ast::unreachable_exprs` (`reach.rs`) now also walks `spec_written_args_extra`,
+  `explicit_inst_qualifiers`, and `FriendForm` rows.
+- Dependent alias template-ids in `decltype(...)` with a non-dependent
+  overload-set NTTP argument (`decltype(B<f, T>::value)`) now mangle the
+  resolved target (`L_Z1fiE`) matching clang's Itanium ABI
+  (`tests/mangle/nttp_overload_arg.cpp`), and resolved `&f` arguments in
+  `DeclRefExtra::template_args` odr-mark per instantiation
+  (`templ/subst/shared.rs`, matching clang's `TransformDeclRefExpr`).
+
 ### Fixed (WP-3825)
 
 - Namespace-qualified friend functions and function templates whose lookup finds matching declarations in sibling inline namespaces (distinct target scopes per `[dcl.meaning.general]/2`) are now diagnosed as ambiguous with a note on each candidate (`reference to '...' is ambiguous`, standard-over-clang; `spec/sema.md`, found in review, and requested by a tooling client).

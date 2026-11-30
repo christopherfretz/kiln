@@ -899,7 +899,10 @@ fn is_standalone_written_refs_tu(src: &str) -> bool {
 /// stay at or below the recorded baseline.
 #[test]
 fn regression_gate_written_refs_corpus_orphans() {
-    const MAX_EXTENT_ORPHANS: usize = 52;
+    // Baseline excludes Category-1 synthetic `template_param_arg` nodes
+    // (synthesized at a NonTypeTemplateParm's own declaration location for
+    // partial-spec/injected-class-name checks; never written as expressions).
+    const MAX_EXTENT_ORPHANS: usize = 49;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs");
     let files = cpp_files(&root);
     let mut standalone = 0usize;
@@ -936,9 +939,12 @@ fn regression_gate_written_refs_corpus_orphans() {
         for raw in 1..=p.ast.exprs.len() as u32 {
             let e = ExprId::new(raw);
             let Some(ext) = extents.get(e) else { continue };
+            if is_nttp_param_arg(&p.ast, e) {
+                continue;
+            }
             if !reached.contains(&e) && !reached_extents.contains(&ext) {
                 extent_orphans += 1;
-                if !unreachable_set.contains(&e) && !is_nttp_param_arg(&p.ast, e) {
+                if !unreachable_set.contains(&e) {
                     let k = p.ast.exprs.get(e).kind();
                     let lc = p.sm.line_col(p.ast.exprs.get(e).loc()).map(|l| (l.line, l.col));
                     live_missed.push(format!("{rel}:{lc:?} {k:?}"));

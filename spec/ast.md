@@ -1729,9 +1729,17 @@ in a function template's pattern and instance),
 `group1_dependent_friend_spec_late_noexcept_and_contract`,
 `completeness_check_all_groups_zero_orphans` [identity-based `ExprId` check],
 `regression_gate_written_refs_corpus_orphans`, `sweep_conformance_orphans`);
+`crates/kiln_parse/tests/explicit_inst_nttp_overload.rs`
+(`explicit_instantiation_nttp_overload_sets_record_referent_and_have_zero_orphans`,
+`partial_spec_and_default_nttp_overload_sets_record_referent_and_have_zero_orphans`,
+`member_template_dependent_param_default_stays_dependent`);
 `crates/kiln_parse/tests/written_args_image.rs`
 (`wp3784_written_expr_slots_survive_module_image_and_pch`);
+`crates/kiln_driver/tests/explicit_inst_nttp_carry.rs`
+(`explicit_inst_nttp_overload_survives_pch_snapshot`,
+`explicit_inst_nttp_overload_survives_module_import`);
 `tests/conformance/written_refs/written-expr-owners.cpp`;
+`tests/conformance/written_refs/explicit-inst-nttp-overload.cpp`;
 `tests/conformance/temp.friend/dependent-friend-spec-late-noexcept.cpp`;
 `tests/conformance/dcl.contract.func/dependent-friend-spec-contract.cpp`;
 `tests/conformance/ext.vector/same-type-elision-written-expr.cpp`.
@@ -1973,13 +1981,49 @@ an entry with an empty `ArgListId`):
   `(name_loc, args)`; a subsequent explicit specialization writing `<...>`
   appends to that overflow row. Deduced explicit specializations and deduced
   explicit instantiations (no `<...>`) store nothing.
-- *Persistence:* carried by PCH snapshots (`FORMAT_VERSION` 204) and C++20
-  module declaration images (`IMAGE_VERSION` 113: `spec_written_args`
-  section for carried declarations and `ExplInst::written_args` for
-  explicit class template instantiations).
+- *Resolved NTTP overload sets in written arguments (WP-3826):* when a
+  non-type template argument names an overload set, function template, member
+  pointer (`&C::m`), cast (`static_cast<...>(&g<int>)`), or class-NTTP
+  braced initializer (`Box{&C::m}`, `{&C::m}`), overload resolution
+  (`[over.over]`) replaces the unresolved `UnresolvedLookupExpr` (or its
+  enclosing `&` / braced-init-list) with the resolved `DeclRefExpr` / rebuilt
+  `UnaryOperator` / semantic `InitListExpr` naming the chosen declaration,
+  and patches the `written_refs` entry at the name's written location to the
+  chosen declaration (matching how `static_cast` and `Box{...}` already
+  record resolved references). The resolved expression is attached in the
+  written argument list (`spec_written_args`, `args_as_written`,
+  non-dependent `TypeView::TemplateSpecialization`, `DeclRefExtra::template_args`,
+  `MemberExpr::template_args`, `FriendForm::args`),
+  walked by both `Ast::decl_written_exprs` and `Ast::unreachable_exprs`
+  (`reach.rs`); dependent template-ids keep their written arguments as
+  written. Default template arguments in `TemplateTables::defaults` stay
+  as their written `UnresolvedLookupExpr` (matching clang and keeping AST dumps
+  and PCH/BMI images independent of use order), while their `written_refs` row
+  is patched on instantiation when both the default expression and its pattern
+  template parameter are non-dependent (and either the template itself is not
+  instantiated or the resolved referent is not an instantiated member). During
+  speculative function template deduction (`ExplicitArgSubstitution`) and
+  default-argument checking, pending `written_refs` resolutions and
+  written-expression replacements are captured in transient `Sema::nttp_resolve`
+  frames scoped to each frame's own argument expressions (empty at rest across
+  all three scratch tables) and committed only for the winning specialization so
+  losing overload candidates never clobber the table and nested template-ids
+  consume their own entries directly.
+- *Persistence:* carried by PCH snapshots (`FORMAT_VERSION` 204 for
+  `spec_written_args`; `FORMAT_VERSION` 210 adds transient `Sema::nttp_resolve`
+  to `Sema::SNAPSHOT_FIELDS`) and C++20 module declaration images
+  (`IMAGE_VERSION` 113: `spec_written_args` section for carried declarations
+  and `ExplInst::written_args` for explicit class template instantiations;
+  `IMAGE_VERSION` 116 unchanged, with non-integral `ArgView::Value` template
+  arguments falling back to kind-2 module replay, which preserves resolved
+  written arguments and `written_refs`).
 
 Tests: `crates/kiln_parse/tests/spec_written_args.rs`,
+`crates/kiln_parse/tests/explicit_inst_nttp_overload.rs`,
 `crates/kiln_driver/tests/spec_written_args_carry.rs`,
+`crates/kiln_driver/tests/explicit_inst_nttp_carry.rs`,
+`tests/conformance/written_refs/explicit-inst-nttp-overload.cpp`,
+`tests/conformance/written_refs/explicit-inst-nttp-template-vs-nontemplate.cpp`,
 `bmi_image::written::tests::spec_written_args_round_trip`.
 
 A class-scope explicit specialization of a member function template in a

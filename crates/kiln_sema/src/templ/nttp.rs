@@ -256,10 +256,12 @@ impl Sema<'_, '_> {
         let canon = self.ast.types.canonical(pty);
         let canon = crate::conv::strip_cv(self, canon);
         let cty = self.ast.types.qualify(canon, Quals::CONST);
+        let was_overload = self.ast.exprs.get(e).ty() == QualType::OVERLOAD;
         let c = self.perform_init(cty, Initializer::Expr(e), at, false);
         if self.is_err_expr(c) || self.has_errors_in(c) {
             return Err(());
         }
+        let init_c = c;
         // An odr-use of a by-copy capture here reads the captured
         // variable, as in a scalar argument (`templ/args.rs`, WP-1622):
         // `I<v[K]>` with `operator[]` returning a reference into a
@@ -273,6 +275,29 @@ impl Sema<'_, '_> {
             // subobject of the value.
             Ok(v) if self.invalid_template_arg_base(v, false, at) => Err(()),
             Ok(v) => {
+                if was_overload {
+                    let mut rw = init_c;
+                    for _ in 0..MAX_DEPTH {
+                        match self.ast.exprs.get(rw).kind() {
+                            ExprKind::ImplicitCastExpr
+                            | ExprKind::ExprWithCleanups
+                            | ExprKind::MaterializeTemporaryExpr
+                            | ExprKind::ConstantExpr => {
+                                rw = self.ast.exprs.operand(rw);
+                            }
+                            ExprKind::CXXConstructExpr => {
+                                let args = self.ast.exprs.children(rw, &self.ast.lists);
+                                if args.len() == 1 {
+                                    rw = args[0];
+                                } else {
+                                    break;
+                                }
+                            }
+                            _ => break,
+                        }
+                    }
+                    self.note_resolved_nttp_expr(e, rw);
+                }
                 let rej = self.last_eval_rejected();
                 self.note_expr_eval_rejected(e, rej);
                 self.builder().template_param_object(cty, v);
@@ -480,7 +505,12 @@ impl Sema<'_, '_> {
         match r {
             Ok(v) if self.invalid_template_arg_base(v, true, at) => Err(()),
             Ok(v) if self.pre_cxx20_address_arg(v, e, pty, ploc) => Err(()),
-            Ok(v) => Ok(TemplateArg::value(canon, v)),
+            Ok(v) => {
+                if ety == QualType::OVERLOAD {
+                    self.note_resolved_nttp_expr(e, inner);
+                }
+                Ok(TemplateArg::value(canon, v))
+            }
             Err(f) => {
                 let d = self.diag(DiagId::sema_expr_not_cce, at).arg("non-type template argument");
                 let d = Self::with_failure_notes(d, f);

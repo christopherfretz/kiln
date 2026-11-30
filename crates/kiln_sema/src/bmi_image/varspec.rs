@@ -300,7 +300,9 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Option<DeclId> {
         let locs = vec![loc; written.len()];
-        self.get_var_spec(tmpl, written, &locs, loc).ok()
+        let r = self.get_var_spec(tmpl, written, &locs, loc).ok();
+        self.discard_resolved_nttp_exprs(written);
+        r
     }
 
     /// Member `m` of member reference record `i`: an explicit

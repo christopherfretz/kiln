@@ -1003,6 +1003,9 @@ pub struct Sema<'a, 'sm> {
     /// The open key scopes of the written-reference table's substitution
     /// keys (spec/ast.md §18.14.3); empty with the keys off.
     pub(crate) key_scopes: written_keys::KeyScopes,
+    /// Transient capture/rewrite scratch for NTTP overload-set resolution
+    /// (WP-3826).
+    pub(crate) nttp_resolve: templ::NttpResolveScratch,
     /// Overload resolution's pooled candidate sets and counters
     /// (spec/sema-overload.md §1.4).
     pub(crate) ovl: overload::OverloadScratch,
@@ -1810,6 +1813,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             spare_oven: None,
             eval_replay: None,
             key_scopes: written_keys::KeyScopes::default(),
+            nttp_resolve: templ::NttpResolveScratch::default(),
             ovl: overload::OverloadScratch::default(),
             trailing_notes: std::cell::RefCell::new(Vec::new()),
             omitted_inits: Vec::new(),

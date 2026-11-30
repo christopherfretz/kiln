@@ -1430,6 +1430,7 @@ impl Sema<'_, '_> {
         // compared (clang's delayed equivalence check is a follow-up).
         let fix_at = crate::except::missing_exc_spec_fixit_loc(d);
         if d.late_noexcept.is_none() && !self.check_spec_exc_spec(m.spec, ty, loc, fix_at) {
+            self.discard_resolved_nttp_exprs(&sid.args);
             return None;
         }
         if !self.ast.decls.get(m.spec).has(kiln_ast::decl::DeclFlags::INVALID) {
@@ -1487,6 +1488,7 @@ impl Sema<'_, '_> {
     ) -> Option<DeclId> {
         let explicit = Some(self.ast.types.arg_list(args));
         let m = self.match_function_spec_in(templates, explicit, name, ty, false, loc)?;
+        self.discard_resolved_nttp_exprs(args);
         let late_exc = self.friend_late_exc.contains(&pattern);
         if !late_exc && !self.check_spec_exc_spec(m.spec, ty, loc, None) {
             return None;

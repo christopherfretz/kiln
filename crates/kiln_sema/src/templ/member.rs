@@ -250,7 +250,10 @@ impl Substituter<'_, '_, '_> {
         }
         let written: Vec<kiln_ast::types::TemplateArg> = types.args(args).to_vec();
         match self.sema.check_template_args(tmpl, &written, &[], loc) {
-            Ok(conv) => Ok(conv.sugared),
+            Ok(conv) => {
+                self.sema.discard_resolved_nttp_exprs(&written);
+                Ok(conv.sugared)
+            }
             Err(()) => Err(SubstFail),
         }
     }

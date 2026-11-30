@@ -209,7 +209,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `HeadBuild::refs` for friend class template head written-reference ranges.
 /// version 209 (WP-3803) three ICE contextual-conversion diagnostic IDs
 /// (`sema_ice_{incomplete_type,explicit_conversion,ambiguous_conversion}`).
-pub(crate) const FORMAT_VERSION: u32 = 209;
+/// version 210 (WP-3826) `Sema::nttp_resolve` transient NTTP overload-resolution
+/// scratch field in `Sema::SNAPSHOT_FIELDS`.
+pub(crate) const FORMAT_VERSION: u32 = 210;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

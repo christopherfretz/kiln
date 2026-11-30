@@ -965,18 +965,22 @@ impl Sema<'_, '_> {
         {
             return Some((None, Ok(())));
         }
-        let (a, st) =
-            self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, at, |s| match a.view() {
-                ArgView::Pack(l) => {
-                    let xs = s.ast.types.args(l).to_vec();
-                    let mut out = Vec::with_capacity(xs.len());
-                    for x in xs {
-                        out.push(s.check_template_arg(c, depth, p, x, at, prior).ok()?);
-                    }
-                    Some(TemplateArg::pack(s.ast.types.arg_list(&out)))
+        let (a, st) = self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, at, |s| {
+            if let ArgView::Pack(l) = a.view() {
+                let xs = s.ast.types.args(l).to_vec();
+                let mut out = Vec::with_capacity(xs.len());
+                for x in xs {
+                    let res = s.check_template_arg(c, depth, p, x, at, prior).ok();
+                    s.discard_resolved_nttp_exprs(&[x]);
+                    out.push(res?);
                 }
-                _ => s.check_template_arg(c, depth, p, a, at, prior).ok(),
-            })?;
+                Some(TemplateArg::pack(s.ast.types.arg_list(&out)))
+            } else {
+                let res = s.check_template_arg(c, depth, p, a, at, prior).ok();
+                s.discard_resolved_nttp_exprs(&[a]);
+                res
+            }
+        })?;
         let st = if a.is_none() { Ok(()) } else { st };
         Some((a, st))
     }
@@ -1356,8 +1360,10 @@ impl Sema<'_, '_> {
             .and_then(|i| i.constraint)
             .is_some_and(|x| self.has_errors_in(x))
         {
+            self.discard_resolved_nttp_exprs(&args);
             return Ok(self.act_on_error_expr(&[], loc));
         }
+        let written = self.resolved_written_arg_list(&args);
         let e = self.builder().concept_spec_expr(c, written, QualType::BOOL, loc);
         // Satisfaction depends on the canonical arguments only: sugar
         // naming a function template's block-scope constants

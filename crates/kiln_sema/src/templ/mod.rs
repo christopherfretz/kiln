@@ -488,6 +488,74 @@ pub struct TemplState {
     pub(crate) trailing_arrow: kiln_source::fx::FxHashMap<DeclId, Loc>,
 }
 
+/// Transient scratch state for capturing and committing overload-set /
+/// braced-init-list resolutions during NTTP conversion (WP-3826).
+#[derive(Debug, Default)]
+pub(crate) struct NttpResolveScratch {
+    /// Active stack of capture frames for `ExplicitArgSubstitution` and
+    /// non-dependent `DefaultArgChecking`.
+    pub(crate) capture: Vec<NttpCapture>,
+    /// Speculative captures per `(explicit_args, spec)` during function
+    /// template deduction, committed only for the winning candidate.
+    pub(crate) deduced_explicit: kiln_source::fx::FxHashMap<(ArgListId, DeclId), NttpCapture>,
+    /// Written NTTP argument expressions rewritten to their resolved form
+    /// (`DeclRefExpr`, rebuilt `UnaryOperator`, or semantic `InitListExpr`).
+    pub(crate) resolved_exprs: kiln_source::fx::FxHashMap<ExprId, ExprId>,
+}
+
+/// Pending `written_refs` resolutions and written-expression replacements
+/// captured while checking non-type template arguments inside an SFINAE /
+/// default-argument checking frame (WP-3826).
+#[derive(Debug, Default, Clone)]
+pub(crate) struct NttpCapture {
+    /// Written NTTP argument expressions owned by this capture frame. Only
+    /// resolved-expression notes for an expression in `owned_exprs` are
+    /// captured here; nested template-ids formed during substitution record
+    /// into `resolved_exprs` directly and consume their own entries at once.
+    pub(crate) owned_exprs: Vec<ExprId>,
+    /// Instantiation stack depth (`self.inst.stack.len()`) at which this
+    /// frame's own arguments are checked. `written_refs` resolutions are
+    /// captured only at this exact depth so nested template instantiations
+    /// (e.g. substituting a dependent parameter type) cannot leak into the
+    /// enclosing capture frame and patch a dependent pattern row at top level.
+    pub(crate) inst_depth: usize,
+    pub(crate) refs: Vec<(ExprId, DeclId, Option<DeclId>, Option<DeclId>)>,
+    pub(crate) exprs: Vec<(ExprId, ExprId)>,
+}
+
+impl NttpResolveScratch {
+    pub(crate) fn at_rest(&self) -> bool {
+        self.capture.is_empty()
+            && self.deduced_explicit.is_empty()
+            && self.resolved_exprs.is_empty()
+    }
+}
+
+impl NttpCapture {
+    pub(crate) fn for_expr(e: ExprId, inst_depth: usize) -> Self {
+        Self { owned_exprs: vec![e], inst_depth, refs: Vec::new(), exprs: Vec::new() }
+    }
+
+    pub(crate) fn for_args(ast: &kiln_ast::Ast, args: &[TemplateArg], inst_depth: usize) -> Self {
+        fn collect(ast: &kiln_ast::Ast, args: &[TemplateArg], out: &mut Vec<ExprId>) {
+            for &a in args {
+                match a.view() {
+                    ArgView::Expr { expr, .. } => out.push(expr),
+                    ArgView::Pack(l) => collect(ast, ast.types.args(l), out),
+                    _ => {}
+                }
+            }
+        }
+        let mut owned_exprs = Vec::new();
+        collect(ast, args, &mut owned_exprs);
+        Self { owned_exprs, inst_depth, refs: Vec::new(), exprs: Vec::new() }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.refs.is_empty() && self.exprs.is_empty()
+    }
+}
+
 /// The class an object expression names for the lookup of the first
 /// component of a member access's qualifier.
 #[derive(Debug, Clone, Copy, kiln_snap::Snap)]
@@ -2471,6 +2539,149 @@ impl InstState {
             ("fatal", self.fatal),
         ];
         open.iter().find(|o| o.1).map(|o| o.0)
+    }
+}
+
+impl Sema<'_, '_> {
+    /// Whether `Sema::nttp_resolve` has returned to rest (all capture frames,
+    /// speculative deduction buffers, and resolved-expression entries empty).
+    pub fn nttp_resolve_at_rest(&self) -> bool {
+        self.nttp_resolve.at_rest()
+    }
+
+    /// Records that a written non-type template argument expression `orig`
+    /// (naming an overload set or braced-init-list) resolved to `resolved`
+    /// during NTTP conversion (WP-3826).
+    pub(crate) fn note_resolved_nttp_expr(&mut self, orig: ExprId, resolved: ExprId) {
+        if orig == resolved {
+            return;
+        }
+        if let Some(cap) =
+            self.nttp_resolve.capture.iter_mut().rev().find(|c| c.owned_exprs.contains(&orig))
+        {
+            cap.exprs.push((orig, resolved));
+        } else {
+            self.nttp_resolve.resolved_exprs.insert(orig, resolved);
+        }
+    }
+
+    /// Commits any pending `written_refs` resolutions and written-expression
+    /// replacements captured during `ExplicitArgSubstitution` for the winning
+    /// function template specialization `spec` with explicit argument list
+    /// `explicit`, and discards losing candidates' entries for `explicit`
+    /// (WP-3826).
+    pub(crate) fn commit_explicit_nttp_resolutions(
+        &mut self,
+        explicit: Option<ArgListId>,
+        spec: DeclId,
+    ) {
+        let Some(explicit) = explicit else { return };
+        let cap = self.nttp_resolve.deduced_explicit.remove(&(explicit, spec));
+        self.discard_explicit_nttp_resolutions(Some(explicit));
+        let Some(cap) = cap else { return };
+        for (x, d, found, naming) in cap.refs {
+            self.resolve_written_ref(x, d, found, naming);
+        }
+        for (orig, resolved) in cap.exprs {
+            self.note_resolved_nttp_expr(orig, resolved);
+        }
+    }
+
+    /// Discards any speculative `ExplicitArgSubstitution` captures recorded
+    /// for `explicit` (e.g. losing candidates, failed overload resolution, or
+    /// read-only probes; WP-3826).
+    pub(crate) fn discard_explicit_nttp_resolutions(&mut self, explicit: Option<ArgListId>) {
+        if let Some(el) = explicit
+            && !self.nttp_resolve.deduced_explicit.is_empty()
+        {
+            self.nttp_resolve.deduced_explicit.retain(|&(k, _), _| k != el);
+        }
+    }
+
+    /// Removes any pending resolved-NTTP expression replacements for `args`
+    /// (when a template-id errors or does not attach written arguments;
+    /// WP-3826).
+    pub(crate) fn discard_resolved_nttp_exprs(&mut self, args: &[TemplateArg]) {
+        if self.nttp_resolve.resolved_exprs.is_empty() {
+            return;
+        }
+        for &a in args {
+            match a.view() {
+                ArgView::Expr { expr, .. } => {
+                    let _ = self.nttp_resolve.resolved_exprs.remove(&expr);
+                }
+                ArgView::Pack(l) => self.discard_resolved_nttp_exprs_in_list(l),
+                _ => {}
+            }
+        }
+    }
+
+    /// Removes any pending resolved-NTTP expression replacements for `list`
+    /// (WP-3826).
+    pub(crate) fn discard_resolved_nttp_exprs_in_list(&mut self, list: ArgListId) {
+        if self.nttp_resolve.resolved_exprs.is_empty() {
+            return;
+        }
+        let orig = self.ast.types.args(list).to_vec();
+        self.discard_resolved_nttp_exprs(&orig);
+    }
+
+    /// Rewrites written template argument `a` if its expression was resolved
+    /// during NTTP conversion (`nttp_resolve.resolved_exprs`, WP-3826),
+    /// consuming the entry so `resolved_exprs` returns to empty.
+    pub(crate) fn resolved_written_arg(&mut self, a: TemplateArg) -> TemplateArg {
+        if self.nttp_resolve.resolved_exprs.is_empty() {
+            return a;
+        }
+        match a.view() {
+            ArgView::Expr { expr, profile } => {
+                let Some(resolved) = self.nttp_resolve.resolved_exprs.remove(&expr) else {
+                    return a;
+                };
+                match profile {
+                    Some(p) => TemplateArg::expr(resolved, Some(p)),
+                    None => self.builder().template_arg_expr(resolved),
+                }
+            }
+            ArgView::Pack(l) => {
+                let nl = self.resolved_written_arg_list_id(l);
+                if nl == l { a } else { TemplateArg::pack(nl) }
+            }
+            _ => a,
+        }
+    }
+
+    /// Interns written template arguments `args` with any resolved NTTP
+    /// expressions substituted (WP-3826).
+    pub(crate) fn resolved_written_arg_list(&mut self, args: &[TemplateArg]) -> ArgListId {
+        if self.nttp_resolve.resolved_exprs.is_empty() {
+            return self.ast.types.arg_list(args);
+        }
+        let mut changed = false;
+        let mut out = Vec::with_capacity(args.len());
+        for &a in args {
+            let r = self.resolved_written_arg(a);
+            changed |= r != a;
+            out.push(r);
+        }
+        if changed { self.ast.types.arg_list(&out) } else { self.ast.types.arg_list(args) }
+    }
+
+    /// Returns `list` with any resolved NTTP expressions substituted (WP-3826),
+    /// returning `list` unchanged when nothing was rewritten.
+    pub(crate) fn resolved_written_arg_list_id(&mut self, list: ArgListId) -> ArgListId {
+        if self.nttp_resolve.resolved_exprs.is_empty() {
+            return list;
+        }
+        let orig = self.ast.types.args(list).to_vec();
+        let mut changed = false;
+        let mut out = Vec::with_capacity(orig.len());
+        for a in orig {
+            let r = self.resolved_written_arg(a);
+            changed |= r != a;
+            out.push(r);
+        }
+        if changed { self.ast.types.arg_list(&out) } else { list }
     }
 }
 

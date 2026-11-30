@@ -343,14 +343,23 @@ impl Sema<'_, '_> {
                     return Ok((None, self.ast.types.elaborated(keyword, None, t)));
                 }
                 let spec = self.get_class_spec(tmpl, args, &locs, name_loc)?;
+                let resolved_list = self.resolved_written_arg_list(args);
                 if !self.tag_matches(spec, keyword) {
                     // clang `ActOnTagTemplateIdType`, naming the
                     // specialization type.
                     let rec = self.tag_type(spec);
-                    let t = self.ast.types.template_specialization(name, list, Some(rec), false);
+                    let t = self.ast.types.template_specialization(
+                        name,
+                        resolved_list,
+                        Some(rec),
+                        false,
+                    );
                     self.diag_wrong_tag(self.ty_str(t), kw_loc, spec);
                 }
-                Ok((Some(spec), self.spec_tag_type(keyword, name, args, spec)))
+                let rec = self.tag_type(spec);
+                let t =
+                    self.ast.types.template_specialization(name, resolved_list, Some(rec), false);
+                Ok((Some(spec), self.ast.types.elaborated(keyword, None, t)))
             }
         }
     }
@@ -693,7 +702,7 @@ impl Sema<'_, '_> {
         // The arguments as written (`f(1)`, not its value), beside the
         // converted ones matching and ordering use (spec/ast.md §8.3,
         // WP-3016, WP-3740).
-        let w = self.ast.types.arg_list(args);
+        let w = self.resolved_written_arg_list(args);
         self.ast.templates.set_args_as_written(p, w, false);
         // [basic.link]/14: what its head names (WP-1855).
         self.module_check_head_exposure(p, head);
@@ -973,6 +982,7 @@ impl Sema<'_, '_> {
             return Err(());
         }
         let spec = self.get_class_spec(tmpl, args, locs, name_loc)?;
+        let w = self.resolved_written_arg_list(args);
         if !self.check_spec_scope(tmpl, false, name_loc) {
             return Err(());
         }
@@ -1022,7 +1032,6 @@ impl Sema<'_, '_> {
                 // Record every declaration's written arguments before
                 // clang 19 possibly overwrites `args_as_written` at the
                 // definition (spec/ast.md §8.3, WP-3766).
-                let w = self.ast.types.arg_list(args);
                 self.record_extra_spec_written_args(spec, name_loc, w);
                 // clang 19 `ActOnClassTemplateSpecialization` resets the
                 // written arguments at the definition; clang 22 keeps the
@@ -1049,7 +1058,6 @@ impl Sema<'_, '_> {
         }
         // clang `setTemplateArgsAsWritten`: the type printer prints these
         // (`std::coroutine_handle<void>`, not `<>`).
-        let w = self.ast.types.arg_list(args);
         if self.ast.templates.args_as_written(spec).is_some()
             || self.ast.templates.has_spec_written_args_extra(spec)
         {
@@ -1113,13 +1121,13 @@ impl Sema<'_, '_> {
         name_loc: Loc,
     ) -> Result<DeclId, ()> {
         let spec = self.get_class_spec(tmpl, args, locs, name_loc)?;
+        let written_list = self.resolved_written_arg_list(args);
         if let Some((inst_loc, qual_nns)) = qual_record {
             self.builder().push_explicit_inst_qualifier(spec, inst_loc, qual_nns);
         }
         let (i, info) = self.ast.spec_info(spec).map(|(i, s)| (i, *s)).ok_or(())?;
         let first_explicit =
             matches!(info.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation);
-        let written_list = self.ast.types.arg_list(args);
         if qual_record.is_some()
             && (!first_explicit
                 || self.ast.templates.args_as_written(spec).is_some()

@@ -37,7 +37,10 @@ impl Sema<'_, '_> {
     ) -> Result<DeclId, ()> {
         let tmpl = self.ast.first(tmpl);
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
-        self.ensure_template_constraints(tmpl, conv.sugared, 2, loc)?;
+        if self.ensure_template_constraints(tmpl, conv.sugared, 2, loc).is_err() {
+            self.discard_resolved_nttp_exprs(written);
+            return Err(());
+        }
         if let Some(s) = self.ast.templates.find_spec(tmpl, conv.canonical) {
             if self.ast.decls.get(s).has(DeclFlags::INVALID) {
                 // One an earlier unit of an evaluation session (an
@@ -56,6 +59,7 @@ impl Sema<'_, '_> {
                     let _ = self.match_partial_args(tmpl, info.args, tmpl, loc);
                 }
                 self.var_spec_depends_on_itself(s, loc);
+                self.discard_resolved_nttp_exprs(written);
                 return Err(());
             }
             return Ok(s);
@@ -68,6 +72,9 @@ impl Sema<'_, '_> {
             // [dcl.spec.auto.general]/11: the type comes from the
             // initializer, needed now (`auto&` and `auto*` too).
             self.instantiate_var_spec_init(v, loc);
+        }
+        if s.is_err() {
+            self.discard_resolved_nttp_exprs(written);
         }
         s
     }
@@ -88,11 +95,14 @@ impl Sema<'_, '_> {
     ) -> Result<DeclId, ()> {
         let tmpl = self.ast.first(tmpl);
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
-        if check_constraints {
+        if check_constraints
+            && self.ensure_template_constraints(tmpl, conv.sugared, 2, loc).is_err()
+        {
             // [temp.expl.spec]/1 via [temp.names]/8: the template-id
             // naming the specialization is valid only if the constraints
             // are satisfied.
-            self.ensure_template_constraints(tmpl, conv.sugared, 2, loc)?;
+            self.discard_resolved_nttp_exprs(written);
+            return Err(());
         }
         if let Some(s) = self.ast.templates.find_spec(tmpl, conv.canonical) {
             return Ok(s);
@@ -589,10 +599,13 @@ impl Sema<'_, '_> {
             self.act_on_explicit_var_spec(ty, vspec, d, sid)
         };
         self.templ.cur = None;
-        let v = r.ok()?;
+        let Ok(v) = r else {
+            self.discard_resolved_nttp_exprs(&sid.args);
+            return None;
+        };
         // The arguments as written, beside the converted ones the
         // specialization is keyed by (spec/ast.md §8.3, WP-3016, WP-3766).
-        let w = self.ast.types.arg_list(&sid.args);
+        let w = self.resolved_written_arg_list(&sid.args);
         if head.is_none()
             && (self.ast.templates.args_as_written(v).is_some()
                 || self.ast.templates.has_spec_written_args_extra(v))
@@ -943,12 +956,12 @@ impl Sema<'_, '_> {
             let Ok(v) = self.get_var_spec(sid.template, &sid.args, &sid.arg_locs, sid.loc) else {
                 return;
             };
+            let w = self.resolved_written_arg_list(&sid.args);
             let Some((i, info)) = self.ast.spec_info(v).map(|(i, s)| (i, *s)) else { return };
             self.builder().push_explicit_inst_qualifier(v, inst_loc, d.qualifier_nns);
             if self.ast.types.has_written_exprs(declared.0) {
                 self.builder().push_explicit_inst_type(v, inst_loc, declared.0);
             }
-            let w = self.ast.types.arg_list(&sid.args);
             self.record_extra_spec_written_args(v, sid.loc, w);
             self.note_explicit_inst_named(v);
             self.explicit_inst_attrs(v, attrs);

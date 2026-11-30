@@ -279,7 +279,9 @@ impl Sema<'_, '_> {
         let loc = self.ast.exprs.get(expr).loc();
         let a = TemplateArg::expr(expr, None);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, loc, |s| {
-            s.check_template_arg(c, depth, p, a, loc, prior).ok()
+            let res = s.check_template_arg(c, depth, p, a, loc, prior).ok();
+            s.discard_resolved_nttp_exprs(&[a]);
+            res
         });
         match r {
             Some((Some(v), Ok(()))) if matches!(v.view(), ArgView::Value { .. }) => Some(v),

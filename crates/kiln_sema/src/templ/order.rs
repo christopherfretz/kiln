@@ -552,7 +552,10 @@ impl Sema<'_, '_> {
         // A substituted expression argument (`N + 1`) is converted to
         // its value before comparing.
         match self.check_template_args(p.template, &out, &[], loc) {
-            Ok(conv) => conv.canonical == canonical,
+            Ok(conv) => {
+                self.discard_resolved_nttp_exprs(&out);
+                conv.canonical == canonical
+            }
             Err(()) => false,
         }
     }

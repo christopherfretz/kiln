@@ -218,7 +218,13 @@ impl Sema<'_, '_> {
         // The constraints of the declaration lookup finds (clang's notes
         // and `[with ...]` name its head), never a friend first
         // declaration's deeper head.
-        self.ensure_template_constraints(self.visible_template(tmpl), conv.sugared, 0, loc)?;
+        if self
+            .ensure_template_constraints(self.visible_template(tmpl), conv.sugared, 0, loc)
+            .is_err()
+        {
+            self.discard_resolved_nttp_exprs(written);
+            return Err(());
+        }
         if let Some(s) = self.ast.templates.find_spec(tmpl, conv.canonical) {
             return Ok(s);
         }
@@ -491,7 +497,7 @@ impl Sema<'_, '_> {
         {
             self.ast.templates.mark_preferred_named(first);
         }
-        let list = self.ast.types.arg_list(written);
+        let list = self.resolved_written_arg_list(written);
         let rec = self.tag_type(spec);
         Ok(self.ast.types.template_specialization(name, list, Some(rec), false))
     }
@@ -517,10 +523,11 @@ impl Sema<'_, '_> {
         let dependent = (self.ast.types.arg_list_flags(conv.sugared)
             | self.ast.types.template_name_flags(name))
         .intersects(TypeFlags::DEPENDENT_INSTANTIATION);
-        if !dependent {
-            self.ensure_template_constraints(tmpl, conv.sugared, 3, loc)?;
+        if !dependent && self.ensure_template_constraints(tmpl, conv.sugared, 3, loc).is_err() {
+            self.discard_resolved_nttp_exprs(written);
+            return Err(());
         }
-        let list = self.ast.types.arg_list(written);
+        let list = self.resolved_written_arg_list(written);
         // clang 22 substitutes the arguments as written (`'Ptr<I>':'I *'`,
         // `'Ptr<Ptr<T>>':'Ptr<T> *'`), so the cache is per written list.
         let sugared = self.clang_compat >= 22;

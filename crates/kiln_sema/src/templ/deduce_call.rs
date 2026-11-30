@@ -730,6 +730,7 @@ impl Sema<'_, '_> {
             }
         }
         stat_step!("explicit");
+        let mut explicit_cap = crate::templ::NttpCapture::default();
         if !written.is_empty() {
             #[cfg(feature = "op-stats")]
             let _te = crate::templ::deduce_stats::timer("step-explicit");
@@ -749,6 +750,13 @@ impl Sema<'_, '_> {
             // a parameter's type or TTP head are re-keyed to the formed
             // specialization once deduction succeeds (`deduce_spec`;
             // spec/ast.md §18.9.2, §18.9.3).
+            // `in_sfinae_frame` pushes one `ExplicitArgSubstitution` frame.
+            let cap_frame =
+                crate::templ::NttpCapture::for_args(&self.ast, &written, self.inst.stack.len() + 1);
+            let pushed_cap = !cap_frame.owned_exprs.is_empty();
+            if pushed_cap {
+                self.nttp_resolve.capture.push(cap_frame);
+            }
             let r = self.in_sfinae_frame(
                 FrameKind::ExplicitArgSubstitution,
                 ft,
@@ -814,6 +822,9 @@ impl Sema<'_, '_> {
                     }
                 },
             );
+            if pushed_cap && let Some(cap) = self.nttp_resolve.capture.pop() {
+                explicit_cap = cap;
+            }
             let Some(((), failed)) = r else {
                 return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
             };
@@ -1542,6 +1553,11 @@ impl Sema<'_, '_> {
                 }
                 self.keep_deduction_warnings(spec, fresh, held);
                 self.templ.explicit_nondep = nondep;
+                if let Some(el) = explicit
+                    && !explicit_cap.is_empty()
+                {
+                    self.nttp_resolve.deduced_explicit.insert((el, spec), explicit_cap);
+                }
                 Ok(spec)
             }
             Some((_, failed)) => {
@@ -2696,9 +2712,11 @@ impl Sema<'_, '_> {
                     }
                     let Ok(spec) = self.deduce_explicit_only(f, Some(l), loc) else { continue };
                     if one.replace(spec).is_some() {
+                        self.discard_explicit_nttp_resolutions(Some(l));
                         return None;
                     }
                 }
+                self.discard_explicit_nttp_resolutions(Some(l));
                 return self.overload_member_type(one?, set);
             }
             // clang `resolveAddressOfSingleOverloadCandidate`.
@@ -2735,7 +2753,9 @@ impl Sema<'_, '_> {
                 // a template-id's names the specialization its explicit
                 // arguments (and defaults) give.
                 let l = explicit?;
-                let Ok(spec) = self.deduce_explicit_only(f, Some(l), loc) else { continue };
+                let r = self.deduce_explicit_only(f, Some(l), loc);
+                self.discard_explicit_nttp_resolutions(Some(l));
+                let Ok(spec) = r else { continue };
                 spec
             } else {
                 f

@@ -767,6 +767,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let conv = self.check_template_args(tmpl, &written, &[], loc).ok()?;
+        self.discard_resolved_nttp_exprs(&written);
         let i = self.ast.templates.find_partial(self.ast.first(tmpl), conv.canonical)?;
         let pat = self.ast.templates.partial(i)?.partial;
         if !entering && !self.encloses(pat, self.ctx) && !self.in_declarator_scope_of(pat) {
@@ -1705,6 +1706,7 @@ impl Sema<'_, '_> {
                     // specialization (§4.7).
                     let locs = self.take_template_arg_locs();
                     let v = self.get_var_spec(d, args, &locs, l)?;
+                    let list = self.resolved_written_arg_list(args);
                     let extra = kiln_ast::expr::DeclRefExtra {
                         qualifier: None,
                         template_args: Some(list),

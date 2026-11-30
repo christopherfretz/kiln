@@ -260,6 +260,7 @@ impl Sema<'_, '_> {
             _ => None,
         };
         self.end_set(set);
+        self.discard_explicit_nttp_resolutions(targs);
         let won = won?;
         if let Some((_, info)) = self.ast.spec_info(won)
             && self
