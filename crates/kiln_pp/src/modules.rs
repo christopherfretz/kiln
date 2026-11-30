@@ -489,8 +489,10 @@ impl Preprocessor<'_, '_> {
                 (_, Some(f)) => f.base.with_offset(f.lx.offset()),
             };
             let hu = std::mem::replace(&mut self.rec_hu, u32::MAX);
+            let exp0 = std::mem::replace(&mut self.rec_inc_exp0, u32::MAX);
             if let Some(r) = self.record.as_deref_mut() {
                 r.set_inc_end(hu, end);
+                r.attach_inc_reads(hu, exp0);
             }
             if matches!(d.kind, DirectiveKind::Import { header: true, .. }) {
                 self.rec_hu = hu;

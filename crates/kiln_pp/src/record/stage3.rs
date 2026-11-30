@@ -11,8 +11,8 @@ use kiln_snap::Snap;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use super::{
-    CondIx, CondKind, CondOutcome, DefIx, Dumper, EntryKind, ExpIx, IX_MASK, MadeKind, NONE,
-    Origin, PpRecord, RecordFlags,
+    CondIx, CondKind, CondOutcome, DefIx, DefSource, Dumper, EntryKind, ExpIx, IX_MASK, IncIx,
+    MadeKind, NONE, Origin, PpRecord, RecordFlags,
 };
 use crate::macros::MacroDef;
 
@@ -55,18 +55,43 @@ pub struct Made<'r> {
     pub invalid: bool,
 }
 
-/// What a read of a condition is.
+/// What a read of a directive is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadKind {
     /// A macro name tested: `defined X`, `#ifdef X` and its relatives.
     Tested,
-    /// A macro expanded while the condition was evaluated.
+    /// A macro expanded while the condition or inclusion operand was evaluated.
     Expanded(ExpIx),
-    /// An identifier left after expansion (it evaluates to 0).
+    /// An identifier left after expansion in a condition (it evaluates to 0).
     Left,
 }
 
-/// One read of an evaluated condition (16 bytes).
+/// A directive row that can carry macro reads ([`PpRecord::reads`]):
+/// either a conditional directive ([`CondIx`]) or an inclusion directive
+/// ([`IncIx`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ReadOwner {
+    /// A conditional directive (`#if`, `#elif`, `#ifdef`, `#ifndef`,
+    /// `#elifdef`, `#elifndef`).
+    Cond(CondIx),
+    /// An inclusion directive (`#include`, `#include_next`, `#import`,
+    /// `#embed`, header-unit `import`).
+    Inc(IncIx),
+}
+
+impl From<CondIx> for ReadOwner {
+    fn from(c: CondIx) -> ReadOwner {
+        ReadOwner::Cond(c)
+    }
+}
+
+impl From<IncIx> for ReadOwner {
+    fn from(i: IncIx) -> ReadOwner {
+        ReadOwner::Inc(i)
+    }
+}
+
+/// One read of an evaluated condition or inclusion directive (16 bytes).
 #[derive(Clone, Copy, Debug, Snap)]
 pub struct Read {
     /// `Tested` and `Left`: the identifier token read (a macro location
@@ -245,8 +270,20 @@ pub(super) struct Stage3 {
     /// for `Stringize` made entries with a `true` bit at token index >= 31.
     str_space_bits: Vec<u8>,
     reads: Vec<Read>,
-    /// `(CondIx, start in reads | TOP for partial)`, in `CondIx` order.
-    cond_reads: Vec<(u32, u32)>,
+    /// `(owner, start in reads | TOP for partial condition)`, in recording
+    /// order. `owner` is `CondIx` when bit 31 is clear, or `TOP | IncIx` when
+    /// bit 31 is set. Adjacent entries define `[lo..hi)` in `reads` (the last
+    /// ends at `read.done`).
+    dir_reads: Vec<(u32, u32)>,
+    /// Whether `dir_reads` contains any inclusion directive row (when false,
+    /// `dir_reads` is already sorted by `CondIx` and searched directly with
+    /// zero index allocation).
+    has_inc_reads: bool,
+    /// `(owner, pos in dir_reads)` sorted by `owner`, built on demand only
+    /// when `has_inc_reads` is true (all `CondIx` entries, then all `IncIx`
+    /// entries).
+    #[snap(skip)]
+    read_index: std::cell::RefCell<(usize, Vec<(u32, u32)>)>,
     read: ReadState,
     queries: Vec<QueryRow>,
     query_text: String,
@@ -270,12 +307,14 @@ fn def_or(v: u32, n: usize) -> bool {
 impl Stage3 {
     /// The stage-3 part of a decoded record's check (stage 4,
     /// [`crate::Preprocessor::snap_restore_record`]), for a record with
-    /// `nd` definitions, `ne` expansions and `nc` conditional rows.
+    /// `nd` definitions, `ne` expansions, `nc` conditional rows and `ni`
+    /// inclusion rows.
     pub(super) fn check(
         &self,
         nd: usize,
         ne: usize,
         nc: usize,
+        ni: usize,
         sym: &dyn Fn(Symbol) -> bool,
         file: &dyn Fn(FileId) -> bool,
     ) -> Result<(), &'static str> {
@@ -313,13 +352,41 @@ impl Stage3 {
             }
         }
         let done = self.read.done as usize;
-        let reads_in_order =
-            self.cond_reads.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 & !TOP <= w[1].1 & !TOP);
-        let last_in = self.cond_reads.last().is_none_or(|l| (l.1 & !TOP) as usize <= done);
-        let rows_in = self.cond_reads.iter().all(|&(c, _)| (c as usize) < nc);
-        let state = !self.read.active && !self.read.pending && done == self.reads.len();
-        if !reads_in_order || !last_in || !rows_in || !state || self.read.next_exp as usize > ne {
-            return Err("the condition reads are not in order or not at rest");
+        let mut prev_cond: Option<u32> = None;
+        let mut prev_inc: Option<u32> = None;
+        let mut prev_start = 0u32;
+        let mut dir_ok = true;
+        for &(owner, start_bits) in &self.dir_reads {
+            let start = start_bits & !TOP;
+            if start < prev_start || start as usize > done {
+                dir_ok = false;
+                break;
+            }
+            prev_start = start;
+            if owner & TOP == 0 {
+                if (owner as usize) >= nc || prev_cond.is_some_and(|p| owner <= p) {
+                    dir_ok = false;
+                    break;
+                }
+                prev_cond = Some(owner);
+            } else {
+                let inc = owner & !TOP;
+                if (inc as usize) >= ni
+                    || start_bits & TOP != 0
+                    || prev_inc.is_some_and(|p| inc <= p)
+                {
+                    dir_ok = false;
+                    break;
+                }
+                prev_inc = Some(inc);
+            }
+        }
+        let state = !self.read.active
+            && !self.read.pending
+            && done == self.reads.len()
+            && self.has_inc_reads == prev_inc.is_some();
+        if !dir_ok || !state || self.read.next_exp as usize > ne {
+            return Err("the directive reads are not in order or not at rest");
         }
         let mut text = 0usize;
         for q in &self.queries {
@@ -353,9 +420,10 @@ impl Stage3 {
             && self.str_spaces.is_empty()
             && self.str_space_bits.is_empty()
             && self.reads.is_empty()
-            && self.cond_reads.is_empty()
+            && self.dir_reads.is_empty()
             && !self.read.active
             && !self.read.pending
+            && !self.has_inc_reads
             && self.read.done == 0
             && self.read.next_exp == 0
             && self.queries.is_empty()
@@ -370,7 +438,9 @@ impl Stage3 {
         self.str_spaces = Vec::new();
         self.str_space_bits = Vec::new();
         self.reads = Vec::new();
-        self.cond_reads = Vec::new();
+        self.dir_reads = Vec::new();
+        self.has_inc_reads = false;
+        *self.read_index.borrow_mut() = (0, Vec::new());
         self.read = ReadState::default();
         self.queries = Vec::new();
         self.query_text = String::new();
@@ -385,7 +455,8 @@ impl Stage3 {
             + self.str_spaces.capacity() * size_of::<(Loc, u32)>()
             + self.str_space_bits.capacity()
             + self.reads.capacity() * size_of::<Read>()
-            + self.cond_reads.capacity() * size_of::<(u32, u32)>()
+            + self.dir_reads.capacity() * size_of::<(u32, u32)>()
+            + self.read_index.borrow().1.capacity() * size_of::<(u32, u32)>()
             + self.queries.capacity() * size_of::<QueryRow>()
             + self.query_text.capacity()
             + self.stack.capacity() * size_of::<StackEvent>()
@@ -588,15 +659,63 @@ impl PpRecord {
         let evaluated = matches!(outcome, CondOutcome::Taken | CondOutcome::NotTaken)
             && !matches!(kind, CondKind::Else | CondKind::Endif);
         let n = u32::try_from(s.reads.len()).unwrap_or(u32::MAX);
-        if c != NONE && evaluated && (n > r.done || r.partial) {
-            s.cond_reads.push((c, r.done | if r.partial { TOP } else { 0 }));
+        if c != NONE && evaluated && n < TOP && (n > r.done || r.partial) {
+            s.dir_reads.push((c, r.done | if r.partial { TOP } else { 0 }));
             s.read.done = n;
         } else {
+            if c != NONE && evaluated && n >= TOP {
+                self.set_flag(RecordFlags::TRUNCATED);
+            }
+            let s = &mut self.s3;
             s.reads.truncate(r.done as usize);
         }
+        let s = &mut self.s3;
         s.read.pending = false;
         s.read.active = false;
         s.read.partial = false;
+    }
+
+    /// Inclusion row `i` finished: records an `Expanded` read for every
+    /// expansion entered since `exp0` (its operand and any `#embed`
+    /// parameters, in entry order). Zero cost when recording is in
+    /// [`crate::PpRecordScope::Structure`] or no expansion was entered.
+    pub(crate) fn attach_inc_reads(&mut self, i: u32, exp0: u32) {
+        if !self.is_full() || i == NONE || exp0 == NONE {
+            return;
+        }
+        let n_exp = self.exp_count();
+        if exp0 >= n_exp {
+            return;
+        }
+        debug_assert!(!self.s3.read.active && !self.s3.read.pending);
+        if self.s3.read.active || self.s3.read.pending {
+            return;
+        }
+        let start = self.s3.read.done;
+        if start >= TOP || self.s3.reads.len() != start as usize {
+            self.set_flag(RecordFlags::TRUNCATED);
+            return;
+        }
+        for e in exp0..n_exp {
+            let x = &self.exps[e as usize];
+            let name = self.defs[x.def.index()].def.name;
+            let r = Read { at: x.name, name, def: x.def.0, bits: READ_EXPANDED | e };
+            self.s3.reads.push(r);
+        }
+        let Ok(done) = u32::try_from(self.s3.reads.len()) else {
+            self.s3.reads.truncate(start as usize);
+            self.set_flag(RecordFlags::TRUNCATED);
+            return;
+        };
+        if done >= TOP {
+            self.s3.reads.truncate(start as usize);
+            self.set_flag(RecordFlags::TRUNCATED);
+            return;
+        }
+        self.s3.dir_reads.push((TOP | i, start));
+        self.s3.read.done = done;
+        self.s3.read.next_exp = n_exp;
+        self.s3.has_inc_reads = true;
     }
 
     // ---- building: queries ----
@@ -849,21 +968,62 @@ impl PpRecord {
         }))
     }
 
-    // ---- reading: conditions ----
+    // ---- reading: directive reads ----
 
-    fn read_slot(&self, c: CondIx) -> Option<usize> {
-        self.s3.cond_reads.binary_search_by_key(&c.0, |&(x, _)| x).ok()
+    fn read_slot(&self, owner: ReadOwner) -> Option<usize> {
+        let key = match owner {
+            ReadOwner::Cond(c) => c.0,
+            ReadOwner::Inc(i) => {
+                if !self.s3.has_inc_reads {
+                    return None;
+                }
+                TOP | i.0
+            }
+        };
+        if !self.s3.has_inc_reads {
+            return self.s3.dir_reads.binary_search_by_key(&key, |&(x, _)| x).ok();
+        }
+        let mut ix = self.s3.read_index.borrow_mut();
+        if ix.0 != self.s3.dir_reads.len() {
+            let mut v = Vec::with_capacity(self.s3.dir_reads.len());
+            for (pos, &(k, _)) in self.s3.dir_reads.iter().enumerate() {
+                if k & TOP == 0 {
+                    v.push((k, pos as u32));
+                }
+            }
+            for (pos, &(k, _)) in self.s3.dir_reads.iter().enumerate() {
+                if k & TOP != 0 {
+                    v.push((k, pos as u32));
+                }
+            }
+            *ix = (self.s3.dir_reads.len(), v);
+        }
+        let found = ix.1.binary_search_by_key(&key, |&(k, _)| k).ok()?;
+        Some(ix.1[found].1 as usize)
     }
 
-    /// The reads of conditional row `c`, in evaluation order: empty for a
-    /// row whose condition was not evaluated (`NotEvaluated`, `Dead`,
-    /// `#else`, `#endif`) and for a condition that read nothing.
-    pub fn reads(&self, c: CondIx) -> &[Read] {
-        let Some(i) = self.read_slot(c) else { return &[] };
-        let lo = (self.s3.cond_reads[i].1 & !TOP) as usize;
+    /// The reads of conditional or inclusion directive row `owner`, in entry
+    /// order.
+    ///
+    /// For a conditional row ([`CondIx`]): `Tested`, `Expanded`, and `Left`
+    /// reads of its evaluated condition; empty for unevaluated rows
+    /// (`NotEvaluated`, `Dead`, `#else`, `#endif`) and for a condition that
+    /// read nothing.
+    ///
+    /// For an inclusion row ([`IncIx`]): `Expanded` reads for every macro
+    /// expansion entered while its operand (and any `#embed` parameters) was
+    /// expanded, in entry order — including skipped (`SkippedGuard`,
+    /// `SkippedOnce`) and malformed rows; empty for plain non-computed
+    /// directives with no macro expansions. Identifiers left after expansion
+    /// are not reads on inclusion rows.
+    ///
+    /// Always empty on a [`crate::PpRecordScope::Structure`] record.
+    pub fn reads(&self, owner: impl Into<ReadOwner>) -> &[Read] {
+        let Some(i) = self.read_slot(owner.into()) else { return &[] };
+        let lo = (self.s3.dir_reads[i].1 & !TOP) as usize;
         let hi = self
             .s3
-            .cond_reads
+            .dir_reads
             .get(i + 1)
             .map_or(self.s3.read.done as usize, |n| (n.1 & !TOP) as usize);
         &self.s3.reads[lo..hi]
@@ -872,7 +1032,7 @@ impl PpRecord {
     /// The evaluation of `c`'s condition stopped on an error before the end
     /// of its line: its reads are the ones made up to the error.
     pub fn reads_partial(&self, c: CondIx) -> bool {
-        self.read_slot(c).is_some_and(|i| self.s3.cond_reads[i].1 & TOP != 0)
+        self.read_slot(ReadOwner::Cond(c)).is_some_and(|i| self.s3.dir_reads[i].1 & TOP != 0)
     }
 
     /// The directive whose group holds conditional row `c`'s conditional,
@@ -1105,12 +1265,8 @@ impl Dumper<'_, '_> {
         }
     }
 
-    /// `read <cond> tested|expanded|left <name> <def>|undefined at <loc>
-    /// [exp <key>]` per read of row `c`, then `reads <cond> partial`.
-    pub(super) fn write_reads(&self, out: &mut String, c: CondIx) {
-        let r = self.r;
-        let key = self.file_loc(r.cond(c).hash);
-        let mut reads: Vec<&Read> = r.reads(c).iter().collect();
+    fn write_read_list(&self, out: &mut String, key: &str, ctx_loc: Option<Loc>, list: &[Read]) {
+        let mut reads: Vec<&Read> = list.iter().collect();
         if self.opts.reads_in_source_order {
             reads.sort_by_key(|rd| self.sm.offset_of(self.sm.expansion_loc(rd.at)));
         }
@@ -1127,13 +1283,38 @@ impl Dumper<'_, '_> {
             if let Some(e) = exp {
                 let _ = write!(out, " exp {}", self.exp_keys[e.index()]);
             }
-            self.ctx(out, r.cond(c).hash);
+            if let Some(loc) = ctx_loc {
+                self.ctx(out, loc);
+            }
             out.push('\n');
         }
+    }
+
+    /// `read <cond> tested|expanded|left <name> <def>|undefined at <loc>
+    /// [exp <key>]` per read of row `c`, then `reads <cond> partial`.
+    pub(super) fn write_reads(&self, out: &mut String, c: CondIx) {
+        let r = self.r;
+        let hash = r.cond(c).hash;
+        let key = self.file_loc(hash);
+        self.write_read_list(out, &key, Some(hash), r.reads(c));
         if r.reads_partial(c) {
             let _ = write!(out, "reads {key} partial");
-            self.ctx(out, r.cond(c).hash);
+            self.ctx(out, hash);
             out.push('\n');
         }
+    }
+
+    /// `read <inc> expanded <name> <def>|undefined at <loc> exp <key>` per
+    /// read of inclusion row `ix`.
+    pub(super) fn write_inc_reads(&self, out: &mut String, ix: IncIx, i: usize) {
+        let r = self.r;
+        let list = r.reads(ix);
+        if list.is_empty() {
+            return;
+        }
+        let x = r.inc(ix);
+        let key = self.inc_key(i);
+        let ctx_loc = (x.source == DefSource::File).then_some(x.hash);
+        self.write_read_list(out, &key, ctx_loc, list);
     }
 }

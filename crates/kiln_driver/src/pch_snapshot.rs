@@ -207,7 +207,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `ColdExprData::dtor_written_type`.
 /// version 208 (WP-3782) `WrittenRefsSection::friend_head_refs` and
 /// `HeadBuild::refs` for friend class template head written-reference ranges.
-pub(crate) const FORMAT_VERSION: u32 = 208;
+/// version 209 (WP-3828) `Stage3::dir_reads` (replacing `Stage3::cond_reads`)
+/// and `Stage3::has_inc_reads` so computed `#include`/`#include_next`/`#import`/
+/// `#embed` rows share the per-directive reads table with conditionals.
+pub(crate) const FORMAT_VERSION: u32 = 209;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

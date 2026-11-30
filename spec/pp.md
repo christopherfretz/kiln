@@ -1370,10 +1370,11 @@ Zero cost when recording is off or in `Structure` scope (narrowing
 carried through PCH snapshots (`FORMAT_VERSION` 205; module declaration
 images do not carry `PpRecord`, so `IMAGE_VERSION` is unchanged).
 
-**Condition reads** (stage 3). `reads(c)` lists what evaluating
-conditional row `c`'s condition read, in evaluation order; each `Read`
-has `kind()`, `name`, `at` and `def()`, the definition bound at that
-point (`None`: not a macro):
+**Condition and inclusion reads** (stage 3; extended by WP-3828).
+`reads(owner)` (`owner: impl Into<ReadOwner>`, accepting either `CondIx` or
+`IncIx`) lists what evaluating a directive read, in entry order; each `Read`
+has `kind()`, `name`, `at` and `def()`, the definition bound at that point
+(`None`: not a macro):
 
 - `Tested`: a macro name tested by `defined X` / `defined(X)` (a
   short-circuited operand too: `0 && defined(X)` reads `X`), or by
@@ -1381,25 +1382,46 @@ point (`None`: not a macro):
   token (a macro location when a macro body produced the `defined`).
   Each `#ifdef` form has exactly one `Tested` read, or none and the
   partial flag when its name is missing.
-- `Expanded(e)`: an expansion entered while the condition was evaluated;
+- `Expanded(e)`: an expansion entered while the directive was evaluated;
   `at` is its name. Every expansion entered during the evaluation has
   one, nested ones and builtins (`__has_include`, `__has_cpp_attribute`,
   `__LINE__`) included, in the order they were entered (a builtin after
   the macros its operand expanded); these are exactly the `IN_DIRECTIVE`
   rows whose name's expansion location lies in the directive.
-- `Left`: an identifier left after expansion, which evaluates to 0
-  ([cpp.cond]/13); `at` is the token. A function-like macro name not
-  followed by `(` is such an identifier and carries its definition.
-  `true` and `false` in C++, the C++ alternative operator spellings and
-  the `defined` operator are not reads.
+- `Left`: an identifier left after expansion in a conditional expression,
+  which evaluates to 0 ([cpp.cond]/13); `at` is the token. A function-like
+  macro name not followed by `(` is such an identifier and carries its
+  definition. `true` and `false` in C++, the C++ alternative operator
+  spellings and the `defined` operator are not reads.
 
-Rows that evaluated nothing have no reads: `NotEvaluated`, `Dead`,
-`#else`, `#endif`, and a condition with no identifier (`#if 1`). A
-condition cut off by an error before the end of its line keeps the
-reads made up to the error and has `reads_partial(c)`; an error found
-at the end of the line (`#if A +`) cut nothing off and leaves the list
-complete. A read list costs 8 bytes plus 16 per read; one bit per read
-is reserved.
+*Conditionals (`CondIx`).* Rows that evaluated nothing have no reads:
+`NotEvaluated`, `Dead`, `#else`, `#endif`, and a condition with no
+identifier (`#if 1`). A condition cut off by an error before the end of its
+line keeps the reads made up to the error and has `reads_partial(c)`; an
+error found at the end of the line (`#if A +`) cut nothing off and leaves
+the list complete.
+
+*Computed inclusions and `#embed` (`IncIx`, WP-3828).* Each `#include`,
+`#include_next`, `#import`, `#embed`, and header-unit `import` row carries
+an `Expanded(e)` read for every macro expansion entered while expanding its
+operand (and, for `#embed`, any parameters such as `limit(...)`,
+`clang::offset(...)`, `prefix(...)`, `suffix(...)`, `if_empty(...)`), nested
+ones and builtins included, in entry order — exact `IN_DIRECTIVE` rows whose
+name's expansion location lies in `inc.directive()`. Identifiers left after
+expansion are **not** reads on inclusion rows (an include operand is a
+header-name, not an expression, and `#embed` parameters likewise record only
+`Expanded(e)` reads). Plain non-computed directives (`#include <x>`,
+`#include "x"`, `#embed "x"` with no macro parameters) carry `&[]`. A
+computed `#include` / `#include_next` / `#import` skipped by an include
+guard or `#pragma once` (or a malformed computed directive) still records
+its reads because the operand was expanded. Conditional and inclusion reads
+share one per-directive reads table (`Stage3::reads` and
+`Stage3::dir_reads`: 8 bytes per directive with reads plus 16 per read; one
+bit per read is reserved; an on-demand 8-byte-per-row lookup index is built
+only when the record contains an inclusion read), with zero cost when
+recording is off or in `Structure` scope, carried through PCH snapshots
+(`FORMAT_VERSION` 209; module declaration images do not carry `PpRecord`, so
+`IMAGE_VERSION` is unchanged at 116).
 
 **Nesting** (stage 3). `enclosing(c)` is the directive whose group holds
 conditional row `c`'s conditional, in the same instance (`None` at the
@@ -1496,7 +1518,9 @@ or `record incomplete: <flags>`. Stage 3 adds, after the `undef` lines,
 ## <op>... [invalid]`, `made <origin> <text> arg <i>` and `made <origin>
 <text> va-opt <op>...`, then `query <exp> <builtin> <operand>|- =
 <value> [name <lo>..<hi>] [macro] [file <name>] [dir <n>]`; and after
-each `cond` line its reads, `read <cond> tested|expanded|left <name>
+each `inc` line any reads of its operand and `#embed` parameters, `read
+<inc> expanded <name> <def>|undefined at <loc> exp <exp>`, and after each
+`cond` line its reads, `read <cond> tested|expanded|left <name>
 <def>|undefined at <loc> [exp <exp>]`, then `reads <cond> partial` when
 cut off. A `def` line's `ended popped` names the pop's key. Instances are numbered `i1`, `i2`, ...
 in row order; the `inc` line that makes one says `ctx i<n>`, and every
@@ -1636,7 +1660,7 @@ on-demand `cond_at`), `incs` (with `name_exp() == None` and
 module's files; costs 0 bytes when no declaration image is imported). It
 does not store `defs`, `exps`, `args`, `arg_toks`, `params`, `entries`,
 `undefs`, `aliases`, `by_ptr`, or stage-3 made-token operands (`made`,
-`ops`), condition reads (`reads`, `cond_reads`), query rows (`queries`,
+`ops`), directive reads (`reads`, `dir_reads`), query rows (`queries`,
 `query_text`), and `push_macro`/`pop_macro` events (`stack`). Recording
 sites guard on `Full` scope before doing work (no `MacroDef` cloning,
 hash lookups, operand formatting, or vector pushes occur in `Structure`
@@ -1663,7 +1687,7 @@ nothing was recorded:
 | `mades()`, `mades_of(e)` | empty iterator |
 | `made_text(sm, loc)`, `made_buffer(sm, loc)` | reads `SourceManager` only (unaffected, never panics) |
 | `stringized_tokens(sm, loc)` | `None` |
-| `reads(c)` | `&[]` |
+| `reads(c)` / `reads(i)` | `&[]` |
 | `reads_partial(c)` | `false` |
 | `queries()` | empty iterator (`len() == 0`) |
 | `query(e)` | `None` |
@@ -1677,7 +1701,7 @@ nothing was recorded:
 
 *Dump.* With `-fkiln-pp-record=structure -fkiln-dump-pp-record` (in either
 order), `PpRecord::dump` / `dump_with` prints only the kept sections:
-`inc` (omitting `macro <exp>` and `guard <def>`), `skipped-inc`, `cond`
+`inc` (omitting `macro <exp>`, `guard <def>`, and `read` lines), `skipped-inc`, `cond`
 (without `read`/`reads` lines), `once`, `image`, and the final
 `record complete` / `record incomplete: ...` line. With `-E`, no `tok`
 lines are emitted.
@@ -1808,7 +1832,13 @@ damaged record refused; WP-3728: `skipped_inclusions_pragma_once_shape`,
 `skipped_inclusions_survive_snapshot`, and extended
 `e_identical_on_and_off`; WP-3729: `structure_scope_option_and_dump`,
 `structure_scope_unstored_queries_safe`,
-`structure_scope_snapshot_roundtrip_and_cross_scope`);
+`structure_scope_snapshot_roundtrip_and_cross_scope`; WP-3828:
+`inc_reads_computed_include_and_cmdline_macro`,
+`inc_reads_include_next_and_import`, `inc_reads_embed_operand_and_params`,
+`inc_reads_skipped_guard_pragma_once_and_interleaved_conds`,
+`inc_reads_structure_scope_bytes_and_snapshot`, extended `check_complete`, and
+`crates/kiln_driver/tests/pp_record_carry.rs`
+`pch_snapshot_carries_computed_inclusion_reads`);
 `crates/kiln_pp/tests/pp_record_stringize.rs` (WP-3720:
 `stringized_tokens_basic_spacing`, `stringized_tokens_comments`,
 `stringized_tokens_newlines_and_splices`,

@@ -438,3 +438,91 @@ fn structure_scope_modules_and_header_unit() {
     assert!(!o_rep.stdout.lines().any(|l| l.starts_with("def ") || l.starts_with("exp ")));
     assert_eq!(o_rep.stdout, "record complete\n");
 }
+
+/// WP-3828: computed `#include` / `#embed` reads in both the PCH prefix and the
+/// consumer survive PCH snapshot round-trip identically to `-include`, and are
+/// dropped cleanly when narrowing a `Full` PCH to a `Structure` consumer.
+#[test]
+fn pch_snapshot_carries_computed_inclusion_reads() {
+    let sub = "#ifndef SUB_H\n#define SUB_H\nint sub_v = 1;\n#endif\n";
+    let hdr = "\
+#ifndef PRE_H
+#define PRE_H
+#define SUB_HDR \"sub.h\"
+#define PICK(x) x
+#define LIM 2
+#include SUB_HDR
+#include PICK(SUB_HDR)
+unsigned char pre_bytes[] = {
+#embed \"data.bin\" limit(LIM)
+};
+#endif
+";
+    let main = "\
+#include PICK(SUB_HDR)
+#include \"pre.h\"
+int use_v = sub_v + pre_bytes[0];
+";
+    let d =
+        tree("inc-reads", &[("sub.h", sub), ("pre.h", hdr), ("data.bin", "ABCD"), ("t.cpp", main)]);
+    let p = ok(
+        &d,
+        &[
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-v",
+            "-x",
+            "c++-header",
+            "pre.h",
+            "-o",
+            "pre.pch",
+        ],
+    );
+    assert!(p.stderr.contains("snapshot written"), "{}", p.stderr);
+
+    let snap = ok(
+        &d,
+        &[
+            "-include-pch",
+            "pre.pch",
+            "-fkiln-pch-snapshot=load",
+            "-v",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "t.cpp",
+        ],
+    );
+    assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
+    let plain = ok(&d, &["-include", "pre.h", "-fkiln-dump-pp-record", "-fsyntax-only", "t.cpp"]);
+    assert_eq!(snap.stdout, plain.stdout);
+    assert!(snap.stdout.ends_with("\nrecord complete\n"), "{}", snap.stdout);
+    for needle in ["expanded SUB_HDR pre.h:", "expanded PICK pre.h:", "expanded LIM pre.h:"] {
+        assert!(snap.stdout.contains(needle), "missing `{needle}`:\n{}", snap.stdout);
+    }
+    // Consumer's computed skipped-guard `#include PICK(SUB_HDR)` at t.cpp:0 carries PICK and SUB_HDR.
+    let main_reads: Vec<&str> =
+        snap.stdout.lines().filter(|l| l.starts_with("read t.cpp:0 ")).collect();
+    assert_eq!(main_reads.len(), 2, "expected PICK and SUB_HDR reads at t.cpp:0:\n{}", snap.stdout);
+    assert!(main_reads[0].contains(" expanded PICK "), "{}", main_reads[0]);
+    assert!(main_reads[1].contains(" expanded SUB_HDR "), "{}", main_reads[1]);
+
+    // Full PCH -> Structure consumer drops all `read ` lines cleanly.
+    let narrowed = ok(
+        &d,
+        &[
+            "-include-pch",
+            "pre.pch",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-pp-record=structure",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "t.cpp",
+        ],
+    );
+    assert!(narrowed.stdout.ends_with("\nrecord complete\n"), "{}", narrowed.stdout);
+    assert!(
+        !narrowed.stdout.lines().any(|l| l.starts_with("read ")),
+        "unexpected read line in Structure dump:\n{}",
+        narrowed.stdout
+    );
+}
