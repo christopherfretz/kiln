@@ -5258,7 +5258,7 @@ instantiated. The found set is that result.
 | `this->a(t)`, `C::a(t)`, `a(t)` (implicit `this`), `this->mt(t)`, `this->template mt<T>(t)`: members of the current instantiation (`CXXDependentScopeMemberExpr`, or an overloaded member access) | class member lookup in the current instantiation: members of the pattern class and its non-dependent bases | none when the class searched has no dependent base, or declares the name itself (its declaration set is the result, a base's member of the name is hidden, [class.member.lookup]/2; a using-declaration of a non-dependent base's member counts, one of a dependent base's member does not; WP-3450); else `DEPENDENT_BASE`: the instantiation looks the name up again, and a different result is ill-formed ([temp.dep.type]/6; not diagnosed, §18.12.6) |
 | a name a dependent using-declarator introduces (`using B<T>::bm; ... bm(t)`) | the class's lookup result, the `UnresolvedUsingValue` an element | `UNRESOLVED_USING`: what it names exists per specialization only |
 | `T::x`, `B<T>::bm(t)` (a dependent qualifier), `t.m(t)`, `this->bm(t)` naming nothing the class declares in a class with a dependent base (a member of an unknown specialization), `using B<T>::bm;` itself, `typename T::ty`, a dependent nested-name-specifier component | no set (`None`): no lookup runs at the definition; all knowledge is per specialization (§18.9) | |
-| a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; for `co_await`, the unqualified lookup of `operator co_await` re-run at the recording site) | `ADL` |
+| a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; for `co_await`, recorded unconditionally even for non-overloadable operands, WP-3805) | `ADL` |
 | a dependent `t[i]`, `t(x)`, `t->m`, `t = u`, `new T`, `delete p` (§18.13.6) | no set: no definition-context lookup ([over.match.oper]/3.1: member candidates only; [expr.new]/12, [expr.delete]/9: the class's scope, then the global scope) | |
 
 An unqualified name in a class template with a dependent base: the
@@ -5461,11 +5461,14 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   `(Pred<Ts>::value && ...)`) keeps its candidate set and `operator` entry
   (while a fold over `bool` concept-ids such as `(A<Ts> && ...)` already
   records neither because `bool` cannot overload).
-- **Dependent `co_await` (reverse direction).** `PatternNode::Oper(e, 0)`
-  of a `DependentCoawaitExpr` has an `ADL` found set from the
-  definition's unqualified lookup of `operator co_await` (§18.12.2),
-  computed at the recording site rather than stored in
-  `dependent_oper_candidates`.
+- **Dependent `co_yield` (forward direction).** A dependent `CoyieldExpr`
+  records its definition-context `operator co_await` lookup set in
+  `dependent_oper_candidates` for two-phase lookup (WP-3805), but has no
+  written-reference entry of its own (`co_yield`'s `operator co_await` is
+  recorded as a token-less selection, §18.13.6, §18.15). Every
+  `DependentCoawaitExpr` now unconditionally records
+  `dependent_oper_candidates` and joins its `PatternNode::Oper(e, 0)`
+  entry in both directions (WP-3805).
 
 The invariant is tested over the written-reference corpus and the §18.8
 directories (`pattern_nodes_join_definition_sets`), and the full
@@ -5957,9 +5960,9 @@ no main-table or spec-table entry; their `promise-yield-value`,
 `operator-co-await` selections (with their ADL sets) are recorded in
 the token-less selections table (§18.15). In a coroutine template every
 await-expression is a `DependentCoawaitExpr` (the promise is known only
-per specialization): a `DEPENDENT` entry whose found set is the
-unqualified lookup of `operator co_await` at the definition, re-run at
-the recording site (flag `ADL`), with the pattern node
+per specialization): a `DEPENDENT` entry whose found set (and
+template-definition using-directives, WP-3805) is taken from
+`dependent_oper_candidates` (flag `ADL`), with the pattern node
 `PatternNode::Oper(e, 0)`; each specialization that reaches it has a
 row naming the `operator co_await` applied (with `how` and the
 awaitable's associated ADL set, including for `how=member` per WP-3791),
