@@ -1763,6 +1763,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   path is unchanged (`cargo xtask pgo-profile`, README.md "For
   packagers").
 
+### Fixed (WP-3825)
+
+- Namespace-qualified friend functions and function templates whose lookup finds matching declarations in sibling inline namespaces (distinct target scopes per `[dcl.meaning.general]/2`) are now diagnosed as ambiguous with a note on each candidate (`reference to '...' is ambiguous`, standard-over-clang; `spec/sema.md`, found in review, and requested by a tooling client).
+- Namespace-qualified friends now check `UsingShadow`s in declaration order so using-declaration targets introduced through inline namespaces are diagnosed with `cannot befriend target of using declaration` even when a direct sibling follows; class-qualified friends naming base members introduced via using-declarations and unqualified friends (including template and dependent friends in class templates) matching non-function, non-tag using-declaration targets likewise diagnose `cannot befriend target of using declaration`.
+- Unqualified friends in class templates now diagnose kind conflicts against hidden friend class templates of non-template classes at definition time (`redefinition of '...' as different kind of symbol`), and qualified variable and variable template definitions in a namespace now diagnose conflicts with using-declaration targets (`declaration conflicts with target of using declaration already in scope`).
+
 ### Fixed (WP-3806)
 
 - Qualified friend functions and function templates naming a namespace no longer befriend targets of using-declarations (`cannot befriend target of using declaration`, both non-template and template, including on class template instantiation), and `friend_spec_lookup` no longer looks through using-directives, using-declarations, or base classes (`spec/sema.md`, found in review and requested by a tooling client).
