@@ -1738,24 +1738,35 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     with a `mutable` member yields `true` (and allows dynamic-FP-environment
     operations) even under `try_fold`.
   - Block-scope potentially-constant locals (`const` non-volatile integral or
-    enumeration variables and references, including structured-binding
-    decompositions of reference type and tuple-like holding references,
-    `[expr.const]/4`, e.g. the `[meta.const.eval]` `const int n` / `int m`
-    pair) materialize a recorded value when present and otherwise reuse cached
-    `globals[g].state` or try standalone constant initialization once on
-    `Unresolved` (`bi::CONST_LOCAL` via `resolve_global`, manifest true,
-    charging the trial's work to the enclosing budget and leaving `MAX_NESTING`
-    or resource-limit failures uncached) during non-manifest evaluations when
-    their initializer can observe `const_context`, falling back to ambient-mode
-    initialization when already manifest or when constant initialization fails
-    (e.g. parameter-dependent or non-static/local-temporary reference); plain
-    initializers emit no extra instructions and manifest `bench/oven` counters
-    are unchanged.
+    enumeration variables, references including structured-binding
+    decompositions and tuple-like holding references, and CWG 3135 tuple-like
+    holding objects of `const` non-volatile integral or enumeration type
+    `T_i`, `[expr.const]/4`, `[expr.const.init]/4`, e.g. the
+    `[meta.const.eval]` `const int n` / `int m` pair) materialize a recorded
+    value when present and otherwise reuse cached `globals[g].state` or try
+    strict (non-lax) standalone constant initialization once on `Unresolved`
+    (`bi::CONST_LOCAL` via `resolve_global` with `(run.lax, mem.lax) = (false,
+    false)` and `eval_var_init` using `lax_read`, manifest true, charging the
+    trial's work to the enclosing budget; sub-mode 2 initializes fresh
+    automatic holding objects for CWG 3135 paired with codegen's
+    `emit_const_holding_object`; resource-limit failures stay uncached and
+    propagate, while `MAX_NESTING` cutoffs keep a per-evaluation provisional
+    entry in `nesting_provisional` for O(1) sibling reuse and return
+    `NotConstant` from `bi::CONST_LOCAL`; failing non-limit trials still run
+    `refold_var_init` so `LAX_READ` caching is order-independent) during
+    non-manifest evaluations when their initializer can observe
+    `const_context`, falling back to ambient-mode initialization when already
+    manifest or when constant initialization fails (e.g. parameter-dependent
+    or non-static/local-temporary reference); plain initializers emit no extra
+    instructions and manifest `bench/oven` counters are unchanged.
   - Added full session-free §8.3 mode-conformance unit tests
     (`crates/kiln_driver/tests/oven_eval_mode.rs`) and runtime corpus tests
     (`tests/conformance/meta.const.eval/eval-mode-shapes-run.cpp`,
     `eval-mode-structured-binding-run.cpp`,
-    `eval-mode-decomp-const-local-run.cpp`). No PCH or BMI format version
+    `eval-mode-decomp-const-local-run.cpp`,
+    `eval-mode-decomp-cwg3135-run.cpp`,
+    `eval-mode-refold-order-before-run.cpp`,
+    `eval-mode-refold-order-after-run.cpp`). No PCH or BMI format version
     change.
 
 ### Fixed (WP-3799)

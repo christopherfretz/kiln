@@ -2260,11 +2260,6 @@ impl Oven {
                 match self.eval_var_init(b, g, d, ty, init, top, hu, lax_read, manifest) {
                     Ok(p) => p,
                     Err(p) if self.run.var_limit.is_some() || self.run.nesting_hits != hits0 => p,
-                    // A failing `bi::CONST_LOCAL` trial for a block-scope
-                    // variable immediately falls back to ambient initialization
-                    // in its frame; skipping `refold_var_init` avoids running
-                    // the initializer a third time.
-                    Err(p) if self.run.charge_var_init && local => p,
                     Err(_) if manifest && (info.usable && !lax_read || info.lax && lax_read) => {
                         self.refold_var_init(b, g, d, ty, init, top, hu)
                     }

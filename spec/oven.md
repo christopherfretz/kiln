@@ -1360,26 +1360,47 @@ asks whether the evaluation is manifestly constant-evaluated.
     `nested_frame`, and the injection window), sets `const_context` true,
     and restores it on exit;
   - block-scope potentially-constant variables (`const` non-volatile
-    integral or enumeration type, or reference type including
-    structured-binding decompositions and tuple-like holding references;
-    `[expr.const]/4`): a recorded value is materialized like a `constexpr`
-    local; otherwise, when the initializer can observe `const_context`
-    (calls, constructors, default arguments/initializers, statement
-    expressions, lambdas, or dynamic-FP-environment operations) and does
-    not unconditionally bind a local temporary, `Compiler::decl_const_local`
-    (`bi::CONST_LOCAL`) reuses cached `globals[g].state` or runs standalone
-    constant initialization once on `Unresolved` (`resolve_global`,
-    manifest true, charging its work to the enclosing budget and leaving
-    `MAX_NESTING` or resource-limit failures uncached) and uses the
+    integral or enumeration type, reference type including
+    structured-binding decompositions and tuple-like holding references,
+    and tuple-like holding objects of `const` non-volatile integral or
+    enumeration type `T_i` per CWG 3135; `[expr.const]/4`,
+    `[expr.const.init]/4`): a recorded value is materialized like a
+    `constexpr` local; otherwise, when the initializer can observe
+    `const_context` (calls, constructors, default arguments/initializers,
+    statement expressions, lambdas, or dynamic-FP-environment operations)
+    and does not unconditionally bind a local temporary (other than a
+    CWG 3135 `const` integral/enumeration holding object),
+    `Compiler::decl_const_local` (`bi::CONST_LOCAL`; sub-mode 0 for
+    scalars, 1 for references, and 2 for CWG 3135 holding objects, which
+    loads the constant-initialized scalar from the `Origin::Let` temporary
+    and initializes a fresh automatic object in the frame, paired with
+    codegen's `emit_const_holding_object` for non-`Oven` execution) reuses
+    cached `globals[g].state` or runs a strict (non-lax) standalone
+    constant-initialization trial once on `Unresolved`
+    (`(run.lax, mem.lax) = (false, false)` around `resolve_global`, with
+    `eval_var_init` setting `(lax_read, lax_read)`, `manifest` true,
+    charging its work to the enclosing budget; a failing trial still runs
+    `refold_var_init` when applicable so the TU-wide `LAX_READ` cache
+    stays independent of evaluation order) and uses the
     constant-initialized value if it succeeds, falling back to
     ambient-mode initialization when the evaluation is already manifest
     or the initializer is not constant (e.g. reads a parameter or binds a
-    non-static object). Plain initializers that cannot observe
-    `const_context` emit no extra instructions.
+    non-static object). Resource-limit failures during the trial are left
+    uncached (`GState::Unresolved`) and propagated; a `MAX_NESTING` cutoff
+    keeps the resolved object in a per-evaluation provisional map
+    (`nesting_provisional`, keyed by global index to its entry nesting
+    depth, preserving its static slot for retry reuse) so sibling uses at
+    the same or deeper nesting reuse it in O(1) while shallower uses
+    re-resolve cleanly, and `bi::CONST_LOCAL` fails with `NotConstant` at
+    the cutoff instead of falling back to ambient. Plain initializers that
+    cannot observe `const_context` emit no extra instructions.
   Tests: `crates/kiln_driver/tests/oven_eval_mode.rs`,
   `tests/conformance/meta.const.eval/eval-mode-shapes-run.cpp`,
   `tests/conformance/meta.const.eval/eval-mode-structured-binding-run.cpp`,
-  `tests/conformance/meta.const.eval/eval-mode-decomp-const-local-run.cpp`.
+  `tests/conformance/meta.const.eval/eval-mode-decomp-const-local-run.cpp`,
+  `tests/conformance/meta.const.eval/eval-mode-decomp-cwg3135-run.cpp`,
+  `tests/conformance/meta.const.eval/eval-mode-refold-order-before-run.cpp`,
+  `tests/conformance/meta.const.eval/eval-mode-refold-order-after-run.cpp`.
 - **Memoization:** a function whose body uses `IsConstEval` for the
   builtin is never memoized (the warning is a side effect); every memo
   key carries the context (bit 31 of the function word), so a call cached

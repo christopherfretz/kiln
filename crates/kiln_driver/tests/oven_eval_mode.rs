@@ -1372,30 +1372,34 @@ int r_dag_shallow() { return dag_shallow(); }
                 let mut oven = Oven::new(Budget::default());
                 let mut b = ClientBridge { ast: &mut sema.ast };
 
-                let t0 = std::time::Instant::now();
+                let jobs_before_read = oven.stats().jobs().jobs;
+                let steps_before_read = oven.stats().jobs().steps;
                 let loc = b.ast.exprs.get(e_read).loc();
                 let r_read = oven.evaluate(&mut b, e_read, kiln_oven::EvalContext::converted(loc));
-                let elapsed_read = t0.elapsed();
+                let jobs_read = oven.stats().jobs().jobs - jobs_before_read;
+                let steps_read = oven.stats().jobs().steps - steps_before_read;
                 assert!(
                     r_read.is_err(),
                     "600-level ref DAG exceeds MAX_NESTING and cannot read base"
                 );
                 assert!(
-                    elapsed_read < std::time::Duration::from_secs(2),
-                    "600-level ref DAG must resolve in linear time, took {elapsed_read:?}"
+                    jobs_read < 2_000 && steps_read < 20_000,
+                    "600-level ref DAG must resolve in linear work (jobs={jobs_read}, steps={steps_read})"
                 );
 
                 // Non-faulting address-of on the 600-level DAG exercises `Ok`
                 // with nesting hits: must stay linear and reuse static slots on
                 // retry (no slot leak).
-                let t1 = std::time::Instant::now();
+                let jobs_before_addr = oven.stats().jobs().jobs;
+                let steps_before_addr = oven.stats().jobs().steps;
                 let r_addr1 =
                     oven.try_fold(&mut b, e_addr).and_then(|v| scalar_int(&b.ast.consts, v));
-                let elapsed_addr = t1.elapsed();
+                let jobs_addr = oven.stats().jobs().jobs - jobs_before_addr;
+                let steps_addr = oven.stats().jobs().steps - steps_before_addr;
                 assert_eq!(r_addr1, Some(1));
                 assert!(
-                    elapsed_addr < std::time::Duration::from_secs(2),
-                    "600-level ref DAG addr must resolve in linear time, took {elapsed_addr:?}"
+                    jobs_addr < 2_000 && steps_addr < 20_000,
+                    "600-level ref DAG addr must resolve in linear work (jobs={jobs_addr}, steps={steps_addr})"
                 );
                 let static_after_first = oven.stats().totals().static_bytes;
                 let r_addr2 =
@@ -1415,4 +1419,44 @@ int r_dag_shallow() { return dag_shallow(); }
         .expect("spawn dag test thread")
         .join()
         .expect("dag test panicked");
+}
+
+#[test]
+fn const_local_refold_order_independence() {
+    // Removing `Err(p) if self.run.charge_var_init && local => p` ensures a
+    // failing `CONST_LOCAL` trial still runs `refold_var_init` so the TU-wide
+    // cache (`LAX_READ` vs plain `External`) does not depend on whether `f()`
+    // ran via `try_fold`/`fold_rvalue` before `__builtin_constant_p(cx)`.
+    let src = r"
+int x = 5;
+constexpr int f() {
+    const int cx = __builtin_is_constant_evaluated() ? x : 9;
+    return __builtin_constant_p(cx) * 10 + cx;
+}
+int r_call() { return f(); }
+";
+    with_sema(src, Std::Cxx23, |sema| {
+        let e_call = fn_return_expr(&sema.ast, "r_call");
+        let e_body = fn_return_expr(&sema.ast, "f");
+
+        // Order A: fold `f()` first (triggers `bi::CONST_LOCAL` on `cx`), then
+        // fold `f()`'s return expression `__builtin_constant_p(cx) * 10 + cx`.
+        let (a_call, a_body) = {
+            let mut oven = Oven::new(Budget::default());
+            let mut b = ClientBridge { ast: &mut sema.ast };
+            let c = oven.fold_rvalue(&mut b, e_call).and_then(|v| scalar_int(&b.ast.consts, v));
+            let r = oven.fold_rvalue(&mut b, e_body).and_then(|v| scalar_int(&b.ast.consts, v));
+            (c, r)
+        };
+        // Order B: fold `f()`'s return expression first, then `f()`.
+        let (b_body, b_call) = {
+            let mut oven = Oven::new(Budget::default());
+            let mut b = ClientBridge { ast: &mut sema.ast };
+            let r = oven.fold_rvalue(&mut b, e_body).and_then(|v| scalar_int(&b.ast.consts, v));
+            let c = oven.fold_rvalue(&mut b, e_call).and_then(|v| scalar_int(&b.ast.consts, v));
+            (r, c)
+        };
+        assert_eq!((a_call, a_body), (Some(19), Some(19)), "order A (call then body)");
+        assert_eq!((b_call, b_body), (Some(19), Some(19)), "order B (body then call)");
+    });
 }
