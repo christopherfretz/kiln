@@ -1684,6 +1684,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   path is unchanged (`cargo xtask pgo-profile`, README.md "For
   packagers").
 
+### Fixed (WP-3806)
+
+- Qualified friend functions and function templates naming a namespace no longer befriend targets of using-declarations (`cannot befriend target of using declaration`, both non-template and template, including on class template instantiation), and `friend_spec_lookup` no longer looks through using-directives, using-declarations, or base classes (`spec/sema.md`, found in review and requested by a tooling client).
+- Qualified friend class templates with a class qualifier (`act_on_qualified_friend_class_template`) no longer search base classes (`friend declaration of '...' does not match any declaration in '...'`), and qualified out-of-line variable definitions (`diagnose_no_member_var`) no longer follow using-directives (`no member named '...' in namespace '...'`).
+- Qualified friends in class templates now find earlier hidden friends (`deferred_friend` + `Adl::friend_of_any` walking from `Ast::latest`) and recognize out-of-line member class definitions of class templates (`in_templated_class` walking semantic `ctx()` for non-friends).
+- Friend function templates constrained by member variable/function templates or qualified static members of an enclosing class template now diagnose `[temp.friend]/9` (`friend declaration with a constraint that depends on an enclosing template parameter must be a definition`), and unqualified friends in class templates diagnose kind conflicts against enclosing-namespace templates at definition time (`redefinition of '...' as different kind of symbol`).
+
 ### Fixed (WP-3799)
 
 - Qualified function and friend declarations naming a namespace with inline namespaces now bind to the first corresponding declaration in first-declaration order (`pick_prev_function_first`, semantic context set to the matched inline namespace, `friend_fn_candidate` updated; `spec/sema.md`, requested by a tooling client).
