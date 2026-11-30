@@ -1129,7 +1129,14 @@ instantiation is not a definition:
   "function/variable cannot be defined in an explicit instantiation; if
   this declaration is meant to be a function/variable definition, remove
   the 'template' keyword" at the `{`/`=`/`,`, and the `template` is
-  ignored (a plain declaration or definition follows).
+  ignored (a plain declaration or definition follows);
+- a class-specifier with a plain name and a body (`template class x {};`,
+  `Sema::act_explicit_inst_class_definition`) is "class cannot be defined
+  in an explicit instantiation; if this declaration is meant to be a class
+  definition, remove the 'template' keyword" at the `{` (or the `:` of a
+  base-clause), and the class is defined without the `template` (clang's
+  `ParseClassSpecifier`; WP-3846,
+  `temp.explicit/class-definition-without-template-id.cpp`).
 Test `tests/conformance/temp.explicit/instantiation-with-definition.cpp`.
 After a template-id declarator-id a `(` always starts a parameter clause
 (clang `Declarator::mayBeFollowedByCXXDirectInit` is false for a
@@ -5824,7 +5831,12 @@ type is kept.
      against `int[3]` deduces `T = int`, and the "more qualified" check
      of /4.1 accepts the result (an array's cv is its element's).
    - **A braced list.** If P is `initializer_list<P'>` or `P'[N]`, deduce
-     P' from each element (and N). Otherwise it is non-deduced.
+     P' from each element (and N). Otherwise it is non-deduced. A
+     non-dependent P' or a pack expansion P' (`initializer_list<B...>`)
+     deduces nothing from the elements (clang does no deduction for a
+     `PackExpansionType`; `B` is then the empty pack and the substitution
+     `initializer_list<>` fails; WP-3846,
+     `temp.deduct.call/initializer-list-pack-expansion-not-deduced.cpp`).
    - **An overload set.** If exactly one member deduces, use it (/6). If
      the set contains a template, it is non-deduced.
    - **A trailing function parameter pack.** Match every remaining A

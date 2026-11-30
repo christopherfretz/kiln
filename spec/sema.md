@@ -5930,6 +5930,17 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
       `implicit_dependent_member`) looks the name up again from the
       instantiation context: an implicit member access or a static
       member reference.
+    - A template-id `m<A>` whose lookup finds such a declarator beside
+      the class's own member templates `m` (`using T::f; template<class
+      U> int f();` then `f<int>(1)`) is the same baseless
+      `CXXDependentScopeMemberExpr`, carrying the written arguments
+      (`Sema::widen_function_template_id_dn`); its instantiation
+      (`implicit_member_template_id`) forms the template-id again over
+      the overload set the name then finds, the base's members through
+      the using-declaration's shadows. `D::m<A>` with `D` the current
+      instantiation is the dependent-scope reference `D::template m<A>`
+      is (`Sema::dep_member_nns`; WP-3846,
+      `namespace.udecl/dependent-using-member-template-id-run.cpp`).
     - An `UnresolvedUsingTypename` is a dependent context, so
       `type::value` and `typename type::vt` nest through it.
     - At block scope in a template, a declarator with a dependent
