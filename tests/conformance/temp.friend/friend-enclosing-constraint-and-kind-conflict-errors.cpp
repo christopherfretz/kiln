@@ -38,4 +38,6 @@ namespace N2 {
     // Non-template tag does not conflict with function template (tag hiding).
     template<class T> friend int tag(const T&);
   };
+  // Instantiating S must not duplicate the definition-time kind-conflict errors.
+  S<int> inst;
 }

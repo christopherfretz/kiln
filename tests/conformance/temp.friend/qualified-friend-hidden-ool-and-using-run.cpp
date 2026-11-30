@@ -48,9 +48,11 @@ template<class T> int M::C<T>::get() { return S4::secret; }
 
 int main() {
   Kh::S<long> kh;
+  Kh::S<int> kh2;
   Kk::O<int>::In kk;
   int a = peek(kh);
+  int a2 = peek(kh2);
   int b = Kk::peek(kk);
   int c = M::C<int>::get();
-  return (a == 11 && b == 22 && c == 33) ? 0 : 1;
+  return (a == 11 && a2 == 11 && b == 22 && c == 33) ? 0 : 1;
 }
