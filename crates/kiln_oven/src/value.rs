@@ -23,7 +23,7 @@ use crate::{Oven, SemaBridge};
 
 /// Cap on nested global initializations evaluated on demand (a deeper
 /// chain reads the variable as unknown).
-const MAX_NESTING: u32 = 512;
+pub(crate) const MAX_NESTING: u32 = 512;
 
 /// Reusable buffers of the freezer (no allocation per evaluation once
 /// warm).
@@ -151,8 +151,9 @@ pub(crate) fn holding_object(ast: &Ast, t: DeclId) -> Option<DeclId> {
 }
 
 /// The temporary that is holding variable `r`'s object under CWG 3135
-/// ([`holding_object`]): the one its initializer materializes, if any.
-pub(crate) fn holding_object_temp(ast: &Ast, r: DeclId) -> Option<DeclId> {
+/// ([`holding_object`]): the one its initializer materializes, if any,
+/// together with its `MaterializeTemporaryExpr`.
+pub(crate) fn holding_object_temp_mte(ast: &Ast, r: DeclId) -> Option<(DeclId, ExprId)> {
     let mut e = ast.decls.var(r)?.init?;
     loop {
         match ast.exprs.get(e).kind() {
@@ -162,7 +163,13 @@ pub(crate) fn holding_object_temp(ast: &Ast, r: DeclId) -> Option<DeclId> {
         }
     }
     let t = ast.exprs.lifetime_extended_temporary(e)?;
-    (holding_object(ast, t).map(|x| ast.first(x)) == Some(ast.first(r))).then_some(t)
+    (holding_object(ast, t).map(|x| ast.first(x)) == Some(ast.first(r))).then_some((t, e))
+}
+
+/// The temporary that is holding variable `r`'s object under CWG 3135
+/// ([`holding_object`]): the one its initializer materializes, if any.
+pub(crate) fn holding_object_temp(ast: &Ast, r: DeclId) -> Option<DeclId> {
+    holding_object_temp_mte(ast, r).map(|(t, _)| t)
 }
 
 /// Why a value cannot be frozen.
@@ -315,6 +322,7 @@ impl Oven {
             if u64::from(a.size) == info.size && a.ty == ty {
                 a.flags = fl;
                 a.origin = Origin::Global(d);
+                a.frame = 0;
                 let (base, size) = (u64::from(a.base), info.size);
                 self.mem.stat.set_init(base, size, false);
                 self.mem.stat.set_ptr(base, size, false);
@@ -649,6 +657,11 @@ impl Oven {
                 continue;
             }
             b.set_temporary_value(t, v);
+            if self.lets.get(&t).is_some_and(|&p| {
+                self.mem.alloc_any(Ptr::decode(p)).is_some_and(|a| a.flags & flags::EXTERNAL != 0)
+            }) {
+                self.lets.remove(&t);
+            }
         }
         Ok(())
     }
@@ -1811,6 +1824,9 @@ impl Oven {
             }
             k => k,
         };
+        let entry_nesting = self.run.nesting;
+        let nesting_hits0 = self.run.nesting_hits;
+        self.run.nesting_provisional.remove(&g);
         let p = match kind {
             GKind::Str(s, ty, e) => self.alloc_string(b, s, ty, e),
             GKind::Capture(d, ty) => self.closure_copy_object(d, ty),
@@ -1844,13 +1860,17 @@ impl Oven {
                     // P2280R4 is a defect report: every mode from C++11
                     // (as GCC; clang 22 only from C++23, WP-1527).
                     let p = self.resolve_var(b, g, d, top);
-                    let p = self.bind_holding_object(b, d, p, top);
-                    let p = self.bind_unknown(b, d, p);
-                    match ty {
-                        Some(t) => _ = self.provisional_objs.insert(g, (t, p)),
-                        None => _ = self.provisional_objs.remove(&g),
+                    if self.run.var_limit.is_some() {
+                        p
+                    } else {
+                        let p = self.bind_holding_object(b, d, p, top);
+                        let p = self.bind_unknown(b, d, p);
+                        match ty {
+                            Some(t) => _ = self.provisional_objs.insert(g, (t, p)),
+                            None => _ = self.provisional_objs.remove(&g),
+                        }
+                        p
                     }
-                    p
                 };
                 if provisional {
                     self.provisional.push(g);
@@ -1858,8 +1878,27 @@ impl Oven {
                 p
             }
         };
-        if let GState::Unresolved = self.globals[g as usize].state {
+        if self.run.var_limit.is_some() {
+            // An enclosing resource limit happened during resolution: leave the
+            // global unresolved so a higher budget can retry without being
+            // poisoned.
+            self.globals[g as usize].state = GState::Unresolved;
+            self.run.nesting_provisional.remove(&g);
+            self.run.impure += 1;
+        } else if self.run.nesting_hits != nesting_hits0 {
+            // A `MAX_NESTING` cutoff happened during resolution: keep the
+            // resolved object provisional at `entry_nesting` (preserving its
+            // static slot) so sibling uses at the same or deeper nesting reuse
+            // it in O(1), while any shallower use (`nesting < entry_nesting`)
+            // re-resolves cleanly.
             self.globals[g as usize].state = GState::Resolved(p);
+            self.run.nesting_provisional.insert(g, entry_nesting);
+            self.run.impure += 1;
+        } else {
+            self.run.nesting_provisional.remove(&g);
+            if let GState::Unresolved = self.globals[g as usize].state {
+                self.globals[g as usize].state = GState::Resolved(p);
+            }
         }
         p
     }
@@ -2100,6 +2139,18 @@ impl Oven {
         }
     }
 
+    /// An external object for global `g` using its reusable placeholder slot so
+    /// a transient `MAX_NESTING` cutoff does not leak a static slot or change
+    /// the variable's address when re-resolved at a shallower depth.
+    fn external_slot(&mut self, g: u32, ty: OTy, d: DeclId) -> u64 {
+        let p = self.placeholder(g, ty, d);
+        let a = self.mem.alloc_of_mut(Ptr::decode(p));
+        a.flags = flags::EXTERNAL | flags::CONST;
+        a.origin = Origin::External(d);
+        a.frame = 0;
+        p
+    }
+
     fn resolve_var(&mut self, b: &mut dyn SemaBridge, g: u32, d: DeclId, top: u32) -> u64 {
         let info = var_info(b.ast(), d);
         if !info.lax {
@@ -2175,8 +2226,13 @@ impl Oven {
             VarEvalState::NotConstant => match info.init {
                 // Not constant-initialized: a fold reads the value of its
                 // initializer evaluated non-manifestly (below).
-                Some(init) if (info.usable || info.lax) && self.run.nesting < MAX_NESTING => {
-                    self.refold_var_init(b, g, d, ty, init, top, hu)
+                Some(init) if info.usable || info.lax => {
+                    if self.run.nesting < MAX_NESTING {
+                        self.refold_var_init(b, g, d, ty, init, top, hu)
+                    } else {
+                        self.run.nesting_hits += 1;
+                        self.external_slot(g, ty, d)
+                    }
                 }
                 _ => self.external(b, ty, d),
             },
@@ -2190,16 +2246,20 @@ impl Oven {
             VarEvalState::NotEvaluated => {
                 let Some(init) = info.init else { return self.external(b, ty, d) };
                 if self.run.nesting >= MAX_NESTING {
-                    return self.external(b, ty, d);
+                    self.run.nesting_hits += 1;
+                    return self.external_slot(g, ty, d);
                 }
                 // Automatic non-usable `const` variables (e.g. `const double
                 // x = ...`) are not constant-initialized ([expr.const]/3):
                 // clang's `VarDecl::evaluateValueImpl` evaluates them outside
                 // a constant context, so env-dependent FP operations decline
                 // (WP-3742).
-                let manifest = info.usable || !is_local_var(b.ast(), d);
+                let local = is_local_var(b.ast(), d);
+                let manifest = info.usable || !local;
+                let hits0 = self.run.nesting_hits;
                 match self.eval_var_init(b, g, d, ty, init, top, hu, lax_read, manifest) {
                     Ok(p) => p,
+                    Err(p) if self.run.var_limit.is_some() || self.run.nesting_hits != hits0 => p,
                     Err(_) if manifest && (info.usable && !lax_read || info.lax && lax_read) => {
                         self.refold_var_init(b, g, d, ty, init, top, hu)
                     }
@@ -2255,11 +2315,24 @@ impl Oven {
         lax_read: bool,
         manifest: bool,
     ) -> Result<u64, u64> {
-        let p = self.placeholder(g, ty, d);
-        self.globals[g as usize].state = GState::Resolved(p);
         // In a session's run: nested work, under the translation unit's
         // limits and recorded (spec/eval-session.md §5.1).
         let sess = if self.sess.is_some() { self.session_var_begin(b) } else { None };
+        let charge = self.run.charge_var_init && sess.is_none();
+        let depth_base = if charge {
+            let d0 = self.active_calls() + 1;
+            if d0 >= self.budget.depth {
+                if self.run.var_limit.is_none() {
+                    self.run.var_limit = Some(FailKind::DepthLimit);
+                }
+                return Err(0);
+            }
+            d0
+        } else {
+            self.run.depth_base
+        };
+        let p = self.placeholder(g, ty, d);
+        self.globals[g as usize].state = GState::Resolved(p);
         let saved = (
             self.run.counters,
             self.mem.allocated,
@@ -2271,8 +2344,11 @@ impl Oven {
             self.run.cev_warn,
             self.run.ub_check,
             self.run.contracts_off,
+            self.run.depth_base,
+            self.run.maxd,
             self.run.rejected,
         );
+        let saved_lax = (self.run.lax, self.mem.lax);
         let saved_mem_rej = self.mem.save_rejected();
         let mark = self.mem.mark();
         // Its own evaluation context: its allocations are numbered
@@ -2283,11 +2359,19 @@ impl Oven {
         self.mem.ctx = ctx;
         self.mem.heap_allocs = 0;
         self.run.nesting += 1;
-        self.run.counters = Counters::default();
+        let steps0 = if charge { saved.0.steps } else { 0 };
+        self.run.counters = Counters { steps: steps0, ..Counters::default() };
+        self.run.depth_base = depth_base;
+        if charge {
+            self.run.maxd = 0;
+        }
         self.run.object = Some(d);
         self.run.silent = true;
-        // Constant initialization is manifestly constant-evaluated;
-        // a re-fold after it failed is not.
+        // Constant initialization is manifestly constant-evaluated and strict
+        // when `lax_read` is false (so an enclosing lax fold can never poison
+        // the TU-wide global cache); a re-fold after it failed is non-manifest
+        // and lax (`lax_read == true`).
+        (self.run.lax, self.mem.lax) = (lax_read, lax_read);
         self.run.const_context = manifest;
         self.run.fold = u8::from(!manifest);
         self.run.cev_warn = false;
@@ -2310,16 +2394,21 @@ impl Oven {
         } else {
             crate::host::HostMode::Speculative
         };
+        let nesting_hits0 = self.run.nesting_hits;
         let host = self.host_enter(mode);
         let r = self.unbound(|o| o.eval_at(b, init, Some(d), top));
         self.host_leave(host);
+        let inner_heap_allocs = self.mem.heap_allocs;
+        let inner_allocated = self.mem.allocated;
+        let inner_peak = self.mem.peak;
+        let inner_maxd = self.run.maxd;
         let var_rejected = self.current_rejected();
         self.mem.free_heap_of(ctx, &self.types);
         self.mem.release(mark, &self.types);
         self.ctx_depth -= 1;
         (self.mem.heap_allocs, self.mem.ctx) = heap;
         self.run.nesting -= 1;
-        let measured = (self.run.counters, self.mem.peak);
+        let measured = (self.run.counters, inner_peak);
         (
             self.run.counters,
             self.mem.allocated,
@@ -2331,14 +2420,43 @@ impl Oven {
             self.run.cev_warn,
             self.run.ub_check,
             self.run.contracts_off,
+            self.run.depth_base,
+            self.run.maxd,
             self.run.rejected,
         ) = saved;
+        (self.run.lax, self.mem.lax) = saved_lax;
         self.mem.restore_rejected(saved_mem_rej);
+        if charge {
+            self.run.counters.steps = measured.0.steps;
+            self.run.counters.calls += measured.0.calls;
+            self.run.counters.refl += measured.0.refl;
+            self.mem.allocated = inner_allocated;
+            self.mem.peak = self.mem.peak.max(inner_peak);
+            self.mem.heap_allocs += inner_heap_allocs;
+            self.run.maxd = self.run.maxd.max(inner_maxd);
+        }
+        let in_sess = sess.is_some();
         if let Some(sv) = sess {
             self.session_var_end(b, g, p, measured, sv);
         }
-        // The placeholder's storage now belongs to the variable.
-        self.globals[g as usize].slot = 0;
+        let hit_limit = charge
+            && r.as_ref().is_err_and(|f| {
+                matches!(f.kind, FailKind::StepLimit | FailKind::DepthLimit | FailKind::MemoryLimit)
+            });
+        if hit_limit
+            && let Err(ref f) = r
+            && self.run.var_limit.is_none()
+        {
+            self.run.var_limit = Some(f.kind);
+        }
+        let transient = hit_limit || self.run.nesting_hits != nesting_hits0;
+        // The placeholder's storage now belongs to the variable, unless this
+        // resolution was tainted by a resource limit or `MAX_NESTING` cutoff
+        // outside a session (keep the slot for retry reuse so re-resolution
+        // neither leaks static storage nor changes the variable's address).
+        if !transient || in_sess {
+            self.globals[g as usize].slot = 0;
+        }
         let a = self.mem.alloc_of_mut(Ptr::decode(p));
         a.frame = 0;
         // At compat >= 22, an out-of-range unscoped enum conversion in a
@@ -2388,6 +2506,9 @@ impl Oven {
         let mut wave: Vec<u32> = Vec::new();
         for (idx, g) in self.globals.iter().enumerate() {
             let GState::Resolved(p) = g.state else { continue };
+            if self.run.nesting_provisional.contains_key(&(idx as u32)) {
+                continue;
+            }
             if self
                 .mem
                 .alloc_of(Ptr::decode(p))
@@ -2471,6 +2592,8 @@ impl Oven {
                 oven.run.rejected,
                 oven.run.lax,
                 oven.mem.lax,
+                oven.run.charge_var_init,
+                oven.run.var_limit,
             );
             let saved_mem_rej = oven.mem.save_rejected();
             let mark = oven.mem.mark();
@@ -2492,6 +2615,8 @@ impl Oven {
             oven.run.cev_warn = false;
             oven.run.ub_check = false;
             oven.run.contracts_off = false;
+            oven.run.charge_var_init = false;
+            oven.run.var_limit = None;
             oven.run.checking = true;
             oven.mem.set_checking(true);
             oven.run.rejected = crate::FoldFlags::NONE;
@@ -2526,6 +2651,8 @@ impl Oven {
                 oven.run.rejected,
                 oven.run.lax,
                 oven.mem.lax,
+                oven.run.charge_var_init,
+                oven.run.var_limit,
             ) = saved;
             oven.mem.restore_rejected(saved_mem_rej);
             (r.is_ok(), var_rejected)
@@ -2809,7 +2936,24 @@ impl Oven {
             PtrBase::Decl(d) => {
                 let g = self.global_index(b.ast(), d);
                 match self.globals[g as usize].state {
-                    GState::Resolved(p) | GState::Bound(p) => p,
+                    GState::Resolved(p) => {
+                        if !self.run.nesting_provisional.is_empty()
+                            && let Some(&prov_depth) = self.run.nesting_provisional.get(&g)
+                        {
+                            if self.run.nesting < prov_depth {
+                                self.run.nesting_provisional.remove(&g);
+                                self.globals[g as usize].state = GState::Unresolved;
+                                self.resolve_global(b, g, top)
+                            } else {
+                                self.run.nesting_hits += 1;
+                                self.run.impure += 1;
+                                p
+                            }
+                        } else {
+                            p
+                        }
+                    }
+                    GState::Bound(p) => p,
                     GState::Unresolved => self.resolve_global(b, g, top),
                 }
             }

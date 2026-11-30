@@ -2715,6 +2715,14 @@ impl Oven {
         self.run.counters = vm::Counters::default();
         self.step_stop = self.budget.steps;
         self.run.nesting = 0;
+        self.run.nesting_hits = 0;
+        if !self.run.nesting_provisional.is_empty() {
+            for (g, _) in self.run.nesting_provisional.drain() {
+                self.globals[g as usize].state = compile::GState::Unresolved;
+            }
+        }
+        self.run.charge_var_init = false;
+        self.run.var_limit = None;
         self.run.depth_base = 0;
         if !self.run.injected.is_empty() {
             self.run.injected.clear();
@@ -2732,6 +2740,11 @@ impl Oven {
     /// Ends the outermost context: its cost; the frame and heap spaces
     /// are reset.
     fn end_outermost(&mut self) -> vm::Counters {
+        if !self.run.nesting_provisional.is_empty() {
+            for (g, _) in self.run.nesting_provisional.drain() {
+                self.globals[g as usize].state = compile::GState::Unresolved;
+            }
+        }
         self.ctx_depth = 0;
         self.run.plain = false;
         self.run.fold_outer = false;
@@ -2808,6 +2821,8 @@ impl Oven {
             self.run.depth_base,
             self.run.ub_check,
             self.run.inj_anchor,
+            self.run.charge_var_init,
+            self.run.var_limit,
             self.run.checking,
             self.mem.check_mask,
             self.run.rejected,
@@ -2836,6 +2851,8 @@ impl Oven {
         self.run.cev_warn = std::mem::take(&mut self.cev_warn_next);
         self.run.plain = std::mem::take(&mut self.plain_next);
         self.run.ub_check = false;
+        self.run.charge_var_init = false;
+        self.run.var_limit = None;
         self.run.checking = std::mem::take(&mut self.checking_next);
         self.mem.set_checking(self.run.checking);
         self.run.rejected = FoldFlags::NONE;
@@ -2889,6 +2906,8 @@ impl Oven {
             self.run.depth_base,
             self.run.ub_check,
             self.run.inj_anchor,
+            self.run.charge_var_init,
+            self.run.var_limit,
             self.run.checking,
             self.mem.check_mask,
             self.run.rejected,

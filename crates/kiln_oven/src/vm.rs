@@ -117,6 +117,21 @@ pub(crate) struct RunState {
     pub impure: u64,
     /// Nested global initializations in progress.
     pub nesting: u32,
+    /// Number of times a nested variable initialization was declined at
+    /// `MAX_NESTING`, used to avoid caching a nesting-limited fallback.
+    pub nesting_hits: u64,
+    /// Globals whose cached `GState::Resolved` was tainted by a `MAX_NESTING`
+    /// cutoff during this evaluation, mapped to the `nesting` depth at which
+    /// resolution entered. Reused at `nesting >= depth` (avoiding exponential
+    /// re-resolution on DAGs), re-resolved from a shallower `nesting < depth`,
+    /// and cleared to `Unresolved` at `end_outermost` if still provisional.
+    pub nesting_provisional: kiln_source::fx::FxHashMap<u32, u32>,
+    /// Charge `eval_var_init` work directly to the enclosing evaluation and
+    /// enforce its limits (active during `bi::CONST_LOCAL` outside sessions).
+    pub charge_var_init: bool,
+    /// Resource limit hit during a `charge_var_init` trial, propagated out of
+    /// `bi::CONST_LOCAL` as a fatal `Fault`.
+    pub var_limit: Option<FailKind>,
     /// The parameter object whose destructor an `EndParam` entered: the
     /// instruction executes again on its return and ends the object's
     /// lifetime without looking for its registration (0: none).
@@ -807,6 +822,90 @@ impl Oven {
             self.run.rejected |= crate::FoldFlags::from_bits(t1 as u8);
             return Ok(0);
         }
+        if aux & 0xff == crate::kbc::bi::CONST_LOCAL {
+            if self.run.const_context {
+                return Ok(0);
+            }
+            let dst = fb + arg(1);
+            let g = t1 as usize;
+            let p = match self.globals[g].state {
+                GState::Resolved(p) => {
+                    if !self.run.nesting_provisional.is_empty()
+                        && let Some(&prov_depth) = self.run.nesting_provisional.get(&t1)
+                    {
+                        if self.run.nesting >= prov_depth {
+                            self.run.nesting_hits += 1;
+                            self.run.impure += 1;
+                            return Err(Fault::Invalid);
+                        }
+                        self.run.nesting_provisional.remove(&t1);
+                        self.globals[g].state = GState::Unresolved;
+                        self.resolve_const_local_global(b, t1, fb, pc)?
+                    } else {
+                        p
+                    }
+                }
+                GState::Bound(_) => {
+                    // The variable's own initializer is already running on the
+                    // stack: do not memoize or read an incomplete object.
+                    self.run.impure += 1;
+                    return Ok(0);
+                }
+                GState::Unresolved => self.resolve_const_local_global(b, t1, fb, pc)?,
+            };
+            if p == 0 {
+                return Ok(0);
+            }
+            let Ok(a) = self.mem.alloc_of(Ptr::decode(p)) else {
+                return Ok(0);
+            };
+            let (a_flags, a_ty) = (a.flags, a.ty);
+            if a_flags & (flags::EXTERNAL | flags::RESOLVING) != 0 {
+                return Ok(0);
+            }
+            let mode = aux >> 8;
+            if mode == 2 {
+                // CWG 3135 holding variable of `const` integral/enumeration
+                // type: its static global holds a reference to its
+                // `Origin::Let` temporary object; load the scalar value so the
+                // caller initializes a fresh automatic object in its frame.
+                let Ok(target_p) = self.load_desig(p, 0, a_ty, ak::READ) else {
+                    return Ok(0);
+                };
+                let Ok(target) = self.mem.alloc_of(Ptr::decode(target_p as u64)) else {
+                    return Ok(0);
+                };
+                if target.flags & (flags::EXTERNAL | flags::RESOLVING) != 0
+                    || !matches!(target.origin, Origin::Let(_))
+                {
+                    return Ok(0);
+                }
+                let Ok(v) = self.load_desig(target_p as u64, 0, OTy(t2), ak::READ) else {
+                    return Ok(0);
+                };
+                self.regs[dst] = v;
+                return Ok(1);
+            }
+            let Ok(v) = self.load_desig(p, 0, OTy(t2), ak::READ) else {
+                return Ok(0);
+            };
+            if mode == 1
+                && let Some(target) = self.mem.alloc_any(Ptr::decode(v as u64))
+                && (matches!(target.origin, Origin::Unknown(_))
+                    || matches!(
+                        target.origin,
+                        Origin::Let(t)
+                            if b.ast()
+                                .decls
+                                .lifetime_extended(t)
+                                .is_some_and(|l| crate::compile::is_local_var(b.ast(), l.extending))
+                    ))
+            {
+                return Ok(0);
+            }
+            self.regs[dst] = v;
+            return Ok(1);
+        }
         let (a, bb, c) = (reg(1), reg(2), reg(3));
         if aux & 0xff == crate::kbc::bi::THAW_PTR {
             let cur = self.stack[self.stack.len() - 1].func;
@@ -884,6 +983,57 @@ impl Oven {
         })
     }
 
+    /// Runs the standalone constant-initialization trial for `bi::CONST_LOCAL`
+    /// under strict (non-lax) mode, propagating enclosing budget limits and
+    /// failing with `NotConstant` if a `MAX_NESTING` cutoff prevented
+    /// determining whether the variable is constant-initialized.
+    #[inline(never)]
+    fn resolve_const_local_global(
+        &mut self,
+        b: &mut dyn SemaBridge,
+        g: u32,
+        fb: usize,
+        pc: usize,
+    ) -> Result<u64, Fault> {
+        if self.run.nesting >= crate::value::MAX_NESTING {
+            self.run.nesting_hits += 1;
+            self.run.impure += 1;
+            return Err(Fault::Invalid);
+        }
+        // The first execution pays the one-time trial cost and caches the
+        // global's state; do not bake that one-time cost into a memo entry
+        // for the enclosing call.
+        self.run.impure += 1;
+        let cur = self.stack[self.stack.len() - 1].func;
+        let top = fb + self.funcs[cur as usize].nregs as usize + 1;
+        let prev_charge = std::mem::replace(&mut self.run.charge_var_init, true);
+        let prev_limit = self.run.var_limit.take();
+        // Run the trial strictly so a lax caller (`fold_rvalue`,
+        // `__builtin_constant_p`) can never poison the TU-wide global cache.
+        let prev_lax = (self.run.lax, self.mem.lax);
+        (self.run.lax, self.mem.lax) = (false, false);
+        let nesting_hits0 = self.run.nesting_hits;
+        let p = self.resolve_global(b, g, top as u32);
+        (self.run.lax, self.mem.lax) = prev_lax;
+        let limit = self.run.var_limit.take();
+        self.run.charge_var_init = prev_charge;
+        if prev_limit.is_some() {
+            self.run.var_limit = prev_limit;
+        }
+        if let Some(kind) = limit {
+            return Err(match kind {
+                FailKind::StepLimit => Fault::Steps(self.site(pc).loc),
+                FailKind::DepthLimit => Fault::Depth,
+                FailKind::MemoryLimit => Fault::Memory,
+                _ => Fault::Invalid,
+            });
+        }
+        if self.run.nesting_hits != nesting_hits0 {
+            return Err(Fault::Invalid);
+        }
+        Ok(p)
+    }
+
     /// Runs the region of `func` at `pc0` (ending in a `Ret`) in the
     /// frame at `fb` as a silent trial of `mode` (spec/oven.md "Trial
     /// evaluation"): register `val`'s value if it completes, else `None`
@@ -908,6 +1058,13 @@ impl Oven {
         // The region's `Ret` writes the frame's result slot.
         let slot = self.regs[fb];
         let (silent, fold, cev_warn) = (self.run.silent, self.run.fold, self.run.cev_warn);
+        let (const_context, plain, nested_frame, inj_lo, inj_hi) = (
+            self.run.const_context,
+            self.run.plain,
+            self.run.nested_frame,
+            self.run.inj_lo,
+            self.run.inj_hi,
+        );
         let ub_check = std::mem::replace(&mut self.run.ub_check, false);
         let lax = (self.run.lax, self.mem.lax);
         let saved_checking = self.run.checking;
@@ -952,6 +1109,11 @@ impl Oven {
         self.run.fold = fold;
         (self.run.lax, self.mem.lax) = lax;
         self.run.cev_warn = cev_warn;
+        self.run.const_context = const_context;
+        self.run.plain = plain;
+        self.run.nested_frame = nested_frame;
+        self.run.inj_lo = inj_lo;
+        self.run.inj_hi = inj_hi;
         self.run.ub_check = ub_check;
         self.run.entry = saved_entry;
         let v = self.regs[fb + val];
@@ -1639,7 +1801,27 @@ impl Oven {
                 Op::GlobalAddr => {
                     let (d, g) = (fb + arg!(0), arg!(1));
                     let p = match self.globals[g].state {
-                        GState::Resolved(p) => p,
+                        GState::Resolved(p) => {
+                            if !self.run.nesting_provisional.is_empty()
+                                && let Some(&prov_depth) =
+                                    self.run.nesting_provisional.get(&(g as u32))
+                            {
+                                if self.run.nesting < prov_depth {
+                                    phase!(Bridge);
+                                    self.run.nesting_provisional.remove(&(g as u32));
+                                    self.globals[g].state = GState::Unresolved;
+                                    let cur = self.stack[self.stack.len() - 1].func;
+                                    let top = fb + self.funcs[cur as usize].nregs as usize + 1;
+                                    self.resolve_global(b, g as u32, top as u32)
+                                } else {
+                                    self.run.nesting_hits += 1;
+                                    self.run.impure += 1;
+                                    p
+                                }
+                            } else {
+                                p
+                            }
+                        }
                         GState::Bound(p) => {
                             // The object under construction: a call that
                             // names it is not memoized (WP-1100).
@@ -2395,11 +2577,13 @@ impl Oven {
                     // `__kiln_plainly_constant_evaluated()` (WP-473).
                     reg!(0) = u128::from(self.plain());
                 } else if aux & 4 != 0 {
-                    // A constexpr local's initializer: its own
-                    // evaluation, never plainly (spec/consteval-blocks.md §3).
+                    // A constexpr local's initializer: its own manifestly
+                    // constant-evaluated evaluation, never plainly
+                    // (spec/consteval-blocks.md §3, spec/oven.md).
                     let run = &mut self.run;
                     let saved = u128::from(std::mem::take(&mut run.plain))
                         | u128::from(run.nested_frame) << 1
+                        | u128::from(std::mem::replace(&mut run.const_context, true)) << 33
                         | u128::from(run.inj_lo) << 64
                         | u128::from(run.inj_hi) << 96;
                     reg!(0) = saved;
@@ -2417,6 +2601,7 @@ impl Oven {
                     let saved = reg!(0);
                     self.run.plain = saved & 1 != 0;
                     self.run.nested_frame = (saved >> 1) as u32;
+                    self.run.const_context = saved >> 33 & 1 != 0;
                     self.run.inj_lo = (saved >> 64) as u32;
                     self.run.inj_hi = (saved >> 96) as u32;
                 } else if aux & 16 != 0 {
