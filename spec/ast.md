@@ -4844,7 +4844,10 @@ names to be carried.
   is carried with its rows and its root, or not at all; the token-less
   selections (§18.15, WP-3706); and the friend template-head written-ref
   ranges (`friend_head_refs`: sorted `(TemplateParamListId, start, len)`,
-  §23.4, WP-3782, PCH `FORMAT_VERSION` 208). Maps are
+  §23.4, WP-3782, PCH `FORMAT_VERSION` 208); and the operator search
+  records and their rows (`search_pool`, `search_rows`,
+  `spec_search_rows`, §18.13.10, WP-3849, PCH `FORMAT_VERSION` 213).
+  Maps are
   written as their entries sorted by key, so the bytes do not depend on
   hashing.
   **Rebuilt** on read: the set index, the found-set index and the row
@@ -4890,7 +4893,9 @@ names to be carried.
   and the friend template-head written-ref ranges (`friend_head_refs`:
   sorted `[friend_rec, head_idx, start, len]` for carried `Friend`
   declarations whose own heads have recorded refs, §23.4, WP-3782, BMI
-  `IMAGE_VERSION` 116). The preamble's names (the
+  `IMAGE_VERSION` 116), and the operator search records with their
+  entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117). The
+  preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
   preamble (spec/modules.md §11.11 "Imports and re-exports") and
@@ -6280,6 +6285,21 @@ join; the UDL callee joins its `ud-suffix` entry), and
 `operators-macros.cpp`, `operators-requires.cpp`, `operators-errors.cpp`,
 and the carriage goldens (`written_refs_carry.rs`:
 `member_operator_adl_round_trips_through_pch_and_module_image`);
+`operators-search.cpp`, `operators-search-cxx17.cpp` and
+`operators-search-dependent.cpp` (WP-3849, §18.13.10: the names and
+searches of `!=` (reduced from real code: `!=` rewritten to an
+`operator==` ADL finds while ADL of `operator!=` finds nothing), `==`,
+`<` through a member `<=>`, `<=>`, a member `+`, member-only `[]` and
+`=`, a reversed candidate, a built-in `<` on enumerations, the same
+forms at `-std=c++17` with no rewrite names, and a dependent `!=`'s
+definition-context names with two specializations' full records),
+`crates/kiln_ast/src/written_refs_search.rs` (`names_per_operator`,
+`records_rows_and_truncation`: the name table, interning, replace and
+keep-first, off, truncation, `OperSearch` 12 bytes),
+`written_refs_carry.rs` (`operator_searches_round_trip_and_are_validated`)
+and `crates/kiln_sema/src/bmi_image/refs.rs`
+(`operator_search_round_trip_and_validation`), plus the carriage goldens
+(`pch.refs`, `module.refs`);
 `tests/conformance/over.match.oper/adl-unconverted-derived-run.cpp` (WP-3789: runtime selection of non-member operators found only through a derived operand's namespace);
 `tests/conformance/over.match.oper/member-oper-adl-derived-run.cpp` (WP-3791: runtime selection of non-member ADL operators beating base-class member operators);
 `crates/kiln_parse/tests/written_refs.rs`
@@ -6343,6 +6363,156 @@ goldens (`Inputs/refs_pch.h`, `Inputs/refs_mod.cppm`: a class's own
 image). The entries reuse the role, qualifier, lead and pattern-node
 shapes of stages 1 to 6b, so neither carriage changes (no
 `FORMAT_VERSION` or `IMAGE_VERSION` bump).
+
+#### 18.13.10 Operator name searches (WP-3849)
+
+An `operator` row names the function overload resolution selected; it
+did not say which operator names were searched to find the candidates.
+That matters to a tool that moves declarations: in
+
+```cpp
+namespace acme { template <class T> constexpr bool operator!=(T&&, T&&) { return true; } }
+namespace legacy { struct P { int v; }; constexpr bool operator==(const P& a, const P& b) { return a.v == b.v; } }
+constexpr bool k() { return legacy::P{1} != legacy::P{1}; }
+```
+
+the `!=` is rewritten to `legacy::operator==` (`k()` is `false`), but
+moving `legacy`'s declarations into `acme` makes argument-dependent
+lookup of `operator!=` find the template, a non-rewritten candidate
+that wins ([over.match.best.general]/2.8), and `k()` becomes `true`.
+The row of the `!=` must therefore say that `operator!=` was searched
+too, and that ADL found nothing for it in `legacy`.
+
+**The names.** [over.match.oper]/3 forms the candidate sets of `@` from
+the name `operator@`, and since C++20 for a binary comparison also from
+its rewrite target (/3.4):
+
+- `x != y`: `operator!=`, and `operator==` (the rewritten candidates
+  of `x == y`, /3.4.3, and the reversed ones of `y == x`, /3.4.4);
+- `x == y`: `operator==` (its reversed candidates `y == x`, /3.4.4);
+- `x < y`, `x > y`, `x <= y`, `x >= y`: the operator, and
+  `operator<=>` (`x <=> y`, /3.4.1, and the reversed `y <=> x`,
+  /3.4.2);
+- `x <=> y`: `operator<=>` (its reversed candidates, /3.4.2);
+- every other operator, and every operator before C++20 or in a unary
+  form: its own name only.
+
+`search_names(op, rewrites)` returns the names in this order (slot 0
+the operator, slot 1 its rewrite target); `search_reversible(name)` is
+true for `operator==` and `operator<=>`.
+
+**The searches.** Per name, four bits (`SEARCH_*`):
+
+- `member` (`SEARCH_MEMBER`): the member candidates, a qualified lookup
+  in the first operand's class ([over.match.oper]/3.1), done when it is
+  a complete class (or one being defined): an enumeration or a scalar
+  first operand has none;
+- `member-rev` (`SEARCH_MEMBER_REVERSED`): for `operator==` and
+  `operator<=>` from C++20, the member candidates of the reversed
+  expression, a lookup in the second operand's class (/3.4.2, /3.4.4
+  apply /3.1 to `y @ x`);
+- `unqualified` (`SEARCH_UNQUALIFIED`): the unqualified lookup of the
+  non-member candidates (/3.2, [basic.lookup.argdep]/1); in a template
+  instantiation the definition context's result ([temp.dep.candidate]);
+- `adl` (`SEARCH_ADL`): argument-dependent lookup of the non-member
+  candidates (/3.2, [basic.lookup.argdep]/2-4), with the declarations it
+  found.
+
+`=`, `[]`, `()` and `->` have member candidates only ([over.ass]/1,
+[over.sub]/1, [over.call]/1, [over.ref]/1): their names have `member`
+alone (or no bit when the operand is no complete class). A surrogate
+call function ([over.call.object]/2) is recorded as `operator()` with
+`member`; the conversion functions searched for it are not listed.
+
+**The record.** `OperSearch { op: OverloadedOperator, mask: u8, adl:
+[Option<FoundSetId>; 2] }`, 12 bytes: the operator as written (the
+names derive from it), the bits of slot 0 in the low nibble and of slot
+1 in the high nibble, and per slot the found set (§18.12's pool, `how`
+`Adl`, no flags; elements `decl` a first declaration, `found` the
+using-shadow or other declaration ADL met when it differs) of what ADL
+found, present exactly when `adl` is set (an empty set when it found
+nothing). Records are interned (`OperSearchId`); two sorted side tables
+map rows to them:
+
+- `set_search(id, s)` gives an `operator` entry its record (replacing
+  one it has); `search(id)` reads it;
+- `set_spec_search(sid, s)` gives a per-specialization row its record
+  (a row kept once by content keeps its first record, §18.9);
+  `spec_search(sid)` reads it;
+- `search_pool()`, `search_rows()`, `spec_search_rows()` for carriage.
+
+Both are no-ops when the table is off. A truncation (§18.2) drops the
+rows of the entries it drops and of their per-specialization rows.
+`OperSearch::is_valid(nsets)` checks a record: bits only on a name the
+operator has, a found set only with `adl`, in range.
+
+**What gets one.** Every `operator` entry and row of an operator
+expression that resolved (a function, a surrogate, a built-in
+candidate; `REWRITTEN` and `REVERSED` ones with the written operator's
+names), from `note_written_operator`, the `->` chain, `co_await`
+(`operator co_await`: member and ADL, [over.await]/1, [expr.await]/3.2),
+`note_written_spec_oper` and `note_written_spec_fold`. A `DEPENDENT`
+entry with a definition-context candidate set (§18.13.6) records the
+names unqualified lookup searched there, `unqualified` alone (its
+`def=` found set is what that found); the member and ADL searches
+happen per specialization and are on its rows. A rewritten relational
+operator's `operator<=>` call and comparison with zero are one row of
+the written operator. Not recorded: `UNRESOLVED` entries (overload
+resolution failed before a set existed), `new`/`delete` (allocation
+function lookup is not an operator expression, [expr.new]/12,
+[expr.delete]/7), keyed rows (§18.14) and token-less selections
+(§18.15).
+
+**Where.** `written_oper_search(op, operands, loc, sel)` computes the
+bits, then for a form with non-member candidates the associated set
+once and, per name, `adl_lookup_in` over it, collecting every function
+found; for the selected function's name it is the same run that
+explains the row's `adl-*` provenance (§18.13.7, `adl_lookup_explained`
+is `adl_associated_set` + `adl_lookup_in`), so no lookup runs twice.
+The surrogate and dependent records need no lookup.
+
+**Not recorded (gap).** [over.match.oper]/4 (P2468): an `operator==`
+is a rewrite target only if a search for `operator!=` in its scope
+finds no corresponding function; that per-candidate search is not
+listed. Member lookup records whether it ran, not what it found.
+
+**Dump.** After the provenance fields (`how=`, `udir=`, `adl-*`) and
+before `def=`, per searched name:
+
+```
+search=operator<op>:<kind>[+<kind>...]
+```
+
+(`operator co_await` with its space) with kinds `member`, `member-rev`,
+`unqualified`, `adl`; `adl` is
+followed by the declarations ADL found in parentheses, sorted, each
+`<decl>` or `<decl>~<found>`, `()` when it found nothing. Per-
+specialization rows print theirs after their own `adl-*` fields:
+
+```
+35:42-35:44  operator  '!=' -> legacy::operator==@28:16 in=k@35:16 rewritten how=adl adl-ns=legacy@24:11 adl-cls=legacy::P@25:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl(legacy::operator==@28:16)
+55:30-55:31  operator  '[' -> ord::O::operator[]@43:17 close=55:32 in=sub@55:15 how=member search=operator[]:member
+84:27-84:28  operator  '<' -> (builtin) in=e1@84:16 how=builtin adl-ns=en@81:11 adl-enum=en::E@82:6 search=operator<:unqualified+adl() search=operator<=>:unqualified+adl()
+24:73-24:75  operator  '!=' -> (dependent) in=ne@24:35 search=operator!=:unqualified search=operator==:unqualified def=1+adl
+```
+
+**Carriage.** The PCH section (`WrittenRefsSection`) carries
+`search_pool`, `search_rows` and `spec_search_rows`; reading validates
+the records (`is_valid`, each interned once, the index rebuilt) and the
+rows (sorted, in range, on `operator` entries, a row's entry an
+`operator` entry). PCH `FORMAT_VERSION` 213. The module image appends
+three lists after the friend-head ranges: records `op | mask << 8,
+adl0, adl1` (the sets indexes into the image's found sets, shared with
+§18.12's, or `NONE`), entry rows `entry, record` and row rows `spec,
+record` (`spec` the row's index in the image's rows); validation checks
+a known operator, bits of a name the operator has, a set only with
+`adl` and in range, rows sorted, of `operator` entries. A record of an
+entry with a found declaration the image does not carry fails the
+section (as its other words do); a row's is left out (as the row is).
+The importer maps the found sets and records once each.
+`IMAGE_VERSION` 117.
+
+**Cost.** MEASUREMENTS_WP3849
 
 ### 18.14 Substitution keys (WP-3540)
 

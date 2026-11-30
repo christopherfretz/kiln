@@ -2157,7 +2157,9 @@ mod tests {
         type Corrupt = (&'static str, fn(&mut RefsRec));
         let corrupt: [Corrupt; 9] = [
             ("unknown operator", |t| t.search_pool[0][0] = 0xfd00),
-            ("bits of a name `<` lacks", |t| t.search_pool[1][0] |= 0x10 << 8),
+            ("bits of a name `+` lacks", |t| {
+                t.search_pool[1][0] = OverloadedOperator::Plus as u32 | (0x11 << 8)
+            }),
             ("mask past a byte", |t| t.search_pool[1][0] |= 0x100 << 8),
             ("found set past the sets", |t| t.search_pool[0][2] = 1),
             ("found set without an ADL search", |t| t.search_pool[1][1] = 0),

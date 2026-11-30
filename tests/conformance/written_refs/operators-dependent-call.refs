@@ -4,21 +4,21 @@
 23:37-23:38  type  'T' -> T@22:17 in=b@23:40
 23:58-23:59  expr  'a' -> a@23:28 in=less::operator()@23:8
 23:62-23:63  expr  'b' -> b@23:40 in=less::operator()@23:8
-23:60-23:61  operator  '<' -> (dependent) in=less::operator()@23:8 def=0+adl
+23:60-23:61  operator  '<' -> (dependent) in=less::operator()@23:8 search=operator<:unqualified search=operator<=>:unqualified def=0+adl
 25:20-25:24  spec-target  'less' -> less@22:34 in=less@25:20
 26:53-26:54  type  'A' -> A@26:19 in=a@26:56
 26:65-26:66  type  'B' -> B@26:28 in=b@26:68
 27:12-27:13  expr  'a' -> a@26:56 in=less<>::operator()@26:36
 27:16-27:17  expr  'b' -> b@26:68 in=less<>::operator()@26:36
-27:14-27:15  operator  '<' -> (dependent) in=less<>::operator()@26:36 def=0+adl
+27:14-27:15  operator  '<' -> (dependent) in=less<>::operator()@26:36 search=operator<:unqualified search=operator<=>:unqualified def=0+adl
 27:14-27:15  operator  '<' -> (builtin) spec=less<>::operator()<int, int>@26:36 how=builtin
 32:12-32:15  type  'Ptr' -> Fp::Ptr@31:9 in=Fp::operator int (*)(int)@32:3
 40:29-40:30  type  'T' -> T@40:17 in=t@40:31
 40:43-40:44  expr  't' -> t@40:31 in=call@40:24
 40:44-40:45  operator  '(' -> (dependent) close=40:46 in=call@40:24
 40:44-40:45  operator  '(' -> (builtin) spec=call<int (*)(int)>@40:24 how=builtin
-40:44-40:45  operator  '(' -> F::operator()@17:7 spec=call<F>@40:24 how=member
-40:44-40:45  operator  '(' -> Fp::operator int (*)(int)@32:3 spec=call<Fp>@40:24 how=member
+40:44-40:45  operator  '(' -> F::operator()@17:7 spec=call<F>@40:24 how=member search=operator():member
+40:44-40:45  operator  '(' -> Fp::operator int (*)(int)@32:3 spec=call<Fp>@40:24 how=member search=operator():member
 41:28-41:29  type  'T' -> T@41:17 in=a@41:30
 41:33-41:34  type  'T' -> T@41:17 in=b@41:35
 42:3-42:7  type  'Less' -> Less@19:8 in=l@42:8
@@ -26,14 +26,14 @@
 43:12-43:13  expr  'a' -> a@41:30 in=lt@41:25
 43:15-43:16  expr  'b' -> b@41:35 in=lt@41:25
 43:11-43:12  operator  '(' -> (dependent) close=43:16 in=lt@41:25
-43:11-43:12  operator  '(' -> Less::operator()<int, int>@20:36 found=Less::operator()@20:36 spec=lt<int>@41:25 how=member
+43:11-43:12  operator  '(' -> Less::operator()<int, int>@20:36 found=Less::operator()@20:36 spec=lt<int>@41:25 how=member search=operator():member
 45:29-45:30  type  'T' -> T@45:17 in=a@45:31
 45:34-45:35  type  'T' -> T@45:17 in=b@45:36
 45:48-45:52  template  'less' -> less@22:34 in=lt2@45:25
 45:57-45:58  expr  'a' -> a@45:31 in=lt2@45:25
 45:60-45:61  expr  'b' -> b@45:36 in=lt2@45:25
 45:56-45:57  operator  '(' -> (dependent) close=45:61 in=lt2@45:25
-45:56-45:57  operator  '(' -> less<>::operator()<int, int>@26:36 found=less<>::operator()@26:36 spec=lt2<int>@45:25 how=member
+45:56-45:57  operator  '(' -> less<>::operator()<int, int>@26:36 found=less<>::operator()@26:36 spec=lt2<int>@45:25 how=member search=operator():member
 46:30-46:31  type  'T' -> T@46:17 in=p@46:33
 46:47-46:48  expr  'p' -> p@46:33 in=deref@46:24
 46:49-46:50  operator  '(' -> (dependent) close=46:51 in=deref@46:24
@@ -42,11 +42,11 @@
 47:42-47:43  expr  't' -> t@47:30 in=sub@47:24
 47:43-47:44  operator  '[' -> (dependent) close=47:45 in=sub@47:24
 47:43-47:44  operator  '[' -> (builtin) spec=sub<int *>@47:24 how=builtin
-47:43-47:44  operator  '[' -> M::operator[]@35:7 spec=sub<M>@47:24 how=member
+47:43-47:44  operator  '[' -> M::operator[]@35:7 spec=sub<M>@47:24 how=member search=operator[]:member
 48:30-48:31  type  'T' -> T@48:17 in=m@48:32
 48:44-48:45  expr  'm' -> m@48:32 in=multi@48:24
 48:45-48:46  operator  '[' -> (dependent) close=48:50 in=multi@48:24
-48:45-48:46  operator  '[' -> M::operator[]@36:7 spec=multi<M>@48:24 how=member
+48:45-48:46  operator  '[' -> M::operator[]@36:7 spec=multi<M>@48:24 how=member search=operator[]:member
 49:30-49:31  type  'T' -> T@49:17 in=t@49:32
 49:44-49:49  expr  'plain' -> (dependent) in=named@49:24 def=1+adl
 49:44-49:49  expr  'plain' def=plain@38:5
@@ -56,7 +56,7 @@
 51:30-51:31  expr  'x' -> x@51:18 in=lam(type-parameter-0-0)::(lambda)::operator()@51:10
 51:35-51:36  expr  't' -> t@50:30 in=lam@50:24
 51:34-51:35  operator  '(' -> (dependent) close=51:36 in=lam@50:24
-51:34-51:35  operator  '(' -> lam(int)::(lambda)::operator()<int>@51:10 found=lam(int)::(lambda)::operator()@51:10 spec=lam<int>@50:24 how=member
+51:34-51:35  operator  '(' -> lam(int)::(lambda)::operator()<int>@51:10 found=lam(int)::(lambda)::operator()@51:10 spec=lam<int>@50:24 how=member search=operator():member
 53:30-53:31  type  'T' -> T@53:17 in=t@53:32
 53:44-53:45  expr  't' -> t@53:32 in=never@53:24
 53:45-53:46  operator  '(' -> (dependent) close=53:47 in=never@53:24

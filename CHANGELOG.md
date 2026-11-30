@@ -8,6 +8,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3849)
+
+- The written-reference table records the operator name searches of
+  each `operator` entry and per-specialization row
+  ([over.match.oper]/3): per searched name (`operator!=` and
+  `operator==` for a `!=`, the operator and `operator<=>` for `<`, `>`,
+  `<=`, `>=` from C++20, the operator itself otherwise), whether the
+  member, reversed member, unqualified and argument-dependent searches
+  ran, and what argument-dependent lookup found. The dump prints
+  `search=operator<op>:<kinds>`; PCH snapshots and module images carry
+  the records (`FORMAT_VERSION` 213, `IMAGE_VERSION` 117). A dependent
+  operator's entry lists the names searched at the template definition
+  (spec/ast.md §18.13.10).
+
 ## [1.4.0] - 2026-11-30
 
 A feature release with the work made since 1.3.0. Most of it is an

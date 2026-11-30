@@ -281,6 +281,11 @@ impl WrittenRefs {
     ) {
         for (name, bits, adl) in s.names() {
             out.push_str(" search=operator");
+            // `operator co_await` (and the allocation functions) are
+            // spelled with a space, as declared.
+            if name.spelling().starts_with(|c: char| c.is_ascii_alphabetic()) {
+                out.push(' ');
+            }
             out.push_str(name.spelling());
             let mut sep = ':';
             for (b, word) in [
@@ -305,7 +310,7 @@ impl WrittenRefs {
                                 let mut l = String::new();
                                 decl(e.decl, &mut l);
                                 if e.found != e.decl {
-                                    l.push_str("~");
+                                    l.push('~');
                                     decl(e.found, &mut l);
                                 }
                                 l

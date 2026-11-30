@@ -56,6 +56,6 @@
 46:21-46:23  template  'as' -> (dependent) in=app::dep@44:24
 46:33-46:34  expr  'w' -> app::w@45:50 in=app::dep@44:24
 46:44-46:46  template  'as' -> (dependent) in=app::dep@44:24
-46:31-46:32  operator  '+' -> (dependent) in=app::dep@44:24 def=0+adl
+46:31-46:32  operator  '+' -> (dependent) in=app::dep@44:24 search=operator+:unqualified def=0+adl
 token-less  41:62  builtin-conversion -> (builtin) how=builtin
 token-less  41:65  builtin-conversion -> (builtin) how=builtin
