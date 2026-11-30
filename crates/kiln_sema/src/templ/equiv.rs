@@ -12,7 +12,7 @@
 //! (as clang does).
 
 use kiln_ast::decl::{DeclKind, FnStorage, FriendKind};
-use kiln_ast::{DeclId, ExprId, TemplateParamListId};
+use kiln_ast::{DeclId, ExprId, QualType, TemplateParamListId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -150,6 +150,30 @@ impl Sema<'_, '_> {
         Some(t)
     }
 
+    /// [temp.param]/6, [temp.param]/10 (clang `CheckNonTypeTemplateParameterType`):
+    /// adjusts an array or function type to a pointer and drops top-level
+    /// cv-qualifiers from a non-type template parameter's type.
+    pub(crate) fn adjust_nttp_type(&mut self, ty: QualType) -> QualType {
+        let ty = self.adjust_param_type(ty);
+        if self.ast.types.is_reference(ty) {
+            return ty;
+        }
+        self.ast.types.unqualified(ty)
+    }
+
+    /// [temp.param]/6, [temp.over.link]/6: whether two non-type template
+    /// parameter types are the same, ignoring top-level cv-qualifiers.
+    pub(crate) fn nttp_types_equivalent(&self, a: QualType, b: QualType) -> bool {
+        let t = &self.ast.types;
+        let ca = t.canonical(a);
+        let cb = t.canonical(b);
+        if t.is_reference(ca) || t.is_reference(cb) {
+            ca == cb
+        } else {
+            ca.without_quals() == cb.without_quals()
+        }
+    }
+
     /// clang's `TemplateParameterListsAreEqual` (`TPL_TemplateMatch`):
     /// whether the template head `new` of a class, variable or alias
     /// template redeclaration is equivalent to the previous head `old`
@@ -254,7 +278,7 @@ impl Sema<'_, '_> {
                     || self.ast.decls.get(y).has(kiln_ast::decl::DeclFlags::INVALID);
                 if let (Some(tx), Some(ty)) = (tx, ty)
                     && !invalid
-                    && !self.ast.types.same_type(tx, ty)
+                    && !self.nttp_types_equivalent(tx, ty)
                 {
                     let d = self
                         .diag(DiagId::sema_template_nontype_parm_different_type, lx)

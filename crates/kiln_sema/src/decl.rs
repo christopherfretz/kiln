@@ -3375,7 +3375,10 @@ impl Sema<'_, '_> {
                 let def = self.ast.definition(q).unwrap_or(q);
                 self.lookup_in_dn(def, name, LookupKind::Ordinary).decls
             }
-            Some(q) => self.lookup_qualified_dn(q, name, LookupKind::Ordinary).decls,
+            // [dcl.meaning]/1, [namespace.memdef]: redeclaration lookup in a
+            // nominated namespace searches only that namespace and its inline
+            // namespace set, never namespaces nominated by using-directives.
+            Some(q) => self.lookup_in_dn(q, name, LookupKind::Ordinary).decls,
             None => {
                 let mut v = self.current_scope_raw_dn(name);
                 v.retain(|&d| self.kind_of(d) != DeclKind::UsingShadow);
@@ -3486,7 +3489,12 @@ impl Sema<'_, '_> {
                             .is_some_and(|p| self.missing_typename_fns.contains(&p))
             });
         }
-        if let Some(p) = self.pick_prev_function(&found, new) {
+        let prev = if qualifier.is_some() {
+            self.pick_prev_function_first(&found, new)
+        } else {
+            self.pick_prev_function(&found, new)
+        };
+        if let Some(p) = prev {
             return Some(p);
         }
         if let Some(q) = qualifier {
@@ -3494,15 +3502,21 @@ impl Sema<'_, '_> {
             // of the namespace, invisible to qualified lookup but nominable
             // there, so `void N::f(C &) {}` redeclares the friend
             // ([dcl.meaning.general]/2.3, [namespace.memdef]/3; clang's
-            // redeclaration lookup sees hidden friends).
+            // redeclaration lookup sees hidden friends, inline namespaces
+            // included for qualified lookup).
             if !matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
                 return None;
             }
             // Only the hidden ones: a declaration qualified lookup found
             // was already considered (and filtered) above.
-            let mut hidden = self.hidden_friend_redecl_set(q, dname, &new);
+            let mut hidden: Vec<DeclId> = self
+                .redecl_candidates(q, dname, &new)
+                .into_iter()
+                .filter(|&(d, _)| !self.is_dependent_friend_fn(d))
+                .map(|(d, _)| d)
+                .collect();
             hidden.retain(|x| !visible.contains(x));
-            return self.pick_prev_function(&hidden, new);
+            return self.pick_prev_function_first(&hidden, new);
         }
         let ns = self.enclosing_namespace()?;
         let name = dname.as_ident()?;
@@ -6433,12 +6447,29 @@ impl Sema<'_, '_> {
             prev_ok = None;
             invalid_redecl = true;
         }
-        let mut h = DeclHead::new(ctx, dname, d.name_loc());
+        // When a qualified declaration (`N::peek`) redeclares an entity inside
+        // an inline namespace of `N` (`N::I::peek`), its semantic context is
+        // that inline namespace (matching clang `CheckFunctionDeclaration`),
+        // while `note_written_ns` still records the written qualifier `N`.
+        let decl_ctx = match prev_ok.and_then(|p| self.ast.decls.get(p).ctx()) {
+            Some(pctx)
+                if d.qualifier.is_some()
+                    && matches!(
+                        self.kind_of(ctx),
+                        DeclKind::Namespace | DeclKind::TranslationUnit
+                    )
+                    && self.ast.primary_context(pctx) != self.ast.primary_context(ctx) =>
+            {
+                pctx
+            }
+            _ => ctx,
+        };
+        let mut h = DeclHead::new(decl_ctx, dname, d.name_loc());
         h.lexical = Some(lexical);
         if friend {
             // [namespace.memdef]/3: visible to ordinary lookup only if
             // declared outside the class (before or after).
-            let visible = prev_ok.is_some_and(|p| self.visible_to_ordinary(ctx, dname, p));
+            let visible = prev_ok.is_some_and(|p| self.visible_to_ordinary(decl_ctx, dname, p));
             let k = if visible || d.qualifier.is_some() && !quiet_friend {
                 FriendKind::Declared
             } else {
@@ -11588,7 +11619,14 @@ impl Sema<'_, '_> {
         (kw, nloc): (Loc, Loc),
         q: DeclId,
     ) -> Option<DeclId> {
-        let found = self.lookup_qualified(q, n, LookupKind::All).decls;
+        // [dcl.meaning]/1, [namespace.memdef]: a qualified friend in a
+        // namespace searches that namespace and its inline namespace set,
+        // never namespaces nominated by using-directives.
+        let found = if matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            self.lookup_in(q, n, LookupKind::All).decls
+        } else {
+            self.lookup_qualified(q, n, LookupKind::All).decls
+        };
         let t = found.iter().copied().find(|&d| self.kind_of(d) == DeclKind::ClassTemplate);
         if t.is_none() && found.is_empty() && self.kind_of(q) != DeclKind::Namespace {
             return None;

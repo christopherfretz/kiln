@@ -808,3 +808,178 @@ fn friend_decl_specifiers_all_kinds() {
     );
     assert!(p.dump.contains("FriendForm class qualifier 'DM<U>::'"), "{}", p.dump);
 }
+
+/// Qualified friend declarations targeting a namespace with an inline
+/// namespace pick the first matching declaration in first-declaration order,
+/// record its `FriendForm` row with the written qualifier (`N::` / `N::C::`),
+/// and resolve both `FriendFormView::entity()` and the `written_refs` entry at
+/// `name_loc` to that matched entity (WP-3799).
+#[test]
+fn qualified_friend_inline_namespace_row_and_written_refs() {
+    let src = "\
+namespace N1 {\n\
+  inline namespace I { template<class T> constexpr int peek(const T&); }\n\
+  template<class T> constexpr int peek(const T&);\n\
+  class S { template<class T> friend constexpr int N1::peek(const T&); };\n\
+}\n\
+namespace N2 {\n\
+  template<class T> constexpr int peek(const T&);\n\
+  inline namespace I { template<class T> constexpr int peek(const T&); }\n\
+  class S { template<class T> friend constexpr int N2::peek(const T&); };\n\
+}\n\
+namespace N3 {\n\
+  class S;\n\
+  inline namespace I { constexpr int peek(const S&); }\n\
+  constexpr int peek(const S&);\n\
+  class S { friend constexpr int N3::peek(const S&); };\n\
+}\n\
+namespace N4 {\n\
+  class S;\n\
+  constexpr int peek(const S&);\n\
+  inline namespace I { constexpr int peek(const S&); }\n\
+  class S { friend constexpr int N4::peek(const S&); };\n\
+}\n\
+namespace N5 {\n\
+  class S;\n\
+  inline namespace I { struct C { constexpr int f(const S&); }; }\n\
+  class S { friend constexpr int N5::C::f(const S&); };\n\
+}\n\
+namespace N6 {\n\
+  class S;\n\
+  inline namespace I { constexpr int peek(const S&); }\n\
+  class S { friend constexpr int N6::peek(const S&); };\n\
+}\n\
+namespace N7 {\n\
+  class S;\n\
+  constexpr int peek(const S&);\n\
+  class S { friend constexpr int N7::peek(const S&); };\n\
+}\n";
+    let (p, rows) = parse_with(src, true, |ast, sm| {
+        let refs = &ast.written_refs;
+        let line_of =
+            |d: DeclId| sm.line_col(sm.spelling_loc(ast.decls.get(d).loc())).unwrap().line;
+        let mut out = Vec::new();
+        for (fd, r) in ast.decls.friend_forms() {
+            let FriendFormAnswer::Row(v) = ast.friend_form(fd) else { panic!("expected row") };
+            let target = v.entity().expect("matched entity");
+            let first = ast.first(target);
+            let at = sm.spelling_loc(r.name_loc);
+            let wr = refs
+                .iter()
+                .find(|(_, e)| e.range.lo == at)
+                .map(|(_, e)| *e)
+                .expect("written_refs entry at friend name_loc");
+            assert_eq!(
+                wr.entity,
+                Some(first),
+                "written_refs disagrees with FriendForm at line {}",
+                sm.line_col(at).unwrap().line
+            );
+            let parent = ast
+                .decls
+                .get(first)
+                .ctx()
+                .map(|c| {
+                    if ast.decls.get(c).kind() == DeclKind::CXXRecord
+                        && let Some(ns) = ast.decls.get(c).ctx()
+                    {
+                        let mut cname = String::new();
+                        AstNames::new(ast).write_decl_name(c, false, &mut cname);
+                        format!("{}::{cname}", name(ast, ns))
+                    } else {
+                        name(ast, c)
+                    }
+                })
+                .unwrap_or_default();
+            out.push((
+                sm.line_col(at).unwrap().line,
+                v.kind(),
+                v.heads().count(),
+                line_of(first),
+                parent,
+            ));
+        }
+        out
+    });
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    let want = vec![
+        // N1: I::peek declared on line 2 before N1::peek on line 3 -> picks N1::I::peek.
+        (4, FriendFormKind::Function, 1, 2, "N1::I".to_owned()),
+        // N2: N2::peek declared on line 7 before I::peek on line 8 -> picks N2::peek.
+        (9, FriendFormKind::Function, 1, 7, "N2".to_owned()),
+        // N3: plain I::peek (line 13) before N3::peek (line 14) -> picks N3::I::peek.
+        (15, FriendFormKind::Function, 0, 13, "N3::I".to_owned()),
+        // N4: plain N4::peek (line 19) before I::peek (line 20) -> picks N4::peek.
+        (21, FriendFormKind::Function, 0, 19, "N4".to_owned()),
+        // N5: member function of class in inline namespace -> picks N5::I::C::f.
+        (26, FriendFormKind::Function, 0, 25, "N5::I::C".to_owned()),
+        // N6: only I::peek exists -> picks N6::I::peek.
+        (31, FriendFormKind::Function, 0, 30, "N6::I".to_owned()),
+        // N7: only N7::peek exists -> picks N7::peek.
+        (36, FriendFormKind::Function, 0, 35, "N7".to_owned()),
+    ];
+    assert_eq!(rows, want);
+    assert!(p.dump.contains("qualifier 'N1::' name 'peek'@4:54 heads 1"), "{}", p.dump);
+    assert!(p.dump.contains("qualifier 'N2::' name 'peek'@9:54 heads 1"), "{}", p.dump);
+    assert!(p.dump.contains("qualifier 'N5::C::' name 'f'@26:39"), "{}", p.dump);
+}
+
+/// Qualified friend function templates inside a class template (`friend_fn_candidate`)
+/// match candidates across a namespace and its inline namespace set by head and
+/// constraints (not pattern function type alone), in first-declaration order.
+#[test]
+fn qualified_friend_template_class_inline_ns_head_and_constraints() {
+    let src = "\
+namespace N1 {\n\
+  inline namespace I { template<class T> requires (sizeof(T) > 1) void f(int); }\n\
+  template<class T> void f(int);\n\
+  template<class V> class S { template<class T> friend void N1::f(int); };\n\
+}\n\
+namespace N2 {\n\
+  inline namespace I { template<class T> void f(int); }\n\
+  template<class T> requires (sizeof(T) > 1) void f(int);\n\
+  template<class V> class S { template<class T> requires (sizeof(T) > 1) friend void N2::f(int); };\n\
+}\n\
+namespace N3 {\n\
+  inline namespace I { template<class T> void peek(const T&); }\n\
+  template<class T> void peek(const T&);\n\
+  template<class V> class S { template<class T> friend void N3::peek(const T&); };\n\
+}\n\
+namespace N4 {\n\
+  inline namespace I { template<class T> void g(T) requires (sizeof(T) > 1); }\n\
+  template<class T> void g(T);\n\
+  template<class V> class S { template<class T> friend void N4::g(T); };\n\
+}\n";
+    let (p, rows) = parse_with(src, true, |ast, sm| {
+        let line_of = |d: DeclId| sm.line_col(ast.decls.get(d).loc()).unwrap().line;
+        let mut out = Vec::new();
+        for (fd, _) in ast.decls.friend_forms() {
+            let FriendFormAnswer::Row(v) = ast.friend_form(fd) else { continue };
+            let at = v.name_loc();
+            let ent = v.entity().expect("row must name a candidate entity");
+            let first = ast.first(ent);
+            let wr = ast
+                .written_refs
+                .iter()
+                .find(|(_, e)| e.range.lo == at)
+                .map(|(_, e)| *e)
+                .expect("written_refs entry at friend name_loc");
+            assert_eq!(wr.entity, Some(first));
+            let parent = ast.decls.get(first).ctx().map(|c| name(ast, c)).unwrap_or_default();
+            out.push((sm.line_col(at).unwrap().line, line_of(first), parent));
+        }
+        out
+    });
+    assert!(p.errors.is_empty(), "{:?}", p.errors);
+    let want = vec![
+        // N1: I::f is constrained (line 2), N1::f is unconstrained (line 3) -> picks N1::f.
+        (4, 3, "N1".to_owned()),
+        // N2: I::f is unconstrained (line 7), N2::f is constrained (line 8) -> picks N2::f.
+        (9, 8, "N2".to_owned()),
+        // N3: both match `void(const T&)` (T shifted from depth 1 to 0) -> first-declared N3::I::peek.
+        (14, 12, "N3::I".to_owned()),
+        // N4: I::g has trailing requires (line 17), N4::g does not (line 18) -> picks N4::g.
+        (19, 18, "N4".to_owned()),
+    ];
+    assert_eq!(rows, want);
+}

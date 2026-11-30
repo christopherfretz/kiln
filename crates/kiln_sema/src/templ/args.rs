@@ -1205,7 +1205,7 @@ impl Sema<'_, '_> {
             s.final_subst = true;
             s.ty(ty, at).map_err(|_| ())
         })
-        .map(|t| self.adjust_param_type(t))
+        .map(|t| self.adjust_nttp_type(t))
     }
 
     /// Runs `f` with the declaration context of template `tmpl` current
@@ -1583,7 +1583,7 @@ impl Sema<'_, '_> {
         // A deduced array or function type is adjusted to a pointer
         // ([temp.param]/10: `template<decltype(auto) V>` with `D<arr>`
         // has a `T*` parameter; clang's `CheckNonTypeTemplateParameterType`
-        // decays it).
+        // decays it), and top-level cv-qualifiers are ignored ([temp.param]/6).
         if pty != placeholder {
             pty = self.adjust_param_type(pty);
         }
@@ -1593,6 +1593,9 @@ impl Sema<'_, '_> {
             && !self.check_nttp_type_noting(pty, at, Some(self.ast.decls.get(p).loc()))
         {
             return Err(());
+        }
+        if pty != placeholder {
+            pty = self.adjust_nttp_type(pty);
         }
         let t = &self.ast.types;
         if t.as_record(pty).is_some() {
