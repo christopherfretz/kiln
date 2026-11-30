@@ -10,6 +10,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added
 
+- Friend class template head reachability (`Ast::decl_written_exprs(friend)`
+  and `Ast::friend_head_refs(friend)` returning `FriendHeadRefs<'_>` /
+  `FriendHeadRefSlice<'_>`, spec/ast.md §23.4.1, §18.10, WP-3782, requested by
+  a tooling client): every written expression and written reference in a
+  friend class template's own template-heads (non-type parameter types,
+  type/non-type/template template default arguments, type-constraints, head
+  requires-clauses, and nested `[temp.friend]/5` heads; both unqualified and
+  qualified forms, patterns and instantiations) is reachable directly from the
+  `Friend` declaration outermost head first with a per-head split matching
+  `FriendForm::heads`, computed from recorded parser head ranges rather than
+  location spans so multiple friends in one macro invocation and heads
+  interrupted by `#include` keep exact attribution and spelling locations.
+  Zero bytes in `WrittenRefs::friend_head_refs` when `written_refs` is off;
+  carried identically across PCH snapshots (`FORMAT_VERSION` 208) and C++20
+  module declaration images (`IMAGE_VERSION` 116, which also carries
+  `FriendFormKind::Class` rows and their own template-head and `K_HEAD`
+  requires-clause on `Payload::Friend` and accepts both class-template and
+  function-template friends in `RefsRec::friend_head_refs` so non-template
+  classes with qualified/enclosing-member friend class templates or rowed
+  function-template friends stay declaration images whether `written_refs` is
+  on or off). Instantiated qualified and enclosing-member friend class
+  templates also record their `FriendFormKind::Class` row unconditionally
+  (with their substituted head when valid, or keeping the pattern head on
+  mismatch or substitution failure, regardless of `written_refs`), and hard
+  head-substitution errors are diagnosed rather than SFINAE-suppressed.
 - `PpRecord::stringized_tokens(sm, loc)` exposes, for any `MadeKind::Stringize`
   made token (`#x` or `#__VA_OPT__( )`), the tokens the stringizer saw paired
   with the exact white-space-before flag it used (`false` for the first token;
@@ -22,6 +47,44 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   inline up to 31 tokens, overflow packed bitset past 31; +0 B on
   `<bits/stdc++.h>`), carried through PCH snapshots (`FORMAT_VERSION` 205; BMI
   `IMAGE_VERSION` unchanged).
+- Opt-in checked silent folds (`Oven::try_fold_checked`,
+  `Oven::fold_rvalue_checked`, `Oven::fold_manifest_checked`,
+  `Sema::try_fold_checked`, `Sema::fold_rvalue_checked`,
+  `Sema::fold_manifest_checked`, `FoldFlags`, `FoldPolicy`, `FoldValue`,
+  spec/oven.md "Checked silent folds", WP-3772, WP-3787): report when a
+  silent fold relied on behaviour a non-silent manifest evaluation at the
+  strictest supported compat level (`-fclang-compat=22`) rejects
+  (`ENUM_RANGE`, `NON_CONSTANT_OP`, `LAX_READ`, `FOLD_EXTENSION`), letting
+  clients choose between value+flags (`FoldPolicy::Report`) and
+  decline-on-reliance (`FoldPolicy::Strict`). Covers all call depths
+  (callees, constructors, destructors, lambdas, default member initializers,
+  inlined calls), the leaf fast path, memo/global cache hits (via verified
+  `MemoVal` flags, `Alloc::flags` bits 12..15 gated by `Memory::check_mask`,
+  static-only `UNVERIFIED_INIT` verification, thawed pointers / pointer NTTPs,
+  and `Ast::eval_rejected` for compat-19 pre-evaluated `VarDecl`s /
+  `ConstantExpr`s / NTTP arguments, including instantiated/deduced pointer and
+  integer NTTPs without tainting unrelated members like `y.k`, per-`TypeId`
+  type-walk caching, and C++20 module images), excludes speculative
+  `__builtin_constant_p` and contract-predicate trials from outer flags while
+  still verifying globals lazily initialized inside trials, and marks
+  `fold_outer` capture/unrepresentable redirects and `fold_c_static`
+  `fp_in_const_ctx` ops impure in all modes so unchecked memo entries never
+  leak into stricter evaluations. Normal compiles run zero checked folds and
+  keep their existing fast paths, with two intentional normal-compile
+  behaviour fixes matching clang: (1) at `-fclang-compat=22` (WP-3787),
+  `Sema::fix_const_int_init`, `check_consteval_only_var`, and `eval_var_init`
+  reject out-of-range enum constant initializers for file-scope, local,
+  variable-template, and out-of-class template-static `const` integral/enum
+  variables (matching `clang++-22`); and (2) at `-fclang-compat=19`,
+  `nttp_value_expr`'s `ImplicitCastExpr <BitCast>` fallback accepts
+  function-pointer-to-`void *` NTTPs such as `Y<(void*)&fn>` (matching
+  `clang++-19`, whereas `main` previously gave internal error
+  `sema_nttp_value_no_expression`). At `-fclang-compat=19`, `*p` emits
+  `Op::Field` aux 3 and reference binding emits `Op::RefChk` aux 1
+  (dispatching one extra op per site on compat-19 bytecode, +392 B live / 0 B
+  reserved on `<bits/stdc++.h>`, 0 extra ops at `-fclang-compat=22`). PCH
+  snapshot `FORMAT_VERSION` bumped to 206 and BMI `IMAGE_VERSION` bumped to
+  114.
 - Stated and tested the pattern AST and written-reference contract for
   qualified dependent calls (`N::f(t)`, `N::g(t)`, `N::ft(t)`, `N::ov(t)`,
   `N::h<T>(v)`, `N::h<int>(t)`, `N::template h<T>(v)`, global `::`
@@ -1485,6 +1548,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Changed
 
+- Member operator rows (`how=member`) in both the main written-reference table
+  and the per-specialization table now carry the non-member argument-dependent
+  lookup associated set (`adl_ns`, `adl_cls`, `adl_enum`, computed on the
+  unconverted operands in clang's order rule) for every operator other than
+  member-only `=`, `[]`, `()` (including surrogate calls) and `->`
+  (`[over.match.oper]/3.2`, `[expr.await]/3.3`, `spec/ast.md` §18.13.7,
+  WP-3791, requested by a tooling client) — covering binary arithmetic,
+  bitwise, logical, comma, relational/equality/three-way (including rewritten
+  and reversed comparisons and the secondary comparison of `<=>` with zero),
+  unary prefix/postfix, compound assignment, `->*`, folds, and `co_await`,
+  while `=`, `[]`, `()`, and `->` continue to carry no associated set (`None`).
+  `spec/ast.md` §18.13.1 now exhaustively lists the no-entry operator forms
+  (including `int = class`, `int = enum`, `p[e]`/`e[p]` with an enumeration
+  index, constraint-spine `&&`/`||`, and `co_await` with no `operator
+  co_await`) with their reasons. No PCH (`FORMAT_VERSION` 205) or BMI
+  (`IMAGE_VERSION` 113) format version change.
 - `Ast::decl_qualifier(d)` now returns only the written nested-name-specifier
   on `d`'s own declaration (declarator-id, tag head, `using` / `using enum`,
   or qualified `friend`); explicit instantiations moved to
@@ -1713,6 +1792,70 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed
 
+- Attached written expressions across all eight previously-orphaned expression
+  groups are now reachable from declaration, type, and expression walks
+  (spec/ast.md §5.11, spec/types.md §8.4, spec/modules.md §11.11, WP-3784,
+  requested by a tooling client):
+  - `Ast::decl_written_exprs` now walks written template-id arguments
+    (`args_as_written` and `spec_written_args`, deduped across redeclarations)
+    so converted non-type template arguments (`S<n::k>`) and explicit
+    instantiation template-id arguments (`template void g<f(1L)>();`) reach
+    their written expressions without altering `-fdump-ast`; walks declarator
+    qualifiers (`decl_qualifier`, `using_qualifier`, `explicit_inst_qualifiers`)
+    via the newly public `TypeContext::written_nns_exprs`; walks
+    `TemplateTables::explicit_inst_types` (`Ast::explicit_inst_written_types`)
+    for explicit instantiation declarator types (`noexcept(expr)`); walks
+    `Friend` written types (including late-parsed `noexcept(expr)` and contract
+    specifiers on friend specializations via `act_on_friend_exception_spec` with
+    the friend declarator's parameter scope re-entered for `FriendTarget::Type`),
+    `FriendTarget::Type`, and `FriendForm`; and walks `Typedef`/`TypeAlias` and
+    fixed `Enum` underlying types, `CXXRecord` bases, constructor base-initializer
+    types, `conversion_spec_target`, `alignment`, `explicit_expr`, attributes
+    (`Ast::attr_written_exprs`, including on bindings and `auto` placeholders),
+    and P3394 annotations.
+  - Non-dependent `TypeView::BitInt` (`Shape::Pair`) and `TypeView::Vector`
+    (`Shape::Triple`) now keep their written width/size expressions
+    (`width_expr` / `size_expr`, via `TypeContext::bit_int_written` and
+    `vector_written`, canonicalizing to `None`) so `_BitInt(N)` (direct and via
+    macro) and `vector_size` / `ext_vector_type` / NEON / SVE arguments are
+    walked by `TypeContext::written_exprs` without changing printed types;
+    `TypeContext::same_ignoring_written_exprs` preserves clang's diagnostic
+    same-type elision in `ty_arg_pair` and `second_ty_arg`.
+  - `ColdExprData::dtor_written_type` (`ExprArena::dtor_written_type`) keeps
+    the written destroyed type of destructor `MemberExpr`s (`p->~X<f(1L)>()`)
+    when it contains written expressions; `CXXNewExpr` preserves pre-deduction
+    placeholder types (`new C<f(1L)> auto(0)`) in `cast_written`; multi-redecl
+    deduced returns keep each redeclaration's own written return type; and
+    `Ast::expr_written_exprs` exposes a single walk over all expression type,
+    qualifier, template-argument, destructor, pack-indexing, rewritten-binary,
+    and syntactic-list operands.
+  - Carried across PCH snapshots (`FORMAT_VERSION` 207) and BMI module
+    declaration images (`IMAGE_VERSION` 115: `explicit_inst_types`,
+    `ExTy::WrittenBitInt` with width validation, `ExTy::WrittenVector`,
+    `COLD_DTOR_WRITTEN`, and `Payload::Friend` in `written_decls`; external
+    friend template specializations continue to fall back to replay per
+    `validate_friend`). Memory overhead on `<bits/stdc++.h>` is +392 bytes live
+    (+0.0009%). Added `written_expr_completeness.rs` (including an identity-based
+    check and a non-ignored `written_refs/` regression gate),
+    `written-expr-owners.cpp`, conformance tests for dependent friend replay and
+    vector diagnostic elision, and PCH/BMI carry tests in `written_args_image.rs`.
+- Dependent `co_await` and `co_yield` expressions with non-overloadable
+  operands (`int`, `T*`, braced-init-list) now record their definition-context
+  unqualified lookup set for `operator co_await` in `templates.oper_lookups`
+  (`Sema::note_dependent_oper`, `[temp.dep.candidate]/1`, `spec/sema.md`,
+  WP-3805, found in review). Previously, `note_dependent_oper` returned early
+  when no written operand could instantiate to a class or enumeration type,
+  leaving `ord = None` at instantiation so `operator_coawait_with_ord` fell
+  back to point-of-instantiation lookup on the class awaitable returned by
+  `await_transform` or `yield_value` and silently selected a late global
+  `operator co_await`. Instantiation now uses only the definition-context set
+  plus ADL and diagnoses late non-ADL `operator co_await` declarations via
+  `two_phase_operator` identically to `clang++-19`/`clang++-22`. Also unified
+  `Sema::note_written_coawait` onto `note_written_oper_found` so dependent
+  `co_await` entries record template-definition `using namespace` directives
+  via `note_pattern_udir` (`SpecRef::udir`) and agree with
+  `dependent_oper_candidates` in both directions. No PCH (`FORMAT_VERSION` 205)
+  or BMI (`IMAGE_VERSION` 113) format version change.
 - Per-specialization (`SpecRef`) operator rows in the written-reference table
   (`spec/ast.md` §18.13.7, WP-3789) now compute their ADL associated set
   (`adl_ns`, `adl_cls`, `adl_enum`) and `how` provenance on the unconverted
@@ -1753,7 +1896,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     `co_yield` and initial/final suspend points remain in the token-less table
     with no main-table or spec-table row).
   - PCH `FORMAT_VERSION` (205) and BMI `IMAGE_VERSION` (113) are unchanged.
-
+- Unqualified enclosing-member and qualified friend class template head checks
+  against member class templates of class template specializations
+  (`O<T>::S<W>` befriending `In` with a requires-clause such as
+  `requires(U u) { f(u); }`, `[temp.over.link]/6`, `[temp.friend]/1`,
+  `[temp.constr.decl]`, WP-3782) now substitute the target template's deferred
+  `member_constraints` (`check_template_heads_match_against` in
+  `check_friend_class_template_head` and `Substituter::check_friend_class_head`)
+  and keep lexical-only enclosing class template parameters unsubstituted when
+  comparing constraints against a member class template's semantic context
+  instead of comparing a depth-0 over-substituted friend head against an
+  unsubstituted pattern-depth constraint: matching requires-clauses (including
+  enclosing-template parameters `T` and matching concrete arguments) are now
+  accepted and grant friendship while diverging lookups (e.g., an intervening
+  `static void f(int);`) and lexical-only parameter mismatches (`Same<U, W>`
+  vs `Same<U, T>` even when `T` and `W` both instantiate to `int`) are
+  rejected with clang 19's `requires clause differs in template redeclaration`
+  diagnostic and exact instantiation/previous-declaration notes, recording the
+  `FriendForm` row with its `heads` on both pattern and instantiation either
+  way.
 - Eliminated discarded conversion and compile-time counting expression nodes
   that were left unreachable in `Ast::exprs` (spec/ast.md §5.1, WP-3771,
   requested by a tooling client): `Sema::comparison`, `Sema::additive`, and
