@@ -31,6 +31,26 @@ API ([docs/STABILITY.md](docs/STABILITY.md)), and nothing in this
 release changes what that page promises. The gate results will be in
 `docs/status/release-1.4.0.md`.
 
+### Fixed (WP-3845)
+
+- Constant evaluation no longer crashes on a value-dependent expression.
+  An `enable_if` condition checked for a call in a template definition no
+  longer binds a value-dependent argument (`E(t)`) to its parameter, as
+  clang's `EvaluateWithSubstitution`. A lambda in a default template
+  argument whose body names an open template parameter (an `if constexpr
+  (requires { typename T::type; })`, GCC's lambda-uneval16) now fails the
+  evaluation without a note, as clang 19 and 22 do: every dependent
+  expression the Oven meets fails silently instead of reaching an
+  internal error.
+- A class-type `b ? throw x : A{1}` in a constant expression throws (or,
+  before C++26, is "not valid in a constant expression") instead of
+  crashing the compiler (GCC's constexpr-eh16).
+- `std::move(++p)`, `std::move(p += 1)`, `std::move(p = q)`,
+  `std::move((u, p))` and the other forms the register-local scan looks
+  through keep `p` a register and evaluate: they failed with "the address
+  of a register value was taken", which rejected libstdc++'s
+  `std::ranges::unique_copy` in constant evaluation (25 stdexec TUs).
+
 ### Fixed (WP-3803)
 
 - Array declarator bounds of class type (`int ca[CI{}];`) now undergo
