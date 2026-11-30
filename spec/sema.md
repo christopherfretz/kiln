@@ -961,8 +961,41 @@ translation unit that fails costs about what it costs clang:
     class (member variable/function templates `K<T>`, `fn(T{})`);
   - an unqualified friend function or function template inside a templated
     class diagnoses kind conflicts against non-tag, non-function entities
-    (e.g. class templates) in the enclosing namespace at definition time
+    (e.g. class templates, including hidden friend class templates of
+    non-template classes) in the enclosing namespace at definition time
     (`sema_redefinition_different_kind`).
+  In addition (WP-3825):
+  - under `[dcl.meaning.general]/2`, when lookup for a namespace-qualified
+    friend function or function template (`match_qualified_ns_friend`) finds
+    corresponding declarations in sibling inline namespaces (distinct target
+    scopes where neither encloses the other), it diagnoses ambiguity with
+    `sema_ambiguous_reference` and a `note_ambiguous_candidate` per candidate
+    (standard-over-clang ruling; clang 19 and 22 silently befriend the first
+    inline namespace's entity), while enclosing-plus-inline continues to follow
+    WP-3799's first-declaration binding;
+  - `match_qualified_ns_friend` scans `lookup_in_dn(...).found` in declaration
+    order so a using-declaration target brought in through an inline namespace
+    (before any direct sibling) is diagnosed with `sema_using_decl_friend`
+    (`cannot befriend target of using declaration`);
+  - `friend_befriends_using_target` / `friend_shadow_matches` also reject
+    non-function, non-tag using-declaration targets (such as class templates,
+    variables, typedefs, or fields) for both qualified and unqualified friends
+    (including template and dependent friends inside class templates at
+    definition time, without duplicating diagnostics on instantiation);
+  - a class-qualified friend function or function template separates direct
+    members of the nominated class from `UsingShadow`s, so befriending a base
+    member introduced by a using-declaration (not hidden by a direct member)
+    is diagnosed with `sema_using_decl_friend`;
+  - `[temp.friend]/9` (`constraints_name_enclosing`) keeps accepting a
+    constrained friend function template naming a static member template of a
+    non-dependent base class (`B0::fn(T{})`, matching `[temp.friend]/9`,
+    clang 22, and GCC, whereas clang 19 rejects via `UnresolvedLookupExpr`'s
+    naming class);
+  - a qualified variable or variable template declaration in a namespace
+    (`diagnose_qualified_var_using_conflict`) diagnoses a conflict against a
+    using-declaration target in that namespace or its inline namespaces with
+    `sema_using_decl_conflict_reverse` (`declaration conflicts with target of
+    using declaration already in scope`).
   Tests:
   `class.friend/qualified-friend-inline-ns.cpp`,
   `class.friend/qualified-friend-inline-ns-constrained.cpp`,
@@ -971,8 +1004,12 @@ translation unit that fails costs about what it costs clang:
   `temp.friend/qualified-friend-spec-and-base-errors.cpp`,
   `temp.friend/friend-enclosing-constraint-and-kind-conflict-errors.cpp`,
   `temp.friend/qualified-friend-hidden-ool-and-using-run.cpp`,
+  `temp.friend/qualified-friend-sibling-inline-ns-errors.cpp`,
+  `temp.friend/qualified-friend-inline-ns-run.cpp`,
+  `temp.friend/friend-using-target-and-hidden-conflict-errors.cpp`,
   `dcl.meaning/qualified-redecl-using-directive-errors.cpp`,
   `dcl.meaning/qualified-expl-spec-using-directive.cpp`,
+  `dcl.meaning/qualified-var-using-errors.cpp`,
   `crates/kiln_parse/tests/friend_forms.rs`
   (`qualified_friend_inline_namespace_row_and_written_refs`). A qualified *variable* declarator whose lookup finds
   more than one variable or function entity (`int Z::t;` with `t` in
