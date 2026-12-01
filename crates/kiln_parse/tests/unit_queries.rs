@@ -217,6 +217,34 @@ fn var_definition_basic_def() {
     assert!(!ast.is_var_definition(u.fn_def("g")));
 }
 
+/// [temp.expl.spec]/14 (WP-3892): explicit specializations of static data
+/// member templates without an initializer are declarations, not definitions,
+/// whether before or after the defining specialization.
+#[test]
+fn var_definition_static_member_template_explicit_spec() {
+    let u = parse(
+        "struct S1 { template <class T> static inline int m = 1; };\n\
+         template <> inline int S1::m<int> = 9;\n\
+         template <> int S1::m<int>;\n\
+         struct S2 { template <class T> static inline int m2 = 1; };\n\
+         template <> int S2::m2<int>;\n\
+         template <> inline int S2::m2<int> = 9;\n\
+         struct S3 { template <class T> static inline int m3 = 1; };\n\
+         template <> int S3::m3<int>;\n",
+    );
+    let ast = &u.ast;
+    let spec_defs = |n: &str| -> Vec<bool> {
+        u.vars(n)
+            .into_iter()
+            .filter(|&v| ast.spec_info(v).is_some())
+            .map(|v| ast.is_var_definition(v))
+            .collect()
+    };
+    assert_eq!(spec_defs("m"), [true, false]);
+    assert_eq!(spec_defs("m2"), [false, true]);
+    assert_eq!(spec_defs("m3"), [false]);
+}
+
 /// C [6.9.2]/2: a file-scope declaration without an initializer and
 /// without `extern` is a (tentative) definition.
 #[test]

@@ -191,7 +191,7 @@ pub enum Shape {
     Reflection,
     /// `std::nullptr_t`.
     NullPtr,
-    /// An array (also `_Complex` as `[2]` and vectors).
+    /// An array (also `_Complex` as `[2]`).
     Array {
         /// Element type.
         elem: QualType,
@@ -199,6 +199,18 @@ pub enum Shape {
         stride: u64,
         /// Number of elements.
         len: u64,
+    },
+    /// A fixed-length GNU/clang vector (WP-3896): `bit_packed` is true for a
+    /// `bool` ext vector (one bit per lane, little-endian bit order).
+    Vector {
+        /// Lane element type.
+        elem: QualType,
+        /// Bytes between lanes (0 when `bit_packed`).
+        stride: u64,
+        /// Number of lanes.
+        len: u64,
+        /// True when lanes are packed 1 bit per lane (`bool` ext vector).
+        bit_packed: bool,
     },
     /// A class or union, members in declaration order with direct
     /// non-virtual bases first, then every virtual base
@@ -736,7 +748,10 @@ impl Printer<'_> {
     fn object(&self, img: &ByteImage<'_>, ty: QualType, at: u64, depth: u32, out: &mut String) {
         if let Ok(i) = img.relocs.binary_search_by_key(&at, |r| u64::from(r.at)) {
             // A pointer-like subobject (or an aggregate starting with one).
-            if !matches!(self.env.shape(ty), Shape::Array { .. } | Shape::Record { .. }) {
+            if !matches!(
+                self.env.shape(ty),
+                Shape::Array { .. } | Shape::Vector { .. } | Shape::Record { .. }
+            ) {
                 self.value(img.relocs[i].value, depth, out);
                 return;
             }
@@ -800,6 +815,53 @@ impl Printer<'_> {
                         out.push_str(", ");
                     }
                     self.object(img, elem, at + i * stride, depth + 1, out);
+                }
+                if shown < len {
+                    self.lost();
+                    out.push_str(if shown > 0 { ", ..." } else { "..." });
+                }
+                out.push('}');
+            }
+            Shape::Vector { elem, stride, len, bit_packed } => {
+                if depth >= self.opts.max_depth {
+                    self.lost();
+                    out.push_str("{...}");
+                    return;
+                }
+                out.push('{');
+                let shown = len.min(u64::from(self.opts.max_elems));
+                let elem_int = if bit_packed {
+                    None
+                } else if let Shape::Int { width, signed, .. } = self.env.shape(elem) {
+                    Some((width.clamp(1, IntBits::MAX_WIDTH), signed))
+                } else {
+                    None
+                };
+                for i in 0..shown {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    if bit_packed {
+                        let b = at * 8 + i;
+                        let set = img
+                            .bytes
+                            .get((b / 8) as usize)
+                            .is_some_and(|&x| (x >> (b % 8)) & 1 != 0);
+                        out.push_str(if set { "true" } else { "false" });
+                    } else if let Some((width, signed)) = elem_int {
+                        // clang's `APValue::printPretty` prints integer vector
+                        // lanes in plain decimal (no type cast, suffix, or
+                        // character quotes).
+                        let w = read_bits(img.bytes, (at + i * stride) * 8, width);
+                        if let Some(bits) = IntBits::from_words(width, &w) {
+                            bits.write_decimal(signed, out);
+                        } else {
+                            self.lost();
+                            out.push('?');
+                        }
+                    } else {
+                        self.object(img, elem, at + i * stride, depth + 1, out);
+                    }
                 }
                 if shown < len {
                     self.lost();

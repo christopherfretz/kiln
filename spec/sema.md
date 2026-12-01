@@ -10296,6 +10296,14 @@ clang `CheckExtVectorComponent`, `getEncodedElementAccess`):
   instantiation note (messages_members.h:107). Tests:
   `tests/conformance/class.protected/libstdcxx-protected-static-dependent-base.cpp`,
   `tests/conformance/class.protected/libstdcxx-protected-static-dependent-base-recheck.cpp`.
+  Likewise, when a class befriends only a specific specialization of a
+  function template (`friend int g<>(int);`), `is_friend` marks the
+  pattern's access grant speculative (`speculative_friend`, WP-3889) so
+  non-dependent accesses (`B::k`, `B{}.s`, private type aliases, static
+  members, and lambdas in the body) are recorded in `dependent_access`
+  and re-checked in every instantiation via `replay_dependent_access`.
+  Tests:
+  `tests/conformance/class.friend/dependent-replay-function-forms-{errors,ok}.cpp`.
 - **Current-instantiation template arguments in an out-of-line return
   type** ([temp.dep.type]/1, [temp.over.link]/5):
   `rebuild_in_current_instantiation` also rebuilds the type arguments of
@@ -14101,9 +14109,17 @@ type (`int`, `T*`, braced-init-list), because `await_transform` or
 `yield_value` can produce a class awaitable at instantiation; a late
 non-ADL `operator co_await` declared after the template is rejected via
 `two_phase_operator` rather than found by point-of-instantiation lookup
-(matching clang 19/22; the implicit `initial_suspend`/`final_suspend`
-awaits are built at instantiation without a pattern expression, also as
-clang). Instantiation rebuilds each through
+(matching clang 19/22). Likewise, `complete_coroutine_body` records the
+definition-context unqualified lookup set for `operator co_await` (outside the
+function body's block-local declarations) on the coroutine template's body
+statement via `templates.oper_lookups.set_stmt` (WP-3888; carried through PCH
+snapshots and module images without format changes). Instantiation restores
+that set on `CoroState::suspend_oper_set` in `Substituter::body` and passes it
+to `operator_coawait_with_ord` in `build_suspend`, so the implicit
+`initial_suspend`/`final_suspend` awaits also reject late non-ADL operators
+declared after the template per `[temp.dep.candidate]` (stricter than clang
+and GCC, which still accept a late global-namespace `operator co_await` for a
+type in another namespace). Instantiation rebuilds each through
 `build_coawait_with_ord`/`build_coyield_with_ord`/`build_coreturn`,
 which builds the coroutine as above in the instantiated function.
 Coroutine lambdas follow the same rules (spec/sema-lambda.md). Tests:
@@ -14111,6 +14127,7 @@ Coroutine lambdas follow the same rules (spec/sema-lambda.md). Tests:
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-two-phase.cpp`,
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-ok.cpp`,
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-lib-two-phase.cpp`,
+`tests/conformance/temp.dep.candidate/coroutine-implicit-suspend-coawait-{errors,ok,pch-ok,module-ok}.cpp`,
 `tests/conformance/written_refs/operators-coawait-udir.cpp`.
 
 ### 7.14 Uninitialized locals (`uninit.rs`, WP-862)
