@@ -8,6 +8,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3954, WP-3938)
+
+- Queue template calls in default arguments at the point where a call uses
+  the default, preserving Clang's deferred lambda emission order.
+- Assign internal anonymous class names when their inline members are first
+  mangled, before later uses consume the same counter.
+- Diagnose a concept that refers to itself at the reference, with a note at
+  the concept declaration, in Clang 22 compatibility mode.
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by

@@ -567,10 +567,9 @@ pub(crate) enum MemberScope {
     Dependent,
 }
 
-/// The function whose body was current when a default argument's
-/// conversion began, and the member definitions (with the location of
-/// their use) the conversion named.
-pub(crate) type DefaultArgUses = (Option<DeclId>, Vec<(DeclId, Loc)>);
+/// The function whose body was current when a default argument started
+/// and the deferred uses recorded while building the argument.
+pub type DefaultArgUses = (Option<DeclId>, Vec<(DeclId, Loc)>);
 
 /// The instantiation engine's state (spec/sema-templates.md §11.2).
 #[derive(Debug, Default, kiln_snap::Snap)]
@@ -631,10 +630,10 @@ pub struct InstState {
     /// Not in a snapshot: transient, `None` at a snapshot point (`Sema::snapshot_ready`).
     #[snap(skip)]
     pub(crate) drain_capture: Option<(usize, Option<stack::InstFrame>)>,
-    /// While a default argument is converted to its parameter's type:
+    /// While a default argument is parsed or converted to its parameter's type:
     /// the function whose body was current then, and the member
-    /// definitions the conversion would have queued for instantiation
-    /// (`Sema::defer_default_arg_uses`).
+    /// definitions that would have been queued for instantiation
+    /// (`Sema::begin_default_arg_uses`).
     pub(crate) default_arg_uses: Option<DefaultArgUses>,
     /// A default argument's deferred instantiations, keyed by the stored
     /// default argument: queued where a call uses it.

@@ -2527,7 +2527,7 @@ impl Sema<'_, '_> {
     }
 
     /// [`Sema::queue_instantiation`], unless a default argument is being
-    /// converted outside any other function body: then `f` is recorded
+    /// parsed or converted outside any other function body: then `f` is recorded
     /// for the default argument and queued where a call uses it.
     fn queue_or_defer_instantiation(&mut self, f: DeclId, loc: Loc) {
         let cur = self.func.as_ref().map(|s| s.decl);
@@ -2538,6 +2538,28 @@ impl Sema<'_, '_> {
             return;
         }
         self.queue_instantiation(f, loc);
+    }
+
+    /// Begins a potentially evaluated default argument. References in
+    /// the argument itself are replayed only when a call uses it.
+    pub fn begin_default_arg_uses(&mut self) -> Option<super::DefaultArgUses> {
+        let cur = self.func.as_ref().map(|s| s.decl);
+        self.inst.default_arg_uses.replace((cur, Vec::new()))
+    }
+
+    /// Ends a default argument, storing the uses with its converted
+    /// expression if parsing and conversion succeeded.
+    pub fn end_default_arg_uses(
+        &mut self,
+        saved: Option<super::DefaultArgUses>,
+        arg: Option<kiln_ast::ExprId>,
+    ) {
+        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved);
+        if let (Some(e), Some((_, uses))) = (arg, uses)
+            && !uses.is_empty()
+        {
+            self.inst.deferred_default_uses.entry(e).or_default().extend(uses);
+        }
     }
 
     /// Runs `conv`, the conversion of a default argument to its
@@ -2553,17 +2575,17 @@ impl Sema<'_, '_> {
         conv: impl FnOnce(&mut Self) -> kiln_ast::ExprId,
     ) -> kiln_ast::ExprId {
         let cur = self.func.as_ref().map(|s| s.decl);
-        let saved = self.inst.default_arg_uses.replace((cur, Vec::new()));
-        let e = conv(self);
-        let uses = std::mem::replace(&mut self.inst.default_arg_uses, saved);
-        if let Some((_, uses)) = uses.filter(|(_, u)| !u.is_empty()) {
-            self.inst.deferred_default_uses.insert(e, uses);
+        if self.inst.default_arg_uses.as_ref().is_some_and(|(at, _)| *at == cur) {
+            return conv(self);
         }
+        let saved = self.begin_default_arg_uses();
+        let e = conv(self);
+        self.end_default_arg_uses(saved, Some(e));
         e
     }
 
     /// A call uses parameter `p`'s default argument at `loc`: the
-    /// instantiations its conversion deferred are queued now.
+    /// instantiations deferred while building it are queued now.
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId, loc: Loc) {
         let Some(d) = self.ast.decls.param(p).and_then(|x| x.default_arg) else { return };
         let Some(uses) = self.inst.deferred_default_uses.get(&d) else { return };

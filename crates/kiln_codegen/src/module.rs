@@ -1060,7 +1060,7 @@ impl<'a> Cg<'a> {
                     if ast.modules.active {
                         self.emit_module_class_defs(d, 0)?;
                     }
-                    self.emit_used_inline_defs(d, 0)?;
+                    self.emit_inline_member_defs(d, 0)?;
                 }
                 DeclKind::FunctionTemplate | DeclKind::ClassTemplate | DeclKind::VarTemplate => {}
                 DeclKind::FileScopeAsm => self.emit_file_scope_asm(d),
@@ -1436,20 +1436,19 @@ impl<'a> Cg<'a> {
     }
 
     /// The in-class function definitions of namespace-scope class `d`
-    /// (and of its nested classes, in member order) that carry GNU
-    /// `used`, friends' included: emitted right after the class's static
-    /// data members, as clang's `HandleInlineFunctionDefinition` defers
-    /// them to the end of the class's `HandleTopLevelDecl`, where
-    /// `DeclMustBeEmitted` holds for them. A class template
+    /// (and of its nested classes, in member order), as handed over by
+    /// clang's `HandleInlineFunctionDefinition`. GNU `used` definitions
+    /// are emitted after the class's static data members. Other internal
+    /// definitions acquire their mangled names here for first-mangle
+    /// numbering of anonymous types. A class template
     /// specialization's members are not definitions of the class: Sema
     /// instantiates the `used` ones and they are emitted with the other
     /// instantiations (`Sema::reference_used_members`); an explicit
     /// specialization's are ordinary definitions ([temp.expl.spec]/5).
-    fn emit_used_inline_defs(&mut self, d: DeclId, depth: usize) -> R<()> {
+    fn emit_inline_member_defs(&mut self, d: DeclId, depth: usize) -> R<()> {
         let ast = self.ast;
         let n = ast.decls.get(d);
-        if !ast.attrs.has_kind(kiln_ast::attr::AttrKind::USED)
-            || depth > 256
+        if depth > 256
             || n.has(DeclFlags::INVALID)
             || n.has(DeclFlags::DEPENDENT_CTX)
             || ast.definition(d) != Some(d)
@@ -1464,31 +1463,41 @@ impl<'a> Cg<'a> {
                     .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization) => {}
             Some(_) => return Ok(()),
         }
-        let used = |s: &Self, f: DeclId| {
+        let eligible = |s: &Self, f: DeclId| {
             ast.decls.function(f).is_some_and(|x| x.body.is_some() && x.templ.get().is_none())
                 && !ast.decls.get(f).has(DeclFlags::INVALID)
                 && !s.module_non_inline_def(f)
-                && s.has_fn_attr(f, kiln_ast::attr::AttrKind::USED)
         };
         let members: Vec<DeclId> = ast.decls.members(d).collect();
         for m in members {
             match ast.decls.get(m).kind() {
-                DeclKind::CXXMethod | DeclKind::CXXConversion if used(self, m) => {
-                    self.emit_global_fn(m)?;
+                DeclKind::CXXMethod | DeclKind::CXXConversion if eligible(self, m) => {
+                    if self.has_fn_attr(m, kiln_ast::attr::AttrKind::USED) {
+                        self.emit_global_fn(m)?;
+                    } else if ast.closure_lambda(d).is_none()
+                        && !ast.decls.get(m).has(DeclFlags::IMPLICIT)
+                        && !ast.decls.function(m).is_some_and(|f| f.spec.is_immediate())
+                        && self.fn_internal(m)
+                    {
+                        let _ = mangle::mangle_decl(ast, &mut self.anon, ast.first(m));
+                    }
                 }
-                DeclKind::CXXConstructor | DeclKind::CXXDestructor if used(self, m) => {
+                DeclKind::CXXConstructor | DeclKind::CXXDestructor
+                    if eligible(self, m) && self.has_fn_attr(m, kiln_ast::attr::AttrKind::USED) =>
+                {
                     self.emit_global_structor(m)?;
                 }
                 DeclKind::Friend => {
                     if let FriendTarget::Decl(f) = ast.decls.friend_target(m)
                         && ast.decls.get(f).kind() == DeclKind::Function
-                        && used(self, f)
+                        && eligible(self, f)
+                        && self.has_fn_attr(f, kiln_ast::attr::AttrKind::USED)
                     {
                         self.emit_global_fn(f)?;
                     }
                 }
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                    self.emit_used_inline_defs(m, depth + 1)?;
+                    self.emit_inline_member_defs(m, depth + 1)?;
                 }
                 _ => {}
             }

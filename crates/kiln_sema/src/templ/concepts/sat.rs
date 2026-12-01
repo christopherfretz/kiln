@@ -1337,7 +1337,8 @@ impl Sema<'_, '_> {
         // A visible concept whose constraint is still being parsed
         // cannot name itself ([temp.concept]).
         if self.ast.template_info(c).is_some_and(|i| i.constraint.is_none()) {
-            let d = self.diag(DiagId::sema_concept_self_reference, loc)
+            let d = self
+                .diag(DiagId::sema_concept_self_reference, loc)
                 .with_note(self.diag(DiagId::note_declared_at, self.decl_loc(c)));
             self.emit(d);
             return Ok(self.act_on_error_expr(&[], loc));
