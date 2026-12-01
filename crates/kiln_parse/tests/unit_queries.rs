@@ -321,8 +321,8 @@ fn opts(value: Visibility, inlines_hidden: bool) -> VisibilityOptions {
     VisibilityOptions { value, ty: value, inlines_hidden, ..VisibilityOptions::default() }
 }
 
-/// clang `getLVForDecl` (tests/codegen/visibility_hidden_tu.cpp,
-/// visibility_class_attr.cpp): the default and `-fvisibility=hidden`,
+/// clang `getLVForDecl` (`tests/codegen/visibility_hidden_tu.cpp`,
+/// `visibility_class_attr.cpp`): the default and `-fvisibility=hidden`,
 /// an attribute on the class against one on the member, and an anonymous
 /// namespace (internal linkage: default).
 #[test]
@@ -394,7 +394,7 @@ fn visibility_default_hidden_class_member() {
     assert_eq!(vis(u.one(DeclKind::CXXRecord, "Internal"), &ms), Visibility::Default);
 }
 
-/// clang `mergeTemplateLV` (tests/codegen/visibility_templates.cpp): a
+/// clang `mergeTemplateLV` (`tests/codegen/visibility_templates.cpp`): a
 /// hidden template argument makes the specialization hidden, unless the
 /// explicit instantiation has its own attribute.
 #[test]
@@ -425,7 +425,7 @@ fn visibility_template_arguments() {
 }
 
 /// clang `useInlineVisibilityHidden` (tests/codegen/
-/// visibility_inlines_hidden.cpp): `-fvisibility-inlines-hidden` hides an
+/// `visibility_inlines_hidden.cpp`): `-fvisibility-inlines-hidden` hides an
 /// inline function without an attribute, not an out-of-line member, nor
 /// one with an attribute, nor an explicit instantiation.
 #[test]
