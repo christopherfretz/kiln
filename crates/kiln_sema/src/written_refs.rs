@@ -15,8 +15,15 @@ use kiln_ast::written_refs::{
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Span;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
+
+/// The work bound of one route collection's directive paths (spec/ast.md
+/// §18.16.4, WP-3961): arrivals visited plus directives written into
+/// paths. Past it the route set fails closed (`ROUTES_COMPLETE` clear),
+/// so a lattice of directives with exponentially many paths stays cheap.
+pub(crate) const MAX_UDIR_PATH_STEPS: usize = 1 << 18;
 
 /// What a built name expression resolved to.
 #[derive(Clone, Copy)]
@@ -1206,7 +1213,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        self.collect_ordinary_udir_routes(winner_key, scope, &p.udirs, &mut routes, &mut ok);
+        self.collect_ordinary_udir_routes(winner_key, scope, p, &mut routes, &mut ok);
         (routes, ok)
     }
 
@@ -1254,19 +1261,27 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        self.collect_ordinary_udir_routes(winner_key, scope, &p.udirs, &mut routes, &mut ok);
+        self.collect_ordinary_udir_routes(winner_key, scope, p, &mut routes, &mut ok);
         (routes, ok)
     }
 
+    /// The `Ordinary` routes through using-directives (spec/ast.md
+    /// §18.16.4, WP-3961): for each hit of walk `p` whose entity is
+    /// `winner_key`, one route per directive path that makes the hit's
+    /// namespace visible where the walk stopped, ordered by the path's
+    /// directives in declaration order. Clears `ok` when a path cannot be
+    /// mapped to directives or the paths exceed [`MAX_UDIR_PATH_STEPS`].
     fn collect_ordinary_udir_routes(
         &mut self,
         winner_key: DeclId,
-        scope: DeclId,
-        udirs: &[crate::lookup::UdirHit],
+        stop: DeclId,
+        p: &crate::lookup::WalkProvenance,
         routes: &mut Vec<Route>,
         ok: &mut bool,
     ) {
-        for &hit in udirs {
+        // The matching hits: (found as lookup returned it, namespace).
+        let mut hits: Vec<(DeclId, DeclId)> = Vec::new();
+        for hit in &p.udirs {
             if self.ast.decls.hidden_shadow(hit.decl).is_some() {
                 continue;
             }
@@ -1274,28 +1289,160 @@ impl Sema<'_, '_> {
                 continue;
             }
             let Some(raw) = self.module_visible_redecl(hit.decl) else { continue };
-            if hit.incomplete {
-                *ok = false;
-                continue;
-            }
-            let udir = match hit.via {
-                crate::lookup::UdirVia::Directive(d) => Some(d),
-                crate::lookup::UdirVia::Namespace(h) => {
-                    match self.find_unique_using_directive(h, hit.nominated) {
-                        Some((d, false)) => Some(d),
-                        Some((_, true)) | None => None,
-                    }
-                }
-            };
-            let Some(udir) = udir else {
-                *ok = false;
-                continue;
-            };
-            let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: Some(udir) } };
-            if !routes.contains(&rt) {
-                routes.push(rt);
+            let n = self.ast.first(hit.nominated);
+            if !hits.contains(&(raw, n)) {
+                hits.push((raw, n));
             }
         }
+        if hits.is_empty() {
+            return;
+        }
+        let mut by_to: FxHashMap<DeclId, Vec<usize>> = FxHashMap::default();
+        for (i, a) in p.udir_graph.iter().enumerate() {
+            by_to.entry(a.to).or_default().push(i);
+        }
+        let mut found: Vec<(Vec<DeclId>, Route)> = Vec::new();
+        let mut done: Vec<DeclId> = Vec::new();
+        for &(_, n) in &hits {
+            if done.contains(&n) {
+                continue;
+            }
+            done.push(n);
+            let Some(paths) = self.udir_paths_to(n, stop, &p.udir_graph, &by_to) else {
+                *ok = false;
+                return;
+            };
+            if paths.is_empty() {
+                *ok = false;
+                return;
+            }
+            for (scope, dirs) in paths {
+                let udir = self.ast.written_refs.intern_udir_path(&dirs);
+                for &(raw, hn) in &hits {
+                    if hn != n {
+                        continue;
+                    }
+                    let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir } };
+                    if !routes.contains(&rt) && !found.iter().any(|(_, r)| *r == rt) {
+                        found.push((dirs.clone(), rt));
+                    }
+                }
+            }
+        }
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        routes.extend(found.into_iter().map(|(_, r)| r));
+    }
+
+    /// Every directive path in walk graph `graph` (indexed by nominated
+    /// namespace in `by_to`) that makes namespace `n` visible in the scope
+    /// `stop` where the walk stopped, as `(scope, directives)` (spec/ast.md
+    /// §18.16.4, WP-3961): a path starts at a directive active in a scope
+    /// of the lookup and visits each namespace at most once (a cycle of
+    /// directives adds no route); its `scope` is the nearest namespace
+    /// enclosing both `n` and the namespace of the first directive's scope
+    /// ([namespace.udir]/2, [basic.lookup.unqual]/2-3), kept only when
+    /// `stop` encloses it. `None` when a step names no directive or the
+    /// walk exceeds [`MAX_UDIR_PATH_STEPS`].
+    fn udir_paths_to(
+        &mut self,
+        n: DeclId,
+        stop: DeclId,
+        graph: &[crate::lookup::UdirArrival],
+        by_to: &FxHashMap<DeclId, Vec<usize>>,
+    ) -> Option<Vec<(DeclId, Vec<DeclId>)>> {
+        use crate::lookup::{UdirFrom, UdirVia};
+        // One step of a path: a block-scope directive, or the directives
+        // of namespace `.0` nominating `.1`.
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Step {
+            Dir(DeclId),
+            Ns(DeclId, DeclId),
+        }
+        let mut budget = MAX_UDIR_PATH_STEPS;
+        // Backward depth-first walk over simple paths: (namespace, next
+        // arrival), the steps from each frame's namespace to `n` (last
+        // edge first), and the namespaces on the current path.
+        let mut frames: Vec<(DeclId, usize)> = vec![(n, 0)];
+        let mut tail: Vec<Step> = Vec::new();
+        let mut on_path: FxHashSet<DeclId> = FxHashSet::default();
+        on_path.insert(n);
+        let mut paths: Vec<(DeclId, Vec<Step>)> = Vec::new();
+        while let Some(&mut (node, ref mut cursor)) = frames.last_mut() {
+            let arrivals = by_to.get(&node).map_or(&[][..], Vec::as_slice);
+            let Some(&ai) = arrivals.get(*cursor) else {
+                frames.pop();
+                on_path.remove(&node);
+                if !frames.is_empty() {
+                    tail.pop();
+                }
+                continue;
+            };
+            *cursor += 1;
+            budget = budget.checked_sub(1)?;
+            match graph[ai].from {
+                UdirFrom::Root { via, eff } => {
+                    let scope = self.common_namespace(n, eff);
+                    if !self.encloses(stop, scope) {
+                        continue;
+                    }
+                    let first = match via {
+                        UdirVia::Directive(d) => Step::Dir(d),
+                        UdirVia::Namespace(h) => Step::Ns(h, node),
+                    };
+                    let mut steps = Vec::with_capacity(tail.len() + 1);
+                    steps.push(first);
+                    steps.extend(tail.iter().rev().copied());
+                    budget = budget.checked_sub(steps.len())?;
+                    paths.push((scope, steps));
+                }
+                UdirFrom::Ns(m) => {
+                    let m = self.ast.first(m);
+                    if on_path.contains(&m) {
+                        continue;
+                    }
+                    on_path.insert(m);
+                    tail.push(Step::Ns(m, node));
+                    frames.push((m, 0));
+                }
+            }
+        }
+        // Each step names one directive or every directive of its
+        // namespace nominating the next one: one route per combination.
+        let mut out: Vec<(DeclId, Vec<DeclId>)> = Vec::new();
+        for (scope, steps) in paths {
+            let mut combos: Vec<Vec<DeclId>> = vec![Vec::with_capacity(steps.len())];
+            for st in steps {
+                let dirs = match st {
+                    Step::Dir(d) => vec![d],
+                    Step::Ns(h, to) => self.using_directive_decls(h, to),
+                };
+                if dirs.is_empty() {
+                    return None;
+                }
+                if dirs.len() == 1 {
+                    for c in &mut combos {
+                        c.push(dirs[0]);
+                    }
+                } else {
+                    let mut next = Vec::with_capacity(combos.len() * dirs.len());
+                    for c in &combos {
+                        for &d in &dirs {
+                            budget = budget.checked_sub(c.len() + 1)?;
+                            let mut c2 = c.clone();
+                            c2.push(d);
+                            next.push(c2);
+                        }
+                    }
+                    combos = next;
+                }
+            }
+            for c in combos {
+                if !out.iter().any(|(s, d)| *s == scope && *d == c) {
+                    out.push((scope, c));
+                }
+            }
+        }
+        Some(out)
     }
 
     /// Re-scans `assoc.namespaces` for `name` matching `winner_key` to build
@@ -1636,90 +1783,97 @@ impl Sema<'_, '_> {
         d
     }
 
-    /// The using-directive in namespace `holder` (its reopenings, linkage
-    /// specifications and inline namespaces) nominating `nominated`, along
-    /// with whether more than one such directive exists; cached transiently
-    /// in `written_walk_prov.udir_unique` (spec/ast.md §18.16).
-    fn find_unique_using_directive(
-        &mut self,
-        holder: DeclId,
-        nominated: DeclId,
-    ) -> Option<(DeclId, bool)> {
+    /// The using-directives in namespace `holder` (a primary context: its
+    /// reopenings, linkage specifications, `export` blocks and inline
+    /// namespaces) that nominate `nominated` (spec/ast.md §18.16.4,
+    /// WP-3961). The holder's members are scanned once into
+    /// `written_walk_prov.udir_decls`, which later directives extend.
+    fn using_directive_decls(&mut self, holder: DeclId, nominated: DeclId) -> Vec<DeclId> {
+        let holder = self.ast.first(holder);
         let nominated = self.ast.first(nominated);
-        if let Some(&cached) = self.written_walk_prov.udir_unique.get(&(holder, nominated)) {
-            return cached;
+        if !self.written_walk_prov.udir_decls.contains_key(&holder) {
+            let mut map: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
+            self.scan_directives_into(holder, 0, &mut map);
+            self.written_walk_prov.udir_decls.insert(holder, map);
         }
-        let mut first = None;
-        let mut multiple = false;
-        self.scan_using_directives_multi(holder, nominated, 0, &mut first, &mut multiple);
-        let res = first.map(|d| (d, multiple));
-        self.written_walk_prov.udir_unique.insert((holder, nominated), res);
-        res
+        self.written_walk_prov
+            .udir_decls
+            .get(&holder)
+            .and_then(|m| m.get(&nominated))
+            .cloned()
+            .unwrap_or_default()
     }
 
-    fn scan_using_directives_multi(
+    /// Every using-directive of namespace `ns` (its reopenings and inline
+    /// namespaces), keyed by nominated namespace (first declaration).
+    fn scan_directives_into(
         &self,
         ns: DeclId,
-        nominated: DeclId,
         depth: u32,
-        first: &mut Option<DeclId>,
-        multiple: &mut bool,
+        map: &mut FxHashMap<DeclId, Vec<DeclId>>,
     ) {
-        if depth > 32 || *multiple {
+        if depth > 32 {
             return;
         }
         let mut opened: Vec<DeclId> = self.ast.redecls_of(ns).collect();
         opened.reverse();
         for r in opened {
-            self.scan_members_for_directives_multi(r, nominated, 0, first, multiple);
-            if *multiple {
-                return;
-            }
+            self.scan_member_directives_into(r, 0, map);
         }
         let inline: Vec<DeclId> = self.ast.lookup.inline_children(self.ast.first(ns)).to_vec();
         for c in inline {
-            self.scan_using_directives_multi(c, nominated, depth + 1, first, multiple);
-            if *multiple {
-                return;
-            }
+            self.scan_directives_into(c, depth + 1, map);
         }
     }
 
-    fn scan_members_for_directives_multi(
+    fn scan_member_directives_into(
         &self,
         ctx: DeclId,
-        nominated: DeclId,
         depth: u32,
-        first: &mut Option<DeclId>,
-        multiple: &mut bool,
+        map: &mut FxHashMap<DeclId, Vec<DeclId>>,
     ) {
-        if depth > 32 || *multiple {
+        if depth > 32 {
             return;
         }
         for m in self.ast.decls.members(ctx) {
             match self.kind_of(m) {
-                DeclKind::UsingDirective
-                    if self.ast.using_target(m).map(|n| self.ast.first(n)) == Some(nominated) =>
-                {
-                    if first.is_some() {
-                        *multiple = true;
-                        return;
+                DeclKind::UsingDirective => {
+                    if let Some(n) = self.ast.using_target(m) {
+                        map.entry(self.ast.first(n)).or_default().push(m);
                     }
-                    *first = Some(m);
                 }
                 DeclKind::LinkageSpec | DeclKind::Export => {
-                    self.scan_members_for_directives_multi(
-                        m,
-                        nominated,
-                        depth + 1,
-                        first,
-                        multiple,
-                    );
-                    if *multiple {
-                        return;
-                    }
+                    self.scan_member_directives_into(m, depth + 1, map);
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// Notes namespace-scope using-directive `d` of namespace `ctx`
+    /// nominating `nominated` in the directive index of every scanned
+    /// holder that sees it (`ctx` and the namespaces it is an inline member
+    /// of, as [`kiln_ast::Ast::add_using_directive`] records it; WP-3961).
+    pub(crate) fn note_udir_decl(&mut self, ctx: DeclId, nominated: DeclId, d: DeclId) {
+        if self.written_walk_prov.udir_decls.is_empty() {
+            return;
+        }
+        let nominated = self.ast.first(nominated);
+        let mut cur = self.ast.first(self.ast.primary_context(self.ast.redecl_context(ctx)));
+        for _ in 0..4096 {
+            if let Some(m) = self.written_walk_prov.udir_decls.get_mut(&cur) {
+                let v = m.entry(nominated).or_default();
+                if !v.contains(&d) {
+                    v.push(d);
+                }
+            }
+            let inline =
+                self.ast.decls.namespace(cur).is_some_and(kiln_ast::decl::NamespaceData::is_inline);
+            match self.ast.decls.get(cur).ctx() {
+                Some(p) if inline => {
+                    cur = self.ast.first(self.ast.primary_context(self.ast.redecl_context(p)));
+                }
+                _ => return,
             }
         }
     }

@@ -536,14 +536,15 @@ pub struct Route {
 pub enum RouteKind {
     /// Ordinary unqualified lookup ([basic.lookup.unqual],
     /// [over.match.oper]/3.2, [over.literal]/2): `scope` is the declaration
-    /// of the scope where lookup stopped (a namespace, the translation unit,
-    /// or a function for block scope), and `udir` is the using-directive that
-    /// made `found` visible there, if any.
+    /// of the scope where `found` appears to lookup (a namespace, the
+    /// translation unit, or a function for block scope), and `udir` is the
+    /// path of using-directives that made `found` visible there, if any
+    /// (spec/ast.md §18.16.4, WP-3961).
     Ordinary {
-        /// The scope where ordinary lookup stopped.
+        /// The scope where `found` appears to ordinary lookup.
         scope: DeclId,
-        /// The using-directive that made `found` visible, if any.
-        udir: Option<DeclId>,
+        /// The using-directive path that made `found` visible, if any.
+        udir: Option<UdirPath>,
     },
     /// Argument-dependent lookup in an associated namespace
     /// ([basic.lookup.argdep]/4.1): `ns` is in `adl_set.namespaces()` and is
@@ -559,6 +560,47 @@ pub enum RouteKind {
         /// The associated class declaring the hidden friend.
         class: DeclId,
     },
+}
+
+/// The using-directives through which an [`RouteKind::Ordinary`] route
+/// found its declaration, in path order (spec/ast.md §18.16.4, WP-3961):
+/// the first directive is active in the scope of the lookup, each later
+/// one inhabits the namespace the one before it nominates, and the last
+/// nominates the namespace whose lookup table holds `found`.
+/// [`WrittenRefs::udir_path`] gives the directives as a slice either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub enum UdirPath {
+    /// One directive nominating the namespace that holds `found` (dumped
+    /// `udir=X`).
+    One(DeclId),
+    /// Two or more directives, interned in the table (dumped
+    /// `udir=X>Y>...`).
+    Chain(UdirChainId),
+}
+
+/// The id of an interned chain of two or more using-directives (index + 1;
+/// spec/ast.md §18.16.4, WP-3961): equal ids hold identical chains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct UdirChainId(NonZeroU32);
+
+impl UdirChainId {
+    /// The chain's index in interning order.
+    #[inline]
+    pub const fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+
+    pub(crate) fn from_index(i: usize) -> Self {
+        let n = u32::try_from(i + 1).expect("directive chains exhausted");
+        UdirChainId(NonZeroU32::new(n).expect("index + 1 is never 0"))
+    }
+}
+
+/// An interned directive chain: a span of `udir_chain_items`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
+pub(crate) struct UdirChainRec {
+    pub(crate) start: u32,
+    pub(crate) len: u32,
 }
 
 /// The id of an interned lookup-route record (index + 1): equal ids hold
@@ -983,6 +1025,11 @@ pub struct WrittenRefs {
     route_names: Vec<DeclName>,
     route_items: Vec<Route>,
     route_index: HashMap<RouteSetKey, RouteSetId>,
+    /// The interned using-directive chains of `Ordinary` routes (§18.16.4,
+    /// WP-3961), by `UdirChainId` index: runs of `udir_chain_items`.
+    udir_chains: Vec<UdirChainRec>,
+    udir_chain_items: Vec<DeclId>,
+    udir_chain_index: HashMap<Box<[DeclId]>, UdirChainId>,
     /// Definition-time ordinary lookup routes of dependent pattern entries,
     /// keyed by `(entry, candidate_first_decl)` (§18.16, WP-3885).
     spec_ord_routes: HashMap<(WrittenRefId, DeclId), RouteSetId>,
@@ -2149,6 +2196,59 @@ impl WrittenRefs {
         id
     }
 
+    /// The using-directive path `dirs` as a route's `udir` (§18.16.4,
+    /// WP-3961): `None` when empty, [`UdirPath::One`] for one directive,
+    /// else an interned [`UdirPath::Chain`].
+    pub fn intern_udir_path(&mut self, dirs: &[DeclId]) -> Option<UdirPath> {
+        match dirs {
+            [] => None,
+            [d] => Some(UdirPath::One(*d)),
+            _ => {
+                if let Some(&id) = self.udir_chain_index.get(dirs) {
+                    return Some(UdirPath::Chain(id));
+                }
+                let id = UdirChainId::from_index(self.udir_chains.len());
+                let start =
+                    u32::try_from(self.udir_chain_items.len()).expect("directive chains exhausted");
+                self.udir_chain_items.extend_from_slice(dirs);
+                let len = u32::try_from(dirs.len()).expect("directive chain too long");
+                self.udir_chains.push(UdirChainRec { start, len });
+                self.udir_chain_index.insert(dirs.into(), id);
+                Some(UdirPath::Chain(id))
+            }
+        }
+    }
+
+    /// The directives of interned chain `c`, in path order (two or more).
+    pub fn udir_chain(&self, c: UdirChainId) -> &[DeclId] {
+        let r = self.udir_chains[c.index()];
+        let lo = r.start as usize;
+        &self.udir_chain_items[lo..lo + r.len as usize]
+    }
+
+    /// The directives of path `p`, in path order (§18.16.4): one for
+    /// [`UdirPath::One`], two or more for [`UdirPath::Chain`].
+    pub fn udir_path<'a>(&'a self, p: &'a UdirPath) -> &'a [DeclId] {
+        match p {
+            UdirPath::One(d) => std::slice::from_ref(d),
+            UdirPath::Chain(c) => self.udir_chain(*c),
+        }
+    }
+
+    /// The using-directives of route `r`, in path order (§18.16.4): empty
+    /// for an `Ordinary` route without directives and for ADL routes.
+    pub fn route_udirs<'a>(&'a self, r: &'a Route) -> &'a [DeclId] {
+        match &r.kind {
+            RouteKind::Ordinary { udir: Some(p), .. } => self.udir_path(p),
+            _ => &[],
+        }
+    }
+
+    /// The number of distinct interned directive chains.
+    pub fn udir_chain_count(&self) -> usize {
+        self.udir_chains.len()
+    }
+
     /// Attaches interned lookup-route record `set` to entry `id` (§18.16).
     pub fn set_routes(&mut self, id: WrittenRefId, set: RouteSetId) {
         self.extra.entry(id).or_default().routes = Some(set);
@@ -3298,13 +3398,19 @@ impl WrittenRefs {
         let rname = size_of::<DeclName>() as u64;
         let ritem = size_of::<Route>() as u64;
         let rkey = (size_of::<(RouteSetKey, RouteSetId)>() as u64) * 2;
-        let rlists = self.route_names.len() as u64 * rname + self.route_items.len() as u64 * ritem;
+        let rlists = self.route_names.len() as u64 * rname
+            + self.route_items.len() as u64 * ritem
+            + self.udir_chain_items.len() as u64 * 4;
+        let rchain = size_of::<UdirChainRec>() as u64;
+        let chain_key_bytes = (size_of::<(Box<[DeclId]>, UdirChainId)>() as u64) * 2;
         let live = self.extra.len() as u64 * ext
             + self.udir_cache.len() as u64 * cache
             + self.adl_sets.len() as u64 * (set + key)
             + lists
             + self.route_sets.len() as u64 * rset
             + self.route_index.len() as u64 * rkey
+            + self.udir_chains.len() as u64 * rchain
+            + self.udir_chain_index.len() as u64 * chain_key_bytes
             + 2 * rlists;
         let reserved = self.extra.capacity() as u64 * ext
             + self.udir_cache.capacity() as u64 * cache
@@ -3315,6 +3421,9 @@ impl WrittenRefs {
             + self.route_names.capacity() as u64 * rname
             + self.route_items.capacity() as u64 * ritem
             + self.route_index.capacity() as u64 * rkey
+            + self.udir_chains.capacity() as u64 * rchain
+            + self.udir_chain_items.capacity() as u64 * 4
+            + self.udir_chain_index.capacity() as u64 * chain_key_bytes
             + rlists;
         (live, reserved)
     }
@@ -3872,13 +3981,18 @@ impl WrittenRefs {
                 RouteKind::Ordinary { scope, udir } => {
                     out.push_str("ord(");
                     dump_adl_decl(scope, ast, pos, decl, out);
-                    if let Some(u) = udir {
+                    if let Some(p) = &udir {
                         out.push_str(",udir=");
-                        if let Some(n) = ast.using_target(u) {
-                            names.write_decl_name(n, true, out);
+                        for (j, &u) in self.udir_path(p).iter().enumerate() {
+                            if j > 0 {
+                                out.push('>');
+                            }
+                            if let Some(n) = ast.using_target(u) {
+                                names.write_decl_name(n, true, out);
+                            }
+                            out.push('@');
+                            out.push_str(&pos(ast.decls.get(u).loc()));
                         }
-                        out.push('@');
-                        out.push_str(&pos(ast.decls.get(u).loc()));
                     }
                     out.push_str("->");
                     dump_adl_decl(r.found, ast, pos, decl, out);

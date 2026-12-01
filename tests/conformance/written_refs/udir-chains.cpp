@@ -1,6 +1,6 @@
-// Transitive and deduplicated `using namespace` directive chains fail closed
-// (`routes=incomplete`, `ROUTES_COMPLETE` clear), while single-hop direct
-// using-directives stay complete (spec/ast.md §18.16.4, WP-3885).
+// Directive chains and several directives reaching one namespace give one
+// complete route per directive path, a chain joined by `>` (spec/ast.md
+// §18.16.4, WP-3961); a single-hop directive keeps `udir=X` (WP-3885).
 //@ std: c++20
 //@ written-refs: udir-chains.refs
 namespace C {

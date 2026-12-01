@@ -2345,12 +2345,32 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
                 }
                 RouteKind::Ordinary { scope, udir } => {
                     let scope_kind = ast.decls.get(scope).kind();
-                    if let Some(u) = udir {
-                        if ast.decls.get(u).kind() != DeclKind::UsingDirective {
-                            bad.push(format!(
-                                "{label}: C4 violated: Ordinary udir {u:?} is not a UsingDirective"
-                            ));
+                    if udir.is_some() {
+                        // WP-3961: every directive of the path is one, each
+                        // earlier one nominates the namespace holding the
+                        // next (up to inline namespaces), and the last
+                        // nominates the namespace holding `found`.
+                        let dirs = refs.route_udirs(rt);
+                        for &u in dirs {
+                            if ast.decls.get(u).kind() != DeclKind::UsingDirective {
+                                bad.push(format!(
+                                    "{label}: C4 violated: Ordinary udir {u:?} is not a UsingDirective"
+                                ));
+                            }
                         }
+                        for w in dirs.windows(2) {
+                            match (ast.using_target(w[0]), enclosing_ns(w[1])) {
+                                (Some(nom), Some(holder)) if in_ns_inline_closure(holder, nom) => {}
+                                (nom, holder) => bad.push(format!(
+                                    "{label}: C4 violated: udir chain step {:?} nominates {nom:?} but the next directive {:?} is in {holder:?}",
+                                    w[0], w[1]
+                                )),
+                            }
+                        }
+                        let Some(&u) = dirs.last() else {
+                            bad.push(format!("{label}: C4 violated: empty udir path"));
+                            continue;
+                        };
                         if !matches!(scope_kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
                             bad.push(format!(
                                 "{label}: C4 violated: Ordinary udir route has non-namespace scope {scope:?} ({scope_kind:?})"
