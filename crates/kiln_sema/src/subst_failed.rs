@@ -733,4 +733,12 @@ impl Sema<'_, '_> {
             self.diag(DiagId::drv_verify_subst_failed, Loc::INVALID).arg(v).emit(self.diags);
         }
     }
+
+    /// Emits the violations of the declaration-order contract as errors
+    /// (`KILN_DECL_ORDER_VERIFY=1`, spec/ast.md §4.6).
+    pub fn report_decl_order_violations(&self, sm: &kiln_source::SourceManager) {
+        for v in self.ast.decl_order_violations(sm) {
+            self.diag(DiagId::drv_verify_decl_order, Loc::INVALID).arg(v).emit(self.diags);
+        }
+    }
 }
