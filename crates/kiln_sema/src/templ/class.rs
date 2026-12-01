@@ -582,10 +582,7 @@ impl Sema<'_, '_> {
         // dependent closure type (clang `ComputeLambdaDependency`'s
         // LDK_AlwaysDependent; `TemplState::dependent_subst_frame`,
         // WP-3860).
-        let saved_dep = std::mem::replace(
-            &mut self.templ.dependent_subst_frame,
-            dependent.then_some(self.inst.stack.len()),
-        );
+        let saved_dep = self.enter_dependent_subst_frame(dependent);
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = access_ctx;
             let mut sub = Substituter::new(s, &args);

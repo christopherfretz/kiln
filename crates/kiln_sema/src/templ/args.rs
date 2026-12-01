@@ -2374,17 +2374,11 @@ impl Sema<'_, '_> {
                 self.ast.decls.get(tmpl).ctx().filter(|&c| {
                     self.kind_of(c) == DeclKind::CXXRecord && self.decl_in_local_scope(c)
                 });
-            // Dependent prior arguments (`p<T>` in an alias template): the
-            // default is substituted into a pattern, so a lambda in it gets
-            // a dependent closure type and is evaluated only once the
-            // arguments are known ([temp.dep.type]/9, GCC PR c++/101181;
-            // `TemplState::dependent_subst_frame`, WP-3860).
-            let prior_dependent = prior.iter().any(|&a| {
-                self.ast.types.arg_flags(a).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
-            });
-            let saved_dep = std::mem::replace(
-                &mut self.templ.dependent_subst_frame,
-                prior_dependent.then_some(self.inst.stack.len()),
+            // Dependent prior arguments (`p<T>` in an alias template): a
+            // lambda in the default is dependent (WP-3860).
+            let dep = TypeFlags::DEPENDENT_INSTANTIATION;
+            let saved_dep = self.enter_dependent_subst_frame(
+                prior.iter().any(|&a| self.ast.types.arg_flags(a).intersects(dep)),
             );
             let r = self
                 .in_template_context(tmpl, |s| {

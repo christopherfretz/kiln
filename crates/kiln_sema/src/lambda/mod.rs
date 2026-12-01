@@ -416,6 +416,16 @@ impl Sema<'_, '_> {
         self.templ.dependent_subst_frame == Some(self.inst.stack.len())
     }
 
+    /// Marks the innermost instantiation frame (an alias template's or a
+    /// default template argument's) as substituting dependent arguments
+    /// when `dependent` ([`Sema::substituted_lambda_always_dependent`]);
+    /// returns the previous mark, which the caller restores before it
+    /// pops the frame.
+    pub(crate) fn enter_dependent_subst_frame(&mut self, dependent: bool) -> Option<usize> {
+        let mark = dependent.then_some(self.inst.stack.len());
+        std::mem::replace(&mut self.templ.dependent_subst_frame, mark)
+    }
+
     /// Whether a lambda-expression substituted here gets a closure type
     /// that is never dependent (clang `TransformLambdaExpr`'s
     /// `LDK_NeverDependent`; spec/sema-lambda.md §9): in an unevaluated
