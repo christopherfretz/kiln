@@ -539,14 +539,25 @@ impl Sema<'_, '_> {
     /// redeclares (as [`Sema::hidden_friend_tag`] in a namespace).
     pub(crate) fn hidden_local_friend_tag(
         &self,
+        ctx: DeclId,
         n: Symbol,
         keyword: kiln_ast::types::TagKeyword,
     ) -> Option<DeclId> {
-        let s =
-            self.scopes.iter().rev().find(|s| !s.is_transparent() && s.kind != ScopeKind::Enum)?;
-        if !s.is_local() {
-            return None;
-        }
+        let s = if self.kind_of(ctx).is_function() {
+            self.scopes.iter().rev().find(|s| {
+                matches!(s.kind, ScopeKind::Block | ScopeKind::Control | ScopeKind::Function)
+            })?
+        } else {
+            let s = self
+                .scopes
+                .iter()
+                .rev()
+                .find(|s| !s.is_transparent() && s.kind != ScopeKind::Enum)?;
+            if !s.is_local() {
+                return None;
+            }
+            s
+        };
         s.locals.iter().rev().find_map(|&(m, d, k)| {
             (m == n
                 && k == Ns::Tag

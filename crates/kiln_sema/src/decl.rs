@@ -727,7 +727,7 @@ impl Sema<'_, '_> {
     /// `ActOnCXXEnterDeclaratorScope`): the rest of the declarator, its
     /// parameters, array bounds and trailing return type, is looked up in
     /// the scope of `N` and the contexts between it and the current one
-    /// ([basic.lookup.unqual]/1, [dcl.meaning]). Returns what
+    /// ([basic.lookup.unqual]/1, /6, [dcl.meaning]). Returns what
     /// [`Sema::act_on_exit_declarator_scope`] leaves.
     pub fn act_on_enter_declarator_scope(&mut self, qual: DeclId) -> usize {
         if !matches!(self.kind_of(qual), DeclKind::CXXRecord | DeclKind::Namespace) {
@@ -10677,7 +10677,8 @@ impl Sema<'_, '_> {
 
     /// The scope a new tag declared by `struct S;`-style uses goes into
     /// ([basic.scope.pdecl]/7): the nearest enclosing namespace or block
-    /// scope, skipping classes and prototypes for a mere reference.
+    /// scope, skipping classes, prototypes, and any active declarator
+    /// qualifier scopes ([dcl.type.elab]/4, WP-3868) for a mere reference.
     /// C17 6.2.1p4 (clang `getNonFieldDeclScope`): in C a named tag, or
     /// any enumeration (whose enumerators then reach file or block scope),
     /// declared in a member list is declared in the enclosing scope.
@@ -10686,7 +10687,21 @@ impl Sema<'_, '_> {
             return self.ctx;
         }
         let mut ctx = self.ctx;
+        let mut decl_rec = self.declarator_records.len();
         for _ in 0..256 {
+            // An active qualified declarator scope (`act_on_enter_declarator_scope`)
+            // is entered for name lookup ([basic.lookup.unqual]/1, /6), not for
+            // tag injection: per [basic.scope.pdecl]/7.2 and [dcl.type.elab]/4,
+            // a new tag from an elaborated-type-specifier is declared in the
+            // smallest namespace or block scope enclosing the declaration itself.
+            if use_ == TagUse::Reference
+                && decl_rec > 0
+                && self.declarator_records[decl_rec - 1].0 == ctx
+            {
+                decl_rec -= 1;
+                ctx = self.declarator_records[decl_rec].2;
+                continue;
+            }
             let k = self.ast.decls.get(ctx).kind();
             // The parameter scope of a requires-expression is neither a
             // namespace nor a block scope: `t.template f<struct S>()` in
@@ -11445,7 +11460,7 @@ impl Sema<'_, '_> {
         {
             prev = self
                 .hidden_friend_tag(ctx, n, keyword)
-                .or_else(|| self.hidden_local_friend_tag(n, keyword));
+                .or_else(|| self.hidden_local_friend_tag(ctx, n, keyword));
         }
         let dname = name.map_or(DeclName::EMPTY, |n| DeclName::ident(n.0));
         let mut h = DeclHead::new(ctx, dname, name.map_or(loc, |n| n.1));
