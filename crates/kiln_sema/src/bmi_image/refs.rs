@@ -2226,7 +2226,7 @@ mod tests {
             ("member-rev on `!=`", |t| t.search_pool[0][0] |= 2 << 8),
             ("member-rev on `<`", |t| t.search_pool[1][0] |= 2 << 8),
             ("conversions off `()`", |t| {
-                t.search_pool[1][0] |= u32::from(SEARCH_CONVERSIONS) << 16
+                t.search_pool[1][0] |= u32::from(SEARCH_CONVERSIONS) << 16;
             }),
             ("conversions without member", |t| t.search_pool[2][0] &= !(1 << 8)),
             ("found set per instantiation", |t| t.search_pool[3][1] = 0),
