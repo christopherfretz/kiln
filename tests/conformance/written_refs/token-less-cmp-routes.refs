@@ -31,7 +31,7 @@
 52:15-52:30  type  'strong_ordering' -> std::strong_ordering@13:8 q=52:10 in=legacy::Lt::@52:31
 52:49-52:51  type  'Lt' -> legacy::Lt@49:8 in=(anonymous)@52:53 how=injected
 52:61-52:63  type  'Lt' -> legacy::Lt@49:8 in=(anonymous)@52:65 how=injected
-58:17-58:20  using-directive  'ext' -> ext@22:11 in=direct@57:11
+58:17-58:20  using-directive  'ext' -> ext@22:11 in=using-directive@58:1
 60:3-60:6  nns  'ext' -> ext@22:11 in=direct::Eq::v@60:10
 60:8-60:9  type  'V' -> ext::V@23:8 q=60:3 in=direct::Eq::v@60:10
 61:25-61:27  type  'Eq' -> direct::Eq@59:8 in=(anonymous)@61:29 how=injected
@@ -39,8 +39,8 @@
 67:12-67:22  using-decl  'operator==' -> ext::operator==@26:6 q=67:7 in=tmpl::operator==@67:12
 69:3-69:4  type  'T' -> T@68:17 in=tmpl::Box::t@69:5
 70:25-70:28  type  'Box' -> tmpl::Box@68:27 in=(anonymous)@70:30 how=injected
-76:17-76:20  using-directive  'ext' -> ext@22:11 in=hop@75:11
-79:17-79:20  using-directive  'hop' -> hop@75:11 in=chain@78:11
+76:17-76:20  using-directive  'ext' -> ext@22:11 in=using-directive@76:1
+79:17-79:20  using-directive  'hop' -> hop@75:11 in=using-directive@79:1
 81:3-81:6  nns  'ext' -> ext@22:11 in=chain::Eq::v@81:10
 81:8-81:9  type  'V' -> ext::V@23:8 q=81:3 in=chain::Eq::v@81:10
 82:25-82:27  type  'Eq' -> chain::Eq@80:8 in=(anonymous)@82:29 how=injected
@@ -65,6 +65,6 @@ token-less  47:24  defaulted-cmp-member[0] -> ext::operator<=>@27:22 found=legac
 token-less  47:24  defaulted-cmp-member[0] -> ext::operator==@26:6 found=legacy::operator==@39:12 in=legacy::Sp::operator==@47:24 how=both adl-ns=ext@22:11 adl-cls=ext::V@23:8 adl-bring=ext@22:11<-ext::V@23:8 routes=ord(legacy@38:11->legacy::operator==@39:12),adl-ns(ext@22:11->ext::operator==@26:6)
 token-less  51:8  defaulted-cmp-member[0] -> legacy::operator<=>@52:31 in=legacy::Lt::operator<@51:8 rewritten how=adl adl-ns=legacy@38:11 adl-cls=legacy::Lt@49:8 adl-bring=legacy@38:11<-legacy::Lt@49:8 names=operator<,operator<=> routes=adl-friend(legacy::Lt@49:8->legacy::operator<=>@52:31)
 token-less  61:8  defaulted-cmp-member[0] -> ext::operator==@26:6 in=direct::Eq::operator==@61:8 how=both udir=ext@58:1 adl-ns=ext@22:11 adl-cls=ext::V@23:8 adl-bring=ext@22:11<-ext::V@23:8 routes=ord(::,udir=ext@58:1->ext::operator==@26:6),adl-ns(ext@22:11->ext::operator==@26:6)
-token-less  70:8  defaulted-cmp-member[0] -> ext::operator==@26:6 found=tmpl::operator==@67:12 in=tmpl::Box<ext::V>::operator==@70:8 spec=tmpl::Box<ext::V>@68:27 how=both adl-ns=ext@22:11 adl-cls=ext::V@23:8 adl-bring=ext@22:11<-ext::V@23:8 routes=ord(tmpl@66:11->tmpl::operator==@67:12),adl-ns(ext@22:11->ext::operator==@26:6)
+token-less  70:8  defaulted-cmp-member[0] -> ext::operator==@26:6 found=tmpl::operator==@67:12 in=tmpl::Box::operator==@70:8 spec=tmpl::Box<ext::V>@68:27 how=both adl-ns=ext@22:11 adl-cls=ext::V@23:8 adl-bring=ext@22:11<-ext::V@23:8 routes=ord(tmpl@66:11->tmpl::operator==@67:12),adl-ns(ext@22:11->ext::operator==@26:6)
 token-less  82:8  defaulted-cmp-member[0] -> ext::operator==@26:6 in=chain::Eq::operator==@82:8 how=both udir=ext@76:1 adl-ns=ext@22:11 adl-cls=ext::V@23:8 adl-bring=ext@22:11<-ext::V@23:8 routes=incomplete
-token-less  86:8  defaulted-cmp-member[0] -> ext::operator==@26:6 in=chain::Box<ext::V>::operator==@86:8 spec=chain::Box<ext::V>@84:27 how=both udir=ext@76:1 adl-ns=ext@22:11 adl-cls=ext::V@23:8 adl-bring=ext@22:11<-ext::V@23:8 routes=incomplete
+token-less  86:8  defaulted-cmp-member[0] -> ext::operator==@26:6 in=chain::Box::operator==@86:8 spec=chain::Box<ext::V>@84:27 how=both udir=ext@76:1 adl-ns=ext@22:11 adl-cls=ext::V@23:8 adl-bring=ext@22:11<-ext::V@23:8 routes=incomplete

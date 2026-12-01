@@ -110,11 +110,11 @@ token-less  refs_pch.h:50:3  operator-delete -> operator delete@? in=pch_ns::chu
 token-less  refs_pch.h:50:3  destructor -> (builtin) in=pch_ns::churn@refs_pch.h:48:13 how=builtin
 token-less  refs_pch.h:50:12  operator-new -> operator new@? in=pch_ns::churn@refs_pch.h:48:13 how=qualified
 token-less  refs_pch.h:50:12  operator-delete -> operator delete@? in=pch_ns::churn@refs_pch.h:48:13 how=qualified
-token-less  refs_pch.h:52:35  operator-delete -> operator delete@? in=pch_ns::cycle<int>@refs_pch.h:52:25 spec=pch_ns::cycle<int>@refs_pch.h:52:25 how=qualified
-token-less  refs_pch.h:52:35  operator-delete -> pch_ns::Pool::operator delete@refs_pch.h:46:15 in=pch_ns::cycle<pch_ns::Pool>@refs_pch.h:52:25 spec=pch_ns::cycle<pch_ns::Pool>@refs_pch.h:52:25 how=member
-token-less  refs_pch.h:52:35  destructor -> (builtin) in=pch_ns::cycle<int>@refs_pch.h:52:25 spec=pch_ns::cycle<int>@refs_pch.h:52:25 how=builtin
-token-less  refs_pch.h:52:35  destructor -> pch_ns::Pool::~Pool@refs_pch.h:44:8 in=pch_ns::cycle<pch_ns::Pool>@refs_pch.h:52:25 spec=pch_ns::cycle<pch_ns::Pool>@refs_pch.h:52:25 how=member
-token-less  refs_pch.h:52:42  operator-new -> operator new@? in=pch_ns::cycle<int>@refs_pch.h:52:25 spec=pch_ns::cycle<int>@refs_pch.h:52:25 how=qualified
-token-less  refs_pch.h:52:42  operator-new -> pch_ns::Pool::operator new@refs_pch.h:45:16 in=pch_ns::cycle<pch_ns::Pool>@refs_pch.h:52:25 spec=pch_ns::cycle<pch_ns::Pool>@refs_pch.h:52:25 how=member
-token-less  refs_pch.h:52:42  operator-delete -> operator delete@? in=pch_ns::cycle<int>@refs_pch.h:52:25 spec=pch_ns::cycle<int>@refs_pch.h:52:25 how=qualified
-token-less  refs_pch.h:52:42  operator-delete -> pch_ns::Pool::operator delete@refs_pch.h:46:15 in=pch_ns::cycle<pch_ns::Pool>@refs_pch.h:52:25 spec=pch_ns::cycle<pch_ns::Pool>@refs_pch.h:52:25 how=member
+token-less  refs_pch.h:52:35  operator-delete -> operator delete@? in=pch_ns::cycle@refs_pch.h:52:25 spec=pch_ns::cycle<int>@refs_pch.h:52:25 how=qualified
+token-less  refs_pch.h:52:35  operator-delete -> pch_ns::Pool::operator delete@refs_pch.h:46:15 in=pch_ns::cycle@refs_pch.h:52:25 spec=pch_ns::cycle<pch_ns::Pool>@refs_pch.h:52:25 how=member
+token-less  refs_pch.h:52:35  destructor -> (builtin) in=pch_ns::cycle@refs_pch.h:52:25 spec=pch_ns::cycle<int>@refs_pch.h:52:25 how=builtin
+token-less  refs_pch.h:52:35  destructor -> pch_ns::Pool::~Pool@refs_pch.h:44:8 in=pch_ns::cycle@refs_pch.h:52:25 spec=pch_ns::cycle<pch_ns::Pool>@refs_pch.h:52:25 how=member
+token-less  refs_pch.h:52:42  operator-new -> operator new@? in=pch_ns::cycle@refs_pch.h:52:25 spec=pch_ns::cycle<int>@refs_pch.h:52:25 how=qualified
+token-less  refs_pch.h:52:42  operator-new -> pch_ns::Pool::operator new@refs_pch.h:45:16 in=pch_ns::cycle@refs_pch.h:52:25 spec=pch_ns::cycle<pch_ns::Pool>@refs_pch.h:52:25 how=member
+token-less  refs_pch.h:52:42  operator-delete -> operator delete@? in=pch_ns::cycle@refs_pch.h:52:25 spec=pch_ns::cycle<int>@refs_pch.h:52:25 how=qualified
+token-less  refs_pch.h:52:42  operator-delete -> pch_ns::Pool::operator delete@refs_pch.h:46:15 in=pch_ns::cycle@refs_pch.h:52:25 spec=pch_ns::cycle<pch_ns::Pool>@refs_pch.h:52:25 how=member

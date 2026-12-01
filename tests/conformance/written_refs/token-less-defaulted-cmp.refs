@@ -56,6 +56,6 @@ token-less  50:24  defaulted-cmp-member[0] -> (builtin) in=Sp::operator<=>@50:24
 token-less  50:24  defaulted-cmp-member[0] -> (builtin) in=Sp::operator==@50:24 how=builtin routes=none
 token-less  50:24  defaulted-cmp-member[1] -> n::Mem::operator<=>@21:24 in=Sp::operator<=>@50:24 how=member routes=none
 token-less  50:24  defaulted-cmp-member[1] -> n::Mem::operator==@20:8 in=Sp::operator==@50:24 how=member routes=none
-token-less  55:8  defaulted-cmp-member[0] -> (builtin) in=Box<int>::operator==@55:8 spec=Box<int>@53:27 how=builtin routes=none
-token-less  55:8  defaulted-cmp-member[0] -> n::operator==@24:6 in=Box<n::Adl>::operator==@55:8 spec=Box<n::Adl>@53:27 how=adl adl-ns=n@18:11 adl-cls=n::Adl@23:8 adl-bring=n@18:11<-n::Adl@23:8 routes=adl-ns(n@18:11->n::operator==@24:6)
-token-less  55:8  defaulted-cmp-member[0] -> n::Mem::operator==@20:8 in=Box<n::Mem>::operator==@55:8 spec=Box<n::Mem>@53:27 how=member routes=none
+token-less  55:8  defaulted-cmp-member[0] -> (builtin) in=Box::operator==@55:8 spec=Box<int>@53:27 how=builtin routes=none
+token-less  55:8  defaulted-cmp-member[0] -> n::operator==@24:6 in=Box::operator==@55:8 spec=Box<n::Adl>@53:27 how=adl adl-ns=n@18:11 adl-cls=n::Adl@23:8 adl-bring=n@18:11<-n::Adl@23:8 routes=adl-ns(n@18:11->n::operator==@24:6)
+token-less  55:8  defaulted-cmp-member[0] -> n::Mem::operator==@20:8 in=Box::operator==@55:8 spec=Box<n::Mem>@53:27 how=member routes=none

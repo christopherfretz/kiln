@@ -5828,7 +5828,8 @@ int use() {
 /// decomposition declaration, a conversion in a variable's initializer
 /// the variable (claimed like the initializer's names), a conversion in a
 /// `static_assert` the assertion, a range-for in a lambda the call
-/// operator, and a per-specialization row a declaration inside its
+/// operator, and a per-specialization row the pattern's holder (as its
+/// expression rows are held by their pattern entry), `spec` naming the
 /// specialization.
 #[test]
 fn token_less_holders_and_claims() {
@@ -5867,23 +5868,26 @@ long h() { return g(1) + g(2u); }
             _ => {}
         }
         if let Some(s) = r.spec {
+            let pattern = ast.instantiated_from(s).expect("an instantiated specialization");
             let mut cur = Some(h);
             let mut inside = false;
             for _ in 0..16 {
                 let Some(c) = cur else { break };
-                if ast.first(c) == ast.first(s) {
+                assert_ne!(ast.first(c), ast.first(s), "held outside the specialization: {dump}");
+                if ast.first(c) == ast.first(pattern) {
                     inside = true;
                     break;
                 }
                 cur = ast.decls.get(c).ctx();
             }
-            assert!(inside, "a per-specialization row is held inside it: {r:?}\n{dump}");
+            assert!(inside, "a per-specialization row is held in the pattern: {r:?}\n{dump}");
         }
     }
     // Claims: the variable and the `static_assert` hold their conversions.
     assert!(dump.contains("builtin-conversion -> (builtin) in=held@"), "{dump}");
     assert!(dump.contains("builtin-conversion -> (builtin) in=static_assert@"), "{dump}");
-    assert!(dump.contains("in=g<int>@") && dump.contains("in=g<unsigned int>@"), "{dump}");
+    assert!(dump.contains("in=g@") && !dump.contains("in=g<"), "{dump}");
+    assert!(dump.contains("spec=g<int>@") && dump.contains("spec=g<unsigned int>@"), "{dump}");
 }
 
 /// WP-3895: written-refs dump must use basename (not command-line relative

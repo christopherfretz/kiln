@@ -115,12 +115,12 @@
 48:36-48:37  expr  'a' -> a@47:8 in=use@46:5
 48:41-48:49  expr  'run_free' -> run_free<n::A>@42:24 found=run_free@42:24 in=use@46:5 adl-ns=n@9:11 adl-cls=n::A@10:8 adl-bring=n@9:11<-n::A@10:8 routes=ord(::->run_free@42:24)
 48:50-48:51  expr  'a' -> a@47:8 in=use@46:5
-token-less  35:51  conversion-function -> n::A::operator int@12:3 in=B::run<n::A>@35:26 spec=B::run<n::A>@35:26 how=member
-token-less  35:58  conversion-function -> n::A::operator int@12:3 in=B::run<n::A>@35:26 spec=B::run<n::A>@35:26 how=member
-token-less  35:71  conversion-function -> n::A::operator int@12:3 in=B::run<n::A>@35:26 spec=B::run<n::A>@35:26 how=member
-token-less  35:92  conversion-function -> n::A::operator int@12:3 in=B::run<n::A>@35:26 spec=B::run<n::A>@35:26 how=member
-token-less  39:52  conversion-function -> n::A::operator int@12:3 in=D<int>::run<n::A>@39:26 spec=D<int>::run<n::A>@39:26 how=member
-token-less  39:73  conversion-function -> n::A::operator int@12:3 in=D<int>::run<n::A>@39:26 spec=D<int>::run<n::A>@39:26 how=member
-token-less  43:33  conversion-function -> n::A::operator int@12:3 in=run_free<n::A>@42:24 spec=run_free<n::A>@42:24 how=member
-token-less  43:94  converting-ctor -> W::W@22:3 in=run_free<n::A>@42:24 spec=run_free<n::A>@42:24 how=member
-token-less  43:97  converting-ctor -> W::W@22:3 in=run_free<n::A>@42:24 spec=run_free<n::A>@42:24 how=member
+token-less  35:51  conversion-function -> n::A::operator int@12:3 in=B::run@35:26 spec=B::run<n::A>@35:26 how=member
+token-less  35:58  conversion-function -> n::A::operator int@12:3 in=B::run@35:26 spec=B::run<n::A>@35:26 how=member
+token-less  35:71  conversion-function -> n::A::operator int@12:3 in=B::run@35:26 spec=B::run<n::A>@35:26 how=member
+token-less  35:92  conversion-function -> n::A::operator int@12:3 in=B::run@35:26 spec=B::run<n::A>@35:26 how=member
+token-less  39:52  conversion-function -> n::A::operator int@12:3 in=D::run@39:26 spec=D<int>::run<n::A>@39:26 how=member
+token-less  39:73  conversion-function -> n::A::operator int@12:3 in=D::run@39:26 spec=D<int>::run<n::A>@39:26 how=member
+token-less  43:33  conversion-function -> n::A::operator int@12:3 in=run_free@42:24 spec=run_free<n::A>@42:24 how=member
+token-less  43:94  converting-ctor -> W::W@22:3 in=run_free@42:24 spec=run_free<n::A>@42:24 how=member
+token-less  43:97  converting-ctor -> W::W@22:3 in=run_free@42:24 spec=run_free<n::A>@42:24 how=member

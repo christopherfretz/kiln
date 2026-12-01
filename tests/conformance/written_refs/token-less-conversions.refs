@@ -44,8 +44,8 @@ token-less  23:11  conversion-function -> n::S::operator int@11:3 in=k@23:7 how=
 token-less  24:14  builtin-conversion -> (builtin) in=d@24:10 how=builtin
 token-less  25:7  builtin-conversion -> (builtin) in=non_dep@18:6 how=builtin
 token-less  30:16  converting-ctor -> n::S::S@9:3 in=fixed@30:8 how=member
-token-less  32:10  conversion-function -> n::S::operator int@11:3 in=dep_conv<int, n::S>@29:36 spec=dep_conv<int, n::S>@29:36 how=member
-token-less  32:10  converting-ctor -> n::S::S@9:3 in=dep_conv<n::S, int>@29:36 spec=dep_conv<n::S, int>@29:36 how=member
-token-less  32:10  builtin-conversion -> (builtin) in=dep_conv<double, int>@29:36 spec=dep_conv<double, int>@29:36 how=builtin
-token-less  37:7  conversion-function -> n::S::operator bool@10:3 in=dep_cond<n::S>@36:25 spec=dep_cond<n::S>@36:25 how=member
-token-less  37:7  builtin-conversion -> (builtin) in=dep_cond<int>@36:25 spec=dep_cond<int>@36:25 how=builtin
+token-less  32:10  conversion-function -> n::S::operator int@11:3 in=dep_conv@29:36 spec=dep_conv<int, n::S>@29:36 how=member
+token-less  32:10  converting-ctor -> n::S::S@9:3 in=dep_conv@29:36 spec=dep_conv<n::S, int>@29:36 how=member
+token-less  32:10  builtin-conversion -> (builtin) in=dep_conv@29:36 spec=dep_conv<double, int>@29:36 how=builtin
+token-less  37:7  conversion-function -> n::S::operator bool@10:3 in=dep_cond@36:25 spec=dep_cond<n::S>@36:25 how=member
+token-less  37:7  builtin-conversion -> (builtin) in=dep_cond@36:25 spec=dep_cond<int>@36:25 how=builtin

@@ -24,4 +24,4 @@
 25:9-25:11  expr  'at' -> at<V>@24:24 found=at@24:24 in=e@25:5 how=both adl-ns=:: adl-cls=V@20:8 adl-bring=::<-V@20:8 routes=ord(::->at@24:24),adl-ns(::->at@24:24)
 25:12-25:13  type  'V' -> V@20:8 in=e@25:5
 token-less  16:9  conversion-function -> S::operator int (*)(int)@11:3 in=a@16:5 how=member
-token-less  18:40  conversion-function -> S::operator int (*)(int)@11:3 in=c<S>@18:24 spec=c<S>@18:24 how=member
+token-less  18:40  conversion-function -> S::operator int (*)(int)@11:3 in=c@18:24 spec=c<S>@18:24 how=member

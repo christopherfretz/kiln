@@ -16,7 +16,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   of a written name's `enclosing` (§18.3): the defaulted comparison, the
   decomposition declaration of a structured binding, else the function,
   lambda, variable or class holding the construct, narrowed by the same
-  claims; a per-specialization row is held inside its specialization.
+  claims; a per-specialization row is held by the pattern's holder (as
+  its expression rows are), `spec=` naming the specialization.
   `-fkiln-dump-written-refs` prints it as `in=`. Carried through PCH
   snapshots (`FORMAT_VERSION` 221) and module declaration images
   (`IMAGE_VERSION` 122).

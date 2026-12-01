@@ -2945,8 +2945,7 @@ impl WrittenRefs {
     }
 
     /// Moves live token-less rows recorded since `mark` under specialization
-    /// `from` to `to` (default template argument deduction, §18.9.3); a row
-    /// `from` held moves with it (§18.15.1).
+    /// `from` to `to` (default template argument deduction, §18.9.3).
     pub fn rekey_token_less_since(&mut self, mark: u32, from: DeclId, to: DeclId) {
         for i in mark as usize..self.token_less.len() {
             crate::expr::note_search_steps(1);
@@ -2958,9 +2957,6 @@ impl WrittenRefs {
                 self.dec_token_less_pattern(Self::token_less_key(&r));
                 let mut updated = r;
                 updated.spec = Some(to);
-                if updated.holder == Some(from) {
-                    updated.holder = Some(to);
-                }
                 if self.token_less_seen.contains_key(&updated) {
                     self.token_less[i].flags |= TOKEN_LESS_DEAD;
                     self.unindex_token_less_cause(r.cause, i as u32);

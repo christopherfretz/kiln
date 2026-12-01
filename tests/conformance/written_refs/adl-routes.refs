@@ -190,7 +190,7 @@ token-less  121:3  range-ne -> rng::detail::operator==@109:6 in=test_implicit_ra
 token-less  121:3  range-inc -> rng::detail::Iter::operator++@104:9 in=test_implicit_range_for@119:5 how=member routes=none
 token-less  121:3  range-deref -> rng::detail::Iter::operator*@103:7 in=test_implicit_range_for@119:5 how=member routes=none
 token-less  121:14  builtin-conversion -> (builtin) in=test_implicit_range_for@119:5 how=builtin
-token-less  wp3885-legacy.h:8:21  builtin-conversion -> (builtin) in=legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 spec=legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 how=builtin
-token-less  wp3885-legacy.h:8:35  builtin-conversion -> (builtin) in=legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 spec=legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 how=builtin
+token-less  wp3885-legacy.h:8:21  builtin-conversion -> (builtin) in=legacy::detail::operator|@wp3885-legacy.h:7:32 spec=legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 how=builtin
+token-less  wp3885-legacy.h:8:35  builtin-conversion -> (builtin) in=legacy::detail::operator|@wp3885-legacy.h:7:32 spec=legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 how=builtin
 token-less  wp3885-legacy.h:16:26  builtin-conversion -> (builtin) in=legacy::fx@wp3885-legacy.h:16:21 how=builtin
 token-less  wp3885-legacy.h:16:34  builtin-conversion -> (builtin) in=legacy::fy@wp3885-legacy.h:16:29 how=builtin

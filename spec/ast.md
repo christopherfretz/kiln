@@ -7565,14 +7565,20 @@ the selection happens:
   makes a row a duplicate of a live one drops it), so a conversion in a
   variable's initializer is held by the variable, as the initializer's
   names are.
-- A per-specialization row (`spec: Some`) is held by the context inside
-  the instantiation (`Box<int>::sum` for a range-for in a member function
-  of `Box<int>`, the instantiated decomposition declaration for a
-  dependent structured binding). Where that context lies outside the
-  specialization (a default template argument substituted while
-  deducing at the call), the specialization itself holds the row, as the
-  templated declaration holds its template-head's names. Claims never
-  touch these rows.
+- A per-specialization row (`spec: Some`) is held by the pattern's
+  holder, as a per-specialization expression row is held by its pattern
+  entry's `enclosing` (§18.12): `spec=` names the specialization, `in=`
+  the pattern declaration that holds the construct (`Box::sum`, not
+  `Box<int>::sum`, for a range-for in a member function of `Box<int>`;
+  the pattern's `operator==` for a defaulted comparison of a class
+  template specialization). It is the declaration the holder in the
+  instantiation, or the nearest declaration around it inside the
+  specialization, was instantiated from (`Ast::instantiated_from`).
+  Where the construct lies outside the specialization (a default
+  template argument substituted while deducing at the call) the
+  templated declaration holds it, as it holds its template-head's names
+  (§18.3); so does a specialization whose definition is not
+  instantiated (its template's pattern). Claims never touch these rows.
 
 `holder` is `None` only where an entry's `enclosing` is too: a row
 imported from a module image whose holder is a declaration of a
@@ -7672,7 +7678,7 @@ token-less  <pos>  <role>[<index>] -> <entity> [found=<found>] [in=<holder>] [sp
 ```
 
 `in=` prints the holder as an entry's does (§18.6: `(tu)` for the
-translation unit; a class template specialization with its arguments).
+translation unit; a pattern without template arguments).
 
 `[<index>]` is printed for indexed roles (`tuple-element`, `get`,
 `defaulted-cmp-member`). Lines are sorted by `(pos, role, index, spec,
@@ -7720,8 +7726,8 @@ Tests: `crates/kiln_ast/src/written_refs.rs`
 `token-less-conversions`, `token-less-new-delete`,
 `token-less-coroutines`, `token-less-defaulted-cmp`; holders and
 defaulted-comparison routes, WP-3957: `token-less-holders`,
-`token-less-cmp-routes`, and the PCH pair `token-less-pch` /
-`token-less-pch-include`).
+`token-less-cmp-routes`, `token-less-cmp-using-decl-enum`, and the PCH
+pair `token-less-pch` / `token-less-pch-include`).
 
 ### 18.16 Lookup routes of the selected function (WP-3885)
 

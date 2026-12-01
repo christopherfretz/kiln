@@ -36,5 +36,5 @@
 24:10-24:11  expr  's' -> s@20:7 in=members@19:5
 24:14-24:15  expr  'm' -> m@21:7 in=members@19:5
 24:16-24:19  member  'get' -> Base::get@9:7 found=Num::get@12:15 in=members@19:5
-token-less  15:46  builtin-conversion -> (builtin) in=Num::as<long>@15:24 spec=Num::as<long>@15:24 how=builtin
+token-less  15:46  builtin-conversion -> (builtin) in=Num::as@15:24 spec=Num::as<long>@15:24 how=builtin
 token-less  22:26  builtin-conversion -> (builtin) in=members@19:5 how=builtin

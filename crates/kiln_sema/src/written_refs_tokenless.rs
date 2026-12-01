@@ -209,11 +209,10 @@ impl Sema<'_, '_> {
     /// its decomposition declaration (which holds its initializer's names),
     /// every other cause is held by the context a name written there would
     /// be (a later claim narrows it as it narrows the names). A
-    /// per-specialization row is held inside its specialization: where the
-    /// context is outside it (a default template argument substituted
-    /// while deducing at the call), the specialization itself holds it, as
-    /// the templated declaration holds its template-head's names. A
-    /// defaulted comparison's rows are built by
+    /// per-specialization row is held by the pattern's holder, as its
+    /// expression rows are held by their pattern entry's `enclosing`
+    /// ([`Self::token_less_pattern_holder`]); `spec` names the
+    /// specialization. A defaulted comparison's rows are built by
     /// [`Self::make_token_less_defaulted_cmp`].
     fn token_less_holder(&self, cause: TokenLessCause, spec: Option<DeclId>) -> DeclId {
         let h = match cause {
@@ -223,9 +222,56 @@ impl Sema<'_, '_> {
             }
         };
         match spec {
-            Some(s) if !self.token_less_within(h, s) => s,
-            _ => h,
+            Some(s) => self.token_less_pattern_holder(h, s),
+            None => h,
         }
+    }
+
+    /// The pattern's holder of a row of specialization `s` whose holder in
+    /// the instantiation is `h` (spec/ast.md §18.15.1): the declaration
+    /// `h`, or the nearest declaration around it inside `s`, was
+    /// instantiated from. Where `h` is outside `s` (a default template
+    /// argument substituted while deducing at the call) the templated
+    /// declaration holds it, as it holds its template-head's names (§18.3);
+    /// so does a specialization not instantiated yet (its template's
+    /// pattern). `s` itself when none is known.
+    fn token_less_pattern_holder(&self, h: DeclId, s: DeclId) -> DeclId {
+        let template_pattern = |f: DeclId| {
+            if kiln_ast::templates::is_template_kind(self.kind_of(f)) {
+                self.ast.template_info(f).and_then(|t| t.pattern)
+            } else {
+                Some(f)
+            }
+        };
+        // While deducing, rows are keyed by the function template itself
+        // (§18.9.3): its templated declaration holds them.
+        if kiln_ast::templates::is_template_kind(self.kind_of(s)) {
+            return template_pattern(s).unwrap_or(s);
+        }
+        let first_s = self.ast.first(s);
+        let mut cur = if self.token_less_within(h, s) { Some(h) } else { Some(s) };
+        for _ in 0..64 {
+            let Some(d) = cur else { break };
+            if let Some(p) = self.ast.instantiated_from(d) {
+                return p;
+            }
+            if self.ast.first(d) == first_s {
+                break;
+            }
+            cur = self
+                .ast
+                .decls
+                .cold
+                .closure_owner
+                .get(d)
+                .copied()
+                .or_else(|| self.ast.decls.get(d).ctx());
+        }
+        self.ast
+            .spec_info(s)
+            .map(|(_, i)| i.from)
+            .and_then(template_pattern)
+            .unwrap_or(s)
     }
 
     /// True when `d` is `s` or declared inside its definition (through
@@ -1457,7 +1503,7 @@ impl Sema<'_, '_> {
         Some(TokenLessSelection {
             cause: TokenLessCause::Decl(first_f),
             loc,
-            holder: Some(f),
+            holder: Some(spec.map_or(f, |s| self.token_less_pattern_holder(f, s))),
             spec,
             entity,
             found,
