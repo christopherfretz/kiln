@@ -15,8 +15,8 @@ use std::sync::Arc;
 use kiln_ast::decl::{DeclKind, FriendKind};
 use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::ns_lookup::{
-    NewNs, NsCounterfactual, NsHeld, NsHow, NsLookup, NsRef, NsUsing, NsUsingSet, NsViewError,
-    lookup_in_namespace, ns_closure, resolve_ns_path,
+    NewNs, NsCounterfactual, NsFound, NsHeld, NsHow, NsLookup, NsRef, NsUsing, NsUsingSet,
+    NsViewError, lookup_in_namespace, ns_closure, resolve_ns_path,
 };
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
@@ -2164,8 +2164,324 @@ fn counterfactual_closure_walk_cost_ignores_other_adds() {
     let small = time(1000);
     let large = time(4000);
     println!("closure walk: 1000 adds in {small:?}; 4000 in {large:?}");
+    // The view's checks and its indexes of `add` and `remove` read each
+    // add once (linear, about half of the time at 4,000); reading the
+    // adds at every namespace walked costs four times as much.
     assert!(
-        large <= small * 2 + std::time::Duration::from_millis(5),
+        large <= small * 3 + std::time::Duration::from_millis(5),
         "the closure walk read every add: {large:?} for 4000 against {small:?} for 1000"
     );
+}
+
+/// [namespace.def.general]/2: a namespace re-homed or created where its
+/// name is already declared would extend the namespace of that name
+/// there (or, for any other declaration, be an error); the view does not
+/// merge namespaces, so every lookup under it is refused (clang 19 on the
+/// moved source finds `B::X::y` and `B::X::z` alike, `B::y` through an
+/// inline `X`, and rejects `int X;` beside `namespace X`).
+#[test]
+fn counterfactual_namespace_into_same_name() {
+    let refuse_all = |src: &str, mv: bool, probes: &[(&str, &str)]| {
+        let u = parse(src);
+        let b = NsRef::Real(u.ns("B"));
+        let rehome = [(u.ns("A::X"), b)];
+        let new = [NewNs { parent: b, name: u.sym("X"), inline: false }];
+        let cf = if mv {
+            NsCounterfactual { rehome_ns: &rehome, ..Default::default() }
+        } else {
+            NsCounterfactual { new_ns: &new, ..Default::default() }
+        };
+        for &(p, n) in probes {
+            let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ns(p)), u.id(n), &cf);
+            assert!(matches!(r, Err(NsViewError::Unanswerable(_))), "{src} {p}::{n}: {r:?}");
+        }
+        if !mv {
+            let r = lookup_in_namespace(&u.ast, NsRef::New(0), u.id("z"), &cf);
+            assert!(matches!(r, Err(NsViewError::Unanswerable(_))), "{src} new X: {r:?}");
+        }
+    };
+    let both = "namespace A { namespace X { int y; } } namespace B { namespace X { int z; } }";
+    refuse_all(both, true, &[("B", "X"), ("B::X", "z"), ("A::X", "y"), ("A", "X")]);
+    refuse_all(both, false, &[("B", "X"), ("B::X", "z")]);
+    let inline =
+        "namespace A { namespace X { int y; } } namespace B { inline namespace X { int z; } }";
+    refuse_all(inline, true, &[("B", "y"), ("B", "z"), ("A::X", "y")]);
+    let var = "namespace A { namespace X { int y; } } namespace B { int X; }";
+    refuse_all(var, true, &[("B", "X"), ("A::X", "y")]);
+    refuse_all(var, false, &[("B", "X")]);
+    // Two namespaces re-homed or created under one name in one parent.
+    let u = parse("namespace A { namespace X { int y; } } namespace B {} namespace C {}");
+    let c = NsRef::Real(u.ns("C"));
+    let new = [NewNs { parent: c, name: u.sym("X"), inline: false }];
+    let rehome = [(u.ns("A::X"), c)];
+    let cf = NsCounterfactual { new_ns: &new, rehome_ns: &rehome, ..Default::default() };
+    assert_eq!(u.qe("C", "X", &cf), NsViewError::Unanswerable(u.ns("A::X")));
+    let two = [
+        NewNs { parent: c, name: u.sym("N"), inline: false },
+        NewNs { parent: c, name: u.sym("N"), inline: false },
+    ];
+    let cf = NsCounterfactual { new_ns: &two, ..Default::default() };
+    assert!(matches!(u.qe("C", "N", &cf), NsViewError::Unanswerable(_)));
+    // An `add` of the name to the parent.
+    let y = u.decl("A::X", "y");
+    let new = [NewNs { parent: c, name: u.sym("y"), inline: false }];
+    let cf = NsCounterfactual { new_ns: &new, add: &[(c, y)], ..Default::default() };
+    assert_eq!(u.qe("C", "y", &cf), NsViewError::Unanswerable(y));
+    // A free name: answered.
+    let cf = NsCounterfactual { rehome_ns: &rehome, ..Default::default() };
+    assert_eq!(u.qc("C", "X", &cf), "X@1 own");
+    assert_eq!(u.qc("A", "X", &cf), "");
+}
+
+/// [namespace.unnamed]/1: an unnamed namespace's implicit using-directive
+/// is its parent's, so re-homing it would move the directive too, which
+/// the view does not model: refused (clang 19 on the moved source: `A`
+/// has no member `x`, `B::x` is found), as is creating one.
+#[test]
+fn counterfactual_unnamed_namespace_layout() {
+    let u = parse("namespace A { namespace { int x; } } namespace B {}");
+    let anon = u.ns("A::");
+    let b = NsRef::Real(u.ns("B"));
+    let cf = NsCounterfactual { rehome_ns: &[(anon, b)], ..Default::default() };
+    assert_eq!(u.qe("A", "x", &cf), NsViewError::Unanswerable(anon));
+    assert_eq!(u.qe("B", "x", &cf), NsViewError::Unanswerable(anon));
+    let new = [NewNs { parent: b, name: u.sym(""), inline: false }];
+    let cf = NsCounterfactual { new_ns: &new, ..Default::default() };
+    assert_eq!(u.qe("B", "x", &cf), NsViewError::Unanswerable(u.ns("B")));
+}
+
+/// The lookups of `names` in `A` and `B` after the declarations of `A`
+/// named `moved` move to `B` (each rendered, or `!` when refused).
+fn move_names(src: &str, moved: &[&str], names: &[&str]) -> Vec<String> {
+    let u = parse(src);
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let ds: Vec<DeclId> = moved.iter().map(|n| u.decl("A", n)).collect();
+    let add: Vec<_> = ds.iter().map(|&d| (b, d)).collect();
+    let remove: Vec<_> = ds.iter().map(|&d| (a, d)).collect();
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    let mut out = Vec::new();
+    for ns in [a, b] {
+        for &n in names {
+            out.push(match lookup_in_namespace(&u.ast, ns, u.id(n), &cf) {
+                Ok(r) => u.render(&r, &cf),
+                Err(NsViewError::Unanswerable(_)) => "!".to_owned(),
+                Err(e) => panic!("{src}: {e:?}"),
+            });
+        }
+    }
+    out
+}
+
+/// [basic.scope.pdecl]/7, [dcl.type.elab]/3: a class first named by an
+/// elaborated-type-specifier in a declaration (a member's type, a
+/// parameter, a variable, a friend's parameter, inside a class template)
+/// is declared in the declaration's namespace and moves with the
+/// declaration's text: the lookups of its name in both namespaces are
+/// refused unless it moves too (clang 19 on the moved source finds
+/// `B::Impl` and `B::E`, and not `A::Impl` or `A::E`). An
+/// elaborated-type-specifier naming a class declared before it may name
+/// nothing from the new place and declare a class there: refused in the
+/// destination (clang 19 finds `B::Impl` and still `A::Impl`); one that
+/// names a class of an enclosing namespace is answered.
+#[test]
+fn counterfactual_move_carries_elaborated_names() {
+    let cls = "namespace A { struct C { struct Impl* p; void m(class E*); }; } namespace B {}";
+    assert_eq!(move_names(cls, &["C"], &["Impl", "E", "C"]), ["!", "!", "", "!", "!", "C@1 own"]);
+    assert_eq!(
+        move_names(cls, &["C", "Impl", "E"], &["Impl", "E"]),
+        ["", "", "Impl@1 own", "E@1 own"]
+    );
+    for (src, carrier) in [
+        ("namespace A { void f(struct E*); } namespace B {}", "f"),
+        ("namespace A { struct E* p; } namespace B {}", "p"),
+        ("namespace A { struct S {} s; } namespace B {}", "s"),
+        ("namespace A { typedef struct E* P; } namespace B {}", "P"),
+        ("namespace A { struct C { friend void f(struct E*); }; } namespace B {}", "C"),
+        ("namespace A { template <class T> struct C { struct E* p; }; } namespace B {}", "C"),
+        ("namespace A { extern \"C++\" { struct C { struct E* p; }; } } namespace B {}", "C"),
+    ] {
+        let tag = if carrier == "s" { "S" } else { "E" };
+        assert_eq!(move_names(src, &[carrier], &[tag]), ["!", "!"], "{src}");
+        // The class moved alone, without what declares it.
+        let mv = move_names(src, &[tag], &[tag]);
+        assert_eq!(mv, ["!", "!"], "{src}");
+        let both = move_names(src, &[carrier, tag], &[tag]);
+        assert_eq!(both, [String::new(), format!("{tag}@1 own")], "{src}");
+    }
+    // Declared before: named again from `B`, where nothing is found.
+    let before = "namespace A { struct Impl; struct C { struct Impl* p; }; } namespace B {}";
+    assert_eq!(move_names(before, &["C"], &["Impl", "C"]), ["Impl@1 own", "", "!", "C@1 own"]);
+    // Inside a function body: a local class if anything, not `B`'s.
+    let body = "namespace A { struct Impl; void f() { struct Impl* p; } } namespace B {}";
+    assert_eq!(move_names(body, &["f"], &["Impl"]), ["Impl@1 own", ""]);
+    // A class of an enclosing namespace is found from `B` too.
+    let global = "struct G; namespace A { struct C { G* g; }; } namespace B {}";
+    assert_eq!(move_names(global, &["C"], &["G"]), ["", ""]);
+    // A declaration of its own stays where it is.
+    let own = "namespace A { struct T; void f(T*); } namespace B {}";
+    assert_eq!(move_names(own, &["f"], &["T", "f"]), ["T@1 own", "", "!", "f@1 own"]);
+}
+
+/// [temp.expl.spec]/2, [temp.explicit]/3, [temp.deduct.guide]/3: an
+/// explicit specialization or instantiation of a member of a class
+/// template's specialization, and a deduction guide, written in the
+/// namespace the template leaves, are left behind: a partial move (clang
+/// 19 on the moved source: "no template named 'C'"). With the guide moved
+/// along, the template is answered.
+#[test]
+fn counterfactual_move_class_template_member_declarations() {
+    for src in [
+        "namespace A { template <class T> struct C { void m(); };
+                       template <> void C<int>::m() {} }
+         namespace B {}",
+        "namespace A { template <class T> struct C { struct D; };
+                       template <> struct C<int>::D {}; }
+         namespace B {}",
+        "namespace A { template <class T> struct C { static int v; };
+                       template <> int C<int>::v = 1; }
+         namespace B {}",
+        "namespace A { template <class T> struct C { void m() {} };
+                       template void C<int>::m(); }
+         namespace B {}",
+        "namespace A { template <class T> struct C { template <class U> void g(U) {} };
+                       template <> template <> void C<int>::g(int) {} }
+         namespace B {}",
+        "namespace A { template <class T> struct C { C(T); }; C(int) -> C<int>; }
+         namespace B {}",
+    ] {
+        assert!(refused(&move_c(src, "C")), "{src}");
+    }
+    // The guide moved too: answered. (A member's explicit specialization
+    // is a class member, which the view cannot move, like a member
+    // defined outside its class.)
+    let src = "namespace A { template <class T> struct C { C(T); }; C(int) -> C<int>; }
+               namespace B {}";
+    let u = parse(src);
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let (class, guide) = (u.decl("A", "C"), u.member("A", DeclKind::CXXDeductionGuide));
+    let cf = NsCounterfactual {
+        add: &[(b, class), (b, guide)],
+        remove: &[(a, class), (a, guide)],
+        ..Default::default()
+    };
+    assert_eq!(u.qc("B", "C", &cf), "C@1 own");
+}
+
+/// [dcl.meaning.general]/3.5, [basic.link]/7: a block-scope function or
+/// `extern` variable declaration binds its name in the innermost
+/// enclosing namespace, so a declaration moved there conflicts with it
+/// (clang 19: "functions that differ only in their return type") or
+/// redeclares it: refused. One of another name changes nothing.
+#[test]
+fn counterfactual_move_meets_block_scope_externs() {
+    for src in [
+        "namespace A { int f(int); } namespace B { void g() { extern void f(int); } }",
+        "namespace A { int f(int); } namespace B { void g() { extern int f(int); } }",
+        "namespace A { int f; } namespace B { void g() { extern int f; } }",
+        "namespace A { int f(int); } namespace B { struct S { void g() { extern void f(int); } }; }",
+    ] {
+        assert_eq!(move_names(src, &["f"], &["f"]), ["", "!"], "{src}");
+    }
+    let other = "namespace A { int f(int); } namespace B { void g() { extern void h(int); } }";
+    assert_eq!(move_names(other, &["f"], &["f"]), ["", "f@1 own"]);
+}
+
+/// [basic.scope.hiding]/2: a class or enumeration and a variable,
+/// function, function template or enumerator of one name coexist (the
+/// type hidden; clang 19 accepts the moved source), so such a move is
+/// answered, both reported; against a typedef, another class, or (a
+/// class template, a function template) any other kind it is refused
+/// (clang 19: "redefinition of 'C' as different kind of symbol").
+#[test]
+fn counterfactual_move_class_beside_hiding_name() {
+    for (src, moved, both) in [
+        ("namespace A { struct C {}; }\nnamespace B { int C; }", "C", "C@2 own; C@1 own"),
+        ("namespace A { struct C {}; }\nnamespace B { void C(); }", "C", "C@2 own; C@1 own"),
+        ("namespace A { struct C {}; }\nnamespace B { enum { C }; }", "C", "C@2 own; C@1 own"),
+        ("namespace A { int C; }\nnamespace B { struct C {}; }", "C", "C@2 own; C@1 own"),
+    ] {
+        assert_eq!(move_names(src, &[moved], &[moved]), ["", both], "{src}");
+    }
+    for src in [
+        "namespace A { struct C {}; }\nnamespace B { typedef int C; }",
+        "namespace A { struct C {}; }\nnamespace B { enum C {}; }",
+        "namespace A { template <class T> struct C {}; }\nnamespace B { int C; }",
+        "namespace A { template <class T> void C(T); }\nnamespace B { enum E { C }; }",
+    ] {
+        assert_eq!(move_names(src, &["C"], &["C"]), ["", "!"], "{src}");
+    }
+}
+
+/// The time of `f(n)`, the best of three.
+fn best_of_three(f: &dyn Fn() -> usize, n: usize) -> std::time::Duration {
+    (0..3)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            assert_eq!(f(), n);
+            start.elapsed()
+        })
+        .min()
+        .unwrap()
+}
+
+/// A plain lookup through n using-directives (a star: one namespace
+/// nominating n namespaces that each declare the name) or along a chain
+/// of n costs time linear in n: each found declaration's directive comes
+/// from one index of the namespace's directives by target, and each
+/// path from a map of the walk's parents (both were linear scans, 1.2 s
+/// for a star of 4,000 in a debug build). `ns_closure` along the chain
+/// returns n paths of up to n namespaces: quadratic in n, its output's
+/// size (it was cubic: 76 s for 4,000).
+#[test]
+fn directive_lookup_cost_is_linear() {
+    let star = |n: usize| {
+        let mut s = String::new();
+        for k in 0..n {
+            let _ = writeln!(s, "namespace D{k} {{ int x; }}");
+        }
+        s += "namespace A {\n";
+        for k in 0..n {
+            let _ = writeln!(s, "using namespace ::D{k};");
+        }
+        s += "}\n";
+        let u = parse(&s);
+        let a = NsRef::Real(u.ns("A"));
+        let f = || lookup_in_namespace(&u.ast, a, u.id("x"), &NsCounterfactual::NONE).unwrap();
+        best_of_three(&|| f().found.len(), n)
+    };
+    let chain = |n: usize, closure: bool| {
+        let mut s = String::new();
+        for k in 0..n {
+            let _ = writeln!(s, "namespace D{k} {{}}");
+        }
+        for k in 0..n - 1 {
+            let _ = writeln!(s, "namespace D{k} {{ using namespace ::D{}; }}", k + 1);
+        }
+        let _ = writeln!(s, "namespace D{} {{ int x; }}", n - 1);
+        let u = parse(&s);
+        let d0 = NsRef::Real(u.ns("D0"));
+        let cf = NsCounterfactual::NONE;
+        if closure {
+            best_of_three(&|| ns_closure(&u.ast, d0, &cf).unwrap().len(), n - 1)
+        } else {
+            let f = || {
+                let r = lookup_in_namespace(&u.ast, d0, u.id("x"), &cf).unwrap();
+                match &r.found[..] {
+                    [NsFound { how: NsHow::Directive { path, .. }, .. }] => path.len(),
+                    _ => 0,
+                }
+            };
+            best_of_three(&f, n - 1)
+        }
+    };
+    let ms = std::time::Duration::from_millis(5);
+    let (s1, s2, s4) = (star(1000), star(2000), star(4000));
+    println!("star: 1000 in {s1:?}; 2000 in {s2:?}; 4000 in {s4:?}");
+    assert!(s4 <= s1 * 8 + ms, "a star of directives is superlinear: {s4:?} against {s1:?}");
+    let (c1, c2, c4) = (chain(1000, false), chain(2000, false), chain(4000, false));
+    println!("chain: 1000 in {c1:?}; 2000 in {c2:?}; 4000 in {c4:?}");
+    assert!(c4 <= c1 * 8 + ms, "a chain of directives is superlinear: {c4:?} against {c1:?}");
+    let (k1, k2, k4) = (chain(1000, true), chain(2000, true), chain(4000, true));
+    println!("ns_closure on a chain: 1000 in {k1:?}; 2000 in {k2:?}; 4000 in {k4:?}");
+    assert!(k4 <= k1 * 32 + ms, "ns_closure on a chain is above quadratic: {k4:?} against {k1:?}");
 }

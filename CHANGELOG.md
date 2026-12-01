@@ -366,13 +366,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   when every place in its new namespace gives the same set), so an unrelated
   view gives the plain answer. A move lists every declaration of the entity
   (a template's explicit and partial specializations included; an
-  unscoped enumeration's enumerators, an anonymous union's members and a
-  structured binding declaration's bindings move with it); a partial
-  move (a class with a member defined outside it included), and a move
+  unscoped enumeration's enumerators, an anonymous union's members, a
+  structured binding declaration's bindings and a class an
+  elaborated-type-specifier declares move with it); a partial
+  move (a class with a member defined outside it, a class template with
+  a member explicit specialization or instantiation or a deduction guide
+  left behind included), and a move
   into a namespace whose declaration of the name it (or a friend a moved
   class carries: friend functions, templated classes' friends, friend
-  classes, friend template-ids) may conflict with or redeclare, are
-  refused. An `extern "C"` or `export` block in the view is an
+  classes, friend template-ids; a block-scope `extern` there counts) may
+  conflict with or redeclare, are refused (a class beside a variable,
+  function or enumerator of its name is answered). A namespace re-homed
+  or created where its name is already declared, or an unnamed namespace
+  re-homed or created, is refused (the view does not merge namespaces).
+  An `extern "C"` or `export` block in the view is an
   error (its members are moved instead). An added using-directive's, using-declaration's or namespace
   alias's written name is looked up again from its new place, and an
   alias whose target the view may change is not followed. Under a
@@ -383,8 +390,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   panic. A lookup under a view costs time linear in the view's size plus
   the declarations of the looked-up name and the namespaces it walks
   (overloads moved together are keyed by parameter-type-list, each
-  walked namespace reads only its own adds, and the names moved
-  using-directives' namespaces find are checked once per name).
+  walked namespace reads only its own adds, the names moved
+  using-directives' namespaces find are checked once per name, and each
+  namespace's directives are indexed by target, so a lookup through n
+  directives is linear).
   `LookupTables::keys` iterates the lookup table's keys.
   `resolve_ns_path` names a namespace under the view and `ns_closure` lists
   the namespaces a lookup walks. Requested by a refactoring tool. The closure

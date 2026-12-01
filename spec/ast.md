@@ -979,6 +979,18 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     name leaves its old parent and is found in `p`; if it is inline, its
     members leave the old parent's inline set and join `p`'s. The last
     entry for a namespace wins. This is the only way to move a namespace.
+  - Layout collisions are refused, every lookup under the view
+    `Unanswerable` ([namespace.def.general]/2 looks the name up in the
+    parent and its inline namespace set): a namespace re-homed or created
+    where the new parent (or a namespace of its inline set in the view)
+    declares its name (a namespace, which it would extend: the view does
+    not merge namespaces; anything else, an error), where the view adds a
+    declaration of the name, or where another re-homed or new namespace
+    takes the same name. Re-homing an unnamed namespace (its implicit
+    using-directive, [namespace.unnamed]/1, stays with the old parent)
+    and creating one are refused too. The blame is the declaration met,
+    else the namespace (for a new one, its nearest real enclosing
+    namespace).
   - `add (ns, d)` makes `d` a member of `ns`: a declaration counts under
     its own name (an unscoped enumeration's enumerators and a
     namespace-scope anonymous union's members are added and removed as
@@ -993,7 +1005,12 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     is `Unanswerable(declaration)`. A template's explicit specializations
     and partial specializations (their written declarations) count as its
     declarations, and an explicit instantiation of it (no declaration the
-    view could remove) always makes its move partial. A friend
+    view could remove) always makes its move partial. A class template
+    moves partially too when a member's explicit specialization written
+    outside the class (`template<> void A<int>::m() {}`, which the view
+    cannot remove), a member's explicit instantiation, a member template
+    with explicit or partial specializations, or a written deduction
+    guide of its namespace not in `remove` is left behind. A friend
     declaration, a block-scope `extern` declaration or a redeclaration in
     an `extern "C"` block elsewhere left behind is a partial move too
     (refused, though some such moves are well-formed). An explicit
@@ -1012,7 +1029,23 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     without its carrier, is `Unanswerable(declaration added)`. Moved
     along, each is an added declaration like any other (the conflict
     test below included). A tuple-like binding's holding variable
-    moves with its binding and takes no part in the conflict test. An
+    moves with its binding and takes no part in the conflict test.
+    A class or enumeration first declared by an elaborated-type-specifier
+    ([dcl.type.elab]/3, [basic.scope.pdecl]/7: `void f(struct E*);`
+    declares `E` in `f`'s namespace) is carried the same way by the
+    declarations whose extent contains the specifier (inside `extern
+    "C"`/`export` blocks too; found by binary search in the namespace's
+    member extents, §19): a lookup that meets such a class whose carrier
+    is removed while a declaration of it stays, or which is removed
+    without its carrier, is `Unanswerable(class)`; one of its name in a
+    namespace a carrier is added to without it (or without another
+    declaration of it) is `Unanswerable(declaration added)`. Moving the
+    class with its carriers answers. An added declaration whose written
+    unqualified class-key or type name (§18 `Type` references outside
+    function bodies) names a class of a namespace that does not enclose
+    the destination, which the destination may declare anew or find
+    differently, is refused the same way; without the written-reference
+    and extent tables, any class of the name in the unit refuses. An
     added class carries its friends into its new namespace
     ([namespace.memdef]/3: an unqualified friend is looked up in, or
     declares a member of, the innermost enclosing namespace). The view
@@ -1059,8 +1092,14 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     declarations of different entities may
     conflict unless both are functions without C language linkage whose
     parameter-type-lists (or `...`) differ, or one is a function and the
-    other a function template ([basic.scope.scope]/4); a class and a
-    function of one name are refused though they may coexist. A
+    other a function template ([basic.scope.scope]/4), or one is a class
+    or enumeration (not a template or specialization) and the other a
+    variable, function, function template or enumerator (the type is
+    hidden, [basic.scope.hiding]/2); a typedef of the same type, a class
+    template and the rest are refused. A block-scope `extern`
+    declaration of the name whose innermost enclosing namespace is the
+    new one counts as a declaration there (one in a templated entity
+    may have dependent types and conflicts with any other entity). A
     `UsingDirective` adds its directive to `ns` (its target is the
     nominated namespace; an alias resolves). A
     `Using`, `UsingEnum` or one of their shadows (which stands for its
@@ -1206,12 +1245,21 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     removed using-directives nominate finds a component's name, once per
     name and query: the lookups run only when a namespace those reach
     (through using-directives and inline namespaces) has a table entry
-    for the name, found by probing each table for up to 64 such
-    namespaces, or for more, from one scan of the unit's table keys
+    for the name, found by probing each table until the probes exceed
+    the unit's table count, then from one scan of its keys
     (`LookupTables::keys`), so n directives moved together cost O(n)
-    plus that scan per lookup (the closure walk's visited set is hashed
-    past 32 namespaces, and the per-query caches and the
-    written-reference index are hashed too).
+    plus at most that scan per lookup (the closure walk's visited set is
+    hashed past 32 namespaces, and the per-query caches and the
+    written-reference index are hashed too). The walk keeps each
+    namespace's parent and first directive in hash maps, and the
+    directive naming a target is found from a per-namespace index of its
+    directives by target, built once per query, so n directives cost
+    O(n), not O(n^2). The elaborated-class checks read each lexical
+    context's member extents sorted once per query, a class's carriers
+    by binary search, and the unqualified class names written in an
+    added declaration from an index of the written-reference table by
+    name; the block-scope `extern` declarations are indexed by namespace
+    and name in one scan of the unit, once per query that needs them.
   - A move is an `add` at the destination plus a scoped `remove` at the
     source. To move an entity, list every declaration of it in `remove`
     and the moved ones in `add`; a partial move is refused; a move into a namespace that does not exist is a `new_ns`
@@ -1265,7 +1313,9 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   first view that needs it (one scan) and shared by later queries on
   the unit (a query builds its own if the table has grown since); each
   written name is checked once per query, a re-homing by a walk of the
-  re-homed namespace's subtree.
+  re-homed namespace's subtree. The paths are built incrementally (each
+  namespace's path extends its parent's), so the cost is linear in the
+  size of the output.
 - Tests: `crates/kiln_parse/tests/ns_qual_lookup.rs` (own declarations
   over reopenings; nested inline namespaces and one reopened non-inline;
   a three-directive chain with a cycle; own name hides the closure; two
@@ -1332,7 +1382,28 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   against a class template, a typedef (refused), another class, none,
   and one found in the class (answered); a friend template-id
   (refused); friends 10 deep (refused against a function there;
-  others answered) and a class nested 70 deep (refused); a structured
+  others answered) and a class nested 70 deep (refused); a namespace
+  re-homed or created where its new parent (or an inline namespace
+  there) declares a namespace or variable of its name, or beside another
+  of the same name (refused); an unnamed namespace re-homed or created
+  (refused); a class, function, variable, typedef or class template
+  moved without the class its elaborated-type-specifier declares (a
+  member's, a friend's, inside `extern "C++"`: refused at both ends),
+  with it (answered), and one naming an existing class of the old
+  namespace (refused) or a global class, or naming it in a function
+  body (answered); a class template moved without a member explicit
+  specialization, member explicit instantiation, member template
+  specialization or deduction guide left behind (refused), with the
+  guide (answered); a block-scope `extern` of the moved name in the
+  destination, in a function or a member function, of either
+  signature (refused) and of another name (answered); a class moved
+  beside a variable, function or enumerator of its name and a variable
+  beside a class (answered), a class beside a typedef or an
+  enumeration, a class template beside a variable and a function
+  template beside an enumerator (refused); a lookup through a star and
+  a chain of 1,000, 2,000 and 4,000 directives (linear cost) and an
+  `ns_closure` of such a chain (bounded by its output's size); a
+  structured
   binding declaration moved
   without its bindings, a binding without it (refused at both ends) and
   all together, tuple-like too (answered); 1,000, 2,000 and 4,000
