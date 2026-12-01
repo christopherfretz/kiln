@@ -18,13 +18,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   symbols now match clang's). A member pointer template argument whose
   base conversion path has no record layout is an internal error instead
   of a silently wrong `this` adjustment in its symbol.
-- A subscript of a union array member that is read, or written by an
-  assignment, compound assignment or increment whose result is discarded,
-  is tagged with the member only where a sibling array of that element
-  type has another extent, so `union { int a[64]; int b[64]; }`
-  subscripts in `x += u.a[i]` and `u.a[i] += 3;` take the untagged fast
-  path again (a 9-16% regression since WP-3869). A write whose element
-  lvalue is used (`int &r = ++u.b[1]`, `&(u.b[1] = 7)`) stays tagged.
+- A subscript of a union array member whose element lvalue is only
+  loaded, or only written by an assignment, compound assignment or
+  increment whose result is discarded (directly or through a `.` member,
+  base class or `.*`), is tagged with the member only where a sibling
+  array of that element type has another extent, so
+  `union { int a[64]; int b[64]; }` subscripts in `x += u.a[i]`,
+  `u.a[i] += 3;` and `v.b[i].e += 1;` take the untagged fast path again
+  (a 9-16% regression since WP-3869). Any other subscript stays fully
+  tagged, so a reference that outlives the access (`int &r = ++u.b[1]`,
+  `int &r = ++v.b[1].e`, `&(u.b[1] = 7)`) still designates its member.
 - The "in call to" note of a constant evaluation prints a pointer argument
   through the union member it was formed through (`&u.b[0]`, not the
   active member's `&u.a[0]`). `std::construct_at` of a subobject of an
