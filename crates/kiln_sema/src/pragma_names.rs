@@ -256,7 +256,7 @@ impl Sema<'_, '_> {
         let named = |r: DeclId| {
             self.ast.decls.get(r).flags().contains(DeclFlags::USED)
                 || self.ast.decls.function(r).is_some_and(|f| f.body.is_some())
-                || (self.ast.decls.var(r).is_some() && self.is_var_definition(r))
+                || (self.ast.decls.var(r).is_some() && self.ast.is_var_definition(r))
         };
         if self.ast.decls.cold.asm_label.contains(first) || self.ast.redecls_of(d).any(named) {
             return;

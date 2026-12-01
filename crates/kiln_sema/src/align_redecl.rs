@@ -233,7 +233,7 @@ impl Sema<'_, '_> {
             let mut cur = self.ast.prev(new);
             let mut n = 0;
             while let Some(x) = cur {
-                if self.is_var_definition(x) {
+                if self.ast.is_var_definition(x) {
                     return Some(x);
                 }
                 n += 1;
@@ -260,7 +260,7 @@ impl Sema<'_, '_> {
         if !matches!(self.ast.decls.get(d).kind(), DeclKind::Var | DeclKind::Field) {
             return;
         }
-        let is_def = self.ast.decls.get(d).kind() == DeclKind::Var && self.is_var_definition(d);
+        let is_def = self.ast.decls.get(d).kind() == DeclKind::Var && self.ast.is_var_definition(d);
         self.merge_aligned_redecl(d, own, is_def);
         self.check_alignas_underalignment(d, own);
         self.drop_linkage_attrs_after_member_def(d, own);
@@ -274,7 +274,7 @@ impl Sema<'_, '_> {
     /// the other attributes and other redeclarations are not checked).
     fn drop_linkage_attrs_after_member_def(&mut self, d: DeclId, own: &mut Vec<AttrId>) {
         if self.ast.decls.get(d).kind() != DeclKind::Var
-            || !self.redundant_constexpr_member_redecl(d)
+            || !self.ast.redundant_constexpr_member_redecl(d)
         {
             return;
         }

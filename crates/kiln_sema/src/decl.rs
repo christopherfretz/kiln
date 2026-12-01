@@ -8057,48 +8057,6 @@ impl Sema<'_, '_> {
                 .is_some_and(|c| self.kind_of(c) == DeclKind::TranslationUnit)
     }
 
-    /// Whether `v`, without an initializer and outside its class,
-    /// redeclares a static data member whose in-class declaration is
-    /// `inline` and `constexpr` ([depr.static.constexpr]).
-    pub(crate) fn redundant_constexpr_member_redecl(&self, v: DeclId) -> bool {
-        let first = self.ast.first(v);
-        first != v
-            && self.ast.decls.var(v).is_some_and(|x| x.init.is_none())
-            && self.is_in_class_static(first)
-            && self
-                .ast
-                .decls
-                .var(first)
-                .is_some_and(|x| x.spec.is_inline() && x.spec.is_constexpr())
-    }
-
-    pub(crate) fn is_var_definition(&self, v: DeclId) -> bool {
-        // [basic.def]/2.4: a static data member declared in its class is
-        // a definition only when inline (constexpr implies inline).
-        if self.is_in_class_static(v) {
-            return self.ast.decls.var(v).is_some_and(|x| x.spec.is_inline());
-        }
-        // [basic.def]/2.5: nor is a redeclaration outside its class of a
-        // static data member defined in its class with `constexpr` (C++17;
-        // [depr.static.constexpr]; clang `isThisDeclarationADefinition`).
-        if self.redundant_constexpr_member_redecl(v) {
-            return false;
-        }
-        // [temp.expl.spec]/14: an explicit specialization of a static data
-        // member without an initializer is a declaration.
-        if self.ast.is_member_spec_declaration(v) {
-            return false;
-        }
-        // [dcl.link]/8: `extern "C" int x;` is treated as `extern`. A
-        // declaration with its own `selectany` is a definition all the
-        // same (clang `VarDecl::isThisDeclarationADefinition`; WP-1745).
-        let ext = |x: &kiln_ast::decl::VarData| {
-            (x.spec.storage() == VarStorage::Extern || self.ast.decls.is_single_line_linkage(v))
-                && !self.ast.has_own_selectany(v)
-        };
-        self.ast.decls.var(v).is_some_and(|x| !ext(x) || x.init.is_some())
-    }
-
     /// True while declaring the declaration directly contained in a
     /// linkage specification without braces ([dcl.link]/8).
     fn in_single_line_linkage(&self) -> bool {
@@ -8355,7 +8313,7 @@ impl Sema<'_, '_> {
             return false;
         };
         let msg = self.diag(id, at).arg(n);
-        let msg = self.note_prev(msg, p, self.is_var_definition(p));
+        let msg = self.note_prev(msg, p, self.ast.is_var_definition(p));
         self.emit(msg);
         true
     }
@@ -8511,7 +8469,7 @@ impl Sema<'_, '_> {
                     // clang `VarDecl::isThisDeclarationADefinition`: an
                     // `alias` declaration is a definition (`hasDefiningAttr`),
                     // so `int v;` after one redefines `v`.
-                    let prev_def = (self.is_var_definition(p) && !self.c_tentative(p))
+                    let prev_def = (self.ast.is_var_definition(p) && !self.c_tentative(p))
                         || self.own_alias_attr(p).is_some();
                     let n = sym_str(self, name);
                     // C ([6.9.2]/2): without its initializer the new
@@ -8552,7 +8510,7 @@ impl Sema<'_, '_> {
                         .diag(id, d.name_loc())
                         .arg(sym_str(self, name))
                         .diff_args(self, ty, pty);
-                    let msg = self.note_prev(msg, p, self.is_var_definition(p));
+                    let msg = self.note_prev(msg, p, self.ast.is_var_definition(p));
                     self.hold_after_def(vec![msg], true);
                     redefined = true;
                     attr_prev = Some(p);
@@ -8890,13 +8848,13 @@ impl Sema<'_, '_> {
         let ext = spec.storage() == VarStorage::Extern || self.ast.decls.is_single_line_linkage(v);
         // C: every file-scope declaration is checked here, a tentative
         // definition redefining nothing ([6.9.2]/2).
-        if !(ext || self.is_c()) || self.in_local_scope() || self.is_in_class_static(v) {
+        if !(ext || self.is_c()) || self.in_local_scope() || self.ast.is_in_class_static(v) {
             return false;
         }
         let def = self
             .ast
             .redecls_of(v)
-            .find(|&x| x != v && self.is_var_definition(x) && !self.c_tentative(x));
+            .find(|&x| x != v && self.ast.is_var_definition(x) && !self.c_tentative(x));
         let Some(def) = def else { return false };
         let name = self.ast.decls.get(v).name();
         let msg = self.diag(DiagId::sema_redefinition, loc).arg(self.decl_name_str(name));
@@ -9151,7 +9109,7 @@ impl Sema<'_, '_> {
         }
         if spec.is_constexpr() {
             self.check_constexpr_init(v, e);
-        } else if !spec.is_inline() && self.is_in_class_static(self.init_written_in(v)) {
+        } else if !spec.is_inline() && self.ast.is_in_class_static(self.init_written_in(v)) {
             self.check_in_class_static_init(v, e);
         } else {
             self.fix_const_int_init(v, e);
@@ -9575,7 +9533,7 @@ impl Sema<'_, '_> {
             .iter()
             .copied()
             .find(|&r| with_init(self, r))
-            .or_else(|| earlier.iter().copied().find(|&r| self.is_var_definition(r)))
+            .or_else(|| earlier.iter().copied().find(|&r| self.ast.is_var_definition(r)))
         else {
             return false;
         };
@@ -9818,7 +9776,7 @@ impl Sema<'_, '_> {
         }
         self.act_on_uninit_inner(v);
         self.note_uninit_var(v);
-        if self.is_var_definition(v) {
+        if self.ast.is_var_definition(v) {
             self.check_static_tls(v, None);
             self.check_constinit(v);
             self.clang_section_var(v);
@@ -9854,7 +9812,7 @@ impl Sema<'_, '_> {
             && self.std < kiln_lex::Std::Cxx17
             && !self.inst.deferring_init
             && self.ast.decls.var(v).is_some_and(|x| x.spec.is_constexpr() && x.init.is_none())
-            && self.is_in_class_static(v)
+            && self.ast.is_in_class_static(v)
             && !self.ast.is_member_spec_declaration(v)
         {
             // clang words it "declaration of constexpr static data member
@@ -9867,10 +9825,10 @@ impl Sema<'_, '_> {
         let bad = vn.kind() == DeclKind::Var
             && !vn.has(DeclFlags::INVALID)
             && self.ast.decls.var(v).is_some_and(|x| x.spec.is_constexpr())
-            && !self.is_in_class_static(v)
+            && !self.ast.is_in_class_static(v)
             && !self.ast.is_member_spec_declaration(v)
-            && !self.redundant_constexpr_member_redecl(v)
-            && !self.is_var_definition(v);
+            && !self.ast.redundant_constexpr_member_redecl(v)
+            && !self.ast.is_var_definition(v);
         if bad {
             self.error(DiagId::sema_constexpr_var_decl_not_definition, vn.loc());
             self.invalidate(v);
@@ -9884,7 +9842,7 @@ impl Sema<'_, '_> {
     /// out-of-class redeclaration of an inline static data member
     /// initialized in its class is reported when it is `constexpr`.
     fn out_of_class_static_redecl(&mut self, v: DeclId) -> bool {
-        if self.is_in_class_static(v) {
+        if self.ast.is_in_class_static(v) {
             return false;
         }
         // Only a redeclaration of a static data member (semantically in
@@ -9901,9 +9859,9 @@ impl Sema<'_, '_> {
         });
         let in_class = member
             .then(|| {
-                self.ast
-                    .redecls_of(v)
-                    .find(|&x| x != v && self.is_in_class_static(x) && self.is_var_definition(x))
+                self.ast.redecls_of(v).find(|&x| {
+                    x != v && self.ast.is_in_class_static(x) && self.ast.is_var_definition(x)
+                })
             })
             .flatten();
         if let Some(x) = in_class {
@@ -9956,8 +9914,8 @@ impl Sema<'_, '_> {
         }
         // An in-class static data member declaration is not a definition
         // ([class.static.data]/3): its type may be incomplete.
-        if self.is_in_class_static(v)
-            && !self.is_var_definition(v)
+        if self.ast.is_in_class_static(v)
+            && !self.ast.is_var_definition(v)
             && !self.is_spec_of_out_of_line_def(v)
         {
             // But it cannot deduce a class type without an initializer.
@@ -10081,7 +10039,7 @@ impl Sema<'_, '_> {
         let Some(ty) = vn.ty() else { return false };
         let spec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
         if spec.storage() == VarStorage::Extern
-            || !self.is_var_definition(v)
+            || !self.ast.is_var_definition(v)
             || self.is_error_type(ty)
             || self.contains_undeduced_auto(ty)
         {
