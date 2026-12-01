@@ -86,6 +86,10 @@ pub struct AstNames<'a> {
     /// `__PRETTY_FUNCTION__` prints its parameter and return types, so a
     /// recording printer can stand in for the `Ast`.
     pub plain_ast: bool,
+    /// Print only the base name of the file in unnamed-tag locations
+    /// (`(anonymous struct at x.cpp:10:3)` instead of a cwd-relative path;
+    /// used by `WrittenRefs::dump`, spec/ast.md §18.6, WP-3895).
+    pub basename_locations: bool,
 }
 
 impl std::fmt::Debug for AstNames<'_> {
@@ -110,6 +114,7 @@ impl<'a> AstNames<'a> {
             key: false,
             spans: None,
             plain_ast: false,
+            basename_locations: false,
         }
     }
 
@@ -128,7 +133,16 @@ impl<'a> AstNames<'a> {
             key: false,
             spans: None,
             plain_ast: false,
+            basename_locations: false,
         }
+    }
+
+    /// These names, printing only the base name in unnamed-tag locations
+    /// (`(anonymous struct at x.cpp:10:3)`).
+    #[must_use]
+    pub fn with_basename_locations(mut self) -> Self {
+        self.basename_locations = true;
+        self
     }
 
     /// Names over `ast` under clang's debug-information printing policy
@@ -908,14 +922,17 @@ impl<'a> AstNames<'a> {
         if let Some(sm) = self.sources
             && let Some(p) = sm.presumed_line_col(n.loc())
         {
-            let file = self
-                .path_prefix_map
-                .iter()
-                .rev()
-                .find_map(|(old, new)| {
-                    p.file_name.strip_prefix(old.as_str()).map(|rest| format!("{new}{rest}"))
-                })
-                .unwrap_or_else(|| p.file_name.to_string());
+            let file = if self.basename_locations {
+                p.file_name.rsplit(['/', '\\']).next().unwrap_or(p.file_name).to_string()
+            } else {
+                self.path_prefix_map
+                    .iter()
+                    .rev()
+                    .find_map(|(old, new)| {
+                        p.file_name.strip_prefix(old.as_str()).map(|rest| format!("{new}{rest}"))
+                    })
+                    .unwrap_or_else(|| p.file_name.to_string())
+            };
             let _ = write!(out, " at {}:{}:{}", file, p.line, p.col);
         }
         out.push(')');
@@ -2096,6 +2113,61 @@ impl AstNames<'_> {
             Some((DeclId::from_raw(x.a())?, crate::ids::ArgListId::from_raw(x.b())?))
         }))
     }
+
+    /// Writes the unscoped name of `decl` (for unnamed/anonymous tags, the
+    /// `(anonymous struct at ...)` / `(unnamed enum at ...)` text alone,
+    /// without prepending `decl`'s enclosing scopes).
+    pub(crate) fn write_unscoped_decl_name(&self, decl: DeclId, out: &mut String) {
+        self.write_decl_name_inner(decl, false, false, out);
+    }
+
+    fn write_decl_name_inner(
+        &self,
+        decl: DeclId,
+        scoped: bool,
+        scope_anonymous: bool,
+        out: &mut String,
+    ) {
+        if self.key {
+            self.write_key_name(decl, out);
+            return;
+        }
+        let n = self.ast.decls.get(decl);
+        let tag = matches!(
+            n.kind(),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::Enum
+        );
+        if tag && self.is_unnamed(decl) {
+            if let Some(td) = self.ast.decls.typedef_for_anon(decl) {
+                if scoped {
+                    self.append_scope(self.ast.decls.get(td).ctx(), 0, out);
+                }
+                self.write_name(td, out);
+            } else {
+                // An anonymous struct/union cannot be written, so its type
+                // only appears bare (the implicit member), which clang
+                // prints scoped.
+                let anonymous = scope_anonymous
+                    && self
+                        .ast
+                        .decls
+                        .record(decl)
+                        .is_some_and(|r| r.defn.contains(DefinitionBits::ANONYMOUS));
+                if scoped || anonymous {
+                    self.append_scope(n.ctx(), 0, out);
+                }
+                self.write_unnamed_tag(decl, out);
+            }
+            return;
+        }
+        if scoped {
+            self.append_scope(n.ctx(), 0, out);
+        }
+        self.write_name(decl, out);
+    }
 }
 
 impl TypeNames for AstNames<'_> {
@@ -2164,44 +2236,7 @@ impl TypeNames for AstNames<'_> {
     }
 
     fn write_decl_name(&self, decl: DeclId, scoped: bool, out: &mut String) {
-        if self.key {
-            self.write_key_name(decl, out);
-            return;
-        }
-        let n = self.ast.decls.get(decl);
-        let tag = matches!(
-            n.kind(),
-            DeclKind::CXXRecord
-                | DeclKind::ClassTemplateSpecialization
-                | DeclKind::ClassTemplatePartialSpecialization
-                | DeclKind::Enum
-        );
-        if tag && self.is_unnamed(decl) {
-            if let Some(td) = self.ast.decls.typedef_for_anon(decl) {
-                if scoped {
-                    self.append_scope(self.ast.decls.get(td).ctx(), 0, out);
-                }
-                self.write_name(td, out);
-            } else {
-                // An anonymous struct/union cannot be written, so its type
-                // only appears bare (the implicit member), which clang
-                // prints scoped.
-                let anonymous = self
-                    .ast
-                    .decls
-                    .record(decl)
-                    .is_some_and(|r| r.defn.contains(DefinitionBits::ANONYMOUS));
-                if scoped || anonymous {
-                    self.append_scope(n.ctx(), 0, out);
-                }
-                self.write_unnamed_tag(decl, out);
-            }
-            return;
-        }
-        if scoped {
-            self.append_scope(n.ctx(), 0, out);
-        }
-        self.write_name(decl, out);
+        self.write_decl_name_inner(decl, scoped, true, out);
     }
 
     fn write_expr(&self, expr: ExprId, out: &mut String) {

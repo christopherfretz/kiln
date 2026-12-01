@@ -464,3 +464,329 @@ fn visibility_inlines_hidden() {
     // Without the flag, nothing is hidden.
     assert_eq!(vis("inl", &VisibilityOptions::default()), Visibility::Default);
 }
+
+/// WP-3899: `Ast::linkage` on specializations with TU-local template arguments
+/// takes the weaker of the template's linkage and its template arguments'
+/// linkages (recursively through compound types, packs, nested specializations,
+/// template template arguments, lambdas/local classes, and pointer/class
+/// NTTPs), and `Ast::is_tu_local` implements `[basic.link]/14-15`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "single TU exercising all template-argument linkage forms together"
+)]
+fn linkage_specialization_tu_local_args() {
+    use kiln_ast::linkage::Linkage;
+    let u = parse(
+        "namespace {\n\
+           struct X { int mem() { return 1; } };\n\
+           template <class T> struct TT {};\n\
+           auto anon_lam = [](){};\n\
+           int anon_var = 5;\n\
+           struct AnonHolder { int v; };\n\
+         }\n\
+         static int static_obj = 1;\n\
+         static int static_fn() { return 1; }\n\
+         static auto static_lam = [](){};\n\
+         auto plain_global_lam = [](){};\n\
+         inline auto inline_global_lam = [](){};\n\
+         struct Ext { int mem() { return 2; } };\n\
+         template <class T> struct ExtTT {};\n\
+         int ext_obj = 2;\n\
+         int ext_fn() { return 2; }\n\
+         namespace legacy {\n\
+           template <class T> int f(T);\n\
+           template <> int f<X>(X) { return 1; }\n\
+           template <> int f<Ext>(Ext) { return 2; }\n\
+           template <class T> int g(T) { return 3; }\n\
+           template <class T> int gt() { return 4; }\n\
+           template <class T> struct C { static int sv; int m(); };\n\
+           template <class T> int C<T>::sv = 1;\n\
+           template <class T> int C<T>::m() { return 1; }\n\
+           template <> struct C<X> { static int sv; int m(); };\n\
+           int C<X>::sv = 2;\n\
+           int C<X>::m() { return 2; }\n\
+           template <> struct C<Ext> { static int sv; int m(); };\n\
+           int C<Ext>::sv = 3;\n\
+           int C<Ext>::m() { return 3; }\n\
+           template <class T, class U> struct PS { static int k; };\n\
+           template <class T> struct PS<T*, X> { static int k; };\n\
+           template <class T> struct PS<T*, Ext> { static int k; };\n\
+           template <class T> int PS<T*, X>::k = 1;\n\
+           template <class T> int PS<T*, Ext>::k = 2;\n\
+           template <class T> int vt = 10;\n\
+           template <> int vt<X> = 20;\n\
+           template <> int vt<Ext> = 30;\n\
+           template <class T> int vt_inst = 40;\n\
+           template <class T, class U> int vp = 1;\n\
+           template <class T> int vp<T*, X> = 2;\n\
+           template <class T> int vp<T*, Ext> = 3;\n\
+           template <class T> struct TS { T t; };\n\
+           template <class... Ts> int pack_f(Ts...) { return sizeof...(Ts); }\n\
+           template <template <class> class T> int tt_f() { return 1; }\n\
+           template <int* P> int nttp_ptr() { return *P; }\n\
+           template <int& R> int nttp_ref() { return R; }\n\
+           template <int (*F)()> int nttp_fn() { return F(); }\n\
+           struct Holder { int* p; };\n\
+           template <Holder H> int class_nttp_f() { return *H.p; }\n\
+           template <AnonHolder H> int anon_class_nttp_f() { return H.v; }\n\
+         }\n\
+         void non_inline_fn() {\n\
+           struct Local {};\n\
+           auto block_lam = [](){};\n\
+           (void)legacy::g(Local{});\n\
+           (void)legacy::g(block_lam);\n\
+         }\n\
+         inline void inline_fn() {\n\
+           struct InlLocal {};\n\
+           auto inl_lam = [](){};\n\
+           (void)legacy::g(InlLocal{});\n\
+           (void)legacy::g(inl_lam);\n\
+         }\n\
+         int use() {\n\
+           using namespace legacy;\n\
+           non_inline_fn(); inline_fn();\n\
+           C<X> cx; C<Ext> ce; C<X*> cxp; C<Ext*> cep;\n\
+           return f(X{}) + f(Ext{}) + g(X{}) + g(Ext{})\n\
+                + cx.m() + C<X>::sv + ce.m() + C<Ext>::sv\n\
+                + cxp.m() + C<X*>::sv + cep.m() + C<Ext*>::sv\n\
+                + PS<int*, X>::k + PS<int*, Ext>::k\n\
+                + vt<X> + vt<Ext> + vt_inst<X> + vt_inst<Ext>\n\
+                + vp<int*, X> + vp<int*, Ext>\n\
+                + gt<X*>() + gt<const X&>() + gt<X[3]>() + gt<int(*)(X)>() + gt<int (X::*)()>()\n\
+                + gt<Ext*>() + gt<const Ext&>() + gt<Ext[3]>() + gt<int(*)(Ext)>() + gt<int (Ext::*)()>()\n\
+                + gt<TS<X>>() + gt<TS<X*>>() + gt<TS<Ext>>()\n\
+                + pack_f(1, X{}) + pack_f(1, Ext{})\n\
+                + tt_f<TT>() + tt_f<ExtTT>()\n\
+                + g(anon_lam) + g(static_lam) + g(plain_global_lam) + g(inline_global_lam)\n\
+                + nttp_ptr<&static_obj>() + nttp_ptr<&anon_var>() + nttp_ptr<&ext_obj>()\n\
+                + nttp_ref<static_obj>() + nttp_ref<ext_obj>()\n\
+                + nttp_fn<&static_fn>() + nttp_fn<&ext_fn>()\n\
+                + class_nttp_f<Holder{&static_obj}>() + class_nttp_f<Holder{&ext_obj}>()\n\
+                + anon_class_nttp_f<AnonHolder{1}>();\n\
+         }\n",
+    );
+    let ast = &u.ast;
+    let is_fn = |k: DeclKind| k.is_function();
+    let is_cls =
+        |k: DeclKind| matches!(k, DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization);
+    let is_var = |k: DeclKind| matches!(k, DeclKind::Var | DeclKind::VarTemplateSpecialization);
+
+    // 1. Function template explicit spec & implicit inst.
+    let f_x = u.spec_of("f", "X", is_fn);
+    let f_ext = u.spec_of("f", "Ext", is_fn);
+    assert_eq!(ast.linkage(f_x), Linkage::Internal);
+    assert!(ast.is_tu_local(f_x));
+    assert_eq!(ast.linkage(f_ext), Linkage::External);
+    assert!(!ast.is_tu_local(f_ext));
+    // Visibility of a TU-local specialization under -fvisibility=hidden is Default.
+    assert_eq!(visibility(ast, f_x, &opts(Visibility::Hidden, false)), Visibility::Default);
+    assert_eq!(visibility(ast, f_ext, &opts(Visibility::Hidden, false)), Visibility::Hidden);
+
+    assert_eq!(ast.linkage(u.spec_of("g", "X", is_fn)), Linkage::Internal);
+    assert_eq!(ast.linkage(u.spec_of("g", "Ext", is_fn)), Linkage::External);
+
+    // 2. Class template explicit spec, partial spec (itself & instantiation),
+    //    implicit inst, plus their member functions and static data members.
+    let c_x = u.spec_of("C", "X", is_cls);
+    let c_ext = u.spec_of("C", "Ext", is_cls);
+    assert_eq!(ast.linkage(c_x), Linkage::Internal);
+    assert!(ast.is_tu_local(c_x));
+    assert_eq!(ast.linkage(c_ext), Linkage::External);
+    assert!(!ast.is_tu_local(c_ext));
+    for m in u.all("m", |k| k == DeclKind::CXXMethod) {
+        let Some(cls) = ast.decls.get(m).ctx() else { continue };
+        if ast.spec_info(ast.first(cls)).is_some() {
+            assert_eq!(ast.linkage(m), ast.linkage(cls), "member m inherits class linkage");
+            assert_eq!(ast.is_tu_local(m), ast.is_tu_local(cls));
+        }
+    }
+    for sv in u.vars("sv") {
+        let Some(cls) = ast.decls.get(sv).ctx() else { continue };
+        if ast.spec_info(ast.first(cls)).is_some() {
+            assert_eq!(ast.linkage(sv), ast.linkage(cls), "static sv inherits class linkage");
+            assert_eq!(ast.is_tu_local(sv), ast.is_tu_local(cls));
+        }
+    }
+    // Partial specializations themselves (PS<T*, X> vs PS<T*, Ext>) and their instantiations.
+    let ps_partials: Vec<DeclId> =
+        u.all("PS", is_cls).into_iter().filter(|&d| ast.partial_spec_info(d).is_some()).collect();
+    assert_eq!(ps_partials.len(), 2);
+    assert_eq!(ast.linkage(ps_partials[0]), Linkage::Internal);
+    assert!(ast.is_tu_local(ps_partials[0]));
+    assert_eq!(ast.linkage(ps_partials[1]), Linkage::External);
+    assert!(!ast.is_tu_local(ps_partials[1]));
+    let ps_specs: Vec<DeclId> =
+        u.all("PS", is_cls).into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
+    assert_eq!(ps_specs.len(), 2);
+    assert_eq!(ps_specs.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 1);
+    assert_eq!(ps_specs.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 1);
+
+    // 3. Variable template explicit spec, partial spec, implicit inst.
+    assert_eq!(ast.linkage(u.spec_of("vt", "X", is_var)), Linkage::Internal);
+    assert_eq!(ast.linkage(u.spec_of("vt", "Ext", is_var)), Linkage::External);
+    assert_eq!(ast.linkage(u.spec_of("vt_inst", "X", is_var)), Linkage::Internal);
+    assert_eq!(ast.linkage(u.spec_of("vt_inst", "Ext", is_var)), Linkage::External);
+    let vp_partials: Vec<DeclId> =
+        u.vars("vp").into_iter().filter(|&d| ast.partial_spec_info(d).is_some()).collect();
+    assert_eq!(vp_partials.len(), 2);
+    assert_eq!(ast.linkage(vp_partials[0]), Linkage::Internal);
+    assert_eq!(ast.linkage(vp_partials[1]), Linkage::External);
+    let vp_specs: Vec<DeclId> =
+        u.vars("vp").into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
+    assert_eq!(vp_specs.len(), 2);
+    assert_eq!(vp_specs.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 1);
+    assert_eq!(vp_specs.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 1);
+
+    // 4. Compound types & nested specializations (gt<...>):
+    //    7 TU-local (X*, const X&, X[3], int(*)(X), int(X::*)(), TS<X>, TS<X*>)
+    //    6 External (Ext*, const Ext&, Ext[3], int(*)(Ext), int(Ext::*)(), TS<Ext>).
+    let gts: Vec<DeclId> =
+        u.all("gt", is_fn).into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
+    assert_eq!(gts.len(), 13);
+    assert_eq!(gts.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 7);
+    assert_eq!(gts.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 6);
+    assert_eq!(gts.iter().filter(|&&d| ast.is_tu_local(d)).count(), 7);
+
+    // 5. Parameter packs: pack_f<int, X> Internal, pack_f<int, Ext> External.
+    let packs: Vec<DeclId> =
+        u.all("pack_f", is_fn).into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
+    assert_eq!(packs.len(), 2);
+    assert_eq!(packs.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 1);
+    assert_eq!(packs.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 1);
+
+    // 6. Template template arguments: tt_f<TT> Internal, tt_f<ExtTT> External.
+    let tts: Vec<DeclId> =
+        u.all("tt_f", is_fn).into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
+    assert_eq!(tts.len(), 2);
+    assert_eq!(tts.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 1);
+    assert_eq!(tts.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 1);
+
+    // 7. Lambdas & local classes passed to g(T):
+    //    TU-local (6): X, Local, block_lam, anon_lam, static_lam, plain_global_lam
+    //    External (4): Ext, InlLocal, inl_lam, inline_global_lam
+    let gs: Vec<DeclId> =
+        u.all("g", is_fn).into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
+    assert_eq!(gs.len(), 10);
+    assert_eq!(gs.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 6);
+    assert_eq!(gs.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 4);
+
+    // 8. Pointer / reference / function-pointer / class NTTPs:
+    let nttp_ptrs: Vec<DeclId> =
+        u.all("nttp_ptr", is_fn).into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
+    assert_eq!(nttp_ptrs.len(), 3);
+    assert_eq!(nttp_ptrs.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 2);
+    assert_eq!(nttp_ptrs.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 1);
+
+    let nttp_refs: Vec<DeclId> =
+        u.all("nttp_ref", is_fn).into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
+    assert_eq!(nttp_refs.len(), 2);
+    assert_eq!(nttp_refs.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 1);
+    assert_eq!(nttp_refs.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 1);
+
+    let nttp_fns: Vec<DeclId> =
+        u.all("nttp_fn", is_fn).into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
+    assert_eq!(nttp_fns.len(), 2);
+    assert_eq!(nttp_fns.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 1);
+    assert_eq!(nttp_fns.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 1);
+
+    let class_nttps: Vec<DeclId> =
+        u.all("class_nttp_f", is_fn).into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
+    assert_eq!(class_nttps.len(), 2);
+    assert_eq!(class_nttps.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 1);
+    assert_eq!(class_nttps.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 1);
+
+    let anon_class_nttps: Vec<DeclId> = u
+        .all("anon_class_nttp_f", is_fn)
+        .into_iter()
+        .filter(|&d| ast.spec_info(d).is_some())
+        .collect();
+    assert_eq!(anon_class_nttps.len(), 1);
+    assert_eq!(ast.linkage(anon_class_nttps[0]), Linkage::Internal);
+    assert!(ast.is_tu_local(anon_class_nttps[0]));
+}
+
+/// WP-3899: `Ast::is_tu_local` ([basic.link]/14-15) for namespaces, variables,
+/// functions, classes, local entities, closures, and non-entity declarations.
+#[test]
+fn is_tu_local_queries() {
+    let u = parse(
+        "namespace {\n\
+           struct AnonS { int fld; };\n\
+           enum AnonE { ae0 };\n\
+           int anon_v = 1;\n\
+           auto anon_lam = [](){};\n\
+         }\n\
+         namespace named {\n\
+           struct ExtS { int efld; };\n\
+           enum ExtE { ee0 };\n\
+           using Alias = AnonS;\n\
+           static int stat_v = 2;\n\
+           const int const_v = 3;\n\
+           extern const int ext_const_v = 4;\n\
+           inline const int inl_const_v = 5;\n\
+           int ext_v = 6;\n\
+           inline auto inl_lam = [](){};\n\
+           auto plain_lam = [](){};\n\
+           void plain_fn(int p) {\n\
+             int auto_loc = p;\n\
+             static int stat_loc = 1;\n\
+             struct PlainLocal {};\n\
+             extern int blk_ext;\n\
+             (void)auto_loc; (void)stat_loc; (void)blk_ext; (void)PlainLocal{};\n\
+           }\n\
+           inline void inl_fn() {\n\
+             static int inl_stat_loc = 1;\n\
+             struct InlLocal {};\n\
+             (void)inl_stat_loc; (void)InlLocal{};\n\
+           }\n\
+           static inline void static_inl_fn() {\n\
+             static int sinl_stat_loc = 1;\n\
+             struct SInlLocal {};\n\
+             (void)sinl_stat_loc; (void)SInlLocal{};\n\
+           }\n\
+         }\n",
+    );
+    let ast = &u.ast;
+    // Unnamed vs named namespaces.
+    let anon_ns =
+        ast.decls.ids().find(|&d| ast.is_anonymous_namespace(d)).expect("unnamed namespace");
+    assert!(ast.is_tu_local(anon_ns));
+    assert!(!ast.is_tu_local(u.one(DeclKind::Namespace, "named")));
+
+    // Types.
+    assert!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "AnonS")));
+    assert!(ast.is_tu_local(u.one(DeclKind::Enum, "AnonE")));
+    assert!(!ast.is_tu_local(u.one(DeclKind::CXXRecord, "ExtS")));
+    assert!(!ast.is_tu_local(u.one(DeclKind::Enum, "ExtE")));
+    assert!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "PlainLocal")));
+    assert!(!ast.is_tu_local(u.one(DeclKind::CXXRecord, "InlLocal")));
+    assert!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "SInlLocal")));
+
+    // Variables.
+    assert!(ast.is_tu_local(u.vars("anon_v")[0]));
+    assert!(ast.is_tu_local(u.vars("stat_v")[0]));
+    assert!(ast.is_tu_local(u.vars("const_v")[0]));
+    assert!(!ast.is_tu_local(u.vars("ext_const_v")[0]));
+    assert!(!ast.is_tu_local(u.vars("inl_const_v")[0]));
+    assert!(!ast.is_tu_local(u.vars("ext_v")[0]));
+    assert!(ast.is_tu_local(u.vars("auto_loc")[0]));
+    assert!(ast.is_tu_local(u.vars("stat_loc")[0]));
+    assert!(!ast.is_tu_local(u.vars("blk_ext")[0]));
+    assert!(!ast.is_tu_local(u.vars("inl_stat_loc")[0]));
+    assert!(ast.is_tu_local(u.vars("sinl_stat_loc")[0]));
+
+    // Closure types via variable types.
+    let closure_of = |var: &str| ast.types.as_record(u.var_type(var)).expect("closure record");
+    assert!(ast.is_tu_local(closure_of("anon_lam")));
+    assert!(ast.is_tu_local(closure_of("plain_lam")));
+    assert!(!ast.is_tu_local(closure_of("inl_lam")));
+
+    // Non-entities per [basic.link]/14 answer false.
+    assert!(!ast.is_tu_local(u.one(DeclKind::Field, "fld")));
+    assert!(!ast.is_tu_local(u.one(DeclKind::Field, "efld")));
+    assert!(!ast.is_tu_local(u.one(DeclKind::EnumConstant, "ae0")));
+    assert!(!ast.is_tu_local(u.one(DeclKind::EnumConstant, "ee0")));
+    assert!(!ast.is_tu_local(u.one(DeclKind::TypeAlias, "Alias")));
+    assert!(!ast.is_tu_local(u.one(DeclKind::ParmVar, "p")));
+}

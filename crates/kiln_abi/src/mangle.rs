@@ -482,16 +482,21 @@ fn is_unique_external(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(first);
     let own = match n.kind() {
         DeclKind::TemplateParamObject => return !param_object_externally_visible(ast, first),
-        DeclKind::Var => n.ty().is_some_and(|t| !type_externally_visible(ast, t)),
+        DeclKind::Var | DeclKind::VarTemplateSpecialization => {
+            n.ty().is_some_and(|t| !type_externally_visible(ast, t))
+        }
         k if is_function_kind(k) => {
             n.ty().is_some_and(|t| !fn_type_externally_visible(ast, first, t))
         }
         _ => return false,
     };
-    // The template arguments of a function or variable template
+    // The template and template arguments of a function or variable template
     // specialization (clang `mergeTemplateLV`); a member of a class
     // template specialization takes its class's (`tag_externally_visible`).
-    own || ast.spec_info(first).is_some_and(|(_, s)| !args_externally_visible(ast, s.args))
+    own || ast.spec_info(first).is_some_and(|(_, s)| {
+        ast.linkage(s.template) == kiln_ast::linkage::Linkage::Internal
+            || !args_externally_visible(ast, s.args)
+    })
 }
 
 /// clang's linkage of function `f`'s type as written: its parameter
@@ -620,7 +625,10 @@ impl<'a> Vis<'a> {
             ArgView::Value { ty, value } => self.ty(ty) && self.value(value),
             ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
                 match ast.types.template_name_view(ast.types.canonical_template_name(n)) {
-                    TemplateName::Template(t) => !has_internal_linkage(ast, t),
+                    TemplateName::Template(t) => {
+                        !has_internal_linkage(ast, t)
+                            && ast.linkage(t) != kiln_ast::linkage::Linkage::Internal
+                    }
                     _ => true,
                 }
             }

@@ -5011,3 +5011,70 @@ template void f2<int>();
         }
     });
 }
+
+/// WP-3895: written-refs dump must use basename (not command-line relative
+/// path) in `(anonymous struct/union at ...)` and must not duplicate enclosing
+/// scopes (`U::U::`), for both main-file and included-header declarations.
+#[test]
+fn written_refs_dump_anonymous_member_basename_and_no_dup_scope() {
+    let src = "\
+namespace ns {
+struct U {
+  union {
+    struct {
+      int x;
+    };
+    float y;
+  };
+};
+struct S {
+  struct {
+    int a;
+  };
+};
+U u = { .x = 1 };
+U v = { .y = 2.0f };
+S s = { .a = 3 };
+}
+";
+    let run_with_path = |path: &str| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(path, src.to_owned()).expect("file");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let errors: Vec<String> = sink
+            .take()
+            .iter()
+            .filter(|d| d.level >= kiln_diag::Level::Error)
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(errors.is_empty(), "{errors:?}");
+        tu.ast.written_refs.dump(&tu.ast, &sm, Some(file))
+    };
+
+    let dump_nested = run_with_path("sub/dir/Inputs/anon_member.cpp");
+    let dump_flat = run_with_path("anon_member.cpp");
+    assert_eq!(dump_nested, dump_flat, "dump must be independent of cwd-relative path");
+    assert!(
+        !dump_nested.contains("sub/dir/Inputs/"),
+        "dump must not embed command-line path:\n{dump_nested}"
+    );
+    assert!(
+        dump_nested.contains(
+            "ns::U::(anonymous union at anon_member.cpp:3:3)::(anonymous struct at anon_member.cpp:4:5)::x@5:11"
+        ),
+        "expected single-scoped nested anonymous struct/union with basename:\n{dump_nested}"
+    );
+    assert!(
+        dump_nested.contains("ns::U::(anonymous union at anon_member.cpp:3:3)::y@7:11"),
+        "expected single-scoped anonymous union with basename:\n{dump_nested}"
+    );
+    assert!(
+        dump_nested.contains("ns::S::(anonymous struct at anon_member.cpp:11:3)::a@12:9"),
+        "expected single-scoped anonymous struct with basename:\n{dump_nested}"
+    );
+}

@@ -14,6 +14,7 @@ use kiln_source::symbol::Symbol;
 
 /// Prints names from an AST.
 #[derive(Debug, Clone, Copy)]
+#[allow(clippy::struct_excessive_bools, reason = "independent printing policy switches")]
 pub struct DiagNames<'s> {
     ast: &'s Ast,
     /// Where unnamed tags' locations resolve (`(lambda at F:L:C)`).
@@ -36,6 +37,9 @@ pub struct DiagNames<'s> {
     /// through the function (`f()::error`), not unqualified as clang's
     /// `TypePrinter::AppendScope` prints it ([`Self::thrown_types`]).
     local_types: bool,
+    /// Print only the base name of the file in unnamed-tag locations
+    /// (`(anonymous struct at x.cpp:10:3)`, [`Self::basename_locations`]).
+    basename_locations: bool,
 }
 
 impl<'s> DiagNames<'s> {
@@ -55,6 +59,7 @@ impl<'s> DiagNames<'s> {
             c_lang: None,
             canonical_args: false,
             local_types: false,
+            basename_locations: false,
         }
     }
 
@@ -95,6 +100,7 @@ impl<'s> DiagNames<'s> {
             c_lang: None,
             canonical_args: false,
             local_types: false,
+            basename_locations: false,
         }
     }
 
@@ -188,6 +194,14 @@ impl<'s> DiagNames<'s> {
         DiagNames { closure_as_lambda: true, ..self }
     }
 
+    /// These names, printing only the file base name in unnamed-tag locations
+    /// (`(anonymous struct at x.cpp:10:3)` instead of a cwd-relative path;
+    /// spec/ast.md §18.6, WP-3895).
+    #[must_use]
+    pub fn basename_locations(self) -> Self {
+        DiagNames { basename_locations: true, ..self }
+    }
+
     /// An explicit class template specialization named as a lookup
     /// context ("no type named 'x' in '`std::hash<monostate>`'"): clang's
     /// `TypePrinter::printTag` prints its arguments as written in the
@@ -222,11 +236,14 @@ impl<'s> DiagNames<'s> {
             out.push_str(&s);
         } else {
             // `(unnamed struct at F:L:C)`, `(lambda at F:L:C)`, ...
-            let names = match self.sources {
+            let mut names = match self.sources {
                 Some(sm) => crate::dump::AstNames::with_sources(self.ast, sm),
                 None => crate::dump::AstNames::new(self.ast),
             };
-            names.write_decl_name(d, false, out);
+            if self.basename_locations {
+                names = names.with_basename_locations();
+            }
+            names.write_unscoped_decl_name(d, out);
         }
     }
 
@@ -513,6 +530,12 @@ impl TypeNames for DiagNames<'_> {
 
     fn write_decl_name(&self, decl: DeclId, scoped: bool, out: &mut String) {
         let k = self.ast.decls.get(decl).kind();
+        let anon_record = !scoped
+            && self
+                .ast
+                .decls
+                .record(decl)
+                .is_some_and(|r| r.defn.contains(crate::decl::DefinitionBits::ANONYMOUS));
         if scoped
             && (k.is_function() || k == DeclKind::FunctionTemplate)
             && self.in_local_scope(decl)
@@ -526,7 +549,7 @@ impl TypeNames for DiagNames<'_> {
         {
             // [`Self::thrown_types`]: through the function (`f()::error`).
             self.write_decl_scope(decl, out);
-        } else if scoped {
+        } else if scoped || anon_record {
             self.write_scope(decl, out);
         }
         self.write_unscoped(decl, out);

@@ -1414,18 +1414,24 @@ impl Sema<'_, '_> {
                 }
             }
             DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                if self.has_internal_linkage(d) {
-                    return true;
-                }
-                // [basic.link]/16.4: a specialization with a TU-local
-                // type argument.
-                return self.ast.spec_info(d).is_some_and(|(_, i)| {
+                // [basic.link]/16.3-16.4: a class template specialization is
+                // TU-local for module exposure when its template is TU-local
+                // or one of its type arguments is TU-local (not when a type
+                // argument is a local class of a non-TU-local function,
+                // [basic.link]/14.1.2).
+                if let Some((_, i)) = self.ast.spec_info(d) {
+                    if self.has_internal_linkage(i.template) {
+                        return true;
+                    }
                     let args = self.ast.types.canonical_args(i.args);
-                    self.ast.types.args(args).to_vec().into_iter().any(|a| match a.view() {
-                        ArgView::Type(t) => self.type_tu_local(t, 0).is_some(),
-                        _ => false,
-                    })
-                });
+                    return self.ast.types.args(args).to_vec().into_iter().any(|a| {
+                        match a.view() {
+                            ArgView::Type(t) => self.type_tu_local(t, 0).is_some(),
+                            _ => false,
+                        }
+                    });
+                }
+                return self.has_internal_linkage(d);
             }
             DeclKind::Enum | DeclKind::ClassTemplate | DeclKind::Concept => {
                 return self.has_internal_linkage(d);

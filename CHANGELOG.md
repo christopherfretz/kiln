@@ -8,6 +8,35 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3899)
+
+- `Ast::linkage` now computes the weaker of the template's own linkage and
+  the linkage of every entity named by its template arguments (recursively
+  through compound types, parameter packs, nested specializations, template
+  template arguments, pointer/reference/member-pointer/reflection/class-type
+  NTTPs and `TemplateParamObject`s, and closure types or local classes) for
+  explicit specializations, partial specializations, and instantiations of
+  function, class, and variable templates, matching clang's local-symbol
+  linkage in LLVM IR (found by a tooling client; spec/ast.md §4.5, §29.4).
+- Added `Ast::is_tu_local(DeclId) -> bool` implementing [basic.link]/14-15
+  TU-local entity rules on the finished `Ast` (spec/ast.md §4.5, §29.4).
+
+### Fixed (WP-3897, WP-3895)
+
+- A friend function template instantiated from a class template that
+  redeclares a written namespace-scope function template no longer stamps
+  `instantiated_from` onto the written namespace-scope declaration; only
+  the instantiated friend template carries `instantiated_from == Some(pattern)`,
+  while `Sema::inst_template` and `Sema::inst_lexical_class` find the
+  defining friend along the symmetric `redecls_of` chain (found by a
+  tooling client; spec/ast.md §4.4).
+- The written-reference dump (`-fkiln-dump-written-refs`) now formats
+  anonymous struct/union and unnamed-tag locations using only the file's
+  base name (independent of cwd-relative command-line paths) and prints
+  each enclosing scope once instead of duplicating enclosing classes for
+  anonymous members (found by a tooling client; spec/ast.md §18.6,
+  §18.7.5).
+
 ### Added (WP-3849)
 
 - The written-reference table records the operator name searches of

@@ -19,36 +19,36 @@
 17:36-17:37  expr  'r' -> Box::r@16:36 in=Box::conv@15:48
 20:34-20:35  type  'T' -> T@20:17 in=(anonymous)@20:37
 21:30-21:31  type  'U' -> U@21:21 in=(anonymous)@21:33
-22:14-22:15  nns  'U' -> U@21:21 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:21:12)::v@22:22
-22:17-22:21  type  'type' -> (dependent) q=22:14 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:21:12)::v@22:22
+22:14-22:15  nns  'U' -> U@21:21 in=(lambda at inst-rebuilt.cpp:21:12)::v@22:22
+22:17-22:21  type  'type' -> (dependent) q=22:14 in=(lambda at inst-rebuilt.cpp:21:12)::v@22:22
 22:17-22:21  type  'type' -> B::type@12:18 spec=lam(const A &)::(lambda)::operator()<B>@21:12
-23:19-23:20  type  'T' -> T@20:17 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:21:12)::w@23:31
-23:22-23:23  type  'U' -> U@21:21 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:21:12)::w@23:31
-23:14-23:18  nns  'Pair' -> Pair@13:36 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:21:12)::w@23:31
-23:26-23:30  type  'type' -> (dependent) q=23:14 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:21:12)::w@23:31
+23:19-23:20  type  'T' -> T@20:17 in=(lambda at inst-rebuilt.cpp:21:12)::w@23:31
+23:22-23:23  type  'U' -> U@21:21 in=(lambda at inst-rebuilt.cpp:21:12)::w@23:31
+23:14-23:18  nns  'Pair' -> Pair@13:36 in=(lambda at inst-rebuilt.cpp:21:12)::w@23:31
+23:26-23:30  type  'type' -> (dependent) q=23:14 in=(lambda at inst-rebuilt.cpp:21:12)::w@23:31
 23:26-23:30  type  'type' -> Pair<A, B>::type@13:49 spec=lam(const A &)::(lambda)::operator()<B>@21:12
-24:14-24:15  nns  'U' -> U@21:21 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:21:12)::r@24:36
-24:33-24:34  type  'T' -> T@20:17 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:21:12)::r@24:36
-24:26-24:32  template  'rebind' -> (dependent) q=24:14 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:21:12)::r@24:36
+24:14-24:15  nns  'U' -> U@21:21 in=(lambda at inst-rebuilt.cpp:21:12)::r@24:36
+24:33-24:34  type  'T' -> T@20:17 in=(lambda at inst-rebuilt.cpp:21:12)::r@24:36
+24:26-24:32  template  'rebind' -> (dependent) q=24:14 in=(lambda at inst-rebuilt.cpp:21:12)::r@24:36
 24:26-24:32  template  'rebind' -> B::rebind@12:56 spec=lam(const A &)::(lambda)::operator()<B>@21:12
-25:18-25:19  expr  'v' -> (lambda at tests/conformance/written_refs/inst-rebuilt.cpp:21:12)::v@22:22 in=lam(const type-parameter-0-0 &)::(lambda)::operator()@21:12
-25:22-25:23  expr  'w' -> (lambda at tests/conformance/written_refs/inst-rebuilt.cpp:21:12)::w@23:31 in=lam(const type-parameter-0-0 &)::(lambda)::operator()@21:12
+25:18-25:19  expr  'v' -> (lambda at inst-rebuilt.cpp:21:12)::v@22:22 in=lam(const type-parameter-0-0 &)::(lambda)::operator()@21:12
+25:22-25:23  expr  'w' -> (lambda at inst-rebuilt.cpp:21:12)::w@23:31 in=lam(const type-parameter-0-0 &)::(lambda)::operator()@21:12
 25:20-25:21  operator  '+' -> (dependent) in=lam(const type-parameter-0-0 &)::(lambda)::operator()@21:12 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 25:20-25:21  operator  '+' -> (builtin) spec=lam(const A &)::(lambda)::operator()<B>@21:12 how=builtin
-25:33-25:34  expr  'r' -> (lambda at tests/conformance/written_refs/inst-rebuilt.cpp:21:12)::r@24:36 in=lam(const type-parameter-0-0 &)::(lambda)::operator()@21:12
+25:33-25:34  expr  'r' -> (lambda at inst-rebuilt.cpp:21:12)::r@24:36 in=lam(const type-parameter-0-0 &)::(lambda)::operator()@21:12
 25:24-25:25  operator  '+' -> (dependent) in=lam(const type-parameter-0-0 &)::(lambda)::operator()@21:12 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 25:24-25:25  operator  '+' -> (builtin) spec=lam(const A &)::(lambda)::operator()<B>@21:12 how=builtin
-28:23-28:24  expr  'x' -> x@27:20 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:27:12)::y@28:32
-28:27-28:31  type  'type' -> (dependent) q=specifier:28:14 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:27:12)::y@28:32
+28:23-28:24  expr  'x' -> x@27:20 in=(lambda at inst-rebuilt.cpp:27:12)::y@28:32
+28:27-28:31  type  'type' -> (dependent) q=specifier:28:14 in=(lambda at inst-rebuilt.cpp:27:12)::y@28:32
 28:27-28:31  type  'type' -> A::type@11:18 spec=lam(const A &)::(lambda)::operator()<A>@27:12
 28:27-28:31  type  'type' -> B::type@12:18 spec=lam(const A &)::(lambda)::operator()<B>@27:12
-29:23-29:24  expr  'x' -> x@27:20 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:27:12)::z@29:46
-29:43-29:44  type  'T' -> T@20:17 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:27:12)::z@29:46
-29:36-29:42  template  'rebind' -> (dependent) q=specifier:29:14 in=(lambda at tests/conformance/written_refs/inst-rebuilt.cpp:27:12)::z@29:46
+29:23-29:24  expr  'x' -> x@27:20 in=(lambda at inst-rebuilt.cpp:27:12)::z@29:46
+29:43-29:44  type  'T' -> T@20:17 in=(lambda at inst-rebuilt.cpp:27:12)::z@29:46
+29:36-29:42  template  'rebind' -> (dependent) q=specifier:29:14 in=(lambda at inst-rebuilt.cpp:27:12)::z@29:46
 29:36-29:42  template  'rebind' -> A::rebind@11:55 spec=lam(const A &)::(lambda)::operator()<A>@27:12
 29:36-29:42  template  'rebind' -> B::rebind@12:56 spec=lam(const A &)::(lambda)::operator()<B>@27:12
-30:18-30:19  expr  'y' -> (lambda at tests/conformance/written_refs/inst-rebuilt.cpp:27:12)::y@28:32 in=lam(const type-parameter-0-0 &)::(lambda)::operator()@27:12
-30:29-30:30  expr  'z' -> (lambda at tests/conformance/written_refs/inst-rebuilt.cpp:27:12)::z@29:46 in=lam(const type-parameter-0-0 &)::(lambda)::operator()@27:12
+30:18-30:19  expr  'y' -> (lambda at inst-rebuilt.cpp:27:12)::y@28:32 in=lam(const type-parameter-0-0 &)::(lambda)::operator()@27:12
+30:29-30:30  expr  'z' -> (lambda at inst-rebuilt.cpp:27:12)::z@29:46 in=lam(const type-parameter-0-0 &)::(lambda)::operator()@27:12
 30:20-30:21  operator  '+' -> (dependent) in=lam(const type-parameter-0-0 &)::(lambda)::operator()@27:12 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 30:20-30:21  operator  '+' -> (builtin) spec=lam(const A &)::(lambda)::operator()<A>@27:12 how=builtin
 30:20-30:21  operator  '+' -> (builtin) spec=lam(const A &)::(lambda)::operator()<B>@27:12 how=builtin

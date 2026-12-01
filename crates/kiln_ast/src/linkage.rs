@@ -13,9 +13,17 @@
 //! [`Ast::language_linkage`] combines them for tooling clients, which
 //! read the `Ast` after the translation unit, when `Sema` is gone.
 
+use kiln_source::fx::FxHashMap;
+
 use crate::Ast;
-use crate::decl::{DeclKind, FnStorage, LinkageLang, NamespaceData, TemplLinkKind, VarStorage};
-use crate::ids::{DeclId, QualType};
+use crate::consts::{ConstValue, PtrBase, Scalar};
+use crate::decl::{
+    ConstexprKind, DeclKind, FnStorage, LinkageLang, NamespaceData, TemplLinkKind, VarStorage,
+};
+use crate::ids::{ArgListId, ConstValueId, DeclId, QualType, TemplateNameId};
+use crate::reflect::Reflectee;
+use crate::templates::SpecKind;
+use crate::types::{ArgView, TemplateName, TypeView};
 
 /// The linkage of a name ([basic.link]/2).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -30,6 +38,21 @@ pub enum Linkage {
     Module,
     /// External linkage.
     External,
+}
+
+/// Strength order: `None < Internal < Module < External`.
+const fn linkage_rank(l: Linkage) -> u8 {
+    match l {
+        Linkage::None => 0,
+        Linkage::Internal => 1,
+        Linkage::Module => 2,
+        Linkage::External => 3,
+    }
+}
+
+/// The weaker of two linkages.
+const fn weaker(a: Linkage, b: Linkage) -> Linkage {
+    if linkage_rank(a) <= linkage_rank(b) { a } else { b }
 }
 
 /// The language linkage of a function or variable ([dcl.link]/1).
@@ -350,71 +373,95 @@ impl Ast {
     /// ([`Ast::extern_c_escapes_unnamed_namespace`]); a member takes its
     /// class's linkage. A namespace is internal when it is unnamed or in
     /// an unnamed one, else external.
+    ///
+    /// For an explicit specialization, partial specialization, or
+    /// instantiation of a function, class, or variable template (WP-3899),
+    /// the linkage is the weaker of the template's own linkage and the
+    /// linkage of every entity its template arguments name (recursively
+    /// through compound types, packs, nested specializations, template
+    /// template arguments, pointer/reference/class NTTPs, and closure
+    /// types / local classes); a TU-local argument weakens the
+    /// specialization to [`Linkage::Internal`].
     pub fn linkage(&self, d: DeclId) -> Linkage {
         if self.decls.get(d).kind() == DeclKind::Namespace {
             let internal = self.is_anonymous_namespace(d) || self.in_anonymous_namespace(d);
             return if internal { Linkage::Internal } else { Linkage::External };
         }
-        self.decl_linkage(d, 0)
+        LinkageWalk::new(self).decl_linkage(d, 0)
     }
 
-    /// [basic.link]/3-4 for declaration `d` (not a namespace).
-    fn decl_linkage(&self, d: DeclId, depth: usize) -> Linkage {
+    /// Whether declaration `d` designates a TU-local entity
+    /// ([basic.link]/14-15, spec/ast.md §4.5 / §29, WP-3899):
+    ///
+    /// - an entity (type, function, variable, template, concept, or
+    ///   namespace) with internal linkage, or a template parameter object
+    ///   whose type or value names a TU-local entity;
+    /// - a specialization or partial specialization of a TU-local template
+    ///   or naming a TU-local template argument (recursively through
+    ///   compound types, packs, nested specializations, template template
+    ///   arguments, NTTPs, and closure/local types);
+    /// - a namespace-scope unnamed class or enumeration without a typedef
+    ///   name for linkage purposes, a local class/enum or static local
+    ///   variable of a non-inline non-instantiated or TU-local function,
+    ///   an automatic local variable, or a lambda closure type associated
+    ///   with a TU-local context or variable (not one owned by an external
+    ///   inline variable or external inline/instantiated function);
+    /// - a non-`extern "C"` namespace-scope or class-member function or
+    ///   variable whose declared type names a TU-local entity.
+    ///
+    /// Declarations that do not name a TU-local entity (type aliases,
+    /// non-static data members, enumerators, parameters, using
+    /// declarations, etc.) answer `false`.
+    pub fn is_tu_local(&self, d: DeclId) -> bool {
         let d = self.first(d);
         let k = self.decls.get(d).kind();
-        let entity = match k {
+        match k {
+            DeclKind::Namespace => self.linkage(d) == Linkage::Internal,
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+            | DeclKind::Enum => LinkageWalk::new(self).tag_arg_linkage(d) == Linkage::Internal,
             DeclKind::Var
             | DeclKind::VarTemplateSpecialization
+            | DeclKind::VarTemplatePartialSpecialization => {
+                if self.is_block_scope_extern(d) {
+                    LinkageWalk::new(self).entity_ref_linkage(d) == Linkage::Internal
+                } else if self.is_static_local(d) {
+                    self.enclosing_fn(d).is_none_or(|f| {
+                        LinkageWalk::new(self).local_owner_linkage(f) == Linkage::Internal
+                    })
+                } else if self.is_function_local(d) {
+                    true
+                } else {
+                    LinkageWalk::new(self).entity_ref_linkage(d) == Linkage::Internal
+                }
+            }
+            DeclKind::TemplateParamObject
             | DeclKind::ClassTemplate
             | DeclKind::FunctionTemplate
             | DeclKind::VarTemplate
             | DeclKind::TypeAliasTemplate
-            | DeclKind::Concept => true,
-            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization | DeclKind::Enum => {
-                // An unnamed class or enumeration without a typedef name
-                // for linkage purposes has none, a closure type included
-                // ([basic.link]/4.3-4.4; GCC 16.1 gives a namespace-scope
-                // lambda's closure type linkage).
-                self.closure_lambda(d).is_none()
-                    && (!self.decls.get(d).name().is_empty()
-                        || self.decls.typedef_for_anon(d).is_some())
+            | DeclKind::Concept => {
+                LinkageWalk::new(self).entity_ref_linkage(d) == Linkage::Internal
             }
-            DeclKind::CXXDeductionGuide => false,
-            k => k.is_function(),
-        };
-        if !entity || depth > MAX_CTX {
-            return Linkage::None;
-        }
-        let Some(c) = self.semantic_parent(d) else { return Linkage::None };
-        match self.decls.get(c).kind() {
-            // [basic.link]/6: a block-scope function declaration or
-            // `extern` variable whose first declaration it is (a prior
-            // declaration would be `first` and decide) declares a member
-            // of the innermost enclosing namespace ([dcl.meaning.general]/3.5),
-            // so [basic.link]/4 gives it that namespace's linkage:
-            // internal in an unnamed namespace (unless first declared in
-            // an `extern "C"` context, as in clang), else external (its
-            // function's own linkage does not matter: `static void g() {
-            // extern int v; }` declares an external `v`). A declaration
-            // attached to a named module is ill-formed, so none is module.
-            k if k.is_function() => {
-                if !self.is_block_scope_extern(d) {
-                    Linkage::None
-                } else if self.in_anonymous_namespace(d)
-                    && !self.extern_c_escapes_unnamed_namespace(d)
-                {
-                    Linkage::Internal
-                } else {
-                    Linkage::External
-                }
+            k if is_function_kind(k) => {
+                LinkageWalk::new(self).entity_ref_linkage(d) == Linkage::Internal
             }
-            // [basic.link]/4: a member takes its class's linkage.
-            DeclKind::CXXRecord
-            | DeclKind::ClassTemplateSpecialization
-            | DeclKind::ClassTemplatePartialSpecialization => self.decl_linkage(c, depth + 1),
-            DeclKind::TranslationUnit | DeclKind::Namespace => self.namespace_scope_linkage(d),
-            _ => Linkage::None,
+            _ => false,
         }
+    }
+
+    /// The innermost enclosing function of `d`, if any.
+    fn enclosing_fn(&self, d: DeclId) -> Option<DeclId> {
+        let mut c = self.decls.get(d).ctx();
+        for _ in 0..MAX_CTX {
+            let x = c?;
+            if is_function_kind(self.decls.get(x).kind()) {
+                return Some(x);
+            }
+            c = self.decls.get(x).ctx();
+        }
+        None
     }
 
     /// [basic.link]/3-4 for `d` (first declaration) at namespace scope.
@@ -424,6 +471,7 @@ impl Ast {
         // context, which is external as in clang (see
         // `extern_c_escapes_unnamed_namespace`).
         if (self.in_anonymous_namespace(d) && !self.extern_c_escapes_unnamed_namespace(d))
+            || self.has_internal_linkage_attr(d)
             || self.internal_by_declaration(d)
         {
             return Linkage::Internal;
@@ -505,5 +553,536 @@ impl Ast {
             }
         }
         None
+    }
+}
+
+/// Memoized recursive linkage and TU-locality walk over types, template
+/// argument lists, constant values, and declarations (WP-3899).
+///
+/// Memoization prevents exponential blowup on shared DAGs of nested template
+/// specializations (e.g. `A9 = F<A8, A8, ...>`) and breaks any self-referential
+/// cycle safely.
+struct LinkageWalk<'a> {
+    ast: &'a Ast,
+    type_memo: FxHashMap<QualType, Linkage>,
+    tag_memo: FxHashMap<DeclId, Linkage>,
+    ent_memo: FxHashMap<DeclId, Linkage>,
+}
+
+impl<'a> LinkageWalk<'a> {
+    fn new(ast: &'a Ast) -> Self {
+        Self {
+            ast,
+            type_memo: FxHashMap::default(),
+            tag_memo: FxHashMap::default(),
+            ent_memo: FxHashMap::default(),
+        }
+    }
+
+    /// [basic.link]/3-4 for declaration `d` (not a namespace), weakened by
+    /// template and template-argument linkage for specializations and partial
+    /// specializations.
+    fn decl_linkage(&mut self, d: DeclId, depth: usize) -> Linkage {
+        let ast = self.ast;
+        let d = ast.first(d);
+        let k = ast.decls.get(d).kind();
+        let entity = match k {
+            DeclKind::Var
+            | DeclKind::VarTemplateSpecialization
+            | DeclKind::VarTemplatePartialSpecialization
+            | DeclKind::ClassTemplate
+            | DeclKind::FunctionTemplate
+            | DeclKind::VarTemplate
+            | DeclKind::TypeAliasTemplate
+            | DeclKind::Concept => true,
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+            | DeclKind::Enum => {
+                // An unnamed class or enumeration without a typedef name
+                // for linkage purposes has none, a closure type included
+                // ([basic.link]/4.3-4.4; GCC 16.1 gives a namespace-scope
+                // lambda's closure type linkage).
+                ast.closure_lambda(d).is_none()
+                    && (!ast.decls.get(d).name().is_empty()
+                        || ast.decls.typedef_for_anon(d).is_some())
+            }
+            DeclKind::CXXDeductionGuide => false,
+            k => k.is_function(),
+        };
+        if !entity || depth > MAX_CTX {
+            return Linkage::None;
+        }
+        let Some(c) = ast.semantic_parent(d) else { return Linkage::None };
+        let base = match ast.decls.get(c).kind() {
+            // [basic.link]/6: a block-scope function declaration or
+            // `extern` variable whose first declaration it is (a prior
+            // declaration would be `first` and decide) declares a member
+            // of the innermost enclosing namespace ([dcl.meaning.general]/3.5),
+            // so [basic.link]/4 gives it that namespace's linkage:
+            // internal in an unnamed namespace (unless first declared in
+            // an `extern "C"` context, as in clang), else external (its
+            // function's own linkage does not matter: `static void g() {
+            // extern int v; }` declares an external `v`). A declaration
+            // attached to a named module is ill-formed, so none is module.
+            k if k.is_function() => {
+                if !ast.is_block_scope_extern(d) {
+                    Linkage::None
+                } else if ast.in_anonymous_namespace(d)
+                    && !ast.extern_c_escapes_unnamed_namespace(d)
+                {
+                    Linkage::Internal
+                } else {
+                    Linkage::External
+                }
+            }
+            // [basic.link]/4: a member takes its class's linkage.
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => {
+                let cls = self.decl_linkage(c, depth + 1);
+                if cls != Linkage::None && ast.has_internal_linkage_attr(d) {
+                    Linkage::Internal
+                } else {
+                    cls
+                }
+            }
+            DeclKind::TranslationUnit | DeclKind::Namespace => ast.namespace_scope_linkage(d),
+            _ => Linkage::None,
+        };
+        if base == Linkage::None {
+            return Linkage::None;
+        }
+        if let Some((_, s)) = ast.spec_info(d) {
+            let tmpl = self.decl_linkage(s.template, depth + 1);
+            let mut l = weaker(base, if tmpl == Linkage::None { Linkage::Internal } else { tmpl });
+            l = weaker(l, self.args_linkage(s.args));
+            return l;
+        }
+        if let Some((_, p)) = ast.partial_spec_info(d) {
+            let tmpl = self.decl_linkage(p.template, depth + 1);
+            let mut l = weaker(base, if tmpl == Linkage::None { Linkage::Internal } else { tmpl });
+            l = weaker(l, self.args_linkage(p.args));
+            return l;
+        }
+        base
+    }
+
+    /// Weakest linkage named by template argument list `list`
+    /// (`Internal`, `Module`, or `External`).
+    fn args_linkage(&mut self, list: ArgListId) -> Linkage {
+        let ast = self.ast;
+        let mut l = Linkage::External;
+        for a in ast.types.args(list) {
+            let al = match a.view() {
+                ArgView::Type(q) => self.type_arg_linkage(q),
+                ArgView::Value { ty, value } => {
+                    weaker(self.type_arg_linkage(ty), self.value_linkage(value))
+                }
+                ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
+                    self.template_name_linkage(n)
+                }
+                ArgView::Pack(p) => self.args_linkage(p),
+                ArgView::Null | ArgView::Expr { .. } | ArgView::Profile(_) => Linkage::External,
+            };
+            l = weaker(l, al);
+            if l == Linkage::Internal {
+                return Linkage::Internal;
+            }
+        }
+        l
+    }
+
+    fn template_name_linkage(&mut self, n: TemplateNameId) -> Linkage {
+        let ast = self.ast;
+        match ast.types.template_name_view(ast.types.canonical_template_name(n)) {
+            TemplateName::Template(t) => self.entity_ref_linkage(t),
+            _ => Linkage::External,
+        }
+    }
+
+    /// Weakest linkage named by type `q` (`Internal`, `Module`, or `External`).
+    fn type_arg_linkage(&mut self, q: QualType) -> Linkage {
+        let ast = self.ast;
+        let t = ast.types.canonical(q);
+        let view = ast.types.canonical_view(t);
+        match view {
+            TypeView::Pointer(p)
+            | TypeView::LValueRef(p)
+            | TypeView::RValueRef(p)
+            | TypeView::Complex(p)
+            | TypeView::Atomic(p) => return self.type_arg_linkage(p),
+            TypeView::ConstantArray(_)
+            | TypeView::IncompleteArray(_)
+            | TypeView::VariableArray { .. }
+            | TypeView::Vector { .. } => {
+                return ast
+                    .types
+                    .element(t)
+                    .map_or(Linkage::External, |e| self.type_arg_linkage(e));
+            }
+            TypeView::MemberPointer { .. }
+            | TypeView::Function(_)
+            | TypeView::Record(_)
+            | TypeView::Enum(_) => {}
+            _ => return Linkage::External,
+        }
+        if let Some(&r) = self.type_memo.get(&t) {
+            return r;
+        }
+        self.type_memo.insert(t, Linkage::External);
+        let r = match view {
+            TypeView::MemberPointer { pointee, class } => weaker(
+                self.type_arg_linkage(QualType::unqual(class)),
+                self.type_arg_linkage(pointee),
+            ),
+            TypeView::Function(p) => {
+                let mut l = self.type_arg_linkage(p.ret());
+                for &x in ast.types.params(&p) {
+                    l = weaker(l, self.type_arg_linkage(x));
+                    if l == Linkage::Internal {
+                        break;
+                    }
+                }
+                l
+            }
+            TypeView::Record(d) | TypeView::Enum(d) => self.tag_arg_linkage(d),
+            _ => Linkage::External,
+        };
+        self.type_memo.insert(t, r);
+        r
+    }
+
+    /// Linkage of class or enumeration `d` as a template argument or TU-local
+    /// check (`Internal`, `Module`, or `External`).
+    fn tag_arg_linkage(&mut self, d: DeclId) -> Linkage {
+        let ast = self.ast;
+        let d = ast.first(d);
+        if let Some(&r) = self.tag_memo.get(&d) {
+            return r;
+        }
+        self.tag_memo.insert(d, Linkage::External);
+        let r = self.compute_tag_arg_linkage(d);
+        self.tag_memo.insert(d, r);
+        r
+    }
+
+    fn compute_tag_arg_linkage(&mut self, d: DeclId) -> Linkage {
+        let ast = self.ast;
+        if let Some(l) = ast.closure_lambda(d) {
+            let m = ast.exprs.lambdas.get(l).mangling;
+            if m.number == 0 {
+                return Linkage::Internal;
+            }
+            if let Some(c) = m.context {
+                let ck = ast.decls.get(c).kind();
+                if matches!(
+                    ck,
+                    DeclKind::Var
+                        | DeclKind::VarTemplateSpecialization
+                        | DeclKind::VarTemplatePartialSpecialization
+                ) {
+                    return self.var_declared_linkage_for_closure(c);
+                }
+                if is_function_kind(ck) {
+                    return if ast
+                        .semantic_parent(d)
+                        .is_some_and(|p| is_function_kind(ast.decls.get(p).kind()))
+                    {
+                        self.local_owner_linkage(c)
+                    } else {
+                        self.entity_ref_linkage(c)
+                    };
+                }
+                if is_record_kind(ck) {
+                    return self.tag_arg_linkage(c);
+                }
+                if ck == DeclKind::Field
+                    && let Some(cls) = ast.semantic_parent(c)
+                    && is_record_kind(ast.decls.get(cls).kind())
+                {
+                    return self.tag_arg_linkage(cls);
+                }
+                return self.entity_ref_linkage(c);
+            }
+            // Numbered closure without a context decl (e.g. default template
+            // arg at file scope, or inside a function/class).
+            return match ast.semantic_parent(d) {
+                Some(f) if is_function_kind(ast.decls.get(f).kind()) => self.local_owner_linkage(f),
+                Some(r) if is_record_kind(ast.decls.get(r).kind()) => self.tag_arg_linkage(r),
+                _ => Linkage::Internal,
+            };
+        }
+
+        if ast.in_anonymous_namespace(d) || ast.has_internal_linkage_attr(d) {
+            return Linkage::Internal;
+        }
+        let mut l = match ast.semantic_parent(d) {
+            Some(f) if is_function_kind(ast.decls.get(f).kind()) => self.local_owner_linkage(f),
+            Some(r) if is_record_kind(ast.decls.get(r).kind()) => self.tag_arg_linkage(r),
+            Some(c)
+                if matches!(
+                    ast.decls.get(c).kind(),
+                    DeclKind::TranslationUnit | DeclKind::Namespace
+                ) =>
+            {
+                if ast.decls.get(d).name().is_empty() && ast.decls.typedef_for_anon(d).is_none() {
+                    Linkage::Internal
+                } else if ast.modules.active
+                    && ast.module_attachment(d).is_some()
+                    && !ast.is_exported(d)
+                {
+                    Linkage::Module
+                } else {
+                    Linkage::External
+                }
+            }
+            _ => Linkage::Internal,
+        };
+        if l == Linkage::Internal {
+            return Linkage::Internal;
+        }
+        if let Some((_, s)) = ast.spec_info(d) {
+            l = weaker(l, self.entity_ref_linkage(s.template));
+            l = weaker(l, self.args_linkage(s.args));
+        } else if let Some((_, p)) = ast.partial_spec_info(d) {
+            l = weaker(l, self.entity_ref_linkage(p.template));
+            l = weaker(l, self.args_linkage(p.args));
+        }
+        l
+    }
+
+    /// Declared linkage of variable `v` that owns a lambda closure (ignoring
+    /// `v`'s own type, which is the closure itself; clang `IgnoreVarTypeLinkage`).
+    fn var_declared_linkage_for_closure(&mut self, v: DeclId) -> Linkage {
+        let ast = self.ast;
+        let v = ast.first(v);
+        if ast.in_anonymous_namespace(v) && !ast.extern_c_escapes_unnamed_namespace(v) {
+            return Linkage::Internal;
+        }
+        if ast.has_internal_linkage_attr(v) || ast.internal_by_declaration(v) {
+            return Linkage::Internal;
+        }
+        let mut l = match ast.semantic_parent(v) {
+            Some(f) if is_function_kind(ast.decls.get(f).kind()) => {
+                if ast.is_static_local(v) {
+                    self.local_owner_linkage(f)
+                } else if ast.is_block_scope_extern(v) {
+                    Linkage::External
+                } else {
+                    Linkage::Internal
+                }
+            }
+            Some(r) if is_record_kind(ast.decls.get(r).kind()) => self.tag_arg_linkage(r),
+            Some(c)
+                if matches!(
+                    ast.decls.get(c).kind(),
+                    DeclKind::TranslationUnit | DeclKind::Namespace
+                ) =>
+            {
+                if ast.modules.active && ast.module_attachment(v).is_some() && !ast.is_exported(v) {
+                    Linkage::Module
+                } else {
+                    Linkage::External
+                }
+            }
+            _ => Linkage::Internal,
+        };
+        if let Some((_, s)) = ast.spec_info(v) {
+            l = weaker(l, self.entity_ref_linkage(s.template));
+            l = weaker(l, self.args_linkage(s.args));
+        }
+        l
+    }
+
+    /// Effective linkage of a local entity (local class, closure, static local)
+    /// inside function `f`: shares `f`'s linkage only if `f` is inline or a
+    /// template instantiation, else `Internal`.
+    fn local_owner_linkage(&mut self, f: DeclId) -> Linkage {
+        let f = self.ast.first(f);
+        if !fn_shares_local_linkage(self.ast, f) {
+            return Linkage::Internal;
+        }
+        self.entity_ref_linkage(f)
+    }
+
+    /// Linkage of entity `d` when named by a template argument (NTTP, template
+    /// template argument) or checked for TU-locality (`Internal`, `Module`, or
+    /// `External`).
+    fn entity_ref_linkage(&mut self, d: DeclId) -> Linkage {
+        let ast = self.ast;
+        let d = ast.first(d);
+        if let Some(&r) = self.ent_memo.get(&d) {
+            return r;
+        }
+        self.ent_memo.insert(d, Linkage::External);
+        let r = self.compute_entity_ref_linkage(d);
+        self.ent_memo.insert(d, r);
+        r
+    }
+
+    fn compute_entity_ref_linkage(&mut self, decl: DeclId) -> Linkage {
+        let ast = self.ast;
+        let node = ast.decls.get(decl);
+        let kind = node.kind();
+        match kind {
+            DeclKind::TemplateParamObject => {
+                let ty = node.ty().map_or(Linkage::External, |t| self.type_arg_linkage(t));
+                let val = ast
+                    .templates
+                    .param_object_value(decl)
+                    .map_or(Linkage::External, |v| self.value_linkage(v));
+                return weaker(ty, val);
+            }
+            DeclKind::Namespace => return ast.linkage(decl),
+            DeclKind::Field | DeclKind::EnumConstant => {
+                return match ast.semantic_parent(decl) {
+                    Some(parent)
+                        if is_record_kind(ast.decls.get(parent).kind())
+                            || ast.decls.get(parent).kind() == DeclKind::Enum =>
+                    {
+                        self.tag_arg_linkage(parent)
+                    }
+                    _ => Linkage::Internal,
+                };
+            }
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+            | DeclKind::Enum => return self.tag_arg_linkage(decl),
+            _ => {}
+        }
+
+        let mut link = self.decl_linkage(decl, 0);
+        if link == Linkage::None {
+            return match ast.semantic_parent(decl) {
+                Some(rec) if is_record_kind(ast.decls.get(rec).kind()) => self.tag_arg_linkage(rec),
+                Some(func)
+                    if is_function_kind(ast.decls.get(func).kind())
+                        && ast.is_static_local(decl) =>
+                {
+                    self.local_owner_linkage(func)
+                }
+                _ => Linkage::Internal,
+            };
+        }
+        if link == Linkage::Internal {
+            return Linkage::Internal;
+        }
+        if !ast.is_extern_c(decl) {
+            let member = ast
+                .semantic_parent(decl)
+                .is_some_and(|parent| is_record_kind(ast.decls.get(parent).kind()));
+            if member || ast.is_file_context(decl) {
+                if matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization)
+                    && let Some(ty) = node.ty()
+                {
+                    link = weaker(link, self.type_arg_linkage(ty));
+                } else if is_function_kind(kind)
+                    && let Some(ty) = node.ty()
+                {
+                    link = weaker(link, self.fn_type_linkage(decl, ty));
+                }
+            }
+        }
+        link
+    }
+
+    /// Linkage of function `f`'s declared type: its parameter types and (unless
+    /// return-type deduced from a placeholder) its return type.
+    fn fn_type_linkage(&mut self, f: DeclId, ty: QualType) -> Linkage {
+        let ast = self.ast;
+        let TypeView::Function(p) = ast.types.canonical_view(ast.types.canonical(ty)) else {
+            return Linkage::External;
+        };
+        let deduced = ast
+            .redecls_of(f)
+            .any(|r| ast.decls.function(r).is_some_and(|x| x.spec.return_deduced()));
+        let mut l = if deduced { Linkage::External } else { self.type_arg_linkage(p.ret()) };
+        if l == Linkage::Internal {
+            return Linkage::Internal;
+        }
+        for &x in ast.types.params(&p) {
+            l = weaker(l, self.type_arg_linkage(x));
+            if l == Linkage::Internal {
+                break;
+            }
+        }
+        l
+    }
+
+    /// Weakest linkage named by constant value `value` (recursively through
+    /// pointers, references, member pointers, reflections, and aggregate
+    /// relocations).
+    fn value_linkage(&mut self, value: ConstValueId) -> Linkage {
+        let ast = self.ast;
+        match ast.consts.get(value) {
+            ConstValue::Scalar(Scalar::Pointer { base, .. }) => match base {
+                PtrBase::Decl(d) | PtrBase::Function(d) => self.entity_ref_linkage(d),
+                PtrBase::Temporary(t) => ast
+                    .decls
+                    .lifetime_extended(t)
+                    .map_or(Linkage::External, |l| self.entity_ref_linkage(l.extending)),
+                PtrBase::TypeInfo(t) => self.type_arg_linkage(t),
+                PtrBase::StringLit { .. }
+                | PtrBase::Const(_)
+                | PtrBase::Label { .. }
+                | PtrBase::LabelDiff { .. }
+                | PtrBase::Absolute => Linkage::Internal,
+            },
+            ConstValue::Scalar(Scalar::MemberPtr { member, .. }) => self.entity_ref_linkage(member),
+            ConstValue::Scalar(Scalar::Reflection { id, .. }) => match ast.reflections.get(id) {
+                Reflectee::Null | Reflectee::DataMemberSpec(_) => Linkage::External,
+                Reflectee::Type(q) => self.type_arg_linkage(q),
+                Reflectee::Decl(d) => self.entity_ref_linkage(d),
+                Reflectee::Namespace(d) => ast.linkage(d),
+                Reflectee::NamespaceAlias(_) | Reflectee::Annotation(_) => Linkage::Internal,
+                Reflectee::Template(n) => self.template_name_linkage(n),
+                Reflectee::Value(v) | Reflectee::Object(v) => self.value_linkage(v),
+                Reflectee::BaseSpec(d, _) => self.tag_arg_linkage(d),
+                Reflectee::FnParam(f, _) => self.entity_ref_linkage(f),
+            },
+            ConstValue::Scalar(_) => Linkage::External,
+            ConstValue::Aggregate(img) => {
+                let mut l = Linkage::External;
+                for r in img.relocs {
+                    l = weaker(l, self.value_linkage(r.value));
+                    if l == Linkage::Internal {
+                        break;
+                    }
+                }
+                l
+            }
+        }
+    }
+}
+
+/// True if local entities inside function `f` take `f`'s linkage (clang
+/// `getLVForLocalDecl`): `f` is inline/constexpr or a template instantiation.
+fn fn_shares_local_linkage(ast: &Ast, f: DeclId) -> bool {
+    let first = ast.first(f);
+    let inlined = ast.redecls_of(first).any(|r| {
+        ast.decls.function(r).is_some_and(|x| {
+            x.spec.is_inline()
+                || x.spec.implicit_inline()
+                || x.spec.constexpr_kind() != ConstexprKind::None
+        })
+    });
+    if inlined {
+        return true;
+    }
+    match ast.templ_link(first).get() {
+        Some((TemplLinkKind::MemberOfSpecialization, i)) => {
+            ast.templates.member_spec(i).is_some_and(|m| m.kind != SpecKind::ExplicitSpecialization)
+        }
+        Some((TemplLinkKind::Specialization, _)) => ast.spec_info(first).is_some_and(|(_, s)| {
+            matches!(
+                s.kind,
+                SpecKind::ImplicitInstantiation
+                    | SpecKind::ExplicitInstantiationDeclaration
+                    | SpecKind::ExplicitInstantiationDefinition
+            )
+        }),
+        _ => false,
     }
 }

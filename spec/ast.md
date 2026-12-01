@@ -859,7 +859,13 @@ fields used by fewer than ~5% of decls of a kind go there.
 For a template declaration (whose payload carries no `RedeclGroup` of its
 own), `prev(d)` follows the template's pattern redeclaration chain back to
 the previous template (`described_template`), just as `first(d)` and
-`latest(d)` do (WP-3781).
+`latest(d)` do (WP-3781). For a friend function template instantiated from a
+class template pattern (`Substituter::friend_function_template`, WP-3897),
+`instantiated_from` is recorded only on the instantiated friend template
+declaration itself — never on an earlier written namespace-scope declaration
+in the same redeclaration chain (`Sema::inst_template` and
+`Sema::inst_lexical_class` find the defining friend redeclaration along
+`redecls_of`).
 Types and template keys refer to `first` (spec/types.md: `Record(first)`),
 lookup returns `latest`, codegen emits from `definition`. A redeclaration
 merges into its predecessor's group (sema checks compatibility). The
@@ -907,9 +913,34 @@ translation unit, when sema is gone) ask one computation:
   mangler's `has_internal_linkage` all read it. A namespace is
   internal when unnamed or inside an unnamed one. Anything else (an
   alias, a data member, an enumerator, a parameter, a deduction guide, a
-  closure type, a using-declaration or shadow) has none. Reflection's
+  closure type, a using-declaration or shadow) has none. **Template
+  specializations and partial specializations (WP-3899):** for an explicit
+  specialization, partial specialization, or instantiation of a function,
+  class, or variable template, `Ast::linkage` returns the weaker of the
+  template's own linkage and the linkage of every entity its template
+  arguments name (recursively through compound types — pointers, references,
+  arrays, vectors, `_Complex`, `_Atomic`, function types, member pointers —
+  parameter packs, nested specializations, template template arguments,
+  pointer/reference/member-pointer/reflection/class-type NTTPs and their
+  `TemplateParamObject`s, and closure types or local classes); any TU-local
+  template argument weakens the specialization to `Linkage::Internal`.
+  Reflection's
   `has_internal_linkage`/`has_external_linkage`/`has_module_linkage`
   read it (spec/reflection.md).
+- `Ast::is_tu_local(d) -> bool` (WP-3899) implements [basic.link]/14-15 on
+  the finished `Ast`: true for entities (types, functions, variables,
+  templates, concepts, unnamed namespaces, `TemplateParamObject`s) with
+  internal linkage, specializations or partial specializations of a TU-local
+  template or naming a TU-local template argument, unnamed namespace-scope
+  classes/enumerations without a typedef name for linkage purposes, local
+  classes/enumerations or static local variables of non-inline
+  non-instantiated or TU-local functions, automatic local variables, closure
+  types associated with TU-local contexts or variables (not those owned by
+  an external inline variable or an external inline/instantiated function),
+  and non-`extern "C"` namespace-scope or class-member functions/variables
+  whose declared type names a TU-local entity; false for non-entity
+  declarations (type aliases, non-static data members, enumerators,
+  parameters, using declarations).
 - `Ast::is_extern_c(d)` is clang's `isExternC`, the symbol view mangling
   and codegen read (`kiln_abi::mangle::is_extern_c` delegates): the
   first declaration is lexically inside an `extern "C"` linkage
@@ -3716,7 +3747,10 @@ name and `:` when not in the main file. `<spelling>` is the source text
 of the range. The fields after `exp=` are the lookup provenance
 (§18.7.5). `<entity>`, `found=` and `in=` print the declaration's
 qualified name (lambdas as `(lambda)`; a function or template
-parameter unqualified) and `@<line>:<col>` of its location; no entity prints `(dependent)` or `(unresolved)`; `in=(tu)`
+parameter unqualified; anonymous structs/unions and other unnamed tags
+print each enclosing scope once and use only the file's base name in
+`at <basename>:<line>:<col>`, never a cwd-relative command-line path,
+WP-3895) and `@<line>:<col>` of its location; no entity prints `(dependent)` or `(unresolved)`; `in=(tu)`
 for the translation unit. `q=` names the qualifier entry by its start
 position; `q=::` is followed by the position of the leading `::` when
 it was recorded (always, since WP-2326; §18.11.2), `q=specifier:` by
@@ -4000,10 +4034,11 @@ After `exp=` (§18.6), in this order and each only when present:
   the directive's location;
 - `adl-ns=`, `adl-cls=`, `adl-enum=`: the set's namespaces (`::` for the
   global namespace), classes and enumerations, comma-separated, each
-  printed as `<entity>` is, except that an unnamed class or enumeration
-  prints as `(anonymous)@<line>:<col>` (its location names it); a list
-  that is empty is not printed, and an empty set prints `adl-ns=` alone
-  with nothing after it.
+  printed as `<entity>` is (using the file's base name and single
+  enclosing scopes for anonymous members, §18.6, WP-3895), except that an
+  unnamed class or enumeration prints as `(anonymous)@<line>:<col>` (its
+  location names it); a list that is empty is not printed, and an empty
+  set prints `adl-ns=` alone with nothing after it.
 
 #### 18.7.6 Cost
 
@@ -9425,14 +9460,26 @@ that is not a definition keeps only an explicit visibility
 `dso_local`.
 
 What the finished-unit version cannot answer: the visibility of a
-declaration's symbol when it is not a definition (above); the internal
-linkage clang gives an entity named only through types of internal
-linkage, which `Ast::linkage` does not model, so such a specialization
-answers its computed visibility, not default; and, within a cycle (a
-closure type naming its own owner variable), the answer may depend on
-which declaration was asked first, as in code generation.
+declaration's symbol when it is not a definition (above); and, within a
+cycle (a closure type naming its own owner variable), the answer may depend
+on which declaration was asked first, as in code generation. (Specializations
+with TU-local template arguments now have `Linkage::Internal` from
+`Ast::linkage` — §4.5, §29.4, WP-3899 — and so answer `Visibility::Default`.)
 
-### 29.4 Tests
+### 29.4 Linkage of specializations and TU-locality ([basic.link]/4, /14-15; WP-3899)
+
+`Ast::linkage(d)` (§4.5) weakens any explicit specialization, partial
+specialization, or instantiation of a function, class, or variable template
+to the weaker of the template's own linkage and the linkage of every entity
+its template arguments name (recursively through compound types, packs,
+nested specializations, template template arguments, pointer/reference/
+member-pointer/reflection/class-type NTTPs and `TemplateParamObject`s, and
+lambda closure types or local classes). `Ast::is_tu_local(d) -> bool`
+answers whether `d` designates a TU-local entity ([basic.link]/14-15) using
+the same memoized walk, agreeing with `kiln_abi::mangle::is_internal_symbol`
+and code generation's LLVM IR linkage.
+
+### 29.5 Tests
 
 `crates/kiln_parse/tests/unit_queries.rs`: `var_definition_basic_def`,
 `var_definition_c_tentative`, `associated_entities_basic_lookup_argdep`,
@@ -9440,10 +9487,12 @@ which declaration was asked first, as in code generation.
 `associated_entities_meta_info`, `visibility_default_hidden_class_member`
 (default, `-fvisibility=hidden`, class against member attribute,
 anonymous namespace, `-fvisibility-ms-compat`),
-`visibility_template_arguments`, `visibility_inlines_hidden`. That the
+`visibility_template_arguments`, `visibility_inlines_hidden`,
+`linkage_specialization_tu_local_args`, `is_tu_local_queries`. That the
 existing callers keep their behaviour is the corpus (the
-`basic.lookup.argdep`, `class.static.data`, `depr.static.constexpr`,
-`temp.expl.spec` and `tests/codegen/visibility_*` tests). The constant
+`basic.lookup.argdep`, `basic.link/tu-local-specialization-linkage-ir.cpp`,
+`class.static.data`, `depr.static.constexpr`, `temp.expl.spec` and
+`tests/codegen/visibility_*` tests). The constant
 evaluator's "declared here" note used a narrower copy of §29.1 that took
 an in-class static data member with an initializer for a definition:
 `tests/conformance/expr.const/declared-here-static-member-definition.cpp`.

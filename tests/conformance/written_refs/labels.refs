@@ -7,7 +7,7 @@
 10:19-10:24  label  'later' -> later@10:26 in=fwd@10:6
 13:10-13:13  label  'top' -> top@12:3 in=nested_and_lambda@11:6
 14:25-14:28  label  'top' -> top@14:15 in=nested_and_lambda@11:6
-15:32-15:35  label  'top' -> (lambda at tests/conformance/written_refs/labels.cpp:15:13)::top@15:20 in=nested_and_lambda()::(lambda)::operator()@15:13
+15:32-15:35  label  'top' -> (lambda at labels.cpp:15:13)::top@15:20 in=nested_and_lambda()::(lambda)::operator()@15:13
 16:9-16:11  expr  'fn' -> fn@15:8 in=nested_and_lambda@11:6
 18:30-18:31  type  'T' -> T@18:17 in=x@18:32
 20:15-20:16  label  'l' -> l@19:3 in=p@20:9
