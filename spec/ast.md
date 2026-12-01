@@ -874,7 +874,13 @@ fields used by fewer than ~5% of decls of a kind go there.
 For a template declaration (whose payload carries no `RedeclGroup` of its
 own), `prev(d)` follows the template's pattern redeclaration chain back to
 the previous template (`described_template`), just as `first(d)` and
-`latest(d)` do (WP-3781).
+`latest(d)` do (WP-3781). For a friend function template instantiated from a
+class template pattern (`Substituter::friend_function_template`, WP-3897),
+`instantiated_from` is recorded only on the instantiated friend template
+declaration itself — never on an earlier written namespace-scope declaration
+in the same redeclaration chain (`Sema::inst_template` and
+`Sema::inst_lexical_class` find the defining friend redeclaration along
+`redecls_of`).
 Types and template keys refer to `first` (spec/types.md: `Record(first)`),
 lookup returns `latest`, codegen emits from `definition`. A redeclaration
 merges into its predecessor's group (sema checks compatibility). The
@@ -889,42 +895,100 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
 mangling, reflection and tooling clients (which read the `Ast` after the
 translation unit, when sema is gone) ask one computation:
 
-- `Ast::linkage(d) -> Linkage { None, Internal, Module, External }` is
-  the language rule of [basic.link]/3-6. A variable, function, named
-  class or enumeration (or one with a typedef name for linkage
-  purposes), template or concept at namespace scope is internal in an
-  unnamed namespace or when `static` (or a non-template, non-volatile
-  `const` variable that is not `inline`, `extern`, attached to a named
-  module or of C language linkage), module when attached to a named
-  module and not exported, else external. A member takes its class's
-  linkage. A local entity has none, except a block-scope function
-  declaration or `extern` variable, which has its first declaration's
-  ([basic.link]/6). When it is the first, it declares a member of the
-  innermost enclosing namespace ([dcl.meaning.general]/3.5), so
-  [basic.link]/4 makes it internal in a function of an unnamed namespace
-  (`namespace { void g() { extern int v; } }`; WP-2623) and external
-  otherwise, whatever its function's linkage (`static void g() { extern
-  int v; }` declares an external `v`). **`extern "C"` in an unnamed
-  namespace** (WP-2624): a function or variable whose target scope is a
-  namespace (a block-scope `extern` one included) and whose first
-  declaration is in an `extern "C"` context keeps external linkage (and
-  C language linkage) in an unnamed namespace. This follows clang
-  (`getLVForNamespaceScopeDecl`, `getLVForLocalDecl`), not the letter of
-  [basic.link]/4 as CWG 1113 and CWG 1603 left it (every name in an
-  unnamed namespace is internal, and [dcl.link]/1, /4 then give it no
-  language linkage), which GCC 16.1 follows (internal; a local symbol
-  that keeps the C name; distinct from a global `extern "C"` entity of
-  the same name). Kiln takes clang's model because its sema already does
-  (such a declaration is one entity with a global `extern "C"`
-  declaration of the same name, CWG 14), and its symbol is clang's (an
-  unmangled external name). `Ast::extern_c_escapes_unnamed_namespace`
-  owns the exception; `Ast::linkage`, `Ast::is_extern_c` and the
-  mangler's `has_internal_linkage` all read it. A namespace is
-  internal when unnamed or inside an unnamed one. Anything else (an
-  alias, a data member, an enumerator, a parameter, a deduction guide, a
-  closure type, a using-declaration or shadow) has none. Reflection's
-  `has_internal_linkage`/`has_external_linkage`/`has_module_linkage`
-  read it (spec/reflection.md).
+- `Ast::formal_linkage(d) -> Linkage { None, Internal, Module, External }`
+  is the language rule of [basic.link]/3-6 (clang
+  `NamedDecl::getFormalLinkage`), without declared-type or
+  template-argument weakening. A variable, function, named class or
+  enumeration (or one with a typedef name for linkage purposes), template
+  or concept at namespace scope is internal in an unnamed namespace or
+  when `static` (or a non-template, non-volatile `const` variable that is
+  not `inline`, `extern`, attached to a named module or of C language
+  linkage), module when attached to a named module and not exported, else
+  external. A member takes its class's linkage. A local entity has none,
+  except a block-scope function declaration or `extern` variable, which
+  has its first declaration's ([basic.link]/6). When it is the first, it
+  declares a member of the innermost enclosing namespace
+  ([dcl.meaning.general]/3.5), so [basic.link]/4 makes it internal in a
+  function of an unnamed namespace (`namespace { void g() { extern int v;
+  } }`; WP-2623) and external otherwise, whatever its function's linkage
+  (`static void g() { extern int v; }` declares an external `v`).
+  **`extern "C"` in an unnamed namespace** (WP-2624): a function or
+  variable whose target scope is a namespace (a block-scope `extern` one
+  included) and whose first declaration is in an `extern "C"` context
+  keeps external linkage (and C language linkage) in an unnamed
+  namespace. This follows clang (`getLVForNamespaceScopeDecl`,
+  `getLVForLocalDecl`), not the letter of [basic.link]/4 as CWG 1113 and
+  CWG 1603 left it (every name in an unnamed namespace is internal, and
+  [dcl.link]/1, /4 then give it no language linkage), which GCC 16.1
+  follows (internal; a local symbol that keeps the C name; distinct from
+  a global `extern "C"` entity of the same name). Kiln takes clang's
+  model because its sema already does (such a declaration is one entity
+  with a global `extern "C"` declaration of the same name, CWG 14), and
+  its symbol is clang's (an unmangled external name).
+  `Ast::extern_c_escapes_unnamed_namespace` owns the exception;
+  `Ast::formal_linkage`, `Ast::linkage`, `Ast::is_extern_c` and the
+  mangler's `has_internal_linkage` all read it. A namespace is internal
+  when unnamed or inside an unnamed one, and external otherwise (including
+  the global namespace `TranslationUnit`). Anything else (an alias, a
+  data member, an enumerator, a parameter, a deduction guide, a closure
+  type, a using-declaration or shadow) has none. Reflection's
+  `has_internal_linkage`/`has_external_linkage`/`has_module_linkage` and
+  sema's redeclaration and module-exposure checks read `formal_linkage`
+  (spec/reflection.md).
+- `Ast::linkage(d) -> Linkage` (WP-3899) is the effective / symbol
+  linkage (clang `NamedDecl::getLinkageInternal`), starting from
+  `formal_linkage` (and `TemplateParamObject` from its type and value)
+  and weakening:
+  - explicit specializations, partial specializations, and instantiations
+    of function and class templates by the template's own linkage, and
+    specializations of function, class, and variable templates by the
+    linkage of every entity named by their template arguments (for
+    variable-template specializations, explicit specializations keep
+    their own declared linkage, instantiations take `static` from the
+    matched pattern, and only `[[clang::internal_linkage]]` on the
+    pattern weakens; template-argument weakening walks recursively
+    through compound types, parameter packs, nested specializations,
+    template template arguments, pointer / reference / member-pointer /
+    reflection / class-type NTTPs and `TemplateParamObject`s, and
+    closure types or local classes; a template argument never weakens to
+    `Linkage::None`, and the global namespace `^^::`, global namespace
+    aliases to non-TU-local namespaces, kept type aliases before
+    canonicalization, and `DataMemberSpec` types/annotations match
+    `kiln_abi::mangle::reflect`);
+  - non-`extern "C"` namespace-scope and class-member functions and
+    variables by their declared type (parameter types and non-deduced
+    return type for functions; variable type for variables), agreeing
+    with `kiln_abi::mangle::is_internal_symbol` and LLVM IR linkage for
+    every emitted symbol with linkage.
+- `Ast::is_tu_local(d) -> Option<bool>` (WP-3899) implements
+  [basic.link]/15-16 bullet by bullet on the finished `Ast`, independent
+  of `Ast::linkage`:
+  - `Some(true)` for unnamed namespaces (and namespaces inside them);
+    entities with internal formal linkage (/15.1.1); entities without
+    linkage (including type aliases/typedefs, function parameters, local
+    variables/classes/enums, and lambda closures) declared or introduced
+    within the definition of a TU-local entity (/15.1.2); namespace
+    aliases in a TU-local scope or aliasing a TU-local namespace; unnamed
+    types (unnamed classes/enums without a typedef name for linkage
+    purposes, and closure types) defined outside a class-specifier,
+    function body, or initializer (/15.2); specializations and partial
+    specializations of a TU-local template (/15.3) or with a TU-local
+    template argument (/15.4, /16, including reflection values, base
+    relationships `(D, B)` when `D` or `B` is TU-local per /16.3.2, and
+    `DataMemberSpec`s per /16.3.3), and members of TU-local class
+    template specializations; and `TemplateParamObject`s whose type or
+    value is TU-local (/16).
+  - `Some(false)` when none of /15.1-15.4 applies (e.g. locals inside a
+    non-TU-local function, a lambda in the initializer of a non-TU-local
+    variable, a namespace-scope variable or function with external formal
+    linkage whose declared type names a TU-local type — an exposure, not
+    TU-local — and non-entities such as data members and enumerators).
+    Note: /15.5 (specializations whose declaration or body is a module
+    exposure) requires sema's exposure state and is not checked here.
+  - `None` when undecidable on the AST (e.g. a cyclic dependency, an
+    unpopulated `DataMemberSpec` description, an unevaluated/dependent
+    template argument expression or type, or an unknown lifetime-extended
+    temporary).
 - `Ast::is_extern_c(d)` is clang's `isExternC`, the symbol view mangling
   and codegen read (`kiln_abi::mangle::is_extern_c` delegates): the
   first declaration is lexically inside an `extern "C"` linkage
@@ -4043,7 +4107,10 @@ name and `:` when not in the main file. `<spelling>` is the source text
 of the range. The fields after `exp=` are the lookup provenance
 (§18.7.5). `<entity>`, `found=` and `in=` print the declaration's
 qualified name (lambdas as `(lambda)`; a function or template
-parameter unqualified) and `@<line>:<col>` of its location; no entity prints `(dependent)` or `(unresolved)`; `in=(tu)`
+parameter unqualified; anonymous structs/unions and other unnamed tags
+print each enclosing scope once and use only the file's base name in
+`at <basename>:<line>:<col>`, never a cwd-relative command-line path,
+WP-3895) and `@<line>:<col>` of its location; no entity prints `(dependent)` or `(unresolved)`; `in=(tu)`
 for the translation unit. `q=` names the qualifier entry by its start
 position; `q=::` is followed by the position of the leading `::` when
 it was recorded (always, since WP-2326; §18.11.2), `q=specifier:` by
@@ -4328,11 +4395,13 @@ After `exp=` (§18.6), in this order and each only when present:
   the directive's location;
 - `adl-ns=`, `adl-cls=`, `adl-enum=`, `adl-bring=`: the set's namespaces
   (`::` for the global namespace), classes and enumerations,
-  comma-separated, each printed as `<entity>` is, except that an unnamed
-  class or enumeration prints as `(anonymous)@<line>:<col>` (its location
-  names it); a list that is empty is not printed, and an empty set prints
-  `adl-ns=` alone with nothing after it. When per-namespace bringers are
-  recorded (§18.16, WP-3885), `adl-bring=` follows as semicolon-separated
+  comma-separated, each printed as `<entity>` is (using the file's base
+  name and single enclosing scopes for anonymous members, §18.6,
+  WP-3895), except that an unnamed class or enumeration prints as
+  `(anonymous)@<line>:<col>` (its location names it); a list that is
+  empty is not printed, and an empty set prints `adl-ns=` alone with
+  nothing after it. When per-namespace bringers are recorded (§18.16,
+  WP-3885), `adl-bring=` follows as semicolon-separated
   `<ns><-<b1>,<b2>` pairs in `adl-ns` order;
 - `names=<n1>,<n2>` and `routes=...` (§18.16, WP-3885): `names=` lists
   the looked-up names when more than one was considered (`[over.match.oper]/3.4`);
@@ -10171,14 +10240,36 @@ that is not a definition keeps only an explicit visibility
 `dso_local`.
 
 What the finished-unit version cannot answer: the visibility of a
-declaration's symbol when it is not a definition (above); the internal
-linkage clang gives an entity named only through types of internal
-linkage, which `Ast::linkage` does not model, so such a specialization
-answers its computed visibility, not default; and, within a cycle (a
-closure type naming its own owner variable), the answer may depend on
-which declaration was asked first, as in code generation.
+declaration's symbol when it is not a definition (above); and, within a
+cycle (a closure type naming its own owner variable), the answer may depend
+on which declaration was asked first, as in code generation. (Specializations
+with TU-local template arguments now have `Linkage::Internal` from
+`Ast::linkage` — §4.5, §29.4, WP-3899 — and so answer `Visibility::Default`.)
 
-### 29.4 Tests
+### 29.4 Linkage of specializations and TU-locality ([basic.link]/4, /15-16; WP-3899)
+
+`Ast::formal_linkage(d)` (§4.5) computes the pure language-rule linkage of
+[basic.link]/3-6 (used by reflection's `has_*_linkage` queries and sema's
+redeclaration and module-exposure checks). `Ast::linkage(d)` (§4.5)
+computes effective / symbol linkage (clang `NamedDecl::getLinkageInternal`),
+weakening function and class template specializations and partial
+specializations by their template, weakening all specializations by their
+template arguments (recursively through compound types, packs, nested
+specializations, template template arguments, pointer/reference/member-pointer/reflection/class-type
+NTTPs and `TemplateParamObject`s, and closure types or local classes) —
+while variable-template explicit specializations keep their own declared
+linkage, instantiations take `static` from the matched pattern, and only
+`[[clang::internal_linkage]]` on the pattern weakens — and weakening
+non-`extern "C"` namespace-scope and class-member functions and variables
+by their declared type, agreeing with `kiln_abi::mangle::is_internal_symbol`
+and LLVM IR linkage for every emitted symbol with linkage. `Ast::is_tu_local(d) -> Option<bool>` (§4.5)
+implements [basic.link]/15.1-15.4 and /16 bullet by bullet independently
+of `Ast::linkage`, returning `None` when undecidable (cycles, unpopulated
+`DataMemberSpec`, or dependent arguments). Both walks use cycle-safe
+memoization that never permanently caches cycle-tainted intermediate
+results.
+
+### 29.5 Tests
 
 `crates/kiln_parse/tests/unit_queries.rs`: `var_definition_basic_def`,
 `var_definition_c_tentative`, `associated_entities_basic_lookup_argdep`,
@@ -10186,10 +10277,16 @@ which declaration was asked first, as in code generation.
 `associated_entities_meta_info`, `visibility_default_hidden_class_member`
 (default, `-fvisibility=hidden`, class against member attribute,
 anonymous namespace, `-fvisibility-ms-compat`),
-`visibility_template_arguments`, `visibility_inlines_hidden`. That the
-existing callers keep their behaviour is the corpus (the
-`basic.lookup.argdep`, `class.static.data`, `depr.static.constexpr`,
-`temp.expl.spec` and `tests/codegen/visibility_*` tests). The constant
-evaluator's "declared here" note used a narrower copy of §29.1 that took
-an in-class static data member with an initializer for a definition:
+`visibility_template_arguments`, `visibility_inlines_hidden`,
+`linkage_specialization_tu_local_args`, `is_tu_local_queries`,
+`is_tu_local_basic_link_15`, `linkage_reflection_args`;
+`crates/kiln_codegen/tests/linkage_ir_sweep.rs` (symbol-by-symbol sweep
+comparing `Ast::linkage`, `is_internal_symbol`, and LLVM IR linkage). That
+the existing callers keep their behaviour is the corpus (the
+`basic.lookup.argdep`, `basic.link/tu-local-specialization-linkage-ir.cpp`,
+`basic.link/exposure-ttp-tu-local.cpp`, `class.static.data`,
+`depr.static.constexpr`, `temp.expl.spec` and `tests/codegen/visibility_*`
+tests). The constant evaluator's "declared here" note used a narrower copy
+of §29.1 that took an in-class static data member with an initializer for
+a definition:
 `tests/conformance/expr.const/declared-here-static-member-definition.cpp`.

@@ -225,7 +225,8 @@ test whose clangs find no UBSan/ASan runtime (compiler-rt) is an ERROR, not a SK
 /// second run under another oracle repeats it unchanged. The test
 /// `oracle_tests_are_listed` fails when a file under `crates/` reads the
 /// variable without being listed here.
-const ORACLE_TESTS: &[(&str, &str)] = &[("kiln_codegen", "ir_vs_clang")];
+const ORACLE_TESTS: &[(&str, &str)] =
+    &[("kiln_codegen", "ir_vs_clang"), ("kiln_codegen", "linkage_ir_sweep")];
 
 /// The unit-test groups of GitHub CI's fan-out (`ci --step unit
 /// --unit-group <name>`, spec/harness.md "CI"): each named group is
@@ -805,7 +806,10 @@ mod ci_tests {
     fn cargo_steps() {
         assert_eq!(
             ci_unit_steps(true, None),
-            [["test", "-p", "kiln_codegen", "--test", "ir_vs_clang"]],
+            [
+                ["test", "-p", "kiln_codegen", "--test", "ir_vs_clang"],
+                ["test", "-p", "kiln_codegen", "--test", "linkage_ir_sweep"],
+            ],
             "--oracle-only"
         );
         let mangle =

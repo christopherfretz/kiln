@@ -108,10 +108,10 @@
 70:25-70:27  member  'sf' -> B::sf@21:14 found=DD::sf@39:12 in=DD::f@48:7
 70:32-70:34  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
 70:36-70:38  expr  'sf' -> B::sf@21:14 found=DD::sf@39:12 q=70:32 in=DD::f@48:7
-71:12-71:13  expr  'u' -> B::B::(anonymous union at tests/conformance/written_refs/member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=DD::f@48:7
-71:22-71:23  member  'u' -> B::B::(anonymous union at tests/conformance/written_refs/member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=DD::f@48:7
+71:12-71:13  expr  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=DD::f@48:7
+71:22-71:23  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=DD::f@48:7
 71:26-71:28  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-71:30-71:31  expr  'u' -> B::B::(anonymous union at tests/conformance/written_refs/member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 q=71:26 in=DD::f@48:7
+71:30-71:31  expr  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 q=71:26 in=DD::f@48:7
 72:12-72:14  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7
 72:20-72:22  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7 routes=none
 72:39-72:41  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7
@@ -252,9 +252,9 @@
 110:32-110:34  nns  'DD' -> DD@30:8 in=outside@91:5
 110:36-110:38  expr  'sf' -> B::sf@21:14 found=DD::sf@39:12 q=110:32 in=outside@91:5
 111:10-111:12  expr  'dd' -> dd@91:16 in=outside@91:5
-111:13-111:14  member  'u' -> B::B::(anonymous union at tests/conformance/written_refs/member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=outside@91:5
+111:13-111:14  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=outside@91:5
 111:17-111:20  expr  'pdd' -> pdd@91:24 in=outside@91:5
-111:22-111:23  member  'u' -> B::B::(anonymous union at tests/conformance/written_refs/member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=outside@91:5
+111:22-111:23  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=outside@91:5
 112:10-112:12  expr  'dd' -> dd@91:16 in=outside@91:5
 112:13-112:15  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=outside@91:5
 112:21-112:23  expr  'dd' -> dd@91:16 in=outside@91:5

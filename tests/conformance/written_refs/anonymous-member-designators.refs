@@ -1,0 +1,12 @@
+24:1-24:2  type  'U' -> ns::U@11:8 in=ns::u@24:3
+24:10-24:11  designator  'x' -> ns::U::(anonymous union at anonymous-member-designators.cpp:12:3)::(anonymous struct at anonymous-member-designators.cpp:13:5)::x@14:11 in=ns::u@24:3
+25:1-25:2  type  'U' -> ns::U@11:8 in=ns::v@25:3
+25:10-25:11  designator  'y' -> ns::U::(anonymous union at anonymous-member-designators.cpp:12:3)::y@16:11 in=ns::v@25:3
+26:1-26:2  type  'S' -> ns::S@19:8 in=ns::s@26:3
+26:10-26:11  designator  'a' -> ns::S::(anonymous struct at anonymous-member-designators.cpp:20:3)::a@21:9 in=ns::s@26:3
+29:1-29:7  nns  'hdr_ns' -> hdr_ns@anonymous-member-designators.h:1:11 in=hu@29:14
+29:9-29:13  type  'HdrU' -> hdr_ns::HdrU@anonymous-member-designators.h:2:8 q=29:1 in=hu@29:14
+29:22-29:24  designator  'hx' -> hdr_ns::HdrU::(anonymous union at anonymous-member-designators.h:3:3)::(anonymous struct at anonymous-member-designators.h:4:5)::hx@anonymous-member-designators.h:5:11 in=hu@29:14
+30:1-30:7  nns  'hdr_ns' -> hdr_ns@anonymous-member-designators.h:1:11 in=hv@30:14
+30:9-30:13  type  'HdrU' -> hdr_ns::HdrU@anonymous-member-designators.h:2:8 q=30:1 in=hv@30:14
+30:22-30:24  designator  'hy' -> hdr_ns::HdrU::(anonymous union at anonymous-member-designators.h:3:3)::hy@anonymous-member-designators.h:7:11 in=hv@30:14

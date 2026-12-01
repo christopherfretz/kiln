@@ -521,6 +521,11 @@ impl Sema<'_, '_> {
                     PtrBase::Const(c) => work.push(c),
                     _ => {}
                 },
+                ConstValue::Scalar(Scalar::MemberPtr { member, .. })
+                    if self.has_internal_linkage(member) =>
+                {
+                    return Some(member);
+                }
                 ConstValue::Aggregate(img) => work.extend(img.relocs.iter().map(|r| r.value)),
                 ConstValue::Scalar(_) => {}
             }

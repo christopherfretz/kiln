@@ -285,6 +285,47 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   declarations) now follow it, and those in a template parameter's
   default precede it. Lookup is unchanged: the concept's name is still
   found only after its definition.
+### Added (WP-3899)
+
+- Added `Ast::formal_linkage(DeclId) -> Linkage` for pure [basic.link]/3-6
+  language-rule linkage, while `Ast::linkage` computes effective / symbol
+  linkage (weakening function and class template specializations and partial
+  specializations by their template, and all specializations by their
+  template arguments — recursively through compound types, parameter packs,
+  nested specializations, template template arguments,
+  pointer/reference/member-pointer/reflection/class-type NTTPs and
+  `TemplateParamObject`s, and closure types or local classes; for
+  variable-template specializations, explicit specializations keep their own
+  declared linkage, instantiations take `static` from the matched pattern,
+  and only `[[clang::internal_linkage]]` on the pattern weakens — and
+  weakening non-`extern "C"` namespace-scope and class-member functions and
+  variables by their declared type), agreeing with
+  `kiln_abi::mangle::is_internal_symbol` and LLVM IR linkage (found by a
+  tooling client; spec/ast.md §4.5, §29.4).
+- Added `Ast::is_tu_local(DeclId) -> Option<bool>` implementing
+  [basic.link]/15.1-15.4 and /16 bullet by bullet independently of
+  `Ast::linkage`, returning `None` when undecidable (spec/ast.md §4.5,
+  §29.4). Also extended module exposure checks for template template,
+  non-type, and pack arguments ([basic.link]/15.4).
+
+### Fixed (WP-3897, WP-3899, WP-3895)
+
+- Fixed `std::meta::has_linkage(^^::)` and `std::meta::has_external_linkage(^^::)`
+  to return `true` (changed from `false`), matching GCC 16.1 and [basic.link]/4
+  for the global namespace.
+- A friend function template instantiated from a class template that
+  redeclares a written namespace-scope function template no longer stamps
+  `instantiated_from` onto the written namespace-scope declaration; only
+  the instantiated friend template carries `instantiated_from == Some(pattern)`,
+  while `Sema::inst_template` and `Sema::inst_lexical_class` find the
+  defining friend along the symmetric `redecls_of` chain (found by a
+  tooling client; spec/ast.md §4.4).
+- The written-reference dump (`-fkiln-dump-written-refs`) now formats
+  anonymous struct/union and unnamed-tag locations using only the file's
+  base name (independent of cwd-relative command-line paths) and prints
+  each enclosing scope once instead of duplicating enclosing classes for
+  anonymous members (found by a tooling client; spec/ast.md §18.6,
+  §18.7.5).
 
 ### Added (WP-3849)
 
