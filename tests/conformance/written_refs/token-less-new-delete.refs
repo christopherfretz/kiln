@@ -38,8 +38,8 @@
 36:3-36:9  operator  'delete' -> operator delete@? spec=dep_new_del<int>@34:25 how=qualified
 40:15-40:16  nns  'n' -> n@12:11 in=use_dep@39:6
 40:18-40:19  type  'T' -> n::T@13:8 q=40:15 in=use_dep@39:6
-40:3-40:14  expr  'dep_new_del' -> dep_new_del<n::T>@34:25 found=dep_new_del@34:25 in=use_dep@39:6 adl-ns=
-41:3-41:14  expr  'dep_new_del' -> dep_new_del<int>@34:25 found=dep_new_del@34:25 in=use_dep@39:6 adl-ns=
+40:3-40:14  expr  'dep_new_del' -> dep_new_del<n::T>@34:25 found=dep_new_del@34:25 in=use_dep@39:6 adl-ns= routes=ord(::->dep_new_del@34:25)
+41:3-41:14  expr  'dep_new_del' -> dep_new_del<int>@34:25 found=dep_new_del@34:25 in=use_dep@39:6 adl-ns= routes=ord(::->dep_new_del@34:25)
 token-less  24:14  operator-new -> n::T::operator new@14:16 how=member
 token-less  24:14  operator-delete -> n::T::operator delete@15:15 how=member
 token-less  25:3  operator-delete -> n::T::operator delete@15:15 how=member

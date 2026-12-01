@@ -171,9 +171,13 @@ impl<'a> Preprocessor<'a, '_> {
             self.asm_reinject(hash, name);
             return;
         }
+        let mut is_line = false;
+        let mut line_exp0 = u32::MAX;
         match name.kind() {
             TokKind::Eod => {}
             TokKind::PpNumber => {
+                is_line = true;
+                line_exp0 = self.rec_line_exp0();
                 self.do_line_marker(name);
                 self.shadow_line();
             }
@@ -195,6 +199,8 @@ impl<'a> Preprocessor<'a, '_> {
                 }
                 Some(Dir::Undef) => self.do_undef(),
                 Some(Dir::Line) => {
+                    is_line = true;
+                    line_exp0 = self.rec_line_exp0();
                     self.do_line();
                     self.shadow_line();
                 }
@@ -209,8 +215,26 @@ impl<'a> Preprocessor<'a, '_> {
             },
         }
         self.finish_directive();
+        if is_line && self.record.is_some() {
+            self.rec_line_end(line_exp0);
+        }
         if self.rec_inc != u32::MAX {
             self.rec_inc_end();
+        }
+    }
+
+    fn rec_line_exp0(&self) -> u32 {
+        match self.record.as_deref() {
+            Some(r) if r.is_full() => r.exp_count(),
+            _ => u32::MAX,
+        }
+    }
+
+    fn rec_line_end(&mut self, exp0: u32) {
+        let (hash, end) = (self.dir_hash, self.dir_end);
+        if let Some(r) = self.record.as_deref_mut() {
+            let ix = r.push_line_directive(hash, end);
+            r.attach_line_reads(ix, exp0);
         }
     }
 

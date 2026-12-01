@@ -42,6 +42,9 @@ pub struct DiagNames<'s> {
     /// Default `false` keeps clang's 6-digit `%e` spelling for diagnostics;
     /// enabled for kiln's tool-facing dumps.
     exact_floats: bool,
+    /// Print only the base name of the file in unnamed-tag locations
+    /// (`(anonymous struct at x.cpp:10:3)`, [`Self::basename_locations`]).
+    basename_locations: bool,
 }
 
 impl<'s> DiagNames<'s> {
@@ -62,6 +65,7 @@ impl<'s> DiagNames<'s> {
             canonical_args: false,
             local_types: false,
             exact_floats: false,
+            basename_locations: false,
         }
     }
 
@@ -103,6 +107,7 @@ impl<'s> DiagNames<'s> {
             canonical_args: false,
             local_types: false,
             exact_floats: false,
+            basename_locations: false,
         }
     }
 
@@ -204,6 +209,14 @@ impl<'s> DiagNames<'s> {
         DiagNames { closure_as_lambda: true, ..self }
     }
 
+    /// These names, printing only the file base name in unnamed-tag locations
+    /// (`(anonymous struct at x.cpp:10:3)` instead of a cwd-relative path;
+    /// spec/ast.md §18.6, WP-3895).
+    #[must_use]
+    pub fn basename_locations(self) -> Self {
+        DiagNames { basename_locations: true, ..self }
+    }
+
     /// An explicit class template specialization named as a lookup
     /// context ("no type named 'x' in '`std::hash<monostate>`'"): clang's
     /// `TypePrinter::printTag` prints its arguments as written in the
@@ -246,8 +259,11 @@ impl<'s> DiagNames<'s> {
                 Some(sm) => crate::dump::AstNames::with_sources(self.ast, sm),
                 None => crate::dump::AstNames::new(self.ast),
             };
-            crate::dump::AstNames { exact_floats: self.exact_floats, ..base }
-                .write_decl_name(d, false, out);
+            let mut names = crate::dump::AstNames { exact_floats: self.exact_floats, ..base };
+            if self.basename_locations {
+                names = names.with_basename_locations();
+            }
+            names.write_unscoped_decl_name(d, out);
         }
     }
 
@@ -534,6 +550,12 @@ impl TypeNames for DiagNames<'_> {
 
     fn write_decl_name(&self, decl: DeclId, scoped: bool, out: &mut String) {
         let k = self.ast.decls.get(decl).kind();
+        let anon_record = !scoped
+            && self
+                .ast
+                .decls
+                .record(decl)
+                .is_some_and(|r| r.defn.contains(crate::decl::DefinitionBits::ANONYMOUS));
         if scoped
             && (k.is_function() || k == DeclKind::FunctionTemplate)
             && self.in_local_scope(decl)
@@ -547,7 +569,7 @@ impl TypeNames for DiagNames<'_> {
         {
             // [`Self::thrown_types`]: through the function (`f()::error`).
             self.write_decl_scope(decl, out);
-        } else if scoped {
+        } else if scoped || anon_record {
             self.write_scope(decl, out);
         }
         self.write_unscoped(decl, out);

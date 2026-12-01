@@ -441,6 +441,9 @@ impl Substituter<'_, '_, '_> {
         if let Some(&l) = self.sema.inst.concepts.placeholder_locs.get(&d) {
             self.sema.inst.concepts.placeholder_locs.insert(v, l);
         }
+        if let Some(&l) = self.sema.templ.ctad_var_type_locs.get(&d) {
+            let _ = self.sema.templ.ctad_var_type_locs.insert(v, l);
+        }
         let Some(init) = data.init else {
             if self.sema.undeduced_var_spec_without_init(v) {
                 return Ok(());
@@ -472,6 +475,7 @@ impl Substituter<'_, '_, '_> {
             && d == depth
             && self.sema.diags.error_count() > errors
             && !self.sema.has_undeduced_type(v)
+            && !self.sema.ast.decls.get(v).ty().is_some_and(|t| self.sema.is_ctad_placeholder(t))
         {
             // A call of the initializer failed where clang builds a
             // `RecoveryExpr` (an overloaded call, a member function call;

@@ -155,7 +155,11 @@ impl Preprocessor<'_, '_> {
         if self.frames.len() == depth
             && let Some(Frame::Macro(m)) = self.frames.pop()
         {
+            let rec_scratch = m.rec_scratch;
             self.give_buf(m.toks);
+            if rec_scratch {
+                self.rec_scratch_leave();
+            }
         }
         (self.in_directive, self.dir_eod) = saved;
         // clang's pragma buffer ends with a newline, so its end-of-file
@@ -420,6 +424,17 @@ impl Preprocessor<'_, '_> {
     /// `ParsePragmaPushOrPopMacro`, `HandlePragmaPushMacro`,
     /// `HandlePragmaPopMacro`). `start` is the `#` or the `_Pragma`.
     fn pragma_push_pop(&mut self, t: &PpTok, push: bool, start: Loc) {
+        let full = self.rec_full();
+        if full {
+            self.rec_scratch_enter();
+        }
+        self.pragma_push_pop_inner(t, push, start);
+        if full {
+            self.rec_scratch_leave();
+        }
+    }
+
+    fn pragma_push_pop_inner(&mut self, t: &PpTok, push: bool, start: Loc) {
         let what = if push { "push_macro" } else { "pop_macro" };
         let malformed = DiagId::pp_pragma_push_pop_malformed;
         let lp = self.lex();

@@ -277,6 +277,9 @@ pub(crate) struct MacroFrame {
     pub(crate) name_span: Span,
     /// Identifiers from this stream are never macro-expanded.
     pub(crate) no_expand: bool,
+    /// While recording in `Full` scope: this macro frame holds a reference on
+    /// `Preprocessor::rec_scratch_depth` (WP-3894).
+    pub(crate) rec_scratch: bool,
     /// The preprocessing record's expansion this frame holds the result
     /// (or a pre-expanded argument) of (`u32::MAX`: none or not recording).
     pub(crate) rec: u32,
@@ -436,6 +439,11 @@ pub struct Preprocessor<'a, 'd> {
     /// While recording: the `_Pragma` expansion whose pragma runs
     /// (`u32::MAX`: a `#pragma`, or none).
     pub(crate) rec_pragma: u32,
+    /// While recording in `Full` scope: active nesting depth of outermost
+    /// macro expansions / `#pragma push_macro`/`pop_macro` scopes sharing
+    /// `Stage3::scratch_left` / `Stage3::scratch_active` (0 when recording is
+    /// off or outside any such scope; WP-3894).
+    pub(crate) rec_scratch_depth: u32,
     /// The `Eod` location of the directive finished last (its logical
     /// line's newline, or the end of the file).
     pub(crate) dir_end: Loc,
@@ -550,6 +558,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             rec_cur: u32::MAX,
             rec_builtin: None,
             rec_pragma: u32::MAX,
+            rec_scratch_depth: 0,
             dir_end: Loc::INVALID,
             rec_inc: u32::MAX,
             rec_inc_exp0: u32::MAX,
@@ -1194,6 +1203,10 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                     Some(t) => return t,
                                     None => continue,
                                 }
+                            } else if self.rec_scratch_depth > 0
+                                && !t.pf.contains(crate::tok::PpFlags::NO_EXPAND)
+                            {
+                                self.rec_scratch_left(t.tok.span.lo, s, None);
                             }
                             self.shadow_mention(s, t.tok.span.lo);
                         }
@@ -1235,6 +1248,8 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                         Some(t) => return t,
                                         None => continue,
                                     }
+                                } else if self.rec_scratch_depth > 0 {
+                                    self.rec_scratch_left(t.span.lo, s, None);
                                 }
                                 self.shadow_mention(s, t.span.lo);
                             }
@@ -1297,8 +1312,49 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         let sol = m.at_sol;
         let ls = m.has_ls || m.next_gets_space;
+        let rec_scratch = m.rec_scratch;
         self.give_buf(m.toks);
         self.propagate(sol, ls);
+        if rec_scratch {
+            self.rec_scratch_leave();
+        }
+    }
+
+    /// Enters a scope sharing the `Full` record's per-outermost-expansion read
+    /// scratch buffer (WP-3894). No-op when recording is off or `Structure`.
+    #[inline]
+    pub(crate) fn rec_scratch_enter(&mut self) {
+        if self.rec_full() {
+            if self.rec_scratch_depth == 0
+                && let Some(r) = self.record.as_deref_mut()
+            {
+                r.scratch_begin();
+            }
+            self.rec_scratch_depth += 1;
+        }
+    }
+
+    /// Leaves a scope entered by [`Self::rec_scratch_enter`]; clears the
+    /// scratch buffer (retaining capacity) when depth returns to 0.
+    #[inline]
+    pub(crate) fn rec_scratch_leave(&mut self) {
+        if self.rec_scratch_depth > 0 {
+            self.rec_scratch_depth -= 1;
+            if self.rec_scratch_depth == 0
+                && let Some(r) = self.record.as_deref_mut()
+            {
+                r.scratch_clear();
+            }
+        }
+    }
+
+    /// Logs an unbound identifier (or uninvoked function-like macro with `def`)
+    /// into the scratch read buffer while `rec_scratch_depth > 0`.
+    #[inline]
+    pub(crate) fn rec_scratch_left(&mut self, at: Loc, name: Symbol, def: Option<&Rc<MacroDef>>) {
+        if let Some(r) = self.record.as_deref_mut() {
+            r.scratch_left(at, name, def);
+        }
     }
 
     /// Gives the next token lexed from the top frame these flags.
@@ -1466,6 +1522,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             exp: Span::INVALID,
             name_span: Span::INVALID,
             no_expand,
+            rec_scratch: false,
             // Pushed-back and re-read tokens belong to what they came from.
             rec: match self.frames.last() {
                 Some(Frame::Macro(m)) => m.rec,

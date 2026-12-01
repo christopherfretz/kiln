@@ -77,7 +77,7 @@
 80:36-80:39  expr  'raw' -> raw@79:9 in=use@54:6
 83:37-83:38  type  'T' -> T@83:17 in=(anonymous)@83:38
 85:10-85:13  operator  'new' -> operator new@? in=in_template@83:25 how=qualified
-87:13-87:24  expr  'in_template' -> in_template<int>@83:25 found=in_template@83:25 in=inst@87:6 adl-ns=
+87:13-87:24  expr  'in_template' -> in_template<int>@83:25 found=in_template@83:25 in=inst@87:6 adl-ns= routes=ord(::->in_template@83:25)
 token-less  55:12  operator-new -> operator new@? how=qualified
 token-less  55:12  operator-delete -> operator delete@? how=qualified
 token-less  56:3  operator-delete -> operator delete@? how=qualified

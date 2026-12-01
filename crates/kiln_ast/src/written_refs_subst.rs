@@ -16,12 +16,14 @@ use std::fmt::Write as _;
 use kiln_source::Loc;
 
 use super::{
-    AdlSet, PatternNode, RefMark, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT, SUBST_EXPANDED,
-    SubstIdentity, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, Unrecorded, WrittenRef,
-    WrittenRefId, WrittenRefs, dump_adl, dump_rewrite_flags, dump_udir,
+    AdlSet, PatternNode, ROUTES_COMPLETE, RefMark, RootSlot, RootTag, Route, SPEC_BUILTIN,
+    SUBST_DEPENDENT, SUBST_EXPANDED, SubstIdentity, SubstKey, SubstKeyId, SubstKind, SubstOutcome,
+    SubstRef, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_rewrite_flags,
+    dump_udir,
 };
 use crate::ids::{ArgListId, DeclId};
 use crate::mem::MemRow;
+use crate::names::DeclName;
 use crate::types::TypeNames;
 
 impl WrittenRefs {
@@ -168,6 +170,21 @@ impl WrittenRefs {
     /// A keyed row's argument-dependent set (§18.7.4).
     pub fn subst_adl_set(&self, r: &SubstRef) -> Option<&AdlSet> {
         r.adl.map(|s| self.adl_set_of(s))
+    }
+
+    /// A keyed row's looked-up names (§18.16).
+    pub fn subst_lookup_names(&self, r: &SubstRef) -> &[DeclName] {
+        r.routes.map_or(&[], |s| self.lookup_names_of(s))
+    }
+
+    /// A keyed row's lookup routes (§18.16).
+    pub fn subst_routes(&self, r: &SubstRef) -> &[Route] {
+        r.routes.map_or(&[], |s| self.routes_of(s))
+    }
+
+    /// True when keyed row `r` has [`ROUTES_COMPLETE`] set (§18.16).
+    pub fn subst_routes_complete(&self, r: &SubstRef) -> bool {
+        r.routes.is_some_and(|s| self.route_flags_of(s) & ROUTES_COMPLETE != 0)
     }
 
     /// True when every substitution the compilation completed can have
@@ -396,6 +413,9 @@ impl WrittenRefs {
                 if let Some(set) = self.subst_adl_set(sr) {
                     dump_adl(set, ast, pos, decl, &mut l);
                 }
+                if let Some(rs) = sr.routes {
+                    self.dump_routes(rs, ast, names, pos, decl, &mut l);
+                }
                 if k.outcome == SubstOutcome::Unsatisfied {
                     l.push_str(" unsatisfied");
                 }
@@ -541,6 +561,7 @@ mod tests {
             adl: None,
             udir: None,
             naming_class: None,
+            routes: None,
             flags: 0,
             how: RefLookup::Unqualified,
         }
@@ -551,11 +572,11 @@ mod tests {
     }
 
     /// spec/ast.md §18.14.1, §18.14.2: a key is 24 bytes and a keyed row is
-    /// 28 bytes.
+    /// 32 bytes.
     #[test]
     fn sizes() {
         assert_eq!(size_of::<SubstKey>(), 24);
-        assert_eq!(size_of::<SubstRef>(), 28);
+        assert_eq!(size_of::<SubstRef>(), 32);
         // §18.14.10: a root slot is 12 bytes, a root's span 8.
         assert_eq!(size_of::<RootSlot>(), 12);
     }

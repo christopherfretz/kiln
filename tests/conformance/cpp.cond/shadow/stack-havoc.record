@@ -5,7 +5,11 @@ def builtin:_Pragma _Pragma builtin
 def stack-havoc.cpp:635 M file dir stack-havoc.cpp:627..stack-havoc.cpp:638 = 1 ended popped stack-havoc.cpp:639/1
 undef stack-havoc.cpp:618 M ends stack-havoc.cpp:605
 push stack-havoc.cpp:609/1 M saves stack-havoc.cpp:605
+read stack-havoc.cpp:609/1 expanded OWN_PUSH pp.h:8 at stack-havoc.cpp:609 exp stack-havoc.cpp:609 div=indirect
+read stack-havoc.cpp:609/1 expanded _Pragma builtin:_Pragma at stack-havoc.cpp:609:b0 exp stack-havoc.cpp:609/1 div=indirect
 pop stack-havoc.cpp:639/1 M restores stack-havoc.cpp:605 replaces stack-havoc.cpp:635 push stack-havoc.cpp:609/1
+read stack-havoc.cpp:639/1 expanded OWN_POP pp.h:54 at stack-havoc.cpp:639 exp stack-havoc.cpp:639 div=indirect
+read stack-havoc.cpp:639/1 expanded _Pragma builtin:_Pragma at stack-havoc.cpp:639:b0 exp stack-havoc.cpp:639/1 div=indirect
 exp stack-havoc.cpp:609 OWN_PUSH def pp.h:8 end stack-havoc.cpp:609
 exp stack-havoc.cpp:609/1 _Pragma def builtin:_Pragma name stack-havoc.cpp:609:b0 parent stack-havoc.cpp:609 end stack-havoc.cpp:609:b3 empty
 exp stack-havoc.cpp:639 OWN_POP def pp.h:54 end stack-havoc.cpp:639

@@ -482,16 +482,73 @@ fn is_unique_external(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(first);
     let own = match n.kind() {
         DeclKind::TemplateParamObject => return !param_object_externally_visible(ast, first),
-        DeclKind::Var => n.ty().is_some_and(|t| !type_externally_visible(ast, t)),
+        DeclKind::Var | DeclKind::VarTemplateSpecialization => {
+            n.ty().is_some_and(|t| !type_externally_visible(ast, t))
+        }
         k if is_function_kind(k) => {
             n.ty().is_some_and(|t| !fn_type_externally_visible(ast, first, t))
         }
         _ => return false,
     };
-    // The template arguments of a function or variable template
+    // The template and template arguments of a function or variable template
     // specialization (clang `mergeTemplateLV`); a member of a class
-    // template specialization takes its class's (`tag_externally_visible`).
-    own || ast.spec_info(first).is_some_and(|(_, s)| !args_externally_visible(ast, s.args))
+    // template specialization takes its class's (`tag_externally_visible`,
+    // already checked by `has_internal_linkage`).
+    own || ast.spec_info(first).is_some_and(|(_, s)| {
+        let tmpl_internal =
+            if matches!(n.kind(), DeclKind::Var | DeclKind::VarTemplateSpecialization) {
+                // Explicit specializations of a `static` / `internal_linkage`
+                // variable template keep external linkage (clang
+                // `getLVForNamespaceScopeDecl`); instantiations copy `static` from
+                // their matched pattern (`s.from`), so only `internal_linkage` on
+                // `s.from` needs checking here.
+                s.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
+                    && var_spec_pattern_has_internal_attr(ast, s.from)
+            } else {
+                template_pattern_is_internal(ast, s.template)
+            };
+        tmpl_internal || !args_externally_visible(ast, s.args)
+    })
+}
+
+/// O(1) check whether template `t`'s own declaration/pattern has internal
+/// linkage at namespace scope (`static` or `[[clang::internal_linkage]]`,
+/// excluding `const` variable templates per CWG 2387). Enclosing unnamed
+/// namespaces and internal classes are checked separately by
+/// [`has_internal_linkage`].
+pub(super) fn template_pattern_is_internal(ast: &Ast, t: DeclId) -> bool {
+    let t = ast.first(t);
+    if ast.has_internal_linkage_attr(t) {
+        return true;
+    }
+    let Some(p) = ast.template_info(t).and_then(|i| i.pattern) else {
+        return false;
+    };
+    let p = ast.first(p);
+    if ast.has_internal_linkage_attr(p) {
+        return true;
+    }
+    if !is_file_context(ast, p) {
+        return false;
+    }
+    match ast.decls.get(p).kind() {
+        k if is_function_kind(k) => {
+            ast.decls.function(p).is_some_and(|f| f.spec.storage() == FnStorage::Static)
+        }
+        DeclKind::Var => ast.decls.var(p).is_some_and(|v| v.spec.storage() == VarStorage::Static),
+        _ => false,
+    }
+}
+
+/// O(1) check whether variable template specialization pattern `from` carries
+/// `[[clang::internal_linkage]]`.
+fn var_spec_pattern_has_internal_attr(ast: &Ast, from: DeclId) -> bool {
+    let f = ast.first(from);
+    ast.has_internal_linkage_attr(f)
+        || ast
+            .template_info(f)
+            .and_then(|i| i.pattern)
+            .is_some_and(|p| ast.has_internal_linkage_attr(ast.first(p)))
 }
 
 /// clang's linkage of function `f`'s type as written: its parameter
@@ -620,7 +677,9 @@ impl<'a> Vis<'a> {
             ArgView::Value { ty, value } => self.ty(ty) && self.value(value),
             ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
                 match ast.types.template_name_view(ast.types.canonical_template_name(n)) {
-                    TemplateName::Template(t) => !has_internal_linkage(ast, t),
+                    TemplateName::Template(t) => {
+                        !has_internal_linkage(ast, t) && !template_pattern_is_internal(ast, t)
+                    }
                     _ => true,
                 }
             }

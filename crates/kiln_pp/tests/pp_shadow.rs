@@ -710,3 +710,25 @@ fn incomplete_reads_fail_closed() {
         );
     }
 }
+
+/// The reads of a `push_macro` / `pop_macro` event made inside a macro
+/// expansion ([cpp.pragma.op]) are not followed by shadow preprocessing
+/// yet: with it on, each is `Indirect` (fails closed); with it off, `None`.
+#[test]
+fn stack_event_reads_fail_closed() {
+    let src = "#define A 1\n#define M 1\n#define PUSH_IF_1 _Pragma(\"push_macro(\\\"M\\\")\")\n\
+               #define XCAT(a,b) CAT(a,b)\n#define CAT(a,b) a##b\nXCAT(PUSH_IF_, A)\n\
+               #pragma pop_macro(\"M\")\n";
+    for (sh, want) in [(Some(volatile(false)), Divergence::Indirect), (None, Divergence::None)] {
+        with_shadow(src, &[], sh, |rec, d| {
+            let mut n = 0;
+            for i in 0..rec.stack_events().len() {
+                for rd in rec.reads(ReadOwner::Stack(i as u32)) {
+                    n += 1;
+                    assert_eq!(rd.divergence(), want, "{d}");
+                }
+            }
+            assert!(n >= 5, "{d}");
+        });
+    }
+}
