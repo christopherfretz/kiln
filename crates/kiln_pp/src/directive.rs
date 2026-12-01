@@ -1990,7 +1990,7 @@ impl Preprocessor<'_, '_> {
         let once =
             self.once_files.contains(&r.file) || (import && self.import_entered.contains(&r.file));
         let skip = once || self.guards.get(&r.file).is_some_and(|&m| self.macros.is_defined(m));
-        self.shadow_include(r.file, skip, import);
+        self.shadow_include(&r, skip, import, system);
         if skip {
             if import {
                 self.once_files.insert(r.file);

@@ -694,6 +694,89 @@ fn under_prefix(prefixes: &[String], cwd: &str, name: &str) -> bool {
     })
 }
 
+/// The `(device, inode)` of the file or directory at `p`, symbolic links
+/// followed (`None` where it does not exist or the platform has none).
+#[cfg(unix)]
+fn file_identity(p: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_identity(_: &std::path::Path) -> Option<(u64, u64)> {
+    None
+}
+
+/// The `-fkiln-pp-shadow-volatile=` prefixes, resolved against the
+/// working directory: a name is volatile when, resolved lexically or with
+/// its symbolic links resolved, it lies under a prefix (resolved the same
+/// two ways), or when it or a directory above its canonical path is the
+/// file or directory a prefix names (by identity: a hard link to a
+/// prefix file, a prefix spelled in another case on a case-insensitive
+/// file system).
+struct VolatileRoots {
+    cwd: String,
+    prefixes: Vec<String>,
+    ids: Vec<(u64, u64)>,
+    /// Directories already checked: whether it or a directory above it
+    /// has an identity in `ids`.
+    dirs: std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, bool>>,
+}
+
+impl VolatileRoots {
+    fn new(cwd: String, roots: &[String]) -> VolatileRoots {
+        let mut prefixes = Vec::new();
+        let mut ids = Vec::new();
+        for p in roots {
+            prefixes.push(lexical_abs(&cwd, p));
+            if let Some(c) = canonical(&cwd, p) {
+                prefixes.push(c);
+            }
+            if let Some(id) = file_identity(&std::path::Path::new(&cwd).join(p)) {
+                ids.push(id);
+            }
+        }
+        VolatileRoots { cwd, prefixes, ids, dirs: std::sync::Mutex::default() }
+    }
+
+    /// Whether the file found as `name` is volatile.
+    fn contains(&self, name: &str) -> bool {
+        if under_prefix(&self.prefixes, &self.cwd, name) {
+            return true;
+        }
+        let Ok(c) = std::fs::canonicalize(std::path::Path::new(&self.cwd).join(name)) else {
+            return false;
+        };
+        if c.to_str().is_some_and(|c| under_prefix(&self.prefixes, &self.cwd, c)) {
+            return true;
+        }
+        if self.ids.is_empty() {
+            return false;
+        }
+        if file_identity(&c).is_some_and(|id| self.ids.contains(&id)) {
+            return true;
+        }
+        let mut dirs = self.dirs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // The directories above `c`, innermost first, up to the first one
+        // already checked.
+        let mut fresh = Vec::new();
+        let mut known = false;
+        for d in c.ancestors().skip(1) {
+            if let Some(&v) = dirs.get(d) {
+                known = v;
+                break;
+            }
+            fresh.push(d);
+        }
+        // Outermost first: each answer covers the directories above it.
+        for d in fresh.into_iter().rev() {
+            known = known || file_identity(d).is_some_and(|id| self.ids.contains(&id));
+            dirs.insert(d.to_path_buf(), known);
+        }
+        known
+    }
+}
+
 /// The parsed command line.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1521,22 +1604,11 @@ impl Args {
     pub(crate) fn pp_shadow(&self) -> Option<kiln_pp::Shadow> {
         self.pp_shadow_flag()?;
         let cwd =
-            std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-        // Each prefix lexically and, when it exists, with its symbolic
-        // links resolved; a file is volatile when either its name or its
-        // canonical path lies under one (the classifier sees one spelling
-        // per file).
-        let mut prefixes: Vec<String> = Vec::new();
-        for p in &self.pp_shadow_volatile {
-            prefixes.push(lexical_abs(&cwd, p));
-            if let Some(c) = canonical(&cwd, p) {
-                prefixes.push(c);
-            }
-        }
+            self.work_dir.current().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+        let roots = VolatileRoots::new(cwd, &self.pp_shadow_volatile);
         let volatile =
             kiln_pp::VolatileFn(std::sync::Arc::new(move |f: &kiln_pp::ShadowFile<'_>| {
-                under_prefix(&prefixes, &cwd, f.name)
-                    || canonical(&cwd, f.name).is_some_and(|c| under_prefix(&prefixes, &cwd, &c))
+                roots.contains(f.name)
             }));
         Some(kiln_pp::Shadow {
             volatile,

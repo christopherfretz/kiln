@@ -1970,18 +1970,32 @@ turns it on; it forces the record on in `Full` scope.
 
 **Options.** `Shadow { volatile: VolatileFn, havoc: Havoc, params: bool }`
 (`Shadow::new(volatile)` for the defaults). `VolatileFn` wraps
-`Arc<dyn Fn(&ShadowFile<'_>) -> bool + Send + Sync>`, asked once per file
-(the first time it is entered, by `FileId`; `ShadowFile { file, name,
-system }`, `name` as found). The classifier sees one spelling per file:
-the name the file was first found by, which may run through a symbolic
-link, so an API client should canonicalize the name (and its own
-volatile roots) before matching. The `<built-in>` predefines buffer is
-stable without asking. `Havoc` is `F1` (default) or `All` (below). `params`
-(V4) is reserved: param roots are not computed yet. Driver:
-`-fkiln-pp-shadow-volatile=<prefix>` (repeatable; a file whose name as
-found lies under a prefix is volatile; each prefix and name is matched
-both resolved lexically against the working directory and with symbolic
-links resolved, and either match makes the file volatile), `-fkiln-pp-shadow-havoc=f1|all`,
+`Arc<dyn Fn(&ShadowFile<'_>) -> bool + Send + Sync>`, asked at each
+inclusion that finds a file (also a skipped one) and at each entry, once
+per `FileId` and spelling (`ShadowFile { file, name, system }`, `name` the
+path the lookup found it by, else the file's name). Volatile is sticky:
+once any spelling answers `true` the file is volatile for the rest of the
+run, whatever spelling reaches it later. A file already entered as stable
+that a later spelling makes volatile marks the record `SHADOW_INCOMPLETE`
+and is a world-unknown (the earlier instance was followed as stable), so
+the classification does not depend on include order for the answers it
+promises. Spellings of one file differ through symbolic links, `..`, hard
+links and case on a case-insensitive file system, so an API client should
+match by identity (canonical paths, or the file system's file
+identities) rather than by text. A file the classifier cannot tie to a
+volatile root — a hard link into a volatile directory reached only by its
+other name — is stable: naming such files is the client's
+responsibility. The `<built-in>` predefines buffer is stable without
+asking. `Havoc` is `F1` (default) or `All` (below). `params` (V4) is
+reserved: param roots are not computed yet. Driver:
+`-fkiln-pp-shadow-volatile=<prefix>` (repeatable; prefixes and names are
+resolved against the working directory, `-working-directory` included; a
+file is volatile when its spelling lies under a prefix at a
+path-component boundary, resolved lexically or with symbolic links
+resolved (each side both ways), or when the file or a directory above its
+canonical path is the file or directory a prefix names, by device and
+inode: a hard link to a prefix that names a file, a prefix spelled in
+another case on a case-insensitive file system), `-fkiln-pp-shadow-havoc=f1|all`,
 `-fkiln-pp-shadow-params`; each needs `-fkiln-pp-record[=full]` or
 `-fkiln-dump-pp-record` (spec/driver.md).
 
@@ -2120,7 +2134,8 @@ promises (`influenced` then answers `true` for every row). Set when a PCH
 snapshot or a preprocessor-state record is restored (the shadow tables are
 not carried; the restored reads carry no divergence), on any header-unit
 import, on the include depth limit, on `TRUNCATED` or
-`LOC_SPACE_EXHAUSTED`, and when the run assembles (`-x
+`LOC_SPACE_EXHAUSTED`, when a file entered as stable is later classified
+volatile (Options), and when the run assembles (`-x
 assembler-with-cpp`). A restore and a header-unit import are also
 world-unknowns.
 
@@ -2158,7 +2173,9 @@ volatile; the cost probe), the unit tests of `crates/kiln_pp/src/shadow.rs`
 (the transfer rules), `crates/kiln_driver/src/args.rs` (`pp_shadow_flags`),
 `crates/kiln_driver/tests/pp_shadow_volatile.rs` (a volatile file reached
 through a symbolic link to it, a search directory or a prefix that is a
-symbolic link),
+symbolic link; `-working-directory`; a stable spelling met before the
+volatile one; a hard link to a prefix file; a prefix in another case,
+where the file system is case-insensitive),
 and the dump goldens under `tests/conformance/cpp.cond/shadow`.
 
 ## Behavior (the standard is normative; clang 19 decides what it leaves open)

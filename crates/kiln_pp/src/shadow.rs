@@ -116,8 +116,8 @@ pub(crate) struct ShadowState {
     /// differ (an instance that ran under influenced control: a later
     /// `#import` reads whether the file was entered).
     pub(crate) guard_div: FxHashSet<FileId>,
-    /// The classifier's answers.
-    volatile: FxHashMap<FileId, bool>,
+    /// The classifier's answers, per file.
+    volatile: FxHashMap<FileId, FileClass>,
     /// Counts mentions (brackets a builtin's operand).
     pub(crate) mention_seq: u32,
     /// A mention in the operand of the directive being handled.
@@ -128,6 +128,18 @@ pub(crate) struct ShadowState {
     /// or by a diverging decision (set by the inclusion, taken by the
     /// entry).
     pub(crate) enter_infl: bool,
+}
+
+/// The classifier's answers for one file: volatile is sticky (any
+/// spelling answered `true` makes the file volatile from then on); `false`
+/// answers are kept per spelling.
+#[derive(Default)]
+struct FileClass {
+    vol: bool,
+    /// An instance was entered while the file was stable.
+    entered_stable: bool,
+    /// The spellings answered `false`.
+    stable: Vec<Box<str>>,
 }
 
 impl ShadowState {
@@ -415,10 +427,26 @@ impl ShadowState {
         self.counter_div = true;
     }
 
-    /// Whether `file` is volatile (the classifier, asked once per file).
-    fn classify(&mut self, file: FileId, name: &str, system: bool) -> bool {
+    /// Whether `file`, reached by the spelling `name`, is volatile (the
+    /// classifier, asked once per file and spelling; sticky once `true`),
+    /// and whether this answer turned a file already entered as stable
+    /// volatile.
+    fn classify(&mut self, file: FileId, name: &str, system: bool) -> (bool, bool) {
         let f = &self.opt.volatile.0;
-        *self.volatile.entry(file).or_insert_with(|| f(&ShadowFile { file, name, system }))
+        let c = self.volatile.entry(file).or_default();
+        if c.vol {
+            return (true, false);
+        }
+        if c.stable.iter().any(|s| **s == *name) {
+            return (false, false);
+        }
+        if f(&ShadowFile { file, name, system }) {
+            c.vol = true;
+            (true, c.entered_stable)
+        } else {
+            c.stable.push(name.into());
+            (false, false)
+        }
     }
 
     /// The pending mention's divergence if it is at `at`.
@@ -477,8 +505,14 @@ impl Preprocessor<'_, '_> {
         let builtin = self.sm.is_virtual(file) && self.sm.file_name(file) == "<built-in>";
         let name = self.sm.file_name(file);
         let Some(sh) = self.shadow.as_deref_mut() else { return 0 };
-        let vol = !builtin && sh.classify(file, name, system);
+        let (vol, turned) = if builtin { (false, false) } else { sh.classify(file, name, system) };
+        if !vol && !builtin {
+            sh.volatile.entry(file).or_default().entered_stable = true;
+        }
         let infl = std::mem::take(&mut sh.enter_infl);
+        if turned {
+            self.shadow_incomplete();
+        }
         let mut bits = parent & F_CHAIN_VOL;
         if vol {
             bits |= F_VOLATILE | F_CHAIN_VOL;
@@ -611,7 +645,7 @@ impl Preprocessor<'_, '_> {
     pub(crate) fn shadow_builtin(&self, b: Builtin, seq0: u32) -> u8 {
         let Some(sh) = self.shadow.as_deref() else { return 0 };
         let f = self.sh_frame();
-        let main_vol = self.main_file.is_some_and(|m| sh.volatile.get(&m) == Some(&true));
+        let main_vol = self.main_file.is_some_and(|m| sh.volatile.get(&m).is_some_and(|c| c.vol));
         let div = match b {
             Builtin::Counter => sh.counter_div,
             Builtin::Line => f & F_LINE_DIV != 0,
@@ -782,7 +816,7 @@ impl Preprocessor<'_, '_> {
         self.shadow_world();
     }
 
-    /// An inclusion found `file`, now decided: `skipped` by its once
+    /// An inclusion found `r.file`, now decided: `skipped` by its once
     /// mark, by an earlier entry (an `#import`, `import`; such an entry
     /// under influenced control is in `guard_div`) or by its guard. An
     /// `#import` marks the file (the mark may differ unless the site is
@@ -790,10 +824,25 @@ impl Preprocessor<'_, '_> {
     /// binding unknown, and an entry by a diverging decision or under
     /// influenced control has influenced control
     /// (`ShadowState::enter_infl`; left set if the entry then fails,
-    /// which only adds influence).
-    pub(crate) fn shadow_include(&mut self, file: FileId, skipped: bool, import: bool) {
-        if self.shadow.is_none() {
-            return;
+    /// which only adds influence). `r` is the lookup's result (`r.file`
+    /// the file, found by `r.path`), `system` whether it is a system
+    /// header.
+    pub(crate) fn shadow_include(
+        &mut self,
+        r: &crate::ResolvedInclude,
+        skipped: bool,
+        import: bool,
+        system: bool,
+    ) {
+        let file = r.file;
+        let spelling = r.path.as_deref().unwrap_or_else(|| self.sm.file_name(file));
+        let Some(sh) = self.shadow.as_deref_mut() else { return };
+        // Classified by this lookup's spelling (spec/pp.md "Shadow
+        // preprocessing", Options): a file met first by a stable spelling
+        // and entered then turns volatile here, and that earlier instance
+        // could not be followed.
+        if sh.classify(file, spelling, system).1 {
+            self.shadow_incomplete();
         }
         if self.sh_frame() & F_VOLATILE == 0 {
             self.shadow_decision(file, skipped);

@@ -907,7 +907,8 @@ impl RecordFlags {
     pub const TRUNCATED: RecordFlags = RecordFlags(8);
     /// Shadow preprocessing could not follow part of the run (a restored
     /// prefix, a header unit, assembler-with-cpp, the include depth
-    /// limit, a record overflow): a read's `None` divergence and a row's
+    /// limit, a record overflow, a stable-entered file turned volatile):
+    /// a read's `None` divergence and a row's
     /// `influenced == false` are not promises (spec/pp.md "Shadow
     /// preprocessing").
     pub const SHADOW_INCOMPLETE: RecordFlags = RecordFlags(16);

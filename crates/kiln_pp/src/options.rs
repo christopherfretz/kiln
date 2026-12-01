@@ -131,8 +131,9 @@ impl PpRecordScope {
 /// and how far an unknown rebinding is assumed to reach.
 #[derive(Clone, Debug)]
 pub struct Shadow {
-    /// Classifies each file entered (asked once per file): `true` for a
-    /// volatile file. The predefines buffer is stable without asking.
+    /// Classifies each file included or entered (asked once per file and
+    /// spelling): `true` for a volatile file. The predefines buffer is
+    /// stable without asking.
     pub volatile: VolatileFn,
     /// What an unknown rebinding at a mention may do to the macro stacks.
     pub havoc: Havoc,
@@ -149,9 +150,17 @@ impl Shadow {
     }
 }
 
-/// The volatile-file classifier of a [`Shadow`]. It is asked once per
-/// file and sees one spelling of it (the name it was first found by,
-/// possibly through a symbolic link): canonicalize before matching.
+/// The volatile-file classifier of a [`Shadow`]. It is asked for each
+/// spelling a file is reached by (each lookup's path, possibly through a
+/// symbolic link or `..`), once per file and spelling; one `true` makes
+/// the file volatile for the rest of the run. A file entered as stable
+/// that a later spelling makes volatile marks the record
+/// `SHADOW_INCOMPLETE` (that instance was not followed as volatile), so
+/// match by identity where spellings can differ: canonicalize names and
+/// roots, or compare the file system's file identities. A file the
+/// classifier cannot tie to a volatile root (a hard link into a volatile
+/// directory, reached only by its other name) is stable: the client names
+/// such files itself.
 #[derive(Clone)]
 pub struct VolatileFn(pub std::sync::Arc<dyn Fn(&ShadowFile<'_>) -> bool + Send + Sync>);
 
@@ -166,7 +175,8 @@ impl std::fmt::Debug for VolatileFn {
 pub struct ShadowFile<'a> {
     /// The file.
     pub file: kiln_source::FileId,
-    /// Its name as found (`SourceManager::file_name`).
+    /// The path this lookup found it by (`ResolvedInclude::path`), else
+    /// its name (`SourceManager::file_name`).
     pub name: &'a str,
     /// It was entered as a system header.
     pub system: bool,

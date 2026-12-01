@@ -125,3 +125,92 @@ fn stable_file_stays_stable() {
     let out = dump(&d, &["-fkiln-pp-shadow-volatile=own", "main.cpp"]);
     assert!(!read_of(&out, "FOO").contains(" div="), "{out}");
 }
+
+/// Names and prefixes resolve against `-working-directory`, as every
+/// path of the command line does: an absolute prefix, and a relative one
+/// (relative to that directory).
+#[test]
+fn working_directory() {
+    for (i, prefix) in ["abs", "own"].into_iter().enumerate() {
+        let d = tree(
+            &format!("wd{i}"),
+            &["sub/own"],
+            &[
+                ("sub/own/k.h", "#undef FOO\n"),
+                ("sub/main.cpp", "#define FOO 1\n#include \"own/k.h\"\n#ifdef FOO\n#endif\n"),
+            ],
+            &[],
+        );
+        let p = if prefix == "abs" {
+            d.join("sub/own").to_string_lossy().into_owned()
+        } else {
+            prefix.to_owned()
+        };
+        let flag = format!("-fkiln-pp-shadow-volatile={p}");
+        let out = dump(&d, &["-working-directory=sub", &flag, "main.cpp"]);
+        assert!(read_of(&out, "FOO").contains(" div="), "{prefix}: {out}");
+    }
+}
+
+/// The classification does not depend on which spelling of a file is met
+/// first: a stable spelling (`dep/k.h`) entered before the volatile one
+/// (`own/k.h`, a symbolic link to it) leaves the later entry volatile,
+/// and the record says the earlier stable entry could not be followed.
+#[test]
+fn stable_spelling_first() {
+    let d = tree(
+        "order",
+        &["own", "dep"],
+        &[
+            ("dep/k.h", "#undef FOO\n"),
+            (
+                "main.cpp",
+                "#include \"dep/k.h\"\n#define FOO 1\n#include \"own/k.h\"\n#ifdef FOO\n#endif\n",
+            ),
+        ],
+        &[("own/k.h", "../dep/k.h")],
+    );
+    let out = dump(&d, &["-fkiln-pp-shadow-volatile=own", "main.cpp"]);
+    assert!(read_of(&out, "FOO").contains(" div="), "{out}");
+    assert!(out.contains("shadow-incomplete"), "{out}");
+}
+
+/// A prefix naming a file matches it by identity: a hard link to it under
+/// another name is volatile.
+#[test]
+fn hard_link_to_volatile_file() {
+    let d = tree(
+        "hard",
+        &["own", "dep"],
+        &[
+            ("own/k.h", "#undef FOO\n"),
+            ("main.cpp", "#define FOO 1\n#include \"dep/k.h\"\n#ifdef FOO\n#endif\n"),
+        ],
+        &[],
+    );
+    std::fs::hard_link(d.join("own/k.h"), d.join("dep/k.h")).unwrap();
+    let out = dump(&d, &["-fkiln-pp-shadow-volatile=own/k.h", "main.cpp"]);
+    assert!(read_of(&out, "FOO").contains(" div="), "{out}");
+}
+
+/// On a case-insensitive file system a prefix spelled in another case
+/// names the same directory, and matches by identity (skipped where the
+/// file system is case-sensitive).
+#[test]
+fn case_insensitive_prefix() {
+    let d = tree(
+        "case",
+        &["own"],
+        &[
+            ("own/k.h", "#undef FOO\n"),
+            ("main.cpp", "#define FOO 1\n#include \"own/k.h\"\n#ifdef FOO\n#endif\n"),
+        ],
+        &[],
+    );
+    if !d.join("OWN").exists() {
+        let _ = std::fs::remove_dir_all(&d);
+        return;
+    }
+    let out = dump(&d, &["-fkiln-pp-shadow-volatile=OWN", "main.cpp"]);
+    assert!(read_of(&out, "FOO").contains(" div="), "{out}");
+}
