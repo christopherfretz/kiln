@@ -3615,14 +3615,22 @@ impl Sema<'_, '_> {
             // function declaration's target scope is the innermost enclosing
             // namespace scope (including inline namespaces, operators,
             // literal operators, and hidden friends, excluding dependent
-            // friends of uninstantiated class templates and using-shadows;
-            // WP-3927).
-            cands.extend(
-                self.redecl_candidates(ns, dname, &new).into_iter().map(|(d, _)| d).filter(|&d| {
-                    matches!(self.kind_of(d), DeclKind::Var | DeclKind::Function)
-                        && !self.is_dependent_friend_fn(d)
-                }),
-            );
+            // friends of uninstantiated class templates; a using-shadow of a
+            // variable still conflicts per [namespace.udecl]/11, WP-3856,
+            // while a using-shadow of a function is not redeclared; WP-3927).
+            cands.extend(self.redecl_candidates(ns, dname, &new).into_iter().filter_map(
+                |(d, _)| {
+                    let t = self.ast.strip_shadow(d);
+                    let k = self.kind_of(t);
+                    let ok = if t == d {
+                        matches!(k, DeclKind::Var | DeclKind::Function)
+                            && !self.is_dependent_friend_fn(t)
+                    } else {
+                        k == DeclKind::Var
+                    };
+                    ok.then_some(t)
+                },
+            ));
         }
         let ns = self.ast.first(ns);
         let ident = dname.as_ident();
