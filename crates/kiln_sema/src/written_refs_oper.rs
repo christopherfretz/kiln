@@ -1115,7 +1115,7 @@ impl Sema<'_, '_> {
         let mut how = is_adl.then_some(RefLookup::Adl);
         let mut adl_set = None;
         let dn = DeclName::operator(fop);
-        let inst_pat = self.ast.instantiated_from(t.0).map(|p| self.ast.first(p));
+        let inst_pat = self.block_inst_pattern(t.0);
         let sel = if self.is_c() {
             None
         } else {
@@ -1177,6 +1177,18 @@ impl Sema<'_, '_> {
         let rs =
             Some(self.intern_nonmember_routes(eff_how, &names, ord_routes, ord_ok, adl_routes));
         OperSel::Fn(t, flags, how, None, adl_set, rs, Some(search))
+    }
+
+    /// The canonical pattern declaration of an instantiated block-scope
+    /// function declaration (`Substituter::local_decl` records
+    /// `instantiated_from` to a pattern whose semantic context is a function;
+    /// excludes function template specializations whose `instantiated_from` is
+    /// the template's namespace-scope pattern; WP-3927).
+    fn block_inst_pattern(&self, d: DeclId) -> Option<DeclId> {
+        self.ast
+            .instantiated_from(d)
+            .filter(|&p| self.ast.decls.get(p).ctx().is_some_and(|c| self.kind_of(c).is_function()))
+            .map(|p| self.ast.first(p))
     }
 
     /// The pre-derived-to-base object class of a member operator's object

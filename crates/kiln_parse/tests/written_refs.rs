@@ -5888,3 +5888,46 @@ S s = { .a = 3 };
         "expected single-scoped anonymous struct with basename:\n{dump_nested}"
     );
 }
+
+/// WP-3927: a dependent operator whose specialization selects a namespace
+/// operator template must resolve ordinary routes against the template
+/// (`winner_key`), never against the template's pattern `FunctionDecl`
+/// (which would dump `routes=incomplete`), while an instantiated block-scope
+/// operator declaration still projects to its block-scope pattern declaration.
+#[test]
+fn dependent_namespace_operator_template_routes_complete() {
+    let src = "\
+namespace N {
+  template <class T> struct X {};
+  template <class T> bool operator<(X<T>, X<T>) { return false; }
+  template <class T> bool c(T a) { return a < a; }
+  bool u() { return c(X<int>{}); }
+}
+struct C { int v; };
+bool operator==(C a, C b) { return a.v == b.v; }
+template <class T> bool op_before(T a, T b) {
+  bool operator==(T, T);
+  return a == b;
+}
+template bool op_before<C>(C, C);
+";
+    let (count, dump, _) = run_src(src, true, |t| {
+        for (id, _) in t.iter() {
+            for (_, r) in t.specs_of(id) {
+                assert!(t.spec_routes_complete(r), "expected complete routes on spec row {r:?}");
+            }
+        }
+    });
+    assert!(count > 0);
+    assert!(!dump.contains("routes=incomplete"), "must not have incomplete routes:\n{dump}");
+    assert!(
+        dump.contains("routes=ord(N@1:11->N::operator<@3:27),adl-ns(N@1:11->N::operator<@3:27)"),
+        "expected complete ord+adl-ns routes on N::operator<:\n{dump}"
+    );
+    assert!(
+        dump.contains(
+            "routes=ord(op_before@9:25->op_before(type-parameter-0-0, type-parameter-0-0)::operator==@10:8),adl-ns(::->operator==@8:6)"
+        ),
+        "expected complete ord+adl-ns routes on block-scope op_before<C>:\n{dump}"
+    );
+}

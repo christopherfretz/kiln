@@ -340,12 +340,20 @@ impl Substituter<'_, '_, '_> {
                     .iter::<DeclId>(self.sema.ast.stmts.decl_stmt_decls(s))
                     .collect();
                 // clang's `SubstDecl`: an invalid pattern declaration
-                // (`Ts x;`, [temp.variadic]/12) does not instantiate, and
-                // its failed statement ends the enclosing compound
-                // statement (`TransformCompoundStmt`), silently.
+                // (`Ts x;`, [temp.variadic]/12; or an invalid non-dependent
+                // block-scope declaration) does not instantiate, and its
+                // failed statement ends the enclosing compound statement
+                // (`TransformCompoundStmt` -> `StmtError`), silently. Mark
+                // the body failed so an undeduced `auto` return type is not
+                // defaulted to `void` (WP-3927).
                 if ds.iter().any(|&d| self.sema.ast.decls.get(d).has(DeclFlags::INVALID)) {
                     self.failed_locals.extend_from_slice(&ds);
                     self.invalid_decl_stmt = true;
+                    if self.lambda_bodies == 0 {
+                        self.stmt_failed = true;
+                    } else {
+                        self.lambda_return_failed = true;
+                    }
                     return Err(SubstFail);
                 }
                 let mut out = Vec::with_capacity(ds.len());

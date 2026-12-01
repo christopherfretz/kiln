@@ -6844,6 +6844,9 @@ impl Sema<'_, '_> {
             // (`declare_friend`, spec/ast.md §23).
             self.pending_qualified_friend = Some((f, deferred_friend || deferred_method_friend));
         }
+        // Operators and literal operators have no identifier `Symbol`; use
+        // `u32::MAX` (guaranteed never interned, `kiln_source::symbol`) as
+        // sentinel so `Sema::local_externs` keeps its PCH snapshot schema.
         let local_sym = dname.as_ident().unwrap_or(Symbol::from_index(u32::MAX));
         self.note_local_extern(local_sym, f);
         // Where a constexpr or consteval defaulted assignment or comparison
