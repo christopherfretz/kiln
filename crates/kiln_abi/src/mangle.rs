@@ -1419,6 +1419,18 @@ struct Mangler<'a, 'b> {
     /// The run decides [`Self::no_marker`] ([`mangle_rtti_with_marker_check`]):
     /// only then is a `$_N` class tested for the forms GCC marks.
     marker_check: bool,
+    /// Declarations whose `<encoding>` is currently being mangled (first
+    /// declaration ids), used to detect cycles and identify a lambda's own
+    /// init-captures named in its trailing requires-clause (WP-3926).
+    encoding_stack: Vec<DeclId>,
+    /// Requires-clause expressions currently being mangled, so an
+    /// instantiated lambda sharing its pattern's unsubstituted requires-clause
+    /// immediately recognizes references to its pattern's own init-captures
+    /// (WP-3926).
+    active_requires: Vec<ExprId>,
+    /// True if a cyclic `<encoding>` was cut short so the enclosing
+    /// expression can fail closed instead of overflowing the stack (WP-3926).
+    cycle_hit: bool,
 }
 
 /// The structor-variant spelling of one [`Mangler`] run.
@@ -1537,6 +1549,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             untagged: None,
             no_marker: false,
             marker_check: false,
+            encoding_stack: Vec::new(),
+            active_requires: Vec::new(),
+            cycle_hit: false,
         }
     }
 
@@ -1709,6 +1724,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.source_name(&decl_name(ast, d));
             return;
         }
+        let first = ast.first(d);
+        if self.encoding_stack.contains(&first) || self.encoding_stack.len() >= 128 {
+            self.cycle_hit = true;
+            return;
+        }
+        self.encoding_stack.push(first);
         let saved_extra = self.extra_tags.take();
         if is_fn {
             // Implicit tags: those of the return type that the name and
@@ -1731,6 +1752,73 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.name(d, v);
         }
         self.extra_tags = saved_extra;
+        self.encoding_stack.pop();
+    }
+
+    /// True if `d` is an init-capture variable of a lambda whose call
+    /// operator is currently being encoded on [`Self::encoding_stack`].
+    ///
+    /// An init-capture's semantic context is its lambda's `operator()`, so
+    /// encoding a reference to it inside that same `operator()`'s trailing
+    /// requires-clause via `L <entity(d)> E` would re-enter `encoding`
+    /// forever (WP-3926). It names the closure's member (`dtdefpT <name>`)
+    /// instead, matching implicit-object member access.
+    pub(super) fn is_own_init_capture(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        if ast.decls.get(d).kind() != DeclKind::Var {
+            return false;
+        }
+        let Some(f) = ast.decls.get(d).ctx() else { return false };
+        let f_first = ast.first(f);
+        let in_active_requires = ast
+            .templates
+            .trailing_requires
+            .get(f)
+            .or_else(|| ast.templates.trailing_requires.get(f_first))
+            .is_some_and(|r| self.active_requires.contains(r))
+            || ast
+                .described_template(f)
+                .and_then(|t| self.head_requires(t))
+                .is_some_and(|r| self.active_requires.contains(&r));
+        if !in_active_requires
+            && !self.encoding_stack.iter().any(|&enc| self.encodes_fn(enc, f_first))
+        {
+            return false;
+        }
+        let Some(c) = ast.decls.get(f).ctx() else { return false };
+        let Some(l) = ast.closure_lambda(c) else { return false };
+        ast.exprs.lambdas.get(l).captures.iter().any(|cap| cap.init && cap.var == Some(d))
+    }
+
+    /// Whether active encoding `enc` (a first declaration) is `target` (a
+    /// first declaration), a specialization of `target`'s template, or
+    /// instantiated from `target`.
+    fn encodes_fn(&self, enc: DeclId, target: DeclId) -> bool {
+        let ast = self.ast;
+        let matches_chain = |mut cur: DeclId| {
+            for _ in 0..64 {
+                if cur == target {
+                    return true;
+                }
+                let Some(next) = ast.instantiated_from(cur) else { break };
+                let next = ast.first(next);
+                if next == cur {
+                    break;
+                }
+                cur = next;
+            }
+            false
+        };
+        if matches_chain(enc) {
+            return true;
+        }
+        if let Some((t, _)) = self.spec_of(enc)
+            && let Some(p) = ast.template_info(t).and_then(|i| i.pattern)
+            && matches_chain(ast.first(p))
+        {
+            return true;
+        }
+        false
     }
 
     /// <name> <bare-function-type> of function `d`.

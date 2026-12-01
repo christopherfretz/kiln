@@ -1622,7 +1622,12 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   scope depth). Member
   access (`dt`/`pt`), pseudo-destructors (`dn`), `ix`, `cv`/`tl`
   construction, `nw`/`na` new-expressions and the assignment operators
-  (`aS`, `pL`, ...) are added for these.
+  (`aS`, `pL`, ...) are added for these. A reference to a lambda's own
+  init-capture inside its call operator's requires-clause encodes as an
+  implicit-object member access (`dtdefpT <source-name>`) rather than a
+  local entity of `operator()`, and `Mangler::encoding` guards active
+  encodings against cycles (failing closed as an unmangleable expression
+  rather than overflowing the stack; WP-3926).
 - **Constrained placeholders** `Dk`/`DK <type-constraint>` (`C auto`,
   `C decltype(auto)`); never substitution candidates.
 - **Member-like constrained friends** (a non-template friend with a

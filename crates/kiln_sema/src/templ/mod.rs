@@ -158,6 +158,10 @@ pub struct TemplateDeclState {
     explicit_spec: Option<Loc>,
     explicit_inst: Option<(Option<Loc>, Loc)>,
     member_spec: Option<Loc>,
+    spec_headers: Vec<Loc>,
+    spec_own_header: Option<bool>,
+    cur: Option<TemplateParamListId>,
+    head_mismatch: bool,
 }
 
 impl Sema<'_, '_> {
@@ -170,18 +174,30 @@ impl Sema<'_, '_> {
             explicit_spec: self.templ.explicit_spec,
             explicit_inst: self.templ.explicit_inst,
             member_spec: self.templ.member_spec,
+            spec_headers: self.templ.spec_headers.clone(),
+            spec_own_header: self.templ.spec_own_header,
+            cur: self.templ.cur,
+            head_mismatch: self.templ.head_mismatch,
         }
     }
 
-    /// Before the body of a class defined inside another declaration:
-    /// marks every head taken, so the class's members consume none of
-    /// the heads the enclosing declaration will; the returned state
-    /// reopens them ([`Sema::restore_template_decl_state`]).
+    /// Before a nested scope (class body, lambda, consteval block, or
+    /// statement expression) inside another declaration: hides every pending
+    /// template head and `template<>` / `[extern] template` marker so
+    /// declarations inside cannot consume them (WP-3939); the returned state
+    /// restores them ([`Sema::restore_template_decl_state`]).
     pub fn hide_open_heads(&mut self) -> TemplateDeclState {
         let s = self.save_template_decl_state();
         for h in &mut self.templ.heads {
             h.taken = true;
         }
+        self.templ.explicit_spec = None;
+        self.templ.explicit_inst = None;
+        self.templ.member_spec = None;
+        self.templ.spec_headers.clear();
+        self.templ.spec_own_header = None;
+        self.templ.cur = None;
+        self.templ.head_mismatch = false;
         s
     }
 
@@ -197,8 +213,10 @@ impl Sema<'_, '_> {
         self.templ.explicit_spec = s.explicit_spec;
         self.templ.explicit_inst = s.explicit_inst;
         self.templ.member_spec = s.member_spec;
-        self.templ.cur = None;
-        self.templ.head_mismatch = false;
+        self.templ.spec_headers.clone_from(&s.spec_headers);
+        self.templ.spec_own_header = s.spec_own_header;
+        self.templ.cur = s.cur;
+        self.templ.head_mismatch = s.head_mismatch;
     }
 }
 

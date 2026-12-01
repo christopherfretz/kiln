@@ -254,6 +254,7 @@ impl Sema<'_, '_> {
         prefix: Option<(DeclId, NnsId)>,
         name: Symbol,
         loc: Loc,
+        require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         if let Some((p, pn)) = prefix
             && self.is_dependent_ctx(p)
@@ -306,8 +307,12 @@ impl Sema<'_, '_> {
             self.note_written_loc(WrittenKey::Nns(n), loc);
             return Some((self.decltype_scope_marker(), n));
         }
-        let (ctx, spelled) =
-            self.act_on_nested_name_written(prefix.map(|(p, n)| (p, Some(n))), name, loc)?;
+        let (ctx, spelled) = self.act_on_nested_name_written(
+            prefix.map(|(p, n)| (p, Some(n))),
+            name,
+            loc,
+            require_complete,
+        )?;
         let n = self.nns_component(prefix.map(|p| p.1), ctx, spelled);
         if self.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             self.note_written_loc(WrittenKey::Nns(n), loc);
@@ -455,6 +460,7 @@ impl Sema<'_, '_> {
         &mut self,
         ty: QualType,
         loc: Loc,
+        require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         let n = self.ast.types.nns(Nns::Type { prefix: None, ty, template_kw: false });
         if self.ast.types.flags(ty.ty()).contains(TypeFlags::DEPENDENT) {
@@ -466,7 +472,7 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return None;
         };
-        if !self.require_complete_nns(ty, loc) {
+        if require_complete && !self.require_complete_nns(ty, loc) {
             return None;
         }
         Some((self.ast.definition(r).unwrap_or(r), n))
@@ -499,6 +505,7 @@ impl Sema<'_, '_> {
         ty: QualType,
         template_kw: bool,
         loc: Loc,
+        require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         let n = self.ast.types.nns(Nns::Type { prefix, ty, template_kw });
         // A dependent `X<args>::` is completed at instantiation; its point
@@ -537,9 +544,11 @@ impl Sema<'_, '_> {
             }
         }
         if !self.is_dependent_type(ty) {
-            // [expr.prim.id.qual]/1: the class must be complete; an
-            // alias template specialization may name an enumeration.
-            if !self.require_complete_nns(ty, loc) {
+            // [expr.prim.id.qual]/1: the class must be complete when a
+            // member name follows `::`; a pointer-to-member declarator
+            // (`E<int>::*`, [dcl.mptr]/1, [temp.inst]/2, WP-3931) does not
+            // require completeness or instantiate the specialization.
+            if require_complete && !self.require_complete_nns(ty, loc) {
                 return None;
             }
             let t = &self.ast.types;
