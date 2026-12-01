@@ -5177,7 +5177,10 @@ names to be carried.
   is carried with its rows and its root, or not at all; the token-less
   selections (§18.15, WP-3706); and the friend template-head written-ref
   ranges (`friend_head_refs`: sorted `(TemplateParamListId, start, len)`,
-  §23.4, WP-3782, PCH `FORMAT_VERSION` 208). Maps are
+  §23.4, WP-3782, PCH `FORMAT_VERSION` 208); and the operator search
+  records and their rows (`search_pool`, `search_rows`,
+  `spec_search_rows`, §18.13.10, WP-3849, PCH `FORMAT_VERSION` 213).
+  Maps are
   written as their entries sorted by key, so the bytes do not depend on
   hashing.
   **Rebuilt** on read: the set index, the found-set index and the row
@@ -5223,7 +5226,9 @@ names to be carried.
   and the friend template-head written-ref ranges (`friend_head_refs`:
   sorted `[friend_rec, head_idx, start, len]` for carried `Friend`
   declarations whose own heads have recorded refs, §23.4, WP-3782, BMI
-  `IMAGE_VERSION` 116). The preamble's names (the
+  `IMAGE_VERSION` 116), and the operator search records with their
+  entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117). The
+  preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
   preamble (spec/modules.md §11.11 "Imports and re-exports") and
@@ -6613,6 +6618,31 @@ join; the UDL callee joins its `ud-suffix` entry), and
 `operators-macros.cpp`, `operators-requires.cpp`, `operators-errors.cpp`,
 and the carriage goldens (`written_refs_carry.rs`:
 `member_operator_adl_round_trips_through_pch_and_module_image`);
+`operators-search.cpp`, `operators-search-cxx17.cpp` and
+`operators-search-dependent.cpp` (WP-3849, §18.13.10: the names and
+searches of `!=` (reduced from real code: `!=` rewritten to an
+`operator==` ADL finds while ADL of `operator!=` finds nothing), `==`,
+`<` through a member `<=>`, `<=>`, a member `+`, member-only `[]` and
+`=`, a reversed candidate, a built-in `<` on enumerations, the same
+forms at `-std=c++17` with no rewrite names, and a dependent `!=`'s
+per-instantiation record with two specializations' full records),
+`operators-search-rewrite-target.cpp` (the [over.match.oper]/4
+`operator!=` searches: a reversed non-member `operator==`'s namespace,
+a `!=` rewritten to a reversed member `operator==`'s class, and a
+search that finds the `operator!=` keeping a reversed candidate out),
+`operators-search-sfinae.cpp` (per-instantiation records of a
+concept's `!=` that is not satisfied and of an expression-SFINAE
+`decltype(a == b)` that is substituted out, neither with a row),
+`operators-search-call.cpp` (`+conversions` on a surrogate call and an
+`operator()` call, per-instantiation `()` and `[]`),
+`crates/kiln_ast/src/written_refs_search.rs` (`names_per_operator`,
+`records_rows_and_truncation`: the name table, interning, replace and
+keep-first, off, truncation, `OperSearch` 20 bytes; `validity`: the
+`is_valid` rules),
+`written_refs_carry.rs` (`operator_searches_round_trip_and_are_validated`)
+and `crates/kiln_sema/src/bmi_image/refs.rs`
+(`operator_search_round_trip_and_validation`), plus the carriage goldens
+(`pch.refs`, `module.refs`);
 `tests/conformance/over.match.oper/adl-unconverted-derived-run.cpp` (WP-3789: runtime selection of non-member operators found only through a derived operand's namespace);
 `tests/conformance/over.match.oper/member-oper-adl-derived-run.cpp` (WP-3791: runtime selection of non-member ADL operators beating base-class member operators);
 `crates/kiln_parse/tests/written_refs.rs`
@@ -6676,6 +6706,260 @@ goldens (`Inputs/refs_pch.h`, `Inputs/refs_mod.cppm`: a class's own
 image). The entries reuse the role, qualifier, lead and pattern-node
 shapes of stages 1 to 6b, so neither carriage changes (no
 `FORMAT_VERSION` or `IMAGE_VERSION` bump).
+
+#### 18.13.10 Operator name searches (WP-3849)
+
+An `operator` row names the function overload resolution selected; it
+did not say which operator names were searched to find the candidates.
+That matters to a tool that moves declarations: in
+
+```cpp
+namespace acme { template <class T> constexpr bool operator!=(T&&, T&&) { return true; } }
+namespace legacy { struct P { int v; }; constexpr bool operator==(const P& a, const P& b) { return a.v == b.v; } }
+constexpr bool k() { return legacy::P{1} != legacy::P{1}; }
+```
+
+the `!=` is rewritten to `legacy::operator==` (`k()` is `false`), but
+moving `legacy`'s declarations into `acme` makes argument-dependent
+lookup of `operator!=` find the template, a non-rewritten candidate
+that wins ([over.match.best.general]/2.8), and `k()` becomes `true`.
+The row of the `!=` must therefore say that `operator!=` was searched
+too, and that ADL found nothing for it in `legacy`.
+
+**The names.** [over.match.oper]/3 forms the candidate sets of `@` from
+the name `operator@`, and since C++20 for a binary comparison also from
+its rewrite target (/3.4):
+
+- `x != y`: `operator!=`, and `operator==` (the rewritten candidates
+  of `x == y`, /3.4.3, and the reversed ones of `y == x`, /3.4.4);
+- `x == y`: `operator==` (its reversed candidates `y == x`, /3.4.4);
+- `x < y`, `x > y`, `x <= y`, `x >= y`: the operator, and
+  `operator<=>` (`x <=> y`, /3.4.1, and the reversed `y <=> x`,
+  /3.4.2);
+- `x <=> y`: `operator<=>` (its reversed candidates, /3.4.2);
+- every other operator, and every operator before C++20 or in a unary
+  form: its own name only.
+
+`search_names(op, rewrites)` returns the names in this order (slot 0
+the operator, slot 1 its rewrite target); `search_reversible(name)` is
+true for `operator==` and `operator<=>`.
+
+**The searches.** Per name, four bits (`SEARCH_*`):
+
+- `member` (`SEARCH_MEMBER`): the member candidates, a qualified lookup
+  in the first operand's class ([over.match.oper]/3.1), done when it is
+  a complete class (or one being defined): an enumeration or a scalar
+  first operand has none;
+- `member-rev` (`SEARCH_MEMBER_REVERSED`): for `operator==` and
+  `operator<=>` from C++20, the member candidates of the reversed
+  expression, a lookup in the second operand's class (/3.4.2, /3.4.4
+  apply /3.1 to `y @ x`);
+- `unqualified` (`SEARCH_UNQUALIFIED`): the unqualified lookup of the
+  non-member candidates (/3.2, [basic.lookup.argdep]/1); in a template
+  instantiation the definition context's result ([temp.dep.candidate]);
+- `adl` (`SEARCH_ADL`): argument-dependent lookup of the non-member
+  candidates (/3.2, [basic.lookup.argdep]/2-4), with the declarations it
+  found.
+
+`=`, `[]`, `()` and `->` have member candidates only ([over.ass]/1,
+[over.sub]/1, [over.call]/1, [over.ref]/1): their names have `member`
+alone (or no bit when the operand is no complete class).
+
+**Conversion functions.** A call `o(args)` on an object of class type
+also searches the conversion functions of the object's class (declared
+in it or a base and not hidden) for surrogate call functions
+([over.call.object]/2), whether `operator()` or a surrogate is
+selected: the flag `SEARCH_CONVERSIONS` (`+conversions` in the dump),
+set on `()` records with `member`. A surrogate's row names the
+conversion function; its record is `operator()` with `member` and the
+flag.
+
+**Rewrite targets.** [over.match.oper]/4 (P2468): an `operator==`
+candidate F of the rewritten form `x == y` of `x != y` (first operand
+`x`, /3.4.3) or of the reversed form `y == x` of `x != y` and `x == y`
+(first operand `y`, /3.4.4) is a rewrite target, and so a candidate of
+that form, unless a search for `operator!=` in a scope S finds a
+function that would correspond to F: S is the class of the first
+operand when F is a member, else the innermost namespace of F. Adding
+or removing such an `operator!=` in S can change the row (adding
+`bool operator!=(A, B)` beside a reversed `R::operator==(A, B)` makes
+`b == a` ill-formed). From C++20 a `!=` or `==` record carries these
+searches: `ne_scopes`, the scopes searched (an interned scope set,
+§18.7.4's pool: namespaces, then classes, no enumerations), and
+`ne_found`, the `operator!=` declarations found there (a found set,
+`how` `Qualified`, no flags; empty when none was). The scopes are, for
+each first operand of a form above that is a complete class with
+member `operator==` candidates, that class, and the innermost namespace
+of every non-member `operator==` the operator's unqualified lookup (in
+an instantiation, the dependent entry's definition-context found set,
+§18.13.6) or argument-dependent lookup found. A class is searched by
+class member lookup, a namespace for its own declarations (as
+`should_add_reversed_eqeq` does). Both are absent when no `operator==`
+candidate exists. The scopes are the union over the candidates (clang
+searches per candidate), so they never miss one.
+
+**Per instantiation.** A `DEPENDENT` entry (§18.13.6) resolves only in
+its specializations, each of which has a row with its own record. An
+instantiation that fails or is substituted out (a SFINAE context, a
+constraint check, [temp.deduct.general]/8, [temp.constr.atomic]) leaves
+no row, and keyed rows (§18.14) carry no record, so the entry's own
+record has to cover it: `SEARCH_PER_INSTANTIATION` marks it, and its
+`member`, `member-rev` (for a reversible name from C++20) and `adl` bits
+(for an operator with non-member candidates), `SEARCH_CONVERSIONS` (for
+`()`) and, for `operator==` from C++20, the [over.match.oper]/4
+searches name the searches every instantiation runs with its own
+operand types, in classes and namespaces the entry cannot list. Only
+`unqualified` ran at the definition ([temp.dep.candidate]/1; its found
+set is the entry's `def=` set). A consumer must treat a declaration of
+any searched name in any scope as possibly changing the entry
+(`static_assert(!Eq<M::D>)` with `Eq<T>` requiring `a != a` turns true
+when `operator==(D, D)` is declared in `M`, though no row names `M`).
+
+**The record.** `OperSearch { op: OverloadedOperator, mask: u8, flags:
+u8, adl: [Option<FoundSetId>; 2], ne_scopes: Option<AdlSetId>,
+ne_found: Option<FoundSetId> }`, 20 bytes: the operator as written (the
+names derive from it), the bits of slot 0 in the low nibble and of slot
+1 in the high nibble, the flags (`SEARCH_PER_INSTANTIATION`,
+`SEARCH_CONVERSIONS`), per slot the found set (§18.12's pool, `how`
+`Adl`, no flags; elements `decl` a first declaration, `found` the
+using-shadow or other declaration ADL met when it differs) of what ADL
+found, present exactly when `adl` is set on a record that is not per
+instantiation (an empty set when it found nothing), and the
+[over.match.oper]/4 searches. `OperSearch::new(op, mask)` builds a
+record with nothing else. Records are interned (`OperSearchId`); two
+sorted side tables map rows to them:
+
+- `set_search(id, s)` gives an `operator` entry its record (replacing
+  one it has); `search(id)` reads it;
+- `set_spec_search(sid, s)` gives a per-specialization row its record
+  (a row kept once by content keeps its first record, §18.9);
+  `spec_search(sid)` reads it;
+- `search_pool()`, `search_rows()`, `spec_search_rows()` for carriage.
+
+Both are no-ops when the table is off. A truncation (§18.2) drops the
+rows of the entries it drops and of their per-specialization rows.
+`OperSearch::is_valid(nsets, nscopes)` checks a record: known flags;
+bits only on a name the operator has; `member-rev` only on
+`operator==` and `operator<=>`; a found set exactly with `adl`, and none
+per instantiation; `SEARCH_CONVERSIONS` only on `()` with `member`;
+`ne_scopes` and `ne_found` together, only on a record searching
+`operator==` that is not per instantiation; ids in range.
+
+**What gets one.** Every `operator` entry and row of an operator
+expression that resolved (a function, a surrogate, a built-in
+candidate; `REWRITTEN` and `REVERSED` ones with the written operator's
+names), from `note_written_operator`, the `->` chain, `co_await`
+(`operator co_await`: member and ADL, [over.await]/1, [expr.await]/3.2),
+`note_written_spec_oper` and `note_written_spec_fold`. Every
+`DEPENDENT` `operator` entry, member-only forms included, gets a
+per-instantiation record (`unqualified` where its definition-context
+candidate set exists); its specializations' rows have full records. A
+rewritten relational operator's `operator<=>` call and comparison with
+zero are one row of the written operator. Not recorded: `UNRESOLVED`
+entries (overload resolution failed before a set existed, in code that
+is ill-formed), `new`/`delete` (allocation function lookup is not an
+operator expression, [expr.new]/12, [expr.delete]/7), keyed rows
+(§18.14; their dependent entries' records cover them) and token-less
+selections (§18.15).
+
+**Where.** `written_oper_search(op, operands, loc, sel)` computes the
+bits, then for a form with non-member candidates the associated set
+once and, per name, `adl_lookup_in` over it, collecting every function
+found; for the selected function's name it is the same run that
+explains the row's `adl-*` provenance (§18.13.7, `adl_lookup_explained`
+is `adl_associated_set` + `adl_lookup_in`), so no lookup runs twice.
+`written_ne_searches(op, operands, def, adl_eq)` computes the
+[over.match.oper]/4 scopes and finds from the first operands' classes,
+the unqualified `operator==` candidates (`def`'s definition-context set
+in an instantiation, else `lookup_operator_name` at the expression)
+and the functions argument-dependent lookup of `operator==` found
+(`adl_eq`). The surrogate and dependent records need no lookup.
+
+**Not recorded.** Member lookup records whether it ran, not what it
+found (the class is the operand's). Named unqualified calls `f(x)` do
+not get a per-name argument-dependent found set or an "ADL applies" bit
+on their entries yet (follow-up); their entries keep §18.7.4's
+associated set and `how`.
+
+**Dump.** After the provenance fields (`how=`, `udir=`, `adl-*`) and
+before `def=`, per searched name:
+
+```
+search=operator<op>:<kind>[+<kind>...]
+```
+
+(`operator co_await` with its space) with kinds `member`, `member-rev`,
+`unqualified`, `adl`, then `conversions` on `()`; `adl` is followed by
+the declarations ADL found in parentheses, sorted, each `<decl>` or
+`<decl>~<found>`, `()` when it found nothing. On a per-instantiation
+record the kinds run at the definition come first and the others follow
+as `per-instantiation(<kind>,...)` (`member`, `member-rev`, `adl`,
+`conversions`, and `ne-search` for `operator==` from C++20). After the
+names, the [over.match.oper]/4 searches:
+
+```
+ne-search=<scope>[,<scope>...]:(<decl>,...)
+```
+
+the scopes sorted (`::` for the global namespace), the `operator!=`
+declarations found sorted as above. Per-specialization rows print
+theirs after their own `adl-*` fields:
+
+```
+35:42-35:44  operator  '!=' -> legacy::operator==@28:16 in=k@35:16 rewritten how=adl adl-ns=legacy@24:11 adl-cls=legacy::P@25:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl(legacy::operator==@28:16) ne-search=legacy@24:11:()
+55:30-55:31  operator  '[' -> ord::O::operator[]@43:17 close=55:32 in=sub@55:15 how=member search=operator[]:member
+84:27-84:28  operator  '<' -> (builtin) in=e1@84:16 how=builtin adl-ns=en@81:11 adl-enum=en::E@82:6 search=operator<:unqualified+adl() search=operator<=>:unqualified+adl()
+24:73-24:75  operator  '!=' -> (dependent) in=ne@24:35 search=operator!=:unqualified+per-instantiation(member,adl) search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=1+adl
+25:35-25:37  operator  '!=' -> N::B::operator==@22:8 in=t@25:6 rewritten reversed how=member adl-ns=N@19:11 adl-cls=N::A@20:8,N::B@21:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl() ne-search=N::B@21:8:()
+18:41-18:42  operator  '(' -> (dependent) close=18:43 in=c@18:24 search=operator():per-instantiation(member,conversions)
+```
+
+**Carriage.** The PCH section (`WrittenRefsSection`) carries
+`search_pool`, `search_rows` and `spec_search_rows`; reading validates
+the records (`is_valid`, each interned once, the index rebuilt) and the
+rows (sorted, in range, on `operator` entries, a row's entry an
+`operator` entry). PCH `FORMAT_VERSION` 213. The module image appends
+three lists after the friend-head ranges: records `op | mask << 8 |
+flags << 16, adl0, adl1, ne_scopes, ne_found` (`adl0`, `adl1` and
+`ne_found` indexes into the image's found sets, shared with §18.12's,
+`ne_scopes` into its scope sets, shared with §18.7.4's, or `NONE`),
+entry rows `entry, record` and row rows `spec, record` (`spec` the
+row's index in the image's rows); validation applies `is_valid`'s rules
+to the words (a known operator and flags, bits of a name the operator
+has, `member-rev` on a reversible name, a found set exactly with `adl`
+and not per instantiation, conversions on `()` with `member`, the
+`operator!=` searches together on an `operator==` search, in range),
+rows sorted, of `operator` entries. A record of an
+entry with a found declaration the image does not carry fails the
+section (as its other words do); a row's is left out (as the row is).
+The importer maps the found sets and records once each.
+`IMAGE_VERSION` 117.
+
+**Cost.** Measured on `<bits/stdc++.h>` (`-std=c++26 -fsyntax-only`,
+debug builds). With the table off nothing is recorded (`set_search` and
+`set_spec_search` return at once and every recording site runs only
+when the table records): the `-fkiln-memory-report` output is
+byte-identical to the base commit's (total live heap 43,754,412 bytes).
+With the table on, 20,632 rows get a record (19,325 entries, 17,574 of
+them dependent with per-instantiation records, and 1,307
+per-specialization rows; 524 carry [over.match.oper]/4 searches, 425
+the conversion-function flag) and the table's live bytes grow by
+281,740 over the base commit (14,326,480 to 14,608,220, +2.0%; total
+live heap 58,080,892 to 58,362,632, +0.49%): the interned records (20
+bytes), the rows (8 bytes each), the found sets and the scope sets.
+User CPU time stays within the noise of a loaded host (base commit, 5
+interleaved rounds: off median 20.95 s, on 30.94 s; this change, 3
+rounds on a quieter host: off median 14.22 s, on 19.95 s). The lookups
+added when the table records: argument-dependent lookup of every
+searched name of each resolved operator row, including rows that
+select a member function and rows that select a built-in candidate
+(before, only rows selecting a non-member function ran it, for the
+selected name); and, for a `!=` or `==` row from C++20, the
+[over.match.oper]/4 work: one unqualified lookup of `operator==` (main
+entries; an instantiation reads its entry's definition-context set),
+member lookups of `operator==` and `operator!=` in the first operands'
+classes, and a namespace-local lookup of `operator!=` per scope. The
+selected name's argument-dependent lookup still runs once.
 
 ### 18.14 Substitution keys (WP-3540)
 
@@ -7384,12 +7668,14 @@ body, without re-lexing. `kiln_ast::decl_extents`; the field
   order, a shared row once per declaration), `len()` (rows, a shared
   row once),
   `module_decls()` (the module and import declarations' rows, §19.9),
+  `namespace_head(d)`, `namespace_openings(d)`, `written_inline(d)`
+  (§19.4),
   `dump(ast, sm, main)` (§19.7). Helpers on the row: `semi()` (the `;`
   as a span), `qualified_name()` (`[qual, name.hi)`), `prefix()` (the
   decl-specifier part shared by a declarator group).
 - **Writes** go through `set(d, e)`, `entry(d)`, `share(alias, d)`,
-  `push_module_decl(m)` and `get_mut(d)` (no-ops when off; each writes
-  `d`'s last row), `redeclare(d)` (a later declaration of `d` under the
+  `push_module_decl(m)`, `set_namespace_head(d, h)` and `get_mut(d)`
+  (no-ops when off; each writes `d`'s last row), `redeclare(d)` (a later declaration of `d` under the
   same `DeclId` begins: a new, empty last row; the parser's
   `ext_redecl`), `forget(d)`
   (a declaration the parse made and dropped), `mark()`/`truncate(mark)`
@@ -7485,6 +7771,52 @@ and `c` is the start of `a` (so `qualified_name()` of `c` is `a::b::c`).
 An inline component (`a::inline b`) is the same. A namespace alias is
 one row from `namespace` to `;` with `name` the alias.
 
+**Headers** (WP-3850). `NamespaceData::INLINE` is the namespace's
+inlineness, which an extension takes from the original definition
+whether it repeats the keyword or not ([namespace.def.general]/3), so
+it cannot say which opening wrote `inline`; a client that rewrites a
+header also needs its shape without re-lexing it. So each opening (each
+row above: a plain opening, a reopening, the anonymous one, each
+component of a nested definition) has a `NamespaceHead` (12 bytes):
+
+| field | meaning |
+|---|---|
+| `namespace_kw` | the definition's `namespace` keyword (shared by the components of `a::b::c`) |
+| `inline_kw` | the `inline` written on this opening: before `namespace`, or after the `::` before its component (`a::inline b`); invalid when none, also for an extension of an inline namespace that omits it; recorded for an extension that sema rejects for adding it to a non-inline namespace |
+| `flags` | `HAS_ATTRS`: the header holds an attribute-specifier (`[[...]]`, `__attribute__((...))`, `__declspec(...)`, `alignas(...)`), whether sema keeps, ignores or drops it (an unknown `[[foo]]`); `NOT_SPELLED`: a header token is not spelled where it stands, because it comes from a macro expansion (a name `NS` from `#define NS n`) or the file text between two header tokens holds more than whitespace, comments and line splices (a `_Pragma`, a macro that expands to nothing, a directive) |
+
+The header is the tokens from the opening's `inline` or `namespace` to
+its `{`, both included (a leading `export` and the declaration's other
+leading tokens are not part of it). Each component's name is its row's
+`name`. Locations are raw token locations (§19.6): an `inline` from a
+macro (`#define INL inline`) is a macro location whose `spelling_loc` is
+in the `#define` and whose `expansion_loc` is the use. The parser
+records the openings of a definition together, before its body, and
+reads the flags by looking ahead from the header's first token to its
+`{` (no token is consumed, no event fires early).
+
+Read access on `DeclExtents`: `namespace_head(d)` (opening `d`'s
+header), `namespace_openings(d)` (the openings of `d`'s definition in
+source order, `a`, `b`, `c` for any of them: the adjacent heads that
+share the `namespace` keyword), `written_inline(d)` (and
+`Ast::written_inline(d)`, `NamespaceHead::inline()`); `None` / empty
+when `d` has no header or the table is off. Write:
+`set_namespace_head(d, h)`.
+
+Storage: a side list `ns_heads` of `(DeclId, NamespaceHead)`, 16 bytes
+per namespace opening, ascending by declaration; nothing in the row
+(whose three padding bytes cannot hold a `Loc`), nothing per other
+declaration, and nothing when the table is off: it is opt-in with the
+table. A namespace definition is never parsed tentatively, so
+`truncate` leaves the list alone. On `<bits/stdc++.h>` (libstdc++ 14,
+`-std=c++26`): 688 namespace openings, 27 with a written `inline`, 285
+with an attribute in the header, 314 not spelled (the library's
+namespace macros); `decl_extents` grows by 11,008 bytes live (688 x 16,
+4,568,156 to 4,579,164, +0.24%; total accounted memory +0.02%); off,
+the memory report is unchanged (no `decl_extents` row). The dump
+(§19.7) appends ` ns=<L:C>`, ` inline=<L:C>` (` inline-exp=<L:C>` from
+a macro), ` header-attrs` and ` header-unspelled` to a namespace's row.
+
 ### 19.5 Declarator groups
 
 `int a, *b = 0;` declares two variables that share `full` (`int a, *b =
@@ -7526,7 +7858,8 @@ way.
 - **PCH.** The table is written into snapshots (§17; FORMAT_VERSION
   129; 146 since WP-2091, which adds the module and import declarations'
   rows; 152 since WP-2470, which adds the later rows of §19.1; 157 since
-  WP-2541, which adds the written attributes of §19.2), with its
+  WP-2541, which adds the written attributes of §19.2; 213 since
+  WP-3850, which adds the namespace headers of §19.4), with its
   on bit; the consumer then sets that bit from its own
   options. `-fkiln-decl-extents` is part of the PCH identity (a producer
   and a consumer must agree); `-fkiln-dump-decl-extents` is not, and
@@ -7534,7 +7867,9 @@ way.
 - **Module images** (spec/modules.md §11.11; IMAGE_VERSION 62, 79
   since WP-2091, 81 since WP-2470, which carries every row of a
   declaration written more than once, 84 since WP-2541, which carries
-  the rows' written attributes of §19.2). A module unit parsed with the
+  the rows' written attributes of §19.2, 117 since WP-3850, which
+  carries the namespace openings' headers of §19.4). A
+  module unit parsed with the
   table on carries a row
   per record that has one and per parameter of a function record,
   located in the image's location space; an importer whose table is on
@@ -7570,13 +7905,16 @@ row (`iter()`): by declaration in `DeclId` order, a declaration written
 more than once under one `DeclId` (§19.1) once per row in source order:
 
 ```
-<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>]
+<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [inline=<L:C> [inline-exp=<L:C>]] [header-attrs] [header-unspelled]]
 ```
 
 Positions are spelling locations, prefixed with the file's base name and
 `:` outside the main file. `own=` is printed when it differs from
 `full`; `<text>` is the name's source text; `exp=` the expansion point of
-a `full` that starts in a macro. A lambda in a qualified name prints as
+a `full` that starts in a macro; `ns=` and the rest a namespace
+opening's header (§19.4): its `namespace` keyword, the `inline` it
+wrote and that one's expansion point when it comes from a macro, and
+its two flags. A lambda in a qualified name prints as
 `(lambda at <file>:L:C)` without directories. A module or import
 declaration's row (§19.9) prints before the row of the first
 declaration made after it (at the end when none is):
@@ -7667,11 +8005,13 @@ module image: §19.6.
 
 Tests: `crates/kiln_ast/src/decl_extents.rs` (row sizes, off records
 nothing, set and share, `semi`/`prefix`, truncation, lambda names,
-module rows only when on, the trimmed capacity),
+module rows only when on, the trimmed capacity;
+`namespace_heads_group_by_definition`, WP-3850),
 `crates/kiln_parse/tests/decl_extents.rs` (the API on parsed source,
 capacity equal to length after the parse; `every_written_declaration_has_a_row`:
 every declaration of a source of every kind has a row but implicit
-declarations and copies, and no instantiation has one),
+declarations and copies, and no instantiation has one;
+`written_inline_is_per_opening` and `namespace_header_shape`, WP-3850),
 `crates/kiln_driver/src/snap_tests.rs` (`snapshot_round_trip_decl_extents`)
 and `tests/conformance/decl_extents/` (one per case of §19.2-§19.6,
 macros, templates, a PCH and module-image round trips:
@@ -7679,7 +8019,10 @@ macros, templates, a PCH and module-image round trips:
 `module-bodies-image.cpp`/`module-bodies-replay.cpp` for the
 declarations inside bodies, a partition, attributes, `export import`
 and a header unit; `elaborated-refs.cpp`, `stmt-decls.cpp` and
-`contract-result.cpp` for WP-2629/WP-2630).
+`contract-result.cpp` for WP-2629/WP-2630; `written-inline.cpp`,
+`written-inline-mismatch.cpp` and `namespace-header.cpp` for the
+namespace headers of §19.4, which `namespaces.cpp`, `pch.cpp` and the
+module pair also carry, WP-3850).
 
 ## 20. Public tables for tooling clients (WP-2024)
 
@@ -9336,3 +9679,104 @@ initializers used by `e`, and lambda capture initializers all count.
 - **Tests**: `crates/kiln_parse/tests/side_effects.rs`
   (`contract_table_core_expressions`, `template_pattern_and_instantiations`,
   `erroneous_expression_is_true`).
+
+## 29. Semantic queries on the finished unit (WP-3851)
+
+Three rules that used to be reachable only through a live `Sema` or the
+code generator are answered on the finished `Ast`. Each is the one
+implementation: sema, the constant evaluator and code generation call it,
+so a tooling client gets the compiler's own answer. Re-exported from
+`kiln_parse` (`associated_entities`, `AssocSet`, `visibility`,
+`Visibility`, `VisibilityOptions`).
+
+### 29.1 Is a variable declaration a definition ([basic.def]/2)
+
+`Ast::is_var_definition(v) -> bool` (`crates/kiln_ast/src/var_def.rs`;
+clang `VarDecl::isThisDeclarationADefinition`, a tentative definition
+counting as one). Not a definition: a static data member declared in its
+class unless `inline` (`constexpr` implies it; /2.4); an out-of-class
+redeclaration without an initializer of a static data member defined in
+its class with `constexpr` (/2.5, [depr.static.constexpr];
+`Ast::redundant_constexpr_member_redecl`); an explicit specialization of a
+static data member without an initializer ([temp.expl.spec]/14); `extern`,
+or the declaration directly in a braceless `extern "C"` ([dcl.link]/8),
+without an initializer, unless that declaration itself carries GNU
+`selectany`. Everything else is, a C file-scope tentative definition (C
+[6.9.2]/2) and a block-scope variable included; a declaration that is
+not a variable is not. Helpers: `Ast::is_in_class_static`,
+`Ast::is_static_local`, `Ast::is_function_local`.
+
+The finished-unit answer is complete: every input is a declaration's own
+specifiers, initializer, attributes and contexts.
+
+### 29.2 Associated entities of a type ([basic.lookup.argdep]/3)
+
+`kiln_ast::assoc::associated_entities(ast, t) -> AssocSet`: the associated
+namespaces (primary contexts; inline namespaces and their enclosing
+namespace per /3), classes and enumerations (first declarations) in
+discovery order: a class, the class it is a member of, its direct and
+indirect bases, a specialization's own template arguments (not a base's
+or the enclosing class's); an enumeration and its class (/3.3); through
+pointers, references, arrays, `_Atomic`, function types and member
+pointers; a template template argument's namespace and class;
+`std::meta::info` associates `std::meta` and `std::meta::operators`
+(/3.1, P2996R13). The type recursion stops past depth
+`MAX_ASSOC_DEPTH` (64). `add_type_associated(ast, t, out, depth, meta)`
+adds to an existing set with a caller-supplied `std::meta` resolver.
+
+Sema's argument-dependent lookup (`Sema::adl_associated_set`) calls the
+same function after instantiating each associated class template
+specialization that has no definition, then recomputes. What the
+finished unit cannot answer:
+
+- An associated class template specialization that was never
+  instantiated (named only through a pointer or reference) has no
+  definition, so its bases, and what they associate, are missing.
+- `std::meta` is found through the unit's lookup tables (which include
+  inline namespaces' members) but not through using-directives, which
+  sema's qualified lookup follows.
+
+### 29.3 Symbol visibility of a declaration
+
+`kiln_ast::visibility::visibility(ast, d, &VisibilityOptions) ->
+Visibility` (clang `NamedDecl::getVisibility`, `getLVForDecl`'s
+visibility part). `VisibilityOptions` holds the command-line inputs:
+`value` (`-fvisibility=`; hidden under `-fvisibility-ms-compat`), `ty`
+(type visibility: `value`, default under `-fvisibility-ms-compat`),
+`inlines_hidden` (`-fvisibility-inlines-hidden`) and `clang_compat` (from
+22 a function template specialization takes its template's visibility).
+A class, enumeration, alias or class template answers its type
+visibility (that of its vtable, VTT and RTTI), anything else its value
+visibility. A declaration of internal linkage (`Ast::linkage`) answers
+default. The rule (attributes on the declaration, its pattern, its class
+and enclosing namespaces, `#pragma GCC visibility`, template arguments,
+static locals and local classes of inline functions) is spec/codegen.md
+§8. `VisibilityQuery` keeps a memo for many questions; code generation
+holds one per module (`Cg::vis`) and adds what is its own: a declaration
+that is not a definition keeps only an explicit visibility
+(`Cg::decl_visibility`), a symbol of local linkage is made default, and
+`dso_local`.
+
+What the finished-unit version cannot answer: the visibility of a
+declaration's symbol when it is not a definition (above); the internal
+linkage clang gives an entity named only through types of internal
+linkage, which `Ast::linkage` does not model, so such a specialization
+answers its computed visibility, not default; and, within a cycle (a
+closure type naming its own owner variable), the answer may depend on
+which declaration was asked first, as in code generation.
+
+### 29.4 Tests
+
+`crates/kiln_parse/tests/unit_queries.rs`: `var_definition_basic_def`,
+`var_definition_c_tentative`, `associated_entities_basic_lookup_argdep`,
+`associated_entities_uninstantiated_specialization`,
+`associated_entities_meta_info`, `visibility_default_hidden_class_member`
+(default, `-fvisibility=hidden`, class against member attribute,
+anonymous namespace, `-fvisibility-ms-compat`),
+`visibility_template_arguments`, `visibility_inlines_hidden`. That the
+existing callers keep their behaviour is the corpus (the
+`basic.lookup.argdep`, `class.static.data`, `depr.static.constexpr`,
+`temp.expl.spec` and `tests/codegen/visibility_*` tests). The constant
+evaluator's "declared here" note used a narrower copy of §29.1 that took
+an in-class static data member with an initializer for a definition:
+`tests/conformance/expr.const/declared-here-static-member-definition.cpp`.

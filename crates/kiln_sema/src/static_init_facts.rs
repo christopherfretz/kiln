@@ -65,7 +65,7 @@ impl Sema<'_, '_> {
     fn static_init_eligible(&self, d: DeclId) -> bool {
         let Some(v) = self.ast.decls.var(d) else { return false };
         if !(self.has_static_storage(d) || v.spec.tls() != TlsKind::None)
-            || !self.is_var_definition(d)
+            || !self.ast.is_var_definition(d)
             || self.ast.static_init_fact(d).is_some()
             || self.ast.described_template(d).is_some()
             || self.ast.decls.get(d).ty().is_none_or(|t| self.is_dependent_type(t))

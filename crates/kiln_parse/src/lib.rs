@@ -50,7 +50,9 @@ use kiln_source::symbol::Interner;
 use kiln_source::{FileId, Loc, SourceManager};
 
 pub use expr_extents::ExprExtents;
+pub use kiln_ast::assoc::{AssocSet, associated_entities};
 pub use kiln_ast::side_effects::has_side_effects;
+pub use kiln_ast::visibility::{Visibility, VisibilityOptions, visibility};
 pub use kiln_sema::session::{
     CancelToken, CharUnit, Entity, Entry, EntryError, EnumValue, EvalSession, Field, FieldKind,
     FloatKind, InfoKind, InfoValue, IntValue, KeptMemory, MemberPointerValue, OpenError, PathStep,

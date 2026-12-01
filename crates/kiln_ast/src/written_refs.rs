@@ -22,9 +22,16 @@ use crate::types::TypeNames;
 
 #[path = "written_refs_carry.rs"]
 mod carry;
+#[path = "written_refs_search.rs"]
+mod search;
 #[path = "written_refs_subst.rs"]
 mod subst;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
+pub use search::{
+    OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
+    SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
+    search_names, search_reversible,
+};
 
 /// The id of a table entry (index + 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
@@ -352,6 +359,14 @@ impl RefLookup {
 /// The id of an interned argument-dependent set (index + 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct AdlSetId(NonZeroU32);
+
+impl AdlSetId {
+    /// The set's index in interning order.
+    #[inline]
+    pub const fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+}
 
 /// The associated namespaces, classes and enumerations of an
 /// argument-dependent lookup ([basic.lookup.argdep]/3) in discovery order
@@ -872,6 +887,10 @@ pub struct WrittenRefs {
     /// §23.4, §18; WP-3782). Empty (0 bytes) when recording is off or no
     /// friend template-head was recorded.
     friend_head_refs: Vec<(TemplateParamListId, u32, u32)>,
+    /// The operator name searches of the `operator` rows (§18.13.10,
+    /// WP-3849): interned records and the rows that have one. Empty when
+    /// off.
+    search: search::SearchTable,
     /// The using-directive and namespace-alias entries a namespace-lookup
     /// view reads written names from (spec/ast.md §4.3.1), built on the
     /// first view's first use and shared by every later query; a view
@@ -2709,6 +2728,7 @@ impl WrittenRefs {
             return;
         }
         self.entries.truncate(n);
+        self.truncate_search(n);
         self.leads.retain(|l| l.entry.index() < n);
         self.pending.retain(|_, id| id.index() < n);
         self.extra.retain(|id, _| id.index() < n);
@@ -2856,6 +2876,7 @@ impl WrittenRefs {
         let (spec_live, spec_reserved) = self.spec_mem();
         let (found_live, found_reserved) = self.found_mem();
         let (tl_live, tl_reserved) = self.token_less_mem();
+        let (search_live, search_reserved) = self.search.mem();
         let grow = size_of::<DeclGroupRec>() as u64;
         let gdecl = size_of::<DeclId>() as u64;
         let fhr = size_of::<(TemplateParamListId, u32, u32)>() as u64;
@@ -2871,6 +2892,7 @@ impl WrittenRefs {
                 + spec_live
                 + found_live
                 + tl_live
+                + search_live
                 + self.groups.len() as u64 * grow
                 + self.group_decls.len() as u64 * gdecl
                 + self.friend_head_refs.len() as u64 * fhr,
@@ -2883,6 +2905,7 @@ impl WrittenRefs {
                 + spec_reserved
                 + found_reserved
                 + tl_reserved
+                + search_reserved
                 + self.groups.capacity() as u64 * grow
                 + self.group_decls.capacity() as u64 * gdecl
                 + self.friend_head_refs.capacity() as u64 * fhr,
@@ -3103,9 +3126,9 @@ impl WrittenRefs {
         let mut out = String::new();
         self.dump_unrecorded(sm, &mut out);
         // The per-specialization entries of each pattern entry (§18.9.5).
-        let mut by_entry: HashMap<WrittenRefId, Vec<&SpecRef>> = HashMap::new();
-        for (_, r) in self.specs() {
-            by_entry.entry(r.entry).or_default().push(r);
+        let mut by_entry: HashMap<WrittenRefId, Vec<(SpecRefId, &SpecRef)>> = HashMap::new();
+        for (sid, r) in self.specs() {
+            by_entry.entry(r.entry).or_default().push((sid, r));
         }
         let keyed = self.keyed_by_entry();
         for (i, r) in self.entries.iter().enumerate() {
@@ -3141,6 +3164,10 @@ impl WrittenRefs {
             }
             // The lookup provenance (§18.7.5).
             self.dump_provenance(id, ast, &names, &pos, &decl, &mut out);
+            // The operator name searches (§18.13.10).
+            if let Some(s) = self.search(id) {
+                self.dump_search(s, ast, &pos, &decl, &mut out);
+            }
             // The found set (§18.12): its size and flags, then one line
             // per element.
             let found = self.found_at_definition(id);
@@ -3354,7 +3381,7 @@ impl WrittenRefs {
     fn dump_specs(
         &self,
         r: &WrittenRef,
-        rows: &[&SpecRef],
+        rows: &[(SpecRefId, &SpecRef)],
         head: &str,
         ast: &crate::Ast,
         names: &crate::diag_names::DiagNames<'_>,
@@ -3364,7 +3391,7 @@ impl WrittenRefs {
     ) {
         let mut lines: Vec<String> = rows
             .iter()
-            .map(|sr| {
+            .map(|&(sid, sr)| {
                 let mut l = head.to_owned();
                 match sr.entity {
                     Some(d) => decl(d, &mut l),
@@ -3388,6 +3415,9 @@ impl WrittenRefs {
                 }
                 if let Some(set) = self.spec_adl_set(sr) {
                     dump_adl(set, ast, pos, decl, &mut l);
+                }
+                if let Some(s) = self.spec_search(sid) {
+                    self.dump_search(s, ast, pos, decl, &mut l);
                 }
                 l.push('\n');
                 l

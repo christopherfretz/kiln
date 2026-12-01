@@ -124,7 +124,7 @@ impl Sema<'_, '_> {
         self.ast
             .redecls_of(orig)
             .find(|&x| self.ast.decls.var(x).is_some_and(|v| v.init.is_some()))
-            .or_else(|| self.ast.redecls_of(orig).find(|&x| self.is_var_definition(x)))
+            .or_else(|| self.ast.redecls_of(orig).find(|&x| self.ast.is_var_definition(x)))
             .unwrap_or(orig)
     }
 
@@ -259,7 +259,7 @@ impl Sema<'_, '_> {
         let member_partial =
             matched.as_ref().is_ok_and(Option::is_some) && self.is_in_record_ctx(pattern);
         if self.ast.decls.var(pattern).is_some_and(|x| x.init.is_some())
-            || (self.is_var_definition(pattern) && !member_partial)
+            || (self.ast.is_var_definition(pattern) && !member_partial)
         {
             self.inst.member_defs.insert(spec);
         }
@@ -326,7 +326,7 @@ impl Sema<'_, '_> {
     /// specialization `v`, if one has been seen.
     pub(crate) fn var_pattern_def(&self, v: DeclId) -> Option<DeclId> {
         let (_, info) = self.ast.spec_info(v)?;
-        self.ast.redecls_of(info.from).find(|&r| self.is_var_definition(r))
+        self.ast.redecls_of(info.from).find(|&r| self.ast.is_var_definition(r))
     }
 
     /// The pending instantiation of variable template specialization `v`,
@@ -394,7 +394,7 @@ impl Sema<'_, '_> {
         self.ast.spec_info(v).is_some_and(|(_, i)| {
             i.kind == SpecKind::ImplicitInstantiation
                 && self.is_in_record_ctx(i.from)
-                && !self.is_in_class_static(i.from)
+                && !self.ast.is_in_class_static(i.from)
         })
     }
 
@@ -660,7 +660,8 @@ impl Sema<'_, '_> {
         let prev = if let Some(i) = self.find_partial_decl(tmpl, conv.canonical, head) {
             let p = self.ast.templates.partial(i).map(|p| p.partial).ok_or(())?;
             if Self::declares_definition(d, vspec)
-                && let Some(prev_def) = self.ast.redecls_of(p).find(|&r| self.is_var_definition(r))
+                && let Some(prev_def) =
+                    self.ast.redecls_of(p).find(|&r| self.ast.is_var_definition(r))
             {
                 let msg =
                     self.diag(DiagId::sema_redefinition, sid.loc).arg(self.partial_spec_name(p));
@@ -745,7 +746,7 @@ impl Sema<'_, '_> {
             }
             SpecKind::ExplicitSpecialization => {
                 if Self::declares_definition(d, vspec)
-                    && self.is_var_definition(spec)
+                    && self.ast.is_var_definition(spec)
                     && !self.module_merge_hidden_definition(spec)
                 {
                     let msg = self

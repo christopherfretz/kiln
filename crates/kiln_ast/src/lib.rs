@@ -11,7 +11,9 @@
 //!   test contract).
 #![forbid(unsafe_code)]
 
+pub mod alloc_fn;
 pub mod annot;
+pub mod assoc;
 pub mod ast;
 pub mod attr;
 pub mod builder;
@@ -59,6 +61,8 @@ mod sve_builtins;
 mod sve_checks;
 pub mod templates;
 pub mod types;
+mod var_def;
+pub mod visibility;
 pub mod written_refs;
 mod x86_builtins;
 

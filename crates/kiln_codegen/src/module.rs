@@ -160,8 +160,9 @@ pub(crate) struct Cg<'a> {
     /// `-fvisibility*` flag or a visibility attribute in the TU): when
     /// not, every symbol is default and the model is skipped.
     pub vis_active: bool,
-    /// Memoised visibility per (declaration, computation kind).
-    pub lv_cache: std::cell::RefCell<FxHashMap<(DeclId, u8), crate::visibility::Lv>>,
+    /// The visibility query, memoised per (declaration, computation kind)
+    /// (`kiln_ast::visibility`).
+    pub vis: kiln_ast::visibility::VisibilityQuery<'a>,
     /// The begins [`Cg::begin_loc`] found by long walks (WP-2201).
     pub begin_memo: std::cell::RefCell<FxHashMap<kiln_ast::ExprId, Loc>>,
     /// Discardable definitions not yet needed: first declaration → definition.
@@ -513,12 +514,11 @@ impl<'a> Cg<'a> {
                 .with_clang_compat(opts.clang_compat),
             tbaa: crate::tbaa::TbaaCache::default(),
             ann: crate::annotate::Annotations::default(),
-            vis_active: opts.visibility != Visibility::Default
-                || opts.type_visibility != Visibility::Default
-                || opts.inlines_hidden
-                || ast.attrs.has_kind(kiln_ast::attr::AttrKind::VISIBILITY)
-                || ast.attrs.has_kind(kiln_ast::attr::AttrKind::TYPE_VISIBILITY),
-            lv_cache: std::cell::RefCell::default(),
+            vis_active: kiln_ast::visibility::is_active(
+                ast,
+                &crate::visibility::visibility_options(opts),
+            ),
+            vis: crate::visibility::query(ast, opts),
             begin_memo: std::cell::RefCell::default(),
             di: None,
         }

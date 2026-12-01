@@ -34,7 +34,7 @@ impl Sema<'_, '_> {
         // `canBeWeakImported`: a variable that this declaration defines
         // (a parameter always does). A function's body comes after its
         // attributes are checked.
-        if param || is_var && self.is_var_definition(d) {
+        if param || is_var && self.ast.is_var_definition(d) {
             let msg = self
                 .diag(DiagId::sema_attribute_invalid_on_definition, node.loc)
                 .arg("weak_import");
@@ -44,7 +44,7 @@ impl Sema<'_, '_> {
         // `checkNewAttributesAfterDef`: an entity defined before.
         let defined = |s: &Self, p: DeclId| {
             if is_var {
-                s.is_var_definition(p)
+                s.ast.is_var_definition(p)
             } else {
                 s.ast.decls.function(p).is_some_and(|f| f.body.is_some())
             }

@@ -5,20 +5,20 @@
 19:20-19:28  type  'Callable' -> Callable@15:8 in=c@19:29
 20:3-20:4  expr  'a' -> a@19:12 in=use@19:6
 20:7-20:8  expr  'b' -> b@19:17 in=use@19:6
-20:5-20:6  operator  '=' -> A::operator=@10:8 in=use@19:6 how=member
+20:5-20:6  operator  '=' -> A::operator=@10:8 in=use@19:6 how=member search=operator=:member
 21:3-21:4  expr  'a' -> a@19:12 in=use@19:6
 21:8-21:9  expr  'b' -> b@19:17 in=use@19:6
-21:5-21:7  operator  '==' -> A::operator==@12:8 in=use@19:6 how=member adl-ns=:: adl-cls=A@10:8
+21:5-21:7  operator  '==' -> A::operator==@12:8 in=use@19:6 how=member adl-ns=:: adl-cls=A@10:8 search=operator==:member+member-rev+unqualified+adl() ne-search=A@10:8:()
 22:3-22:4  expr  'a' -> a@19:12 in=use@19:6
 22:8-22:9  expr  'b' -> b@19:17 in=use@19:6
-22:5-22:7  operator  '!=' -> A::operator==@12:8 in=use@19:6 rewritten how=member adl-ns=:: adl-cls=A@10:8
+22:5-22:7  operator  '!=' -> A::operator==@12:8 in=use@19:6 rewritten how=member adl-ns=:: adl-cls=A@10:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl() ne-search=A@10:8:()
 23:3-23:4  expr  'c' -> c@19:29 in=use@19:6
-23:4-23:5  operator  '(' -> Callable::operator int (*)(int)@16:3 close=23:6 in=use@19:6 how=member
+23:4-23:5  operator  '(' -> Callable::operator int (*)(int)@16:3 close=23:6 in=use@19:6 how=member search=operator():member+conversions
 24:31-24:32  expr  'x' -> x@24:19 in=use(A, A, Callable)::(lambda)::operator()@24:12
 25:3-25:4  expr  'l' -> l@24:8 in=use@19:6
-25:4-25:5  operator  '(' -> use(A, A, Callable)::(lambda)::operator()@24:12 close=25:6 in=use@19:6 how=member
+25:4-25:5  operator  '(' -> use(A, A, Callable)::(lambda)::operator()@24:12 close=25:6 in=use@19:6 how=member search=operator():member+conversions
 26:32-26:33  expr  'x' -> x@26:20 in=use(A, A, Callable)::(lambda)::operator()@26:12
 27:3-27:4  expr  'g' -> g@26:8 in=use@19:6
-27:4-27:5  operator  '(' -> use(A, A, Callable)::(lambda)::operator()<int>@26:12 found=use(A, A, Callable)::(lambda)::operator()@26:12 close=27:6 in=use@19:6 how=member
+27:4-27:5  operator  '(' -> use(A, A, Callable)::(lambda)::operator()<int>@26:12 found=use(A, A, Callable)::(lambda)::operator()@26:12 close=27:6 in=use@19:6 how=member search=operator():member+conversions
 token-less  12:8  defaulted-cmp-member[0] -> (builtin) how=builtin
 token-less  23:3  conversion-function -> Callable::operator int (*)(int)@16:3 how=member

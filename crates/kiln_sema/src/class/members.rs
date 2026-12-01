@@ -267,12 +267,12 @@ impl Sema<'_, '_> {
                     let p = self.ast.latest(p);
                     let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
                     let compatible = self.redecl_var_types_compatible(pty, ty);
-                    let prev_def = self.ast.redecls_of(p).find(|&x| self.is_var_definition(x));
+                    let prev_def = self.ast.redecls_of(p).find(|&x| self.ast.is_var_definition(x));
                     // [depr.static.constexpr]: an out-of-class declaration
                     // without an initializer of an inline (constexpr)
                     // static data member is a redundant redeclaration.
                     let redundant = d.init_style.is_none()
-                        && prev_def.is_some_and(|x| self.is_in_class_static(x));
+                        && prev_def.is_some_and(|x| self.ast.is_in_class_static(x));
                     // [temp.expl.spec]/14: `template<> int C<char>::n;`
                     // after the definition only redeclares it.
                     let spec_decl = d.init_style.is_none()
@@ -395,18 +395,6 @@ impl Sema<'_, '_> {
     /// the initializer, [`Self::instantiate_static_member_init`]).
     fn implies_inline_static(&self) -> bool {
         self.std >= kiln_lex::Std::Cxx17 && !self.inst.deferring_init
-    }
-
-    /// Whether static data member `v` is declared inside its class (not
-    /// an out-of-line definition).
-    pub(crate) fn is_in_class_static(&self, v: DeclId) -> bool {
-        let Some(ctx) = self.ast.decls.get(v).ctx() else { return false };
-        self.kind_of(ctx) == DeclKind::CXXRecord
-            && self
-                .ast
-                .decls
-                .lexical_ctx(v)
-                .is_some_and(|l| self.ast.first(l) == self.ast.first(ctx))
     }
 
     /// Whether `t` is a literal type ([basic.types.general]/10), as far as

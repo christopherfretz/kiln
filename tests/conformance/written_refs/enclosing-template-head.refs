@@ -17,7 +17,7 @@
 26:26-26:31  type  'Shape' -> lib::Shape@14:8 q=26:21 in=Any@26:41
 27:42-27:45  nns  'lib' -> lib@13:11 in=(lambda)::operator()@27:30
 27:47-27:52  type  'Shape' -> lib::Shape@14:8 q=27:42 in=(lambda)::operator()@27:30
-27:57-27:58  operator  '(' -> (dependent) close=27:58 in=lam@27:67
+27:57-27:58  operator  '(' -> (dependent) close=27:58 in=lam@27:67 search=operator():per-instantiation(member,conversions)
 29:21-29:24  nns  'lib' -> lib@13:11 in=Outer@29:40
 29:26-29:31  type  'Shape' -> lib::Shape@14:8 q=29:21 in=Outer@29:40
 30:23-30:26  nns  'lib' -> lib@13:11 in=Outer::member@30:41

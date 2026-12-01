@@ -1072,7 +1072,7 @@ impl Sema<'_, '_> {
     /// The innermost enclosing namespace of `d` that is not inline (its
     /// primary context; the translation unit for the global namespace).
     fn innermost_non_inline_namespace(&self, d: DeclId) -> Option<DeclId> {
-        let mut ns = self.innermost_namespace(d)?;
+        let mut ns = self.ast.innermost_namespace(d)?;
         while self.kind_of(ns) == DeclKind::Namespace
             && self
                 .ast
