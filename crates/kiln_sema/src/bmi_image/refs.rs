@@ -1804,7 +1804,7 @@ mod tests {
             ("a `::` on an entry without one", |t| t.leads[0][1] = 4),
             ("a specifier on an entry without one", |t| t.leads[0][3] = 4),
             ("leads out of order", |t| {
-                t.leads.insert(0, [1, NONE, 4, NONE, NONE, NONE, NONE, NONE])
+                t.leads.insert(0, [1, NONE, 4, NONE, NONE, NONE, NONE, NONE]);
             }),
             ("a closing token on an entry that is no operator", |t| t.leads[0][4] = 4),
             ("a `<` without its `>`", |t| t.leads[0][5] = 4),
