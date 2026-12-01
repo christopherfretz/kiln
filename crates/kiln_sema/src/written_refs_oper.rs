@@ -1755,7 +1755,7 @@ impl Sema<'_, '_> {
             if self.kind_of(f) == DeclKind::CXXMethod {
                 continue;
             }
-            if let Some(ns) = self.innermost_namespace(f)
+            if let Some(ns) = self.ast.innermost_namespace(f)
                 && !namespaces.contains(&ns)
             {
                 namespaces.push(ns);
