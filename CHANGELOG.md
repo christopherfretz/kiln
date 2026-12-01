@@ -110,9 +110,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   unknown, such as an added declaration; an added using-declaration is exact
   when every place in its new namespace gives the same set), so an unrelated
   view gives the plain answer. A move lists every declaration of the entity
-  (a template's explicit and partial specializations included); a partial
-  move, and a move into a namespace whose declaration of the name it may
-  conflict with or redeclare, are refused. Under a
+  (a template's explicit and partial specializations included; an
+  unscoped enumeration's enumerators and an anonymous union's members
+  move with it); a partial move, and a move into a namespace whose
+  declaration of the name it may conflict with or redeclare, are
+  refused. An added using-directive's or using-declaration's written name
+  is looked up again from its new place. Under a
   view the answer is exact or refused: a set kiln cannot recompute is
   flagged, a lookup through a using-directive whose written name the view may
   change is refused, a using-declaration left naming nothing is reported as

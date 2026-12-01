@@ -588,32 +588,32 @@ fn counterfactual_inline_layout() {
 #[test]
 fn counterfactual_using_directives() {
     let u = parse(
-        "namespace D1 { int x; }
-         namespace D2 { int x; int y; }
+        "namespace D2 { int x; int y; }
+         namespace D1 { int x; }
          namespace S { using namespace D1; }
          namespace T {}
          namespace W { using namespace D2; }",
     );
     let (us, uw) =
         (u.member("S", DeclKind::UsingDirective), u.member("W", DeclKind::UsingDirective));
-    assert_eq!(u.qi("S", "x"), "x@1 dir[D1]@3/own");
+    assert_eq!(u.qi("S", "x"), "x@2 dir[D1]@3/own");
     let cf = NsCounterfactual { remove: &[(NsRef::Real(u.ns("S")), us)], ..Default::default() };
     assert_eq!(u.qc("S", "x", &cf), "");
     assert_eq!(u.closure("S", &cf), "");
     let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("T")), us)], ..Default::default() };
-    assert_eq!(u.qc("T", "x", &cf), "x@1 dir[D1]@3/own");
+    assert_eq!(u.qc("T", "x", &cf), "x@2 dir[D1]@3/own");
     let cf = NsCounterfactual {
         add: &[(NsRef::Real(u.ns("S")), uw)],
         remove: &[(NsRef::Real(u.ns("S")), us)],
         ..Default::default()
     };
-    assert_eq!(u.qc("S", "x", &cf), "x@2 dir[D2]@5/own");
+    assert_eq!(u.qc("S", "x", &cf), "x@1 dir[D2]@5/own");
     assert_eq!(u.closure("S", &NsCounterfactual::NONE), "D1[D1]");
     let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("D1")), uw)], ..Default::default() };
     assert_eq!(u.closure("S", &cf), "D1[D1]; D2[D1,D2]");
     // `D1` declares `x`, so the walk for `x` stops there; `y` goes on.
-    assert_eq!(u.qc("S", "x", &cf), "x@1 dir[D1]@3/own");
-    assert_eq!(u.qc("S", "y", &cf), "y@2 dir[D1,D2]@3/own");
+    assert_eq!(u.qc("S", "x", &cf), "x@2 dir[D1]@3/own");
+    assert_eq!(u.qc("S", "y", &cf), "y@1 dir[D1,D2]@3/own");
 }
 
 /// [namespace.udecl]/1: an added or removed using-declaration (or one
@@ -760,16 +760,26 @@ fn counterfactual_using_declaration_recomputed() {
 fn counterfactual_added_directive_before_using() {
     let u = parse(
         "namespace S { void g(int); }
+         namespace R { void g(long); }
          namespace T { using namespace S; }
          namespace V { using T::g; }
+         namespace K { using namespace R; }",
+    );
+    assert_eq!(u.qi("V", "g"), "g@1 using@4:V");
+    let kd = u.member("K", DeclKind::UsingDirective);
+    let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("T")), kd)], ..Default::default() };
+    assert_eq!(u.qc("V", "g", &cf), "g@1 using@4:V?");
+    assert_eq!(u.qc("T", "g", &cf), "g@1 dir[S]@3/own; g@2 dir[R]@5/own");
+    // `R` declared after `T`: the added directive names nothing there.
+    let u = parse(
+        "namespace S { void g(int); }
+         namespace T { using namespace S; }
          namespace R { void g(long); }
          namespace K { using namespace R; }",
     );
-    assert_eq!(u.qi("V", "g"), "g@1 using@3:V");
     let kd = u.member("K", DeclKind::UsingDirective);
     let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("T")), kd)], ..Default::default() };
-    assert_eq!(u.qc("V", "g", &cf), "g@1 using@3:V?");
-    assert_eq!(u.qc("T", "g", &cf), "g@1 dir[S]@2/own; g@4 dir[R]@5/own");
+    assert_eq!(u.qe("T", "g", &cf), NsViewError::Unanswerable(kd));
 }
 
 /// A re-homing that moves a declaration relative to a using-declaration
@@ -1404,4 +1414,157 @@ fn counterfactual_template_partial_move() {
     let t = u.decl("A", "f");
     let cf = NsCounterfactual { add: &[(b, t)], remove: &[(a, t)], ..Default::default() };
     assert_eq!(u.qe("B", "f", &cf), NsViewError::Unanswerable(t));
+}
+
+/// A using-declaration moved together with an overload from its own
+/// namespace: answered while its set does not clash with the overload,
+/// refused once the namespace it names gained one of the same
+/// parameter-type-list after it ([namespace.udecl]/14).
+#[test]
+fn counterfactual_move_using_with_overload() {
+    let moved = |src: &str| {
+        let u = parse(src);
+        let using = u.member("lib", DeclKind::Using);
+        let fi = u.member("lib", DeclKind::Function);
+        let (lib, app) = (NsRef::Real(u.ns("lib")), NsRef::Real(u.ns("app")));
+        let add = [(app, using), (app, fi)];
+        let remove = [(lib, using), (lib, fi)];
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        lookup_in_namespace(&u.ast, app, u.id("f"), &cf)
+            .map(|r| u.render(&r, &cf))
+            .map_err(|e| (e, fi))
+    };
+    let base = "namespace X { void f(); }
+         namespace lib { using X::f; void f(int); }\n";
+    assert_eq!(
+        moved(&format!("{base}namespace app {{}}")),
+        Ok("f@1 using@2:app+; f@2 own".to_owned())
+    );
+    let r = moved(&format!("{base}namespace X {{ void f(int); }} namespace app {{}}"));
+    assert!(matches!(r, Err((NsViewError::Unanswerable(x), fi)) if x == fi), "{r:?}");
+}
+
+/// An added using-directive's written name is looked up again from its
+/// new namespace, by position: a namespace of that name nearer the
+/// destination, or one a directive there makes visible, refuses it; a
+/// name that still finds the same namespace (or one after `::`) is
+/// answered.
+#[test]
+fn counterfactual_added_directive_written_name() {
+    let moved = |src: &str| {
+        let u = parse(src);
+        let dir = u.member("lib", DeclKind::UsingDirective);
+        let (lib, app) = (NsRef::Real(u.ns("lib")), NsRef::Real(u.ns("P::app")));
+        let add = [(app, dir)];
+        let remove = [(lib, dir)];
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        lookup_in_namespace(&u.ast, app, u.id("f"), &cf)
+            .map(|r| u.render(&r, &cf))
+            .map_err(|e| (e, dir))
+    };
+    let refused = |r: Result<String, (NsViewError, DeclId)>| matches!(r, Err((NsViewError::Unanswerable(x), d)) if x == d);
+    assert!(refused(moved(
+        "namespace A { void f(); } namespace lib { using namespace A; }
+         namespace P { namespace A {} namespace app {} }"
+    )));
+    assert!(refused(moved(
+        "namespace A { void f(); } namespace lib { using namespace A; }
+         namespace Q { namespace A { void f(int); } }
+         namespace P { using namespace Q; namespace app {} }"
+    )));
+    assert!(refused(moved(
+        "namespace A { void f(); } namespace P { namespace app {} }
+         namespace B = A; namespace lib { using namespace B; }"
+    )));
+    assert_eq!(
+        moved(
+            "namespace A { void f(); }\nnamespace lib { using namespace A; }\nnamespace P { namespace app {} }"
+        ),
+        Ok("f@1 dir[A]@2/own".to_owned())
+    );
+    assert_eq!(
+        moved(
+            "namespace A { void f(); }\nnamespace lib { using namespace ::A; }
+             namespace P { namespace A {} namespace app {} }"
+        ),
+        Ok("f@1 dir[A]@2/own".to_owned())
+    );
+}
+
+/// An unscoped enumeration's enumerators and a namespace-scope anonymous
+/// union's members are declared in the namespace with it: moving the
+/// enumeration (the union) without them refuses lookups of their names
+/// at both ends; moving them along is answered, and checked against the
+/// destination's declarations.
+#[test]
+fn counterfactual_move_carried_members() {
+    let u = parse("namespace A { enum E { f }; }\nnamespace B {}");
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let (en, fe) = (u.decl("A", "E"), u.decl("A", "f"));
+    let cf = NsCounterfactual { add: &[(b, en)], remove: &[(a, en)], ..Default::default() };
+    assert_eq!(u.qe("A", "f", &cf), NsViewError::Unanswerable(fe));
+    assert_eq!(u.qe("B", "f", &cf), NsViewError::Unanswerable(en));
+    let cf = NsCounterfactual {
+        add: &[(b, en), (b, fe)],
+        remove: &[(a, en), (a, fe)],
+        ..Default::default()
+    };
+    assert_eq!(u.qc("A", "f", &cf), "");
+    assert_eq!(u.qc("B", "f", &cf), "f@1 own");
+    // The enumerator alone.
+    let cf = NsCounterfactual { add: &[(b, fe)], remove: &[(a, fe)], ..Default::default() };
+    assert_eq!(u.qe("A", "f", &cf), NsViewError::Unanswerable(fe));
+    // Into a namespace with a function of the enumerator's name.
+    let u = parse("namespace A { enum E { f }; }\nnamespace B { void f(int); }");
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let (en, fe) = (u.decl("A", "E"), u.decl("A", "f"));
+    let cf = NsCounterfactual {
+        add: &[(b, en), (b, fe)],
+        remove: &[(a, en), (a, fe)],
+        ..Default::default()
+    };
+    assert_eq!(u.qe("B", "f", &cf), NsViewError::Unanswerable(fe));
+    // A namespace-scope anonymous union.
+    let u = parse("namespace A { static union { int x; }; }\nnamespace B {}");
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let rec = u.member("A", DeclKind::CXXRecord);
+    let var = u.member("A", DeclKind::Var);
+    let x = u.decl("A", "x");
+    let cf = NsCounterfactual {
+        add: &[(b, rec), (b, var)],
+        remove: &[(a, rec), (a, var)],
+        ..Default::default()
+    };
+    assert_eq!(u.qe("A", "x", &cf), NsViewError::Unanswerable(x));
+    assert_eq!(u.qe("B", "x", &cf), NsViewError::Unanswerable(rec));
+    let cf = NsCounterfactual {
+        add: &[(b, rec), (b, var), (b, x)],
+        remove: &[(a, rec), (a, var), (a, x)],
+        ..Default::default()
+    };
+    assert_eq!(u.qc("A", "x", &cf), "");
+    assert_eq!(u.qc("B", "x", &cf), "x@1 own");
+}
+
+/// A function template moved with its explicit specialization (both
+/// listed) is answered; the specialization moved without it is refused.
+#[test]
+fn counterfactual_template_moved_with_specialization() {
+    let u = parse(
+        "namespace A { template<class T> void f(T); template<> void f<int>(int); }
+         namespace B {}",
+    );
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let t = u.decl("A", "f");
+    let spec = u.member("A", DeclKind::Function);
+    let cf = NsCounterfactual {
+        add: &[(b, t), (b, spec)],
+        remove: &[(a, t), (a, spec)],
+        ..Default::default()
+    };
+    assert_eq!(u.qc("B", "f", &cf), "f@1 own");
+    assert_eq!(u.qc("A", "f", &cf), "");
+    let cf = NsCounterfactual { add: &[(b, spec)], remove: &[(a, spec)], ..Default::default() };
+    assert_eq!(u.qe("B", "f", &cf), NsViewError::Unanswerable(spec));
+    assert_eq!(u.qc("A", "f", &cf), "f@1 own");
 }

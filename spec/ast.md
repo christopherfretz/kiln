@@ -963,7 +963,9 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     members leave the old parent's inline set and join `p`'s. The last
     entry for a namespace wins. This is the only way to move a namespace.
   - `add (ns, d)` makes `d` a member of `ns`: a declaration counts under
-    its own name only, hides `ns`'s closure like any own declaration, and
+    its own name (an unscoped enumeration's enumerators and a
+    namespace-scope anonymous union's members are added and removed as
+    declarations of their own, below), hides `ns`'s closure like any own declaration, and
     is found through `ns`'s inline enclosing namespaces and through
     directives reaching `ns`. The view does not say where an added
     declaration is inserted, so it has no place in the declaration order:
@@ -977,13 +979,28 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     view could remove) always makes its move partial. A friend
     declaration, a block-scope `extern` declaration or a redeclaration in
     an `extern "C"` block elsewhere left behind is a partial move too
-    (refused, though some such moves are well-formed). An added
+    (refused, though some such moves are well-formed). An explicit
+    specialization or partial specialization in `add` is found only
+    through its template: it is skipped when its template is added to the
+    same namespace, and `Unanswerable(specialization)` for a lookup of
+    its name there otherwise. An unscoped enumeration's enumerators and a
+    namespace-scope anonymous union's members (the table's
+    `IndirectField`s; the union's variable and class carry them) are
+    declared in the namespace with what carries them: a lookup that meets
+    one removed without its carrier, or kept while its carrier is
+    removed, is `Unanswerable(member)`; one of a member's name in a
+    namespace its carrier is added to without it, or a member added
+    without its carrier, is `Unanswerable(declaration added)`. Moved
+    along, each is an added declaration like any other (the conflict
+    test below included). An added
     declaration that may conflict with, or redeclare, a declaration of its
     name in its new namespace is `Unanswerable(declaration)` too: an own
     entry there (hidden friends included, a using-declaration's shadows as
-    its set in the view), a namespace the view puts there, or an `add`
-    there from another namespace (an added using-declaration from another
-    namespace always counts). Two declarations of different entities may
+    its set in the view), a namespace the view puts there, or another
+    `add` there, from any namespace (a using-declaration's set may have
+    grown since they stood together; another added using-declaration
+    counts by its set recomputed there, and always when the declaration
+    checked is a using-declaration too). Two declarations of different entities may
     conflict unless both are functions without C language linkage whose
     parameter-type-lists (or `...`) differ, or one is a function and the
     other a function template ([basic.scope.scope]/4); a class and a
@@ -1059,10 +1076,17 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     a refused directive, or finds a namespace;
     recomputations nested past 64 deep. Recomputations are cached per
     query, so diamonds of using-declarations cost one recomputation each.
-  - **Written names are not re-resolved.** The namespace names written
-    in using-directives and using-declarations were resolved in the unit;
-    kiln does not redo that lookup under the view, it checks whether the
-    view may change it, and refuses then. The written name of a
+  - **Written names are not re-resolved in place.** The namespace names
+    written in using-directives and using-declarations were resolved in
+    the unit; kiln does not redo that lookup under the view, it checks
+    whether the view may change it, and refuses then. An added
+    using-directive or using-declaration is written somewhere new: its
+    name is looked up again from there, component by component with only
+    what precedes the new namespace's first declaration (the rule for
+    added using-declarations above), and must name what it named in the
+    unit; otherwise, or when the name is not known or the namespace is a
+    new one, the directive is `Unanswerable(directive)` (an implicit
+    directive writes no name and is kept). The written name of a
     using-declaration is its nested-name-specifier (always known); a
     using-directive's comes from the written-reference table (§18), found
     through the declaration-extent table (§19) entry of the directive's
@@ -1169,7 +1193,17 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   overload answered; a shadow whose declaration is removed reporting
   the one left; a function template moved without its explicit
   specialization or with an explicit instantiation refused, with the
-  specialization answered; a `using enum` flagged
+  specialization answered, moved with it answered, moved alone refused;
+  a using-declaration moved with an overload from its namespace
+  (answered, refused once the named namespace gained a clashing
+  overload); an added using-directive's written name looked up from its
+  new namespace (a nearer namespace of the name, one a directive there
+  makes visible, an alias declared after it: refused; the same
+  namespace, and after `::`: answered; a namespace declared after the
+  destination: refused); an unscoped enumeration and an anonymous union
+  moved without their members (refused at both ends), with them
+  (answered), an enumerator alone and one into a namespace with a
+  function of its name (refused); a `using enum` flagged
   and the flag propagated through another using-declaration; an emptied
   using-declaration (directly and through another) an error; the
   point-of-declaration rule (a later overload, a hidden friend

@@ -181,9 +181,14 @@ pub struct NsCounterfactual<'a> {
     pub rehome_ns: &'a [(DeclId, NsRef)],
     /// `(namespace, declaration)`: the declaration is a member of the
     /// namespace. A declaration is matched by its own name and hides the
-    /// namespace's directive closure like any own declaration; a
-    /// `UsingDirective` adds the directive (a namespace alias as its
-    /// target resolves); a `Using` (or one of its shadows, which stands
+    /// namespace's directive closure like any own declaration (an
+    /// unscoped enumeration's enumerators and an anonymous union's
+    /// members are listed as declarations of their own, moved with it,
+    /// else refused; an explicit or partial specialization is skipped
+    /// when its template is added with it, else refused); a
+    /// `UsingDirective` adds the directive, whose written name must name
+    /// the same namespace from its new place, else refused (a namespace
+    /// alias as its target resolves); a `Using` (or one of its shadows, which stands
     /// for it) brings what its qualified name finds under the view, each
     /// found as [`NsHeld::UsingDecl`]; a `NamespaceAlias` is found by its
     /// name (and [`resolve_ns_path`] follows it). Never subject to
@@ -592,6 +597,9 @@ struct View<'a, 'c> {
     /// Whether the view may change what a using-directive's or
     /// using-declaration's written name denotes, by declaration.
     written_cache: RefCell<Vec<(DeclId, bool)>>,
+    /// Whether an added using-directive nominates the same namespace in
+    /// its new namespace, by `(directive, namespace)`.
+    moved_dir_cache: RefCell<Vec<((DeclId, NsRef), bool)>>,
     /// The written-reference entries of using-directives' namespace names
     /// and namespace aliases' targets, when the table has grown since the
     /// shared index ([`WrittenRefs`](crate::written_refs::WrittenRefs)'s)
@@ -657,6 +665,9 @@ enum Written {
         global: bool,
         /// The namespace aliases among the components.
         aliases: Vec<DeclId>,
+        /// The declarations the components found in the unit
+        /// (namespaces, aliases), innermost first.
+        comps: Vec<DeclId>,
     },
     /// Not recorded (the written-reference table or the
     /// declaration-extent table was off, a module image), or not a
@@ -680,6 +691,7 @@ impl<'a, 'c> View<'a, 'c> {
             unplaced: Cell::new(false),
             seen_max: Cell::new(0),
             written_cache: RefCell::default(),
+            moved_dir_cache: RefCell::default(),
             ref_index: RefCell::default(),
         };
         if cf.is_empty() {
@@ -1041,6 +1053,78 @@ impl<'a, 'c> View<'a, 'c> {
         self.cf.remove.iter().any(|&(_, x)| x == d)
     }
 
+    /// The declarations (first ones) whose move carries table entry `x`
+    /// with it, as its namespace declares both: an unscoped enumeration
+    /// for its enumerator; a namespace-scope anonymous union's variable
+    /// and class for a member reached through it. Empty for others.
+    fn carriers(&self, x: DeclId) -> Vec<DeclId> {
+        let ast = self.ast;
+        let mut out = Vec::new();
+        match ast.decls.get(x).kind() {
+            DeclKind::EnumConstant => {
+                if let Some(c) = ast.decls.get(x).ctx()
+                    && ast.decls.get(c).kind() == DeclKind::Enum
+                    && ast.is_transparent(c)
+                {
+                    out.push(ast.first(c));
+                }
+            }
+            DeclKind::IndirectField => {
+                let mut chain = ast.lists.iter::<DeclId>(ast.indirect_field_chain(x));
+                if let Some(v) = chain.next()
+                    && ast.decls.get(v).kind() == DeclKind::Var
+                {
+                    out.push(ast.first(v));
+                    if let Some(rec) = chain.next().and_then(|fl| ast.decls.get(fl).ctx()) {
+                        out.push(ast.first(rec));
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// True when the view moves table entry `x` and what carries it
+    /// ([`View::carriers`]) apart: one is removed without the other.
+    fn carried_apart(&self, x: DeclId) -> bool {
+        let c = self.carriers(x);
+        !c.is_empty()
+            && self.in_remove(x)
+                != self.cf.remove.iter().any(|&(_, r)| c.contains(&self.ast.first(r)))
+    }
+
+    /// True when added declaration `d` carries a member named `name`
+    /// ([`View::carriers`]: an enumerator, an anonymous union's member)
+    /// that the view does not add to namespace `t` with it, or is such a
+    /// member added without what carries it.
+    fn carried_left(&self, d: DeclId, name: DeclName, t: NsRef) -> bool {
+        let ast = self.ast;
+        let added_to_t =
+            |x: DeclId| self.cf.add.iter().any(|&(at, a)| self.norm(at) == t && a == x);
+        let c = self.carriers(d);
+        if !c.is_empty()
+            && !self.cf.add.iter().any(|&(at, a)| self.norm(at) == t && c.contains(&ast.first(a)))
+        {
+            return true;
+        }
+        let e = ast.first(d);
+        ast.lookup
+            .lookup_local(semantic_namespace(ast, d), name)
+            .iter()
+            .any(|x| self.carriers(x).contains(&e) && !added_to_t(x))
+    }
+
+    /// The template (first declaration) whose explicit specialization or
+    /// partial specialization `d` is, which no lookup finds by name.
+    fn specialized_template(&self, d: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        match ast.spec_info(d) {
+            Some((_, i)) if i.kind == SpecKind::ExplicitSpecialization => Some(i.template),
+            _ => ast.partial_spec_info(d).map(|(_, p)| p.template),
+        }
+    }
+
     /// True when added declaration (or using-declaration) `d`, bringing
     /// `sides` into namespace `t` (`d` itself, or a using-declaration's
     /// set), may conflict with, or redeclare, something `t` declares under
@@ -1048,11 +1132,12 @@ impl<'a, 'c> View<'a, 'c> {
     /// [basic.link]/11): its own table entries (not those through an
     /// inline namespace; hidden friends included; a using-declaration's
     /// shadows as its set in the view), namespaces the view re-homes or
-    /// creates in it, and other `add`s to it. Those from `d`'s own
-    /// namespace already stood beside it there and do not count, nor does
-    /// `d`'s entity. Two declarations conflict unless
-    /// [`View::may_correspond`] rules it out; an added using-declaration
-    /// from elsewhere always counts.
+    /// creates in it, and other `add`s to it (from any namespace: a
+    /// using-declaration's set may have grown since they stood together),
+    /// not `d`'s entity. Two declarations conflict unless
+    /// [`View::may_correspond`] rules it out; another added
+    /// using-declaration counts by its set recomputed there, and always
+    /// when `d` is a using-declaration too.
     fn dest_conflict(&self, t: NsRef, name: DeclName, d: DeclId, sides: &[DeclId]) -> bool {
         let ast = self.ast;
         let t = self.norm(t);
@@ -1108,10 +1193,18 @@ impl<'a, 'c> View<'a, 'c> {
                 .iter()
                 .any(|n| DeclName::ident(n.name) == name && self.norm(n.parent) == t)
             || self.cf.add.iter().any(|&(at, a)| {
-                self.norm(at) == t
-                    && named(a)
-                    && self.member_home(a) != home
-                    && (using_of(a).is_some() || clash(a))
+                if self.norm(at) != t || !named(a) || a == d || using_of(a) == Some(d) {
+                    return false;
+                }
+                match using_of(a) {
+                    // Recomputing it would check it against `d` again.
+                    Some(_) if using_of(d).is_some() => true,
+                    Some(u) => match self.using_outcome(u, name, t) {
+                        UsingOutcome::Exact(found) => found.iter().any(|&f| clash(f)),
+                        _ => true,
+                    },
+                    None => clash(a),
+                }
             })
     }
 
@@ -1176,8 +1269,14 @@ impl<'a, 'c> View<'a, 'c> {
         let usings: RefCell<Vec<DeclId>> = RefCell::default();
         if let NsRef::Real(xd) = x {
             for (d, flags) in ast.lookup.lookup_local(xd, name).iter_with_flags() {
-                if flags.contains(LookupFlags::ADL_ONLY) || (!self.cf.is_empty() && self.removed(d))
-                {
+                if flags.contains(LookupFlags::ADL_ONLY) {
+                    continue;
+                }
+                if !self.cf.is_empty() && self.carried_apart(d) {
+                    self.refuse(NsViewError::Unanswerable(d));
+                    continue;
+                }
+                if !self.cf.is_empty() && self.removed(d) {
                     continue;
                 }
                 let home = NsRef::Real(semantic_namespace(ast, d));
@@ -1269,11 +1368,15 @@ impl<'a, 'c> View<'a, 'c> {
                 continue;
             }
             for (d, flags) in ast.lookup.lookup_local(yd, name).iter_with_flags() {
-                if !flags.contains(LookupFlags::VIA_INLINE)
-                    && !flags.contains(LookupFlags::ADL_ONLY)
-                    && !self.removed(d)
-                    && self.visible(d, limit)
+                if flags.contains(LookupFlags::VIA_INLINE) || flags.contains(LookupFlags::ADL_ONLY)
                 {
+                    continue;
+                }
+                if self.carried_apart(d) {
+                    self.refuse(NsViewError::Unanswerable(d));
+                    continue;
+                }
+                if !self.removed(d) && self.visible(d, limit) {
                     let d = self.present(d);
                     self.entry(d, NsHeld::Inline { via: y }, y, name, usings, accept, f);
                 }
@@ -1326,8 +1429,22 @@ impl<'a, 'c> View<'a, 'c> {
                 DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => ast.shadow_using(d),
                 _ => None,
             };
+            let spec_of = self.specialized_template(d);
             match (kind, using) {
                 (DeclKind::UsingDirective, _) => {}
+                // Found only through its template: answered when the
+                // template moves with it (its declarations to `t`).
+                (_, None) if let Some(tp) = spec_of => {
+                    if ast.decls.get(d).name() == name
+                        && !self
+                            .cf
+                            .add
+                            .iter()
+                            .any(|&(at, a)| self.norm(at) == t && ast.first(a) == tp)
+                    {
+                        self.refuse(NsViewError::Unanswerable(d));
+                    }
+                }
                 (_, Some(u)) => {
                     let named = ast.decls.get(u).name() == name
                         || ast.using_shadows(u).any(|s| ast.decls.get(s).name() == name);
@@ -1337,6 +1454,9 @@ impl<'a, 'c> View<'a, 'c> {
                         usings.borrow_mut().push(u);
                         self.using_set(u, name, t, accept, f);
                     }
+                }
+                _ if self.carried_left(d, name, t) => {
+                    self.refuse(NsViewError::Unanswerable(d));
                 }
                 _ if ast.decls.get(d).name() != name => {}
                 _ if limit.is_some()
@@ -1533,8 +1653,19 @@ impl<'a, 'c> View<'a, 'c> {
 
     /// True when the qualifier of using-declaration `using`, written
     /// anywhere in namespace `dest` (a first declaration), names what it
-    /// named in the unit: every component, looked up with only the
-    /// declarations and using-directives that precede `dest`, finds
+    /// named in the unit ([`View::written_same_from`]).
+    fn qualifier_same_from(&self, using: DeclId, dest: DeclId) -> bool {
+        match self.using_written(using) {
+            Written::Known { global, comps, .. } => self.written_same_from(&comps, global, dest),
+            Written::Unknown => false,
+        }
+    }
+
+    /// True when the name written as components `comps` (innermost
+    /// first; what each found in the unit), after `::` when `global`,
+    /// written anywhere in namespace `dest` (a first declaration), names
+    /// what it named in the unit: every component, looked up with only
+    /// the declarations and using-directives that precede `dest`, finds
     /// exactly the namespace (or alias) it found in the unit. The first
     /// component, unless after `::`, is an unqualified name: no namespace
     /// from `dest` out to the translation unit (excluded), nor any
@@ -1545,33 +1676,9 @@ impl<'a, 'c> View<'a, 'c> {
     /// the namespace the one before it names ([namespace.qual]). Those
     /// lookups run on the unit, unplaced: every declaration and
     /// using-directive they read must precede `dest`.
-    fn qualifier_same_from(&self, using: DeclId, dest: DeclId) -> bool {
+    fn written_same_from(&self, comps: &[DeclId], global: bool, dest: DeclId) -> bool {
         let ast = self.ast;
-        let Some(mut nns) = ast.using_qualifier(using) else { return false };
-        // The components, innermost first.
-        let mut comps: Vec<DeclId> = Vec::new();
-        let mut global = None;
-        for _ in 0..CHAIN_BOUND {
-            let (prefix, component) = match ast.types.nns_view(nns) {
-                Nns::Global => {
-                    global = Some(true);
-                    break;
-                }
-                Nns::Namespace { prefix, ns } => (prefix, ns),
-                Nns::NamespaceAlias { prefix, alias, .. } => (prefix, alias),
-                _ => return false,
-            };
-            comps.push(component);
-            if let Some(outer) = prefix {
-                nns = outer;
-            } else {
-                global = Some(false);
-                break;
-            }
-        }
-        let Some(global) = global else { return false };
-        comps.reverse();
-        let Some(&first_comp) = comps.first() else { return global };
+        let Some(&first_comp) = comps.last() else { return global };
         if !global {
             let n0 = ast.decls.get(first_comp).name();
             let mut scope = dest;
@@ -1588,7 +1695,7 @@ impl<'a, 'c> View<'a, 'c> {
         let Ok(plain) = View::new(ast, &NsCounterfactual::NONE) else { return false };
         plain.unplaced.set(true);
         let mut scope = NsRef::Real(ast.tu);
-        for &c in &comps {
+        for &c in comps.iter().rev() {
             let name = ast.decls.get(c).name();
             let r = plain.lookup(scope, name, &|i| plain.nested_name_kind(i), None);
             let [fd] = r.found.as_slice() else { return false };
@@ -1605,6 +1712,33 @@ impl<'a, 'c> View<'a, 'c> {
             scope = NsRef::Real(self.ns_primary(c));
         }
         plain.fail.take().is_none() && plain.seen_max.get() < dest.index()
+    }
+
+    /// True when using-directive `d`, added to namespace `t`, nominates
+    /// there what it nominated in the unit (cached): an implicit one (an
+    /// unnamed namespace's) writes no name; otherwise `t` is real and not
+    /// inside a re-homed namespace and the name as written names the same
+    /// namespace from anywhere in `t` ([`View::written_same_from`]). A
+    /// name not recorded is not.
+    fn added_directive_same(&self, d: DeclId, t: NsRef) -> bool {
+        if let Some(&(_, b)) = self.moved_dir_cache.borrow().iter().find(|(k, _)| *k == (d, t)) {
+            return b;
+        }
+        let ast = self.ast;
+        let b = if ast.decls.get(d).flags().contains(DeclFlags::IMPLICIT) {
+            true
+        } else {
+            match (t, self.directive_written(d)) {
+                (NsRef::Real(td), Written::Known { global, comps, .. }) => {
+                    let first_t = ast.first(td);
+                    self.rehomed_around(first_t).is_empty()
+                        && self.written_same_from(&comps, global, first_t)
+                }
+                _ => false,
+            }
+        };
+        self.moved_dir_cache.borrow_mut().push(((d, t), b));
+        b
     }
 
     /// True when namespace `s` (when `own`) or a namespace its
@@ -1672,7 +1806,7 @@ impl<'a, 'c> View<'a, 'c> {
     fn path_unsafe(&self, w: &Written, at: DeclId, depth: usize) -> bool {
         match w {
             Written::Unknown => self.touches_nested_names(),
-            Written::Known { names, global, aliases } => {
+            Written::Known { names, global, aliases, .. } => {
                 self.touches_names(names, *global, at)
                     || (!aliases.is_empty() && depth >= ALIAS_DEPTH_BOUND)
                     || aliases
@@ -1812,23 +1946,26 @@ impl<'a, 'c> View<'a, 'c> {
         let Some(mut q) = ast.using_qualifier(u) else { return Written::Unknown };
         let mut names = Vec::new();
         let mut aliases = Vec::new();
+        let mut comps = Vec::new();
         for _ in 0..CHAIN_BOUND {
             let prefix = match ast.types.nns_view(q) {
-                Nns::Global => return Written::Known { names, global: true, aliases },
+                Nns::Global => return Written::Known { names, global: true, aliases, comps },
                 Nns::Namespace { prefix, ns } => {
                     names.push(ast.decls.get(ns).name());
+                    comps.push(ns);
                     prefix
                 }
                 Nns::NamespaceAlias { prefix, alias, .. } => {
                     names.push(ast.decls.get(alias).name());
                     aliases.push(alias);
+                    comps.push(alias);
                     prefix
                 }
                 _ => return Written::Unknown,
             };
             match prefix {
                 Some(p) => q = p,
-                None => return Written::Known { names, global: false, aliases },
+                None => return Written::Known { names, global: false, aliases, comps },
             }
         }
         Written::Unknown
@@ -1841,7 +1978,12 @@ impl<'a, 'c> View<'a, 'c> {
     fn directive_written(&self, d: DeclId) -> Written {
         let ast = self.ast;
         if ast.decls.get(d).flags().contains(DeclFlags::IMPLICIT) {
-            return Written::Known { names: Vec::new(), global: true, aliases: Vec::new() };
+            return Written::Known {
+                names: Vec::new(),
+                global: true,
+                aliases: Vec::new(),
+                comps: Vec::new(),
+            };
         }
         let Some(ext) = ast.decl_extent(d) else { return Written::Unknown };
         let (lo, hi) = (ext.name.lo.to_raw(), ext.name.hi.to_raw());
@@ -1882,6 +2024,7 @@ impl<'a, 'c> View<'a, 'c> {
         let refs = &ast.written_refs;
         let mut names = Vec::new();
         let mut aliases = Vec::new();
+        let mut comps = Vec::new();
         for _ in 0..CHAIN_BOUND {
             let r = refs.get(id);
             let Some(t) = r.found.or(r.entity) else { return Written::Unknown };
@@ -1891,9 +2034,10 @@ impl<'a, 'c> View<'a, 'c> {
                 _ => return Written::Unknown,
             }
             names.push(ast.decls.get(t).name());
+            comps.push(t);
             match r.qualifier.link() {
-                QualLink::None => return Written::Known { names, global: false, aliases },
-                QualLink::Global => return Written::Known { names, global: true, aliases },
+                QualLink::None => return Written::Known { names, global: false, aliases, comps },
+                QualLink::Global => return Written::Known { names, global: true, aliases, comps },
                 QualLink::Specifier => return Written::Unknown,
                 QualLink::Entry(p) => id = p,
             }
@@ -1973,6 +2117,10 @@ impl<'a, 'c> View<'a, 'c> {
                 if limit.is_some() || self.unplaced.get() {
                     // Where it goes relative to the using-declaration
                     // being recomputed is not given.
+                    self.refuse(NsViewError::Unanswerable(d));
+                } else if !self.added_directive_same(d, self.norm(t)) {
+                    // Its written name, looked up from its new place,
+                    // may name another namespace (or none).
                     self.refuse(NsViewError::Unanswerable(d));
                 } else {
                     decls.push(d);
