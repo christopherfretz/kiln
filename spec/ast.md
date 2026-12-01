@@ -6515,7 +6515,24 @@ section (as its other words do); a row's is left out (as the row is).
 The importer maps the found sets and records once each.
 `IMAGE_VERSION` 117.
 
-**Cost.** MEASUREMENTS_WP3849
+**Cost.** Measured on `<bits/stdc++.h>` (`-std=c++26 -fsyntax-only`,
+debug builds, against the base commit). With the table off nothing is
+recorded (`set_search` and `set_spec_search` return at once and every
+recording site runs only when the table records): the
+`-fkiln-memory-report` output is byte-identical (total live heap
+43,754,412 bytes). User CPU time was within the noise of a loaded host
+(5 interleaved rounds: base off median 20.95 s, range 17.1-28.3 s; off
+median 24.84 s, range 15.7-30.5 s; on, base 30.94 s, after 30.57 s).
+With the table on, 15,685 rows get a record (14,378 entries, 12,627 of
+them dependent with their definition-context names, and 1,307
+per-specialization rows; 4,972 dependent entries of member-only
+operators get none) and the table's live bytes grow by 229,612
+(14,326,480 to 14,556,092, +1.6%; total live heap 58,080,892 to
+58,310,504, +0.40%): the interned records (12 bytes), the rows (8
+bytes each) and the argument-dependent found sets. The only lookups
+added are argument-dependent lookups of a rewrite target's name
+(`operator==` for `!=`, `operator<=>` for relational operators) when
+the table records; the selected name's runs once, as before.
 
 ### 18.14 Substitution keys (WP-3540)
 
