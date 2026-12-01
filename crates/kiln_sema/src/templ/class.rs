@@ -577,6 +577,12 @@ impl Sema<'_, '_> {
         let at = self.templ.alias_using_loc.get(&pattern).copied().unwrap_or(loc);
         let checks = self.access_checks;
         let trapped = self.sfinae_errors();
+        // Dependent arguments (`AT<T>` in a template definition): the
+        // aliased type is still a pattern, so a lambda in it gets a
+        // dependent closure type (clang `ComputeLambdaDependency`'s
+        // LDK_AlwaysDependent; `TemplState::dependent_subst_frame`,
+        // WP-3860).
+        let saved_dep = self.enter_dependent_subst_frame(dependent);
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = access_ctx;
             let mut sub = Substituter::new(s, &args);
@@ -584,6 +590,7 @@ impl Sema<'_, '_> {
             sub.map_contexts(&pairs);
             sub.ty(u, at)
         });
+        self.templ.dependent_subst_frame = saved_dep;
         self.pop_inst_frame();
         let Ok(u) = r else {
             self.enable_if_alias_failure(tmpl, written.first().copied());

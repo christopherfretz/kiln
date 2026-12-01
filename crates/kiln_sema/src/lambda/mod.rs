@@ -303,7 +303,7 @@ impl Sema<'_, '_> {
     /// ([expr.prim.lambda.closure]/1-2), and starts its definition.
     pub fn act_on_lambda_start(&mut self, intro: &LambdaIntroducer) -> LambdaId {
         self.check_non_local_capture_default(intro);
-        self.act_on_lambda_start_in(intro, false)
+        self.act_on_lambda_start_in(intro, false, false)
     }
 
     /// [expr.prim.lambda.capture]/3: a *capture-default* only in a
@@ -326,17 +326,28 @@ impl Sema<'_, '_> {
 
     /// [`Sema::act_on_lambda_start`]; `never_dependent` for a lambda
     /// substituted where its closure type is not dependent
-    /// ([`Sema::substituted_lambda_never_dependent`]).
+    /// ([`Sema::substituted_lambda_never_dependent`]), `always_dependent`
+    /// for one substituted where it is
+    /// ([`Sema::substituted_lambda_always_dependent`]).
     pub(crate) fn act_on_lambda_start_in(
         &mut self,
         intro: &LambdaIntroducer,
         never_dependent: bool,
+        always_dependent: bool,
     ) -> LambdaId {
         // A never-dependent closure type is not a declaration in a
         // dependent context, nor are its members (clang: its
-        // `DeclContext` is not dependent).
-        let saved_dependent_depth =
-            never_dependent.then(|| std::mem::take(&mut self.ast.templates.dependent_depth));
+        // `DeclContext` is not dependent). An always-dependent one is,
+        // with its members, as in a template definition (WP-3860).
+        let saved_dependent_depth = if never_dependent {
+            Some(std::mem::take(&mut self.ast.templates.dependent_depth))
+        } else if always_dependent {
+            let d = self.ast.templates.dependent_depth;
+            self.ast.templates.dependent_depth = d + 1;
+            Some(d)
+        } else {
+            None
+        };
         let h = DeclHead::new(self.ctx, DeclName::EMPTY, intro.lbracket).flags(DeclFlags::IMPLICIT);
         let closure = self.builder().closure_record(h, never_dependent);
         let _ = self.builder().begin_record_definition(closure);
@@ -391,6 +402,28 @@ impl Sema<'_, '_> {
         id
     }
 
+    /// Whether a lambda-expression substituted here gets a dependent
+    /// closure type whatever its context: directly under an alias
+    /// template frame that substitutes dependent arguments or names its
+    /// template through a dependent name (`TemplState::dependent_subst_frame`;
+    /// clang `TemplateInstantiator::ComputeLambdaDependency`'s
+    /// `LDK_AlwaysDependent`; WP-3860). `AT<T>` in a template definition
+    /// is still a pattern ([temp.dep.type]/9, [expr.prim.lambda.closure]/2):
+    /// the lambda's call is value-dependent there ([temp.dep.constexpr]/2)
+    /// and is evaluated once the arguments are known.
+    pub(crate) fn substituted_lambda_always_dependent(&self) -> bool {
+        self.templ.dependent_subst_frame == Some(self.inst.stack.len())
+    }
+
+    /// Marks the innermost instantiation frame (an alias template's) as
+    /// substituting dependent arguments when `dependent` ([`Sema::substituted_lambda_always_dependent`]);
+    /// returns the previous mark, which the caller restores before it
+    /// pops the frame.
+    pub(crate) fn enter_dependent_subst_frame(&mut self, dependent: bool) -> Option<usize> {
+        let mark = dependent.then_some(self.inst.stack.len());
+        std::mem::replace(&mut self.templ.dependent_subst_frame, mark)
+    }
+
     /// Whether a lambda-expression substituted here gets a closure type
     /// that is never dependent (clang `TransformLambdaExpr`'s
     /// `LDK_NeverDependent`; spec/sema-lambda.md §9): in an unevaluated
@@ -401,11 +434,15 @@ impl Sema<'_, '_> {
     /// that closure type is not dependent although `U` is open, and
     /// `decltype` of it is the closure type ([temp.dep.expr]/3,
     /// [expr.prim.lambda.closure]/2). Clang 22 also excludes a context
-    /// in a generic lambda's closure.
+    /// in a generic lambda's closure. A lambda that is always dependent
+    /// ([`Sema::substituted_lambda_always_dependent`]) is not one.
     pub(crate) fn substituted_lambda_never_dependent(&self) -> bool {
         if self.unevaluated == 0
             && (self.templ.member_head_default || !self.in_constant_evaluated())
         {
+            return false;
+        }
+        if self.substituted_lambda_always_dependent() {
             return false;
         }
         // A requires-expression's body does not count.

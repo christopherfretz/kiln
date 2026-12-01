@@ -1039,6 +1039,37 @@ clang 19 and 22 mangle them
 (tests/conformance/temp.arg.nontype/lambda-default-argument-member.cpp,
 lambda-default-argument-siblings.cpp; WP-1497).
 
+**Always-dependent closures (WP-3860).** A lambda substituted directly
+under an alias template frame (`Sema::alias_template_type`) whose
+innermost arguments are dependent or instantiation-dependent, or whose
+template name is dependent, gets a dependent closure type, whatever its
+evaluation context (`Sema::substituted_lambda_always_dependent`, which
+also makes it not never-dependent): `act_on_lambda_start_in` raises
+`templates.dependent_depth` by one for the lambda (restored at its end,
+as the never-dependent case's), so `closure_record` makes the type
+dependent and its call is type- and value-dependent
+([temp.dep.type]/9, [temp.dep.constexpr]/2, [expr.prim.lambda.closure]/2).
+`AT<T>` in a template definition is still a pattern; the template
+argument is kept as an expression and the lambda is substituted again,
+and evaluated, at the instantiation. The frame is
+`TemplState::dependent_subst_frame` (the stack depth of that frame, so
+a frame pushed inside it, such as a nested class instantiation, does not
+see it). This is clang 19 and 22's
+`TemplateInstantiator::ComputeLambdaDependency` (`LDK_AlwaysDependent`
+in a `TypeAliasTemplateInstantiation` with a dependent innermost
+argument; GCC's g++.dg/cpp2a/lambda-targ10.C). As in clang, each such
+use is a new closure type, so an out-of-line redeclaration spelling a
+lambda-bearing alias with dependent arguments does not match its
+declaration. A lambda in a default template argument keeps the
+never-dependent rule above (clang 19 and 22; GCC defers it, PR
+c++/101181, g++.dg/cpp2a/lambda-uneval16.C, which kiln rejects as clang
+does): `D<T>` written in a template definition must keep naming one type
+for redeclarations to match
+(tests/conformance/temp.dep.constexpr/lambda-in-alias-template-dependent-args.cpp,
+lambda-in-alias-template-dependent-args-neg.cpp,
+lambda-default-template-arg-redeclaration.cpp,
+never-dependent-lambda-default-arg.cpp).
+
 ## 10. Tests
 
 - `tests/conformance/expr.prim.lambda/`: 79 tests (xfails are marked

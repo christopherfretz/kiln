@@ -8,6 +8,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3860)
+
+- A lambda-expression in an alias template's template argument, used
+  with dependent arguments (`AT<T>` in a template definition), gets a
+  dependent closure type, as in clang 19 and 22: its call is
+  value-dependent and is evaluated when the template is instantiated
+  ([temp.dep.type]/9, [temp.dep.constexpr]/2). kiln rejected
+  `using AT = A<[]{ return sizeof(T) != sizeof(T*); }(), T>;` used as
+  `AT<T>` in a function template ("non-type template argument is not a
+  constant expression"; GCC's lambda-targ10, accepted by clang 19 and 22
+  and GCC), a regression of WP-3845. As in clang 19 and 22, an
+  out-of-line redeclaration that spells such an alias with dependent
+  arguments (`template<class T> using A = D<T, []{ return 1; }()>;` and
+  `template<class T> A<T> H<T>::get()` declared in `H` as `A<T> get();`)
+  no longer matches its declaration, since each use is a new closure
+  type; GCC and kiln before this change accepted it. A lambda in a
+  default template argument is unchanged (clang parity: GCC's
+  lambda-uneval16 is still rejected, as by clang 19 and 22).
+
 ## [1.4.0] - 2026-11-30
 
 A feature release with the work made since 1.3.0. Most of it is an
