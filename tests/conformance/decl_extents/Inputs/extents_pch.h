@@ -8,3 +8,4 @@ template <class T> struct Box {
 };
 } // namespace pch_ns
 extern "C" int pch_c(int);
+inline namespace pch_v1 { int pv; }

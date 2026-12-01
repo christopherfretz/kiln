@@ -1030,7 +1030,7 @@ All of these are built by sema actions, which compute dependence as in
   instantiation ("no function template matches" with the deduction
   notes in one where nothing does). The map is carried by the PCH
   snapshot and by the C++20 module declaration image (its own section,
-  `IMAGE_VERSION` 117; spec/modules.md §11.11). The instantiation's
+  `IMAGE_VERSION` 118; spec/modules.md §11.11). The instantiation's
   match runs while the parser may hold the `template<>` of an enclosing
   out-of-line declaration, so it leaves `TemplState::explicit_spec` to
   that declaration. Out of class ([temp.expl.spec]/17), `template<>

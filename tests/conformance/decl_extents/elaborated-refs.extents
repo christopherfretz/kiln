@@ -1,4 +1,4 @@
-Namespace 'n'  full=15:1-19:2 } name=15:11-15:12 'n' body=15:13-19:2
+Namespace 'n'  full=15:1-19:2 } name=15:11-15:12 'n' body=15:13-19:2 ns=15:1
 CXXRecord 'n::S'  full=16:1-16:13 ; own=16:1-16:12 name=16:8-16:9 'S' body=16:10-16:12
 Enum 'n::E'  full=17:1-17:15 ; own=17:1-17:14 name=17:6-17:7 'E' body=17:8-17:14
 EnumConstant 'n::e0'  full=17:10-17:12 - name=17:10-17:12 'e0'
