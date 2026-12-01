@@ -17,7 +17,7 @@
 18:68-18:69  expr  'd' -> d@18:51 in=fb@18:24
 19:13-19:14  nns  'n' -> n@12:11 in=w2@19:5
 19:16-19:17  type  'S' -> n::S@12:22 q=19:13 in=w2@19:5
-19:10-19:12  expr  'fb' -> fb<n::S>@18:24 found=fb@18:24 in=w2@19:5 adl-ns=
+19:10-19:12  expr  'fb' -> fb<n::S>@18:24 found=fb@18:24 in=w2@19:5 adl-ns= routes=ord(::->fb@18:24)
 20:79-20:80  nns  'T' -> T@20:48 in=TT::I@20:101
 20:91-20:92  template  'Z' -> (dependent) q=20:79 in=TT::I@20:101
 20:91-20:92  template  'Z' -> n::S::Z@12:50 spec=TT<int>::I@20:101

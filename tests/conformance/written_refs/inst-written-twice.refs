@@ -15,7 +15,7 @@
 23:99-23:100  member  'v' -> (dependent) in=h1@23:24
 23:99-23:100  member  'v' -> n::S::X::v@19:48 spec=h1<n::S>@23:24
 23:95-23:96  operator  '+' -> (dependent) in=h1@23:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-23:95-23:96  operator  '+' -> (builtin) spec=h1<n::S>@23:24 how=builtin
+23:95-23:96  operator  '+' -> (builtin) spec=h1<n::S>@23:24 how=builtin routes=none
 24:27-24:28  type  'T' -> T@24:17 in=(anonymous)@24:28
 24:49-24:50  nns  'T' -> T@24:17 in=a@24:36
 24:52-24:53  type  'X' -> (dependent) q=24:49 in=a@24:36
@@ -38,7 +38,7 @@
 25:65-25:66  type  'X' -> (dependent) q=25:62 in=h3@25:24
 25:65-25:66  type  'X' -> n::S::X@19:40 spec=h3<n::S>@25:24
 25:51-25:52  operator  '=' -> (dependent) in=h3@25:24 search=operator=:per-instantiation(member)
-25:51-25:52  operator  '=' -> n::S::X::operator=@19:40 spec=h3<n::S>@25:24 how=member search=operator=:member
+25:51-25:52  operator  '=' -> n::S::X::operator=@19:40 spec=h3<n::S>@25:24 how=member routes=none search=operator=:member
 25:77-25:78  expr  'a' -> a@25:46 in=h3@25:24
 25:79-25:80  member  'v' -> (dependent) in=h3@25:24
 25:79-25:80  member  'v' -> n::S::X::v@19:48 spec=h3<n::S>@25:24
@@ -54,7 +54,7 @@
 26:79-26:80  member  'v' -> (dependent) in=h4@26:24
 26:79-26:80  member  'v' -> n::S::X::v@19:48 spec=h4<n::S>@26:24
 26:59-26:60  operator  '+' -> (dependent) in=h4@26:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-26:59-26:60  operator  '+' -> (builtin) spec=h4<n::S>@26:24 how=builtin
+26:59-26:60  operator  '+' -> (builtin) spec=h4<n::S>@26:24 how=builtin routes=none
 27:27-27:28  type  'T' -> T@27:17 in=(anonymous)@27:28
 27:41-27:42  nns  'T' -> T@27:17 in=a@27:46
 27:44-27:45  type  'X' -> (dependent) q=27:41 in=a@27:46
@@ -77,7 +77,7 @@
 28:75-28:76  member  'v' -> (dependent) in=g3@28:24
 28:75-28:76  member  'v' -> n::S::X::v@19:48 spec=g3<n::S>@28:24
 28:57-28:58  operator  '+' -> (dependent) in=g3@28:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-28:57-28:58  operator  '+' -> (builtin) spec=g3<n::S>@28:24 how=builtin
+28:57-28:58  operator  '+' -> (builtin) spec=g3<n::S>@28:24 how=builtin routes=none
 29:27-29:28  type  'T' -> T@29:17 in=(anonymous)@29:28
 29:39-29:40  nns  'T' -> T@29:17 in=(anonymous)@29:44
 29:42-29:43  type  'X' -> (dependent) q=29:39 in=(anonymous)@29:44
@@ -102,7 +102,7 @@
 31:71-31:72  member  'v' -> (dependent) in=v@31:64
 31:71-31:72  member  'v' -> n::S::X::v@19:48 spec=f3<n::S>@31:24
 31:69-31:71  operator  '->' -> (dependent) in=v@31:64 search=operator->:per-instantiation(member)
-31:69-31:71  operator  '->' -> (builtin) spec=f3<n::S>@31:24 how=builtin
+31:69-31:71  operator  '->' -> (builtin) spec=f3<n::S>@31:24 how=builtin routes=none
 31:81-31:82  expr  'p' -> p@31:37 in=f3@31:24
 31:74-31:80  operator  'delete' -> (dependent) in=f3@31:24
 31:74-31:80  operator  'delete' -> operator delete@? spec=f3<n::S>@31:24 how=qualified
@@ -174,7 +174,7 @@
 42:108-42:113  expr  'value' -> (dependent) q=42:78 in=q1@42:25
 42:108-42:113  expr  'value' -> P<int, long>::value@21:62 spec=q1<int>@42:25
 42:75-42:77  operator  '&&' -> (dependent) in=q1@42:25 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
-42:75-42:77  operator  '&&' -> (builtin) spec=q1<int>@42:25 how=builtin
+42:75-42:77  operator  '&&' -> (builtin) spec=q1<int>@42:25 how=builtin routes=none
 43:29-43:30  nns  'T' -> T@43:17 in=r1@43:34
 43:32-43:33  type  'X' -> (dependent) q=43:29 in=r1@43:34
 43:32-43:33  type  'X' -> n::S::X@19:40 spec=r1<n::S>@43:34
@@ -250,60 +250,60 @@
 54:88-54:89  type  'X' -> Base::X@18:22 spec=fv<n::S, m::T>@54:28 naming=m::T@20:22
 54:88-54:89  type  'X' -> n::S::X@19:40 spec=fv<n::S, m::T>@54:28
 54:54-54:55  template  'V' -> V@51:30 in=fv@54:28
-55:9-55:11  expr  'h1' -> h1<n::S>@23:24 found=h1@23:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:9-55:11  expr  'h1' -> h1<n::S>@23:24 found=h1@23:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->h1@23:24),adl-ns(::->h1@23:24)
 55:12-55:13  nns  'n' -> n@19:11 in=a@55:5
 55:15-55:16  type  'S' -> n::S@19:22 q=55:12 in=a@55:5
-55:22-55:24  expr  'h2' -> h2<n::S>@24:24 found=h2@24:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:22-55:24  expr  'h2' -> h2<n::S>@24:24 found=h2@24:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->h2@24:24),adl-ns(::->h2@24:24)
 55:25-55:26  nns  'n' -> n@19:11 in=a@55:5
 55:28-55:29  type  'S' -> n::S@19:22 q=55:25 in=a@55:5
-55:35-55:37  expr  'h3' -> h3<n::S>@25:24 found=h3@25:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:35-55:37  expr  'h3' -> h3<n::S>@25:24 found=h3@25:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->h3@25:24),adl-ns(::->h3@25:24)
 55:38-55:39  nns  'n' -> n@19:11 in=a@55:5
 55:41-55:42  type  'S' -> n::S@19:22 q=55:38 in=a@55:5
-55:48-55:50  expr  'h4' -> h4<n::S>@26:24 found=h4@26:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:48-55:50  expr  'h4' -> h4<n::S>@26:24 found=h4@26:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->h4@26:24),adl-ns(::->h4@26:24)
 55:51-55:52  nns  'n' -> n@19:11 in=a@55:5
 55:54-55:55  type  'S' -> n::S@19:22 q=55:51 in=a@55:5
-55:61-55:63  expr  'g2' -> g2<n::S>@27:24 found=g2@27:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:61-55:63  expr  'g2' -> g2<n::S>@27:24 found=g2@27:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->g2@27:24),adl-ns(::->g2@27:24)
 55:64-55:65  nns  'n' -> n@19:11 in=a@55:5
 55:67-55:68  type  'S' -> n::S@19:22 q=55:64 in=a@55:5
-55:74-55:76  expr  'g3' -> g3<n::S>@28:24 found=g3@28:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:74-55:76  expr  'g3' -> g3<n::S>@28:24 found=g3@28:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->g3@28:24),adl-ns(::->g3@28:24)
 55:77-55:78  nns  'n' -> n@19:11 in=a@55:5
 55:80-55:81  type  'S' -> n::S@19:22 q=55:77 in=a@55:5
-55:87-55:89  expr  'g4' -> g4<n::S>@29:24 found=g4@29:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:87-55:89  expr  'g4' -> g4<n::S>@29:24 found=g4@29:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->g4@29:24),adl-ns(::->g4@29:24)
 55:90-55:91  nns  'n' -> n@19:11 in=a@55:5
 55:93-55:94  type  'S' -> n::S@19:22 q=55:90 in=a@55:5
-56:9-56:11  expr  'g5' -> g5<n::S>@30:24 found=g5@30:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+56:9-56:11  expr  'g5' -> g5<n::S>@30:24 found=g5@30:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->g5@30:24),adl-ns(::->g5@30:24)
 56:12-56:13  nns  'n' -> n@19:11 in=a@55:5
 56:15-56:16  type  'S' -> n::S@19:22 q=56:12 in=a@55:5
-56:22-56:24  expr  'f3' -> f3<n::S>@31:24 found=f3@31:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+56:22-56:24  expr  'f3' -> f3<n::S>@31:24 found=f3@31:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->f3@31:24),adl-ns(::->f3@31:24)
 56:25-56:26  nns  'n' -> n@19:11 in=a@55:5
 56:28-56:29  type  'S' -> n::S@19:22 q=56:25 in=a@55:5
-56:35-56:37  expr  'f4' -> f4<n::S>@32:24 found=f4@32:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+56:35-56:37  expr  'f4' -> f4<n::S>@32:24 found=f4@32:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->f4@32:24),adl-ns(::->f4@32:24)
 56:38-56:39  nns  'n' -> n@19:11 in=a@55:5
 56:41-56:42  type  'S' -> n::S@19:22 q=56:38 in=a@55:5
-56:48-56:50  expr  'f5' -> f5<n::S>@33:24 found=f5@33:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+56:48-56:50  expr  'f5' -> f5<n::S>@33:24 found=f5@33:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->f5@33:24),adl-ns(::->f5@33:24)
 56:51-56:52  nns  'n' -> n@19:11 in=a@55:5
 56:54-56:55  type  'S' -> n::S@19:22 q=56:51 in=a@55:5
-56:61-56:63  expr  'fd' -> fd<m::T>@34:24 found=fd@34:24 in=a@55:5 how=both adl-ns=m@20:11,:: adl-cls=m::T@20:22,Base@18:8
+56:61-56:63  expr  'fd' -> fd<m::T>@34:24 found=fd@34:24 in=a@55:5 how=both adl-ns=m@20:11,:: adl-cls=m::T@20:22,Base@18:8 adl-bring=m@20:11<-m::T@20:22;::<-Base@18:8 routes=ord(::->fd@34:24),adl-ns(::->fd@34:24)
 56:64-56:65  nns  'm' -> m@20:11 in=a@55:5
 56:67-56:68  type  'T' -> m::T@20:22 q=56:64 in=a@55:5
-56:74-56:76  expr  'g6' -> g6<n::S>@35:24 found=g6@35:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+56:74-56:76  expr  'g6' -> g6<n::S>@35:24 found=g6@35:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->g6@35:24),adl-ns(::->g6@35:24)
 56:77-56:78  nns  'n' -> n@19:11 in=a@55:5
 56:80-56:81  type  'S' -> n::S@19:22 q=56:77 in=a@55:5
-56:87-56:89  expr  'g9' -> g9<m::T>@39:24 found=g9@39:24 in=a@55:5 how=both adl-ns=m@20:11,:: adl-cls=m::T@20:22,Base@18:8
+56:87-56:89  expr  'g9' -> g9<m::T>@39:24 found=g9@39:24 in=a@55:5 how=both adl-ns=m@20:11,:: adl-cls=m::T@20:22,Base@18:8 adl-bring=m@20:11<-m::T@20:22;::<-Base@18:8 routes=ord(::->g9@39:24),adl-ns(::->g9@39:24)
 56:90-56:91  nns  'm' -> m@20:11 in=a@55:5
 56:93-56:94  type  'T' -> m::T@20:22 q=56:90 in=a@55:5
-57:9-57:11  expr  'q1' -> q1<int>@42:25 found=q1@42:25 in=a@55:5 adl-ns=
-57:17-57:19  expr  'r1' -> r1<n::S>@43:34 found=r1@43:34 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+57:9-57:11  expr  'q1' -> q1<int>@42:25 found=q1@42:25 in=a@55:5 adl-ns= routes=ord(::->q1@42:25)
+57:17-57:19  expr  'r1' -> r1<n::S>@43:34 found=r1@43:34 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->r1@43:34),adl-ns(::->r1@43:34)
 57:20-57:21  nns  'n' -> n@19:11 in=a@55:5
 57:23-57:24  type  'S' -> n::S@19:22 q=57:20 in=a@55:5
 57:32-57:33  member  'v' -> n::S::X::v@19:48 in=a@55:5
 57:39-57:40  nns  'n' -> n@19:11 in=a@55:5
 57:42-57:43  type  'S' -> n::S@19:22 q=57:39 in=a@55:5
 57:36-57:38  expr  'vv' -> vv@46:24 found=vv@46:24 in=a@55:5
-57:47-57:49  expr  'hc' -> hc<n::S>@50:39 found=hc@50:39 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+57:47-57:49  expr  'hc' -> hc<n::S>@50:39 found=hc@50:39 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8 routes=ord(::->hc@50:39),adl-ns(::->hc@50:39)
 57:50-57:51  nns  'n' -> n@19:11 in=a@55:5
 57:53-57:54  type  'S' -> n::S@19:22 q=57:50 in=a@55:5
-57:60-57:62  expr  'fv' -> fv<S, T>@54:28 found=fv@54:28 in=a@55:5 how=both adl-ns=n@19:11,::,m@20:11 adl-cls=n::S@19:22,Base@18:8,m::T@20:22
+57:60-57:62  expr  'fv' -> fv<S, T>@54:28 found=fv@54:28 in=a@55:5 how=both adl-ns=n@19:11,::,m@20:11 adl-cls=n::S@19:22,Base@18:8,m::T@20:22 adl-bring=n@19:11<-n::S@19:22;::<-Base@18:8;m@20:11<-m::T@20:22 routes=ord(::->fv@54:28),adl-ns(::->fv@54:28)
 57:63-57:64  nns  'n' -> n@19:11 in=a@55:5
 57:66-57:67  type  'S' -> n::S@19:22 q=57:63 in=a@55:5
 57:71-57:72  nns  'm' -> m@20:11 in=a@55:5

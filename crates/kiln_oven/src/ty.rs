@@ -20,6 +20,10 @@ pub(crate) use path::{Hop, Walk, alt_members};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, kiln_snap::Snap)]
 pub(crate) struct OTy(pub u32);
 
+/// The member index a tagged pointer designates in a union of a type
+/// (`vm/udesig.rs`), for [`Types::extent_picked`].
+pub(crate) type Pick<'a> = Option<&'a dyn Fn(OTy) -> Option<u32>>;
+
 /// The shape of a type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Snap)]
 pub(crate) enum TyKind {
@@ -613,6 +617,18 @@ impl Types {
 
     /// The bytes spanning the union subobjects `union_pos[a..b]`
     /// ([`TyInfo::uhull`]), clamped to `u32` offsets.
+    /// Sorts union positions by offset and keeps one entry per `(offset,
+    /// union type)`, the key of the union's active-member entry
+    /// (`mem::UKey`): two members of one union holding the same union at
+    /// the same offset (`union { N a; N b; }`) list it once, so a type's
+    /// list is linear in its size, not exponential in its nesting depth
+    /// (spec/oven.md, WP-3869). The first occurrence keeps its place.
+    fn dedup_union_pos(upos: &mut Vec<(u64, OTy)>) {
+        upos.sort_by_key(|&(o, _)| o);
+        let mut seen = std::collections::HashSet::with_capacity(upos.len());
+        upos.retain(|&p| seen.insert(p));
+    }
+
     fn union_hull(&self, a: u32, b: u32) -> (u32, u32) {
         let us = &self.union_pos[a as usize..b as usize];
         let lo = us.iter().map(|&(o, _)| o).min();
@@ -1363,7 +1379,7 @@ impl Types {
             // The base-subobject view: the same fields up to the virtual
             // bases (a prefix of the complete class's field list).
             let mut nv_upos = upos.clone();
-            nv_upos.sort_by_key(|&(o, _)| o);
+            Self::dedup_union_pos(&mut nv_upos);
             let ustart = self.union_pos.len() as u32;
             self.union_pos.extend(nv_upos);
             let uend = self.union_pos.len() as u32;
@@ -1416,7 +1432,7 @@ impl Types {
         let first = self.fields.len() as u32;
         let count = fields.len() as u32;
         self.fields.extend(fields);
-        upos.sort_by_key(|&(o, _)| o);
+        Self::dedup_union_pos(&mut upos);
         let ustart = self.union_pos.len() as u32;
         self.union_pos.extend(upos);
         let uend = self.union_pos.len() as u32;
@@ -1448,6 +1464,23 @@ impl Types {
         self.extent_front(root, o, p)
     }
 
+    /// [`Types::extent`] for a pointer that names the union members it
+    /// designates (`vm/udesig.rs`): `pick` gives the member index for a
+    /// union type, and in such a union only that member is walked, so
+    /// `&u.m.q.b + 1` in `union { S m; int arr[2]; }` is one past `b`,
+    /// not `&u.arr[1]` (WP-3869). Cold: tagged pointers only.
+    pub fn extent_picked(
+        &self,
+        root: OTy,
+        off: u64,
+        past: bool,
+        p: OTy,
+        pick: &dyn Fn(OTy) -> Option<u32>,
+    ) -> Option<(u64, u64, bool)> {
+        let o = if past { off.checked_sub(1)? } else { off };
+        self.extent_in(root, 0, o, p, false, Some(pick))
+    }
+
     /// [`Types::extent`] of the object at byte `o` below byte `base`
     /// (of type `t`); with `cache`, the first record on the way is looked
     /// up in the path cache (its own walk below is not).
@@ -1458,6 +1491,7 @@ impl Types {
         o: u64,
         p: OTy,
         cache: bool,
+        pick: Pick<'_>,
     ) -> Option<(u64, u64, bool)> {
         loop {
             match self.kind(t) {
@@ -1489,21 +1523,45 @@ impl Types {
                 }
                 TyKind::Record { union, .. } => {
                     let rel = o - base;
+                    // The member a tagged pointer designates is the only
+                    // one it can step within ([expr.add]/4).
+                    if union
+                        && let Some(f) =
+                            pick.and_then(|k| k(t)).and_then(|i| self.fields(t).get(i as usize))
+                        && f.width.is_none()
+                        && rel >= f.offset
+                        && rel < f.offset + self.size(f.ty).max(1)
+                    {
+                        return self.extent_in(f.ty, base + f.offset, o, p, false, pick);
+                    }
                     // In a union, an array member holding the object wins
                     // over a member that is the object itself (`union {
                     // T t; T a[N]; }`: `&a[0] + 1` is `&a[1]`, WP-743);
                     // the access through the result checks the active
                     // member.
                     let mut single = None;
+                    // Union members of one type at one offset (`union { N
+                    // a; N b; }`) have one answer: each is asked once, so
+                    // nested such unions cost their depth, not 2^depth
+                    // (WP-3869).
+                    let mut tried: Vec<(OTy, u64)> = Vec::new();
                     for sized in [true, false] {
                         for f in self.near(t, rel) {
                             let sz = self.size(f.ty);
                             if f.width.is_some() || (sz > 0) != sized {
                                 continue;
                             }
-                            if rel >= f.offset
-                                && rel < f.offset + sz.max(1)
-                                && let Some(r) = self.extent_in(f.ty, base + f.offset, o, p, false)
+                            if rel < f.offset
+                                || rel >= f.offset + sz.max(1)
+                                || (union && tried.contains(&(f.ty, f.offset)))
+                            {
+                                continue;
+                            }
+                            if union {
+                                tried.push((f.ty, f.offset));
+                            }
+                            if let Some(r) =
+                                self.extent_in(f.ty, base + f.offset, o, p, false, pick)
                             {
                                 if !union || r.2 {
                                     return Some(r);

@@ -124,10 +124,25 @@ impl Sema<'_, '_> {
     /// The associated namespaces, classes and enumerations of `args`
     /// ([basic.lookup.argdep]/3), instantiating any incomplete associated
     /// class template specializations from `loc` so their bases and hidden
-    /// friends are included (shared by [`Self::adl_lookup_explained`] and
-    /// built-in operator written-reference provenance; spec/ast.md §18.7.4).
-    pub(crate) fn adl_associated_set(&mut self, args: &[ExprId], loc: Loc) -> AssocSet {
-        let mut assoc = AssocSet::default();
+    /// friends are included, tracking per-namespace bringer entities
+    /// (spec/ast.md §18.7.4, WP-3885). Called only when written-reference
+    /// recording is on.
+    pub(crate) fn adl_associated_set_with_bringers(
+        &mut self,
+        args: &[ExprId],
+        loc: Loc,
+    ) -> AssocSet {
+        self.adl_associated_set_with(args, loc, true)
+    }
+
+    pub(crate) fn adl_associated_set_with(
+        &mut self,
+        args: &[ExprId],
+        loc: Loc,
+        with_bringers: bool,
+    ) -> AssocSet {
+        let make = || if with_bringers { AssocSet::with_bringers() } else { AssocSet::default() };
+        let mut assoc = make();
         for &a in args {
             self.assoc_arg(a, &mut assoc);
         }
@@ -153,7 +168,7 @@ impl Sema<'_, '_> {
             if !grew {
                 break;
             }
-            assoc = AssocSet::default();
+            assoc = make();
             for &a in args {
                 self.assoc_arg(a, &mut assoc);
             }
@@ -180,7 +195,7 @@ impl Sema<'_, '_> {
         out: &mut Vec<(DeclId, DeclId)>,
         explain: bool,
     ) -> Option<AdlFacts> {
-        let assoc = self.adl_associated_set(args, loc);
+        let assoc = self.adl_associated_set_with(args, loc, explain);
         let (also, only) = self.adl_lookup_in(name, &assoc, out, explain, None);
         explain.then_some(AdlFacts { assoc, also, only })
     }
@@ -243,6 +258,27 @@ impl Sema<'_, '_> {
             Vec::new()
         };
         (also, only)
+    }
+
+    /// All classes in `classes` (in `classes` order) that declare `d` (or
+    /// its template pattern) as a friend (spec/ast.md §18.16, WP-3885).
+    pub(crate) fn friend_classes_in(&self, d: DeclId, classes: &[DeclId]) -> Vec<DeclId> {
+        let mut hit = Vec::new();
+        let mut note = |x: DeclId| {
+            if let Some(l) = self.ast.decls.lexical_ctx(x) {
+                let c = self.ast.first(l);
+                if classes.contains(&c) && !hit.contains(&c) {
+                    hit.push(c);
+                }
+            }
+        };
+        note(d);
+        let mut cur = Some(self.ast.latest(self.pattern_of(d).unwrap_or(d)));
+        while let Some(x) = cur {
+            note(x);
+            cur = self.ast.prev(x);
+        }
+        classes.iter().copied().filter(|c| hit.contains(c)).collect()
     }
 
     /// True if some declaration of `d` is lexically in one of `classes`

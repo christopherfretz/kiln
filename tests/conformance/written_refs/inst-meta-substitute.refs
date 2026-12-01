@@ -289,7 +289,7 @@ kiln_meta.h:229:14-229:23  member  '__u8what_' -> std::meta::exception::__u8what
 kiln_meta.h:229:25-229:26  expr  'o' -> o@kiln_meta.h:227:40 in=std::meta::exception::exception@kiln_meta.h:227:13
 kiln_meta.h:229:27-229:34  member  '__size_' -> std::meta::exception::__size_@kiln_meta.h:253:22 in=std::meta::exception::exception@kiln_meta.h:227:13
 kiln_meta.h:232:18-232:19  expr  'o' -> o@kiln_meta.h:231:51 in=std::meta::exception::operator=@kiln_meta.h:231:24
-kiln_meta.h:232:17-232:18  operator  '&' -> (builtin) in=std::meta::exception::operator=@kiln_meta.h:231:24 how=builtin adl-ns=std::meta@kiln_meta.h:153:16,std@kiln_meta.h:23:11 adl-cls=std::meta::exception@kiln_meta.h:202:7,std::exception@kiln_meta.h:42:7 search=operator&:member+unqualified+adl()
+kiln_meta.h:232:17-232:18  operator  '&' -> (builtin) in=std::meta::exception::operator=@kiln_meta.h:231:24 how=builtin adl-ns=std::meta@kiln_meta.h:153:16,std@kiln_meta.h:23:11 adl-cls=std::meta::exception@kiln_meta.h:202:7,std::exception@kiln_meta.h:42:7 adl-bring=std::meta@kiln_meta.h:153:16<-std::meta::exception@kiln_meta.h:202:7;std@kiln_meta.h:23:11<-std::exception@kiln_meta.h:42:7 routes=none search=operator&:member+unqualified+adl()
 kiln_meta.h:233:16-233:23  expr  '__what_' -> std::meta::exception::__what_@kiln_meta.h:251:9 in=std::meta::exception::operator=@kiln_meta.h:231:24
 kiln_meta.h:233:7-233:15  operator  'delete[]' -> operator delete[]@? in=std::meta::exception::operator=@kiln_meta.h:231:24 how=qualified
 kiln_meta.h:234:16-234:25  expr  '__u8what_' -> std::meta::exception::__u8what_@kiln_meta.h:252:12 in=std::meta::exception::operator=@kiln_meta.h:231:24
@@ -305,7 +305,7 @@ kiln_meta.h:236:19-236:26  member  '__from_' -> std::meta::exception::__from_@ki
 kiln_meta.h:237:7-237:15  expr  '__where_' -> std::meta::exception::__where_@kiln_meta.h:255:24 in=std::meta::exception::operator=@kiln_meta.h:231:24
 kiln_meta.h:237:18-237:19  expr  'o' -> o@kiln_meta.h:231:51 in=std::meta::exception::operator=@kiln_meta.h:231:24
 kiln_meta.h:237:20-237:28  member  '__where_' -> std::meta::exception::__where_@kiln_meta.h:255:24 in=std::meta::exception::operator=@kiln_meta.h:231:24
-kiln_meta.h:237:16-237:17  operator  '=' -> std::source_location::operator=@kiln_meta.h:126:7 in=std::meta::exception::operator=@kiln_meta.h:231:24 how=member search=operator=:member
+kiln_meta.h:237:16-237:17  operator  '=' -> std::source_location::operator=@kiln_meta.h:126:7 in=std::meta::exception::operator=@kiln_meta.h:231:24 how=member routes=none search=operator=:member
 kiln_meta.h:242:14-242:21  expr  '__what_' -> std::meta::exception::__what_@kiln_meta.h:251:9 in=std::meta::exception::~exception@kiln_meta.h:241:13
 kiln_meta.h:242:5-242:13  operator  'delete[]' -> operator delete[]@? in=std::meta::exception::~exception@kiln_meta.h:241:13 how=qualified
 kiln_meta.h:243:14-243:23  expr  '__u8what_' -> std::meta::exception::__u8what_@kiln_meta.h:252:12 in=std::meta::exception::~exception@kiln_meta.h:241:13
@@ -338,7 +338,7 @@ kiln_meta.h:278:75-278:79  type  'info' -> std::meta::info@kiln_meta.h:154:7 in=
 kiln_meta.h:279:66-279:70  type  'info' -> std::meta::info@kiln_meta.h:154:7 in=std::meta::access_context::unchecked@kiln_meta.h:279:35
 kiln_meta.h:279:74-279:78  type  'info' -> std::meta::info@kiln_meta.h:154:7 in=std::meta::access_context::unchecked@kiln_meta.h:279:35
 kiln_meta.h:280:58-280:66  expr  '__scope_' -> std::meta::access_context::__scope_@kiln_meta.h:285:8 in=std::meta::access_context::via@kiln_meta.h:280:28
-kiln_meta.h:280:68-280:85  expr  '__kiln_access_via' -> std::meta::__kiln_access_via@kiln_meta.h:267:16 in=std::meta::access_context::via@kiln_meta.h:280:28 how=both adl-ns=std::meta@kiln_meta.h:153:16
+kiln_meta.h:280:68-280:85  expr  '__kiln_access_via' -> std::meta::__kiln_access_via@kiln_meta.h:267:16 in=std::meta::access_context::via@kiln_meta.h:280:28 how=both adl-ns=std::meta@kiln_meta.h:153:16 adl-bring=std::meta@kiln_meta.h:153:16<-std::meta@kiln_meta.h:153:16 routes=ord(std::meta@kiln_meta.h:153:16->std::meta::__kiln_access_via@kiln_meta.h:267:16),adl-ns(std::meta@kiln_meta.h:153:16->std::meta::__kiln_access_via@kiln_meta.h:267:16)
 kiln_meta.h:280:86-280:89  expr  'cls' -> cls@kiln_meta.h:280:37 in=std::meta::access_context::via@kiln_meta.h:280:28
 kiln_meta.h:281:50-281:58  expr  '__scope_' -> std::meta::access_context::__scope_@kiln_meta.h:285:8 in=std::meta::access_context::scope@kiln_meta.h:281:18
 kiln_meta.h:282:62-282:76  expr  '__designating_' -> std::meta::access_context::__designating_@kiln_meta.h:286:8 in=std::meta::access_context::designating_class@kiln_meta.h:282:18
@@ -402,7 +402,7 @@ kiln_meta.h:325:49-325:50  expr  'N' -> N@kiln_meta.h:322:25 in=std::meta::__kil
 kiln_meta.h:326:61-326:66  expr  'items' -> std::meta::__kiln_info_array::items@kiln_meta.h:324:8 in=std::meta::__kiln_info_array::operator[]@kiln_meta.h:326:18
 kiln_meta.h:326:67-326:68  expr  'i' -> i@kiln_meta.h:326:43 in=std::meta::__kiln_info_array::operator[]@kiln_meta.h:326:18
 kiln_meta.h:328:11-328:15  type  'info' -> std::meta::info@kiln_meta.h:154:7 in=std::meta::__kiln_data_members@kiln_meta.h:329:16
-kiln_meta.h:330:31-330:56  expr  'nonstatic_data_members_of' -> std::meta::nonstatic_data_members_of@kiln_meta.h:313:29 in=std::meta::n@kiln_meta.h:330:27 how=both adl-ns=std::meta@kiln_meta.h:153:16 adl-cls=std::meta::access_context@kiln_meta.h:272:7
+kiln_meta.h:330:31-330:56  expr  'nonstatic_data_members_of' -> std::meta::nonstatic_data_members_of@kiln_meta.h:313:29 in=std::meta::n@kiln_meta.h:330:27 how=both adl-ns=std::meta@kiln_meta.h:153:16 adl-cls=std::meta::access_context@kiln_meta.h:272:7 adl-bring=std::meta@kiln_meta.h:153:16<-std::meta@kiln_meta.h:153:16,std::meta::access_context@kiln_meta.h:272:7 routes=ord(std::meta@kiln_meta.h:153:16->std::meta::nonstatic_data_members_of@kiln_meta.h:313:29),adl-ns(std::meta@kiln_meta.h:153:16->std::meta::nonstatic_data_members_of@kiln_meta.h:313:29)
 kiln_meta.h:330:57-330:58  expr  'R' -> R@kiln_meta.h:328:16 in=std::meta::n@kiln_meta.h:330:27
 kiln_meta.h:330:60-330:74  nns  'access_context' -> std::meta::access_context@kiln_meta.h:272:7 in=std::meta::n@kiln_meta.h:330:27
 kiln_meta.h:330:76-330:85  expr  'unchecked' -> std::meta::access_context::unchecked@kiln_meta.h:279:35 q=kiln_meta.h:330:60 in=std::meta::n@kiln_meta.h:330:27
@@ -410,7 +410,7 @@ kiln_meta.h:330:89-330:93  member  'size' -> std::vector<std::meta::info>::size@
 kiln_meta.h:331:21-331:22  expr  'n' -> std::meta::n@kiln_meta.h:330:27 in=std::meta::l@kiln_meta.h:331:24
 kiln_meta.h:331:3-331:20  template  '__kiln_info_array' -> std::meta::__kiln_info_array@kiln_meta.h:323:8 in=std::meta::l@kiln_meta.h:331:24
 kiln_meta.h:333:8-333:12  type  'info' -> std::meta::info@kiln_meta.h:154:7 in=std::meta::__kiln_data_members@kiln_meta.h:329:16
-kiln_meta.h:333:17-333:42  expr  'nonstatic_data_members_of' -> std::meta::nonstatic_data_members_of@kiln_meta.h:313:29 in=std::meta::__kiln_data_members@kiln_meta.h:329:16 how=both adl-ns=std::meta@kiln_meta.h:153:16 adl-cls=std::meta::access_context@kiln_meta.h:272:7
+kiln_meta.h:333:17-333:42  expr  'nonstatic_data_members_of' -> std::meta::nonstatic_data_members_of@kiln_meta.h:313:29 in=std::meta::__kiln_data_members@kiln_meta.h:329:16 how=both adl-ns=std::meta@kiln_meta.h:153:16 adl-cls=std::meta::access_context@kiln_meta.h:272:7 adl-bring=std::meta@kiln_meta.h:153:16<-std::meta@kiln_meta.h:153:16,std::meta::access_context@kiln_meta.h:272:7 routes=ord(std::meta@kiln_meta.h:153:16->std::meta::nonstatic_data_members_of@kiln_meta.h:313:29),adl-ns(std::meta@kiln_meta.h:153:16->std::meta::nonstatic_data_members_of@kiln_meta.h:313:29)
 kiln_meta.h:333:43-333:44  expr  'R' -> R@kiln_meta.h:328:16 in=std::meta::__kiln_data_members@kiln_meta.h:329:16
 kiln_meta.h:333:46-333:60  nns  'access_context' -> std::meta::access_context@kiln_meta.h:272:7 in=std::meta::__kiln_data_members@kiln_meta.h:329:16
 kiln_meta.h:333:62-333:71  expr  'unchecked' -> std::meta::access_context::unchecked@kiln_meta.h:279:35 q=kiln_meta.h:333:46 in=std::meta::__kiln_data_members@kiln_meta.h:329:16
@@ -446,7 +446,7 @@ kiln_meta.h:352:69-352:72  nns  'std' -> std@kiln_meta.h:23:11 in=type@kiln_meta
 kiln_meta.h:352:74-352:78  nns  'meta' -> std::meta@kiln_meta.h:153:16 q=kiln_meta.h:352:69 in=type@kiln_meta.h:352:85
 kiln_meta.h:352:80-352:84  type  'info' -> std::meta::info@kiln_meta.h:154:7 q=kiln_meta.h:352:74 in=type@kiln_meta.h:352:85
 kiln_meta.h:356:24-356:28  type  'info' -> std::meta::info@kiln_meta.h:154:7 in=r@kiln_meta.h:356:29
-kiln_meta.h:357:19-357:26  expr  'name_of' -> std::meta::name_of@kiln_meta.h:177:23 in=std::meta::n@kiln_meta.h:357:15 how=both adl-ns=std::meta@kiln_meta.h:153:16
+kiln_meta.h:357:19-357:26  expr  'name_of' -> std::meta::name_of@kiln_meta.h:177:23 in=std::meta::n@kiln_meta.h:357:15 how=both adl-ns=std::meta@kiln_meta.h:153:16 adl-bring=std::meta@kiln_meta.h:153:16<-std::meta@kiln_meta.h:153:16 routes=ord(std::meta@kiln_meta.h:153:16->std::meta::name_of@kiln_meta.h:177:23),adl-ns(std::meta@kiln_meta.h:153:16->std::meta::name_of@kiln_meta.h:177:23)
 kiln_meta.h:357:27-357:28  expr  'r' -> r@kiln_meta.h:356:29 in=std::meta::n@kiln_meta.h:357:15
 kiln_meta.h:358:11-358:12  expr  'n' -> std::meta::n@kiln_meta.h:357:15 in=std::meta::name_is@kiln_meta.h:356:16
 kiln_meta.h:358:17-358:18  expr  'n' -> std::meta::n@kiln_meta.h:357:15 in=std::meta::name_is@kiln_meta.h:356:16
@@ -482,7 +482,7 @@ kiln_meta.h:410:8-410:16  template  'optional' -> std::optional@kiln_meta.h:374:
 kiln_meta.h:401:42-401:46  mem-init  '__p_' -> std::meta::data_member_options::name_type::__p_@kiln_meta.h:398:17 in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:401:15
 kiln_meta.h:401:47-401:48  expr  's' -> s@kiln_meta.h:401:37 in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:401:15
 kiln_meta.h:401:51-401:55  mem-init  '__n_' -> std::meta::data_member_options::name_type::__n_@kiln_meta.h:399:24 in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:401:15
-kiln_meta.h:401:56-401:72  expr  '__builtin_strlen' -> __builtin_strlen@kiln_meta.h:401:56 in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:401:15 how=builtin
+kiln_meta.h:401:56-401:72  expr  '__builtin_strlen' -> __builtin_strlen@kiln_meta.h:401:56 in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:401:15 how=builtin routes=none
 kiln_meta.h:401:73-401:74  expr  's' -> s@kiln_meta.h:401:37 in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:401:15
 kiln_meta.h:402:45-402:50  mem-init  '__u8_' -> std::meta::data_member_options::name_type::__u8_@kiln_meta.h:395:10 in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:402:15
 kiln_meta.h:402:58-402:64  mem-init  '__u8p_' -> std::meta::data_member_options::name_type::__u8p_@kiln_meta.h:396:20 in=std::meta::data_member_options::name_type::name_type@kiln_meta.h:402:15
@@ -716,7 +716,7 @@ kiln_meta.h:564:28-564:40  nns  '__kiln_unref' -> std::meta::__kiln_unref@kiln_m
 kiln_meta.h:564:45-564:49  type  'type' -> (dependent) q=kiln_meta.h:564:28 in=std::U@kiln_meta.h:564:9
 kiln_meta.h:565:28-565:29  type  'U' -> std::U@kiln_meta.h:564:9 in=std::define_static_object@kiln_meta.h:563:55
 kiln_meta.h:565:45-565:46  type  'U' -> std::U@kiln_meta.h:564:9 in=std::define_static_object@kiln_meta.h:563:55
-kiln_meta.h:566:12-566:31  expr  '__builtin_addressof' -> __builtin_addressof@kiln_meta.h:566:12 in=std::define_static_object@kiln_meta.h:563:55 how=builtin
+kiln_meta.h:566:12-566:31  expr  '__builtin_addressof' -> __builtin_addressof@kiln_meta.h:566:12 in=std::define_static_object@kiln_meta.h:563:55 how=builtin routes=none
 kiln_meta.h:566:32-566:36  nns  'meta' -> std::meta@kiln_meta.h:153:16 in=std::define_static_object@kiln_meta.h:563:55
 kiln_meta.h:566:52-566:53  type  'U' -> std::U@kiln_meta.h:564:9 in=std::define_static_object@kiln_meta.h:563:55
 kiln_meta.h:566:38-566:45  expr  'extract' -> (dependent) q=kiln_meta.h:566:32 in=std::define_static_object@kiln_meta.h:563:55 def=1
@@ -726,7 +726,7 @@ kiln_meta.h:566:62-566:78  expr  'reflect_constant' -> (dependent) q=kiln_meta.h
 kiln_meta.h:566:62-566:78  expr  'reflect_constant' def=std::meta::reflect_constant@kiln_meta.h:452:16
 kiln_meta.h:566:79-566:80  expr  't' -> t@kiln_meta.h:563:80 in=std::define_static_object@kiln_meta.h:563:55
 kiln_meta.h:567:35-567:36  type  'U' -> std::U@kiln_meta.h:564:9 in=std::define_static_object@kiln_meta.h:563:55
-kiln_meta.h:568:12-568:31  expr  '__builtin_addressof' -> __builtin_addressof@kiln_meta.h:566:12 in=std::define_static_object@kiln_meta.h:563:55 how=builtin
+kiln_meta.h:568:12-568:31  expr  '__builtin_addressof' -> __builtin_addressof@kiln_meta.h:566:12 in=std::define_static_object@kiln_meta.h:563:55 how=builtin routes=none
 kiln_meta.h:568:32-568:36  nns  'meta' -> std::meta@kiln_meta.h:153:16 in=std::define_static_object@kiln_meta.h:563:55
 kiln_meta.h:568:52-568:53  type  'U' -> std::U@kiln_meta.h:564:9 in=std::define_static_object@kiln_meta.h:563:55
 kiln_meta.h:568:38-568:45  expr  'extract' -> (dependent) q=kiln_meta.h:568:32 in=std::define_static_object@kiln_meta.h:563:55 def=1
@@ -739,7 +739,7 @@ kiln_meta.h:572:12-572:31  expr  'define_static_array' -> (dependent) in=std::de
 kiln_meta.h:572:12-572:31  expr  'define_static_array' def=std::define_static_array@kiln_meta.h:551:53
 kiln_meta.h:572:43-572:44  type  'U' -> std::U@kiln_meta.h:564:9 in=std::define_static_object@kiln_meta.h:563:55
 kiln_meta.h:572:32-572:36  template  'span' -> std::span@kiln_meta.h:431:7 in=std::define_static_object@kiln_meta.h:563:55
-kiln_meta.h:572:46-572:65  expr  '__builtin_addressof' -> __builtin_addressof@kiln_meta.h:566:12 in=std::define_static_object@kiln_meta.h:563:55 how=builtin
+kiln_meta.h:572:46-572:65  expr  '__builtin_addressof' -> __builtin_addressof@kiln_meta.h:566:12 in=std::define_static_object@kiln_meta.h:563:55 how=builtin routes=none
 kiln_meta.h:572:66-572:67  expr  't' -> t@kiln_meta.h:563:80 in=std::define_static_object@kiln_meta.h:563:55
 kiln_meta.h:572:74-572:78  member  'data' -> (dependent) in=std::define_static_object@kiln_meta.h:563:55
 15:26-15:30  base  'Base' -> Base@14:8 in=m::T@15:22
@@ -847,8 +847,8 @@ token-less  kiln_meta.h:295:73  builtin-conversion -> (builtin) how=builtin
 token-less  kiln_meta.h:324:19  builtin-conversion -> (builtin) how=builtin
 token-less  kiln_meta.h:324:23  builtin-conversion -> (builtin) how=builtin
 token-less  kiln_meta.h:332:21  builtin-conversion -> (builtin) how=builtin
-token-less  kiln_meta.h:333:3  range-begin -> std::vector<std::meta::info>::begin@kiln_meta.h:87:22 how=member
-token-less  kiln_meta.h:333:3  range-end -> std::vector<std::meta::info>::end@kiln_meta.h:88:22 how=member
+token-less  kiln_meta.h:333:3  range-begin -> std::vector<std::meta::info>::begin@kiln_meta.h:87:22 how=member routes=none
+token-less  kiln_meta.h:333:3  range-end -> std::vector<std::meta::info>::end@kiln_meta.h:88:22 how=member routes=none
 token-less  kiln_meta.h:358:10  builtin-conversion -> (builtin) how=builtin
 token-less  kiln_meta.h:358:16  builtin-conversion -> (builtin) how=builtin
 token-less  kiln_meta.h:358:22  builtin-conversion -> (builtin) how=builtin

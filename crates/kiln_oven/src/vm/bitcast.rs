@@ -75,7 +75,10 @@ impl Oven {
         match info.kind {
             TyKind::Int { .. } => true,
             TyKind::Bool => bools,
-            TyKind::Float(_) => value_len(info.size, info.kind) == info.size,
+            TyKind::Float(k) => {
+                k != kiln_ast::consts::FloatKind::X87Extended
+                    && value_len(info.size, info.kind) == info.size
+            }
             TyKind::Array { elem, .. } => self.dense(elem, bools),
             // Every bit is a lane (`ty.rs`): dense when the lanes fill
             // the bytes.
@@ -281,6 +284,7 @@ impl Oven {
                 return Err(Fault::Bi(BiFault::CastUnrep { v: v as u8 }));
             }
             TyKind::Int { width, signed } => canon(v, u32::from(width), signed),
+            TyKind::Float(k) => kiln_ast::consts::canonicalize_float_bits(k, v),
             _ => v,
         }))
     }

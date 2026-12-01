@@ -7,14 +7,14 @@
 18:66-18:67  expr  'v' -> v@18:52 in=f@18:24
 19:12-19:13  nns  'n' -> n@16:11 in=f_@19:5
 19:15-19:16  type  'S' -> n::S@16:22 q=19:12 in=f_@19:5
-19:10-19:11  expr  'f' -> f<n::S>@18:24 found=f@18:24 in=f_@19:5 adl-ns=
+19:10-19:11  expr  'f' -> f<n::S>@18:24 found=f@18:24 in=f_@19:5 adl-ns= routes=ord(::->f@18:24)
 20:31-20:32  nns  'T' -> T@20:17 in=g@20:42
 20:34-20:35  type  'X' -> (dependent) q=20:31 in=g@20:42
 20:34-20:35  type  'X' -> n::S::X@16:40 spec=g<n::S>@20:42
 20:20-20:21  concept  'C' -> C@17:37 in=g@20:42
 21:12-21:13  nns  'n' -> n@16:11 in=g_@21:5
 21:15-21:16  type  'S' -> n::S@16:22 q=21:12 in=g_@21:5
-21:10-21:11  expr  'g' -> g<n::S>@20:42 found=g@20:42 in=g_@21:5 adl-ns=
+21:10-21:11  expr  'g' -> g<n::S>@20:42 found=g@20:42 in=g_@21:5 adl-ns= routes=ord(::->g@20:42)
 22:31-22:32  nns  'T' -> T@22:17 in=vt@22:42
 22:34-22:35  type  'X' -> (dependent) q=22:31 in=vt@22:42
 22:34-22:35  type  'X' -> n::S::X@16:40 spec=vt<n::S>@22:42
@@ -29,10 +29,10 @@
 24:76-24:77  expr  'p' -> p@24:64 in=h()::(lambda)::operator()@24:39
 24:89-24:90  expr  'l' -> l@24:35 in=h@24:24
 24:90-24:91  operator  '(' -> (dependent) close=24:92 in=h@24:24 search=operator():per-instantiation(member,conversions)
-24:90-24:91  operator  '(' -> h()::(lambda)::operator()<int>@24:39 found=h()::(lambda)::operator()@24:39 spec=h<n::S>@24:24 how=member search=operator():member+conversions
+24:90-24:91  operator  '(' -> h()::(lambda)::operator()<int>@24:39 found=h()::(lambda)::operator()@24:39 spec=h<n::S>@24:24 how=member routes=none search=operator():member+conversions
 25:12-25:13  nns  'n' -> n@16:11 in=h_@25:5
 25:15-25:16  type  'S' -> n::S@16:22 q=25:12 in=h_@25:5
-25:10-25:11  expr  'h' -> h<n::S>@24:24 found=h@24:24 in=h_@25:5 adl-ns=
+25:10-25:11  expr  'h' -> h<n::S>@24:24 found=h@24:24 in=h_@25:5 adl-ns= routes=ord(::->h@24:24)
 26:48-26:49  nns  'T' -> T@26:17 in=v@26:59
 26:51-26:52  type  'X' -> (dependent) q=26:48 in=v@26:59
 26:37-26:38  concept  'C' -> C@17:37 in=v@26:59
@@ -57,5 +57,5 @@
 30:82-30:83  expr  'p' -> p@30:66 in=ptr@30:24
 31:16-31:17  nns  'n' -> n@16:11 in=ptr_@31:5
 31:19-31:20  type  'S' -> n::S@16:22 q=31:16 in=ptr_@31:5
-31:12-31:15  expr  'ptr' -> ptr<n::S>@30:24 found=ptr@30:24 in=ptr_@31:5 adl-ns=
+31:12-31:15  expr  'ptr' -> ptr<n::S>@30:24 found=ptr@30:24 in=ptr_@31:5 adl-ns= routes=ord(::->ptr@30:24)
 token-less  17:53  builtin-conversion -> (builtin) how=builtin
