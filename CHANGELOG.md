@@ -52,6 +52,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   with clang's "attributes cannot be specified on a nested namespace
   definition" and "nested namespace definition cannot be 'inline'".
 
+### Fixed (WP-3842)
+
+- Binary fold-expressions over `->*` (such as `(p ->* ... ->* m)` with pointer
+  and pointer-to-member operands, found by a tooling client) now record their
+  definition-context unqualified lookup set for `operator->*` in
+  `templates.oper_lookups` and corresponding `DEPENDENT` written-reference
+  entries on both `->*` tokens even when neither written operand has an
+  overloadable type, because an intermediate built-in `p ->* m` can produce a
+  class or enumeration lvalue for a subsequent `->*` step. Rebuilt
+  still-dependent operators and folds also preserve their pattern's recorded
+  operator set across partial instantiations. Late non-ADL `operator->*`
+  declarations are no longer found by point-of-instantiation lookup, matching
+  clang 19 and 22. Dependent `co_await`/`co_yield` coverage (already handled
+  by WP-3805) is also extended for namespace-scope, non-dependent-promise,
+  no-`await_transform`, and nested coroutine templates. No PCH or module image
+  format bump.
+
 ### Added (WP-3850)
 
 - The declaration-extent table (`-fkiln-decl-extents`) records each
