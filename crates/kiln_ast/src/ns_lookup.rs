@@ -1843,16 +1843,13 @@ impl<'a, 'c> View<'a, 'c> {
                 }
             }
             FriendTarget::Type { ty, owned_tag } => {
-                let named = match ast.types.view(ty.ty()) {
-                    TypeView::Elaborated { nns: None, named, .. } => named,
-                    // `friend T;` (looked up as any name in the class) or
-                    // a qualified name.
-                    _ => {
-                        if let Some(o) = owned_tag {
-                            push(o, Side::Class);
-                        }
-                        return;
+                // `friend T;` (looked up as any name in the class) or a
+                // qualified name is not looked up in the namespace.
+                let TypeView::Elaborated { nns: None, named, .. } = ast.types.view(ty.ty()) else {
+                    if let Some(o) = owned_tag {
+                        push(o, Side::Class);
                     }
+                    return;
                 };
                 // Found in a class scope: `a` itself (its injected name),
                 // or a member of an enclosing class or of a base.
