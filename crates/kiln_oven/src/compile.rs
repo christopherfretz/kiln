@@ -6705,10 +6705,12 @@ impl Compiler<'_> {
                     let sub = if acc == Access::Addr { Access::Addr } else { acc };
                     if pe == a {
                         let p = self.lv_mem(inner, sub);
+                        let p = self.tag_array_base(inner, p, acc);
                         (p, self.index_rv(ie, false))
                     } else {
                         let i = self.index_rv(ie, false);
-                        (self.lv_mem(inner, sub), i)
+                        let p = self.lv_mem(inner, sub);
+                        (self.tag_array_base(inner, p, acc), i)
                     }
                 } else if pe == a {
                     let p = self.rv(pe);
@@ -7128,6 +7130,20 @@ impl Compiler<'_> {
         }
     }
 
+    /// The decayed array member `inner` (at `p`) a subscript of access
+    /// `acc` steps within: tagged with the union members its chain
+    /// designates (`compile/udesig.rs`), so the step stays in that member
+    /// and not a sibling array over the same bytes (`u.b[0][1] = 7` of
+    /// `union { int a[1]; int b[1][2]; }`, WP-3869). An `Addr` access
+    /// tagged it already, as its member access did.
+    fn tag_array_base(&mut self, inner: ExprId, p: u32, acc: Access) -> u32 {
+        let m = skip_parens(self.ast(), inner);
+        if acc == Access::Addr || self.node(m).kind() != ExprKind::MemberExpr {
+            return p;
+        }
+        self.tag_union_chain(m, p)
+    }
+
     /// `a = b` (scalar or trivially copyable aggregate); returns the place.
     fn assign(&mut self, e: ExprId) -> Place {
         let [a, b] = self.ast().exprs.operands(e);
@@ -7386,12 +7402,13 @@ impl Compiler<'_> {
                 let init = self.ast().exprs.compound_literal_init(e);
                 return self.init_inner(init, p, ty);
             }
-            // A class-type constant template argument named in a
+            // A class-type or vector-type constant template argument named in a
             // substituted declaration (`A<T, []{}>` through an alias
-            // template's deduction guide, WP-1519): its replacement. A
-            // scalar one (a `_Complex` value) is evaluated as an rvalue.
+            // template's deduction guide, WP-1519; vector NTTPs, WP-3896): its
+            // replacement. A scalar one (a `_Complex` value) is evaluated as an
+            // rvalue.
             ExprKind::SubstNonTypeTemplateParmExpr
-                if self.ast().types.as_record(n.ty()).is_some() =>
+                if self.ast().types.as_record(n.ty()).is_some() || self.lanes(ty).is_some() =>
             {
                 let op = self.ast().exprs.subst_replacement(e);
                 return self.init_inner(op, p, ty);
@@ -9115,7 +9132,7 @@ impl Compiler<'_> {
         }
         let info = self.o.types.info(ty);
         (ast.consts.aggregate(cv).is_some()
-            && matches!(info.kind, TyKind::Record { .. })
+            && (matches!(info.kind, TyKind::Record { .. }) || self.lanes(ty).is_some())
             && !info.has_mutable
             && !info.has_vptr)
             .then_some((cv, true))

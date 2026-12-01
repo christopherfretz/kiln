@@ -84,7 +84,7 @@ impl Sema<'_, '_> {
     /// for it too, so the placeholder's site rules apply, and deduction
     /// waits for the instantiation (WP-1739: `typeid(T)` reached code
     /// generation).
-    fn template_param_placeholder(&self, ty: QualType) -> Option<kiln_ast::DeclId> {
+    pub(crate) fn template_param_placeholder(&self, ty: QualType) -> Option<kiln_ast::DeclId> {
         let Some(TypeView::DeducedTemplateSpecialization { name, deduced: None }) = self
             .ast
             .types

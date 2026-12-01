@@ -39,22 +39,22 @@
 58:44-58:47  template  'Box' -> Box@53:27 in=c@58:53
 59:10-59:11  expr  'a' -> a@58:26 in=use_dep@58:6
 59:15-59:16  expr  'a' -> a@58:26 in=use_dep@58:6
-59:12-59:14  operator  '==' -> Box<n::Mem>::operator==@55:8 in=use_dep@58:6 how=member adl-ns=::,n@18:11 adl-cls=Box@53:27,n::Mem@19:8 search=operator==:member+member-rev+unqualified+adl(n::operator==@24:6) ne-search=Box@53:27,n@18:11,udir_cmp@28:11:()
+59:12-59:14  operator  '==' -> Box<n::Mem>::operator==@55:8 in=use_dep@58:6 how=member adl-ns=::,n@18:11 adl-cls=Box@53:27,n::Mem@19:8 adl-bring=::<-Box@53:27;n@18:11<-n::Mem@19:8 routes=none search=operator==:member+member-rev+unqualified+adl(n::operator==@24:6) ne-search=Box@53:27,n@18:11,udir_cmp@28:11:()
 60:10-60:11  expr  'b' -> b@58:41 in=use_dep@58:6
 60:15-60:16  expr  'b' -> b@58:41 in=use_dep@58:6
-60:12-60:14  operator  '==' -> Box<n::Adl>::operator==@55:8 in=use_dep@58:6 how=member adl-ns=::,n@18:11 adl-cls=Box@53:27,n::Adl@23:8 search=operator==:member+member-rev+unqualified+adl(n::operator==@24:6) ne-search=Box@53:27,n@18:11,udir_cmp@28:11:()
+60:12-60:14  operator  '==' -> Box<n::Adl>::operator==@55:8 in=use_dep@58:6 how=member adl-ns=::,n@18:11 adl-cls=Box@53:27,n::Adl@23:8 adl-bring=::<-Box@53:27;n@18:11<-n::Adl@23:8 routes=none search=operator==:member+member-rev+unqualified+adl(n::operator==@24:6) ne-search=Box@53:27,n@18:11,udir_cmp@28:11:()
 61:10-61:11  expr  'c' -> c@58:53 in=use_dep@58:6
 61:15-61:16  expr  'c' -> c@58:53 in=use_dep@58:6
-61:12-61:14  operator  '==' -> Box<int>::operator==@55:8 in=use_dep@58:6 how=member adl-ns=:: adl-cls=Box@53:27 search=operator==:member+member-rev+unqualified+adl() ne-search=Box@53:27,udir_cmp@28:11:()
-token-less  44:8  defaulted-cmp-member[0] -> Base::operator==@34:8 how=member
-token-less  44:8  defaulted-cmp-member[1] -> n::Mem::operator==@20:8 how=member
-token-less  44:8  defaulted-cmp-member[2] -> n::operator==@24:6 how=adl adl-ns=n@18:11 adl-cls=n::Adl@23:8
-token-less  44:8  defaulted-cmp-member[3] -> udir_cmp::operator==@30:6 how=both udir=udir_cmp@37:1 adl-ns=udir_cmp@28:11 adl-cls=udir_cmp::U@29:8
-token-less  44:8  defaulted-cmp-member[4] -> (builtin) how=builtin
-token-less  44:8  defaulted-cmp-member[5] -> (builtin) how=builtin adl-ns=n@18:11 adl-enum=n::E@25:6
-token-less  50:24  defaulted-cmp-member[0] -> (builtin) how=builtin
-token-less  50:24  defaulted-cmp-member[1] -> n::Mem::operator<=>@21:24 how=member
-token-less  50:24  defaulted-cmp-member[1] -> n::Mem::operator==@20:8 how=member
-token-less  55:8  defaulted-cmp-member[0] -> (builtin) spec=Box<int>@53:27 how=builtin
-token-less  55:8  defaulted-cmp-member[0] -> n::operator==@24:6 spec=Box<n::Adl>@53:27 how=adl adl-ns=n@18:11 adl-cls=n::Adl@23:8
-token-less  55:8  defaulted-cmp-member[0] -> n::Mem::operator==@20:8 spec=Box<n::Mem>@53:27 how=member
+61:12-61:14  operator  '==' -> Box<int>::operator==@55:8 in=use_dep@58:6 how=member adl-ns=:: adl-cls=Box@53:27 adl-bring=::<-Box@53:27 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=Box@53:27,udir_cmp@28:11:()
+token-less  44:8  defaulted-cmp-member[0] -> Base::operator==@34:8 how=member routes=none
+token-less  44:8  defaulted-cmp-member[1] -> n::Mem::operator==@20:8 how=member routes=none
+token-less  44:8  defaulted-cmp-member[2] -> n::operator==@24:6 how=adl adl-ns=n@18:11 adl-cls=n::Adl@23:8 adl-bring=n@18:11<-n::Adl@23:8 routes=adl-ns(n@18:11->n::operator==@24:6)
+token-less  44:8  defaulted-cmp-member[3] -> udir_cmp::operator==@30:6 how=both udir=udir_cmp@37:1 adl-ns=udir_cmp@28:11 adl-cls=udir_cmp::U@29:8 adl-bring=udir_cmp@28:11<-udir_cmp::U@29:8 routes=incomplete
+token-less  44:8  defaulted-cmp-member[4] -> (builtin) how=builtin routes=none
+token-less  44:8  defaulted-cmp-member[5] -> (builtin) how=builtin adl-ns=n@18:11 adl-enum=n::E@25:6 adl-bring=n@18:11<-n::E@25:6 routes=none
+token-less  50:24  defaulted-cmp-member[0] -> (builtin) how=builtin routes=none
+token-less  50:24  defaulted-cmp-member[1] -> n::Mem::operator<=>@21:24 how=member routes=none
+token-less  50:24  defaulted-cmp-member[1] -> n::Mem::operator==@20:8 how=member routes=none
+token-less  55:8  defaulted-cmp-member[0] -> (builtin) spec=Box<int>@53:27 how=builtin routes=none
+token-less  55:8  defaulted-cmp-member[0] -> n::operator==@24:6 spec=Box<n::Adl>@53:27 how=adl adl-ns=n@18:11 adl-cls=n::Adl@23:8 adl-bring=n@18:11<-n::Adl@23:8 routes=adl-ns(n@18:11->n::operator==@24:6)
+token-less  55:8  defaulted-cmp-member[0] -> n::Mem::operator==@20:8 spec=Box<n::Mem>@53:27 how=member routes=none

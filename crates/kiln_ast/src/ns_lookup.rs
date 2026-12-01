@@ -90,8 +90,21 @@ pub enum ClosureOrder {
 pub fn walk_closure<N: Copy + Eq + std::hash::Hash>(
     start: N,
     order: ClosureOrder,
+    edges: impl FnMut(N, &mut Vec<N>),
+    visit: impl FnMut(N, N) -> bool,
+) {
+    walk_closure_revisits(start, order, edges, visit, |_| {});
+}
+
+/// [`walk_closure`], also calling `revisit(n)` each time a directive
+/// nominates a namespace already visited (or `start`) and the walk does
+/// not enter it again.
+pub fn walk_closure_revisits<N: Copy + Eq + std::hash::Hash>(
+    start: N,
+    order: ClosureOrder,
     mut edges: impl FnMut(N, &mut Vec<N>),
     mut visit: impl FnMut(N, N) -> bool,
+    mut revisit: impl FnMut(N),
 ) {
     let mut seen = Seen::new(start);
     let mut buf = Vec::new();
@@ -101,6 +114,7 @@ pub fn walk_closure<N: Copy + Eq + std::hash::Hash>(
             let mut work: Vec<(N, N)> = buf.iter().rev().map(|&n| (n, start)).collect();
             while let Some((n, via)) = work.pop() {
                 if !seen.insert(n) {
+                    revisit(n);
                     continue;
                 }
                 if !visit(n, via) {
@@ -114,6 +128,7 @@ pub fn walk_closure<N: Copy + Eq + std::hash::Hash>(
             let mut work: VecDeque<(N, N)> = buf.iter().map(|&n| (n, start)).collect();
             while let Some((n, via)) = work.pop_front() {
                 if !seen.insert(n) {
+                    revisit(n);
                     continue;
                 }
                 if !visit(n, via) {
@@ -162,18 +177,22 @@ impl<N: Copy + Eq + std::hash::Hash> Seen<N> {
 
 /// [`walk_closure`] over the unit's own using-directive tables
 /// (`LookupTables::using_directives`, spec/ast.md §4.3) from namespace
-/// (or translation unit) `ns`: sema's qualified lookup.
+/// (or translation unit) `ns`: sema's qualified lookup, which reads the
+/// revisits ([`walk_closure_revisits`]) for its written-reference
+/// provenance.
 pub fn walk_using_directive_closure(
     ast: &Ast,
     ns: DeclId,
     order: ClosureOrder,
     visit: impl FnMut(DeclId, DeclId) -> bool,
+    revisit: impl FnMut(DeclId),
 ) {
-    walk_closure(
+    walk_closure_revisits(
         ast.primary_context(ns),
         order,
         |n, out| out.extend_from_slice(ast.lookup.using_directives(n)),
         visit,
+        revisit,
     );
 }
 

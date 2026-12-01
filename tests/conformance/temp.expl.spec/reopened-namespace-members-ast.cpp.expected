@@ -1,0 +1,114 @@
+TranslationUnitDecl
+|-NamespaceDecl legacy
+| |-ClassTemplateDecl C
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | |-CXXRecordDecl struct C
+| | `-ClassTemplateSpecialization 'C'
+| |-ClassTemplateSpecializationDecl struct C explicit_specialization
+| | `-TemplateArgument type 'char'
+| |-ClassTemplateDecl P
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | `-CXXRecordDecl struct P
+| |-ClassTemplatePartialSpecializationDecl struct P explicit_specialization
+| | |-TemplateArgument type 'type-parameter-0-0 *'
+| | `-TemplateTypeParmDecl referenced class depth 0 index 0 T
+| |-ClassTemplateDecl Outer
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | |-CXXRecordDecl struct Outer definition
+| | | `-CXXRecordDecl struct Inner
+| | `-ClassTemplateSpecializationDecl struct Outer definition implicit_instantiation
+| |   |-TemplateArgument type 'int'
+| |   `-CXXRecordDecl struct Inner
+| |-CXXRecordDecl parent struct Inner
+| |-EnumDecl class E 'int'
+| |-EnumDecl E2 'int'
+| |-FunctionTemplateDecl fn
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | |-FunctionDecl fn 'int ()'
+| | `-Function 'fn'
+| |-FunctionDecl fn 'int ()'
+| |-VarTemplateDecl var
+| | |-TemplateTypeParmDecl class depth 0 index 0 T
+| | |-VarDecl var 'int'
+| | `-VarTemplateSpecialization 'var' 'int'
+| `-VarTemplateSpecializationDecl var 'int' explicit_specialization extern
+|   `-TemplateArgument type 'int'
+|-NamespaceDecl legacy original Namespace 'legacy'
+| |-ClassTemplateSpecializationDecl parent struct C definition explicit_specialization
+| | |-TemplateArgument type 'char'
+| | `-CXXMethodDecl f 'int ()' static implicit-inline
+| |   `-CompoundStmt
+| |     `-ReturnStmt
+| |       `-IntegerLiteral 'int' 1
+| |-FunctionDecl g 'int ()' inline
+| | `-CompoundStmt
+| |   `-ReturnStmt
+| |     `-IntegerLiteral 'int' 2
+| |-ClassTemplatePartialSpecializationDecl parent struct P definition explicit_specialization
+| | |-TemplateArgument type 'type-parameter-0-0 *'
+| | |-TemplateTypeParmDecl referenced class depth 0 index 0 T
+| | `-CXXMethodDecl fp 'int ()' static implicit-inline
+| |   `-CompoundStmt
+| |     `-ReturnStmt
+| |       `-IntegerLiteral 'int' 1
+| |-CXXRecordDecl parent struct Inner definition
+| | `-CXXMethodDecl fi 'int ()' static implicit-inline
+| |   `-CompoundStmt
+| |     `-ReturnStmt
+| |       `-IntegerLiteral 'int' 1
+| |-EnumDecl class E 'int'
+| |-EnumDecl class E 'int'
+| | `-EnumConstantDecl A 'legacy::E' value=1
+| |   `-ConstantExpr 'int' value=1
+| |     `-IntegerLiteral 'int' 1
+| |-EnumDecl E2 'int'
+| | `-EnumConstantDecl B 'legacy::E2' value=2
+| |   `-ConstantExpr 'int' value=2
+| |     `-IntegerLiteral 'int' 2
+| |-FunctionDecl parent fn 'int ()'
+| | `-CompoundStmt
+| |   `-ReturnStmt
+| |     `-IntegerLiteral 'int' 1
+| `-VarTemplateSpecializationDecl parent var 'int' explicit_specialization cinit
+|   |-TemplateArgument type 'int'
+|   `-IntegerLiteral 'int' 1
+|-NamespaceDecl a
+| `-NamespaceDecl b
+|   |-ClassTemplateDecl N
+|   | |-TemplateTypeParmDecl class depth 0 index 0 T
+|   | |-CXXRecordDecl struct N
+|   | `-ClassTemplateSpecialization 'N'
+|   `-ClassTemplateSpecializationDecl struct N explicit_specialization
+|     `-TemplateArgument type 'int'
+|-NamespaceDecl a original Namespace 'a'
+| `-NamespaceDecl parent b original Namespace 'b'
+|   |-ClassTemplateSpecializationDecl parent struct N definition explicit_specialization
+|   | |-TemplateArgument type 'int'
+|   | `-CXXMethodDecl h 'int ()' static implicit-inline
+|   |   `-CompoundStmt
+|   |     `-ReturnStmt
+|   |       `-IntegerLiteral 'int' 3
+|   `-FunctionDecl k 'int ()' inline
+|     `-CompoundStmt
+|       `-ReturnStmt
+|         `-IntegerLiteral 'int' 4
+|-NamespaceDecl ext
+| `-LinkageSpecDecl C++
+|   |-ClassTemplateDecl L
+|   | |-TemplateTypeParmDecl class depth 0 index 0 T
+|   | |-CXXRecordDecl struct L
+|   | `-ClassTemplateSpecialization 'L'
+|   `-ClassTemplateSpecializationDecl struct L explicit_specialization
+|     `-TemplateArgument type 'int'
+`-NamespaceDecl ext original Namespace 'ext'
+  `-LinkageSpecDecl C++
+    |-ClassTemplateSpecializationDecl parent struct L definition explicit_specialization
+    | |-TemplateArgument type 'int'
+    | `-CXXMethodDecl fl 'int ()' static implicit-inline
+    |   `-CompoundStmt
+    |     `-ReturnStmt
+    |       `-IntegerLiteral 'int' 5
+    `-FunctionDecl gl 'int ()' inline
+      `-CompoundStmt
+        `-ReturnStmt
+          `-IntegerLiteral 'int' 6

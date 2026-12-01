@@ -6,7 +6,7 @@
 19:20-19:21  concept  'C' -> C@18:37 in=ctf@19:50
 20:16-20:17  nns  'n' -> n@17:11 in=ctf_@20:5
 20:19-20:20  type  'S' -> n::S@17:22 q=20:16 in=ctf_@20:5
-20:12-20:15  expr  'ctf' -> ctf<n::S, int>@19:50 found=ctf@19:50 in=ctf_@20:5 adl-ns=
+20:12-20:15  expr  'ctf' -> ctf<n::S, int>@19:50 found=ctf@19:50 in=ctf_@20:5 adl-ns= routes=ord(::->ctf@19:50)
 21:31-21:32  nns  'T' -> T@21:17 in=ntf@21:53
 21:34-21:35  type  'X' -> (dependent) q=21:31 in=ntf@21:53
 21:34-21:35  type  'X' -> n::S::X@17:40 spec=ntf@21:53
@@ -14,7 +14,7 @@
 21:68-21:69  expr  'V' -> V@21:42 in=ntf@21:53
 22:16-22:17  nns  'n' -> n@17:11 in=ntf_@22:5
 22:19-22:20  type  'S' -> n::S@17:22 q=22:16 in=ntf_@22:5
-22:12-22:15  expr  'ntf' -> ntf<n::S, 1>@21:53 found=ntf@21:53 in=ntf_@22:5 adl-ns=
+22:12-22:15  expr  'ntf' -> ntf<n::S, 1>@21:53 found=ntf@21:53 in=ntf_@22:5 adl-ns= routes=ord(::->ntf@21:53)
 23:32-23:33  type  'T' -> T@23:17 in=DE::t@23:34
 24:45-24:46  nns  'T' -> T@24:17 in=<deduction guide for DE>@24:56
 24:48-24:49  type  'X' -> (dependent) q=24:45 in=<deduction guide for DE>@24:56
@@ -29,16 +29,16 @@
 27:9-27:10  type  'E' -> E@26:6 in=(anonymous)@27:10
 28:29-28:31  expr  'mk' -> (dependent) in=np@28:56 def=1+adl
 28:29-28:31  expr  'mk' def=mk@27:6
-28:29-28:31  expr  'mk' -> mk@27:6 spec=np<E, nullptr>@28:56 how=both adl-ns=:: adl-enum=E@26:6
+28:29-28:31  expr  'mk' -> mk@27:6 spec=np<E, nullptr>@28:56 how=both adl-ns=:: adl-enum=E@26:6 adl-bring=::<-E@26:6 routes=ord(::->mk@27:6),adl-ns(::->mk@27:6)
 28:32-28:33  type  'T' -> T@28:17 in=np@28:56
 29:14-29:15  type  'E' -> E@26:6 in=np_@29:5
-29:11-29:13  expr  'np' -> np<E, nullptr>@28:56 found=np@28:56 in=np_@29:5 adl-ns=
+29:11-29:13  expr  'np' -> np<E, nullptr>@28:56 found=np@28:56 in=np_@29:5 adl-ns= routes=ord(::->np@28:56)
 30:29-30:30  nns  'T' -> T@30:17 in=np_exp@30:42
 30:32-30:33  type  'X' -> (dependent) q=30:29 in=np_exp@30:42
 30:32-30:33  type  'X' -> n::S::X@17:40 spec=np_exp<n::S, nullptr>@30:42
 31:22-31:23  nns  'n' -> n@17:11 in=np_exp_@31:5
 31:25-31:26  type  'S' -> n::S@17:22 q=31:22 in=np_exp_@31:5
-31:15-31:21  expr  'np_exp' -> np_exp<n::S, nullptr>@30:42 found=np_exp@30:42 in=np_exp_@31:5 adl-ns=
+31:15-31:21  expr  'np_exp' -> np_exp<n::S, nullptr>@30:42 found=np_exp@30:42 in=np_exp_@31:5 adl-ns= routes=ord(::->np_exp@30:42)
 33:31-33:32  nns  'T' -> T@33:17 in=ntf_ded@33:49
 33:34-33:35  type  'X' -> (dependent) q=33:31 in=ntf_ded@33:49
 33:34-33:35  type  'X' -> n::S::X@17:40 spec=ntf_ded@33:49
@@ -47,7 +47,7 @@
 33:64-33:65  expr  'V' -> V@33:42 in=(anonymous)@33:66
 33:60-33:63  template  'Tag' -> Tag@32:26 in=(anonymous)@33:66
 33:77-33:78  expr  'V' -> V@33:42 in=ntf_ded@33:49
-34:16-34:23  expr  'ntf_ded' -> ntf_ded<n::S, 1>@33:49 found=ntf_ded@33:49 in=ntf_ded_@34:5 how=both adl-ns=n@17:11,:: adl-cls=n::S@17:22,Base@16:8,Tag@32:26
+34:16-34:23  expr  'ntf_ded' -> ntf_ded<n::S, 1>@33:49 found=ntf_ded@33:49 in=ntf_ded_@34:5 how=both adl-ns=n@17:11,:: adl-cls=n::S@17:22,Base@16:8,Tag@32:26 adl-bring=n@17:11<-n::S@17:22;::<-Base@16:8,Tag@32:26 routes=ord(::->ntf_ded@33:49),adl-ns(::->ntf_ded@33:49)
 34:24-34:25  nns  'n' -> n@17:11 in=ntf_ded_@34:5
 34:27-34:28  type  'S' -> n::S@17:22 q=34:24 in=ntf_ded_@34:5
 34:32-34:35  template  'Tag' -> Tag@32:26 in=ntf_ded_@34:5
@@ -121,17 +121,17 @@
 53:22-53:23  nns  'n' -> n@17:11 in=ttp_fn_@53:5
 53:25-53:26  type  'S' -> n::S@17:22 q=53:22 in=ttp_fn_@53:5
 53:28-53:34  template  'TtpArg' -> TtpArg@49:30 in=ttp_fn_@53:5
-53:15-53:21  expr  'ttp_fn' -> ttp_fn<n::S, TtpArg>@52:62 found=ttp_fn@52:62 in=ttp_fn_@53:5 adl-ns=
+53:15-53:21  expr  'ttp_fn' -> ttp_fn<n::S, TtpArg>@52:62 found=ttp_fn@52:62 in=ttp_fn_@53:5 adl-ns= routes=ord(::->ttp_fn@52:62)
 54:22-54:23  nns  'n' -> n@17:11 in=nd_ntf@54:47
 54:25-54:26  nns  'S' -> n::S@17:22 q=54:22 in=nd_ntf@54:47
 54:28-54:29  type  'X' -> n::S::X@17:40 q=54:25 in=nd_ntf@54:47
 54:20-54:21  concept  'C' -> C@18:37 in=nd_ntf@54:47
 54:65-54:66  expr  'V' -> V@54:36 in=nd_ntf@54:47
-55:15-55:21  expr  'nd_ntf' -> nd_ntf<int, 1>@54:47 found=nd_ntf@54:47 in=nd_ntf_@55:5 adl-ns=
+55:15-55:21  expr  'nd_ntf' -> nd_ntf<int, 1>@54:47 found=nd_ntf@54:47 in=nd_ntf_@55:5 adl-ns= routes=ord(::->nd_ntf@54:47)
 56:20-56:21  nns  'n' -> n@17:11 in=nd_np@56:46
 56:23-56:24  nns  'S' -> n::S@17:22 q=56:20 in=nd_np@56:46
 56:26-56:27  type  'X' -> n::S::X@17:40 q=56:23 in=nd_np@56:46
-57:14-57:19  expr  'nd_np' -> nd_np<int, nullptr>@56:46 found=nd_np@56:46 in=nd_np_@57:5 adl-ns=
+57:14-57:19  expr  'nd_np' -> nd_np<int, nullptr>@56:46 found=nd_np@56:46 in=nd_np_@57:5 adl-ns= routes=ord(::->nd_np@56:46)
 58:32-58:33  type  'T' -> T@58:17 in=ND::t@58:34
 59:36-59:37  nns  'n' -> n@17:11 in=<deduction guide for ND>@59:50
 59:39-59:40  nns  'S' -> n::S@17:22 q=59:36 in=<deduction guide for ND>@59:50
@@ -145,7 +145,7 @@
 61:32-61:39  type  'missing' -> (dependent) q=61:29 in=sf_np@61:58
 63:20-63:21  nns  'n' -> n@17:11 in=sf_np_@63:5
 63:23-63:24  type  'S' -> n::S@17:22 q=63:20 in=sf_np_@63:5
-63:14-63:19  expr  'sf_np' -> sf_np<n::S>@62:24 found=sf_np@62:24 in=sf_np_@63:5 adl-ns=
+63:14-63:19  expr  'sf_np' -> sf_np<n::S>@62:24 found=sf_np@62:24 in=sf_np_@63:5 adl-ns= routes=ord(::->sf_np@62:24)
 64:32-64:33  type  'T' -> T@64:17 in=SF::t@64:34
 64:40-64:41  type  'T' -> T@64:17 in=(anonymous)@64:41
 65:45-65:46  nns  'T' -> T@65:17 in=<deduction guide for SF>@65:62

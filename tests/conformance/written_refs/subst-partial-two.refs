@@ -3,14 +3,14 @@
 15:41-15:42  type  'U' -> U@15:26 in=W@15:36
 15:55-15:60  expr  'touch' -> (dependent) in=W@15:36 def=1+adl
 15:55-15:60  expr  'touch' def=touch@11:25
-15:55-15:60  expr  'touch' -> touch<P>@11:25 found=touch@11:25 key=partial:W@15:36<P, int *, void> how=both adl-ns=:: adl-cls=P@10:8
-15:55-15:60  expr  'touch' -> touch<P>@11:25 found=touch@11:25 key=partial:W@15:36<P, long *, void> how=both adl-ns=:: adl-cls=P@10:8
+15:55-15:60  expr  'touch' -> touch<P>@11:25 found=touch@11:25 key=partial:W@15:36<P, int *, void> how=both adl-ns=:: adl-cls=P@10:8 adl-bring=::<-P@10:8 routes=ord(::->touch@11:25),adl-ns(::->touch@11:25)
+15:55-15:60  expr  'touch' -> touch<P>@11:25 found=touch@11:25 key=partial:W@15:36<P, long *, void> how=both adl-ns=:: adl-cls=P@10:8 adl-bring=::<-P@10:8 routes=ord(::->touch@11:25),adl-ns(::->touch@11:25)
 15:61-15:62  type  'T' -> T@15:17 in=W@15:36
 15:36-15:37  spec-target  'W' -> W@12:50 in=W@15:36
 18:29-18:30  type  'T' -> T@18:17 in=W@18:27
 18:48-18:53  expr  'touch' -> (dependent) in=W@18:27 def=1+adl
 18:48-18:53  expr  'touch' def=touch@11:25
-18:48-18:53  expr  'touch' -> touch<P>@11:25 found=touch@11:25 key=partial:W@18:27<P, int *, void> how=both adl-ns=:: adl-cls=P@10:8
+18:48-18:53  expr  'touch' -> touch<P>@11:25 found=touch@11:25 key=partial:W@18:27<P, int *, void> how=both adl-ns=:: adl-cls=P@10:8 adl-bring=::<-P@10:8 routes=ord(::->touch@11:25),adl-ns(::->touch@11:25)
 18:54-18:55  type  'T' -> T@18:17 in=W@18:27
 18:27-18:28  spec-target  'W' -> W@12:50 in=W@18:27
 21:17-21:18  type  'P' -> P@10:8 in=static_assert@21:1

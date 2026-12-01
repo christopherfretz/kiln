@@ -4177,7 +4177,6 @@ impl Parser<'_, '_> {
                     d.name = Some((n, l));
                 }
                 d.qualifier = qual;
-                entered = qual.map_or(0, |q| self.s.act_on_enter_declarator_scope(q));
                 if !ctor
                     && self.at(Punct::Less)
                     && (self.s.has_pending_head()
@@ -4187,6 +4186,10 @@ impl Parser<'_, '_> {
                 {
                     self.parse_specialization_declarator_id(d, n, l);
                 }
+                // Enter declarator scope after the entire declarator-id
+                // (including any template-argument-list, [basic.lookup.unqual]/1, /6,
+                // WP-3868).
+                entered = qual.map_or(0, |q| self.s.act_on_enter_declarator_scope(q));
             } else if qual.is_some() {
                 self.error_here(DiagId::parse_expected_unqualified_id);
                 d.invalid = true;

@@ -30,6 +30,42 @@ pub struct AssocSet {
     expanded: Vec<DeclId>,
     /// Classes whose direct and indirect bases have been walked (WP-3730).
     bases_expanded: Vec<DeclId>,
+    /// Whether per-namespace bringers are tracked (spec/ast.md §18.7.4,
+    /// WP-3885). False by default so hot-path ADL pays nothing.
+    track_bringers: bool,
+    /// `(namespace_index, bringer_decl)` pairs in discovery order, deduplicated
+    /// per pair; empty when `!track_bringers`.
+    ns_bringers: Vec<(u32, DeclId)>,
+}
+
+impl AssocSet {
+    /// Creates an empty set that also tracks, for each associated namespace,
+    /// the associated entities that brought it ([basic.lookup.argdep]/3,
+    /// spec/ast.md §18.7.4).
+    pub fn with_bringers() -> AssocSet {
+        AssocSet { track_bringers: true, ..AssocSet::default() }
+    }
+
+    /// True when per-namespace bringers are tracked on this set.
+    #[inline]
+    pub fn tracks_bringers(&self) -> bool {
+        self.track_bringers
+    }
+
+    /// Returns the bringers for each namespace in [`Self::namespaces`], in
+    /// discovery order (empty outer vector when `!self.tracks_bringers()`).
+    pub fn bringers_by_namespace(&self) -> Vec<Vec<DeclId>> {
+        if !self.track_bringers {
+            return Vec::new();
+        }
+        let mut out = vec![Vec::new(); self.namespaces.len()];
+        for &(idx, b) in &self.ns_bringers {
+            if let Some(slot) = out.get_mut(idx as usize) {
+                slot.push(b);
+            }
+        }
+        out
+    }
 }
 
 /// Bound on the type recursion (template arguments of template arguments
@@ -136,11 +172,27 @@ impl Assoc<'_> {
         self.ast.decls.get(d).kind()
     }
 
-    fn add_namespace(&self, ns: DeclId, out: &mut AssocSet) {
-        if out.namespaces.contains(&ns) {
-            return;
+    fn add_namespace(&self, ns: DeclId, bringer: Option<DeclId>, out: &mut AssocSet) {
+        if out.track_bringers {
+            let idx = if let Some(i) = out.namespaces.iter().position(|&n| n == ns) {
+                i
+            } else {
+                let i = out.namespaces.len();
+                out.namespaces.push(ns);
+                i
+            };
+            let b = bringer.unwrap_or(ns);
+            let pair = (idx as u32, b);
+            if out.ns_bringers.contains(&pair) {
+                return;
+            }
+            out.ns_bringers.push(pair);
+        } else {
+            if out.namespaces.contains(&ns) {
+                return;
+            }
+            out.namespaces.push(ns);
         }
-        out.namespaces.push(ns);
         // /3: an inline namespace adds its enclosing namespace, and a
         // namespace its inline namespaces.
         let ast = self.ast;
@@ -149,16 +201,16 @@ impl Assoc<'_> {
             && let Some(p) = ast.decls.get(ns).ctx()
             && matches!(self.kind_of(p), DeclKind::Namespace | DeclKind::TranslationUnit)
         {
-            self.add_namespace(ast.primary_context(p), out);
+            self.add_namespace(ast.primary_context(p), bringer, out);
         }
         for &c in ast.lookup.inline_children(ns) {
-            self.add_namespace(c, out);
+            self.add_namespace(c, bringer, out);
         }
     }
 
-    fn add_entity_ns(&self, d: DeclId, out: &mut AssocSet) {
+    fn add_entity_ns(&self, d: DeclId, bringer: DeclId, out: &mut AssocSet) {
         if let Some(ns) = self.ast.innermost_namespace(d) {
-            self.add_namespace(ns, out);
+            self.add_namespace(ns, Some(bringer), out);
         }
     }
 
@@ -170,7 +222,7 @@ impl Assoc<'_> {
             return;
         }
         out.classes.push(f);
-        self.add_entity_ns(c, out);
+        self.add_entity_ns(c, f, out);
     }
 
     /// /3.2: the class, the class it is a member of, its bases; a
@@ -235,7 +287,7 @@ impl Assoc<'_> {
                         {
                             self.add_class_only(p, out);
                         }
-                        self.add_entity_ns(d, out);
+                        self.add_entity_ns(d, ast.first(d), out);
                     }
                 }
                 ArgView::Pack(p) => self.add_args(p, out, depth + 1),
@@ -279,7 +331,7 @@ impl Assoc<'_> {
                 if !out.enums.contains(&f) {
                     out.enums.push(f);
                 }
-                self.add_entity_ns(d, out);
+                self.add_entity_ns(d, f, out);
             }
             // /3.1 (P2996R13): the associated set of std::meta::info is the
             // enumeration std::meta::operators, so std::meta is its
@@ -289,13 +341,13 @@ impl Assoc<'_> {
                 if ast.types.canonical(t).without_quals() == BuiltinType::MetaInfo.qual_type() =>
             {
                 if let Some(m) = (self.meta)() {
-                    if let Some(e) = m.operators {
-                        let f = ast.first(e);
-                        if !out.enums.contains(&f) {
-                            out.enums.push(f);
-                        }
+                    let bringer = m.operators.map(|e| ast.first(e));
+                    if let Some(f) = bringer
+                        && !out.enums.contains(&f)
+                    {
+                        out.enums.push(f);
                     }
-                    self.add_namespace(m.ns, out);
+                    self.add_namespace(m.ns, bringer, out);
                 }
             }
             _ => {}

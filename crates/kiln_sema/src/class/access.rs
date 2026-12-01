@@ -238,12 +238,13 @@ impl Sema<'_, '_> {
                         return true;
                     }
                     if self.ast.spec_info(f).is_some_and(|(_, s)| {
-                        let t = Some(self.ast.first(s.template));
+                        let t = Some(self.ast.first(self.inst_template(s.template)));
                         ec.functions.iter().any(|&g| {
                             self.ast.described_template(self.ast.first(g)).is_some()
                                 && self.friend_template_of(g) == t
                         })
                     }) {
+                        self.speculative_friend.set(true);
                         return true;
                     }
                     // A befriended member of a class template

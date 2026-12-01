@@ -99,35 +99,17 @@ enum Class {
     Finite(u128, i64),
 }
 
-/// The sign and class of an encoding (`bits` zero-extended).
-#[allow(clippy::similar_names, reason = "IEEE field names: bits, bias, exp_bits")]
+/// The sign and class of an encoding (`bits` zero-extended), sharing x87
+/// canonicalization and classification with [`super::float`].
 fn decode(kind: FloatKind, bits: u128) -> (bool, Class) {
-    let (exp_bits, frac_bits, explicit_int) = match kind {
-        FloatKind::Half => (5u32, 10u32, false),
-        FloatKind::BFloat16 => (8, 7, false),
-        FloatKind::Single => (8, 23, false),
-        FloatKind::Double => (11, 52, false),
-        FloatKind::X87Extended => (15, 63, true),
-        FloatKind::Quad => (15, 112, false),
+    let (neg, c) = super::float::decode_float(kind, bits);
+    let class = match c {
+        super::float::DecodedFloat::Inf => Class::Inf,
+        super::float::DecodedFloat::Nan { .. } => Class::Nan,
+        super::float::DecodedFloat::Zero => Class::Zero,
+        super::float::DecodedFloat::Finite { mant, e, .. } => Class::Finite(mant, e),
     };
-    let int_bits = u32::from(explicit_int);
-    let neg = bits >> (1 + exp_bits + int_bits + frac_bits - 1) & 1 == 1;
-    let exp_field = (bits >> (frac_bits + int_bits)) as u32 & ((1 << exp_bits) - 1);
-    let frac = bits & ((1u128 << frac_bits) - 1);
-    let exp_max = (1u32 << exp_bits) - 1;
-    if exp_field == exp_max {
-        // x87: an all-ones exponent with only the integer bit set is
-        // infinity; anything else there is a NaN (or pseudo-NaN).
-        return (neg, if frac == 0 { Class::Inf } else { Class::Nan });
-    }
-    let int_bit = if explicit_int { bits >> frac_bits & 1 } else { u128::from(exp_field != 0) };
-    let mant = (int_bit << frac_bits) | frac;
-    if mant == 0 {
-        return (neg, Class::Zero);
-    }
-    let bias = (1i64 << (exp_bits - 1)) - 1;
-    let e = i64::from(exp_field.max(1)) - bias - i64::from(frac_bits);
-    (neg, Class::Finite(mant, e))
+    (neg, class)
 }
 
 /// The exact decimal digits of `mant * 2^e` (most significant first, no

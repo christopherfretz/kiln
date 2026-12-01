@@ -3,7 +3,7 @@
 11:54-11:55  type  'T' -> T@11:17 in=vt@11:34
 11:49-11:53  expr  'make' -> (dependent) in=vt@11:34 def=1+adl
 11:49-11:53  expr  'make' def=make@9:22
-11:49-11:53  expr  'make' -> make<F>@9:22 found=make@9:22 key=partial:vt@11:34<F, void> adl-ns=
+11:49-11:53  expr  'make' -> make<F>@9:22 found=make@9:22 key=partial:vt@11:34<F, void> adl-ns= routes=ord(::->make@9:22)
 11:59-11:60  member  'f' -> (dependent) in=vt@11:34
 11:59-11:60  member  'f' -> F::f@13:8 key=partial:vt@11:34<F, void>
 11:34-11:36  spec-target  'vt' -> vt@10:48 in=vt@11:34

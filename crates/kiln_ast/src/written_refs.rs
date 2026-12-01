@@ -18,6 +18,7 @@ use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::ids::{ArgListId, DeclId, ExprId, QualType, RawId, StmtId, TemplateParamListId};
 use crate::mem::MemRow;
+use crate::names::{DeclName, DeclNameView};
 use crate::types::TypeNames;
 
 #[path = "written_refs_carry.rs"]
@@ -370,24 +371,92 @@ impl AdlSetId {
 
 /// The associated namespaces, classes and enumerations of an
 /// argument-dependent lookup ([basic.lookup.argdep]/3) in discovery order
-/// (spec/ast.md §18.7.4), interned as one list.
+/// (spec/ast.md §18.7.4), interned as one list, together with the associated
+/// entities (classes, enumerations, and templates of template template
+/// arguments) that brought each associated namespace (WP-3885).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct AdlSet {
     list: Box<[DeclId]>,
     namespaces: u32,
     classes: u32,
+    /// Cumulative end offsets into `bringers`, parallel to `namespaces()`
+    /// (length == `namespaces` when bringers were recorded, or 0 for an empty
+    /// / bringer-less set).
+    bringer_ends: Box<[u32]>,
+    /// Flat list of bringer `DeclId`s per associated namespace (first
+    /// declarations).
+    bringers: Box<[DeclId]>,
 }
 
 impl AdlSet {
     /// The set of `namespaces` (primary contexts), `classes` and `enums`
-    /// (first declarations).
+    /// (first declarations), without per-namespace bringers.
     pub fn new(namespaces: &[DeclId], classes: &[DeclId], enums: &[DeclId]) -> AdlSet {
         let list: Vec<DeclId> = namespaces.iter().chain(classes).chain(enums).copied().collect();
         AdlSet {
             list: list.into_boxed_slice(),
             namespaces: namespaces.len() as u32,
             classes: classes.len() as u32,
+            bringer_ends: Box::new([]),
+            bringers: Box::new([]),
         }
+    }
+
+    /// The set of `namespaces` (primary contexts), `classes` and `enums`
+    /// (first declarations), with `bringers[i]` listing the associated
+    /// entities that brought `namespaces[i]` ([basic.lookup.argdep]/3;
+    /// spec/ast.md §18.7.4, WP-3885).
+    pub fn with_bringers(
+        namespaces: &[DeclId],
+        classes: &[DeclId],
+        enums: &[DeclId],
+        bringers_per_ns: &[&[DeclId]],
+    ) -> AdlSet {
+        debug_assert_eq!(namespaces.len(), bringers_per_ns.len());
+        let list: Vec<DeclId> = namespaces.iter().chain(classes).chain(enums).copied().collect();
+        let mut bringer_ends = Vec::with_capacity(namespaces.len());
+        let mut bringers = Vec::new();
+        for b in bringers_per_ns {
+            bringers.extend_from_slice(b);
+            bringer_ends.push(bringers.len() as u32);
+        }
+        AdlSet {
+            list: list.into_boxed_slice(),
+            namespaces: namespaces.len() as u32,
+            classes: classes.len() as u32,
+            bringer_ends: bringer_ends.into_boxed_slice(),
+            bringers: bringers.into_boxed_slice(),
+        }
+    }
+
+    /// Constructs an `AdlSet` from a raw flat bringer table (used by module
+    /// image decoding).
+    pub fn from_raw_parts(
+        namespaces: &[DeclId],
+        classes: &[DeclId],
+        enums: &[DeclId],
+        bringer_ends: Vec<u32>,
+        bringers: Vec<DeclId>,
+    ) -> AdlSet {
+        let list: Vec<DeclId> = namespaces.iter().chain(classes).chain(enums).copied().collect();
+        AdlSet {
+            list: list.into_boxed_slice(),
+            namespaces: namespaces.len() as u32,
+            classes: classes.len() as u32,
+            bringer_ends: bringer_ends.into_boxed_slice(),
+            bringers: bringers.into_boxed_slice(),
+        }
+    }
+
+    /// Builds an `AdlSet` from `assoc`, preserving per-namespace bringers when
+    /// `assoc.tracks_bringers()`.
+    pub fn from_assoc(assoc: &crate::assoc::AssocSet) -> AdlSet {
+        if !assoc.tracks_bringers() {
+            return AdlSet::new(&assoc.namespaces, &assoc.classes, &assoc.enums);
+        }
+        let by_ns = assoc.bringers_by_namespace();
+        let slices: Vec<&[DeclId]> = by_ns.iter().map(Vec::as_slice).collect();
+        AdlSet::with_bringers(&assoc.namespaces, &assoc.classes, &assoc.enums, &slices)
     }
 
     /// The associated namespaces (the translation unit for the global
@@ -407,11 +476,121 @@ impl AdlSet {
         &self.list[(self.namespaces + self.classes) as usize..]
     }
 
+    /// The associated entities (classes, enumerations, or templates of
+    /// template template arguments) that brought the `index`-th namespace in
+    /// [`Self::namespaces`] (empty if out of bounds or bringers were not
+    /// recorded).
+    pub fn namespace_bringers(&self, index: usize) -> &[DeclId] {
+        let Some(&end) = self.bringer_ends.get(index) else { return &[] };
+        let start = if index == 0 { 0 } else { self.bringer_ends[index - 1] };
+        self.bringers.get(start as usize..end as usize).unwrap_or(&[])
+    }
+
+    /// The associated entities that brought namespace `ns` (empty if `ns` is
+    /// not in [`Self::namespaces`] or bringers were not recorded).
+    pub fn bringers(&self, ns: DeclId) -> &[DeclId] {
+        let Some(index) = self.namespaces().iter().position(|&n| n == ns) else { return &[] };
+        self.namespace_bringers(index)
+    }
+
+    /// Iterates `(ns, bringers)` for each namespace in [`Self::namespaces`].
+    pub fn namespaces_with_bringers(&self) -> impl Iterator<Item = (DeclId, &[DeclId])> + '_ {
+        self.namespaces().iter().enumerate().map(|(i, &ns)| (ns, self.namespace_bringers(i)))
+    }
+
+    /// Raw bringer end offsets (for carriage).
+    pub fn bringer_ends_raw(&self) -> &[u32] {
+        &self.bringer_ends
+    }
+
+    /// Raw flat bringer list (for carriage).
+    pub fn bringers_raw(&self) -> &[DeclId] {
+        &self.bringers
+    }
+
     /// True when nothing is associated.
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
     }
 }
+
+/// Flag on a lookup route record: all lookup routes of the selected function
+/// were computed exactly (spec/ast.md §18.16, WP-3885). Never set when a route
+/// could not be computed exactly (fail-closed).
+pub const ROUTES_COMPLETE: u8 = 1;
+
+/// One lookup route by which the selected non-member function was found
+/// (spec/ast.md §18.16, WP-3885).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub struct Route {
+    /// The declaration as lookup returned it, before shadows are stripped: the
+    /// `UsingShadow` when there is one (also when the selected entity is a
+    /// specialization), else the declaration itself (first declaration).
+    pub found: DeclId,
+    /// Which lookup mechanism found `found`.
+    pub kind: RouteKind,
+}
+
+/// How a [`Route`] found its declaration (spec/ast.md §18.16, WP-3885).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub enum RouteKind {
+    /// Ordinary unqualified lookup ([basic.lookup.unqual],
+    /// [over.match.oper]/3.2, [over.literal]/2): `scope` is the declaration
+    /// of the scope where lookup stopped (a namespace, the translation unit,
+    /// or a function for block scope), and `udir` is the using-directive that
+    /// made `found` visible there, if any.
+    Ordinary {
+        /// The scope where ordinary lookup stopped.
+        scope: DeclId,
+        /// The using-directive that made `found` visible, if any.
+        udir: Option<DeclId>,
+    },
+    /// Argument-dependent lookup in an associated namespace
+    /// ([basic.lookup.argdep]/4.1): `ns` is in `adl_set.namespaces()` and is
+    /// the exact namespace (primary context) that declares `found` (for a
+    /// `UsingShadow`, the namespace of the using-declaration).
+    AdlNamespace {
+        /// The associated namespace declaring `found`.
+        ns: DeclId,
+    },
+    /// Argument-dependent lookup of a hidden friend declared in an associated
+    /// class ([basic.lookup.argdep]/4.2): `class` is in `adl_set.classes()`.
+    AdlFriend {
+        /// The associated class declaring the hidden friend.
+        class: DeclId,
+    },
+}
+
+/// The id of an interned lookup-route record (index + 1): equal ids hold
+/// identical looked-up names, routes, and flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct RouteSetId(NonZeroU32);
+
+impl RouteSetId {
+    /// The record's index in interning order.
+    #[inline]
+    pub const fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+
+    pub(crate) fn from_index(i: usize) -> Self {
+        let n = u32::try_from(i + 1).expect("route sets exhausted");
+        RouteSetId(NonZeroU32::new(n).expect("index + 1 is never 0"))
+    }
+}
+
+/// An interned lookup-route record: spans into `route_names` and `route_items`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
+struct RouteSetRec {
+    names_start: u32,
+    names_len: u32,
+    routes_start: u32,
+    routes_len: u32,
+    flags: u8,
+}
+
+/// The interning key of a lookup-route record.
+type RouteSetKey = (u8, Box<[DeclName]>, Box<[Route]>);
 
 /// One element of a dependent entry's found set (spec/ast.md §18.12;
 /// 8 bytes).
@@ -515,11 +694,12 @@ struct FoundSetRec {
 type FoundKey = (RefLookup, u8, Box<[FoundDecl]>);
 
 /// The side row of an entry with more provenance than its `how`
-/// (spec/ast.md §18.7.1).
+/// (spec/ast.md §18.7.1, §18.16).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, kiln_snap::Snap)]
 struct RefExtra {
     udir: Option<DeclId>,
     adl: Option<AdlSetId>,
+    routes: Option<RouteSetId>,
 }
 
 /// One written name (spec/ast.md §18.2; 28 bytes).
@@ -739,7 +919,7 @@ impl TokenLessRole {
 /// seen through the read API.
 pub const TOKEN_LESS_DEAD: u8 = 0x80;
 
-/// One token-less selection (spec/ast.md §18.15, WP-3706; 40 bytes).
+/// One token-less selection (spec/ast.md §18.15, WP-3706; 44 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct TokenLessSelection {
     /// The AST node that caused the selection.
@@ -761,6 +941,8 @@ pub struct TokenLessSelection {
     pub udir: Option<DeclId>,
     /// The associated ADL set when argument-dependent lookup ran (§18.7.4).
     pub adl: Option<AdlSetId>,
+    /// The interned lookup names and routes of the selected function (§18.16).
+    pub routes: Option<RouteSetId>,
     /// 0-based ordinal for repeated roles (`I` of `TupleElement`/`Get`,
     /// subobject ordinal of `DefaultedCmpMember`), else 0.
     pub index: u32,
@@ -795,6 +977,15 @@ pub struct WrittenRefs {
     /// The interned argument-dependent sets, by `AdlSetId` index.
     adl_sets: Vec<AdlSet>,
     adl_index: HashMap<AdlSet, AdlSetId>,
+    /// The interned lookup-route records (§18.16, WP-3885), by `RouteSetId`
+    /// index: runs of `route_names` and `route_items`.
+    route_sets: Vec<RouteSetRec>,
+    route_names: Vec<DeclName>,
+    route_items: Vec<Route>,
+    route_index: HashMap<RouteSetKey, RouteSetId>,
+    /// Definition-time ordinary lookup routes of dependent pattern entries,
+    /// keyed by `(entry, candidate_first_decl)` (§18.16, WP-3885).
+    spec_ord_routes: HashMap<(WrittenRefId, DeclId), RouteSetId>,
     /// The using-directive in namespace `.0` that nominates `.1`, once
     /// looked up (§18.7.3).
     udir_cache: HashMap<(DeclId, DeclId), Option<DeclId>>,
@@ -966,9 +1157,14 @@ pub enum Unrecorded {
     /// The prefix of a precompiled header whose snapshot was made with
     /// recording off: no name parsed before the snapshot has an entry,
     /// and no dependent name of its templates has a per-specialization
-    /// row. Every file whose [`FileId::index`] is below `files` was
-    /// loaded by the prefix (the restoring compilation's own files
-    /// follow).
+    /// row. `files` is the snapshot's [`SourceManager::file_count`] at
+    /// restore time: every file loaded by the prefix has `FileId::index`
+    /// below `files` (and newly allocated consumer files follow). Note
+    /// that an identify-only entry allocated by the prefix (e.g. via
+    /// `#embed` or `-fkiln-pp-record-resolve-skipped` in a record-on PCH
+    /// built without written refs) also has `index < files` and promotes
+    /// in place if the consumer later `#include`s it, so its consumer-side
+    /// references ARE recorded even though its `FileId` is below `files`.
     Prefix {
         /// The number of files the snapshot's source manager held.
         files: u32,
@@ -1080,7 +1276,7 @@ pub const SPEC_DEAD: u8 = 0x80;
 pub const SPEC_BUILTIN: u8 = 32;
 
 /// What one dependent name of a template pattern resolved to in one
-/// specialization (spec/ast.md §18.9; 32 bytes).
+/// specialization (spec/ast.md §18.9; 36 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct SpecRef {
     /// The pattern's entry (in the main table, `DEPENDENT`).
@@ -1100,6 +1296,8 @@ pub struct SpecRef {
     /// first declaration) for a resolved `Member` or `Qualified` lookup in
     /// a class, else `None` (§18.9.1).
     pub naming_class: Option<DeclId>,
+    /// The interned lookup names and routes of the selected function (§18.16).
+    pub routes: Option<RouteSetId>,
     /// [`REF_UNRESOLVED`], [`REF_MEMBER`] (the entry's),
     /// [`REF_REWRITTEN`], [`REF_REVERSED`], [`SPEC_BUILTIN`] (this
     /// specialization's resolution of an operator, §18.13.6).
@@ -1258,7 +1456,7 @@ impl SubstIdentity {
 }
 
 /// What one dependent entry of a key's pattern bound to under the key
-/// (spec/ast.md §18.14.2): a [`SpecRef`] without `spec` (28 bytes).
+/// (spec/ast.md §18.14.2): a [`SpecRef`] without `spec` (32 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct SubstRef {
     /// The pattern's entry (in the main table, `DEPENDENT`).
@@ -1276,6 +1474,8 @@ pub struct SubstRef {
     /// first declaration) for a resolved `Member` or `Qualified` lookup in
     /// a class, else `None` (§18.9.1, §18.14.2).
     pub naming_class: Option<DeclId>,
+    /// The interned lookup names and routes of the selected function (§18.16).
+    pub routes: Option<RouteSetId>,
     /// [`SpecRef::flags`]'s bits, with [`SUBST_DEPENDENT`] and
     /// [`SUBST_EXPANDED`].
     pub flags: u8,
@@ -1293,6 +1493,7 @@ impl SubstRef {
             adl: r.adl,
             udir: r.udir,
             naming_class: r.naming_class,
+            routes: r.routes,
             flags: r.flags,
             how: r.how,
         }
@@ -1844,6 +2045,16 @@ impl WrittenRefs {
         Some(WrittenRefId::from_index(i))
     }
 
+    /// The most recent entry whose range starts at `lo` within the trailing
+    /// window (`REPOINT_WINDOW`), used for direct unqualified calls (WP-3885).
+    pub fn last_entry_at(&self, lo: Loc) -> Option<WrittenRefId> {
+        let from = self.entries.len().saturating_sub(REPOINT_WINDOW);
+        (from..self.entries.len())
+            .rev()
+            .find(|&i| self.entries[i].range.lo == lo)
+            .map(WrittenRefId::from_index)
+    }
+
     /// Remembers that entry `id` is the field designator at `loc`, for
     /// [`designator_at`](Self::designator_at).
     pub fn defer_designator(&mut self, loc: Loc, id: WrittenRefId) {
@@ -1890,7 +2101,7 @@ impl WrittenRefs {
             None => {
                 if let Some(x) = self.extra.get_mut(&id) {
                     x.udir = None;
-                    if x.adl.is_none() {
+                    if x.adl.is_none() && x.routes.is_none() {
                         self.extra.remove(&id);
                     }
                 }
@@ -1919,6 +2130,111 @@ impl WrittenRefs {
     /// The interned set `s`.
     pub fn adl_set_of(&self, s: AdlSetId) -> &AdlSet {
         &self.adl_sets[(s.0.get() - 1) as usize]
+    }
+
+    /// Interns `(names, routes, flags)` (spec/ast.md §18.16, WP-3885): one
+    /// copy per distinct lookup-route record.
+    pub fn intern_routes(&mut self, names: &[DeclName], routes: &[Route], flags: u8) -> RouteSetId {
+        let key: RouteSetKey = (flags, names.into(), routes.into());
+        if let Some(&id) = self.route_index.get(&key) {
+            return id;
+        }
+        let id = RouteSetId::from_index(self.route_sets.len());
+        let names_start = u32::try_from(self.route_names.len()).expect("route names exhausted");
+        self.route_names.extend_from_slice(names);
+        let routes_start = u32::try_from(self.route_items.len()).expect("routes exhausted");
+        self.route_items.extend_from_slice(routes);
+        self.route_sets.push(RouteSetRec {
+            names_start,
+            names_len: names.len() as u32,
+            routes_start,
+            routes_len: routes.len() as u32,
+            flags,
+        });
+        self.route_index.insert(key, id);
+        id
+    }
+
+    /// Attaches interned lookup-route record `set` to entry `id` (§18.16).
+    pub fn set_routes(&mut self, id: WrittenRefId, set: RouteSetId) {
+        self.extra.entry(id).or_default().routes = Some(set);
+    }
+
+    /// The interned lookup-route record id of entry `id`, if recorded.
+    pub fn route_set_id(&self, id: WrittenRefId) -> Option<RouteSetId> {
+        self.extra.get(&id).and_then(|x| x.routes)
+    }
+
+    /// The looked-up names of interned record `s` (§18.16): the written name,
+    /// then each rewritten name whose candidates were considered.
+    pub fn lookup_names_of(&self, s: RouteSetId) -> &[DeclName] {
+        let r = self.route_sets[s.index()];
+        let lo = r.names_start as usize;
+        &self.route_names[lo..lo + r.names_len as usize]
+    }
+
+    /// The routes of interned record `s` (§18.16).
+    pub fn routes_of(&self, s: RouteSetId) -> &[Route] {
+        let r = self.route_sets[s.index()];
+        let lo = r.routes_start as usize;
+        &self.route_items[lo..lo + r.routes_len as usize]
+    }
+
+    /// The flags of interned record `s` ([`ROUTES_COMPLETE`]).
+    pub fn route_flags_of(&self, s: RouteSetId) -> u8 {
+        self.route_sets[s.index()].flags
+    }
+
+    /// The number of distinct interned lookup-route records.
+    pub fn route_set_count(&self) -> usize {
+        self.route_sets.len()
+    }
+
+    /// The looked-up names of entry `id` (§18.16): empty when not recorded.
+    pub fn lookup_names(&self, id: WrittenRefId) -> &[DeclName] {
+        self.route_set_id(id).map_or(&[], |s| self.lookup_names_of(s))
+    }
+
+    /// The lookup routes of the function selected by entry `id` (§18.16):
+    /// empty when not recorded, or when a member/built-in candidate won.
+    pub fn routes(&self, id: WrittenRefId) -> &[Route] {
+        self.route_set_id(id).map_or(&[], |s| self.routes_of(s))
+    }
+
+    /// The route flags of entry `id` ([`ROUTES_COMPLETE`], else 0).
+    pub fn route_flags(&self, id: WrittenRefId) -> u8 {
+        self.route_set_id(id).map_or(0, |s| self.route_flags_of(s))
+    }
+
+    /// True when entry `id` has [`ROUTES_COMPLETE`] set (§18.16).
+    pub fn routes_complete(&self, id: WrittenRefId) -> bool {
+        self.route_flags(id) & ROUTES_COMPLETE != 0
+    }
+
+    /// Remembers the definition-time ordinary lookup routes of dependent
+    /// pattern entry `id` for candidate `decl` (first declaration; §18.16).
+    pub fn note_pattern_ord_routes(&mut self, id: WrittenRefId, decl: DeclId, set: RouteSetId) {
+        if self.on && !self.no_nodes {
+            self.spec_ord_routes.insert((id, decl), set);
+        }
+    }
+
+    /// The definition-time ordinary lookup routes of dependent pattern entry
+    /// `id` for candidate `decl` (first declaration), if recorded (§18.16).
+    #[inline]
+    pub fn pattern_ord_routes(&self, id: WrittenRefId, decl: DeclId) -> Option<&[Route]> {
+        if self.spec_ord_routes.is_empty() {
+            return None;
+        }
+        self.spec_ord_routes.get(&(id, decl)).map(|&s| self.routes_of(s))
+    }
+
+    /// Every `(entry, candidate_first_decl)` with its definition-time ordinary
+    /// route set id, in no particular order (for carriage).
+    pub fn pattern_ord_routes_iter(
+        &self,
+    ) -> impl Iterator<Item = ((WrittenRefId, DeclId), RouteSetId)> + '_ {
+        self.spec_ord_routes.iter().map(|(&k, &v)| (k, v))
     }
 
     // Stage 4: per-specialization entries (spec/ast.md §18.9).
@@ -2370,6 +2686,21 @@ impl WrittenRefs {
         r.adl.map(|s| self.adl_set_of(s))
     }
 
+    /// A per-specialization entry's looked-up names (§18.16).
+    pub fn spec_lookup_names(&self, r: &SpecRef) -> &[DeclName] {
+        r.routes.map_or(&[], |s| self.lookup_names_of(s))
+    }
+
+    /// A per-specialization entry's lookup routes (§18.16).
+    pub fn spec_routes(&self, r: &SpecRef) -> &[Route] {
+        r.routes.map_or(&[], |s| self.routes_of(s))
+    }
+
+    /// True when per-specialization entry `r` has [`ROUTES_COMPLETE`] set.
+    pub fn spec_routes_complete(&self, r: &SpecRef) -> bool {
+        r.routes.is_some_and(|s| self.route_flags_of(s) & ROUTES_COMPLETE != 0)
+    }
+
     /// The using-directive entry `id` was found through (§18.7.3).
     pub fn using_directive(&self, id: WrittenRefId) -> Option<DeclId> {
         self.extra.get(&id).and_then(|x| x.udir)
@@ -2669,6 +3000,21 @@ impl WrittenRefs {
         r.adl.map(|s| self.adl_set_of(s))
     }
 
+    /// The looked-up names of a token-less selection (§18.16).
+    pub fn token_less_lookup_names(&self, r: &TokenLessSelection) -> &[DeclName] {
+        r.routes.map_or(&[], |s| self.lookup_names_of(s))
+    }
+
+    /// The lookup routes of a token-less selection (§18.16).
+    pub fn token_less_routes(&self, r: &TokenLessSelection) -> &[Route] {
+        r.routes.map_or(&[], |s| self.routes_of(s))
+    }
+
+    /// True when token-less selection `r` has [`ROUTES_COMPLETE`] set.
+    pub fn token_less_routes_complete(&self, r: &TokenLessSelection) -> bool {
+        r.routes.is_some_and(|s| self.route_flags_of(s) & ROUTES_COMPLETE != 0)
+    }
+
     /// The bytes (live, reserved) of the token-less table (§18.15.5).
     pub fn token_less_mem(&self) -> (u64, u64) {
         let row = size_of::<TokenLessSelection>() as u64;
@@ -2735,6 +3081,7 @@ impl WrittenRefs {
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);
+        self.spec_ord_routes.retain(|(id, _), _| id.index() < n);
         let k = self.found_rows.partition_point(|&(id, _)| id.index() < n);
         self.found_rows.truncate(k);
         self.spec_pending.retain(|_, (id, _)| id.index() < n);
@@ -2922,13 +3269,16 @@ impl WrittenRefs {
         let pend = (size_of::<(ExprId, (WrittenRefId, DeclId))>() as u64) * 2;
         let seen = (size_of::<(SpecRef, u32)>() as u64) * 2;
         let udir = (size_of::<((WrittenRefId, DeclId), DeclId)>() as u64) * 2;
+        let ord = (size_of::<((WrittenRefId, DeclId), RouteSetId)>() as u64) * 2;
         let live = self.specs.len() as u64 * row
             + self.spec_udirs.len() as u64 * udir
+            + self.spec_ord_routes.len() as u64 * ord
             + self.spec_nodes.len() as u64 * node
             + self.spec_pending.len() as u64 * pend
             + self.spec_seen.len() as u64 * seen;
         let reserved = self.specs.capacity() as u64 * row
             + self.spec_udirs.capacity() as u64 * udir
+            + self.spec_ord_routes.capacity() as u64 * ord
             + self.spec_nodes.capacity() as u64 * node
             + self.spec_pending.capacity() as u64 * pend
             + self.spec_seen.capacity() as u64 * seen;
@@ -2936,24 +3286,42 @@ impl WrittenRefs {
     }
 
     /// The bytes (live, reserved) of the provenance side tables
-    /// (§18.7.6): side rows, interned sets (each list kept in the set
-    /// vector and as the interning key), the directive cache. A hash map
-    /// slot counts twice its pair (control bytes and load factor).
+    /// (§18.7.6, §18.16): side rows, interned sets (each list kept in the set
+    /// vector and as the interning key), interned route records, the
+    /// directive cache. A hash map slot counts twice its pair (control bytes
+    /// and load factor).
     pub fn provenance_mem(&self) -> (u64, u64) {
         let ext = (size_of::<(WrittenRefId, RefExtra)>() as u64) * 2;
         let cache = (size_of::<((DeclId, DeclId), Option<DeclId>)>() as u64) * 2;
         let set = size_of::<AdlSet>() as u64;
         let key = (size_of::<(AdlSet, AdlSetId)>() as u64) * 2;
-        let lists: u64 = self.adl_sets.iter().map(|s| 2 * 4 * s.list.len() as u64).sum();
+        let lists: u64 = self
+            .adl_sets
+            .iter()
+            .map(|s| 2 * 4 * (s.list.len() + s.bringer_ends.len() + s.bringers.len()) as u64)
+            .sum();
+        let rset = size_of::<RouteSetRec>() as u64;
+        let rname = size_of::<DeclName>() as u64;
+        let ritem = size_of::<Route>() as u64;
+        let rkey = (size_of::<(RouteSetKey, RouteSetId)>() as u64) * 2;
+        let rlists = self.route_names.len() as u64 * rname + self.route_items.len() as u64 * ritem;
         let live = self.extra.len() as u64 * ext
             + self.udir_cache.len() as u64 * cache
             + self.adl_sets.len() as u64 * (set + key)
-            + lists;
+            + lists
+            + self.route_sets.len() as u64 * rset
+            + self.route_index.len() as u64 * rkey
+            + 2 * rlists;
         let reserved = self.extra.capacity() as u64 * ext
             + self.udir_cache.capacity() as u64 * cache
             + self.adl_sets.capacity() as u64 * set
             + self.adl_index.capacity() as u64 * key
-            + lists;
+            + lists
+            + self.route_sets.capacity() as u64 * rset
+            + self.route_names.capacity() as u64 * rname
+            + self.route_items.capacity() as u64 * ritem
+            + self.route_index.capacity() as u64 * rkey
+            + rlists;
         (live, reserved)
     }
 
@@ -3072,7 +3440,9 @@ impl WrittenRefs {
     /// The dump (spec/ast.md §18.6): one line per entry.
     #[allow(clippy::too_many_lines, reason = "one block per kind of line, in the dump's order")]
     pub fn dump(&self, ast: &crate::Ast, sm: &SourceManager, main: Option<FileId>) -> String {
-        let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22).closures_as_lambda();
+        let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22)
+            .closures_as_lambda()
+            .exact_floats();
         // (file prefix outside the main file, `line:col`) of a spelling.
         let pos2 = |loc: Loc| -> (String, String) {
             match sm.line_col(sm.spelling_loc(loc)) {
@@ -3269,6 +3639,9 @@ impl WrittenRefs {
             if let Some(set) = self.token_less_adl_set(r) {
                 dump_adl(set, ast, pos, fmt_decl, &mut l);
             }
+            if let Some(rs) = r.routes {
+                self.dump_routes(rs, ast, fmt_names, pos, fmt_decl, &mut l);
+            }
             l.push('\n');
             let (f, ln, col) = loc_key(r.loc);
             lines.push(((f, ln, col, r.role as u8, r.index, spec_str, entity_str), l));
@@ -3416,6 +3789,9 @@ impl WrittenRefs {
                 if let Some(set) = self.spec_adl_set(sr) {
                     dump_adl(set, ast, pos, decl, &mut l);
                 }
+                if let Some(rs) = sr.routes {
+                    self.dump_routes(rs, ast, names, pos, decl, &mut l);
+                }
                 if let Some(s) = self.spec_search(sid) {
                     self.dump_search(s, ast, pos, decl, &mut l);
                 }
@@ -3430,7 +3806,7 @@ impl WrittenRefs {
         }
     }
 
-    /// The lookup-provenance fields of entry `id`'s dump line (§18.7.5).
+    /// The lookup-provenance fields of entry `id`'s dump line (§18.7.5, §18.16).
     fn dump_provenance(
         &self,
         id: WrittenRefId,
@@ -3450,6 +3826,78 @@ impl WrittenRefs {
         }
         if let Some(set) = self.adl_set(id) {
             dump_adl(set, ast, pos, decl, out);
+        }
+        if let Some(rs) = self.route_set_id(id) {
+            self.dump_routes(rs, ast, names, pos, decl, out);
+        }
+    }
+
+    /// The `names=` and `routes=` fields of a dump line (§18.16, WP-3885).
+    pub(super) fn dump_routes(
+        &self,
+        rs: RouteSetId,
+        ast: &crate::Ast,
+        names: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+        decl: &dyn Fn(DeclId, &mut String),
+        out: &mut String,
+    ) {
+        let looked = self.lookup_names_of(rs);
+        if looked.len() > 1 {
+            out.push_str(" names=");
+            for (k, &dn) in looked.iter().enumerate() {
+                if k > 0 {
+                    out.push(',');
+                }
+                dump_decl_name(dn, ast, out);
+            }
+        }
+        let complete = self.route_flags_of(rs) & ROUTES_COMPLETE != 0;
+        let routes = self.routes_of(rs);
+        out.push_str(" routes=");
+        if !complete {
+            out.push_str("incomplete");
+            return;
+        }
+        if routes.is_empty() {
+            out.push_str("none");
+            return;
+        }
+        for (k, r) in routes.iter().enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            match r.kind {
+                RouteKind::Ordinary { scope, udir } => {
+                    out.push_str("ord(");
+                    dump_adl_decl(scope, ast, pos, decl, out);
+                    if let Some(u) = udir {
+                        out.push_str(",udir=");
+                        if let Some(n) = ast.using_target(u) {
+                            names.write_decl_name(n, true, out);
+                        }
+                        out.push('@');
+                        out.push_str(&pos(ast.decls.get(u).loc()));
+                    }
+                    out.push_str("->");
+                    dump_adl_decl(r.found, ast, pos, decl, out);
+                    out.push(')');
+                }
+                RouteKind::AdlNamespace { ns } => {
+                    out.push_str("adl-ns(");
+                    dump_adl_decl(ns, ast, pos, decl, out);
+                    out.push_str("->");
+                    dump_adl_decl(r.found, ast, pos, decl, out);
+                    out.push(')');
+                }
+                RouteKind::AdlFriend { class } => {
+                    out.push_str("adl-friend(");
+                    dump_adl_decl(class, ast, pos, decl, out);
+                    out.push_str("->");
+                    dump_adl_decl(r.found, ast, pos, decl, out);
+                    out.push(')');
+                }
+            }
         }
     }
 }
@@ -3481,6 +3929,21 @@ impl crate::Ast {
     /// The associated ADL set of a token-less selection, if ADL ran.
     pub fn token_less_adl_set(&self, row: &TokenLessSelection) -> Option<&AdlSet> {
         self.written_refs.token_less_adl_set(row)
+    }
+
+    /// The looked-up names of a token-less selection (§18.16).
+    pub fn token_less_lookup_names(&self, row: &TokenLessSelection) -> &[DeclName] {
+        self.written_refs.token_less_lookup_names(row)
+    }
+
+    /// The lookup routes of a token-less selection (§18.16).
+    pub fn token_less_routes(&self, row: &TokenLessSelection) -> &[Route] {
+        self.written_refs.token_less_routes(row)
+    }
+
+    /// True when token-less selection `row` has [`ROUTES_COMPLETE`] set (§18.16).
+    pub fn token_less_routes_complete(&self, row: &TokenLessSelection) -> bool {
+        self.written_refs.token_less_routes_complete(row)
     }
 
     /// The declaration of a dependent entry's found set that the
@@ -3554,8 +4017,44 @@ fn dump_udir(
     out.push_str(&pos(ast.decls.get(u).loc()));
 }
 
-/// The `adl-ns=`, `adl-cls=` and `adl-enum=` fields of a dump line
-/// (spec/ast.md §18.7.5).
+/// Formats one declaration in `adl-*` / `routes=` fields: `::` for the
+/// translation unit, `(anonymous)@pos` for an unnamed entity, else `decl`.
+fn dump_adl_decl(
+    d: DeclId,
+    ast: &crate::Ast,
+    pos: &dyn Fn(Loc) -> String,
+    decl: &dyn Fn(DeclId, &mut String),
+    out: &mut String,
+) {
+    if d == ast.tu {
+        out.push_str("::");
+    } else if ast.decls.get(d).name() == DeclName::EMPTY {
+        out.push_str("(anonymous)@");
+        out.push_str(&pos(ast.decls.get(d).loc()));
+    } else {
+        decl(d, out);
+    }
+}
+
+/// Formats one looked-up [`DeclName`] in `names=` (§18.16).
+fn dump_decl_name(dn: DeclName, ast: &crate::Ast, out: &mut String) {
+    match ast.names.view(dn) {
+        DeclNameView::Empty => out.push_str("(empty)"),
+        DeclNameView::Identifier(sym) => out.push_str(ast.symbols().as_str(sym)),
+        DeclNameView::Operator(op) => {
+            out.push_str("operator");
+            out.push_str(op.spelling());
+        }
+        DeclNameView::LiteralOperator(sym) => {
+            out.push_str("operator\"\"");
+            out.push_str(ast.symbols().as_str(sym));
+        }
+        _ => out.push_str("(special)"),
+    }
+}
+
+/// The `adl-ns=`, `adl-cls=`, `adl-enum=` and `adl-bring=` fields of a dump
+/// line (spec/ast.md §18.7.5).
 fn dump_adl(
     set: &AdlSet,
     ast: &crate::Ast,
@@ -3573,21 +4072,28 @@ fn dump_adl(
             if k > 0 {
                 out.push(',');
             }
-            if d == ast.tu {
-                out.push_str("::");
-            } else if ast.decls.get(d).name() == crate::names::DeclName::EMPTY {
-                // An unnamed class or enumeration: its location
-                // names it, without a path-bearing spelling.
-                out.push_str("(anonymous)@");
-                out.push_str(&pos(ast.decls.get(d).loc()));
-            } else {
-                decl(d, out);
-            }
+            dump_adl_decl(d, ast, pos, decl, out);
         }
     };
     list("adl-ns=", set.namespaces(), set.is_empty(), out);
     list("adl-cls=", set.classes(), false, out);
     list("adl-enum=", set.enums(), false, out);
+    if !set.namespaces().is_empty() && !set.bringer_ends_raw().is_empty() {
+        out.push_str(" adl-bring=");
+        for (i, (ns, bringers)) in set.namespaces_with_bringers().enumerate() {
+            if i > 0 {
+                out.push(';');
+            }
+            dump_adl_decl(ns, ast, pos, decl, out);
+            out.push_str("<-");
+            for (k, &b) in bringers.iter().enumerate() {
+                if k > 0 {
+                    out.push(',');
+                }
+                dump_adl_decl(b, ast, pos, decl, out);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3905,14 +4411,15 @@ mod tests {
             adl: None,
             udir: None,
             naming_class: None,
+            routes: None,
             flags: 0,
             how: RefLookup::Member,
         }
     }
 
     #[test]
-    fn spec_row_is_32_bytes() {
-        assert_eq!(size_of::<SpecRef>(), 32);
+    fn spec_row_is_36_bytes() {
+        assert_eq!(size_of::<SpecRef>(), 36);
         assert_eq!(size_of::<Option<SpecRefId>>(), 4);
     }
 
@@ -4158,7 +4665,7 @@ mod tests {
 
     #[test]
     fn token_less_selection_size_and_ops() {
-        assert_eq!(size_of::<TokenLessSelection>(), 40);
+        assert_eq!(size_of::<TokenLessSelection>(), 44);
         for r in TokenLessRole::ALL {
             assert_eq!(TokenLessRole::from_u8(r as u8), Some(r));
         }
@@ -4173,6 +4680,7 @@ mod tests {
             found: None,
             udir: None,
             adl: None,
+            routes: None,
             index: 0,
             role: TokenLessRole::ConvertingCtor,
             how: RefLookup::Member,
@@ -4218,6 +4726,7 @@ mod tests {
             found: Some(DeclId::new(5)),
             udir: None,
             adl: None,
+            routes: None,
             index: 0,
             role: TokenLessRole::RangeBegin,
             how: RefLookup::Adl,
@@ -4250,6 +4759,7 @@ mod tests {
             found: None,
             udir: None,
             adl: None,
+            routes: None,
             index: 0,
             role: TokenLessRole::BuiltinConversion,
             how: RefLookup::Builtin,

@@ -1933,13 +1933,18 @@ content, spec/ast.md §8.5, WP-2021; `=`, `[]`, `()` and `->` have no
 non-member candidates and record nothing). A dependent `co_await`
 (`DependentCoawaitExpr`) or `co_yield` (dependent `CoyieldExpr`) always
 records the definition-context lookup set for `operator co_await`
-regardless of the operand's type (WP-3805), since `await_transform` /
+regardless of the operand's type (WP-3805, WP-3842), since `await_transform` /
 `yield_value` may produce a class awaitable from a non-overloadable operand
 (`int`, `T*`, braced-init-list;
-`expr.await/dependent-coawait-nonoverloadable-{two-phase,ok}.cpp`). A fold-expression records the
+`expr.await/dependent-coawait-nonoverloadable-{two-phase,ok,lib-two-phase}.cpp`). A fold-expression records the
 set of its operator the same way (`act_fold`, WP-2625; clang's
-`CXXFoldExpr` callee): the instantiation combines the elements, and
-rebuilds a fold over an unexpanded slice, with it (`fold_combine`),
+`CXXFoldExpr` callee): binary `->*` folds record their definition-context
+`operator->*` set even when neither written operand is overloadable
+(`T*`, `X T::*`, WP-3842), because an intermediate built-in `p ->* m` can
+yield a class or enumeration lvalue for a later `->*`
+(`temp.variadic/fold-arrow-star-two-phase-{errors,run}.cpp`). The instantiation combines the elements, and
+rebuilds a fold over an unexpanded slice or a still-dependent binary step
+(preserving the pattern's `OperSetId` in `note_dependent_oper`), with it (`fold_combine`),
 since a fold instantiates to the operator expressions
 ([temp.variadic]/11), which take their definition-context candidates. A
 module image carries the set
@@ -4258,7 +4263,15 @@ WP-070b):
   it is not default-initialized nor emitted (uses name an `external
   global`), a later one with an initializer (`= 1`, `{}`) is the
   definition rather than a redefinition, and one without an initializer
-  after the definition only redeclares it (`act_on_static_member`).
+  after the definition only redeclares it (`act_on_static_member` for
+  static data members of class templates; `act_on_explicit_var_spec` and
+  `act_on_uninit` for static data member templates, WP-3892, which also
+  merges `inline`/`constexpr`/`constinit`/`init_style` onto the existing
+  specialization when the defining declaration follows a non-defining
+  one and records the defining site on `SpecInfo::point_of_instantiation`
+  for redefinition notes without moving the first declaration's `loc`;
+  `temp.expl.spec/static-member-template-no-init-redecl-{run,ir}.cpp`,
+  `temp.expl.spec/static-member-template-redef-errors.cpp`).
   `template<> X C<int>::x();` declares a function ([dcl.ambig.res]/1):
   like any out-of-line member function declaration whose class lookup
   finds only a non-function, non-tag member (a variable, data member,
@@ -7160,6 +7173,19 @@ The `SpecKind` transitions are those of §4.5.
   from `+0.0`). It mangles as clang: `X tl <type> <re> <im> E E`, trailing
   `+0` parts dropped (`AstNames::shape_at` gives the complex type the
   `Array` shape of `T[2]`).
+- **Vector arguments** (WP-3896): fixed-length GNU/clang vector types
+  (`vector_size`, `ext_vector_type`, including bit-packed `bool` ext
+  vectors) are structural from C++20 (as clang). The argument is
+  `TemplateArg::value(T, v)` with `v` the frozen lane image (`ByteImage`);
+  substituted, `nttp_value_expr` wraps `v` in a `ConstantExpr` around an
+  opaque prvalue, which the Oven thaws via `valued_leaf`/`thaw_obj_init`
+  (unwrapping `SubstNonTypeTemplateParmExpr` in `init_inner`) and codegen
+  lowers via `const_scalar_value`. `AstNames::shape_at` gives vector types
+  `Shape::Vector { elem, stride, len, bit_packed }` for lossless clang-format
+  printing (`{1, 2, 3, 4}`, `{true, false, true, false}`) and Itanium
+  mangling (`X tl <vec-type> <lanes> E E`, trailing `+0` lanes dropped;
+  `temp.arg.nontype/vector-argument-{run,print-errors,pch-run,module-run}.cpp`,
+  `tests/codegen/nttp_vector.cpp`).
 - **The object** is a `TemplateParamObject` decl (`IMPLICIT`, unnamed, in
   the TU, in no lookup or member list) memoized in
   `TemplateTables::{param_objects, param_object_values}`

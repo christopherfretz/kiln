@@ -200,7 +200,7 @@ macro_rules! sema_fields {
                 temp_copy_second_step, vararg_copying, inst_outer_anchor, eval_replay,
                 key_scopes, nttp_resolve],
             scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
-                cand_scratch, deduce_scratch, complex_div_unmet],
+                cand_scratch, deduce_scratch, complex_div_unmet, written_walk_prov],
             rebuilt: [spare_oven, classify_memo, begin_memo, imported_bodies_walked],
             reference: [diags],
             owned_root: [ast, oven],

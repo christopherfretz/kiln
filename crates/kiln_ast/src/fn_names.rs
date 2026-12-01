@@ -409,12 +409,7 @@ impl FnNames {
     /// then the function's key name (spec/types.md §12.1).
     pub fn iter<'a>(&'a self, ast: &'a Ast) -> impl Iterator<Item = &'a FnNameRecord> + 'a {
         let mut order: Vec<&FnNameRecord> = self.records.iter().collect();
-        let key = |d: DeclId| {
-            let mut s = String::new();
-            crate::dump::AstNames { key: true, ..crate::dump::AstNames::new(ast) }
-                .write_key_name(d, &mut s);
-            s
-        };
+        let key = |d: DeclId| crate::dump::AstNames::new(ast).decl_key(d);
         order.sort_by(|a, b| {
             let la = ast.decls.get(a.function).loc().to_raw();
             let lb = ast.decls.get(b.function).loc().to_raw();
@@ -465,6 +460,7 @@ impl FnNames {
         let mut label_names = crate::dump::AstNames::with_sources(ast, sm);
         label_names.closure_as_lambda = true;
         label_names.scoped_spec_args = true;
+        label_names.exact_floats = true;
         let decl = |d: DeclId, out: &mut String| {
             use crate::decl::DeclKind;
             let n = ast.decls.get(d);
@@ -763,6 +759,10 @@ const CLOSED_WORDS: &[&str] = &[
     "dependent",
     "type",
     "expr",
+    "param",
+    "anon",
+    "INF",
+    "nan",
     "requires",
     "static_cast",
     "const_cast",

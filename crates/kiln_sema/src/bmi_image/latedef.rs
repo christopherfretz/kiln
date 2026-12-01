@@ -242,14 +242,15 @@ fn same_namespace(img: &Image, a: u32, b: u32) -> bool {
 }
 
 /// The listed explicit or partial specialization record whose definition
-/// record `j` is (never a redeclared partial specialization that has its
-/// own `cspecs` entry, WP-3740).
+/// record `j` is (never a redeclared specialization that has its own `cspecs`
+/// entry, WP-3740, WP-3874).
 pub(super) fn late_def_of(img: &Image, j: u32) -> Option<u32> {
     let d = img.decls.get(j as usize)?;
     match d.payload {
         Payload::Record { def: Some(_), .. }
             if d.prev != NONE
                 && classtempl::partial_of(img, j).is_none()
+                && classtempl::explicit_of(img, j).is_none()
                 && (classtempl::explicit_of(img, d.prev).is_some()
                     || classtempl::partial_of(img, d.prev).is_some()) =>
         {
@@ -262,7 +263,7 @@ pub(super) fn late_def_of(img: &Image, j: u32) -> Option<u32> {
 /// A record naming a listed class specialization as its previous
 /// declaration is its definition: a class definition, after it, in its
 /// context and with its name and flags, the listed record a declaration
-/// only. A redeclared partial specialization in `cspecs` is validated by
+/// only. A redeclared specialization in `cspecs` is validated by
 /// `classtempl::validate_class_specs` instead.
 pub(super) fn validate_late_defs(img: &Image, claimed: &mut [bool]) -> Res<()> {
     let hs = &img.lheads.heads;
@@ -271,7 +272,10 @@ pub(super) fn validate_late_defs(img: &Image, claimed: &mut [bool]) -> Res<()> {
     }
     let mut seen = 0;
     for (j, d) in img.decls.iter().enumerate() {
-        if d.prev == NONE || classtempl::partial_of(img, j as u32).is_some() {
+        if d.prev == NONE
+            || classtempl::partial_of(img, j as u32).is_some()
+            || classtempl::explicit_of(img, j as u32).is_some()
+        {
             continue;
         }
         let partial = classtempl::partial_of(img, d.prev);

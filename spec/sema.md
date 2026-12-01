@@ -2601,7 +2601,28 @@ and returns the scope it names:
 - **Dependent initializers.** A type-dependent argument gives the DTS
   deduced as `QualType::DEPENDENT`. The Substituter maps it back to the
   undeduced placeholder, so deduction is redone for the instantiation.
-  A non-dependent use in a template is deduced at definition.
+  A non-dependent use in a template is deduced at definition. A
+  new-expression deduces its allocated type the same way on its
+  dependent path too (`new_ctad_elem`, WP-3880): `new C(t)` / `new C{t}`
+  with a type-dependent `t` allocates the dependent DTS, so its type
+  `C *` is dependent and the expression type-dependent ([temp.dep.expr]/3,
+  clang `DeduceTemplateSpecializationFromInitializer`). An enclosing
+  `auto *p = new C(t)` then keeps `auto *` in the pattern, and a call
+  `pick(new C(t))` is resolved at instantiation (before WP-3880 the
+  undeduced `C *` was non-dependent: the declared `auto *` was deduced
+  as `C *` and rejected at instantiation, and the call was bound at
+  definition, a silent wrong overload). A new-expression that is
+  dependent only through its placement arguments deduces its
+  initializer's type at definition. A placeholder naming a template
+  template parameter is a dependent type ([temp.dep.type]/7) whatever
+  its initializer: `TT(i)`, `TT{i}`, `new TT(i)` and `TT x(i)` take the
+  dependent DTS (`dependent_ttp_placeholder`, WP-3880), never the
+  undeduced one, so each expression is type-dependent and the variable's
+  type dependent in the pattern. Tests
+  `temp.dep.expr/p3-new-class-template-placeholder-*`,
+  `temp.dep.expr/p3-template-template-param-placeholder-run.cpp`,
+  `temp.dep.expr/p3-class-template-placeholder-type-dependent-ast.cpp`,
+  `kiln_parse/tests/dependent_ctad_canonical.rs`.
 
 - **Inherited-constructor guides (P2582, WP-359).** See
   spec/sema-templates.md §6.6.1; neither clang 19 nor clang 22 implements
@@ -2637,16 +2658,43 @@ argument deduction not allowed in function prototype"); the ids
     a class template redeclaration is, and a later definition joins
     that chain. An enumeration redeclaration creates no decl. Test:
     class.name/redeclaration-ast.cpp.
-  - A reference that declares a new class ([basic.scope.pdecl]/7.2)
+  - A reference that declares a new class ([basic.scope.pdecl]/7.2:
+    "if the *elaborated-type-specifier* is used in the *decl-specifier-seq*
+    or *type-specifier-seq* of a *parameter-declaration* or *type-id* ...
+    the class is declared in the smallest namespace or block scope that
+    contains the declaration"; [dcl.type.elab]/4, [basic.lookup.elab]/2)
     declares it in the smallest enclosing namespace or block scope,
-    skipping class and prototype scopes (`tag_decl_context`). From a
-    local class's member declaration (`void g(struct Q *);`,
-    `struct Q *p;`) that is the block scope enclosing the class: the
-    class's semantic and lexical context is the function, its name is
-    entered in that block (`push_local_block`, past the class scope),
-    and a later `struct Q { ... };` in the block redeclares it (one
-    redeclaration chain, so `a.g(&q)` with `Q q;` type-checks; WP-2506,
+    skipping class, prototype, and active declarator qualifier scopes
+    (`tag_decl_context` unwinds active `declarator_records` entries back to
+    their pre-declarator `ctx`). From a local class's member declaration
+    (`void g(struct Q *);`, `struct Q *p;`) that is the block scope
+    enclosing the class: the class's semantic and lexical context is the
+    function, its name is entered in that block (`push_local_block`, past
+    the class scope), and a later `struct Q { ... };` in the block
+    redeclares it (one redeclaration chain, so `a.g(&q)` with `Q q;`
+    type-checks; WP-2506,
     `basic.scope.pdecl/elaborated-type-local-class-member-{run,refs}.cpp`).
+    In a qualified declarator — including both namespace- and
+    class-qualified friends (`friend int ::acme::fs<>(struct MB *);`,
+    `template<class T> friend int ::acme::g(T, struct MB *);`,
+    `friend int ::acme::h(struct MB *);`,
+    `friend int ::X::f<>(struct MB *);`) and non-friend out-of-line
+    declarations — `act_on_enter_declarator_scope` enters both class and
+    namespace qualifier scopes for unqualified name lookup after the
+    declarator-id per C++23 [basic.lookup.unqual]/1, /6 (standard-over-clang,
+    matching GCC 16; entered after `parse_specialization_declarator_id` so
+    template arguments in a qualified declarator-id bind in the lexical
+    scope). Thus an elaborated-type-specifier `struct MB` first searches
+    the qualifier scope (binding to `acme::MB` if visible there) and then
+    enclosing lexical scopes; when lookup finds no visible tag,
+    `tag_decl_context` resolves the injection context via the pre-declarator
+    `ctx` in `declarator_records` to the enclosing lexical namespace (or
+    block scope for a local class), redeclaring an earlier hidden
+    `friend struct MB;` there via `hidden_friend_tag` /
+    `hidden_local_friend_tag` rather than declaring it in the qualifier's
+    scope (WP-3868,
+    `temp.friend/qualified-friend-elaborated-param{,-denied,-refs}.cpp`,
+    `temp.friend/qualified-friend-ns-scope{,-denied}.cpp`).
   - A definition checks for redefinition and kind mismatch. A
     redefinition ([basic.def.odr]/1) is diagnosed once and recovered
     from as clang's `ActOnTag` does (it makes the new tag anonymous and
@@ -10248,6 +10296,14 @@ clang `CheckExtVectorComponent`, `getEncodedElementAccess`):
   instantiation note (messages_members.h:107). Tests:
   `tests/conformance/class.protected/libstdcxx-protected-static-dependent-base.cpp`,
   `tests/conformance/class.protected/libstdcxx-protected-static-dependent-base-recheck.cpp`.
+  Likewise, when a class befriends only a specific specialization of a
+  function template (`friend int g<>(int);`), `is_friend` marks the
+  pattern's access grant speculative (`speculative_friend`, WP-3889) so
+  non-dependent accesses (`B::k`, `B{}.s`, private type aliases, static
+  members, and lambdas in the body) are recorded in `dependent_access`
+  and re-checked in every instantiation via `replay_dependent_access`.
+  Tests:
+  `tests/conformance/class.friend/dependent-replay-function-forms-{errors,ok}.cpp`.
 - **Current-instantiation template arguments in an out-of-line return
   type** ([temp.dep.type]/1, [temp.over.link]/5):
   `rebuild_in_current_instantiation` also rebuilds the type arguments of
@@ -14053,15 +14109,25 @@ type (`int`, `T*`, braced-init-list), because `await_transform` or
 `yield_value` can produce a class awaitable at instantiation; a late
 non-ADL `operator co_await` declared after the template is rejected via
 `two_phase_operator` rather than found by point-of-instantiation lookup
-(matching clang 19/22; the implicit `initial_suspend`/`final_suspend`
-awaits are built at instantiation without a pattern expression, also as
-clang). Instantiation rebuilds each through
+(matching clang 19/22). Likewise, `complete_coroutine_body` records the
+definition-context unqualified lookup set for `operator co_await` (outside the
+function body's block-local declarations) on the coroutine template's body
+statement via `templates.oper_lookups.set_stmt` (WP-3888; carried through PCH
+snapshots and module images without format changes). Instantiation restores
+that set on `CoroState::suspend_oper_set` in `Substituter::body` and passes it
+to `operator_coawait_with_ord` in `build_suspend`, so the implicit
+`initial_suspend`/`final_suspend` awaits also reject late non-ADL operators
+declared after the template per `[temp.dep.candidate]` (stricter than clang
+and GCC, which still accept a late global-namespace `operator co_await` for a
+type in another namespace). Instantiation rebuilds each through
 `build_coawait_with_ord`/`build_coyield_with_ord`/`build_coreturn`,
 which builds the coroutine as above in the instantiated function.
 Coroutine lambdas follow the same rules (spec/sema-lambda.md). Tests:
 `tests/conformance/expr.await/dependent-coawait-two-phase.cpp`,
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-two-phase.cpp`,
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-ok.cpp`,
+`tests/conformance/expr.await/dependent-coawait-nonoverloadable-lib-two-phase.cpp`,
+`tests/conformance/temp.dep.candidate/coroutine-implicit-suspend-coawait-{errors,ok,pch-ok,module-ok}.cpp`,
 `tests/conformance/written_refs/operators-coawait-udir.cpp`.
 
 ### 7.14 Uninitialized locals (`uninit.rs`, WP-862)

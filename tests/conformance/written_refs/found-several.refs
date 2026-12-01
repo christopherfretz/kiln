@@ -6,10 +6,10 @@
 13:40-13:41  expr  'f' def=n::f@8:20 found=f@11:10
 13:40-13:41  expr  'f' def=m::f@9:20 udir=m@12:1
 13:40-13:41  expr  'f' def=f@10:6
-13:40-13:41  expr  'f' -> f@10:6 spec=several<int>@13:25 adl-ns=
-13:40-13:41  expr  'f' -> m::f@9:20 spec=several<char>@13:25 udir=m@12:1 adl-ns=
-13:40-13:41  expr  'f' -> n::f@8:20 found=f@11:10 spec=several<long>@13:25 adl-ns=
+13:40-13:41  expr  'f' -> f@10:6 spec=several<int>@13:25 adl-ns= routes=ord(::->f@10:6)
+13:40-13:41  expr  'f' -> m::f@9:20 spec=several<char>@13:25 udir=m@12:1 adl-ns= routes=ord(::,udir=m@12:1->m::f@9:20)
+13:40-13:41  expr  'f' -> n::f@8:20 found=f@11:10 spec=several<long>@13:25 adl-ns= routes=ord(::->f@11:10)
 13:42-13:43  expr  't' -> t@13:35 in=several@13:25
-15:3-15:10  expr  'several' -> several<int>@13:25 found=several@13:25 in=use@14:6 adl-ns=
-16:3-16:10  expr  'several' -> several<long>@13:25 found=several@13:25 in=use@14:6 adl-ns=
-17:3-17:10  expr  'several' -> several<char>@13:25 found=several@13:25 in=use@14:6 adl-ns=
+15:3-15:10  expr  'several' -> several<int>@13:25 found=several@13:25 in=use@14:6 adl-ns= routes=ord(::->several@13:25)
+16:3-16:10  expr  'several' -> several<long>@13:25 found=several@13:25 in=use@14:6 adl-ns= routes=ord(::->several@13:25)
+17:3-17:10  expr  'several' -> several<char>@13:25 found=several@13:25 in=use@14:6 adl-ns= routes=ord(::->several@13:25)

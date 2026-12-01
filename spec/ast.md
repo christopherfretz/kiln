@@ -185,7 +185,16 @@ struct DeclNode {        // 28 bytes
   removed (WP-2477).
 - The lexical context is stored in a sparse map `lexical_ctx: FxHashMap<
   DeclId, DeclId>` only when it differs from `ctx` (out-of-line member
-  definitions, friends, local externs): flag `HAS_LEXICAL_CTX`.
+  definitions, friends, local externs, redeclarations/definitions in a
+  reopened namespace or linkage specification whose semantic `ctx` is an
+  earlier opening): flag `HAS_LEXICAL_CTX`. For every written declaration
+  `d` — including a definition or redeclaration of a class template
+  explicit or partial specialization, variable template explicit or
+  partial specialization, function template explicit specialization,
+  member class specialization, or opaque enumeration that redeclares an
+  earlier declaration — `DeclArena::lexical_ctx(d)` is the opening
+  (namespace opening, linkage specification, class, or TU) that directly
+  contains `d` (WP-3874).
 - The namespace definition a namespace-scope declaration belongs to
   (clang's `getDeclContext()`, each `namespace N { }` a context of its
   own) is `ctx` unless the sparse map `written_ns` (memory row
@@ -841,7 +850,13 @@ fields used by fewer than ~5% of decls of a kind go there.
   through ids. Class scopes, namespaces and the TU are tables.
 - Lookup *rules* (hiding, using-directives, ADL, two-phase) are sema's;
   the AST answers `lookup_local(ctx, name) -> &[DeclId]` and
-  `members(ctx) -> impl Iterator<DeclId>` (lexical order).
+  `members(ctx) -> impl Iterator<DeclId>` (lexical order). For every
+  namespace opening (and linkage specification) `opening`,
+  `members(opening)` lists exactly the declarations written directly in
+  `opening`, in declaration order, each with `lexical_ctx(d) == Some(opening)`
+  — including redeclarations and definitions of explicit and partial
+  specializations and opaque enumerations declared in an earlier opening
+  (WP-3874).
 - **Using-directives** (WP-339): `using_dirs: FxHashMap<DeclId,
   Vec<DeclId>>` records, per namespace or TU (primary context), the
   namespaces its namespace-scope `using namespace` directives nominate
@@ -2550,7 +2565,11 @@ unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
 
 - `templates.oper_lookups: kiln_ast::oper_lookup::OperLookups`, insert-
   only: per expression (`ColdMap<ExprId, OperSetId>`, map name
-  `oper_lookup`) an interned set of `OperCandidate { decl, found }`
+  `oper_lookup`) and per statement (`ColdMap<StmtId, OperSetId>`, map
+  name `oper_lookup_stmt`, for dependent `CXXForRangeStmt` and coroutine
+  template body statements carrying the `operator co_await` set for
+  implicit `initial_suspend`/`final_suspend`, WP-3888) an interned set
+  of `OperCandidate { decl, found }`
   (`found` is the `UsingShadow` through which lookup found `decl`, else
   `decl`), in lookup order. Sets are interned by content (one `Vec` of
   spans into one `Vec` of candidates, and a content-hash index), so the
@@ -2562,14 +2581,19 @@ unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
   whose operands can instantiate to a class or enumeration type — e.g.
   `T * != T *`, `T * += int`, or a fold over `int`/`bool` — can never
   trigger `[over.match.oper]/1` and records nothing either, matching
-  §18.13.6, WP-3717; likewise every `&&` and `||` on a constraint's
+  §18.13.6, WP-3717, except for dependent `co_await`/`co_yield` (where
+  `await_transform`/`yield_value` can produce a class awaitable from any
+  operand type, WP-3805) and binary folds over `->*` (where an
+  intermediate built-in `p ->* m` on pointer and pointer-to-member
+  operands can yield a class or enumeration lvalue for a later `->*`,
+  WP-3842); likewise every `&&` and `||` on a constraint's
   normalization spine — top-level and parenthesized requires-clauses to
   any nesting depth, concept definitions, nested requirements, and
   substituted/instantiated constraints — is built via
   `act_on_constraint_binary` and records nothing, §18.12.4.1, WP-3775).
   A dependent expression that a
-  substitution rebuilds, still dependent (a generic lambda's body),
-  shares the set of its pattern.
+  substitution rebuilds, still dependent (a generic lambda's body or a
+  partially expanded fold), shares the set of its pattern.
 - Query `Ast::dependent_oper_candidates(e) -> Option<&[OperCandidate]>`;
   `OperLookups::set_of(e)` gives the interned id (equal ids are equal
   sets), `OperLookups::span(id) -> SetSpan { start, len }` where its
@@ -2870,8 +2894,109 @@ struct UnionMember { at: u32, field: DeclId }       // active member of the unio
     pointer's designator names) computes it; the Oven calls it when it
     freezes a pointer whose register carries a union member designator
     (spec/oven.md "Union member designators"). A pointer without a
-    pointee type (a `void *` with no `designated`) and a past-the-end
-    pointer keep `NONE`.
+    pointee type (a `void *` with no `designated`) keeps `NONE`. A
+    past-the-end pointer (`past`, or at the end of its complete object)
+    lists the members of the object it is past (rule C4 below: `&t.u.a
+    + 1` and `&t.u.b + 1` are different values, WP-3869).
+  - **Designators** (WP-3869). The full designator of a pointer is
+    **derived on demand**, never stored: `consts::designate` is the one
+    walk from `(root type, offset, pointee, past, unions)` to a
+    `Designator`, and printing (§9.3), mangling (spec/abi.md,
+    `lvalue_path`), the union-path rules above (`canonical_union_path`,
+    `union_members_entered`, `union_path_member`) and clients
+    (`ConstStore::designator(value, env) -> Option<Designator>`) all
+    consume it.
+    ```rust
+    struct Designator {
+        root: PtrBase, root_ty: QualType, // the base object and its type
+        steps: Vec<Step>,                 // outermost first
+        past: bool,                       // one past the end of what `steps` designates
+        object_ty: QualType,              // the designated object's type, cv accumulated
+        natural: bool,                    // pointee type == object type (else a cast)
+        offset: u64,                      // the value's offset: derived, not identity
+    }
+    enum Step { Base { class: DeclId, is_virtual: bool },
+                Field { field: DeclId, union_index: Option<u32> },
+                Index(u64), Opaque }
+    ```
+    The value keeps only the identity-bearing extras a `(base, offset)`
+    pointer cannot recover, and only when it needs them: `past` (an
+    interior past-the-end pointer) and `unions` (a union entered off its
+    default member); every other pointer stores neither (`false`,
+    `NONE`) and pays nothing, in the Oven or in the store.
+    `designate` makes the canonical form:
+    - **C1** One direct base per `Base` step, never flattened
+      (`Shape::Record` lists direct bases first, then fields, then
+      every virtual base at its complete-object offset).
+    - **C2** A virtual base is one `Base { is_virtual: true }` step from
+      the most-derived class of the enclosing complete object (the root,
+      a member, an array element), however the source converted to it;
+      a base subobject is never entered by its own virtual bases.
+    - **C3** "Object + past": a past-the-end pointer designates the
+      object it is past, plus `past`. `&s.a + 1` is `[Field a]` + past,
+      `a + len` is `[.., Index(len - 1)]` + past (an `Index` never
+      equals the length), `&x + 1` is `[]` + past. `past` is the stored
+      bit or the offset being the complete object's size (whose
+      past-ness the offset implies, so the value stores `false`). The
+      object past is the one of the pointee type that ends at the
+      offset: the walk below runs at `offset - sizeof(pointee)`.
+    - **C4** Every union step carries `union_index` (its member's
+      position among the union's fields), the default member included.
+      The member is the one the union path names, if it holds the
+      target there, else the union's default member.
+    - **C5** For a `void *` with `designated`, the steps designate the
+      object the conversion named (of type `designated`), and `natural`
+      is false.
+    - **C6** Members at one offset (an empty base, a
+      `[[no_unique_address]]` member) are told apart by the target
+      type: a class is entered by its first member, in `Shape::Record`
+      order, that covers the position and holds a subobject of the
+      target type there; the walk stops at the outermost subobject of
+      the target type at offset 0.
+    - **C7** The record is total: where no member, element or base holds
+      the target (an incomplete type, a pointee without a size, a
+      reinterpreted offset), the steps end in `Opaque`.
+    Identity laws, for valid template arguments of one type:
+    - **L1** These are equivalent: template-argument-equivalent
+      ([temp.type]/2), equal `(root, steps, past)`, equal
+      `ConstValueId`, equal kiln mangling.
+    - **L2** The record never depends on which redeclaration was seen
+      first (bases are first declarations) or how the argument was
+      spelled (`&s.a + 1`, `s.a_arr + 1`, `(&s.a)[1]` meet in the Oven's
+      `(base, offset, past)`).
+    - **L3** The mangling is a function of the record: `so <type of the
+      designated object> L <base> E [<offset>] <union-selector per
+      union step> [p if past] E`, the plain `L <base> E` form when
+      there are no steps and no past.
+    The walk is linear in the depth of the designated subobject: each
+    level chooses one member (no backtracking), and "holds a subobject
+    of the target type" is memoized per `(type, position)` for the walk,
+    so a type whose unions repeat one member type (`union { N a; N
+    b; }`, nested 40 deep) costs depth times members.
+    The Oven freezes a pointer into a union in this canonical form
+    (`consts::canonical_union_pointer`, the cold path of a register
+    that carries a union member designator). Its arithmetic steps
+    within the members the designator names (spec/oven.md "Union
+    member designators"), so `past` reaches the freeze intact; the freeze still
+    re-derives it from the walk for a pointer the arithmetic gave
+    without a designator. Past the end of an element another element
+    follows, the pointer designates that element (C3); a pointer the
+    walk at its offset cannot lead through the members its designator
+    names, but the walk past the object before it can, is one past the
+    end of that object (`&u.a + 1` beside `int b[2]`). A union path
+    names members, not positions (`&q.b` and `&r.b` of two `union {
+    int a; int b; }` members share one), so it is `past` that tells
+    one past the end of `q.b` from `r.b` at the same address:
+    arithmetic that took a sibling array's extent would lose it.
+    A member pointer's `natural` (its own type: no base/derived path
+    and the member's declared type as pointee) is derived the same way,
+    `Ast::member_pointer_natural(value)`, not stored: it is a function
+    of `(ty, member, path)`, so it never splits a value.
+    `PrintEnv::size_of(ty)` (default `None`) gives the sizes C3 needs;
+    `PrintEnv::write_pointer(value, out) -> bool` (default false) lets
+    a client print a pointer-like value itself: the printer calls it
+    for every pointer, top-level or inside an aggregate, and uses its
+    text when it returns true.
   - `Function` bases carry offset 0 except in a C address constant
     (`(char *)f + 1`, C23 6.6p9, WP-1304).
   - A `LabelDiff` base is the difference of two label addresses as an
@@ -3085,15 +3210,22 @@ context-free defaults (`NoEnv`):
   - `Pointer { pointee, reference }`, `MemberPointer`, `Reflection`,
     `NullPtr`;
   - `Array { elem, stride, len }`;
+  - `Vector { elem, stride, len, bit_packed }` (fixed-length GNU/clang
+    vectors, WP-3896; `bit_packed` is true for 1-bit-per-lane `bool` ext
+    vectors; integer lanes print in plain decimal without casts or char
+    quotes, matching clang's `APValue::printPretty`);
   - `Record { members, union }`, with each `Member` carrying name, type,
     bit offset, size, bit-field width and `FieldDecl`, bases first;
   - `Unknown`.
 - Names: `decl_name` (default `#d17`), `decl_type`, `type_name` (default
   `#t5`), `enumerator`, `reflection` (default `^^#r3`).
-- A pointer's designator (`&u.b`, `&v.t.x`) enters each union by the
-  member its union path names, else by the union's default member
-  (§9.1 "Union paths"); other records are walked as before, each member
-  holding the byte tried in order until one holds the pointee.
+- `size_of(ty)` (default `None`; C3 of §9.1 "Designators") and
+  `write_pointer(value, out) -> bool` (default false: the printer's own
+  spelling).
+- A pointer's designator is `consts::designate`'s (§9.1
+  "Designators"): it enters each union by the member its union path
+  names, else by the union's default member, and other records by the
+  first member holding the pointee.
 
 `PrintOptions { style, max_depth: 10, max_elems: 32, include_type: true,
 enum_cast: false }` are the defaults (`PrintOptions::DEFAULT`).
@@ -3121,17 +3253,22 @@ whether it is exact: false when some part printed as a placeholder (an
   none for `double` and `__fp16`): `1.`, `2.F`, `2.99999992E-5F` (WP-410).
 - **Null values of any kind:** `nullptr`.
 - **Pointers** print as `&name` plus a designator:
-  - The designator is recovered by walking the base's type
-    (`decl_type`, or the `Const` value's type) through array elements
-    `[i]` (one-past-the-end included) and fields `.f`. Bases add no
-    designator.
+  - The designator is `consts::designate`'s (§9.1 "Designators") from
+    the base's type (`decl_type`, or the `Const` value's type), printed
+    as clang's `APValue::printPretty`: an `Index` step `[i]`, a `Field`
+    step `.f`, a `Base` step nothing, except that every field after a
+    base step names the last such base (`&d.B::x`, `&vd.VB::v`). A
+    past-the-end pointer whose last step is `Index(i)` prints `[i + 1]`
+    (`&arr[2]`, `&ua.b[2]`), any other ` + 1` (`&s.a + 1`, `&t.u.b +
+    1`, `&x + 1`, `&d + 1` for `static_cast<B *>(&d) + 1`; WP-3869).
   - The walk stops when the offset is 0 and the type equals the pointee:
     `&arr` vs `&arr[0]`, `&s.in.y`, `&arr[3]`. The types are compared
     ignoring top-level cv, including the cv of array elements
     (`PrintEnv::same_unqualified`, clang `hasSameUnqualifiedType`), so a
     `const int (*)[2][2]` to the `int[2][2]` member of a const object
     prints `&fake.c`, not `&fake.c[0][0]` (WP-792).
-  - If no designator can be recovered, the pointer prints as `&name+off`.
+  - If no designator can be recovered (an `Opaque` step), the pointer
+    prints as `&name+off`.
   - String literals print as `"hi"` at offset 0, otherwise `&"hi"[1]`
     (index in code units, with the `u8`/`u`/`U`/`L` prefix).
   - Other bases: `&f` (function), `&#c12.a` (a `Const` base),
@@ -3142,7 +3279,17 @@ whether it is exact: false when some part printed as a placeholder (an
 - **Aggregates:** `{1, 2, {3}}`.
   - Bases are nested braces. Unnamed bit-fields are skipped, and named
     bit-fields are decoded at bit offsets.
-  - A union with an active member prints `{.x = 1}`; with none, `{}`.
+  - A union with a named active member prints `{.x = 1}`; with an
+    unnamed active member (an anonymous struct or union member), it prints
+    `{.<anon N> = ...}` where `N` is the active member's 0-based index in
+    the record's field list (`U{.<anon 0> = {1, 0}}`,
+    `U{.<anon 1> = {1, 0}}`, nested
+    `U2{.<anon 0> = {.<anon 1> = {1}}}`, WP-3884 — clang's own
+    `.U::(anonymous struct at F:L:C) = ...` embeds paths and collides for
+    macro-expanded anonymous members). Unnamed bit-fields are counted in
+    that 0-based field-list index (`[class.bit]/2` notes they are not
+    members; counting them keeps every field's index distinct). With no
+    active member, `{}`.
   - An aggregate deeper than `max_depth` prints as `{...}`. After
     `max_elems` elements the list ends with `, ...`.
   - An aggregate of `Unknown` shape prints as `{...}`, and an undecodable
@@ -3182,11 +3329,36 @@ whether it is exact: false when some part printed as a placeholder (an
   named, a member or base subobject is a braced list as in the dump
   (`Out{{2}, 1}`, `D{{1}, 2}`; clang's `APValue::printPretty`). The GCC
   form (`gcc`) names every class (`Out{In{2}, 1}`).
-- **Floats** print as clang's `APValue::printPretty` (`GetApproxValue`):
-  the value rounded to `double` (to nearest, ties to even) in C's `%e`
-  form, six digits after the point and an exponent of at least two
-  digits (`1.000000e+00`, `-0.000000e+00`, `1.234568e+08`), an infinity
-  `INF` / `-INF`, any NaN `nan` (`consts::format_float_clang`; WP-1414).
+- **Floats** print by default as clang's `APValue::printPretty`
+  (`GetApproxValue`): rounded to `double` (to nearest, ties to even) in
+  C's `%e` form with six digits after the point, a signed exponent of at
+  least two digits, and no suffix (`1.000000e+00`, `-0.000000e+00`,
+  `1.234568e+08`), `INF` / `-INF`, `nan` (`consts::format_float_clang`;
+  WP-1414), used for diagnostics, constant-evaluation notes, AST and
+  vtable dumps, DWARF debug information, and `__PRETTY_FUNCTION__`.
+  With `exact_floats` (enabled for entity keys via
+  `AstNames::for_keys`, written-reference dumps, declaration-extent
+  dumps, and function-name dump labels/sort keys, WP-3883), floats print
+  losslessly (`consts::format_float_exact`):
+  finite values (including `-0e0` vs `0e0` and subnormals) use the
+  shortest round-trip decimal in `{:e}` notation (`format_float`) followed
+  by the type's suffix (`""` for `double`, `f` for `float`, `L` for
+  `long double`, `f16` for `_Float16`, `fp16` for `__fp16`, `bf16` for
+  `__bf16`, `Q` for `__float128`, `f128` for `_Float128`,
+  `f32`/`f64`/`f32x`/`f64x` for the extended types); infinities print
+  `inf` / `-inf` and NaNs distinguish sign, quiet vs signaling, and
+  payload (`nan`, `-nan`, `nan(0x1)`, `snan(0x...)`, or x87
+  `nan(raw:0x...)` for clear integer bit), prefixed with `(<type>)` for
+  non-`double` types (`(float)inf`, `(float)nan`). On x86_64, x87 80-bit
+  `long double` encodings canonicalize like LLVM `APFloat` when entering
+  constant evaluation (`consts::canonicalize_float_bits`):
+  pseudo-denormals (`exp == 0`, integer bit set) become canonical normals
+  (`exp == 1`) and unnormals (`exp` in `1..0x7fff`, integer bit clear)
+  become `exp == 0x7fff` NaNs (matching pseudo-infinity / pseudo-NaN), so
+  distinct template arguments never print alike. A pointer or reference
+  to a `TemplateParamObject` prints its class-type value (`&F{1e-1}`)
+  under `exact_floats`, and clang's `&<template param F{1.000000e-01}>`
+  in default clang form.
   `gcc_float` keeps GCC's form (spec/reflection.md §3.9).
 - Everything else prints as in the dump.
 - The type (suffix or cast) shows only where clang's `IncludeType` asks
@@ -4483,12 +4655,20 @@ After `exp=` (§18.6), in this order and each only when present:
   default;
 - `udir=<ns>@<line>:<col>`: the nominated namespace's qualified name at
   the directive's location;
-- `adl-ns=`, `adl-cls=`, `adl-enum=`: the set's namespaces (`::` for the
-  global namespace), classes and enumerations, comma-separated, each
-  printed as `<entity>` is, except that an unnamed class or enumeration
-  prints as `(anonymous)@<line>:<col>` (its location names it); a list
-  that is empty is not printed, and an empty set prints `adl-ns=` alone
-  with nothing after it.
+- `adl-ns=`, `adl-cls=`, `adl-enum=`, `adl-bring=`: the set's namespaces
+  (`::` for the global namespace), classes and enumerations,
+  comma-separated, each printed as `<entity>` is, except that an unnamed
+  class or enumeration prints as `(anonymous)@<line>:<col>` (its location
+  names it); a list that is empty is not printed, and an empty set prints
+  `adl-ns=` alone with nothing after it. When per-namespace bringers are
+  recorded (§18.16, WP-3885), `adl-bring=` follows as semicolon-separated
+  `<ns><-<b1>,<b2>` pairs in `adl-ns` order;
+- `names=<n1>,<n2>` and `routes=...` (§18.16, WP-3885): `names=` lists
+  the looked-up names when more than one was considered (`[over.match.oper]/3.4`);
+  `routes=` prints `incomplete` when `ROUTES_COMPLETE` is clear, `none`
+  for an empty complete route set (member or built-in selection), or
+  comma-separated `ord(<scope>[,udir=<u@l:c>]-><found>)`,
+  `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`.
 
 #### 18.7.6 Cost
 
@@ -5420,8 +5600,11 @@ A source whose names could have been carried but were not is listed by
 `WrittenRefs::unrecorded()`, never left as a silent gap:
 
 - `Unrecorded::Prefix { files }`: the snapshot was made with recording
-  off and the consumer records; `files` is the number of files the
-  restored source manager holds (the prefix's files, ids `0..files`).
+  off and the consumer records; `files` is `SourceManager::file_count()`
+  at snapshot time (every file loaded by the prefix has `id < files`;
+  an identify-only `FileId` created by a prefix `#embed` or skipped-inclusion
+  probe also has `id < files` and promotes in place if the consumer later
+  `#include`s it, in which case its consumer-side references are recorded).
   The restored table starts empty.
 - `Unrecorded::Module { module, files }`: the unit `module` (its key)
   was built from an image made with recording off; `files` are its
@@ -5816,7 +5999,7 @@ instantiated. The found set is that result.
 | `this->a(t)`, `C::a(t)`, `a(t)` (implicit `this`), `this->mt(t)`, `this->template mt<T>(t)`: members of the current instantiation (`CXXDependentScopeMemberExpr`, or an overloaded member access) | class member lookup in the current instantiation: members of the pattern class and its non-dependent bases | none when the class searched has no dependent base, or declares the name itself (its declaration set is the result, a base's member of the name is hidden, [class.member.lookup]/2; a using-declaration of a non-dependent base's member counts, one of a dependent base's member does not; WP-3450); else `DEPENDENT_BASE`: the instantiation looks the name up again, and a different result is ill-formed ([temp.dep.type]/6; not diagnosed, §18.12.6) |
 | a name a dependent using-declarator introduces (`using B<T>::bm; ... bm(t)`) | the class's lookup result, the `UnresolvedUsingValue` an element | `UNRESOLVED_USING`: what it names exists per specialization only |
 | `T::x`, `B<T>::bm(t)` (a dependent qualifier), `t.m(t)`, `this->bm(t)` naming nothing the class declares in a class with a dependent base (a member of an unknown specialization), `using B<T>::bm;` itself, `typename T::ty`, a dependent nested-name-specifier component | no set (`None`): no lookup runs at the definition; all knowledge is per specialization (§18.9) | |
-| a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; for `co_await`, recorded unconditionally even for non-overloadable operands, WP-3805) | `ADL` |
+| a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; recorded unconditionally for `co_await`, WP-3805, and for binary `->*` folds, WP-3842, even when written operands are non-overloadable) | `ADL` |
 | a dependent `t[i]`, `t(x)`, `t->m`, `t = u`, `new T`, `delete p` (§18.13.6) | no set: no definition-context lookup ([over.match.oper]/3.1: member candidates only; [expr.new]/12, [expr.delete]/9: the class's scope, then the global scope) | |
 
 An unqualified name in a class template with a dependent base: the
@@ -6364,7 +6547,9 @@ type-dependent operand is a dependent name ([temp.dep.general]/2,
   specialization: an operand whose type is a class, an enumeration or
   dependent and not a pointer, array or function type (for `[]`, `=`
   and `()`: the object or callee only, [over.sub]/1, [over.ass]/1,
-  [over.call]/1), and no operand containing an error. A fold over
+  [over.call]/1), or a binary `->*` fold (whose intermediate built-in
+  `p ->* m` can produce a class or enumeration lvalue, WP-3842), and no
+  operand containing an error. A fold over
   `int` non-type template parameters, `p + 1` with `p` of type `T *`,
   `a[i]` with `a` of type `T[3]` have no entry.
 - **Found set** (§18.12.2). For an operator other than `=`, `[]`, `()`
@@ -7733,6 +7918,187 @@ Tests: `crates/kiln_ast/src/written_refs.rs`
 `token-less-conversions`, `token-less-new-delete`,
 `token-less-coroutines`, `token-less-defaulted-cmp`).
 
+### 18.16 Lookup routes of the selected function (WP-3885)
+
+Requested by a tooling client that moves `using detail::operator|;` or
+other namespace-scope declarations across namespaces: knowing only the
+associated namespaces (`AdlSet::namespaces`) and the resolved entity does
+not tell which associated entity brought each namespace, which lookup
+names were considered, or every lookup route (including `UsingShadow`s
+even on function template specializations) through which the selected
+function was found.
+
+#### 18.16.1 Scope and zero-cost opt-in
+
+Everything in this section is recorded **only** when written references
+are on (`Sema::records_written_refs()`). When written references are off,
+bringer tracking in `AssocSet` is disabled (`track_bringers == false`),
+no route sets are computed or interned, and the tracked heap memory is
+byte-identical to a build without this feature.
+
+Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
+`TokenLessSelection` row whose lookup is:
+
+- an unqualified call (including direct non-overloaded calls such as
+  block-scope functions, parenthesized `(f)(x)`, and implicit-`this`
+  member calls);
+- an operator (`[over.match.oper]`);
+- a literal operator (`RefRole::UdSuffix`);
+- an existing token-less unqualified/ADL/operator lookup (`RangeBegin`,
+  `RangeEnd`, `RangeNe`, `RangeInc`, `RangeDeref`, `Get`,
+  `OperatorCoAwait`, `DefaultedCmpMember`).
+
+Bringers and routes are computed without adding new lookups: ordinary
+lookup provenance is carried directly out of the original lookup (with
+no re-walk), and ADL routes re-scan the associated namespaces for the
+selected winner only; the resulting route sets are interned in
+`WrittenRefs`.
+
+#### 18.16.2 Bringers (A1–A2)
+
+`AdlSet` carries, for each namespace in `adl_set.namespaces()`, the
+associated entities that brought it (`AdlSet::namespace_bringers(ns_idx)`,
+`AdlSet::namespaces_with_bringers()`). Templates of template template
+arguments count as associated entities (`[basic.lookup.argdep]/3.2`).
+
+- **A1:** every namespace in `adl_set.namespaces()` has at least one
+  bringer.
+- **A2 (`[basic.lookup.argdep]/3`):** entity `b` brings namespace `N` iff
+  one of the following holds:
+  - `N` is `E`, the innermost enclosing namespace of `b`;
+  - `N` is reached from `E` by repeatedly adding the enclosing namespace
+    of an inline namespace;
+  - `N` is reached by repeatedly adding the inline namespaces directly
+    contained in a namespace already in the set.
+
+#### 18.16.3 Looked-up names (B)
+
+`lookup_names(row) -> &[DeclName]` lists the written name first, followed
+by each rewritten name whose candidates were considered
+(`[over.match.oper]/3.4` in C++20+: e.g., `!=` -> `[operator!=,
+operator==]`; `<`/`<=`/`>`/`>=` -> `[operator<, operator<=>]`; `==` ->
+`[operator==]`).
+
+#### 18.16.4 Routes of the selected function (C1–C6)
+
+`routes(row) -> &[Route]` where `Route { found: DeclId, kind: RouteKind }`
+and `RouteKind` is:
+
+- `Ordinary { scope: DeclId, udir: Option<DeclId> }`, where `scope` is
+  the namespace, translation unit, or function owning the block scope in
+  which ordinary lookup stopped, and `udir` is the direct `UsingDirective`
+  that made `found` visible, if any. A single-hop direct `using namespace`
+  directive (including one declared in an inline namespace of the holding
+  namespace) produces a complete route; when a matching namespace was
+  reached transitively through a chain of `using namespace` directives
+  (length ≥ 2) or via more than one directive path (deduplicated during
+  the walk, or duplicate directives in the same namespace), route
+  collection fails closed (`ROUTES_COMPLETE` clear, empty `routes`);
+- `AdlNamespace { ns: DeclId }`;
+- `AdlFriend { class: DeclId }`.
+
+`found` is the visible declaration as lookup returned it, **before
+shadows are stripped** and without collapsing redeclarations across
+scopes via `first`: the `UsingShadow` when there is one (including when
+the selected entity is a function template specialization), or the
+visible redeclaration in the lookup scope (for example, an `extern "C"`
+redeclaration in the associated namespace or a block-local `extern`
+function declaration).
+
+- **C1:** `routes` is non-empty iff a non-member function was selected.
+  A member function/operator or a built-in candidate gives empty `routes`
+  with `ROUTES_COMPLETE` set.
+- **C2:** all routes are listed; there is no first-wins. The same
+  function found in multiple associated namespaces, or by both ordinary
+  lookup and ADL, or through multiple using-directives / friend classes
+  gets one `Route` per distinct route.
+- **C3:** for a non-member function with `ROUTES_COMPLETE`: `how == Adl`
+  iff there is no `Ordinary` route (and at least one ADL route);
+  `how == Both` iff routes of both kinds exist; `how == Unqualified` iff
+  at least one `Ordinary` route and no ADL route exist.
+- **C4:** for `AdlNamespace { ns }`, `ns` is in `adl_set.namespaces()`
+  and is the exact namespace declaring `found` (for a shadow, the
+  namespace of the using-declaration; a function declared in an inline
+  namespace `v1` gets no second route through its enclosing namespace).
+  For `AdlFriend { class }`, `class` is in `adl_set.classes()`. For
+  `Ordinary { scope, udir }`, `udir` (when `Some`) is a `UsingDirective`
+  whose nominated namespace encloses `found` (up to inline namespaces)
+  and `scope` is a namespace or translation unit; when `udir` is `None`,
+  `scope` is the namespace/translation unit enclosing `found` (up to
+  inline namespaces) or the function lexically owning block-local
+  `found`.
+- **C5:** each interned route set carries `ROUTES_COMPLETE` (`u8 = 1`),
+  queried via `routes_complete(id)`, `spec_routes_complete(row)`,
+  `subst_routes_complete(row)`, and `token_less_routes_complete(row)`.
+  **Fail closed:** if a route cannot be computed exactly (for example, a
+  dependent token-less operator whose definition-context ordinary walk
+  provenance was not stored, a matching namespace reached transitively
+  through a `using namespace` chain or via deduplicated/duplicate
+  directives, or a `UdirVia` that cannot be mapped to a unique directive),
+  `ROUTES_COMPLETE` is left clear and no partial list is marked complete.
+- **C6:** a rewritten or reversed comparison carries the routes of the
+  rewritten name's lookup (`operator==` or `operator<=>`), and the row
+  carries `REF_REWRITTEN` (and `REF_REVERSED` when reversed).
+
+#### 18.16.5 Storage, API, carriage and cost
+
+- **Storage.** `WrittenRef` stays 28 bytes: `routes: Option<RouteSetId>`
+  lives in `RefExtra` alongside `adl`. `SpecRef` (36 B), `SubstRef`
+  (32 B), and `TokenLessSelection` (44 B) carry `routes: Option<RouteSetId>`
+  inline. Route sets are interned by `(flags, names, routes)` into
+  `WrittenRefs::{route_sets, route_names, route_items, route_index}`.
+  Definition-time ordinary routes for dependent calls and operators are
+  cached in `WrittenRefs::spec_ord_routes` so template instantiations can
+  combine them with live ADL routes without re-walking the wrong scope.
+- **Public API.** On `WrittenRefs`: `lookup_names`, `routes`,
+  `route_flags`, `routes_complete`, plus `spec_*`, `subst_*`, and
+  `token_less_*` variants (and `Ast::token_less_*` forwarders); on
+  `AdlSet`: `namespace_bringers`, `bringers`, `namespaces_with_bringers`.
+- **PCH & BMI carriage.** `WrittenRefsSection` carries `AdlSet` bringer
+  slices, `route_sets`, `route_names`, `route_items`, and
+  `spec_ord_routes` (`FORMAT_VERSION` 217, validating A1 bringer spans,
+  route flags, intern uniqueness, and id bounds). The module image `refs`
+  section carries `AdlSetRec` bringers, `route_strings`, `route_sets`,
+  `spec_ord_routes`, and per-row `routes` indices (`IMAGE_VERSION` 120).
+- **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
+  -std=c++26`, harness profile) against the pre-WP-3885 baseline
+  (`06efadd70`):
+  - **Off (baseline vs WP-3885):** tracked heap is byte-identical
+    (`43,754,412` B live, `65,065,415` B reserved); `valgrind --tool=callgrind`
+    instruction count is `10,793,181,536` Ir (baseline) vs
+    `10,760,829,180` Ir (WP-3885, `-0.30%`); median wall/user time
+    `1.41 s / 1.37 s` vs `1.41 s / 1.32 s`; peak RSS `92,564 KB` vs
+    `92,568 KB`.
+  - **On (`-fkiln-written-refs`, baseline vs WP-3885):** `written_refs`
+    live heap grows from `14,608,220` to `18,966,092` B (`+4,357,872` B;
+    total live `58,362,632` -> `62,720,504` B; peak RSS `106,384 KB` ->
+    `110,892 KB`; `13,524` rows with `routes=`, `13,523` complete,
+    `2,397` with `adl-bring=`, `1,098` with `names=`). Because ordinary
+    provenance is reused directly from the original lookup with no
+    re-walk (also removing the pre-existing operator re-walk in
+    `note_written_oper_call`), `callgrind` instruction count drops from
+    `15,486,318,780` Ir (baseline on, `+43.5%` over off) to
+    `12,600,425,489` Ir (WP-3885 on, `+17.1%` over off, `-18.6%` vs
+    baseline on); median wall/user time `1.72 s / 1.68 s` ->
+    `1.62 s / 1.57 s`.
+- **Tests.** `crates/kiln_ast/src/written_refs_carry.rs`
+  (`adl_bringers_and_routes_round_trip_and_validate`),
+  `crates/kiln_sema/src/bmi_image/refs.rs` (`written_refs_section`,
+  `written_refs_section_is_validated`),
+  `crates/kiln_parse/tests/written_refs.rs`
+  (`wp3885_lookup_routes_and_bringers_through_the_api`,
+  `wp3885_subst_keys_direct_calls_and_fail_closed`,
+  `wp3885_block_scope_ordinary_routes_and_extern_c_redecl`),
+  `crates/kiln_parse/tests/written_refs_accounting.rs`
+  (`routes_and_bringers_satisfy_invariants` verifying A1, A2, C1, C3, C4
+  including `Ordinary` scopes with 0 violations across 941 TUs / 2,140
+  ADL sets / 3,639 complete route sets, and
+  `routes_and_bringers_block_scope_and_extern_c_invariants`),
+  `crates/kiln_driver/tests/written_refs_carry.rs`
+  (`adl_routes_and_bringers_round_trip_through_pch`,
+  `adl_routes_and_bringers_round_trip_through_module_image`), and
+  `tests/conformance/written_refs/adl-routes.cpp`.
+
 ## 19. The declaration-extent table (WP-2090)
 
 An opt-in side table of the source extents of every declaration as
@@ -8248,16 +8614,36 @@ sequence, the one `TypeContext::profile` interns. A typed walk of
 those words (which of them are canonical type, nested-name-specifier,
 argument-list, template-name and declaration ids) is not public yet.
 
-### 20.5 Printed names: diagnostic, dump, key (WP-2477, WP-2545)
+### 20.5 Printed names: diagnostic, dump, key (WP-2477, WP-2545, WP-3881)
 
 A client that keys anything on a printed type name uses the key printer,
-`kiln_ast::dump::AstNames::for_keys(ast, sources).type_key(q)`: two
-different types never print alike there. The diagnostic printer
-(`DiagNames`, clang's text) and the dump printer (`AstNames`, the AST
-dump's and debug information's text) follow clang, which prints, for
-example, `S<(int *)nullptr>` and `S<(char *)nullptr>` both as
-`S<nullptr>`, and a `Local` class of `f()` and one of `g()` both as
+`kiln_ast::dump::AstNames::for_keys(ast, sources).type_key(q)` (and
+`decl_key(d)` for declarations): two different types or template-argument
+values never print alike there (with lossless floating-point values
+including canonicalized x87 80-bit `long double` encodings, and
+`.<anon N> = ...` union members where `N` is the 0-based index in the
+record's field list, counting unnamed bit-fields even though
+`[class.bit]/2` notes they are not members, so indices cannot collide).
+Written-reference dumps (`WrittenRefs::dump`), declaration-extent dumps
+(`DeclExtents::dump`), and function-name dump labels and sort keys
+(`FnNames::dump`, `FnNames::iter`, while keeping the printed
+`__PRETTY_FUNCTION__` bytes in clang form) also enable `exact_floats`. The
+diagnostic printer (`DiagNames`, clang's text) and the default dump
+printer (`AstNames`, AST/vtable dumps, and `AstNames::for_debug_info`)
+follow clang, which prints, for example, `S<(int *)nullptr>` and
+`S<(char *)nullptr>` both as `S<nullptr>`, `1.0` and `1.0f` both as
+`1.000000e+00`, and a `Local` class of `f()` and one of `g()` both as
 `Local`. spec/types.md §12.1 states which printer prints what.
+
+`AstNames::write_component(d, out)` (WP-3881) is public for tooling
+clients that assemble qualified names component by component: it appends
+only declaration `d`'s own component (its unqualified name via
+`write_name`, or for unnamed declarations its typedef-for-linkage name,
+`(anonymous namespace)`, `(lambda)` under `closure_as_lambda`,
+`(unnamed <tag>)` under `local_scopes`, `(anonymous <tag>)`, or
+`(anonymous enum)`; nothing for unnamed parameters/fields), without any
+enclosing scope qualifiers, template argument lists, function parameters,
+source locations, or local-entity ordinals.
 
 ### 20.6 Stability
 
@@ -9238,7 +9624,8 @@ fn-name '<bytes>' of <function>@<loc>
 ```
 
 `<entity>` is `(dependent)` for a dependent entry; a specialization is
-printed with its arguments, a parameter unqualified. Positions are
+printed with its canonical arguments (with `exact_floats`, WP-3883,
+while `<bytes>` stays in clang form), a parameter unqualified. Positions are
 `line:col` in the main file and `file:line:col` elsewhere. After a
 restored PCH the dump starts with `fn-names: strings of the restored
 prefix have no records`.

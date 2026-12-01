@@ -52,74 +52,74 @@
 99:1-99:5  type  'task' -> task@73:8 in=direct_transformed@99:6
 100:12-100:13  nns  'd' -> d@39:11 in=direct_transformed@99:6
 100:15-100:17  type  'Aw' -> d::Aw@40:8 q=100:12 in=direct_transformed@99:6
-100:3-100:11  operator  'co_await' -> (builtin) in=direct_transformed@99:6 how=builtin adl-ns=x@48:11 adl-cls=x::X@49:8 search=operator co_await:member+unqualified+adl()
-101:3-101:11  operator  'co_await' -> y::operator co_await@58:7 in=direct_transformed@99:6 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 search=operator co_await:member+unqualified+adl(y::operator co_await@58:7)
-102:3-102:11  operator  'co_await' -> m::M::operator co_await@63:9 in=direct_transformed@99:6 how=member adl-ns=m@61:11 adl-cls=m::M@62:8 search=operator co_await:member+unqualified+adl()
-103:3-103:11  operator  'co_await' -> g::operator co_await@69:7 found=operator co_await@71:10 in=direct_transformed@99:6 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 search=operator co_await:member+unqualified+adl(g::operator co_await@69:7)
+100:3-100:11  operator  'co_await' -> (builtin) in=direct_transformed@99:6 how=builtin adl-ns=x@48:11 adl-cls=x::X@49:8 adl-bring=x@48:11<-x::X@49:8 routes=none search=operator co_await:member+unqualified+adl()
+101:3-101:11  operator  'co_await' -> y::operator co_await@58:7 in=direct_transformed@99:6 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 adl-bring=y@56:11<-y::Y@57:8 routes=adl-ns(y@56:11->y::operator co_await@58:7) search=operator co_await:member+unqualified+adl(y::operator co_await@58:7)
+102:3-102:11  operator  'co_await' -> m::M::operator co_await@63:9 in=direct_transformed@99:6 how=member adl-ns=m@61:11 adl-cls=m::M@62:8 adl-bring=m@61:11<-m::M@62:8 routes=none search=operator co_await:member+unqualified+adl()
+103:3-103:11  operator  'co_await' -> g::operator co_await@69:7 found=operator co_await@71:10 in=direct_transformed@99:6 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 adl-bring=g@67:11<-g::G@68:8 routes=ord(::->operator co_await@71:10),adl-ns(g@67:11->g::operator co_await@69:7) search=operator co_await:member+unqualified+adl(g::operator co_await@69:7)
 104:12-104:13  nns  'd' -> d@39:11 in=direct_transformed@99:6
 104:15-104:17  type  'Aw' -> d::Aw@40:8 q=104:12 in=direct_transformed@99:6
 108:1-108:11  type  'plain_task' -> plain_task@89:8 in=direct_plain@108:12
 109:12-109:13  nns  'd' -> d@39:11 in=direct_plain@108:12
 109:15-109:22  type  'PlainAw' -> d::PlainAw@41:8 q=109:12 in=direct_plain@108:12
-109:3-109:11  operator  'co_await' -> (builtin) in=direct_plain@108:12 how=builtin adl-ns=d@39:11 adl-cls=d::PlainAw@41:8 search=operator co_await:member+unqualified+adl()
+109:3-109:11  operator  'co_await' -> (builtin) in=direct_plain@108:12 how=builtin adl-ns=d@39:11 adl-cls=d::PlainAw@41:8 adl-bring=d@39:11<-d::PlainAw@41:8 routes=none search=operator co_await:member+unqualified+adl()
 110:12-110:13  nns  'y' -> y@56:11 in=direct_plain@108:12
 110:15-110:16  type  'Y' -> y::Y@57:8 q=110:12 in=direct_plain@108:12
-110:3-110:11  operator  'co_await' -> y::operator co_await@58:7 in=direct_plain@108:12 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 search=operator co_await:member+unqualified+adl(y::operator co_await@58:7)
+110:3-110:11  operator  'co_await' -> y::operator co_await@58:7 in=direct_plain@108:12 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 adl-bring=y@56:11<-y::Y@57:8 routes=adl-ns(y@56:11->y::operator co_await@58:7) search=operator co_await:member+unqualified+adl(y::operator co_await@58:7)
 111:12-111:13  nns  'm' -> m@61:11 in=direct_plain@108:12
 111:15-111:16  type  'M' -> m::M@62:8 q=111:12 in=direct_plain@108:12
-111:3-111:11  operator  'co_await' -> m::M::operator co_await@63:9 in=direct_plain@108:12 how=member adl-ns=m@61:11 adl-cls=m::M@62:8 search=operator co_await:member+unqualified+adl()
+111:3-111:11  operator  'co_await' -> m::M::operator co_await@63:9 in=direct_plain@108:12 how=member adl-ns=m@61:11 adl-cls=m::M@62:8 adl-bring=m@61:11<-m::M@62:8 routes=none search=operator co_await:member+unqualified+adl()
 112:12-112:13  nns  'g' -> g@67:11 in=direct_plain@108:12
 112:15-112:16  type  'G' -> g::G@68:8 q=112:12 in=direct_plain@108:12
-112:3-112:11  operator  'co_await' -> g::operator co_await@69:7 found=operator co_await@71:10 in=direct_plain@108:12 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 search=operator co_await:member+unqualified+adl(g::operator co_await@69:7)
+112:3-112:11  operator  'co_await' -> g::operator co_await@69:7 found=operator co_await@71:10 in=direct_plain@108:12 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 adl-bring=g@67:11<-g::G@68:8 routes=ord(::->operator co_await@71:10),adl-ns(g@67:11->g::operator co_await@69:7) search=operator co_await:member+unqualified+adl(g::operator co_await@69:7)
 115:20-115:24  type  'task' -> task@73:8 in=cot@115:25
 115:29-115:30  type  'T' -> T@115:17 in=t@115:31
 115:45-115:46  expr  't' -> t@115:31 in=cot@115:25
 115:36-115:44  operator  'co_await' -> (dependent) in=cot@115:25 search=operator co_await:unqualified+per-instantiation(member,adl) def=1+adl
 115:36-115:44  operator  'co_await' def=g::operator co_await@69:7 found=operator co_await@71:10
-115:36-115:44  operator  'co_await' -> (builtin) spec=cot<d::Aw>@115:25 how=builtin adl-ns=x@48:11 adl-cls=x::X@49:8 search=operator co_await:member+unqualified+adl()
-115:36-115:44  operator  'co_await' -> g::operator co_await@69:7 found=operator co_await@71:10 spec=cot<short>@115:25 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 search=operator co_await:member+unqualified+adl(g::operator co_await@69:7)
-115:36-115:44  operator  'co_await' -> m::M::operator co_await@63:9 spec=cot<long>@115:25 how=member adl-ns=m@61:11 adl-cls=m::M@62:8 search=operator co_await:member+unqualified+adl()
-115:36-115:44  operator  'co_await' -> y::operator co_await@58:7 spec=cot<int>@115:25 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 search=operator co_await:member+unqualified+adl(y::operator co_await@58:7)
+115:36-115:44  operator  'co_await' -> (builtin) spec=cot<d::Aw>@115:25 how=builtin adl-ns=x@48:11 adl-cls=x::X@49:8 adl-bring=x@48:11<-x::X@49:8 routes=none search=operator co_await:member+unqualified+adl()
+115:36-115:44  operator  'co_await' -> g::operator co_await@69:7 found=operator co_await@71:10 spec=cot<short>@115:25 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 adl-bring=g@67:11<-g::G@68:8 routes=ord(::->operator co_await@71:10),adl-ns(g@67:11->g::operator co_await@69:7) search=operator co_await:member+unqualified+adl(g::operator co_await@69:7)
+115:36-115:44  operator  'co_await' -> m::M::operator co_await@63:9 spec=cot<long>@115:25 how=member adl-ns=m@61:11 adl-cls=m::M@62:8 adl-bring=m@61:11<-m::M@62:8 routes=none search=operator co_await:member+unqualified+adl()
+115:36-115:44  operator  'co_await' -> y::operator co_await@58:7 spec=cot<int>@115:25 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 adl-bring=y@56:11<-y::Y@57:8 routes=adl-ns(y@56:11->y::operator co_await@58:7) search=operator co_await:member+unqualified+adl(y::operator co_await@58:7)
 116:20-116:30  type  'plain_task' -> plain_task@89:8 in=pcot@116:31
 116:36-116:37  type  'T' -> T@116:17 in=t@116:38
 116:52-116:53  expr  't' -> t@116:38 in=pcot@116:31
 116:43-116:51  operator  'co_await' -> (dependent) in=pcot@116:31 search=operator co_await:unqualified+per-instantiation(member,adl) def=1+adl
 116:43-116:51  operator  'co_await' def=g::operator co_await@69:7 found=operator co_await@71:10
-116:43-116:51  operator  'co_await' -> (builtin) spec=pcot<d::PlainAw>@116:31 how=builtin adl-ns=d@39:11 adl-cls=d::PlainAw@41:8 search=operator co_await:member+unqualified+adl()
-116:43-116:51  operator  'co_await' -> g::operator co_await@69:7 found=operator co_await@71:10 spec=pcot<g::G>@116:31 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 search=operator co_await:member+unqualified+adl(g::operator co_await@69:7)
-116:43-116:51  operator  'co_await' -> m::M::operator co_await@63:9 spec=pcot<m::M>@116:31 how=member adl-ns=m@61:11 adl-cls=m::M@62:8 search=operator co_await:member+unqualified+adl()
-116:43-116:51  operator  'co_await' -> y::operator co_await@58:7 spec=pcot<y::Y>@116:31 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 search=operator co_await:member+unqualified+adl(y::operator co_await@58:7)
+116:43-116:51  operator  'co_await' -> (builtin) spec=pcot<d::PlainAw>@116:31 how=builtin adl-ns=d@39:11 adl-cls=d::PlainAw@41:8 adl-bring=d@39:11<-d::PlainAw@41:8 routes=none search=operator co_await:member+unqualified+adl()
+116:43-116:51  operator  'co_await' -> g::operator co_await@69:7 found=operator co_await@71:10 spec=pcot<g::G>@116:31 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 adl-bring=g@67:11<-g::G@68:8 routes=ord(::->operator co_await@71:10),adl-ns(g@67:11->g::operator co_await@69:7) search=operator co_await:member+unqualified+adl(g::operator co_await@69:7)
+116:43-116:51  operator  'co_await' -> m::M::operator co_await@63:9 spec=pcot<m::M>@116:31 how=member adl-ns=m@61:11 adl-cls=m::M@62:8 adl-bring=m@61:11<-m::M@62:8 routes=none search=operator co_await:member+unqualified+adl()
+116:43-116:51  operator  'co_await' -> y::operator co_await@58:7 spec=pcot<y::Y>@116:31 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 adl-bring=y@56:11<-y::Y@57:8 routes=adl-ns(y@56:11->y::operator co_await@58:7) search=operator co_await:member+unqualified+adl(y::operator co_await@58:7)
 118:1-118:5  type  'task' -> task@73:8 in=x2@118:6
-118:11-118:14  expr  'cot' -> cot<d::Aw>@115:25 found=cot@115:25 in=x2@118:6 adl-ns=d@39:11 adl-cls=d::Aw@40:8
+118:11-118:14  expr  'cot' -> cot<d::Aw>@115:25 found=cot@115:25 in=x2@118:6 adl-ns=d@39:11 adl-cls=d::Aw@40:8 adl-bring=d@39:11<-d::Aw@40:8 routes=ord(::->cot@115:25)
 118:15-118:16  nns  'd' -> d@39:11 in=x2@118:6
 118:18-118:20  type  'Aw' -> d::Aw@40:8 q=118:15 in=x2@118:6
 119:1-119:5  type  'task' -> task@73:8 in=x3@119:6
-119:11-119:14  expr  'cot' -> cot<int>@115:25 found=cot@115:25 in=x3@119:6 adl-ns=
+119:11-119:14  expr  'cot' -> cot<int>@115:25 found=cot@115:25 in=x3@119:6 adl-ns= routes=ord(::->cot@115:25)
 120:1-120:5  type  'task' -> task@73:8 in=x4@120:6
-120:11-120:14  expr  'cot' -> cot<long>@115:25 found=cot@115:25 in=x4@120:6 adl-ns=
+120:11-120:14  expr  'cot' -> cot<long>@115:25 found=cot@115:25 in=x4@120:6 adl-ns= routes=ord(::->cot@115:25)
 121:1-121:5  type  'task' -> task@73:8 in=x5@121:6
-121:11-121:14  expr  'cot' -> cot<short>@115:25 found=cot@115:25 in=x5@121:6 adl-ns=
+121:11-121:14  expr  'cot' -> cot<short>@115:25 found=cot@115:25 in=x5@121:6 adl-ns= routes=ord(::->cot@115:25)
 122:1-122:11  type  'plain_task' -> plain_task@89:8 in=p1@122:12
-122:17-122:21  expr  'pcot' -> pcot<d::PlainAw>@116:31 found=pcot@116:31 in=p1@122:12 adl-ns=d@39:11 adl-cls=d::PlainAw@41:8
+122:17-122:21  expr  'pcot' -> pcot<d::PlainAw>@116:31 found=pcot@116:31 in=p1@122:12 adl-ns=d@39:11 adl-cls=d::PlainAw@41:8 adl-bring=d@39:11<-d::PlainAw@41:8 routes=ord(::->pcot@116:31)
 122:22-122:23  nns  'd' -> d@39:11 in=p1@122:12
 122:25-122:32  type  'PlainAw' -> d::PlainAw@41:8 q=122:22 in=p1@122:12
 123:1-123:11  type  'plain_task' -> plain_task@89:8 in=p2@123:12
-123:17-123:21  expr  'pcot' -> pcot<y::Y>@116:31 found=pcot@116:31 in=p2@123:12 adl-ns=y@56:11 adl-cls=y::Y@57:8
+123:17-123:21  expr  'pcot' -> pcot<y::Y>@116:31 found=pcot@116:31 in=p2@123:12 adl-ns=y@56:11 adl-cls=y::Y@57:8 adl-bring=y@56:11<-y::Y@57:8 routes=ord(::->pcot@116:31)
 123:22-123:23  nns  'y' -> y@56:11 in=p2@123:12
 123:25-123:26  type  'Y' -> y::Y@57:8 q=123:22 in=p2@123:12
 124:1-124:11  type  'plain_task' -> plain_task@89:8 in=p3@124:12
-124:17-124:21  expr  'pcot' -> pcot<m::M>@116:31 found=pcot@116:31 in=p3@124:12 adl-ns=m@61:11 adl-cls=m::M@62:8
+124:17-124:21  expr  'pcot' -> pcot<m::M>@116:31 found=pcot@116:31 in=p3@124:12 adl-ns=m@61:11 adl-cls=m::M@62:8 adl-bring=m@61:11<-m::M@62:8 routes=ord(::->pcot@116:31)
 124:22-124:23  nns  'm' -> m@61:11 in=p3@124:12
 124:25-124:26  type  'M' -> m::M@62:8 q=124:22 in=p3@124:12
 125:1-125:11  type  'plain_task' -> plain_task@89:8 in=p4@125:12
-125:17-125:21  expr  'pcot' -> pcot<g::G>@116:31 found=pcot@116:31 in=p4@125:12 adl-ns=g@67:11 adl-cls=g::G@68:8
+125:17-125:21  expr  'pcot' -> pcot<g::G>@116:31 found=pcot@116:31 in=p4@125:12 adl-ns=g@67:11 adl-cls=g::G@68:8 adl-bring=g@67:11<-g::G@68:8 routes=ord(::->pcot@116:31)
 125:22-125:23  nns  'g' -> g@67:11 in=p4@125:12
 125:25-125:26  type  'G' -> g::G@68:8 q=125:22 in=p4@125:12
 token-less  26:43  builtin-conversion -> (builtin) how=builtin
 token-less  99:6  builtin-conversion -> (builtin) how=builtin
 token-less  99:6  operator-new -> operator new@? how=qualified
 token-less  99:6  operator-delete -> operator delete@? how=qualified
-token-less  99:6  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@33:8
+token-less  99:6  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@33:8 adl-bring=::<-Ready@33:8 routes=none
 token-less  99:6  await-ready -> Ready::await_ready@34:8 how=member
 token-less  99:6  await-suspend -> Ready::await_suspend@35:8 how=member
 token-less  99:6  await-resume -> Ready::await_resume@36:8 how=member
@@ -130,37 +130,37 @@ token-less  99:6  promise-return-void -> task::promise_type::return_void@84:10 h
 token-less  99:6  promise-unhandled-exception -> task::promise_type::unhandled_exception@85:10 how=member
 token-less  100:3  builtin-conversion -> (builtin) how=builtin
 token-less  100:3  await-transform -> task::promise_type::await_transform@78:10 how=member
-token-less  100:3  operator-co-await -> (builtin) how=builtin adl-ns=x@48:11 adl-cls=x::X@49:8
+token-less  100:3  operator-co-await -> (builtin) how=builtin adl-ns=x@48:11 adl-cls=x::X@49:8 adl-bring=x@48:11<-x::X@49:8 routes=none
 token-less  100:3  await-ready -> x::X::await_ready@50:8 how=member
 token-less  100:3  await-suspend -> x::X::await_suspend@51:8 how=member
 token-less  100:3  await-resume -> x::X::await_resume@52:7 how=member
 token-less  101:3  builtin-conversion -> (builtin) how=builtin
 token-less  101:3  await-transform -> task::promise_type::await_transform@79:10 how=member
-token-less  101:3  operator-co-await -> y::operator co_await@58:7 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8
+token-less  101:3  operator-co-await -> y::operator co_await@58:7 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 adl-bring=y@56:11<-y::Y@57:8 routes=adl-ns(y@56:11->y::operator co_await@58:7)
 token-less  101:3  await-ready -> Ready::await_ready@34:8 how=member
 token-less  101:3  await-suspend -> Ready::await_suspend@35:8 how=member
 token-less  101:3  await-resume -> Ready::await_resume@36:8 how=member
 token-less  102:3  builtin-conversion -> (builtin) how=builtin
 token-less  102:3  await-transform -> task::promise_type::await_transform@80:10 how=member
-token-less  102:3  operator-co-await -> m::M::operator co_await@63:9 how=member
+token-less  102:3  operator-co-await -> m::M::operator co_await@63:9 how=member routes=none
 token-less  102:3  await-ready -> Ready::await_ready@34:8 how=member
 token-less  102:3  await-suspend -> Ready::await_suspend@35:8 how=member
 token-less  102:3  await-resume -> Ready::await_resume@36:8 how=member
 token-less  103:3  builtin-conversion -> (builtin) how=builtin
 token-less  103:3  await-transform -> task::promise_type::await_transform@81:10 how=member
-token-less  103:3  operator-co-await -> g::operator co_await@69:7 found=operator co_await@71:10 how=both adl-ns=g@67:11 adl-cls=g::G@68:8
+token-less  103:3  operator-co-await -> g::operator co_await@69:7 found=operator co_await@71:10 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 adl-bring=g@67:11<-g::G@68:8 routes=ord(::->operator co_await@71:10),adl-ns(g@67:11->g::operator co_await@69:7)
 token-less  103:3  await-ready -> Ready::await_ready@34:8 how=member
 token-less  103:3  await-suspend -> Ready::await_suspend@35:8 how=member
 token-less  103:3  await-resume -> Ready::await_resume@36:8 how=member
 token-less  103:18  builtin-conversion -> (builtin) how=builtin
 token-less  104:3  builtin-conversion -> (builtin) how=builtin
-token-less  104:3  operator-co-await -> (builtin) how=builtin adl-ns=x@48:11 adl-cls=x::X@49:8
+token-less  104:3  operator-co-await -> (builtin) how=builtin adl-ns=x@48:11 adl-cls=x::X@49:8 adl-bring=x@48:11<-x::X@49:8 routes=none
 token-less  104:3  await-ready -> x::X::await_ready@50:8 how=member
 token-less  104:3  await-suspend -> x::X::await_suspend@51:8 how=member
 token-less  104:3  await-resume -> x::X::await_resume@52:7 how=member
 token-less  104:3  promise-yield-value -> task::promise_type::yield_value@82:10 how=member
 token-less  105:3  builtin-conversion -> (builtin) how=builtin
-token-less  105:3  operator-co-await -> y::operator co_await@58:7 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8
+token-less  105:3  operator-co-await -> y::operator co_await@58:7 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 adl-bring=y@56:11<-y::Y@57:8 routes=adl-ns(y@56:11->y::operator co_await@58:7)
 token-less  105:3  await-ready -> Ready::await_ready@34:8 how=member
 token-less  105:3  await-suspend -> Ready::await_suspend@35:8 how=member
 token-less  105:3  await-resume -> Ready::await_resume@36:8 how=member
@@ -168,7 +168,7 @@ token-less  105:3  promise-yield-value -> task::promise_type::yield_value@83:10 
 token-less  108:12  builtin-conversion -> (builtin) how=builtin
 token-less  108:12  operator-new -> operator new@? how=qualified
 token-less  108:12  operator-delete -> operator delete@? how=qualified
-token-less  108:12  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@33:8
+token-less  108:12  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@33:8 adl-bring=::<-Ready@33:8 routes=none
 token-less  108:12  await-ready -> Ready::await_ready@34:8 how=member
 token-less  108:12  await-suspend -> Ready::await_suspend@35:8 how=member
 token-less  108:12  await-resume -> Ready::await_resume@36:8 how=member
@@ -177,23 +177,23 @@ token-less  108:12  promise-initial-suspend -> plain_task::promise_type::initial
 token-less  108:12  promise-final-suspend -> plain_task::promise_type::final_suspend@93:11 how=member
 token-less  108:12  promise-return-void -> plain_task::promise_type::return_void@94:10 how=member
 token-less  108:12  promise-unhandled-exception -> plain_task::promise_type::unhandled_exception@95:10 how=member
-token-less  109:3  operator-co-await -> (builtin) how=builtin adl-ns=d@39:11 adl-cls=d::PlainAw@41:8
+token-less  109:3  operator-co-await -> (builtin) how=builtin adl-ns=d@39:11 adl-cls=d::PlainAw@41:8 adl-bring=d@39:11<-d::PlainAw@41:8 routes=none
 token-less  109:3  await-ready -> d::PlainAw::await_ready@42:8 how=member
 token-less  109:3  await-suspend -> d::PlainAw::await_suspend@43:8 how=member
 token-less  109:3  await-resume -> d::PlainAw::await_resume@44:7 how=member
 token-less  109:12  builtin-conversion -> (builtin) how=builtin
 token-less  110:3  builtin-conversion -> (builtin) how=builtin
-token-less  110:3  operator-co-await -> y::operator co_await@58:7 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8
+token-less  110:3  operator-co-await -> y::operator co_await@58:7 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 adl-bring=y@56:11<-y::Y@57:8 routes=adl-ns(y@56:11->y::operator co_await@58:7)
 token-less  110:3  await-ready -> Ready::await_ready@34:8 how=member
 token-less  110:3  await-suspend -> Ready::await_suspend@35:8 how=member
 token-less  110:3  await-resume -> Ready::await_resume@36:8 how=member
 token-less  111:3  builtin-conversion -> (builtin) how=builtin
-token-less  111:3  operator-co-await -> m::M::operator co_await@63:9 how=member
+token-less  111:3  operator-co-await -> m::M::operator co_await@63:9 how=member routes=none
 token-less  111:3  await-ready -> Ready::await_ready@34:8 how=member
 token-less  111:3  await-suspend -> Ready::await_suspend@35:8 how=member
 token-less  111:3  await-resume -> Ready::await_resume@36:8 how=member
 token-less  112:3  builtin-conversion -> (builtin) how=builtin
-token-less  112:3  operator-co-await -> g::operator co_await@69:7 found=operator co_await@71:10 how=both adl-ns=g@67:11 adl-cls=g::G@68:8
+token-less  112:3  operator-co-await -> g::operator co_await@69:7 found=operator co_await@71:10 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 adl-bring=g@67:11<-g::G@68:8 routes=ord(::->operator co_await@71:10),adl-ns(g@67:11->g::operator co_await@69:7)
 token-less  112:3  await-ready -> Ready::await_ready@34:8 how=member
 token-less  112:3  await-suspend -> Ready::await_suspend@35:8 how=member
 token-less  112:3  await-resume -> Ready::await_resume@36:8 how=member
@@ -209,10 +209,10 @@ token-less  115:25  operator-delete -> operator delete@? spec=cot<d::Aw>@115:25 
 token-less  115:25  operator-delete -> operator delete@? spec=cot<int>@115:25 how=qualified
 token-less  115:25  operator-delete -> operator delete@? spec=cot<long>@115:25 how=qualified
 token-less  115:25  operator-delete -> operator delete@? spec=cot<short>@115:25 how=qualified
-token-less  115:25  operator-co-await -> (builtin) spec=cot<d::Aw>@115:25 how=builtin adl-ns=:: adl-cls=Ready@33:8
-token-less  115:25  operator-co-await -> (builtin) spec=cot<int>@115:25 how=builtin adl-ns=:: adl-cls=Ready@33:8
-token-less  115:25  operator-co-await -> (builtin) spec=cot<long>@115:25 how=builtin adl-ns=:: adl-cls=Ready@33:8
-token-less  115:25  operator-co-await -> (builtin) spec=cot<short>@115:25 how=builtin adl-ns=:: adl-cls=Ready@33:8
+token-less  115:25  operator-co-await -> (builtin) spec=cot<d::Aw>@115:25 how=builtin adl-ns=:: adl-cls=Ready@33:8 adl-bring=::<-Ready@33:8 routes=none
+token-less  115:25  operator-co-await -> (builtin) spec=cot<int>@115:25 how=builtin adl-ns=:: adl-cls=Ready@33:8 adl-bring=::<-Ready@33:8 routes=none
+token-less  115:25  operator-co-await -> (builtin) spec=cot<long>@115:25 how=builtin adl-ns=:: adl-cls=Ready@33:8 adl-bring=::<-Ready@33:8 routes=none
+token-less  115:25  operator-co-await -> (builtin) spec=cot<short>@115:25 how=builtin adl-ns=:: adl-cls=Ready@33:8 adl-bring=::<-Ready@33:8 routes=none
 token-less  115:25  await-ready -> Ready::await_ready@34:8 spec=cot<d::Aw>@115:25 how=member
 token-less  115:25  await-ready -> Ready::await_ready@34:8 spec=cot<int>@115:25 how=member
 token-less  115:25  await-ready -> Ready::await_ready@34:8 spec=cot<long>@115:25 how=member
@@ -253,10 +253,10 @@ token-less  115:36  await-transform -> task::promise_type::await_transform@78:10
 token-less  115:36  await-transform -> task::promise_type::await_transform@79:10 spec=cot<int>@115:25 how=member
 token-less  115:36  await-transform -> task::promise_type::await_transform@80:10 spec=cot<long>@115:25 how=member
 token-less  115:36  await-transform -> task::promise_type::await_transform@81:10 spec=cot<short>@115:25 how=member
-token-less  115:36  operator-co-await -> (builtin) spec=cot<d::Aw>@115:25 how=builtin adl-ns=x@48:11 adl-cls=x::X@49:8
-token-less  115:36  operator-co-await -> y::operator co_await@58:7 spec=cot<int>@115:25 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8
-token-less  115:36  operator-co-await -> m::M::operator co_await@63:9 spec=cot<long>@115:25 how=member
-token-less  115:36  operator-co-await -> g::operator co_await@69:7 found=operator co_await@71:10 spec=cot<short>@115:25 how=both adl-ns=g@67:11 adl-cls=g::G@68:8
+token-less  115:36  operator-co-await -> (builtin) spec=cot<d::Aw>@115:25 how=builtin adl-ns=x@48:11 adl-cls=x::X@49:8 adl-bring=x@48:11<-x::X@49:8 routes=none
+token-less  115:36  operator-co-await -> y::operator co_await@58:7 spec=cot<int>@115:25 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 adl-bring=y@56:11<-y::Y@57:8 routes=adl-ns(y@56:11->y::operator co_await@58:7)
+token-less  115:36  operator-co-await -> m::M::operator co_await@63:9 spec=cot<long>@115:25 how=member routes=none
+token-less  115:36  operator-co-await -> g::operator co_await@69:7 found=operator co_await@71:10 spec=cot<short>@115:25 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 adl-bring=g@67:11<-g::G@68:8 routes=incomplete
 token-less  115:36  await-ready -> x::X::await_ready@50:8 spec=cot<d::Aw>@115:25 how=member
 token-less  115:36  await-ready -> Ready::await_ready@34:8 spec=cot<int>@115:25 how=member
 token-less  115:36  await-ready -> Ready::await_ready@34:8 spec=cot<long>@115:25 how=member
@@ -281,10 +281,10 @@ token-less  116:31  operator-delete -> operator delete@? spec=pcot<d::PlainAw>@1
 token-less  116:31  operator-delete -> operator delete@? spec=pcot<g::G>@116:31 how=qualified
 token-less  116:31  operator-delete -> operator delete@? spec=pcot<m::M>@116:31 how=qualified
 token-less  116:31  operator-delete -> operator delete@? spec=pcot<y::Y>@116:31 how=qualified
-token-less  116:31  operator-co-await -> (builtin) spec=pcot<d::PlainAw>@116:31 how=builtin adl-ns=:: adl-cls=Ready@33:8
-token-less  116:31  operator-co-await -> (builtin) spec=pcot<g::G>@116:31 how=builtin adl-ns=:: adl-cls=Ready@33:8
-token-less  116:31  operator-co-await -> (builtin) spec=pcot<m::M>@116:31 how=builtin adl-ns=:: adl-cls=Ready@33:8
-token-less  116:31  operator-co-await -> (builtin) spec=pcot<y::Y>@116:31 how=builtin adl-ns=:: adl-cls=Ready@33:8
+token-less  116:31  operator-co-await -> (builtin) spec=pcot<d::PlainAw>@116:31 how=builtin adl-ns=:: adl-cls=Ready@33:8 adl-bring=::<-Ready@33:8 routes=none
+token-less  116:31  operator-co-await -> (builtin) spec=pcot<g::G>@116:31 how=builtin adl-ns=:: adl-cls=Ready@33:8 adl-bring=::<-Ready@33:8 routes=none
+token-less  116:31  operator-co-await -> (builtin) spec=pcot<m::M>@116:31 how=builtin adl-ns=:: adl-cls=Ready@33:8 adl-bring=::<-Ready@33:8 routes=none
+token-less  116:31  operator-co-await -> (builtin) spec=pcot<y::Y>@116:31 how=builtin adl-ns=:: adl-cls=Ready@33:8 adl-bring=::<-Ready@33:8 routes=none
 token-less  116:31  await-ready -> Ready::await_ready@34:8 spec=pcot<d::PlainAw>@116:31 how=member
 token-less  116:31  await-ready -> Ready::await_ready@34:8 spec=pcot<g::G>@116:31 how=member
 token-less  116:31  await-ready -> Ready::await_ready@34:8 spec=pcot<m::M>@116:31 how=member
@@ -320,10 +320,10 @@ token-less  116:31  promise-unhandled-exception -> plain_task::promise_type::unh
 token-less  116:43  builtin-conversion -> (builtin) spec=pcot<g::G>@116:31 how=builtin
 token-less  116:43  builtin-conversion -> (builtin) spec=pcot<m::M>@116:31 how=builtin
 token-less  116:43  builtin-conversion -> (builtin) spec=pcot<y::Y>@116:31 how=builtin
-token-less  116:43  operator-co-await -> (builtin) spec=pcot<d::PlainAw>@116:31 how=builtin adl-ns=d@39:11 adl-cls=d::PlainAw@41:8
-token-less  116:43  operator-co-await -> g::operator co_await@69:7 found=operator co_await@71:10 spec=pcot<g::G>@116:31 how=both adl-ns=g@67:11 adl-cls=g::G@68:8
-token-less  116:43  operator-co-await -> m::M::operator co_await@63:9 spec=pcot<m::M>@116:31 how=member
-token-less  116:43  operator-co-await -> y::operator co_await@58:7 spec=pcot<y::Y>@116:31 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8
+token-less  116:43  operator-co-await -> (builtin) spec=pcot<d::PlainAw>@116:31 how=builtin adl-ns=d@39:11 adl-cls=d::PlainAw@41:8 adl-bring=d@39:11<-d::PlainAw@41:8 routes=none
+token-less  116:43  operator-co-await -> g::operator co_await@69:7 found=operator co_await@71:10 spec=pcot<g::G>@116:31 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 adl-bring=g@67:11<-g::G@68:8 routes=incomplete
+token-less  116:43  operator-co-await -> m::M::operator co_await@63:9 spec=pcot<m::M>@116:31 how=member routes=none
+token-less  116:43  operator-co-await -> y::operator co_await@58:7 spec=pcot<y::Y>@116:31 how=adl adl-ns=y@56:11 adl-cls=y::Y@57:8 adl-bring=y@56:11<-y::Y@57:8 routes=adl-ns(y@56:11->y::operator co_await@58:7)
 token-less  116:43  await-ready -> d::PlainAw::await_ready@42:8 spec=pcot<d::PlainAw>@116:31 how=member
 token-less  116:43  await-ready -> Ready::await_ready@34:8 spec=pcot<g::G>@116:31 how=member
 token-less  116:43  await-ready -> Ready::await_ready@34:8 spec=pcot<m::M>@116:31 how=member

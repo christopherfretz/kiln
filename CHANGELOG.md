@@ -8,6 +8,159 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3885)
+
+- Written-reference lookup routes and ADL namespace bringers, requested by
+  a tooling client (spec/ast.md §18.7.4, §18.16):
+  - `AdlSet` records for each associated namespace the associated entities
+    (classes, enumerations, and templates of template template arguments
+    per `[basic.lookup.argdep]/3.2`) that brought it via the inline
+    namespace closure (`AdlSet::namespace_bringers`,
+    `AdlSet::namespaces_with_bringers`).
+  - Unqualified calls (including direct non-overloaded calls), operators
+    (`[over.match.oper]`), literal operators (`UdSuffix`), and existing
+    token-less unqualified/ADL/operator lookups record their looked-up
+    names (`lookup_names`: written name plus `[over.match.oper]/3.4`
+    rewritten names), all lookup routes of the selected function
+    (`routes`: `Route { found, kind }` with `Ordinary { scope, udir }`,
+    `AdlNamespace { ns }`, `AdlFriend { class }`, preserving
+    `UsingShadow`s even on function template specializations and listing
+    all routes without first-wins), and a fail-closed `ROUTES_COMPLETE`
+    flag (`routes_complete`, with `spec_*`, `subst_*`, and `token_less_*`
+    accessors).
+  - Interned in `WrittenRefs` (keeping `WrittenRef` at 28 bytes); zero
+    cost when written references are off (byte-identical tracked heap on
+    `<bits/stdc++.h>`).
+  - `-fkiln-dump-written-refs` prints `adl-bring=`, `names=` (when
+    multiple), and `routes=`.
+  - Carried through PCH snapshots (`FORMAT_VERSION` 217) and C++20 module
+    declaration images (`IMAGE_VERSION` 120).
+
+### Fixed (WP-3888, WP-3889, WP-3892, WP-3896)
+
+- **WP-3888:** Implicit `co_await __promise.initial_suspend()` and
+  `co_await __promise.final_suspend()` in coroutine templates now use
+  the template definition's ordinary lookup set for `operator co_await`
+  (recorded on the body statement in `OperLookups::by_stmt`, carried
+  through PCH snapshots and module images without format changes) plus
+  ADL at instantiation, rejecting late non-ADL `operator co_await`
+  declarations declared after the template per `[temp.dep.candidate]`
+  (stricter than clang/GCC, which accept a late global-namespace
+  `operator co_await` for a type in another namespace).
+- **WP-3889:** When a class befriends only a specific specialization of
+  a function template (`friend int g<>(int);`), `is_friend` now marks
+  the pattern-time grant speculative so non-dependent member accesses in
+  the template body (`B::k`, `B{}.s`, private type aliases, private
+  static functions, and lambdas) are recorded in `dependent_access` and
+  re-checked in non-friend instantiations (`g<double>`).
+- **WP-3892:** Explicit specializations of static data member templates
+  without an initializer (`template<> int S::m<int>;`) are now treated
+  as non-defining declarations ([temp.expl.spec]/14) whether they appear
+  before or after the defining specialization, creating redeclarations
+  via `var_spec_redecl` so `inline`, `constexpr`, `constinit`, and
+  `init_style` are preserved on the defining declaration without bogus
+  redefinition errors or repeated default-initialization.
+- **WP-3896:** Vector-typed non-type template parameter values
+  (`vector_size` and `ext_vector_type`, including bit-packed `bool` ext
+  vectors) now work end-to-end without internal errors: substituted via
+  `ConstantExpr` in Sema (`nttp_value_expr`), thawed in constant
+  evaluation (`valued_leaf`/`init_inner`), printed losslessly in
+  clang's format (`{1, 2, 3, 4}`, `{true, false, true, false}` via
+  `Shape::Vector`), mangled per the Itanium ABI (`XtlDv...EE`, verified
+  against clang on AArch64 and x86-64), and round-tripped through PCH
+  and BMI.
+
+### Fixed (WP-3883, WP-3884)
+
+- Template-argument value printing in entity keys (`AstNames::for_keys` /
+  `type_key` / `decl_key`), written-reference dumps, declaration-extent
+  dumps (`-fkiln-dump-decl-extents`), function-name dump labels and sort
+  keys (`-fkiln-dump-fn-names`), and `PrintOptions::exact_floats` now
+  prints floating-point values losslessly using shortest round-trip
+  digits (`consts::format_float_exact`) with a distinct type suffix
+  (`""` for `double`, `f` for `float`, `L` for `long double`, `f16` for
+  `_Float16`, `fp16` for `__fp16`, `bf16` for `__bf16`, `Q` for
+  `__float128`, `f128` for `_Float128`, and `f32`/`f64`/`f32x`/`f64x`
+  for the extended types), distinguishing `-0e0` from `0e0`, subnormals,
+  typed infinities (`(float)inf`), and NaN sign/quiet/signaling/payload
+  (`nan`, `-nan`, `nan(0x1)`, `snan(0x...)`, x87 `nan(raw:0x...)`), and
+  printing pointers to `TemplateParamObject` declarations as `&F{...}`
+  under `exact_floats` and `&<template param F{...}>` in clang form
+  (found by a tooling client; default `PrintOptions::exact_floats = false`
+  preserves clang's 6-digit `%e` spelling across diagnostics,
+  constant-evaluation notes, AST and vtable dumps, DWARF debug info, and
+  `__PRETTY_FUNCTION__`). On x86_64, x87 80-bit `long double` encodings
+  now canonicalize like LLVM `APFloat` (pseudo-denormals to normal
+  `exp = 1`, unnormals to `exp = 0x7fff` NaN, and pseudo-infinities
+  classified as NaN across all formatters and `softfloat`), preventing
+  template-argument collisions and matching clang. Extended
+  floating-point types (`_Float32`, `_Float64`, `_Float128`, `_Float32x`,
+  `_Float64x`) are also decoded as aggregate member shapes in
+  `AstNames::shape_at`. spec/ast.md §9.3, §20.5.
+- Union values whose active member is an anonymous struct or union now
+  print `.<anon N> = ...` (using the active member's 0-based index in the
+  record's field list, counting unnamed bit-fields) instead of `. = ...`,
+  keeping distinct anonymous members and nested anonymous structs/unions
+  unambiguous while leaving named active members as `.name = ...` (found
+  by a tooling client). spec/ast.md §9.3, §20.5.
+
+### Added (WP-3881)
+
+- `kiln_ast::dump::AstNames::write_component` is now `pub` and documented
+  for tooling clients that assemble qualified names component by component,
+  appending only a declaration's own component without enclosing scopes,
+  template arguments, function parameters, locations, or ordinals.
+  spec/ast.md §20.5.
+
+### Fixed (WP-3869)
+
+- Pointer and reference template arguments are told apart, printed and
+  mangled from one designator (`consts::designate`), as clang 19 mangles
+  them ([temp.type]/2.4, Itanium `so ... [p] E`):
+  - one past the end of a union member against the next member (`&t.u.a
+    + 1`, `&t.u.b + 1`, `&t.c`) and of a union's array members (`ua.a +
+    2`, `ua.b + 2`) were one argument; now they differ;
+  - one past the end of an object is mangled with `p` (it was ignored);
+  - a pointer into a virtual base subobject no longer gets a spurious
+    `p`;
+  - pointer arithmetic steps within the union member the pointer
+    designates, not in a sibling array over the same bytes (`&u.m.q.b +
+    1` beside `int arr[2]` is one past `q.b`, not `r.b`; `&u.s[0].y + 1`
+    beside `int i[4]` is not `&u.s[1].x`; `u.b[0][1] = 7` beside a
+    shorter `int a[1]` is no longer one past the end), and subtraction
+    likewise ([expr.add]/4, /5);
+  - `&static_cast<E&>(d) + 1` of an empty base is its past-the-end
+    pointer (it was rejected);
+  - a member pointer converted from a non-primary base mangles its
+    `this` adjustment (`mc ... E 8 E`);
+  - unions nested 25 to 40 deep that repeat one member type laid out
+    in time and memory exponential in the depth (depth 27 took more
+    than 6 GiB); now linear (depth 40: 0.01 s, 17 MB).
+- New public API: `ConstStore::designator(value, env) ->
+  Option<Designator>` (the steps from the complete object: bases,
+  virtual bases, members, union members, indices, and `past`),
+  `PrintEnv::write_pointer` (default `false`), and
+  `Ast::member_pointer_natural(value)`. `Shape::Record` lists virtual
+  bases. Module `IMAGE_VERSION` 119; the PCH `FORMAT_VERSION` is
+  unchanged (the schema is). spec/ast.md §9.1 "Designators",
+  spec/oven.md "Union member designators".
+
+### Fixed (WP-3880)
+
+- In a template, `new C(t)` / `new C{t}` deducing a class template's
+  arguments from a type-dependent `t` is type-dependent
+  ([temp.dep.expr]/3): `auto *p = new C(t);` no longer fails at
+  instantiation with "cannot initialize 'C *' with 'C<int> *'", and a
+  call taking the new-expression (`pick(new C(t))`) is resolved at
+  instantiation instead of being bound at definition to an overload
+  that does not see `C<int> *` (a silent wrong overload). Found by a
+  tooling client.
+- In a template, a placeholder for a deduced class type naming a
+  template template parameter (`TT(i)`, `TT{i}`, `new TT(i)`,
+  `TT x(i)`) is a dependent type in the pattern rather than an
+  undeduced placeholder, so tooling that reads the pattern sees a
+  type-dependent expression.
+
 ### Added (WP-3849)
 
 - The written-reference table records the operator name searches of
@@ -51,6 +204,108 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `[[]]`) or a leading `inline` (`inline namespace a::b {}`) is rejected,
   with clang's "attributes cannot be specified on a nested namespace
   definition" and "nested namespace definition cannot be 'inline'".
+
+### Fixed (WP-3842)
+
+- Binary fold-expressions over `->*` (such as `(p ->* ... ->* m)` with pointer
+  and pointer-to-member operands, found by a tooling client) now record their
+  definition-context unqualified lookup set for `operator->*` in
+  `templates.oper_lookups` and corresponding `DEPENDENT` written-reference
+  entries on both `->*` tokens even when neither written operand has an
+  overloadable type, because an intermediate built-in `p ->* m` can produce a
+  class or enumeration lvalue for a subsequent `->*` step. Rebuilt
+  still-dependent operators and folds also preserve their pattern's recorded
+  operator set across partial instantiations. Late non-ADL `operator->*`
+  declarations are no longer found by point-of-instantiation lookup, matching
+  clang 19 and 22. Dependent `co_await`/`co_yield` coverage (already handled
+  by WP-3805) is also extended for namespace-scope, non-dependent-promise,
+  no-`await_transform`, and nested coroutine templates. No PCH or module image
+  format bump.
+
+### Fixed (WP-3874)
+
+- Per-opening `DeclArena::members(opening)` and `DeclArena::lexical_ctx(d)`
+  are now exact after an explicit specialization or opaque enumeration
+  redeclaration in an earlier namespace opening (including nested
+  `namespace a::b` and `extern "C++" {}`), found by a tooling client:
+  - Redeclarations and definitions of class template explicit
+    specializations (`AstBuilder::class_spec_redecl`) and variable template
+    explicit specializations (`AstBuilder::var_spec_redecl`), as well as
+    forward redeclarations of opaque enumerations (`act_on_tag_impl`), now
+    create their own redeclaration `DeclId` in the opening where they are
+    written with `lexical_ctx` pointing to that opening, instead of reusing
+    the first declaration's `DeclId`.
+  - `act_on_start_delayed_class`/`act_on_finish_delayed_class` and
+    `act_on_start_enum_definition`/`act_on_finish_enum_definition` now save
+    and restore `Sema::ctx` on a stack rather than reconstructing it from
+    the declaration's `lexical_ctx`, preventing trailing declarations after
+    a class body replay from landing in an earlier namespace opening.
+  - Module declaration images (`bmi_image/classtempl.rs`, `latedef.rs`)
+    round-trip redeclared explicit specializations directly with no PCH
+    (`213`) or BMI (`117`) format bump. spec/ast.md §4.1/§4.3.
+
+### Fixed (WP-3868)
+
+- Elaborated-type-specifiers in qualified friend declarators (such as
+  `friend int ::acme::fs<>(struct MB *);`,
+  `template<class T> friend int ::acme::g(T, struct MB *);`,
+  `friend int ::acme::h(struct MB *);`, or
+  `friend int ::X::f<>(struct MB *);`) and in the template-argument-list
+  of any qualified identifier declarator-id now declare new tags — and
+  redeclare earlier hidden `friend struct MB;` tags — in the enclosing
+  lexical namespace or block scope ([basic.scope.pdecl]/7.2,
+  [dcl.type.elab]/4) rather than in the qualifier's scope (found by a
+  tooling client). Both class and namespace qualifier scopes continue to
+  be entered for unqualified name lookup after the declarator-id per
+  C++23 [basic.lookup.unqual]/1, /6 (standard-over-clang, matching GCC 16),
+  entered after `parse_specialization_declarator_id` so template arguments
+  of a qualified declarator-id bind in the lexical scope; when tag lookup
+  finds no visible tag, `Sema::tag_decl_context` unwinds active
+  `declarator_records` back to the pre-declarator lexical context. No PCH
+  (`FORMAT_VERSION` 213) or BMI (`IMAGE_VERSION` 117) bump.
+  spec/sema.md §4.4, spec/sema-class.md §8.3.
+
+### Added (WP-3865)
+
+- Opt-in skipped-inclusion resolution in the preprocessing record
+  (`PpOptions::pp_record_resolve_skipped`,
+  `FrontEndOptions::pp_record_resolve_skipped`,
+  `-fkiln-pp-record-resolve-skipped`, default off; requested by a tooling
+  client): `SkippedInclusion::resolution` (`SkippedIncResolution`:
+  `Found(FileId) | NotFound | Unresolved`) records what a skipped-group
+  `#include`, `#include_next`, `#import`, or `#embed` directive with a
+  header-name operand would resolve to under the TU's search state at
+  that point (quote/angled, `#include_next` from the directive's search
+  directory entry, `#embed` directories), using identify-only `stat`
+  (`(dev, ino)`) with zero file reads, zero UTF-8 decoding, and zero file
+  location-space consumption, without perturbing `-M`/`-MD` dependencies,
+  `FrontEnd::consulted`, `PpCallbacks`, `#pragma once` / `#import` /
+  `entered` marks, `LookupLog`, header characteristics, include guards,
+  or diagnostics. Performs zero filesystem lookups when off; on
+  `<bits/stdc++.h>` (`-std=c++26`, 367 skipped inclusions), enabling it
+  resolves 336 `Found` and 31 `NotFound` (+57 `statx`, +0 `openat`, +0
+  `read` bytes, +0.15 MiB RSS). Carried through PCH snapshots
+  (`FORMAT_VERSION` 216; module `IMAGE_VERSION` unchanged at 118).
+  spec/pp.md.
+
+### Fixed (WP-3862, WP-3863)
+
+- `PpRecord` `IncOutcome::Embedded` inclusion rows now carry the
+  embedded resource's `FileId` in `Inclusion::file` (the same
+  `SourceManager` identity as `Entered` rows, resolved via identify-only
+  `stat` with zero extra file reads, zero UTF-8 decoding, and zero file
+  location-space consumption; `None` only when replayed from a module
+  file), upholding the invariant that every file entered or embedded has
+  an `Entered`, `Imported`, or `Embedded` row naming it while a file only
+  probed by `__has_include` has only a `queries()` row (found by a
+  tooling client; spec/pp.md).
+- `#import` of an unguarded header already entered by an earlier
+  `#include` now skips re-entry (recording `IncOutcome::SkippedOnce`)
+  and marks the file imported so later `#include`s skip it too, matching
+  clang 19 and 22 (`HeaderSearch::ShouldEnterIncludeFile`), including
+  across PCH snapshots and C++20 header units while keeping named
+  modules' `#import` state isolated without altering
+  `Preprocessor::was_entered` (found by a tooling client; spec/pp.md).
 
 ### Added (WP-3850)
 
