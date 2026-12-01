@@ -20,6 +20,7 @@ use crate::kbc::{Op, ak};
 use crate::mem::{DynKind, MemFault, Origin, Ptr, Sp, flags};
 use crate::ty::{FieldInfo, OTy, TyKind};
 use crate::value::var_info;
+use crate::vm::udesig::desig_of;
 use crate::vm::{BiFault, BoundErr, Fault, value_len};
 use crate::{Oven, SemaBridge};
 
@@ -1175,7 +1176,7 @@ impl Oven {
                     // A reference argument prints as its referent's lvalue
                     // (clang: `f(a[1])`, not `f(&a[1])`).
                     TyKind::Ptr(pt) if p.is_ref => {
-                        let r = self.ptr_string(ast, v as u64, pt);
+                        let r = self.ptr_string_desig(ast, v as u64, pt, desig_of(v));
                         s.push_str(r.strip_prefix('&').unwrap_or(&r));
                     }
                     _ => self.write_value(ast, &mut s, p.ty, v, 0),
@@ -1263,9 +1264,9 @@ impl Oven {
                 let to = (v >> 64) as u32;
                 let to = to.checked_sub(1).map(OTy).or_else(|| self.void_whole(v as u64));
                 let to = to.unwrap_or(pt);
-                s.push_str(&self.ptr_string(ast, v as u64, to));
+                s.push_str(&self.ptr_string_desig(ast, v as u64, to, desig_of(v)));
             }
-            TyKind::Ptr(pt) => s.push_str(&self.ptr_string(ast, v as u64, pt)),
+            TyKind::Ptr(pt) => s.push_str(&self.ptr_string_desig(ast, v as u64, pt, desig_of(v))),
             TyKind::Array { .. } | TyKind::BoolVec { .. } | TyKind::Record { .. } => {
                 self.write_object(ast, s, t, v as u64, depth);
             }
@@ -1488,6 +1489,15 @@ impl Oven {
     /// clang's printing of a pointer value: `&x`, `&a[1]`, `&s.f`,
     /// `&x + 1`, `&"lit"[0]`, `nullptr`, `&f`.
     pub(crate) fn ptr_string(&self, ast: &Ast, raw: u64, pointee: OTy) -> String {
+        self.ptr_string_desig(ast, raw, pointee, 0)
+    }
+
+    /// [`Oven::ptr_string`] of a pointer register whose union member
+    /// designator is `desig` (`vm/udesig.rs`, 0: none): at a union whose
+    /// type the designator names, the member printed is that one when it
+    /// holds the object, so `&u.b[0]` prints as written though the active
+    /// member `a` holds an `int` at the same bytes (WP-3905).
+    pub(crate) fn ptr_string_desig(&self, ast: &Ast, raw: u64, pointee: OTy, desig: u32) -> String {
         if raw == 0 {
             return "nullptr".into();
         }
@@ -1554,7 +1564,7 @@ impl Oven {
                 TyKind::Record { union, .. } => {
                     let f = if union {
                         let at = u64::from(p.off) - rel;
-                        self.union_field_at(raw, at, t, rel, pointee)
+                        self.union_field_at(raw, at, (t, desig), rel, pointee)
                     } else {
                         self.types.field_at(t, rel)
                     };
@@ -1615,12 +1625,13 @@ impl Oven {
     /// a pointer `rel` bytes into it designates: one with a `pointee`
     /// subobject there, the active member first (clang's designator is
     /// the path the pointer was formed through, `&u.s.data[0]`, never a
-    /// sibling at the same offset).
+    /// sibling at the same offset); the member the pointer's designator
+    /// `desig` names for `t` before them.
     fn union_field_at(
         &self,
         raw: u64,
         at: u64,
-        t: OTy,
+        (t, desig): (OTy, u32),
         rel: u64,
         pointee: OTy,
     ) -> Option<FieldInfo> {
@@ -1630,9 +1641,11 @@ impl Oven {
                 && rel >= f.offset
                 && self.types.has_subobject(f.ty, rel - f.offset, pointee)
         };
+        let named = self.desig_member(desig, t).and_then(|i| fs.get(i as usize));
         let active = self.mem.active(Ptr::union_key(raw, at, t)).and_then(|i| fs.get(i as usize));
-        active
+        named
             .filter(holds)
+            .or_else(|| active.filter(holds))
             .or_else(|| fs.iter().find(holds))
             .copied()
             .or_else(|| self.types.field_at(t, rel))

@@ -60,6 +60,11 @@ pub struct AnonIds {
     /// innermost unsupported subexpression), for a hard error
     /// ([`AnonIds::take_unmangleable`]; WP-818).
     unmangleable: Vec<ExprId>,
+    /// Members of member pointer values whose `this` adjustment could not
+    /// be computed (a class on the conversion path without a layout), for
+    /// an internal error ([`AnonIds::take_unlaid_member_pointers`];
+    /// WP-3903): a silent 0 would be a wrong symbol.
+    unlaid_mptrs: Vec<DeclId>,
     /// `-fclang-compat=19` (any version before 20): a member-like
     /// constrained friend template's name has no class prefix
     /// ([`Mangler::member_like_friend_class`]).
@@ -123,6 +128,14 @@ impl AnonIds {
     /// expression type", spec/abi.md §8.15).
     pub fn take_unmangleable(&mut self) -> Vec<ExprId> {
         std::mem::take(&mut self.unmangleable)
+    }
+
+    /// The members of member pointer template arguments mangled with this
+    /// table whose base conversion path had a class without a layout,
+    /// drained: each is an internal error, the symbol's `this` adjustment
+    /// being unknown (spec/abi.md §8.15, WP-3903).
+    pub fn take_unlaid_member_pointers(&mut self) -> Vec<DeclId> {
+        std::mem::take(&mut self.unlaid_mptrs)
     }
 
     /// The id of class `d` (first declaration), assigning the next one
@@ -2961,7 +2974,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     // The `this` adjustment of the conversions, nonzero
                     // for a non-primary base (WP-3869).
                     match self.member_ptr_adjustment(member, path, derived) {
-                        Some(0) | None => {}
+                        Some(0) => {}
+                        // Fail closed: no symbol is right without the
+                        // adjustment (WP-3903).
+                        None => self.anon.unlaid_mptrs.push(member),
                         Some(n) => {
                             if n < 0 {
                                 self.out.push('n');

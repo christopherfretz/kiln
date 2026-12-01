@@ -1120,7 +1120,16 @@ unadjusted alignment, as the classification does (WP-583).
 - **Class-type NTTPs**: `Xtl <type> <fields> E` (clang's trimming of
   trailing zero members), `so` subobject paths for pointers or references
   at an offset, `di` designators for unions, and `_ZTA` template
-  parameter objects. `tests/mangle/class_nttp.cpp`.
+  parameter objects. `tests/mangle/class_nttp.cpp`. A member pointer
+  value converted along a base path is `mc <type> adL <member> E
+  <offset> E`, `<offset>` being clang's `getMemberPointerPathAdjustment`
+  from the record layouts; when a class on the path has no layout the
+  mangler records the member and codegen reports
+  `cg_member_pointer_no_layout`, an internal error, rather than mangle a
+  `0` adjustment (WP-3903). A pointer formed through `.*` names the union
+  members the member pointer's access path takes, as a member access
+  would (spec/oven.md "Union member designators";
+  `tests/mangle/nttp_member_pointer_union.cpp`).
 - **`<template-param-decl>`** (clang 18+, cxx-abi #47): `Tn <type>` /
   `Tp` before the argument of an overloadable function template's
   non-type parameter whose type is dependent or undeduced. `Dc` is

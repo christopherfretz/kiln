@@ -2397,7 +2397,15 @@ impl Oven {
             Op::MpAddr => {
                 let (raw, v) = (reg!(1) as u64, reg!(2));
                 match self.mp_addr(raw, v, aux == 1) {
-                    Ok(q) => reg!(0) = u128::from(q),
+                    Ok(0) => reg!(0) = 0,
+                    Ok(q) => {
+                        let d = udesig::desig_of(reg!(1));
+                        let d = match self.mp.get(v) {
+                            Some(e) if !e.unions.is_empty() => self.mp_desig(v, d),
+                            _ => d,
+                        };
+                        reg!(0) = udesig::with_desig(u128::from(q), d);
+                    }
                     Err(f) => fail!(f),
                 }
                 pc += 4;
@@ -6163,6 +6171,31 @@ impl Oven {
         let Some((off, _)) = field else { return Ok(obj) };
         let p = Ptr::decode(obj);
         Ok(Ptr::with_off(obj, u64::from(p.off) + off, false))
+    }
+
+    /// The union member designator (`vm/udesig.rs`) of the member that
+    /// `Op::MpAddr` reached through member pointer `v` from an object
+    /// whose pointer carried designator `desig`: extended with each union
+    /// on the member pointer's access path (`MpEntry::unions`, outermost
+    /// first), so `(u.*pm) + 1` steps within the member `pm` names, not a
+    /// sibling array over the same bytes, and a constant pointer formed
+    /// from it keeps that member in its union path (WP-3903). A level
+    /// whose union has a single data member cannot be confused with
+    /// another and is left untagged.
+    #[cold]
+    #[inline(never)]
+    fn mp_desig(&mut self, v: u128, mut desig: u32) -> u32 {
+        let Some(e) = self.mp.get(v) else { return desig };
+        for &(u, idx, _) in &e.unions {
+            let fs = self.types.fields(u);
+            let others = fs.iter().enumerate().any(|(j, g)| {
+                j != idx as usize && g.width.is_none() && !self.types.holds_no_data(g.ty)
+            });
+            if others {
+                desig = self.udesig.extend(desig, u, idx);
+            }
+        }
+        desig
     }
 
     fn active_check(&self, raw: u64, idx: u32, uty: OTy, k: u32) -> Result<(), Fault> {

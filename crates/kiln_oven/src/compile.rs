@@ -7134,14 +7134,16 @@ impl Compiler<'_> {
     /// `acc` steps within: tagged with the union members its chain
     /// designates (`compile/udesig.rs`), so the step stays in that member
     /// and not a sibling array over the same bytes (`u.b[0][1] = 7` of
-    /// `union { int a[1]; int b[1][2]; }`, WP-3869). An `Addr` access
-    /// tagged it already, as its member access did.
+    /// `union { int a[1]; int b[1][2]; }`, WP-3869); only at union levels
+    /// where a sibling array's extent may differ (`tag_array_chain`,
+    /// WP-3904). An `Addr` access tagged it already, as its member access
+    /// did.
     fn tag_array_base(&mut self, inner: ExprId, p: u32, acc: Access) -> u32 {
         let m = skip_parens(self.ast(), inner);
         if acc == Access::Addr || self.node(m).kind() != ExprKind::MemberExpr {
             return p;
         }
-        self.tag_union_chain(m, p)
+        self.tag_array_chain(m, p)
     }
 
     /// `a = b` (scalar or trivially copyable aggregate); returns the place.

@@ -3644,7 +3644,22 @@ aux `kbc::UNION_DESIG | idx << 4`, `[dst, p, union type]`. The
 decayed array member a subscript steps within is tagged before the step
 whatever the subscript's access (`Compiler::tag_array_base`; an address
 access tagged it already), so the element step of `u.b[0][1] = 7` stays
-in `b` and not a sibling array over the same bytes (WP-3869). A chain
+in `b` and not a sibling array over the same bytes (WP-3869). For a read
+or write subscript the member access already checks the active member,
+so the tag only serves the element step: a union level is tagged only
+where another member holds an array whose element type is alike one of
+the subscripted array's (its rows included) at overlapping bytes with
+another start or element count (`Compiler::tag_array_chain`; past 64
+rows, 1024 pairs or 4096 visited subobjects the level is tagged).
+`union { int a[64]; int b[64]; }` has one extent, so `u.a[i]` keeps the
+untagged fast path (whole-array table, no `extent_picked` walk; WP-3904).
+A `.*` / `->*` (`Op::MpAddr`) keeps the object pointer's tags and adds,
+for each union on the member pointer's access path (`MpEntry::unions`:
+its class when a union, the anonymous unions of [class.union.anon])
+that has another data member, the member the path takes
+(`Oven::mp_desig`): `u.*pm` designates the member `pm` names as `u.b`
+does, so `(u.*pm)[2]` and `(u.*pm) + 1` step within it and a constant
+formed from it keeps it in its union path (WP-3903). A chain
 stops at a variable, a call, a reference member, a virtual base and a
 pointer dereference other than `(&x)->m`; a pointer from there has the
 tags its value carries.
