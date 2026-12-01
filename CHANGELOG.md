@@ -8,6 +8,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3959)
+
+- Written references: `route_state(id) -> RouteState { NotInScope,
+  Complete, Incomplete }` (with `spec_route_state`, `subst_route_state`,
+  `token_less_route_state`, `route_state_of`, and the
+  `Ast::token_less_route_state` forwarder), a three-valued read of a
+  row's lookup routes. spec/ast.md §18.16.1 now states that a route set
+  is present on every row it puts in scope and absent otherwise, so
+  `NotInScope` means "not a lookup of this kind", never "unknown"; the
+  route invariant test checks it (presence invariant P) over the
+  written-reference corpus, and an ignored variant over
+  `<bits/stdc++.h>` or any `KILN_REFS_TU`. The dump is unchanged.
+
 ### Fixed (WP-3959)
 
 - Written references: the per-specialization row of an instantiated
