@@ -8,6 +8,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3900, WP-3901)
+
+- A declaration-order contract for tooling clients (spec/ast.md §4.6):
+  outside class bodies, the `DeclId` order of written declarations is
+  the translation-unit order of their loci, macro expansions included;
+  class bodies, explicit specializations and instantiations, labels
+  first named by a `goto` and imported declarations are exempt.
+  `Ast::decl_order_violations` checks it over the declaration-extent
+  table, and `KILN_DECL_ORDER_VERIFY=1` makes kiln++ report each
+  violation as an internal-check error.
+- The written-reference table's `using-directive` entries and their
+  qualifier entries carry `enclosing` = the directive's
+  `UsingDirective` declaration, as namespace-alias entries do; the dump
+  prints `in=using-directive@<line>:<col>` (spec/ast.md §18.3).
+
 ### Added (WP-3849)
 
 - The written-reference table records the operator name searches of

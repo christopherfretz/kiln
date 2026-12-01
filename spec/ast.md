@@ -981,7 +981,10 @@ classes an elaborated-type-specifier in its declarator declares
 precede it (`void f(struct Q*)`: `Q`, the parameter, `f`); a class or
 enumeration at its head; a namespace at its name; a template's
 parameters before the templated declaration; a namespace alias and a
-using-directive at their end. Macro expansions change nothing (the
+using-directive at their end; a for-range-declaration's variables (and
+an expansion statement's) after the for-range-initializer
+([stmt.ranged]/1, [stmt.expand]), so the declarations in the
+initializer precede them. Macro expansions change nothing (the
 tokens reach the parser in order: `#define M using namespace al; struct
 A {};` then `M` gives `al` < the directive < `A`). Comparing two
 `DeclId`s is O(1); the client needs no position.
@@ -1023,10 +1026,17 @@ declarations before the main file's, in their own order.
 `kiln_ast::decl_order`) walks the §19 rows in `DeclId` order and
 reports each declaration of the ordered class whose name (its first
 token when unnamed) comes, in translation-unit order
-(`decl_order::tu_position`: the `#include` chain, then the expansion
-order within a macro expansion), before that of a declaration with a
-smaller `DeclId`, unless that one is nested in its declarator (the
-locus rule above). `KILN_DECL_ORDER_VERIFY=1` in a kiln++'s
+(`decl_order::tu_position`: the `#include` chain down to the file
+location, the expansion point for a macro token), before that of a
+declaration with a smaller `DeclId`, unless that one is nested in its
+declaration before its body (from its first token, the locus rule
+above). It is weaker than the guarantee in two places: the tokens of
+one macro expansion compare equal (their locations follow the order
+the expansion allocated them in, not the order the parser reads them:
+a macro argument's tokens are not where its parameter is), and a
+variable or binding whose row ends with neither a `;` nor a `}`
+(`DeclEnd::Other`: a for-range-declaration's, a condition's) is not
+checked, since the row does not bound a for-range variable's locus. `KILN_DECL_ORDER_VERIFY=1` in a kiln++'s
 environment turns the table on and reports each violation as the
 error `kiln internal check failed (KILN_DECL_ORDER_VERIFY): ...`
 (`drv_verify_decl_order`), so `KILN_DECL_ORDER_VERIFY=1 cargo xtask
