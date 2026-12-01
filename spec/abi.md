@@ -991,6 +991,7 @@ points, thunks and method indices are clang's.
   function's linkage whether or not the function is inline (an
   out-of-line `DA::f`'s `_ZZN2DA1fEiEd_NKUlvE_clEv` is `linkonce_odr`;
   WP-3942, `tests/codegen/lambda_linkage_templated_contexts.cpp`,
+  `tests/codegen/lambda_linkage_default_arg_owner.cpp`,
   `basic.link/templated-closure-linkage-two-units-run.cpp`).
 - **Mangling** (`mangle.rs`, Itanium §5.1.8): a numbered closure is
   `<closure-type-name> ::= Ul <lambda-sig> E [ <number> ] _` (`Ul..E_`

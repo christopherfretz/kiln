@@ -9,11 +9,8 @@
 // - a lambda in a variable template's or member variable template's
 //   initializer, instantiated with a TU-local argument, is `internal`
 //   (`vt<(anonymous)::X>`, `VM::v<(anonymous)::X>`);
-// - a lambda in a default argument of a member function declared in its
-//   class takes the function's linkage even when it is defined out of line
-//   (`_ZZN2DA1fEiEd_NKUlvE_clEv` is `linkonce_odr`), but a member function
-//   template's specialization formed after the out-of-line definition has
-//   an unnumbered, internal closure (`DM::f<int>`);
+// - (a default argument's closure: lambda_linkage_default_arg_owner.cpp,
+//   lambda_default_arg_member_template_out_of_line.cpp);
 // - an instantiated default member initializer's lambda is numbered in
 //   its class with no context declaration (`_ZNK2TCIiEUlvE_clEv`);
 // - `internal_linkage` on a variable template partial specialization is
@@ -37,18 +34,11 @@ template <class T> int Out<T>::In::c = g([] { return 4; });
 template <class T> auto vt = [] { return 5; };
 struct VM { template <class T> static inline auto v = [] { return 6; }; };
 
-struct DA { static int f(int x = g([] { return 7; })); };
-int DA::f(int x) { return x; }
-
-struct DM { template <class T> static int f(int x = g([] { return 8; })); };
-int before() { return DM::f<char>(); }
-template <class T> int DM::f(int x) { return x; }
-
 template <class T> int ilv = 9;
 template <class T> __attribute__((internal_linkage)) int ilv<T *> = 10;
 
 int use() {
   return TC<int>{}.m + TC<X>{}.m + TC<int>::c + TC<X>::c + P<int *>::c + Out<int>::In::c +
-         g(vt<int>) + g(vt<X>) + g(VM::v<int>) + g(VM::v<X>) + DA::f() + DM::f<int>() +
+         g(vt<int>) + g(vt<X>) + g(VM::v<int>) + g(VM::v<X>) +
          ilv<int> + ilv<int *>;
 }
