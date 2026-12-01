@@ -2698,6 +2698,26 @@ impl Sema<'_, '_> {
         self.ctad_for_initializer(ty, init, direct, loc).unwrap_or(QualType::ERROR)
     }
 
+    /// A placeholder for a deduced class type naming a template template
+    /// parameter (`TT(i)`, `TT{i}`, `new TT(i)`, `TT x(i)`): it is a
+    /// dependent type ([temp.dep.type]/7, so the expression is
+    /// type-dependent, [temp.dep.expr]/3) and deduces only once the
+    /// argument for the parameter is known: the dependent placeholder
+    /// (`deduced: Some(DEPENDENT)`, as [`Sema::deduce_ctad`] gives for a
+    /// type-dependent initializer) with `ty`'s qualifiers, never the
+    /// undeduced one (WP-3880; clang `DeduceTemplateSpecializationFromInitializer`
+    /// returns the dependent type for a dependent template name).
+    pub(crate) fn dependent_ttp_placeholder(&mut self, ty: QualType) -> Option<QualType> {
+        self.template_param_placeholder(ty)?;
+        let Some(TypeView::DeducedTemplateSpecialization { name, .. }) =
+            self.ast.types.view_if(ty.ty(), TypeKind::DeducedTemplateSpecialization)
+        else {
+            return None;
+        };
+        let d = self.ast.types.deduced_template_specialization(name, Some(QualType::DEPENDENT));
+        Some(QualType::new(d.ty(), d.quals_bits() | ty.quals_bits()))
+    }
+
     /// Whether `ty` is a class template placeholder to deduce.
     pub fn is_ctad_placeholder(&self, ty: QualType) -> bool {
         self.undeduced_ctad(ty).is_some()
@@ -2706,6 +2726,9 @@ impl Sema<'_, '_> {
     /// `C(args)` ([expr.type.conv]/1): the deduced type, or the error
     /// type after a diagnostic at `loc`; any other `ty` unchanged.
     pub(crate) fn ctad_cast_type(&mut self, ty: QualType, args: &[ExprId], loc: Loc) -> QualType {
+        if let Some(t) = self.dependent_ttp_placeholder(ty) {
+            return t;
+        }
         if !self.is_ctad_placeholder(ty) {
             return ty;
         }
@@ -2720,6 +2743,9 @@ impl Sema<'_, '_> {
         l: &InitList,
         loc: Loc,
     ) -> QualType {
+        if let Some(t) = self.dependent_ttp_placeholder(ty) {
+            return t;
+        }
         let init = Initializer::List(l.clone());
         self.ctad_for_initializer(ty, &init, true, loc).unwrap_or(QualType::ERROR)
     }
