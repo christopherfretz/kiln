@@ -16,12 +16,12 @@
 31:32-31:33  template  'V' -> V@15:31 in=x@31:44
 31:56-31:57  expr  'f' -> (dependent) in=use_f@31:26 def=1+adl
 31:56-31:57  expr  'f' def=f@25:26
-31:56-31:57  expr  'f' -> f<1, 2>@26:26 found=f@26:26 spec=use_f<1, 2>@31:26 how=both adl-ns=:: adl-cls=V@15:31 adl-bring=::<-V@15:31 routes=ord(::->f@25:26),adl-ns(::->f@25:26)
+31:56-31:57  expr  'f' -> f<1, 2>@26:26 found=f@26:26 spec=use_f<1, 2>@31:26 how=both adl-ns=:: adl-cls=V@15:31 adl-bring=::<-V@15:31 routes=ord(::->f@26:26),adl-ns(::->f@26:26)
 31:58-31:59  expr  'x' -> x@31:44 in=use_f@31:26
 32:30-32:31  type  'T' -> T@32:17 in=x@32:32
 32:44-32:45  expr  'g' -> (dependent) in=use_g@32:24 def=1+adl
 32:44-32:45  expr  'g' def=g@28:24
-32:44-32:45  expr  'g' -> g<int>@29:24 found=g@29:24 spec=use_g<W<int, 3>>@32:24 how=both adl-ns=:: adl-cls=W@21:27 adl-bring=::<-W@21:27 routes=ord(::->g@28:24),adl-ns(::->g@28:24)
+32:44-32:45  expr  'g' -> g<int>@29:24 found=g@29:24 spec=use_g<W<int, 3>>@32:24 how=both adl-ns=:: adl-cls=W@21:27 adl-bring=::<-W@21:27 routes=ord(::->g@29:24),adl-ns(::->g@29:24)
 32:46-32:47  expr  'x' -> x@32:32 in=use_g@32:24
 33:43-33:44  type  'T' -> T@33:17 in=use_w@33:24
 33:46-33:47  nns  'n' -> n@12:11 in=use_w@33:24

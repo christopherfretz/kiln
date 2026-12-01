@@ -7286,9 +7286,11 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   `RangeEnd`, `RangeNe`, `RangeInc`, `RangeDeref`, `Get`,
   `OperatorCoAwait`, `DefaultedCmpMember`).
 
-Bringers and routes are computed only where the winner is known (by
-re-scanning the associated namespaces for the winner only, without
-adding new lookups to the hot path), and interned in `WrittenRefs`.
+Bringers and routes are computed without adding new lookups: ordinary
+lookup provenance is carried directly out of the original lookup (with
+no re-walk), and ADL routes re-scan the associated namespaces for the
+selected winner only; the resulting route sets are interned in
+`WrittenRefs`.
 
 #### 18.16.2 Bringers (A1–A2)
 
@@ -7323,13 +7325,20 @@ and `RouteKind` is:
 - `Ordinary { scope: DeclId, udir: Option<DeclId> }`, where `scope` is
   the namespace, translation unit, or function owning the block scope in
   which ordinary lookup stopped, and `udir` is the `UsingDirective` that
-  made `found` visible, if any;
+  made `found` visible, if any. Matching `§18.7.3`, `udir` records only
+  the last link of a transitive `using namespace` chain (`A -> B -> C`
+  records the directive nominating `C`), so two distinct outer
+  directives reaching the same final directive collapse into one route;
 - `AdlNamespace { ns: DeclId }`;
 - `AdlFriend { class: DeclId }`.
 
-`found` is the declaration as lookup returned it, **before shadows are
-stripped**: the `UsingShadow` when there is one, including when the
-selected entity is a function template specialization.
+`found` is the visible declaration as lookup returned it, **before
+shadows are stripped** and without collapsing redeclarations across
+scopes via `first`: the `UsingShadow` when there is one (including when
+the selected entity is a function template specialization), or the
+visible redeclaration in the lookup scope (for example, an `extern "C"`
+redeclaration in the associated namespace or a block-local `extern`
+function declaration).
 
 - **C1:** `routes` is non-empty iff a non-member function was selected.
   A member function/operator or a built-in candidate gives empty `routes`
@@ -7346,7 +7355,13 @@ selected entity is a function template specialization.
   and is the exact namespace declaring `found` (for a shadow, the
   namespace of the using-declaration; a function declared in an inline
   namespace `v1` gets no second route through its enclosing namespace).
-  For `AdlFriend { class }`, `class` is in `adl_set.classes()`.
+  For `AdlFriend { class }`, `class` is in `adl_set.classes()`. For
+  `Ordinary { scope, udir }`, `udir` (when `Some`) is a `UsingDirective`
+  whose nominated namespace encloses `found` (up to inline namespaces)
+  and `scope` is a namespace or translation unit; when `udir` is `None`,
+  `scope` is the namespace/translation unit enclosing `found` (up to
+  inline namespaces) or the function lexically owning block-local
+  `found`.
 - **C5:** each interned route set carries `ROUTES_COMPLETE` (`u8 = 1`),
   queried via `routes_complete(id)`, `spec_routes_complete(row)`,
   `subst_routes_complete(row)`, and `token_less_routes_complete(row)`.
@@ -7380,25 +7395,40 @@ selected entity is a function template specialization.
   section carries `AdlSetRec` bringers, `route_strings`, `route_sets`,
   `spec_ord_routes`, and per-row `routes` indices (`IMAGE_VERSION` 119).
 - **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
-  -std=c++26`, harness profile):
-  - Off: tracked heap is byte-identical to baseline (`43,754,412` B live,
-    `65,065,415` B reserved; median 1.17 s wall / 1.14 s user, 92,960 KB
-    peak RSS).
-  - On (`-fkiln-written-refs`): `written_refs` live heap grows from
-    `14,326,480` to `18,676,776` B (+4,350,296 B, 13,524 rows with
-    `routes=`, 13,523 complete, 2,397 with `adl-bring=`, 1,098 with
-    `names=`).
+  -std=c++26`, harness profile) against the pre-WP-3885 baseline
+  (`06efadd70`):
+  - **Off (baseline vs WP-3885):** tracked heap is byte-identical
+    (`43,754,412` B live, `65,065,415` B reserved); `valgrind --tool=callgrind`
+    instruction count is `10,793,181,536` Ir (baseline) vs
+    `10,760,829,180` Ir (WP-3885, `-0.30%`); median wall/user time
+    `1.41 s / 1.37 s` vs `1.41 s / 1.32 s`; peak RSS `92,564 KB` vs
+    `92,568 KB`.
+  - **On (`-fkiln-written-refs`, baseline vs WP-3885):** `written_refs`
+    live heap grows from `14,608,220` to `18,966,092` B (`+4,357,872` B;
+    total live `58,362,632` -> `62,720,504` B; peak RSS `106,384 KB` ->
+    `110,892 KB`; `13,524` rows with `routes=`, `13,523` complete,
+    `2,397` with `adl-bring=`, `1,098` with `names=`). Because ordinary
+    provenance is reused directly from the original lookup with no
+    re-walk (also removing the pre-existing operator re-walk in
+    `note_written_oper_call`), `callgrind` instruction count drops from
+    `15,486,318,780` Ir (baseline on, `+43.5%` over off) to
+    `12,600,425,489` Ir (WP-3885 on, `+17.1%` over off, `-18.6%` vs
+    baseline on); median wall/user time `1.72 s / 1.68 s` ->
+    `1.62 s / 1.57 s`.
 - **Tests.** `crates/kiln_ast/src/written_refs_carry.rs`
   (`adl_bringers_and_routes_round_trip_and_validate`),
   `crates/kiln_sema/src/bmi_image/refs.rs` (`written_refs_section`,
   `written_refs_section_is_validated`),
   `crates/kiln_parse/tests/written_refs.rs`
   (`wp3885_lookup_routes_and_bringers_through_the_api`,
-  `wp3885_subst_keys_direct_calls_and_fail_closed`),
+  `wp3885_subst_keys_direct_calls_and_fail_closed`,
+  `wp3885_block_scope_ordinary_routes_and_extern_c_redecl`),
   `crates/kiln_parse/tests/written_refs_accounting.rs`
   (`routes_and_bringers_satisfy_invariants` verifying A1, A2, C1, C3, C4
-  with 0 violations across 941 TUs / 2,140 ADL sets / 3,639 complete
-  route sets), `crates/kiln_driver/tests/written_refs_carry.rs`
+  including `Ordinary` scopes with 0 violations across 941 TUs / 2,140
+  ADL sets / 3,639 complete route sets, and
+  `routes_and_bringers_block_scope_and_extern_c_invariants`),
+  `crates/kiln_driver/tests/written_refs_carry.rs`
   (`adl_routes_and_bringers_round_trip_through_pch`,
   `adl_routes_and_bringers_round_trip_through_module_image`), and
   `tests/conformance/written_refs/adl-routes.cpp`.

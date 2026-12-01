@@ -81,21 +81,49 @@ pub(crate) enum UdirVia {
 
 /// The provenance of a scope walk or a qualified namespace search
 /// (spec/ast.md §18.7.1), returned beside its [`Found`] when asked for.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct WalkProvenance {
     /// Each declaration a nominated namespace contributed in the scope
     /// where the lookup stopped: the declaration as in the namespace's
     /// table, the nominated namespace, and where the directive is.
     pub udirs: Vec<(DeclId, DeclId, UdirVia)>,
-    /// The raw declarations directly in `scope` (before `filter` strips
-    /// shadows or deduplicates), populated only when `prov` is true
-    /// (spec/ast.md §18.16, WP-3885).
-    pub own_raws: Vec<DeclId>,
+    /// For a block-scope lookup that found a function or function template:
+    /// the raw visible declarations directly in that block scope (before
+    /// `filter` strips shadows, spec/ast.md §18.16, WP-3885). Empty for
+    /// namespace/TU scopes (read directly via `ast.lookup_local(scope, name)`)
+    /// and for non-function block lookups.
+    pub block_raws: Vec<DeclId>,
     /// The namespace, function or class whose scope the lookup stopped in
     /// (its own declarations come first).
     pub scope: Option<DeclId>,
     /// True when that is a class scope.
     pub in_class: bool,
+    /// True when that is a block or function scope (so own declarations come
+    /// from `block_raws`, not `ast.lookup_local`).
+    pub in_block: bool,
+}
+
+/// Cached ordinary-lookup candidates and walk provenance for one operator name.
+pub(crate) type OperWalkEntry = (DeclName, Vec<(DeclId, DeclId)>, WalkProvenance);
+
+/// Transient ordinary-lookup provenance carried from the original lookup to
+/// written-reference route recording (WP-3885), populated only when
+/// `Sema::records_written_refs()` is on and never serialized.
+#[derive(Debug, Default)]
+pub(crate) struct WrittenWalkScratch {
+    /// Unqualified function/overload expressions (`DeclRefExpr` /
+    /// `UnresolvedLookupExpr`) awaiting `note_pattern_udirs`,
+    /// `note_written_call_lookup`, or `note_written_direct_call`.
+    pub exprs: FxHashMap<kiln_ast::ExprId, WalkProvenance>,
+    /// Most recent UDL lookup (`literal_op_forms`), consumed by
+    /// `note_written_udl`.
+    pub last_udl: Option<(DeclName, WalkProvenance)>,
+    /// Most recent dependent operator lookup (`note_dependent_oper`), read
+    /// by `note_written_oper_found`.
+    pub last_dep_oper: Option<(kiln_ast::ExprId, Vec<(DeclName, WalkProvenance)>)>,
+    /// Resolved non-member operator lookups (`oper_set` -> `finish_operator`),
+    /// consumed by `note_written_oper_call`.
+    pub opers: FxHashMap<kiln_ast::ExprId, Vec<OperWalkEntry>>,
 }
 
 /// Why a class member lookup is ambiguous ([class.member.lookup]/6).
@@ -711,7 +739,15 @@ impl Sema<'_, '_> {
                 {
                     if prov {
                         p.scope = self.enclosing_scope_decl(i);
-                        p.own_raws = self.block_scope_raws(s, name, kind);
+                        p.in_block = true;
+                        if found.decls.iter().any(|&d| {
+                            matches!(
+                                self.kind_of(d),
+                                DeclKind::Function | DeclKind::FunctionTemplate
+                            )
+                        }) {
+                            p.block_raws = self.block_scope_raws(s, name, kind);
+                        }
                     }
                     return (found, p);
                 }
@@ -725,15 +761,23 @@ impl Sema<'_, '_> {
                     if !found.is_empty() {
                         if prov {
                             p.scope = self.enclosing_scope_decl(i);
-                            p.own_raws = v
-                                .into_iter()
-                                .filter_map(|raw| {
-                                    if self.ast.decls.hidden_shadow(raw).is_some() {
-                                        return None;
-                                    }
-                                    self.module_visible_redecl(raw)
-                                })
-                                .collect();
+                            p.in_block = true;
+                            if found.decls.iter().any(|&d| {
+                                matches!(
+                                    self.kind_of(d),
+                                    DeclKind::Function | DeclKind::FunctionTemplate
+                                )
+                            }) {
+                                p.block_raws = v
+                                    .into_iter()
+                                    .filter_map(|raw| {
+                                        if self.ast.decls.hidden_shadow(raw).is_some() {
+                                            return None;
+                                        }
+                                        self.module_visible_redecl(raw)
+                                    })
+                                    .collect();
+                            }
                         }
                         return (found, p);
                     }
@@ -818,15 +862,6 @@ impl Sema<'_, '_> {
             if !found.is_empty() {
                 if prov {
                     p.scope = Some(entity);
-                    p.own_raws = local
-                        .iter_ordinary()
-                        .filter_map(|raw| {
-                            if self.ast.decls.hidden_shadow(raw).is_some() {
-                                return None;
-                            }
-                            self.module_visible_redecl(raw)
-                        })
-                        .collect();
                 }
                 return (found, p);
             }
@@ -842,7 +877,8 @@ impl Sema<'_, '_> {
     }
 
     /// All visible raw declarations of `name` in block scope `s` (before
-    /// `filter` deduplicates shadows, WP-3885).
+    /// `filter` deduplicates shadows, keeping the latest non-shadow redecl
+    /// of each entity; WP-3885).
     fn block_scope_raws(
         &self,
         s: &crate::scope::Scope,
@@ -850,20 +886,32 @@ impl Sema<'_, '_> {
         kind: LookupKind,
     ) -> Vec<DeclId> {
         let hidden = |d: DeclId| self.is_elab_only_local(d) || self.is_hidden_local_friend(d);
-        s.locals
-            .iter()
-            .filter(|e| {
-                e.0 == name && !hidden(e.1) && (kind != LookupKind::Ordinary || e.2 == Ns::Ordinary)
-            })
-            .filter_map(|e| {
-                let raw = e.1;
-                if self.ast.decls.hidden_shadow(raw).is_some() {
-                    return None;
+        let mut out: Vec<DeclId> = Vec::new();
+        for e in &s.locals {
+            if e.0 != name || hidden(e.1) || (kind == LookupKind::Ordinary && e.2 != Ns::Ordinary) {
+                continue;
+            }
+            let raw = e.1;
+            if self.ast.decls.hidden_shadow(raw).is_some() {
+                continue;
+            }
+            let Some(raw) = self.module_visible_redecl(raw) else { continue };
+            let target = self.ast.strip_shadow(raw);
+            if !self.accept(target, kind) {
+                continue;
+            }
+            if raw == target {
+                let key = self.ast.first(target);
+                if let Some(slot) = out.iter_mut().find(|&&mut prev| {
+                    prev == self.ast.strip_shadow(prev) && self.ast.first(prev) == key
+                }) {
+                    *slot = raw;
+                    continue;
                 }
-                let raw = self.module_visible_redecl(raw)?;
-                self.accept(self.ast.strip_shadow(raw), kind).then_some(raw)
-            })
-            .collect()
+            }
+            out.push(raw);
+        }
+        out
     }
 
     /// The namespaces nominated by the using-directives visible from the

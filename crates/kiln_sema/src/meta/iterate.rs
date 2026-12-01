@@ -90,7 +90,7 @@ impl Sema<'_, '_> {
         let tl = self.token_less_rollback_mark();
         let (body, stash) = self.in_inst_context(ctx, |s| {
             s.capturing(|s| {
-                s.scopes.push(Scope::new(ScopeKind::Function, None));
+                s.scopes.push(Scope::new(ScopeKind::Function, Some(f)));
                 s.ctx = f;
                 s.begin_function_body(f, ret);
                 s.meta_iter_body(ft, &params, &iter, loc)

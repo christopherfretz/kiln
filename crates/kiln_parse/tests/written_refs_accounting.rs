@@ -2137,7 +2137,7 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
         for _ in 0..64 {
             let c = cur?;
             let k = ast.decls.get(c).kind();
-            if ast.is_transparent(c) || k.is_function() {
+            if ast.is_transparent(c) {
                 cur = ast.decls.get(c).ctx();
                 continue;
             }
@@ -2145,6 +2145,36 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
                 .then(|| ast.first(c));
         }
         None
+    };
+
+    let lexical_owner = |d: kiln_ast::DeclId| -> Option<kiln_ast::DeclId> {
+        let mut cur = ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx());
+        for _ in 0..64 {
+            let c = cur?;
+            if ast.is_transparent(c) {
+                cur = ast.decls.lexical_ctx(c).or_else(|| ast.decls.get(c).ctx());
+                continue;
+            }
+            return Some(ast.first(c));
+        }
+        None
+    };
+
+    let in_ns_inline_closure = |found_ns: kiln_ast::DeclId, target_ns: kiln_ast::DeclId| -> bool {
+        let mut cur = ast.first(found_ns);
+        let target = ast.first(target_ns);
+        for _ in 0..64 {
+            if cur == target {
+                return true;
+            }
+            let Some(ns_data) = ast.decls.namespace(cur) else { break };
+            if !ns_data.is_inline() {
+                break;
+            }
+            let Some(parent) = ast.decls.get(cur).ctx() else { break };
+            cur = ast.first(parent);
+        }
+        false
     };
 
     // A2: the inline-namespace closure of `b`'s innermost enclosing namespace.
@@ -2313,7 +2343,57 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
                         ));
                     }
                 }
-                RouteKind::Ordinary { .. } => {}
+                RouteKind::Ordinary { scope, udir } => {
+                    let scope_kind = ast.decls.get(scope).kind();
+                    if let Some(u) = udir {
+                        if ast.decls.get(u).kind() != DeclKind::UsingDirective {
+                            bad.push(format!(
+                                "{label}: C4 violated: Ordinary udir {u:?} is not a UsingDirective"
+                            ));
+                        }
+                        if !matches!(scope_kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
+                            bad.push(format!(
+                                "{label}: C4 violated: Ordinary udir route has non-namespace scope {scope:?} ({scope_kind:?})"
+                            ));
+                        }
+                        match (ast.using_target(u), enclosing_ns(rt.found)) {
+                            (Some(nom), Some(fns)) if in_ns_inline_closure(fns, nom) => {}
+                            (nom, fns) => bad.push(format!(
+                                "{label}: C4 violated: Ordinary udir {u:?} nominates {nom:?} but found {:?} enclosing_ns={fns:?}",
+                                rt.found
+                            )),
+                        }
+                    } else if matches!(scope_kind, DeclKind::Namespace | DeclKind::TranslationUnit)
+                    {
+                        if let Some(lex) = ast.decls.lexical_ctx(rt.found)
+                            && ast.decls.get(lex).kind().is_function()
+                        {
+                            bad.push(format!(
+                                "{label}: C4 violated: block-local found {:?} reported with namespace scope {scope:?}",
+                                rt.found
+                            ));
+                        }
+                        match enclosing_ns(rt.found) {
+                            Some(fns) if in_ns_inline_closure(fns, scope) => {}
+                            fns => bad.push(format!(
+                                "{label}: C4 violated: Ordinary ns scope {scope:?} does not enclose found {:?} (enclosing_ns={fns:?})",
+                                rt.found
+                            )),
+                        }
+                    } else if scope_kind.is_function() {
+                        let lex = lexical_owner(rt.found);
+                        if lex != Some(ast.first(scope)) {
+                            bad.push(format!(
+                                "{label}: C4 violated: Ordinary block scope {scope:?} != lexical_owner({:?})={lex:?}",
+                                rt.found
+                            ));
+                        }
+                    } else {
+                        bad.push(format!(
+                            "{label}: C4 violated: Ordinary route has unexpected scope {scope:?} ({scope_kind:?})"
+                        ));
+                    }
+                }
             }
         }
     };
@@ -2423,4 +2503,43 @@ fn routes_and_bringers_satisfy_invariants() {
         "too few rows checked ({total_adl}, {total_routes})"
     );
     assert!(bad.is_empty(), "{} WP-3885 invariant violations:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// WP-3885 invariants (including C4 for block-scope `Ordinary` routes and
+/// cross-namespace `extern "C"` redeclarations) on a self-contained TU.
+#[test]
+fn routes_and_bringers_block_scope_and_extern_c_invariants() {
+    let src = "\
+namespace W { int w(int x) { return x; } }
+int ext_w(int);
+void g1() { using W::w; w(1); }
+struct S {
+  S() { using W::w; w(1); }
+  ~S() { using W::w; w(1); }
+  void m() { using W::w; w(1); }
+};
+namespace N { void g5() { using W::w; w(1); } }
+void blk_ext() { int ext_w(int); ext_w(1); }
+void blk_nested() {
+  using W::w;
+  auto lam_own = []() { using W::w; w(1); };
+  auto lam_out = []() { w(1); };
+  auto glam = [](auto x) { using W::w; w(x); };
+  struct Local {
+    void m() { using W::w; w(1); }
+    void m_out() { w(1); }
+  };
+  lam_own(); lam_out(); glam(1); Local{}.m(); Local{}.m_out();
+}
+template <class T> void ft(T x) { using W::w; w(1); w(x); }
+void use_ft() { ft(1); }
+namespace A { struct T {}; }
+namespace B { extern \"C\" int cf(A::T); }
+namespace A { extern \"C\" int cf(T); }
+int extc_x = cf(A::T{});
+";
+    let (adl, rts, bad) = verify_routes_and_bringers(Path::new("block_and_extc.cpp"), src)
+        .expect("source must compile without errors");
+    assert!(adl >= 1 && rts >= 15, "too few rows checked ({adl}, {rts})");
+    assert!(bad.is_empty(), "invariant violations:\n{}", bad.join("\n"));
 }

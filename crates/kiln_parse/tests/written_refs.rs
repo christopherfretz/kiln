@@ -5401,3 +5401,179 @@ void use_dep_rf(before::R &r) { dep_rf(r); }
     );
     assert!(t.token_less_routes(dep_ne).is_empty());
 }
+
+/// WP-3885: block-scope ordinary routes report the owning function (free
+/// function, member function, ctor/dtor, namespaced function, block-local
+/// extern decl, lambda, generic lambda, local class method, function template
+/// and instantiation), and an `extern "C"` function redeclared in a second
+/// namespace keeps the visible redeclaration in the associated namespace (C4).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers every block-scope ordinary route form and extern C redeclaration"
+)]
+fn wp3885_block_scope_ordinary_routes_and_extern_c_redecl() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{RefRole, RouteKind};
+
+    let src = "\
+namespace W { int w(int x) { return x; } }
+int ext_w(int);
+void g1() {
+  using W::w;
+  w(1);
+}
+struct S {
+  S() { using W::w; w(1); }
+  ~S() { using W::w; w(1); }
+  void m() { using W::w; w(1); }
+};
+namespace N {
+  void g5() { using W::w; w(1); }
+}
+void blk_ext() {
+  int ext_w(int);
+  ext_w(1);
+}
+void blk_nested() {
+  using W::w;
+  auto lam_own = []() { using W::w; w(1); };
+  auto lam_out = []() { w(1); };
+  auto glam = [](auto x) { using W::w; w(x); };
+  struct Local {
+    void m() { using W::w; w(1); }
+    void m_out() { w(1); }
+  };
+  lam_own();
+  lam_out();
+  glam(1);
+  Local{}.m();
+  Local{}.m_out();
+}
+template <class T> void ft(T x) {
+  using W::w;
+  w(1);
+  w(x);
+}
+void use_ft() { ft(1); }
+namespace A { struct T {}; }
+namespace B { extern \"C\" int cf(A::T); }
+namespace A { extern \"C\" int cf(T); }
+int extc_x = cf(A::T{});
+";
+
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { written_refs: true, written_ref_keys: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+    let qname = |d: kiln_ast::DeclId| {
+        let mut s = String::new();
+        kiln_ast::types::TypeNames::write_decl_name(ast, d, true, &mut s);
+        s
+    };
+    let expr_on = |line: u32, name: &str| {
+        t.iter()
+            .find(|(_, r)| {
+                r.role == RefRole::Expr
+                    && line_col(&sm, r.range.lo).0 == line
+                    && sm.span_text(r.range) == Some(name)
+            })
+            .map_or_else(|| panic!("missing expr {name:?} on line {line}"), |(id, _)| id)
+    };
+
+    // Free function g1 (line 5), S::S (8), S::~S (9), S::m (10), N::g5 (13).
+    for (line, expected_scope, expected_kind) in [
+        (5u32, "g1", DeclKind::Function),
+        (8, "S::S", DeclKind::CXXConstructor),
+        (9, "S::~S", DeclKind::CXXDestructor),
+        (10, "S::m", DeclKind::CXXMethod),
+        (13, "N::g5", DeclKind::Function),
+        (22, "blk_nested", DeclKind::Function),
+        (26, "blk_nested", DeclKind::Function),
+        (36, "ft", DeclKind::Function),
+    ] {
+        let id = expr_on(line, "w");
+        assert!(t.routes_complete(id), "line {line}");
+        let [rt] = t.routes(id) else { panic!("expected 1 route on line {line}") };
+        assert_eq!(ast.decls.get(rt.found).kind(), DeclKind::UsingShadow, "line {line}");
+        match rt.kind {
+            RouteKind::Ordinary { scope, udir: None } => {
+                assert_eq!(ast.decls.get(scope).kind(), expected_kind, "line {line}");
+                assert_eq!(qname(scope), expected_scope, "line {line}");
+            }
+            other => panic!("line {line}: unexpected route {other:?}"),
+        }
+    }
+
+    // Block-local extern decl `int ext_w(int);` redeclaring outer `::ext_w` (line 17):
+    // scope is `blk_ext` and `found` is the block-local redeclaration (NOT `::ext_w`).
+    let ext_id = expr_on(17, "ext_w");
+    assert!(t.routes_complete(ext_id));
+    let [ext_rt] = t.routes(ext_id) else { panic!("expected 1 route on line 17") };
+    assert_eq!(line_col(&sm, ast.decls.get(ext_rt.found).loc()).0, 16);
+    assert!(matches!(
+        ext_rt.kind,
+        RouteKind::Ordinary { scope, udir: None } if qname(scope) == "blk_ext"
+    ));
+
+    // Lambda own block (line 21): scope is the lambda's `operator()`.
+    let lam_id = expr_on(21, "w");
+    assert!(t.routes_complete(lam_id));
+    let [lam_rt] = t.routes(lam_id) else { panic!("expected 1 route on line 21") };
+    assert!(matches!(
+        lam_rt.kind,
+        RouteKind::Ordinary { scope, udir: None }
+            if ast.decls.get(scope).kind() == DeclKind::CXXMethod
+                && qname(scope).ends_with("operator()")
+    ));
+
+    // Local class method own block (line 25): scope is `Local::m`.
+    let loc_id = expr_on(25, "w");
+    assert!(t.routes_complete(loc_id));
+    let [loc_rt] = t.routes(loc_id) else { panic!("expected 1 route on line 25") };
+    assert!(matches!(
+        loc_rt.kind,
+        RouteKind::Ordinary { scope, udir: None }
+            if ast.decls.get(scope).kind() == DeclKind::CXXMethod
+                && qname(scope).ends_with("Local::m")
+    ));
+
+    // Generic lambda (line 23) and function template (line 37) instantiations:
+    // SpecRef rows carry the pattern's owning function scope.
+    let glam_entry = expr_on(23, "w");
+    let glam_spec = t.specs().find(|(_, r)| r.entry == glam_entry).expect("glam spec").1;
+    assert!(t.spec_routes_complete(glam_spec));
+    let [glam_rt] = t.spec_routes(glam_spec) else { panic!("expected 1 route for glam") };
+    assert!(matches!(
+        glam_rt.kind,
+        RouteKind::Ordinary { scope, udir: None }
+            if ast.decls.get(scope).kind() == DeclKind::CXXMethod
+                && qname(scope).ends_with("operator()")
+    ));
+
+    let ft_entry = expr_on(37, "w");
+    let ft_spec = t.specs().find(|(_, r)| r.entry == ft_entry).expect("ft spec").1;
+    assert!(t.spec_routes_complete(ft_spec));
+    let [ft_rt] = t.spec_routes(ft_spec) else { panic!("expected 1 route for ft") };
+    assert!(matches!(
+        ft_rt.kind,
+        RouteKind::Ordinary { scope, udir: None } if qname(scope) == "ft"
+    ));
+
+    // LOW 3: extern "C" function declared in B then redeclared in A:
+    // `cf(A::T{})` (line 43) reports `AdlNamespace { ns: A }` with `found = A::cf` (line 42),
+    // NOT `B::cf` (line 41).
+    let cf_id = expr_on(43, "cf");
+    assert!(t.routes_complete(cf_id));
+    let [cf_rt] = t.routes(cf_id) else { panic!("expected 1 route for cf") };
+    assert_eq!(qname(cf_rt.found), "A::cf");
+    assert_eq!(line_col(&sm, ast.decls.get(cf_rt.found).loc()).0, 42);
+    assert!(matches!(cf_rt.kind, RouteKind::AdlNamespace { ns } if qname(ns) == "A"));
+}

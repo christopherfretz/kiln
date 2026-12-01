@@ -32,7 +32,7 @@
 44:5-44:12  expr  'swap_ft' -> (dependent) in=Pair::swap_with@42:8 def=2+adl
 44:5-44:12  expr  'swap_ft' def=ns::swap_ft@25:25 found=Pair::swap_ft@43:15
 44:5-44:12  expr  'swap_ft' def=ns::swap_ft@30:42 found=Pair::swap_ft@43:15
-44:5-44:12  expr  'swap_ft' -> ns::swap_ft<int>@25:25 found=ns::swap_ft@25:25 spec=Pair<int>::swap_with@42:8 adl-ns= routes=ord(Pair@40:27->Pair::swap_ft@43:15)
+44:5-44:12  expr  'swap_ft' -> ns::swap_ft<int>@25:25 found=ns::swap_ft@25:25 spec=Pair<int>::swap_with@42:8 adl-ns= routes=ord(Pair::swap_with@42:8->Pair::swap_ft@43:15)
 44:13-44:18  expr  'first' -> Pair::first@41:5 in=Pair::swap_with@42:8
 44:20-44:25  expr  'other' -> other@42:24 in=Pair::swap_with@42:8
 44:26-44:31  member  'first' -> Pair::first@41:5 in=Pair::swap_with@42:8
@@ -60,7 +60,7 @@
 59:61-59:62  expr  'g' -> DepMemberTmpl<long>::g<long, char>@57:40 found=DepMemberTmpl<long>::g@57:40 spec=DepMemberTmpl<long>::call_g<char>@59:33 routes=none
 59:66-59:67  expr  't' -> t@59:42 in=DepMemberTmpl::call_g@59:33
 63:37-63:38  type  'T' -> T@63:17 in=t@63:39
-65:3-65:11  expr  'local_fn' -> block_scope(type-parameter-0-0)::local_fn@64:8 in=block_scope@63:25 routes=ord(::->local_fn@62:6)
+65:3-65:11  expr  'local_fn' -> block_scope(type-parameter-0-0)::local_fn@64:8 in=block_scope@63:25 routes=ord(block_scope@63:25->block_scope(type-parameter-0-0)::local_fn@64:8)
 65:12-65:13  expr  't' -> t@63:39 in=block_scope@63:25
 72:22-72:24  expr  'Ts' -> Ts@71:20 in=constrained_fn@73:5
 72:40-72:42  type  'Ts' -> Ts@71:20 in=constrained_fn@73:5

@@ -311,14 +311,26 @@ impl Sema<'_, '_> {
             }
             None => {
                 let mut fns: Vec<OperCandidate> = Vec::new();
+                let mut dep_provs: Vec<(DeclName, crate::lookup::WalkProvenance)> = Vec::new();
+                let track_prov = self.records_written_refs() && self.inst.stack.is_empty();
                 for name in [Some(op), rewritten_of(op)].into_iter().flatten() {
-                    let found = self.lookup_operator_name(DeclName::operator(name));
+                    let dn = DeclName::operator(name);
+                    let found = if track_prov {
+                        let (f, p) = self.lookup_operator_name_provenance(dn);
+                        dep_provs.push((dn, p));
+                        f
+                    } else {
+                        self.lookup_operator_name(dn)
+                    };
                     for (&d, &f) in found.decls.iter().zip(found.found.iter()) {
                         let first = self.ast.first(d);
                         if !fns.iter().any(|o| self.ast.first(o.decl) == first) {
                             fns.push(OperCandidate { decl: d, found: f });
                         }
                     }
+                }
+                if track_prov && !dep_provs.is_empty() {
+                    self.written_walk_prov.last_dep_oper = Some((e, dep_provs));
                 }
                 self.ast.templates.oper_lookups.intern(&fns)
             }
@@ -367,6 +379,22 @@ impl Sema<'_, '_> {
         rewrites: bool,
         overloadable: bool,
     ) -> (OverloadCandidateSet, OvlOutcome, Vec<QualType>, bool) {
+        self.oper_set_inner(form, op, ops, brs, nargs, loc, rewrites, overloadable, None)
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the operator form and its operands")]
+    fn oper_set_inner(
+        &mut self,
+        form: OperForm,
+        op: OO,
+        ops: &[ExprId],
+        brs: &[Option<InitList>],
+        nargs: usize,
+        loc: Loc,
+        rewrites: bool,
+        overloadable: bool,
+        mut provs: Option<&mut Vec<crate::lookup::OperWalkEntry>>,
+    ) -> (OverloadCandidateSet, OvlOutcome, Vec<QualType>, bool) {
         let member_only = matches!(
             form,
             OperForm::Subscript | OperForm::Call | OperForm::Binary(BinaryOp::Assign)
@@ -407,6 +435,12 @@ impl Sema<'_, '_> {
                         .filter(|c| self.ast.decls.get(c.decl).name() == dn)
                         .map(|c| (c.decl, c.found))
                         .collect()
+                } else if let Some(out_provs) = provs.as_deref_mut() {
+                    let (found, p) = self.lookup_operator_name_provenance(dn);
+                    let list: Vec<(DeclId, DeclId)> =
+                        found.decls.iter().copied().zip(found.found.iter().copied()).collect();
+                    out_provs.push((dn, list.clone(), p));
+                    list
                 } else {
                     let found = self.lookup_operator_name(dn);
                     found.decls.iter().copied().zip(found.found.iter().copied()).collect()
@@ -541,8 +575,19 @@ impl Sema<'_, '_> {
                 let _ = c;
             }
         }
-        let (set, out, types, reversible) =
-            self.oper_set(form, op, &ops, &brs, args.len(), loc, rewrites, true);
+        let mut oper_provs = Vec::new();
+        let track_prov = self.records_written_refs() && self.inst.stack.is_empty();
+        let (set, out, types, reversible) = self.oper_set_inner(
+            form,
+            op,
+            &ops,
+            &brs,
+            args.len(),
+            loc,
+            rewrites,
+            true,
+            track_prov.then_some(&mut oper_provs),
+        );
         let spelling = match form {
             OperForm::Binary(b) => b.spelling(),
             OperForm::Unary(u) => u.spelling(),
@@ -585,7 +630,8 @@ impl Sema<'_, '_> {
                 let chosen =
                     Chosen { f: c.func(), found: c.found, rewrite: c.rewrite, adl: c.adl_only };
                 self.end_set(set);
-                return self.finish_operator(form, op, chosen, &ops, &mut brs, args, loc, end);
+                return self
+                    .finish_operator(form, op, chosen, &ops, &mut brs, args, loc, end, oper_provs);
             }
             OvlOutcome::Deleted(b) => {
                 let f = set.cand(b).func();
@@ -1152,6 +1198,7 @@ impl Sema<'_, '_> {
     /// Builds the call of the selected operator function and the rest of
     /// a rewritten comparison ([over.match.oper]/10-11).
     #[allow(clippy::too_many_arguments, reason = "the operator's parts")]
+    #[allow(clippy::too_many_arguments, reason = "operator selection and its operands")]
     fn finish_operator(
         &mut self,
         form: OperForm,
@@ -1162,6 +1209,7 @@ impl Sema<'_, '_> {
         written: &[ExprId],
         loc: Loc,
         end: Loc,
+        oper_provs: Vec<crate::lookup::OperWalkEntry>,
     ) -> OperResult {
         let Chosen { f, found, rewrite, adl } = chosen;
         let mut order: Vec<ExprId> = ops.to_vec();
@@ -1202,15 +1250,20 @@ impl Sema<'_, '_> {
         // deduced: an SVE parameter or return type without SVE support.
         self.check_sve_use(f, loc);
         let _ = self.check_long_double_use(f, loc);
+        let mut inner_call = call;
+        while self.ast.exprs.get(inner_call).kind() == ExprKind::CXXBindTemporaryExpr {
+            inner_call = self.ast.exprs.operand(inner_call);
+        }
         if adl {
             // clang's `IsADLCandidate` (dumped `adl`).
-            let mut c = call;
-            while self.ast.exprs.get(c).kind() == ExprKind::CXXBindTemporaryExpr {
-                c = self.ast.exprs.operand(c);
+            if self.ast.exprs.get(inner_call).kind() == ExprKind::CXXOperatorCallExpr {
+                self.ast.exprs.set_call_adl(inner_call);
             }
-            if self.ast.exprs.get(c).kind() == ExprKind::CXXOperatorCallExpr {
-                self.ast.exprs.set_call_adl(c);
-            }
+        } else if !oper_provs.is_empty()
+            && self.ast.exprs.get(inner_call).kind() == ExprKind::CXXOperatorCallExpr
+            && !matches!(self.kind_of(f), DeclKind::CXXMethod | DeclKind::CXXConversion)
+        {
+            self.written_walk_prov.opers.insert(inner_call, oper_provs);
         }
         let OperForm::Binary(bop) = form else { return OperResult::Done(call) };
         if rewrite == Rewrite::None {

@@ -61,7 +61,7 @@
 49:9-49:12  nns  'lib' -> lib@9:11 in=operator-@49:14
 49:14-49:23  using-decl  'operator-' -> lib::operator-@20:3 q=49:9 in=operator-@49:14
 50:4-50:5  expr  'u' -> u@30:27 in=use@30:6
-50:3-50:4  operator  '-' -> lib::operator-@20:3 found=operator-@49:14 in=use@30:6 how=both adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=ord(::->operator-@49:14),adl-ns(lib@9:11->lib::operator-@20:3) search=operator-:member+unqualified+adl(lib::operator-@20:3)
+50:3-50:4  operator  '-' -> lib::operator-@20:3 found=operator-@49:14 in=use@30:6 how=both adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=ord(use@30:6->operator-@49:14),adl-ns(lib@9:11->lib::operator-@20:3) search=operator-:member+unqualified+adl(lib::operator-@20:3)
 51:3-51:4  expr  'v' -> v@30:17 in=use@30:6
 51:5-51:6  expr  'v' -> v@30:17 in=use@30:6
 51:6-51:7  operator  '(' -> lib::V::operator()@12:7 close=51:11 in=use@30:6 how=member routes=none search=operator():member+conversions

@@ -48,7 +48,7 @@
 71:12-71:22  using-decl  'operator==' -> n::operator==@19:6 q=71:9 in=operator==@71:12
 72:13-72:14  expr  'a' -> a@67:21 in=r4@72:8
 72:18-72:19  expr  'b' -> b@67:29 in=r4@72:8
-72:15-72:17  operator  '==' -> n::operator==@19:6 found=operator==@71:12 in=r4@72:8 how=both adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=ord(::->operator==@71:12),adl-ns(n@13:11->n::operator==@19:6) search=operator==:member+member-rev+unqualified+adl(n::operator==@19:6) ne-search=n@13:11:()
+72:15-72:17  operator  '==' -> n::operator==@19:6 found=operator==@71:12 in=r4@72:8 how=both adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=ord(use_shape@67:6->operator==@71:12),adl-ns(n@13:11->n::operator==@19:6) search=operator==:member+member-rev+unqualified+adl(n::operator==@19:6) ne-search=n@13:11:()
 73:12-73:13  expr  'e' -> e@67:37 in=r5@73:7
 73:14-73:15  operator  '+' -> (builtin) in=r5@73:7 how=builtin adl-ns=n@13:11 adl-enum=n::E@15:6 adl-bring=n@13:11<-n::E@15:6 routes=none search=operator+:unqualified+adl(n::operator+@20:5)
 75:13-75:14  expr  'p' -> p@67:45 in=r7@75:8
@@ -112,7 +112,7 @@
 100:13-100:15  ud-suffix  '_g' -> operator""_g@62:15 in=r8@100:7 routes=ord(::->operator""_g@62:15)
 101:9-101:10  nns  'u' -> u@58:11 in=operator""_u@101:12
 101:12-101:24  using-decl  'operator""_u' -> u::operator""_u@59:15 q=101:9 in=operator""_u@101:12
-102:13-102:15  ud-suffix  '_u' -> u::operator""_u@59:15 found=operator""_u@101:12 in=r9@102:7 routes=ord(::->operator""_u@101:12)
+102:13-102:15  ud-suffix  '_u' -> u::operator""_u@59:15 found=operator""_u@101:12 in=r9@102:7 routes=ord(use_other@91:6->operator""_u@101:12)
 103:9-103:11  expr  'r1' -> r1@93:8 in=use_other@91:6
 104:9-104:11  expr  'r2' -> r2@94:8 in=use_other@91:6
 105:9-105:11  expr  'r3' -> r3@95:8 in=use_other@91:6

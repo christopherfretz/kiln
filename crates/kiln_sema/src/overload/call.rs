@@ -272,7 +272,7 @@ impl Sema<'_, '_> {
             if r.is_none() {
                 self.written_call_failed(w);
             }
-            self.note_written_call_lookup(w, name, facts.as_ref());
+            self.note_written_call_lookup(w, named, name, facts.as_ref());
         } else if wspec {
             let grew = self.ovl.single_specs.len() > parked;
             match self.ovl.single_specs.last_mut() {

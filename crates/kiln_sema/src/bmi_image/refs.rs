@@ -1844,7 +1844,7 @@ impl Sema<'_, '_> {
                 }
                 let mut routes = Vec::with_capacity(rs.routes.len());
                 for rt in &rs.routes {
-                    let found = self.ast.first(dec(rt.found)?);
+                    let found = dec(rt.found)?;
                     let kind = match rt.tag {
                         0 => RouteKind::Ordinary {
                             scope: self.ast.first(dec(rt.a)?),

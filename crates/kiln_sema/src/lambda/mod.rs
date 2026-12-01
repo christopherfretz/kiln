@@ -1059,7 +1059,7 @@ impl Sema<'_, '_> {
             this_watch: crate::class::ThisWatch::Off,
             contract_ctx: Vec::new(),
         });
-        let mut fs = Scope::new(ScopeKind::Function, None);
+        let mut fs = Scope::new(ScopeKind::Function, Some(f));
         fs.errors = self.diags.unrecoverable_error_count();
         self.scopes.push(fs);
         self.ctx = f;

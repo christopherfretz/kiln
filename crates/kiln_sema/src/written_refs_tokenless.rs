@@ -373,7 +373,7 @@ impl Sema<'_, '_> {
             if ord_override.is_some() {
                 (Vec::new(), false)
             } else if let Some((_, p)) = prov_walk.as_ref() {
-                self.collect_ordinary_routes_from_walk(winner_key, p)
+                self.collect_ordinary_routes_from_walk(winner_key, dn, p)
             } else {
                 (Vec::new(), false)
             }

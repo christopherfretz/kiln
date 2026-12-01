@@ -220,14 +220,17 @@ impl Sema<'_, '_> {
             Some((d, f)) => (Some(d), f, 0),
             None => (None, None, REF_UNRESOLVED),
         };
+        let last_udl = self.written_walk_prov.last_udl.take();
         let routes = target.and_then(|(d, _)| {
             let winner_key = self.winner_lookup_key(d);
             let name = self.ast.decls.get(winner_key).name();
             if name == DeclName::EMPTY {
                 return None;
             }
-            let (_, p) = self.lookup_name_provenance(name, crate::lookup::LookupKind::Ordinary);
-            let (ord_routes, ord_ok) = self.collect_ordinary_routes_from_walk(winner_key, &p);
+            let (ord_routes, ord_ok) = match last_udl.as_ref().filter(|(n, _)| *n == name) {
+                Some((_, p)) => self.collect_ordinary_routes_from_walk(winner_key, name, p),
+                None => (Vec::new(), false),
+            };
             Some(self.intern_nonmember_routes(
                 RefLookup::Unqualified,
                 &[name],
@@ -571,15 +574,21 @@ impl Sema<'_, '_> {
         self.ast.written_refs.set_found(id, s);
         // The using-directive and definition-time ordinary routes each
         // candidate was found through, for the rows that select it
-        // (§18.9.1, §18.16, WP-3885): the scope walk with the element's
-        // name, believed only when it finds it.
+        // (§18.9.1, §18.16, WP-3885): reuses the walk provenance already
+        // captured by `note_dependent_oper` (no re-walk).
         if cands.is_empty() {
             return;
         }
-        let has_udir = self.any_using_directive();
-        let r = *self.ast.written_refs.get(id);
-        let mut walks: Vec<(DeclName, (crate::lookup::Found, crate::lookup::WalkProvenance))> =
-            Vec::new();
+        let Some(provs) = self
+            .written_walk_prov
+            .last_dep_oper
+            .as_ref()
+            .filter(|(ex, _)| *ex == x)
+            .map(|(_, v)| v.clone())
+        else {
+            return;
+        };
+        let mut own_cache: Vec<(DeclName, Option<Vec<DeclId>>)> = Vec::new();
         let mut seen_keys: Vec<DeclId> = Vec::new();
         for c in &cands {
             let target = self.ast.strip_shadow(c.decl);
@@ -592,28 +601,30 @@ impl Sema<'_, '_> {
             if name == DeclName::EMPTY {
                 continue;
             }
-            let idx = if let Some(i) = walks.iter().position(|(n, _)| *n == name) {
-                i
-            } else {
-                let Some(w) = self.written_walk(&r, name, crate::lookup::LookupKind::Ordinary)
-                else {
-                    continue;
-                };
-                walks.push((name, w));
-                walks.len() - 1
-            };
-            let (found, p) = &walks[idx].1;
-            if !found.decls.iter().any(|&f| self.ast.first(self.ast.strip_shadow(f)) == key) {
+            let Some((_, p)) = provs.iter().find(|(n, _)| *n == name) else {
                 continue;
-            }
-            if has_udir
+            };
+            if !p.udirs.is_empty()
                 && self.in_namespace_scope(target)
                 && let Some(u) = self.written_udir_of(key, name, p)
             {
                 self.ast.written_refs.note_pattern_udir(id, key, u);
             }
             if !self.is_member_or_builtin_fn(target) {
-                let (ord_routes, ord_ok) = self.collect_ordinary_routes_from_walk(key, p);
+                let own_idx = if let Some(i) = own_cache.iter().position(|(n, _)| *n == name) {
+                    i
+                } else {
+                    let raws = (!p.in_block)
+                        .then(|| p.scope.map(|scope| self.namespace_scope_raws(scope, name)))
+                        .flatten();
+                    own_cache.push((name, raws));
+                    own_cache.len() - 1
+                };
+                let (ord_routes, ord_ok) = self.collect_ordinary_routes_with_raws(
+                    key,
+                    p,
+                    own_cache[own_idx].1.as_deref().unwrap_or(&p.block_raws),
+                );
                 if ord_ok && !ord_routes.is_empty() {
                     let rs =
                         self.ast.written_refs.intern_routes(&[name], &ord_routes, ROUTES_COMPLETE);
@@ -1405,6 +1416,7 @@ impl Sema<'_, '_> {
         };
         let member =
             matches!(self.kind_of(target.0), DeclKind::CXXMethod | DeclKind::CXXConversion);
+        let cached_oper = self.written_walk_prov.opers.remove(&call);
         let dn = DeclName::operator(fop);
         let mut prov_walk = None;
         let sel = if member || self.is_c() {
@@ -1412,6 +1424,11 @@ impl Sema<'_, '_> {
         } else {
             let fns: Vec<(DeclId, DeclId)> = if adl {
                 Vec::new()
+            } else if let Some((_, list, p)) =
+                cached_oper.and_then(|v| v.into_iter().find(|(n, _, _)| *n == dn))
+            {
+                prov_walk = Some(p);
+                list
             } else {
                 let (found, p) = self.lookup_operator_name_provenance(dn);
                 let list = found.decls.iter().copied().zip(found.found.iter().copied()).collect();
@@ -1452,10 +1469,9 @@ impl Sema<'_, '_> {
         let winner_key = self.winner_lookup_key(target.0);
         let (ord_routes, ord_ok) = if matches!(eff_how, RefLookup::Unqualified | RefLookup::Both) {
             if let Some(p) = prov_walk.as_ref() {
-                self.collect_ordinary_routes_from_walk(winner_key, p)
+                self.collect_ordinary_routes_from_walk(winner_key, dn, p)
             } else {
-                let (_, p) = self.lookup_operator_name_provenance(dn);
-                self.collect_ordinary_routes_from_walk(winner_key, &p)
+                (Vec::new(), false)
             }
         } else {
             (Vec::new(), true)

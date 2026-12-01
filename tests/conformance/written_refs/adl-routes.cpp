@@ -123,3 +123,63 @@ int test_implicit_range_for() {
   }
   return sum;
 }
+
+// Block-scope ordinary routes report the owning function (spec/ast.md §18.16).
+namespace blk_w {
+int w(int x) { return x; }
+} // namespace blk_w
+void blk_free() {
+  using blk_w::w;
+  w(1);
+}
+struct BlkS {
+  void m() {
+    using blk_w::w;
+    w(1);
+  }
+};
+namespace blk_n {
+void g() {
+  using blk_w::w;
+  w(1);
+}
+} // namespace blk_n
+void blk_local_extern() {
+  int w(int);
+  w(1);
+}
+void blk_lambda_and_local_class() {
+  using blk_w::w;
+  auto lam_own = []() {
+    using blk_w::w;
+    w(1);
+  };
+  auto lam_outer = []() { w(1); };
+  struct Local {
+    void m() {
+      using blk_w::w;
+      w(1);
+    }
+  };
+  lam_own();
+  lam_outer();
+  Local{}.m();
+}
+template <class T> void blk_tmpl(T x) {
+  using blk_w::w;
+  w(x);
+}
+void use_blk_tmpl() { blk_tmpl(1); }
+
+// Redeclaration of an extern "C" function in a second namespace keeps the
+// visible redeclaration in the associated namespace (C4).
+namespace extc_a {
+struct T {};
+} // namespace extc_a
+namespace extc_b {
+extern "C" int extc_cf(extc_a::T);
+} // namespace extc_b
+namespace extc_a {
+extern "C" int extc_cf(T);
+} // namespace extc_a
+int test_extc_redecl() { return extc_cf(extc_a::T{}); }

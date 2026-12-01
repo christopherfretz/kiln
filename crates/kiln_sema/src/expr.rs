@@ -2249,9 +2249,13 @@ impl Sema<'_, '_> {
             Some(q) => self.declare_implicit_named(q, name),
             None => self.declare_implicit_named_in_scope(name),
         }
-        let found = match qualifier {
-            Some(q) => self.lookup_qualified_dn(q, name, LookupKind::Ordinary),
-            None => self.lookup_name_dn(name, LookupKind::Ordinary),
+        let (found, walk_prov) = match qualifier {
+            Some(q) => (self.lookup_qualified_dn(q, name, LookupKind::Ordinary), None),
+            None if self.records_written_refs() && self.inst.stack.is_empty() => {
+                let (f, p) = self.lookup_name_provenance(name, LookupKind::Ordinary);
+                (f, Some(p))
+            }
+            None => (self.lookup_name_dn(name, LookupKind::Ordinary), None),
         };
         let found = self.conversion_template_fallback(found, qualifier, name, loc);
         if self.diagnose_member_ambiguity(&found, name, loc) {
@@ -2441,6 +2445,7 @@ impl Sema<'_, '_> {
                 self.module_note_overload_set(&found.decls, loc);
             }
             self.set_overload_begin(e, begin, loc);
+            self.note_expr_walk_prov(e, walk_prov);
             return e;
         }
         let fns = found.decls.iter().all(|&x| self.ast.decls.get(x).kind().is_function());
@@ -2479,6 +2484,7 @@ impl Sema<'_, '_> {
         if fns && (valid.len() > 1 || self.call_uses_adl(&valid, qualifier.is_none())) {
             let e = self.overload_name_ref(name, &found, &valid, qualifier.is_none(), nns, loc);
             self.set_overload_begin(e, begin, loc);
+            self.note_expr_walk_prov(e, walk_prov);
             return e;
         }
         if fns && valid.len() == 1 {
@@ -2556,6 +2562,9 @@ impl Sema<'_, '_> {
         self.note_function_name_use(d, e, loc, qualifier.is_none());
         if let Some(naming) = found.naming {
             self.note_last_naming(e, naming);
+        }
+        if self.kind_of(d).is_function() {
+            self.note_expr_walk_prov(e, walk_prov);
         }
         e
     }
@@ -6006,8 +6015,12 @@ impl Sema<'_, '_> {
         if self.ovl.single_specs.len() > parked {
             self.finish_single_written_specs(parked);
         }
-        if self.records_written_refs() && !self.is_err_expr(r) {
-            self.note_written_direct_call(callee);
+        if self.records_written_refs() {
+            if !self.is_err_expr(r) {
+                self.note_written_direct_call(callee);
+            }
+            let c = self.ignore_parens(callee);
+            self.written_walk_prov.exprs.remove(&c);
         }
         r
     }

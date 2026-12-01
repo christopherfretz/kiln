@@ -293,8 +293,15 @@ impl Sema<'_, '_> {
 
     /// The declarations unqualified lookup finds for `operator""sfx`, with
     /// what each accepts (clang `LookupLiteralOperator`).
-    fn literal_op_forms(&self, sfx: Symbol) -> Vec<(DeclId, LitOpForm)> {
-        let found = self.lookup_name_dn(DeclName::literal_operator(sfx), LookupKind::Ordinary);
+    fn literal_op_forms(&mut self, sfx: Symbol) -> Vec<(DeclId, LitOpForm)> {
+        let dn = DeclName::literal_operator(sfx);
+        let found = if self.records_written_refs() && self.inst.stack.is_empty() {
+            let (f, p) = self.lookup_name_provenance(dn, LookupKind::Ordinary);
+            self.written_walk_prov.last_udl = Some((dn, p));
+            f
+        } else {
+            self.lookup_name_dn(dn, LookupKind::Ordinary)
+        };
         found
             .decls
             .iter()
