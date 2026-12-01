@@ -8,6 +8,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3866)
+
+- The written-reference table's ranges are half-open and ordered in one
+  location space (spec/ast.md §18.2.1). A name re-measured from the
+  source text in an included header (a specialization or instantiation
+  target, a deduction guide's or constructor's declarator-id) no longer
+  gets an end before its start. A name with non-ASCII characters is
+  measured whole, and a name followed by Unicode whitespace ends at the
+  name. An operator-function-id or conversion-function-id whose
+  `operator` a macro spells while the next token is written in the file
+  (`R{}.OP==(r)` with `#define OP operator`) is recorded as the file
+  characters from the invocation through that token
+  (`SourceManager::one_space_range`).
+- A constructor's or destructor's ref-qualifier error in a header
+  entered twice is reported once per entry, as clang 19 does; it was
+  reported once.
+
+### Added (WP-3866)
+
+- `KILN_VERIFY_WRITTEN_REFS=1` records the written-reference table and
+  checks every entry against the range contract at the end of the unit
+  (error `drv_verify_written_refs`), as `-fkiln-dump-written-refs` also
+  does. `SourceManager::loc_in_range_of` and
+  `SourceManager::one_space_range`, and `kiln_lex::is_unicode_whitespace`.
+
 ### Added (WP-3851)
 
 - Three semantic queries on the finished unit for tooling clients, each

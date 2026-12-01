@@ -174,3 +174,49 @@ fn spec_targets_of_every_producer_in_headers() {
     want.extend([("f", "t.h"), ("f", "t.h"), ("v", "t.h"), ("C", "t.h")]);
     assert_eq!(texts, want, "{got:#?}");
 }
+
+/// An operator-function-id and a conversion-function-id whose
+/// `operator` a macro spells while the token after it is written in the
+/// file (in a header): the name's tokens come from two location spaces,
+/// and the recorded range is the file characters from the invocation
+/// `OP` through the last token (spec/ast.md §18.2.1,
+/// `SourceManager::one_space_range`). A macro end (`operator EQ`) maps
+/// the same way.
+#[test]
+fn operator_names_spelled_partly_by_a_macro() {
+    let s = Scratch::new("op");
+    let header = "#define OP operator\n\
+                  #define EQ ==\n\
+                  struct R { bool operator==(const R&) const = default; \
+                  operator int() const { return 0; } };\n\
+                  bool a = R{}.OP==(R{});\n\
+                  bool b = R{}.OP int();\n\
+                  auto c = &R::OP==;\n\
+                  bool e = R{}.operator EQ(R{});\n";
+    s.write("op.h", header);
+    let main = s.write("op.cpp", "#include \"op.h\"\n");
+    let at = |needle: &str| {
+        let b = header.find(needle).unwrap() as u32;
+        (b, b + needle.len() as u32)
+    };
+    assert_eq!(
+        rows(&main, RefRole::Member),
+        [
+            row(RefRole::Member, "OP==", "op.h", at("OP==(R{})")).with_len(4),
+            row(RefRole::Member, "OP int", "op.h", at("OP int")),
+            row(RefRole::Member, "operator EQ", "op.h", at("operator EQ")),
+        ]
+    );
+    assert_eq!(
+        rows(&main, RefRole::Expr),
+        [row(RefRole::Expr, "OP==", "op.h", at("OP==;")).with_len(4)]
+    );
+}
+
+impl Row {
+    /// The row with its byte range cut to `n` bytes.
+    fn with_len(mut self, n: u32) -> Row {
+        self.bytes.1 = self.bytes.0 + n;
+        self
+    }
+}

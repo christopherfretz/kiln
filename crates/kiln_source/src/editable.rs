@@ -170,6 +170,49 @@ impl SourceManager {
         (span.lo.is_file() && self.offset_of(span.lo).is_some()).then_some(span)
     }
 
+    /// `range` in one location space: itself when `lo <= hi` in one
+    /// buffer range or expansion entry; else its file characters when
+    /// clang's `makeFileCharRange` rules map it to an ordered file range
+    /// (a name whose first token comes from a macro and whose last is
+    /// written in the file, `OP==` with `#define OP operator`, covers the
+    /// invocation `OP` through `==`); else the innermost pair of
+    /// enclosing invocations that is ordered in one space, the begin
+    /// walking outward through expansion starts and the end through
+    /// (exclusive) expansion ends as [`Self::expansion_span`] does (such
+    /// a name inside a macro body stays in the body). `None` when no level
+    /// puts the ends in one space, in order (ends in different files,
+    /// unknown locations). Spec: spec/source.md "Ranges in one location
+    /// space".
+    pub fn one_space_range(&self, range: Span) -> Option<Span> {
+        if self.same_entry_distance(range.lo, range.hi).is_some() {
+            return Some(range);
+        }
+        if let Some(r) = self.file_char_range(range.lo, range.hi)
+            && self.same_entry_distance(r.lo, r.hi).is_some()
+        {
+            return Some(r);
+        }
+        let outward = |loc: Loc, end: bool| {
+            self.expansion_info(loc).map(|e| if end { e.expansion.hi } else { e.expansion.lo })
+        };
+        let mut his = vec![range.hi];
+        let mut hi = range.hi;
+        while his.len() < MAX_DEPTH as usize
+            && let Some(h) = outward(hi, true)
+        {
+            his.push(h);
+            hi = h;
+        }
+        let mut lo = range.lo;
+        for _ in 0..MAX_DEPTH {
+            if let Some(&h) = his.iter().find(|&&h| self.same_entry_distance(lo, h).is_some()) {
+                return Some(Span::new(lo, h));
+            }
+            lo = outward(lo, false)?;
+        }
+        None
+    }
+
     /// [`Self::editable_range`] as `(file, begin, end)` byte offsets in
     /// the buffer's text (`begin <= end`; equal for an insertion point).
     pub fn editable_file_range(&self, range: Span) -> Option<(FileId, u32, u32)> {

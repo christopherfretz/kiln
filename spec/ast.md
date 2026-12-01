@@ -3192,6 +3192,17 @@ specialization target, an explicit instantiation's, a deduction
 guide's or constructor's declarator-id; a tooling client dropped 156
 references of LLVM's `lib/Support` over it).
 
+A name whose tokens come from different spaces is mapped into one when
+it is recorded (`SourceManager::one_space_range`, spec/source.md
+"Ranges in one location space"): an operator-function-id or
+conversion-function-id whose `operator` a macro spells while the
+operator or type after it is written in the file (`R{}.OP==(r)`,
+`&R::OP==`, `OP int()` with `#define OP operator`) spans from the
+invocation `OP` to the end of its last token, the file range a reader
+sees; a name entirely inside one macro body or argument keeps its macro
+locations. The mapping happens before the check, so the check still
+holds every recorded entry to the contract.
+
 The check: `kiln_ast::written_refs::range_fault(sm, range)` returns
 the first broken rule (`Invalid`, `NotOrdered`, `Empty`,
 `SpellingNotOrdered`, `NotEditable`: the client path above gave
@@ -3209,9 +3220,14 @@ whose premise is a producer without the table, differs under it; no
 other test changes. The lane over `tests/conformance` found one other
 fault, fixed with it: `Sema::token_end` measured an identifier of
 non-ASCII characters (a designator `ことば`) as one byte, splitting a
-UTF-8 character; a byte of a UTF-8 sequence and `$` now continue an
-identifier (`written_refs/utf8-names.cpp`). The libc++ M3 gate (642 tests)
-is clean under it.
+UTF-8 character. A non-ASCII character is now measured whole and
+continues an identifier unless it is Unicode whitespace
+(`kiln_lex::is_unicode_whitespace`, the lexer's own rule: a no-break
+space after a name is whitespace, not part of it), and `$` continues
+one (`written_refs/utf8-names.cpp`, `written_refs/unicode-whitespace.cpp`).
+Review found the operator-name case above
+(`written_refs/operator-from-macro.cpp`). The libc++ M3 gate (642
+tests) is clean under it.
 
 ### 18.3 `enclosing`
 

@@ -1373,6 +1373,11 @@ impl Sema<'_, '_> {
             ctx = c;
         }
         let enclosing = Some(ctx);
+        // A name whose tokens come from different location spaces (an
+        // operator-function-id whose `operator` a macro spells, `==`
+        // written in the file) is mapped to the innermost enclosing
+        // invocations that put it in one (spec/ast.md §18.2.1).
+        let range = self.diags.sm().one_space_range(range).unwrap_or(range);
         let mut r = WrittenRef {
             range,
             entity,

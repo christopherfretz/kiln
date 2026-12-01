@@ -269,6 +269,25 @@ Macro expansions (modeled on clang's expansion `SLocEntry`s, index-based):
   found, then the one found before it (lookups alternate between the
   file being read and the header a macro was defined in). Hints only
   change speed; every hit is checked against the range.
+- **Ranges in one location space** (WP-3866): `one_space_range(Span) ->
+  Option<Span>` is the range itself when it is ordered in one space;
+  else the file characters the rules of "Editable file ranges" below map
+  it to, before their same-file check, when those are ordered in one
+  buffer range; else the innermost pair of enclosing invocations that is
+  ordered in one space: the begin walks outward through `expansion.lo`,
+  the end through `expansion.hi` (as `expansion_span` does), and the
+  first begin that lies in one space with some end of the end's chain, in
+  order, wins. A name whose tokens come from different spaces (`OP==`
+  with `#define OP operator`: `operator` from the macro, `==` from the
+  file) becomes the file range from the invocation `OP` through `==`
+  (`ARG(OP INT)` with `#define ARG(n) n` becomes that whole invocation);
+  the same name inside a macro body that a file invocation does not
+  begin and end (`#define CALL(x) (x.OP==(x))`) stays in that body; a
+  name whose tokens all come from one macro body or argument keeps its
+  macro locations. `None` when no level
+  puts the ends in one space in order (different files, unknown
+  locations). It costs one `same_entry_distance` when the range is
+  already in one space.
 - `expansion_loc(Loc)`: follows `expansion.lo` to the outermost
   invocation's file location. `expansion_span(Loc) -> Span`: the outermost
   invocation's file range (start walks `expansion.lo`, end walks
