@@ -443,3 +443,95 @@ void f() {
         "label with leading C++11 attribute"
     );
 }
+
+/// The `inline` written on each namespace opening (spec/ast.md §19.4,
+/// WP-3850): per opening, not the namespace's inlineness
+/// ([namespace.def.general]/3: an extension may omit it), so the second
+/// opening of `a` has none although `a` is inline; the inline component
+/// of a nested definition, an unnamed inline namespace, and an `inline`
+/// from a macro (spelled in the `#define`, expanded at its use). Off, no
+/// opening has one.
+#[test]
+fn written_inline_is_per_opening() {
+    const SRC: &str = "\
+#define INL inline
+inline namespace a {}
+namespace a {}
+namespace x::inline y {}
+inline namespace {}
+INL namespace m {}
+";
+    let at = |sm: &SourceManager, l: kiln_source::Loc| {
+        let lc = sm.line_col(l).expect("a file location");
+        (lc.line, lc.col)
+    };
+    let (sm, _, tu) = parse_src(SRC, true);
+    let ast = &tu.ast;
+    let a = find_all(ast, "a", "Namespace");
+    assert_eq!(a.len(), 2, "two openings of a");
+    let kw = ast.written_inline(a[0]).expect("the first opening writes inline");
+    assert_eq!(at(&sm, kw), (2, 1));
+    assert_eq!(ast.written_inline(a[1]), None, "the extension writes none");
+    assert_eq!(ast.first(a[1]), a[0], "the extension redeclares a");
+    assert!(
+        ast.decls.namespace(a[1]).is_some_and(kiln_ast::decl::NamespaceData::is_inline),
+        "a stays inline"
+    );
+    assert_eq!(ast.written_inline(find(ast, "x", "Namespace")), None);
+    let y = ast.written_inline(find(ast, "y", "Namespace")).expect("y");
+    assert_eq!(at(&sm, y), (4, 14));
+    let anon = (1..=ast.decls.len() as u32)
+        .map(DeclId::new)
+        .find(|&d| {
+            let n = ast.decls.get(d);
+            n.kind() == DeclKind::Namespace && n.name() == kiln_ast::names::DeclName::EMPTY
+        })
+        .expect("the unnamed namespace");
+    assert_eq!(at(&sm, ast.written_inline(anon).expect("unnamed")), (5, 1));
+    let m = ast.written_inline(find(ast, "m", "Namespace")).expect("m");
+    assert!(sm.is_macro_loc(m));
+    assert_eq!(at(&sm, sm.spelling_loc(m)), (1, 13));
+    assert_eq!(at(&sm, sm.expansion_loc(m)), (6, 1));
+    let (_, _, off) = parse_src(SRC, false);
+    let a_off = find(&off.ast, "a", "Namespace");
+    assert_eq!(off.ast.written_inline(a_off), None);
+}
+
+/// A namespace opening's header (spec/ast.md §19.4, WP-3850): the
+/// openings of `namespace a::inline b::c {` share one `namespace` keyword
+/// and are listed together, each with its name in its row and its own
+/// `inline`; an attribute sema drops (unknown `[[foo]]`) still marks the
+/// header; a name from a macro marks it not spelled.
+#[test]
+fn namespace_header_shape() {
+    const SRC: &str = "\
+#define NS n
+namespace a::inline b::c {}
+namespace [[foo]] u {}
+namespace NS {}
+";
+    let at = |sm: &SourceManager, l: kiln_source::Loc| {
+        let lc = sm.line_col(l).expect("a file location");
+        (lc.line, lc.col)
+    };
+    let (sm, _, tu) = parse_src(SRC, true);
+    let ast = &tu.ast;
+    let t = &ast.decl_extents;
+    let c = find(ast, "c", "Namespace");
+    let opened: Vec<DeclId> = t.namespace_openings(c).collect();
+    assert_eq!(opened, [find(ast, "a", "Namespace"), find(ast, "b", "Namespace"), c]);
+    let names: Vec<&str> =
+        opened.iter().map(|&d| text(&sm, ast.decl_extent(d).expect("row").name)).collect();
+    assert_eq!(names, ["a", "b", "c"]);
+    let heads: Vec<_> = opened.iter().map(|&d| t.namespace_head(d).expect("head")).collect();
+    assert!(heads.iter().all(|h| at(&sm, h.namespace_kw) == (2, 1) && h.flags == 0));
+    let inl: Vec<_> = heads.iter().map(|h| h.inline().map(|l| at(&sm, l))).collect();
+    assert_eq!(inl, [None, Some((2, 14)), None]);
+    let u = t.namespace_head(find(ast, "u", "Namespace")).expect("u");
+    assert!(u.has_attrs() && !u.not_spelled());
+    let n = find(ast, "n", "Namespace");
+    assert!(t.namespace_head(n).is_some_and(|h| h.not_spelled() && !h.has_attrs()));
+    assert_eq!(t.namespace_openings(n).count(), 1);
+    let (_, _, off) = parse_src(SRC, false);
+    assert!(off.ast.decl_extents.namespace_head(find(&off.ast, "c", "Namespace")).is_none());
+}

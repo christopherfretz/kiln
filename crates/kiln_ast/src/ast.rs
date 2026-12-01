@@ -2450,6 +2450,14 @@ impl Ast {
         self.decl_extents.get(d)
     }
 
+    /// The `inline` keyword written on namespace opening `d` (§19.4,
+    /// WP-3850), when it was parsed with the declaration-extent table on:
+    /// per opening, so `None` for an extension that omits it although the
+    /// namespace is inline ([`crate::decl::NamespaceData::is_inline`]).
+    pub fn written_inline(&self, d: DeclId) -> Option<kiln_source::Loc> {
+        self.decl_extents.written_inline(d)
+    }
+
     /// The memory report of every arena (spec/ast.md §2.3), the
     /// redeclaration index's change journals (`journal.*`), plus the
     /// derived `instantiation.retained` row (count = instantiations, bytes

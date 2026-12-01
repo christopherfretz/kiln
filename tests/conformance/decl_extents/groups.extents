@@ -14,7 +14,7 @@ Field 'Two::r'  full=14:3-14:12 ; own=14:10-14:11 name=14:10-14:11 'r' specs-end
 Binding 'u'  full=16:1-16:21 ; own=16:7-16:8 name=16:7-16:8 'u'
 Binding 'v'  full=16:1-16:21 ; own=16:10-16:11 name=16:10-16:11 'v'
 Var '(anonymous)'  full=16:1-16:21 ; own=16:6-16:20 specs-end=16:5
-Namespace 'm'  full=17:1-20:2 } name=17:11-17:12 'm' body=17:13-20:2
+Namespace 'm'  full=17:1-20:2 } name=17:11-17:12 'm' body=17:13-20:2 ns=17:1
 Function 'm::f'  full=18:1-18:9 ; own=18:5-18:8 name=18:5-18:6 'f' specs-end=18:4
 Function 'm::g'  full=19:1-19:9 ; own=19:5-19:8 name=19:5-19:6 'g' specs-end=19:4
 Using 'f'  full=21:1-21:18 ; own=21:7-21:11 name=21:10-21:11 'f' qual=21:7
