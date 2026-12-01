@@ -3154,6 +3154,58 @@ of a globally qualified name and the `~` of a destructor name, are in a
 cold side table (§18.11.2); the location an expression stores for a
 name is `name_lo(id)` (§18.11.1).
 
+#### 18.2.1 The range contract (WP-3866)
+
+Every entry's `range` is a half-open range `[lo, hi)` with `lo < hi`
+in **one location space**: both ends are in the same file range (the
+buffer's own range or one inclusion of it, spec/source.md "Types") or
+in the same macro expansion entry, so `same_entry_distance(lo, hi)` is
+`Some` and is the name's length in bytes. `hi` is the end of the name's
+last token, the location just past its last byte, in that same space
+(an entry is `[base, base + len]` with one extra position precisely so
+that it holds that end). The source manager's mapping is monotone on
+such a range: `spelling_loc(lo)` and `spelling_loc(hi)` are file
+locations of one file range exactly `hi - lo` apart. So a tooling
+client's path
+
+```
+let sp = Span::new(sm.spelling_loc(e.range.lo), sm.spelling_loc(e.range.hi));
+sm.editable_file_range(sp)   // Some((file, begin, end)), begin < end
+```
+
+gives the bytes of the name where it is spelled (in a `#define` for a
+name from a macro body, in the argument for one from a macro argument,
+in the header for one in an included file), and is never `None` for an
+entry: the spelling of a range is one file range, which rule 1 of
+spec/source.md "Editable file ranges" maps to itself. (`editable_range`
+of the raw `range` is a different question, what editing the name's
+*use* edits, and is `None` for a name inside a macro body, as spec/source.md
+documents.)
+
+A range is measured from the token the parser consumed; where the
+parser no longer holds the token, sema re-reads the text from the
+token's start (`Sema::token_end`) and maps the end back with
+`SourceManager::loc_in_range_of(start, offset)`, never
+`SourceManager::loc(file, offset)`, which is the buffer's own range:
+for a name in an included header that put `hi` before `lo` (a
+specialization target, an explicit instantiation's, a deduction
+guide's or constructor's declarator-id; a tooling client dropped 156
+references of LLVM's `lib/Support` over it).
+
+The check: `kiln_ast::written_refs::range_fault(sm, range)` returns
+the first broken rule (`Invalid`, `NotOrdered`, `Empty`,
+`SpellingNotOrdered`, `NotEditable`: the client path above gave
+nothing, an inverted range or one splitting a UTF-8 character).
+`Sema::push_written_ref` debug-asserts that a new entry is valid and
+ordered. At the end of the unit (`ParseOptions::verify_written_refs`)
+every entry is checked and each fault is the error
+`drv_verify_written_refs`: always with `-fkiln-dump-written-refs`, so
+every `written-refs:` test checks its ranges, and for any compile under
+`KILN_VERIFY_WRITTEN_REFS=1`, which turns the table on
+(`KILN_VERIFY_WRITTEN_REFS=1 cargo xtask test tests/conformance`, or
+`libcxx --gate m3`: every compile inherits the variable). A lane run on
+WP-3866's tree is clean over `tests/conformance` and the libc++ M3 gate.
+
 ### 18.3 `enclosing`
 
 Stored, not derived from ranges. **The rule**: a name is held by the

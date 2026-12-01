@@ -7377,7 +7377,7 @@ impl Sema<'_, '_> {
         if text.get(i) != Some(&b'(') {
             return None;
         }
-        let open = sm.loc(file, u32::try_from(i).ok()?);
+        let open = sm.loc_in_range_of(kw, u32::try_from(i).ok()?)?;
         Some(kiln_source::Span::new(open, self.token_end(rparen).unwrap_or(rparen)))
     }
 

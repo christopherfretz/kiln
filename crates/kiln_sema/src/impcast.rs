@@ -603,7 +603,10 @@ impl Sema<'_, '_> {
             let rest = text.get(i..).unwrap_or_default();
             i += PUNCT.iter().find(|p| rest.starts_with(p)).map_or(1, |p| p.len());
         }
-        u32::try_from(i).ok().map(|o| sm.loc(file, o))
+        // In `at`'s own location range: `sm.loc(file, ..)` is the
+        // buffer's own range, before every inclusion of the header
+        // (WP-3866: a name in an included header got `hi < lo`).
+        u32::try_from(i).ok().and_then(|o| sm.loc_in_range_of(at, o))
     }
 }
 

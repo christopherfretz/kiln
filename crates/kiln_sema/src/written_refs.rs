@@ -9,11 +9,13 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeView};
 use kiln_ast::written_refs::{
     AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl, PatternNode,
-    QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RefLookup, RefMark, RefQualifier, RefRole,
-    WrittenRef, WrittenRefId,
+    QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RangeFault, RefLookup, RefMark,
+    RefQualifier, RefRole, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Span;
+
+use kiln_diag::DiagId;
 
 use crate::Sema;
 
@@ -821,6 +823,28 @@ impl Sema<'_, '_> {
         self.token_end(at)
     }
 
+    /// The written-reference range check (spec/ast.md §18.2.1, WP-3866):
+    /// at the end of the unit, every entry whose range breaks the range
+    /// contract is an error `drv_verify_written_refs` naming its role,
+    /// its raw range and the fault. Run under `KILN_VERIFY_WRITTEN_REFS=1`
+    /// and with `-fkiln-dump-written-refs`.
+    pub fn report_written_ref_faults(&self) {
+        let sm = self.diags.sm();
+        for (id, r) in self.ast.written_refs.iter() {
+            let Some(f) = kiln_ast::written_refs::range_fault(sm, r.range) else { continue };
+            let at = sm.spelling_loc(r.range.lo);
+            let msg = format!(
+                "entry {} ({}) at {}..{}: {}",
+                id.index(),
+                r.role.spelling(),
+                r.range.lo.to_raw(),
+                r.range.hi.to_raw(),
+                f.describe()
+            );
+            self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+        }
+    }
+
     /// Records a written label use (`goto l`, `&&l`, an `asm goto` label
     /// operand; spec/ast.md §18.4, WP-3688) at `range`, naming `label`
     /// (`None` when rejected outside a function, `UNRESOLVED`).
@@ -1361,6 +1385,15 @@ impl Sema<'_, '_> {
             how: RefLookup::None,
         };
         r.how = r.default_how();
+        // The range contract (spec/ast.md §18.2.1, WP-3866): a name's
+        // range is half-open, `lo <= hi` in one location space.
+        debug_assert!(
+            !self.ast.written_refs.is_on()
+                || kiln_ast::written_refs::range_fault(self.diags.sm(), range).is_none_or(|f| {
+                    !matches!(f, RangeFault::Invalid | RangeFault::NotOrdered)
+                }),
+            "written reference {role:?} at {range:?} breaks the range contract"
+        );
         let id = self.ast.written_refs.push(r)?;
         if entity.is_some() {
             self.fill_written_provenance(id);

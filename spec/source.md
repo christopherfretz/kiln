@@ -128,6 +128,14 @@ Buffers:
   the buffer's own range,
   `offset_of(Loc) -> Option<(FileId, u32)>` (file locations only, in any
   range of the buffer; `None` for invalid, unknown and macro locations).
+- `loc_in_range_of(anchor: Loc, offset) -> Option<Loc>` (WP-3866): byte
+  `offset` of the file range holding the file location `anchor` (its
+  buffer's own range or the inclusion it is in); `None` for invalid,
+  unknown and macro anchors and for `offset > len`. Code that reads a
+  buffer's text after `offset_of(anchor)` maps an offset back with this,
+  never with `loc`: `loc(file, offset)` is in the buffer's own range,
+  which for a location in an included header is another location space
+  (an end mapped by `loc` comes before a start lexed in the inclusion).
 
 Inclusions ([cpp.include]; clang allocates a `FileID` per `#include`):
 - `add_inclusion(FileId, included_from: Loc) -> Result<Loc, LocSpaceExhausted>`
@@ -242,6 +250,19 @@ Macro expansions (modeled on clang's expansion `SLocEntry`s, index-based):
   maps a whole entry by a constant offset into one entry, so within an
   entry `spelling_loc(hi) - spelling_loc(lo) == hi - lo`: the O(1) fast
   path for token lengths and gaps (clang `isInSameSLocAddrSpace`).
+- **Ranges are half-open and the mapping is monotone** (WP-3866). A
+  `Span` `[lo, hi)` of source text has `lo <= hi` in one location space
+  (`same_entry_distance(lo, hi)` is `Some`); its `hi` is the location
+  just past the last byte, which every file range and expansion entry
+  holds (each has one position past its last byte, so the end of a
+  name at the end of a file, at the end of an inclusion or at the end of
+  a macro argument or body stays in the same space). On such a range
+  `spelling_loc` is monotone: `spelling_loc(lo) <= spelling_loc(hi)`,
+  both file locations in one file range, exactly `hi - lo` apart (the
+  spelling of an inclusion range is itself; of an expansion entry, one
+  constant offset into one file range). `editable_file_range` of that
+  spelling is the same bytes. The written-reference table states its
+  ranges' contract on this (spec/ast.md §18.2.1).
   Lookups use per-manager hints (relaxed atomics) before a binary
   search: for expansion entries the last entry found, then the newest
   entry and the hint's two neighbours; for file ranges the last range

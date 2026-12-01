@@ -530,6 +530,67 @@ pub struct WrittenRef {
     pub how: RefLookup,
 }
 
+/// How an entry's range breaks the range contract (spec/ast.md §18.2.1,
+/// WP-3866), from [`range_fault`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeFault {
+    /// An end is the invalid location or a location no buffer or
+    /// expansion entry holds.
+    Invalid,
+    /// `lo` and `hi` are not in one location space (one file range, one
+    /// expansion entry), or `hi` is before `lo`.
+    NotOrdered,
+    /// The range is empty: it covers no character of the name.
+    Empty,
+    /// The spelling of the range (`spelling_loc` of each end) is not an
+    /// ordered range of one file range.
+    SpellingNotOrdered,
+    /// `editable_file_range` of the spelling gave nothing, an inverted
+    /// range, or one that splits a character.
+    NotEditable,
+}
+
+impl RangeFault {
+    /// A short description, for the self-check's error.
+    pub fn describe(self) -> &'static str {
+        match self {
+            RangeFault::Invalid => "an end is an invalid or unknown location",
+            RangeFault::NotOrdered => "lo and hi are not ordered in one location space",
+            RangeFault::Empty => "the range is empty",
+            RangeFault::SpellingNotOrdered => "the spelling of the range is not ordered",
+            RangeFault::NotEditable => "the spelling has no editable file range",
+        }
+    }
+}
+
+/// Checks one entry's `range` against the range contract (spec/ast.md
+/// §18.2.1): both ends valid, `lo <= hi` in one location space, not
+/// empty; and a tooling client's mapping of it, `editable_file_range(
+/// Span::new(spelling_loc(lo), spelling_loc(hi)))`, is a non-empty range
+/// of one file whose ends are character boundaries. `None` when it
+/// holds. O(1) apart from the searches of the location tables.
+pub fn range_fault(sm: &SourceManager, range: Span) -> Option<RangeFault> {
+    if !range.lo.is_valid() || !range.hi.is_valid() || sm.entry_bounds(range.lo).is_none() {
+        return Some(RangeFault::Invalid);
+    }
+    if sm.same_entry_distance(range.lo, range.hi).is_none() {
+        return Some(RangeFault::NotOrdered);
+    }
+    if range.lo == range.hi {
+        return Some(RangeFault::Empty);
+    }
+    let sp = Span::new(sm.spelling_loc(range.lo), sm.spelling_loc(range.hi));
+    if !sp.lo.is_file() || sm.same_entry_distance(sp.lo, sp.hi).is_none() {
+        return Some(RangeFault::SpellingNotOrdered);
+    }
+    let Some((file, b, e)) = sm.editable_file_range(sp) else {
+        return Some(RangeFault::NotEditable);
+    };
+    let text = sm.text(file);
+    let whole = b < e && text.is_char_boundary(b as usize) && text.is_char_boundary(e as usize);
+    (!whole).then_some(RangeFault::NotEditable)
+}
+
 impl WrittenRef {
     /// The `how` the entry's other fields imply (spec/ast.md §18.7.5):
     /// `None` without an entity, `Member` after `.`/`->`, `Qualified`
@@ -3557,6 +3618,29 @@ fn dump_adl(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// spec/ast.md §18.2.1 (WP-3866): `range_fault` over a name in an
+    /// included header, in order, inverted (its end mapped into the
+    /// buffer's own range, the defect), empty and invalid; and a name
+    /// from a macro body, whose spelling is in the `#define`.
+    #[test]
+    fn range_fault_reads_the_range_contract() {
+        use kiln_source::ExpansionKind;
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("m.cpp", "#include \"h\"\n".into()).unwrap();
+        let h = sm.add_virtual("h", "template <> struct fp<int> {};\n".into()).unwrap();
+        let inc = sm.add_inclusion(h, sm.loc(main, 9)).unwrap();
+        let (lo, hi) = (inc.with_offset(19), inc.with_offset(21));
+        assert_eq!(range_fault(&sm, Span::new(lo, hi)), None);
+        assert_eq!(range_fault(&sm, Span::new(lo, sm.loc(h, 21))), Some(RangeFault::NotOrdered));
+        assert_eq!(range_fault(&sm, Span::new(hi, lo)), Some(RangeFault::NotOrdered));
+        assert_eq!(range_fault(&sm, Span::new(lo, lo)), Some(RangeFault::Empty));
+        assert_eq!(range_fault(&sm, Span::new(Loc::INVALID, hi)), Some(RangeFault::Invalid));
+        let tok = Span::new(lo, hi);
+        let m = sm.add_expansion(lo, 2, tok, ExpansionKind::Macro { name: tok }).unwrap();
+        assert_eq!(range_fault(&sm, Span::new(m, m.with_offset(2))), None);
+        assert_eq!(range_fault(&sm, Span::new(m, lo)), Some(RangeFault::NotOrdered));
+    }
 
     fn entry(enclosing: Option<DeclId>) -> WrittenRef {
         WrittenRef {

@@ -168,3 +168,6 @@ drv_verify_prefix_spelling = Note (0) "-verify prefixes must start with a letter
 // WP-3281: `-fkiln-verify-subst-failed`, the silent-failure checker
 // (spec/ast.md §4.1): one error per violation.
 drv_verify_subst_failed = Error (1) "kiln internal check failed (-fkiln-verify-subst-failed): {0}";
+// WP-3866: the written-reference range check (spec/ast.md §18.2.1): one
+// error per entry whose range breaks the contract.
+drv_verify_written_refs = Error (1) "kiln internal check failed (written-reference ranges): {0}";

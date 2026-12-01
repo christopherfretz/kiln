@@ -750,6 +750,51 @@ fn cpp_include_inclusion_ranges_alias_the_buffer() {
     assert_eq!(sm.include_loc(from1), Loc::INVALID);
 }
 
+// spec: source.md "Ranges are half-open and the mapping is monotone",
+// `loc_in_range_of` (WP-3866); [cpp.include], [cpp.replace]. An offset
+// read from a header's text maps back into the inclusion it was read
+// from (`loc` gives the buffer's own range, another location space), and
+// a half-open end at the end of a file, at the end of an inclusion and at
+// the end of a macro expansion entry stays in its range, with a
+// monotone, editable spelling.
+#[test]
+fn cpp_include_half_open_ends_stay_in_their_range() {
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("main.cpp", "#include \"h\"\nint x;\n".into()).unwrap();
+    let h = sm.add_virtual("h", "struct fp;\nint abc".into()).unwrap();
+    let len = sm.text(h).len() as u32;
+    let own = sm.loc(h, 0);
+    let inc = sm.add_inclusion(h, sm.loc(main, 9)).unwrap();
+    assert!(own < inc);
+    // `abc` at the end of the header, read back from its text.
+    let name = inc.with_offset(15);
+    let (file, pos) = sm.offset_of(name).unwrap();
+    assert_eq!((file, pos), (h, 15));
+    let end = sm.loc_in_range_of(name, len).unwrap();
+    assert_eq!(end, inc.with_offset(len));
+    assert_eq!(sm.same_entry_distance(name, end), Some(3));
+    // The defect: `loc` is the buffer's own range, before the inclusion.
+    assert!(sm.loc(h, len) < name);
+    assert_eq!(sm.same_entry_distance(name, sm.loc(h, len)), None);
+    // In the buffer's own range (a main file) it is `loc`.
+    assert_eq!(sm.loc_in_range_of(own.with_offset(3), 7), Some(sm.loc(h, 7)));
+    assert_eq!(sm.loc_in_range_of(sm.loc(main, 0), 2), Some(sm.loc(main, 2)));
+    // Past the end-of-file location, an invalid or a macro anchor: none.
+    assert_eq!(sm.loc_in_range_of(name, len + 1), None);
+    assert_eq!(sm.loc_in_range_of(Loc::INVALID, 0), None);
+    let tok = Span::new(name, end);
+    let m = sm.add_expansion(name, 3, tok, ExpansionKind::Macro { name: tok }).unwrap();
+    assert_eq!(sm.loc_in_range_of(m, 0), None);
+    // A half-open end: the file range's and the entry's last location.
+    for (lo, hi) in [(name, end), (m, m.with_offset(3))] {
+        assert_eq!(sm.same_entry_distance(lo, hi), Some(3));
+        let sp = Span::new(sm.spelling_loc(lo), sm.spelling_loc(hi));
+        assert_eq!(sp, Span::new(name, end));
+        assert_eq!(sm.editable_file_range(sp), Some((h, 15, len)));
+        assert_eq!(sm.span_text(sp), Some("abc"));
+    }
+}
+
 // spec: reflection.md §3.9, driver.md `-fkiln-source-path-style=`;
 // [support.srcloc.cons] (the file name is implementation-defined): under
 // the gcc style an included file is named by the spelling the
