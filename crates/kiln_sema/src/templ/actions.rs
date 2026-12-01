@@ -1890,18 +1890,20 @@ impl Sema<'_, '_> {
     /// made at its name, before its constraint-expression: its locus is
     /// immediately after its concept-name ([basic.scope.pdecl]), so the
     /// declarations in the constraint-expression follow it (spec/ast.md
-    /// §4.6). It stays out of lookup until [`Sema::act_concept`] (or
-    /// [`Sema::act_concept_failed`]) finishes it: the constraint-expression
-    /// does not find it ([temp.concept]).
+    /// §4.6). Clang 22 makes it visible to its own constraint-expression
+    /// unless the scope already declares that name.
     pub fn act_concept_start(
         &mut self,
         head: TemplateParamListId,
         name: Symbol,
         loc: Loc,
     ) -> DeclId {
+        let visible = self.clang_compat >= 22 && self.lookup_current_scope(name).is_empty();
         let h = DeclHead::new(self.ctx, DeclName::ident(name), loc);
         let c = self.builder().concept_deferred(h, head);
-        self.builder().unregister_name(c);
+        if !visible {
+            self.builder().unregister_name(c);
+        }
         c
     }
 
@@ -1909,6 +1911,7 @@ impl Sema<'_, '_> {
     /// failed to parse (diagnosed): invalid, out of lookup, with an error
     /// expression as its constraint.
     pub fn act_concept_failed(&mut self, c: DeclId, loc: Loc) {
+        self.builder().unregister_name(c);
         let e = self.act_on_error_expr(&[], loc);
         self.builder().set_concept_constraint(c, e);
         self.invalidate(c);
@@ -1928,6 +1931,9 @@ impl Sema<'_, '_> {
     ) -> DeclId {
         let _ = self.take_template_head(None);
         self.templ.cur = None;
+        // Check for previous declarations without finding the concept
+        // that was temporarily visible in its own definition.
+        self.builder().unregister_name(c);
         // [temp.concept]: a concept-definition inhabits a namespace scope
         // (clang `ActOnConceptDefinition`, at the name).
         if self.in_local_scope() || self.kind_of(self.ctx) == DeclKind::CXXRecord {
