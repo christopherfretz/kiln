@@ -59,13 +59,25 @@ pub enum SearchEvent<'s> {
 /// An observer of [`SearchEvent`]s.
 pub type SearchObserver = Box<dyn FnMut(&SourceManager, SearchEvent<'_>)>;
 
+/// Cached path resolution state for [`HeaderSearch`].
+#[derive(Clone, Copy, Debug)]
+enum CacheEntry {
+    /// The path does not name a regular file (or could not be opened).
+    Missing,
+    /// Identified by `stat` only (zero bytes read, zero loc space); a live
+    /// `#include` still loads its bytes via [`HeaderFs::open`].
+    Identified(FileId),
+    /// Loaded into the [`SourceManager`] with bytes and file location space.
+    Loaded(FileId),
+}
+
 /// clang-compatible header search.
 pub struct HeaderSearch<F: HeaderFs> {
     fs: F,
     list: SearchList,
     embed_dirs: Vec<String>,
-    /// Path tried -> the file there (clang `FileManager::SeenFileEntries`).
-    cache: HashMap<String, Option<FileId>>,
+    /// Path tried -> cached state (clang `FileManager::SeenFileEntries`).
+    cache: HashMap<String, CacheEntry>,
     /// Directory path -> whether it exists (clang
     /// `FileManager::SeenDirEntries`): a header under a missing directory
     /// is not looked for.
@@ -73,6 +85,9 @@ pub struct HeaderSearch<F: HeaderFs> {
     /// `(name, first search index)` -> the index the search found it at,
     /// `None` when it failed (clang `HeaderSearch::LookupFileCache`).
     lookups: HashMap<(String, usize), Option<usize>>,
+    /// Separate lookup cache for [`IncludeResolver::probe_skipped`] so
+    /// skipped-group probes never perturb live [`Self::lookups`].
+    probe_lookups: HashMap<(String, usize), Option<usize>>,
     /// Directory path (with its trailing `/`) -> what kiln knows of its
     /// entries, to answer repeated misses in it without a system call.
     listings: HashMap<String, Listing>,
@@ -99,6 +114,7 @@ impl<F: HeaderFs> HeaderSearch<F> {
             cache: HashMap::new(),
             dirs: HashMap::new(),
             lookups: HashMap::new(),
+            probe_lookups: HashMap::new(),
             listings: HashMap::new(),
             dir_info: HashMap::new(),
             observer: None,
@@ -215,11 +231,27 @@ impl<F: HeaderFs> HeaderSearch<F> {
     }
 
     fn open(&mut self, sm: &SourceManager, path: &str) -> Option<FileId> {
-        if let Some(&r) = self.cache.get(path) {
-            return r;
+        match self.cache.get(path).copied() {
+            Some(CacheEntry::Loaded(id)) => return Some(id),
+            Some(CacheEntry::Missing) => return None,
+            Some(CacheEntry::Identified(_)) | None => {}
         }
         let r = self.fs.open(sm, path);
-        self.cache.insert(path.to_owned(), r);
+        self.cache.insert(path.to_owned(), r.map_or(CacheEntry::Missing, CacheEntry::Loaded));
+        r
+    }
+
+    /// Identify-only lookup (`stat` for `(dev, ino)` with zero bytes read and
+    /// zero loc space consumed): reuses any already-loaded or already-identified
+    /// entry in `self.cache`.
+    fn identify(&mut self, sm: &SourceManager, path: &str) -> Option<FileId> {
+        match self.cache.get(path).copied() {
+            Some(CacheEntry::Loaded(id) | CacheEntry::Identified(id)) => return Some(id),
+            Some(CacheEntry::Missing) => return None,
+            None => {}
+        }
+        let r = self.fs.identify(sm, path);
+        self.cache.insert(path.to_owned(), r.map_or(CacheEntry::Missing, CacheEntry::Identified));
         r
     }
 
@@ -233,17 +265,28 @@ impl<F: HeaderFs> HeaderSearch<F> {
         r
     }
 
-    /// The file `name` in the existing directory `dir`, opened only when
-    /// every directory `name` passes through exists (clang
-    /// `FileManager::getFileRef` checks the parent directory first; kiln
-    /// checks each intermediate one, outermost first, so `dir/boost/x`
-    /// missing rules out every header under it with one `stat`). Each
-    /// component is first looked up in its directory's listing, if that
-    /// was read ([`Listing`]).
-    fn open_in(&mut self, sm: &SourceManager, dir: &str, name: &str) -> Option<FileId> {
+    /// The file `name` in the existing directory `dir`, opened (when `load`)
+    /// or identified by `stat` (when `!load`) only when every directory `name`
+    /// passes through exists (clang `FileManager::getFileRef` checks the
+    /// parent directory first; kiln checks each intermediate one, outermost
+    /// first, so `dir/boost/x` missing rules out every header under it with
+    /// one `stat`). Each component is first looked up in its directory's
+    /// listing, if that was read ([`Listing`]).
+    fn resolve_in(
+        &mut self,
+        sm: &SourceManager,
+        dir: &str,
+        name: &str,
+        load: bool,
+    ) -> Option<FileId> {
         let path = join_path(dir, name);
-        if let Some(&r) = self.cache.get(&path) {
-            return r;
+        match self.cache.get(&path).copied() {
+            Some(CacheEntry::Loaded(id)) => return Some(id),
+            Some(CacheEntry::Identified(id)) => {
+                return if load { self.open(sm, &path) } else { Some(id) };
+            }
+            Some(CacheEntry::Missing) => return None,
+            None => {}
         }
         let mut start = path.len() - name.len();
         loop {
@@ -252,11 +295,11 @@ impl<F: HeaderFs> HeaderSearch<F> {
             let end = end.unwrap_or(path.len());
             let (parent, leaf) = (&path[..start], &path[start..end]);
             if self.listed(parent, leaf) == Some(false) {
-                self.cache.insert(path, None);
+                self.cache.insert(path, CacheEntry::Missing);
                 return None;
             }
             if last {
-                let r = self.open(sm, &path);
+                let r = if load { self.open(sm, &path) } else { self.identify(sm, &path) };
                 if r.is_none() {
                     self.note_miss(start, &path);
                 }
@@ -264,11 +307,19 @@ impl<F: HeaderFs> HeaderSearch<F> {
             }
             if !leaf.is_empty() && !self.dir_exists(&path[..end]) {
                 self.note_miss(start, &path);
-                self.cache.insert(path, None);
+                self.cache.insert(path, CacheEntry::Missing);
                 return None;
             }
             start = end + 1;
         }
+    }
+
+    fn open_in(&mut self, sm: &SourceManager, dir: &str, name: &str) -> Option<FileId> {
+        self.resolve_in(sm, dir, name, true)
+    }
+
+    fn identify_in(&mut self, sm: &SourceManager, dir: &str, name: &str) -> Option<FileId> {
+        self.resolve_in(sm, dir, name, false)
     }
 
     /// Whether the listing of `parent` (a directory path ending in `/`)
@@ -350,6 +401,17 @@ impl<F: HeaderFs> HeaderSearch<F> {
         for i in start..self.list.dirs().len() {
             let dir = self.list.dirs()[i].path.clone();
             if self.open_in(sm, &dir, name).is_some() {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    /// Identify-only counterpart of [`Self::search`] for skipped-group probes.
+    fn search_identify(&mut self, sm: &SourceManager, start: usize, name: &str) -> Option<usize> {
+        for i in start..self.list.dirs().len() {
+            let dir = self.list.dirs()[i].path.clone();
+            if self.identify_in(sm, &dir, name).is_some() {
                 return Some(i);
             }
         }
@@ -459,12 +521,84 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
         if let Some(o) = self.observer.as_mut() {
             o(sm, SearchEvent::Embed { path: &path, query_only: req.query_only, bytes: &all });
         }
+        let file = if req.need_file { self.identify(sm, &path) } else { None };
         let start = usize::try_from(req.offset.unwrap_or(0)).unwrap_or(usize::MAX).min(all.len());
         let rest = &all[start..];
         let len = req
             .limit
             .map_or(rest.len(), |l| usize::try_from(l).unwrap_or(usize::MAX).min(rest.len()));
-        Some(EmbedData { bytes: rest[..len].to_vec(), path: Some(path), lookup })
+        Some(EmbedData { bytes: rest[..len].to_vec(), path: Some(path), lookup, file })
+    }
+
+    fn probe_skipped(
+        &mut self,
+        sm: &SourceManager,
+        kind: crate::record::IncKind,
+        name: &str,
+        angled: bool,
+        includer: Option<FileId>,
+        lookup_from: Option<u32>,
+    ) -> crate::record::SkippedIncResolution {
+        use crate::record::{IncKind, SkippedIncResolution};
+        if kind == IncKind::Embed {
+            if name.starts_with('/') {
+                return self
+                    .identify(sm, name)
+                    .map_or(SkippedIncResolution::NotFound, SkippedIncResolution::Found);
+            }
+            if !angled {
+                if let Some(f) = includer {
+                    let dir = parent_dir(sm.file_name(f)).to_owned();
+                    if let Some(id) = self.identify_in(sm, &dir, name) {
+                        return SkippedIncResolution::Found(id);
+                    }
+                }
+                if let Some(id) = self.identify(sm, name) {
+                    return SkippedIncResolution::Found(id);
+                }
+            }
+            for i in 0..self.embed_dirs.len() {
+                let dir = self.embed_dirs[i].clone();
+                if let Some(id) = self.identify_in(sm, &dir, name) {
+                    return SkippedIncResolution::Found(id);
+                }
+            }
+            return SkippedIncResolution::NotFound;
+        }
+        let from = if kind == IncKind::IncludeNext { lookup_from } else { None };
+        if name.starts_with('/') {
+            if from.is_some() {
+                return SkippedIncResolution::NotFound;
+            }
+            return self
+                .identify(sm, name)
+                .map_or(SkippedIncResolution::NotFound, SkippedIncResolution::Found);
+        }
+        if !angled && from.is_none() {
+            let dir = includer.map_or(".".to_owned(), |f| parent_dir(sm.file_name(f)).to_owned());
+            if let Some(file) = self.identify_in(sm, &dir, name) {
+                return SkippedIncResolution::Found(file);
+            }
+        }
+        let start = match from {
+            Some(i) => i as usize + 1,
+            None if angled => self.list.angled_start(),
+            None => 0,
+        };
+        let key = (name.to_owned(), start);
+        let hit =
+            if let Some(&hit) = self.lookups.get(&key).or_else(|| self.probe_lookups.get(&key)) {
+                hit
+            } else {
+                let hit = self.search_identify(sm, start, name);
+                self.probe_lookups.insert(key, hit);
+                hit
+            };
+        let Some(i) = hit else {
+            return SkippedIncResolution::NotFound;
+        };
+        let path = join_path(&self.list.dirs()[i].path, name);
+        self.identify(sm, &path).map_or(SkippedIncResolution::NotFound, SkippedIncResolution::Found)
     }
 
     fn take_lookup_log(&mut self) -> Option<LookupLog> {

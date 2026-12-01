@@ -4930,8 +4930,11 @@ A source whose names could have been carried but were not is listed by
 `WrittenRefs::unrecorded()`, never left as a silent gap:
 
 - `Unrecorded::Prefix { files }`: the snapshot was made with recording
-  off and the consumer records; `files` is the number of files the
-  restored source manager holds (the prefix's files, ids `0..files`).
+  off and the consumer records; `files` is `SourceManager::file_count()`
+  at snapshot time (every file loaded by the prefix has `id < files`;
+  an identify-only `FileId` created by a prefix `#embed` or skipped-inclusion
+  probe also has `id < files` and promotes in place if the consumer later
+  `#include`s it, in which case its consumer-side references are recorded).
   The restored table starts empty.
 - `Unrecorded::Module { module, files }`: the unit `module` (its key)
   was built from an image made with recording off; `files` are its
