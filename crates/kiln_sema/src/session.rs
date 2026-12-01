@@ -786,6 +786,7 @@ impl Sema<'_, '_> {
                     child_ns: 0,
                     trace: None,
                     key_scope: 0,
+                    subst_locals: Vec::new(),
                 });
                 let ctx = self.sess_context();
                 let _ = self.inst.stack.pop();

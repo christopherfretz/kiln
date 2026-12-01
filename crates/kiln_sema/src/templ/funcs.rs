@@ -1867,7 +1867,7 @@ impl Sema<'_, '_> {
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
-        let name = self.qualified_decl_name(m);
+        let name = self.unqualified_decl_name(m);
         match (info.kind, declaration) {
             (
                 SpecKind::ExplicitSpecialization | SpecKind::ExplicitInstantiationDeclaration,

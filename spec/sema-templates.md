@@ -2720,7 +2720,20 @@ instantiated class declares, which is still dependent (WP-812). A
 member class that is not yet defined at that point gets the member
 specialization kind `ExplicitInstantiationDefinition` (so its vtable and
 RTTI are emitted `weak_odr`); one already defined keeps its implicit
-kind (clang `InstantiateClassMembers`; `instantiate_members_of`). The
+kind (clang `InstantiateClassMembers`; `instantiate_members_of`). For
+defined non-template member functions (including `= default` and
+`= delete`), defined static data members (in-class initializer, `inline`,
+`constexpr`, or out-of-line definition), and member classes (skipping
+friend declarations, `[class.friend]/6`, explicit specializations, and
+`exclude_from_explicit_instantiation` members), `instantiate_members_of`
+propagates `ExplicitInstantiationDefinition` /
+`ExplicitInstantiationDeclaration` and the point of instantiation (keeping
+any earlier implicit-use POI recorded by `queue_instantiation` or
+`instantiate_static_member_{def,init}`) and diagnoses duplicate explicit
+instantiation definitions (`[temp.spec.general]/5`) and `extern template`
+after definition (`[temp.explicit]/11`) in both member-after-class and
+class-after-member orders with unqualified member names (WP-3954; tests
+`temp.explicit/{duplicate-member-after-class-inst,member-after-class-inst-ok}.cpp`). The
 definition marks the class's vtable used, and that of each member class
 it gives the definition kind, so their virtual members are odr-used and
 an implicit virtual destructor is defined with it (clang
