@@ -443,7 +443,7 @@ impl Sema<'_, '_> {
                 r.adl = Some(set);
             });
             // The argument-dependent lookup ran at the instantiation
-            // (spec/ast.md §18.16.2).
+            // (spec/ast.md §18.16.1 case (b)).
             self.set_written_adl_mark(id, f.decls);
         }
         if let Some((k, i)) = p.key {
@@ -598,11 +598,6 @@ impl Sema<'_, '_> {
             None => None,
         };
         let spec = keys.spec.map(|_| self.ast.written_refs.push_spec(row));
-        // A dependent operator's argument-dependent lookup ran at this
-        // instantiation, just before (spec/ast.md §18.16.2).
-        if let (Some(id), Some(_)) = (spec, adl_id) {
-            self.set_written_adl_mark(id, self.ast.decls.len());
-        }
         WrittenPush { spec, key }
     }
 

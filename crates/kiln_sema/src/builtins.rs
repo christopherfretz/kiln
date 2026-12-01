@@ -691,6 +691,17 @@ impl Sema<'_, '_> {
         f
     }
 
+    /// [`Self::lazily_create_builtin`] for a name's lookup: the lookup
+    /// that declared it found it, so its lookup-time mark is taken again
+    /// (spec/ast.md §18.16.1).
+    pub(crate) fn lookup_builtin(&mut self, name: Symbol, loc: Loc) -> Option<DeclId> {
+        let f = self.lazily_create_builtin(name, loc);
+        if f.is_some() {
+            self.note_lookup_mark();
+        }
+        f
+    }
+
     /// C89 3.3.2.2 (clang `ImplicitlyDefineFunction`): the implicit
     /// declaration `extern int name();` of an undeclared identifier called
     /// at `loc`, at file scope; warned about (off by default) in C89, an

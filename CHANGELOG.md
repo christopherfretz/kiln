@@ -21,8 +21,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   declaration order with their scopes. Rows made without a lookup read
   `NoContext`; rows from a module image read `Imported`. The dump prints
   `mark=`, `adl-mark=`, `block-udir`, the directive lines and a summary;
-  PCH snapshots carry the marks (`FORMAT_VERSION` 216). Off, nothing
-  changes (spec/ast.md §18.16).
+  PCH snapshots carry the marks (`FORMAT_VERSION` 216). Off, memory and
+  the snapshot are unchanged, and so is the dump but for the fix below
+  (spec/ast.md §18.16).
+
+### Fixed (WP-3918)
+
+- The written-reference dump (`-fkiln-dump-written-refs`, with or without
+  marks): a name spelled in a macro that a header defines (an explicit
+  specialization's template name, a lambda capture) now spans the name.
+  Kiln measured the token's end in the header buffer's own range, not
+  in the range the `#include` entered, lost it, and printed an empty
+  span with an empty name. On `<bits/stdc++.h>` this changes 145 rows
+  (133 template names, 12 captures; spec/ast.md §18.5).
 
 ### Added (WP-3849)
 

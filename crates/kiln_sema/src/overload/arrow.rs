@@ -192,11 +192,11 @@ impl Sema<'_, '_> {
     /// candidates only ([over.ref]/1, [over.match.oper]/3.1).
     fn overloaded_arrow(&mut self, base: ExprId, loc: Loc) -> Step {
         // The first `operator->` of a chain is the `->` token's lookup
-        // (spec/ast.md §18.16.1).
-        self.note_lookup_mark_at(loc, false);
+        // (spec/ast.md §18.16.1), marked once it ran.
         self.lmarks.suspend(true);
         let step = self.overloaded_arrow_set(base, loc);
         self.lmarks.suspend(false);
+        self.note_lookup_mark_at(loc, false);
         step
     }
 

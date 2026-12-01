@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const MARKS: &str = "-fkiln-written-ref-marks";
+const RAW: &[(&str, &str)] = &[("KILN_WREF_RAW", "1")];
 
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
@@ -41,10 +42,15 @@ struct Out {
 }
 
 fn kiln(dir: &Path, args: &[&str]) -> Out {
+    kiln_env(dir, args, &[])
+}
+
+fn kiln_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
     let o = Command::new(kilnpp())
         .args(args)
         .current_dir(dir)
         .env("KILN_SNAP_TIMING", "1")
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -112,9 +118,32 @@ fn summary(dump: &str) -> Option<[usize; 4]> {
     n.try_into().ok()
 }
 
+/// The number after `<field>#` in `line` (a raw dump's field).
+fn raw_field(line: &str, field: &str) -> Option<u32> {
+    let rest = &line[line.find(field)? + field.len()..];
+    let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+/// spec/ast.md §18.16.1: a mark admits what its lookup found. Every
+/// line of a raw marks dump (`KILN_WREF_RAW`) with a mark `#<m>` and a
+/// found declaration `#<d>` has `d <= m`; a mark too early is reported.
+fn early_marks(raw_dump: &str) -> Vec<&str> {
+    raw_dump
+        .lines()
+        .filter(|l| {
+            let (Some(m), Some(d)) = (raw_field(l, " mark=#"), raw_field(l, " found-decl=#"))
+            else {
+                return false;
+            };
+            d > m
+        })
+        .collect()
+}
+
 /// spec/ast.md §18.16.4: the sub-switch changes no line of the dump but
-/// its own, on every compiling file of the corpus, and every main row of
-/// a marks dump is counted in its summary.
+/// its own, on every compiling file of the corpus, every marks dump has
+/// its summary, and no mark is before the declaration its lookup found.
 #[test]
 fn marks_leave_the_corpus_dump_unchanged() {
     let dir = scratch("corpus");
@@ -157,6 +186,15 @@ fn marks_leave_the_corpus_dump_unchanged() {
         }
         if summary(&on.stdout).is_none() {
             let _ = writeln!(failures, "{name}: no marks summary:\n{}", on.stdout);
+        }
+        let raw = kiln_env(&dir, &[&fl[..], &dump, &[MARKS, &path]].concat(), RAW);
+        let early = early_marks(&raw.stdout);
+        if !early.is_empty() {
+            let _ =
+                writeln!(failures, "{name}: a mark before what it found:\n{}", early.join("\n"));
+        }
+        if !raw.stdout.contains(" found-decl=#") && raw.stdout.contains(" mark=#") {
+            let _ = writeln!(failures, "{name}: no found-decl fields in the raw dump");
         }
         checked += 1;
     }
@@ -227,13 +265,17 @@ fn imported_rows_print_imported() {
     }
 }
 
-const HEADER: &str = "namespace n { struct S { int v; }; inline int f(S s) { return s.v; } }\n";
-const MAIN: &str = "int g() { return n::f(n::S{1}); }\n";
+const HEADER: &str = "namespace n { struct S { int v; }; inline int f(S s) { return s.v; } }\n\
+    template <class T> struct X { struct Y { static const int z = 1; }; };\n\
+    inline int h() { return X<char>::Y::z; }\n";
+const MAIN: &str = "int g() { return n::f(n::S{1}) + X<int>::Y::z; }\n";
 
 /// spec/ast.md §18.16.5: a snapshot made with the table but without
 /// marks, restored by a compile that records marks: the prefix's rows are
 /// `mark=none` and the main file's have marks. Made with marks, the dump
-/// equals the one with the header as an `-include`.
+/// equals the one with the header as an `-include`. Either way no mark
+/// is earlier than what its lookup found (a nested-name-specifier name
+/// after a template-id, in the prefix and in the main file).
 #[test]
 fn a_prefix_without_marks_has_no_context() {
     let dir = scratch("pch");
@@ -253,6 +295,8 @@ fn a_prefix_without_marks_has_no_context() {
         assert!(!prefix.is_empty() && !own.is_empty(), "{}", used.stdout);
         assert!(own.iter().all(|l| l.contains(" mark=@")), "{}", used.stdout);
         let [_, none, _, _] = summary(&used.stdout).expect("summary");
+        let raw = kiln_env(&dir, &[&dump[..], &["-include-pch", pch, "m.cpp"]].concat(), RAW);
+        assert_eq!(early_marks(&raw.stdout), Vec::<&str>::new(), "{}", raw.stdout);
         if pch == "plain.pch" {
             assert!(prefix.iter().all(|l| l.contains(" mark=none")), "{}", used.stdout);
             assert_eq!(none, prefix.len(), "{}", used.stdout);

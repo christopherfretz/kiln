@@ -102,6 +102,13 @@ pub(super) struct MarkTable {
     pub(super) directives: Vec<RefDirective>,
     /// Which of `directives` are block-scope ones (a bit per directive).
     pub(super) block: Vec<u64>,
+    /// The declarations an instantiation made, as runs of indices: run
+    /// `(lo, hi)` holds the declarations `d` with `lo < d.index() <= hi`
+    /// (declaration counts when an outermost instantiation began and
+    /// ended), in order. The dump's printer skips them (§18.16.4).
+    pub(super) inst_decls: Vec<(u32, u32)>,
+    /// The declaration count when the open outermost instantiation began.
+    pub(super) inst_start: u32,
 }
 
 impl WrittenRefs {
@@ -131,6 +138,37 @@ impl WrittenRefs {
             self.marks.rows.resize(self.entries.len(), MARK_NO_CONTEXT);
             self.marks.spec_rows.resize(self.specs.len(), MARK_NO_CONTEXT);
         }
+    }
+
+    /// An outermost instantiation begins with `decls` declarations
+    /// ([`crate::Ast::begin_instantiation`]).
+    pub fn begin_inst_decls(&mut self, decls: usize) {
+        if self.marks_on() {
+            self.marks.inst_start = u32::try_from(decls).unwrap_or(u32::MAX);
+        }
+    }
+
+    /// The outermost instantiation ends with `decls` declarations: the
+    /// ones it made join [`MarkTable::inst_decls`].
+    pub fn end_inst_decls(&mut self, decls: usize) {
+        if !self.marks_on() {
+            return;
+        }
+        let (lo, hi) = (self.marks.inst_start, u32::try_from(decls).unwrap_or(u32::MAX));
+        if hi <= lo {
+            return;
+        }
+        match self.marks.inst_decls.last_mut() {
+            Some(last) if last.1 == lo => last.1 = hi,
+            _ => self.marks.inst_decls.push((lo, hi)),
+        }
+    }
+
+    /// True when an instantiation made `d` (recorded while marks are on).
+    fn made_by_instantiation(&self, d: DeclId) -> bool {
+        let i = u32::try_from(d.index()).unwrap_or(u32::MAX);
+        let k = self.marks.inst_decls.partition_point(|r| r.1 < i);
+        self.marks.inst_decls.get(k).is_some_and(|r| r.0 < i)
     }
 
     /// The new entry's stored mark `w` (the caller pushed the entry).
@@ -235,12 +273,15 @@ impl WrittenRefs {
         let d = size_of::<RefDirective>() as u64;
         let b = size_of::<u64>() as u64;
         let m = &self.marks;
+        let r = size_of::<(u32, u32)>() as u64;
         let live = (m.rows.len() + m.spec_rows.len()) as u64 * w
             + m.directives.len() as u64 * d
-            + m.block.len() as u64 * b;
+            + m.block.len() as u64 * b
+            + m.inst_decls.len() as u64 * r;
         let reserved = (m.rows.capacity() + m.spec_rows.capacity()) as u64 * w
             + m.directives.capacity() as u64 * d
-            + m.block.capacity() as u64 * b;
+            + m.block.capacity() as u64 * b
+            + m.inst_decls.capacity() as u64 * r;
         (live, reserved)
     }
 
@@ -255,12 +296,13 @@ impl WrittenRefs {
     }
 
     /// The snapshot form of the marks: whether the producer recorded them,
-    /// and the two columns.
-    pub(super) fn marks_section(&self) -> (bool, Vec<u32>, Vec<u32>) {
+    /// the two columns, and the runs of declarations instantiations made.
+    pub(super) fn marks_section(&self) -> (bool, Vec<u32>, Vec<u32>, Vec<(u32, u32)>) {
         if self.marks_on() {
-            (true, self.marks.rows.clone(), self.marks.spec_rows.clone())
+            let m = &self.marks;
+            (true, m.rows.clone(), m.spec_rows.clone(), m.inst_decls.clone())
         } else {
-            (false, Vec::new(), Vec::new())
+            (false, Vec::new(), Vec::new(), Vec::new())
         }
     }
 
@@ -276,18 +318,24 @@ impl WrittenRefs {
         on: bool,
         rows: Vec<u32>,
         spec_rows: Vec<u32>,
+        inst_decls: Vec<(u32, u32)>,
     ) -> Result<(), &'static str> {
         let fits = if on {
             rows.len() == self.entries.len() && spec_rows.len() == self.specs.len()
         } else {
-            rows.is_empty() && spec_rows.is_empty()
+            rows.is_empty() && spec_rows.is_empty() && inst_decls.is_empty()
         };
         if !fits {
             return Err("a lookup-time mark column that does not match its rows");
         }
+        if inst_decls.iter().any(|r| r.0 >= r.1) || inst_decls.windows(2).any(|w| w[0].1 >= w[1].0)
+        {
+            return Err("instantiation declaration runs out of order");
+        }
         self.marks.on = on;
         self.marks.rows = rows;
         self.marks.spec_rows = spec_rows;
+        self.marks.inst_decls = inst_decls;
         Ok(())
     }
 }
@@ -358,15 +406,29 @@ impl MarkPrinter {
     }
 }
 
+impl MarkPrinter {
+    /// With `KILN_WREF_RAW`, ` found-decl=#<n>`: the raw index of the
+    /// declaration the lookup found (or the entity), so a check can
+    /// compare it with the raw mark.
+    pub(super) fn write_found(&self, d: Option<DeclId>, out: &mut String) {
+        if self.raw
+            && let Some(d) = d
+        {
+            let _ = write!(out, " found-decl=#{}", d.index());
+        }
+    }
+}
+
 /// A declaration written in a source file (not implicit, not made by an
 /// instantiation, outside system headers): what a printed mark names.
 fn written_decl(ast: &crate::Ast, sm: &SourceManager, d: DeclId) -> bool {
     use crate::decl::DeclFlags;
     let n = ast.decls.get(d);
-    if n.has(DeclFlags::IMPLICIT) || n.has(DeclFlags::INJECTED) {
-        return false;
-    }
-    if n.ctx().is_some_and(|c| ast.decls.get(c).has(DeclFlags::IMPLICIT)) {
+    if n.has(DeclFlags::IMPLICIT)
+        || n.has(DeclFlags::INJECTED)
+        || ast.written_refs.made_by_instantiation(d)
+        || n.ctx().is_some_and(|c| ast.decls.get(c).has(DeclFlags::IMPLICIT))
+    {
         return false;
     }
     let loc = n.loc();
@@ -375,15 +437,19 @@ fn written_decl(ast: &crate::Ast, sm: &SourceManager, d: DeclId) -> bool {
         return false;
     }
     // Made by an instantiation: itself, or inside one (a parameter of an
-    // instantiated function).
-    let mut x = Some(d);
-    for _ in 0..256 {
-        let Some(c) = x else { break };
-        if ast.instantiated_from(c).is_some()
+    // instantiated function, a friend an instantiated class declares), by
+    // semantic or lexical context; this also covers a prefix whose runs
+    // were not recorded.
+    let inst = |c: DeclId| {
+        ast.instantiated_from(c).is_some()
             || ast
                 .spec_info(c)
                 .is_some_and(|(_, i)| i.kind != crate::templates::SpecKind::ExplicitSpecialization)
-        {
+    };
+    let mut x = Some(d);
+    for _ in 0..256 {
+        let Some(c) = x else { break };
+        if inst(c) || ast.decls.lexical_ctx(c).is_some_and(|l| l != c && inst(l)) {
             return false;
         }
         x = ast.decls.get(c).ctx();
@@ -438,8 +504,9 @@ impl WrittenRefs {
 impl crate::Ast {
     /// Builds the directive index of the written-reference table
     /// (spec/ast.md §18.16.3) from the declaration arena: every
-    /// `UsingDirective` in creation order, with its scope. Nothing when
-    /// marks are off. Run when the parse ends.
+    /// `UsingDirective` written in the source, in creation order, with its
+    /// scope (an instantiation's copy, in an instantiated function body,
+    /// is left out). Nothing when marks are off. Run when the parse ends.
     pub fn build_ref_directives(&mut self) {
         if !self.written_refs.marks_on() {
             return;
@@ -451,6 +518,9 @@ impl crate::Ast {
                 continue;
             }
             let Some(ctx) = n.ctx() else { continue };
+            if self.written_refs.made_by_instantiation(d) || self.made_by_instantiation_ctx(ctx) {
+                continue;
+            }
             // A directive's semantic context is its namespace, or the
             // function (lambda, block-scope holder) whose body holds it.
             let mut scope = ctx;
@@ -470,5 +540,23 @@ impl crate::Ast {
             v.push((RefDirective { decl: d, scope }, block));
         }
         self.written_refs.set_directives(v);
+    }
+
+    /// True when `c` or a context enclosing it is an instantiation (a
+    /// prefix whose runs were not recorded).
+    fn made_by_instantiation_ctx(&self, c: DeclId) -> bool {
+        let mut x = Some(c);
+        for _ in 0..256 {
+            let Some(c) = x else { break };
+            if self.instantiated_from(c).is_some()
+                || self.spec_info(c).is_some_and(|(_, i)| {
+                    i.kind != crate::templates::SpecKind::ExplicitSpecialization
+                })
+            {
+                return true;
+            }
+            x = self.decls.get(c).ctx();
+        }
+        false
     }
 }

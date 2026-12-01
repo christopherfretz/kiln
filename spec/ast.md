@@ -3630,7 +3630,10 @@ stage 1.
 - **Macros.** `range` holds the token locations the lexer gives, so an
   entry for a name from a macro body or argument has a macro-expansion
   location and the source manager maps it to its spelling and expansion
-  points as for diagnostics.
+  points as for diagnostics. Its end is the name's spelling end, in the
+  inclusion the spelling is in: a header's text is spelled in the range
+  its `#include` entered, not the buffer's own range
+  (`header-macro-span.cpp`, WP-3918).
 - **Templates.** Inside a pattern, a non-dependent name has its entity
   as resolved at definition; a dependent name (`DependentScopeDeclRefExpr`,
   dependent members, a dependent call's callee, a dependent
@@ -7289,16 +7292,30 @@ Opt-in under the table: `ParseOptions::written_ref_marks` (the driver's
 `FrontEndOptions::written_ref_marks`; spec/driver.md). Off (the
 sub-switch or the table off) nothing in this section allocates, every
 lookup site tests one bool (`LookupMarks::on`), `Ast::memory()` has no
-row for it, and the dump, the snapshot section's rows and the image are
-those of a compiler without it. Storage: `kiln_ast::written_refs`
+row for it, and the snapshot section's rows and the image are those of
+a compiler without it. The dump is too, but for one fix that came with
+this stage and shows with marks off: a row whose name is spelled in a
+macro a header defines now spans the name (its end was measured in the
+header buffer's own range, not the range its `#include` entered, and
+was lost, so the span was empty, §18.5). On `<bits/stdc++.h>` that
+changes 145 rows: 133 explicit specializations' template names and 12
+lambda captures, all from library macros (`header-macro-span.cpp`). Storage: `kiln_ast::written_refs`
 (`written_refs_marks.rs`); the marks are taken by sema
 (`kiln_sema::written_marks`).
 
 #### 18.16.1 The mark
 
 A row's **lookup-time mark** is `Ast::decls.len()` when kiln ran the
-lookup that made the row: a declaration `d` existed then exactly when
-`d.index() <= mark`. It is taken inside the call that runs the lookup
+lookup that made the row.
+
+> **Reading a mark: `<=`.** `DeclId`s are 1-based (`DeclId::index()`
+> of the first declaration is 1), so a declaration `d` existed when the
+> lookup ran exactly when **`d.index() <= mark`**. A mark is a count,
+> not the last id: `<` would drop the newest admitted declaration.
+> Every declaration a row's lookup found satisfies it
+> (`found_decl.index() <= mark`; checked on the corpus).
+
+It is taken inside the call that runs the lookup
 (not where the row is built, which may be later), and read as
 `WrittenRefs::mark_of(id) -> LookupMark`:
 
@@ -7320,19 +7337,30 @@ Which lookup is a row's:
   and of the token it is then at (`Sema::note_token_end`, from
   `Parser::bump`). A lookup (`lookup_in_dn`, `lookup_name_scoped`,
   `lookup_in_class_dn`, a non-dependent qualified walk, the parser's
-  classification) notes its mark under the end of the last consumed
-  token and of the current one, replacing a note there, and under the
-  end of the token before the last consumed one when none is there (a
+  classification) notes its mark under the end of the current token,
+  of the last consumed token and of the token before that one (a
   nested-name-specifier's name is looked up once its `::` is consumed).
   A lookup the parser's lookahead runs for a name ahead (tentative
   parsing, `scan_name_walk`) notes under that name's end only
-  (`Sema::set_lookahead_key`). A row takes the note under the end of its
-  range: the last lookup that ran at its token before it was recorded.
+  (`Sema::set_lookahead_key`). Each note has a tier, weakest first:
+  `At` (the current token, or a lookahead's name), `Before` (the token
+  before the last consumed one) and `Consumed` (the last consumed
+  token). A note replaces one of a lower tier; at the same tier `At` and
+  `Consumed` replace and `Before` does not. So the lookup that ran once
+  the parser consumed a name overrides any that ran while the parser
+  was at it or looking ahead at it: a name after a template-id
+  (`X<int>::Y::z`) is classified ahead of its `::` and looked up again
+  once the `::` is consumed, after `X<int>` is instantiated, and takes
+  the later mark (`marks-nns.cpp`). A builtin function declared on its
+  first use (`Sema::lookup_builtin`) notes again once declared, so the
+  mark admits it. A row takes the note under the end of its range.
 - **Own notes.** A lookup that runs once the parser has left its token
   notes under the token's start (`Sema::note_lookup_mark_at`): an
   operator's lookup (`try_overloaded_operator`, a dependent operator's
   definition-context lookup, `operator->`, the allocation and
-  deallocation functions of `new` and `delete`), a designator's
+  deallocation functions of `new` and `delete`; taken once their
+  candidate searches ran, which may declare an implicit member they
+  find), a designator's
   (`Sema::mark_written_ref_now`), a fold's (re-keyed from its `(` to
   each operator token), and a declarator-id's or elaborated name's
   redeclaration lookup, which runs once the declarator is complete
@@ -7365,9 +7393,13 @@ class (`marks-order.cpp`).
 template definition's mark (its ordinary, definition-context lookup,
 §18.12). Its per-specialization rows (§18.9) add the instantiation's
 argument-dependent lookup mark, read as `spec_mark_of(sid)`: the
-declaration count when that instantiation ran ADL for it
-(`AdlFacts::decls`, taken in `adl_lookup_explained`), `NoContext` when
-it ran none. A client re-runs the ordinary part at the definition's
+declaration count when that instantiation ran ADL for it, before
+overload resolution and what it instantiates (`AdlFacts::decls`: for a
+call taken in `adl_lookup_explained`; for an operator, when the
+instantiation's operator lookup ran ADL (`Sema::note_oper_adl` in
+`oper_set`, read by the explaining search `written_oper_search` at the
+same operator token), or else when that search starts), `NoContext`
+when it ran none. A client re-runs the ordinary part at the definition's
 mark and ADL at the instantiation's ([temp.dep.candidate]). The first
 ADL mark a row gets is kept. Stored as one `u32` per per-specialization
 row (`marks.spec_rows`, without bit 31).
@@ -7400,7 +7432,10 @@ per-specialization marks.
 #### 18.16.3 The directive index
 
 `WrittenRefs::directives() -> &[RefDirective]`: every `UsingDirective`
-declaration of the unit, in declaration (arena) order, built from the
+declaration of the unit written in the source, in declaration (arena)
+order (the copy an instantiation makes in an instantiated function body
+is left out: one made while an instantiation ran, §18.16.4, or in an
+instantiated context), built from the
 arena when the parse ends (`Ast::build_ref_directives`, from
 `finish_tu`). `RefDirective` (8 bytes) is `{ decl, scope }`: the
 directive, whose mark is `decl.index()` (admitted at a lookup-time
@@ -7422,8 +7457,19 @@ position of the last declaration written in a source file at or below
 the count (not implicit or injected, not in a system header, not made
 by an instantiation or inside one), so a golden does not move when kiln
 creates an implicit declaration; `start` when there is none; `none`
-and `imported` for the two sentinels. With `KILN_WREF_RAW`, `#<n>:`
-precedes the position (the raw count). After the rows:
+and `imported` for the two sentinels. "Made by an instantiation" is
+exact: while marks are on, `Ast::begin_instantiation` and
+`end_instantiation` record each outermost instantiation's run of new
+declarations (`MarkTable::inst_decls`, merged when adjacent), which
+holds what it injects or substitutes (an injected friend and its
+template parameters, a requires-expression's parameters substituted for
+a satisfaction check); a declaration whose semantic or lexical context
+chain reaches an instantiation, and an implicit one (an implicit
+deduction guide's parameters), are skipped too (`marks-inst.cpp`).
+With `KILN_WREF_RAW`, `#<n>:` precedes the position (the raw count),
+and a main row with a mark adds ` found-decl=#<n>`, the index of the
+declaration its lookup found (its `found`, else its entity), for the
+§18.16.1 check. After the rows:
 
 ```
 using-directive <pos> -> <namespace> in=<scope>|in=(tu) [block]
@@ -7436,12 +7482,14 @@ these fields or lines print (`crates/kiln_driver/tests/written_ref_marks.rs`
 
 #### 18.16.5 Carriage, memory and cost
 
-- **PCH snapshots.** `WrittenRefsSection` carries `marks_on`, `marks`
-  and `spec_marks` (snapshot `FORMAT_VERSION` 216); a restore checks
+- **PCH snapshots.** `WrittenRefsSection` carries `marks_on`, `marks`,
+  `spec_marks` and `inst_decls` (snapshot `FORMAT_VERSION` 216); a restore checks
   that the columns match the rows. A consumer that records marks
   continues the prefix's marks; one made without marks gives the
   prefix's rows `NoContext` (`mark=none`); a consumer that does not
-  record marks drops them. Marks are outside the PCH identity (either
+  record marks drops them (and the dump's printer then skips the
+  prefix's instantiation-made declarations by context alone). Marks are
+  outside the PCH identity (either
   side may differ). The arena is restored as it was, so a restored
   mark means what it meant in the producer.
 - **Module images.** The image carries no marks (`IMAGE_VERSION`
@@ -7449,7 +7497,8 @@ these fields or lines print (`crates/kiln_driver/tests/written_ref_marks.rs`
   arena, which the importer does not have. Merged rows and their
   per-specialization rows get `Imported` (`mark=imported`).
 - **Memory.** `Ast::memory()` row `written_refs.marks` (count: main
-  rows; bytes of both columns, the index and its bits), only when on;
+  rows; bytes of both columns, the index and its bits, and the
+  instantiation runs), only when on;
   its bytes are not in the `written_refs` row. Sema's pending notes:
   row `sema.ref_mark_notes` (count: the most notes held at once).
 - **Cost.** Measured with a release build, `-fsyntax-only`, on
@@ -7459,32 +7508,40 @@ these fields or lines print (`crates/kiln_driver/tests/written_ref_marks.rs`
   - Off: the `-fkiln-memory-report` output is byte-identical to the
     compiler without this stage on both inputs; CPU time is within the
     host's noise (median of 31 interleaved runs: +2.1% and -1.9%).
-  - On: `written_refs.marks` is `997,524` B live for `229,285` rows on
-    `<bits/stdc++.h>` (4.35 B/row: 4 per row, the rest per-specialization
-    marks and 35 directives) and `724,588` B for `146,898` rows on
-    `Instructions.cpp` (4.93 B/row, 4 directives); the pending notes
-    peak at about 5,300 (`sema.ref_mark_notes`, 61 KB reserved).
+  - On: `written_refs.marks` is `1,004,892` B live for `229,285` rows
+    on `<bits/stdc++.h>` (4.38 B/row: 4 per row, the rest
+    per-specialization marks, 26 directives and the instantiation runs)
+    and `735,876` B for `146,898` rows on `Instructions.cpp` (5.01
+    B/row, 4 directives); the pending notes peak at about 5,300
+    (`sema.ref_mark_notes`, 90 KB reserved).
   - NoContext: `17,806` and `6,792` rows, all but 3 and 1 of them
     dependent rows with no definition-context lookup (dependent member
     access, dependent operators and qualified names). The rest, made by
     a lookup no note reaches: a destructor template-id after `->` on a
     dependent object (`~_Rb_tree_node<_Val>`, 2) and a
-    nested-name-specifier name after `template` (1).
+    nested-name-specifier name after `template` (1). Both are known
+    gaps, tracked by WP-3932.
 
 Tests: `crates/kiln_ast/src/written_refs_carry.rs`
 (`marks_encode_and_decode`, `marks_round_trip_and_are_validated`,
 `directive_index_prefix_and_block_bits`),
 `crates/kiln_driver/tests/written_ref_marks.rs` (the corpus with and
-without marks, `mark=imported`, a prefix without marks), and
+without marks, and with `KILN_WREF_RAW` no row whose `found-decl`
+exceeds its mark; `mark=imported`; a prefix without marks, and its
+PCH round trip's raw dump held to the same check), and
 `tests/conformance/written_refs/marks-*.cpp` (`marks-order`: a name
 before and after a later declaration, member bodies and a default
 member initializer at the outermost class end, a lambda capture;
 `marks-template`: a
 definition mark and per-specialization `adl-mark`s; `marks-udir`:
 block-scope and namespace-scope directives and the index;
-`marks-no-context`: labels and dependent rows; `marks-pch` and
-`marks-pch-include`: a PCH round trip against the same prefix as an
-`-include`).
+`marks-no-context`: labels and dependent rows; `marks-nns`: a
+nested-name-specifier name after a template-id, at namespace and block
+scope, in a tentatively parsed declaration and in a declarator's
+qualifier; `marks-inst`: the printer skipping instantiation-made
+declarations; `marks-pch` and `marks-pch-include`: a PCH round trip
+against the same prefix as an `-include`), and `header-macro-span.cpp`
+(the span fix, marks off).
 
 ## 19. The declaration-extent table (WP-2090)
 

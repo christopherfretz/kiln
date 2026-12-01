@@ -28,7 +28,7 @@ pub(crate) struct AdlFacts {
     /// The functions (first declarations) only this lookup found.
     pub only: Vec<DeclId>,
     /// The number of declarations when the lookup ran (its mark,
-    /// spec/ast.md §18.16.2).
+    /// spec/ast.md §18.16.1 case (b)).
     pub decls: usize,
 }
 

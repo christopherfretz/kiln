@@ -17,7 +17,7 @@
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
 //! | `search.pool`, `search.rows`, `search.spec_rows` (as `search_pool`, `search_rows`, `spec_search_rows`) | state: the operator name searches (§18.13.10, WP-3849) |
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
-//! | `marks.on`, `marks.rows`, `marks.spec_rows` (as `marks_on`, `marks`, `spec_marks`) | state: the lookup-time marks (§18.16, WP-3918); `marks_on` records whether the producer recorded them |
+//! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.16, WP-3918); `marks_on` records whether the producer recorded them |
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
 //! | `subst.not_completed` | the parse's own count, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
@@ -89,6 +89,8 @@ pub struct WrittenRefsSection {
     /// One stored argument-dependent lookup mark per per-specialization
     /// row, with `marks_on`.
     spec_marks: Vec<u32>,
+    /// The runs of declarations instantiations made, with `marks_on`.
+    inst_decls: Vec<(u32, u32)>,
 }
 
 /// The schema hash of the section's payload, which `Sema`'s snapshot root
@@ -122,7 +124,7 @@ fn groups_ok(s: &WrittenRefsSection) -> bool {
 
 impl WrittenRefs {
     fn section(&self) -> WrittenRefsSection {
-        let (marks_on, marks, spec_marks) = self.marks_section();
+        let (marks_on, marks, spec_marks, inst_decls) = self.marks_section();
         WrittenRefsSection {
             entries: self.entries.clone(),
             pending: sorted(&self.pending),
@@ -158,6 +160,7 @@ impl WrittenRefs {
             marks_on,
             marks,
             spec_marks,
+            inst_decls,
         }
     }
 
@@ -244,9 +247,14 @@ impl WrittenRefs {
     /// it qualifies), with recording `on`.
     fn from_section(mut s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
         let subst = Self::subst_from_section(&mut s)?;
-        let marks = (s.marks_on, std::mem::take(&mut s.marks), std::mem::take(&mut s.spec_marks));
+        let marks = (
+            s.marks_on,
+            std::mem::take(&mut s.marks),
+            std::mem::take(&mut s.spec_marks),
+            std::mem::take(&mut s.inst_decls),
+        );
         let mut t = WrittenRefs { subst, ..Self::from_section_main(s, on)? };
-        t.restore_marks(marks.0, marks.1, marks.2)?;
+        t.restore_marks(marks.0, marks.1, marks.2, marks.3)?;
         Ok(t)
     }
 

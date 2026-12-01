@@ -1,0 +1,16 @@
+17:9-17:10  nns  'X' -> X@11:27 in=a@17:5 mark=@17:5
+17:17-17:18  nns  'Y' -> X<int>::Y@12:10 q=17:9 in=a@17:5 mark=@17:5
+17:20-17:21  expr  'z' -> X<int>::Y::z@13:22 q=17:17 in=a@17:5 mark=@17:5
+22:3-22:4  nns  'X' -> X@11:27 in=v1@22:17 mark=@21:6
+22:12-22:13  nns  'Y' -> X<char>::Y@12:10 q=22:3 in=v1@22:17 mark=@21:6
+22:15-22:16  type  'V' -> X<char>::Y::V@14:11 q=22:12 in=v1@22:17 mark=@21:6
+23:3-23:4  type  'T' -> T@18:8 in=t@23:5 mark=@22:17
+23:7-23:8  nns  'X' -> X@11:27 in=t@23:5 mark=@23:5
+23:16-23:17  nns  'Y' -> X<long>::Y@12:10 q=23:7 in=t@23:5 mark=@23:5
+23:19-23:20  expr  'z' -> X<long>::Y::z@13:22 q=23:16 in=t@23:5 mark=@23:5
+24:9-24:11  expr  'v1' -> v1@22:17 in=f@21:6 mark=@23:5
+24:19-24:20  expr  't' -> t@23:5 in=f@21:6 mark=@23:5
+31:17-31:18  nns  'B' -> B@26:27 in=B<int>::In::q@31:29 mark=@28:16
+31:25-31:27  nns  'In' -> B<int>::In@27:10 q=31:17 in=B<int>::In::q@31:29 mark=@28:16
+31:29-31:30  redecl  'q' -> B<int>::In::q@28:16 q=31:25 in=B<int>::In::q@31:29 mark=@28:16
+marks: 15 rows, 0 no-context, 0 imported, 0 directives

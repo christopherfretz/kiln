@@ -1,0 +1,15 @@
+macro_span.h:2:42-2:48  spec-target  'Traits' -> Traits@macro_span.h:1:27 in=Traits@macro_span.h:2:42 exp=macro_span.h:3:1
+macro_span.h:5:47-5:48  expr  'r' -> r@macro_span.h:5:34 in=positive_in_header@macro_span.h:6:10 exp=macro_span.h:6:1
+macro_span.h:5:51-5:52  expr  'a' -> a@macro_span.h:5:24 in=positive_in_header@macro_span.h:6:10 exp=macro_span.h:6:1
+macro_span.h:5:56-5:57  expr  'r' -> r@macro_span.h:5:34 in=positive_in_header(int)::(lambda)::operator()@macro_span.h:5:45 exp=macro_span.h:6:1
+macro_span.h:5:60-5:61  expr  'a' -> a@macro_span.h:5:24 in=positive_in_header(int)::(lambda)::operator()@macro_span.h:5:45 exp=macro_span.h:6:1
+macro_span.h:5:68-5:69  operator  '(' -> positive_in_header(int)::(lambda)::operator()@macro_span.h:5:45 close=macro_span.h:5:69 in=positive_in_header@macro_span.h:6:10 exp=macro_span.h:6:1 how=member search=operator():member+conversions
+macro_span.h:5:79-5:80  expr  'r' -> r@macro_span.h:5:34 in=positive_in_header@macro_span.h:6:10 exp=macro_span.h:6:1
+macro_span.h:2:42-2:48  spec-target  'Traits' -> Traits@macro_span.h:1:27 in=Traits@macro_span.h:2:42 exp=10:1
+macro_span.h:5:47-5:48  expr  'r' -> r@macro_span.h:5:34 in=positive_in_main@11:10 exp=11:1
+macro_span.h:5:51-5:52  expr  'a' -> a@macro_span.h:5:24 in=positive_in_main@11:10 exp=11:1
+macro_span.h:5:56-5:57  expr  'r' -> r@macro_span.h:5:34 in=positive_in_main(int)::(lambda)::operator()@macro_span.h:5:45 exp=11:1
+macro_span.h:5:60-5:61  expr  'a' -> a@macro_span.h:5:24 in=positive_in_main(int)::(lambda)::operator()@macro_span.h:5:45 exp=11:1
+macro_span.h:5:68-5:69  operator  '(' -> positive_in_main(int)::(lambda)::operator()@macro_span.h:5:45 close=macro_span.h:5:69 in=positive_in_main@11:10 exp=11:1 how=member search=operator():member+conversions
+macro_span.h:5:79-5:80  expr  'r' -> r@macro_span.h:5:34 in=positive_in_main@11:10 exp=11:1
+token-less  macro_span.h:2:69  builtin-conversion -> (builtin) how=builtin

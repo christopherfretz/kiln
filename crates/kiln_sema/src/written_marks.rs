@@ -34,6 +34,24 @@ use kiln_source::fx::FxHashMap;
 
 use crate::Sema;
 
+/// How sure a window note is to be its token's own lookup: a note
+/// replaces one of a lower tier, never one of a higher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Tier {
+    /// Made while the parser was at the token, or by its lookahead for a
+    /// name ahead: possibly a lookup of the tokens before it (a
+    /// qualifier's), or one the parse repeats once it knows more (in a
+    /// specialization the lookahead could not instantiate). Replaced by
+    /// a later note of the same tier.
+    At,
+    /// Made with the token two back: a nested-name-specifier's name,
+    /// looked up once its `::` is consumed.
+    Before,
+    /// Made right after the parser consumed the token. Replaced by a
+    /// later note of the same tier.
+    Consumed,
+}
+
 /// Sema's side of the marks: the tokens the parser is at, and the notes
 /// not yet taken by an entry.
 #[derive(Debug, Default)]
@@ -50,8 +68,9 @@ pub(crate) struct LookupMarks {
     prev: Loc,
     /// The end of the token the parser is at.
     cur: Loc,
-    /// The notes by token end, until an entry takes one.
-    pending: RefCell<FxHashMap<Loc, u32>>,
+    /// The notes by token end, with their [`Tier`], until an entry takes
+    /// one.
+    pending: RefCell<FxHashMap<Loc, (u32, Tier)>>,
     /// A site's own notes ([`Sema::note_lookup_mark_at`]) by token
     /// start, until an entry takes one.
     own: RefCell<FxHashMap<Loc, u32>>,
@@ -62,6 +81,10 @@ pub(crate) struct LookupMarks {
     pub(crate) peak: Cell<usize>,
     /// Nonzero while the table's own walks re-run a lookup.
     suspended: Cell<u32>,
+    /// The operator token and declaration count of the last operator
+    /// argument-dependent lookup (`Sema::oper_set`): an instantiation's
+    /// per-specialization rows take it (spec/ast.md §18.16.1 case (b)).
+    oper_adl: Cell<(Loc, usize)>,
 }
 
 impl LookupMarks {
@@ -123,25 +146,46 @@ impl Sema<'_, '_> {
         }
         let w = self.lookup_mark_now();
         let mut p = self.lmarks.pending.borrow_mut();
+        let mut put = |k: Loc, t: Tier, replace_same: bool| {
+            if !k.is_valid() {
+                return;
+            }
+            let e = p.entry(k).or_insert((w, t));
+            if t > e.1 || (t == e.1 && replace_same) {
+                *e = (w, t);
+            }
+        };
         let ahead = self.lmarks.ahead.get();
         if ahead.is_valid() {
-            p.insert(ahead, w);
-            return;
+            put(ahead, Tier::At, true);
+        } else {
+            put(self.lmarks.cur, Tier::At, true);
+            put(self.lmarks.prev, Tier::Consumed, true);
+            // A nested-name-specifier's name is looked up once its `::`
+            // is consumed: the token before, when no lookup ran right
+            // after it was consumed.
+            put(self.lmarks.prev2, Tier::Before, false);
         }
-        for k in [self.lmarks.prev, self.lmarks.cur] {
-            if k.is_valid() {
-                p.insert(k, w);
-            }
-        }
-        // A nested-name-specifier's name is looked up once its `::` is
-        // consumed: the token before, when no lookup ran there.
-        if self.lmarks.prev2.is_valid() {
-            p.entry(self.lmarks.prev2).or_insert(w);
-        }
+        drop(put);
         let n = p.len() + self.lmarks.own.borrow().len();
         if n > self.lmarks.peak.get() {
             self.lmarks.peak.set(n);
         }
+    }
+
+    /// Notes that an operator's argument-dependent lookup at `loc` ran
+    /// now ([`Self::inst_oper_mark`]).
+    pub(crate) fn note_oper_adl(&self, loc: Loc) {
+        if self.lmarks.on {
+            self.lmarks.oper_adl.set((loc, self.ast.decls.len()));
+        }
+    }
+
+    /// The declaration count when the last operator argument-dependent
+    /// lookup ran, if it ran at `loc` ([`Self::note_oper_adl`]).
+    pub(crate) fn inst_oper_mark(&self, loc: Loc) -> Option<usize> {
+        let (at, n) = self.lmarks.oper_adl.get();
+        (loc.is_valid() && at == loc).then_some(n)
     }
 
     /// The stored mark of a lookup running now: the number of
@@ -204,7 +248,7 @@ impl Sema<'_, '_> {
             let _ = self.lmarks.pending.borrow_mut().remove(&key);
             return w;
         }
-        self.lmarks.pending.borrow_mut().remove(&key).unwrap_or(MARK_NO_CONTEXT)
+        self.lmarks.pending.borrow_mut().remove(&key).map_or(MARK_NO_CONTEXT, |(w, _)| w)
     }
 
     /// A site's own note for the entry whose token starts at `at`
@@ -227,7 +271,7 @@ impl Sema<'_, '_> {
 
     /// Per-specialization row `id`'s argument-dependent lookup ran with
     /// `decls` declarations (its instantiation mark, spec/ast.md
-    /// §18.16.2); a row deduplicated against an earlier one keeps the
+    /// §18.16.1 case (b)); a row deduplicated against an earlier one keeps the
     /// earlier mark.
     pub(crate) fn set_written_adl_mark(
         &mut self,
@@ -272,10 +316,11 @@ impl Sema<'_, '_> {
         if !self.lmarks.on {
             return None;
         }
-        let e = (size_of::<Loc>() + size_of::<u32>()) as u64;
+        let pe = size_of::<(Loc, (u32, Tier))>() as u64;
+        let oe = size_of::<(Loc, u32)>() as u64;
         let (p, o) = (self.lmarks.pending.borrow(), self.lmarks.own.borrow());
-        let live = (p.len() + o.len()) as u64 * e;
-        let reserved = (p.capacity() + o.capacity()) as u64 * e;
+        let live = p.len() as u64 * pe + o.len() as u64 * oe;
+        let reserved = p.capacity() as u64 * pe + o.capacity() as u64 * oe;
         Some(kiln_ast::mem::MemRow::new(
             "sema.ref_mark_notes",
             self.lmarks.peak.get() as u64,

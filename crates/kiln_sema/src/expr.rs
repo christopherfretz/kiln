@@ -2267,7 +2267,7 @@ impl Sema<'_, '_> {
                     && self.ast.decls.get(d).flags().contains(DeclFlags::INVALID)
             })
             && let Some(sym) = name.as_ident()
-            && let Some(b) = self.lazily_create_builtin(sym, loc)
+            && let Some(b) = self.lookup_builtin(sym, loc)
         {
             return self.build_decl_ref(b, loc);
         }
@@ -2276,7 +2276,7 @@ impl Sema<'_, '_> {
             // so `::__builtin_memmove` names it too (clang).
             if qualifier.is_none_or(|q| q == self.ast.tu)
                 && let Some(sym) = name.as_ident()
-                && let Some(b) = self.lazily_create_builtin(sym, loc)
+                && let Some(b) = self.lookup_builtin(sym, loc)
             {
                 let e = self.build_decl_ref(b, loc);
                 self.set_qualified_begin(e, begin, loc);
@@ -2390,7 +2390,7 @@ impl Sema<'_, '_> {
                         == Some(self.ast.tu)
             })
             && let Some(sym) = name.as_ident()
-            && let Some(b) = self.lazily_create_builtin(sym, loc)
+            && let Some(b) = self.lookup_builtin(sym, loc)
         {
             found.decls.push(b);
             if !found.found.is_empty() {

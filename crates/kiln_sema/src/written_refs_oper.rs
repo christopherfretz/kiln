@@ -31,8 +31,8 @@ use kiln_ast::written_refs::{
     AdlSet, AdlSetId, FOUND_ADL, FoundDecl, FoundSetId, OperSearch, PatternNode, REF_BUILTIN,
     REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, RefLookup, RefQualifier, RefRole,
     SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
-    SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED, SPEC_BUILTIN, WrittenRefId, search_names,
-    search_reversible,
+    SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED, SPEC_BUILTIN, SpecRefId, WrittenRefId,
+    search_names, search_reversible,
 };
 use kiln_ast::{DeclId, ExprId};
 use kiln_source::{Loc, Span};
@@ -48,21 +48,21 @@ enum OperSel {
     /// A function (`found` when it differs), with the row's flags
     /// (`REWRITTEN`, `REVERSED`), the `how` its lookup says, its
     /// lookup-context (naming) class for `Member`/`Qualified` class lookups,
-    /// its associated set when ADL ran, and the operator name searches
-    /// (WP-3849).
+    /// its associated set and argument-dependent lookup mark when ADL ran
+    /// (spec/ast.md §18.16.1), and the operator name searches (WP-3849).
     Fn(
         (DeclId, Option<DeclId>),
         u8,
         Option<RefLookup>,
         Option<DeclId>,
-        Option<AdlSet>,
+        Option<(AdlSet, usize)>,
         Option<OperSearch>,
     ),
     /// A built-in candidate or no operator function at all, with its
     /// associated set when operator overload resolution ran ADL on a class
     /// or enumeration operand (WP-3701) and the operator name searches when
     /// overload resolution ran (WP-3849).
-    Builtin(Option<AdlSet>, Option<OperSearch>),
+    Builtin(Option<(AdlSet, usize)>, Option<OperSearch>),
     /// Overload resolution failed (diagnosed).
     Unresolved,
     /// Still dependent (a generic lambda's body rebuilt by the enclosing
@@ -339,7 +339,7 @@ impl Sema<'_, '_> {
                 ) {
                     self.ast.written_refs.set_how(id, RefLookup::Builtin);
                     if let Some((adl, search)) = self.written_coawait_builtin_adl(x) {
-                        self.ast.written_refs.set_adl(id, adl);
+                        self.ast.written_refs.set_adl(id, adl.0);
                         self.ast.written_refs.set_search(id, search);
                     }
                 }
@@ -369,7 +369,7 @@ impl Sema<'_, '_> {
     /// WP-3790): computed on the awaitable (after `await_transform` when
     /// the promise had one — `parts.common` before temporary
     /// materialization).
-    fn written_coawait_builtin_adl(&mut self, x: ExprId) -> Option<(AdlSet, OperSearch)> {
+    fn written_coawait_builtin_adl(&mut self, x: ExprId) -> Option<((AdlSet, usize), OperSearch)> {
         if self.is_c() {
             return None;
         }
@@ -380,8 +380,9 @@ impl Sema<'_, '_> {
         }
         let loc = self.ast.exprs.get(x).loc();
         let (search, facts) = self.written_oper_search(OO::Coawait, &[a], loc, None, None);
-        let set = facts?.assoc;
-        Some((AdlSet::new(&set.namespaces, &set.classes, &set.enums), search))
+        let f = facts?;
+        let set = f.assoc;
+        Some(((AdlSet::new(&set.namespaces, &set.classes, &set.enums), f.decls), search))
     }
 
     /// The allocation or deallocation function of the new- or
@@ -713,6 +714,24 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// A per-specialization operator row `sid` just pushed: its
+    /// argument-dependent lookup mark (spec/ast.md §18.16.1 case (b)) and
+    /// operator name searches.
+    fn finish_written_oper_row(
+        &mut self,
+        sid: Option<SpecRefId>,
+        adl: Option<&(AdlSet, usize)>,
+        search: Option<&OperSearch>,
+    ) {
+        let Some(sid) = sid else { return };
+        if let Some(&(_, decls)) = adl {
+            self.set_written_adl_mark(sid, decls);
+        }
+        if let Some(s) = search {
+            self.ast.written_refs.set_spec_search(sid, *s);
+        }
+    }
+
     /// The rows of entry `w` (token `slot` of `pattern`'s node) for
     /// `picks` under `keys`; a still-dependent `rebuilt` becomes a further
     /// pattern node of the entry (§18.9.4), and a failure inside a SFINAE
@@ -740,11 +759,9 @@ impl Sema<'_, '_> {
                         *flags,
                         *how,
                         *naming,
-                        adl.clone(),
+                        adl.as_ref().map(|a| a.0.clone()),
                     );
-                    if let (Some(sid), Some(s)) = (p.spec, search) {
-                        self.ast.written_refs.set_spec_search(sid, *s);
-                    }
+                    self.finish_written_oper_row(p.spec, adl.as_ref(), search.as_ref());
                 }
                 OperSel::Builtin(adl, search) => {
                     let p = self.push_written_spec_with(
@@ -755,11 +772,9 @@ impl Sema<'_, '_> {
                         SPEC_BUILTIN,
                         None,
                         None,
-                        adl.clone(),
+                        adl.as_ref().map(|a| a.0.clone()),
                     );
-                    if let (Some(sid), Some(s)) = (p.spec, search) {
-                        self.ast.written_refs.set_spec_search(sid, *s);
-                    }
+                    self.finish_written_oper_row(p.spec, adl.as_ref(), search.as_ref());
                 }
                 OperSel::Unresolved if self.inst.stack.is_sfinae() => {
                     if let Some(k) = keys.key {
@@ -912,7 +927,7 @@ impl Sema<'_, '_> {
         w: WrittenRefId,
         x: ExprId,
         operands: Option<&[ExprId]>,
-    ) -> (Option<AdlSet>, Option<OperSearch>) {
+    ) -> (Option<(AdlSet, usize)>, Option<OperSearch>) {
         if self.is_c() {
             return (None, None);
         }
@@ -975,11 +990,14 @@ impl Sema<'_, '_> {
             }
             None => (None, None),
         };
-        let a = match facts {
-            Some(f) => f.assoc,
-            None => self.adl_associated_set(&ops, n.loc()),
+        let (a, decls) = match facts {
+            Some(f) => (f.assoc, f.decls),
+            None => {
+                let decls = self.inst_oper_mark(n.loc()).unwrap_or(self.ast.decls.len());
+                (self.adl_associated_set(&ops, n.loc()), decls)
+            }
         };
-        (Some(AdlSet::new(&a.namespaces, &a.classes, &a.enums)), search)
+        (Some((AdlSet::new(&a.namespaces, &a.classes, &a.enums), decls)), search)
     }
 
     /// The selection of the resolved operator call `c`, with `flags`,
@@ -1016,7 +1034,7 @@ impl Sema<'_, '_> {
             let (search, facts) = self.written_oper_search(op, &args, n.loc(), None, Some(w));
             let adl_set = facts.map(|f| {
                 let a = &f.assoc;
-                AdlSet::new(&a.namespaces, &a.classes, &a.enums)
+                (AdlSet::new(&a.namespaces, &a.classes, &a.enums), f.decls)
             });
             return OperSel::Fn(t, flags, Some(RefLookup::Member), naming, adl_set, Some(search));
         }
@@ -1052,7 +1070,7 @@ impl Sema<'_, '_> {
             if !is_adl || refined == Some(RefLookup::Adl) {
                 how = refined.or(how);
             }
-            adl_set = Some(set);
+            adl_set = Some((set, facts.decls));
         }
         OperSel::Fn(t, flags, how, None, adl_set, Some(search))
     }
@@ -1612,6 +1630,9 @@ impl Sema<'_, '_> {
         sel: Option<(OO, Vec<(DeclId, DeclId)>)>,
         def: Option<WrittenRefId>,
     ) -> (OperSearch, Option<AdlFacts>) {
+        // The instantiation's operator lookup ran before this explaining
+        // search (spec/ast.md §18.16.1 case (b)).
+        let decls = self.inst_oper_mark(loc).unwrap_or(self.ast.decls.len());
         let binary = ops.len() == 2;
         let rewrites = binary && self.std >= kiln_lex::Std::Cxx20;
         let names = search_names(op, rewrites);
@@ -1689,7 +1710,7 @@ impl Sema<'_, '_> {
         if rewrites {
             (search.ne_scopes, search.ne_found) = self.written_ne_searches(op, ops, def, &adl_eq);
         }
-        (search, Some(AdlFacts { assoc, also, only, decls: self.ast.decls.len() }))
+        (search, Some(AdlFacts { assoc, also, only, decls }))
     }
 
     /// [over.match.oper]/4 (P2468): the searches for `operator!=` that

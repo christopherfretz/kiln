@@ -3184,6 +3184,7 @@ impl WrittenRefs {
             // The lookup-time mark (§18.16.4).
             if let Some(m) = &marks {
                 m.write("mark", self.marks.rows[i], ast, &pos, &mut out);
+                m.write_found(r.found.or(r.entity), &mut out);
             }
             // The found set (§18.12): its size and flags, then one line
             // per element.

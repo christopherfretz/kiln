@@ -1,9 +1,10 @@
 // The block-directive bit of lookup-time marks and the unit's
-// using-directive index (spec/ast.md §18.16.3, §18.16.4, WP-3918): an entry
-// looked up while a block-scope using-directive is visible
+// using-directive index (spec/ast.md §18.16.2 to §18.16.4, WP-3918): an
+// entry looked up while a block-scope using-directive is visible
 // ([namespace.udir]/2) prints `block-udir`; one under a namespace-scope
-// directive does not. The index lists every using-directive in
-// declaration order with the scope it is in.
+// directive does not. The index lists every using-directive written in
+// the source in declaration order with the scope it is in; the copy an
+// instantiation makes (in `t<int>`'s body) is not listed.
 //@ written-refs: marks-udir.refs
 //@ args: -fkiln-written-ref-marks
 namespace m { int v; int w; }
@@ -18,3 +19,8 @@ int g() {
   }
 }
 int h() { return u; }
+template <class T> T t() {
+  using namespace m;
+  return v;
+}
+int y = t<int>();

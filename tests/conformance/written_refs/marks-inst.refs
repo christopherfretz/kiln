@@ -1,0 +1,22 @@
+12:21-12:26  type  'Outer' -> Outer@10:27 in=(anonymous)@12:26 how=injected mark=@11:29
+14:47-14:48  type  'T' -> T@14:17 in=Addable@14:28 mark=@14:38
+14:52-14:53  type  'T' -> T@14:17 in=Addable@14:28 mark=@14:49
+14:59-14:60  expr  'a' -> a@14:49 in=Addable@14:28 mark=@14:54
+14:63-14:64  expr  'b' -> b@14:54 in=Addable@14:28 mark=@14:54
+14:61-14:62  operator  '+' -> (dependent) in=Addable@14:28 search=operator+:unqualified+per-instantiation(member,adl) mark=@14:54 def=0+adl
+14:61-14:62  operator  '+' -> (builtin) spec=Addable@14:28 how=builtin
+15:37-15:38  type  'T' -> T@15:17 in=twice@15:44 mark=@15:17
+15:29-15:36  concept  'Addable' -> Addable@14:28 in=twice@15:44 mark=@15:17
+15:50-15:51  type  'T' -> T@15:17 in=t@15:52 mark=@15:17
+15:64-15:65  expr  't' -> t@15:52 in=twice@15:44 mark=@15:44
+15:68-15:69  expr  't' -> t@15:52 in=twice@15:44 mark=@15:44
+15:66-15:67  operator  '+' -> (dependent) in=twice@15:44 search=operator+:unqualified+per-instantiation(member,adl) mark=@15:44 def=0+adl
+15:66-15:67  operator  '+' -> (builtin) spec=twice<int>@15:44 how=builtin
+16:37-16:38  type  'T' -> T@16:17 in=(anonymous)@16:38 mark=@16:27
+18:3-18:8  template  'Outer' -> Outer@10:27 in=o@18:14 mark=@17:6
+19:9-19:10  expr  'o' -> o@18:14 in=run@17:6 mark=@18:14
+20:11-20:16  expr  'twice' -> twice<int>@15:44 found=twice@15:44 in=r@20:7 adl-ns= mark=@20:7
+21:9-21:10  expr  'r' -> r@20:7 in=run@17:6 mark=@20:7
+22:3-22:6  template  'Box' -> Box@16:27 in=b@22:7 mark=@20:7
+23:9-23:10  expr  'b' -> b@22:7 in=run@17:6 mark=@22:7
+marks: 19 rows, 0 no-context, 0 imported, 0 directives
