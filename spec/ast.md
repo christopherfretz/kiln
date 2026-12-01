@@ -3210,7 +3210,8 @@ other test changes. The lane over `tests/conformance` found one other
 fault, fixed with it: `Sema::token_end` measured an identifier of
 non-ASCII characters (a designator `ことば`) as one byte, splitting a
 UTF-8 character; a byte of a UTF-8 sequence and `$` now continue an
-identifier (`written_refs/utf8-names.cpp`).
+identifier (`written_refs/utf8-names.cpp`). The libc++ M3 gate (642 tests)
+is clean under it.
 
 ### 18.3 `enclosing`
 
