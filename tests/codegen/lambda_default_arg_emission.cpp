@@ -8,11 +8,12 @@ static int sfd(int x = g([] { return 2; })) { return x; }
 struct DA {
   static int member(int x = g([] { return 3; })) { return x; }
   static int out_of_line(int x = g([] { return 4; }));
-  template<class T> static int templ(int x = g([] { return 5; }));
+  template<class T>
+  static int templ(int x = g([] { return 5; }), int y = g([] { return 7; }));
 };
-int before() { return DA::templ<char>(); }
+int before() { return DA::templ<char>(0); }
 inline int DA::out_of_line(int x) { return x; }
-template<class T> int DA::templ(int x) { return x; }
+template<class T> int DA::templ(int x, int y) { return x + y; }
 template<class T> int f(int x = g([] { return 6; })) { return x; }
 template<> int f<short>(int x) { return x + 2; }
 

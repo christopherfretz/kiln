@@ -1334,18 +1334,12 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Result<ExprId, ()> {
         let c = self.ast.first(c);
-        // A visible concept whose constraint is still being parsed
-        // cannot name itself ([temp.concept]).
-        if self.ast.template_info(c).is_some_and(|i| i.constraint.is_none()) {
-            let d = self
-                .diag(DiagId::sema_concept_self_reference, loc)
-                .with_note(self.diag(DiagId::note_declared_at, self.decl_loc(c)));
-            self.emit(d);
-            return Ok(self.act_on_error_expr(&[], loc));
-        }
+        let in_definition = self.ast.template_info(c).is_some_and(|i| i.constraint.is_none());
         // [basic.link]/14: a concept-name names its concept (a TU-local
         // one in a module interface, WP-1845).
-        self.module_note_use(c, loc);
+        if !in_definition {
+            self.module_note_use(c, loc);
+        }
         let args: Vec<TemplateArg> = self.ast.types.args(written).to_vec();
         // Dependent, not merely instantiation-dependent, arguments defer
         // the check (clang `anyDependentTemplateArguments`): `C<TC<N>>`
@@ -1353,13 +1347,27 @@ impl Sema<'_, '_> {
         // the definition (spec/sema-templates.md §5.3).
         let dep = self.ast.types.arg_list_flags(written).intersects(TypeFlags::DEPENDENT)
             || args.iter().any(|&a| self.is_pack_expansion_arg(a));
-        if dep {
+        let converted = if dep {
             // Checked against the parameters even so (clang
             // `CheckTemplateArgumentList`; spec/sema-templates.md §3.2).
             self.check_dependent_template_args_at(c, &args, arg_locs, loc)?;
-            return Ok(self.builder().concept_spec_expr(c, written, QualType::BOOL, loc));
+            None
+        } else {
+            Some(self.check_template_args(c, &args, arg_locs, loc)?)
+        };
+        // A concept cannot name itself while its constraint is being
+        // parsed. Clang checks the template arguments before this.
+        if in_definition {
+            let d = self
+                .diag(DiagId::sema_concept_self_reference, loc)
+                .with_note(self.diag(DiagId::note_declared_at, self.decl_loc(c)));
+            self.emit(d);
+            self.discard_resolved_nttp_exprs(&args);
+            return Ok(self.act_on_error_expr(&[], loc));
         }
-        let conv = self.check_template_args(c, &args, arg_locs, loc)?;
+        let Some(conv) = converted else {
+            return Ok(self.builder().concept_spec_expr(c, written, QualType::BOOL, loc));
+        };
         // A concept whose definition was diagnosed (a non-`bool` atom) is
         // invalid: naming it is an error expression, already diagnosed
         // (clang's invalid `ConceptDecl`).
