@@ -4321,6 +4321,14 @@ instantiation unless stated.
   `tests/conformance/dcl.attr/attribute-after-definition*.{cpp,c}`; the
   order: `crates/kiln_driver/tests/driver.rs`
   `precede_definition_warning_before_redeclaration_errors`.
+  `internal_linkage` added by a redeclaration (`internal_linkage.rs`)
+  follows clang's order: `MergeVarDecl` merges the attributes first, so
+  on a variable after its definition it is that warning; a function's
+  is checked before `MergeFunctionDecl` merges anything, so it is
+  "'internal_linkage' attribute does not appear on the first
+  declaration" at the redeclaration's name, noting the previous
+  declaration, even after the definition (WP-3943;
+  `ext.gnu.internal_linkage/internal-linkage-after-function-definition.cpp`).
 - **Attribute namespaces** ([dcl.attr.grammar]/6, WP-373; clang
   `normalizeAttrScopeName`): the reserved spellings `__gnu__` and
   `_Clang` name the `gnu` and `clang` namespaces (`norm_attr_scope` in
@@ -5820,9 +5828,24 @@ specification as written (`TypeNames` prints ` noexcept`,
   newest *valid* corresponding declaration; when only invalid ones
   correspond, the new declaration is invalid without a diagnostic and
   without being compared. A name whose lookup finds only invalid
-  functions resolves a call against the last one found (so an
-  inviable call is still `no matching function`); a reference to an
-  invalid function is an erroneous expression without a diagnostic.
+  functions is an erroneous expression without a diagnostic (clang's
+  `CheckDeclInExpr`, WP-3943): a call of it in an operand, an
+  initializer or a `return`, a qualified one, and a name not called
+  report nothing more. The exception is an unqualified callee the
+  parser classified first, where clang's `ClassifyName` forms the
+  overload set without that check: the name starts a statement or a
+  condition, starts a parenthesized expression or a template argument,
+  or follows a comma operator (the declaration scan,
+  `Scan::decl_specifier`, or `isNotExpressionStart` after a comma, notes
+  it: `Parser::note_classified`, the latest eight token locations). The
+  call is then resolved against the last invalid function found (so an
+  inviable call is still `no matching function`). A redeclaration of a
+  friend with a default argument ("must be the only declaration",
+  [dcl.fct.default]/4) is invalid and redeclares nothing, as clang's
+  `MergeCXXFunctionDecl` failure. Tests:
+  `expr.prim.id/invalid-function-reference-recovery.cpp`,
+  `dcl.fct.default/friend-default-arg-redeclared-recovery.cpp`,
+  `dcl.fct.default/friend-default-arg-extern-c-run.cpp`.
   A function template whose function is invalid (a parameter type that
   names no type) is invalid too (`finish_template_pattern`); an id-expression
   whose lookup finds it beside other declarations ignores it

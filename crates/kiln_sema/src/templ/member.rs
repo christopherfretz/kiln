@@ -306,6 +306,7 @@ impl Substituter<'_, '_, '_> {
             invented: false,
             uses: None,
             refs: (0, 0),
+            c_linkage: false,
         });
         let mut s = Scope::new(ScopeKind::TemplateParams, None);
         for &p in &params {
@@ -343,6 +344,7 @@ impl Substituter<'_, '_, '_> {
             invented: false,
             uses: None,
             refs: (0, 0),
+            c_linkage: false,
         });
         let mut s = Scope::new(ScopeKind::TemplateParams, None);
         for &p in &params {

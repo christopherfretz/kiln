@@ -65,6 +65,7 @@ impl Sema<'_, '_> {
     /// explicit specialization ([temp.expl.spec]/1). Paired with
     /// [`Sema::act_explicit_spec_end`].
     pub fn act_explicit_spec_start(&mut self, loc: Loc) {
+        self.check_explicit_spec_c_linkage(loc);
         self.templ.explicit_spec = Some(loc);
         self.templ.explicit_depth = self.inst.stack.len();
     }
@@ -269,6 +270,7 @@ impl Sema<'_, '_> {
             let _ = self.check_extra_spec_headers(qualifier, 0);
             TagForm::ExplicitSpec
         } else if self.take_template_head(qualifier).is_some() {
+            let _ = self.check_template_c_linkage(Loc::INVALID);
             TagForm::Partial
         } else if self.templ.head_mismatch {
             return Err(());
