@@ -1393,6 +1393,11 @@ impl Ast {
     /// intermediate `NamespaceAlias` followed by the final `Namespace`
     /// as its first declaration (matching [`Ast::resolve_alias`]).
     ///
+    /// For a dependent namespace alias (`namespace X = [:r:];` in a
+    /// template), whose target is stored as a `TypeAlias` carrying the
+    /// splice (`kiln_sema/src/splice.rs`), `alias_chain` yields that
+    /// `TypeAlias` as its last element rather than a `Namespace`.
+    ///
     /// For `namespace A {} namespace B = A; namespace C = B; namespace D = C;`,
     /// `alias_chain(D)` yields `[C, B, A]`. Empty when `d` is not a
     /// `NamespaceAlias` (or has no target). Bounded to at most

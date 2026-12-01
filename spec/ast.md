@@ -392,7 +392,11 @@ read with `Ast::using_target`/`Ast::using_qualifier`):
 - `Ast::alias_chain(d)` (WP-3937) iterates the targets of a
   `NamespaceAlias` in hop order — each intermediate `NamespaceAlias`
   followed by the final `Namespace` as its first declaration (matching
-  `Ast::resolve_alias(d)`). For
+  `Ast::resolve_alias(d)`). For a dependent namespace alias
+  (`namespace X = [:r:];` in a template), whose target is stored as a
+  `TypeAlias` carrying the splice (`kiln_sema/src/splice.rs`),
+  `alias_chain` yields that `TypeAlias` as its last element rather than
+  a `Namespace`. For
   `namespace A {} namespace B = A; namespace C = B; namespace D = C;`,
   `alias_chain(D)` yields `[C, B, A]`. Empty when `d` is not a
   `NamespaceAlias`; bounded to `10_000` hops (`Ast::MAX_ALIAS_HOPS`) so

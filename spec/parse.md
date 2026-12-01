@@ -1255,7 +1255,8 @@ the first lex in a skipped group and at a split `>>`).
     accepting it in unambiguous type-id positions, producing an
     inconsistent split (`expected expression` in template arguments,
     `sizeof`, casts, and `variable has incomplete type 'void'` for
-    `void p(__typeof_unqual__(const int))`). Functional casts
+    `void p(__typeof_unqual__(const int))`), while GCC 16.1 does not
+    recognise `__typeof_unqual__` in C++ at all. Functional casts
     (`__typeof_unqual__(const int)(1)`) remain excluded
     (`is_simple_type_kw` in `expr.rs`), matching clang. Pinned by
     `tests/conformance/ext.gnu.typeof/unqual-type-id.cpp`.
