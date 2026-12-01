@@ -2029,6 +2029,15 @@ impl Parser<'_, '_> {
         }
         if self.at(Punct::Less) && (template_kw || is_template_class(class)) {
             if let NameClass::TypeTemplate(d) = class {
+                // Class templates of two namespaces (`W::S<int>` with an
+                // `S` in `W` and in an inline namespace of `W`):
+                // ambiguous, recovering with the first (WP-3856).
+                if matches!(
+                    self.s.ast.decls.get(q.ctx).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ) {
+                    self.s.diagnose_ambiguous_name(name, Some(q.ctx), name_loc);
+                }
                 self.s.check_type_name_access(name, Some(q.ctx), d, name_loc);
                 self.ctor_template_name(q, name, kw, template_kw, name_loc);
             }

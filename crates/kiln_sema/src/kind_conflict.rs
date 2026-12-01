@@ -5,6 +5,14 @@
 //! declaration of its scope, "definition of type 'X' conflicts with
 //! typedef of the same name", and "template 'X' cannot be referenced
 //! with the 'struct' specifier" (spec/sema-templates.md §3.13).
+//!
+//! WP-3856 adds the name-kind conflicts of one namespace scope that the
+//! per-form checks missed ([`NewForm`], spec/sema.md §4.6): function and
+//! variable templates and concepts against the other kinds, every form
+//! against a block-scope `extern` or function declaration whose target
+//! scope is the namespace ([dcl.meaning.general]/3), and namespaces,
+//! class and variable templates and concepts against the using-shadows of
+//! the scope ([namespace.udecl]/11).
 
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclKind, FriendKind};
@@ -16,7 +24,7 @@ use kiln_source::symbol::Symbol;
 
 use crate::Sema;
 use crate::decl::sym_str;
-use crate::lookup::LookupKind;
+use crate::lookup::{LookupKind, is_tag_kind};
 
 /// What a new declaration whose name may conflict is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,7 +39,247 @@ pub(crate) enum NewKind {
     Function,
 }
 
+/// A new namespace-scope (or block-scope `extern`) declaration checked by
+/// [`Sema::form_kind_conflict`] (WP-3856).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum NewForm {
+    /// A namespace definition or namespace alias.
+    Namespace,
+    /// A typedef-name or alias declaration (an alias template too).
+    Typedef,
+    /// A primary class template.
+    ClassTemplate,
+    /// A primary function template.
+    FunctionTemplate,
+    /// A primary variable template.
+    VarTemplate,
+    /// A concept definition.
+    Concept,
+    /// An enumerator of an unscoped enumeration.
+    Enumerator,
+    /// A block-scope `extern` variable declaration.
+    BlockVar,
+    /// A block-scope function declaration.
+    BlockFunction,
+}
+
+/// What a new declaration conflicts with ([`Sema::form_kind_conflict`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum KindHit {
+    /// A declaration of the scope, or a block-scope `extern` or function
+    /// declaration whose target scope it is.
+    Decl(DeclId),
+    /// A using-shadow of the scope.
+    Shadow(DeclId),
+}
+
 impl Sema<'_, '_> {
+    /// The block-scope `extern` variable and function declarations named
+    /// `name` whose target scope is namespace `ns` ([dcl.meaning.general]/3;
+    /// [`Sema::local_externs`]), in declaration order.
+    pub(crate) fn local_externs_named(
+        &self,
+        ns: DeclId,
+        name: Symbol,
+    ) -> impl Iterator<Item = DeclId> + '_ {
+        let ns = self.ast.first(ns);
+        self.local_externs.iter().filter(move |&&(n, s, _)| n == ns && s == name).map(|x| x.2)
+    }
+
+    /// The namespace whose scope is the current scope, if it is a
+    /// namespace scope (not a block, class or enumeration).
+    pub(crate) fn current_namespace_scope(&self) -> Option<DeclId> {
+        if self.in_local_scope() {
+            return None;
+        }
+        let c = self.ast.redecl_context(self.ctx);
+        matches!(self.kind_of(c), DeclKind::Namespace | DeclKind::TranslationUnit).then_some(c)
+    }
+
+    /// The declaration a new declaration `new` of `name` conflicts with
+    /// that the form's own redeclaration checks do not see
+    /// ([basic.scope.scope]/4 and /6, [namespace.udecl]/11, [basic.link]/11;
+    /// clang's redeclaration lookup with `IDNS_LocalExtern`, WP-3856):
+    /// - a function template, variable template or concept against an
+    ///   ordinary declaration of the scope of another kind (a variable
+    ///   template conflicts with a class too: it declares no variable
+    ///   [basic.scope.scope]/4.2 exempts);
+    /// - a namespace, class template, variable template or concept against
+    ///   a using-shadow of the scope whose target is of another kind;
+    /// - any of the forms against a block-scope `extern` or function
+    ///   declaration of the scope's namespace that no declaration of the
+    ///   scope redeclares (a function template overloads a function);
+    /// - a block-scope `extern` or function declaration against a
+    ///   namespace, enumerator, class, variable, alias or function
+    ///   template or concept of the innermost enclosing namespace.
+    pub(crate) fn form_kind_conflict(&self, name: Symbol, new: NewForm) -> Option<KindHit> {
+        if self.is_c() {
+            return None;
+        }
+        if matches!(new, NewForm::BlockVar | NewForm::BlockFunction) {
+            return self.block_kind_conflict(name, new == NewForm::BlockVar);
+        }
+        let ns = self.current_namespace_scope()?;
+        let scope = self.lookup_current_scope(name);
+        if matches!(new, NewForm::FunctionTemplate | NewForm::VarTemplate | NewForm::Concept) {
+            let found = scope.iter().copied().find(|&d| {
+                if self.ast.decls.get(d).misc().friend() == FriendKind::Undeclared
+                    || self.ast.described_template(d).is_some()
+                {
+                    return false;
+                }
+                let k = self.kind_of(d);
+                match new {
+                    NewForm::FunctionTemplate => matches!(
+                        k,
+                        DeclKind::Namespace
+                            | DeclKind::NamespaceAlias
+                            | DeclKind::Var
+                            | DeclKind::EnumConstant
+                            | DeclKind::Typedef
+                            | DeclKind::TypeAlias
+                            | DeclKind::Concept
+                    ),
+                    NewForm::VarTemplate => {
+                        k.is_function()
+                            || matches!(
+                                k,
+                                DeclKind::Namespace
+                                    | DeclKind::NamespaceAlias
+                                    | DeclKind::Var
+                                    | DeclKind::CXXRecord
+                                    | DeclKind::Enum
+                                    | DeclKind::EnumConstant
+                                    | DeclKind::Typedef
+                                    | DeclKind::TypeAlias
+                                    | DeclKind::Concept
+                            )
+                    }
+                    // A concept against a concept is
+                    // `Sema::act_concept`'s redefinition.
+                    _ => k != DeclKind::Concept,
+                }
+            });
+            if let Some(d) = found {
+                return Some(KindHit::Decl(d));
+            }
+        }
+        let shadow = self.current_scope_shadows(name).into_iter().find(|&s| {
+            if self.ast.decls.hidden_shadow(s).is_some() {
+                return false;
+            }
+            let t = self.kind_of(self.ast.strip_shadow(s));
+            match new {
+                NewForm::Namespace | NewForm::Concept => true,
+                NewForm::ClassTemplate => {
+                    t.is_function()
+                        || matches!(
+                            t,
+                            DeclKind::Var | DeclKind::EnumConstant | DeclKind::FunctionTemplate
+                        )
+                }
+                NewForm::VarTemplate => is_tag_kind(t),
+                _ => false,
+            }
+        });
+        if let Some(s) = shadow {
+            return Some(KindHit::Shadow(s));
+        }
+        // A block-scope declaration redeclared in the scope is the scope's
+        // declaration, checked by the form itself.
+        let redeclared = |e: DeclId| scope.iter().any(|&d| self.ast.first(d) == self.ast.first(e));
+        self.local_externs_named(ns, name)
+            .find(|&e| {
+                !redeclared(e)
+                    && (new != NewForm::FunctionTemplate || self.kind_of(e) == DeclKind::Var)
+            })
+            .map(KindHit::Decl)
+    }
+
+    /// [`Sema::form_kind_conflict`] for a block-scope `extern` variable
+    /// (`var`) or function declaration: a namespace, enumerator, class,
+    /// variable or alias template or concept (a function template too, for
+    /// a variable) of the innermost enclosing namespace's own scope.
+    fn block_kind_conflict(&self, name: Symbol, var: bool) -> Option<KindHit> {
+        if !self.in_local_scope() || self.in_template() {
+            return None;
+        }
+        let ns = self.enclosing_namespace()?;
+        self.ast
+            .lookup_local(ns, DeclName::ident(name))
+            .iter_with_inline()
+            .filter(|&(_, via_inline)| !via_inline)
+            .map(|(d, _)| d)
+            .find(|&d| {
+                if self.ast.decls.get(d).misc().friend() == FriendKind::Undeclared {
+                    return false;
+                }
+                let k = self.kind_of(d);
+                matches!(
+                    k,
+                    DeclKind::Namespace
+                        | DeclKind::EnumConstant
+                        | DeclKind::ClassTemplate
+                        | DeclKind::VarTemplate
+                        | DeclKind::TypeAliasTemplate
+                        | DeclKind::Concept
+                ) || var && k == DeclKind::FunctionTemplate
+            })
+            .map(KindHit::Decl)
+    }
+
+    /// Reports [`Sema::form_kind_conflict`] for a new declaration of
+    /// `name` at `loc`: clang's "redefinition of 'x' as different kind of
+    /// symbol" noted at the earlier declaration (or using-declarator); a
+    /// class or variable template against a using-shadow is "declaration
+    /// conflicts with target of using declaration already in scope"
+    /// (clang `checkUsingShadowRedecl`); an enumerator against a block
+    /// `extern` is a plain "redefinition" (clang `ActOnEnumConstant`).
+    /// True when diagnosed.
+    pub(crate) fn diagnose_form_kind_conflict(
+        &mut self,
+        name: Symbol,
+        new: NewForm,
+        loc: Loc,
+    ) -> bool {
+        let Some(hit) = self.form_kind_conflict(name, new) else { return false };
+        self.report_form_kind_conflict(name, new, hit, loc);
+        true
+    }
+
+    /// The diagnostic of [`Sema::diagnose_form_kind_conflict`] for `hit`.
+    pub(crate) fn report_form_kind_conflict(
+        &mut self,
+        name: Symbol,
+        new: NewForm,
+        hit: KindHit,
+        loc: Loc,
+    ) {
+        let msg = match hit {
+            KindHit::Shadow(s) if matches!(new, NewForm::ClassTemplate | NewForm::VarTemplate) => {
+                let t = self.ast.strip_shadow(s);
+                self.diag(DiagId::sema_using_decl_conflict_reverse, loc)
+                    .with_note(self.diag(DiagId::note_using_decl_target, self.decl_loc(t)))
+                    .with_note(self.diag(DiagId::note_using_decl, self.decl_loc(s)))
+            }
+            KindHit::Shadow(p) | KindHit::Decl(p) => {
+                let id = if new == NewForm::Enumerator {
+                    DiagId::sema_redefinition
+                } else {
+                    DiagId::sema_redefinition_different_kind
+                };
+                let at = match hit {
+                    KindHit::Shadow(s) => self.decl_loc(s),
+                    KindHit::Decl(_) => self.conflict_loc(p),
+                };
+                self.diag(id, loc)
+                    .arg(sym_str(self, name))
+                    .with_note(self.diag(DiagId::note_previous_definition, at))
+            }
+        };
+        self.emit(msg);
+    }
+
     /// The declaration of the current scope a new declaration `new` of
     /// `name` conflicts with, by kind (clang's IDNS-filtered redeclaration
     /// lookup): a class template conflicts with anything but a class

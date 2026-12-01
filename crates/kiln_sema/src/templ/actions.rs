@@ -1909,13 +1909,70 @@ impl Sema<'_, '_> {
             .rev()
             .find(|&p| self.kind_of(p) == DeclKind::Concept)
             .filter(|&p| self.module_merge_hidden_definition(p));
+        // [basic.scope.scope]/6, [temp.concept]/1: another declaration of
+        // the name in the scope (clang `CheckConceptRedefinition`: the new
+        // concept is not added to the scope; WP-3856).
+        let conflict = merged.is_none() && self.diagnose_concept_redefinition(name, head, e, loc);
         let h = DeclHead::new(self.ctx, DeclName::ident(name), loc);
         let c = self.builder().concept(h, head, e);
-        if merged.is_some() {
+        if merged.is_some() || conflict {
             self.builder().unregister_name(c);
         }
         self.module_check_concept_exposure(c);
         c
+    }
+
+    /// A concept definition `name` (head `head`, constraint `e`) at `loc`
+    /// whose namespace scope already declares the name: another concept
+    /// is "redefinition of 'C'", or "redefinition of concept 'C' with
+    /// different template parameters or requirements" when the heads or
+    /// constraint-expressions differ; anything else
+    /// ([`Sema::diagnose_form_kind_conflict`]) "as different kind of
+    /// symbol". True when diagnosed.
+    fn diagnose_concept_redefinition(
+        &mut self,
+        name: Symbol,
+        head: TemplateParamListId,
+        e: ExprId,
+        loc: Loc,
+    ) -> bool {
+        if self.current_namespace_scope().is_none() {
+            return false;
+        }
+        let old = self
+            .lookup_current_scope(name)
+            .into_iter()
+            .find(|&p| self.kind_of(p) == DeclKind::Concept);
+        let Some(p) = old else {
+            return self.diagnose_form_kind_conflict(
+                name,
+                crate::kind_conflict::NewForm::Concept,
+                loc,
+            );
+        };
+        let same = self.ast.template_info(p).is_some_and(|i| {
+            let kinds = |l: TemplateParamListId| -> Vec<(DeclKind, bool)> {
+                let l = self.ast.templates.param_list(l);
+                self.ast
+                    .lists
+                    .iter::<DeclId>(l.params)
+                    .map(|x| (self.kind_of(x), self.is_pack_decl(x)))
+                    .collect()
+            };
+            kinds(i.params) == kinds(head)
+                && i.constraint.is_some_and(|c| self.exprs_equivalent(c, e))
+        });
+        let id = if same {
+            DiagId::sema_redefinition
+        } else {
+            DiagId::sema_redefinition_different_concept
+        };
+        let msg = self
+            .diag(id, loc)
+            .arg(crate::decl::sym_str(self, name))
+            .with_note(self.diag(DiagId::note_previous_definition, self.ast.decls.get(p).loc()));
+        self.emit(msg);
+        true
     }
 
     /// `requires (params) {` ([expr.prim.req]/1): opens the body whose
