@@ -931,25 +931,26 @@ impl Parser<'_, '_> {
     fn parse_type_param_default(&mut self, make: impl FnOnce(&mut Self) -> DeclId) -> bool {
         let default = self.parse_type_param_default_arg();
         let p = make(self);
-        if let Some(Some((t, eq, at))) = default {
+        if let Ok(Some((t, eq, at))) = default {
             self.s.act_on_template_param_default(p, TemplateArg::ty(t), eq, at);
         }
         self.s.act_on_template_param_end(p);
         self.ext_tparam = Some(p);
-        default.is_some()
+        default.is_ok()
     }
 
-    /// `= type-id`: `Some(None)` when there is none, `None` when it
-    /// failed (diagnosed); else the type, the `=` and the type's location.
-    fn parse_type_param_default_arg(&mut self) -> Option<Option<(QualType, Loc, Loc)>> {
+    /// `= type-id`: `Ok(None)` when there is none, `Err` when it failed
+    /// (diagnosed); else the type, the `=` and the type's location.
+    fn parse_type_param_default_arg(&mut self) -> Result<Option<(QualType, Loc, Loc)>, ()> {
         let Some(eq) = self.eat(Punct::Equal) else {
-            return Some(None);
+            return Ok(None);
         };
         // The default argument's location (clang's diagnostics point there).
         let at = self.loc();
         let t = self
-            .with_greater_op(false, |p| p.parse_type_id_into(None, DeclSite::TypeParamDefault))?;
-        Some(Some((t, eq, at)))
+            .with_greater_op(false, |p| p.parse_type_id_into(None, DeclSite::TypeParamDefault))
+            .ok_or(())?;
+        Ok(Some((t, eq, at)))
     }
 
     /// `C ...? T? (= type-id)?`: a constrained type parameter
