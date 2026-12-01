@@ -18,7 +18,7 @@
 42:23-42:24  type  'B' -> lib::B@35:8 q=42:18 in=(anonymous)@42:24
 42:26-42:29  nns  'lib' -> lib@18:11 in=(anonymous)@42:32
 42:31-42:32  type  'B' -> lib::B@35:8 q=42:26 in=(anonymous)@42:32
-44:17-44:20  using-directive  'ops' -> ops@41:11 in=(tu)
+44:17-44:20  using-directive  'ops' -> ops@41:11 in=using-directive@44:1
 46:20-46:21  type  'T' -> T@46:17 in=add@46:22
 46:26-46:27  type  'T' -> T@46:17 in=a@46:28
 46:31-46:32  type  'T' -> T@46:17 in=b@46:33

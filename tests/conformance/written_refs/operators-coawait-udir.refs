@@ -22,7 +22,7 @@
 51:5-51:6  type  'A' -> A@44:17 in=Task::promise_type::await_transform@51:7
 52:5-52:6  type  'A' -> A@44:17 in=Task::promise_type::await_transform@52:7
 53:5-53:6  type  'A' -> A@44:17 in=Task::promise_type::yield_value@53:7
-57:17-57:25  using-directive  'u_before' -> u_before@33:11 in=(tu)
+57:17-57:25  using-directive  'u_before' -> u_before@33:11 in=using-directive@57:1
 59:34-59:35  type  'A' -> A@59:17 in=dep_coro@59:37
 59:29-59:33  template  'Task' -> Task@44:27 in=dep_coro@59:37
 59:46-59:47  type  'T' -> T@59:26 in=p@59:49
@@ -39,7 +39,7 @@
 61:3-61:11  operator  'co_await' -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8 search=operator co_await:member+unqualified+adl(u_after::operator co_await@41:7)
 61:3-61:11  operator  'co_await' -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8 search=operator co_await:member+unqualified+adl()
 61:3-61:11  operator  'co_await' -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8 search=operator co_await:member+unqualified+adl(u_before::operator co_await@35:7,u_before::operator co_await@36:7)
-65:17-65:24  using-directive  'u_after' -> u_after@39:11 in=(tu)
+65:17-65:24  using-directive  'u_after' -> u_after@39:11 in=using-directive@65:1
 68:12-68:13  nns  'm' -> m@29:11 in=use@67:6
 68:15-68:17  type  'Aw' -> m::Aw@30:8 q=68:12 in=use@67:6
 68:3-68:11  expr  'dep_coro' -> dep_coro<m::Aw, int>@59:37 found=dep_coro@59:37 in=use@67:6 adl-ns=

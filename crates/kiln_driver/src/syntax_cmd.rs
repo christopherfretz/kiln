@@ -399,6 +399,7 @@ impl SyntaxJob<'_> {
             static_init_facts: a.static_init_facts,
             fn_names: a.fn_names,
             fn_names_verify: crate::env::fn_names_verify(&a.env),
+            decl_order_verify: crate::env::decl_order_verify(&a.env),
             decl_extents: a.decl_extents,
             clause_extents: a.clause_extents,
             cfg_stats: a.cfg_stats,

@@ -167,6 +167,10 @@ pub struct ParseOptions {
     /// Record the declaration-extent table (`-fkiln-decl-extents`,
     /// `-fkiln-dump-decl-extents`; spec/ast.md §19): off by default.
     pub decl_extents: bool,
+    /// Check the declaration-order contract at the end of the unit
+    /// (`KILN_DECL_ORDER_VERIFY`, spec/ast.md §4.6); implies
+    /// [`Self::decl_extents`].
+    pub decl_order_verify: bool,
     /// Record the clause-extent table (`-fkiln-clause-extents`; spec/ast.md
     /// §27, WP-3703): off by default.
     pub clause_extents: bool,
@@ -270,6 +274,7 @@ impl Default for ParseOptions {
             static_init_facts: false,
             fn_names: false,
             fn_names_verify: false,
+            decl_order_verify: false,
             decl_extents: false,
             clause_extents: false,
             token_table: false,
@@ -497,7 +502,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.ast.static_init_facts = opts.static_init_facts;
     s.ast.fn_names.set_on(opts.fn_names);
     s.ast.fn_names.set_verify(opts.fn_names_verify);
-    s.ast.decl_extents.set_on(opts.decl_extents);
+    s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
     s.ast.clause_extents.set_on(opts.clause_extents);
     s.cfg_stats = opts.cfg_stats;
     s.cfg_max_elems = opts.cfg_max_elems;
@@ -680,6 +685,9 @@ fn finish_tu<'a, 'sm>(
     if opts.verify_subst_failed {
         s.report_subst_failed_violations();
     }
+    if opts.decl_order_verify {
+        s.report_decl_order_violations(src.source_manager());
+    }
     let name = main.rsplit('/').next().unwrap_or(main);
     let inst_report = s.instantiation_report(name);
     let cfg_dump = std::mem::take(&mut s.cfg_out);
@@ -826,7 +834,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.ast.fn_names.set_on(opts.fn_names);
     p.s.ast.fn_names.set_verify(opts.fn_names_verify);
     // The consumer records from its own options (spec/ast.md §19.6).
-    p.s.ast.decl_extents.set_on(opts.decl_extents);
+    p.s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
     // The consumer records from its own options (spec/ast.md §27.4).
     p.s.ast.clause_extents.set_on(opts.clause_extents);
     if opts.header_unit {

@@ -1,9 +1,9 @@
 13:27-13:28  type  'T' -> T@13:17 in=(anonymous)@13:28
 14:11-14:12  type  'S' -> a::S@11:8 in=(anonymous)@14:12
-21:17-21:18  using-directive  'b' -> b@16:11 in=c@20:11
-29:17-29:18  using-directive  'd' -> d@25:11 in=e@28:11
+21:17-21:18  using-directive  'b' -> b@16:11 in=using-directive@21:1
+29:17-29:18  using-directive  'd' -> d@25:11 in=using-directive@29:1
 33:15-33:16  type  'R' -> q::R@32:8 in=(anonymous)@33:16
-36:17-36:18  using-directive  'a' -> a@10:11 in=(tu)
+36:17-36:18  using-directive  'a' -> a@10:11 in=using-directive@36:1
 38:29-38:30  type  'T' -> T@38:17 in=t@38:31
 39:3-39:4  expr  'f' -> (dependent) in=run@38:25 def=1+adl
 39:3-39:4  expr  'f' def=a::f@12:6 udir=a@36:1
@@ -39,7 +39,7 @@
 49:36-49:44  expr  'adl_only' -> q::adl_only@33:6 spec=adl<q::R>@49:25 how=adl adl-ns=q@31:11 adl-cls=q::R@32:8
 49:45-49:46  expr  't' -> t@49:31 in=adl@49:25
 51:31-51:32  type  'T' -> T@51:17 in=t@51:33
-52:19-52:20  using-directive  'e' -> e@28:11 in=block@51:25
+52:19-52:20  using-directive  'e' -> e@28:11 in=using-directive@52:3
 53:3-53:4  expr  'm' -> (dependent) in=block@51:25 def=1+adl
 53:3-53:4  expr  'm' def=d::m@26:6 udir=d@29:1
 53:3-53:4  expr  'm' -> d::m@26:6 spec=block<int>@51:25 udir=d@29:1 adl-ns=

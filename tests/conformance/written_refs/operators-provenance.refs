@@ -63,7 +63,7 @@
 85:18-85:19  type  'S' -> n::S@14:8 q=85:15 in=a@85:20
 85:23-85:24  nns  'n' -> n@13:11 in=b@85:28
 85:26-85:27  type  'S' -> n::S@14:8 q=85:23 in=b@85:28
-86:19-86:20  using-directive  'n' -> n@13:11 in=use_udir@85:6
+86:19-86:20  using-directive  'n' -> n@13:11 in=using-directive@86:3
 87:12-87:13  expr  'a' -> a@85:20 in=r@87:8
 87:17-87:18  expr  'b' -> b@85:28 in=r@87:8
 87:14-87:16  operator  '==' -> n::operator==@19:6 in=r@87:8 how=both udir=n@86:3 adl-ns=n@13:11 adl-cls=n::S@14:8 search=operator==:member+member-rev+unqualified+adl(n::operator==@19:6) ne-search=n@13:11:()
@@ -122,7 +122,7 @@
 109:9-109:11  expr  'r7' -> r7@99:8 in=use_other@91:6
 110:9-110:11  expr  'r8' -> r8@100:7 in=use_other@91:6
 111:9-111:11  expr  'r9' -> r9@102:7 in=use_other@91:6
-115:19-115:20  using-directive  'u' -> u@58:11 in=use_udl_dir@114:6
+115:19-115:20  using-directive  'u' -> u@58:11 in=using-directive@115:3
 116:12-116:14  ud-suffix  '_u' -> u::operator""_u@59:15 in=r@116:7 udir=u@115:3
 117:9-117:10  expr  'r' -> r@116:7 in=use_udl_dir@114:6
 120:14-120:15  nns  'n' -> n@13:11 in=a@120:19

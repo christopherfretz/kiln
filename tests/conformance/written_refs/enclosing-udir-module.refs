@@ -1,0 +1,7 @@
+udir_mod.cppm:10:17-10:25  using-directive  'inner_ns' -> inner_ns@udir_mod.cppm:6:11 in=using-directive@udir_mod.cppm:10:1
+udir_mod.cppm:11:9-11:10  expr  'k' -> inner_ns::k@udir_mod.cppm:7:12 in=hold::r@udir_mod.cppm:11:5 udir=inner_ns@udir_mod.cppm:10:1
+udir_mod.cppm:14:21-14:29  using-directive  'inner_ns' -> inner_ns@udir_mod.cppm:6:11 q=::udir_mod.cppm:14:19 in=using-directive@udir_mod.cppm:14:3
+udir_mod.cppm:15:10-15:11  expr  'k' -> inner_ns::k@udir_mod.cppm:7:12 in=via@udir_mod.cppm:13:19 udir=inner_ns@udir_mod.cppm:14:3
+11:20-11:23  expr  'via' -> via@udir_mod.cppm:13:19 in=use@11:5 adl-ns=
+11:28-11:36  nns  'inner_ns' -> inner_ns@udir_mod.cppm:6:11 in=use@11:5
+11:38-11:39  expr  'k' -> inner_ns::k@udir_mod.cppm:7:12 q=11:28 in=use@11:5

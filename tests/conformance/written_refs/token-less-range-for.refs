@@ -65,7 +65,7 @@
 52:17-52:20  expr  'arr' -> arr@51:7 in=non_dep@47:6
 52:22-52:25  expr  'sum' -> sum@48:7 in=non_dep@47:6
 52:29-52:30  expr  'x' -> x@52:13 in=non_dep@47:6
-54:21-54:28  using-directive  'udir_ns' -> udir_ns@32:11 in=non_dep@47:6
+54:21-54:28  using-directive  'udir_ns' -> udir_ns@32:11 in=using-directive@54:5
 55:19-55:20  expr  'u' -> u@47:40 in=non_dep@47:6
 55:22-55:25  expr  'sum' -> sum@48:7 in=non_dep@47:6
 55:29-55:30  expr  'x' -> x@55:15 in=non_dep@47:6

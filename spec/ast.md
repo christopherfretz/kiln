@@ -954,6 +954,89 @@ reads the payloads. Tests: `crates/kiln_parse/tests/using_linkage.rs`,
 `tests/conformance/meta.reflection.queries/linkage-block-scope-extern.cpp`,
 `tests/conformance/meta.reflection.queries/linkage-extern-c-unnamed-namespace.cpp`.
 
+### 4.6 Declaration order (WP-3900)
+
+The declaration arena is append-only (§2), so `DeclId` order is the
+order in which sema made the declarations. For tooling clients (a
+client asking "was `D` declared before this using-directive?") it is
+also the order of appearance, within this class:
+
+**The ordered class.** The written declarations of the translation unit
+(the declarations with a §19 row, `-fkiln-decl-extents`) that are
+written outside every class body (the braces of a class definition,
+local classes' included), excluding the exemptions below. Namespace-
+and block-scope declarations of every kind are in it: namespaces,
+aliases, using-directives and -declarations, variables, functions,
+their parameters and locals, classes and enumerations (their own
+declarations; their members are inside their bodies), templates and
+their parameters, structured bindings, the declarations of lambdas'
+bodies outside class bodies.
+
+**The guarantee.** For two declarations `a` and `b` of the ordered
+class, `a < b` exactly when `a`'s locus ([basic.scope.pdecl]) precedes
+`b`'s in the translation unit. Sema makes each declaration at its
+locus: a declarator's declaration immediately after its complete
+declarator (before its initializer or body), so the parameters and the
+classes an elaborated-type-specifier in its declarator declares
+precede it (`void f(struct Q*)`: `Q`, the parameter, `f`); a class or
+enumeration at its head; a namespace at its name; a template's
+parameters before the templated declaration; a namespace alias and a
+using-directive at their end. Macro expansions change nothing (the
+tokens reach the parser in order: `#define M using namespace al; struct
+A {};` then `M` gives `al` < the directive < `A`). Comparing two
+`DeclId`s is O(1); the client needs no position.
+
+**Exemptions** (each confirmed by the investigation, WP-3900):
+
+- *Class bodies.* Member function bodies, default arguments, default
+  member initializers and exception specifications are parsed when the
+  outermost class completes (spec/parse.md §2.4), default member
+  initializers before the member function bodies written above them, so
+  their declarations (locals, using-directives, lambdas' locals, a class
+  an elaborated-type-specifier in a late-parsed default argument
+  declares at namespace scope) follow members written after them.
+- *Specializations.* An explicit specialization or explicit
+  instantiation of a class, function or variable template, or of a
+  member of a class template specialization, is keyed by the
+  specialization's `DeclId` (§19.1 "Keys"), which an earlier use may
+  have made (`S<int>* p;` before `template <> struct S<int> {};`).
+  Likewise a declaration written again under one `DeclId` (a repeated
+  specialization declaration, a repeated opaque enumeration
+  declaration): only its first row is ordered.
+- *Labels.* A label first named by a `goto` before its definition is
+  declared at the `goto`.
+- *Imported declarations.* Declarations an imported module or header
+  unit owns (`ModuleTable::owner(d).unit != 0`) are made when the
+  import builds them, in the image's record order (§19.7 `unordered`).
+
+Outside the class, and not written: implicit declarations (special
+members declared lazily at first use, implicit deduction guides,
+builtins and library builtins declared at first call), instantiations
+and their members (an instantiated function's using-directives and
+locals included), and the declarations an error recovery skipped have
+no row and no place in the order. Not suspects: tentative parsing
+declares nothing (spec/parse.md §2.1: the disambiguation scanner only
+classifies names), and a PCH snapshot restores its prefix's
+declarations before the main file's, in their own order.
+
+**The verifier.** `Ast::decl_order_violations(sm)` (in
+`kiln_ast::decl_order`) walks the §19 rows in `DeclId` order and
+reports each declaration of the ordered class whose name (its first
+token when unnamed) comes, in translation-unit order
+(`decl_order::tu_position`: the `#include` chain, then the expansion
+order within a macro expansion), before that of a declaration with a
+smaller `DeclId`, unless that one is nested in its declarator (the
+locus rule above). `KILN_DECL_ORDER_VERIFY=1` in a kiln++'s
+environment turns the table on and reports each violation as the
+error `kiln internal check failed (KILN_DECL_ORDER_VERIFY): ...`
+(`drv_verify_decl_order`), so `KILN_DECL_ORDER_VERIFY=1 cargo xtask
+test tests/conformance` checks every unit of the corpus (WP-3900: no
+violation over its 8,847 tests). Tests:
+`crates/kiln_parse/tests/decl_order.rs` (the repro, the suspects, the
+class-body exemption, and the checker over corpus directories in CI),
+`tests/conformance/decl_extents/order-using-directive.cpp` (the dump
+prints rows in `DeclId` order).
+
 ## 5. Expressions
 ### 5.1 Header
 ```rust
@@ -3200,13 +3283,13 @@ edit of this name changes": the unit to check again. The cases
 | a `static_assert` | its condition and message: the `StaticAssert` declaration (a `DeclId` without a name; the dump prints `static_assert@<line>:<col>` of its keyword) |
 | a template | its template-head (each template parameter's type and default argument, the requires-clause): held by the templated declaration, the same declaration that holds the rest of the template's names (a function template's function, a class template's class, an alias template's alias, a variable template's variable); where no template owns the head's parameter list (a class or variable template partial specialization, an out-of-line member of a class template), the declaration the head's declaration declared; an enclosing head (`template<class T> template<class U>`) is held by the same declaration |
 | stage 3: a using-declarator, a namespace alias, a tag declared by a class-, enum- or elaborated-type-specifier | its qualifier and name (the target of an alias); a tag its class-head-name and qualifier, an explicit or partial class specialization's template name |
+| a using-directive (WP-3901) | its qualifier and the nominated namespace's name: its `nns` and `using-directive` entries, at namespace and block scope and when a macro writes it; the `UsingDirective` declaration (a `DeclId` without a name; the dump prints `using-directive@<line>:<col>` of its `using`) |
 
 Not holders: a template parameter (its names are the template's: an
 edit of them changes the template's signature, and the parameter is no
 unit of its own), a requires-expression's parameter scope (its names
 are held by the context around it), a friend's tag names (held by the
-class granting friendship), a using-directive (it declares no named
-entity) and an explicit instantiation of a function or variable (it
+class granting friendship) and an explicit instantiation of a function or variable (it
 declares nothing; its names are held by the context its qualifier
 enters).
 
@@ -3226,8 +3309,9 @@ templated declaration is parsed, `claim_template_head(mark, parsed)`
 gives the head's remaining entries to the templated declaration (the
 pattern of the template whose parameter list the head is, else
 `parsed`, the last declaration the head's simple-declaration declared).
-An enumerator and a `static_assert` claim with `claim_written_names`,
-names only: their closures keep the lexical context (§5.9). The same
+An enumerator, a `static_assert` and a using-directive (its mark taken
+before its qualifier, WP-3901) claim with `claim_written_names`, names
+only: their closures keep the lexical context (§5.9). The same
 marks and claims decide closure owners otherwise (§5.9, WP-2023):
 every other claim also claims the closures created since its mark,
 and template parameters claim closures (not names).
@@ -3747,7 +3831,8 @@ its flags (§18.13); `args=` the `<` and `>` of a friend function
 template specialization's template argument list (§18.11.2);
 `shared=` the rest of the declarator group that holds a `GROUP` entry
 with `in=` (§18.3.1). A `static_assert` prints `static_assert@` and its
-keyword's position. A
+keyword's position, a using-directive `using-directive@` and the
+position of its `using` (WP-3901). A
 ud-suffix's position is a column inside its
 literal token. `exp=` is the outermost expansion point of a name written in
 a macro. The harness directive `written-refs: <golden>`

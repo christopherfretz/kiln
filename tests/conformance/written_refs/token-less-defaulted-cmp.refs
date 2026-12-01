@@ -12,7 +12,7 @@
 30:23-30:24  type  'U' -> udir_cmp::U@29:8 in=(anonymous)@30:26
 30:34-30:35  type  'U' -> udir_cmp::U@29:8 in=(anonymous)@30:37
 34:25-34:29  type  'Base' -> Base@33:8 in=(anonymous)@34:31 how=injected
-37:17-37:25  using-directive  'udir_cmp' -> udir_cmp@28:11 in=(tu)
+37:17-37:25  using-directive  'udir_cmp' -> udir_cmp@28:11 in=using-directive@37:1
 38:12-38:16  base  'Base' -> Base@33:8 in=R@38:8
 39:3-39:4  nns  'n' -> n@18:11 in=R::m@39:10
 39:6-39:9  type  'Mem' -> n::Mem@19:8 q=39:3 in=R::m@39:10

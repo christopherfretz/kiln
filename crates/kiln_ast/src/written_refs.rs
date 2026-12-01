@@ -3094,6 +3094,12 @@ impl WrittenRefs {
                 out.push_str(&pos(ast.decls.get(d).loc()));
                 return;
             }
+            // Nor has a using-directive: its `using` names it (§18.3).
+            if ast.decls.get(d).kind() == crate::decl::DeclKind::UsingDirective {
+                out.push_str("using-directive@");
+                out.push_str(&pos(ast.decls.get(d).loc()));
+                return;
+            }
             // A function or template parameter prints unqualified, as a
             // local variable does.
             let scoped = !matches!(
