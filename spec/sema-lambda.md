@@ -331,8 +331,15 @@ formed from the in-class declaration: clang forms it from the template's
 latest declaration, whose lexical context an out-of-line one keeps, so a
 `DA::f<int>()` after `template<class T> int DA::f(int x) {…}` gets
 `$_0` (`spec_formed_out_of_line`, declarations being numbered in
-creation order). WP-3942, `tests/codegen/lambda_linkage_templated_contexts.cpp`,
-`tests/codegen/lambda_default_arg_member_template_out_of_line.cpp`.
+creation order). An explicit specialization (of a member function
+template, or of a member of a class template specialization) declared or
+defined outside its class is its own latest declaration, so its default
+argument's closure is `$_0` and internal (`_ZZN1G1fIiEEiiENK3$_0clEv`,
+`_ZZN1CIiE1fEiENK3$_0clEv`), never a `linkonce_odr` `d_` closure.
+WP-3942, `tests/codegen/lambda_linkage_templated_contexts.cpp`,
+`tests/codegen/lambda_default_arg_member_template_out_of_line.cpp`,
+`tests/codegen/lambda_default_arg_explicit_spec_decl.cpp`,
+`tests/codegen/lambda_default_arg_explicit_spec_def.cpp`.
 `tests/codegen/lambda_in_template_mangling.cpp` checks the templated
 cases IR-exact. An instantiated default argument (`templ/default_args.rs`)
 is substituted in the function's own context with

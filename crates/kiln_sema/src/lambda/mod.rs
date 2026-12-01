@@ -995,21 +995,47 @@ impl Sema<'_, '_> {
         (inline || templated).then_some((v, Some(v)))
     }
 
-    /// True if function template specialization `f` was formed after an
-    /// out-of-line declaration of its template: clang forms it from the
-    /// template's latest declaration, whose lexical context it keeps
-    /// (`TemplateDeclInstantiator::VisitCXXMethodDecl`), so a default
-    /// argument's closure is no longer one in a class definition and has
-    /// no number (`DA::f<int>()` after `template<class T> int DA::f(int)
-    /// {…}` gives `_ZZN2DA1fIiEEiiENK3$_0clEv`, one before it `…Ed_NKUlvE_…`;
-    /// clang 19 and 22; WP-3942). Declarations are numbered in creation
-    /// order, so the latest one before `f` is the one it was formed from.
+    /// True if the default arguments of function `f` (a specialization or
+    /// a member of a class template specialization) are not ones in a
+    /// class definition, though its template's are, because clang takes
+    /// the function from a declaration outside the class:
+    /// - an explicit specialization (of a function template, or of a
+    ///   member of a class template specialization) is its own latest
+    ///   declaration (`template<> int G::f<int>(int);` gives
+    ///   `_ZZN1G1fIiEEiiENK3$_0clEv`, as does `template<> int
+    ///   C<int>::f(int);`, `_ZZN1CIiE1fEiENK3$_0clEv`);
+    /// - an implicit specialization is formed from the template's latest
+    ///   declaration, whose lexical context it keeps
+    ///   (`TemplateDeclInstantiator::VisitCXXMethodDecl`): `DM::f<int>()`
+    ///   after `template<class T> int DM::f(int) {…}` gives
+    ///   `_ZZN2DM1fIiEEiiENK3$_0clEv`, one before it `…Ed_NKUlvE_…`.
+    ///
+    /// Declarations are numbered in creation order, so the latest one
+    /// before `f` is the one it was formed from. clang 19 and 22; WP-3942.
     fn spec_formed_out_of_line(&self, f: DeclId) -> bool {
-        let first = self.ast.first(f);
-        let Some((_, info)) = self.ast.spec_info(first) else { return false };
-        self.ast.redecls_of(info.template).filter(|&r| r < first).max().is_some_and(|r| {
+        use kiln_ast::decl::TemplLinkKind;
+        use kiln_ast::templates::SpecKind;
+        let out_of_class = |r: DeclId| {
             self.ast.decls.lexical_ctx(r).is_some_and(|l| self.kind_of(l) != DeclKind::CXXRecord)
-        })
+        };
+        let first = self.ast.first(f);
+        let explicit = match self.ast.templ_link(first).get() {
+            Some((TemplLinkKind::MemberOfSpecialization, i)) => self
+                .ast
+                .templates
+                .member_spec(i)
+                .is_some_and(|m| m.kind == SpecKind::ExplicitSpecialization),
+            Some((TemplLinkKind::Specialization, _)) => self
+                .ast
+                .spec_info(first)
+                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization),
+            _ => false,
+        };
+        if explicit {
+            return self.ast.redecls_of(first).max().is_some_and(out_of_class);
+        }
+        let Some((_, info)) = self.ast.spec_info(first) else { return false };
+        self.ast.redecls_of(info.template).filter(|&r| r < first).max().is_some_and(out_of_class)
     }
 
     /// Whether the innermost lambda (the one being numbered) is written in
