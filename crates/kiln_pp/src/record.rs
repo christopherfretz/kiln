@@ -710,6 +710,26 @@ impl SkippedInclusion {
     }
 }
 
+/// One live `#line` directive or GNU line marker (`# <n> ["file" [flags...]]`)
+/// (8 bytes; spec/pp.md "Preprocessing record", WP-3893).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snap)]
+pub struct LineDirective {
+    /// The directive's `#`: its key. Use [`PpRecord::inclusion_of`] on `hash`
+    /// to obtain the inclusion instance.
+    pub hash: Loc,
+    /// The end of the directive's logical line (same definition as
+    /// [`Conditional::end`]: its newline past line splices and multi-line
+    /// block comments, or the end of the file).
+    pub end: Loc,
+}
+
+impl LineDirective {
+    /// From the `#` to the end of the directive's logical line.
+    pub fn directive(&self) -> Span {
+        Span::new(self.hash, self.end)
+    }
+}
+
 /// The include context of a location ([`PpRecord::inclusion_of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncContext {
@@ -962,6 +982,7 @@ pub struct PpRecord {
     conds: Vec<Conditional>,
     incs: Vec<Inclusion>,
     skipped_inclusions: Vec<SkippedInclusion>,
+    line_directives: Vec<LineDirective>,
     /// Base of each entered inclusion's range with its `IncIx`; sorted by
     /// base.
     inc_bases: Vec<(Loc, u32)>,
@@ -1007,6 +1028,7 @@ impl PpRecord {
             conds: Vec::new(),
             incs: Vec::new(),
             skipped_inclusions: Vec::new(),
+            line_directives: Vec::new(),
             inc_bases: Vec::new(),
             onces: Vec::new(),
             resources: Vec::new(),
@@ -1570,6 +1592,28 @@ impl PpRecord {
         &self.onces
     }
 
+    /// Records a live `#line` directive or GNU line marker (WP-3893); returns
+    /// its index (`NONE` once full).
+    pub(crate) fn push_line_directive(&mut self, hash: Loc, end: Loc) -> u32 {
+        let Ok(ix) = u32::try_from(self.line_directives.len()) else { return NONE };
+        if ix >= IX_MASK {
+            self.set_flag(RecordFlags::TRUNCATED);
+            return NONE;
+        }
+        self.line_directives.push(LineDirective { hash, end });
+        ix
+    }
+
+    /// Every live `#line` directive and GNU line marker, in source order
+    /// (never rows inside skipped conditional groups; spec/pp.md
+    /// "Preprocessing record", WP-3893). Use [`Self::inclusion_of`] on
+    /// [`LineDirective::hash`] for the inclusion instance, and
+    /// [`Self::reads`] with [`ReadOwner::Line`] for macro expansions entered
+    /// while its operands were lexed.
+    pub fn line_directives(&self) -> &[LineDirective] {
+        &self.line_directives
+    }
+
     /// The include context of `loc`: the entered inclusion whose range
     /// holds it. A macro location is resolved through its expansion
     /// location (the file position of the outermost invocation). O(log n).
@@ -1648,6 +1692,7 @@ impl PpRecord {
             + self.incs.iter().map(|x| x.written.len()).sum::<usize>()
             + self.skipped_inclusions.capacity() * size_of::<SkippedInclusion>()
             + self.skipped_inclusions.iter().map(|x| x.written.len()).sum::<usize>()
+            + self.line_directives.capacity() * size_of::<LineDirective>()
             + self
                 .resources
                 .iter()
@@ -2029,6 +2074,7 @@ impl<'r, 's> Dumper<'r, 's> {
         self.write_incs(out);
         self.write_skipped_incs(out);
         self.write_conds(out);
+        self.write_lines(out);
         self.write_onces(out);
         self.write_images(out);
         self.write_gaps(out);
@@ -2177,6 +2223,27 @@ impl<'r, 's> Dumper<'r, 's> {
             out.push('\n');
             if r.scope.is_full() {
                 self.write_reads(out, c);
+            }
+        }
+    }
+
+    fn write_lines(&self, out: &mut String) {
+        let r = self.r;
+        for (i, x) in r.line_directives.iter().enumerate() {
+            if self.rec_builtin(x.hash) {
+                continue;
+            }
+            let _ = write!(
+                out,
+                "line {} dir {}..{}",
+                self.file_loc(x.hash),
+                self.file_loc(x.hash),
+                self.file_loc(x.end),
+            );
+            self.ctx(out, x.hash);
+            out.push('\n');
+            if r.scope.is_full() {
+                self.write_line_reads(out, i as u32, x.hash);
             }
         }
     }
@@ -2411,8 +2478,8 @@ impl<'r, 's> Dumper<'r, 's> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ArgRow, Conditional, Definition, Expansion, Inclusion, Read, SkippedInclusion, StackEvent,
-        Undef, stage3,
+        ArgRow, Conditional, Definition, Expansion, Inclusion, LineDirective, Read, ReadOwner,
+        SkippedInclusion, StackEvent, Undef, stage3,
     };
     use kiln_source::Loc;
     use std::mem::size_of;
@@ -2456,9 +2523,13 @@ mod tests {
         assert_eq!(size_of::<Conditional>(), 20);
         assert_eq!(size_of::<Inclusion>(), 72);
         assert_eq!(size_of::<SkippedInclusion>(), 56);
+        assert_eq!(size_of::<LineDirective>(), 8);
         assert_eq!(size_of::<Read>(), 16);
-        assert_eq!(size_of::<StackEvent>(), 20);
+        assert_eq!(size_of::<ReadOwner>(), 8);
+        assert_eq!(size_of::<StackEvent>(), 24);
         assert_eq!(size_of::<stage3::QueryRow>(), 32);
         assert_eq!(size_of::<(u32, u32)>(), 8);
+        assert_eq!(size_of::<(u32, u32, u32)>(), 12);
+        assert_eq!(size_of::<(u32, Read)>(), 20);
     }
 }
