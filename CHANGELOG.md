@@ -24,7 +24,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - A name found both in a namespace and in an element of its inline
   namespace set is ambiguous wherever it is looked up, also as a
   nested-name-specifier (`acme::g()`), the namespace of a namespace alias or
-  using-directive, and a class template name in a qualified template-id.
+  using-directive, and a class template name in a qualified template-id;
+  so is `acme::` that finds a namespace `acme` and, through a
+  using-directive, a class first declared as `struct acme` in a parameter.
+- A nested namespace definition with an attribute-specifier (also an empty
+  `[[]]`) or a leading `inline` (`inline namespace a::b {}`) is rejected,
+  with clang's "attributes cannot be specified on a nested namespace
+  definition" and "nested namespace definition cannot be 'inline'".
 
 ## [1.4.0] - 2026-11-30
 

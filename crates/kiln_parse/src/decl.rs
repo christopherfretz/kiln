@@ -413,13 +413,18 @@ impl Parser<'_, '_> {
     /// `[inline] namespace [A::B::]N { ... }` ([namespace.def]).
     fn parse_namespace(&mut self) {
         let begin = self.ext_begin();
-        let inline = self.eat_kw(Kw::Inline).is_some();
+        let inline_loc = self.eat_kw(Kw::Inline);
+        let inline = inline_loc.is_some();
         let ns_loc = self.bump().span.lo;
         let ns_amark = self.s.ast.clause_extents.attr_mark();
         let mut attrs = Vec::new();
         let attrs_start = self.loc();
         self.parse_attributes(&mut attrs);
         let attrs_before_name = !attrs.is_empty();
+        // An attribute-specifier, even an empty `[[]]` or one whose
+        // attributes are all dropped, makes a nested namespace definition
+        // ill-formed ([namespace.def.general]/1).
+        let mut had_spec = self.loc() != attrs_start;
         if let Some(name) = self.ident()
             && self.peek_is(1, Punct::Equal)
         {
@@ -470,7 +475,29 @@ impl Parser<'_, '_> {
         }
         let post_attrs_start = self.loc();
         self.parse_attributes(&mut attrs);
-        let first_attr_loc = if attrs_before_name { attrs_start } else { post_attrs_start };
+        had_spec |= self.loc() != post_attrs_start;
+        let first_attr_loc = if attrs_before_name || had_spec && self.loc() == post_attrs_start {
+            attrs_start
+        } else {
+            post_attrs_start
+        };
+        // [namespace.def.general]/1: a nested-namespace-definition has no
+        // attribute-specifier-seq and no leading `inline` (`namespace
+        // a::inline b` is the form); clang's
+        // `err_unexpected_nested_namespace_attribute` and
+        // `err_inline_nested_namespace_definition`, before the namespaces
+        // are opened. The outermost namespace stays inline.
+        let nested_attrs = names.len() > 1
+            && (had_spec && attrs.is_empty()
+                || attrs.iter().any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION));
+        if nested_attrs {
+            self.s.error(DiagId::parse_nested_namespaces_with_attributes, first_attr_loc);
+        }
+        if names.len() > 1
+            && let Some(il) = inline_loc
+        {
+            self.s.error(DiagId::parse_nested_namespace_inline, il);
+        }
         if !self.at(Punct::LBrace) {
             let _ = self.expect(Punct::LBrace);
             self.skip_unsupported_declaration();
@@ -491,7 +518,7 @@ impl Parser<'_, '_> {
         for (n, l, inl) in names {
             opened.push(self.s.act_on_start_namespace(Some((n, l)), inl, ns_loc, open));
         }
-        self.apply_namespace_attrs(&opened, &attrs, first_attr_loc, ns_amark);
+        self.apply_namespace_attrs(&opened, &attrs, nested_attrs, ns_amark);
         self.bump();
         while !self.at(Punct::RBrace) && !self.at_eof() {
             self.parse_external_declaration();
@@ -529,13 +556,10 @@ impl Parser<'_, '_> {
         &mut self,
         opened: &[DeclId],
         attrs: &[AttrId],
-        first_attr_loc: Loc,
+        nested_attrs: bool,
         ns_amark: u32,
     ) {
-        if opened.len() > 1
-            && attrs.iter().any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION)
-        {
-            self.s.error(DiagId::parse_nested_namespaces_with_attributes, first_attr_loc);
+        if nested_attrs {
             for _ in 0..opened.len() - 1 {
                 self.s.reject_alignas_nested_ns(attrs);
             }

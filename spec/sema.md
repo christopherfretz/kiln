@@ -773,7 +773,12 @@ translation unit that fails costs about what it costs clang:
     these, `is_ambiguous_namespace_scope_lookup` keys each found
     namespace member by its first namespace (an alias resolved), its
     designated type or its first declaration; one key is one entity.
-    Tests: `namespace.def/inline-namespace-ambiguous-lookup.cpp`.
+    The same keys decide a nested-name-specifier that finds a namespace
+    and a class of another namespace through a using-directive, the class
+    first declared by an elaborated-type-specifier in a parameter
+    (`void f(struct acme *);`).
+    Tests: `namespace.def/inline-namespace-ambiguous-lookup.cpp`,
+    `namespace.udir/elaborated-class-vs-namespace-ambiguous.cpp`.
   - **Invalid declarations** (clang `resolveKind`, WP-371): an
     id-expression whose lookup finds several declarations, at most one
     of them valid, names the valid one, else the last one found, with
@@ -5051,6 +5056,16 @@ instantiation unless stated.
     that namespace. The reopening `NamespaceDecl` has semantic ctx `A::I`
     and lexical ctx `A`. Test:
     tests/conformance/namespace.def/reopen-through-inline.cpp.
+  - **Nested namespace definitions** ([namespace.def.general]/1; WP-3856,
+    `kiln_parse` `parse_namespace`): `namespace A::B {` takes no
+    attribute-specifier-seq, so any specifier, an empty `[[]]` or one whose
+    attributes are all dropped included, is `attributes cannot be specified
+    on a nested namespace definition` at the first specifier (annotations
+    alone are kept, as before), and a leading `inline` is `nested namespace
+    definition cannot be 'inline'` at `inline` (only `A::inline B` is the
+    form); both are reported in that order before the namespaces are
+    opened, and the outermost one is still opened inline, as in clang.
+    Test: `namespace.def/nested-namespace-attributes-inline.cpp`.
   - **Name-kind conflicts in one namespace scope** ([basic.scope.scope]/4
     and /6, [dcl.meaning.general]/3, [basic.def.odr]/1, [enum.udecl]/2;
     WP-3856; `kind_conflict.rs` `form_kind_conflict`).
