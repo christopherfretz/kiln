@@ -66,38 +66,38 @@ member_using_mod.cppm:47:12-47:13  expr  'm' -> Base<int>::m@member_using_mod.cp
 member_using_mod.cppm:47:22-47:23  member  'm' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 def=1+base+using
 member_using_mod.cppm:47:22-47:23  member  'm' def=DT::m@member_using_mod.cppm:42:18
 member_using_mod.cppm:47:22-47:23  member  'm' -> Base<int>::m@member_using_mod.cppm:34:5 found=DT<int>::m@member_using_mod.cppm:42:18 spec=DT<int>::f@member_using_mod.cppm:46:6 naming=DT<int>@member_using_mod.cppm:40:34
-member_using_mod.cppm:47:14-47:15  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 def=0+adl
+member_using_mod.cppm:47:14-47:15  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 member_using_mod.cppm:47:14-47:15  operator  '+' -> (builtin) spec=DT<int>::f@member_using_mod.cppm:46:6 how=builtin
 member_using_mod.cppm:47:26-47:28  nns  'DT' -> DT@member_using_mod.cppm:40:34 in=DT::f@member_using_mod.cppm:46:6 how=injected
 member_using_mod.cppm:47:30-47:31  expr  'm' -> (dependent) q=member_using_mod.cppm:47:26 in=DT::f@member_using_mod.cppm:46:6 def=1+base+using
 member_using_mod.cppm:47:30-47:31  expr  'm' def=DT::m@member_using_mod.cppm:42:18
 member_using_mod.cppm:47:30-47:31  expr  'm' -> Base<int>::m@member_using_mod.cppm:34:5 found=DT<int>::m@member_using_mod.cppm:42:18 spec=DT<int>::f@member_using_mod.cppm:46:6 naming=DT<int>@member_using_mod.cppm:40:34
-member_using_mod.cppm:47:24-47:25  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 def=0+adl
+member_using_mod.cppm:47:24-47:25  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 member_using_mod.cppm:47:24-47:25  operator  '+' -> (builtin) spec=DT<int>::f@member_using_mod.cppm:46:6 how=builtin
 member_using_mod.cppm:47:34-47:35  expr  'g' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 def=1+base+using
 member_using_mod.cppm:47:34-47:35  expr  'g' def=DT::g@member_using_mod.cppm:43:18
 member_using_mod.cppm:47:34-47:35  expr  'g' -> Base<int>::g@member_using_mod.cppm:35:7 found=DT<int>::g@member_using_mod.cppm:43:18 spec=DT<int>::f@member_using_mod.cppm:46:6
-member_using_mod.cppm:47:32-47:33  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 def=0+adl
+member_using_mod.cppm:47:32-47:33  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 member_using_mod.cppm:47:32-47:33  operator  '+' -> (builtin) spec=DT<int>::f@member_using_mod.cppm:46:6 how=builtin
 member_using_mod.cppm:47:40-47:42  expr  'mt' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 def=1+base+using
 member_using_mod.cppm:47:40-47:42  expr  'mt' def=DT::mt@member_using_mod.cppm:44:18
 member_using_mod.cppm:47:40-47:42  expr  'mt' -> Base<int>::mt<int>@member_using_mod.cppm:36:26 found=DT<int>::mt@member_using_mod.cppm:44:18 spec=DT<int>::f@member_using_mod.cppm:46:6
-member_using_mod.cppm:47:38-47:39  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 def=0+adl
+member_using_mod.cppm:47:38-47:39  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 member_using_mod.cppm:47:38-47:39  operator  '+' -> (builtin) spec=DT<int>::f@member_using_mod.cppm:46:6 how=builtin
 member_using_mod.cppm:47:63-47:65  template  'mt' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 def=1+base+using
 member_using_mod.cppm:47:63-47:65  template  'mt' def=DT::mt@member_using_mod.cppm:44:18
 member_using_mod.cppm:47:63-47:65  template  'mt' -> Base<int>::mt<int>@member_using_mod.cppm:36:26 found=DT<int>::mt@member_using_mod.cppm:44:18 spec=DT<int>::f@member_using_mod.cppm:46:6 naming=DT<int>@member_using_mod.cppm:40:34
-member_using_mod.cppm:47:46-47:47  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 def=0+adl
+member_using_mod.cppm:47:46-47:47  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 member_using_mod.cppm:47:46-47:47  operator  '+' -> (builtin) spec=DT<int>::f@member_using_mod.cppm:46:6 how=builtin
 member_using_mod.cppm:48:27-48:29  template  'vt' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 def=1+base+using
 member_using_mod.cppm:48:27-48:29  template  'vt' def=DT::vt@member_using_mod.cppm:45:18
 member_using_mod.cppm:48:27-48:29  template  'vt' -> Base<int>::vt@member_using_mod.cppm:37:43 found=DT<int>::vt@member_using_mod.cppm:45:18 spec=DT<int>::f@member_using_mod.cppm:46:6 naming=DT<int>@member_using_mod.cppm:40:34
-member_using_mod.cppm:48:10-48:11  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 def=0+adl
+member_using_mod.cppm:48:10-48:11  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 member_using_mod.cppm:48:10-48:11  operator  '+' -> (builtin) spec=DT<int>::f@member_using_mod.cppm:46:6 how=builtin
 member_using_mod.cppm:48:37-48:39  nns  'DT' -> DT@member_using_mod.cppm:40:34 in=DT::f@member_using_mod.cppm:46:6 how=injected
 member_using_mod.cppm:48:50-48:52  expr  'vt' -> (dependent) q=member_using_mod.cppm:48:37 in=DT::f@member_using_mod.cppm:46:6
 member_using_mod.cppm:48:50-48:52  expr  'vt' -> Base<int>::vt@member_using_mod.cppm:37:43 found=DT<int>::vt@member_using_mod.cppm:45:18 spec=DT<int>::f@member_using_mod.cppm:46:6 naming=DT<int>@member_using_mod.cppm:40:34
-member_using_mod.cppm:48:35-48:36  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 def=0+adl
+member_using_mod.cppm:48:35-48:36  operator  '+' -> (dependent) in=DT::f@member_using_mod.cppm:46:6 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 member_using_mod.cppm:48:35-48:36  operator  '+' -> (builtin) spec=DT<int>::f@member_using_mod.cppm:46:6 how=builtin
 10:9-10:11  type  'DD' -> DD@member_using_mod.cppm:15:15 in=dd@10:12
 10:16-10:18  type  'DD' -> DD@member_using_mod.cppm:15:15 in=pdd@10:20
@@ -126,14 +126,14 @@ member_using_mod.cppm:48:35-48:36  operator  '+' -> (builtin) spec=DT<int>::f@me
 18:28-18:31  expr  'pdd' -> pdd@10:20 in=run@10:5
 18:33-18:34  member  'm' -> B::m@member_using_mod.cppm:6:7 found=DD::m@member_using_mod.cppm:18:12 in=run@10:5
 18:39-18:41  expr  'dd' -> dd@10:12 in=run@10:5
-18:38-18:39  operator  '&' -> (builtin) in=run@10:5 how=builtin adl-ns=:: adl-cls=DD@member_using_mod.cppm:15:15,B@member_using_mod.cppm:3:15
+18:38-18:39  operator  '&' -> (builtin) in=run@10:5 how=builtin adl-ns=:: adl-cls=DD@member_using_mod.cppm:15:15,B@member_using_mod.cppm:3:15 search=operator&:member+unqualified+adl()
 18:44-18:45  member  'm' -> B::m@member_using_mod.cppm:6:7 found=DD::m@member_using_mod.cppm:18:12 in=run@10:5
 18:48-18:50  expr  'dd' -> dd@10:12 in=run@10:5
 18:51-18:52  member  's' -> B::s@member_using_mod.cppm:9:21 found=DD::s@member_using_mod.cppm:21:12 in=run@10:5
 18:55-18:57  expr  'dd' -> dd@10:12 in=run@10:5
 18:58-18:59  member  'f' -> DD::f@member_using_mod.cppm:26:6 in=run@10:5
 18:61-18:63  expr  'nt' -> nt@12:15 in=run@10:5
-18:60-18:61  operator  '&' -> (builtin) in=run@10:5 how=builtin adl-ns=:: adl-cls=B::NT@member_using_mod.cppm:12:29,B@member_using_mod.cppm:3:15
+18:60-18:61  operator  '&' -> (builtin) in=run@10:5 how=builtin adl-ns=:: adl-cls=B::NT@member_using_mod.cppm:12:29,B@member_using_mod.cppm:3:15 search=operator&:member+unqualified+adl()
 19:10-19:12  expr  'dd' -> dd@10:12 in=run@10:5
 19:13-19:15  member  'mt' -> B::mt<int>@member_using_mod.cppm:10:26 found=DD::mt@member_using_mod.cppm:22:12 in=run@10:5
 19:21-19:23  expr  'dd' -> dd@10:12 in=run@10:5

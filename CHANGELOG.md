@@ -8,6 +8,26 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3849)
+
+- The written-reference table records the operator name searches of
+  each `operator` entry and per-specialization row
+  ([over.match.oper]/3): per searched name (`operator!=` and
+  `operator==` for a `!=`, the operator and `operator<=>` for `<`, `>`,
+  `<=`, `>=` from C++20, the operator itself otherwise), whether the
+  member, reversed member, unqualified and argument-dependent searches
+  ran, and what argument-dependent lookup found; for a call on a class
+  object, that its conversion functions were searched
+  ([over.call.object]/2); for `!=` and `==` from C++20, the scopes
+  searched for `operator!=` to decide which `operator==` candidates are
+  rewrite targets and what that found ([over.match.oper]/4). A
+  dependent operator's entry marks the searches each instantiation
+  runs with its own types, which covers instantiations that fail or are
+  substituted out and so have no row. The dump prints
+  `search=operator<op>:<kinds>` and `ne-search=<scopes>:(<found>)`; PCH
+  snapshots and module images carry the records (`FORMAT_VERSION` 213,
+  `IMAGE_VERSION` 117) (spec/ast.md §18.13.10).
+
 ### Fixed (WP-3856)
 
 - Declarations of different kinds of one name in one scope are rejected in

@@ -220,7 +220,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// header (`namespace`/`inline` keywords, attribute and not-spelled flags).
 /// version 214 (WP-3856) diagnostic IDs for kind conflicts and nested
 /// namespace heads.
-pub(crate) const FORMAT_VERSION: u32 = 214;
+/// version 215 (WP-3849) `WrittenRefsSection::search_pool`, `search_rows` and
+/// `spec_search_rows` for operator name searches.
+pub(crate) const FORMAT_VERSION: u32 = 215;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

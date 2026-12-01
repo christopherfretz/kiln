@@ -28,7 +28,7 @@
 29:63-29:64  type  'T' -> T@29:17 in=expr@29:35
 29:61-29:62  concept  'C' -> n::C@12:28 q=29:58 in=expr@29:35
 29:56-29:57  expr  'b' -> n::b@14:34 q=29:53 in=expr@29:35
-29:50-29:52  operator  '&&' -> (dependent) in=expr@29:35 def=0+adl
+29:50-29:52  operator  '&&' -> (dependent) in=expr@29:35 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
 29:50-29:52  operator  '&&' -> (builtin) spec=expr<int>@29:35 how=builtin
 30:9-30:15  expr  'clause' -> clause<int>@19:5 found=clause@19:5 in=z@30:5 adl-ns=
 30:25-30:35  expr  'constraint' -> constraint<int>@20:23 found=constraint@20:23 in=z@30:5 adl-ns=
