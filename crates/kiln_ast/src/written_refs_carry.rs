@@ -251,6 +251,17 @@ impl WrittenRefs {
         Ok(WrittenRefs { subst, ..Self::from_section_main(s, on)? })
     }
 
+    /// The per-specialization misses' index; refuses a miss kept twice.
+    fn validate_spec_misses(
+        misses: &[SpecMiss],
+    ) -> Result<std::collections::HashSet<SpecMiss>, &'static str> {
+        let seen: std::collections::HashSet<SpecMiss> = misses.iter().copied().collect();
+        if seen.len() != misses.len() {
+            return Err("a per-specialization miss kept twice");
+        }
+        Ok(seen)
+    }
+
     /// [`from_section`](Self::from_section) but the keyed table (left
     /// empty).
     fn from_section_main(s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
@@ -314,11 +325,7 @@ impl WrittenRefs {
             return Err("a friend head reference range out of order or out of range");
         }
         let search = Self::validate_search(&s)?;
-        let spec_miss_seen: std::collections::HashSet<SpecMiss> =
-            s.spec_misses.iter().copied().collect();
-        if spec_miss_seen.len() != s.spec_misses.len() {
-            return Err("a per-specialization miss kept twice");
-        }
+        let spec_miss_seen = Self::validate_spec_misses(&s.spec_misses)?;
         Ok(WrittenRefs {
             on,
             no_nodes: false,
