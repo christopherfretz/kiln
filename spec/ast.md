@@ -7051,8 +7051,10 @@ body, without re-lexing. `kiln_ast::decl_extents`; the field
   order, a shared row once per declaration), `len()` (rows, a shared
   row once),
   `module_decls()` (the module and import declarations' rows, §19.9),
-  `namespace_head(d)`, `namespace_openings(d)`, `written_inline(d)`
-  (§19.4),
+  `namespace_head(d)`, `namespace_openings(d)`, `written_inline(d)`,
+  `namespace_def(ast, d)`, `namespace_defs(ast)`, `verify_namespace_defs(ast)`
+  (§19.4), `decl_file_range(d, sm)`, `decl_row_file_range(d, n, sm)`,
+  `span_file_range(span, sm)` (§19.10),
   `dump(ast, sm, main)` (§19.7). Helpers on the row: `semi()` (the `;`
   as a span), `qualified_name()` (`[qual, name.hi)`), `prefix()` (the
   decl-specifier part shared by a declarator group).
@@ -7154,51 +7156,99 @@ and `c` is the start of `a` (so `qualified_name()` of `c` is `a::b::c`).
 An inline component (`a::inline b`) is the same. A namespace alias is
 one row from `namespace` to `;` with `name` the alias.
 
-**Headers** (WP-3850). `NamespaceData::INLINE` is the namespace's
-inlineness, which an extension takes from the original definition
-whether it repeats the keyword or not ([namespace.def.general]/3), so
-it cannot say which opening wrote `inline`; a client that rewrites a
-header also needs its shape without re-lexing it. So each opening (each
-row above: a plain opening, a reopening, the anonymous one, each
-component of a nested definition) has a `NamespaceHead` (12 bytes):
+**Headers and namespace-definition records** (WP-3850, WP-3875).
+`NamespaceData::INLINE` is the namespace's inlineness, which an extension
+takes from the original definition whether it repeats the keyword or not
+([namespace.def.general]/3), so it cannot say which opening wrote `inline`;
+a client that rewrites or indexes a header also needs its exact token shape
+and lexical parent without re-lexing it. So each opening (each row above:
+a plain opening, a reopening, the anonymous one, each component of a nested
+definition) has a `NamespaceHead` (16 bytes):
 
 | field | meaning |
 |---|---|
 | `namespace_kw` | the definition's `namespace` keyword (shared by the components of `a::b::c`) |
 | `inline_kw` | the `inline` written on this opening: before `namespace`, or after the `::` before its component (`a::inline b`); invalid when none, also for an extension of an inline namespace that omits it; recorded for an extension that sema rejects for adding it to a non-inline namespace |
-| `flags` | `HAS_ATTRS`: the header holds an attribute-specifier (`[[...]]`, `__attribute__((...))`, `__declspec(...)`, `alignas(...)`), whether sema keeps, ignores or drops it (an unknown `[[foo]]`); `NOT_SPELLED`: a header token is not spelled where it stands, because it comes from a macro expansion (a name `NS` from `#define NS n`) or the file text between two header tokens holds more than whitespace, comments and line splices (a `_Pragma`, a macro that expands to nothing, a directive) |
+| `rbrace` | the closing `}` token consumed at the end of the definition's body (exact raw `Loc`, including digraph `%>` or a macro token; invalid when error recovery hit EOF without a `}`; WP-3875) |
+| `flags` | `HAS_ATTRS`: the header holds an attribute-specifier (`[[...]]`, `__attribute__((...))`, `__declspec(...)`, `alignas(...)`), whether sema keeps, ignores or drops it (an unknown `[[foo]]`); `NOT_SPELLED`: a header token is not spelled where it stands, because it comes from a macro expansion (a name `NS` from `#define NS n`) or the file text between two header tokens holds more than whitespace, comments and line splices (a `_Pragma`, a macro that expands to nothing, a directive, an `#include`) |
 
 The header is the tokens from the opening's `inline` or `namespace` to
 its `{`, both included (a leading `export` and the declaration's other
 leading tokens are not part of it). Each component's name is its row's
-`name`. Locations are raw token locations (§19.6): an `inline` from a
-macro (`#define INL inline`) is a macro location whose `spelling_loc` is
-in the `#define` and whose `expansion_loc` is the use. The parser
-records the openings of a definition together, before its body, and
-reads the flags by looking ahead from the header's first token to its
-`{` (no token is consumed, no event fires early).
+`name`, and its `{` is its row's `body.lo`. Locations are raw token
+locations (§19.6): an `inline` or `namespace` from a macro (`#define INL
+inline`, `#define NS namespace foo {`) is a macro location whose
+`spelling_loc` is in the `#define` and whose `expansion_loc` is the use,
+and a multi-file namespace (e.g. `namespace` in `b.h`, `other {` in `n1.h`,
+`}` in `b.h`) keeps each token's exact raw `Loc` without ever repairing a
+location into another file. The parser records the openings of a definition
+together, before its body, reads the flags by looking ahead from the
+header's first token to its `{` (no token is consumed, no event fires
+early), and records `rbrace` when closing the body.
+
+**Namespace-definition view (`NamespaceDef`, WP-3875).**
+`DeclExtents::namespace_def(ast, d)` / `Ast::namespace_def(d)` (and the
+`ExactSizeIterator` `DeclExtents::namespace_defs(ast)` /
+`Ast::namespace_defs()`) return a `NamespaceDef` per namespace opening in
+declaration order, assembled on demand from `ns_heads`, the opening's
+`DeclExtent`, and `ast.decls.lexical_ctx(d)` (0 extra bytes stored):
+
+| field | type | meaning |
+|---|---|---|
+| `decl` | `DeclId` | the `Namespace` declaration this opening built |
+| `parent` | `DeclId` | lexical parent (`TranslationUnit`, enclosing `Namespace`, `LinkageSpec` for `extern "C++" {}`, `Export` for `export {}` / `export namespace`) |
+| `namespace_kw` | `Loc` | raw `Loc` of `namespace` |
+| `inline_kw` | `Option<Loc>` | raw `Loc` of `inline` written on this opening, if any |
+| `name` | `Option<Span>` | raw name token span; explicitly `None` for an anonymous namespace |
+| `lbrace` | `Loc` | raw `Loc` of `{` |
+| `rbrace` | `Option<Loc>` | raw `Loc` of `}`; `None` only when EOF error recovery consumed no `}` |
+| `component_index` | `u32` | 0-based index within a nested-namespace-definition (`0` when non-nested) |
+| `component_count` | `u32` | component count of the nested-namespace-definition (`1` when non-nested) |
+| `first_decl` | `DeclId` | first component's `DeclId` (`decl` when `component_index == 0`) |
+| `has_attrs` | `bool` | `NamespaceHead::HAS_ATTRS` |
+| `not_spelled` | `bool` | `NamespaceHead::NOT_SPELLED` |
+
+**Invariant** (checked by `DeclExtents::verify_namespace_defs(ast)`): when
+`decl_extents` is on, every non-implicit `Namespace` declaration the parser
+built has a `NamespaceDef` row — including macro-written definitions,
+definitions inside `extern "C++" {}` or `export {}`, anonymous namespaces,
+and multi-file definitions — and every `NamespaceDef` names a written
+`Namespace` with valid `namespace_kw` and `lbrace`, matching name presence,
+in-bounds `component_index < component_count`, consistent `first_decl`, and
+`parent == lexical_ctx`. Off, `namespace_defs()` is empty and
+`namespace_def(d)` is `None`. `-fsyntax-only` runs `verify_namespace_defs`
+whenever `-fkiln-decl-extents` (or `-fkiln-dump-decl-extents`) is on, and
+`cargo xtask extents` passes `-fkiln-decl-extents` and fails any unit whose
+invariant check fails, so every unit of the corpus sweep verifies it.
 
 Read access on `DeclExtents`: `namespace_head(d)` (opening `d`'s
 header), `namespace_openings(d)` (the openings of `d`'s definition in
 source order, `a`, `b`, `c` for any of them: the adjacent heads that
 share the `namespace` keyword), `written_inline(d)` (and
-`Ast::written_inline(d)`, `NamespaceHead::inline()`); `None` / empty
-when `d` has no header or the table is off. Write:
-`set_namespace_head(d, h)`.
+`Ast::written_inline(d)`, `NamespaceHead::inline()`), `namespace_def(ast,
+d)` / `Ast::namespace_def(d)`, `namespace_defs(ast)` /
+`Ast::namespace_defs()`, `verify_namespace_defs(ast)`; `None` / empty when
+`d` has no header or the table is off. Write: `set_namespace_head(d, h)`
+and `set_namespace_rbrace(d, rbrace)`.
 
-Storage: a side list `ns_heads` of `(DeclId, NamespaceHead)`, 16 bytes
-per namespace opening, ascending by declaration; nothing in the row
-(whose three padding bytes cannot hold a `Loc`), nothing per other
-declaration, and nothing when the table is off: it is opt-in with the
-table. A namespace definition is never parsed tentatively, so
-`truncate` leaves the list alone. On `<bits/stdc++.h>` (libstdc++ 14,
-`-std=c++26`): 688 namespace openings, 27 with a written `inline`, 285
-with an attribute in the header, 314 not spelled (the library's
-namespace macros); `decl_extents` grows by 11,008 bytes live (688 x 16,
-4,568,156 to 4,579,164, +0.24%; total accounted memory +0.02%); off,
-the memory report is unchanged (no `decl_extents` row). The dump
-(§19.7) appends ` ns=<L:C>`, ` inline=<L:C>` (` inline-exp=<L:C>` from
-a macro), ` header-attrs` and ` header-unspelled` to a namespace's row.
+Storage: a side list `ns_heads` of `(DeclId, NamespaceHead)`, 20 bytes
+per namespace opening (16 bytes for `NamespaceHead` + 4 for `DeclId`),
+ascending by declaration; nothing in the row (whose three padding bytes
+cannot hold a `Loc`), nothing per other declaration, and nothing when the
+table is off: it is opt-in with the table. A namespace definition is never
+parsed tentatively, so `truncate` leaves the list alone. On
+`<bits/stdc++.h>` (libstdc++ 14, `-std=c++26`): 688 namespace openings,
+27 with a written `inline`, 285 with an attribute in the header, 314 not
+spelled (the library's namespace macros), 22 nested components, 38 inside
+`LinkageSpec`; `ns_heads` holds 13,760 bytes live (688 × 20, +2,752 B over
+WP-3850's 11,008 B; total `decl_extents` 4,581,916 B live and reserved);
+off, the memory report has no `decl_extents` row (0 bytes allocated). The
+dump (§19.7) appends ` ns=<L:C>` (` ns-exp=<L:C>` from a macro),
+` inline=<L:C>` (` inline-exp=<L:C>` from a macro), ` rbrace=<L:C|none>`
+(` rbrace-exp=<L:C>` from a macro), ` nested=<i>/<n>`
+(when `component_count > 1`), ` parent=LinkageSpec|Export` (when lexically
+inside a transparent `LinkageSpec` or `Export`), ` header-attrs` and
+` header-unspelled` to a namespace's row.
 
 ### 19.5 Declarator groups
 
@@ -7242,7 +7292,8 @@ way.
   129; 146 since WP-2091, which adds the module and import declarations'
   rows; 152 since WP-2470, which adds the later rows of §19.1; 157 since
   WP-2541, which adds the written attributes of §19.2; 213 since
-  WP-3850, which adds the namespace headers of §19.4), with its
+  WP-3850, which adds the namespace headers of §19.4; 214 since WP-3875,
+  which adds `NamespaceHead::rbrace`), with its
   on bit; the consumer then sets that bit from its own
   options. `-fkiln-decl-extents` is part of the PCH identity (a producer
   and a consumer must agree); `-fkiln-dump-decl-extents` is not, and
@@ -7251,7 +7302,8 @@ way.
   since WP-2091, 81 since WP-2470, which carries every row of a
   declaration written more than once, 84 since WP-2541, which carries
   the rows' written attributes of §19.2, 117 since WP-3850, which
-  carries the namespace openings' headers of §19.4). A
+  carries the namespace openings' headers of §19.4, 118 since WP-3875,
+  which adds `rbrace` to each namespace header entry). A
   module unit parsed with the
   table on carries a row
   per record that has one and per parameter of a function record,
@@ -7288,7 +7340,7 @@ row (`iter()`): by declaration in `DeclId` order, a declaration written
 more than once under one `DeclId` (§19.1) once per row in source order:
 
 ```
-<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [inline=<L:C> [inline-exp=<L:C>]] [header-attrs] [header-unspelled]]
+<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [ns-exp=<L:C>] [inline=<L:C> [inline-exp=<L:C>]] rbrace=<L:C|none> [rbrace-exp=<L:C>] [nested=<i>/<n>] [parent=LinkageSpec|Export] [header-attrs] [header-unspelled]]
 ```
 
 Positions are spelling locations, prefixed with the file's base name and
@@ -7386,16 +7438,80 @@ module fragment's `module;` and the private module fragment's
 a directive the preprocessor rejected. Rows of a unit built from a
 module image: §19.6.
 
-Tests: `crates/kiln_ast/src/decl_extents.rs` (row sizes, off records
+### 19.10 Declaration file ranges (WP-3875)
+
+Raw extent spans (§19.6) keep lexer token locations, which may lie inside
+macro expansions or span included files. For tooling clients that need the
+source-file bytes a declaration's text occupies, `DeclExtents::decl_file_range(d, sm)`
+(forwarded as `Ast::decl_file_range(d, sm)`), `DeclExtents::decl_row_file_range(d, n, sm)`,
+and `DeclExtents::span_file_range(span, sm)` compute `Result<FileRange, FileRangeError>`
+directly from the recorded extent row and `SourceManager` (0 bytes of extra
+storage):
+
+- `FileRange { file: FileId, start: u32, end: u32 }` (12 bytes): the
+  smallest contiguous byte range `[start, end)` in one file (`file`) that
+  contains every recorded token/span of the declaration (`full`, `own`,
+  `name`, `qual`, `body`, `specs_end`, any `NamespaceHead` keywords/`}`,
+  and any `WrittenAttr` spans). Helper `FileRange::text(sm)` slices
+  `sm.text(file)`.
+- **Macro invocations included.** Every macro-expanded token walks outward
+  through `SourceManager::expansion_info` to its outermost invocation in
+  one file, including the entire invocation: macro name through closing `)`
+  for function-like macros (including multi-line invocations and tokens
+  coming from macro arguments or nested macro expansions), or macro name
+  for object-like macros. Unlike `SourceManager::editable_file_range`
+  (spec/source.md "Editable file ranges"), which refuses a declaration that
+  does not begin and end on macro-expansion boundaries (e.g. one of two
+  declarations produced by a single macro), `decl_file_range` includes the
+  whole enclosing invocation.
+- **Never approximate.** When no single contiguous file range exists, the
+  query returns an explicit `Err(FileRangeError)` rather than a partial or
+  repaired range. Beyond checking every recorded span endpoint, both
+  `decl_row_file_range` and `span_file_range` check the interior of the
+  candidate file range `[start, end)` against `SourceManager`'s lazily
+  indexed `#include`/`#embed` sites and cross-file macro invocation
+  endpoints (`SourceManager::has_inclusion_or_embed_in`,
+  `SourceManager::has_cross_file_macro_in`, O(log N) per query after one
+  linear scan). The interior check is conservative: an `#include` inside
+  `[start, end)` that expands to zero tokens still returns
+  `Err(FileRangeError::SpansFiles)`, while normal single-file macro
+  invocations inside `[start, end)` and directives outside `[start, end)`
+  continue to return `Ok`.
+  - `FileRangeError::NoExtent`: `d` has no recorded extent row (recording
+    is off, or `d` is implicit or an instantiation).
+  - `FileRangeError::SpansFiles`: the declaration's tokens (after macro
+    expansion) lie in more than one file or more than one `#include`
+    inclusion of a file (including a multi-file namespace whose `namespace`
+    and `}` lie in one header while its name and `{` lie in an included
+    header), or an `#include`/`#include_next`/`#import` or `#embed`
+    directive occurs inside `[start, end)` (or a span endpoint comes from
+    `#embed`).
+  - `FileRangeError::MacroSpansFiles`: a macro invocation contributing a
+    token — or any cross-file macro invocation starting in `[start, end)`
+    or ending in `(start, end]` — has its outermost start and end in
+    different files or inclusions (e.g. `F(` at the end of a header closed
+    by `3)` in the includer).
+  - `FileRangeError::Synthetic`: a token has no real file location
+    (invalid, unknown, or expanded directly inside `<built-in>`,
+    `<command line>`, or `<scratch space>`).
+
+Tests: `crates/kiln_source/src/manager.rs`
+(`range_boundary_queries_cover_inclusions_embeds_and_cross_file_macros`),
+`crates/kiln_ast/src/decl_extents.rs` (row sizes, off records
 nothing, set and share, `semi`/`prefix`, truncation, lambda names,
 module rows only when on, the trimmed capacity;
-`namespace_heads_group_by_definition`, WP-3850),
+`namespace_heads_group_by_definition`, WP-3850/WP-3875),
 `crates/kiln_parse/tests/decl_extents.rs` (the API on parsed source,
 capacity equal to length after the parse; `every_written_declaration_has_a_row`:
 every declaration of a source of every kind has a row but implicit
-declarations and copies, and no instantiation has one;
-`written_inline_is_per_opening` and `namespace_header_shape`, WP-3850),
-`crates/kiln_driver/src/snap_tests.rs` (`snapshot_round_trip_decl_extents`)
+declarations and copies, no instantiation has one, and
+`verify_namespace_defs` passes; `written_inline_is_per_opening` and
+`namespace_header_shape`, WP-3850; `namespace_defs_multifile_repro`,
+`namespace_defs_all_forms_and_parents`, `decl_file_range_macros`,
+`decl_file_range_errors`, `decl_file_range_interior_directives_and_macros`,
+and `namespace_unclosed_eof_dumps_rbrace_none`, WP-3875),
+`crates/kiln_driver/src/snap_tests.rs` (`snapshot_round_trip_decl_extents`,
+verifying `namespace_defs()` round-trip and invariant)
 and `tests/conformance/decl_extents/` (one per case of §19.2-§19.6,
 macros, templates, a PCH and module-image round trips:
 `module-image.cpp`/`module-replay.cpp` for an image without a preamble,
@@ -7405,7 +7521,9 @@ and a header unit; `elaborated-refs.cpp`, `stmt-decls.cpp` and
 `contract-result.cpp` for WP-2629/WP-2630; `written-inline.cpp`,
 `written-inline-mismatch.cpp` and `namespace-header.cpp` for the
 namespace headers of §19.4, which `namespaces.cpp`, `pch.cpp` and the
-module pair also carry, WP-3850).
+module pair also carry, WP-3850; `ns-split-a.cpp`, `ns-split-c.cpp`, and
+`ns-unclosed-eof.cpp` for multi-file and EOF-unclosed namespace
+definitions, WP-3875).
 
 ## 20. Public tables for tooling clients (WP-2024)
 

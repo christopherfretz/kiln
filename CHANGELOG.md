@@ -8,6 +8,47 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3875)
+
+- Namespace-definition records and declaration file-range queries on the
+  opt-in declaration-extent table (`-fkiln-decl-extents`), requested by a
+  tooling client (spec/ast.md §19.4, §19.10):
+  - `NamespaceHead` (16 bytes; 20 bytes per opening in `ns_heads`,
+    +2,752 bytes on `<bits/stdc++.h>`, 0 bytes when off) now records the
+    exact raw `Loc` of the closing `}` token (`rbrace`, including digraph
+    `%>`, macro tokens, or cross-file braces; `None` only when EOF error
+    recovery saw no `}`).
+  - `NamespaceDef`, `Ast::namespace_def(d)` / `Ast::namespace_defs()`,
+    and `DeclExtents::verify_namespace_defs(ast)` expose one row per
+    parsed namespace-definition opening — `namespace` and optional
+    `inline` keyword locations, name token span (`None` for anonymous
+    namespaces), `{` and optional `}` locations, nested-namespace
+    component index/count and first component `DeclId`, lexical parent
+    `DeclId` (`TranslationUnit`, enclosing `Namespace`, `LinkageSpec`, or
+    `Export`), and header attribute / not-spelled flags. Locations are
+    raw token `Loc`s, never repaired into another file.
+  - `-fkiln-dump-decl-extents` adds `ns-exp=` (for a macro-expanded
+    `namespace` keyword), `rbrace=` / `rbrace-exp=` / `rbrace=none`,
+    `nested=<i>/<n>` (for nested definitions), and
+    `parent=LinkageSpec|Export` (when lexically inside a transparent
+    linkage specification or export). `-fsyntax-only` runs
+    `verify_namespace_defs` whenever `-fkiln-decl-extents` is enabled, and
+    `cargo xtask extents` enables `-fkiln-decl-extents` so the corpus sweep
+    verifies the invariant on every unit.
+  - `FileRange`, `FileRangeError` (`NoExtent`, `SpansFiles`,
+    `MacroSpansFiles`, `Synthetic`), `Ast::decl_file_range(d, sm)`,
+    `DeclExtents::decl_row_file_range(d, n, sm)`, and
+    `DeclExtents::span_file_range(span, sm)` compute the smallest
+    contiguous byte range in one file covering a declaration's text,
+    expanding macro-expanded tokens outward to their whole outermost
+    invocation (including closing `)` of multi-line function-like macros),
+    and returning an explicit error when tokens, an interior `#include` or
+    `#embed`, or a cross-file macro invocation span multiple files or have
+    no real file location (backed by lazily-indexed O(log N)
+    `SourceManager::has_inclusion_or_embed_in` and
+    `SourceManager::has_cross_file_macro_in`).
+  - PCH `FORMAT_VERSION` 214, module `IMAGE_VERSION` 118.
+
 ### Added (WP-3850)
 
 - The declaration-extent table (`-fkiln-decl-extents`) records each

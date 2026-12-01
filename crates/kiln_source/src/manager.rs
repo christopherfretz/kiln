@@ -573,6 +573,23 @@ struct Alloc {
     next_macro: u64,
 }
 
+/// Lazily-built sorted index of `#include`/`#embed` sites and cross-file
+/// macro invocation endpoints, updated incrementally when `ranges` or
+/// `expansions` grows (transient; never serialized).
+#[derive(Debug, Default)]
+struct RangeBoundaryIndex {
+    ranges_scanned: u32,
+    expansions_scanned: u32,
+    macro_names_scanned: u32,
+    /// Sorted raw file `Loc`s of `#include`/`#include_next`/`#import`
+    /// (`included_from`) and `#embed` (`ExpansionKind::Embed` expansion start).
+    inclusions_and_embeds: Vec<u32>,
+    /// Sorted raw file `Loc`s of cross-file macro invocation starts (`lo`).
+    cross_macro_starts: Vec<u32>,
+    /// Sorted raw file `Loc`s of cross-file macro invocation ends (`hi`).
+    cross_macro_ends: Vec<u32>,
+}
+
 /// Owns every buffer of a translation unit and maps [`Loc`]s back to
 /// buffers, lines, columns, spellings and expansions.
 ///
@@ -631,6 +648,10 @@ pub struct SourceManager {
     overlay_dirs: Mutex<DirCache>,
     /// The overlay's entries whose loader failed when this run read them.
     overlay_failures: LoadFailures,
+    /// Lazily-built sorted index for O(log N) interior inclusion / `#embed` /
+    /// cross-file macro checks ([`Self::has_inclusion_or_embed_in`],
+    /// [`Self::has_cross_file_macro_in`]).
+    range_boundaries: RwLock<RangeBoundaryIndex>,
 }
 
 /// How the source-location builtins (`__builtin_FILE()`,
@@ -804,6 +825,7 @@ impl SourceManager {
             overlay: OnceLock::new(),
             overlay_dirs: Mutex::new(DirCache::default()),
             overlay_failures: LoadFailures::default(),
+            range_boundaries: RwLock::new(RangeBoundaryIndex::default()),
         }
     }
 
@@ -1975,6 +1997,143 @@ impl SourceManager {
         loc
     }
 
+    /// The file location of the end of the outermost macro invocation that
+    /// produced `loc`. Identity for file locations.
+    fn expansion_end_loc(&self, mut loc: Loc) -> Loc {
+        while loc.is_macro() {
+            loc = self.find_expansion(loc).map_or(Loc::INVALID, |e| e.expansion.hi);
+        }
+        loc
+    }
+
+    /// Ensures `range_boundaries` covers every range and expansion entry
+    /// recorded so far, returning a read guard to the sorted index.
+    fn refresh_range_boundaries(&self) -> std::sync::RwLockReadGuard<'_, RangeBoundaryIndex> {
+        let nr = self.ranges.len();
+        let ne = self.expansions.len();
+        {
+            let guard = self.range_boundaries.read().unwrap_or_else(PoisonError::into_inner);
+            if guard.ranges_scanned == nr && guard.expansions_scanned == ne {
+                return guard;
+            }
+        }
+        {
+            let mut idx = self.range_boundaries.write().unwrap_or_else(PoisonError::into_inner);
+            let nr = self.ranges.len();
+            let ne = self.expansions.len();
+            let mut inc_dirty = false;
+            let mut start_dirty = false;
+            let mut end_dirty = false;
+            for i in idx.ranges_scanned..nr {
+                let Some(r) = self.ranges.get(i) else { break };
+                if r.included_from.is_valid() {
+                    let at = self.expansion_loc(r.included_from);
+                    if at.is_file() {
+                        idx.inclusions_and_embeds.push(at.0);
+                        inc_dirty = true;
+                    }
+                }
+            }
+            idx.ranges_scanned = nr;
+
+            let mut name_i = idx.macro_names_scanned;
+            for i in idx.expansions_scanned..ne {
+                let Some(e) = self.expansions.get(i) else { break };
+                if e.is_embed_kind() {
+                    let at = self.expansion_loc(e.expansion.lo);
+                    if at.is_file() {
+                        idx.inclusions_and_embeds.push(at.0);
+                        inc_dirty = true;
+                    }
+                } else if e.is_macro_kind() {
+                    let name_lo = self.macro_names.get(name_i).map(|&(b, n)| {
+                        debug_assert_eq!(b, e.base);
+                        n.lo
+                    });
+                    name_i += 1;
+                    let file_lo = self.expansion_loc(e.expansion.lo);
+                    let file_hi = self.expansion_end_loc(e.expansion.hi);
+                    let mut is_cross = self.same_entry_distance(file_lo, file_hi).is_none();
+                    let eff_lo = if let Some(nlo) = name_lo {
+                        let fnlo = self.expansion_loc(nlo);
+                        if fnlo != file_lo && self.same_entry_distance(fnlo, file_hi).is_none() {
+                            is_cross = true;
+                            fnlo
+                        } else {
+                            file_lo
+                        }
+                    } else {
+                        file_lo
+                    };
+                    if is_cross {
+                        if eff_lo.is_file() {
+                            idx.cross_macro_starts.push(eff_lo.0);
+                            start_dirty = true;
+                        }
+                        if file_lo.is_file() && file_lo != eff_lo {
+                            idx.cross_macro_starts.push(file_lo.0);
+                            start_dirty = true;
+                        }
+                        if file_hi.is_file() {
+                            idx.cross_macro_ends.push(file_hi.0);
+                            end_dirty = true;
+                        }
+                    }
+                }
+            }
+            idx.expansions_scanned = ne;
+            idx.macro_names_scanned = name_i;
+            if inc_dirty {
+                idx.inclusions_and_embeds.sort_unstable();
+                idx.inclusions_and_embeds.dedup();
+            }
+            if start_dirty {
+                idx.cross_macro_starts.sort_unstable();
+                idx.cross_macro_starts.dedup();
+            }
+            if end_dirty {
+                idx.cross_macro_ends.sort_unstable();
+                idx.cross_macro_ends.dedup();
+            }
+        }
+        self.range_boundaries.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// True if any `#include` (or `#include_next` / `#import`) or `#embed`
+    /// directive occurs inside the half-open file-location interval `[lo, hi)`
+    /// (where `lo` and `hi` lie in one buffer or inclusion range).
+    pub fn has_inclusion_or_embed_in(&self, lo: Loc, hi: Loc) -> bool {
+        if !lo.is_file() || !hi.is_file() || lo >= hi {
+            return false;
+        }
+        let idx = self.refresh_range_boundaries();
+        let i = idx.inclusions_and_embeds.partition_point(|&x| x < lo.0);
+        idx.inclusions_and_embeds.get(i).is_some_and(|&x| x < hi.0)
+    }
+
+    /// True if any cross-file macro invocation (one whose outermost invocation
+    /// start and end do not lie in the same file range entry with
+    /// `start <= end`) starts in `[lo, hi)` or ends in `(lo, hi]`.
+    pub fn has_cross_file_macro_in(&self, lo: Loc, hi: Loc) -> bool {
+        if !lo.is_file() || !hi.is_file() || lo >= hi {
+            return false;
+        }
+        let idx = self.refresh_range_boundaries();
+        if !idx.cross_macro_starts.is_empty() {
+            let i = idx.cross_macro_starts.partition_point(|&x| x < lo.0);
+            if idx.cross_macro_starts.get(i).is_some_and(|&x| x < hi.0) {
+                return true;
+            }
+        }
+        if !idx.cross_macro_ends.is_empty() {
+            let i = idx.cross_macro_ends.partition_point(|&x| x <= lo.0);
+            if idx.cross_macro_ends.get(i).is_some_and(|&x| x <= hi.0) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// The file range of the outermost macro invocation that produced
     /// `loc`: the start walks expansion starts, the end walks expansion
     /// ends. `Span::empty(loc)` for file locations; [`Span::INVALID`] for
@@ -2254,5 +2413,73 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn range_boundary_queries_cover_inclusions_embeds_and_cross_file_macros() {
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("main.cpp", "0123456789abcdefghij".to_owned()).unwrap();
+        let hdr = sm.add_virtual("hdr.h", "hello world".to_owned()).unwrap();
+        let scratch = sm.add_virtual(SCRATCH, "1, 2\n".to_owned()).unwrap();
+        let m = |off| sm.loc(main, off);
+        let h = |off| sm.loc(hdr, off);
+
+        // Before any inclusions/expansions.
+        assert!(!sm.has_inclusion_or_embed_in(m(0), m(20)));
+        assert!(!sm.has_cross_file_macro_in(m(0), m(20)));
+
+        // Inclusion at main offset 5 (incremental refresh after prior query).
+        let _inc = sm.add_inclusion(hdr, m(5)).unwrap();
+        assert!(sm.has_inclusion_or_embed_in(m(0), m(10)));
+        assert!(sm.has_inclusion_or_embed_in(m(5), m(6)));
+        assert!(!sm.has_inclusion_or_embed_in(m(0), m(5)), "hi is exclusive");
+        assert!(!sm.has_inclusion_or_embed_in(m(6), m(20)));
+
+        // Embed at main offset 12.
+        let _emb = sm
+            .add_expansion(sm.loc(scratch, 0), 4, Span::new(m(12), m(13)), ExpansionKind::Embed)
+            .unwrap();
+        assert!(sm.has_inclusion_or_embed_in(m(10), m(15)));
+        assert!(!sm.has_inclusion_or_embed_in(m(6), m(12)));
+        assert!(!sm.has_inclusion_or_embed_in(m(13), m(20)));
+
+        // Normal same-file macro [2, 4) does NOT trigger cross-file check.
+        let _ok = sm
+            .add_expansion(
+                h(0),
+                5,
+                Span::new(m(2), m(4)),
+                ExpansionKind::Macro { name: Span::new(m(2), m(3)) },
+            )
+            .unwrap();
+        assert!(!sm.has_cross_file_macro_in(m(0), m(20)));
+
+        // Cross-file macro opening in main (offset 7) and closing in hdr (offset 3).
+        let _open_main = sm
+            .add_expansion(
+                h(0),
+                5,
+                Span::new(m(7), h(3)),
+                ExpansionKind::Macro { name: Span::new(m(7), m(8)) },
+            )
+            .unwrap();
+        assert!(sm.has_cross_file_macro_in(m(6), m(10)));
+        assert!(sm.has_cross_file_macro_in(m(7), m(8)));
+        assert!(!sm.has_cross_file_macro_in(m(0), m(7)), "hi is exclusive for start");
+        assert!(!sm.has_cross_file_macro_in(m(8), m(20)));
+
+        // Cross-file macro opening in hdr (offset 1) and closing in main (offset 16).
+        let _close_main = sm
+            .add_expansion(
+                h(0),
+                5,
+                Span::new(h(1), m(16)),
+                ExpansionKind::Macro { name: Span::new(h(1), h(2)) },
+            )
+            .unwrap();
+        assert!(sm.has_cross_file_macro_in(m(14), m(18)));
+        assert!(sm.has_cross_file_macro_in(m(15), m(16)), "hi is inclusive for end");
+        assert!(!sm.has_cross_file_macro_in(m(16), m(20)), "lo is exclusive for end");
+        assert!(!sm.has_cross_file_macro_in(m(8), m(15)));
     }
 }

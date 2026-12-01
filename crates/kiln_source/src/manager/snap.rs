@@ -27,6 +27,7 @@
 //! | `overlay` | configuration | not stored: a restored manager has none (spec/source.md "Overlay") |
 //! | `overlay_dirs` | rebuilt (lost) | the overlay's per-run directory cache, empty in a restored manager |
 //! | `overlay_failures` | rebuilt (lost) | the run's failed overlay loads, empty in a restored manager |
+//! | `range_boundaries` | transient | lazily-built interior boundary index, restored empty |
 //! | `gcc_names` | state | as data |
 //!
 //! `FileEntry`:
@@ -216,6 +217,7 @@ impl Snap for SourceManager {
             overlay: _,
             overlay_dirs: _,
             overlay_failures: _,
+            range_boundaries: _,
         } = self;
         presumed_names.put(w);
         files.put(w);
@@ -259,6 +261,7 @@ impl Snap for SourceManager {
             overlay: OnceLock::new(),
             overlay_dirs: Mutex::new(super::DirCache::default()),
             overlay_failures: super::LoadFailures::default(),
+            range_boundaries: RwLock::new(super::RangeBoundaryIndex::default()),
         };
         if let Err(why) =
             kiln_snap::timing::timed_part("SourceManager check", || sm.check_restored())

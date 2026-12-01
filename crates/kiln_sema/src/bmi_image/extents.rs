@@ -75,8 +75,9 @@ pub(super) struct Extents {
     /// source order.
     attrs: Vec<AttrEntry>,
     /// The namespace opening records' headers: (record, `namespace`,
-    /// `inline` or [`NONE`], flags), ascending by record (WP-3850).
-    heads: Vec<(u32, u32, u32, u8)>,
+    /// `inline` or [`NONE`], `rbrace` or [`NONE`], flags), ascending by
+    /// record (WP-3850, WP-3875).
+    heads: Vec<(u32, u32, u32, u32, u8)>,
 }
 
 fn module_locs_of(e: &ModuleDeclExtent) -> [Loc; MLOCS] {
@@ -146,8 +147,9 @@ impl Writer<'_, '_, '_> {
             if let Some(h) = self.s.ast.decl_extents.namespace_head(d) {
                 let kw = self.loc(h.namespace_kw);
                 let inl = h.inline().map_or(Ok(NONE), |l| self.loc(l));
-                match (kw, inl) {
-                    (Ok(kw), Ok(inl)) => heads.push((i, kw, inl, h.flags)),
+                let rb = h.rbrace().map_or(Ok(NONE), |l| self.loc(l));
+                match (kw, inl, rb) {
+                    (Ok(kw), Ok(inl), Ok(rb)) => heads.push((i, kw, inl, rb, h.flags)),
                     _ => self.miss(i, "a namespace header the image does not carry")?,
                 }
             }
@@ -235,10 +237,11 @@ pub(super) fn encode_extents(w: &mut Wr, s: &Extents) {
         w.u32(hi);
     }
     w.u32(u32::try_from(s.heads.len()).unwrap_or(u32::MAX));
-    for &(i, kw, inl, flags) in &s.heads {
+    for &(i, kw, inl, rb, flags) in &s.heads {
         w.u32(i);
         w.u32(kw);
         w.u32(inl);
+        w.u32(rb);
         w.u8(flags);
     }
 }
@@ -279,12 +282,12 @@ pub(super) fn decode_extents(r: &mut Rd) -> Res<Extents> {
         attrs.push((row, (ks & 0xffff) as u16, syntax, r.u32()?, r.u32()?));
     }
     let nh = r.u32()? as usize;
-    if nh.saturating_mul(13) > r.0.len() {
+    if nh.saturating_mul(17) > r.0.len() {
         return bad("length exceeds the section");
     }
     let mut heads = Vec::with_capacity(nh);
     for _ in 0..nh {
-        heads.push((r.u32()?, r.u32()?, r.u32()?, r.u8()?));
+        heads.push((r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u8()?));
     }
     Ok(Extents { entries, module, attrs, heads })
 }
@@ -317,8 +320,8 @@ pub(super) fn validate_extents(img: &Image) -> Res<()> {
         })
         && img.extents.attrs.windows(2).all(|w| w[0].0 <= w[1].0)
         // A namespace header names a namespace record, at most once, in
-        // order, with its keyword and known flags (WP-3850).
-        && img.extents.heads.iter().all(|&(i, kw, _, flags)| {
+        // order, with its keyword and known flags (WP-3850, WP-3875).
+        && img.extents.heads.iter().all(|&(i, kw, _, _, flags)| {
             img.decls.get(i as usize).is_some_and(|d| matches!(d.payload, super::Payload::Namespace))
                 && kw != NONE
                 && flags & !(NamespaceHead::HAS_ATTRS | NamespaceHead::NOT_SPELLED) == 0
@@ -335,7 +338,11 @@ pub(super) fn extent_offsets(img: &Image, offs: &mut Vec<u32>) {
     offs.extend(img.extents.module.iter().flatten().copied().filter(|&o| o != NONE));
     offs.extend(img.extents.attrs.iter().flat_map(|&(_, _, _, lo, hi)| [lo, hi]));
     offs.extend(
-        img.extents.heads.iter().flat_map(|&(_, kw, inl, _)| [kw, inl]).filter(|&o| o != NONE),
+        img.extents
+            .heads
+            .iter()
+            .flat_map(|&(_, kw, inl, rb, _)| [kw, inl, rb])
+            .filter(|&o| o != NONE),
     );
 }
 
@@ -375,11 +382,12 @@ impl Sema<'_, '_> {
         if !self.ast.decl_extents.is_on() {
             return;
         }
-        // The namespace openings' headers (WP-3850), with the records.
-        for &(i, kw, inl, flags) in img.extents.heads.iter().filter(|_| reqs.is_none()) {
+        // The namespace openings' headers (WP-3850, WP-3875), with the records.
+        for &(i, kw, inl, rb, flags) in img.extents.heads.iter().filter(|_| reqs.is_none()) {
             let Some(&d) = ids.get(i as usize) else { continue };
             let inline_kw = if inl == NONE { Loc::INVALID } else { at(inl) };
-            let h = NamespaceHead { namespace_kw: at(kw), inline_kw, flags };
+            let rbrace = if rb == NONE { Loc::INVALID } else { at(rb) };
+            let h = NamespaceHead { namespace_kw: at(kw), inline_kw, rbrace, flags };
             self.ast.decl_extents.set_namespace_head(d, h);
         }
         for (row, (i, k, locs, end)) in img.extents.entries.iter().enumerate() {

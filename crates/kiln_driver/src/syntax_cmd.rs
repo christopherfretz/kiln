@@ -115,7 +115,7 @@ impl SyntaxJob<'_> {
             let mut err = job.stderr.clone();
             let _ = writeln!(err, "{s}");
         }
-        result.errors = engine.error_count();
+        result.errors += engine.error_count();
         result
     }
 
@@ -171,7 +171,7 @@ impl SyntaxJob<'_> {
             let mut err = job.stderr.clone();
             let _ = writeln!(err, "{s}");
         }
-        result.errors = engine.error_count();
+        result.errors += engine.error_count();
         Ok(result)
     }
 
@@ -731,6 +731,9 @@ impl SyntaxJob<'_> {
         if a.dump_written_refs {
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
+        if a.decl_extents {
+            self.verify_decl_extents(&tu.ast, result);
+        }
         if a.dump_decl_extents {
             result.output.push_str(&tu.ast.decl_extents.dump(&tu.ast, sm, main_id));
         }
@@ -769,6 +772,15 @@ impl SyntaxJob<'_> {
             if dump(&ast, &d, &mut out).is_ok() {
                 result.output.push_str(&String::from_utf8_lossy(&out));
             }
+        }
+    }
+
+    fn verify_decl_extents(&self, ast: &kiln_ast::Ast, result: &mut JobResult) {
+        if let Err(why) = ast.decl_extents.verify_namespace_defs(ast) {
+            let mut err = self.0.stderr.clone();
+            let _ =
+                writeln!(err, "error: internal decl_extents namespace-def invariant failed: {why}");
+            result.errors += 1;
         }
     }
 }

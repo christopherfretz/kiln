@@ -84,11 +84,12 @@ fn parse_src(src: &str, on: bool) -> (SourceManager, kiln_source::FileId, kiln_p
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
-    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
     let opts = ParseOptions { decl_extents: on, ..ParseOptions::default() };
     let target = Target::for_arch(Arch::X86_64);
     let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
-    assert_eq!(engine.error_count(), 0, "the source has errors");
+    assert_eq!(engine.error_count(), 0, "the source has errors: {:?}", sink.diagnostics());
     drop(engine);
     (sm, file, tu)
 }
@@ -196,6 +197,7 @@ fn every_written_declaration_has_a_row() {
     }
     assert!(missing.is_empty(), "declarations without a row: {missing:#?}");
     assert!(extra.is_empty(), "instantiations with a row: {extra:#?}");
+    ast.decl_extents.verify_namespace_defs(ast).expect("namespace_defs invariant");
 }
 
 #[test]
@@ -534,4 +536,519 @@ namespace NS {}
     assert_eq!(t.namespace_openings(n).count(), 1);
     let (_, _, off) = parse_src(SRC, false);
     assert!(off.ast.decl_extents.namespace_head(find(&off.ast, "c", "Namespace")).is_none());
+}
+
+fn parse_with_headers_and_resources(
+    main_name: &str,
+    main_src: &str,
+    headers: &[(&str, &str)],
+    resources: &[(&str, &[u8])],
+    on: bool,
+) -> (SourceManager, kiln_source::FileId, kiln_parse::ParsedTu) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual(main_name, main_src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions { decl_extents: on, ..ParseOptions::default() };
+    let mut ppo = kiln_pp::PpOptions::new(opts.std);
+    ppo.parser_pragmas = true;
+    ppo.modules = Some(kiln_pp::ModuleOptions::default());
+    let mut resolver = kiln_pp::MemoryResolver::new();
+    for &(name, text) in headers {
+        resolver = resolver.with_header(name, text);
+    }
+    for &(name, bytes) in resources {
+        resolver = resolver.with_resource(name, bytes);
+    }
+    let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &interner, ppo);
+    pp.set_include_resolver(Box::new(resolver));
+    pp.enter_main_file(file);
+    let target = Target::for_arch(Arch::X86_64);
+    let (tu, _) = kiln_parse::parse_preprocessed(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        target,
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine.error_count(), 0, "the source has errors: {:?}", sink.diagnostics());
+    drop(engine);
+    (sm, file, tu)
+}
+
+fn parse_with_headers(
+    main_name: &str,
+    main_src: &str,
+    headers: &[(&str, &str)],
+    on: bool,
+) -> (SourceManager, kiln_source::FileId, kiln_parse::ParsedTu) {
+    parse_with_headers_and_resources(main_name, main_src, headers, &[], on)
+}
+
+/// WP-3875 (a) & (b): multi-file namespace-definition repro (`b.h` / `n1.h` /
+/// `a.cpp` / `c.cpp`). Raw token locations are never repaired into another
+/// file, and a declaration spanning files reports `FileRangeError::SpansFiles`.
+#[test]
+fn namespace_defs_multifile_repro() {
+    use kiln_ast::decl_extents::FileRangeError;
+
+    const B_H: &str = "\
+namespace
+#ifdef ALT
+#include \"n1.h\"
+#endif
+legacy { static constexpr int g() { return 2; } }
+#ifdef ALT
+;}
+#endif
+";
+    const N1_H: &str = "other { struct\n";
+    const A_CPP: &str = "#include \"b.h\"\n";
+    const C_CPP: &str = "\
+#define ALT
+#include \"b.h\"
+static_assert(other::legacy::g() == 2);
+";
+
+    let file_of = |sm: &SourceManager, loc: kiln_source::Loc| {
+        let (f, off) = sm.offset_of(loc).expect("file loc");
+        (sm.file_name(f).to_owned(), off)
+    };
+
+    // c.cpp: ONE namespace-definition row, for `other`.
+    let (sm_c, _, tu_c) = parse_with_headers("c.cpp", C_CPP, &[("b.h", B_H), ("n1.h", N1_H)], true);
+    let ast_c = &tu_c.ast;
+    ast_c.decl_extents.verify_namespace_defs(ast_c).expect("invariant holds");
+    let rows_c: Vec<_> = ast_c.namespace_defs().collect();
+    assert_eq!(rows_c.len(), 1, "c.cpp must have exactly one namespace-definition row");
+    let r = rows_c[0];
+    let other = find(ast_c, "other", "Namespace");
+    assert_eq!(r.decl, other);
+    assert_eq!(ast_c.namespace_def(other), Some(r));
+    assert_eq!(r.parent, ast_c.tu);
+    assert_eq!(r.component_index, 0);
+    assert_eq!(r.component_count, 1);
+    assert_eq!(r.first_decl, other);
+    assert_eq!(r.inline_kw, None);
+    assert!(!r.has_attrs);
+    assert!(r.not_spelled);
+    assert_eq!(file_of(&sm_c, r.namespace_kw), ("b.h".into(), 0));
+    let name_span = r.name.expect("named namespace");
+    assert_eq!(text(&sm_c, name_span), "other");
+    assert_eq!(file_of(&sm_c, name_span.lo).0, "n1.h");
+    assert_eq!(file_of(&sm_c, r.lbrace).0, "n1.h");
+    let rbrace = r.rbrace.expect("closing brace");
+    assert_eq!(file_of(&sm_c, rbrace).0, "b.h");
+    assert_eq!(sm_c.span_text(Span::new(rbrace, rbrace.with_offset(1))), Some("}"));
+    // `legacy` is a struct in c.cpp, not a namespace.
+    let legacy = find(ast_c, "legacy", "CXXRecord");
+    assert_eq!(ast_c.namespace_def(legacy), None);
+    // Part (b): both `other` and `legacy` span `b.h` and `n1.h`; `g` is wholly in `b.h`.
+    assert_eq!(ast_c.decl_file_range(other, &sm_c), Err(FileRangeError::SpansFiles));
+    assert_eq!(ast_c.decl_file_range(legacy, &sm_c), Err(FileRangeError::SpansFiles));
+    let g = find(ast_c, "g", "CXXMethod");
+    let g_range = ast_c.decl_file_range(g, &sm_c).expect("g is wholly in b.h");
+    assert_eq!(sm_c.file_name(g_range.file), "b.h");
+    assert_eq!(g_range.text(&sm_c), Some("static constexpr int g() { return 2; }"));
+
+    // a.cpp: ONE namespace-definition row, for `legacy`, all tokens in `b.h`.
+    let (sm_a, _, tu_a) = parse_with_headers("a.cpp", A_CPP, &[("b.h", B_H), ("n1.h", N1_H)], true);
+    let ast_a = &tu_a.ast;
+    ast_a.decl_extents.verify_namespace_defs(ast_a).expect("invariant holds");
+    let rows_a: Vec<_> = ast_a.namespace_defs().collect();
+    assert_eq!(rows_a.len(), 1, "a.cpp must have exactly one namespace-definition row");
+    let ra = rows_a[0];
+    let ns_legacy = find(ast_a, "legacy", "Namespace");
+    assert_eq!(ra.decl, ns_legacy);
+    assert_eq!(ra.parent, ast_a.tu);
+    assert_eq!(file_of(&sm_a, ra.namespace_kw), ("b.h".into(), 0));
+    let name_a = ra.name.expect("named");
+    assert_eq!(text(&sm_a, name_a), "legacy");
+    assert_eq!(file_of(&sm_a, name_a.lo).0, "b.h");
+    assert_eq!(file_of(&sm_a, ra.lbrace).0, "b.h");
+    assert_eq!(file_of(&sm_a, ra.rbrace.expect("rbrace")).0, "b.h");
+    let legacy_range = ast_a.decl_file_range(ns_legacy, &sm_a).expect("legacy is wholly in b.h");
+    assert_eq!(sm_a.file_name(legacy_range.file), "b.h");
+    assert!(legacy_range.text(&sm_a).unwrap().starts_with("namespace"));
+    assert!(legacy_range.text(&sm_a).unwrap().ends_with('}'));
+}
+
+/// WP-3875 (a): nested namespaces (`a::b::c`, `x::inline y::z`), inline
+/// namespaces, attributes, macro-written namespaces, `extern "C++" {}`,
+/// `export {}` (module unit), anonymous namespaces, digraph braces, and
+/// zero recording when off.
+#[test]
+fn namespace_defs_all_forms_and_parents() {
+    const SRC: &str = "\
+export module wp3875_ns;
+#define NS namespace from_macro {
+namespace a::b::c {}
+namespace x::inline y::z {}
+inline namespace inl {}
+namespace inl {}
+namespace [[deprecated]] attr_pre {}
+namespace attr_post __attribute__((visibility(\"default\"))) {}
+NS int mv; }
+extern \"C++\" { namespace in_linkage {} }
+export { namespace in_export {} }
+export namespace exported_ns {}
+namespace {}
+namespace wrap { inline namespace {} }
+namespace dg <% %>
+";
+    let (sm, _, tu) = parse_src(SRC, true);
+    let ast = &tu.ast;
+    ast.decl_extents.verify_namespace_defs(ast).expect("invariant holds");
+
+    // Nested `a::b::c`: indices 0, 1, 2; count 3; first_decl = ns_a; parent chain tu -> ns_a -> ns_b.
+    let (ns_a, ns_b, ns_c) =
+        (find(ast, "a", "Namespace"), find(ast, "b", "Namespace"), find(ast, "c", "Namespace"));
+    for (idx, (&decl, parent)) in [ns_a, ns_b, ns_c].iter().zip([ast.tu, ns_a, ns_b]).enumerate() {
+        let row = ast.namespace_def(decl).expect("row");
+        assert_eq!(row.component_index, idx as u32);
+        assert_eq!(row.component_count, 3);
+        assert_eq!(row.first_decl, ns_a);
+        assert_eq!(row.parent, parent);
+        assert_eq!(row.inline_kw, None);
+        assert!(!row.has_attrs);
+        assert!(row.rbrace.is_some());
+    }
+
+    // Nested `x::inline y::z`: inline only on middle component `y`.
+    let (ns_x, ns_y, ns_z) =
+        (find(ast, "x", "Namespace"), find(ast, "y", "Namespace"), find(ast, "z", "Namespace"));
+    assert_eq!(ast.namespace_def(ns_x).unwrap().inline_kw, None);
+    assert!(ast.namespace_def(ns_y).unwrap().inline_kw.is_some());
+    assert_eq!(ast.namespace_def(ns_z).unwrap().inline_kw, None);
+    assert_eq!(ast.namespace_def(ns_z).unwrap().first_decl, ns_x);
+    assert_eq!(ast.namespace_def(ns_z).unwrap().component_index, 2);
+    assert_eq!(ast.namespace_def(ns_z).unwrap().component_count, 3);
+
+    // `inline namespace inl {}` then `namespace inl {}`.
+    let inls = find_all(ast, "inl", "Namespace");
+    assert_eq!(inls.len(), 2);
+    assert!(ast.namespace_def(inls[0]).unwrap().inline_kw.is_some());
+    assert_eq!(ast.namespace_def(inls[1]).unwrap().inline_kw, None);
+
+    // Attributes before and after name.
+    assert!(ast.namespace_def(find(ast, "attr_pre", "Namespace")).unwrap().has_attrs);
+    assert!(ast.namespace_def(find(ast, "attr_post", "Namespace")).unwrap().has_attrs);
+
+    // Macro-written namespace: raw macro locs for header, file loc for `}`.
+    let fm = ast.namespace_def(find(ast, "from_macro", "Namespace")).unwrap();
+    assert!(sm.is_macro_loc(fm.namespace_kw));
+    assert!(sm.is_macro_loc(fm.name.expect("name").lo));
+    assert!(sm.is_macro_loc(fm.lbrace));
+    assert!(!sm.is_macro_loc(fm.rbrace.expect("rbrace")));
+    assert!(fm.not_spelled);
+    let fm_range = ast.decl_file_range(fm.decl, &sm).expect("macro ns range");
+    assert_eq!(fm_range.text(&sm), Some("NS int mv; }"));
+
+    // Lexical parents: LinkageSpec and Export.
+    let in_link = ast.namespace_def(find(ast, "in_linkage", "Namespace")).unwrap();
+    assert_eq!(ast.decls.get(in_link.parent).kind(), DeclKind::LinkageSpec);
+    let in_exp = ast.namespace_def(find(ast, "in_export", "Namespace")).unwrap();
+    assert_eq!(ast.decls.get(in_exp.parent).kind(), DeclKind::Export);
+    let exp_ns = ast.namespace_def(find(ast, "exported_ns", "Namespace")).unwrap();
+    assert_eq!(ast.decls.get(exp_ns.parent).kind(), DeclKind::Export);
+
+    // Anonymous namespaces: `name == None`.
+    let anons: Vec<_> = ast.namespace_defs().filter(|r| r.name.is_none()).collect();
+    assert_eq!(anons.len(), 2);
+    assert_eq!(anons[0].inline_kw, None);
+    assert!(anons[1].inline_kw.is_some());
+
+    // Digraph braces `<% %>`: `rbrace` points directly at `%>`.
+    let dg = ast.namespace_def(find(ast, "dg", "Namespace")).unwrap();
+    assert_eq!(sm.span_text(Span::new(dg.lbrace, dg.lbrace.with_offset(2))), Some("<%"));
+    let dg_rb = dg.rbrace.expect("dg rbrace");
+    assert_eq!(sm.span_text(Span::new(dg_rb, dg_rb.with_offset(2))), Some("%>"));
+
+    // Off: zero rows recorded.
+    let (_, _, off) = parse_src(SRC, false);
+    assert_eq!(off.ast.namespace_defs().len(), 0);
+    assert_eq!(off.ast.namespace_def(find(&off.ast, "a", "Namespace")), None);
+}
+
+/// WP-3875 (b): the file range of a declaration's text, including whole
+/// outermost macro invocations (object-like, function-like, multi-line,
+/// arguments, nested macros, header-defined macros, multi-declarator groups).
+#[test]
+fn decl_file_range_macros() {
+    use kiln_ast::decl_extents::DeclExtents;
+
+    const DEFS_H: &str = "\
+#define EXT_INT int
+#define EXT_MAKE(n) int n = 7;
+";
+    const MAIN_CPP: &str = "\
+#include \"defs.h\"
+#define MY_INT int
+#define MAKE_VAR(n) int n = 1;
+#define MAKE_VAR_NOSEMI(n) int n = 2
+#define DECL(name) int name;
+#define MAKE_MULTI(a, b) int a = b;
+#define VAL(x) x
+#define INNER(x) x
+#define OUTER(x) INNER(x)
+#define TWO int t1; int t2;
+int plain = 0;
+MY_INT ty_macro;
+MAKE_VAR(whole_macro)
+MAKE_VAR_NOSEMI(macro_plus_semi);
+DECL(arg_name)
+MAKE_MULTI(
+    multi_var,
+    42
+)
+void fn_param(int p = VAL(
+    99
+));
+int d1 = 1, d2 = 2;
+OUTER(int nested_whole = 1;)
+OUTER(int) nested_ty = 2;
+TWO
+EXT_INT from_hdr_ty;
+EXT_MAKE(from_hdr_whole)
+";
+
+    let (sm, main_file, tu) = parse_with_headers("main.cpp", MAIN_CPP, &[("defs.h", DEFS_H)], true);
+    let ast = &tu.ast;
+    let range_text = |d: DeclId| -> String {
+        let r = ast.decl_file_range(d, &sm).expect("single file range");
+        assert_eq!(r.file, main_file);
+        r.text(&sm).expect("valid utf-8").to_owned()
+    };
+
+    assert_eq!(range_text(find(ast, "plain", "Var")), "int plain = 0;");
+    assert_eq!(range_text(find(ast, "ty_macro", "Var")), "MY_INT ty_macro;");
+    assert_eq!(range_text(find(ast, "whole_macro", "Var")), "MAKE_VAR(whole_macro)");
+    assert_eq!(
+        range_text(find(ast, "macro_plus_semi", "Var")),
+        "MAKE_VAR_NOSEMI(macro_plus_semi);"
+    );
+    assert_eq!(range_text(find(ast, "arg_name", "Var")), "DECL(arg_name)");
+    assert_eq!(range_text(find(ast, "multi_var", "Var")), "MAKE_MULTI(\n    multi_var,\n    42\n)");
+    assert_eq!(range_text(find(ast, "p", "ParmVar")), "int p = VAL(\n    99\n)");
+    let d1 = find(ast, "d1", "Var");
+    let d2 = find(ast, "d2", "Var");
+    assert_eq!(range_text(d1), "int d1 = 1, d2 = 2;");
+    assert_eq!(range_text(d2), "int d1 = 1, d2 = 2;");
+    assert_eq!(
+        DeclExtents::span_file_range(ast.decl_extent(d1).unwrap().own, &sm).unwrap().text(&sm),
+        Some("d1 = 1")
+    );
+    assert_eq!(
+        DeclExtents::span_file_range(ast.decl_extent(d2).unwrap().own, &sm).unwrap().text(&sm),
+        Some("d2 = 2")
+    );
+    assert_eq!(range_text(find(ast, "nested_whole", "Var")), "OUTER(int nested_whole = 1;)");
+    assert_eq!(range_text(find(ast, "nested_ty", "Var")), "OUTER(int) nested_ty = 2;");
+    assert_eq!(range_text(find(ast, "t1", "Var")), "TWO");
+    assert_eq!(range_text(find(ast, "t2", "Var")), "TWO");
+    assert_eq!(range_text(find(ast, "from_hdr_ty", "Var")), "EXT_INT from_hdr_ty;");
+    assert_eq!(range_text(find(ast, "from_hdr_whole", "Var")), "EXT_MAKE(from_hdr_whole)");
+}
+
+/// WP-3875 (b): explicit `Err(FileRangeError)` when a declaration or macro
+/// invocation spans files, has no extent, or points to synthetic buffers.
+#[test]
+fn decl_file_range_errors() {
+    use kiln_ast::decl_extents::{DeclExtents, FileRangeError};
+
+    const HEAD_H: &str = "int\n";
+    const TAIL_H: &str = "= 5;\n";
+    const MID_H: &str = "mid_var = 9\n";
+    const OPEN_H: &str = "F(\n";
+    const MAIN_CPP: &str = "\
+#define F(x) int bad_macro = x;
+#include \"head.h\"
+span_start = 1;
+int span_end
+#include \"tail.h\"
+int
+#include \"mid.h\"
+;
+#include \"open.h\"
+3)
+template <class T> struct Box { T v; };
+Box<int> box_inst;
+";
+
+    let (sm, _, tu) = parse_with_headers(
+        "main.cpp",
+        MAIN_CPP,
+        &[("head.h", HEAD_H), ("tail.h", TAIL_H), ("mid.h", MID_H), ("open.h", OPEN_H)],
+        true,
+    );
+    let ast = &tu.ast;
+
+    assert_eq!(
+        ast.decl_file_range(find(ast, "span_start", "Var"), &sm),
+        Err(FileRangeError::SpansFiles)
+    );
+    assert_eq!(
+        ast.decl_file_range(find(ast, "span_end", "Var"), &sm),
+        Err(FileRangeError::SpansFiles)
+    );
+    assert_eq!(
+        ast.decl_file_range(find(ast, "mid_var", "Var"), &sm),
+        Err(FileRangeError::SpansFiles)
+    );
+    assert_eq!(
+        ast.decl_file_range(find(ast, "bad_macro", "Var"), &sm),
+        Err(FileRangeError::MacroSpansFiles)
+    );
+    let box_inst_spec = find_all(ast, "Box", "CXXRecord")
+        .into_iter()
+        .find(|&d| ast.decl_extent(d).is_none())
+        .expect("Box<int> instantiation has no extent");
+    assert_eq!(ast.decl_file_range(box_inst_spec, &sm), Err(FileRangeError::NoExtent));
+    assert_eq!(DeclExtents::span_file_range(Span::INVALID, &sm), Err(FileRangeError::Synthetic));
+    let builtin_file = sm.add_virtual("<built-in>", "int bi;".to_owned()).unwrap();
+    assert_eq!(
+        DeclExtents::span_file_range(sm.file_span(builtin_file), &sm),
+        Err(FileRangeError::Synthetic)
+    );
+
+    // Off: `NoExtent` for every declaration.
+    let (sm_off, _, off) = parse_src("int x = 1;", false);
+    assert_eq!(
+        off.ast.decl_file_range(find(&off.ast, "x", "Var"), &sm_off),
+        Err(FileRangeError::NoExtent)
+    );
+}
+
+/// WP-3875 (b): interior `#include`, `#embed`, and cross-file macro
+/// invocations inside a declaration whose endpoints are in one file must
+/// still be rejected, while normal interior macros and adjacent `#include`s
+/// continue to succeed.
+#[test]
+fn decl_file_range_interior_directives_and_macros() {
+    use kiln_ast::decl_extents::{DeclExtents, FileRangeError};
+
+    const V_H: &str = "5\n";
+    const MEMBERS_H: &str = "int m1; int m2;\n";
+    const EMPTY_H: &str = "\n";
+    const BEFORE_H: &str = "int before_decl = 1;\n";
+    const AFTER_H: &str = "int after_decl = 2;\n";
+    const OPEN_MID_H: &str = "VAL(\n";
+    const MAIN_CPP: &str = "\
+#define ADD(a, b) ((a) + (b))
+#define VAL(x) (x)
+#define HDR \"v.h\"
+int inc_expr = (
+#include \"v.h\"
+);
+int inc_macro_hdr = (
+#include HDR
+);
+int inc_empty = (
+#include \"empty.h\"
+1);
+struct IncMembers {
+#include \"members.h\"
+};
+const unsigned char embedded[] = {
+#embed \"bytes.bin\"
+};
+int cross_open = 1 +
+#include \"open_mid.h\"
+2) + 3;
+int ok_macro = ADD(1, 2);
+#include \"before.h\"
+int ok_between = 7;
+#include \"after.h\"
+";
+
+    let (sm, main_file, tu) = parse_with_headers_and_resources(
+        "main.cpp",
+        MAIN_CPP,
+        &[
+            ("v.h", V_H),
+            ("members.h", MEMBERS_H),
+            ("empty.h", EMPTY_H),
+            ("before.h", BEFORE_H),
+            ("after.h", AFTER_H),
+            ("open_mid.h", OPEN_MID_H),
+        ],
+        &[("bytes.bin", &[1, 2, 3])],
+        true,
+    );
+    let ast = &tu.ast;
+
+    assert_eq!(
+        ast.decl_file_range(find(ast, "inc_expr", "Var"), &sm),
+        Err(FileRangeError::SpansFiles),
+        "interior #include in expression"
+    );
+    assert_eq!(
+        ast.decl_file_range(find(ast, "inc_macro_hdr", "Var"), &sm),
+        Err(FileRangeError::SpansFiles),
+        "interior macro-expanded #include"
+    );
+    assert_eq!(
+        ast.decl_file_range(find(ast, "inc_empty", "Var"), &sm),
+        Err(FileRangeError::SpansFiles),
+        "conservative rejection of empty interior #include"
+    );
+    let inc_members = find(ast, "IncMembers", "CXXRecord");
+    assert_eq!(
+        ast.decl_file_range(inc_members, &sm),
+        Err(FileRangeError::SpansFiles),
+        "interior #include of struct members"
+    );
+    assert_eq!(
+        DeclExtents::span_file_range(ast.decl_extent(inc_members).unwrap().body, &sm),
+        Err(FileRangeError::SpansFiles),
+        "span_file_range rejects interior #include in body"
+    );
+    assert_eq!(
+        ast.decl_file_range(find(ast, "embedded", "Var"), &sm),
+        Err(FileRangeError::SpansFiles),
+        "interior #embed inside braces"
+    );
+    assert_eq!(
+        ast.decl_file_range(find(ast, "cross_open", "Var"), &sm),
+        Err(FileRangeError::MacroSpansFiles),
+        "interior macro opening in header and closing in main file"
+    );
+
+    // Positive controls.
+    let ok_macro = ast.decl_file_range(find(ast, "ok_macro", "Var"), &sm).expect("ok_macro");
+    assert_eq!(ok_macro.file, main_file);
+    assert_eq!(ok_macro.text(&sm), Some("int ok_macro = ADD(1, 2);"));
+
+    let ok_between = ast.decl_file_range(find(ast, "ok_between", "Var"), &sm).expect("ok_between");
+    assert_eq!(ok_between.file, main_file);
+    assert_eq!(ok_between.text(&sm), Some("int ok_between = 7;"));
+}
+
+/// WP-3875 (a): an unclosed namespace at EOF has `rbrace == None`, passes
+/// `verify_namespace_defs`, and dumps `rbrace=none`.
+#[test]
+fn namespace_unclosed_eof_dumps_rbrace_none() {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("eof.cpp", "namespace unclosed {\nint x = 1;\n".to_owned()).unwrap();
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink);
+    let opts = ParseOptions { decl_extents: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert!(engine.error_count() > 0, "unclosed namespace reports a parse error");
+    drop(engine);
+
+    let ast = &tu.ast;
+    ast.decl_extents.verify_namespace_defs(ast).expect("invariant holds on unclosed EOF");
+    let ns = find(ast, "unclosed", "Namespace");
+    let def = ast.namespace_def(ns).expect("NamespaceDef present");
+    assert_eq!(def.rbrace, None);
+    let dumped = ast.decl_extents.dump(ast, &sm, Some(file));
+    assert!(
+        dumped.lines().any(|l| l.starts_with("Namespace 'unclosed'") && l.contains(" rbrace=none")),
+        "expected rbrace=none in dump:\n{dumped}"
+    );
 }
