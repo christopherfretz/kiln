@@ -1247,8 +1247,12 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   namespace representation; sema's qualified lookup
   (`Sema::lookup_qualified_walk`) calls it through
   `walk_using_directive_closure` depth first with its own per-namespace
-  acceptance (lookup kind filter), the query breadth first over the view.
-  Both visit the same set of namespaces.
+  acceptance (lookup kind filter) and a `revisit` hook
+  (`walk_closure_revisits`: a directive meeting a namespace already
+  visited, which marks that namespace's written-reference hits
+  incomplete, §18.7.1), the query breadth first over the view. Both
+  visit the same set of namespaces. The visited set is a list up to 32
+  namespaces and a hash set past it.
 - **Cost.** Computed from the existing tables (`lookup_local`,
   `using_dirs`, `inline_children`, member lists); nothing is stored, no
   per-declaration memory. Finding `directive` scans the member lists of
