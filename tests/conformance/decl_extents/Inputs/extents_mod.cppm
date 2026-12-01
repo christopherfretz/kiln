@@ -22,3 +22,4 @@ template struct Box<int>;
 template struct __attribute__((visibility("default"))) Box<long>;
 template __attribute__((visibility("default"))) long twice<long>(long);
 } // namespace geo
+export namespace geo::inline v2 { int v2f(); }

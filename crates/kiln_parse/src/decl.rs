@@ -28,9 +28,9 @@ use crate::keywords::Kw;
 use crate::parser::{ParamTypename, Parser};
 use crate::templ::TemplateDeclKind;
 
-/// A name of a namespace definition: the name, its location, and whether
-/// it is inline (`A::inline B`).
-type NamespaceName = (Symbol, Loc, bool);
+/// A name of a namespace definition: the name, its location, and the
+/// `inline` written on it, if any (`A::inline B`).
+type NamespaceName = (Symbol, Loc, Option<Loc>);
 
 /// True for a keyword that can begin a type-specifier-seq ([dcl.type]).
 pub(crate) fn is_type_specifier_kw(k: Kw) -> bool {
@@ -417,6 +417,8 @@ impl Parser<'_, '_> {
     /// `[inline] namespace [A::B::]N { ... }` ([namespace.def]).
     fn parse_namespace(&mut self) {
         let begin = self.ext_begin();
+        // The header's flags, scanned ahead to its `{` (spec/ast.md §19.4).
+        let head_flags = self.ext_namespace_scan();
         let inline_loc = self.eat_kw(Kw::Inline);
         let inline = inline_loc.is_some();
         let ns_loc = self.bump().span.lo;
@@ -449,7 +451,7 @@ impl Parser<'_, '_> {
             self.ext_finish_one(d, begin);
             return;
         }
-        let Some((names, name_spans)) = self.parse_namespace_names(inline) else {
+        let Some((names, name_spans)) = self.parse_namespace_names(inline_loc) else {
             return;
         };
         if self.s.clang_compat >= 22 && !names.is_empty() {
@@ -487,10 +489,15 @@ impl Parser<'_, '_> {
             }
             opened.push(ns);
         }
-        for (n, l, inl) in names {
-            opened.push(self.s.act_on_start_namespace(Some((n, l)), inl, ns_loc, open));
+        for &(n, l, inl) in &names {
+            opened.push(self.s.act_on_start_namespace(Some((n, l)), inl.is_some(), ns_loc, open));
         }
         self.apply_namespace_attrs(&opened, &attrs, nested_attrs, ns_amark);
+        if self.ext_on() {
+            let kws = std::iter::once(inline_loc).filter(|_| names.is_empty());
+            let kws = kws.chain(names.iter().map(|x| x.2));
+            self.ext_namespace_heads(&opened, kws, ns_loc, head_flags);
+        }
         self.bump();
         while !self.at(Punct::RBrace) && !self.at_eof() {
             self.parse_external_declaration();
@@ -504,20 +511,7 @@ impl Parser<'_, '_> {
         }
         self.expect_closing(Punct::RBrace, Punct::LBrace, open);
         if self.ext_on() {
-            // `namespace a::b::c { }`: every namespace it opens gets the
-            // whole definition and the one brace pair; `b` and `c` are
-            // qualified by the names before theirs (§19.4).
-            let first = name_spans.first().map_or(Loc::INVALID, |s| s.lo);
-            for (i, &ns) in opened.iter().enumerate() {
-                self.ext_body(Some(ns), open);
-                let name = name_spans.get(i).copied().unwrap_or_default();
-                let qual = if i == 0 { Loc::INVALID } else { first };
-                if let Some(e) = self.ext_row(ns) {
-                    e.name = name;
-                    e.qual = qual;
-                }
-            }
-            self.ext_finish(&opened, begin);
+            self.ext_namespace_rows(&opened, &name_spans, open, begin);
         }
         for ns in opened.into_iter().rev() {
             self.s.act_on_finish_namespace(ns);
@@ -528,7 +522,10 @@ impl Parser<'_, '_> {
     /// attributes: `N`, `A::B::N` or `A::inline B` (each with its location,
     /// whether it is inline, and its span, spec/ast.md §19.4); empty for an
     /// unnamed namespace. `None` after reporting a missing name.
-    fn parse_namespace_names(&mut self, inline: bool) -> Option<(Vec<NamespaceName>, Vec<Span>)> {
+    fn parse_namespace_names(
+        &mut self,
+        inline: Option<Loc>,
+    ) -> Option<(Vec<NamespaceName>, Vec<Span>)> {
         let mut names = Vec::new();
         let mut name_spans = Vec::new();
         if let Some(n) = self.ident() {
@@ -537,7 +534,7 @@ impl Parser<'_, '_> {
             name_spans.push(Span::new(l, self.prev_end()));
             while self.at(Punct::ColonColon) {
                 self.bump();
-                let inl = self.eat_kw(Kw::Inline).is_some();
+                let inl = self.eat_kw(Kw::Inline);
                 let Some(n) = self.ident() else {
                     self.error_here(DiagId::parse_expected_namespace_name);
                     self.skip_unsupported_declaration();
