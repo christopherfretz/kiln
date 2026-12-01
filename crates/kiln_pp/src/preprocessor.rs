@@ -348,6 +348,10 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) poisoned: SymMap<Span>,
     pub(crate) pushed: SymMap<Vec<Option<Rc<MacroDef>>>>,
     pub(crate) entered: FxHashSet<FileId>,
+    /// Files entered in the current translation unit (and any imported header
+    /// units, but isolated from named modules): consulted by `#import` so that
+    /// named-module isolation does not alter [`Self::was_entered`] (WP-3863).
+    pub(crate) import_entered: FxHashSet<FileId>,
     /// `-fkiln-source-path-style=gcc`: whether each directory a header was
     /// looked up relative to its includer in is a system one, by its GCC
     /// spelling (libcpp `make_cpp_dir`'s `dir_hash`: the first lookup in a
@@ -511,6 +515,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             poisoned: SymMap::default(),
             pushed: SymMap::default(),
             entered: FxHashSet::default(),
+            import_entered: FxHashSet::default(),
             gcc_dirs: FxHashMap::default(),
             include_depth: 0,
             include_limit_reached: false,
@@ -845,6 +850,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             self.sm.set_file_kind(base, file_kind(system, extern_c));
         }
         self.entered.insert(file);
+        self.import_entered.insert(file);
         // Invalid UTF-8 is accepted in a comment (clang: `-Winvalid-utf8`,
         // off by default, WP-803), warned about in an ordinary literal when
         // it is evaluated, and an error elsewhere: the lexer and the

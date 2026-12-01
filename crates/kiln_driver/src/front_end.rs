@@ -83,6 +83,10 @@ pub struct FrontEndOptions {
     /// differ without the volatile files' directives. Implies the full
     /// record. Default: off.
     pub pp_shadow: Option<kiln_pp::Shadow>,
+    /// Resolve header-name operands of skipped-group inclusion directives
+    /// (`PpOptions::pp_record_resolve_skipped`, spec/pp.md "Preprocessing
+    /// record", WP-3865); implies `pp_record`. Off by default.
+    pub pp_record_resolve_skipped: bool,
     /// Record the written-reference table (`ParseOptions::written_refs`,
     /// spec/ast.md §18), as `-fkiln-written-refs` on the command line
     /// does, and print nothing: the closure reads it as
@@ -167,6 +171,7 @@ impl Default for FrontEndOptions {
             pp_record: false,
             pp_record_scope: kiln_pp::PpRecordScope::Full,
             pp_shadow: None,
+            pp_record_resolve_skipped: false,
             written_refs: false,
             written_ref_keys: false,
             decl_extents: false,
@@ -194,6 +199,7 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("pp_record", &self.pp_record)
             .field("pp_record_scope", &self.pp_record_scope)
             .field("pp_shadow", &self.pp_shadow)
+            .field("pp_record_resolve_skipped", &self.pp_record_resolve_skipped)
             .field("written_refs", &self.written_refs)
             .field("written_ref_keys", &self.written_ref_keys)
             .field("decl_extents", &self.decl_extents)
@@ -487,6 +493,7 @@ pub(crate) fn payload_text(p: &(dyn std::any::Any + Send)) -> String {
 
 /// The library entry's part of [`crate::pp_cmd::Job::build_preprocessor_with`]:
 /// whether to record lookups, and where header search's events go.
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct PpHooks {
     pub(crate) record_lookups: bool,
     /// `FrontEndOptions::pp_record`.
@@ -495,6 +502,8 @@ pub(crate) struct PpHooks {
     pub(crate) pp_record_scope: kiln_pp::PpRecordScope,
     /// `FrontEndOptions::pp_shadow`.
     pub(crate) pp_shadow: Option<kiln_pp::Shadow>,
+    /// `FrontEndOptions::pp_record_resolve_skipped`.
+    pub(crate) pp_record_resolve_skipped: bool,
     /// `FrontEndOptions::consulted_bytes`.
     pub(crate) consulted_bytes: bool,
     pub(crate) events: SearchEvents,
@@ -842,9 +851,10 @@ fn run_here<R>(
         let events = SearchEvents::default();
         let pp = PpHooks {
             record_lookups: options.record_lookups,
-            pp_record: options.pp_record,
+            pp_record: options.pp_record || options.pp_record_resolve_skipped,
             pp_record_scope: options.pp_record_scope,
             pp_shadow: options.pp_shadow.clone(),
+            pp_record_resolve_skipped: options.pp_record_resolve_skipped,
             consulted_bytes: options.consulted_bytes,
             events,
             overlay: overlay.cloned(),

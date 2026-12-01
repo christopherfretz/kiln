@@ -20,6 +20,89 @@ use std::fmt::Write as _;
 
 use super::value::FloatKind;
 
+/// Canonicalizes an x87 80-bit extended encoding to match LLVM's `APFloat`
+/// (`initFromF80LongDoubleAPInt` / `convertF80LongDoubleAPFloatToAPInt`):
+/// - pseudo-denormal (`exp == 0 && int_bit == 1`) becomes the equivalent
+///   normal with `exp = 1`, preserving sign and significand;
+/// - unnormal (`exp in 1..0x7fff && int_bit == 0`) becomes a NaN with
+///   `exp = 0x7fff`, preserving sign and significand (matching
+///   pseudo-infinity and pseudo-NaN);
+/// - all other encodings (zero, canonical subnormal, canonical normal,
+///   canonical infinity/NaN, and already-`0x7fff` pseudo-infinity/pseudo-NaN)
+///   are unchanged (masked to 80 bits).
+///
+/// Other formats are returned unchanged.
+#[must_use]
+pub fn canonicalize_float_bits(kind: FloatKind, bits: u128) -> u128 {
+    if kind != FloatKind::X87Extended {
+        return bits;
+    }
+    let bits = bits & ((1u128 << 80) - 1);
+    let exp = (bits >> 64) & 0x7fff;
+    let int_bit = (bits >> 63) & 1;
+    if exp == 0 && int_bit == 1 {
+        bits | (1u128 << 64)
+    } else if exp != 0 && exp != 0x7fff && int_bit == 0 {
+        bits | (0x7fffu128 << 64)
+    } else {
+        bits
+    }
+}
+
+/// Decoded classification of a floating-point bit pattern after x87
+/// canonicalization.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum DecodedFloat {
+    /// Positive or negative infinity.
+    Inf,
+    /// NaN. `int_bit` is `false` only for x87 encodings with all-ones
+    /// exponent and clear integer bit (pseudo-infinity, pseudo-NaN, or a
+    /// canonicalized unnormal).
+    Nan { int_bit: bool, frac: u128, frac_bits: u32 },
+    /// Positive or negative zero.
+    Zero,
+    /// Non-zero finite value `mant * 2^e` (`mant > 0`).
+    Finite {
+        mant: u128,
+        e: i64,
+        /// `mant == 1 << frac_bits && exp_field > 1` (asymmetric lower
+        /// boundary for Burger–Dybvig shortest formatting).
+        lower_boundary: bool,
+        frac_bits: u32,
+    },
+}
+
+/// Decodes a `kind` value with encoding `bits` (zero-extended) after x87
+/// canonicalization, returning `(neg, class)`.
+pub(super) fn decode_float(kind: FloatKind, bits: u128) -> (bool, DecodedFloat) {
+    let bits = canonicalize_float_bits(kind, bits);
+    let f = format_of(kind);
+    let int_bits = u32::from(f.explicit_int);
+    let total = 1 + f.exp_bits + int_bits + f.frac_bits;
+    let neg = bits >> (total - 1) & 1 != 0;
+    let exp_field = (bits >> (f.frac_bits + int_bits)) as u32 & ((1 << f.exp_bits) - 1);
+    let frac = bits & ((1u128 << f.frac_bits) - 1);
+    let exp_max = (1u32 << f.exp_bits) - 1;
+    let int_bit = if f.explicit_int { bits >> f.frac_bits & 1 != 0 } else { exp_field != 0 };
+    if exp_field == exp_max {
+        if (!f.explicit_int || int_bit) && frac == 0 {
+            return (neg, DecodedFloat::Inf);
+        }
+        return (
+            neg,
+            DecodedFloat::Nan { int_bit: !f.explicit_int || int_bit, frac, frac_bits: f.frac_bits },
+        );
+    }
+    let mant = (u128::from(int_bit) << f.frac_bits) | frac;
+    if mant == 0 {
+        return (neg, DecodedFloat::Zero);
+    }
+    let bias = (1i64 << (f.exp_bits - 1)) - 1;
+    let e = i64::from(exp_field.max(1)) - bias - i64::from(f.frac_bits);
+    let lower_boundary = mant == 1u128 << f.frac_bits && exp_field > 1;
+    (neg, DecodedFloat::Finite { mant, e, lower_boundary, frac_bits: f.frac_bits })
+}
+
 /// Appends the shortest round-trip form of the `kind` value with encoding
 /// `bits` (zero-extended) to `out`: `[-]d[.ddd]e[-]x`, `inf`, `-inf` or
 /// `nan` (any NaN, regardless of sign and payload).
@@ -28,6 +111,106 @@ pub fn format_float(kind: FloatKind, bits: u128, out: &mut String) {
         FloatKind::Single => push_std(&format!("{:e}", f32::from_bits(bits as u32)), out),
         FloatKind::Double => push_std(&format!("{:e}", f64::from_bits(bits as u64)), out),
         _ => format_generic(kind, bits, out),
+    }
+}
+
+/// Whether the `kind` value with encoding `bits` is non-finite (infinity or
+/// NaN, including x87 pseudo-infinities, pseudo-NaNs, and unnormals).
+pub(crate) fn is_non_finite(kind: FloatKind, bits: u128) -> bool {
+    matches!(decode_float(kind, bits).1, DecodedFloat::Inf | DecodedFloat::Nan { .. })
+}
+
+/// Fallback literal suffix when no [`super::PrintEnv`] type is available.
+pub(crate) fn default_float_suffix(kind: FloatKind) -> &'static str {
+    match kind {
+        FloatKind::Half => "f16",
+        FloatKind::BFloat16 => "bf16",
+        FloatKind::Single => "f",
+        FloatKind::Double => "",
+        FloatKind::X87Extended => "L",
+        FloatKind::Quad => "Q",
+    }
+}
+
+/// Fallback C++ type name for a non-finite cast prefix when no
+/// [`super::PrintEnv`] type name is available.
+fn default_type_name(kind: FloatKind) -> &'static str {
+    match kind {
+        FloatKind::Half => "_Float16",
+        FloatKind::BFloat16 => "__bf16",
+        FloatKind::Single => "float",
+        FloatKind::Double => "double",
+        FloatKind::X87Extended => "long double",
+        FloatKind::Quad => "__float128",
+    }
+}
+
+/// Appends the lossless template-argument form of the `kind` value with
+/// encoding `bits` (zero-extended) to `out` (spec/ast.md §9.3, WP-3883):
+/// - Finite values (including `-0e0` vs `0e0` and subnormals): the shortest
+///   round-trip decimal in `{:e}` notation ([`format_float`]) followed by
+///   `suffix` (`""` for `double`, `"f"` for `float`, `"L"` for
+///   `long double`, `"f16"`, `"fp16"`, `"bf16"`, `"Q"`, `"f128"`, `"f32"`,
+///   `"f64"`, `"f32x"`, `"f64x"`).
+/// - Infinities: `inf` / `-inf`, prefixed with `(<type>)` when `suffix` is
+///   non-empty (`(float)inf`, `(long double)-inf`).
+/// - NaNs: `nan` / `-nan` for a canonical quiet NaN (quiet bit set, zero
+///   payload), `nan(0x<payload>)` / `-nan(0x<payload>)` for a quiet NaN with
+///   non-zero payload, `snan(0x<payload>)` / `-snan(0x<payload>)` for a
+///   signaling NaN, or `nan(raw:0x<frac>)` / `-nan(raw:0x<frac>)` for an
+///   x87 all-ones exponent with clear integer bit; prefixed with `(<type>)`
+///   when `suffix` is non-empty.
+///
+/// Returns `true` for a finite value and `false` for an infinity or NaN.
+pub fn format_float_exact(
+    kind: FloatKind,
+    bits: u128,
+    suffix: &str,
+    type_name: Option<&str>,
+    out: &mut String,
+) -> bool {
+    let bits = canonicalize_float_bits(kind, bits);
+    match decode_float(kind, bits) {
+        (neg, DecodedFloat::Inf) => {
+            if !suffix.is_empty() {
+                let ty = type_name.unwrap_or_else(|| default_type_name(kind));
+                let _ = write!(out, "({ty})");
+            }
+            if neg {
+                out.push('-');
+            }
+            out.push_str("inf");
+            false
+        }
+        (neg, DecodedFloat::Nan { int_bit, frac, frac_bits }) => {
+            if !suffix.is_empty() {
+                let ty = type_name.unwrap_or_else(|| default_type_name(kind));
+                let _ = write!(out, "({ty})");
+            }
+            if neg {
+                out.push('-');
+            }
+            if int_bit {
+                let qbit = 1u128 << (frac_bits - 1);
+                let quiet = frac & qbit != 0;
+                let payload = frac & (qbit - 1);
+                if quiet && payload == 0 {
+                    out.push_str("nan");
+                } else if quiet {
+                    let _ = write!(out, "nan({payload:#x})");
+                } else {
+                    let _ = write!(out, "snan({payload:#x})");
+                }
+            } else {
+                let _ = write!(out, "nan(raw:{frac:#x})");
+            }
+            false
+        }
+        (_, DecodedFloat::Zero | DecodedFloat::Finite { .. }) => {
+            format_float(kind, bits, out);
+            out.push_str(suffix);
+            true
+        }
     }
 }
 
@@ -59,41 +242,24 @@ fn format_of(kind: FloatKind) -> Format {
 /// The generic path; public to the crate so tests can compare it with the
 /// standard library on `f32`/`f64`.
 pub(crate) fn format_generic(kind: FloatKind, bits: u128, out: &mut String) {
-    let f = format_of(kind);
-    let int_bits = u32::from(f.explicit_int);
-    let total = 1 + f.exp_bits + int_bits + f.frac_bits;
-    let neg = bits >> (total - 1) & 1 != 0;
-    let exp_field = (bits >> (f.frac_bits + int_bits)) as u32 & ((1 << f.exp_bits) - 1);
-    let frac = bits & ((1u128 << f.frac_bits) - 1);
-    let exp_max = (1u32 << f.exp_bits) - 1;
-    if exp_field == exp_max {
-        if frac == 0 {
-            out.push_str(if neg { "-inf" } else { "inf" });
-        } else {
-            out.push_str("nan");
+    match decode_float(kind, bits) {
+        (neg, DecodedFloat::Inf) => out.push_str(if neg { "-inf" } else { "inf" }),
+        (_, DecodedFloat::Nan { .. }) => out.push_str("nan"),
+        (neg, DecodedFloat::Zero) => out.push_str(if neg { "-0e0" } else { "0e0" }),
+        (neg, DecodedFloat::Finite { mant, e, lower_boundary, .. }) => {
+            if neg {
+                out.push('-');
+            }
+            let (digits, k) = shortest(mant, e, lower_boundary, mant & 1 == 0);
+            out.push(char::from(digits[0]));
+            if digits.len() > 1 {
+                out.push('.');
+                out.extend(digits[1..].iter().map(|&d| char::from(d)));
+            }
+            out.push('e');
+            out.push_str(&(k - 1).to_string());
         }
-        return;
     }
-    if neg {
-        out.push('-');
-    }
-    let int_bit = if f.explicit_int { bits >> f.frac_bits & 1 } else { u128::from(exp_field != 0) };
-    let mant = (int_bit << f.frac_bits) | frac;
-    if mant == 0 {
-        out.push_str("0e0");
-        return;
-    }
-    let bias = (1i64 << (f.exp_bits - 1)) - 1;
-    let e = i64::from(exp_field.max(1)) - bias - i64::from(f.frac_bits);
-    let lower_boundary = mant == 1u128 << f.frac_bits && exp_field > 1;
-    let (digits, k) = shortest(mant, e, lower_boundary, mant & 1 == 0);
-    out.push(char::from(digits[0]));
-    if digits.len() > 1 {
-        out.push('.');
-        out.extend(digits[1..].iter().map(|&d| char::from(d)));
-    }
-    out.push('e');
-    out.push_str(&(k - 1).to_string());
 }
 
 /// clang's `APValue::printPretty` of a floating-point value (a template
@@ -135,24 +301,14 @@ pub fn to_f64(kind: FloatKind, bits: u128) -> f64 {
         FloatKind::Double => return f64::from_bits(bits as u64),
         _ => {}
     }
-    let f = format_of(kind);
-    let int_bits = u32::from(f.explicit_int);
-    let total = 1 + f.exp_bits + int_bits + f.frac_bits;
-    let neg = bits >> (total - 1) & 1 != 0;
+    let (neg, class) = decode_float(kind, bits);
     let sign = if neg { 1u64 << 63 } else { 0 };
-    let exp_field = (bits >> (f.frac_bits + int_bits)) as u32 & ((1 << f.exp_bits) - 1);
-    let frac = bits & ((1u128 << f.frac_bits) - 1);
-    if exp_field == (1u32 << f.exp_bits) - 1 {
-        return if frac == 0 { f64::from_bits(sign | 0x7ff0_0000_0000_0000) } else { f64::NAN };
-    }
-    let int_bit = if f.explicit_int { bits >> f.frac_bits & 1 } else { u128::from(exp_field != 0) };
-    let mant = (int_bit << f.frac_bits) | frac;
-    if mant == 0 {
-        return f64::from_bits(sign);
-    }
-    let bias = (1i64 << (f.exp_bits - 1)) - 1;
-    // The value is `mant * 2^e`.
-    let e = i64::from(exp_field.max(1)) - bias - i64::from(f.frac_bits);
+    let (mant, e) = match class {
+        DecodedFloat::Inf => return f64::from_bits(sign | 0x7ff0_0000_0000_0000),
+        DecodedFloat::Nan { .. } => return f64::NAN,
+        DecodedFloat::Zero => return f64::from_bits(sign),
+        DecodedFloat::Finite { mant, e, .. } => (mant, e),
+    };
     let len = i64::from(128 - mant.leading_zeros());
     // The exponent of the leading bit, and that of the result's last bit
     // (52 below it, but not below the subnormal 2^-1074).
@@ -197,37 +353,34 @@ pub fn to_f64(kind: FloatKind, bits: u128) -> f64 {
 /// works in 192-bit arithmetic and can differ in the last of the 36
 /// binary128 digits (`0.1L`).
 pub fn format_float_gcc(kind: FloatKind, bits: u128, out: &mut String) {
-    let f = format_of(kind);
-    let int_bits = u32::from(f.explicit_int);
-    let total = 1 + f.exp_bits + int_bits + f.frac_bits;
-    let neg = bits >> (total - 1) & 1 != 0;
+    let (neg, class) = decode_float(kind, bits);
     let sign = if neg { '-' } else { '+' };
-    let exp_field = (bits >> (f.frac_bits + int_bits)) as u32 & ((1 << f.exp_bits) - 1);
-    let frac = bits & ((1u128 << f.frac_bits) - 1);
-    if exp_field == (1u32 << f.exp_bits) - 1 {
-        if frac == 0 {
+    let (mant, e, frac_bits) = match class {
+        DecodedFloat::Inf => {
             out.push(sign);
             out.push_str("Inf");
-        } else {
-            let quiet = frac >> (f.frac_bits - 1) & 1 != 0;
+            return;
+        }
+        DecodedFloat::Nan { frac, frac_bits, .. } => {
+            let quiet = frac >> (frac_bits - 1) & 1 != 0;
             out.push(sign);
             out.push_str(if quiet { "QNaN" } else { "SNaN" });
+            return;
         }
-        return;
-    }
-    let int_bit = if f.explicit_int { bits >> f.frac_bits & 1 } else { u128::from(exp_field != 0) };
-    let mant = (int_bit << f.frac_bits) | frac;
+        DecodedFloat::Zero => {
+            if neg {
+                out.push('-');
+            }
+            out.push_str("0.0");
+            return;
+        }
+        DecodedFloat::Finite { mant, e, frac_bits, .. } => (mant, e, frac_bits),
+    };
     if neg {
         out.push('-');
     }
-    if mant == 0 {
-        out.push_str("0.0");
-        return;
-    }
-    let p = i64::from(f.frac_bits + 1);
+    let p = i64::from(frac_bits + 1);
     let n = (2 + p * 643 / 2136) as usize;
-    let bias = (1i64 << (f.exp_bits - 1)) - 1;
-    let e = i64::from(exp_field.max(1)) - bias - i64::from(f.frac_bits);
     let (digits, k) = fixed_digits(mant, e, n);
     out.push(char::from(digits[0]));
     out.push('.');

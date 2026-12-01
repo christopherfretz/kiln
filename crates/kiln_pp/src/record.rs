@@ -602,9 +602,29 @@ impl SkippedIncOperandKind {
     }
 }
 
+/// What a [`SkippedInclusion`] directive with a header-name operand would
+/// resolve to under the TU's header-search state at that point, when
+/// [`crate::PpOptions::pp_record_resolve_skipped`] is enabled (spec/pp.md
+/// "Preprocessing record", WP-3865).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Snap)]
+pub enum SkippedIncResolution {
+    /// Not resolved: skipped-inclusion resolution was disabled (opt-in off),
+    /// the operand was not a literal header-name (`Macro` or `Malformed`),
+    /// the directive was inside a module-file replay, or lookup failed with an
+    /// error / unsupported resolver.
+    #[default]
+    Unresolved,
+    /// Header or `#embed` search found this file (same [`FileId`] identity as
+    /// live inclusions, without entering it or perturbing preprocessor/driver
+    /// state).
+    Found(FileId),
+    /// Search completed and no matching file was found.
+    NotFound,
+}
+
 /// One inclusion directive (`#include`, `#include_next`, `#import`, `#embed`)
-/// met inside a skipped conditional group (48 bytes plus its written operand;
-/// spec/pp.md "Preprocessing record", WP-3728).
+/// met inside a skipped conditional group (56 bytes plus its written operand;
+/// spec/pp.md "Preprocessing record", WP-3728, WP-3865).
 #[derive(Clone, Debug, Snap)]
 pub struct SkippedInclusion {
     /// The directive's `#`: its key.
@@ -624,6 +644,10 @@ pub struct SkippedInclusion {
     pub kind: IncKind,
     /// Whether `written` is a header-name, a macro operand, or malformed.
     pub operand_kind: SkippedIncOperandKind,
+    /// Would-be header/resource resolution under the TU's search state when
+    /// [`crate::PpOptions::pp_record_resolve_skipped`] is on;
+    /// [`SkippedIncResolution::Unresolved`] otherwise (WP-3865).
+    pub resolution: SkippedIncResolution,
     /// `CondIx` of the innermost enclosing skipped conditional row (`NONE` if
     /// unavailable, e.g. truncated).
     cond: u32,
@@ -648,6 +672,15 @@ impl SkippedInclusion {
     /// From the `#` to the end of the directive's logical line.
     pub fn directive(&self) -> Span {
         Span::new(self.hash, self.end)
+    }
+
+    /// The resolved [`FileId`] when [`Self::resolution`] is
+    /// [`SkippedIncResolution::Found`].
+    pub fn resolved_file(&self) -> Option<FileId> {
+        match self.resolution {
+            SkippedIncResolution::Found(f) => Some(f),
+            SkippedIncResolution::NotFound | SkippedIncResolution::Unresolved => None,
+        }
     }
 
     /// `<...>` (`Some(true)`) or `"..."` (`Some(false)`) when `operand_kind`
@@ -1488,7 +1521,7 @@ impl PpRecord {
     }
 
     /// Records an inclusion directive met inside a skipped conditional group
-    /// (WP-3728).
+    /// (WP-3728, WP-3865).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_skipped_inc(
         &mut self,
@@ -1498,6 +1531,7 @@ impl PpRecord {
         operand: Span,
         written: String,
         operand_kind: SkippedIncOperandKind,
+        resolution: SkippedIncResolution,
         cond: u32,
         parent: u32,
     ) {
@@ -1513,6 +1547,7 @@ impl PpRecord {
             written: written.into_boxed_str(),
             kind,
             operand_kind,
+            resolution,
             cond,
             parent,
         });
@@ -2117,6 +2152,16 @@ impl<'r, 's> Dumper<'r, 's> {
                 self.file_loc(x.operand.lo),
                 self.file_loc(x.operand.hi),
             );
+            match x.resolution {
+                SkippedIncResolution::Found(f) => {
+                    let n = self.sm.file_name(f);
+                    let _ = write!(out, " file {}", n.rsplit(['/', '\\']).next().unwrap_or(n));
+                }
+                SkippedIncResolution::NotFound => {
+                    out.push_str(" not-found");
+                }
+                SkippedIncResolution::Unresolved => {}
+            }
             if let Some(c) = x.cond() {
                 let _ = write!(out, " cond {}", self.file_loc(r.conds[c.index()].hash));
             }
@@ -2444,7 +2489,7 @@ mod tests {
         assert_eq!(size_of::<(Loc, u32)>(), 8);
         assert_eq!(size_of::<Conditional>(), 20);
         assert_eq!(size_of::<Inclusion>(), 72);
-        assert_eq!(size_of::<SkippedInclusion>(), 48);
+        assert_eq!(size_of::<SkippedInclusion>(), 56);
         assert_eq!(size_of::<Read>(), 16);
         assert_eq!(size_of::<StackEvent>(), 20);
         assert_eq!(size_of::<stage3::QueryRow>(), 32);

@@ -86,7 +86,8 @@ pub use record::{
     Divergence, DumpOptions, ExpFlags, ExpIx, Expansion, ImageUnit, IncContext, IncIx, IncKind,
     IncOutcome, Inclusion, Made, MadeKind, Origin, ParamUse, PpRecord, Query, Read, ReadKind,
     ReadOwner, RecordCarry, RecordFlags, ShadowInfo, ShadowStats, SkippedIncIx,
-    SkippedIncOperandKind, SkippedInclusion, StackEvent, StackKind, Undef, Use,
+    SkippedIncOperandKind, SkippedIncResolution, SkippedInclusion, StackEvent, StackKind, Undef,
+    Use,
 };
 pub use resolver::{HeaderSearch, SearchEvent, SearchObserver};
 pub use search::{

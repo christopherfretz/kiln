@@ -234,6 +234,7 @@ pub(crate) struct UnitSave {
     header: bool,
     macros: MacroTable,
     once_files: FxHashSet<FileId>,
+    import_entered: FxHashSet<FileId>,
     guards: FxHashMap<FileId, Symbol>,
     poisoned: SymMap<Span>,
     pushed: SymMap<Vec<Option<Rc<MacroDef>>>>,
@@ -255,6 +256,9 @@ pub(crate) struct ModState {
     building: Vec<String>,
     /// Units built, and the macros a header unit exports.
     built: HashMap<String, Vec<Rc<MacroDef>>>,
+    /// Per-header-unit `(entered, once_files)` merged into importers on import
+    /// (matching clang `HeaderSearch::ShouldEnterIncludeFile`, WP-3863).
+    header_files_state: HashMap<String, (Vec<FileId>, Vec<FileId>)>,
     /// The named module of the current unit (after its module
     /// declaration).
     module: Option<String>,
@@ -300,6 +304,7 @@ impl ModState {
             opts: _,
             building,
             built,
+            header_files_state,
             module,
             builtin_file: _,
             header_files,
@@ -314,7 +319,11 @@ impl ModState {
         } = self;
         let field = if !building.is_empty() || !unit_replay.is_empty() {
             "building: inside an imported unit"
-        } else if !built.is_empty() || !header_files.is_empty() || !image_log.is_empty() {
+        } else if !built.is_empty()
+            || !header_files_state.is_empty()
+            || !header_files.is_empty()
+            || !image_log.is_empty()
+        {
             "built: a unit was imported"
         } else if module.is_some() || main_unit.is_some() {
             "module: a module declaration was read"
@@ -1549,6 +1558,16 @@ impl Preprocessor<'_, '_> {
         m.main_replay.map_or(Ctx::Main, Ctx::Replay)
     }
 
+    /// True while preprocessing a unit replayed from a `.pcm` module file
+    /// (where the TU's live header-search state does not apply).
+    pub(crate) fn in_module_replay(&self) -> bool {
+        matches!(self.unit_ctx(), Ctx::Replay(_))
+            || self
+                .modules
+                .as_ref()
+                .is_some_and(|m| m.unit_replay.last().is_some_and(Option::is_some))
+    }
+
     /// The predefines buffer of the main unit or of a module file.
     pub(crate) fn is_builtin_file(&self, f: FileId) -> bool {
         self.modules.as_ref().is_some_and(|m| {
@@ -1598,7 +1617,7 @@ impl Preprocessor<'_, '_> {
                 let r = self.modules.as_ref()?.replays.get(i)?;
                 let key = embed_key(r.includer(req.includer), req);
                 let bytes = r.embeds.get(&key)?.clone()?;
-                Some(EmbedData { bytes, path: None, lookup: None })
+                Some(EmbedData { bytes, path: None, lookup: None, file: None })
             }
             ctx => {
                 let res = self.resolver.resolve_embed(self.sm, req);
@@ -1680,7 +1699,12 @@ impl Preprocessor<'_, '_> {
         };
         if let Some(defs) = self.modules.as_ref().and_then(|m| m.built.get(&key)) {
             let defs = defs.clone();
+            let state = self.modules.as_ref().and_then(|m| m.header_files_state.get(&key)).cloned();
             self.apply_header_macros(&defs);
+            if let Some((entered, once)) = state {
+                self.import_entered.extend(entered);
+                self.once_files.extend(once);
+            }
             return;
         }
         if self.already_built(&key, span) {
@@ -1812,6 +1836,7 @@ impl Preprocessor<'_, '_> {
             header,
             macros: std::mem::take(&mut self.macros),
             once_files: std::mem::take(&mut self.once_files),
+            import_entered: std::mem::take(&mut self.import_entered),
             guards: std::mem::take(&mut self.guards),
             poisoned: std::mem::take(&mut self.poisoned),
             pushed: std::mem::take(&mut self.pushed),
@@ -1894,8 +1919,23 @@ impl Preprocessor<'_, '_> {
         } else {
             Vec::new()
         };
+        // Header units carry their entered and `#pragma once`/`#import` files
+        // to the importer (matching clang `HeaderSearch::ShouldEnterIncludeFile`,
+        // WP-3863); named modules stay isolated for `#import`, while
+        // `self.entered` (used by `was_entered` / `FrontEnd::consulted`) stays
+        // monotonic across all entered files.
+        let hu_state = if save.header {
+            let entered: Vec<FileId> =
+                self.import_entered.iter().copied().filter(|&f| !self.is_builtin_file(f)).collect();
+            let once: Vec<FileId> =
+                self.once_files.iter().copied().filter(|&f| !self.is_builtin_file(f)).collect();
+            Some((entered, once))
+        } else {
+            None
+        };
         self.macros = save.macros;
         self.once_files = save.once_files;
+        self.import_entered = save.import_entered;
         self.guards = save.guards;
         self.poisoned = save.poisoned;
         self.pushed = save.pushed;
@@ -1903,11 +1943,18 @@ impl Preprocessor<'_, '_> {
         self.include_depth = save.include_depth;
         self.unit_first_hash = save.first_hash;
         self.unit_pre_directive = save.pre_directive;
+        if let Some((entered, once)) = &hu_state {
+            self.import_entered.extend(entered.iter().copied());
+            self.once_files.extend(once.iter().copied());
+        }
         if let Some(m) = &mut self.modules {
             m.module = save.module;
             m.building.pop();
             m.unit_replay.pop();
             m.built.insert(save.key.clone(), exported.clone());
+            if let Some(state) = hu_state {
+                m.header_files_state.insert(save.key.clone(), state);
+            }
         }
         self.apply_header_macros(&exported);
         self.callbacks.module_unit(false, save.from_module_file);

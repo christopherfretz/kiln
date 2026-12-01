@@ -289,6 +289,18 @@ fn j1_owned_push_pop() {
     );
 }
 
+/// [cpp.include] (`#import`): a stable file entered under a diverging
+/// conditional, then `#import`ed: whether the `#import` enters it may
+/// differ, so the binding it would make diverges.
+#[test]
+fn import_after_influenced_entry() {
+    diverges(
+        "#include \"own/x.h\"\n#if OWN_X\n#include \"dep/a.h\"\n#endif\n#undef M\n\
+         #define M 1\n#import \"dep/a.h\"\n#if M == 1\n#endif\n",
+        &[OWN_X, ("dep/a.h", "#undef M\n#define M 2\n")],
+    );
+}
+
 // ---- direct ----------------------------------------------------------------
 
 /// A read of a name a volatile `#define` bound is `Direct`

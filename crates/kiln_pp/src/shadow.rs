@@ -112,7 +112,9 @@ pub(crate) struct ShadowState {
     pub(crate) counter_div: bool,
     /// Files whose `#pragma once` / `#import` mark may differ.
     pub(crate) once_div: FxHashSet<FileId>,
-    /// Files whose include-guard mark may differ.
+    /// Files whose include-guard mark may differ, or whose entry may
+    /// differ (an instance that ran under influenced control: a later
+    /// `#import` reads whether the file was entered).
     pub(crate) guard_div: FxHashSet<FileId>,
     /// The classifier's answers.
     volatile: FxHashMap<FileId, bool>,
@@ -772,9 +774,11 @@ impl Preprocessor<'_, '_> {
     }
 
     /// An inclusion from the current (stable) instance found `file`, now
-    /// decided: `skipped` by its once mark or guard `guard`. Returns
-    /// whether an entered instance's control is influenced. A diverging
-    /// skip makes every binding unknown.
+    /// decided: `skipped` by its once mark, by an earlier entry (an
+    /// `#import`; such an entry under influenced control is in
+    /// `guard_div`) or by its guard `guard`. Returns whether an entered
+    /// instance's control is influenced. A diverging skip makes every
+    /// binding unknown.
     pub(crate) fn shadow_include(
         &mut self,
         file: FileId,
@@ -798,7 +802,8 @@ impl Preprocessor<'_, '_> {
     }
 
     /// The instance of `file` (`bits` its `FileFrame::sh`) ends, having
-    /// `registered` an include guard or not: the mark may differ unless
+    /// `registered` an include guard or not: the mark (and, for a later
+    /// `#import`, the entry) may differ unless
     /// the instance ran under clean control with no diverging
     /// conditional.
     pub(crate) fn shadow_guard(&mut self, file: FileId, bits: u8, registered: bool) {

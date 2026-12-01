@@ -302,6 +302,12 @@ pub struct PpOptions {
     /// is on (spec/pp.md "Preprocessing record", WP-3729). Default:
     /// [`PpRecordScope::Full`].
     pub pp_record_scope: PpRecordScope,
+    /// When [`Self::pp_record`] is on, resolve header-name operands of
+    /// [`crate::SkippedInclusion`] directives against the TU's header-search
+    /// state without perturbing preprocessor, callback, observer, lookup-log,
+    /// or diagnostic state (spec/pp.md "Preprocessing record", WP-3865).
+    /// Default: off (zero filesystem lookups and zero extra allocations).
+    pub pp_record_resolve_skipped: bool,
     /// Keep the builtin-macro literal table
     /// ([`crate::Preprocessor::builtin_literal_of`], spec/pp.md "Builtin
     /// macros", WP-2821): which builtin macro made each token that is a
@@ -350,6 +356,7 @@ impl PpOptions {
             digraphs: true,
             pp_record: false,
             pp_record_scope: PpRecordScope::Full,
+            pp_record_resolve_skipped: false,
             builtin_literals: false,
             shadow: None,
         }

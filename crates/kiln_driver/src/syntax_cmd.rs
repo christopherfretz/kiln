@@ -616,6 +616,7 @@ impl SyntaxJob<'_> {
             pp_record: false,
             pp_record_scope: kiln_pp::PpRecordScope::Full,
             pp_shadow: None,
+            pp_record_resolve_skipped: false,
             consulted_bytes: false,
             events: crate::front_end::SearchEvents::default(),
             overlay: None,
