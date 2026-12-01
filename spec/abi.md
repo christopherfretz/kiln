@@ -1117,10 +1117,12 @@ unadjusted alignment, as the classification does (WP-583).
   specializations, dependent friends) are never emitted
   (`ModuleCx::is_templated`). Implicitly instantiated static data
   members are `linkonce_odr` in a comdat. `tests/mangle/out_of_line.cpp`.
-- **Class-type NTTPs**: `Xtl <type> <fields> E` (clang's trimming of
-  trailing zero members), `so` subobject paths for pointers or references
-  at an offset, `di` designators for unions, and `_ZTA` template
-  parameter objects. `tests/mangle/class_nttp.cpp`.
+- **Class-type and vector NTTPs**: `Xtl <type> <fields> E` (clang's trimming of
+  trailing zero members), `Xtl <vec-type> <lanes> EE` for GNU/clang vector
+  NTTPs including bit-packed `bool` ext vectors (trailing `+0`/`false` lanes
+  dropped, `-0.0` kept; WP-3896, `tests/codegen/nttp_vector.cpp`), `so`
+  subobject paths for pointers or references at an offset, `di` designators
+  for unions, and `_ZTA` template parameter objects. `tests/mangle/class_nttp.cpp`.
 - **`<template-param-decl>`** (clang 18+, cxx-abi #47): `Tn <type>` /
   `Tp` before the argument of an overloadable function template's
   non-type parameter whose type is dependent or undeduced. `Dc` is

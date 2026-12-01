@@ -281,10 +281,12 @@ impl Preprocessor<'_, '_> {
             }
             self.guards.insert(f, m);
             self.entered.insert(f);
+            self.import_entered.insert(f);
         }
         for &f in &st.once {
             self.once_files.insert(f);
             self.entered.insert(f);
+            self.import_entered.insert(f);
         }
         self.counter = st.counter;
         self.diag_pushes = self.diag_pushes.saturating_add(st.diag_pushes);

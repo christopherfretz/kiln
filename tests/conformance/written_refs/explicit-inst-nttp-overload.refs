@@ -94,10 +94,10 @@
 115:21-115:22  expr  'm' -> C::m@12:7 q=115:18 in=(tu)
 115:14-115:16  spec-target  'vm' -> vm@114:33 in=(tu)
 118:28-118:29  expr  'f' -> f@7:5 in=ord_call@118:5
-118:25-118:27  expr  'ei' -> ei<&f>@41:30 found=ei@41:30 in=ord_call@118:5 adl-ns=
+118:25-118:27  expr  'ei' -> ei<&f>@41:30 found=ei@41:30 in=ord_call@118:5 adl-ns= routes=ord(::->ei@41:30)
 118:39-118:40  nns  'C' -> C@11:8 in=ord_call@118:5
 118:42-118:43  expr  'm' -> C::m@12:7 q=118:39 in=ord_call@118:5
-118:35-118:37  expr  'em' -> em<&C::m>@50:33 found=em@50:33 in=ord_call@118:5 adl-ns=
+118:35-118:37  expr  'em' -> em<&C::m>@50:33 found=em@50:33 in=ord_call@118:5 adl-ns= routes=ord(::->em@50:33)
 122:30-122:31  type  'T' -> T@122:17 in=Pf@122:27
 122:33-122:34  expr  'f' -> f@7:5 in=Pf@122:27
 122:27-122:29  spec-target  'Pf' -> Pf@121:42 in=Pf@122:27

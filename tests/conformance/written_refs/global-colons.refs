@@ -35,7 +35,7 @@
 39:60-39:61  nns  'A' -> a::A@19:27 q=39:57 in=dep@39:24
 39:66-39:70  type  'type' -> (dependent) q=39:60 in=dep@39:24
 39:66-39:70  type  'type' -> a::A<int>::type@20:9 spec=dep<int>@39:24
-40:24-40:27  expr  'dep' -> dep<int>@39:24 found=dep@39:24 in=use_dep@40:5 adl-ns=
+40:24-40:27  expr  'dep' -> dep<int>@39:24 found=dep@39:24 in=use_dep@40:5 adl-ns= routes=ord(::->dep@39:24)
 42:29-42:30  nns  'a' -> a@12:11 q=::42:10 in=spaced@41:5
 42:32-42:33  expr  'f' -> a::f@13:5 q=42:29 in=spaced@41:5
 43:7-43:10  expr  'top' -> top@28:5 q=::42:38 in=spaced@41:5

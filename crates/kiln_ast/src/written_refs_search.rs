@@ -594,6 +594,7 @@ mod tests {
             entity: None,
             found: None,
             adl: None,
+            routes: None,
             udir: None,
             naming_class: None,
             flags: 0,

@@ -726,7 +726,12 @@ impl Sema<'_, '_> {
             return false;
         }
         f.kind == FrameKind::VarTemplateInstantiation
-            || self.ast.decls.get(f.entity).ty().is_some_and(|t| self.contains_undeduced_auto(t))
+            || self
+                .ast
+                .decls
+                .get(f.entity)
+                .ty()
+                .is_some_and(|t| self.contains_undeduced_auto(t) || self.is_ctad_placeholder(t))
     }
 
     /// Ends a frame's `-ftime-trace` span: the detail is the frame's note

@@ -7,18 +7,18 @@
 15:35-15:36  type  'N' -> N@8:8 in=ok@15:16
 16:3-16:4  expr  'a' -> a@15:32 in=ok@15:16
 16:7-16:8  expr  'b' -> b@15:37 in=ok@15:16
-16:5-16:6  operator  '*' -> N::operator*@9:5 in=ok@15:16 how=member adl-ns=:: adl-cls=N@8:8 search=operator*:member+unqualified+adl()
+16:5-16:6  operator  '*' -> N::operator*@9:5 in=ok@15:16 how=member adl-ns=:: adl-cls=N@8:8 adl-bring=::<-N@8:8 routes=none search=operator*:member+unqualified+adl()
 17:5-17:6  expr  'a' -> a@15:32 in=ok@15:16
 17:9-17:10  expr  'b' -> b@15:37 in=ok@15:16
-17:7-17:8  operator  '<' -> N::operator<@10:8 in=ok@15:16 how=member adl-ns=:: adl-cls=N@8:8 search=operator<:member+unqualified+adl() search=operator<=>:member+member-rev+unqualified+adl()
+17:7-17:8  operator  '<' -> N::operator<@10:8 in=ok@15:16 how=member adl-ns=:: adl-cls=N@8:8 adl-bring=::<-N@8:8 names=operator<,operator<=> routes=none search=operator<:member+unqualified+adl() search=operator<=>:member+member-rev+unqualified+adl()
 18:4-18:5  expr  'a' -> a@15:32 in=ok@15:16
-18:3-18:4  operator  '-' -> operator-@12:3 in=ok@15:16 how=both adl-ns=:: adl-cls=N@8:8 search=operator-:member+unqualified+adl(operator-@12:3)
-19:4-19:6  ud-suffix  '_u' -> operator""_u@13:5 in=ok@15:16
+18:3-18:4  operator  '-' -> operator-@12:3 in=ok@15:16 how=both adl-ns=:: adl-cls=N@8:8 adl-bring=::<-N@8:8 routes=ord(::->operator-@12:3),adl-ns(::->operator-@12:3) search=operator-:member+unqualified+adl(operator-@12:3)
+19:4-19:6  ud-suffix  '_u' -> operator""_u@13:5 in=ok@15:16 routes=ord(::->operator""_u@13:5)
 21:20-21:21  type  'N' -> N@8:8 in=T@21:7
 21:26-21:27  type  'N' -> N@8:8 in=T@21:7
-21:24-21:25  operator  '*' -> N::operator*@9:5 in=T@21:7 how=member adl-ns=:: adl-cls=N@8:8 search=operator*:member+unqualified+adl()
+21:24-21:25  operator  '*' -> N::operator*@9:5 in=T@21:7 how=member adl-ns=:: adl-cls=N@8:8 adl-bring=::<-N@8:8 routes=none search=operator*:member+unqualified+adl()
 22:28-22:29  type  'N' -> N@8:8 in=n@22:16
-22:27-22:28  operator  '-' -> operator-@12:3 in=n@22:16 how=both adl-ns=:: adl-cls=N@8:8 search=operator-:member+unqualified+adl(operator-@12:3)
+22:27-22:28  operator  '-' -> operator-@12:3 in=n@22:16 how=both adl-ns=:: adl-cls=N@8:8 adl-bring=::<-N@8:8 routes=ord(::->operator-@12:3),adl-ns(::->operator-@12:3) search=operator-:member+unqualified+adl(operator-@12:3)
 23:29-23:30  type  'N' -> N@8:8 in=k@23:16
 23:35-23:36  type  'N' -> N@8:8 in=k@23:16
-23:33-23:34  operator  '<' -> N::operator<@10:8 in=k@23:16 how=member adl-ns=:: adl-cls=N@8:8 search=operator<:member+unqualified+adl() search=operator<=>:member+member-rev+unqualified+adl()
+23:33-23:34  operator  '<' -> N::operator<@10:8 in=k@23:16 how=member adl-ns=:: adl-cls=N@8:8 adl-bring=::<-N@8:8 names=operator<,operator<=> routes=none search=operator<:member+unqualified+adl() search=operator<=>:member+member-rev+unqualified+adl()

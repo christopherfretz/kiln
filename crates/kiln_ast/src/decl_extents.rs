@@ -14,12 +14,15 @@
 //! with no declaration node, have rows of their own kind
 //! ([`ModuleDeclExtent`], spec/ast.md §19.9).
 
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
+use std::iter::FusedIterator;
 
-use kiln_source::{FileId, Loc, SourceManager, Span};
+use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
+use crate::decl::{DeclFlags, DeclKind};
 use crate::ids::DeclId;
 use crate::mem::MemRow;
+use crate::names::DeclName;
 use crate::types::TypeNames;
 
 /// What the last token of a declaration is (spec/ast.md §19.2).
@@ -184,10 +187,11 @@ pub struct WrittenAttr {
 }
 
 /// The header of one namespace opening as written (spec/ast.md §19.4;
-/// WP-3850; 12 bytes): the tokens from its `inline` or `namespace` to its
-/// `{`. Each opening of a nested definition (`namespace a::inline b::c
-/// {`) has one, sharing `namespace_kw` and `flags`; its component's name
-/// is its row's `name`. Locations are raw token locations (§19.6).
+/// WP-3850, WP-3875; 16 bytes): the tokens from its `inline` or `namespace`
+/// to its `{`, plus its closing `}`. Each opening of a nested definition
+/// (`namespace a::inline b::c {`) has one, sharing `namespace_kw`, `rbrace`
+/// and `flags`; its component's name is its row's `name`. Locations are raw
+/// token locations (§19.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, kiln_snap::Snap)]
 pub struct NamespaceHead {
     /// The definition's `namespace` keyword.
@@ -195,6 +199,9 @@ pub struct NamespaceHead {
     /// The `inline` written on this opening (before `namespace`, or
     /// before its component after `::`); invalid when none.
     pub inline_kw: Loc,
+    /// The `}` token closing the definition's body; invalid when error
+    /// recovery hit end of file without one (WP-3875).
+    pub rbrace: Loc,
     /// [`NamespaceHead::HAS_ATTRS`], [`NamespaceHead::NOT_SPELLED`].
     pub flags: u8,
 }
@@ -215,6 +222,11 @@ impl NamespaceHead {
         self.inline_kw.is_valid().then_some(self.inline_kw)
     }
 
+    /// The `}` token closing this definition's body, if one was consumed.
+    pub fn rbrace(&self) -> Option<Loc> {
+        self.rbrace.is_valid().then_some(self.rbrace)
+    }
+
     /// [`NamespaceHead::HAS_ATTRS`].
     pub const fn has_attrs(&self) -> bool {
         self.flags & Self::HAS_ATTRS != 0
@@ -225,6 +237,171 @@ impl NamespaceHead {
         self.flags & Self::NOT_SPELLED != 0
     }
 }
+
+/// One namespace-definition opening as the parser saw it (spec/ast.md
+/// §19.4, WP-3875): one row per `Namespace` declaration the parser built
+/// (each component of a nested `namespace a::b::c {` has its own row).
+/// Every location is the raw [`Loc`] of the token the parser consumed
+/// there, never mapped or repaired into another file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NamespaceDef {
+    /// The `Namespace` declaration this opening built.
+    pub decl: DeclId,
+    /// The lexical parent declaration (`TranslationUnit`, enclosing
+    /// `Namespace`, `LinkageSpec`, `Export`, ...).
+    pub parent: DeclId,
+    /// The definition's `namespace` keyword token.
+    pub namespace_kw: Loc,
+    /// The `inline` keyword written on this opening, if any.
+    pub inline_kw: Option<Loc>,
+    /// The name token span (`None` for an anonymous namespace).
+    pub name: Option<Span>,
+    /// The opening `{` token.
+    pub lbrace: Loc,
+    /// The closing `}` token (`None` when error recovery hit EOF without
+    /// consuming one).
+    pub rbrace: Option<Loc>,
+    /// 0-based index of this component within its
+    /// nested-namespace-definition (`0` for a single-component or
+    /// anonymous namespace).
+    pub component_index: u32,
+    /// Number of components in the nested-namespace-definition (`1` for
+    /// a single-component or anonymous namespace).
+    pub component_count: u32,
+    /// The first component's [`DeclId`] (equal to `decl` when
+    /// `component_index == 0`).
+    pub first_decl: DeclId,
+    /// Whether an attribute-specifier was written in the header
+    /// ([`NamespaceHead::HAS_ATTRS`]).
+    pub has_attrs: bool,
+    /// Whether a header token was not spelled continuously in one file
+    /// ([`NamespaceHead::NOT_SPELLED`]).
+    pub not_spelled: bool,
+}
+
+/// Iterator over every [`NamespaceDef`] in a [`DeclExtents`] table, in
+/// declaration order (spec/ast.md §19.4, WP-3875).
+pub struct NamespaceDefs<'a> {
+    extents: &'a DeclExtents,
+    ast: &'a crate::Ast,
+    pos: usize,
+    group_start: usize,
+    group_end: usize,
+}
+
+impl Iterator for NamespaceDefs<'_> {
+    type Item = NamespaceDef;
+
+    fn next(&mut self) -> Option<NamespaceDef> {
+        let heads = &self.extents.ns_heads;
+        if self.pos >= heads.len() {
+            return None;
+        }
+        if self.pos >= self.group_end {
+            self.group_start = self.pos;
+            let kw = heads[self.pos].1.namespace_kw;
+            self.group_end = self.pos + 1;
+            while self.group_end < heads.len() && heads[self.group_end].1.namespace_kw == kw {
+                self.group_end += 1;
+            }
+        }
+        let k = self.pos;
+        self.pos += 1;
+        Some(self.extents.build_namespace_def(self.ast, k, self.group_start, self.group_end))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let rem = self.extents.ns_heads.len() - self.pos;
+        (rem, Some(rem))
+    }
+}
+
+impl ExactSizeIterator for NamespaceDefs<'_> {}
+impl FusedIterator for NamespaceDefs<'_> {}
+
+impl fmt::Debug for NamespaceDefs<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NamespaceDefs").field("remaining", &self.len()).finish()
+    }
+}
+
+/// A contiguous byte range `[start, end)` in one source file (spec/ast.md
+/// §19.10, WP-3875).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub struct FileRange {
+    /// The file holding the range.
+    pub file: FileId,
+    /// Byte offset of the first byte (inclusive).
+    pub start: u32,
+    /// Byte offset one past the last byte (exclusive; `start <= end`).
+    pub end: u32,
+}
+
+impl FileRange {
+    /// The slice of `sm.text(self.file)` covered by this range, or `None`
+    /// if the offsets are not on UTF-8 boundaries or past EOF.
+    pub fn text<'a>(&self, sm: &'a SourceManager) -> Option<&'a str> {
+        sm.text(self.file).get(self.start as usize..self.end as usize)
+    }
+
+    /// The byte length of this range (`end - start`).
+    pub const fn len(&self) -> u32 {
+        self.end - self.start
+    }
+
+    /// True when `start == end`.
+    pub const fn is_empty(&self) -> bool {
+        self.start == self.end
+    }
+}
+
+/// Why a declaration or span has no single contiguous [`FileRange`]
+/// (spec/ast.md §19.10, WP-3875). A range is never guessed or repaired
+/// across files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+#[repr(u8)]
+pub enum FileRangeError {
+    /// The declaration has no extent row (recording was off, or the
+    /// declaration is implicit or an instantiation).
+    NoExtent,
+    /// The declaration's tokens (after expanding macro invocations) lie in
+    /// more than one file or more than one inclusion of a file.
+    SpansFiles,
+    /// A macro invocation contributing a token to the declaration has its
+    /// start and end in different files or inclusions.
+    MacroSpansFiles,
+    /// A token has no real file location (invalid, unknown, or expanded
+    /// directly inside a synthetic buffer such as `<built-in>`,
+    /// `<command line>`, or `<scratch space>`).
+    Synthetic,
+    /// The span touches a file range or macro expansion recreated from a
+    /// partial module-image location table, where uncarried interior
+    /// `#include`/`#embed`/cross-file macro records are absent (use
+    /// [`DeclExtents::decl_file_range`] / [`DeclExtents::decl_row_file_range`]
+    /// to read an imported declaration's pre-computed verdict).
+    Imported,
+    /// The target buffer comes from a recorded or lazy module/snapshot file
+    /// whose bytes on disk no longer match (modified, missing, or unreadable),
+    /// so byte offsets against the buffer may not match the file on disk.
+    StaleFile,
+}
+
+impl fmt::Display for FileRangeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoExtent => f.write_str("declaration has no recorded extent"),
+            Self::SpansFiles => f.write_str("declaration tokens span multiple files"),
+            Self::MacroSpansFiles => f.write_str("macro invocation spans multiple files"),
+            Self::Synthetic => f.write_str("token has no real file location"),
+            Self::Imported => f.write_str("span touches partial module-image source records"),
+            Self::StaleFile => {
+                f.write_str("source file on disk does not match recorded module buffer")
+            }
+        }
+    }
+}
+
+impl std::error::Error for FileRangeError {}
 
 /// A position in the table, for rollback ([`DeclExtents::truncate`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -256,6 +433,11 @@ pub struct DeclExtents {
     /// declaration; the openings of one nested definition are adjacent
     /// and share their `namespace` keyword.
     ns_heads: Vec<(DeclId, NamespaceHead)>,
+    /// Pre-computed file-range verdicts for rows imported from a module
+    /// image (spec/ast.md §19.10; WP-3875): `(row, verdict)`, ascending by
+    /// `row`. Empty when no module-image rows were imported (0 bytes on
+    /// parsed TUs and when off).
+    imported_ranges: Vec<(u32, Result<FileRange, FileRangeError>)>,
 }
 
 impl DeclExtents {
@@ -347,6 +529,7 @@ impl DeclExtents {
             return;
         }
         let Some(r) = self.row_of(d) else { return };
+        self.clear_imported_file_range(r);
         let r = r as u32;
         let at = self.attrs.partition_point(|&(x, _)| x <= r);
         self.attrs.insert(at, (r, a));
@@ -363,17 +546,142 @@ impl DeclExtents {
     /// `a`, `b`, `c` for any of them in `namespace a::b::c {`; `d` alone
     /// for a definition of one name; none without a header.
     pub fn namespace_openings(&self, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
-        let (lo, hi) = match self.ns_heads.binary_search_by_key(&d, |&(x, _)| x) {
-            Ok(k) => {
-                let kw = self.ns_heads[k].1.namespace_kw;
-                let same = |&(_, h): &(DeclId, NamespaceHead)| h.namespace_kw == kw;
-                let lo = self.ns_heads[..k].iter().rev().take_while(|x| same(x)).count();
-                let hi = self.ns_heads[k + 1..].iter().take_while(|x| same(x)).count();
-                (k - lo, k + 1 + hi)
-            }
-            Err(_) => (0, 0),
-        };
+        let (lo, hi) = self
+            .ns_heads
+            .binary_search_by_key(&d, |&(x, _)| x)
+            .map_or((0, 0), |k| self.namespace_group_bounds(k));
         self.ns_heads[lo..hi].iter().map(|&(x, _)| x)
+    }
+
+    /// The half-open slice `[lo, hi)` of `ns_heads` for the definition
+    /// containing `ns_heads[k]`.
+    fn namespace_group_bounds(&self, k: usize) -> (usize, usize) {
+        let kw = self.ns_heads[k].1.namespace_kw;
+        let same = |&(_, h): &(DeclId, NamespaceHead)| h.namespace_kw == kw;
+        let lo = self.ns_heads[..k].iter().rev().take_while(|x| same(x)).count();
+        let hi = self.ns_heads[k + 1..].iter().take_while(|x| same(x)).count();
+        (k - lo, k + 1 + hi)
+    }
+
+    /// Assembles the [`NamespaceDef`] for `ns_heads[k]` whose nested group
+    /// is `ns_heads[group_start..group_end]`.
+    fn build_namespace_def(
+        &self,
+        ast: &crate::Ast,
+        k: usize,
+        group_start: usize,
+        group_end: usize,
+    ) -> NamespaceDef {
+        let (decl, h) = self.ns_heads[k];
+        let ext = self.get(decl);
+        let name = ext.map(|e| e.name).filter(|s| s.is_valid());
+        let lbrace = ext.map_or(Loc::INVALID, |e| e.body.lo);
+        let parent = ast.decls.lexical_ctx(decl).unwrap_or(ast.tu);
+        NamespaceDef {
+            decl,
+            parent,
+            namespace_kw: h.namespace_kw,
+            inline_kw: h.inline(),
+            name,
+            lbrace,
+            rbrace: h.rbrace(),
+            component_index: u32::try_from(k - group_start).unwrap_or(u32::MAX),
+            component_count: u32::try_from(group_end - group_start).unwrap_or(u32::MAX),
+            first_decl: self.ns_heads[group_start].0,
+            has_attrs: h.has_attrs(),
+            not_spelled: h.not_spelled(),
+        }
+    }
+
+    /// The namespace-definition record of opening `d` (spec/ast.md §19.4;
+    /// WP-3875), or `None` when `d` is not a recorded namespace opening or
+    /// the table is off.
+    pub fn namespace_def(&self, ast: &crate::Ast, d: DeclId) -> Option<NamespaceDef> {
+        let k = self.ns_heads.binary_search_by_key(&d, |&(x, _)| x).ok()?;
+        let (lo, hi) = self.namespace_group_bounds(k);
+        Some(self.build_namespace_def(ast, k, lo, hi))
+    }
+
+    /// Every namespace-definition opening recorded in the table, in
+    /// declaration order (spec/ast.md §19.4; WP-3875); empty when off.
+    pub fn namespace_defs<'a>(&'a self, ast: &'a crate::Ast) -> NamespaceDefs<'a> {
+        NamespaceDefs { extents: self, ast, pos: 0, group_start: 0, group_end: 0 }
+    }
+
+    /// Verifies the namespace-definition invariant (spec/ast.md §19.4;
+    /// WP-3875): when recording is on, every non-implicit `Namespace`
+    /// declaration with an extent row has a valid [`NamespaceDef`] whose
+    /// fields agree with the AST, and every [`NamespaceDef`] names a
+    /// `Namespace` declaration with an extent row.
+    pub fn verify_namespace_defs(&self, ast: &crate::Ast) -> Result<(), String> {
+        if !self.on {
+            if !self.ns_heads.is_empty() {
+                return Err("decl_extents is off but ns_heads is non-empty".to_owned());
+            }
+            return Ok(());
+        }
+        let mut expected = 0usize;
+        for i in 1..=ast.decls.len() as u32 {
+            let d = DeclId::new(i);
+            let n = ast.decls.get(d);
+            if n.kind() != DeclKind::Namespace
+                || n.has(DeclFlags::IMPLICIT)
+                || self.get(d).is_none()
+            {
+                continue;
+            }
+            expected += 1;
+            let Some(def) = self.namespace_def(ast, d) else {
+                return Err(format!("namespace {d:?} has an extent row but no NamespaceDef"));
+            };
+            if def.decl != d {
+                return Err(format!("namespace {d:?}: NamespaceDef.decl mismatch {:?}", def.decl));
+            }
+            if !def.namespace_kw.is_valid() {
+                return Err(format!("namespace {d:?}: invalid namespace_kw"));
+            }
+            if !def.lbrace.is_valid() {
+                return Err(format!("namespace {d:?}: invalid lbrace"));
+            }
+            let is_named = n.name() != DeclName::EMPTY;
+            if def.name.is_some() != is_named {
+                return Err(format!(
+                    "namespace {d:?}: name presence ({}) disagrees with AST ({is_named})",
+                    def.name.is_some()
+                ));
+            }
+            if def.component_count == 0 || def.component_index >= def.component_count {
+                return Err(format!(
+                    "namespace {d:?}: invalid component {}/{}",
+                    def.component_index, def.component_count
+                ));
+            }
+            if (def.component_index == 0) != (def.first_decl == d) {
+                return Err(format!(
+                    "namespace {d:?}: first_decl {:?} inconsistent with index {}",
+                    def.first_decl, def.component_index
+                ));
+            }
+            let want_parent = ast.decls.lexical_ctx(d).unwrap_or(ast.tu);
+            if def.parent != want_parent {
+                return Err(format!(
+                    "namespace {d:?}: parent {:?} disagrees with lexical_ctx {want_parent:?}",
+                    def.parent
+                ));
+            }
+        }
+        let actual = self.ns_heads.len();
+        if actual != expected {
+            return Err(format!(
+                "namespace_defs count ({actual}) differs from written Namespace decls ({expected})"
+            ));
+        }
+        for &(d, _) in &self.ns_heads {
+            if ast.decls.get(d).kind() != DeclKind::Namespace || self.get(d).is_none() {
+                return Err(format!("ns_heads entry {d:?} is not a written Namespace"));
+            }
+        }
+        Ok(())
     }
 
     /// The `inline` keyword written on namespace opening `d` (spec/ast.md
@@ -397,6 +705,152 @@ impl DeclExtents {
             Ok(k) => self.ns_heads[k].1 = h,
             Err(k) => self.ns_heads.insert(k, (d, h)),
         }
+        if let Some(r) = self.first_row(d) {
+            self.clear_imported_file_range(r);
+        }
+    }
+
+    /// Records `rbrace` as the closing `}` token location of namespace
+    /// opening `d`'s header (spec/ast.md §19.4; WP-3875); nothing when off
+    /// or when `d` has no header.
+    pub fn set_namespace_rbrace(&mut self, d: DeclId, rbrace: Loc) {
+        if !self.on {
+            return;
+        }
+        if let Ok(k) = self.ns_heads.binary_search_by_key(&d, |&(x, _)| x) {
+            self.ns_heads[k].1.rbrace = rbrace;
+            if let Some(r) = self.first_row(d) {
+                self.clear_imported_file_range(r);
+            }
+        }
+    }
+
+    /// The smallest contiguous [`FileRange`] in one file covering `span`,
+    /// expanding any macro token to its whole outermost macro invocation
+    /// (spec/ast.md §19.10; WP-3875).
+    pub fn span_file_range(span: Span, sm: &SourceManager) -> Result<FileRange, FileRangeError> {
+        let (range_start, file, start, end) = expand_span(span, sm)?;
+        check_interior(sm, range_start, start, end)?;
+        if !sm.file_matches_disk(file) {
+            return Err(FileRangeError::StaleFile);
+        }
+        Ok(FileRange { file, start, end })
+    }
+
+    /// The smallest contiguous [`FileRange`] in one file covering the
+    /// `row_index`-th extent row of declaration `d` ([`Self::rows_of`]
+    /// order), including whole outermost macro invocations (spec/ast.md
+    /// §19.10; WP-3875). For a row imported from a module image, returns
+    /// the verdict computed in the exporting unit without recomputing from
+    /// partial import-side source records (verifying that an `Ok` target
+    /// buffer matches the file on disk).
+    pub fn decl_row_file_range(
+        &self,
+        d: DeclId,
+        row_index: usize,
+        sm: &SourceManager,
+    ) -> Result<FileRange, FileRangeError> {
+        let r = self.row_indices(d).nth(row_index).ok_or(FileRangeError::NoExtent)?;
+        if let Ok(k) = self.imported_ranges.binary_search_by_key(&(r as u32), |&(x, _)| x) {
+            return match self.imported_ranges[k].1 {
+                Ok(fr) if !sm.file_matches_disk(fr.file) => Err(FileRangeError::StaleFile),
+                other => other,
+            };
+        }
+        let e = &self.rows[r];
+        if !e.full.lo.is_valid() || !e.full.hi.is_valid() {
+            return Err(FileRangeError::NoExtent);
+        }
+        let (range_start, file, mut start, mut end) = expand_span(e.full, sm)?;
+        let spans = [e.own, e.name, e.body];
+        for s in spans {
+            if s.lo.is_valid() && s.hi.is_valid() {
+                let (rs, _, s_lo, s_hi) = expand_span(s, sm)?;
+                if rs != range_start {
+                    return Err(FileRangeError::SpansFiles);
+                }
+                start = start.min(s_lo);
+                end = end.max(s_hi);
+            }
+        }
+        let mut locs = [e.qual, e.specs_end, Loc::INVALID, Loc::INVALID, Loc::INVALID];
+        if row_index == 0
+            && let Some(h) = self.namespace_head(d)
+        {
+            locs[2] = h.namespace_kw;
+            locs[3] = h.inline_kw;
+            locs[4] = h.rbrace;
+        }
+        for l in locs {
+            if l.is_valid() {
+                let (rs, _, l_lo, l_hi) = expand_loc(sm, l)?;
+                if rs != range_start {
+                    return Err(FileRangeError::SpansFiles);
+                }
+                start = start.min(l_lo);
+                end = end.max(l_hi);
+            }
+        }
+        for &(_, a) in self.attrs_at(r) {
+            if a.span.lo.is_valid() && a.span.hi.is_valid() {
+                let (rs, _, s_lo, s_hi) = expand_span(a.span, sm)?;
+                if rs != range_start {
+                    return Err(FileRangeError::SpansFiles);
+                }
+                start = start.min(s_lo);
+                end = end.max(s_hi);
+            }
+        }
+        check_interior(sm, range_start, start, end)?;
+        if !sm.file_matches_disk(file) {
+            return Err(FileRangeError::StaleFile);
+        }
+        Ok(FileRange { file, start, end })
+    }
+
+    /// The smallest contiguous [`FileRange`] in one file covering
+    /// declaration `d`'s text (its last row, matching [`Self::get`]),
+    /// including whole outermost macro invocations (spec/ast.md §19.10;
+    /// WP-3875).
+    pub fn decl_file_range(
+        &self,
+        d: DeclId,
+        sm: &SourceManager,
+    ) -> Result<FileRange, FileRangeError> {
+        let count = self.row_indices(d).count();
+        let last = count.checked_sub(1).ok_or(FileRangeError::NoExtent)?;
+        self.decl_row_file_range(d, last, sm)
+    }
+
+    /// Records `verdict` as the pre-computed file-range verdict for `d`'s
+    /// last row (imported from a module image, spec/ast.md §19.10;
+    /// WP-3875); nothing when off or when `d` has no row.
+    pub fn set_imported_file_range(
+        &mut self,
+        d: DeclId,
+        verdict: Result<FileRange, FileRangeError>,
+    ) {
+        if !self.on {
+            return;
+        }
+        let Some(r) = self.row_of(d) else { return };
+        let r = r as u32;
+        match self.imported_ranges.binary_search_by_key(&r, |&(x, _)| x) {
+            Ok(k) => self.imported_ranges[k].1 = verdict,
+            Err(k) => self.imported_ranges.insert(k, (r, verdict)),
+        }
+    }
+
+    /// The stored imported file-range verdict for `d`'s `row_index`-th
+    /// row, if it was imported from a module image.
+    pub fn imported_file_range_at(
+        &self,
+        d: DeclId,
+        row_index: usize,
+    ) -> Option<Result<FileRange, FileRangeError>> {
+        let r = self.row_indices(d).nth(row_index)? as u32;
+        let k = self.imported_ranges.binary_search_by_key(&r, |&(x, _)| x).ok()?;
+        Some(self.imported_ranges[k].1)
     }
 
     /// Every row, by declaration in declaration-id order, a declaration's
@@ -408,6 +862,16 @@ impl DeclExtents {
         })
     }
 
+    /// Drops any stored imported file-range verdict for table row `r` (called
+    /// when a row or its associated attributes/namespace header is mutated).
+    fn clear_imported_file_range(&mut self, r: usize) {
+        if !self.imported_ranges.is_empty()
+            && let Ok(k) = self.imported_ranges.binary_search_by_key(&(r as u32), |&(x, _)| x)
+        {
+            let _ = self.imported_ranges.remove(k);
+        }
+    }
+
     /// Records `e` as `d`'s extents (replacing its last row); nothing
     /// when off.
     pub fn set(&mut self, d: DeclId, e: DeclExtent) {
@@ -416,6 +880,7 @@ impl DeclExtents {
         }
         if let Some(r) = self.row_of(d) {
             self.rows[r] = e;
+            self.clear_imported_file_range(r);
             return;
         }
         let i = d.index() as usize;
@@ -470,6 +935,7 @@ impl DeclExtents {
         self.modules.shrink_to_fit();
         self.attrs.shrink_to_fit();
         self.ns_heads.shrink_to_fit();
+        self.imported_ranges.shrink_to_fit();
     }
 
     /// `d`'s row, created empty when it has none; `None` when off.
@@ -514,6 +980,7 @@ impl DeclExtents {
             if r + 1 == self.rows.len() {
                 self.rows.pop();
                 self.attrs.retain(|&(x, _)| (x as usize) < r);
+                self.imported_ranges.retain(|&(x, _)| (x as usize) < r);
             }
         } else if r + 1 == self.rows.len() {
             self.truncate(ExtentMark(r as u32));
@@ -522,9 +989,11 @@ impl DeclExtents {
         }
     }
 
-    /// `d`'s row, to complete it.
+    /// `d`'s row, to complete it (clearing any stored imported verdict on it).
     pub fn get_mut(&mut self, d: DeclId) -> Option<&mut DeclExtent> {
-        self.row_of(d).map(|r| &mut self.rows[r])
+        let r = self.row_of(d)?;
+        self.clear_imported_file_range(r);
+        Some(&mut self.rows[r])
     }
 
     /// The table position now.
@@ -543,6 +1012,7 @@ impl DeclExtents {
         // A later row's first row is before it.
         self.more.retain(|&(_, r)| r < n);
         self.attrs.retain(|&(r, _)| r < n);
+        self.imported_ranges.retain(|&(r, _)| r < n);
         for r in &mut self.index {
             if *r > n {
                 *r = 0;
@@ -580,8 +1050,35 @@ impl DeclExtents {
         if !heads_ok {
             return Err("namespace headers out of order");
         }
+        let ranges_ok = self.imported_ranges.iter().all(|&(r, v)| {
+            (r as usize) < self.rows.len()
+                && match v {
+                    Ok(fr) => fr.start <= fr.end,
+                    Err(_) => true,
+                }
+        }) && self.imported_ranges.windows(2).all(|w| w[0].0 < w[1].0);
+        if !ranges_ok {
+            return Err("declaration extent imported ranges out of order");
+        }
         if self.modules.iter().any(|m| m.before as usize > decls + 1) {
             return Err("module declaration extent past the decl arena");
+        }
+        Ok(())
+    }
+
+    /// Snapshot check against the restored [`SourceManager`]: every `Ok`
+    /// entry in `imported_ranges` names an existing buffer in `sm` and lies
+    /// within that buffer's byte length.
+    pub fn check_restored_files(&self, sm: &SourceManager) -> Result<(), &'static str> {
+        for &(_, v) in &self.imported_ranges {
+            if let Ok(fr) = v {
+                let Some(len) = sm.file_len(fr.file) else {
+                    return Err("declaration extent imported range names an unknown file");
+                };
+                if fr.start > fr.end || fr.end > len {
+                    return Err("declaration extent imported range past end of file");
+                }
+            }
         }
         Ok(())
     }
@@ -595,6 +1092,7 @@ impl DeclExtents {
         let msz = size_of::<ModuleDeclExtent>() as u64;
         let asz = size_of::<(u32, WrittenAttr)>() as u64;
         let hsz = size_of::<(DeclId, NamespaceHead)>() as u64;
+        let rsz = size_of::<(u32, Result<FileRange, FileRangeError>)>() as u64;
         Some(MemRow::new(
             "decl_extents",
             (self.rows.len() + self.modules.len()) as u64,
@@ -603,38 +1101,62 @@ impl DeclExtents {
                 + self.more.len() as u64 * 8
                 + self.modules.len() as u64 * msz
                 + self.attrs.len() as u64 * asz
-                + self.ns_heads.len() as u64 * hsz,
+                + self.ns_heads.len() as u64 * hsz
+                + self.imported_ranges.len() as u64 * rsz,
             self.rows.capacity() as u64 * sz
                 + self.index.capacity() as u64 * 4
                 + self.more.capacity() as u64 * 8
                 + self.modules.capacity() as u64 * msz
                 + self.attrs.capacity() as u64 * asz
-                + self.ns_heads.capacity() as u64 * hsz,
+                + self.ns_heads.capacity() as u64 * hsz
+                + self.imported_ranges.capacity() as u64 * rsz,
         ))
     }
 
-    /// The dump of namespace opening `d`'s header (§19.4, WP-3850):
-    /// ` ns=`, ` inline=` (and ` inline-exp=`), ` header-attrs`,
+    /// The dump of namespace opening `d`'s header (§19.4, WP-3850, WP-3875):
+    /// ` ns=` (and ` ns-exp=`), ` inline=` (and ` inline-exp=`),
+    /// ` rbrace=` (and ` rbrace-exp=`, or ` rbrace=none`),
+    /// ` nested=<i>/<n>`, ` parent=<Kind>`, ` header-attrs`,
     /// ` header-unspelled`.
     fn dump_head(
         &self,
+        ast: &crate::Ast,
         d: DeclId,
         sm: &SourceManager,
         pos: &dyn Fn(Loc) -> String,
         out: &mut String,
     ) {
-        let Some(h) = self.namespace_head(d) else { return };
-        let _ = write!(out, " ns={}", pos(h.namespace_kw));
-        if let Some(kw) = h.inline() {
+        let Some(def) = self.namespace_def(ast, d) else { return };
+        let _ = write!(out, " ns={}", pos(def.namespace_kw));
+        if sm.is_macro_loc(def.namespace_kw) {
+            let _ = write!(out, " ns-exp={}", pos(sm.expansion_loc(def.namespace_kw)));
+        }
+        if let Some(kw) = def.inline_kw {
             let _ = write!(out, " inline={}", pos(kw));
             if sm.is_macro_loc(kw) {
                 let _ = write!(out, " inline-exp={}", pos(sm.expansion_loc(kw)));
             }
         }
-        if h.has_attrs() {
+        match def.rbrace {
+            Some(rb) => {
+                let _ = write!(out, " rbrace={}", pos(rb));
+                if sm.is_macro_loc(rb) {
+                    let _ = write!(out, " rbrace-exp={}", pos(sm.expansion_loc(rb)));
+                }
+            }
+            None => out.push_str(" rbrace=none"),
+        }
+        if def.component_count > 1 {
+            let _ = write!(out, " nested={}/{}", def.component_index, def.component_count);
+        }
+        let parent_kind = ast.decls.get(def.parent).kind();
+        if matches!(parent_kind, DeclKind::LinkageSpec | DeclKind::Export) {
+            let _ = write!(out, " parent={parent_kind:?}");
+        }
+        if def.has_attrs {
             out.push_str(" header-attrs");
         }
-        if h.not_spelled() {
+        if def.not_spelled {
             out.push_str(" header-unspelled");
         }
     }
@@ -643,7 +1165,9 @@ impl DeclExtents {
     /// extents, in declaration-id order; a module or import declaration's
     /// line comes before the row of the first declaration made after it.
     pub fn dump(&self, ast: &crate::Ast, sm: &SourceManager, main: Option<FileId>) -> String {
-        let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22).closures_as_lambda();
+        let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22)
+            .closures_as_lambda()
+            .exact_floats();
         let pos = |loc: Loc| -> String {
             match sm.line_col(sm.spelling_loc(loc)) {
                 Some(lc) if Some(lc.file) == main => format!("{}:{}", lc.line, lc.col),
@@ -697,10 +1221,10 @@ impl DeclExtents {
             }
             let n = ast.decls.get(d);
             let mut name = String::new();
-            let scoped = n.kind() != crate::decl::DeclKind::ParmVar;
+            let scoped = n.kind() != DeclKind::ParmVar;
             names.write_decl_name(d, scoped, &mut name);
             if name.is_empty() || name.ends_with("::") {
-                name.push_str(if n.kind() == crate::decl::DeclKind::Namespace {
+                name.push_str(if n.kind() == DeclKind::Namespace {
                     "(anonymous namespace)"
                 } else {
                     "(anonymous)"
@@ -728,7 +1252,7 @@ impl DeclExtents {
             if sm.is_macro_loc(e.full.lo) {
                 let _ = write!(out, " exp={}", pos(sm.expansion_loc(e.full.lo)));
             }
-            self.dump_head(d, sm, &pos, &mut out);
+            self.dump_head(ast, d, sm, &pos, &mut out);
             for &(_, a) in self.attrs_at(r) {
                 let _ = write!(out, " attr={}@{}", written_attr_name(a), range(a.span));
             }
@@ -739,6 +1263,127 @@ impl DeclExtents {
         }
         out
     }
+}
+
+/// Bound on macro-expansion walks (same guard as `kiln_source::editable`).
+const MAX_MACRO_DEPTH: u32 = 4096;
+
+/// True when `file` is a synthetic preprocessor buffer with no user file
+/// backing (`<built-in>`, `<command line>`, `<scratch space>`).
+fn is_synthetic_file(sm: &SourceManager, file: FileId) -> bool {
+    sm.is_virtual(file)
+        && matches!(sm.file_name(file), "<built-in>" | "<command line>" | "<scratch space>")
+}
+
+/// Resolves a file `Loc` into `(range_start, file, byte_offset)`, rejecting
+/// invalid, unknown, synthetic, and partial image-recreated buffers.
+fn resolve_file_loc(sm: &SourceManager, loc: Loc) -> Result<(Loc, FileId, u32), FileRangeError> {
+    if !loc.is_file() {
+        return Err(FileRangeError::Synthetic);
+    }
+    let (range_start, _) = sm.entry_bounds(loc).ok_or(FileRangeError::Synthetic)?;
+    let (file, off) = sm.offset_of(loc).ok_or(FileRangeError::Synthetic)?;
+    if is_synthetic_file(sm, file) {
+        return Err(FileRangeError::Synthetic);
+    }
+    if sm.is_partial_entry(range_start) {
+        return Err(FileRangeError::Imported);
+    }
+    Ok((range_start, file, off))
+}
+
+/// Maps one token `Loc` to `(range_start, file, start, end)`:
+/// - a file `Loc` maps to `(range_start, file, off, off)`;
+/// - a macro `Loc` walks outward to its outermost macro invocation in one
+///   file, returning `(range_start, file, inv_start, inv_end)` or
+///   [`FileRangeError::MacroSpansFiles`] if the invocation's bounds are not
+///   in one file/inclusion.
+fn expand_loc(sm: &SourceManager, loc: Loc) -> Result<(Loc, FileId, u32, u32), FileRangeError> {
+    if !loc.is_valid() {
+        return Err(FileRangeError::Synthetic);
+    }
+    if !loc.is_macro() {
+        let (rs, file, off) = resolve_file_loc(sm, loc)?;
+        return Ok((rs, file, off, off));
+    }
+    let mut lo = loc;
+    for _ in 0..MAX_MACRO_DEPTH {
+        if !lo.is_macro() {
+            break;
+        }
+        let e = sm.expansion_info(lo).ok_or(FileRangeError::Synthetic)?;
+        if sm.is_partial_entry(e.base) {
+            return Err(FileRangeError::Imported);
+        }
+        if e.kind == ExpansionKind::Embed {
+            return Err(FileRangeError::SpansFiles);
+        }
+        lo = match e.kind {
+            ExpansionKind::Macro { name }
+                if name.lo.is_file()
+                    && e.expansion.lo.is_file()
+                    && name.lo != e.expansion.lo
+                    && sm.same_entry_distance(name.lo, e.expansion.lo).is_some() =>
+            {
+                name.lo
+            }
+            _ => e.expansion.lo,
+        };
+    }
+    if lo.is_macro() {
+        return Err(FileRangeError::Synthetic);
+    }
+    let mut hi = loc;
+    for _ in 0..MAX_MACRO_DEPTH {
+        if !hi.is_macro() {
+            break;
+        }
+        let e = sm.expansion_info(hi).ok_or(FileRangeError::Synthetic)?;
+        if sm.is_partial_entry(e.base) {
+            return Err(FileRangeError::Imported);
+        }
+        hi = e.expansion.hi;
+    }
+    if hi.is_macro() {
+        return Err(FileRangeError::Synthetic);
+    }
+    let (r_lo, f_lo, off_lo) = resolve_file_loc(sm, lo)?;
+    let (r_hi, _, off_hi) = resolve_file_loc(sm, hi)?;
+    if r_lo != r_hi || off_lo > off_hi {
+        return Err(FileRangeError::MacroSpansFiles);
+    }
+    Ok((r_lo, f_lo, off_lo, off_hi))
+}
+
+/// Maps a token `Span` to `(range_start, file, start, end)`, expanding any
+/// macro end to its whole outermost invocation.
+fn expand_span(span: Span, sm: &SourceManager) -> Result<(Loc, FileId, u32, u32), FileRangeError> {
+    let (r1, f1, s1, e1) = expand_loc(sm, span.lo)?;
+    let (r2, _, s2, e2) = expand_loc(sm, span.hi)?;
+    if r1 != r2 || s1 > e2 {
+        return Err(FileRangeError::SpansFiles);
+    }
+    Ok((r1, f1, s1.min(s2), e1.max(e2)))
+}
+
+/// Checks that the interior of `[range_start + start, range_start + end)` does
+/// not cross a cross-file macro invocation, an `#include`, or an `#embed`
+/// (spec/ast.md §19.10).
+fn check_interior(
+    sm: &SourceManager,
+    range_start: Loc,
+    start: u32,
+    end: u32,
+) -> Result<(), FileRangeError> {
+    let lo = range_start.with_offset(start);
+    let hi = range_start.with_offset(end);
+    if sm.has_cross_file_macro_in(lo, hi) {
+        return Err(FileRangeError::MacroSpansFiles);
+    }
+    if sm.has_inclusion_or_embed_in(lo, hi) {
+        return Err(FileRangeError::SpansFiles);
+    }
+    Ok(())
 }
 
 /// `name` with the directories of each `(lambda at path:L:C)` dropped,
@@ -949,17 +1594,25 @@ mod tests {
         assert!(t.check_restored(1).is_err());
     }
 
-    /// The header of a namespace opening (spec/ast.md §19.4, WP-3850):
-    /// nothing when off, one per opening kept in declaration order, the
-    /// openings of one definition grouped by their `namespace` keyword,
-    /// and counted in the memory row.
+    /// The header of a namespace opening (spec/ast.md §19.4, WP-3850,
+    /// WP-3875): nothing when off, one per opening kept in declaration
+    /// order, the openings of one definition grouped by their `namespace`
+    /// keyword, `rbrace` recorded, and counted in the memory row.
     #[test]
     fn namespace_heads_group_by_definition() {
         let l = |x| Loc::from_raw(x);
-        let head = |kw, inl| NamespaceHead { namespace_kw: l(kw), inline_kw: inl, flags: 0 };
-        assert_eq!(size_of::<NamespaceHead>(), 12);
+        let head = |kw, inl| NamespaceHead {
+            namespace_kw: l(kw),
+            inline_kw: inl,
+            rbrace: Loc::INVALID,
+            flags: 0,
+        };
+        assert_eq!(size_of::<NamespaceHead>(), 16);
+        assert_eq!(size_of::<(DeclId, NamespaceHead)>(), 20);
+        assert_eq!(size_of::<FileRange>(), 12);
         let mut t = DeclExtents::default();
         t.set_namespace_head(row_id(2), head(1, Loc::INVALID));
+        t.set_namespace_rbrace(row_id(2), l(8));
         assert_eq!(t.namespace_head(row_id(2)), None, "off");
         t.set_on(true);
         let before = t.mem_row().map(|r| r.live_bytes);
@@ -968,17 +1621,165 @@ mod tests {
         t.set_namespace_head(row_id(5), head(9, Loc::INVALID));
         t.set_namespace_head(row_id(2), head(1, Loc::INVALID));
         t.set_namespace_head(row_id(3), head(1, l(4)));
+        t.set_namespace_rbrace(row_id(2), l(8));
+        t.set_namespace_rbrace(row_id(3), l(8));
+        t.set_namespace_rbrace(row_id(5), l(12));
         assert_eq!(t.written_inline(row_id(3)), Some(l(4)));
         assert_eq!(t.written_inline(row_id(2)), None);
+        assert_eq!(t.namespace_head(row_id(2)).and_then(|h| h.rbrace()), Some(l(8)));
+        assert_eq!(t.namespace_head(row_id(5)).and_then(|h| h.rbrace()), Some(l(12)));
         let of = |d| t.namespace_openings(row_id(d)).map(DeclId::index).collect::<Vec<_>>();
         assert_eq!(of(2), [2, 3]);
         assert_eq!(of(3), [2, 3]);
         assert_eq!(of(5), [5]);
         assert!(of(4).is_empty());
-        assert_eq!(t.mem_row().map(|r| r.live_bytes), before.map(|b| b + 3 * 16));
+        assert_eq!(t.mem_row().map(|r| r.live_bytes), before.map(|b| b + 3 * 20));
         assert_eq!(t.check_restored(5), Ok(()));
         assert!(t.check_restored(4).is_err());
         let h = NamespaceHead { flags: NamespaceHead::HAS_ATTRS, ..head(1, Loc::INVALID) };
         assert!(h.has_attrs() && !h.not_spelled());
+    }
+
+    #[test]
+    fn imported_file_ranges_preserve_verdicts_and_rollback() {
+        let sm = SourceManager::new();
+        let file =
+            sm.add_virtual("m.cppm", "export module m;\nexport int x;\n".to_owned()).unwrap();
+        let ok_range = FileRange { file, start: 17, end: 30 };
+        let mut table = DeclExtents::default();
+        table.set_imported_file_range(row_id(2), Err(FileRangeError::SpansFiles));
+        assert!(table.imported_ranges.is_empty());
+        assert_eq!(table.imported_ranges.capacity(), 0);
+
+        table.set_on(true);
+        let (decl_a, decl_b, alias) = (row_id(2), row_id(3), row_id(4));
+        table.set(decl_a, row(1, 2));
+        table.set_imported_file_range(decl_a, Err(FileRangeError::SpansFiles));
+        table.set(decl_b, row(3, 4));
+        table.set_imported_file_range(decl_b, Ok(ok_range));
+        table.share(alias, decl_b);
+
+        // Stored verdicts are returned directly without consulting `sm`.
+        assert_eq!(table.decl_file_range(decl_a, &sm), Err(FileRangeError::SpansFiles));
+        assert_eq!(table.decl_file_range(decl_b, &sm), Ok(ok_range));
+        assert_eq!(table.decl_file_range(alias, &sm), Ok(ok_range));
+        assert_eq!(table.imported_file_range_at(alias, 0), Some(Ok(ok_range)));
+
+        // Redeclaring adds a new row with its own verdict (or none).
+        let mark = table.mark();
+        table.redeclare(decl_a);
+        table.set(decl_a, row(5, 6));
+        table.set_imported_file_range(decl_a, Err(FileRangeError::MacroSpansFiles));
+        assert_eq!(table.decl_row_file_range(decl_a, 0, &sm), Err(FileRangeError::SpansFiles));
+        assert_eq!(table.decl_row_file_range(decl_a, 1, &sm), Err(FileRangeError::MacroSpansFiles));
+        assert_eq!(table.decl_file_range(decl_a, &sm), Err(FileRangeError::MacroSpansFiles));
+        assert_eq!(table.check_restored(4), Ok(()));
+
+        // Rollback drops the later row's verdict while keeping the first.
+        table.truncate(mark);
+        assert_eq!(table.decl_file_range(decl_a, &sm), Err(FileRangeError::SpansFiles));
+        assert_eq!(table.imported_ranges.len(), 2);
+
+        // Overwriting a row via `set` clears any stale imported verdict.
+        table.set(decl_a, row(1, 2));
+        assert_eq!(table.imported_file_range_at(decl_a, 0), None);
+        table.shrink_to_fit();
+        let mem = table.mem_row().map(|r| (r.live_bytes, r.reserved_bytes));
+        assert!(mem.is_some_and(|(live, res)| live == res), "{mem:?}");
+    }
+
+    #[test]
+    fn mutating_imported_row_clears_stored_verdict() {
+        let mut table = DeclExtents::default();
+        table.set_on(true);
+        let d = row_id(2);
+        table.set(d, row(1, 2));
+
+        table.set_imported_file_range(d, Err(FileRangeError::SpansFiles));
+        let _ = table.get_mut(d);
+        assert_eq!(table.imported_file_range_at(d, 0), None, "get_mut must clear verdict");
+
+        table.set_imported_file_range(d, Err(FileRangeError::SpansFiles));
+        let _ = table.entry(d);
+        assert_eq!(table.imported_file_range_at(d, 0), None, "entry must clear verdict");
+
+        table.set_imported_file_range(d, Err(FileRangeError::SpansFiles));
+        table.add_attr(
+            d,
+            WrittenAttr {
+                kind: crate::attr::AttrKind(0),
+                syntax: crate::attr::AttrSyntax::Cxx11,
+                span: Span::new(Loc::from_raw(1), Loc::from_raw(2)),
+            },
+        );
+        assert_eq!(table.imported_file_range_at(d, 0), None, "add_attr must clear verdict");
+
+        table.set_imported_file_range(d, Err(FileRangeError::SpansFiles));
+        table.set_namespace_head(
+            d,
+            NamespaceHead {
+                namespace_kw: Loc::from_raw(1),
+                inline_kw: Loc::INVALID,
+                rbrace: Loc::INVALID,
+                flags: 0,
+            },
+        );
+        assert_eq!(
+            table.imported_file_range_at(d, 0),
+            None,
+            "set_namespace_head must clear verdict"
+        );
+
+        table.set_imported_file_range(d, Err(FileRangeError::SpansFiles));
+        table.set_namespace_rbrace(d, Loc::from_raw(2));
+        assert_eq!(
+            table.imported_file_range_at(d, 0),
+            None,
+            "set_namespace_rbrace must clear verdict"
+        );
+    }
+
+    #[test]
+    fn imported_range_snapshot_round_trip_and_file_bounds() {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("m.cppm", "int x;\n".to_owned()).unwrap();
+        let mut table = DeclExtents::default();
+        table.set_on(true);
+        let (a, b) = (row_id(2), row_id(3));
+        table.set(a, row(1, 2));
+        table.set_imported_file_range(a, Ok(FileRange { file, start: 0, end: 6 }));
+        table.set(b, row(3, 4));
+        table.set_imported_file_range(b, Err(FileRangeError::SpansFiles));
+
+        let mut w = kiln_snap::Writer::canonical();
+        w.put(&table);
+        let bytes = w.into_bytes();
+        let mut r = kiln_snap::Reader::new(&bytes);
+        let restored: DeclExtents = r.get().expect("round-trip DeclExtents");
+        r.finish().expect("no trailing bytes");
+        assert_eq!(restored.check_restored(3), Ok(()));
+        assert_eq!(restored.check_restored_files(&sm), Ok(()));
+        assert_eq!(
+            restored.imported_file_range_at(a, 0),
+            Some(Ok(FileRange { file, start: 0, end: 6 }))
+        );
+        assert_eq!(restored.imported_file_range_at(b, 0), Some(Err(FileRangeError::SpansFiles)));
+
+        // Out-of-bounds FileId and end > file_len must be rejected.
+        let sm2 = SourceManager::new();
+        let _ = sm2.add_virtual("a.cpp", String::new()).unwrap();
+        let oob_file = sm2.add_virtual("b.cpp", String::new()).unwrap();
+        let mut bad_file = table.clone();
+        bad_file.set_imported_file_range(a, Ok(FileRange { file: oob_file, start: 0, end: 1 }));
+        assert!(bad_file.check_restored_files(&sm).is_err(), "out-of-bounds FileId must fail");
+
+        let mut bad_end = table.clone();
+        bad_end.set_imported_file_range(a, Ok(FileRange { file, start: 0, end: 99 }));
+        assert!(bad_end.check_restored_files(&sm).is_err(), "end > file_len must fail");
+
+        let mut bad_order = table.clone();
+        bad_order.set_imported_file_range(a, Ok(FileRange { file, start: 5, end: 2 }));
+        assert!(bad_order.check_restored(3).is_err(), "start > end must fail");
+        assert!(bad_order.check_restored_files(&sm).is_err(), "start > end must fail");
     }
 }

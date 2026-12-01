@@ -352,3 +352,190 @@ template <K V> void fk() { auto r2 = V; }
         }
     });
 }
+
+/// The placeholder's type as the pattern's expression `e` has it: the
+/// expression's own type, or a new-expression's allocated pointee.
+fn placeholder_of(ast: &Ast, e: kiln_ast::ExprId) -> kiln_ast::QualType {
+    let ty = ast.exprs.get(e).ty();
+    if ast.exprs.get(e).kind() == ExprKind::CXXNewExpr {
+        return ast.types.pointee(ty).expect("a new-expression's pointer type");
+    }
+    ty
+}
+
+/// WP-3880 ([temp.dep.expr]/3): in a pattern, a placeholder for a
+/// deduced class type deduced from a type-dependent initializer, and
+/// any one naming a template template parameter, is the dependent
+/// placeholder (`deduced: Some(DEPENDENT)`), never an undeduced one
+/// (`deduced: None`), and its expression is type-dependent: `new H2(t)`,
+/// `new H2{t}`, `TT(i)`, `TT{i}`, `new TT(i)`; a variable `TT f(i)` has
+/// the dependent placeholder as its type.
+#[test]
+fn dependent_ctad_expression_types_in_pattern() {
+    let src = r"
+template <class T> struct H2 { H2(T) {} };
+template <class T, template <class> class TT> void pat(T t, int i) {
+  auto *a = new H2(t);
+  auto b = new H2{t};
+  auto c = TT(i);
+  auto d = TT{i};
+  auto *e = new TT(i);
+  TT f(i);
+}
+";
+    parse(src, |ast| {
+        let pat = ast
+            .template_info(find_decl(ast, DeclKind::FunctionTemplate, "pat"))
+            .unwrap()
+            .pattern
+            .unwrap();
+        for name in ["a", "b", "c", "d", "e"] {
+            let v = find_var_in_fn(ast, pat, name);
+            let init = ast.decls.var(v).unwrap().init.expect("initializer");
+            assert!(
+                ast.exprs.get(init).is_type_dependent(),
+                "`{name}`'s initializer is not type-dependent"
+            );
+            let p = placeholder_of(ast, init);
+            match ast.types.view(p.ty()) {
+                TypeView::DeducedTemplateSpecialization { deduced, .. } => {
+                    assert_eq!(deduced, Some(kiln_ast::QualType::DEPENDENT), "`{name}`");
+                }
+                other => panic!("`{name}`: expected a DTST, got {other:?}"),
+            }
+            assert!(ast.types.is_dependent(p), "`{name}`'s placeholder is not dependent");
+            assert!(
+                ast.types.is_dependent(ast.decls.get(v).ty().unwrap()),
+                "`{name}`'s declared type was deduced in the pattern"
+            );
+        }
+        let f = find_var_in_fn(ast, pat, "f");
+        match ast.types.view(ast.decls.get(f).ty().unwrap().ty()) {
+            TypeView::DeducedTemplateSpecialization { deduced, .. } => {
+                assert_eq!(deduced, Some(kiln_ast::QualType::DEPENDENT), "`f`");
+            }
+            other => panic!("`f`: expected a DTST, got {other:?}"),
+        }
+    });
+}
+
+/// WP-3916 & WP-3917: in a pattern, a range-for loop variable over a
+/// dependent range (`for (H2 h_dep : a)`) or with a template template
+/// parameter (`for (TT h_ttp : b)`) gets the dependent placeholder
+/// (`deduced: Some(DEPENDENT)`), while a non-dependent range
+/// (`for (H2 h_eager : b)`) deduces eagerly (`H2<int>`). Likewise,
+/// parenthesised `new (H2)(t)`, `new (H2){t}` and `new (TT)(i)` get
+/// `deduced: Some(DEPENDENT)` and are type-dependent, while value-dependent
+/// `new (H2)(N)` deduces eagerly (`H2<int>`) and is not type-dependent.
+#[test]
+fn range_for_and_paren_new_ctad_in_pattern() {
+    let src = r"
+template <class T> struct H2 { H2(T) {} };
+template <class T, int N, template <class> class TT> void pat(T t, int i) {
+  T dep[1] = {t};
+  int nondep[1] = {N};
+  int dep_bound[N] = {1};
+  for (H2 h_dep : dep) {}
+  for (const H2 h_const : dep) {}
+  for (H2 h_bound : dep_bound) {}
+  for (TT h_ttp : nondep) {}
+  for (H2 h_eager : nondep) {}
+  auto *p_paren = new (H2)(t);
+  auto *p_list = new (H2){t};
+  auto *p_ttp = new (TT)(i);
+  auto *p_valdep = new (H2)(N);
+}
+";
+    parse(src, |ast| {
+        let pat = ast
+            .template_info(find_decl(ast, DeclKind::FunctionTemplate, "pat"))
+            .unwrap()
+            .pattern
+            .unwrap();
+        for name in ["h_dep", "h_const", "h_bound", "h_ttp"] {
+            let v = find_var_in_fn(ast, pat, name);
+            let ty = ast.decls.get(v).ty().unwrap();
+            match ast.types.view(ty.ty()) {
+                TypeView::DeducedTemplateSpecialization { deduced, .. } => {
+                    assert_eq!(deduced, Some(kiln_ast::QualType::DEPENDENT), "`{name}`");
+                }
+                other => panic!("`{name}`: expected a DTST, got {other:?}"),
+            }
+            assert!(ast.types.is_dependent(ty), "`{name}` is not dependent");
+        }
+        let h_eager = find_var_in_fn(ast, pat, "h_eager");
+        let eager_ty = ast.decls.get(h_eager).ty().unwrap();
+        assert!(!ast.types.is_dependent(eager_ty), "`h_eager` should deduce eagerly");
+        match ast.types.view(eager_ty.ty()) {
+            TypeView::DeducedTemplateSpecialization { deduced: Some(d), .. } => {
+                assert_ne!(d, kiln_ast::QualType::DEPENDENT, "`h_eager` deduced as DEPENDENT");
+            }
+            other => panic!("`h_eager`: expected deduced DTST, got {other:?}"),
+        }
+        for name in ["p_paren", "p_list", "p_ttp"] {
+            let v = find_var_in_fn(ast, pat, name);
+            let init = ast.decls.var(v).unwrap().init.expect("initializer");
+            assert!(
+                ast.exprs.get(init).is_type_dependent(),
+                "`{name}`'s initializer is not type-dependent"
+            );
+            let p = placeholder_of(ast, init);
+            match ast.types.view(p.ty()) {
+                TypeView::DeducedTemplateSpecialization { deduced, .. } => {
+                    assert_eq!(deduced, Some(kiln_ast::QualType::DEPENDENT), "`{name}`");
+                }
+                other => panic!("`{name}`: expected a DTST, got {other:?}"),
+            }
+        }
+        let p_valdep = find_var_in_fn(ast, pat, "p_valdep");
+        let valdep_init = ast.decls.var(p_valdep).unwrap().init.expect("initializer");
+        assert!(
+            !ast.exprs.get(valdep_init).is_type_dependent(),
+            "`p_valdep` should deduce eagerly and not be type-dependent"
+        );
+        let p = placeholder_of(ast, valdep_init);
+        assert!(!ast.types.is_dependent(p), "`p_valdep` pointee should not be dependent");
+        assert!(ast.types.as_record(p).is_some(), "`p_valdep` pointee should deduce to H2<int>");
+    });
+}
+
+/// WP-3912: variable templates whose declared type is a class-template
+/// placeholder keep the dependent placeholder in the pattern for TTP or
+/// type-dependent initializers, deduce eagerly for value-dependent-only
+/// initializers (`vn(N)`), and deduce at instantiation for all forms.
+#[test]
+fn var_template_ctad_in_pattern_and_instantiation() {
+    let src = r"
+template <class T> struct H2 { T v; constexpr H2(T x) : v(x) {} };
+template <template <class> class TT> inline TT vt(1.5);
+template <class T> inline H2 vd(T{});
+template <int N> inline H2 vn(N);
+int a = sizeof(vt<H2>.v);
+int b = sizeof(vd<int>.v);
+int c = vn<3>.v;
+";
+    parse(src, |ast| {
+        for name in ["vt", "vd"] {
+            let pat = ast
+                .template_info(find_decl(ast, DeclKind::VarTemplate, name))
+                .unwrap()
+                .pattern
+                .unwrap();
+            let ty = ast.decls.get(pat).ty().unwrap();
+            match ast.types.view(ty.ty()) {
+                TypeView::DeducedTemplateSpecialization { deduced, .. } => {
+                    assert_eq!(deduced, Some(kiln_ast::QualType::DEPENDENT), "`{name}`");
+                }
+                other => panic!("`{name}`: expected dependent DTST, got {other:?}"),
+            }
+        }
+        let vn_pat = ast
+            .template_info(find_decl(ast, DeclKind::VarTemplate, "vn"))
+            .unwrap()
+            .pattern
+            .unwrap();
+        let vn_ty = ast.decls.get(vn_pat).ty().unwrap();
+        assert!(!ast.types.is_dependent(vn_ty), "`vn` should deduce eagerly as H2<int>");
+        assert!(ast.types.as_record(vn_ty).is_some(), "`vn` should deduce to H2<int>");
+    });
+}

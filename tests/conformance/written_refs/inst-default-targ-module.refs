@@ -3,7 +3,7 @@ default_targ_mod.cppm:9:36-9:37  expr  's' -> (dependent) q=default_targ_mod.cpp
 default_targ_mod.cppm:9:36-9:37  expr  's' -> dm::S::s@default_targ_mod.cppm:4:14 spec=dm::call<dm::S, 4>@default_targ_mod.cppm:9:46
 default_targ_mod.cppm:9:36-9:37  expr  's' -> dm::U::s@default_targ_mod.cppm:7:15 spec=dm::call<dm::U, 8>@default_targ_mod.cppm:9:46
 default_targ_mod.cppm:10:36-10:37  type  'S' -> dm::S@default_targ_mod.cppm:3:8 in=dm::in_unit@default_targ_mod.cppm:10:12
-default_targ_mod.cppm:10:31-10:35  expr  'call' -> dm::call<S, 4>@default_targ_mod.cppm:9:46 found=dm::call@default_targ_mod.cppm:9:46 in=dm::in_unit@default_targ_mod.cppm:10:12 adl-ns=
+default_targ_mod.cppm:10:31-10:35  expr  'call' -> dm::call<S, 4>@default_targ_mod.cppm:9:46 found=dm::call@default_targ_mod.cppm:9:46 in=dm::in_unit@default_targ_mod.cppm:10:12 adl-ns= routes=ord(dm@default_targ_mod.cppm:2:18->dm::call@default_targ_mod.cppm:9:46)
 12:20-12:22  nns  'dm' -> dm@default_targ_mod.cppm:2:18 in=run@12:5
 12:29-12:31  nns  'dm' -> dm@default_targ_mod.cppm:2:18 in=run@12:5
 12:33-12:34  type  'U' -> dm::U@default_targ_mod.cppm:6:8 q=12:29 in=run@12:5

@@ -58,7 +58,10 @@ pub struct OperLookups {
     /// The set of each dependent operator expression that has one.
     by_expr: ColdMap<ExprId, OperSetId>,
     /// The set of each dependent range-for statement (`!=`, `==`, `++`, `*`
-    /// visible at the template definition; [temp.dep.candidate]).
+    /// visible at the template definition; [temp.dep.candidate]) and each
+    /// coroutine template body statement (`operator co_await` visible at the
+    /// template definition for implicit `initial_suspend`/`final_suspend`,
+    /// WP-3888).
     by_stmt: ColdMap<StmtId, OperSetId>,
     /// The interned sets.
     sets: Vec<SetSpan>,

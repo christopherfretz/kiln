@@ -7,11 +7,11 @@
 16:3-16:6  expr  'tid' -> (dependent) in=use_tid@15:25 def=2+adl
 16:3-16:6  expr  'tid' def=tid@9:25
 16:3-16:6  expr  'tid' def=tid@10:34
-16:3-16:6  expr  'tid' -> tid<lib::A>@9:25 found=tid@9:25 spec=use_tid<lib::A>@15:25 adl-ns=lib@11:11 adl-cls=lib::A@12:8
+16:3-16:6  expr  'tid' -> tid<lib::A>@9:25 found=tid@9:25 spec=use_tid<lib::A>@15:25 adl-ns=lib@11:11 adl-cls=lib::A@12:8 adl-bring=lib@11:11<-lib::A@12:8 routes=ord(::->tid@9:25)
 16:10-16:11  expr  't' -> t@15:35 in=use_tid@15:25
 17:3-17:6  expr  'get' -> (dependent) in=use_tid@15:25 def=0+adl
-17:3-17:6  expr  'get' -> lib::get<0>@13:23 found=lib::get@13:23 spec=use_tid<lib::A>@15:25 how=adl adl-ns=lib@11:11 adl-cls=lib::A@12:8
+17:3-17:6  expr  'get' -> lib::get<0>@13:23 found=lib::get@13:23 spec=use_tid<lib::A>@15:25 how=adl adl-ns=lib@11:11 adl-cls=lib::A@12:8 adl-bring=lib@11:11<-lib::A@12:8 routes=adl-ns(lib@11:11->lib::get@13:23)
 17:10-17:11  expr  't' -> t@15:35 in=use_tid@15:25
-19:14-19:21  expr  'use_tid' -> use_tid<lib::A>@15:25 found=use_tid@15:25 in=run@19:6 adl-ns=lib@11:11 adl-cls=lib::A@12:8
+19:14-19:21  expr  'use_tid' -> use_tid<lib::A>@15:25 found=use_tid@15:25 in=run@19:6 adl-ns=lib@11:11 adl-cls=lib::A@12:8 adl-bring=lib@11:11<-lib::A@12:8 routes=ord(::->use_tid@15:25)
 19:22-19:25  nns  'lib' -> lib@11:11 in=run@19:6
 19:27-19:28  type  'A' -> lib::A@12:8 q=19:22 in=run@19:6

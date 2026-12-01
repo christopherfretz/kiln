@@ -2601,7 +2601,42 @@ and returns the scope it names:
 - **Dependent initializers.** A type-dependent argument gives the DTS
   deduced as `QualType::DEPENDENT`. The Substituter maps it back to the
   undeduced placeholder, so deduction is redone for the instantiation.
-  A non-dependent use in a template is deduced at definition.
+  A non-dependent use in a template is deduced at definition. A
+  new-expression deduces its allocated type the same way on its
+  dependent path too (`new_ctad_elem`, WP-3880): `new C(t)` / `new C{t}`
+  with a type-dependent `t` allocates the dependent DTS, so its type
+  `C *` is dependent and the expression type-dependent ([temp.dep.expr]/3,
+  clang `DeduceTemplateSpecializationFromInitializer`). An enclosing
+  `auto *p = new C(t)` then keeps `auto *` in the pattern, and a call
+  `pick(new C(t))` is resolved at instantiation (before WP-3880 the
+  undeduced `C *` was non-dependent: the declared `auto *` was deduced
+  as `C *` and rejected at instantiation, and the call was bound at
+  definition, a silent wrong overload). A new-expression that is
+  dependent only through its placement arguments deduces its
+  initializer's type at definition. A placeholder naming a template
+  template parameter is a dependent type ([temp.dep.type]/7) whatever
+  its initializer: `TT(i)`, `TT{i}`, `new TT(i)` and `TT x(i)` take the
+  dependent DTS (`dependent_ttp_placeholder`, WP-3880), never the
+  undeduced one, so each expression is type-dependent and the variable's
+  type dependent in the pattern (including uninitialized `TT x;`, WP-3912).
+  A variable template whose declared type is a class-template placeholder
+  instantiates its initializer eagerly in `get_var_spec` when named, as
+  `auto` variable templates do (`is_ctad_placeholder`, WP-3912). In a
+  range-based `for` over a dependent range, a CTAD placeholder loop
+  variable takes the dependent DTS (`dependent_ctad_placeholder`, WP-3916),
+  while a non-dependent range deduces eagerly at definition. Parenthesised
+  new-type-ids (`new (C)(t)`, `new (C){t}`, `new (TT)(1.5)`, `new (buf) (C)(t)`)
+  recognize CTAD template names in `paren_is_type_id` (`scan_new_ctad_name`,
+  WP-3917) and take the same CTAD and dependence path as unparenthesised
+  `new C(...)`, while placement arguments that are CTAD expressions
+  (`new (C(1)) int`, `new (C{1}) int`) remain placement arguments. Tests
+  `temp.dep.expr/p3-new-class-template-placeholder-*`,
+  `temp.dep.expr/p3-template-template-param-placeholder-run.cpp`,
+  `temp.dep.expr/p3-class-template-placeholder-type-dependent-ast.cpp`,
+  `dcl.type.class.deduct/var-template-placeholder-*`,
+  `stmt.ranged/ctad-dependent-range-*`,
+  `expr.new/ctad-paren-type-id-*`,
+  `kiln_parse/tests/dependent_ctad_canonical.rs`.
 
 - **Inherited-constructor guides (P2582, WP-359).** See
   spec/sema-templates.md §6.6.1; neither clang 19 nor clang 22 implements
@@ -5201,19 +5236,31 @@ instantiation unless stated.
     The storage class itself stays `None`, so the AST dump shows no
     `extern`, as in clang. `extern "C" int x; extern "C" int x = 1;`
     is a declaration followed by its definition.
-  - [dcl.link]/6-7 (`extern_c.rs`): `Sema::extern_c` maps each name
-    declared as a C-linkage function or variable (non-template,
-    non-local) to its latest declaration. An unqualified function or
-    variable declared with C language linkage that finds no
-    redeclaration by ordinary lookup links to that entity's redecl
-    group, so two `extern "C" void f();` in different namespaces are
-    one entity (lookup through both using-directives is then not
-    ambiguous). A function whose parameters differ is "conflicting
-    types for 'f'" (the note names the first declaration; a
-    variable's names the latest, as in clang). A global-scope variable
-    and a C-linkage entity of the same name in a namespace conflict
-    either way (`err_extern_c_global_conflict` and its note); a
-    global function does not.
+  - [dcl.link]/6-7 (`extern_c.rs`, WP-3921, WP-3922, WP-3923):
+    `Sema::extern_c` maps each name declared as a C-linkage function or
+    variable (non-template; namespace-scope, unqualified friend in a class
+    inside `extern "C"`, or block-scope function / `extern` variable
+    declaration inside `extern "C"`) to its latest declaration, recorded
+    after declaration attributes are attached (`act_on_declarator`,
+    `declare_friend_fn`) so `Ast::is_extern_c` sees `internal_linkage`
+    attributes as well as `static` and `const`. An unqualified function or
+    variable declared with C language linkage that finds no redeclaration
+    by ordinary lookup links to that entity's redecl group, so two
+    `extern "C" void f();` in different namespaces (including friends and
+    block-scope `extern` declarations inside `extern "C"`) are one entity
+    (lookup through both using-directives is then not ambiguous). Entities
+    with internal linkage (`static`, `__attribute__((internal_linkage))` /
+    `[[clang::internal_linkage]]`, or a non-volatile `const` variable in a
+    braced `extern "C"` block) have no C language linkage and neither
+    match nor populate `Sema::extern_c`. A function whose parameters
+    differ is "conflicting types for 'f'" (the note names the first
+    declaration; a variable's names the latest, as in clang). A
+    global-scope variable (including a block-scope `extern` variable whose
+    enclosing namespace is `TranslationUnit`, or a global `static` /
+    `const` / `internal_linkage` variable) and a C-linkage entity of the
+    same name in a namespace conflict either way
+    (`err_extern_c_global_conflict` and its note); a global function does
+    not.
   - [dcl.link]/6, a redeclaration keeps the first declaration's language
     linkage (`has_incompatible_language_linkage`, clang's
     `haveIncompatibleLanguageLinkages`): the new declaration's innermost
@@ -5255,13 +5302,17 @@ instantiation unless stated.
     external, [dcl.link]/8). A function or variable of an unnamed
     namespace first declared in an `extern "C"` context keeps external
     linkage (clang `getLVForNamespaceScopeDecl`) and its plain name.
-    `Sema::extern_c` neither records nor links a `static` declaration,
-    so two `extern "C" { static int x; }` in different namespaces are
-    distinct entities. Not implemented: the
+    `Sema::extern_c` neither records nor links an internal-linkage
+    declaration (`static`, `internal_linkage`, or a `const` variable in a
+    braced specification), so two such declarations of one name in
+    different namespaces are distinct entities. Not implemented: the
     `__attribute__((used))` static-in-`extern "C"` aliases (clang
     `EmitStaticExternCAliases`; kiln does not emit `used` statics at
     all yet). Tests: `tests/codegen/extern_c_linkage.cpp`,
-    `dcl.link/static-and-local-in-extern-c-run.cpp`.
+    `dcl.link/static-and-local-in-extern-c-run.cpp`,
+    `dcl.link/extern-c-internal-linkage-run.cpp`,
+    `dcl.link/extern-c-friend-run.cpp`,
+    `dcl.link/extern-c-block-scope-run.cpp`.
 - **Internal linkage from a `const` type** ([basic.link]/3.2, WP-466):
   a namespace-scope non-template, non-inline variable that is neither
   `extern` nor previously declared with external linkage has internal
@@ -10276,6 +10327,14 @@ clang `CheckExtVectorComponent`, `getEncodedElementAccess`):
   instantiation note (messages_members.h:107). Tests:
   `tests/conformance/class.protected/libstdcxx-protected-static-dependent-base.cpp`,
   `tests/conformance/class.protected/libstdcxx-protected-static-dependent-base-recheck.cpp`.
+  Likewise, when a class befriends only a specific specialization of a
+  function template (`friend int g<>(int);`), `is_friend` marks the
+  pattern's access grant speculative (`speculative_friend`, WP-3889) so
+  non-dependent accesses (`B::k`, `B{}.s`, private type aliases, static
+  members, and lambdas in the body) are recorded in `dependent_access`
+  and re-checked in every instantiation via `replay_dependent_access`.
+  Tests:
+  `tests/conformance/class.friend/dependent-replay-function-forms-{errors,ok}.cpp`.
 - **Current-instantiation template arguments in an out-of-line return
   type** ([temp.dep.type]/1, [temp.over.link]/5):
   `rebuild_in_current_instantiation` also rebuilds the type arguments of
@@ -14081,9 +14140,17 @@ type (`int`, `T*`, braced-init-list), because `await_transform` or
 `yield_value` can produce a class awaitable at instantiation; a late
 non-ADL `operator co_await` declared after the template is rejected via
 `two_phase_operator` rather than found by point-of-instantiation lookup
-(matching clang 19/22; the implicit `initial_suspend`/`final_suspend`
-awaits are built at instantiation without a pattern expression, also as
-clang). Instantiation rebuilds each through
+(matching clang 19/22). Likewise, `complete_coroutine_body` records the
+definition-context unqualified lookup set for `operator co_await` (outside the
+function body's block-local declarations) on the coroutine template's body
+statement via `templates.oper_lookups.set_stmt` (WP-3888; carried through PCH
+snapshots and module images without format changes). Instantiation restores
+that set on `CoroState::suspend_oper_set` in `Substituter::body` and passes it
+to `operator_coawait_with_ord` in `build_suspend`, so the implicit
+`initial_suspend`/`final_suspend` awaits also reject late non-ADL operators
+declared after the template per `[temp.dep.candidate]` (stricter than clang
+and GCC, which still accept a late global-namespace `operator co_await` for a
+type in another namespace). Instantiation rebuilds each through
 `build_coawait_with_ord`/`build_coyield_with_ord`/`build_coreturn`,
 which builds the coroutine as above in the instantiated function.
 Coroutine lambdas follow the same rules (spec/sema-lambda.md). Tests:
@@ -14091,6 +14158,7 @@ Coroutine lambdas follow the same rules (spec/sema-lambda.md). Tests:
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-two-phase.cpp`,
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-ok.cpp`,
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-lib-two-phase.cpp`,
+`tests/conformance/temp.dep.candidate/coroutine-implicit-suspend-coawait-{errors,ok,pch-ok,module-ok}.cpp`,
 `tests/conformance/written_refs/operators-coawait-udir.cpp`.
 
 ### 7.14 Uninitialized locals (`uninit.rs`, WP-862)

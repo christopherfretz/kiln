@@ -18,17 +18,17 @@
 15:26-15:27  type  'P' -> lib::P@8:8 q=15:21 in=ne@15:16
 15:34-15:37  nns  'lib' -> lib@7:11 in=ne@15:16
 15:39-15:40  type  'P' -> lib::P@8:8 q=15:34 in=ne@15:16
-15:31-15:33  operator  '!=' -> lib::operator!=@13:16 in=ne@15:16 how=adl adl-ns=lib@7:11 adl-cls=lib::P@8:8 search=operator!=:member+unqualified+adl(lib::operator!=@13:16)
+15:31-15:33  operator  '!=' -> lib::operator!=@13:16 in=ne@15:16 how=adl adl-ns=lib@7:11 adl-cls=lib::P@8:8 adl-bring=lib@7:11<-lib::P@8:8 routes=adl-ns(lib@7:11->lib::operator!=@13:16) search=operator!=:member+unqualified+adl(lib::operator!=@13:16)
 16:15-16:17  expr  'ne' -> ne@15:16 in=static_assert@16:1
 17:21-17:24  nns  'lib' -> lib@7:11 in=eq@17:16
 17:26-17:27  type  'P' -> lib::P@8:8 q=17:21 in=eq@17:16
 17:34-17:37  nns  'lib' -> lib@7:11 in=eq@17:16
 17:39-17:40  type  'P' -> lib::P@8:8 q=17:34 in=eq@17:16
-17:31-17:33  operator  '==' -> lib::operator==@12:16 in=eq@17:16 how=adl adl-ns=lib@7:11 adl-cls=lib::P@8:8 search=operator==:member+unqualified+adl(lib::operator==@12:16)
+17:31-17:33  operator  '==' -> lib::operator==@12:16 in=eq@17:16 how=adl adl-ns=lib@7:11 adl-cls=lib::P@8:8 adl-bring=lib@7:11<-lib::P@8:8 routes=adl-ns(lib@7:11->lib::operator==@12:16) search=operator==:member+unqualified+adl(lib::operator==@12:16)
 18:16-18:18  expr  'eq' -> eq@17:16 in=static_assert@18:1
 19:21-19:24  nns  'lib' -> lib@7:11 in=lt@19:16
 19:26-19:27  type  'P' -> lib::P@8:8 q=19:21 in=lt@19:16
 19:33-19:36  nns  'lib' -> lib@7:11 in=lt@19:16
 19:38-19:39  type  'P' -> lib::P@8:8 q=19:33 in=lt@19:16
-19:31-19:32  operator  '<' -> lib::P::operator<@10:18 in=lt@19:16 how=member adl-ns=lib@7:11 adl-cls=lib::P@8:8 search=operator<:member+unqualified+adl()
+19:31-19:32  operator  '<' -> lib::P::operator<@10:18 in=lt@19:16 how=member adl-ns=lib@7:11 adl-cls=lib::P@8:8 adl-bring=lib@7:11<-lib::P@8:8 routes=none search=operator<:member+unqualified+adl()
 20:15-20:17  expr  'lt' -> lt@19:16 in=static_assert@20:1

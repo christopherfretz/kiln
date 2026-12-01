@@ -2,11 +2,11 @@
 15:20-15:21  type  'T' -> T@15:17 in=val@15:22
 19:33-19:34  type  'T' -> T@19:17 in=trait@19:27
 19:50-19:54  expr  'pick' -> (dependent) in=trait@19:27 def=0+adl
-19:50-19:54  expr  'pick' -> n::pick@13:5 key=partial:trait@19:27<n::S, void> how=adl adl-ns=n@11:11 adl-cls=n::S@12:8
+19:50-19:54  expr  'pick' -> n::pick@13:5 key=partial:trait@19:27<n::S, void> how=adl adl-ns=n@11:11 adl-cls=n::S@12:8 adl-bring=n@11:11<-n::S@12:8 routes=adl-ns(n@11:11->n::pick@13:5)
 19:59-19:60  type  'T' -> T@19:17 in=trait@19:27
 19:55-19:58  expr  'val' -> (dependent) in=trait@19:27 def=1+adl
 19:55-19:58  expr  'val' def=val@15:22
-19:55-19:58  expr  'val' -> val<n::S>@15:22 found=val@15:22 key=partial:trait@19:27<n::S, void> adl-ns=
+19:55-19:58  expr  'val' -> val<n::S>@15:22 found=val@15:22 key=partial:trait@19:27<n::S, void> adl-ns= routes=ord(::->val@15:22)
 19:27-19:32  spec-target  'trait' -> trait@16:41 in=trait@19:27
 22:45-22:46  type  'T' -> T@22:17 in=holder@22:62
 22:39-22:44  nns  'trait' -> trait@16:41 in=holder@22:62
