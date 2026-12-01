@@ -1237,3 +1237,130 @@ fn linkage_static_member_closures_and_explicit_var_specs() {
     assert_eq!(ast.linkage(var_spec("vt8c")), Linkage::Internal, "vt8c<AnonX>");
     assert_eq!(ast.linkage(var_spec("vt8d")), Linkage::Internal, "vt8d<int> (implicit inst)");
 }
+
+/// WP-3924 (`Ast::enclosing_namespace`): climbs classes, functions,
+/// `LinkageSpec`, and `Export` to the innermost enclosing namespace (with
+/// `primary_context` applied so reopened namespaces return their first
+/// declaration; `TranslationUnit` counts as the global namespace). Inline
+/// namespaces are not skipped (an inline namespace returns itself).
+///
+/// For friends, `enclosing_namespace` follows semantic contexts
+/// (`DeclNode::ctx`): the `DeclKind::Friend` node lives in the befriending
+/// class and returns the class's enclosing namespace, whereas the befriended
+/// declaration returns its own semantic enclosing namespace (the befriending
+/// class's namespace for an unqualified hidden friend; the nominated namespace
+/// for a qualified cross-namespace friend).
+#[test]
+fn enclosing_namespace_queries() {
+    let u = parse(
+        "int tu_var;\n\
+         void tu_fn() { struct TuLocal { int x; }; }\n\
+         extern \"C\" { int tu_ext_c; }\n\
+         namespace N {\n\
+           void f() {\n\
+             int local_v = 0;\n\
+             struct Local { int lx; void lm() {} };\n\
+             (void)local_v;\n\
+           }\n\
+           struct Outer { struct Inner { int ix; void im(); }; };\n\
+           extern \"C\" { int ext_c_in_n; }\n\
+           inline namespace I { int in_i; }\n\
+           struct Befriender { friend void hidden_friend(); };\n\
+         }\n\
+         namespace N {\n\
+           int in_reopened_n;\n\
+           inline namespace I { int in_reopened_i; }\n\
+         }\n\
+         extern \"C\" { namespace M { void qf(); } }\n\
+         namespace P { struct Q { friend void M::qf(); }; }\n",
+    );
+    let ast = &u.ast;
+    let ns_n = u.all("N", |k| k == DeclKind::Namespace);
+    assert_eq!(ns_n.len(), 2);
+    let n_first = ns_n[0];
+    let n_second = ns_n[1];
+    let ns_i = u.all("I", |k| k == DeclKind::Namespace);
+    assert_eq!(ns_i.len(), 2);
+    let i_first = ns_i[0];
+    let i_second = ns_i[1];
+    let m_ns = u.one(DeclKind::Namespace, "M");
+    let p_ns = u.one(DeclKind::Namespace, "P");
+
+    // TranslationUnit and TU-scope declarations (including local class and extern "C").
+    assert_eq!(ast.enclosing_namespace(ast.tu), ast.tu);
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::Var, "tu_var")), ast.tu);
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::CXXRecord, "TuLocal")), ast.tu);
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::Var, "tu_ext_c")), ast.tu);
+
+    // Local class (and its members and local var) in a function inside a namespace.
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::Var, "local_v")), n_first);
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::CXXRecord, "Local")), n_first);
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::Field, "lx")), n_first);
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::CXXMethod, "lm")), n_first);
+
+    // Nested-class members and reopened namespace canonicalization (`primary_context`).
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::Field, "ix")), n_first);
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::CXXMethod, "im")), n_first);
+    assert_eq!(ast.enclosing_namespace(n_first), n_first);
+    assert_eq!(ast.enclosing_namespace(n_second), n_first);
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::Var, "in_reopened_n")), n_first);
+
+    // `extern "C" {}` in a namespace and namespace inside `extern "C" {}`.
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::Var, "ext_c_in_n")), n_first);
+    assert_eq!(ast.enclosing_namespace(m_ns), m_ns);
+
+    // Inline namespace returns itself (canonicalized across reopenings), and members inside it
+    // return the inline namespace rather than skipping to `N`.
+    assert_eq!(ast.enclosing_namespace(i_first), i_first);
+    assert_eq!(ast.enclosing_namespace(i_second), i_first);
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::Var, "in_i")), i_first);
+    assert_eq!(ast.enclosing_namespace(u.one(DeclKind::Var, "in_reopened_i")), i_first);
+
+    // Friends:
+    // 1. Unqualified hidden friend in `N::Befriender`: both the `Friend` node (in `Befriender`)
+    //    and the `Function` declaration (semantic context `N`) return `N`.
+    let hf = u.one(DeclKind::Function, "hidden_friend");
+    assert_eq!(ast.enclosing_namespace(hf), n_first);
+    let hf_friend = ast
+        .decls
+        .ids()
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::Friend
+                && ast.decls.friend_target(d) == kiln_ast::decl::FriendTarget::Decl(hf)
+        })
+        .expect("Friend node for hidden_friend");
+    assert_eq!(ast.enclosing_namespace(hf_friend), n_first);
+
+    // 2. Qualified cross-namespace friend `friend void M::qf();` in `P::Q`:
+    //    the `Friend` node lives in `P::Q` so its enclosing namespace is `P`,
+    //    while the friend-redeclared `Function` semantically belongs to `M`.
+    let qfs = u.all("qf", |k| k == DeclKind::Function);
+    assert_eq!(qfs.len(), 2);
+    let qf_friend_fn = qfs[1];
+    assert_eq!(ast.enclosing_namespace(qf_friend_fn), m_ns);
+    let qf_friend_node = ast
+        .decls
+        .ids()
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::Friend
+                && ast.decls.friend_target(d) == kiln_ast::decl::FriendTarget::Decl(qf_friend_fn)
+        })
+        .expect("Friend node for M::qf");
+    assert_eq!(ast.enclosing_namespace(qf_friend_node), p_ns);
+
+    // `export` in a module (at TU scope, inside a namespace, and `export namespace`).
+    let mu = parse(
+        "export module m;\n\
+         export int exported_tu;\n\
+         export { int exported_block_tu; }\n\
+         namespace N { export { int exported_in_n; } }\n\
+         export namespace E { int in_exported_ns; }\n",
+    );
+    let mast = &mu.ast;
+    let mn = mu.one(DeclKind::Namespace, "N");
+    let me = mu.one(DeclKind::Namespace, "E");
+    assert_eq!(mast.enclosing_namespace(mu.one(DeclKind::Var, "exported_tu")), mast.tu);
+    assert_eq!(mast.enclosing_namespace(mu.one(DeclKind::Var, "exported_block_tu")), mast.tu);
+    assert_eq!(mast.enclosing_namespace(mu.one(DeclKind::Var, "exported_in_n")), mn);
+    assert_eq!(mast.enclosing_namespace(mu.one(DeclKind::Var, "in_exported_ns")), me);
+}
