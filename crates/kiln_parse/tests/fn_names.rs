@@ -427,3 +427,35 @@ void loc() { auto k = [] {}; H<decltype(k)>::run(); ty(e0); }
         assert_eq!(seen, 3, "{:?}", views.iter().map(bytes).collect::<Vec<_>>());
     });
 }
+
+/// WP-3883: floating-point NTTP specializations that collide under clang's
+/// 6-digit `%e` printer keep clang form in `fn-name '...'` bytes, while dump
+/// labels and sort keys use exact floats so order never depends on
+/// instantiation order.
+#[test]
+fn float_nttp_labels_and_sort_order_are_exact() {
+    let a = "\
+template <auto V> const char *ei() { return __PRETTY_FUNCTION__; }
+template const char *ei<1.0>();
+template const char *ei<1.0000000000000002>();
+template const char *ei<1.0f>();
+";
+    let b = "\
+template <auto V> const char *ei() { return __PRETTY_FUNCTION__; }
+template const char *ei<1.0f>();
+template const char *ei<1.0000000000000002>();
+template const char *ei<1.0>();
+";
+    let da = parse_with(a, true, |ast, sm| ast.fn_names.dump(ast, sm, None));
+    let db = parse_with(b, true, |ast, sm| ast.fn_names.dump(ast, sm, None));
+    assert_eq!(da, db, "dump order must not depend on instantiation order");
+    let headers: Vec<&str> = da.lines().filter(|l| l.starts_with("fn-name ")).collect();
+    assert_eq!(
+        headers,
+        [
+            "fn-name 'const char *ei() [V = 1.000000e+00]' of ei<1.0000000000000002e0>@t.cpp:1:31",
+            "fn-name 'const char *ei() [V = 1.000000e+00]' of ei<1e0>@t.cpp:1:31",
+            "fn-name 'const char *ei() [V = 1.000000e+00]' of ei<1e0f>@t.cpp:1:31",
+        ]
+    );
+}

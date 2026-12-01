@@ -491,6 +491,49 @@ fn import_directive() {
     );
 }
 
+/// WP-3863: `#import` skips a file already entered by `#include` (and marks it
+/// imported so a later `#include` also skips it); `__has_include` does not
+/// count as entering.
+#[test]
+fn import_after_include_matches_clang() {
+    let r = MemoryResolver::new()
+        .with_header("b.h", "in_b\n")
+        .with_header("g.h", "#ifndef G_H\n#define G_H\nin_g\n#endif\n");
+    // #include then #import then #include: enters b.h only once.
+    common::expect(
+        &common::run_with(
+            "#include \"b.h\"\n#import \"b.h\"\n#include \"b.h\"\n",
+            r.clone(),
+            PrintOptions::default(),
+            |_| {},
+        ),
+        "in_b\n\n",
+        &[],
+    );
+    // Guarded #include, #undef guard, then #import: still skipped.
+    common::expect(
+        &common::run_with(
+            "#include \"g.h\"\n#undef G_H\n#import \"g.h\"\n#include \"g.h\"\n",
+            r.clone(),
+            PrintOptions::default(),
+            |_| {},
+        ),
+        "in_g\n\n",
+        &[],
+    );
+    // __has_include does not count as entering: #import still enters b.h.
+    common::expect(
+        &common::run_with(
+            "#if __has_include(\"b.h\")\n#endif\n#import \"b.h\"\n#include \"b.h\"\n",
+            r,
+            PrintOptions::default(),
+            |_| {},
+        ),
+        "in_b\n\n",
+        &[],
+    );
+}
+
 /// [cpp.include]/1
 #[test]
 fn system_header() {

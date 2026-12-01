@@ -6705,10 +6705,12 @@ impl Compiler<'_> {
                     let sub = if acc == Access::Addr { Access::Addr } else { acc };
                     if pe == a {
                         let p = self.lv_mem(inner, sub);
+                        let p = self.tag_array_base(inner, p, acc);
                         (p, self.index_rv(ie, false))
                     } else {
                         let i = self.index_rv(ie, false);
-                        (self.lv_mem(inner, sub), i)
+                        let p = self.lv_mem(inner, sub);
+                        (self.tag_array_base(inner, p, acc), i)
                     }
                 } else if pe == a {
                     let p = self.rv(pe);
@@ -7126,6 +7128,20 @@ impl Compiler<'_> {
             Some(w) => Place::Bits { p: q, bit: fi.bit, width: w },
             None => Place::Mem(q),
         }
+    }
+
+    /// The decayed array member `inner` (at `p`) a subscript of access
+    /// `acc` steps within: tagged with the union members its chain
+    /// designates (`compile/udesig.rs`), so the step stays in that member
+    /// and not a sibling array over the same bytes (`u.b[0][1] = 7` of
+    /// `union { int a[1]; int b[1][2]; }`, WP-3869). An `Addr` access
+    /// tagged it already, as its member access did.
+    fn tag_array_base(&mut self, inner: ExprId, p: u32, acc: Access) -> u32 {
+        let m = skip_parens(self.ast(), inner);
+        if acc == Access::Addr || self.node(m).kind() != ExprKind::MemberExpr {
+            return p;
+        }
+        self.tag_union_chain(m, p)
     }
 
     /// `a = b` (scalar or trivially copyable aggregate); returns the place.

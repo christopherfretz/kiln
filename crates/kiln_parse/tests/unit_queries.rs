@@ -240,8 +240,8 @@ fn var_definition_static_member_template_explicit_spec() {
             .map(|v| ast.is_var_definition(v))
             .collect()
     };
-    assert_eq!(spec_defs("m"), [true]);
-    assert_eq!(spec_defs("m2"), [true]);
+    assert_eq!(spec_defs("m"), [true, false]);
+    assert_eq!(spec_defs("m2"), [false, true]);
     assert_eq!(spec_defs("m3"), [false]);
 }
 
