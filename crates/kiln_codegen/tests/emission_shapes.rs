@@ -100,8 +100,11 @@ fn entity(ast: &Ast, sym: &str) -> DeclId {
                 .into_iter()
                 .map(|v| mangle::mangle_structor(ast, &mut anon, d, v))
                 .collect(),
-            k if k.is_function() && ast.fn_emission(d, EmissionOpts::default())
-                != Emission::NoSymbol(NoSymbol::Dependent) =>
+            k if k.is_function()
+                && !matches!(
+                    ast.fn_emission(d, EmissionOpts::default()),
+                    Emission::NoSymbol(NoSymbol::Dependent | NoSymbol::Incomplete)
+                ) =>
             {
                 vec![mangle::mangle_decl(ast, &mut anon, d)]
             }
@@ -127,11 +130,8 @@ fn entity(ast: &Ast, sym: &str) -> DeclId {
 fn check(u: &Unit, sym: &str, want: Emission, letter: char) {
     let ast = &u.tu.ast;
     let d = entity(ast, sym);
-    let got = if sym.starts_with("_ZTV") {
-        ast.vtable_emission(d, u.o)
-    } else {
-        ast.fn_emission(d, u.o)
-    };
+    let got =
+        if sym.starts_with("_ZTV") { ast.vtable_emission(d, u.o) } else { ast.fn_emission(d, u.o) };
     assert_eq!(got, want, "{sym}");
     assert_eq!(nm(&u.module, sym), letter, "{sym} in the module");
 }
@@ -278,9 +278,45 @@ fn w5_implicit_then_extern() {
     check(&b, "_ZN2TMIiE1hEv", EID, 'U');
 }
 
-/// An unused member of an implicit instantiation answers OnUse when its
-/// pattern is defined here and Elsewhere(NoDefinition) when not, never
-/// Unknown; deleted and immediate functions have no symbol.
+/// [expr.prim.lambda.closure]/8-11: the conversion to function pointer
+/// and the static invoker have no body in the AST, code generation
+/// synthesizes them, inline as the call operator. clang 19:
+/// `W _ZZ1fvENKUliE_cvPFiiEEv`, `W _ZZ1fvENUliE_8__invokeEi`, and the
+/// same for the closure in `g<int>`. The pack expansion in `h` probes
+/// its pattern once: the closure that probe began and threw away has no
+/// symbol, the one per element has (`W _ZZ1hIJilEEivENKUlvE_clEv`,
+/// `W _ZZ1hIJilEEivENKUlvE0_clEv`).
+#[test]
+fn closure_thunks_and_probe_closures() {
+    let u = lower(
+        "inline int f() { int (*p)(int) = [](int x) { return x + 1; }; return p(1); }
+         template <class T> int g() { T (*p)() = [] { return T(2); }; return p(); }
+         template <class... A> int h() { return (0 + ... + [] { return (int)sizeof(A); }()); }
+         int use() { return f() + g<int>() + h<int, long>(); }",
+        None,
+    );
+    let inline = Emission::OnUse(OnUse::Inline);
+    check(&u, "_ZZ1fvENKUliE_clEi", inline, 'W');
+    check(&u, "_ZZ1fvENKUliE_cvPFiiEEv", inline, 'W');
+    check(&u, "_ZZ1fvENUliE_8__invokeEi", inline, 'W');
+    // A closure member in an instantiation is inline, not itself an
+    // instantiation (no template link of its own).
+    check(&u, "_ZZ1gIiEivENKUlvE_cvPFivEEv", inline, 'W');
+    check(&u, "_ZZ1gIiEivENUlvE_8__invokeEv", inline, 'W');
+    check(&u, "_ZZ1hIJilEEivENKUlvE_clEv", inline, 'W');
+    check(&u, "_ZZ1hIJilEEivENKUlvE0_clEv", inline, 'W');
+    let ast = &u.tu.ast;
+    let abandoned = ast
+        .decls
+        .ids()
+        .filter(|&d| ast.fn_emission(d, u.o) == Emission::NoSymbol(NoSymbol::Incomplete))
+        .count();
+    assert!(abandoned > 0, "the probe's closure members");
+}
+
+/// An unused member of an implicit instantiation answers `OnUse` when
+/// its pattern is defined here and `Elsewhere(NoDefinition)` when not,
+/// never `Unknown`; deleted and immediate functions have no symbol.
 #[test]
 fn unused_instantiation_members_and_no_symbol() {
     let u = lower(

@@ -202,6 +202,16 @@ impl<'a> Emit<'a> {
         {
             return Emission::NoSymbol(NoSymbol::Dependent);
         }
+        // A member of a closure type whose lambda never got its body: one
+        // a pack expansion's probe began and threw away
+        // (spec/sema-templates.md §5.7.3). Nothing names it.
+        if ast.decls.get(first).ctx().is_some_and(|c| {
+            ast.decls.record(c).and_then(|r| r.lambda).is_some_and(|l| {
+                ast.definition(c).is_none() || ast.exprs.lambdas.get(l).body.is_none()
+            })
+        }) {
+            return Emission::NoSymbol(NoSymbol::Incomplete);
+        }
         if ast.decls.builtin_id(first).is_some() && mangle::decl_name(ast, first).starts_with("__")
         {
             return Emission::NoSymbol(NoSymbol::Builtin);
@@ -223,16 +233,27 @@ impl<'a> Emit<'a> {
         ]
         .into_iter()
         .any(|k| self.has_fn_attr(first, k))
+            || ast.is_multiversion(first)
         {
             return Emission::Unknown(Unknown::Attribute);
         }
         if self.unit_unrecorded(first) {
             return Emission::Unknown(Unknown::Module);
         }
-        if self.fn_internal(first) {
+        let def = self.fn_body(first);
+        // Internal, and defined here (or emitted with no body of its own);
+        // one used but never defined is left undefined (rule 8).
+        if self.fn_internal(first)
+            && (def.is_some()
+                || ast.closure_thunk(first).is_some()
+                || ast.redecls_of(first).any(|r| {
+                    ast.decls.function(r).is_some_and(|x| x.spec.defaulted() != Defaulted::No)
+                })
+                || self.is_instantiation(first)
+                    && ast.instantiated_from(first).is_some_and(|p| self.pattern_defined(p)))
+        {
             return Emission::OnUse(OnUse::Internal);
         }
-        let def = self.fn_body(first);
         if self.explicit_def_imported(first) == Some(true)
             || def.is_some_and(|d| self.owned_by_imported_unit(d) && !self.discardable_fn(d))
         {
@@ -250,6 +271,11 @@ impl<'a> Emit<'a> {
             return Emission::Elsewhere(why);
         }
         let Some(def) = def else {
+            // The conversion to function pointer and the static invoker of
+            // a closure type: code generation synthesizes their bodies.
+            if ast.closure_thunk(first).is_some() {
+                return self.definition(first);
+            }
             if self.is_instantiation(first) {
                 return match ast.instantiated_from(first) {
                     None => Emission::Unknown(Unknown::NoTemplateLink),

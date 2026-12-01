@@ -7295,8 +7295,8 @@ Names there are not odr-used.
   at the use. Skipped: deduction guides, invalid declarations, `weakref`
   and `alias` entities, variables with an initializer on any
   redeclaration (an in-class static member initializer), builtins,
-  pure virtual functions (kiln does not tell a virtual call from a
-  qualified one), and anything in namespace `std` or nested in it (the
+  pure virtual functions (only a qualified call, or a destructor call,
+  marks one used: spec/landed/abi/WP-3867.md "USED"), and anything in namespace `std` or nested in it (the
   evaluator supplies the `std::meta` metafunctions and a `constexpr`
   `std::uncaught_exceptions` without a definition).
 - The classification, in order:

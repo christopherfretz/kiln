@@ -2862,7 +2862,7 @@ impl Sema<'_, '_> {
             // is only referenced (spec/abi.md "Emission query", the USED
             // contract).
             let virtual_pure = n.kind() == ExprKind::MemberExpr
-                && !self.ast.exprs.decl_ref_extra(x).is_some_and(|e| e.qualifier.is_some())
+                && self.ast.exprs.decl_ref_extra(x).is_none_or(|e| e.qualifier.is_none())
                 && self
                     .ast
                     .redecls_of(m)

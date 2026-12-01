@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use kiln_abi::emission::{Emission, EmissionOpts, EmissionQuery, Emit, NoSymbol};
+use kiln_abi::emission::{Emission, EmissionOpts, EmissionQuery, Emit, NoSymbol, Unknown};
 use kiln_abi::mangle::{self, AnonIds, Structor};
 use kiln_abi::{Arch, Target};
 use kiln_ast::decl::DeclKind;
@@ -35,6 +35,7 @@ use kiln_codegen::{CodegenOptions, emit_with_debug};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
 use kiln_llvm::{Linkage, Module};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
+use kiln_sema::stack_guard::{DEFAULT_STACK_SIZE, StackGuard};
 use kiln_source::SourceManager;
 use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Interner;
@@ -64,6 +65,13 @@ fn args_of(src: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Files with a function the mangler cannot name yet (it recurses
+/// without bound): codegen never names it there, but this test names
+/// every function. tests/conformance/expr.prim.lambda.capture/
+/// init-capture-requires-clause-odr-used.cpp is the xfail repro.
+const UNMANGLEABLE: [&str; 2] =
+    ["init-capture-in-requires-clause", "init-capture-pack-requires-clause"];
+
 fn inputs() -> Vec<(PathBuf, String)> {
     let root = repo_root().join("tests");
     let mut files = Vec::new();
@@ -75,6 +83,9 @@ fn inputs() -> Vec<(PathBuf, String)> {
         if filter.as_deref().is_some_and(|f| !p.to_string_lossy().contains(f)) {
             continue;
         }
+        if UNMANGLEABLE.iter().any(|u| p.to_string_lossy().contains(u)) {
+            continue;
+        }
         let Ok(src) = std::fs::read_to_string(&p) else { continue };
         if src.contains("#include")
             || src.contains("import ")
@@ -82,6 +93,9 @@ fn inputs() -> Vec<(PathBuf, String)> {
             || src.contains("//@ expect: compile-fail")
             || src.contains("//@ expect: ice")
             || src.contains("//@ expect: pp")
+            // A known kiln failure (an xfail repro).
+            || src.contains("//@ xfail(kiln):")
+            || src.contains("//@ xfail:")
         {
             continue;
         }
@@ -144,8 +158,9 @@ fn mentions(text: &str) -> FxHashMap<&str, usize> {
     out
 }
 
-/// The symbol table of `m`.
-fn symbols(m: &Module) -> FxHashMap<String, Sym> {
+/// The symbol table of `m`, each with whether it is a data global (a
+/// variable or a vtable) rather than a function or an alias.
+fn symbols(m: &Module) -> FxHashMap<String, (Sym, bool)> {
     let text = m.to_text();
     let refs = mentions(&text);
     let mut out = FxHashMap::default();
@@ -161,15 +176,18 @@ fn symbols(m: &Module) -> FxHashMap<String, Sym> {
         }
     };
     for (_, f) in m.functions() {
-        out.insert(f.name().to_owned(), state(f.name(), f.is_declaration(), f.linkage));
+        out.insert(f.name().to_owned(), (state(f.name(), f.is_declaration(), f.linkage), false));
     }
     for g in m.global_ids() {
         let g = m.global(g);
-        out.insert(g.name().to_owned(), state(g.name(), g.initializer().is_none(), g.linkage));
+        out.insert(
+            g.name().to_owned(),
+            (state(g.name(), g.initializer().is_none(), g.linkage), true),
+        );
     }
     for a in m.alias_ids() {
         let a = m.alias(a);
-        out.insert(a.name().to_owned(), state(a.name(), false, a.linkage));
+        out.insert(a.name().to_owned(), (state(a.name(), false, a.linkage), false));
     }
     out
 }
@@ -205,16 +223,22 @@ fn compare(ast: &Ast, m: &Module, tally: &mut Tally, verbose: bool) -> Vec<Strin
     let o = EmissionOpts::default();
     let em = Emit::new(ast, o);
     let mut bad = Vec::new();
+    let mut checked = Vec::new();
     for d in ast.decls.ids() {
         if ast.first(d) != d {
             continue;
         }
         let kind = ast.decls.get(d).kind();
-        let (answer, names) = if kind.is_function() && ast.decls.function(d).is_some() {
+        if kind.is_function() && ast.decls.function(d).is_some() {
             let a = ast.fn_emission(d, o);
             if matches!(a, Emission::Unknown(_)) {
                 tally.unknown += 1;
-                if em.is_implicit_instantiation(d) {
+                // Being an instantiation is never the reason: an invalid
+                // one (a failed deduction's) or one with a multiversioning
+                // attribute answers for that.
+                if em.is_implicit_instantiation(d)
+                    && matches!(a, Emission::Unknown(Unknown::NoTemplateLink))
+                {
                     bad.push(format!(
                         "{}: {a:?} for a member of an implicit instantiation",
                         mangle::decl_name(ast, d)
@@ -222,10 +246,10 @@ fn compare(ast: &Ast, m: &Module, tally: &mut Tally, verbose: bool) -> Vec<Strin
                 }
                 continue;
             }
-            if matches!(a, Emission::NoSymbol(NoSymbol::Dependent)) {
+            if matches!(a, Emission::NoSymbol(NoSymbol::Dependent | NoSymbol::Incomplete)) {
                 continue;
             }
-            (a, fn_symbols(ast, &mut anon, d))
+            checked.push((a, false, fn_symbols(ast, &mut anon, d)));
         } else if matches!(kind, DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization) {
             let a = ast.vtable_emission(d, o);
             if matches!(a, Emission::NoSymbol(_) | Emission::Unknown(_)) {
@@ -233,23 +257,42 @@ fn compare(ast: &Ast, m: &Module, tally: &mut Tally, verbose: bool) -> Vec<Strin
                 continue;
             }
             tally.vtables += 1;
-            (a, vec![mangle::mangle_class_special(ast, &mut anon, "_ZTV", d)])
-        } else {
-            continue;
-        };
-        let states: Vec<Option<Sym>> = names.iter().map(|n| syms.get(n.as_str()).copied()).collect();
+            checked.push((a, true, vec![mangle::mangle_class_special(ast, &mut anon, "_ZTV", d)]));
+        }
+    }
+    // A symbol two entities share (an asm label spelling another
+    // entity's name, a block-scope redeclaration not chained to its
+    // namespace-scope declaration): the definition is the other's.
+    let mut owners: FxHashMap<&str, usize> = FxHashMap::default();
+    for (_, _, names) in &checked {
+        for n in names {
+            *owners.entry(n.as_str()).or_default() += 1;
+        }
+    }
+    for (answer, vtable, names) in &checked {
+        let found: Vec<Option<(Sym, bool)>> =
+            names.iter().map(|n| syms.get(n.as_str()).copied()).collect();
+        // A function's name on a variable (an `extern "C"` variable
+        // spelled as a mangled name) is the variable's symbol.
+        let foreign = found.iter().any(|f| f.is_some_and(|(_, data)| data != *vtable));
+        let states: Vec<Option<Sym>> = found.iter().map(|f| f.map(|(s, _)| s)).collect();
         if verbose {
             eprintln!("  {names:?}: {answer:?} {states:?}");
         }
+        let shared =
+            foreign || names.iter().any(|n| owners.get(n.as_str()).copied().unwrap_or(0) > 1);
         let defined = states.contains(&Some(Sym::Defined));
         let undefined = states.contains(&Some(Sym::Undefined));
         tally.checked += 1;
         tally.defined += usize::from(defined);
         tally.undefined += usize::from(undefined);
         let elsewhere = matches!(answer, Emission::Elsewhere(_));
-        let why = if undefined && !elsewhere {
+        // A builtin lowered to a library call (`__atomic_load`) names the
+        // runtime's function, which shares the builtin's name.
+        let builtin = matches!(answer, Emission::NoSymbol(NoSymbol::Builtin));
+        let why = if undefined && !elsewhere && !builtin {
             Some("referenced but not defined")
-        } else if defined && (elsewhere || matches!(answer, Emission::NoSymbol(_))) {
+        } else if defined && !shared && (elsewhere || matches!(answer, Emission::NoSymbol(_))) {
             Some("defined")
         } else if matches!(answer, Emission::Always(_)) && !defined {
             Some("not defined")
@@ -316,10 +359,12 @@ fn emission_query_matches_emitted_symbols_on_corpus() {
     std::thread::scope(|s| {
         for _ in 0..threads {
             std::thread::Builder::new()
-                // Deep templates and long expressions recurse (the driver's
-                // compile thread has 1 GiB).
-                .stack_size(256 << 20)
+                // Deep templates and long expressions recurse: the driver's
+                // compile thread (1 GiB of address space, with the guard
+                // that turns exhaustion into a diagnostic).
+                .stack_size(DEFAULT_STACK_SIZE)
                 .spawn_scoped(s, || {
+                    StackGuard::install(DEFAULT_STACK_SIZE);
                     let mut tally = Tally::default();
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
@@ -331,7 +376,11 @@ fn emission_query_matches_emitted_symbols_on_corpus() {
                             if verbose {
                                 eprintln!("{} -O{opt}:", path.display());
                             }
-                            match check(src, *opt, &mut tally, verbose) {
+                            let r = check(src, *opt, &mut tally, verbose);
+                            if verbose {
+                                eprintln!("done {} -O{opt}", path.display());
+                            }
+                            match r {
                                 Ok(bad) => {
                                     modules.fetch_add(1, Ordering::Relaxed);
                                     let mut f = failures.lock().expect("lock");
