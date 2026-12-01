@@ -18,7 +18,11 @@ use kiln_source::symbol::Interner;
 
 /// Parses `src` with the declaration-extent table on; `None` when the
 /// unit has errors. Runs `check` on the result.
-fn with_tu<R>(name: &str, src: &str, check: impl FnOnce(&ParsedTu, &SourceManager) -> R) -> Option<R> {
+fn with_tu<R>(
+    name: &str,
+    src: &str,
+    check: impl FnOnce(&ParsedTu, &SourceManager) -> R,
+) -> Option<R> {
     let sm = SourceManager::new();
     let main = sm.add_virtual(name, src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
@@ -31,7 +35,12 @@ fn with_tu<R>(name: &str, src: &str, check: impl FnOnce(&ParsedTu, &SourceManage
 
 /// The written declarations of `tu` of kind `kind`, in `DeclId` order.
 fn of_kind(tu: &ParsedTu, kind: DeclKind) -> Vec<DeclId> {
-    tu.ast.decl_extents.iter().map(|(d, _)| d).filter(|&d| tu.ast.decls.get(d).kind() == kind).collect()
+    tu.ast
+        .decl_extents
+        .iter()
+        .map(|(d, _)| d)
+        .filter(|&d| tu.ast.decls.get(d).kind() == kind)
+        .collect()
 }
 
 /// The repro: a namespace alias, then a macro that writes a
@@ -170,7 +179,8 @@ fn corpus_directories_keep_the_order() {
             files.sort();
             for f in files {
                 let Ok(src) = std::fs::read_to_string(&f) else { continue };
-                let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let name =
+                    f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let Ok(r) = std::panic::catch_unwind(|| {
                     with_tu(&name, &src, |tu, sm| tu.ast.decl_order_violations(sm))
                 }) else {

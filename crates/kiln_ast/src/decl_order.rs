@@ -77,15 +77,14 @@ impl crate::Ast {
     pub fn decl_order_violations(&self, sm: &SourceManager) -> Vec<String> {
         let mut out = Vec::new();
         let lc = |l: Loc| {
-            sm.line_col(sm.spelling_loc(l))
-                .map_or_else(
-                    || "?".to_string(),
-                    |x| {
-                        let n = sm.file_name(x.file);
-                        let base = n.rsplit(['/', '\\']).next().unwrap_or(n);
-                        format!("{base}:{}:{}", x.line, x.col)
-                    },
-                )
+            sm.line_col(sm.spelling_loc(l)).map_or_else(
+                || "?".to_string(),
+                |x| {
+                    let n = sm.file_name(x.file);
+                    let base = n.rsplit(['/', '\\']).next().unwrap_or(n);
+                    format!("{base}:{}:{}", x.line, x.col)
+                },
+            )
         };
         let bodies = class_bodies(self, sm);
         let in_body = |pos: &Vec<u32>| {
@@ -99,7 +98,7 @@ impl crate::Ast {
             // A later row of a declaration written again under its
             // `DeclId` (an explicit instantiation, a repeated
             // specialization declaration, §19.1 "Keys").
-            if std::mem::replace(&mut last, Some(d)) == Some(d) {
+            if last.replace(d) == Some(d) {
                 continue;
             }
             if !self.in_ordered_class(d) {
@@ -136,8 +135,10 @@ impl crate::Ast {
             // declarator. A `static_assert` and a consteval block are made
             // from their finished condition (a consteval block's body is
             // its lambda's), so all they contain precedes them.
-            let made_at_end =
-                matches!(self.decls.get(d).kind(), DeclKind::StaticAssert | DeclKind::ConstevalBlock);
+            let made_at_end = matches!(
+                self.decls.get(d).kind(),
+                DeclKind::StaticAssert | DeclKind::ConstevalBlock
+            );
             let before_body = if made_at_end && e.full.hi.is_valid() {
                 e.full.hi
             } else if e.body.lo.is_valid() {
@@ -146,9 +147,7 @@ impl crate::Ast {
                 e.own.hi
             };
             let lo = if e.full.lo.is_valid() { e.full.lo } else { e.own.lo };
-            if lo.is_valid()
-                && tu_position(sm, lo) <= *mpos
-                && *mpos < tu_position(sm, before_body)
+            if lo.is_valid() && tu_position(sm, lo) <= *mpos && *mpos < tu_position(sm, before_body)
             {
                 continue;
             }
