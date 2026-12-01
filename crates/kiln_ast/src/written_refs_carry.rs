@@ -707,8 +707,8 @@ mod tests {
         let lt = OperSearch::new(OO::Less, SEARCH_MEMBER);
         let call =
             OperSearch { flags: SEARCH_CONVERSIONS, ..OperSearch::new(OO::Call, SEARCH_MEMBER) };
-        let c = ast.written_refs.push(op).unwrap();
-        ast.written_refs.set_search(c, call);
+        let called = ast.written_refs.push(op).unwrap();
+        ast.written_refs.set_search(called, call);
         ast.written_refs.set_search(a, ne);
         ast.written_refs.set_search(b, lt);
         let spec = SpecRef {
@@ -731,7 +731,7 @@ mod tests {
         assert_eq!(back.written_refs.search(a), Some(&ne));
         assert_eq!(back.written_refs.search(b), Some(&lt));
         assert_eq!(back.written_refs.spec_search(sid), Some(&lt));
-        assert_eq!(back.written_refs.search(c), Some(&call));
+        assert_eq!(back.written_refs.search(called), Some(&call));
         let before = back.written_refs.search_pool().len();
         back.written_refs.set_search(b, ne);
         assert_eq!(back.written_refs.search_pool().len(), before, "the index is rebuilt");
