@@ -1375,6 +1375,21 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         (nondep, with_args)
     }
 
+    /// The lookahead's classification of the name at token `i`: a name
+    /// before `::` is looked up for a scope only ([basic.lookup.qual]/1).
+    /// The lookup is the name's, not the current token's (spec/ast.md
+    /// §18.16.1).
+    fn scan_classify(&self, i: usize, name: Symbol, qual: Option<DeclId>) -> NameClass {
+        self.s.set_lookahead_key(self.tok_at(i).span.hi);
+        let class = if self.tok_at(i + 1).kind == TokKind::Punct(Punct::ColonColon) {
+            self.s.classify_nested_name(name, qual)
+        } else {
+            self.s.classify_name(name, qual)
+        };
+        self.s.set_lookahead_key(Loc::INVALID);
+        class
+    }
+
     /// [`Parser::scan_name_walk`] from token `i`, the first component
     /// after a `::` whose scope `scope` is already known.
     fn scan_name_walk_in(
@@ -1417,17 +1432,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 i += 1;
             }
             let name = self.ident_of(self.tok_at(i)).ok_or(NoName)?;
-            // A name before `::` is looked up for a scope only
-            // ([basic.lookup.qual]/1).
-            // The lookup is the name's, not the current token's
-            // (spec/ast.md §18.16.1).
-            self.s.set_lookahead_key(self.tok_at(i).span.hi);
-            let mut class = if self.tok_at(i + 1).kind == TokKind::Punct(Punct::ColonColon) {
-                self.s.classify_nested_name(name, qual)
-            } else {
-                self.s.classify_name(name, qual)
-            };
-            self.s.set_lookahead_key(Loc::INVALID);
+            let mut class = self.scan_classify(i, name, qual);
             if dep_tid && matches!(class, NameClass::Type(..)) {
                 class = NameClass::Dependent;
             }

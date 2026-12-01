@@ -677,29 +677,33 @@ mod tests {
         let mut ast = new_ast();
         ast.written_refs.set_on(true);
         // Off: a pushed mark is not kept.
-        let a = ast.written_refs.push_marked(entry(RefQualifier::NONE), 3).unwrap();
-        assert_eq!(ast.written_refs.mark_of(a), LookupMark::NoContext);
+        let early = ast.written_refs.push_marked(entry(RefQualifier::NONE), 3).unwrap();
+        assert_eq!(ast.written_refs.mark_of(early), LookupMark::NoContext);
         assert!(ast.written_refs.marks_mem_row().is_none());
         ast.written_refs.set_marks_on(true);
-        assert_eq!(ast.written_refs.mark_of(a), LookupMark::NoContext, "padded");
-        let b =
+        assert_eq!(ast.written_refs.mark_of(early), LookupMark::NoContext, "padded");
+        let blk =
             ast.written_refs.push_marked(entry(RefQualifier::NONE), LookupMark::encode(5, true));
-        let b = b.unwrap();
-        let c = ast.written_refs.push_marked(entry(RefQualifier::NONE), MARK_IMPORTED).unwrap();
-        let d = ast.written_refs.push_marked(entry(RefQualifier::NONE), MARK_NO_CONTEXT).unwrap();
-        assert_eq!(ast.written_refs.mark_of(b), LookupMark::At { decls: 5, block_directive: true });
+        let blk = blk.unwrap();
+        let imp = ast.written_refs.push_marked(entry(RefQualifier::NONE), MARK_IMPORTED).unwrap();
+        let unmarked =
+            ast.written_refs.push_marked(entry(RefQualifier::NONE), MARK_NO_CONTEXT).unwrap();
+        assert_eq!(
+            ast.written_refs.mark_of(blk),
+            LookupMark::At { decls: 5, block_directive: true }
+        );
         assert_eq!(ast.written_refs.mark_counts(), (2, 1));
         // A truncation drops the marks of the dropped rows.
         let keep = ast.written_refs.mark(0);
-        let e = ast.written_refs.push_marked(entry(RefQualifier::NONE), 9).unwrap();
-        assert_eq!(ast.written_refs.mark_of(e).decls(), Some(9));
+        let late = ast.written_refs.push_marked(entry(RefQualifier::NONE), 9).unwrap();
+        assert_eq!(ast.written_refs.mark_of(late).decls(), Some(9));
         ast.written_refs.truncate(keep);
         assert_eq!(ast.written_refs.mark_counts(), (2, 1));
-        ast.written_refs.set_mark(d, LookupMark::encode(4, false));
+        ast.written_refs.set_mark(unmarked, LookupMark::encode(4, false));
         assert_eq!(ast.written_refs.mark_counts(), (1, 1));
         // A per-specialization row starts without an ADL mark.
         let spec = SpecRef {
-            entry: b,
+            entry: blk,
             spec: tu,
             entity: None,
             found: None,
@@ -722,23 +726,23 @@ mod tests {
         let mut rd = Reader::new(&bytes);
         back.get_written_refs(&mut rd, (true, false), 0).expect("read");
         back.written_refs.set_marks_on(true);
-        for id in [a, b, c, d] {
+        for id in [early, blk, imp, unmarked] {
             assert_eq!(back.written_refs.mark_of(id), ast.written_refs.mark_of(id));
         }
         assert_eq!(back.written_refs.spec_mark_of(sid), six);
         // A consumer without marks drops them.
         back.written_refs.set_marks_on(false);
-        assert_eq!(back.written_refs.mark_of(b), LookupMark::NoContext);
+        assert_eq!(back.written_refs.mark_of(blk), LookupMark::NoContext);
         assert!(back.written_refs.marks_mem_row().is_none());
         // A producer without marks: the consumer reads NoContext.
         let mut plain = new_ast();
         plain.written_refs.set_on(true);
-        let p = plain.written_refs.push_marked(entry(RefQualifier::NONE), 3).unwrap();
+        let prefix = plain.written_refs.push_marked(entry(RefQualifier::NONE), 3).unwrap();
         let bytes = put(&plain);
         let mut rd = Reader::new(&bytes);
         back.get_written_refs(&mut rd, (true, false), 0).expect("read");
         back.written_refs.set_marks_on(true);
-        assert_eq!(back.written_refs.mark_of(p), LookupMark::NoContext);
+        assert_eq!(back.written_refs.mark_of(prefix), LookupMark::NoContext);
         // Columns that do not match their rows are rejected.
         let section = ast.written_refs.section();
         let mut short = section.clone();
@@ -753,7 +757,7 @@ mod tests {
     }
 
     /// spec/ast.md §18.16.3 (WP-3918): the directive index answers the
-    /// prefix admitted at a mark and which directives are block-scope.
+    /// prefix admitted at early mark and which directives are block-scope.
     #[test]
     fn directive_index_prefix_and_block_bits() {
         use crate::written_refs::RefDirective;
