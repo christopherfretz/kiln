@@ -39,6 +39,7 @@
 //! | `record` | carried apart | not a field of this root: the driver writes it after every root ([`Preprocessor::snap_put_record`], spec/pp.md "Preprocessing record", stage 4) when the producer recorded; a restore marks the consumer's record `RESTORED` until [`Preprocessor::snap_restore_record`] replaces it |
 //! | `rec_cur`, `rec_builtin`, `rec_pragma`, `rec_inc`, `rec_inc_exp0`, `rec_import_at`, `rec_hu` | transient, at rest | the row being built: none between files |
 //! | `builtin_lits` | configuration + transient | kept when the consumer's options ask; the producer's entries are not carried (spec/ast.md §22.4) |
+//! | `shadow` | configuration + transient | the consumer's own; a restore makes every shadow binding unknown and marks the record `SHADOW_INCOMPLETE` (spec/pp.md "Shadow preprocessing") |
 
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet};
@@ -325,6 +326,7 @@ impl Preprocessor<'_, '_> {
             rec_import_at: _,
             rec_hu: _,
             builtin_lits: _,
+            shadow: _,
         } = self;
         macros.put(w);
         pushed.put(w);
@@ -437,6 +439,7 @@ impl Preprocessor<'_, '_> {
         if let Some(r) = &self.record {
             r.set_flag(crate::record::RecordFlags::RESTORED);
         }
+        self.shadow_incomplete();
         Ok(())
     }
 

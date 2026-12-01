@@ -1,0 +1,20 @@
+def pp.h:8 OWN_PUSH file dir pp.h:0..pp.h:45 = _Pragma ( "push_macro(\"M\")" ) in i1
+def pp.h:54 OWN_POP file dir pp.h:46..pp.h:89 = _Pragma ( "pop_macro(\"M\")" ) in i1
+def stack-havoc.cpp:605 M file dir stack-havoc.cpp:597..stack-havoc.cpp:608 = 0
+def builtin:_Pragma _Pragma builtin
+def stack-havoc.cpp:635 M file dir stack-havoc.cpp:627..stack-havoc.cpp:638 = 1 ended popped stack-havoc.cpp:639/1
+undef stack-havoc.cpp:618 M ends stack-havoc.cpp:605
+push stack-havoc.cpp:609/1 M saves stack-havoc.cpp:605
+pop stack-havoc.cpp:639/1 M restores stack-havoc.cpp:605 replaces stack-havoc.cpp:635 push stack-havoc.cpp:609/1
+exp stack-havoc.cpp:609 OWN_PUSH def pp.h:8 end stack-havoc.cpp:609
+exp stack-havoc.cpp:609/1 _Pragma def builtin:_Pragma name stack-havoc.cpp:609:b0 parent stack-havoc.cpp:609 end stack-havoc.cpp:609:b3 empty
+exp stack-havoc.cpp:639 OWN_POP def pp.h:54 end stack-havoc.cpp:639
+exp stack-havoc.cpp:639/1 _Pragma def builtin:_Pragma name stack-havoc.cpp:639:b0 parent stack-havoc.cpp:639 end stack-havoc.cpp:639:b3 empty
+exp stack-havoc.cpp:651 M def stack-havoc.cpp:605 end stack-havoc.cpp:651 in-directive
+inc stack-havoc.cpp:570 include "Inputs/own/pp.h" name stack-havoc.cpp:579..stack-havoc.cpp:596 entered file pp.h ctx i1
+cond stack-havoc.cpp:647 if not-taken cond stack-havoc.cpp:650..stack-havoc.cpp:652 group stack-havoc.cpp:652..stack-havoc.cpp:666
+read stack-havoc.cpp:647 expanded M stack-havoc.cpp:605 at stack-havoc.cpp:651 exp stack-havoc.cpp:651 div=indirect
+cond stack-havoc.cpp:666 else taken open stack-havoc.cpp:647 cond stack-havoc.cpp:671..stack-havoc.cpp:671 group stack-havoc.cpp:671..stack-havoc.cpp:672 influenced
+cond stack-havoc.cpp:672 endif closes open stack-havoc.cpp:647 cond stack-havoc.cpp:678..stack-havoc.cpp:678 influenced
+shadow havoc=f1
+record complete

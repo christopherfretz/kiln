@@ -659,6 +659,34 @@ pub enum ArgError {
     IncompatibleFpEvalMethod(u8),
 }
 
+/// `p` as an absolute path, `.` and `..` resolved lexically against
+/// `cwd` (`-fkiln-pp-shadow-volatile=`).
+fn lexical_abs(cwd: &str, p: &str) -> String {
+    let mut parts: Vec<&str> =
+        if p.starts_with('/') { Vec::new() } else { cwd.split('/').collect() };
+    for c in p.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            c => parts.push(c),
+        }
+    }
+    parts.retain(|c| !c.is_empty());
+    format!("/{}", parts.join("/"))
+}
+
+/// `name` (resolved against `cwd`) lies under one of `prefixes` (each
+/// from [`lexical_abs`]) at a path-component boundary
+/// (`-fkiln-pp-shadow-volatile=`).
+fn under_prefix(prefixes: &[String], cwd: &str, name: &str) -> bool {
+    let n = lexical_abs(cwd, name);
+    prefixes.iter().any(|p| {
+        p == "/" || n.strip_prefix(p.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+    })
+}
+
 /// The parsed command line.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -756,6 +784,16 @@ pub struct Args {
     /// `-fkiln-dump-pp-record=source-order`: the dump, with each
     /// condition's reads in source order ([`kiln_pp::DumpOptions`]).
     pub dump_pp_record_source_order: bool,
+    /// `-fkiln-pp-shadow-volatile=<prefix>` (repeatable): shadow
+    /// preprocessing (`PpOptions::shadow`, spec/pp.md "Shadow
+    /// preprocessing"), a file being volatile when its name, without a
+    /// leading `./`, starts with one of these at a path-component
+    /// boundary.
+    pub pp_shadow_volatile: Vec<String>,
+    /// `-fkiln-pp-shadow-havoc=f1|all` (`None`: not given, `f1`).
+    pub pp_shadow_havoc: Option<kiln_pp::Havoc>,
+    /// `-fkiln-pp-shadow-params` (reserved: `Shadow::params`).
+    pub pp_shadow_params: bool,
     /// `-fkiln-builtin-literals`: keep the builtin-macro literal table
     /// (`PpOptions::builtin_literals`, spec/ast.md §22): which builtin
     /// macro each literal came from, shown by `-fdump-ast`.
@@ -1455,6 +1493,37 @@ impl Input {
 }
 
 impl Args {
+    /// The first shadow-preprocessing flag given (for the error when the
+    /// full record is off).
+    fn pp_shadow_flag(&self) -> Option<String> {
+        if let Some(v) = self.pp_shadow_volatile.first() {
+            Some(format!("-fkiln-pp-shadow-volatile={v}"))
+        } else if let Some(h) = self.pp_shadow_havoc {
+            Some(format!("-fkiln-pp-shadow-havoc={}", h.name()))
+        } else {
+            self.pp_shadow_params.then(|| "-fkiln-pp-shadow-params".to_owned())
+        }
+    }
+
+    /// Shadow preprocessing as the `-fkiln-pp-shadow-*` flags ask
+    /// (`None`: none given).
+    pub(crate) fn pp_shadow(&self) -> Option<kiln_pp::Shadow> {
+        self.pp_shadow_flag()?;
+        let cwd =
+            std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+        let prefixes: Vec<String> =
+            self.pp_shadow_volatile.iter().map(|p| lexical_abs(&cwd, p)).collect();
+        let volatile =
+            kiln_pp::VolatileFn(std::sync::Arc::new(move |f: &kiln_pp::ShadowFile<'_>| {
+                under_prefix(&prefixes, &cwd, f.name)
+            }));
+        Some(kiln_pp::Shadow {
+            volatile,
+            havoc: self.pp_shadow_havoc.unwrap_or_default(),
+            params: self.pp_shadow_params,
+        })
+    }
+
     /// How `-fkiln-dump-pp-record` prints.
     pub(crate) fn pp_record_dump_options(&self) -> kiln_pp::DumpOptions {
         kiln_pp::DumpOptions { reads_in_source_order: self.dump_pp_record_source_order }
@@ -1693,6 +1762,12 @@ impl Args {
         if a.action != Action::Preprocess && (a.print.comments || a.print.macro_comments) {
             let flag = if a.print.comments { "-C" } else { "-CC" };
             a.errors.push(ArgError::OnlyAllowedWith(flag.to_owned(), "-E".to_owned()));
+        }
+        // Shadow preprocessing reads the full preprocessing record.
+        if let Some(flag) = a.pp_shadow_flag()
+            && !((a.pp_record || a.dump_pp_record) && a.pp_record_scope.is_full())
+        {
+            a.errors.push(ArgError::OnlyAllowedWith(flag, "-fkiln-pp-record=full".to_owned()));
         }
         a.errors.extend(a.coverage.errors().into_iter().chain(a.debug.errors()));
         let _ = a.fp.resolve(a.predef.ofast, a.clang22(), &mut a.errors);
@@ -2215,6 +2290,9 @@ impl Args {
                 self.pp_record_scope = kiln_pp::PpRecordScope::Structure;
             }
             "-fkiln-builtin-literals" => self.builtin_literals = true,
+            "-fkiln-pp-shadow-havoc=f1" => self.pp_shadow_havoc = Some(kiln_pp::Havoc::F1),
+            "-fkiln-pp-shadow-havoc=all" => self.pp_shadow_havoc = Some(kiln_pp::Havoc::All),
+            "-fkiln-pp-shadow-params" => self.pp_shadow_params = true,
             "-fkiln-dump-pp-record" => self.dump_pp_record = true,
             "-fkiln-dump-pp-record=source-order" => {
                 self.dump_pp_record = true;
@@ -2281,6 +2359,10 @@ impl Args {
                         )),
                     }
                 } else if let Some(v) = arg.strip_prefix("-fkiln-pp-record=") {
+                    self.errors.push(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned()));
+                } else if let Some(v) = arg.strip_prefix("-fkiln-pp-shadow-volatile=") {
+                    self.pp_shadow_volatile.push(v.to_owned());
+                } else if let Some(v) = arg.strip_prefix("-fkiln-pp-shadow-havoc=") {
                     self.errors.push(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned()));
                 } else if let Some(v) = arg.strip_prefix("-fkiln-pch-image=") {
                     self.errors.push(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned()));
@@ -4024,6 +4106,48 @@ mod tests {
         assert_eq!(
             a.errors,
             [ArgError::InvalidFlagValue("-fkiln-pp-record=bogus".into(), "bogus".into())]
+        );
+    }
+
+    /// WP-3906: the shadow-preprocessing flags, which need the full
+    /// preprocessing record.
+    #[test]
+    fn pp_shadow_flags() {
+        let a = parse(
+            "-fkiln-pp-record -fkiln-pp-shadow-volatile=own -fkiln-pp-shadow-volatile=./b t.cpp",
+        );
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        assert_eq!(a.pp_shadow_volatile, ["own", "./b"]);
+        let sh = a.pp_shadow().expect("shadow on");
+        assert_eq!(sh.havoc, kiln_pp::Havoc::F1);
+        assert!(!sh.params);
+        let pre =
+            [lexical_abs("/w", "own"), lexical_abs("/w", "./b/"), lexical_abs("/w", "/x/../y")];
+        let f = |n: &str| under_prefix(&pre, "/w", n);
+        assert!(f("own/a.h") && f("./own/a.h") && f("own") && f("b/c.h") && f("./b"));
+        assert!(f("/w/own/a.h") && f("x/../own/a.h") && f("/y/z.h") && f("../y/z.h"));
+        assert!(!f("owner/a.h") && !f("x/own/a.h") && !f("bb.h") && !f("/own/a.h"));
+        let a =
+            parse("-fkiln-dump-pp-record -fkiln-pp-shadow-havoc=all -fkiln-pp-shadow-params t.cpp");
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        let sh = a.pp_shadow().expect("shadow on");
+        assert_eq!(sh.havoc, kiln_pp::Havoc::All);
+        assert!(sh.params);
+        assert!(parse("-fkiln-pp-record t.cpp").pp_shadow().is_none());
+        let need = |f: &str| {
+            vec![ArgError::OnlyAllowedWith(f.to_owned(), "-fkiln-pp-record=full".to_owned())]
+        };
+        assert_eq!(parse("-fkiln-pp-shadow-params t.cpp").errors, need("-fkiln-pp-shadow-params"));
+        assert_eq!(
+            parse("-fkiln-pp-record=structure -fkiln-pp-shadow-volatile=a t.cpp").errors,
+            need("-fkiln-pp-shadow-volatile=a")
+        );
+        assert_eq!(
+            parse("-fkiln-pp-record -fkiln-pp-shadow-havoc=stacked t.cpp").errors,
+            [ArgError::InvalidFlagValue(
+                "-fkiln-pp-shadow-havoc=stacked".to_owned(),
+                "stacked".to_owned()
+            )]
         );
     }
 }

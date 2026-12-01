@@ -26,8 +26,11 @@ use crate::macros::MacroDef;
 use crate::options::PpRecordScope;
 
 mod carry;
+mod shadow;
 mod stage3;
 pub use carry::RecordCarry;
+pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
+pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
 
 /// A definition's index in [`PpRecord::defs`].
@@ -869,6 +872,12 @@ impl RecordFlags {
     pub const LOC_SPACE_EXHAUSTED: RecordFlags = RecordFlags(4);
     /// More expansions than the record can index (2^28).
     pub const TRUNCATED: RecordFlags = RecordFlags(8);
+    /// Shadow preprocessing could not follow part of the run (a restored
+    /// prefix, a header unit, assembler-with-cpp, the include depth
+    /// limit, a record overflow): a read's `None` divergence and a row's
+    /// `influenced == false` are not promises (spec/pp.md "Shadow
+    /// preprocessing").
+    pub const SHADOW_INCOMPLETE: RecordFlags = RecordFlags(16);
 
     /// No gap.
     pub const fn empty() -> RecordFlags {
@@ -941,6 +950,10 @@ pub struct PpRecord {
     /// Stage 3: made-token operands, condition reads, queries, push/pop
     /// events, conditional nesting.
     s3: stage3::Stage3,
+    /// Shadow preprocessing's tables ([`crate::PpOptions::shadow`]);
+    /// not carried by a snapshot.
+    #[snap(skip)]
+    shadow: Option<Box<RecShadow>>,
 }
 
 /// A conditional's kind and outcome bits.
@@ -979,7 +992,13 @@ impl PpRecord {
             resources: Vec::new(),
             main_file: None,
             s3: stage3::Stage3::default(),
+            shadow: None,
         }
+    }
+
+    /// Turns on the shadow tables (`PpOptions::shadow`).
+    pub(crate) fn enable_shadow(&mut self, havoc: crate::options::Havoc, params: bool) {
+        self.shadow = Some(Box::new(RecShadow::new(havoc, params)));
     }
 
     /// A conditional directive; `prev` is the latest row of its
@@ -1142,7 +1161,14 @@ impl PpRecord {
     // ---- building (the preprocessor's hooks) ----
 
     pub(crate) fn set_flag(&self, f: RecordFlags) {
-        self.flags.set(RecordFlags(self.flags.get().0 | f.0));
+        let mut f = f.0;
+        // Dropped reads or locations: shadow's promises do not hold.
+        if self.shadow.is_some()
+            && f & (RecordFlags::TRUNCATED.0 | RecordFlags::LOC_SPACE_EXHAUSTED.0) != 0
+        {
+            f |= RecordFlags::SHADOW_INCOMPLETE.0;
+        }
+        self.flags.set(RecordFlags(self.flags.get().0 | f));
     }
 
     /// The preprocessing record's scope ([`crate::PpOptions::pp_record_scope`],
@@ -1628,7 +1654,10 @@ impl PpRecord {
                 .sum::<usize>()
             + self.inc_bases.capacity() * size_of::<(Loc, u32)>()
             + self.onces.capacity() * size_of::<Loc>()
-            + self.s3.bytes();
+            + self.s3.bytes()
+            + self.shadow.as_deref().map_or(0, |s| {
+                size_of::<RecShadow>() + s.rows.capacity() + s.exp_div.capacity() * 8
+            });
         for d in &self.defs {
             if Rc::strong_count(&d.def) == 1 {
                 let m = &d.def;
@@ -1996,6 +2025,7 @@ impl<'r, 's> Dumper<'r, 's> {
         self.write_conds(out);
         self.write_onces(out);
         self.write_images(out);
+        self.r.write_shadow(out);
         self.write_gaps(out);
     }
 
@@ -2127,6 +2157,9 @@ impl<'r, 's> Dumper<'r, 's> {
             let _ = write!(out, " cond {}..{}", self.file_loc(x.cond), self.file_loc(x.end));
             if let Some(g) = r.group(self.sm, c) {
                 let _ = write!(out, " group {}..{}", self.file_loc(g.lo), self.file_loc(g.hi));
+            }
+            if r.shadow.is_some() && r.influenced(c) {
+                out.push_str(" influenced");
             }
             self.ctx(out, x.hash);
             out.push('\n');
@@ -2345,6 +2378,7 @@ impl<'r, 's> Dumper<'r, 's> {
                 (RecordFlags::IMPORTED, " imported"),
                 (RecordFlags::LOC_SPACE_EXHAUSTED, " loc-space-exhausted"),
                 (RecordFlags::TRUNCATED, " truncated"),
+                (RecordFlags::SHADOW_INCOMPLETE, " shadow-incomplete"),
             ] {
                 if g.contains(flag) {
                     out.push_str(s);

@@ -306,6 +306,7 @@ impl Preprocessor<'_, '_> {
             }
             (PpRecordScope::Structure, PpRecordScope::Structure) => {}
         }
+        rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
         self.record = Some(Box::new(rec));
         Ok(RecordCarry::Restored)
     }

@@ -301,6 +301,7 @@ impl Preprocessor<'_, '_> {
         if !st.diag.states.is_empty() {
             self.diags.pragma_install(at, &st.diag);
         }
+        self.shadow_incomplete();
     }
 
     /// The round trip of a header unit's exported macros through the

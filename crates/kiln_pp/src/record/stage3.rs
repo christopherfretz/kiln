@@ -10,6 +10,7 @@ use kiln_lex::Symbol;
 use kiln_snap::Snap;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
+use super::shadow::read_bits;
 use super::{
     CondIx, CondKind, CondOutcome, DefIx, DefSource, Dumper, EntryKind, ExpIx, IX_MASK, IncIx,
     MadeKind, NONE, Origin, PpRecord, RecordFlags,
@@ -102,8 +103,8 @@ pub struct Read {
     pub name: Symbol,
     /// The definition bound at that point (`NONE`: undefined).
     def: u32,
-    /// Kind in bits 30..32, bit 29 reserved, the `ExpIx` of an
-    /// `Expanded` read below.
+    /// Kind in bits 30..32, the divergence in bits 28..30 (0 with shadow
+    /// preprocessing off), the `ExpIx` of an `Expanded` read below.
     bits: u32,
 }
 
@@ -126,6 +127,13 @@ impl Read {
     /// was not a macro).
     pub fn def(&self) -> Option<DefIx> {
         (self.def != NONE).then_some(DefIx(self.def))
+    }
+
+    /// Whether the read may find a different binding or value in a
+    /// variant ([`crate::PpOptions::shadow`], spec/pp.md "Shadow
+    /// preprocessing"): always `None` with shadow preprocessing off.
+    pub fn divergence(&self) -> super::Divergence {
+        super::shadow::of_bits(self.bits)
     }
 }
 
@@ -448,6 +456,13 @@ impl Stage3 {
         self.stack = Vec::new();
     }
 
+    /// Clears every read's divergence bits (a restored record).
+    pub(super) fn clear_divergence(&mut self) {
+        for r in &mut self.reads {
+            r.bits &= !(super::shadow::READ_DIVERGES | super::shadow::READ_DIRECT);
+        }
+    }
+
     pub(super) fn bytes(&self) -> usize {
         use std::mem::size_of;
         self.made.capacity() * size_of::<(Loc, u32)>()
@@ -600,7 +615,8 @@ impl PpRecord {
         for e in self.s3.read.next_exp..n {
             let x = &self.exps[e as usize];
             let name = self.defs[x.def.index()].def.name;
-            let r = Read { at: x.name, name, def: x.def.0, bits: READ_EXPANDED | e };
+            let div = self.shadow.as_deref().map_or(0, |s| read_bits(s.exp(e)));
+            let r = Read { at: x.name, name, def: x.def.0, bits: READ_EXPANDED | div | e };
             self.s3.reads.push(r);
         }
         self.s3.read.next_exp = n;
@@ -610,12 +626,13 @@ impl PpRecord {
     /// `at`, bound to `def`.
     pub(crate) fn read(&mut self, left: bool, at: Loc, name: Symbol, def: Option<&Rc<MacroDef>>) {
         debug_assert!(self.is_full(), "read called on a Structure record");
+        let div = self.shadow.as_deref_mut().map_or(0, |s| read_bits(std::mem::take(&mut s.next)));
         if !self.is_full() || !self.s3.read.active {
             return;
         }
         self.flush_expanded();
         let def = def.map_or(NONE, |d| self.lookup(d).0);
-        let bits = if left { READ_LEFT } else { READ_TESTED } | IX_MASK;
+        let bits = if left { READ_LEFT } else { READ_TESTED } | div | IX_MASK;
         self.s3.reads.push(Read { at, name, def, bits });
     }
 
@@ -659,6 +676,12 @@ impl PpRecord {
         let evaluated = matches!(outcome, CondOutcome::Taken | CondOutcome::NotTaken)
             && !matches!(kind, CondKind::Else | CondKind::Endif);
         let n = u32::try_from(s.reads.len()).unwrap_or(u32::MAX);
+        if let Some(sh) = self.shadow.as_deref_mut() {
+            sh.row_div = evaluated
+                && s.reads
+                    .get(r.done as usize..)
+                    .is_some_and(|l| l.iter().any(|x| x.bits & super::shadow::READ_DIVERGES != 0));
+        }
         if c != NONE && evaluated && n < TOP && (n > r.done || r.partial) {
             s.dir_reads.push((c, r.done | if r.partial { TOP } else { 0 }));
             s.read.done = n;
@@ -699,7 +722,8 @@ impl PpRecord {
         for e in exp0..n_exp {
             let x = &self.exps[e as usize];
             let name = self.defs[x.def.index()].def.name;
-            let r = Read { at: x.name, name, def: x.def.0, bits: READ_EXPANDED | e };
+            let div = self.shadow.as_deref().map_or(0, |s| read_bits(s.exp(e)));
+            let r = Read { at: x.name, name, def: x.def.0, bits: READ_EXPANDED | div | e };
             self.s3.reads.push(r);
         }
         let Ok(done) = u32::try_from(self.s3.reads.len()) else {
@@ -1282,6 +1306,10 @@ impl Dumper<'_, '_> {
             let _ = write!(out, "read {key} {k} {name} {d} at {at}");
             if let Some(e) = exp {
                 let _ = write!(out, " exp {}", self.exp_keys[e.index()]);
+            }
+            let div = rd.divergence();
+            if div != super::Divergence::None {
+                let _ = write!(out, " div={}", div.name());
             }
             if let Some(loc) = ctx_loc {
                 self.ctx(out, loc);

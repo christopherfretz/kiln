@@ -1926,6 +1926,9 @@ impl Preprocessor<'_, '_> {
         for d in defs {
             self.macros.map.insert(d.name, d.clone());
         }
+        // Shadow tracking does not follow a header unit (spec/pp.md
+        // "Shadow preprocessing").
+        self.shadow_incomplete();
     }
 }
 

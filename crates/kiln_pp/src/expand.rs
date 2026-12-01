@@ -156,8 +156,11 @@ impl Preprocessor<'_, '_> {
         name: Loc,
         end: Loc,
         parent: u32,
+        div: u8,
     ) -> u32 {
-        self.rec_expansion(def, name, end, parent, None)
+        let e = self.rec_expansion(def, name, end, parent, None);
+        self.shadow_expansion(def.name, name, e, div);
+        e
     }
 
     /// While recording: the expansion the next name token belongs to (the
@@ -267,6 +270,7 @@ impl Preprocessor<'_, '_> {
         let s = t.ident()?;
         crate::profile::count!(macro_lookup);
         let def: Def = Rc::clone(self.macros.get_rc(s)?);
+        self.shadow_mention(s, t.tok.span.lo);
         if t.pf.contains(PpFlags::NO_EXPAND) {
             return Some(t);
         }
@@ -317,7 +321,9 @@ impl Preprocessor<'_, '_> {
         }
         def.used.set(true);
         let rec = if full {
-            self.rec_expansion(def, t.tok.span.lo, end_tok, parent, args.as_mut())
+            let e = self.rec_expansion(def, t.tok.span.lo, end_tok, parent, args.as_mut());
+            self.shadow_expansion(def.name, t.tok.span.lo, e, 0);
+            e
         } else {
             u32::MAX
         };
@@ -344,6 +350,9 @@ impl Preprocessor<'_, '_> {
             r.tok.span = Span::new(loc, loc.with_offset(hi - lo));
             r.set_flag(TokFlags::START_OF_LINE, sol);
             r.set_flag(TokFlags::LEADING_SPACE, ls);
+            if let Some(s) = r.ident() {
+                self.shadow_mention(s, r.tok.span.lo);
+            }
             if let Some(s) = r.ident()
                 && let Some(nd) = self.macros.get_rc(s)
                 && (!nd.enabled.get() || Rc::ptr_eq(nd, def))
@@ -1358,6 +1367,7 @@ impl Preprocessor<'_, '_> {
         // Recording: entered when the result is made (operands may expand
         // other macros first).
         let pending = self.rec_builtin.take();
+        let seq0 = self.shadow_seq();
         let name_span = t.tok.span;
         let mut text = String::new();
         let mut kind = TokKind::PpNumber;
@@ -1430,6 +1440,7 @@ impl Preprocessor<'_, '_> {
             Builtin::Counter => {
                 let _ = write!(text, "{}", self.counter);
                 self.counter = self.counter.wrapping_add(1);
+                self.shadow_counter();
             }
             Builtin::FltEvalMethod => {
                 let _ = write!(text, "{}", self.features.flt_eval_method());
@@ -1483,7 +1494,8 @@ impl Preprocessor<'_, '_> {
         }
         let old = self.rec_cur;
         if let Some((def, parent)) = pending {
-            self.rec_cur = self.rec_builtin_expansion(&def, t.tok.span.lo, at.lo, parent);
+            let div = self.shadow_builtin(b, seq0);
+            self.rec_cur = self.rec_builtin_expansion(&def, t.tok.span.lo, at.lo, parent, div);
             if let (Some(v), Some(r)) = (query, self.record.as_deref_mut()) {
                 r.query_end(self.rec_cur, v);
             }

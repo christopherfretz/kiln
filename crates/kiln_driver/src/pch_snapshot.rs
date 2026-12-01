@@ -222,7 +222,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// namespace heads.
 /// version 215 (WP-3849) `WrittenRefsSection::search_pool`, `search_rows` and
 /// `spec_search_rows` for operator name searches.
-pub(crate) const FORMAT_VERSION: u32 = 215;
+/// version 216 (WP-3906) `PpRecord::shadow`, the shadow-preprocessing
+/// tables (not carried).
+pub(crate) const FORMAT_VERSION: u32 = 216;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -283,6 +285,11 @@ fn excluded(args: &Args) -> Args {
         pp_record_scope: d.pp_record_scope,
         dump_pp_record: d.dump_pp_record,
         dump_pp_record_source_order: d.dump_pp_record_source_order,
+        // Shadow preprocessing is the consumer's own: a restored prefix
+        // is `SHADOW_INCOMPLETE` (spec/pp.md "Shadow preprocessing").
+        pp_shadow_volatile: d.pp_shadow_volatile,
+        pp_shadow_havoc: d.pp_shadow_havoc,
+        pp_shadow_params: d.pp_shadow_params,
         // The builtin-macro literal table is the consumer's own: a
         // snapshot carries none (spec/ast.md §22.4).
         builtin_literals: d.builtin_literals,
@@ -1575,6 +1582,10 @@ pub(crate) fn produce(
     // header pass's output, not the snapshot pass's.
     a.pp_record = a.pp_record || a.dump_pp_record;
     a.dump_pp_record = false;
+    // The consumer does not carry the header pass's divergence.
+    a.pp_shadow_volatile.clear();
+    a.pp_shadow_havoc = None;
+    a.pp_shadow_params = false;
     let written = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let gate = Single { header, written: Arc::clone(&written) };
     let stderr = if single {

@@ -283,6 +283,7 @@ impl Job<'_> {
         o.pp_record = a.pp_record || a.dump_pp_record;
         o.pp_record_scope = a.pp_record_scope;
         o.builtin_literals = a.builtin_literals;
+        o.shadow = a.pp_shadow();
         if let Some(epoch) = time::reproducible_epoch(a.reproducible_time, &a.env) {
             let (date, t, stamp) = time::spellings(epoch);
             o.reproducible_time = Some((date, t));
@@ -770,6 +771,9 @@ impl Job<'_> {
             } else if h.pp_record_scope.is_full() {
                 opts.pp_record_scope = kiln_pp::PpRecordScope::Full;
             }
+        }
+        if let Some(sh) = hooks.and_then(|h| h.pp_shadow.clone()) {
+            opts.shadow = Some(sh);
         }
         if !staged {
             // `-E -dD`/`-dI` print the directives in place (`-dM` and

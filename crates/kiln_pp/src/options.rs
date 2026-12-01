@@ -126,6 +126,74 @@ impl PpRecordScope {
     }
 }
 
+/// Shadow preprocessing ([`PpOptions::shadow`], spec/pp.md "Shadow
+/// preprocessing", WP-3906): the files a client may change (*volatile*),
+/// and how far an unknown rebinding is assumed to reach.
+#[derive(Clone, Debug)]
+pub struct Shadow {
+    /// Classifies each file entered (asked once per file): `true` for a
+    /// volatile file. The predefines buffer is stable without asking.
+    pub volatile: VolatileFn,
+    /// What an unknown rebinding at a mention may do to the macro stacks.
+    pub havoc: Havoc,
+    /// Command-line `-D`/`-U` may differ too (V4). Reserved: param roots
+    /// are not computed yet.
+    pub params: bool,
+}
+
+impl Shadow {
+    /// Shadow preprocessing with `volatile` as the classifier, the
+    /// default havoc mode and no params.
+    pub fn new(volatile: VolatileFn) -> Shadow {
+        Shadow { volatile, havoc: Havoc::default(), params: false }
+    }
+}
+
+/// The volatile-file classifier of a [`Shadow`].
+#[derive(Clone)]
+pub struct VolatileFn(pub std::sync::Arc<dyn Fn(&ShadowFile<'_>) -> bool + Send + Sync>);
+
+impl std::fmt::Debug for VolatileFn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("VolatileFn(..)")
+    }
+}
+
+/// A file the classifier of a [`Shadow`] is asked about.
+#[derive(Clone, Copy, Debug)]
+pub struct ShadowFile<'a> {
+    /// The file.
+    pub file: kiln_source::FileId,
+    /// Its name as found (`SourceManager::file_name`).
+    pub name: &'a str,
+    /// It was entered as a system header.
+    pub system: bool,
+}
+
+/// The havoc mode of a [`Shadow`] (spec/pp.md "Shadow preprocessing").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Havoc {
+    /// `f1`, the hybrid: a havoc from stable text that may run in a
+    /// variant (a skipped group of a diverged conditional, a taint window)
+    /// is strict as [`Havoc::All`]; a client rebinding at a mention is
+    /// stacked (it is assumed not to pop what an earlier rebinding pushed).
+    #[default]
+    F1,
+    /// `all`, the strict mode: every havoc makes every name re-bound
+    /// since the first havoc unknown.
+    All,
+}
+
+impl Havoc {
+    /// The CLI spelling (`"f1"` or `"all"`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Havoc::F1 => "f1",
+            Havoc::All => "all",
+        }
+    }
+}
+
 /// Options of one preprocessor run.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug)]
@@ -238,6 +306,13 @@ pub struct PpOptions {
     /// builtin's result, or was pasted or stringized from one. Default:
     /// off (nothing is stored). Changes no token, diagnostic or location.
     pub builtin_literals: bool,
+    /// Shadow preprocessing (spec/pp.md "Shadow preprocessing", WP-3906):
+    /// every condition and inclusion read in the preprocessing record
+    /// says whether it may differ in a build without the volatile files'
+    /// directives. Implies [`Self::pp_record`] with
+    /// [`PpRecordScope::Full`]. Default: off. Changes no token,
+    /// diagnostic or location.
+    pub shadow: Option<Shadow>,
 }
 
 impl PpOptions {
@@ -274,6 +349,7 @@ impl PpOptions {
             pp_record: false,
             pp_record_scope: PpRecordScope::Full,
             builtin_literals: false,
+            shadow: None,
         }
     }
 
