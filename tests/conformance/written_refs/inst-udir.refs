@@ -42,7 +42,7 @@
 52:19-52:20  using-directive  'e' -> e@28:11 in=block@51:25
 53:3-53:4  expr  'm' -> (dependent) in=block@51:25 def=1+adl
 53:3-53:4  expr  'm' def=d::m@26:6 udir=d@29:1
-53:3-53:4  expr  'm' -> d::m@26:6 spec=block<int>@51:25 udir=d@29:1 adl-ns= routes=ord(::,udir=d@29:1->d::m@26:6)
+53:3-53:4  expr  'm' -> d::m@26:6 spec=block<int>@51:25 udir=d@29:1 adl-ns= routes=incomplete
 53:5-53:6  expr  't' -> t@51:33 in=block@51:25
 57:3-57:6  expr  'run' -> run<int>@38:25 found=run@38:25 in=use@56:6 adl-ns= routes=ord(::->run@38:25)
 58:3-58:6  expr  'run' -> run<long>@38:25 found=run@38:25 in=use@56:6 adl-ns= routes=ord(::->run@38:25)

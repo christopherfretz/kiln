@@ -7132,6 +7132,7 @@ impl Sema<'_, '_> {
         // parser's: not the function's for later lookups.
         if !self.ast.decls.get(at).kind().is_function() {
             self.ast.add_using_directive(at, ns);
+            self.written_walk_prov.udir_unique.clear();
         }
         d
     }

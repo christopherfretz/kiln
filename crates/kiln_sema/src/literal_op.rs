@@ -292,17 +292,20 @@ impl Sema<'_, '_> {
     // -- user-defined literals ([lex.ext]) ----------------------------------------
 
     /// The declarations unqualified lookup finds for `operator""sfx`, with
-    /// what each accepts (clang `LookupLiteralOperator`).
-    fn literal_op_forms(&mut self, sfx: Symbol) -> Vec<(DeclId, LitOpForm)> {
+    /// what each accepts (clang `LookupLiteralOperator`), plus its ordinary
+    /// walk provenance when written-reference recording is enabled.
+    fn literal_op_forms(
+        &mut self,
+        sfx: Symbol,
+    ) -> (Vec<(DeclId, LitOpForm)>, Option<crate::lookup::WalkProvenance>) {
         let dn = DeclName::literal_operator(sfx);
-        let found = if self.records_written_refs() && self.inst.stack.is_empty() {
+        let (found, prov) = if self.records_written_refs() && self.inst.stack.is_empty() {
             let (f, p) = self.lookup_name_provenance(dn, LookupKind::Ordinary);
-            self.written_walk_prov.last_udl = Some((dn, p));
-            f
+            (f, Some(p))
         } else {
-            self.lookup_name_dn(dn, LookupKind::Ordinary)
+            (self.lookup_name_dn(dn, LookupKind::Ordinary), None)
         };
-        found
+        let forms = found
             .decls
             .iter()
             .map(|&d| {
@@ -325,7 +328,8 @@ impl Sema<'_, '_> {
                 };
                 (d, form)
             })
-            .collect()
+            .collect();
+        (forms, prov)
     }
 
     /// True if `t` (canonical) is `const elem *`.
@@ -340,9 +344,20 @@ impl Sema<'_, '_> {
     /// over the declarations unqualified lookup finds. kiln builds a plain
     /// `CallExpr` (clang: `UserDefinedLiteral`, a `CallExpr` subclass);
     /// spec/sema-expr.md §2.6.
-    fn udl_call(&mut self, sfx: Symbol, args: &[ExprId], loc: Loc, ud_loc: Loc) -> ExprId {
+    fn udl_call(
+        &mut self,
+        sfx: Symbol,
+        args: &[ExprId],
+        loc: Loc,
+        ud_loc: Loc,
+        prov: Option<crate::lookup::WalkProvenance>,
+    ) -> ExprId {
         let callee = self.act_on_call_name_dn(DeclName::literal_operator(sfx), ud_loc);
-        self.act_on_call(callee, args, loc, loc)
+        let call = self.act_on_call(callee, args, loc, loc);
+        if let Some(p) = prov {
+            self.written_walk_prov.last_udl = Some((call, p));
+        }
+        call
     }
 
     /// `operator""sfx<targs>()` for the literal operator templates
@@ -354,12 +369,17 @@ impl Sema<'_, '_> {
         targs: &[TemplateArg],
         loc: Loc,
         ud_loc: Loc,
+        prov: Option<crate::lookup::WalkProvenance>,
     ) -> ExprId {
         let list = self.ast.types.arg_list(targs);
         let name = DeclName::literal_operator(sfx);
         let ule =
             self.builder().unresolved_lookup(name, templates, false, None, Some(list), ud_loc);
-        self.act_on_call(ule, &[], loc, loc)
+        let call = self.act_on_call(ule, &[], loc, loc);
+        if let Some(p) = prov {
+            self.written_walk_prov.last_udl = Some((call, p));
+        }
+        call
     }
 
     /// The templates of `forms` of form `want`.
@@ -380,14 +400,14 @@ impl Sema<'_, '_> {
             return self.act_on_integer_literal(lit, loc, ud_loc);
         };
         let sfx = self.intern(&kiln_lex::literal::ud_suffix_name(sfx_str));
-        let forms = self.literal_op_forms(sfx);
+        let (forms, prov) = self.literal_op_forms(sfx);
         if forms.iter().any(|f| f.1 == LitOpForm::One(QualType::ULONGLONG)) {
             let Some(v) = lit.value().and_then(|v| u64::try_from(v).ok()) else {
                 self.error(DiagId::sema_int_literal_too_large, loc);
                 return self.recover_err(&[], loc);
             };
             let arg = self.builder().int_literal(QualType::ULONGLONG, v, ast_radix(lit.radix), loc);
-            return self.udl_call(sfx, &[arg], loc, ud_loc);
+            return self.udl_call(sfx, &[arg], loc, ud_loc, prov);
         }
         if lit.imaginary && !self.has_raw_form(&forms) {
             // clang: lookup failure is not fatal for `1i`; the GNU
@@ -395,7 +415,7 @@ impl Sema<'_, '_> {
             let plain = IntegerLiteral { ud_suffix: None, ..lit.clone() };
             return self.act_on_integer_literal(&plain, loc, ud_loc);
         }
-        self.raw_udl(sfx, sfx_str, &forms, raw, UdOperand::Integer, loc, ud_loc)
+        self.raw_udl(sfx, sfx_str, &forms, raw, UdOperand::Integer, loc, ud_loc, prov)
     }
 
     /// A floating literal with a ud-suffix ([lex.ext]/4).
@@ -410,7 +430,7 @@ impl Sema<'_, '_> {
             return self.act_on_float_literal(lit, loc, ud_loc);
         };
         let sfx = self.intern(&kiln_lex::literal::ud_suffix_name(sfx_str));
-        let forms = self.literal_op_forms(sfx);
+        let (forms, prov) = self.literal_op_forms(sfx);
         if forms.iter().any(|f| f.1 == LitOpForm::One(QualType::LONGDOUBLE)) {
             let cooked = FloatLiteral {
                 suffix: FloatSuffix::L,
@@ -422,13 +442,13 @@ impl Sema<'_, '_> {
             if self.is_err_expr(arg) {
                 return arg;
             }
-            return self.udl_call(sfx, &[arg], loc, ud_loc);
+            return self.udl_call(sfx, &[arg], loc, ud_loc, prov);
         }
         if lit.imaginary && !self.has_raw_form(&forms) {
             let plain = FloatLiteral { ud_suffix: None, ..lit.clone() };
             return self.act_on_float_literal(&plain, loc, ud_loc);
         }
-        self.raw_udl(sfx, sfx_str, &forms, raw, UdOperand::Float, loc, ud_loc)
+        self.raw_udl(sfx, sfx_str, &forms, raw, UdOperand::Float, loc, ud_loc, prov)
     }
 
     /// Whether `forms` has a raw literal operator or a numeric literal
@@ -452,6 +472,7 @@ impl Sema<'_, '_> {
         operand: UdOperand,
         loc: Loc,
         ud_loc: Loc,
+        prov: Option<crate::lookup::WalkProvenance>,
     ) -> ExprId {
         if forms
             .iter()
@@ -464,7 +485,7 @@ impl Sema<'_, '_> {
                 raw.len() as u64 + 1,
             );
             let arg = self.builder().string_literal(ty, StringKind::Ordinary, id, loc);
-            return self.udl_call(sfx, &[arg], loc, ud_loc);
+            return self.udl_call(sfx, &[arg], loc, ud_loc, prov);
         }
         let templates = Self::templates_of(forms, TemplForm::CharPack);
         if !templates.is_empty() {
@@ -475,7 +496,7 @@ impl Sema<'_, '_> {
                     TemplateArg::value(QualType::CHAR, v)
                 })
                 .collect();
-            return self.udl_template_call(sfx, &templates, &targs, loc, ud_loc);
+            return self.udl_template_call(sfx, &templates, &targs, loc, ud_loc, prov);
         }
         self.reject_ud_suffix(Some(sfx_str), ud_loc, operand);
         self.recover_err(&[], loc)
@@ -488,9 +509,9 @@ impl Sema<'_, '_> {
         }
         let ty = self.ast.types.canonical(self.ety(e)).without_quals();
         let sfx = self.intern(&kiln_lex::literal::ud_suffix_name(sfx_str));
-        let forms = self.literal_op_forms(sfx);
+        let (forms, prov) = self.literal_op_forms(sfx);
         if forms.iter().any(|f| f.1 == LitOpForm::One(ty)) {
-            return self.udl_call(sfx, &[e], loc, ud_loc);
+            return self.udl_call(sfx, &[e], loc, ud_loc, prov);
         }
         self.reject_ud_suffix(Some(sfx_str), ud_loc, UdOperand::Char(ty));
         self.recover_err(&[], loc)
@@ -510,7 +531,7 @@ impl Sema<'_, '_> {
             return e;
         }
         let sfx = self.intern(&kiln_lex::literal::ud_suffix_name(sfx_str));
-        let forms = self.literal_op_forms(sfx);
+        let (forms, prov) = self.literal_op_forms(sfx);
         let templates = Self::templates_of(&forms, TemplForm::ClassNttp);
         if !templates.is_empty() {
             return self.udl_template_call(
@@ -519,6 +540,7 @@ impl Sema<'_, '_> {
                 &[TemplateArg::expr(e, None)],
                 loc,
                 ud_loc,
+                prov,
             );
         }
         let (enc, bytes) = self.ast.strings.get(self.ast.exprs.string_lit(e));
@@ -534,7 +556,7 @@ impl Sema<'_, '_> {
         if forms.iter().any(|f| matches!(f.1, LitOpForm::Two(t) if self.is_const_ptr_to(t, elem))) {
             let st = self.size_type();
             let len = self.builder().int_literal(st, units.len() as u64, Radix::Decimal, loc);
-            return self.udl_call(sfx, &[e, len], loc, ud_loc);
+            return self.udl_call(sfx, &[e, len], loc, ud_loc, prov);
         }
         // The GNU `template<class C, C...>` form is an extension the
         // standard rules never reach: the `(str, len)` operator wins
@@ -547,7 +569,7 @@ impl Sema<'_, '_> {
                 let v = self.int_const(elem, i128::from(*u));
                 targs.push(TemplateArg::value(elem, v));
             }
-            return self.udl_template_call(sfx, &templates, &targs, loc, ud_loc);
+            return self.udl_template_call(sfx, &templates, &targs, loc, ud_loc, prov);
         }
         self.reject_ud_suffix(Some(sfx_str), ud_loc, UdOperand::String(elem));
         self.recover_err(&[], loc)

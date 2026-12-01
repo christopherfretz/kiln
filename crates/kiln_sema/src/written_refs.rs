@@ -1262,21 +1262,30 @@ impl Sema<'_, '_> {
         &mut self,
         winner_key: DeclId,
         scope: DeclId,
-        udirs: &[(DeclId, DeclId, crate::lookup::UdirVia)],
+        udirs: &[crate::lookup::UdirHit],
         routes: &mut Vec<Route>,
         ok: &mut bool,
     ) {
-        for &(raw, nominated, via) in udirs {
-            if self.ast.decls.hidden_shadow(raw).is_some() {
+        for &hit in udirs {
+            if self.ast.decls.hidden_shadow(hit.decl).is_some() {
                 continue;
             }
-            if self.ast.first(self.ast.strip_shadow(raw)) != winner_key {
+            if self.ast.first(self.ast.strip_shadow(hit.decl)) != winner_key {
                 continue;
             }
-            let Some(raw) = self.module_visible_redecl(raw) else { continue };
-            let udir = match via {
+            let Some(raw) = self.module_visible_redecl(hit.decl) else { continue };
+            if hit.incomplete {
+                *ok = false;
+                continue;
+            }
+            let udir = match hit.via {
                 crate::lookup::UdirVia::Directive(d) => Some(d),
-                crate::lookup::UdirVia::Namespace(h) => self.find_using_directive(h, nominated),
+                crate::lookup::UdirVia::Namespace(h) => {
+                    match self.find_unique_using_directive(h, hit.nominated) {
+                        Some((d, false)) => Some(d),
+                        Some((_, true)) | None => None,
+                    }
+                }
             };
             let Some(udir) = udir else {
                 *ok = false;
@@ -1545,10 +1554,16 @@ impl Sema<'_, '_> {
             // The scope's own declaration: no directive (§18.7.3).
             return None;
         }
-        let hit = p.udirs.iter().find(|&&(d, _, _)| key_of(self, d) == key).copied();
+        let hit = p.udirs.iter().find(|h| key_of(self, h.decl) == key).copied();
         match hit {
-            Some((_, _, crate::lookup::UdirVia::Directive(d))) => Some(d),
-            Some((_, n, crate::lookup::UdirVia::Namespace(h))) => self.find_using_directive(h, n),
+            Some(crate::lookup::UdirHit { via: crate::lookup::UdirVia::Directive(d), .. }) => {
+                Some(d)
+            }
+            Some(crate::lookup::UdirHit {
+                nominated,
+                via: crate::lookup::UdirVia::Namespace(h),
+                ..
+            }) => self.find_using_directive(h, nominated),
             None => None,
         }
     }
@@ -1619,6 +1634,94 @@ impl Sema<'_, '_> {
         let d = self.scan_using_directive(holder, self.ast.first(nominated), 0);
         self.ast.written_refs.cache_directive(holder, nominated, d);
         d
+    }
+
+    /// The using-directive in namespace `holder` (its reopenings, linkage
+    /// specifications and inline namespaces) nominating `nominated`, along
+    /// with whether more than one such directive exists; cached transiently
+    /// in `written_walk_prov.udir_unique` (spec/ast.md §18.16).
+    fn find_unique_using_directive(
+        &mut self,
+        holder: DeclId,
+        nominated: DeclId,
+    ) -> Option<(DeclId, bool)> {
+        let nominated = self.ast.first(nominated);
+        if let Some(&cached) = self.written_walk_prov.udir_unique.get(&(holder, nominated)) {
+            return cached;
+        }
+        let mut first = None;
+        let mut multiple = false;
+        self.scan_using_directives_multi(holder, nominated, 0, &mut first, &mut multiple);
+        let res = first.map(|d| (d, multiple));
+        self.written_walk_prov.udir_unique.insert((holder, nominated), res);
+        res
+    }
+
+    fn scan_using_directives_multi(
+        &self,
+        ns: DeclId,
+        nominated: DeclId,
+        depth: u32,
+        first: &mut Option<DeclId>,
+        multiple: &mut bool,
+    ) {
+        if depth > 32 || *multiple {
+            return;
+        }
+        let mut opened: Vec<DeclId> = self.ast.redecls_of(ns).collect();
+        opened.reverse();
+        for r in opened {
+            self.scan_members_for_directives_multi(r, nominated, 0, first, multiple);
+            if *multiple {
+                return;
+            }
+        }
+        let inline: Vec<DeclId> = self.ast.lookup.inline_children(self.ast.first(ns)).to_vec();
+        for c in inline {
+            self.scan_using_directives_multi(c, nominated, depth + 1, first, multiple);
+            if *multiple {
+                return;
+            }
+        }
+    }
+
+    fn scan_members_for_directives_multi(
+        &self,
+        ctx: DeclId,
+        nominated: DeclId,
+        depth: u32,
+        first: &mut Option<DeclId>,
+        multiple: &mut bool,
+    ) {
+        if depth > 32 || *multiple {
+            return;
+        }
+        for m in self.ast.decls.members(ctx) {
+            match self.kind_of(m) {
+                DeclKind::UsingDirective
+                    if self.ast.using_target(m).map(|n| self.ast.first(n)) == Some(nominated) =>
+                {
+                    if first.is_some() {
+                        *multiple = true;
+                        return;
+                    }
+                    *first = Some(m);
+                }
+                DeclKind::LinkageSpec | DeclKind::Export => {
+                    self.scan_members_for_directives_multi(
+                        m,
+                        nominated,
+                        depth + 1,
+                        first,
+                        multiple,
+                    );
+                    if *multiple {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     fn scan_using_directive(&self, ns: DeclId, nominated: DeclId, depth: u32) -> Option<DeclId> {

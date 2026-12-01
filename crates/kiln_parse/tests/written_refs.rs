@@ -5577,3 +5577,170 @@ int extc_x = cf(A::T{});
     assert_eq!(line_col(&sm, ast.decls.get(cf_rt.found).loc()).0, 42);
     assert!(matches!(cf_rt.kind, RouteKind::AdlNamespace { ns } if qname(ns) == "A"));
 }
+
+/// WP-3885 MED 1: transitive `using namespace` chains and deduplicated
+/// multi-path using-directives must fail closed (`!routes_complete`, empty
+/// routes), while single-hop direct using-directives (including via an inline
+/// namespace or alongside an unrelated transitive chain) stay complete.
+#[test]
+fn transitive_and_deduped_using_directive_routes_fail_closed() {
+    use kiln_ast::written_refs::RouteKind;
+    let src = "\
+namespace C { int f(int); }
+namespace A { using namespace C; }
+namespace B { using namespace C; }
+namespace UnrelInner { int g(int); }
+namespace UnrelOuter { using namespace UnrelInner; }
+int t3() { using namespace A; return f(3); }
+namespace D {
+  using namespace A;
+  int d_call() { return f(3); }
+}
+int two_roots() { using namespace A; using namespace B; return f(3); }
+int direct_plus_trans_ca() { using namespace C; using namespace A; return f(3); }
+int direct_plus_trans_ac() { using namespace A; using namespace C; return f(3); }
+int dup_block() { using namespace C; using namespace C; return f(3); }
+namespace E {
+  using namespace C;
+  int block_and_ns() { using namespace C; return f(3); }
+}
+namespace DupNs {
+  using namespace C;
+  using namespace C;
+  int dup_ns_call() { return f(3); }
+}
+int direct_block() { using namespace C; return f(3); }
+namespace DirectNs {
+  using namespace C;
+  int direct_ns_call() { return f(3); }
+}
+namespace InlineHost {
+  inline namespace V {
+    using namespace C;
+    int inline_ns_call() { return f(3); }
+  }
+}
+int direct_with_unrel_trans() { using namespace UnrelOuter; using namespace C; return f(3); }
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("udir_chains.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+    let call_on = |line: u32| {
+        t.iter()
+            .find(|(_, r)| {
+                r.role == RefRole::Expr
+                    && line_col(&sm, r.range.lo).0 == line
+                    && sm.span_text(r.range) == Some("f")
+            })
+            .map_or_else(|| panic!("missing call `f` on line {line}"), |(id, _)| id)
+    };
+
+    // Transitive or deduped paths must fail closed.
+    for (line, label) in [
+        (6u32, "t3 block-scope transitive A->C"),
+        (9, "namespace D transitive D->A->C"),
+        (11, "two transitive roots A->C and B->C"),
+        (12, "direct C + transitive A->C"),
+        (13, "transitive A->C + direct C"),
+        (14, "duplicate block-scope using namespace C"),
+        (17, "block + enclosing namespace using namespace C"),
+        (22, "duplicate namespace-scope using namespace C"),
+    ] {
+        let id = call_on(line);
+        assert!(
+            !t.routes_complete(id),
+            "{label} (line {line}): expected !routes_complete, got routes={:?}",
+            t.routes(id),
+        );
+        assert!(
+            t.routes(id).is_empty(),
+            "{label} (line {line}): expected empty routes when incomplete",
+        );
+    }
+
+    // Single-hop direct controls stay complete.
+    for (line, label) in [
+        (24u32, "direct block-scope using namespace C"),
+        (27, "direct namespace-scope using namespace C"),
+        (32, "direct inline-namespace using namespace C"),
+        (35, "direct C alongside unrelated transitive chain"),
+    ] {
+        let id = call_on(line);
+        assert!(t.routes_complete(id), "{label} (line {line}): expected routes_complete");
+        let [rt] = t.routes(id) else {
+            panic!("{label} (line {line}): expected 1 route, got {:?}", t.routes(id));
+        };
+        assert!(
+            matches!(rt.kind, RouteKind::Ordinary { udir: Some(_), .. }),
+            "{label} (line {line}): expected Ordinary with udir, got {:?}",
+            rt.kind,
+        );
+    }
+}
+
+/// WP-3885 LOW 2 & LOW 3 & LOW 4: `consteval` non-member operators peel
+/// `ConstantExpr` so they hit `written_walk_prov.opers` without re-walking,
+/// and UDLs (including `consteval` and class-returning temporaries) match
+/// `last_udl` by `ExprId`.
+#[test]
+fn consteval_operator_and_udl_routes_use_cached_provenance() {
+    use kiln_ast::written_refs::RouteKind;
+    let src = "\
+struct S { int v; };
+consteval int operator+(S a, S b) { return a.v + b.v; }
+struct Boxed { int v; ~Boxed() {} };
+namespace U {
+  consteval int operator\"\"_ce(unsigned long long n) { return int(n); }
+  Boxed operator\"\"_bx(unsigned long long n) { return Boxed{int(n)}; }
+}
+using namespace U;
+int test_ce() {
+  int a = S{1} + S{2};
+  int b = 3_ce;
+  int c = (4_bx).v;
+  return a + b + c;
+}
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("consteval_op_udl.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx20, written_refs: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+
+    let op_id = t
+        .iter()
+        .find(|(_, r)| r.role == RefRole::Operator && line_col(&sm, r.range.lo).0 == 10)
+        .map(|(id, _)| id)
+        .expect("consteval operator+ on line 10");
+    assert!(t.routes_complete(op_id), "consteval operator+ routes should be complete");
+    assert!(
+        t.routes(op_id).iter().any(|rt| matches!(rt.kind, RouteKind::Ordinary { udir: None, .. })),
+        "consteval operator+ should carry Ordinary route from cached walk",
+    );
+
+    for (line, label) in [(11u32, "consteval UDL"), (12, "temporary-returning UDL")] {
+        let udl_id = t
+            .iter()
+            .find(|(_, r)| r.role == RefRole::UdSuffix && line_col(&sm, r.range.lo).0 == line)
+            .map_or_else(|| panic!("missing UDL on line {line}"), |(id, _)| id);
+        assert!(t.routes_complete(udl_id), "{label}: expected routes_complete");
+        assert!(
+            matches!(t.routes(udl_id), [rt] if matches!(rt.kind, RouteKind::Ordinary { udir: Some(_), .. })),
+            "{label}: expected Ordinary udir route, got {:?}",
+            t.routes(udl_id),
+        );
+    }
+}

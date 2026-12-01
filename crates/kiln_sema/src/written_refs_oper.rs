@@ -220,14 +220,14 @@ impl Sema<'_, '_> {
             Some((d, f)) => (Some(d), f, 0),
             None => (None, None, REF_UNRESOLVED),
         };
-        let last_udl = self.written_walk_prov.last_udl.take();
+        let last_udl = self.written_walk_prov.last_udl.take().filter(|(ex, _)| *ex == e);
         let routes = target.and_then(|(d, _)| {
             let winner_key = self.winner_lookup_key(d);
             let name = self.ast.decls.get(winner_key).name();
             if name == DeclName::EMPTY {
                 return None;
             }
-            let (ord_routes, ord_ok) = match last_udl.as_ref().filter(|(n, _)| *n == name) {
+            let (ord_routes, ord_ok) = match last_udl.as_ref() {
                 Some((_, p)) => self.collect_ordinary_routes_from_walk(winner_key, name, p),
                 None => (Vec::new(), false),
             };
@@ -1430,10 +1430,8 @@ impl Sema<'_, '_> {
                 prov_walk = Some(p);
                 list
             } else {
-                let (found, p) = self.lookup_operator_name_provenance(dn);
-                let list = found.decls.iter().copied().zip(found.found.iter().copied()).collect();
-                prov_walk = Some(p);
-                list
+                // Fail closed: no re-walk on cache miss (spec/ast.md §18.16.1).
+                Vec::new()
             };
             Some((fop, fns))
         };

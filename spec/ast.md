@@ -7324,11 +7324,14 @@ and `RouteKind` is:
 
 - `Ordinary { scope: DeclId, udir: Option<DeclId> }`, where `scope` is
   the namespace, translation unit, or function owning the block scope in
-  which ordinary lookup stopped, and `udir` is the `UsingDirective` that
-  made `found` visible, if any. Matching `§18.7.3`, `udir` records only
-  the last link of a transitive `using namespace` chain (`A -> B -> C`
-  records the directive nominating `C`), so two distinct outer
-  directives reaching the same final directive collapse into one route;
+  which ordinary lookup stopped, and `udir` is the direct `UsingDirective`
+  that made `found` visible, if any. A single-hop direct `using namespace`
+  directive (including one declared in an inline namespace of the holding
+  namespace) produces a complete route; when a matching namespace was
+  reached transitively through a chain of `using namespace` directives
+  (length ≥ 2) or via more than one directive path (deduplicated during
+  the walk, or duplicate directives in the same namespace), route
+  collection fails closed (`ROUTES_COMPLETE` clear, empty `routes`);
 - `AdlNamespace { ns: DeclId }`;
 - `AdlFriend { class: DeclId }`.
 
@@ -7367,9 +7370,10 @@ function declaration).
   `subst_routes_complete(row)`, and `token_less_routes_complete(row)`.
   **Fail closed:** if a route cannot be computed exactly (for example, a
   dependent token-less operator whose definition-context ordinary walk
-  provenance was not stored, or a `UdirVia` that cannot be mapped to a
-  directive), `ROUTES_COMPLETE` is left clear and no partial list is
-  marked complete.
+  provenance was not stored, a matching namespace reached transitively
+  through a `using namespace` chain or via deduplicated/duplicate
+  directives, or a `UdirVia` that cannot be mapped to a unique directive),
+  `ROUTES_COMPLETE` is left clear and no partial list is marked complete.
 - **C6:** a rewritten or reversed comparison carries the routes of the
   rewritten name's lookup (`operator==` or `operator<=>`), and the row
   carries `REF_REWRITTEN` (and `REF_REVERSED` when reversed).

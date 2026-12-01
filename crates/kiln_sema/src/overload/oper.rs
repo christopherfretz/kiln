@@ -1197,7 +1197,6 @@ impl Sema<'_, '_> {
 
     /// Builds the call of the selected operator function and the rest of
     /// a rewritten comparison ([over.match.oper]/10-11).
-    #[allow(clippy::too_many_arguments, reason = "the operator's parts")]
     #[allow(clippy::too_many_arguments, reason = "operator selection and its operands")]
     fn finish_operator(
         &mut self,
@@ -1250,20 +1249,22 @@ impl Sema<'_, '_> {
         // deduced: an SVE parameter or return type without SVE support.
         self.check_sve_use(f, loc);
         let _ = self.check_long_double_use(f, loc);
-        let mut inner_call = call;
-        while self.ast.exprs.get(inner_call).kind() == ExprKind::CXXBindTemporaryExpr {
-            inner_call = self.ast.exprs.operand(inner_call);
-        }
         if adl {
             // clang's `IsADLCandidate` (dumped `adl`).
-            if self.ast.exprs.get(inner_call).kind() == ExprKind::CXXOperatorCallExpr {
-                self.ast.exprs.set_call_adl(inner_call);
+            let mut c = call;
+            while self.ast.exprs.get(c).kind() == ExprKind::CXXBindTemporaryExpr {
+                c = self.ast.exprs.operand(c);
+            }
+            if self.ast.exprs.get(c).kind() == ExprKind::CXXOperatorCallExpr {
+                self.ast.exprs.set_call_adl(c);
             }
         } else if !oper_provs.is_empty()
-            && self.ast.exprs.get(inner_call).kind() == ExprKind::CXXOperatorCallExpr
             && !matches!(self.kind_of(f), DeclKind::CXXMethod | DeclKind::CXXConversion)
         {
-            self.written_walk_prov.opers.insert(inner_call, oper_provs);
+            let inner = self.written_oper_peel(call);
+            if self.ast.exprs.get(inner).kind() == ExprKind::CXXOperatorCallExpr {
+                self.written_walk_prov.opers.insert(inner, oper_provs);
+            }
         }
         let OperForm::Binary(bop) = form else { return OperResult::Done(call) };
         if rewrite == Rewrite::None {
