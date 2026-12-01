@@ -9,5 +9,8 @@ template <class P> struct M {
 };
 template <class T, class U> concept C = sizeof(U) > 0;
 template <class T> int pf() { C<typename T::X> auto v = 0; return v; }
-inline int in_prefix() { return M<int>::g(A{}) + M<int>::I<A>{}.u.m + M<int>::v<A> + pf<A>() + M<int>::J<A>{}.z.m; }
+template <class T, template <class> class Tm = T::template Z> using TA = Tm<int>;
+template <class T, template <class> class Tm = T::template Z> concept CC = sizeof(Tm<int>) > 0;
+template <class P> int lf() { auto g = []<class T, class = typename T::X>(T) { return 1; }; return g(P{}); }
+inline int in_prefix() { return M<int>::g(A{}) + M<int>::I<A>{}.u.m + M<int>::v<A> + pf<A>() + M<int>::J<A>{}.z.m + TA<A>{}.m + CC<A> + lf<A>(); }
 } // namespace mh

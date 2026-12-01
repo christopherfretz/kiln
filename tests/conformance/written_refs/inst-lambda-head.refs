@@ -1,0 +1,120 @@
+15:26-15:30  base  'Base' -> Base@14:8 in=n::S@15:22
+16:26-16:30  base  'Base' -> Base@14:8 in=m::T@16:22
+18:48-18:49  nns  'T' -> T@18:21 in=f()::(lambda)::operator()@18:12
+18:51-18:52  type  'X' -> (dependent) q=18:48 in=f()::(lambda)::operator()@18:12
+18:51-18:52  type  'X' -> Base::X@14:22 spec=f()::(lambda)::operator()<m::T, void>@18:12 naming=m::T@16:22
+18:51-18:52  type  'X' -> n::S::X@15:40 spec=f()::(lambda)::operator()<n::S, void>@18:12
+18:32-18:38  template  'void_t' -> void_t@13:27 in=f()::(lambda)::operator()@18:12
+18:55-18:56  type  'T' -> T@18:21 in=(anonymous)@18:56
+19:10-19:11  expr  'g' -> g@18:8 in=f@17:24
+19:12-19:13  nns  'n' -> n@15:11 in=f@17:24
+19:15-19:16  type  'S' -> n::S@15:22 q=19:12 in=f@17:24
+19:11-19:12  operator  '(' -> (dependent) close=19:18 in=f@17:24 search=operator():per-instantiation(member,conversions)
+19:11-19:12  operator  '(' -> f()::(lambda)::operator()<n::S, void>@18:12 found=f()::(lambda)::operator()@18:12 spec=f<int>@17:24 how=member search=operator():member+conversions
+19:22-19:23  expr  'g' -> g@18:8 in=f@17:24
+19:24-19:25  nns  'm' -> m@16:11 in=f@17:24
+19:27-19:28  type  'T' -> m::T@16:22 q=19:24 in=f@17:24
+19:23-19:24  operator  '(' -> (dependent) close=19:30 in=f@17:24 search=operator():per-instantiation(member,conversions)
+19:23-19:24  operator  '(' -> f()::(lambda)::operator()<m::T, void>@18:12 found=f()::(lambda)::operator()@18:12 spec=f<int>@17:24 how=member search=operator():member+conversions
+19:20-19:21  operator  '+' -> (dependent) in=f@17:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+19:20-19:21  operator  '+' -> (builtin) spec=f<int>@17:24 how=builtin
+23:50-23:51  nns  'T' -> T@23:23 in=C::h()::(lambda)::operator()@23:14
+23:53-23:54  type  'X' -> (dependent) q=23:50 in=C::h()::(lambda)::operator()@23:14
+23:53-23:54  type  'X' -> n::S::X@15:40 spec=C<int>::h()::(lambda)::operator()<n::S, void>@23:14
+23:34-23:40  template  'void_t' -> void_t@13:27 in=C::h()::(lambda)::operator()@23:14
+23:57-23:58  type  'T' -> T@23:23 in=(anonymous)@23:58
+24:12-24:13  expr  'g' -> C::g@23:10 in=C::h@22:7
+24:14-24:15  nns  'n' -> n@15:11 in=C::h@22:7
+24:17-24:18  type  'S' -> n::S@15:22 q=24:14 in=C::h@22:7
+24:13-24:14  operator  '(' -> (dependent) close=24:20 in=C::h@22:7 search=operator():per-instantiation(member,conversions)
+24:13-24:14  operator  '(' -> C<int>::h()::(lambda)::operator()<n::S, void>@23:14 found=C<int>::h()::(lambda)::operator()@23:14 spec=C<int>::h@22:7 how=member search=operator():member+conversions
+30:52-30:53  nns  'T' -> T@30:25 in=loc()::L::h()::(lambda)::operator()@30:16
+30:55-30:56  type  'X' -> (dependent) q=30:52 in=loc()::L::h()::(lambda)::operator()@30:16
+30:55-30:56  type  'X' -> Base::X@14:22 spec=loc()::L::h()::(lambda)::operator()<m::T, void>@30:16 naming=m::T@16:22
+30:36-30:42  template  'void_t' -> void_t@13:27 in=loc()::L::h()::(lambda)::operator()@30:16
+30:59-30:60  type  'T' -> T@30:25 in=(anonymous)@30:60
+31:14-31:15  expr  'g' -> L::g@30:12 in=loc()::L::h@29:9
+31:16-31:17  nns  'm' -> m@16:11 in=loc()::L::h@29:9
+31:19-31:20  type  'T' -> m::T@16:22 q=31:16 in=loc()::L::h@29:9
+31:15-31:16  operator  '(' -> (dependent) close=31:22 in=loc()::L::h@29:9 search=operator():per-instantiation(member,conversions)
+31:15-31:16  operator  '(' -> loc()::L::h()::(lambda)::operator()<m::T, void>@30:16 found=loc()::L::h()::(lambda)::operator()@30:16 spec=loc()::L::h@29:9 how=member search=operator():member+conversions
+34:10-34:11  type  'L' -> L@28:10 in=loc@27:24
+34:14-34:15  member  'h' -> loc()::L::h@29:9 in=loc@27:24
+38:50-38:51  nns  'T' -> T@38:23 in=nest()::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@38:14
+38:53-38:54  type  'X' -> (dependent) q=38:50 in=nest()::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@38:14
+38:53-38:54  type  'X' -> n::S::X@15:40 spec=nest()::(lambda)::operator()(int)::(lambda)::operator()<n::S, void>@38:14
+38:34-38:40  template  'void_t' -> void_t@13:27 in=nest()::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@38:14
+38:57-38:58  type  'T' -> T@38:23 in=(anonymous)@38:58
+39:12-39:13  expr  'g' -> (lambda at tests/conformance/written_refs/inst-lambda-head.cpp:37:12)::g@38:10 in=nest()::(lambda)::operator()@37:12
+39:14-39:15  nns  'n' -> n@15:11 in=nest()::(lambda)::operator()@37:12
+39:17-39:18  type  'S' -> n::S@15:22 q=39:14 in=nest()::(lambda)::operator()@37:12
+39:13-39:14  operator  '(' -> (dependent) close=39:20 in=nest()::(lambda)::operator()@37:12 search=operator():per-instantiation(member,conversions)
+39:13-39:14  operator  '(' -> nest()::(lambda)::operator()(int)::(lambda)::operator()<n::S, void>@38:14 found=nest()::(lambda)::operator()(int)::(lambda)::operator()@38:14 spec=nest()::(lambda)::operator()<int>@37:12 how=member search=operator():member+conversions
+41:10-41:11  expr  'o' -> o@37:8 in=nest@36:24
+41:11-41:12  operator  '(' -> (dependent) close=41:13 in=nest@36:24 search=operator():per-instantiation(member,conversions)
+41:11-41:12  operator  '(' -> nest()::(lambda)::operator()<int>@37:12 found=nest()::(lambda)::operator()@37:12 spec=nest<int>@36:24 how=member search=operator():member+conversions
+44:48-44:49  nns  'T' -> T@44:21 in=(lambda)::operator()()::(lambda)::operator()@44:12
+44:51-44:52  type  'X' -> (dependent) q=44:48 in=(lambda)::operator()()::(lambda)::operator()@44:12
+44:51-44:52  type  'X' -> n::S::X@15:40 spec=(lambda)::operator()()::(lambda)::operator()<n::S, void>@44:12
+44:32-44:38  template  'void_t' -> void_t@13:27 in=(lambda)::operator()()::(lambda)::operator()@44:12
+44:55-44:56  type  'T' -> T@44:21 in=(anonymous)@44:56
+45:10-45:11  expr  'g' -> (lambda at tests/conformance/written_refs/inst-lambda-head.cpp:43:29)::g@44:8 in=(lambda)::operator()@43:29
+45:12-45:13  nns  'n' -> n@15:11 in=(lambda)::operator()@43:29
+45:15-45:16  type  'S' -> n::S@15:22 q=45:12 in=(lambda)::operator()@43:29
+45:11-45:12  operator  '(' -> (dependent) close=45:18 in=(lambda)::operator()@43:29 search=operator():per-instantiation(member,conversions)
+45:11-45:12  operator  '(' -> (lambda)::operator()()::(lambda)::operator()<n::S, void>@44:12 found=(lambda)::operator()()::(lambda)::operator()@44:12 spec=vt<int>@43:24 how=member search=operator():member+conversions
+46:2-46:3  operator  '(' -> (dependent) close=46:3 in=vt@43:24 search=operator():per-instantiation(member,conversions)
+46:2-46:3  operator  '(' -> (lambda)::operator()@43:29 spec=vt<int>@43:24 how=member search=operator():member+conversions
+48:48-48:49  nns  'T' -> T@48:21 in=plain()::(lambda)::operator()@48:12
+48:51-48:52  type  'X' -> (dependent) q=48:48 in=plain()::(lambda)::operator()@48:12
+48:51-48:52  type  'X' -> n::S::X@15:40 spec=plain()::(lambda)::operator()<n::S, void>@48:12
+48:32-48:38  template  'void_t' -> void_t@13:27 in=plain()::(lambda)::operator()@48:12
+48:55-48:56  type  'T' -> T@48:21 in=(anonymous)@48:56
+49:10-49:11  expr  'g' -> g@48:8 in=plain@47:5
+49:12-49:13  nns  'n' -> n@15:11 in=plain@47:5
+49:15-49:16  type  'S' -> n::S@15:22 q=49:12 in=plain@47:5
+49:11-49:12  operator  '(' -> plain()::(lambda)::operator()<n::S, void_t<typename n::S::X>>@48:12 found=plain()::(lambda)::operator()@48:12 close=49:18 in=plain@47:5 how=member search=operator():member+conversions
+52:52-52:53  nns  'T' -> T@52:21 in=tt()::(lambda)::operator()@52:12
+52:64-52:65  template  'Z' -> (dependent) q=52:52 in=tt()::(lambda)::operator()@52:12
+52:64-52:65  template  'Z' -> Base::Z@14:52 spec=tt()::(lambda)::operator()<m::T, Base::Z>@52:12 naming=m::T@16:22
+52:64-52:65  template  'Z' -> n::S::Z@15:70 spec=tt()::(lambda)::operator()<n::S, n::S::Z>@52:12
+52:67-52:68  type  'T' -> T@52:21 in=(anonymous)@52:68
+52:79-52:81  template  'TT' -> TT@52:47 in=tt()::(lambda)::operator()@52:12
+52:89-52:90  member  'm' -> (dependent) in=tt()::(lambda)::operator()@52:12
+52:89-52:90  member  'm' -> Base::Z<int>::m@14:60 spec=tt()::(lambda)::operator()<m::T, Base::Z>@52:12
+52:89-52:90  member  'm' -> n::S::Z<int>::m@15:78 spec=tt()::(lambda)::operator()<n::S, n::S::Z>@52:12
+53:10-53:11  expr  'g' -> g@52:8 in=tt@51:24
+53:12-53:13  nns  'n' -> n@15:11 in=tt@51:24
+53:15-53:16  type  'S' -> n::S@15:22 q=53:12 in=tt@51:24
+53:11-53:12  operator  '(' -> (dependent) close=53:18 in=tt@51:24 search=operator():per-instantiation(member,conversions)
+53:11-53:12  operator  '(' -> tt()::(lambda)::operator()<n::S, n::S::Z>@52:12 found=tt()::(lambda)::operator()@52:12 spec=tt<int>@51:24 how=member search=operator():member+conversions
+53:22-53:23  expr  'g' -> g@52:8 in=tt@51:24
+53:24-53:25  nns  'm' -> m@16:11 in=tt@51:24
+53:27-53:28  type  'T' -> m::T@16:22 q=53:24 in=tt@51:24
+53:23-53:24  operator  '(' -> (dependent) close=53:30 in=tt@51:24 search=operator():per-instantiation(member,conversions)
+53:23-53:24  operator  '(' -> tt()::(lambda)::operator()<m::T, Base::Z>@52:12 found=tt()::(lambda)::operator()@52:12 spec=tt<int>@51:24 how=member search=operator():member+conversions
+53:20-53:21  operator  '+' -> (dependent) in=tt@51:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+53:20-53:21  operator  '+' -> (builtin) spec=tt<int>@51:24 how=builtin
+56:43-56:44  nns  'P' -> P@55:17 in=fp()::(lambda)::operator()@56:12
+56:46-56:47  type  'X' -> (dependent) q=56:43 in=fp()::(lambda)::operator()@56:12
+56:46-56:47  type  'X' -> n::S::X@15:40 spec=fp<n::S>@55:24
+56:49-56:50  type  'T' -> T@56:21 in=(anonymous)@56:50
+57:10-57:11  expr  'g' -> g@56:8 in=fp@55:24
+57:11-57:12  operator  '(' -> (dependent) close=57:13 in=fp@55:24 search=operator():per-instantiation(member,conversions)
+57:11-57:12  operator  '(' -> fp()::(lambda)::operator()<int, n::S::X>@56:12 found=fp()::(lambda)::operator()@56:12 spec=fp<n::S>@55:24 how=member search=operator():member+conversions
+60:48-60:49  nns  'T' -> T@60:21 in=never()::(lambda)::operator()@60:12
+60:51-60:52  type  'X' -> (dependent) q=60:48 in=never()::(lambda)::operator()@60:12
+60:32-60:38  template  'void_t' -> void_t@13:27 in=never()::(lambda)::operator()@60:12
+60:55-60:56  type  'T' -> T@60:21 in=(anonymous)@60:56
+63:9-63:10  expr  'f' -> f<int>@17:24 found=f@17:24 in=r@63:5 adl-ns=
+63:20-63:21  template  'C' -> C@21:27 in=r@63:5
+63:29-63:30  member  'h' -> C<int>::h@22:7 in=r@63:5
+63:35-63:38  expr  'loc' -> loc<int>@27:24 found=loc@27:24 in=r@63:5 adl-ns=
+63:48-63:52  expr  'nest' -> nest<int>@36:24 found=nest@36:24 in=r@63:5 adl-ns=
+63:62-63:64  expr  'vt' -> vt@43:24 found=vt@43:24 in=r@63:5
+63:72-63:77  expr  'plain' -> plain@47:5 in=r@63:5 adl-ns=
+63:82-63:84  expr  'tt' -> tt<int>@51:24 found=tt@51:24 in=r@63:5 adl-ns=
+64:12-64:13  nns  'n' -> n@15:11 in=r@63:5
+64:15-64:16  type  'S' -> n::S@15:22 q=64:12 in=r@63:5
+64:9-64:11  expr  'fp' -> fp<n::S>@55:24 found=fp@55:24 in=r@63:5 adl-ns=
+64:22-64:27  expr  'never' -> never<int>@59:24 found=never@59:24 in=r@63:5 adl-ns=

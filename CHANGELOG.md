@@ -26,9 +26,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   their per-specialization rows (spec/ast.md §18.9.4).
 - A dependent template name written as a template template argument
   or default (`Def<T::template Z>`, `template <class> class Tm =
-  T::template Z`, also in a member template's head and as a pack
-  expansion) gets its per-specialization rows; before, it got none
-  (spec/ast.md §18.9.4 "Template names").
+  T::template Z`, also in a member template's, an alias template's, a
+  concept's or a generic lambda's head and as a pack expansion) gets its
+  per-specialization rows; before, it got none (spec/ast.md §18.9.4
+  "Template names"). Dependent types in a generic lambda's head in any
+  templated context get theirs too (spec/ast.md §18.9.1
+  "Completeness").
 - A recording site for a dependent type, template name, using-declarator
   or dependent identifier-named friend specialization that cannot find
   the pattern entry it substituted no longer drops the row silently: it

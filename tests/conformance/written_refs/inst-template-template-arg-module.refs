@@ -9,22 +9,65 @@ ttarg_mod.cppm:7:91-7:92  template  'Z' -> (dependent) q=ttarg_mod.cppm:7:79 in=
 ttarg_mod.cppm:7:91-7:92  template  'Z' -> tg::A::Z@ttarg_mod.cppm:3:36 spec=tg::TT<int>::I@ttarg_mod.cppm:7:101
 ttarg_mod.cppm:7:91-7:92  template  'Z' -> tg::B::Z@ttarg_mod.cppm:4:36 spec=tg::TT<int>::I@ttarg_mod.cppm:7:101
 ttarg_mod.cppm:7:105-7:107  template  'Tm' -> Tm@ttarg_mod.cppm:7:74 in=tg::TT::I::z@ttarg_mod.cppm:7:113
-ttarg_mod.cppm:8:40-8:41  type  'A' -> tg::A@ttarg_mod.cppm:3:8 in=tg::in_unit@ttarg_mod.cppm:8:12
-ttarg_mod.cppm:8:38-8:39  template  'W' -> tg::W@ttarg_mod.cppm:6:27 in=tg::in_unit@ttarg_mod.cppm:8:12
-ttarg_mod.cppm:8:53-8:55  nns  'TT' -> tg::TT@ttarg_mod.cppm:7:27 in=tg::in_unit@ttarg_mod.cppm:8:12
-ttarg_mod.cppm:8:64-8:65  type  'A' -> tg::A@ttarg_mod.cppm:3:8 in=tg::in_unit@ttarg_mod.cppm:8:12
-ttarg_mod.cppm:8:62-8:63  template  'I' -> tg::TT<int>::I@ttarg_mod.cppm:7:101 q=ttarg_mod.cppm:8:53 in=tg::in_unit@ttarg_mod.cppm:8:12
-14:27-14:29  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@14:5
-14:33-14:35  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@14:5
-14:37-14:38  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=14:33 in=run@14:5
-14:31-14:32  template  'W' -> tg::W@ttarg_mod.cppm:6:27 q=14:27 in=run@14:5
-14:50-14:52  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@14:5
-14:54-14:56  nns  'TT' -> tg::TT@ttarg_mod.cppm:7:27 q=14:50 in=run@14:5
-14:65-14:67  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@14:5
-14:69-14:70  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=14:65 in=run@14:5
-14:63-14:64  template  'I' -> tg::TT<int>::I@ttarg_mod.cppm:7:101 q=14:54 in=run@14:5
-14:75-14:77  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@14:5
-14:79-14:86  expr  'in_unit' -> tg::in_unit@ttarg_mod.cppm:8:12 q=14:75 in=run@14:5
-token-less  14:73  builtin-conversion -> (builtin) how=builtin
-token-less  14:86  builtin-conversion -> (builtin) how=builtin
-token-less  ttarg_mod.cppm:8:44  builtin-conversion -> (builtin) how=builtin
+ttarg_mod.cppm:8:48-8:49  nns  'T' -> T@ttarg_mod.cppm:8:17 in=tg::TA@ttarg_mod.cppm:8:69
+ttarg_mod.cppm:8:60-8:61  template  'Z' -> (dependent) q=ttarg_mod.cppm:8:48 in=tg::TA@ttarg_mod.cppm:8:69
+ttarg_mod.cppm:8:60-8:61  template  'Z' -> tg::A::Z@ttarg_mod.cppm:3:36 spec=tg::TA@ttarg_mod.cppm:8:69
+ttarg_mod.cppm:8:60-8:61  template  'Z' -> tg::B::Z@ttarg_mod.cppm:4:36 spec=tg::TA@ttarg_mod.cppm:8:69
+ttarg_mod.cppm:8:74-8:76  template  'Tm' -> Tm@ttarg_mod.cppm:8:43 in=tg::TA@ttarg_mod.cppm:8:69
+ttarg_mod.cppm:9:48-9:49  nns  'T' -> T@ttarg_mod.cppm:9:17 in=tg::CC@ttarg_mod.cppm:9:71
+ttarg_mod.cppm:9:60-9:61  template  'Z' -> (dependent) q=ttarg_mod.cppm:9:48 in=tg::CC@ttarg_mod.cppm:9:71
+ttarg_mod.cppm:9:60-9:61  template  'Z' -> tg::A::Z@ttarg_mod.cppm:3:36 spec=tg::CC@ttarg_mod.cppm:9:71
+ttarg_mod.cppm:9:60-9:61  template  'Z' -> tg::B::Z@ttarg_mod.cppm:4:36 spec=tg::CC@ttarg_mod.cppm:9:71
+ttarg_mod.cppm:9:83-9:85  template  'Tm' -> Tm@ttarg_mod.cppm:9:43 in=tg::CC@ttarg_mod.cppm:9:71
+ttarg_mod.cppm:10:80-10:81  nns  'T' -> T@ttarg_mod.cppm:10:49 in=tg::lf()::(lambda)::operator()@ttarg_mod.cppm:10:40
+ttarg_mod.cppm:10:92-10:93  template  'Z' -> (dependent) q=ttarg_mod.cppm:10:80 in=tg::lf()::(lambda)::operator()@ttarg_mod.cppm:10:40
+ttarg_mod.cppm:10:92-10:93  template  'Z' -> tg::A::Z@ttarg_mod.cppm:3:36 spec=tg::lf()::(lambda)::operator()<tg::A, tg::A::Z>@ttarg_mod.cppm:10:40
+ttarg_mod.cppm:10:92-10:93  template  'Z' -> tg::B::Z@ttarg_mod.cppm:4:36 spec=tg::lf()::(lambda)::operator()<tg::B, tg::B::Z>@ttarg_mod.cppm:10:40
+ttarg_mod.cppm:10:95-10:96  type  'T' -> T@ttarg_mod.cppm:10:49 in=(anonymous)@ttarg_mod.cppm:10:96
+ttarg_mod.cppm:10:120-10:121  expr  'g' -> tg::g@ttarg_mod.cppm:10:36 in=tg::lf@ttarg_mod.cppm:10:24
+ttarg_mod.cppm:10:122-10:123  type  'P' -> P@ttarg_mod.cppm:10:17 in=tg::lf@ttarg_mod.cppm:10:24
+ttarg_mod.cppm:10:121-10:122  operator  '(' -> (dependent) close=ttarg_mod.cppm:10:125 in=tg::lf@ttarg_mod.cppm:10:24 search=operator():per-instantiation(member,conversions)
+ttarg_mod.cppm:10:121-10:122  operator  '(' -> tg::lf()::(lambda)::operator()<tg::A, tg::A::Z>@ttarg_mod.cppm:10:40 found=tg::lf()::(lambda)::operator()@ttarg_mod.cppm:10:40 spec=tg::lf<tg::A>@ttarg_mod.cppm:10:24 how=member search=operator():member+conversions
+ttarg_mod.cppm:10:121-10:122  operator  '(' -> tg::lf()::(lambda)::operator()<tg::B, tg::B::Z>@ttarg_mod.cppm:10:40 found=tg::lf()::(lambda)::operator()@ttarg_mod.cppm:10:40 spec=tg::lf<tg::B>@ttarg_mod.cppm:10:24 how=member search=operator():member+conversions
+ttarg_mod.cppm:11:40-11:41  type  'A' -> tg::A@ttarg_mod.cppm:3:8 in=tg::in_unit@ttarg_mod.cppm:11:12
+ttarg_mod.cppm:11:38-11:39  template  'W' -> tg::W@ttarg_mod.cppm:6:27 in=tg::in_unit@ttarg_mod.cppm:11:12
+ttarg_mod.cppm:11:53-11:55  nns  'TT' -> tg::TT@ttarg_mod.cppm:7:27 in=tg::in_unit@ttarg_mod.cppm:11:12
+ttarg_mod.cppm:11:64-11:65  type  'A' -> tg::A@ttarg_mod.cppm:3:8 in=tg::in_unit@ttarg_mod.cppm:11:12
+ttarg_mod.cppm:11:62-11:63  template  'I' -> tg::TT<int>::I@ttarg_mod.cppm:7:101 q=ttarg_mod.cppm:11:53 in=tg::in_unit@ttarg_mod.cppm:11:12
+ttarg_mod.cppm:11:80-11:81  type  'A' -> tg::A@ttarg_mod.cppm:3:8 in=tg::in_unit@ttarg_mod.cppm:11:12
+ttarg_mod.cppm:11:77-11:79  template  'TA' -> tg::TA@ttarg_mod.cppm:8:69 in=tg::in_unit@ttarg_mod.cppm:11:12
+ttarg_mod.cppm:11:89-11:90  type  'A' -> tg::A@ttarg_mod.cppm:3:8 in=tg::in_unit@ttarg_mod.cppm:11:12
+ttarg_mod.cppm:11:86-11:88  concept  'CC' -> tg::CC@ttarg_mod.cppm:9:71 in=tg::in_unit@ttarg_mod.cppm:11:12
+ttarg_mod.cppm:11:97-11:98  type  'A' -> tg::A@ttarg_mod.cppm:3:8 in=tg::in_unit@ttarg_mod.cppm:11:12
+ttarg_mod.cppm:11:94-11:96  expr  'lf' -> tg::lf<A>@ttarg_mod.cppm:10:24 found=tg::lf@ttarg_mod.cppm:10:24 in=tg::in_unit@ttarg_mod.cppm:11:12 adl-ns=
+15:27-15:29  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
+15:33-15:35  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
+15:37-15:38  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=15:33 in=run@15:5
+15:31-15:32  template  'W' -> tg::W@ttarg_mod.cppm:6:27 q=15:27 in=run@15:5
+15:50-15:52  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
+15:54-15:56  nns  'TT' -> tg::TT@ttarg_mod.cppm:7:27 q=15:50 in=run@15:5
+15:65-15:67  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
+15:69-15:70  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=15:65 in=run@15:5
+15:63-15:64  template  'I' -> tg::TT<int>::I@ttarg_mod.cppm:7:101 q=15:54 in=run@15:5
+15:75-15:77  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
+15:79-15:86  expr  'in_unit' -> tg::in_unit@ttarg_mod.cppm:11:12 q=15:75 in=run@15:5
+16:28-16:30  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
+16:35-16:37  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
+16:39-16:40  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=16:35 in=run@15:5
+16:32-16:34  template  'TA' -> tg::TA@ttarg_mod.cppm:8:69 q=16:28 in=run@15:5
+16:45-16:47  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
+16:52-16:54  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
+16:56-16:57  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=16:52 in=run@15:5
+16:49-16:51  concept  'CC' -> tg::CC@ttarg_mod.cppm:9:71 q=16:45 in=run@15:5
+16:61-16:63  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
+16:68-16:70  nns  'tg' -> tg@ttarg_mod.cppm:2:18 in=run@15:5
+16:72-16:73  type  'B' -> tg::B@ttarg_mod.cppm:4:8 q=16:68 in=run@15:5
+16:65-16:67  expr  'lf' -> tg::lf<tg::B>@ttarg_mod.cppm:10:24 found=tg::lf@ttarg_mod.cppm:10:24 q=16:61 in=run@15:5
+token-less  15:86  builtin-conversion -> (builtin) how=builtin
+token-less  16:49  builtin-conversion -> (builtin) how=builtin
+token-less  16:59  builtin-conversion -> (builtin) how=builtin
+token-less  16:74  builtin-conversion -> (builtin) how=builtin
+token-less  ttarg_mod.cppm:9:94  builtin-conversion -> (builtin) how=builtin
+token-less  ttarg_mod.cppm:11:86  builtin-conversion -> (builtin) how=builtin
+token-less  ttarg_mod.cppm:11:92  builtin-conversion -> (builtin) how=builtin
+token-less  ttarg_mod.cppm:11:99  builtin-conversion -> (builtin) how=builtin

@@ -4300,7 +4300,16 @@ a separate table: the main table keeps one entry per written name.
   (`PatternNode::Template`, role `template`) and its qualifier's
   components; a dependent using-declarator (`PatternNode::Decl`, role
   `using-decl`) and its qualifier's components; and a dependent friend
-  specialization named by an identifier (`PatternNode::Decl`, §23). For a
+  specialization named by an identifier (`PatternNode::Decl`, §23).
+  These are covered wherever they are written, in particular in every
+  kind of template-head: a class, function, variable or alias
+  template's, a concept's, a member template's, and a generic lambda's
+  in any context (a function or class template, a member of a local
+  class, a nested lambda, a variable template's initializer, or no
+  template at all; `written_refs/inst-alias-concept-head.cpp`,
+  `inst-lambda-head.cpp`). An alias template's or a concept's rows have
+  the template as `spec` (neither has specializations that are
+  declarations, §18.9.2), one per distinct resolution. For a
   covered entry, no rows (`specs_of(entry)` empty) means no
   instantiation of this translation unit substituted it, as long as
   `spec_misses()` is empty and `unrecorded()` names no source of the
@@ -4316,9 +4325,9 @@ a separate table: the main table keeps one entry per written name.
   typename T::X *Q> int C<P>::g(T) {}`, a function template declared and
   then defined) gets no rows: an instantiation substitutes the first
   declaration's head, whose entries get the rows. A client maps such an
-  entry to the first declaration's head by parameter position. A covered recording site
-  that substitutes a dependent name and cannot find the pattern entry it
-  stands for does not drop the row silently: it notes a miss (§18.9.4
+  entry to the first declaration's head by parameter position. A
+  covered recording site that substitutes a dependent name and cannot
+  find the pattern entry it stands for does not drop the row silently: it notes a miss (§18.9.4
   "Misses"). A client that relies on "no rows, never substituted"
   refuses (or falls back to a conservative answer) when `spec_misses()`
   is not empty; a miss names the specialization whose rows are
@@ -4962,7 +4971,12 @@ function body, member class and function templates' defaults, a
 template's own default, two levels, a pack expansion, unused controls;
 carried by a module image: `inst-template-template-arg`,
 `inst-template-template-arg-module-image`,
-`inst-template-template-arg-module-replay`, WP-3919), deduced placeholders
+`inst-template-template-arg-module-replay`, WP-3919), dependent names
+in alias template and concept heads (`inst-alias-concept-head`) and in
+generic lambda heads in a function template, a class template, a local
+class, a nested lambda, a variable template's initializer and no
+template (`inst-lambda-head`; both also through a PCH and a module
+image, WP-3919), deduced placeholders
 with a dependent type-constraint (a body variable, a return type, a
 variable template, under a pointer declarator, a generic lambda's
 parameter, used and unused: `inst-placeholder-constraint`, WP-3920), a dependent call with one candidate, viable or not, in a constraint, a deduction and a body
