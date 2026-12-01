@@ -8,6 +8,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3880)
+
+- In a template, `new C(t)` / `new C{t}` deducing a class template's
+  arguments from a type-dependent `t` is type-dependent
+  ([temp.dep.expr]/3): `auto *p = new C(t);` no longer fails at
+  instantiation with "cannot initialize 'C *' with 'C<int> *'", and a
+  call taking the new-expression (`pick(new C(t))`) is resolved at
+  instantiation instead of being bound at definition to an overload
+  that does not see `C<int> *` (a silent wrong overload). Found by a
+  tooling client.
+
 ### Added (WP-3849)
 
 - The written-reference table records the operator name searches of

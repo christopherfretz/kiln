@@ -2601,7 +2601,22 @@ and returns the scope it names:
 - **Dependent initializers.** A type-dependent argument gives the DTS
   deduced as `QualType::DEPENDENT`. The Substituter maps it back to the
   undeduced placeholder, so deduction is redone for the instantiation.
-  A non-dependent use in a template is deduced at definition.
+  A non-dependent use in a template is deduced at definition. A
+  new-expression deduces its allocated type the same way on its
+  dependent path too (`new_ctad_elem`, WP-3880): `new C(t)` / `new C{t}`
+  with a type-dependent `t` allocates the dependent DTS, so its type
+  `C *` is dependent and the expression type-dependent ([temp.dep.expr]/3,
+  clang `DeduceTemplateSpecializationFromInitializer`). An enclosing
+  `auto *p = new C(t)` then keeps `auto *` in the pattern, and a call
+  `pick(new C(t))` is resolved at instantiation (before WP-3880 the
+  undeduced `C *` was non-dependent: the declared `auto *` was deduced
+  as `C *` and rejected at instantiation, and the call was bound at
+  definition, a silent wrong overload). A new-expression that is
+  dependent only through its placement arguments deduces its
+  initializer's type at definition. Tests
+  `temp.dep.expr/p3-new-class-template-placeholder-*`,
+  `temp.dep.expr/p3-class-template-placeholder-type-dependent-ast.cpp`,
+  `kiln_parse/tests/dependent_ctad_canonical.rs`.
 
 - **Inherited-constructor guides (P2582, WP-359).** See
   spec/sema-templates.md §6.6.1; neither clang 19 nor clang 22 implements
