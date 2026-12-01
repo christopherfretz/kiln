@@ -10,7 +10,7 @@
 21:49-21:53  expr  'swap' -> n::swap@16:6 spec=twice<n::S>@21:25 how=adl adl-ns=n@13:11 adl-cls=n::S@14:8
 21:54-21:55  expr  'a' -> a@21:34 in=twice@21:25
 21:57-21:58  expr  'a' -> a@21:34 in=twice@21:25
-21:59-21:60  operator  ',' -> (dependent) in=twice@21:25 def=0+adl
+21:59-21:60  operator  ',' -> (dependent) in=twice@21:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 21:59-21:60  operator  ',' -> (builtin) spec=twice<n::S>@21:25 how=builtin
 24:30-24:31  type  'T' -> T@24:17 in=a@24:33
 24:38-24:42  expr  'swap' -> (dependent) in=body@24:25 def=0+adl
