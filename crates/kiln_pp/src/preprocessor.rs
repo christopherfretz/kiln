@@ -558,11 +558,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             builtin_lits: None,
             shadow: None,
         };
-        if pp.opts.shadow.is_some() {
-            // Shadow preprocessing reads the full record.
-            pp.opts.pp_record = true;
-            pp.opts.pp_record_scope = crate::PpRecordScope::Full;
-        }
+        crate::shadow::force_record(&mut pp.opts);
         if pp.opts.builtin_literals {
             pp.builtin_lits = Some(Box::default());
         }

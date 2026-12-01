@@ -1989,13 +1989,11 @@ impl Preprocessor<'_, '_> {
         let import = d == Dir::Import;
         let once =
             self.once_files.contains(&r.file) || (import && self.import_entered.contains(&r.file));
-        let guard = self.guards.get(&r.file).copied();
-        let skip = once || guard.is_some_and(|m| self.macros.is_defined(m));
-        let infl = self.shadow_include(r.file, skip, guard);
+        let skip = once || self.guards.get(&r.file).is_some_and(|&m| self.macros.is_defined(m));
+        self.shadow_include(r.file, skip, import);
         if skip {
             if import {
                 self.once_files.insert(r.file);
-                self.shadow_once(r.file);
             }
             if self.record.is_some() {
                 self.rec_skipped(ri, &r, once);
@@ -2013,10 +2011,6 @@ impl Preprocessor<'_, '_> {
         }
         if d == Dir::Import {
             self.once_files.insert(r.file);
-            self.shadow_once(r.file);
-        }
-        if infl && let Some(sh) = self.shadow.as_deref_mut() {
-            sh.enter_infl = true;
         }
         self.include_depth += 1;
         self.push_file(

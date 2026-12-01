@@ -439,6 +439,15 @@ impl ShadowState {
     }
 }
 
+/// Shadow preprocessing reads the full record: with it on, `opts`
+/// records in `Full` scope.
+pub(crate) fn force_record(opts: &mut crate::PpOptions) {
+    if opts.shadow.is_some() {
+        opts.pp_record = true;
+        opts.pp_record_scope = crate::PpRecordScope::Full;
+    }
+}
+
 impl Preprocessor<'_, '_> {
     /// Turns shadow preprocessing on (from `Preprocessor::new`).
     pub(crate) fn shadow_start(&mut self) {
@@ -773,32 +782,46 @@ impl Preprocessor<'_, '_> {
         self.shadow_world();
     }
 
-    /// An inclusion from the current (stable) instance found `file`, now
-    /// decided: `skipped` by its once mark, by an earlier entry (an
-    /// `#import`; such an entry under influenced control is in
-    /// `guard_div`) or by its guard `guard`. Returns whether an entered
-    /// instance's control is influenced. A diverging skip makes every
-    /// binding unknown.
-    pub(crate) fn shadow_include(
-        &mut self,
-        file: FileId,
-        skipped: bool,
-        guard: Option<Symbol>,
-    ) -> bool {
-        let Some(sh) = self.shadow.as_deref() else { return false };
-        if self.sh_frame() & F_VOLATILE != 0 {
-            return false;
+    /// An inclusion found `file`, now decided: `skipped` by its once
+    /// mark, by an earlier entry (an `#import`, `import`; such an entry
+    /// under influenced control is in `guard_div`) or by its guard. An
+    /// `#import` marks the file (the mark may differ unless the site is
+    /// clean). From a stable instance: a diverging skip makes every
+    /// binding unknown, and an entry by a diverging decision or under
+    /// influenced control has influenced control
+    /// (`ShadowState::enter_infl`; left set if the entry then fails,
+    /// which only adds influence).
+    pub(crate) fn shadow_include(&mut self, file: FileId, skipped: bool, import: bool) {
+        if self.shadow.is_none() {
+            return;
         }
+        if self.sh_frame() & F_VOLATILE == 0 {
+            self.shadow_decision(file, skipped);
+        }
+        if import {
+            self.shadow_once(file);
+        }
+    }
+
+    /// [`Self::shadow_include`] from a stable instance.
+    fn shadow_decision(&mut self, file: FileId, skipped: bool) {
+        let guard = self.guards.get(&file).copied();
+        let Some(sh) = self.shadow.as_deref() else { return };
         let decision = sh.dir_taint
             || sh.world
             || sh.once_div.contains(&file)
             || sh.guard_div.contains(&file)
             || guard.is_some_and(|g| sh.hot(g));
         let ctl = self.shadow_ctl();
-        if skipped && decision {
-            self.shadow_world();
+        if skipped {
+            if decision {
+                self.shadow_world();
+            }
+        } else if (decision || ctl)
+            && let Some(sh) = self.shadow.as_deref_mut()
+        {
+            sh.enter_infl = true;
         }
-        decision || ctl
     }
 
     /// The instance of `file` (`bits` its `FileFrame::sh`) ends, having
