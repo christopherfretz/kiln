@@ -2718,7 +2718,10 @@ impl Sema<'_, '_> {
                     while i < text.len() && text[i].is_ascii_whitespace() {
                         i += 1;
                     }
-                    return u32::try_from(i).ok().and_then(|o| sm.loc_in_range_of(at, o)).unwrap_or(at);
+                    return u32::try_from(i)
+                        .ok()
+                        .and_then(|o| sm.loc_in_range_of(at, o))
+                        .unwrap_or(at);
                 }
                 _ => {}
             }

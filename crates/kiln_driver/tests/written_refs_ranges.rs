@@ -124,11 +124,18 @@ fn spec_target_in_an_included_header() {
     assert_eq!(line3, 94);
     let at = line3 + 19;
     assert_eq!(&header[at as usize..at as usize + 7], "fp<int>");
-    assert_eq!(rows(&main, RefRole::SpecTarget), [row(RefRole::SpecTarget, "fp", "fp.h", (at, at + 2))]);
+    assert_eq!(
+        rows(&main, RefRole::SpecTarget),
+        [row(RefRole::SpecTarget, "fp", "fp.h", (at, at + 2))]
+    );
     // The same declaration in the main file.
-    let main = s.write("b.cpp", &format!("{}static_assert(legacy::fp<int>::v == 1);\n", &header[13..]));
+    let main =
+        s.write("b.cpp", &format!("{}static_assert(legacy::fp<int>::v == 1);\n", &header[13..]));
     let at = at - 13;
-    assert_eq!(rows(&main, RefRole::SpecTarget), [row(RefRole::SpecTarget, "fp", "b.cpp", (at, at + 2))]);
+    assert_eq!(
+        rows(&main, RefRole::SpecTarget),
+        [row(RefRole::SpecTarget, "fp", "b.cpp", (at, at + 2))]
+    );
 }
 
 /// Every producer of a specialization target, in a header another
@@ -162,8 +169,7 @@ fn spec_targets_of_every_producer_in_headers() {
     s.write("g.h", "#ifndef G_H\n#define G_H\n#include \"t.h\"\n#endif\n");
     let main = s.write("m.cpp", "#include \"g.h\"\n#include \"g.h\"\nint x = n::v<int>;\n");
     let got = rows(&main, RefRole::SpecTarget);
-    let texts: Vec<(&str, &str)> =
-        got.iter().map(|r| (r.text.as_str(), r.file.as_str())).collect();
+    let texts: Vec<(&str, &str)> = got.iter().map(|r| (r.text.as_str(), r.file.as_str())).collect();
     let mut want = vec![("C", "t.h"); 4];
     want.extend([("f", "t.h"), ("f", "t.h"), ("v", "t.h"), ("C", "t.h")]);
     assert_eq!(texts, want, "{got:#?}");

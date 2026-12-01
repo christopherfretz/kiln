@@ -3203,8 +3203,14 @@ every entry is checked and each fault is the error
 every `written-refs:` test checks its ranges, and for any compile under
 `KILN_VERIFY_WRITTEN_REFS=1`, which turns the table on
 (`KILN_VERIFY_WRITTEN_REFS=1 cargo xtask test tests/conformance`, or
-`libcxx --gate m3`: every compile inherits the variable). A lane run on
-WP-3866's tree is clean over `tests/conformance` and the libc++ M3 gate.
+`libcxx --gate m3`: every compile inherits the variable). The variable
+also turns the table on for a PCH producer, so `written_refs/pch-off.cpp`,
+whose premise is a producer without the table, differs under it; no
+other test changes. The lane over `tests/conformance` found one other
+fault, fixed with it: `Sema::token_end` measured an identifier of
+non-ASCII characters (a designator `ことば`) as one byte, splitting a
+UTF-8 character; a byte of a UTF-8 sequence and `$` now continue an
+identifier (`written_refs/utf8-names.cpp`).
 
 ### 18.3 `enclosing`
 

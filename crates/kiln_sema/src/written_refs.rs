@@ -13,9 +13,8 @@ use kiln_ast::written_refs::{
     RefQualifier, RefRole, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
-use kiln_source::Span;
-
 use kiln_diag::DiagId;
+use kiln_source::Span;
 
 use crate::Sema;
 
@@ -1389,9 +1388,8 @@ impl Sema<'_, '_> {
         // range is half-open, `lo <= hi` in one location space.
         debug_assert!(
             !self.ast.written_refs.is_on()
-                || kiln_ast::written_refs::range_fault(self.diags.sm(), range).is_none_or(|f| {
-                    !matches!(f, RangeFault::Invalid | RangeFault::NotOrdered)
-                }),
+                || kiln_ast::written_refs::range_fault(self.diags.sm(), range)
+                    .is_none_or(|f| { !matches!(f, RangeFault::Invalid | RangeFault::NotOrdered) }),
             "written reference {role:?} at {range:?} breaks the range contract"
         );
         let id = self.ast.written_refs.push(r)?;

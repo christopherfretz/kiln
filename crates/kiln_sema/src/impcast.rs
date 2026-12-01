@@ -575,7 +575,13 @@ impl Sema<'_, '_> {
             return None;
         }
         let mut i = start;
-        let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'.' || c == b'\'';
+        // A byte of a UTF-8 sequence is part of an identifier
+        // ([lex.name]: XID characters; WP-3866: a name of non-ASCII
+        // characters was measured as one byte, splitting a character),
+        // and so is `$` (clang's default `-fdollars-in-identifiers`).
+        let word = |c: u8| {
+            c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'\'' | b'$') || !c.is_ascii()
+        };
         if text.get(i).is_some_and(|&c| word(c)) {
             while let Some(&c) = text.get(i) {
                 // An exponent sign continues a number (`1.5e+3`).
