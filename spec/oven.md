@@ -4292,6 +4292,14 @@ every union subobject of the allocation's type (`(0, 0)` without one;
 `Types::union_hull`, computed at layout), and the access to the whole
 object (offset 0, the allocation's own type), the walk's first step;
 an access outside the hull crosses no union and checks nothing.
+The union subobjects of a type (`Types::unions`, the `union_pos` runs
+the hull, a copy, a destruction and a release walk) are listed once per
+`(offset, union type)`, the key of their active-member entry
+(`mem::UKey`): two members of one union that hold the same union at
+the same offset (`union { N a; N b; }`) share one entry, so the list
+is linear in the type's size, not exponential in its nesting depth
+(WP-3869: 40 levels of such unions used to take minutes and gigabytes
+to lay out).
 `Memory::may_be_active` (a member access's `bi::UNION_LIVE` and the
 other active-member questions) remembers its last `true` answer with the
 epoch it holds at, in a `Cell` on `Memory`. `Types::holds_no_data`

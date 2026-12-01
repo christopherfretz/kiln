@@ -2385,8 +2385,90 @@ struct UnionMember { at: u32, field: DeclId }       // active member of the unio
     pointer's designator names) computes it; the Oven calls it when it
     freezes a pointer whose register carries a union member designator
     (spec/oven.md "Union member designators"). A pointer without a
-    pointee type (a `void *` with no `designated`) and a past-the-end
-    pointer keep `NONE`.
+    pointee type (a `void *` with no `designated`) keeps `NONE`. A
+    past-the-end pointer (`past`, or at the end of its complete object)
+    lists the members of the object it is past (rule C4 below: `&t.u.a
+    + 1` and `&t.u.b + 1` are different values, WP-3869).
+  - **Designators** (WP-3869). The full designator of a pointer is
+    **derived on demand**, never stored: `consts::designate` is the one
+    walk from `(root type, offset, pointee, past, unions)` to a
+    `Designator`, and printing (§9.3), mangling (spec/abi.md,
+    `lvalue_path`), the union-path rules above (`canonical_union_path`,
+    `union_members_entered`, `union_path_member`) and clients
+    (`ConstStore::designator(value, env) -> Option<Designator>`) all
+    consume it.
+    ```rust
+    struct Designator {
+        root: PtrBase, root_ty: QualType, // the base object and its type
+        steps: Vec<Step>,                 // outermost first
+        past: bool,                       // one past the end of what `steps` designates
+        object_ty: QualType,              // the designated object's type, cv accumulated
+        natural: bool,                    // pointee type == object type (else a cast)
+        offset: u64,                      // the value's offset: derived, not identity
+    }
+    enum Step { Base { class: DeclId, is_virtual: bool },
+                Field { field: DeclId, union_index: Option<u32> },
+                Index(u64), Opaque }
+    ```
+    The value keeps only the identity-bearing extras a `(base, offset)`
+    pointer cannot recover, and only when it needs them: `past` (an
+    interior past-the-end pointer) and `unions` (a union entered off its
+    default member); every other pointer stores neither (`false`,
+    `NONE`) and pays nothing, in the Oven or in the store.
+    `designate` makes the canonical form:
+    - **C1** One direct base per `Base` step, never flattened
+      (`Shape::Record` lists direct bases first, then fields, then
+      every virtual base at its complete-object offset).
+    - **C2** A virtual base is one `Base { is_virtual: true }` step from
+      the most-derived class of the enclosing complete object (the root,
+      a member, an array element), however the source converted to it;
+      a base subobject is never entered by its own virtual bases.
+    - **C3** "Object + past": a past-the-end pointer designates the
+      object it is past, plus `past`. `&s.a + 1` is `[Field a]` + past,
+      `a + len` is `[.., Index(len - 1)]` + past (an `Index` never
+      equals the length), `&x + 1` is `[]` + past. `past` is the stored
+      bit or the offset being the complete object's size (whose
+      past-ness the offset implies, so the value stores `false`). The
+      object past is the one of the pointee type that ends at the
+      offset: the walk below runs at `offset - sizeof(pointee)`.
+    - **C4** Every union step carries `union_index` (its member's
+      position among the union's fields), the default member included.
+      The member is the one the union path names, if it holds the
+      target there, else the union's default member.
+    - **C5** For a `void *` with `designated`, the steps designate the
+      object the conversion named (of type `designated`), and `natural`
+      is false.
+    - **C6** Members at one offset (an empty base, a
+      `[[no_unique_address]]` member) are told apart by the target
+      type: a class is entered by its first member, in `Shape::Record`
+      order, that covers the position and holds a subobject of the
+      target type there; the walk stops at the outermost subobject of
+      the target type at offset 0.
+    - **C7** The record is total: where no member, element or base holds
+      the target (an incomplete type, a pointee without a size, a
+      reinterpreted offset), the steps end in `Opaque`.
+    Identity laws, for valid template arguments of one type:
+    - **L1** These are equivalent: template-argument-equivalent
+      ([temp.type]/2), equal `(root, steps, past)`, equal
+      `ConstValueId`, equal kiln mangling.
+    - **L2** The record never depends on which redeclaration was seen
+      first (bases are first declarations) or how the argument was
+      spelled (`&s.a + 1`, `s.a_arr + 1`, `(&s.a)[1]` meet in the Oven's
+      `(base, offset, past)`).
+    - **L3** The mangling is a function of the record: `so <type of the
+      designated object> L <base> E [<offset>] <union-selector per
+      union step> [p if past] E`, the plain `L <base> E` form when
+      there are no steps and no past.
+    The walk is linear in the depth of the designated subobject: each
+    level chooses one member (no backtracking), and "holds a subobject
+    of the target type" is memoized per `(type, position)` for the walk,
+    so a type whose unions repeat one member type (`union { N a; N
+    b; }`, nested 40 deep) costs depth times members.
+    `PrintEnv::size_of(ty)` (default `None`) gives the sizes C3 needs;
+    `PrintEnv::write_pointer(value, out) -> bool` (default false) lets
+    a client print a pointer-like value itself: the printer calls it
+    for every pointer, top-level or inside an aggregate, and uses its
+    text when it returns true.
   - `Function` bases carry offset 0 except in a C address constant
     (`(char *)f + 1`, C23 6.6p9, WP-1304).
   - A `LabelDiff` base is the difference of two label addresses as an
@@ -2605,10 +2687,13 @@ context-free defaults (`NoEnv`):
   - `Unknown`.
 - Names: `decl_name` (default `#d17`), `decl_type`, `type_name` (default
   `#t5`), `enumerator`, `reflection` (default `^^#r3`).
-- A pointer's designator (`&u.b`, `&v.t.x`) enters each union by the
-  member its union path names, else by the union's default member
-  (§9.1 "Union paths"); other records are walked as before, each member
-  holding the byte tried in order until one holds the pointee.
+- `size_of(ty)` (default `None`; C3 of §9.1 "Designators") and
+  `write_pointer(value, out) -> bool` (default false: the printer's own
+  spelling).
+- A pointer's designator is `consts::designate`'s (§9.1
+  "Designators"): it enters each union by the member its union path
+  names, else by the union's default member, and other records by the
+  first member holding the pointee.
 
 `PrintOptions { style, max_depth: 10, max_elems: 32, include_type: true,
 enum_cast: false }` are the defaults (`PrintOptions::DEFAULT`).
@@ -2636,17 +2721,22 @@ whether it is exact: false when some part printed as a placeholder (an
   none for `double` and `__fp16`): `1.`, `2.F`, `2.99999992E-5F` (WP-410).
 - **Null values of any kind:** `nullptr`.
 - **Pointers** print as `&name` plus a designator:
-  - The designator is recovered by walking the base's type
-    (`decl_type`, or the `Const` value's type) through array elements
-    `[i]` (one-past-the-end included) and fields `.f`. Bases add no
-    designator.
+  - The designator is `consts::designate`'s (§9.1 "Designators") from
+    the base's type (`decl_type`, or the `Const` value's type), printed
+    as clang's `APValue::printPretty`: an `Index` step `[i]`, a `Field`
+    step `.f`, a `Base` step nothing, except that every field after a
+    base step names the last such base (`&d.B::x`, `&vd.VB::v`). A
+    past-the-end pointer whose last step is `Index(i)` prints `[i + 1]`
+    (`&arr[2]`, `&ua.b[2]`), any other ` + 1` (`&s.a + 1`, `&t.u.b +
+    1`, `&x + 1`, `&d + 1` for `static_cast<B *>(&d) + 1`; WP-3869).
   - The walk stops when the offset is 0 and the type equals the pointee:
     `&arr` vs `&arr[0]`, `&s.in.y`, `&arr[3]`. The types are compared
     ignoring top-level cv, including the cv of array elements
     (`PrintEnv::same_unqualified`, clang `hasSameUnqualifiedType`), so a
     `const int (*)[2][2]` to the `int[2][2]` member of a const object
     prints `&fake.c`, not `&fake.c[0][0]` (WP-792).
-  - If no designator can be recovered, the pointer prints as `&name+off`.
+  - If no designator can be recovered (an `Opaque` step), the pointer
+    prints as `&name+off`.
   - String literals print as `"hi"` at offset 0, otherwise `&"hi"[1]`
     (index in code units, with the `u8`/`u`/`U`/`L` prefix).
   - Other bases: `&f` (function), `&#c12.a` (a `Const` base),
