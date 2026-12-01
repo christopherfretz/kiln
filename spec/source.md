@@ -294,6 +294,21 @@ Macro expansions (modeled on clang's expansion `SLocEntry`s, index-based):
   `makeFileCharRange` is invalid there too), unknown
   locations. It costs one `same_entry_distance` when the range is
   already in one space.
+- **Gaps between tokens** (WP-3866): `gap_range(end, start) ->
+  Option<Span>`, for the end of one token and the start of the next,
+  is the text between them in the first location space both reach in
+  order with the same steps (the end steps out of an expansion only
+  from its last location, the start only from its first); a location
+  in a macro argument that cannot step out (the argument continues in
+  the neighbouring entry, as a pre-expanded `ARG(OP INT)` does) steps
+  to its spelling instead, where the argument was written (clang's
+  `getFileLoc`). `None` when no level does (different files, an
+  `#include` between the tokens, out of order), and when both reach the
+  space by leaving a macro argument for its parameter: the tokens come
+  from two arguments (`P(operator, ==)` with `#define P(a, b) a b`),
+  whose invocation spells a comma between them. The written-reference
+  table checks that every gap of a multi-token name is blank
+  (spec/ast.md §18.2.1).
 - `expansion_loc(Loc)`: follows `expansion.lo` to the outermost
   invocation's file location. `expansion_span(Loc) -> Span`: the outermost
   invocation's file range (start walks `expansion.lo`, end walks

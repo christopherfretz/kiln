@@ -61,18 +61,21 @@ impl RecentTokens {
     }
 }
 
-/// True if the source text between two consecutive tokens, the end of
-/// one at `a` and the start of the next at `b`, is blank (whitespace,
-/// comments, line splices), or the two are in different location spaces
-/// (where [`SourceManager::one_space_range`] decides). `__VA_OPT__(`
-/// and `)` around a token of a macro body are not blank.
+/// True if the source text between two consecutive tokens of a name,
+/// the end of one at `a` and the start of the next at `b`, is blank
+/// (whitespace, comments, line splices) in the location space
+/// [`SourceManager::gap_range`] puts both in. False when it puts them in
+/// none (an `#include` between them, different macro arguments, out of
+/// order), or the text there is not blank (a directive between them,
+/// `__VA_OPT__(` and `)` around a token of a macro body).
 fn blank_between(sm: &SourceManager, a: Loc, b: Loc) -> bool {
-    let Some(d) = sm.same_entry_distance(a, b) else { return true };
-    if d == 0 {
+    let Some(gap) = sm.gap_range(a, b) else { return false };
+    if gap.lo == gap.hi {
         return true;
     }
-    let Some(text) = sm.span_text(Span::new(sm.spelling_loc(a), sm.spelling_loc(b))) else {
-        return true;
+    let Some(text) = sm.span_text(Span::new(sm.spelling_loc(gap.lo), sm.spelling_loc(gap.hi)))
+    else {
+        return false;
     };
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
@@ -1489,25 +1492,35 @@ impl Sema<'_, '_> {
     /// it is exact (spec/ast.md §18.2.1). A name whose tokens come from
     /// different location spaces (an operator-function-id whose
     /// `operator` a macro spells, `==` written in the file) is mapped into
-    /// one by [`SourceManager::one_space_range`]. When no range covers
-    /// exactly the name's text (the mapping fails, or text between two of
-    /// its tokens in one space is not blank, as `__VA_OPT__` leaves it),
-    /// the range is the name's first token, flagged
-    /// [`REF_INEXACT`]: still a valid range, and never one that takes
-    /// in text of other tokens.
+    /// one by [`SourceManager::one_space_range`]. Exact only when its
+    /// tokens are all among the parser's recent ones, each gap between
+    /// two of them is blank ([`blank_between`]) and the mapping succeeds;
+    /// a name no longer all kept is exact only as one token. Otherwise
+    /// the range is the name's first token, flagged [`REF_INEXACT`]:
+    /// still a valid range, and never one that takes in text of other
+    /// tokens.
     fn written_range(&self, range: Span) -> (Span, bool) {
         let sm = self.diags.sm();
         let ring = &self.recent_toks;
-        let toks = ring.name_tokens(range);
-        let one_run = toks.is_none_or(|(last, first)| {
-            (last..first).all(|k| blank_between(sm, ring.back(k + 1).hi, ring.back(k).lo))
-        });
-        if one_run && let Some(r) = sm.one_space_range(range) {
-            return (r, true);
-        }
-        let first = match toks {
-            Some((_, first)) => ring.back(first),
-            None => Span::new(range.lo, self.token_end(range.lo).unwrap_or(range.lo)),
+        let first = match ring.name_tokens(range) {
+            Some((last, first)) => {
+                let blank =
+                    (last..first).all(|k| blank_between(sm, ring.back(k + 1).hi, ring.back(k).lo));
+                if blank && let Some(r) = sm.one_space_range(range) {
+                    return (r, true);
+                }
+                ring.back(first)
+            }
+            // The name's tokens are no longer all kept (longer than the
+            // window, or recorded later): exact only as one token.
+            None => match self.token_end(range.lo) {
+                Some(end) if end == range.hi => match sm.one_space_range(range) {
+                    Some(r) => return (r, true),
+                    None => Span::new(range.lo, end),
+                },
+                Some(end) => Span::new(range.lo, end),
+                None => sm.one_space_range(range).unwrap_or(range),
+            },
         };
         (first, false)
     }

@@ -3209,17 +3209,35 @@ name does not have.
 A name whose tokens are not one run of source text in one space, so no
 range covers exactly its text, is recorded **inexact**: its range is
 the name's first token (still a valid range under the contract) and
-its flags carry `REF_INEXACT` (dumped `inexact`, §18.6). That is a name
-`one_space_range` gives no range for (`operator` before an `#include`
-whose header spells `==`; `W(R{}.OP) == r` with `#define W(x) x`,
-where the invocation also spells `R{}.`), and a name whose tokens lie
-in one space with text between them that is not blank (`R{}.VA(x)(r)`
-with `#define VA(...) __VA_OPT__(operator) ==`: `operator) ==` in the
-body). Sema tells the two apart with the last 32 tokens the parser
-consumed (`RecentTokens`, fed by `Parser::bump` while the table is
-on): the name's tokens are found there by its ends, and the text
-between two of them in one space must be whitespace, comments or line
-splices. A tooling client that rewrites names skips an inexact entry
+its flags carry `REF_INEXACT` (dumped `inexact`, §18.6). Sema checks
+every name with the last 32 tokens the parser consumed
+(`RecentTokens`, fed by `Parser::bump` while the table is on), where
+it finds the name's tokens by its ends. The name is exact only when
+all of these hold, and inexact otherwise (it fails closed):
+
+- **All its tokens are kept.** A name of more than one token that is
+  no longer all in the window (longer than 32 tokens, `operator
+  decltype(1+1+...)`, or recorded after 32 more were consumed) is
+  inexact whatever its text; one token is exact.
+- **Each gap is blank.** Between two neighbouring tokens,
+  `SourceManager::gap_range` (spec/source.md "Ranges in one location
+  space") must find one space holding both, in order, and the text
+  there must be whitespace, comments or line splices. So an `#include`
+  between two tokens (`decltype(` before a header that spells `1`),
+  a directive between them (`#define`, `#undef`, `#pragma`), text a
+  macro body puts between them (`R{}.VA(x)(r)` with
+  `#define VA(...) __VA_OPT__(operator) ==`: `operator) ==`), tokens
+  from two arguments of one invocation (`R{}.P(operator, ==)(r)` with
+  `#define P(a, b) a b`, whose invocation spells the comma, or
+  `Q(==, operator)` with the arguments in the other order) and a token
+  pasted from two arguments (`CAT(oper, ator)==`) each make the name
+  inexact.
+- **The name maps into one space.** `one_space_range` must give a
+  range: `operator` before an `#include` whose header spells `==`, and
+  `W(R{}.OP) == r` with `#define W(x) x` (where the invocation also
+  spells `R{}.`), are inexact.
+
+A tooling client that rewrites names skips an inexact entry
 or handles it by hand; it never edits text that is not the name. The
 mapping happens before the check, so the check still holds every
 recorded entry to the contract. The expression keeps its

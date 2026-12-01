@@ -29,7 +29,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   built by `__VA_OPT__` with text after it in the body) is recorded with
   its first token as the range and flagged inexact (`REF_INEXACT`, dumped
   `inexact`). The first case crashed a debug build; the others recorded
-  text that is not the name.
+  text that is not the name. The check fails closed: a name of more than
+  one token that is longer than the parser's 32-token window, an
+  `#include` or directive between two of its tokens, and tokens from two
+  arguments of one macro invocation (`P(operator, ==)`) also make it
+  inexact.
 - A constructor's or destructor's ref-qualifier error in a header
   entered twice is reported once per entry, as clang 19 does; it was
   reported once.
@@ -40,7 +44,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   checks every entry against the range contract at the end of the unit
   (error `drv_verify_written_refs`), as `-fkiln-dump-written-refs` also
   does. `SourceManager::loc_in_range_of` and
-  `SourceManager::one_space_range`, and `kiln_lex::is_unicode_whitespace`.
+  `SourceManager::one_space_range`, `SourceManager::gap_range`, and
+  `kiln_lex::is_unicode_whitespace`.
 
 ### Added (WP-3849)
 

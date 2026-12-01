@@ -212,6 +212,57 @@ impl SourceManager {
         None
     }
 
+    /// The source text between two consecutive tokens, the end of one at
+    /// `end` and the start of the next at `start`, in the first location
+    /// space both reach in order when `end` steps out of an expansion
+    /// only from its last location and `start` only from its first (the
+    /// steps of [`Self::one_space_range`]); a location inside a macro
+    /// argument that cannot step out (the argument continues in the
+    /// neighbouring entry, as a pre-expanded `OP INT` does) steps to its
+    /// spelling, where the argument's tokens were written, as clang's
+    /// `getFileLoc` does. Itself when the two are ordered in one space.
+    /// `None` when no level does (the tokens are in different files, an
+    /// `#include` between them, or out of order), and when both reach that
+    /// space by leaving a macro argument for its parameter: the tokens
+    /// come from two arguments (`P(operator, ==)` with
+    /// `#define P(a, b) a b`), whose invocation also spells the comma
+    /// between them. Spec: spec/source.md "Ranges in one location space".
+    pub fn gap_range(&self, end: Loc, start: Loc) -> Option<Span> {
+        // One step outward, and whether it left an argument for its
+        // parameter.
+        let step = |loc: Loc, at_end: bool| -> Option<(Loc, bool)> {
+            let arg = self.expansion_info(loc).is_some_and(|e| e.kind == ExpansionKind::MacroArg);
+            let out =
+                if at_end { self.at_immediate_end(loc) } else { self.at_immediate_start(loc) };
+            match out {
+                Some(o) => Some((o, arg)),
+                None if arg => {
+                    let s = self.immediate_spelling_loc(loc);
+                    s.is_valid().then_some((s, false))
+                }
+                None => None,
+            }
+        };
+        let mut ends = vec![(end, false)];
+        let mut e = end;
+        while ends.len() < MAX_DEPTH as usize
+            && let Some((h, arg)) = step(e, true)
+        {
+            ends.push((h, arg));
+            e = h;
+        }
+        let (mut s, mut s_arg) = (start, false);
+        for _ in 0..MAX_DEPTH {
+            if let Some(&(e, e_arg)) =
+                ends.iter().find(|&&(e, _)| self.same_entry_distance(e, s).is_some())
+            {
+                return (!(e_arg && s_arg)).then_some(Span::new(e, s));
+            }
+            (s, s_arg) = step(s, false)?;
+        }
+        None
+    }
+
     /// [`Self::editable_range`] as `(file, begin, end)` byte offsets in
     /// the buffer's text (`begin <= end`; equal for an insertion point).
     pub fn editable_file_range(&self, range: Span) -> Option<(FileId, u32, u32)> {
