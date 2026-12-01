@@ -24,8 +24,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   scoped to the declaration's own namespace); kiln applies the hiding and the
   directive closure, and recomputes each using-declaration's set under the
   view by its point of declaration (refused where the view leaves the order
-  unknown, such as an added declaration), so an unrelated view gives the plain
-  answer. Under a
+  unknown, such as an added declaration; an added using-declaration is exact
+  when every place in its new namespace gives the same set), so an unrelated
+  view gives the plain answer. A move lists every declaration of the entity;
+  a partial move is refused. Under a
   view the answer is exact or refused: a set kiln cannot recompute is
   flagged, a lookup through a using-directive whose written name the view may
   change is refused, a using-declaration left naming nothing is reported as

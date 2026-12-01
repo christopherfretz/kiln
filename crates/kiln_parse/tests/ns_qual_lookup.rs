@@ -644,15 +644,15 @@ fn counterfactual_using_declarations() {
         ..Default::default()
     };
     assert_eq!(u.qe("UA", "u", &cf), NsViewError::UsingNamesNothing(ua));
-    // An added using-declaration has no place in the declaration order,
-    // so what precedes it is not known: its set is not recomputed.
+    // An added using-declaration has no place in the declaration order;
+    // `U1::v` precedes `UA` and `UC`, so every place there sees it.
     let ub = u.member("UB", DeclKind::Using);
     let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("UA")), ub)], ..Default::default() };
-    assert_eq!(u.qc("UA", "v", &cf), "v@1 using@3:UA?");
-    assert_eq!(u.qc("UC", "v", &cf), "v@1 dir[UA]@4/using@3:UA?");
+    assert_eq!(u.qc("UA", "v", &cf), "v@1 using@3:UA+");
+    assert_eq!(u.qc("UC", "v", &cf), "v@1 dir[UA]@4/using@3:UA+");
     let vs = u.decl("UB", "v");
     let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("UC")), vs)], ..Default::default() };
-    assert_eq!(u.qc("UC", "v", &cf), "v@1 using@3:UC?");
+    assert_eq!(u.qc("UC", "v", &cf), "v@1 using@3:UC+");
 }
 
 /// [namespace.alias]: an alias as a directive's target resolves to its
@@ -1054,6 +1054,89 @@ fn counterfactual_rehome_written_names() {
     let mv = [(u.ns("app2"), NsRef::Real(u.ns("host")))];
     let cf = NsCounterfactual { rehome_ns: &mv, ..Default::default() };
     assert_eq!(u.qc("app2", "swap", &cf), "swap@1 using@3:app2?");
+}
+
+/// A move of part of an entity (only the definition of `A::f`) pastes a
+/// declaration of a different entity (`B::f`; `f(1)` from `C` becomes
+/// ambiguous): refused. Moving every declaration is answered. A
+/// declaration the view removes is not reported: the one left is.
+#[test]
+fn counterfactual_partial_move() {
+    let u = parse(
+        "namespace A { void f(int);
+           void f(int) {} }
+         namespace B {}
+         namespace C { using namespace A; using namespace B; }",
+    );
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let def = u.decl("A", "f");
+    let decl = u.ast.first(def);
+    assert_eq!(u.qi("C", "f"), "f@2 dir[A]@4/own");
+    let cf = NsCounterfactual { add: &[(b, def)], remove: &[(a, def)], ..Default::default() };
+    assert_eq!(u.qe("C", "f", &cf), NsViewError::Unanswerable(def));
+    assert_eq!(u.qe("B", "f", &cf), NsViewError::Unanswerable(def));
+    let cf = NsCounterfactual {
+        add: &[(b, decl), (b, def)],
+        remove: &[(a, decl), (a, def)],
+        ..Default::default()
+    };
+    assert_eq!(u.qc("C", "f", &cf), "f@1 dir[B]@4/own");
+    // Only removed: the declaration left is reported.
+    let cf = NsCounterfactual { remove: &[(a, def)], ..Default::default() };
+    assert_eq!(u.qc("A", "f", &cf), "f@1 own");
+    assert_eq!(u.qc("C", "f", &cf), "f@1 dir[A]@4/own");
+}
+
+/// An added using-declaration (`using std::swap;` moved) has no place in
+/// its new namespace; its set is exact when every place there gives the
+/// same one, else refused: the qualifier names something else from there
+/// (1), the recomputation meets an added declaration (2), or a
+/// declaration of the name follows the namespace's first declaration (3).
+#[test]
+fn counterfactual_added_using_declaration() {
+    let base = "namespace std { void swap(int&, int&); }
+         namespace lib { using std::swap; }
+         namespace app {}
+         namespace z { void swap(long&, long&); }\n";
+    let moved = |u: &Unit, to: &str| {
+        let using = u.member("lib", DeclKind::Using);
+        (NsRef::Real(u.ns("lib")), using, NsRef::Real(u.ns(to)))
+    };
+    let u = parse(base);
+    let (lib, using, app) = moved(&u, "app");
+    let cf =
+        NsCounterfactual { add: &[(app, using)], remove: &[(lib, using)], ..Default::default() };
+    assert_eq!(u.qc("app", "swap", &cf), "swap@1 using@2:app+");
+    assert_eq!(u.qc("lib", "swap", &cf), "");
+    // (1) `std` from `app2` names `app2::std`.
+    let u = parse(&format!("{base}namespace app2 {{ namespace std {{}} }}"));
+    let (lib, using, app2) = moved(&u, "app2");
+    let cf =
+        NsCounterfactual { add: &[(app2, using)], remove: &[(lib, using)], ..Default::default() };
+    assert_eq!(u.qc("app2", "swap", &cf), "swap@1 using@2:app2?");
+    // (1) at the translation unit: a nominated namespace declares `std`.
+    let u =
+        parse(&format!("{base}namespace other {{ namespace std {{}} }} using namespace other;"));
+    let (lib, using, app) = moved(&u, "app");
+    let cf =
+        NsCounterfactual { add: &[(app, using)], remove: &[(lib, using)], ..Default::default() };
+    assert_eq!(u.qc("app", "swap", &cf), "swap@1 using@2:app?");
+    // (2) `z::swap` moved into `std` too.
+    let u = parse(base);
+    let (lib, using, app) = moved(&u, "app");
+    let (z, zs, std) = (NsRef::Real(u.ns("z")), u.decl("z", "swap"), NsRef::Real(u.ns("std")));
+    let cf = NsCounterfactual {
+        add: &[(app, using), (std, zs)],
+        remove: &[(lib, using), (z, zs)],
+        ..Default::default()
+    };
+    assert_eq!(u.qc("app", "swap", &cf), "swap@1 using@2:app?");
+    // (3) `std` reopened after `app` with another `swap`.
+    let u = parse(&format!("{base}namespace std {{ void swap(char&, char&); }}"));
+    let (lib, using, app) = moved(&u, "app");
+    let cf =
+        NsCounterfactual { add: &[(app, using)], remove: &[(lib, using)], ..Default::default() };
+    assert_eq!(u.qc("app", "swap", &cf), "swap@1 using@2:app?");
 }
 
 /// A using-declaration whose recomputation reaches one that is refused

@@ -188,14 +188,20 @@ pub struct NsCounterfactual<'a> {
     /// name (and [`resolve_ns_path`] follows it). Never subject to
     /// `remove`. Where the declaration is inserted is not given, so it
     /// has no place in the declaration order: a using-declaration whose
-    /// recomputation meets it is [`NsUsingSet::NotRecomputed`]. A
+    /// recomputation meets it is [`NsUsingSet::NotRecomputed`]; an added
+    /// using-declaration is recomputed when every place in the namespace
+    /// gives the same set. To move an entity, list every declaration of
+    /// it in `remove` and the moved ones here: a declaration whose entity
+    /// keeps another declaration is a partial move, and a lookup that
+    /// meets it is [`NsViewError::Unanswerable`]. A
     /// `Namespace` declaration is an error (use `rehome_ns`).
     pub add: &'a [(NsRef, DeclId)],
     /// `(namespace, declaration)`: the declaration is absent from the
     /// namespace (so removing `a::f` of an `extern "C"` function keeps
     /// `b::f`); its entity stays a member while an ordinary declaration of
     /// it there (not a friend, not a block-scope `extern`) is left, so an
-    /// entity declared twice is removed by removing both. The namespace
+    /// entity declared twice is removed by removing both (the declaration
+    /// left is reported in place of a removed one). The namespace
     /// must be the one the declaration is a
     /// member of, past `extern "C"`/`export` blocks (for a shadow, its
     /// using-declaration's), else [`NsViewError::NotAMember`] (an inline
@@ -569,8 +575,16 @@ struct View<'a, 'c> {
     /// A recomputation was cut by the depth bound or the cycle guard, so
     /// its outcome depends on where it was computed (not cached).
     cut: Cell<bool>,
-    /// Recomputed using-declarations, by `(using-declaration, name)`.
-    using_cache: RefCell<Vec<((DeclId, DeclName), UsingOutcome)>>,
+    /// Recomputed using-declarations, by `(using-declaration, name,
+    /// namespace holding it)`.
+    using_cache: RefCell<Vec<(UsingKey, UsingOutcome)>>,
+    /// An added using-declaration is being recomputed with no point of
+    /// declaration: meeting an added declaration or using-directive, or
+    /// one inside a re-homed namespace, is a refusal, and every
+    /// declaration and using-directive read is noted in `seen_max`.
+    unplaced: Cell<bool>,
+    /// The largest `DeclId` index read while `unplaced`.
+    seen_max: Cell<u32>,
     /// Whether the view may change what a using-directive's or
     /// using-declaration's written name denotes, by declaration.
     written_cache: RefCell<Vec<(DeclId, bool)>>,
@@ -580,6 +594,10 @@ struct View<'a, 'c> {
     /// was built: built on first use.
     ref_index: RefCell<Option<RefIndex>>,
 }
+
+/// A recomputation's cache key: `(using-declaration, name, namespace
+/// holding it)`.
+type UsingKey = (DeclId, DeclName, NsRef);
 
 /// What a using-declaration brings in under the view.
 #[derive(Clone)]
@@ -655,6 +673,8 @@ impl<'a, 'c> View<'a, 'c> {
             fail: RefCell::default(),
             cut: Cell::new(false),
             using_cache: RefCell::default(),
+            unplaced: Cell::new(false),
+            seen_max: Cell::new(0),
             written_cache: RefCell::default(),
             ref_index: RefCell::default(),
         };
@@ -880,7 +900,17 @@ impl<'a, 'c> View<'a, 'c> {
     /// them relative to the other the order is not known: a refusal
     /// ([`View::precedes`]).
     fn visible(&self, d: DeclId, limit: Option<DeclId>) -> bool {
-        let Some(l) = limit else { return true };
+        let Some(l) = limit else {
+            self.note(d);
+            if self.unplaced.get()
+                && !self.cf.rehome_ns.is_empty()
+                && !self.rehomed_around(d).is_empty()
+            {
+                self.refuse(NsViewError::Unanswerable(d));
+                return false;
+            }
+            return true;
+        };
         let ast = self.ast;
         let home = semantic_namespace(ast, d);
         ast.redecls_of(d).any(|r| self.ordinary_in(r, home) && self.precedes(r, l))
@@ -934,17 +964,44 @@ impl<'a, 'c> View<'a, 'c> {
         out
     }
 
-    /// True when the view adds declaration (or using-declaration) `d`:
-    /// where it goes in the declaration order is not given.
-    fn is_added(&self, d: DeclId) -> bool {
+    /// Notes declaration `d` read by an unplaced recomputation.
+    fn note(&self, d: DeclId) {
+        if self.unplaced.get() {
+            self.seen_max.set(self.seen_max.get().max(d.index()));
+        }
+    }
+
+    /// True when the view adds using-declaration `u` (or one of its
+    /// shadows) to namespace `at`.
+    fn added_at(&self, u: DeclId, at: NsRef) -> bool {
         let ast = self.ast;
-        self.cf.add.iter().any(|&(_, a)| {
-            a == d
+        self.cf.add.iter().any(|&(t, a)| {
+            (a == u
                 || (matches!(
                     ast.decls.get(a).kind(),
                     DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow
-                ) && ast.shadow_using(a) == Some(d))
+                ) && ast.shadow_using(a) == Some(u)))
+                && self.norm(t) == at
         })
+    }
+
+    /// True when added declaration `d` moves only part of its entity:
+    /// another declaration of it is not removed, so the pasted one would
+    /// declare a different entity (or redeclare one elsewhere), which the
+    /// view cannot answer.
+    fn partial_move(&self, d: DeclId) -> bool {
+        self.ast.redecls_of(d).any(|r| r != d && !self.cf.remove.iter().any(|&(_, x)| x == r))
+    }
+
+    /// The declaration to report for table entry `d` (not removed): `d`,
+    /// or, when the view removes `d` itself, the latest ordinary
+    /// declaration of its entity left in its namespace.
+    fn present(&self, d: DeclId) -> DeclId {
+        if !self.cf.remove.iter().any(|&(_, x)| x == d) {
+            return d;
+        }
+        let home = semantic_namespace(self.ast, d);
+        self.ast.redecls_of(d).find(|&r| self.ordinary_in(r, home)).unwrap_or(d)
     }
 
     /// Calls `f(item, held)` for each declaration namespace `x` holds
@@ -983,6 +1040,7 @@ impl<'a, 'c> View<'a, 'c> {
                 if !self.visible(d, limit) {
                     continue;
                 }
+                let d = if self.cf.is_empty() { d } else { self.present(d) };
                 self.entry(d, held, home, name, &usings, accept, f);
             }
         }
@@ -1064,6 +1122,7 @@ impl<'a, 'c> View<'a, 'c> {
                     && !self.removed(d)
                     && self.visible(d, limit)
                 {
+                    let d = self.present(d);
                     self.entry(d, NsHeld::Inline { via: y }, y, name, usings, accept, f);
                 }
             }
@@ -1120,7 +1179,7 @@ impl<'a, 'c> View<'a, 'c> {
                 (_, Some(u)) => {
                     let named = ast.decls.get(u).name() == name
                         || ast.using_shadows(u).any(|s| ast.decls.get(s).name() == name);
-                    if named && limit.is_some() {
+                    if named && (limit.is_some() || self.unplaced.get()) {
                         self.refuse(NsViewError::Unanswerable(u));
                     } else if named && !usings.borrow().contains(&u) {
                         usings.borrow_mut().push(u);
@@ -1128,7 +1187,9 @@ impl<'a, 'c> View<'a, 'c> {
                     }
                 }
                 _ if ast.decls.get(d).name() != name => {}
-                _ if limit.is_some() => self.refuse(NsViewError::Unanswerable(d)),
+                _ if limit.is_some() || self.unplaced.get() || self.partial_move(d) => {
+                    self.refuse(NsViewError::Unanswerable(d));
+                }
                 _ => self.entry(d, held, t, name, usings, accept, f),
             }
         }
@@ -1147,7 +1208,13 @@ impl<'a, 'c> View<'a, 'c> {
         f: &mut dyn FnMut(NsRef, NsHeld),
     ) {
         let ast = self.ast;
-        match self.using_outcome(u, name) {
+        // An added using-declaration's set is exact only when it is the
+        // same at every place in `at`, all after `at`'s first declaration.
+        let bound = match at {
+            NsRef::Real(t) if self.added_at(u, at) => ast.first(t),
+            _ => u,
+        };
+        match self.using_outcome(u, name, at) {
             UsingOutcome::Exact(found) => {
                 for t in found {
                     // The declaration the unit's shadow names, else the
@@ -1161,7 +1228,7 @@ impl<'a, 'c> View<'a, 'c> {
                             .redecls_of(t)
                             .find(|&r| {
                                 let m = ast.decls.get(r).misc();
-                                r.index() < u.index()
+                                r.index() < bound.index()
                                     && m.friend() == FriendKind::None
                                     && !m.local_extern()
                                     && !self.cf.remove.iter().any(|&(_, x)| x == r)
@@ -1196,13 +1263,16 @@ impl<'a, 'c> View<'a, 'c> {
         }
     }
 
-    /// Recomputes using-declaration `u` under the view: a qualified lookup
-    /// of `name` in the namespace its qualifier named in the unit, seeing
-    /// what precedes `u` ([namespace.udecl]/11), exact only when nothing
-    /// it relied on was refused and the qualifier as written still names
-    /// that namespace. Cached per query.
-    fn using_outcome(&self, u: DeclId, name: DeclName) -> UsingOutcome {
-        if let Some((_, o)) = self.using_cache.borrow().iter().find(|(k, _)| *k == (u, name)) {
+    /// Recomputes using-declaration `u`, held by namespace `at`, under the
+    /// view: a qualified lookup of `name` in the namespace its qualifier
+    /// named in the unit, exact only when nothing it relied on was refused
+    /// and the qualifier as written still names that namespace. In the
+    /// unit's place it sees what precedes `u` ([namespace.udecl]/11). Added
+    /// to `at`, it has no place: see [`View::unplaced_outcome`]. Cached
+    /// per query.
+    fn using_outcome(&self, u: DeclId, name: DeclName, at: NsRef) -> UsingOutcome {
+        let key = (u, name, at);
+        if let Some((_, o)) = self.using_cache.borrow().iter().find(|(k, _)| *k == key) {
             return o.clone();
         }
         let ast = self.ast;
@@ -1216,9 +1286,10 @@ impl<'a, 'c> View<'a, 'c> {
             },
             _ => None,
         };
+        let added = self.added_at(u, at);
         let outcome = match target {
             None => UsingOutcome::NotExact,
-            Some(_) if self.is_added(u) || self.written_unsafe(u) => UsingOutcome::NotExact,
+            Some(_) if self.written_unsafe(u) => UsingOutcome::NotExact,
             Some(_)
                 if self.using_stack.borrow().len() >= USING_DEPTH_BOUND
                     || self.using_stack.borrow().contains(&u) =>
@@ -1226,32 +1297,145 @@ impl<'a, 'c> View<'a, 'c> {
                 self.cut.set(true);
                 return UsingOutcome::NotExact;
             }
-            Some(tns) => {
-                let saved_fail = self.fail.take();
-                let saved_cut = self.cut.replace(false);
-                self.using_stack.borrow_mut().push(u);
-                let r = self.lookup(tns, name, &|_| true, Some(u));
-                self.using_stack.borrow_mut().pop();
-                let inner = self.fail.replace(saved_fail);
-                let was_cut = self.cut.get();
-                self.cut.set(saved_cut || was_cut);
-                let o = match inner {
-                    Some(NsViewError::UsingNamesNothing(w)) => UsingOutcome::IllFormed(w),
-                    Some(_) => UsingOutcome::NotExact,
-                    None if !r.found.iter().all(|fd| self.exact_member(fd)) => {
-                        UsingOutcome::NotExact
-                    }
-                    None if r.found.is_empty() => UsingOutcome::IllFormed(u),
-                    None => UsingOutcome::Exact(r.decls().collect()),
-                };
-                if was_cut {
-                    return o;
-                }
-                o
-            }
+            Some(tns) if added => match at {
+                NsRef::Real(t) => self.unplaced_outcome(u, name, tns, t),
+                NsRef::New(_) => UsingOutcome::NotExact,
+            },
+            Some(tns) => self.recompute(u, name, tns, Some(u)),
         };
-        self.using_cache.borrow_mut().push(((u, name), outcome.clone()));
+        if self.cut.get() {
+            return outcome;
+        }
+        self.using_cache.borrow_mut().push((key, outcome.clone()));
         outcome
+    }
+
+    /// The lookup of `name` in `tns` for using-declaration `u`, before
+    /// `limit` when there is one, classified: an inner ill-formed
+    /// using-declaration propagates, any other refusal or inexact member
+    /// makes it `NotExact`, an empty set is ill-formed.
+    fn recompute(
+        &self,
+        u: DeclId,
+        name: DeclName,
+        tns: NsRef,
+        limit: Option<DeclId>,
+    ) -> UsingOutcome {
+        let saved_fail = self.fail.take();
+        let saved_cut = self.cut.replace(false);
+        self.using_stack.borrow_mut().push(u);
+        let r = self.lookup(tns, name, &|_| true, limit);
+        self.using_stack.borrow_mut().pop();
+        let inner = self.fail.replace(saved_fail);
+        self.cut.set(saved_cut || self.cut.get());
+        match inner {
+            Some(NsViewError::UsingNamesNothing(w)) => UsingOutcome::IllFormed(w),
+            Some(_) => UsingOutcome::NotExact,
+            None if !r.found.iter().all(|fd| self.exact_member(fd)) => UsingOutcome::NotExact,
+            None if r.found.is_empty() => UsingOutcome::IllFormed(u),
+            None => UsingOutcome::Exact(r.decls().collect()),
+        }
+    }
+
+    /// Using-declaration `u` added to real namespace `t`: the view does
+    /// not say where in `t`, so its set is exact only when every place in
+    /// `t` gives the same one. That holds when
+    /// 1. its qualifier still names `tns` written in `t`
+    ///    ([`View::qualifier_same_from`]), and `t` is not inside a
+    ///    re-homed namespace;
+    /// 2. the lookup, with no point of declaration, meets no added
+    ///    declaration or using-directive and none inside a re-homed
+    ///    namespace;
+    /// 3. every declaration and using-directive it reads (nested
+    ///    recomputations included) precedes `t`'s first declaration, so
+    ///    every place in `t` sees them all.
+    ///
+    /// Otherwise `NotExact`.
+    fn unplaced_outcome(&self, u: DeclId, name: DeclName, tns: NsRef, t: DeclId) -> UsingOutcome {
+        let first_t = self.ast.first(t);
+        if !self.rehomed_around(first_t).is_empty() || !self.qualifier_same_from(u, first_t) {
+            return UsingOutcome::NotExact;
+        }
+        let saved_unplaced = self.unplaced.replace(true);
+        let saved_max = self.seen_max.replace(0);
+        let o = self.recompute(u, name, tns, None);
+        let max = self.seen_max.replace(saved_max.max(self.seen_max.get()));
+        self.unplaced.set(saved_unplaced);
+        if max >= first_t.index() && !matches!(o, UsingOutcome::NotExact) {
+            return UsingOutcome::NotExact;
+        }
+        o
+    }
+
+    /// True when the qualifier of using-declaration `u`, written in
+    /// namespace `t` (primary), names what it named in the unit: it starts
+    /// with `::`; or no namespace from `t` out to the translation unit
+    /// (excluded) declares its first component's name, nor any namespace
+    /// their using-directives nominate (transitively), and in the
+    /// translation unit the name finds only the original namespace (or
+    /// alias) and nothing its using-directives nominate declares it.
+    fn qualifier_same_from(&self, using: DeclId, dest: DeclId) -> bool {
+        let ast = self.ast;
+        let Some(mut nns) = ast.using_qualifier(using) else { return false };
+        let mut head = None;
+        for _ in 0..CHAIN_BOUND {
+            let (prefix, component) = match ast.types.nns_view(nns) {
+                Nns::Global => return true,
+                Nns::Namespace { prefix, ns } => (prefix, ns),
+                Nns::NamespaceAlias { prefix, alias, .. } => (prefix, alias),
+                _ => return false,
+            };
+            if let Some(outer) = prefix {
+                nns = outer;
+            } else {
+                head = Some(component);
+                break;
+            }
+        }
+        let Some(first_comp) = head else { return false };
+        let n0 = ast.decls.get(first_comp).name();
+        let mut scope = dest;
+        for _ in 0..CHAIN_BOUND {
+            if scope == ast.tu {
+                let same = |e: DeclId| match ast.decls.get(e).kind() {
+                    DeclKind::Namespace => {
+                        ast.decls.get(first_comp).kind() == DeclKind::Namespace
+                            && self.ns_primary(e) == self.ns_primary(first_comp)
+                    }
+                    _ => ast.first(e) == ast.first(first_comp),
+                };
+                let own = ast.lookup.lookup_local(scope, n0);
+                return !own.is_empty()
+                    && own.iter().all(same)
+                    && !self.closure_declares(scope, n0, false);
+            }
+            if self.closure_declares(scope, n0, true) {
+                return false;
+            }
+            scope = semantic_namespace(ast, scope);
+        }
+        false
+    }
+
+    /// True when namespace `s` (when `own`) or a namespace its
+    /// using-directives nominate, transitively (the unit's), declares
+    /// something named `n`.
+    fn closure_declares(&self, s: DeclId, n: DeclName, own: bool) -> bool {
+        let ast = self.ast;
+        if own && !ast.lookup.lookup_local(s, n).is_empty() {
+            return true;
+        }
+        let mut hit = false;
+        walk_closure(
+            s,
+            ClosureOrder::BreadthFirst,
+            |m, buf| buf.extend_from_slice(ast.lookup.using_directives(m)),
+            |m, _| {
+                hit |= !ast.lookup.lookup_local(m, n).is_empty();
+                hit
+            },
+        );
+        hit
     }
 
     /// A recomputed using-declaration may bring `fd` in: a declaration
@@ -1584,11 +1768,19 @@ impl<'a, 'c> View<'a, 'c> {
         decls.sort_unstable();
         decls.dedup();
         decls.retain(|&d| !self.removed(d) && before(d));
+        if self.unplaced.get() && limit.is_none() {
+            for &d in &decls {
+                self.note(d);
+                if !self.cf.rehome_ns.is_empty() && !self.rehomed_around(d).is_empty() {
+                    self.refuse(NsViewError::Unanswerable(d));
+                }
+            }
+        }
         for &(t, d) in self.cf.add {
             if ast.decls.get(d).kind() == DeclKind::UsingDirective
                 && holders.contains(&self.norm(t))
             {
-                if limit.is_some() {
+                if limit.is_some() || self.unplaced.get() {
                     // Where it goes relative to the using-declaration
                     // being recomputed is not given.
                     self.refuse(NsViewError::Unanswerable(d));

@@ -967,7 +967,11 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     is found through `ns`'s inline enclosing namespaces and through
     directives reaching `ns`. The view does not say where an added
     declaration is inserted, so it has no place in the declaration order:
-    a point-of-declaration check that meets one is refused (below). A
+    a point-of-declaration check that meets one is refused (below). An
+    added declaration whose entity has another declaration the view does
+    not remove is a partial move (the pasted declaration would declare a
+    different entity, or redeclare one elsewhere): a lookup that meets it
+    is `Unanswerable(declaration)`. A
     `UsingDirective` adds its directive to `ns` (its target is the
     nominated namespace; an alias resolves). A
     `Using`, `UsingEnum` or one of their shadows (which stands for its
@@ -979,7 +983,8 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     declaration, not a block-scope `extern`) is left, so removing a
     friend declaration keeps the namespace-scope one, removing the
     namespace-scope one leaves a hidden friend (not found), and moving an
-    entity declared twice removes both declarations. `ns` must be the
+    entity declared twice removes both declarations. A remaining
+    declaration is reported in place of a removed one. `ns` must be the
     namespace `d` is a member of past `extern "C"`/`export` blocks (for a
     shadow, its using-declaration's); any other namespace, such as the
     enclosing namespace of the inline namespace that declares `d`, is
@@ -1007,7 +1012,19 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     itself, and a re-homing that moves one of a declaration and the
     using-declaration (inside a re-homed namespace) without the other
     leave the order unknown: the set is refused (`NotRecomputed`), never
-    guessed. Each
+    guessed. An added using-declaration (moved into real namespace `t`)
+    is recomputed with no point of declaration and is exact when every
+    place in `t` gives the same set: its qualifier still names the same
+    namespace written in `t` (it starts with `::`, or no namespace from
+    `t` out to the translation unit declares its first component's name
+    nor does any namespace their using-directives nominate, transitively,
+    and in the translation unit the name finds only the original
+    namespace or alias and nothing its directives nominate declares it),
+    `t` is not inside a re-homed namespace, the lookup meets no added
+    declaration or using-directive and none inside a re-homed namespace,
+    and every declaration and using-directive it reads (nested
+    recomputations included) precedes `t`'s first declaration; otherwise
+    `NotRecomputed`. Each
     declaration brought in is reported as the declaration the unit's
     shadow names, else its latest declaration before the
     using-declaration. A using-declaration whose set becomes empty makes
@@ -1054,7 +1071,8 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     using-declaration's set is `NotRecomputed`. Moving functions and
     variables never refuses.
   - A move is an `add` at the destination plus a scoped `remove` at the
-    source; a move into a namespace that does not exist is a `new_ns`
+    source. To move an entity, list every declaration of it in `remove`
+    and the moved ones in `add`; a partial move is refused; a move into a namespace that does not exist is a `new_ns`
     plus the move (`legacy => acme`: `new_ns [acme in ::]`, `rehome_ns
     [(legacy::a, New(0))]`, `add`/`remove` for `legacy`'s other members).
   - **Errors** (`NsViewError`, checked before any lookup): a `DeclId`
@@ -1114,7 +1132,12 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   namespace it names, in source order), an added using-directive, an
   added using-declaration or a re-homing moving a declaration relative to
   it; per-declaration removal (a friend declaration, a namespace-scope
-  one, one of two redeclarations); a `using enum` flagged
+  one, one of two redeclarations); a partial move (only a definition)
+  refused, the full move answered, the remaining declaration reported;
+  an added `using std::swap;` exact, and refused for each failed
+  condition (the first component redeclared in the new namespace or
+  nominated at the translation unit, an added declaration met, a later
+  declaration of the name); a `using enum` flagged
   and the flag propagated through another using-declaration; an emptied
   using-declaration (directly and through another) an error; the
   point-of-declaration rule (a later overload, a hidden friend
