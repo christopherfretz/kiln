@@ -1199,6 +1199,13 @@ fn first_error(stderr: &str) -> String {
         .collect()
 }
 
+const KILN_EXTENT_ARGS: &[&str] = &[
+    "-fsyntax-only",
+    "-fkiln-decl-extents",
+    "-fkiln-dump-expr-extents",
+    "-fkiln-dump-stmt-extents",
+];
+
 fn run_unit(
     root: &Path,
     kiln: &Path,
@@ -1208,10 +1215,7 @@ fn run_unit(
     u: &Unit,
 ) -> Verdict {
     let mut kcmd = Command::new(kiln);
-    kcmd.current_dir(&u.dir)
-        .args(&u.args)
-        .args(["-fsyntax-only", "-fkiln-dump-expr-extents", "-fkiln-dump-stmt-extents"])
-        .arg(&u.file);
+    kcmd.current_dir(&u.dir).args(&u.args).args(KILN_EXTENT_ARGS).arg(&u.file);
     let ko = match process::run(&mut kcmd, UNIT_TIMEOUT) {
         Ok(o) => o,
         Err(e) => return Verdict::Failed(format!("cannot run kiln: {e}")),
@@ -1239,6 +1243,11 @@ fn run_unit(
             ko.describe_end(),
             first_error(&ko.stderr_str())
         ));
+    }
+    if let Some(line) =
+        ko.stderr_str().lines().find(|l| l.contains("namespace-def invariant failed"))
+    {
+        return Verdict::Failed(format!("kiln: {line}"));
     }
     if !ended(&co) {
         // Clang crashing (its JSON dumper on a few units) is clang's
