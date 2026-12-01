@@ -8,6 +8,39 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3869)
+
+- Pointer and reference template arguments are told apart, printed and
+  mangled from one designator (`consts::designate`), as clang 19 mangles
+  them ([temp.type]/2.4, Itanium `so ... [p] E`):
+  - one past the end of a union member against the next member (`&t.u.a
+    + 1`, `&t.u.b + 1`, `&t.c`) and of a union's array members (`ua.a +
+    2`, `ua.b + 2`) were one argument; now they differ;
+  - one past the end of an object is mangled with `p` (it was ignored);
+  - a pointer into a virtual base subobject no longer gets a spurious
+    `p`;
+  - pointer arithmetic steps within the union member the pointer
+    designates, not in a sibling array over the same bytes (`&u.m.q.b +
+    1` beside `int arr[2]` is one past `q.b`, not `r.b`; `&u.s[0].y + 1`
+    beside `int i[4]` is not `&u.s[1].x`; `u.b[0][1] = 7` beside a
+    shorter `int a[1]` is no longer one past the end), and subtraction
+    likewise ([expr.add]/4, /5);
+  - `&static_cast<E&>(d) + 1` of an empty base is its past-the-end
+    pointer (it was rejected);
+  - a member pointer converted from a non-primary base mangles its
+    `this` adjustment (`mc ... E 8 E`);
+  - unions nested 25 to 40 deep that repeat one member type laid out
+    in time and memory exponential in the depth (depth 27 took more
+    than 6 GiB); now linear (depth 40: 0.01 s, 17 MB).
+- New public API: `ConstStore::designator(value, env) ->
+  Option<Designator>` (the steps from the complete object: bases,
+  virtual bases, members, union members, indices, and `past`),
+  `PrintEnv::write_pointer` (default `false`), and
+  `Ast::member_pointer_natural(value)`. `Shape::Record` lists virtual
+  bases. Module `IMAGE_VERSION` 119; the PCH `FORMAT_VERSION` is
+  unchanged (the schema is). spec/ast.md §9.1 "Designators",
+  spec/oven.md "Union member designators".
+
 ### Added (WP-3849)
 
 - The written-reference table records the operator name searches of

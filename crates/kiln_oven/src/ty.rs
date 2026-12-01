@@ -1560,7 +1560,9 @@ impl Types {
                             if union {
                                 tried.push((f.ty, f.offset));
                             }
-                            if let Some(r) = self.extent_in(f.ty, base + f.offset, o, p, false, pick) {
+                            if let Some(r) =
+                                self.extent_in(f.ty, base + f.offset, o, p, false, pick)
+                            {
                                 if !union || r.2 {
                                     return Some(r);
                                 }

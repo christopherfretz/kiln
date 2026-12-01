@@ -3725,8 +3725,8 @@ lambda capture, a reference member).
   elements of the same array", as clang says (GCC 16.1 accepts);
 - pointer arithmetic and subtraction off the array-allocation step
   (`Oven::ptr_add_desig`, `Oven::ptr_sub_desig`): the extent is found
-  within the members the path names (`Types::extent_picked`; "Pointer
-  arithmetic"), not in a sibling array over the same bytes, so `past`
+  within the members the path names (`Types::extent_picked`; "Object
+  model" under Classes), not in a sibling array over the same bytes, so `past`
   and the element index are the designated member's (WP-3869). A tagged
   register skips the whole-array table (`ptr_add_member`), which does
   not know the members.

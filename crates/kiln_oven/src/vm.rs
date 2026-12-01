@@ -1476,10 +1476,13 @@ impl Oven {
                         Some(p) => p,
                         None => match self.ptr_add_member(raw, v, aux, elem, reg!(1)) {
                             Some(p) => p,
-                            None => match self.ptr_add_op(raw, v, aux, elem, udesig::desig_of(reg!(1))) {
-                                Ok(p) => p,
-                                Err(f) => fail!(f),
-                            },
+                            None => {
+                                match self.ptr_add_op(raw, v, aux, elem, udesig::desig_of(reg!(1)))
+                                {
+                                    Ok(p) => p,
+                                    Err(f) => fail!(f),
+                                }
+                            }
                         },
                     };
                     // A union member designator stays: arithmetic never
@@ -3220,7 +3223,12 @@ impl Oven {
     /// members ([`crate::ty::Types::extent_picked`], WP-3869).
     #[cold]
     #[inline(never)]
-    fn extent_of_desig(&self, raw: u64, elem: OTy, desig: u32) -> Result<(u64, u64, u64, bool), Fault> {
+    fn extent_of_desig(
+        &self,
+        raw: u64,
+        elem: OTy,
+        desig: u32,
+    ) -> Result<(u64, u64, u64, bool), Fault> {
         if desig == 0 {
             return self.extent_of(raw, elem);
         }
@@ -3440,8 +3448,11 @@ impl Oven {
         if i == 0 {
             return Ok(raw);
         }
-        let ext =
-            if desig == 0 { self.extent_of(raw, elem) } else { self.extent_of_desig(raw, elem, desig) };
+        let ext = if desig == 0 {
+            self.extent_of(raw, elem)
+        } else {
+            self.extent_of_desig(raw, elem, desig)
+        };
         let (start, n, cur, array) = match ext {
             Ok(x) => x,
             Err(_) if Ptr::is_nowhere(raw) || self.fold_c_static && Ptr::decode(raw).is_fn() => {
@@ -3497,7 +3508,14 @@ impl Oven {
     /// [`Oven::ptr_sub`] of pointers whose tags `dp`, `dq` name the union
     /// members they designate (`vm/udesig.rs`, 0: none): each one's array
     /// is found within its members (WP-3869).
-    pub(crate) fn ptr_sub_desig(&self, p: u64, q: u64, elem: OTy, dp: u32, dq: u32) -> Result<i64, Fault> {
+    pub(crate) fn ptr_sub_desig(
+        &self,
+        p: u64,
+        q: u64,
+        elem: OTy,
+        dp: u32,
+        dq: u32,
+    ) -> Result<i64, Fault> {
         if p == 0 && q == 0 {
             return Ok(0);
         }
@@ -3509,7 +3527,8 @@ impl Oven {
             // Different complete objects.
             return Err(Fault::PtrArith { p, q, pointee: elem });
         }
-        let ext = |r, d| if d == 0 { self.extent_of(r, elem) } else { self.extent_of_desig(r, elem, d) };
+        let ext =
+            |r, d| if d == 0 { self.extent_of(r, elem) } else { self.extent_of_desig(r, elem, d) };
         let Ok((sp, _, ip, _)) = ext(p, dp) else {
             return self.nowhere_sub(p, q, elem).unwrap_or_else(|| self.c_static_sub(p, q, elem));
         };

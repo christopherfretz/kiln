@@ -2467,8 +2467,8 @@ struct UnionMember { at: u32, field: DeclId }       // active member of the unio
     The Oven freezes a pointer into a union in this canonical form
     (`consts::canonical_union_pointer`, the cold path of a register
     that carries a union member designator). Its arithmetic steps
-    within the members the designator names (spec/oven.md "Pointer
-    arithmetic"), so `past` reaches the freeze intact; the freeze still
+    within the members the designator names (spec/oven.md "Union
+    member designators"), so `past` reaches the freeze intact; the freeze still
     re-derives it from the walk for a pointer the arithmetic gave
     without a designator. Past the end of an element another element
     follows, the pointer designates that element (C3); a pointer the
