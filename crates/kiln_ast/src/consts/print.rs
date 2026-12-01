@@ -66,6 +66,15 @@ pub struct PrintOptions {
     /// `1.0e+0f`, `0.0`, `-Inf`), whatever the other options
     /// (`display_string_of`; spec/reflection.md §3.9).
     pub gcc_float: bool,
+    /// [`PrintStyle::TemplateArg`]: print floating-point values losslessly
+    /// with shortest round-trip digits and a distinct type suffix
+    /// ([`super::format_float_exact`], WP-3883). Default `false` keeps
+    /// clang's `APValue::printPretty` 6-digit `%e` spelling
+    /// ([`super::format_float_clang`]) for clang-matching diagnostics,
+    /// AST/vtable dumps, debug info, and `__PRETTY_FUNCTION__`; set only
+    /// for tool-facing outputs (entity keys, written-reference dumps,
+    /// declaration-extent dumps).
+    pub exact_floats: bool,
 }
 
 impl PrintOptions {
@@ -78,6 +87,7 @@ impl PrintOptions {
         enum_cast: false,
         gcc: false,
         gcc_float: false,
+        exact_floats: false,
     };
 
     /// The defaults in `style`.
@@ -240,6 +250,15 @@ pub trait PrintEnv {
         let _ = ty;
         ""
     }
+    /// The lossless template-argument suffix for floating type `ty`
+    /// (`f` for `float`, `""` for `double`, `L` for `long double`, `f16`
+    /// for `_Float16`, `fp16` for `__fp16`, `bf16` for `__bf16`, `Q` for
+    /// `__float128`, `f128` for `_Float128`, `f32`/`f64`/`f32x`/`f64x`
+    /// for the extended types; `None` falls back to `FloatKind`).
+    fn template_float_suffix(&self, ty: QualType) -> Option<&'static str> {
+        let _ = ty;
+        None
+    }
 }
 
 /// The context-free [`PrintEnv`].
@@ -381,8 +400,8 @@ impl Printer<'_> {
         self.lossy.set(true);
     }
 
-    /// A floating-point value ([`format_float`]); an infinity or NaN has
-    /// no literal, so is no exact spelling.
+    /// A floating-point value ([`format_float`] / [`super::format_float_exact`]);
+    /// an infinity or NaN has no literal, so is no exact spelling.
     fn float(&self, ty: QualType, kind: FloatKind, bits: u128, out: &mut String) {
         if self.opts.gcc || self.opts.gcc_float {
             super::format_float_gcc(kind, bits, out);
@@ -390,9 +409,28 @@ impl Printer<'_> {
             return;
         }
         let at = out.len();
-        // A template argument prints as clang's `APValue::printPretty`
-        // (`1.000000e+00`, `INF`); the dump keeps the exact shortest form.
+        if self.template() && self.opts.exact_floats {
+            let env_suffix = self.env.template_float_suffix(ty);
+            let suffix = env_suffix.unwrap_or_else(|| super::float::default_float_suffix(kind));
+            let mut ty_buf = String::new();
+            let type_name = if env_suffix.is_some()
+                && !suffix.is_empty()
+                && super::float::is_non_finite(kind, bits)
+            {
+                self.env.arg_type_name(ty.without_quals(), &mut ty_buf);
+                Some(ty_buf.as_str())
+            } else {
+                None
+            };
+            if !super::format_float_exact(kind, bits, suffix, type_name, out) {
+                self.lost();
+            }
+            return;
+        }
         if self.template() {
+            // Clang's `APValue::printPretty` (`1.000000e+00`, `INF`), the
+            // default for clang-matching diagnostics, dumps, debug info,
+            // and `__PRETTY_FUNCTION__`.
             super::format_float_clang(kind, bits, out);
             // Six digits of a `double`: exact only when they read back.
             let d = super::to_f64(kind, bits);
@@ -400,10 +438,13 @@ impl Printer<'_> {
             if wide || out[at..].parse::<f64>().ok() != Some(d) {
                 self.lost();
             }
-        } else {
-            format_float(kind, bits, out);
+            if out[at..].ends_with("INF") || out[at..].ends_with("nan") {
+                self.lost();
+            }
+            return;
         }
-        if out[at..].ends_with("inf") || out[at..].ends_with("INF") || out[at..].ends_with("nan") {
+        format_float(kind, bits, out);
+        if out[at..].ends_with("inf") || out[at..].ends_with("nan") {
             self.lost();
         }
     }
@@ -796,16 +837,15 @@ impl Printer<'_> {
                     return;
                 }
                 if union {
-                    let active = img
-                        .unions
-                        .iter()
-                        .filter(|u| u64::from(u.at) == at)
-                        .find_map(|u| members.iter().find(|m| m.field == Some(u.field)));
+                    let active =
+                        img.unions.iter().filter(|u| u64::from(u.at) == at).find_map(|u| {
+                            members.iter().enumerate().find(|(_, m)| m.field == Some(u.field))
+                        });
                     if self.opts.gcc {
                         // GCC prints the active member's value without its
                         // designator (`U{2.0e+0f}`), no member as `U()`.
                         match active {
-                            Some(m) => {
+                            Some((_, m)) => {
                                 out.push('{');
                                 self.member(img, m, at, depth, out);
                                 out.push('}');
@@ -815,8 +855,12 @@ impl Printer<'_> {
                         return;
                     }
                     out.push('{');
-                    if let Some(m) = active {
-                        let _ = write!(out, ".{} = ", m.name);
+                    if let Some((idx, m)) = active {
+                        if m.name.is_empty() {
+                            let _ = write!(out, ".<anon {idx}> = ");
+                        } else {
+                            let _ = write!(out, ".{} = ", m.name);
+                        }
                         self.member(img, m, at, depth, out);
                     }
                     out.push('}');

@@ -781,6 +781,7 @@ impl Oven {
             TyKind::Float(kind) => {
                 let bits = value_len(info.size, info.kind) * 8;
                 let m = if bits >= 128 { v } else { v & ((1u128 << bits) - 1) };
+                let m = kiln_ast::consts::canonicalize_float_bits(kind, m);
                 Scalar::Float { ty: info.q, kind, bits: m }
             }
             TyKind::NullPtr => Scalar::Null { ty: info.q, kind: NullKind::Pointer },
@@ -1534,6 +1535,17 @@ impl Oven {
                 }
                 let (a0, a1) = (abs as usize, (abs + len) as usize);
                 s.bytes[at..at + len as usize].copy_from_slice(&sp.bytes[a0..a1]);
+                if info.kind == TyKind::Float(kiln_ast::consts::FloatKind::X87Extended) {
+                    let raw = sp.bytes[a0..a1]
+                        .iter()
+                        .rev()
+                        .fold(0u128, |acc, &b| (acc << 8) | u128::from(b));
+                    let canon = kiln_ast::consts::canonicalize_float_bits(
+                        kiln_ast::consts::FloatKind::X87Extended,
+                        raw,
+                    );
+                    s.bytes[at..at + 10].copy_from_slice(&canon.to_le_bytes()[..10]);
+                }
                 s.cover[at..at + len as usize].fill(1);
             }
             TyKind::Ptr(_) | TyKind::NullPtr | TyKind::Reflection => {
