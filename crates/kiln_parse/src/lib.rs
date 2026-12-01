@@ -696,7 +696,25 @@ fn finish_tu<'a, 'sm>(
     let image = s.take_module_image();
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
-    let (ast, oven) = s.into_parts();
+    let (mut ast, oven) = s.into_parts();
+    // Copy data member descriptions from the Oven onto the finished AST so
+    // post-parse AST queries (`Ast::linkage`, `Ast::is_tu_local`) and mangling
+    // can inspect `Reflectee::DataMemberSpec` without needing codegen first.
+    if oven.dms_count() > 0 {
+        let dms = (1..=oven.dms_count())
+            .filter_map(|i| u32::try_from(i).ok().and_then(kiln_ast::ids::DmsId::try_new))
+            .filter_map(|id| oven.dms(id))
+            .map(|d| kiln_ast::reflect::DmsDesc {
+                ty: d.ty,
+                name: d.name,
+                alignment: d.alignment,
+                bit_width: d.bit_width,
+                nua: d.nua,
+                annotations: oven.dms_annots(d.annots).to_vec(),
+            })
+            .collect();
+        ast.reflections.set_dms(dms);
+    }
     let tokens = src.token_count();
     // The splits are known only now (spec/parse.md §2.6).
     let token_table = src
