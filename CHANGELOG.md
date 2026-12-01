@@ -17,7 +17,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   first named by a `goto` and imported declarations are exempt.
   `Ast::decl_order_violations` checks it over the declaration-extent
   table, and `KILN_DECL_ORDER_VERIFY=1` makes kiln++ report each
-  violation as an internal-check error.
+  violation as an internal-check error (its diagnostic ID makes the PCH
+  snapshot `FORMAT_VERSION` 216).
 - The written-reference table's `using-directive` entries and their
   qualifier entries carry `enclosing` = the directive's
   `UsingDirective` declaration, as namespace-alias entries do; the dump
