@@ -267,6 +267,7 @@ sema_realimag_invalid_type = Error (2) "invalid type {0} to {1} operator";
 sema_redeclaration_different_type = Error (3) "redeclaration of '{0}' with a different type: {1} vs {2}";
 sema_redefine_extname_not_applied = Warning [Pragmas] (2) "#pragma redefine_extname is applicable to external C declarations only; not applied to {0:function|variable} '{1}'";
 sema_redefinition = Error (1) "redefinition of '{0}'";
+sema_redefinition_different_concept = Error (1) "redefinition of concept '{0}' with different template parameters or requirements";
 sema_redefinition_different_kind = Error (1) "redefinition of '{0}' as different kind of symbol";
 sema_redefinition_different_namespace_alias = Error (1) "redefinition of '{0}' as an alias for a different namespace";
 sema_redefinition_different_type = Error (3) "redefinition of '{0}' with a different type: {1} vs {2}";
