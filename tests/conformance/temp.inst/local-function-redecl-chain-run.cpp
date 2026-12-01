@@ -40,6 +40,14 @@ template <class T> bool op_after(T a, T b) {
 template bool op_after<B>(B, B);
 bool operator==(B a, B b) { return a.v == b.v; }
 
+struct C { int v; };
+bool operator==(C a, C b) { return a.v == b.v; }
+template <class T> bool op_before(T a, T b) {
+  bool operator==(T, T);
+  return a == b;
+}
+template bool op_before<C>(C, C);
+
 int operator""_k(unsigned long long x) { return (int)x + 10; }
 template <class T> T lit_before() {
   T operator""_k(unsigned long long);
@@ -84,11 +92,12 @@ int main() {
   int r = t(1) + t(1L)                   // (2+2+1) + (3+3+1) = 12
         + f_after(10)                    // 13
         + (op_after(B{3}, B{3}) ? 1 : 0) // 1
+        + (op_before(C{4}, C{4}) ? 1 : 0) // 1
         + lit_before<int>()              // 15
         + lit_after<int>()               // 26
         + call_hf(H{5})                  // 9
         + Box<int>{}.run(2)              // 9
         + use_glam(3)                    // 11
         + read_gv<int>();                // 42
-  return r == (12 + 13 + 1 + 15 + 26 + 9 + 9 + 11 + 42) ? 0 : 1;
+  return r == (12 + 13 + 1 + 1 + 15 + 26 + 9 + 9 + 11 + 42) ? 0 : 1;
 }

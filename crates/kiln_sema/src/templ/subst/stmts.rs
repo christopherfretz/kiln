@@ -1067,9 +1067,13 @@ impl Substituter<'_, '_, '_> {
             // A block-scope function declaration ([basic.scope.block],
             // [temp.inst]/3): declared again with the substituted
             // signature in the instantiation's block, where a local
-            // class's friend finds it ([class.friend]/11).
+            // class's friend finds it ([class.friend]/11). Record
+            // `instantiated_from` so `Ast::spec_origin` and written-ref
+            // operator routes join the instantiated declaration back to
+            // its pattern declaration (WP-3927).
             DeclKind::Function => {
                 let x = self.function_decl(d, DeclaratorContext::Block, None)?;
+                self.sema.ast.templates.set_instantiated_from(x, d);
                 self.local_asm_label(d, x);
                 self.locals.insert(d, super::DeclOrPack::Decl(x));
                 Ok(x)
