@@ -2677,7 +2677,17 @@ whether it is exact: false when some part printed as a placeholder (an
 - **Aggregates:** `{1, 2, {3}}`.
   - Bases are nested braces. Unnamed bit-fields are skipped, and named
     bit-fields are decoded at bit offsets.
-  - A union with an active member prints `{.x = 1}`; with none, `{}`.
+  - A union with a named active member prints `{.x = 1}`; with an
+    unnamed active member (an anonymous struct or union member), it prints
+    `{.<anon N> = ...}` where `N` is the active member's 0-based index in
+    the record's field list (`U{.<anon 0> = {1, 0}}`,
+    `U{.<anon 1> = {1, 0}}`, nested
+    `U2{.<anon 0> = {.<anon 1> = {1}}}`, WP-3884 — clang's own
+    `.U::(anonymous struct at F:L:C) = ...` embeds paths and collides for
+    macro-expanded anonymous members). Unnamed bit-fields are counted in
+    that 0-based field-list index (`[class.bit]/2` notes they are not
+    members; counting them keeps every field's index distinct). With no
+    active member, `{}`.
   - An aggregate deeper than `max_depth` prints as `{...}`. After
     `max_elems` elements the list ends with `, ...`.
   - An aggregate of `Unknown` shape prints as `{...}`, and an undecodable
@@ -2717,11 +2727,36 @@ whether it is exact: false when some part printed as a placeholder (an
   named, a member or base subobject is a braced list as in the dump
   (`Out{{2}, 1}`, `D{{1}, 2}`; clang's `APValue::printPretty`). The GCC
   form (`gcc`) names every class (`Out{In{2}, 1}`).
-- **Floats** print as clang's `APValue::printPretty` (`GetApproxValue`):
-  the value rounded to `double` (to nearest, ties to even) in C's `%e`
-  form, six digits after the point and an exponent of at least two
-  digits (`1.000000e+00`, `-0.000000e+00`, `1.234568e+08`), an infinity
-  `INF` / `-INF`, any NaN `nan` (`consts::format_float_clang`; WP-1414).
+- **Floats** print by default as clang's `APValue::printPretty`
+  (`GetApproxValue`): rounded to `double` (to nearest, ties to even) in
+  C's `%e` form with six digits after the point, a signed exponent of at
+  least two digits, and no suffix (`1.000000e+00`, `-0.000000e+00`,
+  `1.234568e+08`), `INF` / `-INF`, `nan` (`consts::format_float_clang`;
+  WP-1414), used for diagnostics, constant-evaluation notes, AST and
+  vtable dumps, DWARF debug information, and `__PRETTY_FUNCTION__`.
+  With `exact_floats` (enabled for entity keys via
+  `AstNames::for_keys`, written-reference dumps, declaration-extent
+  dumps, and function-name dump labels/sort keys, WP-3883), floats print
+  losslessly (`consts::format_float_exact`):
+  finite values (including `-0e0` vs `0e0` and subnormals) use the
+  shortest round-trip decimal in `{:e}` notation (`format_float`) followed
+  by the type's suffix (`""` for `double`, `f` for `float`, `L` for
+  `long double`, `f16` for `_Float16`, `fp16` for `__fp16`, `bf16` for
+  `__bf16`, `Q` for `__float128`, `f128` for `_Float128`,
+  `f32`/`f64`/`f32x`/`f64x` for the extended types); infinities print
+  `inf` / `-inf` and NaNs distinguish sign, quiet vs signaling, and
+  payload (`nan`, `-nan`, `nan(0x1)`, `snan(0x...)`, or x87
+  `nan(raw:0x...)` for clear integer bit), prefixed with `(<type>)` for
+  non-`double` types (`(float)inf`, `(float)nan`). On x86_64, x87 80-bit
+  `long double` encodings canonicalize like LLVM `APFloat` when entering
+  constant evaluation (`consts::canonicalize_float_bits`):
+  pseudo-denormals (`exp == 0`, integer bit set) become canonical normals
+  (`exp == 1`) and unnormals (`exp` in `1..0x7fff`, integer bit clear)
+  become `exp == 0x7fff` NaNs (matching pseudo-infinity / pseudo-NaN), so
+  distinct template arguments never print alike. A pointer or reference
+  to a `TemplateParamObject` prints its class-type value (`&F{1e-1}`)
+  under `exact_floats`, and clang's `&<template param F{1.000000e-01}>`
+  in default clang form.
   `gcc_float` keeps GCC's form (spec/reflection.md §3.9).
 - Everything else prints as in the dump.
 - The type (suffix or cast) shows only where clang's `IncludeType` asks
@@ -7788,16 +7823,36 @@ sequence, the one `TypeContext::profile` interns. A typed walk of
 those words (which of them are canonical type, nested-name-specifier,
 argument-list, template-name and declaration ids) is not public yet.
 
-### 20.5 Printed names: diagnostic, dump, key (WP-2477, WP-2545)
+### 20.5 Printed names: diagnostic, dump, key (WP-2477, WP-2545, WP-3881)
 
 A client that keys anything on a printed type name uses the key printer,
-`kiln_ast::dump::AstNames::for_keys(ast, sources).type_key(q)`: two
-different types never print alike there. The diagnostic printer
-(`DiagNames`, clang's text) and the dump printer (`AstNames`, the AST
-dump's and debug information's text) follow clang, which prints, for
-example, `S<(int *)nullptr>` and `S<(char *)nullptr>` both as
-`S<nullptr>`, and a `Local` class of `f()` and one of `g()` both as
+`kiln_ast::dump::AstNames::for_keys(ast, sources).type_key(q)` (and
+`decl_key(d)` for declarations): two different types or template-argument
+values never print alike there (with lossless floating-point values
+including canonicalized x87 80-bit `long double` encodings, and
+`.<anon N> = ...` union members where `N` is the 0-based index in the
+record's field list, counting unnamed bit-fields even though
+`[class.bit]/2` notes they are not members, so indices cannot collide).
+Written-reference dumps (`WrittenRefs::dump`), declaration-extent dumps
+(`DeclExtents::dump`), and function-name dump labels and sort keys
+(`FnNames::dump`, `FnNames::iter`, while keeping the printed
+`__PRETTY_FUNCTION__` bytes in clang form) also enable `exact_floats`. The
+diagnostic printer (`DiagNames`, clang's text) and the default dump
+printer (`AstNames`, AST/vtable dumps, and `AstNames::for_debug_info`)
+follow clang, which prints, for example, `S<(int *)nullptr>` and
+`S<(char *)nullptr>` both as `S<nullptr>`, `1.0` and `1.0f` both as
+`1.000000e+00`, and a `Local` class of `f()` and one of `g()` both as
 `Local`. spec/types.md §12.1 states which printer prints what.
+
+`AstNames::write_component(d, out)` (WP-3881) is public for tooling
+clients that assemble qualified names component by component: it appends
+only declaration `d`'s own component (its unqualified name via
+`write_name`, or for unnamed declarations its typedef-for-linkage name,
+`(anonymous namespace)`, `(lambda)` under `closure_as_lambda`,
+`(unnamed <tag>)` under `local_scopes`, `(anonymous <tag>)`, or
+`(anonymous enum)`; nothing for unnamed parameters/fields), without any
+enclosing scope qualifiers, template argument lists, function parameters,
+source locations, or local-entity ordinals.
 
 ### 20.6 Stability
 
@@ -8778,7 +8833,8 @@ fn-name '<bytes>' of <function>@<loc>
 ```
 
 `<entity>` is `(dependent)` for a dependent entry; a specialization is
-printed with its arguments, a parameter unqualified. Positions are
+printed with its canonical arguments (with `exact_floats`, WP-3883,
+while `<bytes>` stays in clang form), a parameter unqualified. Positions are
 `line:col` in the main file and `file:line:col` elsewhere. After a
 restored PCH the dump starts with `fn-names: strings of the restored
 prefix have no records`.

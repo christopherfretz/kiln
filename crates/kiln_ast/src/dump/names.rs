@@ -86,6 +86,13 @@ pub struct AstNames<'a> {
     /// `__PRETTY_FUNCTION__` prints its parameter and return types, so a
     /// recording printer can stand in for the `Ast`.
     pub plain_ast: bool,
+    /// Print floating-point template arguments losslessly with shortest
+    /// round-trip digits and type suffix ([`crate::consts::format_float_exact`],
+    /// WP-3883) rather than clang's 6-digit `%e` form. Default `false` keeps
+    /// clang-matching outputs unchanged; enabled for entity keys
+    /// ([`Self::for_keys`], [`Self::type_key`], [`Self::decl_key`]) and
+    /// tool-facing dumps.
+    pub exact_floats: bool,
 }
 
 impl std::fmt::Debug for AstNames<'_> {
@@ -110,6 +117,7 @@ impl<'a> AstNames<'a> {
             key: false,
             spans: None,
             plain_ast: false,
+            exact_floats: false,
         }
     }
 
@@ -128,6 +136,7 @@ impl<'a> AstNames<'a> {
             key: false,
             spans: None,
             plain_ast: false,
+            exact_floats: false,
         }
     }
 
@@ -161,7 +170,7 @@ impl<'a> AstNames<'a> {
     /// whose unnamed classes and closures print their location in
     /// `sources`: [`Self::type_key`].
     pub fn for_keys(ast: &'a Ast, sources: &'a SourceManager) -> Self {
-        AstNames { key: true, ..AstNames::with_sources(ast, sources) }
+        AstNames { key: true, exact_floats: true, ..AstNames::with_sources(ast, sources) }
     }
 
     /// The key of type `q` (spec/types.md §12.1): its canonical type
@@ -176,7 +185,7 @@ impl<'a> AstNames<'a> {
     /// diagnostic printers follow clang instead, which prints some of
     /// these alike (`store<Local>`, `S<nullptr>`).
     pub fn type_key(&self, q: QualType) -> String {
-        let names = AstNames { key: true, ..*self };
+        let names = AstNames { key: true, exact_floats: true, ..*self };
         let mut s = String::new();
         write_type(&self.ast.types, &names, q, PrintOptions::CANONICAL, &mut s);
         s
@@ -189,7 +198,7 @@ impl<'a> AstNames<'a> {
     /// its function with its ordinal (`f()::x#2`). A pointer or
     /// reference template argument names its object so in a type's key.
     pub fn decl_key(&self, d: DeclId) -> String {
-        let names = AstNames { key: true, ..*self };
+        let names = AstNames { key: true, exact_floats: true, ..*self };
         let mut s = String::new();
         names.write_key_decl(d, &mut s);
         s
@@ -224,6 +233,10 @@ impl<'a> AstNames<'a> {
                 | DeclKind::Enum
         );
         if self.is_unnamed(d) {
+            if let Some(v) = self.ast.templates.param_object_value(d) {
+                self.write_value(self.ast.consts.ty(v), v, out);
+                return;
+            }
             if let Some(td) = self.ast.decls.typedef_for_anon(d) {
                 self.write_name(td, out);
             } else if kind == DeclKind::Namespace {
@@ -791,8 +804,30 @@ impl<'a> AstNames<'a> {
         }
     }
 
-    /// One component of a qualified name.
-    fn write_component(&self, d: DeclId, out: &mut String) {
+    /// Appends the single name component of declaration `d`, without any
+    /// enclosing scope qualifiers (`::`), template argument lists, function
+    /// parameter lists, source locations (` at F:L:C`), or local-entity
+    /// ordinals (`#2`).
+    ///
+    /// - Named declarations write their unqualified name via
+    ///   [`Self::write_name`] (identifiers, `operator+`, constructor/destructor
+    ///   class names, `operator T`, `operator""_x`, `<deduction guide for S>`).
+    /// - Unnamed declarations write their typedef-for-linkage name if one
+    ///   exists; otherwise `(anonymous namespace)` for a namespace,
+    ///   `(lambda)` for a closure when [`Self::closure_as_lambda`] is set,
+    ///   `(unnamed <tag>)` for a non-anonymous unnamed record when
+    ///   [`Self::local_scopes`] is set, `(anonymous <tag>)` for any other
+    ///   unnamed record, `(anonymous enum)` for an unnamed enumeration, and
+    ///   nothing for any other unnamed declaration (such as unnamed parameters
+    ///   or fields).
+    /// - When [`Self::spans`] is set, records the corresponding function-name
+    ///   span (marked `SYNTHESIZED` for synthesized anonymous/unnamed/lambda
+    ///   components).
+    ///
+    /// Use [`Self::write_qualified_name`] or [`Self::write_scope_prefix`] to
+    /// include enclosing scopes, or [`Self::decl_key`] for a unique entity
+    /// key.
+    pub fn write_component(&self, d: DeclId, out: &mut String) {
         let n = self.ast.decls.get(d);
         let kind = n.kind();
         if self.is_unnamed(d) {
@@ -1170,7 +1205,7 @@ impl<'a> AstNames<'a> {
                 27 => Shape::NullPtr,
                 28 => Shape::Reflection,
                 3..=19 => self.int_shape(b),
-                20..=26 => self.float_kind(b).map_or(Shape::Unknown, Shape::Float),
+                20..=26 | 48..=52 => self.float_kind(b).map_or(Shape::Unknown, Shape::Float),
                 _ => Shape::Unknown,
             },
             TypeView::BitInt { signed, width, .. } => {
@@ -1384,6 +1419,10 @@ impl<'a> AstNames<'a> {
             // clang's `VisitDeclRefExpr`: the qualifier as written, then
             // the name.
             ExprKind::DeclRefExpr => {
+                if let Some(v) = ast.templates.param_object_value(exprs.decl(e)) {
+                    self.write_value(ast.consts.ty(v), v, out);
+                    return;
+                }
                 let extra = exprs.decl_ref_extra(e);
                 if self.expr_types.canonical {
                     // clang's `FailedBooleanConditionPrinterHelper`: a
@@ -2221,6 +2260,7 @@ impl TypeNames for AstNames<'_> {
             );
         let opts = ValueOptions {
             include_type: integral,
+            exact_floats: self.exact_floats && !self.debug_info,
             ..ValueOptions::with_style(PrintStyle::TemplateArg)
         };
         self.ast.consts.print(value, &self.ast.strings, self, &opts, out);
@@ -2245,6 +2285,7 @@ impl TypeNames for AstNames<'_> {
         }
         let opts = ValueOptions {
             include_type: true,
+            exact_floats: self.exact_floats && !self.debug_info,
             ..ValueOptions::with_style(PrintStyle::TemplateArg)
         };
         self.ast.consts.print(value, &self.ast.strings, self, &opts, out);
@@ -2312,10 +2353,42 @@ impl PrintEnv for AstNames<'_> {
         }
     }
 
+    fn template_float_suffix(&self, ty: QualType) -> Option<&'static str> {
+        use crate::types::BuiltinType as B;
+        Some(match self.ast.types.builtin(ty)? {
+            B::Float => "f",
+            B::Double => "",
+            B::LongDouble => "L",
+            B::Float16 => "f16",
+            B::Half => "fp16",
+            B::BFloat16 => "bf16",
+            B::Float128 => "Q",
+            B::StdFloat128 => "f128",
+            B::Float32 => "f32",
+            B::Float64 => "f64",
+            B::Float32x => "f32x",
+            B::Float64x => "f64x",
+            _ => return None,
+        })
+    }
+
     fn decl_name(&self, decl: DeclId, out: &mut String) {
         // The object of a CWG 3135 holding variable is named as its
         // binding (`b`, `n::b.y`).
         let decl = self.ast.holding_object_binding(decl).unwrap_or(decl);
+        // A template parameter object ([temp.param]/8) prints as its
+        // class-type value: `F{1e-1}` under `exact_floats`, and clang's
+        // `<template param F{1.000000e-01}>` otherwise.
+        if let Some(v) = self.ast.templates.param_object_value(decl) {
+            if self.exact_floats && !self.debug_info {
+                self.write_value(self.ast.consts.ty(v), v, out);
+            } else {
+                out.push_str("<template param ");
+                self.write_value(self.ast.consts.ty(v), v, out);
+                out.push('>');
+            }
+            return;
+        }
         if self.key {
             // `&x` of a static local `x` names its function (`&f()::x`),
             // a function its signature (`&f(int)`).
@@ -2496,6 +2569,10 @@ impl PrintEnv for Ast {
 
     fn float_suffix(&self, ty: QualType) -> &'static str {
         AstNames::new(self).float_suffix(ty)
+    }
+
+    fn template_float_suffix(&self, ty: QualType) -> Option<&'static str> {
+        AstNames::new(self).template_float_suffix(ty)
     }
 
     fn decl_name(&self, decl: DeclId, out: &mut String) {

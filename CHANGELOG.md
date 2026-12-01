@@ -8,6 +8,48 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3883, WP-3884)
+
+- Template-argument value printing in entity keys (`AstNames::for_keys` /
+  `type_key` / `decl_key`), written-reference dumps, declaration-extent
+  dumps (`-fkiln-dump-decl-extents`), function-name dump labels and sort
+  keys (`-fkiln-dump-fn-names`), and `PrintOptions::exact_floats` now
+  prints floating-point values losslessly using shortest round-trip
+  digits (`consts::format_float_exact`) with a distinct type suffix
+  (`""` for `double`, `f` for `float`, `L` for `long double`, `f16` for
+  `_Float16`, `fp16` for `__fp16`, `bf16` for `__bf16`, `Q` for
+  `__float128`, `f128` for `_Float128`, and `f32`/`f64`/`f32x`/`f64x`
+  for the extended types), distinguishing `-0e0` from `0e0`, subnormals,
+  typed infinities (`(float)inf`), and NaN sign/quiet/signaling/payload
+  (`nan`, `-nan`, `nan(0x1)`, `snan(0x...)`, x87 `nan(raw:0x...)`), and
+  printing pointers to `TemplateParamObject` declarations as `&F{...}`
+  under `exact_floats` and `&<template param F{...}>` in clang form
+  (found by a tooling client; default `PrintOptions::exact_floats = false`
+  preserves clang's 6-digit `%e` spelling across diagnostics,
+  constant-evaluation notes, AST and vtable dumps, DWARF debug info, and
+  `__PRETTY_FUNCTION__`). On x86_64, x87 80-bit `long double` encodings
+  now canonicalize like LLVM `APFloat` (pseudo-denormals to normal
+  `exp = 1`, unnormals to `exp = 0x7fff` NaN, and pseudo-infinities
+  classified as NaN across all formatters and `softfloat`), preventing
+  template-argument collisions and matching clang. Extended
+  floating-point types (`_Float32`, `_Float64`, `_Float128`, `_Float32x`,
+  `_Float64x`) are also decoded as aggregate member shapes in
+  `AstNames::shape_at`. spec/ast.md §9.3, §20.5.
+- Union values whose active member is an anonymous struct or union now
+  print `.<anon N> = ...` (using the active member's 0-based index in the
+  record's field list, counting unnamed bit-fields) instead of `. = ...`,
+  keeping distinct anonymous members and nested anonymous structs/unions
+  unambiguous while leaving named active members as `.name = ...` (found
+  by a tooling client). spec/ast.md §9.3, §20.5.
+
+### Added (WP-3881)
+
+- `kiln_ast::dump::AstNames::write_component` is now `pub` and documented
+  for tooling clients that assemble qualified names component by component,
+  appending only a declaration's own component without enclosing scopes,
+  template arguments, function parameters, locations, or ordinals.
+  spec/ast.md §20.5.
+
 ### Added (WP-3849)
 
 - The written-reference table records the operator name searches of
