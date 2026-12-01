@@ -25,18 +25,58 @@ const MAX_DEPTH: u32 = 4096;
 /// range.
 const WALK_BUDGET: u32 = 256;
 
+/// `text` after the line splices it starts with (`\`, horizontal
+/// whitespace, a newline).
+fn skip_splices(mut text: &str) -> &str {
+    while let Some(r) = text.strip_prefix('\\') {
+        let r = r.trim_start_matches([' ', '\t', '\u{b}', '\u{c}']);
+        match r.strip_prefix("\r\n").or_else(|| r.strip_prefix(['\n', '\r'])) {
+            Some(r) => text = r,
+            None => break,
+        }
+    }
+    text
+}
+
+/// What follows a comment's introducer at the start of `text`: `Some((true,
+/// rest))` after `/*`, `Some((false, rest))` after `//`, either written
+/// with line splices between its two characters (`/\` newline `*`).
+fn comment_start(text: &str) -> Option<(bool, &str)> {
+    let r = skip_splices(text.strip_prefix('/')?);
+    if let Some(r) = r.strip_prefix('*') {
+        Some((true, r))
+    } else {
+        r.strip_prefix('/').map(|r| (false, r))
+    }
+}
+
+/// `text` after the `*/` that ends a block comment whose body starts it
+/// (the two characters may have line splices between them); `None` when
+/// the comment does not end.
+fn block_comment_end(mut text: &str) -> Option<&str> {
+    loop {
+        let i = text.find('*')?;
+        text = &text[i + 1..];
+        if let Some(r) = skip_splices(text).strip_prefix('/') {
+            return Some(r);
+        }
+    }
+}
+
 /// `text` from its first character that is not blank: whitespace, a line
-/// splice, a comment. A comment written with splices inside its `/*` or
-/// `*/` is not recognised and counts as text (callers fail closed).
+/// splice, a comment (also one with splices inside its `/*`, `*/` or
+/// `//`). An unterminated block comment counts as text (callers fail
+/// closed).
 fn skip_blank(mut text: &str) -> &str {
     loop {
         let t = text.trim_start_matches(char::is_whitespace);
-        if let Some(r) = t.strip_prefix("/*") {
-            match r.find("*/") {
-                Some(i) => text = &r[i + 2..],
+        let comment = comment_start(t);
+        if let Some((true, r)) = comment {
+            match block_comment_end(r) {
+                Some(r) => text = r,
                 None => return t,
             }
-        } else if let Some(r) = t.strip_prefix("//") {
+        } else if let Some((false, r)) = comment {
             // A spliced line continues the comment.
             let mut rest = r;
             text = loop {
@@ -109,12 +149,13 @@ fn invocation_args(text: &str) -> Option<Vec<&str>> {
     let (mut args, mut depth, mut from, mut i) = (Vec::new(), 0u32, 0, 0);
     while i < inner.len() {
         let r = &inner[i..];
-        if r.starts_with("/*") || r.starts_with("//") {
+        if comment_start(r).is_some() {
             // A comment's commas and parentheses are not the list's.
-            i = inner.len() - skip_blank(r).len();
-            if skip_blank(r).len() == r.len() {
+            let after = skip_blank(r);
+            if after.len() == r.len() {
                 return None;
             }
+            i = inner.len() - after.len();
             continue;
         }
         let c = r.chars().next()?;
@@ -129,6 +170,9 @@ fn invocation_args(text: &str) -> Option<Vec<&str>> {
             _ => {}
         }
         i += c.len_utf8();
+    }
+    if depth != 0 {
+        return None;
     }
     args.push(&inner[from..]);
     Some(args)
@@ -588,6 +632,10 @@ mod tests {
         assert!(!first_arg_blank("M2(R{}, "));
         assert!(!first_arg_blank("W(EF(junk) // (\n"));
         assert!(!first_arg_blank("W(\n#define Z (\n"));
+        assert_eq!(skip_blank("/\\\n* ) *\\ \n/)"), ")");
+        assert_eq!(skip_blank("/\\\n/ ,\n)"), ")");
+        assert_eq!(skip_blank("/\\\n* )"), "/\\\n* )");
+        assert_eq!(skip_blank("/ \\\n* )"), "/ \\\n* )");
     }
 
     #[test]
@@ -603,5 +651,7 @@ mod tests {
         assert_eq!(invocation_args("Q(a /* x)"), None);
         assert_eq!(invocation_args("Q(a))"), None);
         assert_eq!(invocation_args("Q(a"), None);
+        assert_eq!(invocation_args("Q((a, b)"), None);
+        assert_eq!(invocation_args("Q(/\\\n* ( *\\\n/, b)"), Some(vec!["/\\\n* ( *\\\n/", " b"]));
     }
 }

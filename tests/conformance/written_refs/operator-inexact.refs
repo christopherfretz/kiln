@@ -122,3 +122,9 @@
 117:12-117:13  type  'R' -> R@13:8 in=b10@117:6
 117:16-117:28  member  'J0(operator)' -> R::operator==@13:17 expr=117:19 in=b10@117:6
 117:29-117:30  type  'R' -> R@13:8 in=b10@117:6
+122:12-122:13  type  'R' -> R@13:8 in=b11@122:6
+97:16-97:24  member  'operator' -> R::operator==@13:17 in=b11@122:6 inexact exp=122:16
+122:23-122:24  type  'R' -> R@13:8 in=b11@122:6
+123:12-123:13  type  'R' -> R@13:8 in=b12@123:6
+97:16-97:24  member  'operator' -> R::operator==@13:17 in=b12@123:6 inexact exp=123:16
+123:25-123:26  type  'R' -> R@13:8 in=b12@123:6

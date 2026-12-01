@@ -115,3 +115,9 @@ bool b7 = R{}.operator EQF(
 bool b8 = R{}.OPN( /**/ ) ==(R{});
 int b9 = C{}.OPF(int)();
 bool b10 = R{}.J0(operator)(R{});
+// Fails closed (spec/source.md): a body that passes its own parameter
+// to the macro spelling `operator`, and an object-like macro naming it.
+#define NEST(x) OPN(x) ==
+#define OBJ OPN
+bool b11 = R{}.NEST()(R{});
+bool b12 = R{}.OBJ() ==(R{});

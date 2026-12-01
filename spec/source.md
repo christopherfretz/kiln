@@ -360,7 +360,16 @@ Macro expansions (modeled on clang's expansion `SLocEntry`s, index-based):
   `None`, while `OPN( /**/ ) ==`, `OPF(int)` with
   `#define OPF(t) operator t` and `J0(operator)` with
   `#define J0(x) x ==` map to the invocation. An argument text holding
-  a character or string literal is not split and fails closed.
+  a character or string literal is not split and fails closed. The
+  rule fails closed on two realistic shapes as well, which are `None`
+  although the text they take in is the name: a macro whose body
+  invokes the one that spells `operator` with its own parameter
+  (`#define NEST(x) OPN(x) ==` used as `R{}.NEST()(R{})`: the inner
+  invocation's argument is the parameter `x`, not blank in the body's
+  text), and an object-like macro that names it (`#define OBJ OPN`
+  used as `R{}.OBJ() ==(R{})`: `OPN`'s invocation begins in `OBJ`'s
+  body and ends at the `)` in the file, so it is not one run of text
+  that can be read as an invocation).
   `gap_range` does not make this check: the text it gives lies between
   the invocation and the next token, not inside the invocation.
 
