@@ -317,3 +317,47 @@ fn a_prefix_without_marks_has_no_context() {
     assert!(!plain.stdout.contains("mark="), "{}", plain.stdout);
     assert_eq!(plain.stdout, without_marks(&included.stdout));
 }
+
+const SPEC_HEADER: &str = "template <class T> struct X { void f(int pa); struct Y; };\n\
+    inline X<long> xl;\n\
+    template <> struct X<long>::Y { int yy; int r = yy; };\n\
+    inline X<int> xi;\n";
+const SPEC_MAIN: &str = "X<int>* m;\n\
+    template <> void X<int>::f(int pb) {}\n\
+    template <> struct X<int>::Y { int q; };\n";
+
+/// spec/ast.md §18.16.4: a prefix restored without instantiation runs
+/// is judged by context. A member its class's instantiation made
+/// (`X<int>::Y`, after `xi`) is skipped even when a later explicit
+/// specialization redeclares it, and the members of an explicit
+/// specialization (`X<long>::Y::r`) are written, so the main file's
+/// marks print as they do with the header as an `-include` or from a
+/// snapshot with marks (`m`'s is `xi`'s position).
+#[test]
+fn a_prefix_without_runs_prints_marks_as_with_runs() {
+    let dir = scratch("spec");
+    std::fs::write(dir.join("s.h"), SPEC_HEADER).unwrap();
+    std::fs::write(dir.join("s.cpp"), SPEC_MAIN).unwrap();
+    let dump = ["-fsyntax-only", "-fkiln-dump-written-refs", MARKS];
+    let own = |out: &str| -> Vec<String> {
+        out.lines()
+            .filter(|l| l.starts_with(|c: char| c.is_ascii_digit()))
+            .map(String::from)
+            .collect()
+    };
+    let included = kiln(&dir, &[&dump[..], &["-include", "s.h", "s.cpp"]].concat());
+    assert_eq!(included.code, 0, "{}", included.stderr);
+    let want = own(&included.stdout);
+    assert!(
+        want.iter().any(|l| l.starts_with("1:1-") && l.ends_with(" mark=@s.h:4:15")),
+        "{want:?}"
+    );
+    for (producer, pch) in [("-fkiln-written-refs", "plain.pch"), (MARKS, "marks.pch")] {
+        let made = kiln(&dir, &[producer, "-x", "c++-header", "s.h", "-o", pch]);
+        assert_eq!(made.code, 0, "{}", made.stderr);
+        let used = kiln(&dir, &[&dump[..], &["-include-pch", pch, "s.cpp"]].concat());
+        assert_eq!(used.code, 0, "{}", used.stderr);
+        assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+        assert_eq!(own(&used.stdout), want, "{pch}");
+    }
+}

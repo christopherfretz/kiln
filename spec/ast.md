@@ -7480,8 +7480,10 @@ lexical context chain reaches an implicit instantiation before it
 reaches an explicit specialization (of the class, or of a member: a
 member of `template<> struct X<int>::Y`, a local of
 `template<> void X<int>::f()`, is written although `X<int>` is
-instantiated). An implicit declaration (an implicit deduction guide's
-parameters) is skipped too (`marks-inst.cpp`, `marks-udir.cpp`).
+instantiated; the member `X<int>`'s instantiation made, which such a
+specialization redeclares, is not). An implicit declaration (an implicit deduction guide's
+parameters) is skipped too (`marks-inst.cpp`, `marks-udir.cpp`,
+`written_ref_marks.rs` `a_prefix_without_runs_prints_marks_as_with_runs`).
 With `KILN_WREF_RAW`, `#<n>:` precedes the position (the raw count),
 and a main row with a mark adds ` found-decl=#<n>`, the index of the
 declaration its lookup found (its `found`, else its entity), for the

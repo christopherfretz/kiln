@@ -546,11 +546,17 @@ impl crate::Ast {
     /// specialization (whose body is written).
     fn made_by_instantiation(&self, d: DeclId) -> bool {
         use crate::templates::SpecKind;
+        // An explicit specialization, or a later declaration of a member
+        // its class's instantiation made (`template<> struct X<int>::Y`).
+        // The member the instantiation made (the first declaration) is
+        // itself an instantiation: the explicit specialization, written
+        // once the class is instantiated, only redeclares it.
         let explicit = |c: DeclId| {
             self.spec_info(c).is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
-                || self
-                    .member_spec_info(self.first(c))
-                    .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+                || (self.first(c) != c
+                    && self
+                        .member_spec_info(self.first(c))
+                        .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization))
         };
         let inst = |c: DeclId| {
             !explicit(c) && (self.instantiated_from(c).is_some() || self.spec_info(c).is_some())
