@@ -267,11 +267,7 @@ impl Sema<'_, '_> {
                 .copied()
                 .or_else(|| self.ast.decls.get(d).ctx());
         }
-        self.ast
-            .spec_info(s)
-            .map(|(_, i)| i.from)
-            .and_then(template_pattern)
-            .unwrap_or(s)
+        self.ast.spec_info(s).map(|(_, i)| i.from).and_then(template_pattern).unwrap_or(s)
     }
 
     /// True when `d` is `s` or declared inside its definition (through
@@ -450,7 +446,8 @@ impl Sema<'_, '_> {
         // when the walk did not find it: fail closed).
         let stored = ord_routes.map(|v| v.iter().find(|r| r.key == winner_key));
         let udir = if let Some(hit) = stored {
-            hit.and_then(|r| r.udir).filter(|_| matches!(how, RefLookup::Unqualified | RefLookup::Both))
+            hit.and_then(|r| r.udir)
+                .filter(|_| matches!(how, RefLookup::Unqualified | RefLookup::Both))
         } else if matches!(how, RefLookup::Unqualified | RefLookup::Both)
             && self.any_using_directive()
         {
