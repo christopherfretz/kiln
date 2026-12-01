@@ -126,11 +126,13 @@ impl Parser<'_, '_> {
         opened: &[DeclId],
         name_spans: &[Span],
         open: Loc,
+        rbrace: Loc,
         begin: Loc,
     ) {
         let first = name_spans.first().map_or(Loc::INVALID, |s| s.lo);
         for (i, &ns) in opened.iter().enumerate() {
             self.ext_body(Some(ns), open);
+            self.s.ast.decl_extents.set_namespace_rbrace(ns, rbrace);
             let name = name_spans.get(i).copied().unwrap_or_default();
             let qual = if i == 0 { Loc::INVALID } else { first };
             if let Some(e) = self.ext_row(ns) {
@@ -153,8 +155,12 @@ impl Parser<'_, '_> {
         flags: u8,
     ) {
         for (&ns, kw) in opened.iter().zip(kws) {
-            let head =
-                NamespaceHead { namespace_kw: ns_kw, inline_kw: kw.unwrap_or(Loc::INVALID), flags };
+            let head = NamespaceHead {
+                namespace_kw: ns_kw,
+                inline_kw: kw.unwrap_or(Loc::INVALID),
+                rbrace: Loc::INVALID,
+                flags,
+            };
             self.s.ast.decl_extents.set_namespace_head(ns, head);
         }
     }

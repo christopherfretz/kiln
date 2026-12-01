@@ -2458,6 +2458,30 @@ impl Ast {
         self.decl_extents.written_inline(d)
     }
 
+    /// The namespace-definition record of opening `d` (§19.4, WP-3875),
+    /// or `None` when `d` is not a recorded namespace opening or the
+    /// declaration-extent table is off.
+    pub fn namespace_def(&self, d: DeclId) -> Option<crate::decl_extents::NamespaceDef> {
+        self.decl_extents.namespace_def(self, d)
+    }
+
+    /// Every recorded namespace-definition opening in declaration order
+    /// (§19.4, WP-3875); empty when the declaration-extent table is off.
+    pub fn namespace_defs(&self) -> crate::decl_extents::NamespaceDefs<'_> {
+        self.decl_extents.namespace_defs(self)
+    }
+
+    /// The smallest contiguous byte range in one source file covering
+    /// declaration `d`'s text, including whole outermost macro invocations
+    /// (§19.10, WP-3875).
+    pub fn decl_file_range(
+        &self,
+        d: DeclId,
+        sm: &kiln_source::SourceManager,
+    ) -> Result<crate::decl_extents::FileRange, crate::decl_extents::FileRangeError> {
+        self.decl_extents.decl_file_range(d, sm)
+    }
+
     /// The memory report of every arena (spec/ast.md §2.3), the
     /// redeclaration index's change journals (`journal.*`), plus the
     /// derived `instantiation.retained` row (count = instantiations, bytes

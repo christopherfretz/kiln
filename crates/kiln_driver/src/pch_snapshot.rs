@@ -233,7 +233,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (`ReadOwner::{Cond, Inc, Line}`), and `Stage3::stack_reads_pool` /
 /// `Stage3::stack_read_ranges` (shared-prefix `ReadOwner::Stack` reads plus
 /// `reads_incomplete`).
-pub(crate) const FORMAT_VERSION: u32 = 218;
+/// version 219 (WP-3875) `NamespaceHead::rbrace` in `DeclExtents::ns_heads`,
+/// `DeclExtents::imported_ranges` for BMI-image file-range verdicts,
+/// `FileRangeError::{Imported, StaleFile}`, and `SourceManager::partial_bases`.
+pub(crate) const FORMAT_VERSION: u32 = 219;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

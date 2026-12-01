@@ -1,12 +1,12 @@
-Namespace 'a'  full=15:1-17:2 } name=15:18-15:19 'a' body=15:20-17:2 ns=15:8 inline=15:1
+Namespace 'a'  full=15:1-17:2 } name=15:18-15:19 'a' body=15:20-17:2 ns=15:8 inline=15:1 rbrace=17:1
 Var 'ax'  full=16:1-16:8 ; own=16:5-16:7 name=16:5-16:7 'ax' specs-end=16:4
-Namespace 'a'  full=18:1-20:2 } name=18:11-18:12 'a' body=18:13-20:2 ns=18:1
+Namespace 'a'  full=18:1-20:2 } name=18:11-18:12 'a' body=18:13-20:2 ns=18:1 rbrace=20:1
 Var 'ay'  full=19:1-19:8 ; own=19:5-19:7 name=19:5-19:7 'ay' specs-end=19:4
-Namespace 'x'  full=21:1-21:25 } name=21:11-21:12 'x' body=21:23-21:25 ns=21:1
-Namespace 'x::y'  full=21:1-21:25 } name=21:21-21:22 'y' qual=21:11 body=21:23-21:25 ns=21:1 inline=21:14
-Namespace '(anonymous namespace)'  full=22:1-24:2 } body=22:18-24:2 ns=22:8 inline=22:1
+Namespace 'x'  full=21:1-21:25 } name=21:11-21:12 'x' body=21:23-21:25 ns=21:1 rbrace=21:24 nested=0/2
+Namespace 'x::y'  full=21:1-21:25 } name=21:21-21:22 'y' qual=21:11 body=21:23-21:25 ns=21:1 inline=21:14 rbrace=21:24 nested=1/2
+Namespace '(anonymous namespace)'  full=22:1-24:2 } body=22:18-24:2 ns=22:8 inline=22:1 rbrace=24:1
 Var 'hidden'  full=23:1-23:12 ; own=23:5-23:11 name=23:5-23:11 'hidden' specs-end=23:4
-Namespace 'm'  full=14:13-25:19 } name=25:15-25:16 'm' body=25:17-25:19 exp=25:1 ns=25:5 inline=14:13 inline-exp=25:1 header-unspelled
-Namespace 'd'  full=26:1-26:37 } name=26:33-26:34 'd' body=26:35-26:37 ns=26:8 inline=26:1 header-attrs
-Namespace 'p'  full=27:1-27:53 } name=27:49-27:50 'p' body=27:51-27:53 ns=27:39 inline=27:1 header-unspelled
+Namespace 'm'  full=14:13-25:19 } name=25:15-25:16 'm' body=25:17-25:19 exp=25:1 ns=25:5 inline=14:13 inline-exp=25:1 rbrace=25:18 header-unspelled
+Namespace 'd'  full=26:1-26:37 } name=26:33-26:34 'd' body=26:35-26:37 ns=26:8 inline=26:1 rbrace=26:36 header-attrs
+Namespace 'p'  full=27:1-27:53 } name=27:49-27:50 'p' body=27:51-27:53 ns=27:39 inline=27:1 rbrace=27:52 header-unspelled
 Var 'use'  full=29:1-29:31 ; own=29:5-29:30 name=29:5-29:8 'use' specs-end=29:4

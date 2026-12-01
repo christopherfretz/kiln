@@ -363,11 +363,21 @@ pub enum FileOrigin {
 enum Origin {
     /// Read from disk ([`SourceManager::load_file`]).
     Disk,
+    /// Accepted from a module file's recorded text after matching only the
+    /// on-disk file size ([`SourceManager::load_regular_file_expecting`]),
+    /// without reading the disk file. `verified` caches the on-demand check
+    /// comparing the disk bytes at `path` against this buffer's text.
+    ExpectedDisk { path: PathBuf, verified: OnceLock<bool> },
     /// In memory ([`SourceManager::add_virtual`]).
     Virtual,
+    /// In-memory fallback copy of a recorded module file whose on-disk file
+    /// was missing or changed ([`SourceManager::add_recorded_copy`]).
+    RecordedCopy,
     /// On disk at `path`, read on first use and checked against the
-    /// recorded `hash`; `copy` is the fallback.
-    Lazy { path: PathBuf, hash: u64, copy: Option<LazyCopy> },
+    /// recorded `hash`; `copy` is the fallback. `path_verified` caches the
+    /// one-time path-identity check confirming that `work_dir().join(name)`
+    /// resolves to the same on-disk file as `path`.
+    Lazy { path: PathBuf, hash: u64, copy: Option<LazyCopy>, path_verified: OnceLock<bool> },
     /// A file on disk, its bytes the overlay's ([`SourceManager::set_overlay`]).
     Overlay,
 }
@@ -376,7 +386,9 @@ impl fmt::Debug for Origin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Origin::Disk => f.write_str("Disk"),
+            Origin::ExpectedDisk { path, .. } => write!(f, "ExpectedDisk({})", path.display()),
             Origin::Virtual => f.write_str("Virtual"),
+            Origin::RecordedCopy => f.write_str("RecordedCopy"),
             Origin::Lazy { path, .. } => write!(f, "Lazy({})", path.display()),
             Origin::Overlay => f.write_str("Overlay"),
         }
@@ -476,7 +488,11 @@ impl FileEntry {
                 Origin::Lazy { .. } => {
                     self.body.get().is_none_or(|b| b.outcome == LazyOutcome::Disk)
                 }
-                Origin::Disk | Origin::Virtual | Origin::Overlay => true,
+                Origin::Disk
+                | Origin::ExpectedDisk { .. }
+                | Origin::Virtual
+                | Origin::RecordedCopy
+                | Origin::Overlay => true,
             },
         }
     }
@@ -484,12 +500,16 @@ impl FileEntry {
     fn body_if_loaded(&self) -> Option<&Body> {
         let l = self.loaded.get()?;
         Some(self.body.get_or_init(|| match &l.origin {
-            Origin::Lazy { path, hash, copy } => {
+            Origin::Lazy { path, hash, copy, path_verified: _ } => {
                 let body = resolve_lazy(path, l.len, *hash, copy.as_ref());
                 self.check_directives(body, l.len)
             }
             // Eager buffers set their body at creation or promotion.
-            Origin::Disk | Origin::Virtual | Origin::Overlay => Body {
+            Origin::Disk
+            | Origin::ExpectedDisk { .. }
+            | Origin::Virtual
+            | Origin::RecordedCopy
+            | Origin::Overlay => Body {
                 text: String::new().into_boxed_str(),
                 original: OnceLock::new(),
                 report: LoadReport::default(),
@@ -647,6 +667,23 @@ struct Alloc {
     next_macro: u64,
 }
 
+/// Lazily-built sorted index of `#include`/`#embed` sites and cross-file
+/// macro invocation endpoints, updated incrementally when `ranges` or
+/// `expansions` grows (transient; never serialized).
+#[derive(Debug, Default)]
+struct RangeBoundaryIndex {
+    ranges_scanned: u32,
+    expansions_scanned: u32,
+    macro_names_scanned: u32,
+    /// Sorted raw file `Loc`s of `#include`/`#include_next`/`#import`
+    /// (`included_from`) and `#embed` (`ExpansionKind::Embed` expansion start).
+    inclusions_and_embeds: Vec<u32>,
+    /// Sorted raw file `Loc`s of cross-file macro invocation starts (`lo`).
+    cross_macro_starts: Vec<u32>,
+    /// Sorted raw file `Loc`s of cross-file macro invocation ends (`hi`).
+    cross_macro_ends: Vec<u32>,
+}
+
 /// Owns every buffer of a translation unit and maps [`Loc`]s back to
 /// buffers, lines, columns, spellings and expansions.
 ///
@@ -705,6 +742,15 @@ pub struct SourceManager {
     overlay_dirs: Mutex<DirCache>,
     /// The overlay's entries whose loader failed when this run read them.
     overlay_failures: LoadFailures,
+    /// Lazily-built sorted index for O(log N) interior inclusion / `#embed` /
+    /// cross-file macro checks ([`Self::has_inclusion_or_embed_in`],
+    /// [`Self::has_cross_file_macro_in`]).
+    range_boundaries: RwLock<RangeBoundaryIndex>,
+    /// Sorted raw base [`Loc`]s (`FileRange::start` or expansion `Entry::base`)
+    /// recreated from a partial location table (a BMI declaration image or
+    /// preprocessor-state record, [`crate::image_locs::Locs::build_rooted`]).
+    /// Empty when none were loaded (zero allocation).
+    partial_bases: RwLock<Vec<u32>>,
 }
 
 /// How the source-location builtins (`__builtin_FILE()`,
@@ -878,6 +924,8 @@ impl SourceManager {
             overlay: OnceLock::new(),
             overlay_dirs: Mutex::new(DirCache::default()),
             overlay_failures: LoadFailures::default(),
+            range_boundaries: RwLock::new(RangeBoundaryIndex::default()),
+            partial_bases: RwLock::new(Vec::new()),
         }
     }
 
@@ -1153,6 +1201,22 @@ impl SourceManager {
         path: &Path,
         text: String,
     ) -> Result<(FileId, Option<String>), (LoadError, String)> {
+        self.load_regular_file_expecting_as(&path.to_string_lossy(), path, text)
+    }
+
+    /// Like [`load_regular_file_expecting`](Self::load_regular_file_expecting),
+    /// opening `path` on disk while naming the buffer `name` (when a module
+    /// image carries both the display name and the absolute path of its main
+    /// file).
+    ///
+    /// # Errors
+    /// As [`load_regular_file`](Self::load_regular_file), with `text` back.
+    pub fn load_regular_file_expecting_as(
+        &self,
+        name: &str,
+        path: &Path,
+        text: String,
+    ) -> Result<(FileId, Option<String>), (LoadError, String)> {
         let disk = self.work_dir().join(path);
         let opened = fs::File::open(&disk).and_then(|f| f.metadata().map(|m| (f, m)));
         let (file, meta) = match opened {
@@ -1193,14 +1257,15 @@ impl SourceManager {
             Some(id) if self.file(id).available_as_disk() => return Ok((id, Some(text))),
             _ => None,
         };
-        let name: Box<str> = path.to_string_lossy().into();
+        let origin = Origin::ExpectedDisk { path: disk.into_owned(), verified: OnceLock::new() };
+        let name: Box<str> = name.into();
         if let Some(id) = existing_identified {
-            return match self.promote_file(id, name, text, LoadReport::default(), Origin::Disk) {
+            return match self.promote_file(id, name, text, LoadReport::default(), origin) {
                 Ok(()) => Ok((id, None)),
                 Err(e) => Err((e.into(), String::new())),
             };
         }
-        match self.push_file(name, text, LoadReport::default(), Origin::Disk) {
+        match self.push_file(name, text, LoadReport::default(), origin) {
             Ok(id) => {
                 by_path.insert(key, id);
                 Ok((id, None))
@@ -1327,6 +1392,17 @@ impl SourceManager {
         self.push_file(name.into(), contents, LoadReport::default(), Origin::Virtual)
     }
 
+    /// Adds an in-memory fallback copy of a recorded module file whose on-disk
+    /// file was missing or changed. Never deduplicated; [`Self::file_matches_disk`]
+    /// always returns `false` for it.
+    pub fn add_recorded_copy(
+        &self,
+        name: &str,
+        contents: String,
+    ) -> Result<FileId, LocSpaceExhausted> {
+        self.push_file(name.into(), contents, LoadReport::default(), Origin::RecordedCopy)
+    }
+
     /// Adds an identify-only virtual entry named `name`, consuming zero file
     /// location space (for in-memory test resolvers, mirroring
     /// [`identify_regular_file`](Self::identify_regular_file)). Call
@@ -1392,7 +1468,8 @@ impl SourceManager {
         if meta.len() != u64::from(len) {
             return LazyFile::Changed;
         }
-        let origin = Origin::Lazy { path: path.to_owned(), hash, copy };
+        let origin =
+            Origin::Lazy { path: path.to_owned(), hash, copy, path_verified: OnceLock::new() };
         if let Some(id) = existing_identified {
             return match self.promote_entry(id, name.into(), len, None, origin) {
                 Ok(()) => LazyFile::Added(id),
@@ -1482,9 +1559,116 @@ impl SourceManager {
         lock(&self.alloc).next_file.saturating_sub(1)
     }
 
-    /// True for an in-memory buffer ([`add_virtual`](Self::add_virtual)).
+    /// True for an in-memory buffer ([`add_virtual`](Self::add_virtual) or
+    /// [`add_recorded_copy`](Self::add_recorded_copy)).
     pub fn is_virtual(&self, file: FileId) -> bool {
-        matches!(self.file(file).origin(), Some(Origin::Virtual))
+        matches!(self.file(file).origin(), Some(Origin::Virtual | Origin::RecordedCopy))
+    }
+
+    /// The absolute on-disk path of `file` when it originated from a disk file
+    /// (resolved against [`Self::work_dir`]); `None` for virtual/recorded-copy
+    /// buffers or identify-only entries.
+    pub fn disk_path(&self, file: FileId) -> Option<PathBuf> {
+        let f = self.files.get(file.0)?;
+        let path = match f.origin()? {
+            Origin::Disk | Origin::Overlay => Path::new(f.name()),
+            Origin::ExpectedDisk { path, .. } | Origin::Lazy { path, .. } => path.as_path(),
+            Origin::Virtual | Origin::RecordedCopy => return None,
+        };
+        self.work_dir().absolute(path).ok()
+    }
+
+    /// True when `self.work_dir().join(name)` and `self.work_dir().join(verified_path)`
+    /// both refer to the same regular on-disk file (identical [`FileKey`], and not
+    /// overlaid).
+    fn same_disk_file(&self, name: &str, verified_path: &Path) -> bool {
+        if name.is_empty() || verified_path.as_os_str().is_empty() {
+            return false;
+        }
+        let named = self.work_dir().join(Path::new(name));
+        let verified = self.work_dir().join(verified_path);
+        let Ok(named_meta) = fs::metadata(&named) else { return false };
+        if !named_meta.is_file() {
+            return false;
+        }
+        let Ok(verified_meta) = fs::metadata(&verified) else { return false };
+        if !verified_meta.is_file() {
+            return false;
+        }
+        let Ok(named_key) = file_key(&named, &named_meta) else { return false };
+        let Ok(verified_key) = file_key(&verified, &verified_meta) else { return false };
+        named_key == verified_key && self.overlaid(&named_key).is_none()
+    }
+
+    /// Returns `true` when `file`'s buffer text is known to match its source:
+    /// - buffers read from disk ([`Origin::Disk`]), overlaid buffers
+    ///   ([`Origin::Overlay`]), and ordinary virtual buffers
+    ///   ([`Origin::Virtual`]) return `true` with no disk I/O;
+    /// - a lazy buffer ([`Origin::Lazy`]) resolves against disk on first check
+    ///   and returns `true` only if the on-disk file matches its recorded
+    ///   length and 64-bit FNV-1a content hash ([`LazyOutcome::Disk`]) AND
+    ///   `self.work_dir().join(self.file_name(file))` identifies the same
+    ///   on-disk file ([`FileKey`]) as the verified path (cached once per
+    ///   buffer);
+    /// - a buffer accepted by size match alone
+    ///   ([`Self::load_regular_file_expecting`]) verifies path identity and
+    ///   reads the on-disk file once, caching whether `self.work_dir().join(file_name)`
+    ///   identifies the same on-disk file as the verified path and whether its
+    ///   decoded UTF-8 text matches the buffer's length and 64-bit FNV-1a
+    ///   content hash;
+    /// - a recorded fallback copy ([`Self::add_recorded_copy`]), an
+    ///   identify-only entry, or an unknown [`FileId`] returns `false`.
+    pub fn file_matches_disk(&self, file: FileId) -> bool {
+        let Some(f) = self.files.get(file.0) else { return false };
+        let Some(origin) = f.origin() else { return false };
+        match origin {
+            Origin::Disk | Origin::Virtual | Origin::Overlay => true,
+            Origin::RecordedCopy => false,
+            Origin::Lazy { path, path_verified, .. } => {
+                f.body_if_loaded().is_some_and(|b| b.outcome == LazyOutcome::Disk)
+                    && *path_verified.get_or_init(|| self.same_disk_file(f.name(), path))
+            }
+            Origin::ExpectedDisk { path, verified } => *verified.get_or_init(|| {
+                if !self.same_disk_file(f.name(), path) {
+                    return false;
+                }
+                let expected = f.text();
+                let expected_hash = content_hash(expected.as_bytes());
+                let verified_path = self.work_dir().join(path);
+                fs::File::open(&verified_path)
+                    .and_then(|mut file| {
+                        file.metadata().and_then(|m| read_open_file(&mut file, &m))
+                    })
+                    .ok()
+                    .map(decode_utf8)
+                    .is_some_and(|(disk_text, _)| {
+                        disk_text.len() == expected.len()
+                            && content_hash(disk_text.as_bytes()) == expected_hash
+                    })
+            }),
+        }
+    }
+
+    /// Records the base [`Loc`]s of file ranges and expansion entries recreated
+    /// from a partial location table (e.g. a BMI declaration image).
+    pub fn mark_partial_entries(&self, bases: &[Loc]) {
+        if bases.is_empty() {
+            return;
+        }
+        let mut partial = self.partial_bases.write().unwrap_or_else(PoisonError::into_inner);
+        partial.extend(bases.iter().filter(|l| l.is_valid()).map(|l| l.0));
+        partial.sort_unstable();
+        partial.dedup();
+    }
+
+    /// True if the file range or macro expansion entry starting at `base` was
+    /// recreated from a partial location table ([`Self::mark_partial_entries`]).
+    pub fn is_partial_entry(&self, base: Loc) -> bool {
+        if !base.is_valid() {
+            return false;
+        }
+        let partial = self.partial_bases.read().unwrap_or_else(PoisonError::into_inner);
+        !partial.is_empty() && partial.binary_search(&base.0).is_ok()
     }
 
     /// True if `file` has a `#line` directive or line marker
@@ -1818,6 +2002,12 @@ impl SourceManager {
         self.files.len() as usize
     }
 
+    /// Byte length of `file`'s buffer, or `None` if `file` was not created by
+    /// this manager. Does not read a lazy buffer.
+    pub fn file_len(&self, file: FileId) -> Option<u32> {
+        self.files.get(file.0).map(FileEntry::len)
+    }
+
     /// The buffer's text: always valid UTF-8.
     pub fn text(&self, file: FileId) -> &str {
         self.file(file).text()
@@ -1843,8 +2033,8 @@ impl SourceManager {
     pub fn file_origin(&self, file: FileId) -> FileOrigin {
         match self.file(file).origin() {
             None => FileOrigin::Identified,
-            Some(Origin::Disk) => FileOrigin::Disk,
-            Some(Origin::Virtual) => FileOrigin::Virtual,
+            Some(Origin::Disk | Origin::ExpectedDisk { .. }) => FileOrigin::Disk,
+            Some(Origin::Virtual | Origin::RecordedCopy) => FileOrigin::Virtual,
             Some(Origin::Lazy { .. }) => FileOrigin::Lazy,
             Some(Origin::Overlay) => FileOrigin::Overlay,
         }
@@ -1863,7 +2053,11 @@ impl SourceManager {
         let f = self.file(file);
         let body = match f.origin()? {
             Origin::Lazy { .. } => f.body.get().filter(|b| b.outcome == LazyOutcome::Disk)?,
-            Origin::Disk | Origin::Virtual | Origin::Overlay => f.body_if_loaded()?,
+            Origin::Disk
+            | Origin::ExpectedDisk { .. }
+            | Origin::Virtual
+            | Origin::RecordedCopy
+            | Origin::Overlay => f.body_if_loaded()?,
         };
         if let Some(orig) = body.original.get() {
             return Some(std::borrow::Cow::Borrowed(orig));
@@ -1899,7 +2093,11 @@ impl SourceManager {
         let f = self.file(file);
         let body = match f.origin()? {
             Origin::Lazy { .. } => f.body.get().filter(|b| b.outcome == LazyOutcome::Disk)?,
-            Origin::Disk | Origin::Virtual | Origin::Overlay => f.body_if_loaded()?,
+            Origin::Disk
+            | Origin::ExpectedDisk { .. }
+            | Origin::Virtual
+            | Origin::RecordedCopy
+            | Origin::Overlay => f.body_if_loaded()?,
         };
         Some(Arc::clone(body.original.get_or_init(|| {
             let text = body.text.as_bytes();
@@ -2273,6 +2471,143 @@ impl SourceManager {
         loc
     }
 
+    /// The file location of the end of the outermost macro invocation that
+    /// produced `loc`. Identity for file locations.
+    fn expansion_end_loc(&self, mut loc: Loc) -> Loc {
+        while loc.is_macro() {
+            loc = self.find_expansion(loc).map_or(Loc::INVALID, |e| e.expansion.hi);
+        }
+        loc
+    }
+
+    /// Ensures `range_boundaries` covers every range and expansion entry
+    /// recorded so far, returning a read guard to the sorted index.
+    fn refresh_range_boundaries(&self) -> std::sync::RwLockReadGuard<'_, RangeBoundaryIndex> {
+        let nr = self.ranges.len();
+        let ne = self.expansions.len();
+        {
+            let guard = self.range_boundaries.read().unwrap_or_else(PoisonError::into_inner);
+            if guard.ranges_scanned == nr && guard.expansions_scanned == ne {
+                return guard;
+            }
+        }
+        {
+            let mut idx = self.range_boundaries.write().unwrap_or_else(PoisonError::into_inner);
+            let nr = self.ranges.len();
+            let ne = self.expansions.len();
+            let mut inc_dirty = false;
+            let mut start_dirty = false;
+            let mut end_dirty = false;
+            for i in idx.ranges_scanned..nr {
+                let Some(r) = self.ranges.get(i) else { break };
+                if r.included_from.is_valid() {
+                    let at = self.expansion_loc(r.included_from);
+                    if at.is_file() {
+                        idx.inclusions_and_embeds.push(at.0);
+                        inc_dirty = true;
+                    }
+                }
+            }
+            idx.ranges_scanned = nr;
+
+            let mut name_i = idx.macro_names_scanned;
+            for i in idx.expansions_scanned..ne {
+                let Some(e) = self.expansions.get(i) else { break };
+                if e.is_embed_kind() {
+                    let at = self.expansion_loc(e.expansion.lo);
+                    if at.is_file() {
+                        idx.inclusions_and_embeds.push(at.0);
+                        inc_dirty = true;
+                    }
+                } else if e.is_macro_kind() {
+                    let name_lo = self.macro_names.get(name_i).map(|&(b, n)| {
+                        debug_assert_eq!(b, e.base);
+                        n.lo
+                    });
+                    name_i += 1;
+                    let file_lo = self.expansion_loc(e.expansion.lo);
+                    let file_hi = self.expansion_end_loc(e.expansion.hi);
+                    let mut is_cross = self.same_entry_distance(file_lo, file_hi).is_none();
+                    let eff_lo = if let Some(nlo) = name_lo {
+                        let fnlo = self.expansion_loc(nlo);
+                        if fnlo != file_lo && self.same_entry_distance(fnlo, file_hi).is_none() {
+                            is_cross = true;
+                            fnlo
+                        } else {
+                            file_lo
+                        }
+                    } else {
+                        file_lo
+                    };
+                    if is_cross {
+                        if eff_lo.is_file() {
+                            idx.cross_macro_starts.push(eff_lo.0);
+                            start_dirty = true;
+                        }
+                        if file_lo.is_file() && file_lo != eff_lo {
+                            idx.cross_macro_starts.push(file_lo.0);
+                            start_dirty = true;
+                        }
+                        if file_hi.is_file() {
+                            idx.cross_macro_ends.push(file_hi.0);
+                            end_dirty = true;
+                        }
+                    }
+                }
+            }
+            idx.expansions_scanned = ne;
+            idx.macro_names_scanned = name_i;
+            if inc_dirty {
+                idx.inclusions_and_embeds.sort_unstable();
+                idx.inclusions_and_embeds.dedup();
+            }
+            if start_dirty {
+                idx.cross_macro_starts.sort_unstable();
+                idx.cross_macro_starts.dedup();
+            }
+            if end_dirty {
+                idx.cross_macro_ends.sort_unstable();
+                idx.cross_macro_ends.dedup();
+            }
+        }
+        self.range_boundaries.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// True if any `#include` (or `#include_next` / `#import`) or `#embed`
+    /// directive occurs inside the half-open file-location interval `[lo, hi)`
+    /// (where `lo` and `hi` lie in one buffer or inclusion range).
+    pub fn has_inclusion_or_embed_in(&self, lo: Loc, hi: Loc) -> bool {
+        if !lo.is_file() || !hi.is_file() || lo >= hi {
+            return false;
+        }
+        let idx = self.refresh_range_boundaries();
+        let i = idx.inclusions_and_embeds.partition_point(|&x| x < lo.0);
+        idx.inclusions_and_embeds.get(i).is_some_and(|&x| x < hi.0)
+    }
+
+    /// True if any cross-file macro invocation (one whose outermost invocation
+    /// start and end do not lie in the same file range entry with
+    /// `start <= end`) starts in `[lo, hi)` or ends in `(lo, hi]`.
+    pub fn has_cross_file_macro_in(&self, lo: Loc, hi: Loc) -> bool {
+        if !lo.is_file() || !hi.is_file() || lo >= hi {
+            return false;
+        }
+        let idx = self.refresh_range_boundaries();
+        if !idx.cross_macro_starts.is_empty() {
+            let i = idx.cross_macro_starts.partition_point(|&x| x < lo.0);
+            if idx.cross_macro_starts.get(i).is_some_and(|&x| x < hi.0) {
+                return true;
+            }
+        }
+        if !idx.cross_macro_ends.is_empty() {
+            let i = idx.cross_macro_ends.partition_point(|&x| x <= lo.0);
+            if idx.cross_macro_ends.get(i).is_some_and(|&x| x <= hi.0) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// The file range of the outermost macro invocation that produced
     /// `loc`: the start walks expansion starts, the end walks expansion
     /// ends. `Span::empty(loc)` for file locations; [`Span::INVALID`] for
@@ -2552,6 +2887,154 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn range_boundary_queries_cover_inclusions_embeds_and_cross_file_macros() {
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("main.cpp", "0123456789abcdefghij".to_owned()).unwrap();
+        let hdr = sm.add_virtual("hdr.h", "hello world".to_owned()).unwrap();
+        let scratch = sm.add_virtual(SCRATCH, "1, 2\n".to_owned()).unwrap();
+        let m = |off| sm.loc(main, off);
+        let h = |off| sm.loc(hdr, off);
+
+        // Before any inclusions/expansions.
+        assert!(!sm.has_inclusion_or_embed_in(m(0), m(20)));
+        assert!(!sm.has_cross_file_macro_in(m(0), m(20)));
+
+        // Inclusion at main offset 5 (incremental refresh after prior query).
+        let _inc = sm.add_inclusion(hdr, m(5)).unwrap();
+        assert!(sm.has_inclusion_or_embed_in(m(0), m(10)));
+        assert!(sm.has_inclusion_or_embed_in(m(5), m(6)));
+        assert!(!sm.has_inclusion_or_embed_in(m(0), m(5)), "hi is exclusive");
+        assert!(!sm.has_inclusion_or_embed_in(m(6), m(20)));
+
+        // Embed at main offset 12.
+        let _emb = sm
+            .add_expansion(sm.loc(scratch, 0), 4, Span::new(m(12), m(13)), ExpansionKind::Embed)
+            .unwrap();
+        assert!(sm.has_inclusion_or_embed_in(m(10), m(15)));
+        assert!(!sm.has_inclusion_or_embed_in(m(6), m(12)));
+        assert!(!sm.has_inclusion_or_embed_in(m(13), m(20)));
+
+        // Normal same-file macro [2, 4) does NOT trigger cross-file check.
+        let _ok = sm
+            .add_expansion(
+                h(0),
+                5,
+                Span::new(m(2), m(4)),
+                ExpansionKind::Macro { name: Span::new(m(2), m(3)) },
+            )
+            .unwrap();
+        assert!(!sm.has_cross_file_macro_in(m(0), m(20)));
+
+        // Cross-file macro opening in main (offset 7) and closing in hdr (offset 3).
+        let _open_main = sm
+            .add_expansion(
+                h(0),
+                5,
+                Span::new(m(7), h(3)),
+                ExpansionKind::Macro { name: Span::new(m(7), m(8)) },
+            )
+            .unwrap();
+        assert!(sm.has_cross_file_macro_in(m(6), m(10)));
+        assert!(sm.has_cross_file_macro_in(m(7), m(8)));
+        assert!(!sm.has_cross_file_macro_in(m(0), m(7)), "hi is exclusive for start");
+        assert!(!sm.has_cross_file_macro_in(m(8), m(20)));
+
+        // Cross-file macro opening in hdr (offset 1) and closing in main (offset 16).
+        let _close_main = sm
+            .add_expansion(
+                h(0),
+                5,
+                Span::new(h(1), m(16)),
+                ExpansionKind::Macro { name: Span::new(h(1), h(2)) },
+            )
+            .unwrap();
+        assert!(sm.has_cross_file_macro_in(m(14), m(18)));
+        assert!(sm.has_cross_file_macro_in(m(15), m(16)), "hi is inclusive for end");
+        assert!(!sm.has_cross_file_macro_in(m(16), m(20)), "lo is exclusive for end");
+        assert!(!sm.has_cross_file_macro_in(m(8), m(15)));
+    }
+
+    #[test]
+    fn file_matches_disk_enforces_path_identity_against_work_dir() {
+        let root = std::env::temp_dir().join(format!("kiln-sm-path-id-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir_a = root.join("a");
+        let dir_b = root.join("b");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+
+        let text_p = "int ok = 1;\n";
+        let text_h = "int hh = 2;\n";
+        let a_p = dir_a.join("p.cppm");
+        let a_h = dir_a.join("h.h");
+        fs::write(&a_p, text_p).unwrap();
+        fs::write(&a_h, text_h).unwrap();
+        // Byte-identical copies in `b/` have distinct inodes / canonical paths.
+        fs::write(dir_b.join("p.cppm"), text_p).unwrap();
+        fs::write(dir_b.join("h.h"), text_h).unwrap();
+
+        // Importer in `b/` naming buffers by exporter-relative names fails closed.
+        let sm_b = SourceManager::new();
+        sm_b.set_work_dir(WorkDir::at(&dir_b).unwrap());
+        let (p_b, back) =
+            sm_b.load_regular_file_expecting_as("p.cppm", &a_p, text_p.to_owned()).unwrap();
+        assert!(back.is_none());
+        let LazyFile::Added(h_b) = sm_b.add_lazy_file(
+            "./h.h",
+            &a_h,
+            text_h.len() as u32,
+            content_hash(text_h.as_bytes()),
+            None,
+        ) else {
+            panic!("expected LazyFile::Added");
+        };
+        assert!(!sm_b.file_matches_disk(p_b), "ExpectedDisk with relative name in dir b");
+        assert!(!sm_b.file_matches_disk(h_b), "Lazy with relative name in dir b");
+
+        // Importer in `b/` naming buffers by absolute path succeeds.
+        let (p_abs, _) = sm_b
+            .load_regular_file_expecting_as(a_p.to_str().unwrap(), &a_p, text_p.to_owned())
+            .unwrap();
+        // `a_p` was already in `by_path` under `p_b`, so test a fresh manager.
+        let _ = p_abs;
+        let sm_b2 = SourceManager::new();
+        sm_b2.set_work_dir(WorkDir::at(&dir_b).unwrap());
+        let (p_abs2, _) = sm_b2
+            .load_regular_file_expecting_as(a_p.to_str().unwrap(), &a_p, text_p.to_owned())
+            .unwrap();
+        let LazyFile::Added(h_abs2) = sm_b2.add_lazy_file(
+            a_h.to_str().unwrap(),
+            &a_h,
+            text_h.len() as u32,
+            content_hash(text_h.as_bytes()),
+            None,
+        ) else {
+            panic!("expected LazyFile::Added");
+        };
+        assert!(sm_b2.file_matches_disk(p_abs2), "ExpectedDisk with absolute name");
+        assert!(sm_b2.file_matches_disk(h_abs2), "Lazy with absolute name");
+
+        // Importer in `a/` with relative names succeeds.
+        let sm_a = SourceManager::new();
+        sm_a.set_work_dir(WorkDir::at(&dir_a).unwrap());
+        let (p_a, _) =
+            sm_a.load_regular_file_expecting_as("p.cppm", &a_p, text_p.to_owned()).unwrap();
+        let LazyFile::Added(h_a) = sm_a.add_lazy_file(
+            "./h.h",
+            &a_h,
+            text_h.len() as u32,
+            content_hash(text_h.as_bytes()),
+            None,
+        ) else {
+            panic!("expected LazyFile::Added");
+        };
+        assert!(sm_a.file_matches_disk(p_a), "ExpectedDisk in exporter dir a");
+        assert!(sm_a.file_matches_disk(h_a), "Lazy in exporter dir a");
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

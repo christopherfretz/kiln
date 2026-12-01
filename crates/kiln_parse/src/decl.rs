@@ -509,9 +509,10 @@ impl Parser<'_, '_> {
         for &ns in opened.iter().rev() {
             self.s.pop_namespace_visibility(ns, end);
         }
+        let rbrace = if self.at(Punct::RBrace) { end } else { Loc::INVALID };
         self.expect_closing(Punct::RBrace, Punct::LBrace, open);
         if self.ext_on() {
-            self.ext_namespace_rows(&opened, &name_spans, open, begin);
+            self.ext_namespace_rows(&opened, &name_spans, open, rbrace, begin);
         }
         for ns in opened.into_iter().rev() {
             self.s.act_on_finish_namespace(ns);
