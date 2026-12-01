@@ -1039,6 +1039,39 @@ clang 19 and 22 mangle them
 (tests/conformance/temp.arg.nontype/lambda-default-argument-member.cpp,
 lambda-default-argument-siblings.cpp; WP-1497).
 
+**Always-dependent closures (WP-3860).** A lambda substituted directly
+under an alias template frame (`Sema::alias_template_type`) or a default
+template argument frame (`default_template_arg_in`) whose innermost
+arguments are dependent or instantiation-dependent gets a dependent
+closure type, whatever its evaluation context
+(`Sema::substituted_lambda_always_dependent`, which also makes it not
+never-dependent): `act_on_lambda_start_in` raises
+`templates.dependent_depth` by one for the lambda (restored at its end,
+as the never-dependent case's), so `closure_record` makes the type
+dependent and its call is type- and value-dependent
+([temp.dep.type]/9, [temp.dep.constexpr]/2, [expr.prim.lambda.closure]/2).
+`AT<T>` or `p<T>`'s default in a template definition is still a
+pattern; the template argument is kept as an expression and the lambda
+is substituted again, and evaluated, at the instantiation. The frame is
+`TemplState::dependent_subst_frame` (the stack depth of that frame, so
+a frame pushed inside it, such as a nested class instantiation, does not
+see it). For an alias this is clang 19 and 22's
+`TemplateInstantiator::ComputeLambdaDependency` (`LDK_AlwaysDependent`
+in a `TypeAliasTemplateInstantiation` with a dependent innermost
+argument; GCC's g++.dg/cpp2a/lambda-targ10.C). For a default template
+argument it is GCC's behaviour (PR c++/101181,
+g++.dg/cpp2a/lambda-uneval16.C): clang 19 and 22 make that closure
+never-dependent and fail to evaluate the body that still names the open
+parameter, rejecting a valid program
+(tests/conformance/temp.dep.constexpr/lambda-in-alias-template-dependent-args.cpp,
+lambda-in-alias-template-dependent-args-neg.cpp,
+lambda-in-default-template-arg-dependent-args.cpp). Open outer levels
+alone do not count: a member template's default template argument used
+in its class template's definition (`I<int>` in `O<T>`) still makes a
+never-dependent closure, as clang 19 and 22 do (GCC accepts; xfail
+`lambda-in-member-template-default-arg-current-instantiation.cpp`, a
+follow-up).
+
 ## 10. Tests
 
 - `tests/conformance/expr.prim.lambda/`: 79 tests (xfails are marked
