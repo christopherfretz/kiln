@@ -84,7 +84,7 @@ impl Parser<'_, '_> {
             no_proto: false,
         });
         self.s.act_on_lambda_declarator(id, d, &specs);
-        let saved_heads = self.s.hide_open_heads();
+        let saved_heads = self.s.hide_template_decl_markers();
         let saved_tmpl_kind = self.template_decl_kind.take();
         let saved_stmt_expr = std::mem::replace(&mut self.in_stmt_expr, false);
         let typos = self.s.suspend_delayed_typos();

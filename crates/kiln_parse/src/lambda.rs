@@ -61,7 +61,7 @@ impl Parser<'_, '_> {
         // or template declaration (e.g. `template<> struct X<decltype([] {
         // int k = 0; return k; }())> {}`) must not inherit the enclosing
         // declaration's template header state (WP-3939).
-        let saved_heads = self.s.hide_open_heads();
+        let saved_heads = self.s.hide_template_decl_markers();
         let saved_tmpl_kind = self.template_decl_kind.take();
         let r = self.parse_lambda_expr_inner();
         self.template_decl_kind = saved_tmpl_kind;

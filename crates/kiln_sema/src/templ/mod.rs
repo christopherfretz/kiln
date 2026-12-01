@@ -181,16 +181,30 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Before a nested scope (class body, lambda, consteval block, or
-    /// statement expression) inside another declaration: hides every pending
-    /// template head and `template<>` / `[extern] template` marker so
-    /// declarations inside cannot consume them (WP-3939); the returned state
-    /// restores them ([`Sema::restore_template_decl_state`]).
+    /// Before a nested class body or statement expression inside another
+    /// declaration: hides every pending template head and `template<>` /
+    /// `[extern] template` marker so declarations inside cannot consume them
+    /// (WP-3939); the returned state restores them
+    /// ([`Sema::restore_template_decl_state`]).
     pub fn hide_open_heads(&mut self) -> TemplateDeclState {
-        let s = self.save_template_decl_state();
+        let s = self.hide_template_decl_markers();
         for h in &mut self.templ.heads {
             h.taken = true;
         }
+        s
+    }
+
+    /// Before a lambda expression or consteval block inside another
+    /// declaration: saves and clears pending `template<>` / `[extern]
+    /// template` / member-spec markers without marking enclosing
+    /// `self.templ.heads` taken (WP-3939). A lambda's own `LambdaScope`
+    /// already isolates outer `heads` via [`Self::lambda_head_floor`], while
+    /// keeping an enclosing in-progress head open so
+    /// [`Self::note_template_head_use`] records TU-local exposures from
+    /// lambdas inside a template parameter's default argument or
+    /// requires-clause.
+    pub fn hide_template_decl_markers(&mut self) -> TemplateDeclState {
+        let s = self.save_template_decl_state();
         self.templ.explicit_spec = None;
         self.templ.explicit_inst = None;
         self.templ.member_spec = None;
