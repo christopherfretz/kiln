@@ -854,45 +854,62 @@ fields used by fewer than ~5% of decls of a kind go there.
 
 #### 4.3.1 Qualified lookup into a namespace on the finished unit (WP-3848)
 For tooling clients that read the `Ast` after the translation unit (no
-live sema), `kiln_ast::ns_lookup` answers `N::name` by [namespace.qual]/2:
+live sema), `kiln_ast::ns_lookup` answers `N::name` by [namespace.qual]/2,
+on the unit as it is or under a counterfactual view (a client moving
+declarations asks what lookup would find after the move; kiln applies the
+hiding and the closure, the client does not):
 
 ```rust
-pub fn lookup_in_namespace(ast: &Ast, ns: DeclId, name: DeclName,
+pub enum NsRef { Real(DeclId), New(u32 /* index into cf.new_ns */) }
+pub struct NewNs { pub parent: NsRef, pub name: Symbol, pub inline: bool }
+pub struct NsCounterfactual<'a> {
+    pub new_ns: &'a [NewNs],
+    pub rehome_ns: &'a [(DeclId /*namespace*/, NsRef /*new parent*/)],
+    pub add: &'a [(NsRef /*namespace*/, DeclId)],
+    pub remove: &'a [DeclId],
+}                                   // Default / NsCounterfactual::NONE: the unit
+pub fn lookup_in_namespace(ast: &Ast, ns: NsRef, name: DeclName,
                            cf: &NsCounterfactual) -> NsLookup
-pub struct NsCounterfactual<'a> { pub add: &'a [(DeclId /*ns*/, DeclId /*decl*/)],
-                                  pub remove: &'a [DeclId] }
+pub fn resolve_ns_path(ast: &Ast, cf: &NsCounterfactual, from: NsRef,
+                       path: &[Symbol]) -> Option<NsRef>
+pub fn ns_closure(ast: &Ast, ns: NsRef, cf: &NsCounterfactual)
+                  -> Vec<(NsRef, Vec<NsRef> /*path*/)>
 pub struct NsLookup { pub found: Vec<NsFound> }
-pub struct NsFound { pub decl: DeclId, pub how: NsHow }
-pub enum NsHow { Own, Inline { via }, UsingDecl { shadow },
-                 Directive { path: Vec<DeclId>, directive: Option<DeclId>, held: NsHeld } }
-pub enum NsHeld { Own, Inline { via }, UsingDecl { shadow } }
+pub struct NsFound { pub decl: NsRef, pub how: NsHow }
+pub enum NsHow { Own, Inline { via: NsRef }, UsingDecl { shadow: DeclId },
+                 Directive { path: Vec<NsRef>, directive: Option<DeclId>, held: NsHeld } }
+pub enum NsHeld { Own, Inline { via: NsRef }, UsingDecl { shadow: DeclId } }
 ```
 
-- **Rule.** `ns` is a namespace, a namespace alias (followed) or the
-  translation unit (`::name`); `name` is any `DeclName` the tables key
-  (identifiers, operator-function-ids). The *own set* of a namespace `X`
-  is its table entry under `name` (all reopenings, and its inline
-  namespace set through the `VIA_INLINE` entries, [namespace.def.general]/7),
-  without `ADL_ONLY` hidden friends ([namespace.memdef]/3). If `N`'s own
-  set is not empty it is the result and the using-directive closure is not
-  searched. Otherwise the result is the union of the own sets of the
-  namespaces of `N`'s closure: the namespaces nominated by `N`'s
-  namespace-scope using-directives (those of its inline namespaces
-  included, §4.3), then transitively those nominated by each nominated
-  namespace whose own set is empty. Each namespace is searched once, so a
-  cycle ends; `N` itself is never searched again. Block-scope directives
-  are not in the tables and are not followed; an unnamed namespace is
-  reached through its implicit directive ([namespace.unnamed]/1).
-  The answer is the one at the end of the unit: point of declaration does
-  not matter (a position-aware variant is WP-3696 package 5a).
+- **Rule.** `ns` is a namespace (any declaration of it, or an alias,
+  followed), the translation unit (`::name`), or a view namespace; `name`
+  is any `DeclName` the tables key (identifiers, operator-function-ids).
+  The *own set* of a namespace `X` is what `X` declares under `name`
+  (all reopenings) plus what its inline namespace set declares
+  ([namespace.def.general]/7), without `ADL_ONLY` hidden friends
+  ([namespace.memdef]/3). If `N`'s own set is not empty it is the result
+  and the using-directive closure is not searched. Otherwise the result
+  is the union of the own sets of the namespaces of `N`'s closure: the
+  namespaces nominated by `N`'s namespace-scope using-directives (those of
+  its inline namespaces included, §4.3), then transitively those
+  nominated by each nominated namespace whose own set is empty. Each
+  namespace is searched once, so a cycle ends; `N` itself is never
+  searched again. Block-scope directives are not in the tables and are
+  not followed; an unnamed namespace is reached through its implicit
+  directive ([namespace.unnamed]/1). The answer is the one at the end of
+  the unit: point of declaration does not matter (a position-aware
+  variant is WP-3696 package 5a). An `ns` naming no namespace (a `New`
+  index past `new_ns`) finds nothing.
 - **Sets, never verdicts.** Every member of an overload set is returned;
   ambiguity (two namespaces of the closure) is not resolved, a tag is not
   hidden by a non-tag. Each entity is reported once (by first
-  declaration); `decl` is its latest declaration, or the target of a
-  using-shadow.
+  declaration). `decl` is `Real(d)`, `d` the latest declaration of its
+  entity or a using-shadow's target, or `New(i)` for a view namespace
+  found by its name (`NsFound::decl_id` gives the `DeclId` when there is
+  one).
 - **How** (`NsHow`). `Own`: declared in `N`. `Inline { via }`: declared
-  in inline namespace `via` (first declaration) of `N`'s set, `via` the
-  innermost one. `UsingDecl { shadow }`: introduced by a
+  in inline namespace `via` (the innermost; first declaration or view
+  namespace) of `N`'s set. `UsingDecl { shadow }`: introduced by a
   using-declaration of `N` or its inline set (the shadow's context says
   which; this wins over `Inline`). `Directive { path, directive, held }`:
   found through the closure; `path` lists the nominated namespaces (first
@@ -900,42 +917,83 @@ pub enum NsHeld { Own, Inline { via }, UsingDecl { shadow } }
   declaration, `held` how that namespace holds it (the three variants
   above), and `directive` is the earliest `UsingDirective` declaration in
   `N` (any reopening, its inline set, through `extern "C++"`/`export`
-  blocks) that nominates `path[0]` (`None` only when the `Ast` keeps no
-  declaration for the recorded edge).
+  blocks; an `add`ed one after the unit's) that nominates `path[0]`.
+  Every recorded directive has its declaration (parsed or imported from a
+  module image), so `None` is not expected on a finished unit.
 - **Order guarantees.** Own results: table order (order of first
-  declaration, §4.3), then counterfactual `add`s in slice order.
-  Directive results: the closure is walked breadth first, each
-  namespace's directives in declaration order, so `path` is a shortest
-  chain and, among chains of that length, the first in declaration order;
-  results come in that visiting order, each namespace's own set in its
-  order. An entity two chains reach is reported once, with the first
-  chain so found (the shortest).
-- **Counterfactual** (`NsCounterfactual`; `NsCounterfactual::NONE` = the
-  plain answer, with no extra work). Each `add (ns, d)` makes `d` an own
-  member of `ns` under `d`'s own name: it counts only when that name is
-  `name`, it hides `ns`'s closure like any own declaration, and it is
-  found through `ns`'s inline enclosing namespaces (`Inline { via: ns }`)
-  and through directives reaching `ns`. Each `remove d` drops every table
-  entry of `d`'s entity (same first declaration) wherever the unit
-  declares it; a using-shadow is its own entity (removing a target keeps
-  its shadows), and `add`s are never removed. A move is an `add` at the
-  destination plus a `remove` at the source; kiln applies the hiding and
-  the closure, the client does not.
+  declaration, §4.3); under a view that changes the namespace tree, then
+  the entries of real namespaces moved into the inline set, re-homed and
+  new namespaces named `name`; then `add`s in slice order. Directive
+  results: the closure is walked breadth first, each namespace's
+  directives in declaration order (`add`ed ones last, in slice order), so
+  `path` is a shortest chain and, among chains of that length, the first
+  in declaration order; results come in that visiting order, each
+  namespace's own set in its order. An entity two chains reach is
+  reported once, with the first chain so found (the shortest).
+- **Counterfactual view.** `NsCounterfactual::NONE` (or `default()`) is
+  the plain answer, on the plain path (the unit's tables; no extra work or
+  allocation). Otherwise:
+  - `new_ns[i]` is a namespace that does not exist in the unit, named
+    `NsRef::New(i)`, a member of `parent` under `name`, inline if
+    `inline` (then its members are its parent's, as for a real one). It
+    has no members but what the view adds.
+  - `rehome_ns (d, p)`: namespace `d` keeps its identity and its whole
+    content (members, using-directives, inline namespaces) and becomes a
+    member of `p`: its name leaves its old parent and is found in `p`; if
+    it is inline, its members leave the old parent's inline set and join
+    `p`'s. The last entry for a namespace wins.
+  - `add (ns, d)` makes `d` a member of `ns`: a declaration counts under
+    its own name only, hides `ns`'s closure like any own declaration, and
+    is found through `ns`'s inline enclosing namespaces and through
+    directives reaching `ns`. A `UsingDirective` adds its directive to
+    `ns` (its target is the nominated namespace; an alias resolves). A
+    `Using` (or `UsingEnum`) brings its shadows, each found as
+    `UsingDecl { shadow }`; a shadow alone works the same. A
+    `NamespaceAlias` is found under its name and `resolve_ns_path`
+    follows it.
+  - `remove d` drops every table entry of `d`'s entity (same first
+    declaration) wherever the unit declares it. Removing a `Using` drops
+    its shadows; removing a `UsingDirective` drops that directive (the
+    namespace still nominates the target if another directive of it
+    does); a using-shadow is its own entity (removing a target keeps its
+    shadows); `add`s are never removed.
+  - A move is an `add` at the destination plus a `remove` at the source;
+    a move into a namespace that does not exist is a `new_ns` plus the
+    move (`legacy => acme`: `new_ns [acme in ::]`, `rehome_ns [(legacy::a,
+    New(0))]`, `add`/`remove` for `legacy`'s other members).
+- **`resolve_ns_path(ast, cf, from, path)`** names a namespace under the
+  view: each component is looked up in the current namespace with the
+  rule above, as a nested-name-specifier ([basic.lookup.qual.general]/1:
+  only namespaces, aliases and types are considered, so a function or
+  variable of the same name neither answers nor hides), following
+  aliases. `None` when a component finds nothing, a type, or two
+  different namespaces; an empty path is `from`.
+- **`ns_closure(ast, ns, cf)`** lists the namespaces a lookup in `ns`
+  walks when nothing stops it: `ns`'s whole using-directive closure, `ns`
+  excluded, breadth first, each with its path (the same shortest-chain
+  rule as `Directive`).
 - **Shared with sema.** The closure walk is
-  `ns_lookup::walk_using_directive_closure(ast, ns, order, visit)`; sema's
-  qualified lookup (`Sema::lookup_qualified_walk`) calls it depth first
-  with its own per-namespace acceptance (lookup kind filter), the query
-  breadth first. Both visit the same set of namespaces.
+  `ns_lookup::walk_closure(start, order, edges, visit)`, generic over the
+  namespace representation; sema's qualified lookup
+  (`Sema::lookup_qualified_walk`) calls it through
+  `walk_using_directive_closure` depth first with its own per-namespace
+  acceptance (lookup kind filter), the query breadth first over the view.
+  Both visit the same set of namespaces.
 - **Cost.** Computed from the existing tables (`lookup_local`,
   `using_dirs`, `inline_children`, member lists); nothing is stored, no
   per-declaration memory. Finding `directive` scans the member lists of
-  `N`'s reopenings, once per distinct `path[0]`.
+  `N`'s reopenings once per distinct `path[0]`; a view that changes
+  directives or the namespace tree reads each walked namespace's
+  directive declarations from its member lists instead of `using_dirs`.
 - Tests: `crates/kiln_parse/tests/ns_qual_lookup.rs` (own declarations
   over reopenings; nested inline namespaces and one reopened non-inline;
   a three-directive chain with a cycle; own name hides the closure; two
   chains to one declaration; using-declarations; hidden friend; an
   operator-function-id; unnamed namespaces; a block-scope directive;
-  counterfactual add, remove and move), each cross-checked with
+  counterfactual add, remove and move; a destination namespace that does
+  not exist (`legacy => acme`); new and re-homed inline namespaces; added
+  and removed using-directives, using-declarations, shadows and aliases;
+  `resolve_ns_path`; `ns_closure`), each plain case cross-checked with
   clang++-19 on the equivalent `N::name`.
 
 ### 4.4 Redeclaration chains

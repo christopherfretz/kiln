@@ -71,5 +71,8 @@ pub use ids::{
 };
 pub use lists::IdLists;
 pub use mem::{HeapSize, MemReport, MemRow, VecDims};
-pub use ns_lookup::{NsCounterfactual, NsFound, NsHeld, NsHow, NsLookup, lookup_in_namespace};
+pub use ns_lookup::{
+    NewNs, NsCounterfactual, NsFound, NsHeld, NsHow, NsLookup, NsRef, lookup_in_namespace,
+    ns_closure, resolve_ns_path,
+};
 pub use templates::SpecWrittenArgs;

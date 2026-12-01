@@ -16,12 +16,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   member of an overload set, each declaration with how it became visible
   (`Own`, `Inline { via }`, `UsingDecl { shadow }`, or
   `Directive { path, directive, held }` with a shortest chain of
-  using-directives). Hidden friends are not found. A counterfactual input
-  (`NsCounterfactual { add, remove }`) answers what the lookup would find if
-  declarations were moved between namespaces, with kiln applying the hiding
-  and the directive closure. Requested by a refactoring tool. The closure walk
-  (`ns_lookup::walk_using_directive_closure`) is now shared with sema's
-  qualified lookup, whose behaviour is unchanged. Nothing is stored.
+  using-directives). Hidden friends are not found. A counterfactual view
+  (`NsCounterfactual { new_ns, rehome_ns, add, remove }`) answers what the
+  lookup would find if namespaces were created (also ones the unit does not
+  have) or re-homed and declarations, using-directives, using-declarations and
+  namespace aliases were added or removed; kiln applies the hiding and the
+  directive closure. `resolve_ns_path` names a namespace under the view and
+  `ns_closure` lists the namespaces a lookup walks. Requested by a
+  refactoring tool. The closure walk (`ns_lookup::walk_closure`) is now shared
+  with sema's qualified lookup, whose behaviour is unchanged. Nothing is
+  stored.
 
 ## [1.4.0] - 2026-11-30
 
