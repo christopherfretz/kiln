@@ -6521,8 +6521,8 @@ recorded (`set_search` and `set_spec_search` return at once and every
 recording site runs only when the table records): the
 `-fkiln-memory-report` output is byte-identical (total live heap
 43,754,412 bytes). User CPU time was within the noise of a loaded host
-(5 interleaved rounds: base off median 20.95 s, range 17.1-28.3 s; off
-median 24.84 s, range 15.7-30.5 s; on, base 30.94 s, after 30.57 s).
+(5 interleaved rounds: base off median 20.95 s, range 17.1-28.3 s; after
+off median 24.84 s, range 15.7-30.5 s; on, base 30.94 s, after 30.57 s).
 With the table on, 15,685 rows get a record (14,378 entries, 12,627 of
 them dependent with their definition-context names, and 1,307
 per-specialization rows; 4,972 dependent entries of member-only
