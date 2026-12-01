@@ -990,12 +990,11 @@ impl Sema<'_, '_> {
             }
             None => (None, None),
         };
-        let (a, decls) = match facts {
-            Some(f) => (f.assoc, f.decls),
-            None => {
-                let decls = self.inst_oper_mark(n.loc()).unwrap_or(self.ast.decls.len());
-                (self.adl_associated_set(&ops, n.loc()), decls)
-            }
+        let (a, decls) = if let Some(f) = facts {
+            (f.assoc, f.decls)
+        } else {
+            let decls = self.inst_oper_mark(n.loc()).unwrap_or(self.ast.decls.len());
+            (self.adl_associated_set(&ops, n.loc()), decls)
         };
         (Some((AdlSet::new(&a.namespaces, &a.classes, &a.enums), decls)), search)
     }

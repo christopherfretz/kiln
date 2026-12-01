@@ -111,6 +111,10 @@ pub(super) struct MarkTable {
     pub(super) inst_start: u32,
 }
 
+/// [`WrittenRefs::marks_section`]: whether the producer recorded marks,
+/// the main and per-specialization columns, and the instantiation runs.
+pub(super) type MarksSection = (bool, Vec<u32>, Vec<u32>, Vec<(u32, u32)>);
+
 impl WrittenRefs {
     /// True when lookup-time marks are recorded: the sub-switch is on and
     /// so is the table.
@@ -166,7 +170,7 @@ impl WrittenRefs {
 
     /// True when an instantiation made `d` (recorded while marks are on).
     fn made_by_instantiation(&self, d: DeclId) -> bool {
-        let i = u32::try_from(d.index()).unwrap_or(u32::MAX);
+        let i = d.index();
         let k = self.marks.inst_decls.partition_point(|r| r.1 < i);
         self.marks.inst_decls.get(k).is_some_and(|r| r.0 < i)
     }
@@ -273,15 +277,15 @@ impl WrittenRefs {
         let d = size_of::<RefDirective>() as u64;
         let b = size_of::<u64>() as u64;
         let m = &self.marks;
-        let r = size_of::<(u32, u32)>() as u64;
+        let run = size_of::<(u32, u32)>() as u64;
         let live = (m.rows.len() + m.spec_rows.len()) as u64 * w
             + m.directives.len() as u64 * d
             + m.block.len() as u64 * b
-            + m.inst_decls.len() as u64 * r;
+            + m.inst_decls.len() as u64 * run;
         let reserved = (m.rows.capacity() + m.spec_rows.capacity()) as u64 * w
             + m.directives.capacity() as u64 * d
             + m.block.capacity() as u64 * b
-            + m.inst_decls.capacity() as u64 * r;
+            + m.inst_decls.capacity() as u64 * run;
         (live, reserved)
     }
 
@@ -297,7 +301,7 @@ impl WrittenRefs {
 
     /// The snapshot form of the marks: whether the producer recorded them,
     /// the two columns, and the runs of declarations instantiations made.
-    pub(super) fn marks_section(&self) -> (bool, Vec<u32>, Vec<u32>, Vec<(u32, u32)>) {
+    pub(super) fn marks_section(&self) -> MarksSection {
         if self.marks_on() {
             let m = &self.marks;
             (true, m.rows.clone(), m.spec_rows.clone(), m.inst_decls.clone())

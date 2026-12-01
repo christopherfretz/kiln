@@ -146,7 +146,7 @@ impl Sema<'_, '_> {
         }
         let w = self.lookup_mark_now();
         let mut p = self.lmarks.pending.borrow_mut();
-        let mut put = |k: Loc, t: Tier, replace_same: bool| {
+        let put = |p: &mut FxHashMap<Loc, (u32, Tier)>, k: Loc, t: Tier, replace_same: bool| {
             if !k.is_valid() {
                 return;
             }
@@ -157,16 +157,15 @@ impl Sema<'_, '_> {
         };
         let ahead = self.lmarks.ahead.get();
         if ahead.is_valid() {
-            put(ahead, Tier::At, true);
+            put(&mut p, ahead, Tier::At, true);
         } else {
-            put(self.lmarks.cur, Tier::At, true);
-            put(self.lmarks.prev, Tier::Consumed, true);
+            put(&mut p, self.lmarks.cur, Tier::At, true);
+            put(&mut p, self.lmarks.prev, Tier::Consumed, true);
             // A nested-name-specifier's name is looked up once its `::`
             // is consumed: the token before, when no lookup ran right
             // after it was consumed.
-            put(self.lmarks.prev2, Tier::Before, false);
+            put(&mut p, self.lmarks.prev2, Tier::Before, false);
         }
-        drop(put);
         let n = p.len() + self.lmarks.own.borrow().len();
         if n > self.lmarks.peak.get() {
             self.lmarks.peak.set(n);
