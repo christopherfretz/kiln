@@ -109,6 +109,7 @@ fn resumption_and_stale_rule() {
         kiln: Some(PathBuf::from("/bin/true")),
         baseline: Vec::new(),
         pgo: true,
+        stage_of: Vec::new(),
     };
     // The records' logs are /dev/null: hash of nothing.
     for id in ["torture-gnu23", "torture-gnu17", "gxx-dg-aarch64", "oss-fmt"] {
@@ -338,6 +339,7 @@ fn import_x86_fixture() {
         kiln: None,
         baseline: Vec::new(),
         pgo: true,
+        stage_of: Vec::new(),
     };
     // All rows pass the smoke minimums; the gxx compare runs the real script.
     let ok = super::import_x86(&g, art.to_str().unwrap()).unwrap();
@@ -464,4 +466,101 @@ fn pgo_build_verdict() {
     // The external gets the archive's kiln++ and is tied to its hash.
     let ext = steps.iter().find(|s| s.id == "external-downstream").unwrap();
     assert!(ext.uses_kiln() && ext.deps == ["archive"]);
+}
+
+/// The OSS build trees a run deletes, row by row (WP-3949): each row of
+/// `plan` (this run's OSS rows, in order) with the trees gone after it.
+fn deletions(plan: &[&str], stage_of: &[(String, String)]) -> Vec<(String, Vec<String>)> {
+    let mut pending: Vec<String> = plan.iter().map(|p| (*p).to_owned()).collect();
+    let mut out = Vec::new();
+    for p in plan {
+        pending.retain(|x| x != p);
+        out.push(((*p).to_owned(), manifest::trees_to_delete(p, &pending, stage_of)));
+    }
+    out
+}
+
+fn after(d: &[(String, Vec<String>)], row: &str) -> Vec<String> {
+    d.iter().find(|(r, _)| r == row).map(|(_, v)| v.clone()).unwrap()
+}
+
+/// A row's build tree stays while a pending row of the same run is staged
+/// on it, and goes after its last dependent, whatever that one's verdict;
+/// every other tree goes right after its row (WP-3949, spec/harness.md
+/// "Release gate").
+#[test]
+fn staged_build_trees_are_kept_for_their_dependents() {
+    let toml = "[fmt]\nwave = 1\n\n[llvm_clang]\nbuild = \"cmake\"\n\n[llvm_selfhost]\n\
+                checkout = \"llvm_clang\"\nstage_of = \"llvm_clang\" # stage 2\n\n[zlib]\n\
+                stage_of_x = \"fmt\"\n";
+    let st = manifest::stage_of_pairs(toml);
+    assert_eq!(st, [("llvm_selfhost".to_owned(), "llvm_clang".to_owned())]);
+    let real =
+        fs::read_to_string(crate::util::repo_root().join("scripts/oss/projects.toml")).unwrap();
+    assert!(manifest::stage_of_pairs(&real).contains(&st[0]), "the real table's stage 2");
+    let v = |xs: &[&str]| xs.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+    // A whole run: the stage_of chain in order.
+    let d = deletions(&["fmt", "llvm_clang", "llvm_selfhost", "zlib"], &st);
+    assert_eq!(after(&d, "fmt"), v(&["fmt"]));
+    assert_eq!(after(&d, "llvm_clang"), v(&[]));
+    assert_eq!(after(&d, "llvm_selfhost"), v(&["llvm_selfhost", "llvm_clang"]));
+    assert_eq!(after(&d, "zlib"), v(&["zlib"]));
+    // The dependent skipped (done for this commit): not pending, so the
+    // parent's tree goes at once.
+    let d = deletions(&["llvm_clang", "zlib"], &st);
+    assert_eq!(after(&d, "llvm_clang"), v(&["llvm_clang"]));
+    // The dependent later, unrelated rows in between: kept across them.
+    let d = deletions(&["llvm_clang", "fmt", "zlib", "llvm_selfhost"], &st);
+    assert_eq!(after(&d, "llvm_clang"), v(&[]));
+    assert_eq!(after(&d, "fmt"), v(&["fmt"]));
+    assert_eq!(after(&d, "zlib"), v(&["zlib"]));
+    assert_eq!(after(&d, "llvm_selfhost"), v(&["llvm_selfhost", "llvm_clang"]));
+    // `--step oss-llvm_clang` alone: no dependent in this run's plan.
+    assert_eq!(after(&deletions(&["llvm_clang"], &st), "llvm_clang"), v(&["llvm_clang"]));
+    // Resume after a run interrupted during the dependent (the parent is
+    // done and its tree was kept), and `--step oss-llvm_selfhost --redo`:
+    // only the dependent runs; both trees go after it.
+    let d = deletions(&["llvm_selfhost", "zlib"], &st);
+    assert_eq!(after(&d, "llvm_selfhost"), v(&["llvm_selfhost", "llvm_clang"]));
+    // Two rows staged on one: kept until the last of them.
+    let two = [st[0].clone(), ("stage3".to_owned(), "llvm_clang".to_owned())];
+    let d = deletions(&["llvm_clang", "llvm_selfhost", "fmt", "stage3"], &two);
+    assert_eq!(after(&d, "llvm_clang"), v(&[]));
+    assert_eq!(after(&d, "llvm_selfhost"), v(&["llvm_selfhost"]));
+    assert_eq!(after(&d, "stage3"), v(&["stage3", "llvm_clang"]));
+}
+
+/// A staged row whose `stage_of` tree is gone fails at once and names the
+/// row to re-run (WP-3949); it never reaches oss-build.sh.
+#[test]
+fn staged_row_without_its_tree_names_the_row_to_rerun() {
+    let dir = scratch("staged");
+    let g = Gate {
+        root: crate::util::repo_root(),
+        state: dir.clone(),
+        ctx: ctx(),
+        steps: manifest::steps(&projects(), &[]),
+        kiln: Some(PathBuf::from("/bin/true")),
+        baseline: Vec::new(),
+        pgo: true,
+        stage_of: vec![("llvm_selfhost".to_owned(), "llvm_clang".to_owned())],
+    };
+    let log = dir.join("staged.log");
+    let e = super::oss_local(&g, "llvm_selfhost", Path::new("/bin/true"), &log).unwrap_err();
+    assert!(
+        e.contains("oss-llvm_clang's build tree")
+            && e.contains("--step oss-llvm_clang,oss-llvm_selfhost --redo"),
+        "{e}"
+    );
+    assert!(!dir.join("oss").exists(), "nothing was set up");
+    // A tree without a report.json is kept (a failed build to inspect); one
+    // with its report is deleted.
+    let tree = super::oss_tree(&g, "llvm_clang");
+    fs::create_dir_all(&tree).unwrap();
+    super::remove_oss_tree(&g, "llvm_clang");
+    assert!(tree.is_dir());
+    fs::write(tree.join("report.json"), "{}").unwrap();
+    super::remove_oss_tree(&g, "llvm_clang");
+    assert!(!tree.exists());
+    let _ = fs::remove_dir_all(&dir);
 }

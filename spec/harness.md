@@ -1845,6 +1845,21 @@ same holds for `control --previous`. The command never
 pushes, tags, publishes or deletes a branch, and deletes only inside its
 state directory (an OSS row's build tree once its report is copied).
 
+**OSS build trees** (WP-3949). `run` deletes an OSS row's build tree
+(`<state>/oss/build/<row>/kiln`) right after the row has run, once its
+`report.json` is copied (a tree without one is kept), except while a
+row still pending in the same `run` is a bootstrap stage of it
+(`stage_of` in `scripts/oss/projects.toml`, WP-815: `llvm_selfhost`
+builds with `llvm_clang`'s clang). That tree is deleted after its last
+pending dependent has run, passed or failed, and also when the dependent
+ran without its parent in the same run (a resume, or `--step <dependent>
+--redo`), which uses the parent's tree when it is still there. A row
+that is done for this commit, or not selected by `--step`/`--from`, is
+not pending: `--step oss-llvm_clang` alone deletes the tree. A staged row
+whose parent's tree is gone fails at once, before `oss-build.sh`, and
+names the command to run: `cargo xtask release-gate run --step
+oss-<parent>,oss-<row> --redo`.
+
 **State records.** `<state>/<id>.rec`, `key: value` lines: `step`,
 `commit` (full), `version`, `mode` (`release` or `smoke`), `kiln` (the
 FNV-1a 64 hash of the `kiln++` it ran, `-` for none), `start` and `end`

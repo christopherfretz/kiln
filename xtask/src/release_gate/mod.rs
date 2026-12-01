@@ -133,6 +133,9 @@ struct Gate {
     /// Whether the archive is built (and the hosted build must be)
     /// profile-guided: what ships (`--no-pgo` turns it off).
     pgo: bool,
+    /// The OSS bootstrap stages: `(row, stage_of)`
+    /// ([`manifest::stage_of_pairs`]).
+    stage_of: Vec<(String, String)>,
 }
 
 pub fn main(args: impl Iterator<Item = String>) -> ExitCode {
@@ -214,7 +217,9 @@ fn load(o: &Opts) -> Result<Gate, String> {
             }
         }
     }
-    let projects = manifest::projects_of(&read(&root.join("scripts/oss/projects.toml"))?);
+    let toml = read(&root.join("scripts/oss/projects.toml"))?;
+    let projects = manifest::projects_of(&toml);
+    let stage_of = manifest::stage_of_pairs(&toml);
     let steps = manifest::steps(&projects, &externals);
     let kiln = match &o.kiln {
         Some(k) => Some(cxx_driver(k)?),
@@ -225,7 +230,7 @@ fn load(o: &Opts) -> Result<Gate, String> {
         &fs::read_to_string(root.join("docs/status/release-gate-baseline.tsv")).unwrap_or_default(),
     );
     let ctx = Ctx { commit, version, smoke: o.smoke, kiln: kiln_hash };
-    Ok(Gate { root, state, ctx, steps, kiln, baseline, pgo: !o.no_pgo })
+    Ok(Gate { root, state, ctx, steps, kiln, baseline, pgo: !o.no_pgo, stage_of })
 }
 
 fn rec_path(g: &Gate, id: &str) -> PathBuf {
@@ -327,6 +332,11 @@ fn run(g: &Gate, o: &Opts) -> Result<bool, String> {
         }
     }
     let ok = std::sync::atomic::AtomicBool::new(true);
+    // The OSS rows still to run: a row's build tree stays while one of
+    // them is staged on it (WP-3949).
+    let pending = std::sync::Mutex::new(
+        todo.iter().filter_map(|s| oss_project(s).map(str::to_owned)).collect::<Vec<_>>(),
+    );
     let go = |s: &Step| {
         if !run_step(g, s) {
             ok.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -343,6 +353,16 @@ fn run(g: &Gate, o: &Opts) -> Result<bool, String> {
     let go = |s: &Step| {
         if !run_step(g, s) {
             ok.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(p) = oss_project(s) {
+            let gone = {
+                let mut q = pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                q.retain(|x| x != p);
+                manifest::trees_to_delete(p, &q, &g.stage_of)
+            };
+            for d in &gone {
+                remove_oss_tree(g, d);
+            }
         }
     };
     std::thread::scope(|sc| {
@@ -773,8 +793,43 @@ pub(super) fn build_verdict(
     }
 }
 
+/// The project of a local OSS step.
+fn oss_project(s: &Step) -> Option<&str> {
+    match &s.kind {
+        Kind::Oss { project: Some(p) } if s.host == Host::Local => Some(p),
+        _ => None,
+    }
+}
+
+/// Row `p`'s build tree in the state directory.
+fn oss_tree(g: &Gate, p: &str) -> PathBuf {
+    g.state.join("oss").join("build").join(p).join("kiln")
+}
+
+/// Deletes row `p`'s build tree once its report is copied (a tree without
+/// a `report.json` is kept, as it always was).
+fn remove_oss_tree(g: &Gate, p: &str) {
+    let build = oss_tree(g, p);
+    if build.join("report.json").is_file() {
+        let _ = fs::remove_dir_all(&build);
+    }
+}
+
 fn oss_local(g: &Gate, p: &str, kiln: &Path, log: &Path) -> Result<Measured, String> {
     let root = g.state.join("oss");
+    // A bootstrap stage builds with compilers from its stage_of row's
+    // tree, which the gate deletes after that row's last dependent in the
+    // same run (WP-3949): say which row to re-run.
+    if let Some((_, s)) = g.stage_of.iter().find(|(r, _)| r == p)
+        && !oss_tree(g, s).is_dir()
+    {
+        return Err(format!(
+            "oss-{p} builds with compilers from oss-{s}'s build tree {}, which is gone (the gate \
+             keeps it only until the last row staged on it in the same run has run): run \
+             `cargo xtask release-gate run --step oss-{s},oss-{p} --redo`",
+            oss_tree(g, s).display()
+        ));
+    }
     let venv = root.join("venv");
     if !venv.join("bin/meson").is_file() {
         sh(Command::new("python3").arg("-m").arg("venv").arg(&venv), log)?;
@@ -802,12 +857,12 @@ fn oss_local(g: &Gate, p: &str, kiln: &Path, log: &Path) -> Result<Measured, Str
         ("GIT_CONFIG_VALUE_1", "1"),
     ]);
     let ok = sh(&mut c, log)?;
-    let build = root.join("build").join(p).join("kiln");
+    let build = oss_tree(g, p);
     let report = fs::read_to_string(build.join("report.json"))
         .map_err(|_| format!("oss-build.sh exited {ok} without a report.json"))?;
     fs::write(out_path(g, &format!("oss-{p}.json")), &report).map_err(|e| e.to_string())?;
-    // The build tree is the state directory's own; the report is kept.
-    let _ = fs::remove_dir_all(&build);
+    // The build tree is the state directory's own; `run` deletes it
+    // ([`manifest::trees_to_delete`]), the report is kept.
     let mut m = manifest::read_oss_report(&report)?;
     let md = fs::read_to_string(g.root.join("docs/status/oss.md")).unwrap_or_default();
     manifest::oss_verdict(&mut m, manifest::oss_baseline(&md, p));

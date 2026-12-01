@@ -353,6 +353,51 @@ pub fn projects_of(toml: &str) -> Vec<String> {
         .collect()
 }
 
+/// The bootstrap stages of scripts/oss/projects.toml (WP-815): one
+/// `(row, stage_of)` pair per row with a `stage_of = "<row>"` key, in file
+/// order. A staged row builds with compilers from the other row's build tree.
+pub fn stage_of_pairs(toml: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut row: Option<String> = None;
+    for l in toml.lines().map(str::trim) {
+        if let Some(n) = l.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            row = (!n.contains('.') && !n.is_empty()).then(|| n.to_owned());
+            continue;
+        }
+        let v = l.strip_prefix("stage_of").and_then(|r| r.trim_start().strip_prefix('='));
+        let v = v.and_then(|r| r.trim().strip_prefix('"')).and_then(|r| r.split('"').next());
+        if let (Some(r), Some(v)) = (&row, v)
+            && !v.is_empty()
+        {
+            out.push((r.clone(), v.to_owned()));
+        }
+    }
+    out
+}
+
+/// The OSS rows whose build trees go once row `done` has run, passed or
+/// failed (WP-3949). `pending` is the rows this run has still to run and
+/// `stage_of` is [`stage_of_pairs`]. A tree is kept while a pending row is
+/// staged on it: `done`'s own tree, unless a pending row builds with it,
+/// and the tree `done` built with, once no pending row builds with that.
+pub fn trees_to_delete(
+    done: &str,
+    pending: &[String],
+    stage_of: &[(String, String)],
+) -> Vec<String> {
+    let needed = |p: &str| pending.iter().any(|q| stage_of.iter().any(|(r, s)| r == q && s == p));
+    let mut out = Vec::new();
+    if !needed(done) {
+        out.push(done.to_owned());
+    }
+    for (r, s) in stage_of {
+        if r == done && !needed(s) && !out.contains(s) {
+            out.push(s.clone());
+        }
+    }
+    out
+}
+
 /// A step's measured result.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Measured {
