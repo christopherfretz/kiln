@@ -1,7 +1,7 @@
 12:3-12:7  type  'Node' -> Node@10:8 in=Node::next@12:9 how=injected
 14:8-14:12  elaborated  'Node' -> Node@10:8 in=Node@14:8
 16:8-16:12  type  'Node' -> Node@10:8 in=head@16:14
-19:12-19:16  elaborated  'Mode' -> Mode@17:12 in=Mode@18:12
+19:12-19:16  elaborated  'Mode' -> Mode@17:12 in=Mode@19:12
 23:12-23:18  type  'Socket' -> net::Socket@22:8 in=(anonymous)@23:20
 28:14-28:18  type  'Peer' -> Peer@27:7 in=(anonymous)@28:20
 30:16-30:20  elaborated  'Peer' -> Peer@27:7 in=Registry@29:7

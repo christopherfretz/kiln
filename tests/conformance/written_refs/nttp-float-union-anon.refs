@@ -1,0 +1,74 @@
+14:29-14:30  mem-init  'x' -> U::x@10:16 in=U::U@14:13
+14:31-14:32  expr  'v' -> v@14:19 in=U::U@14:13
+14:35-14:36  mem-init  'y' -> U::y@10:23 in=U::U@14:13
+15:34-15:35  mem-init  'p' -> U::p@11:16 in=U::U@15:13
+15:36-15:37  expr  'v' -> v@15:19 in=U::U@15:13
+15:40-15:41  mem-init  'q' -> U::q@11:23 in=U::U@15:13
+16:39-16:40  mem-init  'r' -> U::r@12:16 in=U::U@16:13
+16:41-16:42  expr  'v' -> v@16:19 in=U::U@16:13
+16:45-16:46  mem-init  's' -> U::s@12:23 in=U::U@16:13
+17:24-17:29  mem-init  'named' -> U::named@13:7 in=U::U@17:13
+17:30-17:31  expr  'v' -> v@17:19 in=U::U@17:13
+25:30-25:31  mem-init  'a' -> U2::a@21:18 in=U2::U2@25:13
+25:32-25:33  expr  'v' -> v@25:20 in=U2::U2@25:13
+26:35-26:36  mem-init  'b' -> U2::b@22:18 in=U2::U2@26:13
+26:37-26:38  expr  'v' -> v@26:20 in=U2::U2@26:13
+27:25-27:26  mem-init  'z' -> U2::z@24:7 in=U2::U2@27:13
+27:27-27:28  expr  'v' -> v@27:20 in=U2::U2@27:13
+29:30-29:31  type  'T' -> T@29:17 in=(anonymous)@29:31
+30:31-30:35  expr  'sink' -> (dependent) in=ei@30:24 def=1+adl
+30:31-30:35  expr  'sink' def=sink@29:25
+30:31-30:35  expr  'sink' -> sink<F>@29:25 found=sink@29:25 spec=ei<F{1.0000000000000002e-1}>@30:24 how=both adl-ns=:: adl-cls=F@8:8 adl-bring=::<-F@8:8 routes=ord(::->sink@29:25),adl-ns(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<F>@29:25 found=sink@29:25 spec=ei<F{1e-1}>@30:24 how=both adl-ns=:: adl-cls=F@8:8 adl-bring=::<-F@8:8 routes=ord(::->sink@29:25),adl-ns(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<U2>@29:25 found=sink@29:25 spec=ei<U2{.<anon 0> = {.<anon 0> = {1}}}>@30:24 how=both adl-ns=:: adl-cls=U2@19:7 adl-bring=::<-U2@19:7 routes=ord(::->sink@29:25),adl-ns(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<U2>@29:25 found=sink@29:25 spec=ei<U2{.<anon 0> = {.<anon 1> = {1}}}>@30:24 how=both adl-ns=:: adl-cls=U2@19:7 adl-bring=::<-U2@19:7 routes=ord(::->sink@29:25),adl-ns(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<U2>@29:25 found=sink@29:25 spec=ei<U2{.z = 1}>@30:24 how=both adl-ns=:: adl-cls=U2@19:7 adl-bring=::<-U2@19:7 routes=ord(::->sink@29:25),adl-ns(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<U>@29:25 found=sink@29:25 spec=ei<U{.<anon 0> = {1, 0}}>@30:24 how=both adl-ns=:: adl-cls=U@9:7 adl-bring=::<-U@9:7 routes=ord(::->sink@29:25),adl-ns(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<U>@29:25 found=sink@29:25 spec=ei<U{.<anon 1> = {1, 0}}>@30:24 how=both adl-ns=:: adl-cls=U@9:7 adl-bring=::<-U@9:7 routes=ord(::->sink@29:25),adl-ns(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<U>@29:25 found=sink@29:25 spec=ei<U{.<anon 2> = {1, 0}}>@30:24 how=both adl-ns=:: adl-cls=U@9:7 adl-bring=::<-U@9:7 routes=ord(::->sink@29:25),adl-ns(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<U>@29:25 found=sink@29:25 spec=ei<U{.named = 1}>@30:24 how=both adl-ns=:: adl-cls=U@9:7 adl-bring=::<-U@9:7 routes=ord(::->sink@29:25),adl-ns(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<double>@29:25 found=sink@29:25 spec=ei<-0e0>@30:24 adl-ns= routes=ord(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<double>@29:25 found=sink@29:25 spec=ei<0e0>@30:24 adl-ns= routes=ord(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<double>@29:25 found=sink@29:25 spec=ei<1.0000000000000002e0>@30:24 adl-ns= routes=ord(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<double>@29:25 found=sink@29:25 spec=ei<1e0>@30:24 adl-ns= routes=ord(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<double>@29:25 found=sink@29:25 spec=ei<inf>@30:24 adl-ns= routes=ord(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<double>@29:25 found=sink@29:25 spec=ei<nan(0x1)>@30:24 adl-ns= routes=ord(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<double>@29:25 found=sink@29:25 spec=ei<nan>@30:24 adl-ns= routes=ord(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<float>@29:25 found=sink@29:25 spec=ei<(float)inf>@30:24 adl-ns= routes=ord(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<float>@29:25 found=sink@29:25 spec=ei<1.0000001e0f>@30:24 adl-ns= routes=ord(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<float>@29:25 found=sink@29:25 spec=ei<1e0f>@30:24 adl-ns= routes=ord(::->sink@29:25)
+30:31-30:35  expr  'sink' -> sink<long double>@29:25 found=sink@29:25 spec=ei<1e0L>@30:24 adl-ns= routes=ord(::->sink@29:25)
+30:36-30:37  expr  'V' -> V@30:16 in=ei@30:24
+31:15-31:17  spec-target  'ei' -> ei@30:24 in=(tu)
+32:15-32:17  spec-target  'ei' -> ei@30:24 in=(tu)
+33:15-33:17  spec-target  'ei' -> ei@30:24 in=(tu)
+34:15-34:17  spec-target  'ei' -> ei@30:24 in=(tu)
+35:15-35:17  spec-target  'ei' -> ei@30:24 in=(tu)
+36:15-36:17  spec-target  'ei' -> ei@30:24 in=(tu)
+37:15-37:17  spec-target  'ei' -> ei@30:24 in=(tu)
+38:18-38:31  expr  '__builtin_inf' -> __builtin_inf@38:18 in=(tu) how=builtin routes=none
+38:15-38:17  spec-target  'ei' -> ei@30:24 in=(tu)
+39:18-39:32  expr  '__builtin_inff' -> __builtin_inff@39:18 in=(tu) how=builtin routes=none
+39:15-39:17  spec-target  'ei' -> ei@30:24 in=(tu)
+40:18-40:31  expr  '__builtin_nan' -> __builtin_nan@40:18 in=(tu) how=builtin routes=none
+40:15-40:17  spec-target  'ei' -> ei@30:24 in=(tu)
+41:18-41:31  expr  '__builtin_nan' -> __builtin_nan@40:18 in=(tu) how=builtin routes=none
+41:15-41:17  spec-target  'ei' -> ei@30:24 in=(tu)
+42:18-42:19  type  'F' -> F@8:8 in=(tu)
+42:15-42:17  spec-target  'ei' -> ei@30:24 in=(tu)
+43:18-43:19  type  'F' -> F@8:8 in=(tu)
+43:15-43:17  spec-target  'ei' -> ei@30:24 in=(tu)
+44:18-44:19  type  'U' -> U@9:7 in=(tu)
+44:15-44:17  spec-target  'ei' -> ei@30:24 in=(tu)
+45:18-45:19  type  'U' -> U@9:7 in=(tu)
+45:15-45:17  spec-target  'ei' -> ei@30:24 in=(tu)
+46:18-46:19  type  'U' -> U@9:7 in=(tu)
+46:15-46:17  spec-target  'ei' -> ei@30:24 in=(tu)
+47:18-47:19  type  'U' -> U@9:7 in=(tu)
+47:15-47:17  spec-target  'ei' -> ei@30:24 in=(tu)
+48:18-48:20  type  'U2' -> U2@19:7 in=(tu)
+48:15-48:17  spec-target  'ei' -> ei@30:24 in=(tu)
+49:18-49:20  type  'U2' -> U2@19:7 in=(tu)
+49:15-49:17  spec-target  'ei' -> ei@30:24 in=(tu)
+50:18-50:20  type  'U2' -> U2@19:7 in=(tu)
+50:15-50:17  spec-target  'ei' -> ei@30:24 in=(tu)

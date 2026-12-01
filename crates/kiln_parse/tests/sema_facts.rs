@@ -218,6 +218,53 @@ fn fold_operator_definition_set() {
     );
 }
 
+/// [temp.variadic]/11, [temp.dep.candidate]/1: a binary `->*` fold records its
+/// definition-context `operator->*` lookup set even when neither written
+/// operand has an overloadable type (`T*`, `X T::*`), because an intermediate
+/// built-in `->*` can produce a class or enumeration lvalue (WP-3842). A plain
+/// non-fold `p ->* m` on pointer / member-pointer operands and a `.*` fold
+/// record nothing.
+#[test]
+fn binary_arrow_star_fold_definition_set() {
+    let (ast, i) = parse(
+        "struct D { int v; };\n\
+         struct C { D d; int i; };\n\
+         namespace before {\n\
+         int operator->*(const D&, int C::*);\n\
+         template <class T, class... X> auto lf(T* p, X T::*... m) { return (p ->* ... ->* m); }\n\
+         template <class U, class X, class... Ts> auto rf(X U::* m, Ts*... ps) { return (ps ->* ... ->* m); }\n\
+         template <class T, class X> auto plain(T* p, X T::* m) { return p ->* m; }\n\
+         template <class T, class... X> auto dotstar(T& o, X... m) { return (o .* ... .* m); }\n\
+         }\n\
+         namespace after {\n\
+         template <class T, class... X> auto lf(T* p, X T::*... m) { return (p ->* ... ->* m); }\n\
+         int operator->*(D&, int C::*);\n\
+         }\n",
+    );
+    let fold_sets: Vec<Option<Vec<String>>> = exprs(&ast)
+        .filter(|&e| ast.exprs.get(e).kind() == ExprKind::CXXFoldExpr)
+        .map(|e| {
+            ast.dependent_oper_candidates(e)
+                .map(|cs| cs.iter().map(|c| name(&ast, &i, c.decl)).collect())
+        })
+        .collect();
+    assert_eq!(
+        fold_sets,
+        [
+            Some(vec!["operator->*".to_owned()]),
+            Some(vec!["operator->*".to_owned()]),
+            None,
+            Some(vec![]),
+        ],
+        "left binary `->*`, right binary `->*`, `.*` fold (none), late-declared `->*` fold (empty)"
+    );
+    let plain_binops: Vec<_> = exprs(&ast)
+        .filter(|&e| ast.exprs.get(e).kind() == ExprKind::BinaryOperator)
+        .filter(|&e| ast.dependent_oper_candidates(e).is_some())
+        .collect();
+    assert!(plain_binops.is_empty(), "plain `T* ->* X T::*` must not record oper_lookups");
+}
+
 /// [basic.scope.scope]/5 (P2169): a non-static data member `_` is
 /// name-independent unless it is a member of an anonymous union (or
 /// anonymous struct), also in an instantiation; a member of a named

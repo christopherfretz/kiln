@@ -733,24 +733,23 @@ impl Sema<'_, '_> {
 
     /// Re-enters the scope of class `r` to replay its saved complete-class
     /// contexts after the outermost class's `}` (spec/sema-class.md §2.7,
-    /// clang `ActOnStartDelayedMemberDeclarations`). Paired with
-    /// [`Sema::act_on_finish_delayed_class`]; nests for nested classes.
-    pub fn act_on_start_delayed_class(&mut self, r: DeclId) {
+    /// clang `ActOnStartDelayedMemberDeclarations`). Returns the previous
+    /// context for [`Sema::act_on_finish_delayed_class`]; nests for nested
+    /// classes.
+    pub fn act_on_start_delayed_class(&mut self, r: DeclId) -> DeclId {
+        let prev = self.ctx;
         self.scopes.push(Scope::new(ScopeKind::Record, Some(r)));
         self.ctx = r;
+        prev
     }
 
-    /// Leaves the scope entered by [`Sema::act_on_start_delayed_class`].
-    pub fn act_on_finish_delayed_class(&mut self, r: DeclId) {
+    /// Leaves the scope entered by [`Sema::act_on_start_delayed_class`],
+    /// restoring `prev_ctx`.
+    pub fn act_on_finish_delayed_class(&mut self, r: DeclId, prev_ctx: DeclId) {
         if self.scopes.last().is_some_and(|s| s.kind == ScopeKind::Record && s.entity == Some(r)) {
             self.scopes.pop();
         }
-        self.ctx = self
-            .ast
-            .decls
-            .lexical_ctx(r)
-            .or_else(|| self.ast.decls.get(r).ctx())
-            .unwrap_or(self.ast.tu);
+        self.ctx = prev_ctx;
     }
 
     /// The body of function `f` defined in a class is saved for replay

@@ -264,28 +264,31 @@ template void t(int);
 template void t(short);
 ";
 
-/// One row per written declaration (spec/ast.md §19.1, WP-2470): a
-/// declaration kiln reuses across redeclarations (an explicit
-/// specialization, an explicit instantiation) keeps every row in source
-/// order, and `decl_extent` answers from the last.
+/// One row per written declaration (spec/ast.md §19.1, WP-2470, WP-3874):
+/// each explicit specialization redeclaration has its own `DeclId` and its
+/// own row, while explicit instantiations sharing one `DeclId` keep every row
+/// in source order, and `decl_extent` answers from the last.
 #[test]
 fn every_redeclaration_keeps_its_row() {
     let (sm, _, tu) = parse_src(REDECLS, true);
     let ast = &tu.ast;
     let t = &ast.decl_extents;
     let rows = |d: DeclId| -> Vec<&str> { t.rows_of(d).map(|e| text(&sm, e.full)).collect() };
-    let q: Vec<DeclId> =
-        find_all(ast, "Q", "CXXRecord").into_iter().filter(|&d| t.rows_of(d).count() > 1).collect();
-    assert_eq!(q.len(), 1, "one specialization Q<int>");
+    let q: Vec<DeclId> = find_all(ast, "Q", "CXXRecord")
+        .into_iter()
+        .filter(|&d| ast.spec_info(d).is_some())
+        .collect();
+    assert_eq!(q.len(), 3, "three declarations of specialization Q<int>");
+    let q_rows: Vec<&str> = q.iter().flat_map(|&d| rows(d)).collect();
     assert_eq!(
-        rows(q[0]),
+        q_rows,
         [
             "template <> struct Q<int>;",
             "template <> struct Q<int>;",
             "template <> struct Q<int> { int m; };"
         ]
     );
-    assert_eq!(text(&sm, ast.decl_extent(q[0]).expect("Q<int>").body), "{ int m; }");
+    assert_eq!(text(&sm, ast.decl_extent(q[2]).expect("Q<int> def").body), "{ int m; }");
     let mut ts: Vec<Vec<&str>> = find_all(ast, "t", "Function")
         .into_iter()
         .map(rows)
@@ -534,4 +537,24 @@ namespace NS {}
     assert_eq!(t.namespace_openings(n).count(), 1);
     let (_, _, off) = parse_src(SRC, false);
     assert!(off.ast.decl_extents.namespace_head(find(&off.ast, "c", "Namespace")).is_none());
+}
+
+/// `-fkiln-dump-decl-extents` uses exact float template-argument spelling
+/// (WP-3883) so `S<1.0>::k` and `S<1.0f>::k` print distinctly.
+#[test]
+fn dump_distinguishes_float_nttp_specializations() {
+    const SRC: &str = "\
+template <auto V> struct S { static const int k; };
+template <> const int S<1.0>::k = 1;
+template <> const int S<1.0f>::k = 2;
+template <> struct S<1.0000000000000002> { static constexpr int k = 3; };
+";
+    let (sm, file, tu) = parse_src(SRC, true);
+    let dump = tu.ast.decl_extents.dump(&tu.ast, &sm, Some(file));
+    assert!(dump.contains("Var 'S<1e0>::k'"), "expected S<1e0>::k in dump:\n{dump}");
+    assert!(dump.contains("Var 'S<1e0f>::k'"), "expected S<1e0f>::k in dump:\n{dump}");
+    assert!(
+        dump.contains("Var 'S<1.0000000000000002e0>::k'"),
+        "expected S<1.0000000000000002e0>::k in dump:\n{dump}"
+    );
 }
