@@ -7,13 +7,14 @@
 //! uses it, expects it from another object file, has no symbol for it, or
 //! cannot tell (a closed list of reasons; the query fails closed).
 //!
-//! Code generation decides linkage and emission through the same steps
-//! ([`Emit`]): `kiln_codegen`'s `fn_def_linkage`, `discardable_fn`,
-//! `is_explicit_inst_declaration` and `vtable_linkage` are matches over
-//! [`Emit::definition`], [`Emit::elsewhere_reason`] and
-//! [`Emit::vtable`], so a tooling client and the code generator cannot
-//! disagree (a differential test over the corpus compares the answers
-//! with the emitted symbols).
+//! Code generation decides linkage through the same steps ([`Emit`]):
+//! `kiln_codegen`'s `fn_def_linkage`, `set_def_linkage`,
+//! `discardable_fn`, `is_explicit_inst_declaration` and `vtable_linkage`
+//! are matches over [`Emit::definition`], [`Emit::elsewhere_reason`] and
+//! [`Emit::vtable`], and it keeps an unused definition when
+//! [`Emit::retained`] holds. Whether a discardable definition is emitted
+//! depends on what the unit uses; a differential test over the corpus
+//! compares the answers with the emitted symbols and their linkage.
 
 use kiln_ast::Ast;
 use kiln_ast::attr::AttrKind;
@@ -61,6 +62,15 @@ pub enum Always {
     /// A `weak_odr` definition (an explicit instantiation definition,
     /// [temp.explicit]/10).
     WeakOdr,
+    /// A `weak` definition (GNU `weak`, not inline): another object
+    /// file's strong definition overrides it at link time.
+    Weak,
+    /// A definition GNU `used`, `constructor` or `destructor` keeps
+    /// although the unit may not use it (clang `DeclMustBeEmitted`); its
+    /// linkage is [`Emit::definition`]'s. `retain` alone does not keep
+    /// an unused definition (clang 19 drops `[[gnu::retain]] static int
+    /// f()`).
+    Retained,
 }
 
 /// Why a definition is emitted on use.
@@ -79,6 +89,11 @@ pub enum OnUse {
     ImplicitInstantiation,
     /// Internal linkage (or a type without linkage): local to the object.
     Internal,
+    /// The vtable of a class attached to the named module, defined in
+    /// a module implementation unit (`module M;`): `external`, emitted
+    /// where this unit uses it (as clang 19 and 22; an interface or
+    /// partition unit defines it always, spec/modules.md §7).
+    ModuleImplementation,
 }
 
 /// Why the definition is expected in another object file.
@@ -241,6 +256,9 @@ impl<'a> Emit<'a> {
             return Emission::Unknown(Unknown::Module);
         }
         let def = self.fn_body(first);
+        if def.is_some_and(|d| self.retained_here(first, d)) {
+            return Emission::Always(Always::Retained);
+        }
         // Internal, and defined here (or emitted with no body of its own);
         // one used but never defined is left undefined (rule 8).
         if self.fn_internal(first)
@@ -259,12 +277,7 @@ impl<'a> Emit<'a> {
         {
             return Emission::Elsewhere(Elsewhere::ImportedModuleUnit);
         }
-        let defaulted = ast.decls.function(first).map(|x| x.spec.defaulted());
-        if matches!(defaulted, Some(Defaulted::Explicit | Defaulted::Implicit))
-            || ast.redecls_of(first).any(|r| {
-                ast.decls.function(r).is_some_and(|x| x.spec.defaulted() == Defaulted::Implicit)
-            })
-        {
+        if self.not_user_provided(first) {
             return Emission::OnUse(OnUse::NotUserProvided);
         }
         if let Some(why) = self.elsewhere_reason(first) {
@@ -327,26 +340,76 @@ impl<'a> Emit<'a> {
     // ---- functions -----------------------------------------------------
 
     /// The answer for definition `d` of a function that is not under an
-    /// explicit instantiation declaration (clang `getFunctionLinkage`
-    /// without `available_externally`): `OnUse(Internal)` (internal),
-    /// `Always(WeakOdr)` (explicit instantiation definition),
-    /// `OnUse(ImplicitInstantiation | Inline)` (`linkonce_odr`) or
-    /// `Always(Strong)` (external). Code generation's
-    /// `fn_def_linkage` and `discardable_fn` are matches over it.
+    /// explicit instantiation declaration (clang `GetGVALinkageForFunction`
+    /// and `getLLVMLinkageForDeclarator` without `available_externally`):
+    /// `OnUse(Internal)` (internal), `OnUse(NotUserProvided)`
+    /// (`linkonce_odr`, even under an explicit instantiation definition,
+    /// which does not instantiate it), `OnUse(ImplicitInstantiation |
+    /// Inline)` (`linkonce_odr`, `weak` with GNU `weak`), `Always(Weak)`,
+    /// `Always(WeakOdr)` (explicit instantiation definition) or
+    /// `Always(Strong)` (external). Code generation's `fn_def_linkage`,
+    /// `set_def_linkage` and `discardable_fn` are matches over it.
     pub fn definition(&self, d: DeclId) -> Emission {
+        let first = self.ast.first(d);
+        let eidef = self.is_explicit_inst_definition(first);
         if self.fn_internal(d) {
             Emission::OnUse(OnUse::Internal)
-        } else if self.is_explicit_inst_definition(self.ast.first(d)) {
-            Emission::Always(Always::WeakOdr)
-        } else if self.fn_is_inline(d) {
+        } else if self.not_user_provided(first) {
+            Emission::OnUse(OnUse::NotUserProvided)
+        } else if !eidef && self.fn_is_inline(d) {
             Emission::OnUse(if self.is_implicit_instantiation(d) {
                 OnUse::ImplicitInstantiation
             } else {
                 OnUse::Inline
             })
+        } else if self.ast.is_weak_decl(d) {
+            Emission::Always(Always::Weak)
+        } else if eidef {
+            Emission::Always(Always::WeakOdr)
         } else {
             Emission::Always(Always::Strong)
         }
+    }
+
+    /// Whether function `first` is not user-provided: explicitly
+    /// defaulted on its first declaration, or implicitly declared
+    /// ([dcl.fct.def.default]/5). It is defined where odr-used, inline,
+    /// and an explicit instantiation neither declares nor defines it
+    /// ([temp.explicit]/12, /14; clang gives it `linkonce_odr`).
+    pub fn not_user_provided(&self, first: DeclId) -> bool {
+        let ast = self.ast;
+        matches!(
+            ast.decls.function(first).map(|x| x.spec.defaulted()),
+            Some(Defaulted::Explicit | Defaulted::Implicit)
+        ) || ast.redecls_of(first).any(|r| {
+            ast.decls.function(r).is_some_and(|x| x.spec.defaulted() == Defaulted::Implicit)
+        })
+    }
+
+    /// Whether function `first`, defined here by `def`, is kept although
+    /// unused ([`Self::retained`]): its definition is not an imported
+    /// unit's and not suppressed ([`Self::elsewhere_reason`]).
+    fn retained_here(&self, first: DeclId, def: DeclId) -> bool {
+        !self.owned_by_imported_unit(def)
+            && self.retained(first)
+            && self.explicit_def_imported(first) != Some(true)
+            && self.elsewhere_reason(first).is_none()
+    }
+
+    /// Whether function `d` is kept although unused: GNU `used`, or
+    /// `constructor` / `destructor` with a priority that is not dependent
+    /// (clang `DeclMustBeEmitted`).
+    pub fn retained(&self, d: DeclId) -> bool {
+        use kiln_ast::attr::AttrNode;
+        let ast = self.ast;
+        self.has_fn_attr(d, AttrKind::USED)
+            || ast.redecls_of(d).any(|r| {
+                ast.lists.iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r)).any(|a| {
+                    let a = ast.attrs.get(a);
+                    matches!(a.kind, AttrKind::CONSTRUCTOR | AttrKind::DESTRUCTOR)
+                        && a.flags & AttrNode::PRIORITY_DEPENDENT == 0
+                })
+            })
     }
 
     /// Whether definition `d` is discardable (emitted only where used):
@@ -679,10 +742,12 @@ impl<'a> Emit<'a> {
         // named module are emitted, strongly, only by the unit that
         // defines it (spec/modules.md §7).
         if let Some(def) = self.module_attached_class(first) {
-            return if self.ast.modules.owner(def).unit == 0 {
+            return if self.ast.modules.owner(def).unit != 0 {
+                Emission::Elsewhere(Elsewhere::ImportedModuleUnit)
+            } else if self.unit_defines_module_vtables() {
                 Emission::Always(Always::Strong)
             } else {
-                Emission::Elsewhere(Elsewhere::ImportedModuleUnit)
+                Emission::OnUse(OnUse::ModuleImplementation)
             };
         }
         match self.key_function(rd) {
@@ -785,6 +850,23 @@ impl<'a> Emit<'a> {
             c = ast.decls.get(d).ctx();
         }
         None
+    }
+
+    /// Whether this unit is an interface or partition unit, which
+    /// defines the vtables of the dynamic classes attached to its module
+    /// whether or not it uses them (clang marks them used at the class's
+    /// completion); a module implementation unit defines them where used.
+    pub fn unit_defines_module_vtables(&self) -> bool {
+        use kiln_ast::modules::UnitKind;
+        self.ast.modules.active
+            && self.ast.modules.units.first().is_some_and(|u| {
+                matches!(
+                    u.kind,
+                    UnitKind::Interface
+                        | UnitKind::PartitionInterface
+                        | UnitKind::PartitionImplementation
+                )
+            })
     }
 
     /// The definition of `rd` when it is a non-template class attached

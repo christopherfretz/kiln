@@ -843,8 +843,12 @@ impl Sema<'_, '_> {
                 // instantiated ([temp.inst]/5). Its argument may come from
                 // a default template argument formed in a template head,
                 // where nothing is odr-used (`template<auto C =
-                // &X<T>::f>`, WP-1724).
-                if self.kind_of(member).is_function() {
+                // &X<T>::f>`, WP-1724). A pure virtual function is not
+                // named by an expression that forms a pointer to member
+                // ([basic.def.odr]/4): only referenced.
+                if self.is_pure_virtual(member) {
+                    self.ast.decls.set_flags(member, DeclFlags::REFERENCED);
+                } else if self.kind_of(member).is_function() {
                     self.mark_function_referenced(member, loc);
                 }
                 let mp = self.ast.types.member_pointer(declared, class_ty);

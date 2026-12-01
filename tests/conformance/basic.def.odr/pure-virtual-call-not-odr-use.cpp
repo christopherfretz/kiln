@@ -1,4 +1,4 @@
-// [basic.def.odr]/10, [temp.inst]/5: a pure virtual function named by an
+// [basic.def.odr]/4, [temp.inst]/5: a pure virtual function named by an
 // unqualified member access is called virtually, which does not odr-use it,
 // so the definition of `B<int>::f` is not instantiated (its body would not
 // compile); only a qualified-id (`B<int>::f()`) odr-uses it. kiln

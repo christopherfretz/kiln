@@ -11,7 +11,6 @@ use kiln_abi::call::ArgKind;
 use kiln_abi::mangle::{self, Structor};
 use kiln_ast::class::{SubobjectId, Thunk, VTableComponent, VTableLayout};
 use kiln_ast::decl::{Access, ConstexprKind, DeclFlags, DeclKind, DefinitionBits, TagKind};
-use kiln_ast::modules::UnitKind;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{BuiltinType, TypeView};
 use kiln_ast::{DeclId, ExprId, QualType};
@@ -163,9 +162,11 @@ impl Cg<'_> {
         use kiln_abi::emission::{Always, Emission, OnUse};
         match self.em().vtable(rd) {
             Emission::OnUse(OnUse::Internal) => VtLinkage::Internal,
+            Emission::OnUse(OnUse::ModuleImplementation) => VtLinkage::Strong,
             Emission::OnUse(_) => VtLinkage::LinkOnce,
             Emission::Always(Always::WeakOdr) => VtLinkage::Weak,
-            Emission::Always(Always::Strong) => VtLinkage::Strong,
+            // `Emit::vtable` answers neither `Weak` nor `Retained`.
+            Emission::Always(Always::Strong | Always::Weak | Always::Retained) => VtLinkage::Strong,
             Emission::Elsewhere(_) | Emission::NoSymbol(_) | Emission::Unknown(_) => {
                 VtLinkage::External
             }
@@ -480,15 +481,7 @@ impl Cg<'_> {
     fn module_dynamic_classes(&self, mut locals: &[DeclId]) -> Vec<DeclId> {
         let ast = self.ast;
         let mut out = Vec::new();
-        let interface = ast.modules.units.first().is_some_and(|u| {
-            matches!(
-                u.kind,
-                UnitKind::Interface
-                    | UnitKind::PartitionInterface
-                    | UnitKind::PartitionImplementation
-            )
-        });
-        if !ast.modules.active || !interface {
+        if !self.em().unit_defines_module_vtables() {
             return out;
         }
         // A class definition: its own vtable, then its members.

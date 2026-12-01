@@ -1233,11 +1233,10 @@ impl<'a> Cg<'a> {
         if self.is_explicit_inst_declaration(first) || self.held.contains(&first) {
             return Ok(());
         }
-        // clang `DeclMustBeEmitted`: a `used` function is emitted.
-        if !self.discardable_fn(d)
-            || self.is_ctor_dtor_fn(d)
-            || self.has_fn_attr(d, kiln_ast::attr::AttrKind::USED)
-        {
+        // clang `DeclMustBeEmitted`: a `used`, `constructor` or
+        // `destructor` function is emitted (`Emit::retained`, the
+        // emission query's `Always(Retained)`).
+        if !self.discardable_fn(d) || self.em().retained(d) {
             // A definition owned by an imported named-module unit (its
             // purview or its global module fragment) belongs to that
             // unit's object file (spec/modules.md §7). An inline one that
@@ -3640,21 +3639,15 @@ impl<'a> Cg<'a> {
 
     /// Sets linkage and definition attributes of `f` defined by `d`.
     pub fn set_def_linkage(&mut self, f: FuncId, d: DeclId) {
-        let internal = self.fn_internal(d);
-        // clang `GetGVALinkageForFunction`: an explicit instantiation
-        // definition is `GVA_StrongODR` (`weak_odr`), inline or not.
-        let weak = !internal && self.is_explicit_inst_definition(d);
-        let inline = self.fn_is_inline(d);
-        // clang `getLLVMLinkageForDeclarator`: a `weak` definition is
-        // `weak` (ahead of the inline and `available_externally` rules;
-        // an inline one keeps its comdat).
-        let weak_attr = !internal && self.ast.is_weak_decl(d);
+        // clang `getFunctionLinkage`: a match over `Emit::definition`.
+        let linkage = self.fn_def_linkage(d);
+        let internal = linkage == Linkage::Internal;
         let mut name = self.m.func(f).name().to_owned();
         // clang `getCodegenToUse` → `COMDAT`: a weak (`weak_odr` or
         // `weak`) structor of a class without virtual bases puts its
         // base-object and deleting variants in the `C5`/`D5` comdat (the
         // complete-object variant is an alias).
-        let structor_comdat = (weak || weak_attr)
+        let structor_comdat = matches!(linkage, Linkage::WeakOdr | Linkage::Weak)
             && matches!(
                 self.ast.decls.get(d).kind(),
                 DeclKind::CXXConstructor | DeclKind::CXXDestructor
@@ -3663,12 +3656,18 @@ impl<'a> Cg<'a> {
         if structor_comdat {
             name = mangle::mangle_structor_comdat(self.ast, &mut self.anon, self.ast.first(d));
         }
-        let comdat = if !internal && (inline || weak || structor_comdat) {
+        // An inline definition keeps its comdat when `weak`.
+        let comdat = if !internal
+            && (self.fn_is_inline(d)
+                || structor_comdat
+                || self.is_explicit_inst_definition(d)
+                || matches!(linkage, Linkage::WeakOdr | Linkage::LinkOnceOdr))
+        {
             Some(self.m.comdat(&name, ComdatKind::Any))
         } else {
             None
         };
-        let available_externally = !internal && self.is_available_externally_fn(self.ast.first(d));
+        let available_externally = linkage == Linkage::AvailableExternally;
         let vis = if internal {
             Visibility::Default
         } else {
@@ -3676,29 +3675,12 @@ impl<'a> Cg<'a> {
         };
         let func = self.m.func_mut(f);
         func.visibility = vis;
-        if internal {
-            func.linkage = Linkage::Internal;
-            func.dso_local = false;
-        } else if weak_attr {
-            func.linkage = Linkage::Weak;
-            func.dso_local = true;
+        func.linkage = linkage;
+        // No comdat and not `dso_local` for an `available_externally` one
+        // (clang `setDSOLocal` skips it), nor for an internal one.
+        func.dso_local = !internal && !available_externally;
+        if matches!(linkage, Linkage::Weak | Linkage::WeakOdr | Linkage::LinkOnceOdr) {
             func.comdat = comdat;
-        } else if available_externally {
-            // No comdat and not `dso_local` (clang `setDSOLocal` skips
-            // `available_externally`).
-            func.linkage = Linkage::AvailableExternally;
-            func.dso_local = false;
-        } else if weak {
-            func.linkage = Linkage::WeakOdr;
-            func.dso_local = true;
-            func.comdat = comdat;
-        } else if inline {
-            func.linkage = Linkage::LinkOnceOdr;
-            func.dso_local = true;
-            func.comdat = comdat;
-        } else {
-            func.linkage = Linkage::External;
-            func.dso_local = true;
         }
     }
 

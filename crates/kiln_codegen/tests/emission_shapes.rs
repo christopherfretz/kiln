@@ -33,7 +33,11 @@ fn nm(m: &Module, name: &str) -> char {
         if f.is_declaration() || f.linkage == Linkage::AvailableExternally {
             return if named >= 2 { 'U' } else { '-' };
         }
-        return if f.linkage == Linkage::External { 'T' } else { 'W' };
+        return match f.linkage {
+            Linkage::External => 'T',
+            Linkage::Internal | Linkage::Private => 't',
+            _ => 'W',
+        };
     }
     if let Some(g) = m.get_global(name) {
         let g = m.global(g);
@@ -355,4 +359,71 @@ fn unused_instantiation_members_and_no_symbol() {
     }
     assert_eq!(members, 2);
     assert_ne!(Emission::Unknown(Unknown::Invalid), Emission::Unknown(Unknown::Module));
+}
+
+/// The linkage of function `name` in the module.
+fn linkage(m: &Module, name: &str) -> Linkage {
+    m.func(m.get_function(name).unwrap_or_else(|| panic!("no function {name}"))).linkage
+}
+
+/// GNU `used`, `constructor` and `destructor` keep a definition the unit
+/// does not use (`Always(Retained)`, with its definition's linkage);
+/// `retain` alone does not. GNU `weak` gives `weak` (`Always(Weak)`, or
+/// `OnUse` with `weak` linkage when inline). A member defaulted on its
+/// first declaration is not instantiated by an explicit instantiation
+/// definition: `linkonce_odr` where used, as an out-of-line `= default`
+/// is not. Symbols as clang 19 (`nm`, and its IR's linkage).
+#[test]
+fn retained_weak_and_defaulted_under_explicit_instantiation() {
+    const RETAINED: Emission = Emission::Always(Always::Retained);
+    let u = lower(
+        "template <class T> struct U { [[gnu::used]] int f() { return 1; } int g() { return 2; } };
+         U<int> u;
+         [[gnu::used]] inline int ui() { return 3; }
+         [[gnu::used]] static int st() { return 4; }
+         __attribute__((constructor)) static void c() {}
+         __attribute__((destructor)) inline void dd() {}
+         [[gnu::retain]] static int rt() { return 5; }
+         [[gnu::retain, gnu::used]] static int rtu() { return 5; }
+         __attribute__((weak)) inline int wi() { return 6; }
+         __attribute__((weak)) inline int wu() { return 6; }
+         int usewu() { return wu(); }
+         __attribute__((weak)) int ws() { return 7; }
+         template <class T> struct E { E() = default; E(const E &) = default;
+                                       virtual ~E() = default; void m() {} };
+         template struct E<int>;
+         void use() { E<int> e; E<int> e2(e); }
+         template <class T> struct G { G(); ~G(); };
+         template <class T> G<T>::G() = default;
+         template <class T> G<T>::~G() = default;
+         template struct G<int>;",
+        None,
+    );
+    let m = &u.module;
+    for (sym, letter, l) in [
+        ("_ZN1UIiE1fEv", 'W', Linkage::LinkOnceOdr),
+        ("_Z2uiv", 'W', Linkage::LinkOnceOdr),
+        ("_ZL2stv", 't', Linkage::Internal),
+        ("_ZL1cv", 't', Linkage::Internal),
+        ("_Z2ddv", 'W', Linkage::LinkOnceOdr),
+        ("_ZL3rtuv", 't', Linkage::Internal),
+    ] {
+        check(&u, sym, RETAINED, letter);
+        assert_eq!(linkage(m, sym), l, "{sym}");
+    }
+    check(&u, "_ZN1UIiE1gEv", Emission::OnUse(OnUse::ImplicitInstantiation), '-');
+    check(&u, "_ZL2rtv", Emission::OnUse(OnUse::Internal), '-');
+    check(&u, "_Z2wiv", Emission::OnUse(OnUse::Inline), '-');
+    check(&u, "_Z2wuv", Emission::OnUse(OnUse::Inline), 'W');
+    assert_eq!(linkage(m, "_Z2wuv"), Linkage::Weak);
+    check(&u, "_Z2wsv", Emission::Always(Always::Weak), 'W');
+    assert_eq!(linkage(m, "_Z2wsv"), Linkage::Weak);
+    for sym in ["_ZN1EIiEC2Ev", "_ZN1EIiEC2ERKS0_", "_ZN1EIiED2Ev", "_ZN1EIiED0Ev"] {
+        check(&u, sym, NOT_USER_PROVIDED, 'W');
+        assert_eq!(linkage(m, sym), Linkage::LinkOnceOdr, "{sym}");
+    }
+    for sym in ["_ZN1EIiE1mEv", "_ZN1GIiEC2Ev", "_ZN1GIiED2Ev"] {
+        check(&u, sym, Emission::Always(Always::WeakOdr), 'W');
+        assert_eq!(linkage(m, sym), Linkage::WeakOdr, "{sym}");
+    }
 }
