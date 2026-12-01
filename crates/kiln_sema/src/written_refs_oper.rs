@@ -1637,7 +1637,7 @@ impl Sema<'_, '_> {
                 .iter()
                 .map(|&(d, raw)| {
                     let decl = self.ast.first(d);
-                    let found = if raw != d { raw } else { decl };
+                    let found = if raw == d { decl } else { raw };
                     FoundDecl { decl, found }
                 })
                 .collect();

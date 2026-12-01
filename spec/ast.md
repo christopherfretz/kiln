@@ -6474,7 +6474,10 @@ The surrogate and dependent records need no lookup.
 **Not recorded (gap).** [over.match.oper]/4 (P2468): an `operator==`
 is a rewrite target only if a search for `operator!=` in its scope
 finds no corresponding function; that per-candidate search is not
-listed. Member lookup records whether it ran, not what it found.
+listed. Member lookup records whether it ran, not what it found. Named
+unqualified calls `f(x)` do not get a per-name argument-dependent found
+set or an "ADL applies" bit on their entries yet (follow-up); their
+entries keep §18.7.4's associated set and `how`.
 
 **Dump.** After the provenance fields (`how=`, `udir=`, `adl-*`) and
 before `def=`, per searched name:

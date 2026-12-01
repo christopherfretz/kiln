@@ -1079,6 +1079,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
 /// translation unit or parameters, entries and sets the section's, a
 /// qualifier precedes its entry, roles and lookups are known, pattern
 /// nodes name body expressions and types.
+#[allow(clippy::too_many_lines, reason = "one check per list of the section, in format order")]
 pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
     let Refs::Table(t) = &img.refs else { return Ok(()) };
     let nparams = super::body::param_count(img) as u32;
@@ -2152,13 +2153,13 @@ mod tests {
 
     #[test]
     fn operator_search_round_trip_and_validation() {
+        type Corrupt = (&'static str, fn(&mut RefsRec));
         let img = with_search();
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
-        type Corrupt = (&'static str, fn(&mut RefsRec));
         let corrupt: [Corrupt; 9] = [
             ("unknown operator", |t| t.search_pool[0][0] = 0xfd00),
             ("bits of a name `+` lacks", |t| {
-                t.search_pool[1][0] = OverloadedOperator::Plus as u32 | (0x11 << 8)
+                t.search_pool[1][0] = OverloadedOperator::Plus as u32 | (0x11 << 8);
             }),
             ("mask past a byte", |t| t.search_pool[1][0] |= 0x100 << 8),
             ("found set past the sets", |t| t.search_pool[0][2] = 1),
