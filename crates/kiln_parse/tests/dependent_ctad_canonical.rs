@@ -352,3 +352,56 @@ template <K V> void fk() { auto r2 = V; }
         }
     });
 }
+
+/// The placeholder's type as the pattern's expression `e` has it: the
+/// expression's own type, or a new-expression's allocated pointee.
+fn placeholder_of(ast: &Ast, e: kiln_ast::ExprId) -> kiln_ast::QualType {
+    let ty = ast.exprs.get(e).ty();
+    if ast.exprs.get(e).kind() == ExprKind::CXXNewExpr {
+        return ast.types.pointee(ty).expect("a new-expression's pointer type");
+    }
+    ty
+}
+
+/// WP-3880 ([temp.dep.expr]/3): in a pattern, a placeholder for a
+/// deduced class type deduced from a type-dependent initializer is the
+/// dependent placeholder (`deduced: Some(DEPENDENT)`), never an undeduced
+/// one (`deduced: None`), and its expression is type-dependent:
+/// `new H2(t)`, `new H2{t}`.
+#[test]
+fn dependent_ctad_expression_types_in_pattern() {
+    let src = r"
+template <class T> struct H2 { H2(T) {} };
+template <class T> void pat(T t) {
+  auto *a = new H2(t);
+  auto b = new H2{t};
+}
+";
+    parse(src, |ast| {
+        let pat = ast
+            .template_info(find_decl(ast, DeclKind::FunctionTemplate, "pat"))
+            .unwrap()
+            .pattern
+            .unwrap();
+        for name in ["a", "b"] {
+            let v = find_var_in_fn(ast, pat, name);
+            let init = ast.decls.var(v).unwrap().init.expect("initializer");
+            assert!(
+                ast.exprs.get(init).is_type_dependent(),
+                "`{name}`'s initializer is not type-dependent"
+            );
+            let p = placeholder_of(ast, init);
+            match ast.types.view(p.ty()) {
+                TypeView::DeducedTemplateSpecialization { deduced, .. } => {
+                    assert_eq!(deduced, Some(kiln_ast::QualType::DEPENDENT), "`{name}`");
+                }
+                other => panic!("`{name}`: expected a DTST, got {other:?}"),
+            }
+            assert!(ast.types.is_dependent(p), "`{name}`'s placeholder is not dependent");
+            assert!(
+                ast.types.is_dependent(ast.decls.get(v).ty().unwrap()),
+                "`{name}`'s declared type was deduced in the pattern"
+            );
+        }
+    });
+}
