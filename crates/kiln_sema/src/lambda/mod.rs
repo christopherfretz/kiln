@@ -1007,11 +1007,9 @@ impl Sema<'_, '_> {
     fn spec_formed_out_of_line(&self, f: DeclId) -> bool {
         let first = self.ast.first(f);
         let Some((_, info)) = self.ast.spec_info(first) else { return false };
-        self.ast
-            .redecls_of(info.template)
-            .filter(|&r| r < first)
-            .max()
-            .is_some_and(|r| self.ast.decls.lexical_ctx(r).is_some_and(|l| self.kind_of(l) != DeclKind::CXXRecord))
+        self.ast.redecls_of(info.template).filter(|&r| r < first).max().is_some_and(|r| {
+            self.ast.decls.lexical_ctx(r).is_some_and(|l| self.kind_of(l) != DeclKind::CXXRecord)
+        })
     }
 
     /// Whether the innermost lambda (the one being numbered) is written in
