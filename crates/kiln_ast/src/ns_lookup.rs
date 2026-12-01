@@ -501,6 +501,10 @@ pub fn resolve_ns_path(
             let n = match f.decl {
                 NsRef::New(i) => NsRef::New(i),
                 NsRef::Real(d) => match ast.decls.get(d).kind() {
+                    DeclKind::NamespaceAlias if v.alias_unsafe(d) => {
+                        v.refuse(NsViewError::Unanswerable(d));
+                        return v.finish(None);
+                    }
                     DeclKind::Namespace | DeclKind::NamespaceAlias => NsRef::Real(v.ns_primary(d)),
                     _ => return v.finish(None),
                 },
@@ -769,6 +773,9 @@ impl<'a, 'c> View<'a, 'c> {
             NsRef::Real(d) => {
                 self.check_decl(d)?;
                 match self.ast.decls.get(d).kind() {
+                    DeclKind::NamespaceAlias if self.alias_unsafe(d) => {
+                        Err(NsViewError::Unanswerable(d))
+                    }
                     DeclKind::Namespace | DeclKind::NamespaceAlias | DeclKind::TranslationUnit => {
                         Ok(NsRef::Real(self.ns_primary(d)))
                     }
@@ -778,6 +785,34 @@ impl<'a, 'c> View<'a, 'c> {
             NsRef::New(i) if (i as usize) < self.cf.new_ns.len() => Ok(r),
             NsRef::New(i) => Err(NsViewError::NoSuchNewNs(i)),
         }
+    }
+
+    /// True when the view may change what namespace alias `a` names (its
+    /// unit target is then not followed): the view may change its written
+    /// target ([`View::path_unsafe`]), or adds the alias to a namespace
+    /// from where the target as written does not name the same namespace
+    /// ([`View::written_same_from`]; a new namespace, or one inside a
+    /// re-homed one, is not known to).
+    fn alias_unsafe(&self, a: DeclId) -> bool {
+        if self.cf.is_empty() {
+            return false;
+        }
+        let w = self.alias_written(a);
+        if self.path_unsafe(&w, a, 0) {
+            return true;
+        }
+        let ast = self.ast;
+        self.cf.add.iter().any(|&(t, x)| {
+            x == a
+                && match (self.norm(t), &w) {
+                    (NsRef::Real(td), Written::Known { global, comps, .. }) => {
+                        let first_t = ast.first(td);
+                        !self.rehomed_around(first_t).is_empty()
+                            || !self.written_same_from(comps, *global, first_t)
+                    }
+                    _ => true,
+                }
+        })
     }
 
     /// The namespace (primary) declaration `d` is a member of, a shadow

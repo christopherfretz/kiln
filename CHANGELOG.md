@@ -114,8 +114,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   unscoped enumeration's enumerators and an anonymous union's members
   move with it); a partial move, and a move into a namespace whose
   declaration of the name it may conflict with or redeclare, are
-  refused. An added using-directive's or using-declaration's written name
-  is looked up again from its new place. Under a
+  refused. An added using-directive's, using-declaration's or namespace
+  alias's written name is looked up again from its new place, and an
+  alias whose target the view may change is not followed. Under a
   view the answer is exact or refused: a set kiln cannot recompute is
   flagged, a lookup through a using-directive whose written name the view may
   change is refused, a using-declaration left naming nothing is reported as

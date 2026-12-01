@@ -1568,3 +1568,104 @@ fn counterfactual_template_moved_with_specialization() {
     assert_eq!(u.qe("B", "f", &cf), NsViewError::Unanswerable(spec));
     assert_eq!(u.qc("A", "f", &cf), "f@1 own");
 }
+
+/// A `remove` in a third namespace (neither end of a move) is seen by
+/// every lookup that reaches it: through a using-directive, through a
+/// using-declaration (recomputed, or ill-formed once it names nothing),
+/// and through a written name (an alias a qualifier goes through).
+#[test]
+fn counterfactual_remove_in_third_namespace() {
+    let u = parse(
+        "namespace S { void f(); void f(int); int h; }
+         namespace Z { using S::f; }
+         namespace A { void g(); }
+         namespace B {}
+         namespace Q { using namespace Z; using namespace S; }
+         namespace N { namespace Y = S; }
+         namespace C { using N::Y::h; }",
+    );
+    let (na, nb, ns) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")), NsRef::Real(u.ns("S")));
+    let g = u.decl("A", "g");
+    let (f0, f1) = {
+        let v: Vec<DeclId> = u.ast.lookup_local(u.ns("S"), u.id("f")).iter().collect();
+        (v[0], v[1])
+    };
+    let h = u.decl("S", "h");
+    assert_eq!(u.qi("Q", "f"), "f@1 dir[Z]@5/using@2:Z; f@1 dir[Z]@5/using@2:Z");
+    let cf =
+        NsCounterfactual { add: &[(nb, g)], remove: &[(na, g), (ns, f1)], ..Default::default() };
+    assert_eq!(u.qc("Q", "f", &cf), "f@1 dir[Z]@5/using@2:Z+");
+    let cf = NsCounterfactual {
+        add: &[(nb, g)],
+        remove: &[(na, g), (ns, f0), (ns, f1)],
+        ..Default::default()
+    };
+    assert!(matches!(u.qe("Q", "f", &cf), NsViewError::UsingNamesNothing(_)));
+    let cf =
+        NsCounterfactual { add: &[(nb, g)], remove: &[(na, g), (ns, h)], ..Default::default() };
+    assert_eq!(u.qc("Q", "h", &cf), "");
+    let y = u.decl("N", "Y");
+    let cf = NsCounterfactual {
+        add: &[(nb, g)],
+        remove: &[(na, g), (NsRef::Real(u.ns("N")), y)],
+        ..Default::default()
+    };
+    assert_eq!(u.qc("C", "h", &cf), "h@1 using@7:C?");
+}
+
+/// A namespace or alias the view adds under a component's name changes
+/// what a written path names: a using-declaration's qualifier, a
+/// using-directive's name, and a namespace alias's target (followed by
+/// `resolve_ns_path`, or named as the namespace to look in) are refused,
+/// and so is an alias added where its target names another namespace.
+#[test]
+fn counterfactual_added_name_on_written_path() {
+    let u = parse(
+        "namespace X { namespace Y { void f(); void g(); } }
+         namespace P { namespace app { using X::Y::f; using namespace X::Y; } }
+         namespace N { namespace B = X::Y; }
+         namespace H { namespace X = ::N; }",
+    );
+    let (p, n) = (NsRef::Real(u.ns("P")), NsRef::Real(u.ns("N")));
+    let dir = u.member("P::app", DeclKind::UsingDirective);
+    let made = [NewNs { parent: p, name: u.sym("X"), inline: false }];
+    let cf = NsCounterfactual { new_ns: &made, ..Default::default() };
+    assert_eq!(u.qc("P::app", "f", &cf), "f@1 using@2:app?");
+    assert_eq!(u.qe("P::app", "g", &cf), NsViewError::Unanswerable(dir));
+    // An alias named `X` added to `P`.
+    let hx = u.decl("H", "X");
+    let cf = NsCounterfactual { add: &[(p, hx)], ..Default::default() };
+    assert_eq!(u.qc("P::app", "f", &cf), "f@1 using@2:app?");
+    assert_eq!(u.qe("P::app", "g", &cf), NsViewError::Unanswerable(dir));
+    // `B`'s target `X::Y`, written in `N`, with a new `N::X`.
+    let b = u.decl("N", "B");
+    let made = [NewNs { parent: n, name: u.sym("X"), inline: false }];
+    let cf = NsCounterfactual { new_ns: &made, ..Default::default() };
+    let path = [u.sym("N"), u.sym("B")];
+    assert_eq!(
+        resolve_ns_path(&u.ast, &cf, NsRef::Real(u.ast.tu), &path),
+        Err(NsViewError::Unanswerable(b))
+    );
+    assert_eq!(
+        lookup_in_namespace(&u.ast, NsRef::Real(b), u.id("f"), &cf).map(|r| u.render(&r, &cf)),
+        Err(NsViewError::Unanswerable(b))
+    );
+    // Unrelated: answered.
+    let made = [NewNs { parent: n, name: u.sym("other"), inline: false }];
+    let cf = NsCounterfactual { new_ns: &made, ..Default::default() };
+    assert_eq!(u.resolve("N::B", &cf), "Y");
+    // `B` moved into `P`, which declares an `X` of its own.
+    let u = parse(
+        "namespace X { namespace Y {} }
+         namespace N { namespace B = X::Y; }
+         namespace P { namespace X {} namespace app {} }",
+    );
+    let b = u.decl("N", "B");
+    let (n, app) = (NsRef::Real(u.ns("N")), NsRef::Real(u.ns("P::app")));
+    let cf = NsCounterfactual { add: &[(app, b)], remove: &[(n, b)], ..Default::default() };
+    let path = [u.sym("P"), u.sym("app"), u.sym("B")];
+    assert_eq!(
+        resolve_ns_path(&u.ast, &cf, NsRef::Real(u.ast.tu), &path),
+        Err(NsViewError::Unanswerable(b))
+    );
+}

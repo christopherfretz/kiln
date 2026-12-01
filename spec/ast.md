@@ -1086,7 +1086,14 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     added using-declarations above), and must name what it named in the
     unit; otherwise, or when the name is not known or the namespace is a
     new one, the directive is `Unanswerable(directive)` (an implicit
-    directive writes no name and is kept). The written name of a
+    directive writes no name and is kept). A namespace alias's target is
+    a written name too: `resolve_ns_path` following an alias, and an
+    alias given as a namespace position (the query, a parent, an `add`
+    or `remove` namespace), are `Unanswerable(alias)` when the view may
+    change its written target (the test below), or adds the alias where
+    the target as written does not name the same namespace (the
+    positional test above). A `remove` in any namespace, not only at
+    either end of a move, is seen by every lookup that reaches it. The written name of a
     using-declaration is its nested-name-specifier (always known); a
     using-directive's comes from the written-reference table (§18), found
     through the declaration-extent table (§19) entry of the directive's
@@ -1203,7 +1210,14 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   destination: refused); an unscoped enumeration and an anonymous union
   moved without their members (refused at both ends), with them
   (answered), an enumerator alone and one into a namespace with a
-  function of its name (refused); a `using enum` flagged
+  function of its name (refused); a removal in a third namespace seen
+  through a directive, a using-declaration (recomputed; emptied: an
+  error) and an alias on a qualifier (refused); a namespace or alias
+  added under a component's name (a using-declaration's qualifier and a
+  using-directive's name refused; an alias's target followed by
+  `resolve_ns_path` or given as the namespace refused, an unrelated new
+  namespace answered; an alias moved where the target names another
+  namespace refused); a `using enum` flagged
   and the flag propagated through another using-declaration; an emptied
   using-declaration (directly and through another) an error; the
   point-of-declaration rule (a later overload, a hidden friend
