@@ -8,6 +8,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3861)
+
+- An in-class explicit specialization of a constructor or `operator=`
+  template of a class template (`template<> W(short) {}`, CWG727) is now
+  the instantiated member template's specialization in every
+  instantiation of the class, so it keeps the template's `explicit` /
+  `explicit(expr)` ([temp.expl.spec]/2, [dcl.fct.spec]/3): conversions,
+  copy-initialization and overload resolution no longer treat it as a
+  converting constructor. One that only an instantiation deduces
+  (`template<> Q(T)` of `template<class U> Q(U *)`) is matched there.
+- A variable template or static data member template declared with a
+  class template placeholder (`template<class T> H v = T{};`) deduces
+  its type when a specialization is named, so `decltype(v<int>)` is
+  `H<int>` ([dcl.type.class.deduct]/1, [temp.inst]/7).
+
 ### Added (WP-3851)
 
 - Three semantic queries on the finished unit for tooling clients, each

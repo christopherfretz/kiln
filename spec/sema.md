@@ -2374,6 +2374,15 @@ and returns the scope it names:
 
   The result is the DTS with the deduced type (printed as the
   specialization, as clang), with the declared cv-qualifiers.
+  A variable template (or static data member template) declared with a
+  placeholder deduces it per specialization ([dcl.type.class.deduct]/1,
+  [temp.inst]/7): naming the specialization instantiates its initializer
+  at once, as for an `auto` one (`get_var_spec`), so `decltype(vt<int>)`
+  is `H2<int>`; the instantiation note names the variable template
+  (`'vt'`), as clang's (WP-3861). Tests:
+  `dcl.type.class.deduct/variable-template-placeholder{,-fail,-member-of-class-template}.cpp`
+  (the last `skip(clang)`: clang 19/22 leave a member template of a class
+  template undeduced; GCC 16.1 deduces).
 - **Guide set** (`ctad_guides`). The implicit guides are cached per
   template in `TemplState::ctad_guides` once the class has a
   definition; `TemplState::ctad_origin` records each one's origin
@@ -2507,6 +2516,32 @@ and returns the scope it names:
     `temp.deduct.guide-ast-dump.cpp`.
   - In copy-initialization (`=` and `= {…}`), explicit guides and
     constructors are non-viable (`CandidateFailure::Explicit`).
+  - A value-dependent explicit-specifier (WP-3794, WP-3861). Each guide
+    has the explicit-specifier of the constructor (template) or guide it
+    was formed from ([over.match.class.deduct]/1 "each such notional
+    constructor is considered to have that same explicit-specifier"; an
+    alias template's guide /3 is formed from such a guide and keeps it).
+    A value-dependent one is substituted with the deduced arguments as
+    part of deduction ([temp.deduct.general]/7) and resolved
+    ([dcl.fct.spec]/3). Copy-initialization admits only converting
+    constructors ([over.match.copy]/1.1, [class.conv.ctor]/1), so a
+    specialization whose specifier evaluates to true is removed from the
+    candidate set after deduction ([over.match.funcs.general]/8), for an
+    implicit guide of a constructor template as for a user guide; if
+    nothing else is viable, deduction fails ("explicit constructor is not
+    a candidate (explicit specifier evaluates to true)"). Copy-list-
+    initialization keeps explicit candidates and is ill-formed only if
+    one that IS explicit is chosen ([over.match.list]/1), so one whose
+    specifier evaluates to false is selectable, through an alias template
+    too. clang 19/22 differ in two places, both decided by the paragraphs
+    above against clang: they keep a constructor template's guide whose
+    specifier evaluates to true in copy-initialization (GCC 16.1 too;
+    clang does remove a user guide template's), and they treat an alias
+    guide formed from a constructor template with a value-dependent
+    specifier as explicit in copy-list-initialization even when it
+    evaluates to false (GCC 16.1 accepts). Tests (`skip(clang)`):
+    `over.match.class.deduct/p1-ctor-template-dependent-explicit-true-copy-init{,-fail}.cpp`,
+    `.../p3-alias-dependent-explicit-false-copy-list.cpp`.
   - In copy-list-initialization, an explicit winner is
     `sema_ctad_explicit_copy_list` plus `note_ctad_explicit_here`.
   - Tie-breakers in `overload/best.rs`

@@ -1009,6 +1009,29 @@ All of these are built by sema actions, which compute dependence as in
   specialization 'P'" with the failed-deduction notes
   (`temp.expl.spec/special-member-template-spec-run.cpp`,
   `special-member-template-spec-no-match.cpp`).
+- In class (CWG727, [temp.expl.spec]/2; WP-3794, WP-3861): the same for a
+  constructor or `operator=` declarator after `template<>` inside the
+  class definition, of a class template too. In a class template the
+  pattern's declaration is a specialization of the pattern's member
+  template, and each instantiation of the class declares it again
+  (`Substituter::member_explicit_fn_spec_id` sets `Declarator::spec_id`,
+  which `act_on_special_declarator` takes as the `template<>`), so it is
+  the instantiated member template's specialization: it takes that
+  template's explicit-specifier ([temp.expl.spec]/1, [dcl.fct.spec]/3;
+  the specialization's own, `explicit(expr)` substituted with its
+  deduced arguments and the class's, [temp.deduct.general]/7), and its
+  definition is the one in the class, instantiated with the class's
+  arguments. A declarator no member template deduces in the pattern
+  (`template<> Q(T)` of `template<class U> Q(U *)`) is a dependent
+  specialization ([temp.dep.general]; clang
+  `CheckDependentFunctionTemplateSpecialization`): a plain member there,
+  recorded in `TemplState::dependent_member_specs` and matched in each
+  instantiation. An in-class conversion function declarator after
+  `template<>` matches no template (clang: "no function template
+  matches"; kiln declares a plain conversion function). Tests:
+  `temp.expl.spec/explicit-bool-ctor-conv-spec.cpp` (non-template
+  class), `temp.expl.spec/in-class-ctor-spec-explicit-class-template.cpp`,
+  `temp.expl.spec/in-class-ctor-spec-class-template-run.cpp`.
 
 **Partial specialization.** A non-empty template-head whose
 class-head-name (or variable declarator-id) is a template-id:
