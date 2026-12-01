@@ -236,6 +236,33 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `TT x(i)`) is a dependent type in the pattern rather than an
   undeduced placeholder, so tooling that reads the pattern sees a
   type-dependent expression.
+### Added (WP-3900, WP-3901)
+
+- A declaration-order contract for tooling clients (spec/ast.md §4.6):
+  the `DeclId` order of written declarations is the translation-unit
+  order of their loci ([basic.scope.pdecl]), macro expansions included.
+  Exempt: declarations in class bodies, in trailing requires-clauses and
+  in enum-bases, explicit specializations and instantiations, labels
+  and imported declarations; `Ast::decl_order(sm).contains(d)` (or
+  `Ast::in_decl_order`) says whether a declaration is in the order.
+  `Ast::decl_order_violations` checks the contract over the
+  declaration-extent table, and `KILN_DECL_ORDER_VERIFY=1` makes kiln++
+  report each violation as an internal-check error (its diagnostic ID
+  makes the PCH snapshot `FORMAT_VERSION` 220).
+- The written-reference table's `using-directive` entries and their
+  qualifier entries carry `enclosing` = the directive's
+  `UsingDirective` declaration, as namespace-alias entries do; the dump
+  prints `in=using-directive@<line>:<col>` (spec/ast.md §18.3).
+
+### Changed (WP-3900)
+
+- A concept is made at its name, before its constraint-expression, and
+  a template parameter after its default argument, at their loci
+  ([basic.scope.pdecl]): the declarations in a concept's
+  constraint-expression (a requires-expression's parameters, lambdas'
+  declarations) now follow it, and those in a template parameter's
+  default precede it. Lookup is unchanged: the concept's name is still
+  found only after its definition.
 
 ### Added (WP-3849)
 

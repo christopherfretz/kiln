@@ -771,6 +771,7 @@ impl Parser<'_, '_> {
             return;
         }
         self.s.act_on_concept_head();
+        let c = self.s.act_concept_start(head, name, name_loc);
         let wmark = self.s.written_ref_mark();
         // The constraint-expression is an unevaluated operand (clang's
         // `ParseConceptDefinition`; [expr.prim.id.general]/4 lets it name
@@ -785,11 +786,11 @@ impl Parser<'_, '_> {
         self.s.exit_constant_evaluated(None);
         self.s.exit_unevaluated();
         let Some(e) = e else {
-            self.s.act_on_concept_error();
+            self.s.act_concept_failed(c, name_loc);
             self.skip_to_semi();
             return;
         };
-        let c = self.s.act_concept(head, name, name_loc, e);
+        let c = self.s.act_concept(c, head, name, name_loc, e);
         self.s.claim_written_refs(wmark, Some(c));
         self.expect_semi_after("concept definition");
         self.ext_name_span(c, Loc::INVALID, name_span);
@@ -917,33 +918,39 @@ impl Parser<'_, '_> {
         let kw = self.bump();
         let typename_kw = self.kw_of(kw) == Some(Kw::Typename);
         let (pack, name, at) = self.parse_param_pack_and_name();
-        let p = self.s.act_on_type_template_param(typename_kw, kw.span.lo, pack, name, at);
-        self.parse_type_param_default(p)
+        self.parse_type_param_default(|s| {
+            s.s.act_on_type_template_param(typename_kw, kw.span.lo, pack, name, at)
+        })
     }
 
-    /// `= type-id` of a type parameter `p` ([temp.param]/10), then the
-    /// end of `p` (its name is not in scope in its own default,
-    /// [basic.scope.pdecl]/9).
-    fn parse_type_param_default(&mut self, p: DeclId) -> bool {
-        let ok = self.parse_type_param_default_arg(p);
+    /// `= type-id` of a type parameter ([temp.param]/10), then the
+    /// parameter, made by `make`, and its end (its name is not in scope
+    /// in its own default). The parameter is made after its default: its
+    /// locus is after its complete template-parameter ([basic.scope.pdecl]/9),
+    /// so the declarations in the default precede it (spec/ast.md §4.6).
+    fn parse_type_param_default(&mut self, make: impl FnOnce(&mut Self) -> DeclId) -> bool {
+        let default = self.parse_type_param_default_arg();
+        let p = make(self);
+        if let Ok(Some((t, eq, at))) = default {
+            self.s.act_on_template_param_default(p, TemplateArg::ty(t), eq, at);
+        }
         self.s.act_on_template_param_end(p);
         self.ext_tparam = Some(p);
-        ok
+        default.is_ok()
     }
 
-    fn parse_type_param_default_arg(&mut self, p: DeclId) -> bool {
+    /// `= type-id`: `Ok(None)` when there is none, `Err` when it failed
+    /// (diagnosed); else the type, the `=` and the type's location.
+    fn parse_type_param_default_arg(&mut self) -> Result<Option<(QualType, Loc, Loc)>, ()> {
         let Some(eq) = self.eat(Punct::Equal) else {
-            return true;
+            return Ok(None);
         };
         // The default argument's location (clang's diagnostics point there).
         let at = self.loc();
-        let Some(t) =
-            self.with_greater_op(false, |p| p.parse_type_id_into(None, DeclSite::TypeParamDefault))
-        else {
-            return false;
-        };
-        self.s.act_on_template_param_default(p, TemplateArg::ty(t), eq, at);
-        true
+        let t = self
+            .with_greater_op(false, |p| p.parse_type_id_into(None, DeclSite::TypeParamDefault))
+            .ok_or(())?;
+        Ok(Some((t, eq, at)))
     }
 
     /// `C ...? T? (= type-id)?`: a constrained type parameter
@@ -954,12 +961,13 @@ impl Parser<'_, '_> {
         let (pack, name, at) = self.parse_param_pack_and_name();
         // An invalid type-constraint (diagnosed) leaves the parameter
         // unconstrained, so its uses are not reported again.
-        let p = if valid {
-            self.s.act_on_constrained_template_param(concept, &args, loc, pack, (name, at))
-        } else {
-            self.s.act_on_type_template_param(false, loc, pack, name, at)
-        };
-        self.parse_type_param_default(p)
+        self.parse_type_param_default(|s| {
+            if valid {
+                s.s.act_on_constrained_template_param(concept, &args, loc, pack, (name, at))
+            } else {
+                s.s.act_on_type_template_param(false, loc, pack, name, at)
+            }
+        })
     }
 
     /// A (qualified) concept name with optional template arguments: a
@@ -1284,8 +1292,11 @@ impl Parser<'_, '_> {
         if info.name.is_none() {
             info.loc = end;
         }
-        let p = self.s.act_on_non_type_template_param(&info, pack);
         let mut ok = true;
+        // The default, then the parameter: its locus is after its complete
+        // template-parameter ([basic.scope.pdecl]/9), so the declarations
+        // in the default precede it (spec/ast.md §4.6).
+        let mut default = None;
         if let Some(eq) = self.eat(Punct::Equal) {
             let at = self.loc();
             // P2308R1: a braced-init-list default ([temp.param]/12).
@@ -1295,12 +1306,14 @@ impl Parser<'_, '_> {
                 self.with_greater_op(false, Self::parse_constant_expr)
             };
             match e {
-                Some(e) => {
-                    let a = self.s.builder().template_arg_expr(e);
-                    self.s.act_on_template_param_default(p, a, eq, at);
-                }
+                Some(e) => default = Some((e, eq, at)),
                 None => ok = false,
             }
+        }
+        let p = self.s.act_on_non_type_template_param(&info, pack);
+        if let Some((e, eq, at)) = default {
+            let a = self.s.builder().template_arg_expr(e);
+            self.s.act_on_template_param_default(p, a, eq, at);
         }
         // Its name is not in scope in its own default
         // ([basic.scope.pdecl]/9).
