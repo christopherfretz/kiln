@@ -46,7 +46,10 @@ mod snap;
 mod upath;
 mod value;
 
-pub use float::{format_float, format_float_clang, format_float_gcc, to_f64};
+pub use float::{
+    canonicalize_float_bits, format_float, format_float_clang, format_float_exact,
+    format_float_gcc, to_f64,
+};
 pub use print::{IntStyle, Member, NoEnv, PrintEnv, PrintOptions, PrintStyle, Shape};
 pub use upath::{
     canonical_union_path, union_default_member, union_members_entered, union_path_member,

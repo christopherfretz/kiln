@@ -535,3 +535,23 @@ namespace NS {}
     let (_, _, off) = parse_src(SRC, false);
     assert!(off.ast.decl_extents.namespace_head(find(&off.ast, "c", "Namespace")).is_none());
 }
+
+/// `-fkiln-dump-decl-extents` uses exact float template-argument spelling
+/// (WP-3883) so `S<1.0>::k` and `S<1.0f>::k` print distinctly.
+#[test]
+fn dump_distinguishes_float_nttp_specializations() {
+    const SRC: &str = "\
+template <auto V> struct S { static const int k; };
+template <> const int S<1.0>::k = 1;
+template <> const int S<1.0f>::k = 2;
+template <> struct S<1.0000000000000002> { static constexpr int k = 3; };
+";
+    let (sm, file, tu) = parse_src(SRC, true);
+    let dump = tu.ast.decl_extents.dump(&tu.ast, &sm, Some(file));
+    assert!(dump.contains("Var 'S<1e0>::k'"), "expected S<1e0>::k in dump:\n{dump}");
+    assert!(dump.contains("Var 'S<1e0f>::k'"), "expected S<1e0f>::k in dump:\n{dump}");
+    assert!(
+        dump.contains("Var 'S<1.0000000000000002e0>::k'"),
+        "expected S<1.0000000000000002e0>::k in dump:\n{dump}"
+    );
+}

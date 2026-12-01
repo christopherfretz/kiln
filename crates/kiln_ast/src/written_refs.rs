@@ -3066,7 +3066,9 @@ impl WrittenRefs {
     /// The dump (spec/ast.md §18.6): one line per entry.
     #[allow(clippy::too_many_lines, reason = "one block per kind of line, in the dump's order")]
     pub fn dump(&self, ast: &crate::Ast, sm: &SourceManager, main: Option<FileId>) -> String {
-        let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22).closures_as_lambda();
+        let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22)
+            .closures_as_lambda()
+            .exact_floats();
         // (file prefix outside the main file, `line:col`) of a spelling.
         let pos2 = |loc: Loc| -> (String, String) {
             match sm.line_col(sm.spelling_loc(loc)) {
