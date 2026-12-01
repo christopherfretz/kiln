@@ -4465,7 +4465,7 @@ impl Sema<'_, '_> {
             };
             let v = self.act_on_var(ds, ty, d, name);
             if let Some(tl) = ds.type_loc
-                && self.is_ctad_placeholder(ty)
+                && (self.is_ctad_placeholder(ty) || self.template_param_placeholder(ty).is_some())
             {
                 let _ = self.templ.ctad_var_type_locs.insert(v, tl);
             }

@@ -114,6 +114,29 @@ impl Parser<'_, '_> {
         Some(e)
     }
 
+    /// Whether token index `i` begins a class-template, alias-template, or
+    /// template-template-parameter name that can stand as a type-specifier
+    /// in a parenthesised new-type-id (`new (H2)(t)`, `new (TT)(1.5)`,
+    /// `new (N::H2)(t)`, WP-3917), returning the token index past the name.
+    fn scan_new_ctad_name(&self, i: usize) -> Option<usize> {
+        let t = self.tok_at(i);
+        if self.ident_of(t).is_none() && t.kind != TokKind::Punct(Punct::ColonColon) {
+            return None;
+        }
+        let (end, _, class, _, q) = self.scan_name_qual_at(i)?;
+        if end <= i {
+            return None;
+        }
+        match class {
+            kiln_sema::NameClass::TypeTemplate(d)
+                if self.names_ctad_template(q, d) || self.s.names_injected_class(d) =>
+            {
+                Some(end)
+            }
+            _ => None,
+        }
+    }
+
     /// clang `isTypeIdInParens` after `new (`, for the shapes that need
     /// no tentative parse (TODO(M3)): a simple type followed by `{` or by
     /// a `(` that cannot open an abstract declarator or parameter list
@@ -127,7 +150,7 @@ impl Parser<'_, '_> {
         }) {
             return true;
         }
-        if !self.is_type_id_start(i) {
+        if !self.is_type_id_start(i) && self.scan_new_ctad_name(i).is_none() {
             return false;
         }
         let mut j = i;
@@ -148,7 +171,10 @@ impl Parser<'_, '_> {
                 Some(_) => break,
                 None => match self.scan_name(j) {
                     Some((e, kiln_sema::NameClass::Type(..), _)) if e > j => j = e,
-                    _ => break,
+                    _ => match self.scan_new_ctad_name(j) {
+                        Some(e) => j = e,
+                        None => break,
+                    },
                 },
             }
         }
