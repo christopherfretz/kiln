@@ -3644,15 +3644,25 @@ aux `kbc::UNION_DESIG | idx << 4`, `[dst, p, union type]`. The
 decayed array member a subscript steps within is tagged before the step
 whatever the subscript's access (`Compiler::tag_array_base`; an address
 access tagged it already), so the element step of `u.b[0][1] = 7` stays
-in `b` and not a sibling array over the same bytes (WP-3869). For a read
-or write subscript the member access already checks the active member,
-so the tag only serves the element step: a union level is tagged only
+in `b` and not a sibling array over the same bytes (WP-3869). When the
+subscript's element lvalue cannot escape (a read access, or a write or
+read-modify-write whose result is discarded: the left operand, after
+parentheses, of an assignment, compound assignment or increment compiled
+as a discarded-value expression, `Compiler::bare_lhs`), the member access
+already checks the active member and the tag only serves the element
+step, so a union level is tagged only
 where another member holds an array whose element type is alike one of
 the subscripted array's (its rows included) at overlapping bytes with
 another start or element count (`Compiler::tag_array_chain`; past 64
 rows, 1024 pairs or 4096 visited subobjects the level is tagged).
 `union { int a[64]; int b[64]; }` has one extent, so `u.a[i]` keeps the
 untagged fast path (whole-array table, no `extent_picked` walk; WP-3904).
+Any other write or read-modify-write subscript yields an element lvalue
+that can outlive the access (`int &r = ++u.b[1]`, `&(u.b[1] = 7)`,
+`(v.b[1] = E{5})`, `v.b[1].e = 5`), so every union level is tagged
+(`Compiler::tag_union_chain`) as for an address access: a later read or
+write through it after `a` becomes active, a subtraction from a pointer
+into `a`, and its template argument selector (`_0`) all see `b`.
 A `.*` / `->*` (`Op::MpAddr`) keeps the object pointer's tags and adds,
 for each union on the member pointer's access path (`MpEntry::unions`:
 its class when a union, the anonymous unions of [class.union.anon])

@@ -1499,6 +1499,12 @@ pub(crate) struct Compiler<'a> {
     /// Comma left operands not evaluated: the ignored values of the
     /// `__builtin_object_size` trial being compiled (WP-302).
     skip_effects: Vec<ExprId>,
+    /// The left operand (parentheses skipped) of the discarded-value
+    /// assignment, compound assignment or increment being compiled
+    /// ([`Compiler::effect`]): its element lvalue never escapes, so a
+    /// subscript there is tagged as a read's is
+    /// ([`Compiler::tag_array_base`], WP-3904).
+    bare_lhs: Option<ExprId>,
     /// The construction progress of the constructor being compiled
     /// ([`Oven::ctor_steps`]).
     ctor_steps: Vec<crate::CtorStep>,
@@ -1579,6 +1585,7 @@ impl<'a> Compiler<'a> {
             srcloc: None,
             decl_lambda: None,
             skip_effects: Vec::new(),
+            bare_lhs: None,
             ctor_steps: Vec::new(),
             elem_track: None,
             addr_int_at: None,
@@ -6705,12 +6712,12 @@ impl Compiler<'_> {
                     let sub = if acc == Access::Addr { Access::Addr } else { acc };
                     if pe == a {
                         let p = self.lv_mem(inner, sub);
-                        let p = self.tag_array_base(inner, p, acc);
+                        let p = self.tag_array_base(e, inner, p, acc);
                         (p, self.index_rv(ie, false))
                     } else {
                         let i = self.index_rv(ie, false);
                         let p = self.lv_mem(inner, sub);
-                        (self.tag_array_base(inner, p, acc), i)
+                        (self.tag_array_base(e, inner, p, acc), i)
                     }
                 } else if pe == a {
                     let p = self.rv(pe);
@@ -7134,16 +7141,24 @@ impl Compiler<'_> {
     /// `acc` steps within: tagged with the union members its chain
     /// designates (`compile/udesig.rs`), so the step stays in that member
     /// and not a sibling array over the same bytes (`u.b[0][1] = 7` of
-    /// `union { int a[1]; int b[1][2]; }`, WP-3869); only at union levels
-    /// where a sibling array's extent may differ (`tag_array_chain`,
-    /// WP-3904). An `Addr` access tagged it already, as its member access
-    /// did.
-    fn tag_array_base(&mut self, inner: ExprId, p: u32, acc: Access) -> u32 {
+    /// `union { int a[1]; int b[1][2]; }`, WP-3869). An `Addr` access
+    /// tagged it already, as its member access did. When the element
+    /// lvalue of subscript `e` cannot escape (a read, or the left operand
+    /// of a discarded-value assignment or increment, [`Compiler::bare_lhs`])
+    /// the tag only serves the element step, so only union levels where a
+    /// sibling array's extent may differ are tagged (`tag_array_chain`,
+    /// WP-3904); a written element's lvalue (`int &r = ++u.b[1]`) keeps
+    /// every level's tag, as its address would.
+    fn tag_array_base(&mut self, e: ExprId, inner: ExprId, p: u32, acc: Access) -> u32 {
         let m = skip_parens(self.ast(), inner);
         if acc == Access::Addr || self.node(m).kind() != ExprKind::MemberExpr {
             return p;
         }
-        self.tag_array_chain(m, p)
+        if acc == Access::Read || self.bare_lhs == Some(e) {
+            self.tag_array_chain(m, p)
+        } else {
+            self.tag_union_chain(m, p)
+        }
     }
 
     /// `a = b` (scalar or trivially copyable aggregate); returns the place.
@@ -8088,6 +8103,14 @@ impl Compiler<'_> {
     // ---- effects and calls ------------------------------------------------
 
     /// Evaluates `e` for its side effects.
+    /// Marks the left operand of discarded-value assignment `e` as
+    /// [`Compiler::bare_lhs`]; returns the previous mark.
+    fn discard_lhs(&mut self, e: ExprId) -> Option<ExprId> {
+        let ast = self.ast();
+        let a = skip_parens(ast, ExprId::new(ast.exprs.get(e).a()));
+        self.bare_lhs.replace(a)
+    }
+
     fn effect(&mut self, e: ExprId) {
         if self.skip_effects.contains(&e) || self.dependent_trap(e) {
             return;
@@ -8178,10 +8201,14 @@ impl Compiler<'_> {
                         }
                     }
                     BinaryOp::Assign => {
+                        let saved = self.discard_lhs(e);
                         self.assign(e);
+                        self.bare_lhs = saved;
                     }
                     _ if op.is_compound_assignment() => {
+                        let saved = self.discard_lhs(e);
                         self.compound_assign(e);
+                        self.bare_lhs = saved;
                     }
                     // A wide integer, or the comparison-category object
                     // of a discarded builtin `<=>` ([expr.spaceship]/4,
@@ -8196,12 +8223,16 @@ impl Compiler<'_> {
                 }
             }
             ExprKind::CompoundAssignOperator => {
+                let saved = self.discard_lhs(e);
                 self.compound_assign(e);
+                self.bare_lhs = saved;
             }
             ExprKind::UnaryOperator if self.ast().exprs.unary_op(e).is_inc_dec() => {
                 let op = self.ast().exprs.unary_op(e);
                 let x = self.ast().exprs.operand(e);
+                let saved = self.bare_lhs.replace(skip_parens(self.ast(), x));
                 let place = self.lv_rmw(x, e);
+                self.bare_lhs = saved;
                 let xty = self.ety(x);
                 self.inc_dec(place, xty, op, None, e);
             }
