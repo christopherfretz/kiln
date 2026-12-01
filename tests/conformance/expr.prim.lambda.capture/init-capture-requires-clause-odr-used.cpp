@@ -7,8 +7,9 @@
 // overflows its stack. clang 19, clang 22 and GCC 16.1 also crash on it.
 // Found by the WP-3867 emission differential test, which mangles every
 // function in init-capture-pack-requires-clause.cpp.
-//@ expect: compile-ok
+//@ expect: run
 //@ std: c++23
+//@ oracle: none
 //@ skip(clang): clang 19 and 22 crash on this (stack overflow in the mangler)
 //@ xfail(kiln): WP-3867 follow-up, the mangler recurses on a requires-clause that names the operator's own init-captures
 template <class Fn, class... S> auto mk(Fn fn, S... s) {
