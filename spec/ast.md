@@ -7577,8 +7577,8 @@ way.
   rows; 152 since WP-2470, which adds the later rows of §19.1; 157 since
   WP-2541, which adds the written attributes of §19.2; 213 since
   WP-3850, which adds the namespace headers of §19.4; 216 since WP-3875,
-  which adds `NamespaceHead::rbrace`), with its
-  on bit; the consumer then sets that bit from its own
+  which adds `NamespaceHead::rbrace` and `DeclExtents::imported_ranges`),
+  with its on bit; the consumer then sets that bit from its own
   options. `-fkiln-decl-extents` is part of the PCH identity (a producer
   and a consumer must agree); `-fkiln-dump-decl-extents` is not, and
   makes the producer take two passes.
@@ -7587,7 +7587,8 @@ way.
   declaration written more than once, 84 since WP-2541, which carries
   the rows' written attributes of §19.2, 117 since WP-3850, which
   carries the namespace openings' headers of §19.4, 119 since WP-3875,
-  which adds `rbrace` to each namespace header entry). A
+  which adds `rbrace` to each namespace header entry and carries each
+  extent row's pre-computed file-range verdict of §19.10). A
   module unit parsed with the
   table on carries a row
   per record that has one and per parameter of a function record,
@@ -7730,7 +7731,8 @@ source-file bytes a declaration's text occupies, `DeclExtents::decl_file_range(d
 (forwarded as `Ast::decl_file_range(d, sm)`), `DeclExtents::decl_row_file_range(d, n, sm)`,
 and `DeclExtents::span_file_range(span, sm)` compute `Result<FileRange, FileRangeError>`
 directly from the recorded extent row and `SourceManager` (0 bytes of extra
-storage):
+storage on parsed TUs; rows imported from a module image carry their
+pre-computed verdict in `DeclExtents::imported_ranges`):
 
 - `FileRange { file: FileId, start: u32, end: u32 }` (12 bytes): the
   smallest contiguous byte range `[start, end)` in one file (`file`) that
@@ -7756,11 +7758,12 @@ storage):
   indexed `#include`/`#embed` sites and cross-file macro invocation
   endpoints (`SourceManager::has_inclusion_or_embed_in`,
   `SourceManager::has_cross_file_macro_in`, O(log N) per query after one
-  linear scan). The interior check is conservative: an `#include` inside
-  `[start, end)` that expands to zero tokens still returns
-  `Err(FileRangeError::SpansFiles)`, while normal single-file macro
-  invocations inside `[start, end)` and directives outside `[start, end)`
-  continue to return `Ok`.
+  linear scan). The interior check is conservative: any recorded inclusion
+  inside `[start, end)` — including a zero-token `#include` that actually
+  entered the file — returns `Err(FileRangeError::SpansFiles)`, whereas a
+  skipped re-include (include guard or `#pragma once`) records no inclusion
+  and gives `Ok`, as do normal single-file macro invocations inside
+  `[start, end)` and directives outside `[start, end)`.
   - `FileRangeError::NoExtent`: `d` has no recorded extent row (recording
     is off, or `d` is implicit or an instantiation).
   - `FileRangeError::SpansFiles`: the declaration's tokens (after macro
@@ -7778,13 +7781,28 @@ storage):
   - `FileRangeError::Synthetic`: a token has no real file location
     (invalid, unknown, or expanded directly inside `<built-in>`,
     `<command line>`, or `<scratch space>`).
+- **Module images (`-fkiln-bmi-image`).** A module image carries only
+  source-manager records referenced by carried locations, so an interior
+  `#include`, `#embed`, or cross-file macro whose tokens are not carried
+  (e.g. a `static_assert` inside an included header) leaves no inclusion or
+  expansion record in the importer's `SourceManager`. To ensure an imported
+  declaration never falsely returns `Ok`, the image writer evaluates
+  `decl_row_file_range` against the exporting unit's complete
+  `SourceManager` and stores each carried row's `Result<FileRange, FileRangeError>`
+  verdict in the `extents` section (`Ok` file-table index + byte range, or
+  the `FileRangeError` tag). On import, `DeclExtents::imported_ranges`
+  stores the remapped verdict per imported row, and `decl_row_file_range` /
+  `decl_file_range` return it directly without recomputing from partial
+  import-side records (preserving exact verdicts across transitive module
+  images and PCH snapshots).
 
 Tests: `crates/kiln_source/src/manager.rs`
 (`range_boundary_queries_cover_inclusions_embeds_and_cross_file_macros`),
 `crates/kiln_ast/src/decl_extents.rs` (row sizes, off records
 nothing, set and share, `semi`/`prefix`, truncation, lambda names,
 module rows only when on, the trimmed capacity;
-`namespace_heads_group_by_definition`, WP-3850/WP-3875),
+`namespace_heads_group_by_definition`, WP-3850/WP-3875;
+`imported_file_ranges_preserve_verdicts_and_rollback`, WP-3875),
 `crates/kiln_parse/tests/decl_extents.rs` (the API on parsed source,
 capacity equal to length after the parse; `every_written_declaration_has_a_row`:
 every declaration of a source of every kind has a row but implicit
@@ -7795,7 +7813,11 @@ declarations and copies, no instantiation has one, and
 `decl_file_range_errors`, `decl_file_range_interior_directives_and_macros`,
 and `namespace_unclosed_eof_dumps_rbrace_none`, WP-3875),
 `crates/kiln_driver/src/snap_tests.rs` (`snapshot_round_trip_decl_extents`,
-verifying `namespace_defs()` round-trip and invariant)
+verifying `namespace_defs()` round-trip and invariant),
+`crates/kiln_driver/tests/modules_bmi.rs`
+(`image_decl_file_range_preserves_interior_errors_and_ok_controls`,
+verifying exact `decl_file_range` agreement across module compilation,
+`-fkiln-bmi-image`, replay, and transitive module re-exports, WP-3875)
 and `tests/conformance/decl_extents/` (one per case of §19.2-§19.6,
 macros, templates, a PCH and module-image round trips:
 `module-image.cpp`/`module-replay.cpp` for an image without a preamble,

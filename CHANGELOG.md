@@ -42,11 +42,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     contiguous byte range in one file covering a declaration's text,
     expanding macro-expanded tokens outward to their whole outermost
     invocation (including closing `)` of multi-line function-like macros),
-    and returning an explicit error when tokens, an interior `#include` or
-    `#embed`, or a cross-file macro invocation span multiple files or have
-    no real file location (backed by lazily-indexed O(log N)
+    and returning an explicit error when tokens, a recorded interior
+    `#include` or `#embed`, or a cross-file macro invocation span multiple
+    files or have no real file location (backed by lazily-indexed O(log N)
     `SourceManager::has_inclusion_or_embed_in` and
-    `SourceManager::has_cross_file_macro_in`).
+    `SourceManager::has_cross_file_macro_in`). Module images
+    (`-fkiln-bmi-image`) carry each extent row's pre-computed verdict so
+    imported declarations return the exact exporter verdict without relying
+    on omitted import-side source records.
   - PCH `FORMAT_VERSION` 216, module `IMAGE_VERSION` 119.
 
 ### Added (WP-3849)

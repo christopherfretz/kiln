@@ -327,7 +327,7 @@ impl fmt::Debug for NamespaceDefs<'_> {
 
 /// A contiguous byte range `[start, end)` in one source file (spec/ast.md
 /// §19.10, WP-3875).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct FileRange {
     /// The file holding the range.
     pub file: FileId,
@@ -358,7 +358,8 @@ impl FileRange {
 /// Why a declaration or span has no single contiguous [`FileRange`]
 /// (spec/ast.md §19.10, WP-3875). A range is never guessed or repaired
 /// across files.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+#[repr(u8)]
 pub enum FileRangeError {
     /// The declaration has no extent row (recording was off, or the
     /// declaration is implicit or an instantiation).
@@ -418,6 +419,11 @@ pub struct DeclExtents {
     /// declaration; the openings of one nested definition are adjacent
     /// and share their `namespace` keyword.
     ns_heads: Vec<(DeclId, NamespaceHead)>,
+    /// Pre-computed file-range verdicts for rows imported from a module
+    /// image (spec/ast.md §19.10; WP-3875): `(row, verdict)`, ascending by
+    /// `row`. Empty when no module-image rows were imported (0 bytes on
+    /// parsed TUs and when off).
+    imported_ranges: Vec<(u32, Result<FileRange, FileRangeError>)>,
 }
 
 impl DeclExtents {
@@ -710,7 +716,9 @@ impl DeclExtents {
     /// The smallest contiguous [`FileRange`] in one file covering the
     /// `row_index`-th extent row of declaration `d` ([`Self::rows_of`]
     /// order), including whole outermost macro invocations (spec/ast.md
-    /// §19.10; WP-3875).
+    /// §19.10; WP-3875). For a row imported from a module image, returns
+    /// the verdict computed in the exporting unit without recomputing from
+    /// partial import-side source records.
     pub fn decl_row_file_range(
         &self,
         d: DeclId,
@@ -718,6 +726,9 @@ impl DeclExtents {
         sm: &SourceManager,
     ) -> Result<FileRange, FileRangeError> {
         let r = self.row_indices(d).nth(row_index).ok_or(FileRangeError::NoExtent)?;
+        if let Ok(k) = self.imported_ranges.binary_search_by_key(&(r as u32), |&(x, _)| x) {
+            return self.imported_ranges[k].1;
+        }
         let e = &self.rows[r];
         if !e.full.lo.is_valid() || !e.full.hi.is_valid() {
             return Err(FileRangeError::NoExtent);
@@ -780,6 +791,37 @@ impl DeclExtents {
         self.decl_row_file_range(d, last, sm)
     }
 
+    /// Records `verdict` as the pre-computed file-range verdict for `d`'s
+    /// last row (imported from a module image, spec/ast.md §19.10;
+    /// WP-3875); nothing when off or when `d` has no row.
+    pub fn set_imported_file_range(
+        &mut self,
+        d: DeclId,
+        verdict: Result<FileRange, FileRangeError>,
+    ) {
+        if !self.on {
+            return;
+        }
+        let Some(r) = self.row_of(d) else { return };
+        let r = r as u32;
+        match self.imported_ranges.binary_search_by_key(&r, |&(x, _)| x) {
+            Ok(k) => self.imported_ranges[k].1 = verdict,
+            Err(k) => self.imported_ranges.insert(k, (r, verdict)),
+        }
+    }
+
+    /// The stored imported file-range verdict for `d`'s `row_index`-th
+    /// row, if it was imported from a module image.
+    pub fn imported_file_range_at(
+        &self,
+        d: DeclId,
+        row_index: usize,
+    ) -> Option<Result<FileRange, FileRangeError>> {
+        let r = self.row_indices(d).nth(row_index)? as u32;
+        let k = self.imported_ranges.binary_search_by_key(&r, |&(x, _)| x).ok()?;
+        Some(self.imported_ranges[k].1)
+    }
+
     /// Every row, by declaration in declaration-id order, a declaration's
     /// rows in source order ([`Self::rows_of`]).
     pub fn iter(&self) -> impl Iterator<Item = (DeclId, &DeclExtent)> + '_ {
@@ -797,6 +839,11 @@ impl DeclExtents {
         }
         if let Some(r) = self.row_of(d) {
             self.rows[r] = e;
+            if !self.imported_ranges.is_empty()
+                && let Ok(k) = self.imported_ranges.binary_search_by_key(&(r as u32), |&(x, _)| x)
+            {
+                let _ = self.imported_ranges.remove(k);
+            }
             return;
         }
         let i = d.index() as usize;
@@ -851,6 +898,7 @@ impl DeclExtents {
         self.modules.shrink_to_fit();
         self.attrs.shrink_to_fit();
         self.ns_heads.shrink_to_fit();
+        self.imported_ranges.shrink_to_fit();
     }
 
     /// `d`'s row, created empty when it has none; `None` when off.
@@ -895,6 +943,7 @@ impl DeclExtents {
             if r + 1 == self.rows.len() {
                 self.rows.pop();
                 self.attrs.retain(|&(x, _)| (x as usize) < r);
+                self.imported_ranges.retain(|&(x, _)| (x as usize) < r);
             }
         } else if r + 1 == self.rows.len() {
             self.truncate(ExtentMark(r as u32));
@@ -924,6 +973,7 @@ impl DeclExtents {
         // A later row's first row is before it.
         self.more.retain(|&(_, r)| r < n);
         self.attrs.retain(|&(r, _)| r < n);
+        self.imported_ranges.retain(|&(r, _)| r < n);
         for r in &mut self.index {
             if *r > n {
                 *r = 0;
@@ -961,6 +1011,16 @@ impl DeclExtents {
         if !heads_ok {
             return Err("namespace headers out of order");
         }
+        let ranges_ok = self.imported_ranges.iter().all(|&(r, v)| {
+            (r as usize) < self.rows.len()
+                && match v {
+                    Ok(fr) => fr.start <= fr.end,
+                    Err(_) => true,
+                }
+        }) && self.imported_ranges.windows(2).all(|w| w[0].0 < w[1].0);
+        if !ranges_ok {
+            return Err("declaration extent imported ranges out of order");
+        }
         if self.modules.iter().any(|m| m.before as usize > decls + 1) {
             return Err("module declaration extent past the decl arena");
         }
@@ -976,6 +1036,7 @@ impl DeclExtents {
         let msz = size_of::<ModuleDeclExtent>() as u64;
         let asz = size_of::<(u32, WrittenAttr)>() as u64;
         let hsz = size_of::<(DeclId, NamespaceHead)>() as u64;
+        let rsz = size_of::<(u32, Result<FileRange, FileRangeError>)>() as u64;
         Some(MemRow::new(
             "decl_extents",
             (self.rows.len() + self.modules.len()) as u64,
@@ -984,13 +1045,15 @@ impl DeclExtents {
                 + self.more.len() as u64 * 8
                 + self.modules.len() as u64 * msz
                 + self.attrs.len() as u64 * asz
-                + self.ns_heads.len() as u64 * hsz,
+                + self.ns_heads.len() as u64 * hsz
+                + self.imported_ranges.len() as u64 * rsz,
             self.rows.capacity() as u64 * sz
                 + self.index.capacity() as u64 * 4
                 + self.more.capacity() as u64 * 8
                 + self.modules.capacity() as u64 * msz
                 + self.attrs.capacity() as u64 * asz
-                + self.ns_heads.capacity() as u64 * hsz,
+                + self.ns_heads.capacity() as u64 * hsz
+                + self.imported_ranges.capacity() as u64 * rsz,
         ))
     }
 
@@ -1508,5 +1571,53 @@ mod tests {
         assert!(t.check_restored(4).is_err());
         let h = NamespaceHead { flags: NamespaceHead::HAS_ATTRS, ..head(1, Loc::INVALID) };
         assert!(h.has_attrs() && !h.not_spelled());
+    }
+
+    #[test]
+    fn imported_file_ranges_preserve_verdicts_and_rollback() {
+        let sm = SourceManager::new();
+        let file =
+            sm.add_virtual("m.cppm", "export module m;\nexport int x;\n".to_owned()).unwrap();
+        let ok_range = FileRange { file, start: 17, end: 30 };
+        let mut table = DeclExtents::default();
+        table.set_imported_file_range(row_id(2), Err(FileRangeError::SpansFiles));
+        assert!(table.imported_ranges.is_empty());
+        assert_eq!(table.imported_ranges.capacity(), 0);
+
+        table.set_on(true);
+        let (decl_a, decl_b, alias) = (row_id(2), row_id(3), row_id(4));
+        table.set(decl_a, row(1, 2));
+        table.set_imported_file_range(decl_a, Err(FileRangeError::SpansFiles));
+        table.set(decl_b, row(3, 4));
+        table.set_imported_file_range(decl_b, Ok(ok_range));
+        table.share(alias, decl_b);
+
+        // Stored verdicts are returned directly without consulting `sm`.
+        assert_eq!(table.decl_file_range(decl_a, &sm), Err(FileRangeError::SpansFiles));
+        assert_eq!(table.decl_file_range(decl_b, &sm), Ok(ok_range));
+        assert_eq!(table.decl_file_range(alias, &sm), Ok(ok_range));
+        assert_eq!(table.imported_file_range_at(alias, 0), Some(Ok(ok_range)));
+
+        // Redeclaring adds a new row with its own verdict (or none).
+        let mark = table.mark();
+        table.redeclare(decl_a);
+        table.set(decl_a, row(5, 6));
+        table.set_imported_file_range(decl_a, Err(FileRangeError::MacroSpansFiles));
+        assert_eq!(table.decl_row_file_range(decl_a, 0, &sm), Err(FileRangeError::SpansFiles));
+        assert_eq!(table.decl_row_file_range(decl_a, 1, &sm), Err(FileRangeError::MacroSpansFiles));
+        assert_eq!(table.decl_file_range(decl_a, &sm), Err(FileRangeError::MacroSpansFiles));
+        assert_eq!(table.check_restored(4), Ok(()));
+
+        // Rollback drops the later row's verdict while keeping the first.
+        table.truncate(mark);
+        assert_eq!(table.decl_file_range(decl_a, &sm), Err(FileRangeError::SpansFiles));
+        assert_eq!(table.imported_ranges.len(), 2);
+
+        // Overwriting a row via `set` clears any stale imported verdict.
+        table.set(decl_a, row(1, 2));
+        assert_eq!(table.imported_file_range_at(decl_a, 0), None);
+        table.shrink_to_fit();
+        let mem = table.mem_row().map(|r| (r.live_bytes, r.reserved_bytes));
+        assert!(mem.is_some_and(|(live, res)| live == res), "{mem:?}");
     }
 }

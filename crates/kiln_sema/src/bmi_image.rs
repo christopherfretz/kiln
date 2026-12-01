@@ -3860,6 +3860,11 @@ impl Writer<'_, '_, '_> {
         self.lt.borrow_mut().loc(self.s.diags.sm(), l)
     }
 
+    /// The image file-table index of `f` (S7: [`locs`]).
+    fn file_ix(&self, f: FileId) -> W<u32> {
+        self.lt.borrow_mut().file_index(self.s.diags.sm(), f)
+    }
+
     fn name_ix(map: &mut FxHashMap<String, u32>, list: &mut Vec<String>, s: &str) -> u32 {
         if let Some(&i) = map.get(s) {
             return i;
@@ -6820,7 +6825,7 @@ impl Sema<'_, '_> {
         }
         self.image_virtuals(img, &ids);
         self.image_decl_locs(img, &ids, |o| main.get(o));
-        self.image_extents(img, &ids, None, |o| main.get(o));
+        self.image_extents(img, &ids, None, files, |o| main.get(o));
         self.image_splits(img, |o| main.get(o));
         self.image_local_externs(img, &ids);
         // The requires-expression parameters, which the types of their
@@ -6830,7 +6835,7 @@ impl Sema<'_, '_> {
         // consecutive.
         let reqs = self.image_requires(img, &mut tys, &ids, main);
         // Their declaration extents, now that they are built (WP-2091).
-        self.image_extents(img, &ids, Some(&reqs.params), |o| main.get(o));
+        self.image_extents(img, &ids, Some(&reqs.params), files, |o| main.get(o));
         self.image_texprs.req_params.clone_from(&reqs.params);
         if let Some(n) = img.types.len().checked_sub(1) {
             let last = QRef { ty: BUILTINS + 1 + n as u32, quals: 0 };

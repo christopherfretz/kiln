@@ -3016,3 +3016,175 @@ fn image_friend_prior_decls_carried_and_external_spec_clean_fallback() {
         kiln(&d, &["-std=c++20", "-fsyntax-only", "-fmodule-file=m_friend_spec=ms.pcm", "u.cpp"]);
     assert_eq!(u.code, 0, "{}", u.stderr);
 }
+
+/// Verifies `decl_file_range` verdicts on the HIGH-A repro module declarations
+/// (WP-3875) across compilation modes.
+fn assert_repro_decl_file_ranges(label: &str, args: &[String]) {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::decl_extents::FileRangeError;
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let res = run_front_end("kiln++", args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let sm = fe.sm;
+        assert_eq!(ast.decl_extents.verify_namespace_defs(ast), Ok(()), "{label}");
+        let find = |name: &str, kind: DeclKind| {
+            ast.decls
+                .ids()
+                .find(|&id| {
+                    let n = ast.decls.get(id);
+                    n.kind() == kind
+                        && n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
+                })
+                .unwrap_or_else(|| panic!("{label}: missing {kind:?} '{name}'"))
+        };
+        assert_eq!(
+            ast.decl_file_range(find("S", DeclKind::CXXRecord), sm),
+            Err(FileRangeError::SpansFiles),
+            "{label}: S has interior #include sa.h"
+        );
+        assert_eq!(
+            ast.decl_file_range(find("h", DeclKind::Function), sm),
+            Err(FileRangeError::SpansFiles),
+            "{label}: h has interior #include sa.h"
+        );
+        assert_eq!(
+            ast.decl_file_range(find("N", DeclKind::Namespace), sm),
+            Err(FileRangeError::SpansFiles),
+            "{label}: N has interior #include sa.h"
+        );
+        assert_eq!(
+            ast.decl_file_range(find("emb", DeclKind::Var), sm),
+            Err(FileRangeError::SpansFiles),
+            "{label}: emb has interior #embed"
+        );
+        assert_eq!(
+            ast.decl_file_range(find("cross_m", DeclKind::Var), sm),
+            Err(FileRangeError::MacroSpansFiles),
+            "{label}: cross_m has cross-file macro"
+        );
+        let ok_s = ast
+            .decl_file_range(find("OkStruct", DeclKind::CXXRecord), sm)
+            .unwrap_or_else(|e| panic!("{label}: OkStruct should be Ok, got {e:?}"));
+        assert_eq!(ok_s.text(sm), Some("export struct OkStruct { int x; };"), "{label}");
+        let ok_f = ast
+            .decl_file_range(find("ok_fn", DeclKind::Function), sm)
+            .unwrap_or_else(|e| panic!("{label}: ok_fn should be Ok, got {e:?}"));
+        assert_eq!(ok_f.text(sm), Some("export int ok_fn() { return 2; }"), "{label}");
+        true
+    })
+    .unwrap();
+    assert_eq!((res.value, res.errors), (Some(true), 0), "{label}: {:?}", res.first_error);
+}
+
+/// WP-3875 (HIGH-A): declarations imported via `-fkiln-bmi-image` preserve the
+/// exporting unit's exact `decl_file_range` verdicts even when an interior
+/// `#include`, `#embed`, or cross-file macro leaves no source-manager record in
+/// the importer, matching both the module's own compilation and replay mode
+/// (and surviving transitive module re-exports).
+#[test]
+fn image_decl_file_range_preserves_interior_errors_and_ok_controls() {
+    let dir = scratch("decl-file-range-image");
+    std::fs::write(dir.join("sa.h"), "static_assert(true);\n").unwrap();
+    std::fs::write(dir.join("bytes.bin"), "ABCD").unwrap();
+    std::fs::write(dir.join("open_m.h"), "F(\n").unwrap();
+    let p_src = "export module p;\n\
+                 #define F(x) x\n\
+                 export struct S { int a;\n\
+                 #include \"sa.h\"\n\
+                 };\n\
+                 export int h() {\n\
+                 #include \"sa.h\"\n\
+                 return 1; }\n\
+                 export namespace N {\n\
+                 #include \"sa.h\"\n\
+                 int n_val = 1;\n\
+                 }\n\
+                 export inline constexpr unsigned char emb[] = {\n\
+                 #embed \"bytes.bin\"\n\
+                 };\n\
+                 export int cross_m =\n\
+                 #include \"open_m.h\"\n\
+                 3);\n\
+                 export struct OkStruct { int x; };\n\
+                 export int ok_fn() { return 2; }\n";
+    std::fs::write(dir.join("p.cppm"), p_src).unwrap();
+    std::fs::write(
+        dir.join("q.cppm"),
+        "export module q;\nexport import p;\nexport int q_ok() { return ok_fn(); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("usep.cpp"),
+        "import p;\n\
+         int use() { S s{1}; OkStruct o{2}; return s.a + h() + o.x + ok_fn() + N::n_val + emb[0] + cross_m; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("useq.cpp"),
+        "import q;\n\
+         int use() { S s{1}; OkStruct o{2}; return s.a + h() + o.x + ok_fn() + q_ok() + N::n_val + emb[0] + cross_m; }\n",
+    )
+    .unwrap();
+
+    let run_ext = |extra: &[&str]| {
+        let mut args = vec!["-std=c++26", "-fkiln-decl-extents"];
+        args.extend_from_slice(extra);
+        let out = kiln(&dir, &args);
+        assert_eq!(out.code, 0, "{args:?}:\n{}", out.stderr);
+        out.stderr
+    };
+
+    // 1. Precompile `p.cppm` and transitive re-exporter `q.cppm` with declaration images.
+    let err_p = run_ext(&["-v", "-fkiln-bmi-image", "--precompile", "p.cppm", "-o", "p.pcm"]);
+    assert!(err_p.contains("with a declaration image of "), "{err_p}");
+
+    let err_q = run_ext(&[
+        "-v",
+        "-fkiln-bmi-image",
+        "-fmodule-file=p=p.pcm",
+        "--precompile",
+        "q.cppm",
+        "-o",
+        "q.pcm",
+    ]);
+    assert!(err_q.contains("imported 'p' from its declaration image"), "{err_q}");
+    assert!(err_q.contains("with a declaration image of "), "{err_q}");
+
+    // 2. Verify `-fkiln-dump-decl-extents` runs cleanly in both BMI image and replay modes.
+    let err_dump = run_ext(&[
+        "-v",
+        "-fsyntax-only",
+        "-fkiln-dump-decl-extents",
+        "-fkiln-bmi-image",
+        "-fmodule-file=p=p.pcm",
+        "usep.cpp",
+    ]);
+    assert!(err_dump.contains("imported 'p' from its declaration image"), "{err_dump}");
+    let _ = run_ext(&[
+        "-fsyntax-only",
+        "-fkiln-dump-decl-extents",
+        "-fmodule-file=p=p.pcm",
+        "usep.cpp",
+    ]);
+
+    // 3. Assert exact agreement across module compilation, BMI image, replay, and transitive image.
+    let mod_src = dir.join("p.cppm").to_str().unwrap().to_owned();
+    let direct_user = dir.join("usep.cpp").to_str().unwrap().to_owned();
+    let transitive_user = dir.join("useq.cpp").to_str().unwrap().to_owned();
+    let p_flag = format!("-fmodule-file=p={}", dir.join("p.pcm").to_str().unwrap());
+    let q_flag = format!("-fmodule-file=q={}", dir.join("q.pcm").to_str().unwrap());
+    let base = |extra: &[&str]| -> Vec<String> {
+        let mut out: Vec<String> =
+            ["-std=c++26", "-fsyntax-only", "-fkiln-decl-extents"].map(str::to_owned).to_vec();
+        out.extend(extra.iter().map(|&s| s.to_owned()));
+        out
+    };
+    assert_repro_decl_file_ranges("module-own", &base(&["-x", "c++-module", &mod_src]));
+    assert_repro_decl_file_ranges("bmi-image", &base(&["-fkiln-bmi-image", &p_flag, &direct_user]));
+    assert_repro_decl_file_ranges("replay", &base(&[&p_flag, &direct_user]));
+    assert_repro_decl_file_ranges(
+        "transitive-bmi-image",
+        &base(&["-fkiln-bmi-image", &p_flag, &q_flag, &transitive_user]),
+    );
+}
