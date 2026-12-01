@@ -908,9 +908,9 @@ impl RecordFlags {
     /// Shadow preprocessing could not follow part of the run (a restored
     /// prefix, a header unit, assembler-with-cpp, the include depth
     /// limit, a record overflow, a stable-entered file turned volatile):
-    /// a read's `None` divergence and a row's
-    /// `influenced == false` are not promises (spec/pp.md "Shadow
-    /// preprocessing").
+    /// every read is `Indirect` ([`PpRecord::divergence`], and
+    /// `Read::divergence` once the run has ended) and every row is
+    /// influenced (spec/pp.md "Shadow preprocessing").
     pub const SHADOW_INCOMPLETE: RecordFlags = RecordFlags(16);
 
     /// No gap.

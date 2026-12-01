@@ -8,7 +8,10 @@ use crate::options::Havoc;
 
 /// Whether a read may find a different binding or value in a variant
 /// (spec/pp.md "Shadow preprocessing"). `None` is a promise: the read
-/// finds the same in every variant.
+/// finds the same in every variant. A
+/// [`RecordFlags::SHADOW_INCOMPLETE`] record makes none: every read is
+/// `Indirect` ([`PpRecord::divergence`]; `Read::divergence` once the run
+/// has ended).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Divergence {
     /// The same in every variant (always, with shadow preprocessing off).
@@ -120,6 +123,35 @@ impl RecShadow {
 }
 
 impl PpRecord {
+    /// Shadow preprocessing is on and could not follow part of the run:
+    /// no read's `None` is a promise.
+    fn shadow_failed(&self) -> bool {
+        self.shadow.is_some() && self.flags.get().contains(RecordFlags::SHADOW_INCOMPLETE)
+    }
+
+    /// The divergence of `rd`, a read of this record (spec/pp.md "Shadow
+    /// preprocessing"): `rd.divergence()`, or `Indirect` for every read
+    /// while the record is [`RecordFlags::SHADOW_INCOMPLETE`] (a read
+    /// made before the gap was found fails closed too). The same as
+    /// `rd.divergence()` once the run has ended.
+    pub fn divergence(&self, rd: &super::Read) -> Divergence {
+        if self.shadow_failed() { Divergence::Indirect } else { rd.divergence() }
+    }
+
+    /// `bits`, the divergence bits of a read being made, as stored: every
+    /// read diverges once the record is `SHADOW_INCOMPLETE`.
+    pub(super) fn fold_div(&self, bits: u32) -> u32 {
+        if self.shadow_failed() { READ_DIVERGES } else { bits }
+    }
+
+    /// The run ended: a `SHADOW_INCOMPLETE` record makes every read
+    /// `Indirect`, so `Read::divergence` keeps the `None` promise alone.
+    pub(crate) fn shadow_end(&mut self) {
+        if self.shadow_failed() {
+            self.s3.fail_closed();
+        }
+    }
+
     /// Shadow preprocessing's mode and counters (`None`: it was off).
     pub fn shadow(&self) -> Option<&ShadowInfo> {
         self.shadow.as_deref().map(|s| &s.info)

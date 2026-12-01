@@ -131,7 +131,10 @@ impl Read {
 
     /// Whether the read may find a different binding or value in a
     /// variant ([`crate::PpOptions::shadow`], spec/pp.md "Shadow
-    /// preprocessing"): always `None` with shadow preprocessing off.
+    /// preprocessing"): always `None` with shadow preprocessing off. Once
+    /// the run has ended, every read of a
+    /// [`super::RecordFlags::SHADOW_INCOMPLETE`] record is `Indirect`; while
+    /// it runs, [`super::PpRecord::divergence`] folds that flag in.
     /// Inclusion decisions carry no read yet (until K2), so the absence
     /// of `Indirect` on an inclusion row is not proof of anything.
     pub fn divergence(&self) -> super::Divergence {
@@ -465,6 +468,14 @@ impl Stage3 {
         }
     }
 
+    /// Makes every read `Indirect` (a `SHADOW_INCOMPLETE` record: none of
+    /// its answers is a promise).
+    pub(super) fn fail_closed(&mut self) {
+        for r in &mut self.reads {
+            r.bits = (r.bits & !super::shadow::READ_DIRECT) | super::shadow::READ_DIVERGES;
+        }
+    }
+
     pub(super) fn bytes(&self) -> usize {
         use std::mem::size_of;
         self.made.capacity() * size_of::<(Loc, u32)>()
@@ -617,7 +628,7 @@ impl PpRecord {
         for e in self.s3.read.next_exp..n {
             let x = &self.exps[e as usize];
             let name = self.defs[x.def.index()].def.name;
-            let div = self.shadow.as_deref().map_or(0, |s| read_bits(s.exp(e)));
+            let div = self.fold_div(self.shadow.as_deref().map_or(0, |s| read_bits(s.exp(e))));
             let r = Read { at: x.name, name, def: x.def.0, bits: READ_EXPANDED | div | e };
             self.s3.reads.push(r);
         }
@@ -632,6 +643,7 @@ impl PpRecord {
         if !self.is_full() || !self.s3.read.active {
             return;
         }
+        let div = self.fold_div(div);
         self.flush_expanded();
         let def = def.map_or(NONE, |d| self.lookup(d).0);
         let bits = if left { READ_LEFT } else { READ_TESTED } | div | IX_MASK;
@@ -724,7 +736,7 @@ impl PpRecord {
         for e in exp0..n_exp {
             let x = &self.exps[e as usize];
             let name = self.defs[x.def.index()].def.name;
-            let div = self.shadow.as_deref().map_or(0, |s| read_bits(s.exp(e)));
+            let div = self.fold_div(self.shadow.as_deref().map_or(0, |s| read_bits(s.exp(e))));
             let r = Read { at: x.name, name, def: x.def.0, bits: READ_EXPANDED | div | e };
             self.s3.reads.push(r);
         }
@@ -1309,7 +1321,7 @@ impl Dumper<'_, '_> {
             if let Some(e) = exp {
                 let _ = write!(out, " exp {}", self.exp_keys[e.index()]);
             }
-            let div = rd.divergence();
+            let div = self.r.divergence(rd);
             if div != super::Divergence::None {
                 let _ = write!(out, " div={}", div.name());
             }

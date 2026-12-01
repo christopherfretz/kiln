@@ -158,9 +158,11 @@ impl Shadow {
 /// `SHADOW_INCOMPLETE` (that instance was not followed as volatile), so
 /// match by identity where spellings can differ: canonicalize names and
 /// roots, or compare the file system's file identities. A file the
-/// classifier cannot tie to a volatile root (a hard link into a volatile
-/// directory, reached only by its other name) is stable: the client names
-/// such files itself.
+/// classifier cannot tie to a volatile root is stable, and the client
+/// names such files itself: a hard link into a volatile directory reached
+/// only by its other name, and the target of a symbolic link inside a
+/// volatile directory (`own/k.h -> ../dep/k.h`) reached only by its own
+/// path (`dep/k.h`).
 #[derive(Clone)]
 pub struct VolatileFn(pub std::sync::Arc<dyn Fn(&ShadowFile<'_>) -> bool + Send + Sync>);
 

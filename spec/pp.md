@@ -1983,9 +1983,11 @@ promises. Spellings of one file differ through symbolic links, `..`, hard
 links and case on a case-insensitive file system, so an API client should
 match by identity (canonical paths, or the file system's file
 identities) rather than by text. A file the classifier cannot tie to a
-volatile root — a hard link into a volatile directory reached only by its
-other name — is stable: naming such files is the client's
-responsibility. The `<built-in>` predefines buffer is stable without
+volatile root is stable, and naming such files is the client's
+responsibility: a hard link into a volatile directory reached only by its
+other name, and a file a symbolic link inside a volatile directory points
+to (`own/k.h -> ../dep/k.h`) when it is reached only as `dep/k.h` (when it
+is also reached as `own/k.h`, it turns volatile there, as above). The `<built-in>` predefines buffer is stable without
 asking. `Havoc` is `F1` (default) or `All` (below). `params` (V4) is
 reserved: param roots are not computed yet. Driver:
 `-fkiln-pp-shadow-volatile=<prefix>` (repeatable; prefixes and names are
@@ -1995,7 +1997,10 @@ path-component boundary, resolved lexically or with symbolic links
 resolved (each side both ways), or when the file or a directory above its
 canonical path is the file or directory a prefix names, by device and
 inode: a hard link to a prefix that names a file, a prefix spelled in
-another case on a case-insensitive file system), `-fkiln-pp-shadow-havoc=f1|all`,
+another case on a case-insensitive file system; the prefixes are resolved
+once, when the run starts: a prefix that does not exist then matches only
+lexically, and the answer for each directory above a file is kept for the
+whole run), `-fkiln-pp-shadow-havoc=f1|all`,
 `-fkiln-pp-shadow-params`; each needs `-fkiln-pp-record[=full]` or
 `-fkiln-dump-pp-record` (spec/driver.md).
 
@@ -2044,6 +2049,12 @@ the clock (`__DATE__`, `__TIME__`, `__TIMESTAMP__` never diverge).
 
 > `None` ⇒ in every variant, this read finds the same binding or value.
 
+The promise is unconditional once the run has ended: a record with
+`SHADOW_INCOMPLETE` (below) has every read `Indirect`, including the reads
+made before shadow preprocessing lost track, which are rewritten when the
+main file ends. While the run is still going, `PpRecord::divergence(&Read)`
+folds the flag in (`Indirect` for every read once it is set); the dump
+prints that.
 `Direct`: the name's current binding (or non-binding) was made by a
 volatile `#define` or `#undef`, and its binding under V1 is known.
 `Indirect`: every other case in which sameness is not proved. A wrong
@@ -2129,8 +2140,10 @@ every stack unknown and `__COUNTER__` divergent (all names hot):
 
 **`SHADOW_INCOMPLETE`.** `RecordFlags::SHADOW_INCOMPLETE` (dump name
 `shadow-incomplete`) says shadow preprocessing could not follow part of
-the run, so its `None` reads and `influenced == false` rows are not
-promises (`influenced` then answers `true` for every row). Set when a PCH
+the run, so nothing it computed is a promise: every read is `Indirect`
+(reads made after the flag is set are stored so, earlier ones are
+rewritten at the end of the main file, and `PpRecord::divergence` answers
+so at any time) and `influenced` answers `true` for every row. Set when a PCH
 snapshot or a preprocessor-state record is restored (the shadow tables are
 not carried; the restored reads carry no divergence), on any header-unit
 import, on the include depth limit, on `TRUNCATED` or
@@ -2169,12 +2182,14 @@ with a diverging final read; `Direct` reads; the controls whose reads stay
 `None`; a balanced volatile stack; `defined` is not a mention;
 `__INCLUDE_LEVEL__` under a volatile and a stable main file; the record
 and `-E` identical with it off and on; `<bits/stdc++.h>` with nothing
-volatile; the cost probe), the unit tests of `crates/kiln_pp/src/shadow.rs`
+volatile; the cost probe; a `SHADOW_INCOMPLETE` record's reads fail
+closed), the unit tests of `crates/kiln_pp/src/shadow.rs`
 (the transfer rules), `crates/kiln_driver/src/args.rs` (`pp_shadow_flags`),
 `crates/kiln_driver/tests/pp_shadow_volatile.rs` (a volatile file reached
 through a symbolic link to it, a search directory or a prefix that is a
 symbolic link; `-working-directory`; a stable spelling met before the
-volatile one; a hard link to a prefix file; a prefix in another case,
+volatile one, also with a read before the volatile spelling is met; a
+hard link to a prefix file; a prefix in another case,
 where the file system is case-insensitive),
 and the dump goldens under `tests/conformance/cpp.cond/shadow`.
 

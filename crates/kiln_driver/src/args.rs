@@ -713,7 +713,9 @@ fn file_identity(_: &std::path::Path) -> Option<(u64, u64)> {
 /// two ways), or when it or a directory above its canonical path is the
 /// file or directory a prefix names (by identity: a hard link to a
 /// prefix file, a prefix spelled in another case on a case-insensitive
-/// file system).
+/// file system). The prefixes are resolved once, when the classifier is
+/// built: a prefix that does not exist then matches only lexically, and
+/// `dirs` keeps its answers for the whole run.
 struct VolatileRoots {
     cwd: String,
     prefixes: Vec<String>,

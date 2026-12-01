@@ -1386,6 +1386,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         if self.frames.len() <= 1 {
             let _ = t;
+            if let Some(r) = self.record.as_deref_mut() {
+                r.shadow_end();
+            }
             return true;
         }
         if self.state_hooks.is_some() && self.in_predefines() {

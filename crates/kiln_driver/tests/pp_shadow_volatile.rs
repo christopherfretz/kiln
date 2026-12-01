@@ -214,3 +214,24 @@ fn case_insensitive_prefix() {
     let out = dump(&d, &["-fkiln-pp-shadow-volatile=OWN", "main.cpp"]);
     assert!(read_of(&out, "FOO").contains(" div="), "{out}");
 }
+
+/// A read made before a later spelling turns its file volatile is not a
+/// promise: the record is `shadow-incomplete` and the read fails closed
+/// (`dep/k.h`, guarded, defines `FOO` after reaching itself as the
+/// volatile `own/k.h`; the main file's `#ifdef FOO` diverges).
+#[test]
+fn read_before_volatile_spelling_fails_closed() {
+    let d = tree(
+        "closed",
+        &["own", "dep"],
+        &[
+            ("dep/k.h", "#ifndef KG\n#define KG\n#include \"x.h\"\n#define FOO 2\n#endif\n"),
+            ("dep/x.h", "#include \"../own/k.h\"\n"),
+            ("main.cpp", "#include \"dep/k.h\"\n#ifdef FOO\n#endif\n"),
+        ],
+        &[("own/k.h", "../dep/k.h")],
+    );
+    let out = dump(&d, &["-fkiln-pp-shadow-volatile=own", "main.cpp"]);
+    assert!(out.contains("shadow-incomplete"), "{out}");
+    assert!(read_of(&out, "FOO").contains(" div="), "{out}");
+}

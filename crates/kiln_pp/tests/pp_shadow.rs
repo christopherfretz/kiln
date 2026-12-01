@@ -38,6 +38,17 @@ fn with_shadow<R>(
     sh: Option<Shadow>,
     f: impl FnOnce(&PpRecord, String) -> R,
 ) -> R {
+    with_shadow_opts(src, hdrs, sh, |_| {}, f)
+}
+
+/// [`with_shadow`], with `tweak` applied to the options.
+fn with_shadow_opts<R>(
+    src: &str,
+    hdrs: &[(&str, &str)],
+    sh: Option<Shadow>,
+    tweak: impl FnOnce(&mut PpOptions),
+    f: impl FnOnce(&PpRecord, String) -> R,
+) -> R {
     let interner = Interner::new();
     let sm = SourceManager::new();
     let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
@@ -47,6 +58,7 @@ fn with_shadow<R>(
     opts.reproducible_time = Some(("Jan  1 2000".to_owned(), "00:00:00".to_owned()));
     opts.pp_record = true;
     opts.shadow = sh;
+    tweak(&mut opts);
     let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
     let mut r = MemoryResolver::new();
     for (n, t) in hdrs {
@@ -652,4 +664,35 @@ fn shadow_cost() {
         }
         println!("shadow-cost {mode}: median {:.1} ms of 5", median(&mut t));
     }
+}
+
+/// `SHADOW_INCOMPLETE` fails closed on the read side too: once the run
+/// could not be followed (here the include depth limit, [cpp.include]),
+/// every read is `Indirect`, both those made before the gap and after it,
+/// through `Read::divergence` and `PpRecord::divergence` alike
+/// ([cpp.cond]).
+#[test]
+fn incomplete_reads_fail_closed() {
+    let src = "#define FOO 1\n#ifdef FOO\n#endif\n#include \"r.h\"\n#if FOO\n#endif\n";
+    let hdrs = [("r.h", "#include \"r.h\"\n")];
+    let sh = Some(volatile(false));
+    with_shadow_opts(
+        src,
+        &hdrs,
+        sh,
+        |o| o.max_include_depth = 4,
+        |rec, d| {
+            assert!(rec.gaps().contains(RecordFlags::SHADOW_INCOMPLETE), "{d}");
+            let mut n = 0;
+            for c in (0..rec.conds().len()).map(CondIx::from_index) {
+                for rd in rec.reads(c) {
+                    n += 1;
+                    assert_eq!(rd.divergence(), Divergence::Indirect, "{d}");
+                    assert_eq!(rec.divergence(rd), Divergence::Indirect, "{d}");
+                }
+            }
+            assert_eq!(n, 2, "{d}");
+            assert!(!d.lines().any(|l| l.starts_with("read ") && !l.contains(" div=")), "{d}");
+        },
+    );
 }
