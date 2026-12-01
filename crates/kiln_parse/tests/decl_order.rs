@@ -23,6 +23,15 @@ fn with_tu<R>(
     src: &str,
     check: impl FnOnce(&ParsedTu, &SourceManager) -> R,
 ) -> Option<R> {
+    with_tu_names(name, src, |tu, sm, _| check(tu, sm))
+}
+
+/// [`with_tu`], with a lookup of the written declarations by name.
+fn with_tu_names<R>(
+    name: &str,
+    src: &str,
+    check: impl FnOnce(&ParsedTu, &SourceManager, &dyn Fn(DeclKind, &str) -> DeclId) -> R,
+) -> Option<R> {
     let sm = SourceManager::new();
     let main = sm.add_virtual(name, src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
@@ -30,7 +39,26 @@ fn with_tu<R>(
     let opts = ParseOptions { decl_extents: true, ..ParseOptions::default() };
     let target = Target::for_arch(Arch::X86_64);
     let tu = parse_tu(&sm, &interner, main, &engine, target, &opts, ConstexprLimits::default());
-    (engine.error_count() == 0).then(|| check(&tu, &sm))
+    if engine.error_count() != 0 {
+        return None;
+    }
+    // The one written declaration of kind `kind` named `n`.
+    let find = |kind: DeclKind, n: &str| {
+        let hits: Vec<DeclId> = of_kind(&tu, kind)
+            .into_iter()
+            .filter(|&d| {
+                tu.ast.decls.get(d).name().as_ident().is_some_and(|s| interner.as_str(s) == n)
+            })
+            .collect();
+        assert_eq!(hits.len(), 1, "one {kind:?} {n}");
+        hits[0]
+    };
+    Some(check(&tu, &sm, &find))
+}
+
+/// Asserts `ds` is ascending (`DeclId` order).
+fn ascending(what: &str, ds: &[DeclId]) {
+    assert!(ds.windows(2).all(|w| w[0] < w[1]), "{what}: {ds:?}");
 }
 
 /// The written declarations of `tu` of kind `kind`, in `DeclId` order.
@@ -197,4 +225,120 @@ fn corpus_directories_keep_the_order() {
     let (checked, bad) = worker.expect("a thread").join().expect("no panic");
     assert!(checked >= 250, "the directories parse ({checked} files)");
     assert!(bad.is_empty(), "{} violations:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Each declaration nested in another before that one's locus precedes
+/// it, and each declaration after a locus follows it (spec/ast.md §4.6
+/// "The guarantee").
+#[test]
+fn nested_loci() {
+    let src = r"
+void ep(struct Q *q, int (*cb)(struct R *));
+void fd(int a = [] { int k1 = 0; return k1; }());
+auto ft(int b) -> decltype([] { int k2 = 0; return k2; }()) { return b; }
+template <int N = [] { int k3 = 0; return k3; }(), class T = decltype([] { int k4 = 0; return k4; }())>
+struct X {};
+template <class C1> concept Co = requires(C1 t1) { t1; } && sizeof([] { int k5 = 0; return k5; }()) == 4;
+template <class U> using AT = decltype([] { int k6 = 0; return k6; }());
+static_assert([] { int k7 = 1; return k7; }() == 1);
+consteval { int k8 = 0; (void)k8; }
+struct B {};
+struct D : decltype([] { int k9 = 0; (void)k9; return B{}; }()) {};
+enum G { H = sizeof([] { int k10 = 0; return k10; }()) };
+int v = [] { int k11 = 0; return k11; }();
+";
+    with_tu_names("nested.cpp", src, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let (rec, var, parm, f) =
+            (DeclKind::CXXRecord, DeclKind::Var, DeclKind::ParmVar, DeclKind::Function);
+        // A declarator's parameters, and the classes its
+        // elaborated-type-specifiers declare, precede it.
+        ascending("Q < q < ep", &[find(rec, "Q"), find(parm, "q"), find(f, "ep")]);
+        ascending("R < cb < ep", &[find(rec, "R"), find(parm, "cb"), find(f, "ep")]);
+        // A parameter precedes its default argument; the function follows
+        // its whole declarator (a trailing return type included).
+        ascending("a < k1 < fd", &[find(parm, "a"), find(var, "k1"), find(f, "fd")]);
+        ascending("b < k2 < ft", &[find(parm, "b"), find(var, "k2"), find(f, "ft")]);
+        // A template parameter follows its default ([basic.scope.pdecl]/9).
+        let (nttp, ttp) = (DeclKind::NonTypeTemplateParm, DeclKind::TemplateTypeParm);
+        ascending(
+            "k3 < N < k4 < T < X",
+            &[find(var, "k3"), find(nttp, "N"), find(var, "k4"), find(ttp, "T"), find(rec, "X")],
+        );
+        // A concept is at its name, before its constraint-expression.
+        ascending(
+            "C1 < Co < t1 < k5",
+            &[find(ttp, "C1"), find(DeclKind::Concept, "Co"), find(parm, "t1"), find(var, "k5")],
+        );
+        // An alias-declaration is after its defining-type-id.
+        ascending(
+            "U < k6 < AT",
+            &[find(ttp, "U"), find(var, "k6"), find(DeclKind::TypeAlias, "AT")],
+        );
+        // A `static_assert` and a consteval block are after their
+        // condition.
+        let sa = of_kind(tu, DeclKind::StaticAssert);
+        let cb = of_kind(tu, DeclKind::ConstevalBlock);
+        assert_eq!((sa.len(), cb.len()), (1, 1));
+        ascending(
+            "k7 < static_assert < k8 < consteval",
+            &[find(var, "k7"), sa[0], find(var, "k8"), cb[0]],
+        );
+        // A class is at its name, before its base-clause; an enumerator
+        // after its enumerator-definition; a variable before its
+        // initializer.
+        ascending("D < k9", &[find(rec, "D"), find(var, "k9")]);
+        ascending(
+            "G < k10 < H",
+            &[find(DeclKind::Enum, "G"), find(var, "k10"), find(DeclKind::EnumConstant, "H")],
+        );
+        ascending("v < k11", &[find(var, "v"), find(var, "k11")]);
+        // All of them are in the ordered class.
+        let order = tu.ast.decl_order(sm);
+        for (k, n) in
+            [(var, "k3"), (nttp, "N"), (DeclKind::Concept, "Co"), (parm, "t1"), (rec, "D")]
+        {
+            assert!(order.contains(find(k, n)), "{n} is ordered");
+        }
+    })
+    .expect("the nested declarations compile");
+}
+
+/// The exemptions a client detects with `DeclOrder::contains`: the
+/// declarations in a trailing requires-clause and in an enum-base
+/// precede the function or enumeration whose locus is before them; those
+/// in a class body follow members written after them; a label may be
+/// declared at a `goto` before it (spec/ast.md §4.6 "Exemptions").
+#[test]
+fn exemptions_are_detectable() {
+    let src = r"
+void tf(int);
+template <class T> void tf(T t) requires requires(T u) { tf(u); } {}
+enum E : decltype([] { int k = 0; return k; }()) { A };
+enum E2 : decltype(sizeof(struct EQ *)) { e2 };
+struct S { void m() { int in_body = 0; (void)in_body; } };
+void lab() { goto done; done:; }
+";
+    with_tu_names("exempt.cpp", src, |tu, sm, find| {
+        assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());
+        let order = tu.ast.decl_order(sm);
+        let (u, tf) = (find(DeclKind::ParmVar, "u"), find(DeclKind::FunctionTemplate, "tf"));
+        assert!(u < tf, "the requires-clause's parameter precedes the function template");
+        assert!(
+            !order.contains(u)
+                && order.contains(tf)
+                && order.contains(find(DeclKind::ParmVar, "t"))
+        );
+        let (k, e) = (find(DeclKind::Var, "k"), find(DeclKind::Enum, "E"));
+        assert!(k < e, "the enum-base's declaration precedes the enumeration");
+        assert!(!order.contains(k) && order.contains(e));
+        let (eq, e2) = (find(DeclKind::CXXRecord, "EQ"), find(DeclKind::Enum, "E2"));
+        assert!(eq < e2 && !order.contains(eq) && order.contains(e2));
+        assert!(order.contains(find(DeclKind::EnumConstant, "A")));
+        assert!(!order.contains(find(DeclKind::Var, "in_body")));
+        assert!(order.contains(find(DeclKind::CXXRecord, "S")));
+        assert!(!order.contains(find(DeclKind::Label, "done")));
+        assert!(tu.ast.in_decl_order(find(DeclKind::Function, "lab"), sm));
+    })
+    .expect("the exemptions compile");
 }

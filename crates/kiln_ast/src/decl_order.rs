@@ -1,11 +1,12 @@
 //! The declaration-order contract (spec/ast.md §4.6, WP-3900): within
-//! the ordered class, `DeclId` order is the order in which the
-//! declarations appear in the translation unit. [`Ast::decl_order_violations`]
-//! checks it over the declaration-extent table (§19), the record of every
-//! written declaration.
+//! the ordered class, `DeclId` order is the order of the declarations'
+//! loci in the translation unit. [`DeclOrder`] says which declarations
+//! are in that class ([`DeclOrder::contains`]) and checks the contract
+//! over the declaration-extent table (§19), the record of every written
+//! declaration ([`DeclOrder::violations`]).
 
 use crate::decl::{DeclKind, TemplLinkKind};
-use crate::decl_extents::DeclEnd;
+use crate::decl_extents::{DeclEnd, DeclExtent};
 use crate::ids::DeclId;
 use kiln_source::{Loc, SourceManager};
 use std::cmp::Ordering;
@@ -39,43 +40,289 @@ pub fn tu_cmp(sm: &SourceManager, a: Loc, b: Loc) -> Ordering {
     tu_position(sm, a).cmp(&tu_position(sm, b))
 }
 
-/// The class bodies of the written classes, outermost only, as
-/// translation-unit positions `[lo, hi)`, ascending.
-fn class_bodies(ast: &crate::Ast, sm: &SourceManager) -> Vec<(Vec<u32>, Vec<u32>)> {
-    let mut v: Vec<(Vec<u32>, Vec<u32>)> = ast
-        .decl_extents
-        .iter()
-        .filter(|(d, e)| {
-            e.body.lo.is_valid()
-                && matches!(
-                    ast.decls.get(*d).kind(),
-                    DeclKind::CXXRecord
-                        | DeclKind::ClassTemplateSpecialization
-                        | DeclKind::ClassTemplatePartialSpecialization
-                )
-        })
-        .map(|(_, e)| (tu_position(sm, e.body.lo), tu_position(sm, e.body.hi)))
-        .collect();
-    v.sort();
-    let mut out: Vec<(Vec<u32>, Vec<u32>)> = Vec::with_capacity(v.len());
-    for b in v {
-        if out.last().is_none_or(|l| b.0 >= l.1) {
-            out.push(b);
-        }
+/// A translation-unit position ([`tu_position`]).
+type Pos = Vec<u32>;
+
+/// Where a declaration's locus can be, as translation-unit positions:
+/// at or after `lo` (none: anywhere before `hi`), at or before `hi`
+/// (none: anywhere after `lo`).
+struct Locus {
+    lo: Option<Pos>,
+    hi: Option<Pos>,
+}
+
+/// The declaration order of one translation unit (spec/ast.md §4.6):
+/// the exempt regions, computed once from the declaration-extent table.
+pub struct DeclOrder<'a> {
+    ast: &'a crate::Ast,
+    sm: &'a SourceManager,
+    /// The exempt regions `[lo, hi)`, disjoint, ascending: class bodies,
+    /// trailing requires-clauses, enum-bases.
+    regions: Vec<(Pos, Pos)>,
+}
+
+impl std::fmt::Debug for DeclOrder<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeclOrder").field("regions", &self.regions).finish_non_exhaustive()
     }
-    out
 }
 
 impl crate::Ast {
-    /// The violations of the declaration-order contract (spec/ast.md
-    /// §4.6): written declarations of the ordered class (outside class
-    /// bodies, owned by this unit, with a `DeclId` of their own) whose
-    /// `DeclId` order is not the translation-unit order of their names
-    /// (of their first tokens when unnamed). A declaration nested in a
-    /// later one's declarator precedes it (its locus is after its
-    /// declarator). Empty when the declaration-extent table is off.
+    /// The declaration order of this unit (spec/ast.md §4.6); building it
+    /// walks the declaration-extent table once.
+    pub fn decl_order<'a>(&'a self, sm: &'a SourceManager) -> DeclOrder<'a> {
+        DeclOrder::new(self, sm)
+    }
+
+    /// Whether `d` is in the ordered class of spec/ast.md §4.6
+    /// ([`DeclOrder::contains`]). Each call walks the extent table: a
+    /// client asking about many declarations builds [`Self::decl_order`]
+    /// once.
+    pub fn in_decl_order(&self, d: DeclId, sm: &SourceManager) -> bool {
+        self.decl_order(sm).contains(d)
+    }
+
+    /// The violations of the declaration-order contract
+    /// ([`DeclOrder::violations`]). Empty when the declaration-extent
+    /// table is off.
     pub fn decl_order_violations(&self, sm: &SourceManager) -> Vec<String> {
-        let mut out = Vec::new();
+        self.decl_order(sm).violations()
+    }
+}
+
+/// The kinds made from a function declarator.
+fn is_function_kind(k: DeclKind) -> bool {
+    matches!(
+        k,
+        DeclKind::Function
+            | DeclKind::CXXMethod
+            | DeclKind::CXXConstructor
+            | DeclKind::CXXDestructor
+            | DeclKind::CXXConversion
+            | DeclKind::CXXDeductionGuide
+    )
+}
+
+impl<'a> DeclOrder<'a> {
+    fn new(ast: &'a crate::Ast, sm: &'a SourceManager) -> Self {
+        let mut o = DeclOrder { ast, sm, regions: Vec::new() };
+        let mut v: Vec<(Pos, Pos)> = Vec::new();
+        for (d, e) in ast.decl_extents.iter() {
+            if let Some((lo, hi)) = o.exempt_region(d, e) {
+                let (lo, hi) = (o.pos(lo), o.pos(hi));
+                if lo < hi {
+                    v.push((lo, hi));
+                }
+            }
+        }
+        v.sort();
+        for (lo, hi) in v {
+            match o.regions.last_mut() {
+                Some(l) if lo < l.1 => {
+                    if hi > l.1 {
+                        l.1 = hi;
+                    }
+                }
+                _ => o.regions.push((lo, hi)),
+            }
+        }
+        o
+    }
+
+    fn pos(&self, l: Loc) -> Pos {
+        tu_position(self.sm, l)
+    }
+
+    /// The region of row `e` of `d` whose declarations are exempt, as
+    /// locations `[lo, hi)`:
+    /// - a class body (§4.6 "Class bodies");
+    /// - a function's trailing requires-clause, through the end of its
+    ///   declaration before its body: the clause is parsed before sema
+    ///   makes the function (it takes part in matching redeclarations), so
+    ///   the declarations in it precede the function;
+    /// - an enum-base (after the enumeration's name, before its body):
+    ///   parsed before sema makes the enumeration (its fixed underlying
+    ///   type takes part in matching redeclarations); a named
+    ///   enumeration's only.
+    fn exempt_region(&self, d: DeclId, e: &DeclExtent) -> Option<(Loc, Loc)> {
+        let ast = self.ast;
+        let kind = ast.decls.get(d).kind();
+        let end = if e.body.lo.is_valid() { e.body.lo } else { e.own.hi };
+        match kind {
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+                if e.body.lo.is_valid() =>
+            {
+                Some((e.body.lo, e.body.hi))
+            }
+            // A named one's: an unnamed enumeration's enum-base starts
+            // where the enumeration does.
+            DeclKind::Enum => (e.name.hi.is_valid() && end.is_valid()).then_some((e.name.hi, end)),
+            k if is_function_kind(k) => {
+                let r = *ast.templates.trailing_requires.get(d)?;
+                let lo = ast.begin_loc(r);
+                // Only a clause written in this row (a redeclaration's
+                // row has its own declaration).
+                let within = lo.is_valid()
+                    && e.own.lo.is_valid()
+                    && end.is_valid()
+                    && self.pos(e.own.lo) <= self.pos(lo)
+                    && self.pos(lo) < self.pos(end);
+                within.then_some((lo, end))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether translation-unit position `p` is in an exempt region.
+    fn exempt(&self, p: &Pos) -> bool {
+        let k = self.regions.partition_point(|r| r.0 <= *p);
+        k > 0 && *p < self.regions[k - 1].1
+    }
+
+    /// Whether `d` may be in the ordered class whatever its position.
+    fn ordered_kind(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        // A declaration an imported unit owns was not written here.
+        if ast.modules.owner(d).unit != 0 {
+            return false;
+        }
+        // A label first named by a `goto` is declared there, before its
+        // definition's row.
+        if ast.decls.get(d).kind() == DeclKind::Label {
+            return false;
+        }
+        // An explicit specialization or instantiation is keyed by the
+        // specialization (or member of one), which a use may have
+        // declared before it (§19.1 "Keys").
+        !matches!(
+            ast.templ_link(d).get(),
+            Some((TemplLinkKind::Specialization | TemplLinkKind::MemberOfSpecialization, _))
+        )
+    }
+
+    /// The position the rules place `d` at: its name, else its first
+    /// token.
+    fn anchor(e: &DeclExtent) -> Loc {
+        if e.name.lo.is_valid() {
+            e.name.lo
+        } else if e.own.lo.is_valid() {
+            e.own.lo
+        } else {
+            e.full.lo
+        }
+    }
+
+    /// Whether `d` is in the ordered class of spec/ast.md §4.6: it has a
+    /// row (it was written), this unit owns it, it is not a label, an
+    /// explicit specialization or instantiation (or a member of one), and
+    /// it is written outside every exempt region (class bodies, trailing
+    /// requires-clauses, enum-bases).
+    pub fn contains(&self, d: DeclId) -> bool {
+        let Some(e) = self.ast.decl_extents.get(d) else { return false };
+        let at = Self::anchor(e);
+        self.ordered_kind(d) && at.is_valid() && !self.exempt(&self.pos(at))
+    }
+
+    /// Where `d`'s locus can be ([basic.scope.pdecl]), from its row `e`.
+    fn locus(&self, d: DeclId, e: &DeclExtent) -> Locus {
+        let ast = self.ast;
+        let kind = ast.decls.get(d).kind();
+        let at = self.pos(Self::anchor(e));
+        let exact = |p: Pos| Locus { lo: Some(p.clone()), hi: Some(p) };
+        let after = |l: Loc| if l.is_valid() { Some(self.pos(l)) } else { None };
+        let named = e.name.lo.is_valid();
+        // The templated declaration of a template's row (they share it).
+        let pattern = ast.template_info(d).and_then(|i| i.pattern).unwrap_or(d);
+        match kind {
+            // Immediately after the name (a class's simple-template-id
+            // included, which the row's name covers): a class, an
+            // enumeration, a namespace, a concept.
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplate
+            | DeclKind::ClassTemplatePartialSpecialization
+            | DeclKind::Enum
+            | DeclKind::Namespace
+            | DeclKind::Concept
+                if named =>
+            {
+                exact(self.pos(e.name.hi))
+            }
+            // An unnamed class or enumeration: its head.
+            DeclKind::CXXRecord | DeclKind::Enum => {
+                let end = if e.body.lo.is_valid() { e.body.lo } else { e.own.hi };
+                Locus { lo: Some(at), hi: after(end) }
+            }
+            // At the start: a linkage specification, an export block.
+            DeclKind::LinkageSpec | DeclKind::Export => exact(self.pos(e.full.lo)),
+            // Immediately after the whole declaration: a template
+            // parameter (its default included), an enumerator-definition,
+            // an alias-declaration, a namespace alias, a using-directive,
+            // a `static_assert`, a consteval block.
+            DeclKind::TemplateTypeParm
+            | DeclKind::NonTypeTemplateParm
+            | DeclKind::TemplateTemplateParm
+            | DeclKind::EnumConstant
+            | DeclKind::TypeAlias
+            | DeclKind::TypeAliasTemplate
+            | DeclKind::NamespaceAlias
+            | DeclKind::UsingDirective
+            | DeclKind::StaticAssert
+            | DeclKind::ConstevalBlock => {
+                let end = if e.own.hi.is_valid() { e.own.hi } else { e.full.hi };
+                exact(self.pos(end))
+            }
+            // A using-declarator: after it, within the declaration.
+            DeclKind::Using | DeclKind::UsingEnum | DeclKind::UsingPack => {
+                Locus { lo: Some(at), hi: after(e.full.hi) }
+            }
+            // A label first named by a `goto` is declared there: only its
+            // definition bounds it.
+            DeclKind::Label => Locus { lo: None, hi: Some(at) },
+            // A for-range-declaration's variables (and structured
+            // bindings, which may be one's) are made after the
+            // for-range-initializer, which the row does not bound.
+            DeclKind::Var | DeclKind::Binding if e.end == DeclEnd::Other => {
+                Locus { lo: Some(at), hi: None }
+            }
+            DeclKind::Binding => Locus { lo: Some(at), hi: None },
+            // A declarator: after the complete declarator, before its
+            // initializer, trailing requires-clause or body.
+            k if is_function_kind(k) || k == DeclKind::FunctionTemplate => {
+                let mut end = if e.body.lo.is_valid() { e.body.lo } else { e.own.hi };
+                if let Some(&r) = ast.templates.trailing_requires.get(pattern) {
+                    let b = ast.begin_loc(r);
+                    if b.is_valid() && self.pos(b) >= at && self.pos(b) < self.pos(end) {
+                        end = b;
+                    }
+                }
+                Locus { lo: Some(at), hi: after(end) }
+            }
+            DeclKind::Var | DeclKind::VarTemplate => {
+                let mut end = if e.own.hi.is_valid() { e.own.hi } else { e.full.hi };
+                if let Some(init) = ast.decls.var(pattern).and_then(|v| v.init) {
+                    let b = ast.begin_loc(init);
+                    if b.is_valid() && self.pos(b) > at && self.pos(b) < self.pos(end) {
+                        end = b;
+                    }
+                }
+                Locus { lo: Some(at), hi: after(end) }
+            }
+            // Any other declaration: within its row.
+            _ => {
+                let end = if e.own.hi.is_valid() { e.own.hi } else { e.full.hi };
+                Locus { lo: Some(at), hi: after(end) }
+            }
+        }
+    }
+
+    /// The violations of the contract (spec/ast.md §4.6): declarations of
+    /// the ordered class whose locus cannot be after the locus of one with
+    /// a smaller `DeclId` (its latest possible position is before the
+    /// other's earliest).
+    pub fn violations(&self) -> Vec<String> {
+        let sm = self.sm;
         let lc = |l: Loc| {
             sm.line_col(sm.spelling_loc(l)).map_or_else(
                 || "?".to_string(),
@@ -86,102 +333,46 @@ impl crate::Ast {
                 },
             )
         };
-        let bodies = class_bodies(self, sm);
-        let in_body = |pos: &Vec<u32>| {
-            let k = bodies.partition_point(|b| b.0 <= *pos);
-            k > 0 && *pos < bodies[k - 1].1
-        };
-        // The latest position seen so far, and its declaration.
-        let mut max: Option<(DeclId, Vec<u32>, Loc)> = None;
+        let mut out = Vec::new();
+        // The latest earliest-locus seen so far, and its declaration.
+        let mut max: Option<(Pos, DeclId, Loc)> = None;
         let mut last: Option<DeclId> = None;
-        for (d, e) in self.decl_extents.iter() {
+        for (d, e) in self.ast.decl_extents.iter() {
             // A later row of a declaration written again under its
             // `DeclId` (an explicit instantiation, a repeated
             // specialization declaration, §19.1 "Keys").
             if last.replace(d) == Some(d) {
                 continue;
             }
-            if !self.in_ordered_class(d) {
-                continue;
-            }
-            let at = if e.name.lo.is_valid() { e.name.lo } else { e.full.lo };
-            if !at.is_valid() {
-                continue;
-            }
-            let pos = tu_position(sm, at);
-            if in_body(&pos) {
-                continue;
-            }
-            let Some((p, mpos, mat)) = &max else {
-                max = Some((d, pos, at));
-                continue;
-            };
-            if pos >= *mpos {
-                max = Some((d, pos, at));
-                continue;
-            }
-            // A for-range-declaration's variables are made after the
-            // for-range-initializer (their locus, [stmt.ranged]/1,
-            // [stmt.expand]), which the row does not bound: a variable
-            // whose row ends at its declarator is not checked.
-            if e.end == DeclEnd::Other
-                && matches!(self.decls.get(d).kind(), DeclKind::Var | DeclKind::Binding)
+            let at = Self::anchor(e);
+            if !at.is_valid()
+                || !self.ordered_kind(d) && self.ast.decls.get(d).kind() != DeclKind::Label
             {
                 continue;
             }
-            // A declaration nested in `d`'s declaration before its body (a
-            // parameter, a class an elaborated-type-specifier in a
-            // parameter declares) precedes `d`, whose locus is after its
-            // declarator. A `static_assert` and a consteval block are made
-            // from their finished condition (a consteval block's body is
-            // its lambda's), so all they contain precedes them.
-            let made_at_end = matches!(
-                self.decls.get(d).kind(),
-                DeclKind::StaticAssert | DeclKind::ConstevalBlock
-            );
-            let before_body = if made_at_end && e.full.hi.is_valid() {
-                e.full.hi
-            } else if e.body.lo.is_valid() {
-                e.body.lo
-            } else {
-                e.own.hi
-            };
-            let lo = if e.full.lo.is_valid() { e.full.lo } else { e.own.lo };
-            if lo.is_valid() && tu_position(sm, lo) <= *mpos && *mpos < tu_position(sm, before_body)
-            {
+            if self.exempt(&self.pos(at)) {
                 continue;
             }
-            out.push(format!(
-                "{:?} #{} at {} comes before {:?} #{} at {}",
-                self.decls.get(d).kind(),
-                d.index(),
-                lc(at),
-                self.decls.get(*p).kind(),
-                p.index(),
-                lc(*mat),
-            ));
+            let l = self.locus(d, e);
+            if let (Some(hi), Some((mpos, p, mat))) = (&l.hi, &max)
+                && hi < mpos
+            {
+                out.push(format!(
+                    "{:?} #{} at {} comes before {:?} #{} at {}",
+                    self.ast.decls.get(d).kind(),
+                    d.index(),
+                    lc(at),
+                    self.ast.decls.get(*p).kind(),
+                    p.index(),
+                    lc(*mat),
+                ));
+            }
+            if let Some(lo) = l.lo
+                && max.as_ref().is_none_or(|m| lo > m.0)
+            {
+                max = Some((lo, d, at));
+            }
         }
         out
-    }
-
-    /// Whether `d` may be in the ordered class of spec/ast.md §4.6 (the
-    /// class-body rule is positional, [`Self::decl_order_violations`]).
-    fn in_ordered_class(&self, d: DeclId) -> bool {
-        // A declaration an imported unit owns was not written here.
-        if self.modules.owner(d).unit != 0 {
-            return false;
-        }
-        // A label first named by a `goto` is declared there, before its
-        // definition's row.
-        if self.decls.get(d).kind() == DeclKind::Label {
-            return false;
-        }
-        // An explicit specialization or instantiation is keyed by the
-        // specialization (or member of one), which a use may have
-        // declared before it (§19.1 "Keys").
-        !matches!(
-            self.templ_link(d).get(),
-            Some((TemplLinkKind::Specialization | TemplLinkKind::MemberOfSpecialization, _))
-        )
     }
 }
