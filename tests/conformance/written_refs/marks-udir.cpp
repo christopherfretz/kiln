@@ -24,3 +24,23 @@ template <class T> T t() {
   return v;
 }
 int y = t<int>();
+// An explicit specialization of a member ([temp.expl.spec]/1) is written
+// source although its class is an implicit instantiation: its
+// directives are listed and its declarations (`loc`, `q`) printed.
+template <class T> struct X {
+  void f();
+  struct Y;
+};
+template <> void X<int>::f() {
+  using namespace m;
+  int loc = v;
+  (void)loc;
+}
+template <> struct X<int>::Y {
+  int q;
+  int r = q;
+  void g() {
+    using namespace k;
+    (void)u;
+  }
+};

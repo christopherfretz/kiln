@@ -2364,6 +2364,13 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 NameClass::Dependent
             } else if let Some(m) = member {
                 m
+            } else if template_kw {
+                // Still at `template`: the name's lookup notes under the
+                // name, as a lookahead's does (spec/ast.md §18.16.1).
+                self.s.set_lookahead_key(self.tok_at(self.pos + k).span.hi);
+                let c = self.s.classify_name(name, qual.map(|q| q.0));
+                self.s.set_lookahead_key(Loc::INVALID);
+                c
             } else {
                 self.s.classify_name(name, qual.map(|q| q.0))
             };

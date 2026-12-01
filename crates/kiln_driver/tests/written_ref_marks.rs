@@ -266,16 +266,19 @@ fn imported_rows_print_imported() {
 }
 
 const HEADER: &str = "namespace n { struct S { int v; }; inline int f(S s) { return s.v; } }\n\
-    template <class T> struct X { struct Y { static const int z = 1; }; };\n\
-    inline int h() { return X<char>::Y::z; }\n";
-const MAIN: &str = "int g() { return n::f(n::S{1}) + X<int>::Y::z; }\n";
+    template <class T> struct X { struct Y { static const int z = 1; };\n\
+    template <class U> struct M { static const int k = 3; }; };\n\
+    inline int h() { return X<char>::Y::z + X<char>::template M<int>::k; }\n";
+const MAIN: &str =
+    "int g() { return n::f(n::S{1}) + X<int>::Y::z + X<long>::template M<int>::k; }\n";
 
 /// spec/ast.md §18.16.5: a snapshot made with the table but without
 /// marks, restored by a compile that records marks: the prefix's rows are
 /// `mark=none` and the main file's have marks. Made with marks, the dump
 /// equals the one with the header as an `-include`. Either way no mark
 /// is earlier than what its lookup found (a nested-name-specifier name
-/// after a template-id, in the prefix and in the main file).
+/// after a template-id or after `template`, in the prefix and in the
+/// main file).
 #[test]
 fn a_prefix_without_marks_has_no_context() {
     let dir = scratch("pch");

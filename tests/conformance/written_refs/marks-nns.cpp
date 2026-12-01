@@ -6,6 +6,10 @@
 // explicit specialization's declarator ([temp.expl.spec]/2). The parser's
 // lookahead looks the name up in the template before that; the later
 // lookup wins (a raw dump's `mark=#m` is never below `found-decl=#d`).
+// The same holds for a member template named after `template`
+// ([temp.names]/5): `W<char>::template M<int>::k`, in a declaration's
+// type, and `W<long>{}.template h<int>()`, whose member lookup runs once
+// its template arguments are parsed.
 //@ written-refs: marks-nns.refs
 //@ args: -fkiln-written-ref-marks
 template <class T> struct X {
@@ -29,3 +33,17 @@ template <class U> struct B {
   };
 };
 template <> int B<int>::In::q = 2;
+template <class P> struct W {
+  template <class Q> struct M {
+    static const int k = 3;
+    using V = int;
+  };
+  template <class Q> int h() { return 1; }
+};
+int c = W<char>::template M<int>::k;
+W<bool>::template M<int>::V c5 = 0;
+int e = W<long>{}.template h<int>();
+void g() {
+  W<short>::template M<long>::V v2 = W<unsigned>::template M<char>::k;
+  (void)v2;
+}

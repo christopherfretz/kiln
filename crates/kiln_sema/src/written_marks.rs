@@ -99,7 +99,13 @@ impl Sema<'_, '_> {
     /// Turns lookup-time marks on or off (`-fkiln-written-ref-marks`;
     /// effective only while the table is on).
     pub fn set_written_ref_marks(&mut self, on: bool) {
+        let was = self.ast.written_refs.marks_on();
         self.ast.written_refs.set_marks_on(on);
+        if !was {
+            // Instantiation runs are recorded from here (a restored prefix
+            // made without marks has none).
+            self.ast.written_refs.set_runs_from(self.ast.decls.len());
+        }
         self.lmarks.on = self.ast.written_refs.marks_on();
         if !self.lmarks.on {
             self.lmarks = LookupMarks::default();

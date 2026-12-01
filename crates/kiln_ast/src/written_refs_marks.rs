@@ -109,6 +109,10 @@ pub(super) struct MarkTable {
     pub(super) inst_decls: Vec<(u32, u32)>,
     /// The declaration count when the open outermost instantiation began.
     pub(super) inst_start: u32,
+    /// The declaration count when recording of `inst_decls` began: the
+    /// declarations at or below it (a prefix restored without marks) are
+    /// judged by their contexts instead.
+    pub(super) runs_from: u32,
 }
 
 /// [`WrittenRefs::marks_section`]: whether the producer recorded marks,
@@ -168,8 +172,16 @@ impl WrittenRefs {
         }
     }
 
-    /// True when an instantiation made `d` (recorded while marks are on).
-    fn made_by_instantiation(&self, d: DeclId) -> bool {
+    /// Marks were just turned on with `decls` declarations: the runs
+    /// cover only the later ones ([`MarkTable::runs_from`]).
+    pub fn set_runs_from(&mut self, decls: usize) {
+        if self.marks_on() {
+            self.marks.runs_from = u32::try_from(decls).unwrap_or(u32::MAX);
+        }
+    }
+
+    /// True when `d` is in a recorded run (an instantiation made it).
+    fn in_inst_run(&self, d: DeclId) -> bool {
         let i = d.index();
         let k = self.marks.inst_decls.partition_point(|r| r.1 < i);
         self.marks.inst_decls.get(k).is_some_and(|r| r.0 < i)
@@ -430,35 +442,13 @@ fn written_decl(ast: &crate::Ast, sm: &SourceManager, d: DeclId) -> bool {
     let n = ast.decls.get(d);
     if n.has(DeclFlags::IMPLICIT)
         || n.has(DeclFlags::INJECTED)
-        || ast.written_refs.made_by_instantiation(d)
         || n.ctx().is_some_and(|c| ast.decls.get(c).has(DeclFlags::IMPLICIT))
+        || ast.made_by_instantiation(d)
     {
         return false;
     }
     let loc = n.loc();
-    if !loc.is_valid() || sm.line_col(sm.spelling_loc(loc)).is_none() || sm.is_in_system_header(loc)
-    {
-        return false;
-    }
-    // Made by an instantiation: itself, or inside one (a parameter of an
-    // instantiated function, a friend an instantiated class declares), by
-    // semantic or lexical context; this also covers a prefix whose runs
-    // were not recorded.
-    let inst = |c: DeclId| {
-        ast.instantiated_from(c).is_some()
-            || ast
-                .spec_info(c)
-                .is_some_and(|(_, i)| i.kind != crate::templates::SpecKind::ExplicitSpecialization)
-    };
-    let mut x = Some(d);
-    for _ in 0..256 {
-        let Some(c) = x else { break };
-        if inst(c) || ast.decls.lexical_ctx(c).is_some_and(|l| l != c && inst(l)) {
-            return false;
-        }
-        x = ast.decls.get(c).ctx();
-    }
-    true
+    loc.is_valid() && sm.line_col(sm.spelling_loc(loc)).is_some() && !sm.is_in_system_header(loc)
 }
 
 impl WrittenRefs {
@@ -522,7 +512,7 @@ impl crate::Ast {
                 continue;
             }
             let Some(ctx) = n.ctx() else { continue };
-            if self.written_refs.made_by_instantiation(d) || self.made_by_instantiation_ctx(ctx) {
+            if self.made_by_instantiation(d) {
                 continue;
             }
             // A directive's semantic context is its namespace, or the
@@ -546,17 +536,39 @@ impl crate::Ast {
         self.written_refs.set_directives(v);
     }
 
-    /// True when `c` or a context enclosing it is an instantiation (a
-    /// prefix whose runs were not recorded).
-    fn made_by_instantiation_ctx(&self, c: DeclId) -> bool {
-        let mut x = Some(c);
+    /// True when an instantiation made `d` (spec/ast.md §18.16.4): it is
+    /// itself an implicit specialization or an instantiated member, or,
+    /// recorded with marks on, it is in a run of declarations an
+    /// outermost instantiation made (an injected friend, a substituted
+    /// parameter, a member of an instantiated class).
+    /// A declaration of a prefix restored without runs is judged by its
+    /// semantic and lexical contexts, up to an explicit or member
+    /// specialization (whose body is written).
+    fn made_by_instantiation(&self, d: DeclId) -> bool {
+        use crate::templates::SpecKind;
+        let explicit = |c: DeclId| {
+            self.spec_info(c).is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+                || self
+                    .member_spec_info(self.first(c))
+                    .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+        };
+        let inst = |c: DeclId| {
+            !explicit(c) && (self.instantiated_from(c).is_some() || self.spec_info(c).is_some())
+        };
+        if inst(d) {
+            return true;
+        }
+        let t = &self.written_refs;
+        if d.index() > t.marks.runs_from {
+            return t.in_inst_run(d);
+        }
+        let mut x = Some(d);
         for _ in 0..256 {
             let Some(c) = x else { break };
-            if self.instantiated_from(c).is_some()
-                || self.spec_info(c).is_some_and(|(_, i)| {
-                    i.kind != crate::templates::SpecKind::ExplicitSpecialization
-                })
-            {
+            if explicit(c) {
+                return false;
+            }
+            if inst(c) || self.decls.lexical_ctx(c).is_some_and(|l| l != c && inst(l)) {
                 return true;
             }
             x = self.decls.get(c).ctx();

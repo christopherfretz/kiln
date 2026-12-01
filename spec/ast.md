@@ -7342,7 +7342,12 @@ Which lookup is a row's:
   nested-name-specifier's name is looked up once its `::` is consumed).
   A lookup the parser's lookahead runs for a name ahead (tentative
   parsing, `scan_name_walk`) notes under that name's end only
-  (`Sema::set_lookahead_key`). Each note has a tier, weakest first:
+  (`Sema::set_lookahead_key`), and so do two lookups that run while the
+  parser is not at their name: a nested-name-specifier's member
+  template named after `template` (`X<char>::template M<int>::k`,
+  classified while the parser is still at `template`) and a class
+  member access's `.template h<args>`, looked up once its template
+  arguments are parsed. Each note has a tier, weakest first:
   `At` (the current token, or a lookahead's name), `Before` (the token
   before the last consumed one) and `Consumed` (the last consumed
   token). A note replaces one of a lower tier; at the same tier `At` and
@@ -7434,8 +7439,10 @@ per-specialization marks.
 `WrittenRefs::directives() -> &[RefDirective]`: every `UsingDirective`
 declaration of the unit written in the source, in declaration (arena)
 order (the copy an instantiation makes in an instantiated function body
-is left out: one made while an instantiation ran, §18.16.4, or in an
-instantiated context), built from the
+is left out: one made by an instantiation, §18.16.4; a directive in
+an explicit specialization of a member of an implicit instantiation,
+`template<> void X<int>::f() { using namespace n; }`, is written and
+listed), built from the
 arena when the parse ends (`Ast::build_ref_directives`, from
 `finish_tu`). `RefDirective` (8 bytes) is `{ decl, scope }`: the
 directive, whose mark is `decl.index()` (admitted at a lookup-time
@@ -7463,9 +7470,18 @@ exact: while marks are on, `Ast::begin_instantiation` and
 declarations (`MarkTable::inst_decls`, merged when adjacent), which
 holds what it injects or substitutes (an injected friend and its
 template parameters, a requires-expression's parameters substituted for
-a satisfaction check); a declaration whose semantic or lexical context
-chain reaches an instantiation, and an implicit one (an implicit
-deduction guide's parameters), are skipped too (`marks-inst.cpp`).
+a satisfaction check). Declarations from the point marks were turned
+on (`MarkTable::runs_from`, set by `Sema::set_written_ref_marks`) are
+judged by the runs alone, beside a declaration that is itself an
+implicit instantiation or specialization (not an explicit one). A
+restored prefix made without marks has no runs: its declarations are
+judged by context, made by an instantiation when the semantic or
+lexical context chain reaches an implicit instantiation before it
+reaches an explicit specialization (of the class, or of a member: a
+member of `template<> struct X<int>::Y`, a local of
+`template<> void X<int>::f()`, is written although `X<int>` is
+instantiated). An implicit declaration (an implicit deduction guide's
+parameters) is skipped too (`marks-inst.cpp`, `marks-udir.cpp`).
 With `KILN_WREF_RAW`, `#<n>:` precedes the position (the raw count),
 and a main row with a mark adds ` found-decl=#<n>`, the index of the
 declaration its lookup found (its `found`, else its entity), for the
@@ -7514,13 +7530,14 @@ these fields or lines print (`crates/kiln_driver/tests/written_ref_marks.rs`
     and `735,876` B for `146,898` rows on `Instructions.cpp` (5.01
     B/row, 4 directives); the pending notes peak at about 5,300
     (`sema.ref_mark_notes`, 90 KB reserved).
-  - NoContext: `17,806` and `6,792` rows, all but 3 and 1 of them
+  - NoContext: `17,805` and `6,786` rows, all but 2 and 0 of them
     dependent rows with no definition-context lookup (dependent member
     access, dependent operators and qualified names). The rest, made by
-    a lookup no note reaches: a destructor template-id after `->` on a
-    dependent object (`~_Rb_tree_node<_Val>`, 2) and a
-    nested-name-specifier name after `template` (1). Both are known
-    gaps, tracked by WP-3932.
+    a lookup no note reaches, is a destructor template-id after `->` on
+    a dependent object (`~_Rb_tree_node<_Val>`, 2): a known gap, tracked
+    by WP-3932. (A nested-name-specifier's member template after
+    `template`, `__allocator_traits_base::template __rebind<...>::`, is
+    marked by its lookahead note, §18.16.1.)
 
 Tests: `crates/kiln_ast/src/written_refs_carry.rs`
 (`marks_encode_and_decode`, `marks_round_trip_and_are_validated`,
