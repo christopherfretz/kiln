@@ -7126,12 +7126,14 @@ body, without re-lexing. `kiln_ast::decl_extents`; the field
   order, a shared row once per declaration), `len()` (rows, a shared
   row once),
   `module_decls()` (the module and import declarations' rows, §19.9),
+  `namespace_head(d)`, `namespace_openings(d)`, `written_inline(d)`
+  (§19.4),
   `dump(ast, sm, main)` (§19.7). Helpers on the row: `semi()` (the `;`
   as a span), `qualified_name()` (`[qual, name.hi)`), `prefix()` (the
   decl-specifier part shared by a declarator group).
 - **Writes** go through `set(d, e)`, `entry(d)`, `share(alias, d)`,
-  `push_module_decl(m)` and `get_mut(d)` (no-ops when off; each writes
-  `d`'s last row), `redeclare(d)` (a later declaration of `d` under the
+  `push_module_decl(m)`, `set_namespace_head(d, h)` and `get_mut(d)`
+  (no-ops when off; each writes `d`'s last row), `redeclare(d)` (a later declaration of `d` under the
   same `DeclId` begins: a new, empty last row; the parser's
   `ext_redecl`), `forget(d)`
   (a declaration the parse made and dropped), `mark()`/`truncate(mark)`
@@ -7227,6 +7229,52 @@ and `c` is the start of `a` (so `qualified_name()` of `c` is `a::b::c`).
 An inline component (`a::inline b`) is the same. A namespace alias is
 one row from `namespace` to `;` with `name` the alias.
 
+**Headers** (WP-3850). `NamespaceData::INLINE` is the namespace's
+inlineness, which an extension takes from the original definition
+whether it repeats the keyword or not ([namespace.def.general]/3), so
+it cannot say which opening wrote `inline`; a client that rewrites a
+header also needs its shape without re-lexing it. So each opening (each
+row above: a plain opening, a reopening, the anonymous one, each
+component of a nested definition) has a `NamespaceHead` (12 bytes):
+
+| field | meaning |
+|---|---|
+| `namespace_kw` | the definition's `namespace` keyword (shared by the components of `a::b::c`) |
+| `inline_kw` | the `inline` written on this opening: before `namespace`, or after the `::` before its component (`a::inline b`); invalid when none, also for an extension of an inline namespace that omits it; recorded for an extension that sema rejects for adding it to a non-inline namespace |
+| `flags` | `HAS_ATTRS`: the header holds an attribute-specifier (`[[...]]`, `__attribute__((...))`, `__declspec(...)`, `alignas(...)`), whether sema keeps, ignores or drops it (an unknown `[[foo]]`); `NOT_SPELLED`: a header token is not spelled where it stands, because it comes from a macro expansion (a name `NS` from `#define NS n`) or the file text between two header tokens holds more than whitespace, comments and line splices (a `_Pragma`, a macro that expands to nothing, a directive) |
+
+The header is the tokens from the opening's `inline` or `namespace` to
+its `{`, both included (a leading `export` and the declaration's other
+leading tokens are not part of it). Each component's name is its row's
+`name`. Locations are raw token locations (§19.6): an `inline` from a
+macro (`#define INL inline`) is a macro location whose `spelling_loc` is
+in the `#define` and whose `expansion_loc` is the use. The parser
+records the openings of a definition together, before its body, and
+reads the flags by looking ahead from the header's first token to its
+`{` (no token is consumed, no event fires early).
+
+Read access on `DeclExtents`: `namespace_head(d)` (opening `d`'s
+header), `namespace_openings(d)` (the openings of `d`'s definition in
+source order, `a`, `b`, `c` for any of them: the adjacent heads that
+share the `namespace` keyword), `written_inline(d)` (and
+`Ast::written_inline(d)`, `NamespaceHead::inline()`); `None` / empty
+when `d` has no header or the table is off. Write:
+`set_namespace_head(d, h)`.
+
+Storage: a side list `ns_heads` of `(DeclId, NamespaceHead)`, 16 bytes
+per namespace opening, ascending by declaration; nothing in the row
+(whose three padding bytes cannot hold a `Loc`), nothing per other
+declaration, and nothing when the table is off: it is opt-in with the
+table. A namespace definition is never parsed tentatively, so
+`truncate` leaves the list alone. On `<bits/stdc++.h>` (libstdc++ 14,
+`-std=c++26`): 688 namespace openings, 27 with a written `inline`, 285
+with an attribute in the header, 314 not spelled (the library's
+namespace macros); `decl_extents` grows by 11,008 bytes live (688 x 16,
+4,568,156 to 4,579,164, +0.24%; total accounted memory +0.02%); off,
+the memory report is unchanged (no `decl_extents` row). The dump
+(§19.7) appends ` ns=<L:C>`, ` inline=<L:C>` (` inline-exp=<L:C>` from
+a macro), ` header-attrs` and ` header-unspelled` to a namespace's row.
+
 ### 19.5 Declarator groups
 
 `int a, *b = 0;` declares two variables that share `full` (`int a, *b =
@@ -7268,7 +7316,8 @@ way.
 - **PCH.** The table is written into snapshots (§17; FORMAT_VERSION
   129; 146 since WP-2091, which adds the module and import declarations'
   rows; 152 since WP-2470, which adds the later rows of §19.1; 157 since
-  WP-2541, which adds the written attributes of §19.2), with its
+  WP-2541, which adds the written attributes of §19.2; 213 since
+  WP-3850, which adds the namespace headers of §19.4), with its
   on bit; the consumer then sets that bit from its own
   options. `-fkiln-decl-extents` is part of the PCH identity (a producer
   and a consumer must agree); `-fkiln-dump-decl-extents` is not, and
@@ -7276,7 +7325,9 @@ way.
 - **Module images** (spec/modules.md §11.11; IMAGE_VERSION 62, 79
   since WP-2091, 81 since WP-2470, which carries every row of a
   declaration written more than once, 84 since WP-2541, which carries
-  the rows' written attributes of §19.2). A module unit parsed with the
+  the rows' written attributes of §19.2, 117 since WP-3850, which
+  carries the namespace openings' headers of §19.4). A
+  module unit parsed with the
   table on carries a row
   per record that has one and per parameter of a function record,
   located in the image's location space; an importer whose table is on
@@ -7312,13 +7363,16 @@ row (`iter()`): by declaration in `DeclId` order, a declaration written
 more than once under one `DeclId` (§19.1) once per row in source order:
 
 ```
-<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>]
+<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [inline=<L:C> [inline-exp=<L:C>]] [header-attrs] [header-unspelled]]
 ```
 
 Positions are spelling locations, prefixed with the file's base name and
 `:` outside the main file. `own=` is printed when it differs from
 `full`; `<text>` is the name's source text; `exp=` the expansion point of
-a `full` that starts in a macro. A lambda in a qualified name prints as
+a `full` that starts in a macro; `ns=` and the rest a namespace
+opening's header (§19.4): its `namespace` keyword, the `inline` it
+wrote and that one's expansion point when it comes from a macro, and
+its two flags. A lambda in a qualified name prints as
 `(lambda at <file>:L:C)` without directories. A module or import
 declaration's row (§19.9) prints before the row of the first
 declaration made after it (at the end when none is):
@@ -7409,11 +7463,13 @@ module image: §19.6.
 
 Tests: `crates/kiln_ast/src/decl_extents.rs` (row sizes, off records
 nothing, set and share, `semi`/`prefix`, truncation, lambda names,
-module rows only when on, the trimmed capacity),
+module rows only when on, the trimmed capacity;
+`namespace_heads_group_by_definition`, WP-3850),
 `crates/kiln_parse/tests/decl_extents.rs` (the API on parsed source,
 capacity equal to length after the parse; `every_written_declaration_has_a_row`:
 every declaration of a source of every kind has a row but implicit
-declarations and copies, and no instantiation has one),
+declarations and copies, and no instantiation has one;
+`written_inline_is_per_opening` and `namespace_header_shape`, WP-3850),
 `crates/kiln_driver/src/snap_tests.rs` (`snapshot_round_trip_decl_extents`)
 and `tests/conformance/decl_extents/` (one per case of §19.2-§19.6,
 macros, templates, a PCH and module-image round trips:
@@ -7421,7 +7477,10 @@ macros, templates, a PCH and module-image round trips:
 `module-bodies-image.cpp`/`module-bodies-replay.cpp` for the
 declarations inside bodies, a partition, attributes, `export import`
 and a header unit; `elaborated-refs.cpp`, `stmt-decls.cpp` and
-`contract-result.cpp` for WP-2629/WP-2630).
+`contract-result.cpp` for WP-2629/WP-2630; `written-inline.cpp`,
+`written-inline-mismatch.cpp` and `namespace-header.cpp` for the
+namespace headers of §19.4, which `namespaces.cpp`, `pch.cpp` and the
+module pair also carry, WP-3850).
 
 ## 20. Public tables for tooling clients (WP-2024)
 

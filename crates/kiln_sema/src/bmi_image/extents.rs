@@ -25,12 +25,17 @@
 //! A row's written attributes ([`WrittenAttr`], an explicit
 //! instantiation's; WP-2541) follow the rows: each names its row by the
 //! row's index in the section, with its kind, syntax and two locations.
+//! Then the header of each namespace opening record ([`NamespaceHead`],
+//! WP-3850): the record, its `namespace` and `inline` keywords' locations
+//! and its flags.
 
 use super::{Image, NONE, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
 use kiln_ast::DeclId;
 use kiln_ast::attr::AttrKind;
-use kiln_ast::decl_extents::{DeclEnd, DeclExtent, ModuleDeclExtent, ModuleDeclKind, WrittenAttr};
+use kiln_ast::decl_extents::{
+    DeclEnd, DeclExtent, ModuleDeclExtent, ModuleDeclKind, NamespaceHead, WrittenAttr,
+};
 use kiln_source::{Loc, Span};
 
 /// The locations of one row, in [`DeclExtent`] field order.
@@ -69,6 +74,9 @@ pub(super) struct Extents {
     /// The rows' written attributes, ascending by entry, a row's in
     /// source order.
     attrs: Vec<AttrEntry>,
+    /// The namespace opening records' headers: (record, `namespace`,
+    /// `inline` or [`NONE`], flags), ascending by record (WP-3850).
+    heads: Vec<(u32, u32, u32, u8)>,
 }
 
 fn module_locs_of(e: &ModuleDeclExtent) -> [Loc; MLOCS] {
@@ -133,7 +141,16 @@ impl Writer<'_, '_, '_> {
         recs.sort_unstable();
         let mut out = Vec::new();
         let mut attrs = Vec::new();
+        let mut heads = Vec::new();
         for (i, d) in recs {
+            if let Some(h) = self.s.ast.decl_extents.namespace_head(d) {
+                let kw = self.loc(h.namespace_kw);
+                let inl = h.inline().map_or(Ok(NONE), |l| self.loc(l));
+                match (kw, inl) {
+                    (Ok(kw), Ok(inl)) => heads.push((i, kw, inl, h.flags)),
+                    _ => self.miss(i, "a namespace header the image does not carry")?,
+                }
+            }
             let ast = &self.s.ast;
             let params: Vec<DeclId> = match ast.decls.function(d) {
                 Some(fd) => ast.lists.iter::<DeclId>(fd.params).collect(),
@@ -175,6 +192,7 @@ impl Writer<'_, '_, '_> {
         }
         self.img.extents.entries = out;
         self.img.extents.attrs = attrs;
+        self.img.extents.heads = heads;
         Ok(())
     }
 
@@ -216,6 +234,13 @@ pub(super) fn encode_extents(w: &mut Wr, s: &Extents) {
         w.u32(lo);
         w.u32(hi);
     }
+    w.u32(u32::try_from(s.heads.len()).unwrap_or(u32::MAX));
+    for &(i, kw, inl, flags) in &s.heads {
+        w.u32(i);
+        w.u32(kw);
+        w.u32(inl);
+        w.u8(flags);
+    }
 }
 
 pub(super) fn decode_extents(r: &mut Rd) -> Res<Extents> {
@@ -253,7 +278,15 @@ pub(super) fn decode_extents(r: &mut Rd) -> Res<Extents> {
         let syntax = u8::try_from(ks >> 16).or_else(|_| bad("bad written attribute"))?;
         attrs.push((row, (ks & 0xffff) as u16, syntax, r.u32()?, r.u32()?));
     }
-    Ok(Extents { entries, module, attrs })
+    let nh = r.u32()? as usize;
+    if nh.saturating_mul(13) > r.0.len() {
+        return bad("length exceeds the section");
+    }
+    let mut heads = Vec::with_capacity(nh);
+    for _ in 0..nh {
+        heads.push((r.u32()?, r.u32()?, r.u32()?, r.u8()?));
+    }
+    Ok(Extents { entries, module, attrs, heads })
 }
 
 /// The section's records are in range and ascending, a parameter's
@@ -282,7 +315,15 @@ pub(super) fn validate_extents(img: &Image) -> Res<()> {
                 && lo != NONE
                 && hi != NONE
         })
-        && img.extents.attrs.windows(2).all(|w| w[0].0 <= w[1].0);
+        && img.extents.attrs.windows(2).all(|w| w[0].0 <= w[1].0)
+        // A namespace header names a namespace record, at most once, in
+        // order, with its keyword and known flags (WP-3850).
+        && img.extents.heads.iter().all(|&(i, kw, _, flags)| {
+            img.decls.get(i as usize).is_some_and(|d| matches!(d.payload, super::Payload::Namespace))
+                && kw != NONE
+                && flags & !(NamespaceHead::HAS_ATTRS | NamespaceHead::NOT_SPELLED) == 0
+        })
+        && img.extents.heads.windows(2).all(|w| w[0].0 < w[1].0);
     if ok { Ok(()) } else { bad("bad declaration extents") }
 }
 
@@ -293,6 +334,9 @@ pub(super) fn extent_offsets(img: &Image, offs: &mut Vec<u32>) {
     }
     offs.extend(img.extents.module.iter().flatten().copied().filter(|&o| o != NONE));
     offs.extend(img.extents.attrs.iter().flat_map(|&(_, _, _, lo, hi)| [lo, hi]));
+    offs.extend(
+        img.extents.heads.iter().flat_map(|&(_, kw, inl, _)| [kw, inl]).filter(|&o| o != NONE),
+    );
 }
 
 impl Sema<'_, '_> {
@@ -330,6 +374,13 @@ impl Sema<'_, '_> {
     ) {
         if !self.ast.decl_extents.is_on() {
             return;
+        }
+        // The namespace openings' headers (WP-3850), with the records.
+        for &(i, kw, inl, flags) in img.extents.heads.iter().filter(|_| reqs.is_none()) {
+            let Some(&d) = ids.get(i as usize) else { continue };
+            let inline_kw = if inl == NONE { Loc::INVALID } else { at(inl) };
+            let h = NamespaceHead { namespace_kw: at(kw), inline_kw, flags };
+            self.ast.decl_extents.set_namespace_head(d, h);
         }
         for (row, (i, k, locs, end)) in img.extents.entries.iter().enumerate() {
             if (*i == REQ) != reqs.is_some() {
