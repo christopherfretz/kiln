@@ -1474,9 +1474,9 @@ impl Oven {
                     let elem = OTy(arg!(3) as u32);
                     let p = match self.ptr_add_step(raw, v, aux, elem) {
                         Some(p) => p,
-                        None => match self.ptr_add_member(raw, v, aux, elem) {
+                        None => match self.ptr_add_member(raw, v, aux, elem, reg!(1)) {
                             Some(p) => p,
-                            None => match self.ptr_add_op(raw, v, aux, elem) {
+                            None => match self.ptr_add_op(raw, v, aux, elem, udesig::desig_of(reg!(1))) {
                                 Ok(p) => p,
                                 Err(f) => fail!(f),
                             },
@@ -1499,7 +1499,7 @@ impl Oven {
                     if dp | dq != 0 && self.desig_apart(p, dp, q, dq) {
                         fail!(Fault::PtrSub);
                     }
-                    match self.ptr_sub(p, q, elem) {
+                    match self.ptr_sub_desig(p, q, elem, dp, dq) {
                         Ok(d) => reg!(0) = d as u128,
                         Err(f) => fail!(f),
                     }
@@ -3212,6 +3212,30 @@ impl Oven {
     #[allow(clippy::inline_always)]
     #[inline(always)]
     fn extent_of(&self, raw: u64, elem: OTy) -> Result<(u64, u64, u64, bool), Fault> {
+        self.extent_of_in(raw, elem, None)
+    }
+
+    /// [`Oven::extent_of`] for a pointer whose tag `desig` names the union
+    /// members it designates (`vm/udesig.rs`): the extent within those
+    /// members ([`crate::ty::Types::extent_picked`], WP-3869).
+    #[cold]
+    #[inline(never)]
+    fn extent_of_desig(&self, raw: u64, elem: OTy, desig: u32) -> Result<(u64, u64, u64, bool), Fault> {
+        if desig == 0 {
+            return self.extent_of(raw, elem);
+        }
+        let pick = |u: OTy| self.udesig.member(desig, u);
+        self.extent_of_in(raw, elem, Some(&pick))
+    }
+
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    fn extent_of_in(
+        &self,
+        raw: u64,
+        elem: OTy,
+        pick: crate::ty::Pick<'_>,
+    ) -> Result<(u64, u64, u64, bool), Fault> {
         let p = Ptr::decode(raw);
         let Some(a) = self.alloc_any(p) else {
             return Err(Fault::Mem {
@@ -3228,7 +3252,11 @@ impl Oven {
         {
             return Ok((0, n, off / es, true));
         }
-        match self.types.extent(a.ty, off, p.past, elem) {
+        let ext = match pick {
+            None => self.types.extent(a.ty, off, p.past, elem),
+            Some(k) => self.types.extent_picked(a.ty, off, p.past, elem, k),
+        };
+        match ext {
             Some((start, n, arr)) => Ok((start, n, (off - start) / es, arr)),
             None => match self.empty_base_extent(a.ty, off, p.past, elem) {
                 Some(start) => Ok((start, 1, (off - start) / es, false)),
@@ -3260,8 +3288,24 @@ impl Oven {
             Some(p) => Ok(p),
             None => match self.ptr_add_front(raw, i, elem) {
                 Some(p) => Ok(p),
-                None => self.ptr_add_slow(raw, i, elem),
+                None => self.ptr_add_slow(raw, i, elem, 0),
             },
+        }
+    }
+
+    /// [`Oven::ptr_add`] of a pointer whose tag `desig` names the union
+    /// members it designates (`vm/udesig.rs`): the whole-array table
+    /// ([`Oven::ptr_add_front`]) does not know them, so the step is the
+    /// slow path's within those members (WP-3869).
+    #[cold]
+    #[inline(never)]
+    fn ptr_add_desig(&self, raw: u64, i: i128, elem: OTy, desig: u32) -> Result<u64, Fault> {
+        if desig == 0 {
+            return self.ptr_add(raw, i, elem);
+        }
+        match self.ptr_add_array(raw, i, false, elem, None) {
+            Some(p) => Ok(p),
+            None => self.ptr_add_slow(raw, i, elem, desig),
         }
     }
 
@@ -3307,8 +3351,10 @@ impl Oven {
     /// (WP-760). Out of line and not cold: the hot loop keeps one call.
     /// `None` sends the op to [`Oven::ptr_add_op`].
     #[inline(never)]
-    fn ptr_add_member(&self, raw: u64, v: u128, aux: u32, elem: OTy) -> Option<u64> {
-        if aux >> ptr_add_aux::SHIFT & ptr_add_aux::MASK == 0 {
+    fn ptr_add_member(&self, raw: u64, v: u128, aux: u32, elem: OTy, reg: u128) -> Option<u64> {
+        // A tagged pointer steps within the union members it names
+        // ([`Oven::ptr_add_desig`]).
+        if aux >> ptr_add_aux::SHIFT & ptr_add_aux::MASK == 0 || udesig::desig_of(reg) != 0 {
             return None;
         }
         let i = v as i128;
@@ -3320,7 +3366,7 @@ impl Oven {
     /// aux says (width, signedness, negated), then [`Oven::ptr_add`].
     #[cold]
     #[inline(never)]
-    fn ptr_add_op(&self, raw: u64, v: u128, aux: u32, elem: OTy) -> Result<u64, Fault> {
+    fn ptr_add_op(&self, raw: u64, v: u128, aux: u32, elem: OTy, desig: u32) -> Result<u64, Fault> {
         let mut i = if aux >> 8 & 1 != 0 || (aux & 0xFF) < 128 {
             v as i128
         } else {
@@ -3329,7 +3375,7 @@ impl Oven {
         if aux >> 9 & 1 != 0 {
             i = i.saturating_neg();
         }
-        self.ptr_add(raw, i, elem)
+        self.ptr_add_desig(raw, i, elem, desig)
     }
 
     /// [`Oven::ptr_add`] of `i`, negated when `neg`, in the common case,
@@ -3387,14 +3433,16 @@ impl Oven {
 
     /// [`Oven::ptr_add`] by the extent of the subobject `raw` lies in, the
     /// fault when the result leaves it.
-    fn ptr_add_slow(&self, raw: u64, i: i128, elem: OTy) -> Result<u64, Fault> {
+    fn ptr_add_slow(&self, raw: u64, i: i128, elem: OTy, desig: u32) -> Result<u64, Fault> {
         if raw == 0 {
             return if i == 0 { Ok(0) } else { Err(Fault::NullArith) };
         }
         if i == 0 {
             return Ok(raw);
         }
-        let (start, n, cur, array) = match self.extent_of(raw, elem) {
+        let ext =
+            if desig == 0 { self.extent_of(raw, elem) } else { self.extent_of_desig(raw, elem, desig) };
+        let (start, n, cur, array) = match ext {
             Ok(x) => x,
             Err(_) if Ptr::is_nowhere(raw) || self.fold_c_static && Ptr::decode(raw).is_fn() => {
                 return self.nowhere_add(raw, i, elem);
@@ -3443,6 +3491,13 @@ impl Oven {
     }
 
     pub(crate) fn ptr_sub(&self, p: u64, q: u64, elem: OTy) -> Result<i64, Fault> {
+        self.ptr_sub_desig(p, q, elem, 0, 0)
+    }
+
+    /// [`Oven::ptr_sub`] of pointers whose tags `dp`, `dq` name the union
+    /// members they designate (`vm/udesig.rs`, 0: none): each one's array
+    /// is found within its members (WP-3869).
+    pub(crate) fn ptr_sub_desig(&self, p: u64, q: u64, elem: OTy, dp: u32, dq: u32) -> Result<i64, Fault> {
         if p == 0 && q == 0 {
             return Ok(0);
         }
@@ -3454,10 +3509,11 @@ impl Oven {
             // Different complete objects.
             return Err(Fault::PtrArith { p, q, pointee: elem });
         }
-        let Ok((sp, _, ip, _)) = self.extent_of(p, elem) else {
+        let ext = |r, d| if d == 0 { self.extent_of(r, elem) } else { self.extent_of_desig(r, elem, d) };
+        let Ok((sp, _, ip, _)) = ext(p, dp) else {
             return self.nowhere_sub(p, q, elem).unwrap_or_else(|| self.c_static_sub(p, q, elem));
         };
-        let Ok((sq, _, iq, _)) = self.extent_of(q, elem) else {
+        let Ok((sq, _, iq, _)) = ext(q, dq) else {
             return self.c_static_sub(p, q, elem);
         };
         if sp != sq {
@@ -6317,9 +6373,9 @@ mod tests {
                         for aux in steps.iter().map(|s| base | s << ptr_add_aux::SHIFT) {
                             let got = match o.ptr_add_step(raw, v, aux, scalars[4]) {
                                 Some(p) => Ok(p),
-                                None => match o.ptr_add_member(raw, v, aux, scalars[4]) {
+                                None => match o.ptr_add_member(raw, v, aux, scalars[4], 0) {
                                     Some(p) => Ok(p),
-                                    None => o.ptr_add_op(raw, v, aux, scalars[4]),
+                                    None => o.ptr_add_op(raw, v, aux, scalars[4], 0),
                                 },
                             };
                             assert_eq!(ident(&got), ident(&want), "{v} {aux:#x}");

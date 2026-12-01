@@ -88,3 +88,23 @@ template int ek<static_cast<const void *>(&g2.u.a.u.b.x), 0>();
 template int ek<static_cast<const void *>(&g2.u.b.u.a.x), 0>();
 template int ek<&g2.u.b.u.b.y, 1>();
 template int ek<&g2.u.b.u.b.y + 1, 1>();
+// One past the end of a member of a union nested in a struct, where a
+// sibling array of the outer union covers the same bytes: the pointer
+// steps within the member it designates, so `&q4.u.m.q.b + 1` is one
+// past `q.b`, not `arr[1]` (`r.b`'s address).
+union Q1 { int a; int b; };
+struct Q2 { Q1 q; Q1 r; };
+union Q3 { Q2 m; int arr[2]; };
+struct Q4 { Q3 u; } q4;
+template int ei<&q4.u.m.q.b + 1>();
+template int ei<&q4.u.m.r.b>();
+template int ei<&q4.u.arr[0] + 1>();
+// A pointer to a member of a non-primary base converted to the derived
+// class: `mc` carries the conversion's `this` adjustment.
+struct MB { int x; int y; };
+struct MB2 { int q; };
+struct MD : MB, MB2 { int z; };
+template <auto M> int em() { return 0; }
+template int em<static_cast<int MD::*>(&MB2::q)>();
+template int em<static_cast<int MD::*>(&MB::y)>();
+template int em<static_cast<int MB2::*>(static_cast<int MD::*>(&MB2::q))>();

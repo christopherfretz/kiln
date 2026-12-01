@@ -3640,7 +3640,11 @@ offset (`Types::has_subobject`; a member or base the pointer reaches
 later, `p->k` of `const S *p = &u.s`, may be one the other member holds
 too; past 256 scalars or 1024 pairs the level is tagged). A member that
 holds no data (an empty class) never is. Each ambiguous level emits `VoidCast`
-aux `kbc::UNION_DESIG | idx << 4`, `[dst, p, union type]`. A chain
+aux `kbc::UNION_DESIG | idx << 4`, `[dst, p, union type]`. The
+decayed array member a subscript steps within is tagged before the step
+whatever the subscript's access (`Compiler::tag_array_base`; an address
+access tagged it already), so the element step of `u.b[0][1] = 7` stays
+in `b` and not a sibling array over the same bytes (WP-3869). A chain
 stops at a variable, a call, a reference member, a virtual base and a
 pointer dereference other than `(&x)->m`; a pointer from there has the
 tags its value carries.
@@ -3718,7 +3722,14 @@ lambda capture, a reference member).
 - a pointer subtraction (`PtrSub`, `Oven::desig_apart`): two pointers
   into one union object whose paths name different members of it are not
   elements of one array ([expr.add]/5), "subtracted pointers are not
-  elements of the same array", as clang says (GCC 16.1 accepts).
+  elements of the same array", as clang says (GCC 16.1 accepts);
+- pointer arithmetic and subtraction off the array-allocation step
+  (`Oven::ptr_add_desig`, `Oven::ptr_sub_desig`): the extent is found
+  within the members the path names (`Types::extent_picked`; "Pointer
+  arithmetic"), not in a sibling array over the same bytes, so `past`
+  and the element index are the designated member's (WP-3869). A tagged
+  register skips the whole-array table (`ptr_add_member`), which does
+  not know the members.
 Pointer equality and the relational operators compare addresses
 ([expr.eq]: `&u.a == &u.b` is true; [expr.rel]/5: `&u.a < &u.b` is false,
 as the operands compare equal), as clang and GCC do. A
@@ -4173,11 +4184,14 @@ extent holds it: pointer arithmetic on a pointer to one (`&static_cast<E
 &>(d) + 1`) falls back to `Oven::empty_base_extent`, an object that is
 no array element ([expr.add]/4), found by `Types::empty_base_owner` on
 the cold path (WP-3869). Within a union the extent is that of the
-first array member holding the byte, whichever member the pointer's
-union member designator names; the freeze re-derives `past` from the
-designator (spec/ast.md §9.1 "Designators"), but where the sibling's
-extent moved the pointer onto an element of the designated member the
-difference is lost (a known gap, the WP-3869 follow-up). Extents compare element types up to array-element
+first array member holding the byte, unless the pointer carries a union
+member designator (`vm/udesig.rs`) naming a member of that union: then
+only that member is walked (`Types::extent_picked`, from
+`Oven::ptr_add_desig` and `Oven::ptr_sub_desig`, which skip the
+whole-array table), so `&u.m.q.b + 1` in `union { S m; int arr[2]; }`
+is one past `q.b`, not `arr[1]`, and `&u.s[0].y + 1` beside `int
+i[4]` is one past `s[0].y` ([expr.add]/4, WP-3869). Untagged pointers
+pay nothing. Extents compare element types up to array-element
 qualifiers (`Types::same_unqualified`): `p[1][2]` through a `const S&`
 designates the member `P[2][3]` although the subscript's element type is
 `const P[3]` (WP-201). A function named by a `DeclRefExpr` or a member access

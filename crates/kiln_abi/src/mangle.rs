@@ -2945,8 +2945,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 let sel = self.ast.consts.union_path(unions);
                 self.pointer_value(ty, base, (offset, past), designated, sel, top);
             }
-            Scalar::MemberPtr { member, path, .. } => {
-                // `[X] [mc <type>] adL <member> E [E] [E]`.
+            Scalar::MemberPtr { member, path, derived, .. } => {
+                // `[X] [mc <type>] adL <member> E [<offset>] [E] [E]`.
                 if top {
                     self.out.push('X');
                 }
@@ -2958,8 +2958,17 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.entity(member);
                 self.out.push('E');
                 if !path.is_empty() {
-                    // The path adjustment (nonzero only for a non-primary
-                    // base) is not computed.
+                    // The `this` adjustment of the conversions, nonzero
+                    // for a non-primary base (WP-3869).
+                    match self.member_ptr_adjustment(member, path, derived) {
+                        Some(0) | None => {}
+                        Some(n) => {
+                            if n < 0 {
+                                self.out.push('n');
+                            }
+                            self.out.push_str(&n.unsigned_abs().to_string());
+                        }
+                    }
                     self.out.push('E');
                 }
                 if top {
@@ -2969,6 +2978,25 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // `L <info-type> <reflection> E` (spec/reflection.md §8.3).
             Scalar::Reflection { id, .. } => self.reflection_literal(ty, Some(id)),
         }
+    }
+
+    /// clang's `ASTContext::getMemberPointerPathAdjustment`: the byte
+    /// offset the base/derived conversions of a member pointer's `path`
+    /// (outermost first) add to `this`, negated for a pointer to a
+    /// derived class's member. `None` when a layout is not known.
+    fn member_ptr_adjustment(&self, member: DeclId, path: &[DeclId], derived: bool) -> Option<i64> {
+        let mut rd = self.ast.first(self.ast.semantic_parent(member)?);
+        let mut adj = 0u64;
+        for &step in path {
+            let step = self.ast.first(step);
+            let (base, der) = if derived { (step, rd) } else { (rd, step) };
+            let l = self.ast.layouts.get(self.ast.first(self.ast.definition(der)?))?;
+            let &(_, off) = l.bases.iter().find(|&&(b, _)| self.ast.first(b) == base)?;
+            adj += off;
+            rd = step;
+        }
+        let adj = i64::try_from(adj).ok()?;
+        Some(if derived { -adj } else { adj })
     }
 
     /// `L <type> <number> E` (`n` for negative; `0`/`1` for `bool`).

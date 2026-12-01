@@ -79,8 +79,6 @@ struct Rec {
     /// Has a virtual base somewhere (not trivially constructible: never
     /// a union member).
     virt: bool,
-    /// Has an array subobject somewhere.
-    arrays: bool,
 }
 
 /// One step of the model's designator.
@@ -125,19 +123,9 @@ impl Gen {
         };
         let virt = bases.iter().any(|&(b, v)| v || self.recs[b].virt)
             || fields.iter().any(|f| has(&f.ty, &self.recs));
-        let arrays = bases.iter().any(|&(b, _)| self.recs[b].arrays)
-            || fields.iter().any(|f| self.has_array(&f.ty));
         let name = format!("{p}{}", self.recs.len());
-        self.recs.push(Rec { name, union, bases, fields, virt, arrays });
+        self.recs.push(Rec { name, union, bases, fields, virt });
         self.recs.len() - 1
-    }
-
-    fn has_array(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Int => false,
-            Ty::Arr(..) => true,
-            Ty::Rec(r) => self.recs[*r].arrays,
-        }
     }
 
     fn empty(&mut self) -> usize {
@@ -218,19 +206,20 @@ impl Gen {
                 let n = 2 + self.rng.below(2);
                 let mut fields = Vec::new();
                 for _ in 0..n {
-                    let f = match self.rng.below(3) {
-                        0 | 1 => self.field(Ty::Int, false),
+                    // Arrays over the bytes of a sibling member: a
+                    // pointer steps within the member it designates.
+                    let f = match self.rng.below(4) {
+                        0 => self.field(Ty::Int, false),
+                        1 => {
+                            let t = self.int_array();
+                            self.field(t, false)
+                        }
                         _ if depth > 0 => {
                             let r = self.structure(depth - 1, true);
                             self.field(Ty::Rec(r), false)
                         }
                         _ => self.field(Ty::Int, false),
                     };
-                    // No arrays in unions: arithmetic in a union takes
-                    // the extent of an array member holding the byte,
-                    // whichever member the pointer designates
-                    // (designator-union-sibling-array-arith.cpp, xfail).
-                    let f = if self.has_array(&f.ty) { self.field(Ty::Int, false) } else { f };
                     fields.push(f);
                 }
                 self.add("U", true, Vec::new(), fields)
