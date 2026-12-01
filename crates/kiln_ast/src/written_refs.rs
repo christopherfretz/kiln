@@ -960,9 +960,14 @@ pub enum Unrecorded {
     /// The prefix of a precompiled header whose snapshot was made with
     /// recording off: no name parsed before the snapshot has an entry,
     /// and no dependent name of its templates has a per-specialization
-    /// row. Every file whose [`FileId::index`] is below `files` was
-    /// loaded by the prefix (the restoring compilation's own files
-    /// follow).
+    /// row. `files` is the snapshot's [`SourceManager::file_count`] at
+    /// restore time: every file loaded by the prefix has `FileId::index`
+    /// below `files` (and newly allocated consumer files follow). Note
+    /// that an identify-only entry allocated by the prefix (e.g. via
+    /// `#embed` or `-fkiln-pp-record-resolve-skipped` in a record-on PCH
+    /// built without written refs) also has `index < files` and promotes
+    /// in place if the consumer later `#include`s it, so its consumer-side
+    /// references ARE recorded even though its `FileId` is below `files`.
     Prefix {
         /// The number of files the snapshot's source manager held.
         files: u32,

@@ -749,6 +749,10 @@ pub struct Args {
     /// Scope of the preprocessing record (`-fkiln-pp-record=full` or
     /// `-fkiln-pp-record=structure`, default `Full`; WP-3729).
     pub pp_record_scope: kiln_pp::PpRecordScope,
+    /// `-fkiln-pp-record-resolve-skipped`: opt-in sub-option of
+    /// `-fkiln-pp-record` that resolves header-name operands of skipped-group
+    /// inclusion directives without perturbing state (WP-3865).
+    pub pp_record_resolve_skipped: bool,
     /// `-fkiln-dump-pp-record`: keep the preprocessing record and print it
     /// (with `-E` in place of the preprocessed text, after the origins of
     /// the output's macro-expanded tokens).
@@ -2213,6 +2217,10 @@ impl Args {
             "-fkiln-pp-record=structure" => {
                 self.pp_record = true;
                 self.pp_record_scope = kiln_pp::PpRecordScope::Structure;
+            }
+            "-fkiln-pp-record-resolve-skipped" => {
+                self.pp_record = true;
+                self.pp_record_resolve_skipped = true;
             }
             "-fkiln-builtin-literals" => self.builtin_literals = true,
             "-fkiln-dump-pp-record" => self.dump_pp_record = true,
@@ -4018,6 +4026,18 @@ mod tests {
             assert!(a.dump_pp_record);
             assert_eq!(a.pp_record_scope, PpRecordScope::Structure);
         }
+
+        // WP-3865: `-fkiln-pp-record-resolve-skipped` defaults to off and
+        // enables `pp_record` without clobbering `pp_record_scope`.
+        assert!(!parse("t.cpp").pp_record_resolve_skipped);
+        let a = parse("-fkiln-pp-record-resolve-skipped t.cpp");
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        assert!(a.pp_record && a.pp_record_resolve_skipped);
+        assert_eq!(a.pp_record_scope, PpRecordScope::Full);
+        let a = parse("-fkiln-pp-record=structure -fkiln-pp-record-resolve-skipped t.cpp");
+        assert!(a.errors.is_empty(), "{:?}", a.errors);
+        assert!(a.pp_record && a.pp_record_resolve_skipped);
+        assert_eq!(a.pp_record_scope, PpRecordScope::Structure);
 
         // Invalid value is rejected.
         let a = parse("-fkiln-pp-record=bogus t.cpp");

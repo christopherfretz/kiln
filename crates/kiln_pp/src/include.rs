@@ -95,6 +95,10 @@ pub struct EmbedRequest {
     pub name_span: Span,
     /// True for `__has_embed`: only existence and emptiness are asked.
     pub query_only: bool,
+    /// True when the caller wants the resource's [`FileId`] in the
+    /// [`SourceManager`] (for [`crate::PpRecord`] `Embedded` rows, WP-3862).
+    /// False when recording is off or for `__has_embed` (zero cost).
+    pub need_file: bool,
 }
 
 /// The contents of an embedded resource.
@@ -110,6 +114,11 @@ pub struct EmbedData {
     /// relative to the includer, as written, or an absolute name), as an
     /// inclusion's [`crate::Inclusion::lookup`].
     pub lookup: Option<u32>,
+    /// The resource's [`FileId`] in the [`SourceManager`] (same identity as
+    /// `Entered` rows' `file`) when [`EmbedRequest::need_file`] was set and
+    /// the bytes came from a file; `None` when `need_file` was false or when
+    /// replayed from a module file (WP-3862).
+    pub file: Option<FileId>,
 }
 
 /// Finds headers and resources for the preprocessor.
@@ -127,6 +136,26 @@ pub trait IncludeResolver {
     fn resolve_embed(&mut self, sm: &SourceManager, req: &EmbedRequest) -> Option<EmbedData> {
         let _ = (sm, req);
         None
+    }
+
+    /// Probes what a skipped-group inclusion directive (`#include`,
+    /// `#include_next`, `#import`, or `#embed`) with a header-name operand
+    /// would resolve to under the current search state, without firing
+    /// observers, recording lookup logs, updating header characteristic state,
+    /// or emitting diagnostics (spec/pp.md "Preprocessing record", WP-3865).
+    ///
+    /// The default returns [`crate::SkippedIncResolution::Unresolved`].
+    fn probe_skipped(
+        &mut self,
+        sm: &SourceManager,
+        kind: crate::record::IncKind,
+        name: &str,
+        angled: bool,
+        includer: Option<FileId>,
+        lookup_from: Option<u32>,
+    ) -> crate::record::SkippedIncResolution {
+        let _ = (sm, kind, name, angled, includer, lookup_from);
+        crate::record::SkippedIncResolution::Unresolved
     }
 
     /// The lookups recorded so far, if this resolver records them
@@ -166,6 +195,18 @@ pub struct NoIncludes;
 impl IncludeResolver for NoIncludes {
     fn resolve(&mut self, _sm: &SourceManager, _req: &IncludeRequest) -> Option<ResolvedInclude> {
         None
+    }
+
+    fn probe_skipped(
+        &mut self,
+        _sm: &SourceManager,
+        _kind: crate::record::IncKind,
+        _name: &str,
+        _angled: bool,
+        _includer: Option<FileId>,
+        _lookup_from: Option<u32>,
+    ) -> crate::record::SkippedIncResolution {
+        crate::record::SkippedIncResolution::NotFound
     }
 }
 
@@ -222,11 +263,24 @@ impl MemoryResolver {
 
     fn load(&mut self, sm: &SourceManager, dir: u8, name: &str, text: &str) -> Option<FileId> {
         if let Some(&f) = self.loaded.get(&(dir, name.to_string())) {
+            if sm.is_loaded(f) {
+                return Some(f);
+            }
+            sm.promote_virtual(f, text.to_string()).ok()?;
             return Some(f);
         }
         let f = sm.add_virtual(name, text.to_string()).ok()?;
         self.loaded.insert((dir, name.to_string()), f);
         Some(f)
+    }
+
+    fn identify(&mut self, sm: &SourceManager, dir: u8, name: &str) -> FileId {
+        if let Some(&f) = self.loaded.get(&(dir, name.to_string())) {
+            return f;
+        }
+        let f = sm.add_identified_virtual(name);
+        self.loaded.insert((dir, name.to_string()), f);
+        f
     }
 }
 
@@ -270,13 +324,62 @@ impl IncludeResolver for MemoryResolver {
         None
     }
 
-    fn resolve_embed(&mut self, _sm: &SourceManager, req: &EmbedRequest) -> Option<EmbedData> {
-        let all = self.resources.get(&req.name)?;
-        let start = usize::try_from(req.offset.unwrap_or(0)).unwrap_or(usize::MAX).min(all.len());
-        let rest = &all[start..];
-        let len = req
-            .limit
-            .map_or(rest.len(), |l| usize::try_from(l).unwrap_or(usize::MAX).min(rest.len()));
-        Some(EmbedData { bytes: rest[..len].to_vec(), path: Some(req.name.clone()), lookup: None })
+    fn resolve_embed(&mut self, sm: &SourceManager, req: &EmbedRequest) -> Option<EmbedData> {
+        let (bytes, file_dir) = {
+            let all = self.resources.get(&req.name)?;
+            let start =
+                usize::try_from(req.offset.unwrap_or(0)).unwrap_or(usize::MAX).min(all.len());
+            let rest = &all[start..];
+            let len = req
+                .limit
+                .map_or(rest.len(), |l| usize::try_from(l).unwrap_or(usize::MAX).min(rest.len()));
+            let file_dir = req.need_file.then(|| {
+                if self.headers.get(&req.name).is_some_and(|t| t.as_bytes() == all.as_slice()) {
+                    0
+                } else {
+                    3
+                }
+            });
+            (rest[..len].to_vec(), file_dir)
+        };
+        let file = file_dir.map(|dir| self.identify(sm, dir, &req.name));
+        Some(EmbedData { bytes, path: Some(req.name.clone()), lookup: None, file })
+    }
+
+    fn probe_skipped(
+        &mut self,
+        sm: &SourceManager,
+        kind: crate::record::IncKind,
+        name: &str,
+        angled: bool,
+        _includer: Option<FileId>,
+        lookup_from: Option<u32>,
+    ) -> crate::record::SkippedIncResolution {
+        use crate::record::{IncKind, SkippedIncResolution};
+        if kind == IncKind::Embed {
+            let Some(all) = self.resources.get(name) else {
+                return SkippedIncResolution::NotFound;
+            };
+            let dir = if self.headers.get(name).is_some_and(|t| t.as_bytes() == all.as_slice()) {
+                0
+            } else {
+                3
+            };
+            return SkippedIncResolution::Found(self.identify(sm, dir, name));
+        }
+        if kind == IncKind::IncludeNext && lookup_from.is_some() {
+            return if self.next_headers.contains_key(name) {
+                SkippedIncResolution::Found(self.identify(sm, 2, name))
+            } else {
+                SkippedIncResolution::NotFound
+            };
+        }
+        if self.headers.contains_key(name) {
+            return SkippedIncResolution::Found(self.identify(sm, 0, name));
+        }
+        if angled && self.system_headers.contains_key(name) {
+            return SkippedIncResolution::Found(self.identify(sm, 1, name));
+        }
+        SkippedIncResolution::NotFound
     }
 }
