@@ -15,8 +15,8 @@ use std::sync::Arc;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::ns_lookup::{
-    NewNs, NsCounterfactual, NsHeld, NsHow, NsLookup, NsRef, lookup_in_namespace, ns_closure,
-    resolve_ns_path,
+    NewNs, NsCounterfactual, NsHeld, NsHow, NsLookup, NsRef, NsUsing, NsUsingSet, NsViewError,
+    lookup_in_namespace, ns_closure, resolve_ns_path,
 };
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
@@ -109,11 +109,23 @@ impl Unit {
         }
     }
 
+    /// `using@<shadow line, or - when only the view brings it>:<namespace
+    /// holding the using-declaration><+ recomputed, ? not recomputed>`.
+    fn using(&self, u: NsUsing, cf: &NsCounterfactual<'_>) -> String {
+        let line = u.shadow.map_or("-".to_owned(), |s| self.line(s).to_string());
+        let set = match u.set {
+            NsUsingSet::Unit => "",
+            NsUsingSet::Recomputed => "+",
+            NsUsingSet::NotRecomputed => "?",
+        };
+        format!("using@{line}:{}{set}", self.r(u.at, cf))
+    }
+
     fn held(&self, h: NsHeld, cf: &NsCounterfactual<'_>) -> String {
         match h {
             NsHeld::Own => "own".to_owned(),
             NsHeld::Inline { via } => format!("inline({})", self.r(via, cf)),
-            NsHeld::UsingDecl { shadow } => format!("using@{}", self.line(shadow)),
+            NsHeld::UsingDecl(u) => self.using(u, cf),
         }
     }
 
@@ -131,7 +143,7 @@ impl Unit {
             match &f.how {
                 NsHow::Own => s.push_str("own"),
                 NsHow::Inline { via } => write!(s, "inline({})", self.r(*via, cf)).unwrap(),
-                NsHow::UsingDecl { shadow } => write!(s, "using@{}", self.line(*shadow)).unwrap(),
+                NsHow::UsingDecl(u) => s.push_str(&self.using(*u, cf)),
                 NsHow::Directive { path, directive, held } => {
                     let p: Vec<String> = path.iter().map(|&n| self.r(n, cf)).collect();
                     let d = directive.map_or("none".to_owned(), |d| {
@@ -151,9 +163,9 @@ impl Unit {
     /// empty counterfactual gives the identical answer.
     fn q(&self, p: &str, name: DeclName) -> String {
         let ns = NsRef::Real(self.ns(p));
-        let plain = lookup_in_namespace(&self.ast, ns, name, &NsCounterfactual::NONE);
+        let plain = lookup_in_namespace(&self.ast, ns, name, &NsCounterfactual::NONE).unwrap();
         let empty = NsCounterfactual::default();
-        assert_eq!(plain, lookup_in_namespace(&self.ast, ns, name, &empty));
+        assert_eq!(plain, lookup_in_namespace(&self.ast, ns, name, &empty).unwrap());
         self.render(&plain, &empty)
     }
 
@@ -168,7 +180,7 @@ impl Unit {
 
     /// The rendered lookup of `n` in `ns` under a counterfactual.
     fn qr(&self, ns: NsRef, n: &str, cf: &NsCounterfactual<'_>) -> String {
-        self.render(&lookup_in_namespace(&self.ast, ns, self.id(n), cf), cf)
+        self.render(&lookup_in_namespace(&self.ast, ns, self.id(n), cf).unwrap(), cf)
     }
 
     /// The namespace `path` (`"acme::a"`) names from the translation unit
@@ -176,6 +188,7 @@ impl Unit {
     fn resolve(&self, path: &str, cf: &NsCounterfactual<'_>) -> String {
         let syms: Vec<_> = path.split("::").map(|c| self.i.intern(c)).collect();
         resolve_ns_path(&self.ast, cf, NsRef::Real(self.ast.tu), &syms)
+            .unwrap()
             .map_or("none".to_owned(), |r| self.r(r, cf))
     }
 
@@ -285,7 +298,7 @@ fn two_paths_one_declaration() {
     assert_eq!(u.qi("P2", "s2"), "s2@4 dir[R2,S2]@7/own");
     // Same entity through `U`'s using-declaration and `S4` itself: once,
     // `U` first in declaration order.
-    assert_eq!(u.qi("P4", "s4"), "s4@8 dir[U]@10/using@9");
+    assert_eq!(u.qi("P4", "s4"), "s4@8 dir[U]@10/using@9:U");
 }
 
 /// [namespace.udecl]/1: a using-declaration in the searched namespace;
@@ -297,8 +310,8 @@ fn using_declaration_in_namespace() {
          namespace UD { using D::x; }
          namespace W { inline namespace V { using D::x; } }",
     );
-    assert_eq!(u.qi("UD", "x"), "x@1 using@2");
-    assert_eq!(u.qi("W", "x"), "x@1 using@3");
+    assert_eq!(u.qi("UD", "x"), "x@1 using@2:UD");
+    assert_eq!(u.qi("W", "x"), "x@1 using@3:V");
 }
 
 /// [namespace.memdef]/3: a hidden friend is visible only to
@@ -362,10 +375,14 @@ fn counterfactual_repro_move_of_k() {
     let u = parse(REPRO);
     let k = u.decl("legacy", "k");
     let acme = u.ns("acme");
-    let cf =
-        NsCounterfactual { add: &[(NsRef::Real(acme), k)], remove: &[k], ..Default::default() };
+    let legacy = NsRef::Real(u.ns("legacy"));
+    let cf = NsCounterfactual {
+        add: &[(NsRef::Real(acme), k)],
+        remove: &[(legacy, k)],
+        ..Default::default()
+    };
     let eq = DeclName::operator(OverloadedOperator::EqualEqual);
-    let r = lookup_in_namespace(&u.ast, NsRef::Real(acme), eq, &cf);
+    let r = lookup_in_namespace(&u.ast, NsRef::Real(acme), eq, &cf).unwrap();
     assert_eq!(u.render(&r, &cf), "operator==@3 dir[other]@4/own");
     assert_eq!(u.qc("acme", "k", &cf), "k@5 own");
     assert_eq!(u.qc("legacy", "k", &cf), "");
@@ -403,7 +420,7 @@ fn counterfactual_remove_reopens_closure() {
     );
     assert_eq!(u.qi("N", "x"), "x@3 own");
     let x = u.ast.first(u.decl("N", "x"));
-    let cf = NsCounterfactual { remove: &[x], ..Default::default() };
+    let cf = NsCounterfactual { remove: &[(NsRef::Real(u.ns("N")), x)], ..Default::default() };
     assert_eq!(u.qc("N", "x", &cf), "x@1 dir[D]@2/own");
 }
 
@@ -420,7 +437,7 @@ fn counterfactual_move_between_nominated_homes() {
     assert_eq!(u.qi("Q", "m"), "m@1 dir[Old]@3/own");
     let cf = NsCounterfactual {
         add: &[(NsRef::Real(u.ns("New")), m)],
-        remove: &[m],
+        remove: &[(NsRef::Real(u.ns("Old")), m)],
         ..Default::default()
     };
     assert_eq!(u.qc("Q", "m", &cf), "m@1 dir[New]@3/own");
@@ -432,7 +449,7 @@ fn counterfactual_move_between_nominated_homes() {
 impl Unit {
     /// [`ns_closure`] of `p` under `cf`, rendered `ns[path]; ...`.
     fn closure(&self, p: &str, cf: &NsCounterfactual<'_>) -> String {
-        let v = ns_closure(&self.ast, NsRef::Real(self.ns(p)), cf);
+        let v = ns_closure(&self.ast, NsRef::Real(self.ns(p)), cf).unwrap();
         let v: Vec<String> = v
             .iter()
             .map(|(n, path)| {
@@ -462,7 +479,7 @@ fn counterfactual_new_destination_namespace() {
         new_ns: &new_ns,
         rehome_ns: &[(a, NsRef::New(0))],
         add: &[(NsRef::New(0), f)],
-        remove: &[f],
+        remove: &[(NsRef::Real(u.ns("legacy")), f)],
     };
     assert_eq!(u.resolve("legacy::a", &NsCounterfactual::NONE), "a");
     assert_eq!(u.resolve("acme", &NsCounterfactual::NONE), "none");
@@ -475,8 +492,9 @@ fn counterfactual_new_destination_namespace() {
     assert_eq!(u.qc("legacy", "f", &cf), "");
     assert_eq!(u.qc("legacy", "a", &cf), "");
     assert_eq!(u.qc("", "acme", &cf), "new:acme own");
-    // An index past `new_ns` names nothing.
-    assert_eq!(u.qr(NsRef::New(7), "f", &cf), "");
+    // An index past `new_ns` is an error.
+    let r = lookup_in_namespace(&u.ast, NsRef::New(7), u.id("f"), &cf);
+    assert_eq!(r, Err(NsViewError::NoSuchNewNs(7)));
 }
 
 /// [namespace.def.general]/7 for the view's namespaces: a new inline
@@ -494,7 +512,7 @@ fn counterfactual_inline_layout() {
     let cf = NsCounterfactual {
         new_ns: &new_ns,
         add: &[(NsRef::New(0), f)],
-        remove: &[f],
+        remove: &[(NsRef::Real(u.ns("lib::v1")), f)],
         ..Default::default()
     };
     assert_eq!(u.qc("lib", "f", &cf), "f@1 inline(new:v2)");
@@ -523,14 +541,14 @@ fn counterfactual_using_directives() {
     let (us, uw) =
         (u.member("S", DeclKind::UsingDirective), u.member("W", DeclKind::UsingDirective));
     assert_eq!(u.qi("S", "x"), "x@1 dir[D1]@3/own");
-    let cf = NsCounterfactual { remove: &[us], ..Default::default() };
+    let cf = NsCounterfactual { remove: &[(NsRef::Real(u.ns("S")), us)], ..Default::default() };
     assert_eq!(u.qc("S", "x", &cf), "");
     assert_eq!(u.closure("S", &cf), "");
     let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("T")), us)], ..Default::default() };
     assert_eq!(u.qc("T", "x", &cf), "x@1 dir[D1]@3/own");
     let cf = NsCounterfactual {
         add: &[(NsRef::Real(u.ns("S")), uw)],
-        remove: &[us],
+        remove: &[(NsRef::Real(u.ns("S")), us)],
         ..Default::default()
     };
     assert_eq!(u.qc("S", "x", &cf), "x@2 dir[D2]@5/own");
@@ -553,25 +571,30 @@ fn counterfactual_using_declarations() {
          namespace UB { using U1::v; }
          namespace UC { using namespace UA; }",
     );
-    assert_eq!(u.qi("UA", "u"), "u@1 using@2");
-    assert_eq!(u.qi("UC", "u"), "u@1 dir[UA]@4/using@2");
+    assert_eq!(u.qi("UA", "u"), "u@1 using@2:UA");
+    assert_eq!(u.qi("UC", "u"), "u@1 dir[UA]@4/using@2:UA");
     let ua = u.member("UA", DeclKind::Using);
-    let cf = NsCounterfactual { remove: &[ua], ..Default::default() };
+    let cf = NsCounterfactual { remove: &[(NsRef::Real(u.ns("UA")), ua)], ..Default::default() };
     assert_eq!(u.qc("UA", "u", &cf), "");
     assert_eq!(u.qc("UC", "u", &cf), "");
     let shadow = u.decl("UA", "u");
-    let cf = NsCounterfactual { remove: &[shadow], ..Default::default() };
+    let cf =
+        NsCounterfactual { remove: &[(NsRef::Real(u.ns("UA")), shadow)], ..Default::default() };
     assert_eq!(u.qc("UC", "u", &cf), "");
-    // Removing the target keeps the shadow (its own entity).
-    let cf = NsCounterfactual { remove: &[u.decl("U1", "u")], ..Default::default() };
-    assert_eq!(u.qc("UA", "u", &cf), "u@1 using@2");
+    // The using-declaration's set is recomputed under the view: removing
+    // its target leaves it bringing in nothing.
+    let cf = NsCounterfactual {
+        remove: &[(NsRef::Real(u.ns("U1")), u.decl("U1", "u"))],
+        ..Default::default()
+    };
+    assert_eq!(u.qc("UA", "u", &cf), "");
     let ub = u.member("UB", DeclKind::Using);
     let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("UA")), ub)], ..Default::default() };
-    assert_eq!(u.qc("UA", "v", &cf), "v@1 using@3");
-    assert_eq!(u.qc("UC", "v", &cf), "v@1 dir[UA]@4/using@3");
+    assert_eq!(u.qc("UA", "v", &cf), "v@1 using@3:UA+");
+    assert_eq!(u.qc("UC", "v", &cf), "v@1 dir[UA]@4/using@3:UA+");
     let vs = u.decl("UB", "v");
     let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("UC")), vs)], ..Default::default() };
-    assert_eq!(u.qc("UC", "v", &cf), "v@1 using@3");
+    assert_eq!(u.qc("UC", "v", &cf), "v@1 using@3:UC+");
 }
 
 /// [namespace.alias]: an alias as a directive's target resolves to its
@@ -598,7 +621,7 @@ fn counterfactual_namespace_aliases() {
     let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("host")), alias)], ..Default::default() };
     assert_eq!(u.qc("host", "al", &cf), "al@2 own");
     assert_eq!(u.resolve("host::al::deep", &cf), "deep");
-    let cf = NsCounterfactual { remove: &[alias], ..Default::default() };
+    let cf = NsCounterfactual { remove: &[(NsRef::Real(u.ast.tu), alias)], ..Default::default() };
     assert_eq!(u.resolve("al", &cf), "none");
     assert_eq!(u.resolve("real", &cf), "real");
     let ud = u.member("U2", DeclKind::UsingDirective);
@@ -621,4 +644,160 @@ fn closure_enumeration() {
     assert_eq!(u.closure("A", &NsCounterfactual::NONE), "B[B]; C[B,C]; D[B,C,D]");
     assert_eq!(u.closure("P", &NsCounterfactual::NONE), "C[C]; D[D]");
     assert_eq!(u.closure("D", &NsCounterfactual::NONE), "");
+}
+
+/// [namespace.udecl]/1: under a view, a using-declaration brings in what
+/// its qualified name finds under the same view, so an overload added to
+/// (or removed from) the namespace it names changes what it brings in.
+/// A `using enum` is not recomputed and says so.
+#[test]
+fn counterfactual_using_declaration_recomputed() {
+    let u = parse(
+        "namespace detail { void to_s(int); }
+         namespace api { using detail::to_s; }
+         namespace legacy { void to_s(long); }
+         namespace user { using namespace api; }
+         namespace E1 { enum class C { a }; }
+         namespace UE { using enum E1::C; }",
+    );
+    let (detail, legacy) = (NsRef::Real(u.ns("detail")), NsRef::Real(u.ns("legacy")));
+    let moved = u.decl("legacy", "to_s");
+    assert_eq!(u.qi("api", "to_s"), "to_s@1 using@2:api");
+    let cf = NsCounterfactual {
+        add: &[(detail, moved)],
+        remove: &[(legacy, moved)],
+        ..Default::default()
+    };
+    assert_eq!(u.qc("api", "to_s", &cf), "to_s@1 using@2:api+; to_s@3 using@-:api+");
+    assert_eq!(
+        u.qc("user", "to_s", &cf),
+        "to_s@1 dir[api]@4/using@2:api+; to_s@3 dir[api]@4/using@-:api+"
+    );
+    // The reverse: the target leaves the named namespace.
+    let gone =
+        NsCounterfactual { remove: &[(detail, u.decl("detail", "to_s"))], ..Default::default() };
+    assert_eq!(u.qc("api", "to_s", &gone), "");
+    assert_eq!(u.qc("user", "to_s", &gone), "");
+    assert_eq!(u.qi("UE", "a"), "a@5 using@6:UE");
+    assert_eq!(u.qc("UE", "a", &cf), "a@5 using@6:UE?");
+}
+
+/// Namespaces move only through `rehome_ns`: a `Namespace` declaration in
+/// `add` or `remove`, a non-namespace or alias in `rehome_ns`, a
+/// non-namespace query, an out-of-range `DeclId` and a `New` index past
+/// `new_ns` are errors, not half-moves or panics.
+#[test]
+fn counterfactual_rejected_entries() {
+    let u = parse(
+        "namespace L { inline namespace v1 { int f; } }
+         namespace al = L;",
+    );
+    let (l, v1, f, alias) = (u.ns("L"), u.ns("L::v1"), u.decl("L::v1", "f"), u.decl("", "al"));
+    let look = |ns: NsRef, cf: &NsCounterfactual<'_>| {
+        lookup_in_namespace(&u.ast, ns, u.id("f"), cf).map(|r| u.render(&r, cf))
+    };
+    let lr = NsRef::Real(l);
+    let cf = NsCounterfactual { remove: &[(lr, v1)], ..Default::default() };
+    assert_eq!(look(lr, &cf), Err(NsViewError::NamespaceInAddRemove(v1)));
+    let cf = NsCounterfactual { add: &[(NsRef::Real(u.ast.tu), v1)], ..Default::default() };
+    assert_eq!(look(lr, &cf), Err(NsViewError::NamespaceInAddRemove(v1)));
+    let cf = NsCounterfactual { rehome_ns: &[(f, lr)], ..Default::default() };
+    assert_eq!(look(lr, &cf), Err(NsViewError::RehomeNotNamespace(f)));
+    let cf =
+        NsCounterfactual { rehome_ns: &[(alias, NsRef::Real(u.ast.tu))], ..Default::default() };
+    assert_eq!(look(lr, &cf), Err(NsViewError::RehomeNotNamespace(alias)));
+    assert_eq!(look(NsRef::Real(f), &NsCounterfactual::NONE), Err(NsViewError::NotANamespace(f)));
+    let far = DeclId::new(u.ast.decls.next_id().index() + 10);
+    let cf = NsCounterfactual { add: &[(lr, far)], ..Default::default() };
+    assert_eq!(look(lr, &cf), Err(NsViewError::NoSuchDecl(far)));
+    assert_eq!(look(NsRef::Real(far), &NsCounterfactual::NONE), Err(NsViewError::NoSuchDecl(far)));
+    let new_ns = [NewNs { parent: NsRef::New(5), name: u.sym("n"), inline: false }];
+    let cf = NsCounterfactual { new_ns: &new_ns, ..Default::default() };
+    assert_eq!(look(lr, &cf), Err(NsViewError::NoSuchNewNs(5)));
+    // The move the client meant: `v1` re-homed, members and all.
+    let cf = NsCounterfactual { rehome_ns: &[(v1, NsRef::Real(u.ast.tu))], ..Default::default() };
+    assert_eq!(look(lr, &cf), Ok(String::new()));
+    assert_eq!(look(NsRef::Real(u.ast.tu), &cf), Ok("f@1 inline(v1)".to_owned()));
+}
+
+/// [dcl.link]/6: `extern "C"` functions of one name in two namespaces are
+/// one entity; a removal is scoped to the namespace it names.
+#[test]
+fn counterfactual_scoped_remove_extern_c() {
+    let u = parse(
+        "namespace a { extern \"C\" int cfn(); }
+         namespace b { extern \"C\" int cfn(); }",
+    );
+    assert_eq!(u.qi("a", "cfn"), "cfn@1 own");
+    assert_eq!(u.qi("b", "cfn"), "cfn@2 own");
+    let a = NsRef::Real(u.ns("a"));
+    let cf = NsCounterfactual { remove: &[(a, u.decl("a", "cfn"))], ..Default::default() };
+    assert_eq!(u.qc("a", "cfn", &cf), "");
+    assert_eq!(u.qc("b", "cfn", &cf), "cfn@2 own");
+}
+
+/// The view's directive path (a removed directive makes kiln read the
+/// directive declarations): an unnamed namespace's implicit directive and
+/// a directive inside `extern "C++"` still count.
+#[test]
+fn counterfactual_directive_declarations_read() {
+    let u = parse(
+        "namespace D { int d; }
+         namespace E { int e; }
+         namespace X { extern \"C++\" { using namespace D; } using namespace E; namespace { int an; } }",
+    );
+    let x = u.ns("X");
+    let ue = u
+        .ast
+        .members(x)
+        .find(|&m| {
+            u.ast.decls.get(m).kind() == DeclKind::UsingDirective
+                && u.ast.using_target(m).map(|t| u.ast.first(t)) == Some(u.ns("E"))
+        })
+        .expect("using namespace E");
+    assert_eq!(u.qi("X", "d"), "d@1 dir[D]@3/own");
+    let cf = NsCounterfactual { remove: &[(NsRef::Real(x), ue)], ..Default::default() };
+    assert_eq!(u.qc("X", "d", &cf), "d@1 dir[D]@3/own");
+    assert_eq!(u.qc("X", "e", &cf), "");
+    assert_eq!(u.qc("X", "an", &cf), "an@3 dir[(anon)]@3/own");
+    assert_eq!(u.closure("X", &cf), "D[D]; (anon)[(anon)]");
+}
+
+/// [namespace.def.general]/7 under a re-homing: nested inline namespaces
+/// move with their outer one.
+#[test]
+fn counterfactual_rehome_nested_inline() {
+    let u = parse(
+        "namespace L2 { inline namespace v1 { inline namespace v1a { int g; } } }
+         namespace M {}",
+    );
+    assert_eq!(u.qi("L2", "g"), "g@1 inline(v1a)");
+    let cf = NsCounterfactual {
+        rehome_ns: &[(u.ns("L2::v1"), NsRef::Real(u.ns("M")))],
+        ..Default::default()
+    };
+    assert_eq!(u.qc("L2", "g", &cf), "");
+    assert_eq!(u.qc("M", "g", &cf), "g@1 inline(v1a)");
+    assert_eq!(u.resolve("M::v1::v1a", &cf), "v1a");
+    assert_eq!(u.resolve("M::v1a", &cf), "v1a");
+}
+
+/// A view whose namespace tree has a cycle (two new namespaces each the
+/// other's parent; a namespace re-homed under its own child) is an error.
+#[test]
+fn counterfactual_parent_cycle() {
+    let u = parse("namespace A { namespace B {} }");
+    let new_ns = [
+        NewNs { parent: NsRef::New(1), name: u.sym("x"), inline: true },
+        NewNs { parent: NsRef::New(0), name: u.sym("y"), inline: true },
+    ];
+    let cf = NsCounterfactual { new_ns: &new_ns, ..Default::default() };
+    let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ast.tu), u.id("x"), &cf);
+    assert!(matches!(r, Err(NsViewError::ParentCycle(_))), "{r:?}");
+    let cf = NsCounterfactual {
+        rehome_ns: &[(u.ns("A"), NsRef::Real(u.ns("A::B")))],
+        ..Default::default()
+    };
+    let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ns("A")), u.id("B"), &cf);
+    assert!(matches!(r, Err(NsViewError::ParentCycle(_))), "{r:?}");
 }

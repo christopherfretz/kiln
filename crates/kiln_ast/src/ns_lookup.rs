@@ -19,6 +19,7 @@
 //! answer); a position-aware variant is WP-3696 package 5a.
 #![warn(missing_docs)]
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use kiln_source::symbol::Symbol;
@@ -28,6 +29,7 @@ use crate::decl::{DeclKind, NamespaceData};
 use crate::ids::DeclId;
 use crate::lookup::LookupFlags;
 use crate::names::DeclName;
+use crate::types::Nns;
 
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).
@@ -144,34 +146,41 @@ pub struct NewNs {
 /// the namespaces of `new_ns` existed, each namespace of `rehome_ns` were
 /// a member of its new parent (keeping its identity and its whole
 /// content), each `add` declaration were a member of its namespace and
-/// each `remove` declaration were absent. A move is an `add` at the
-/// destination plus a `remove` at the source. The default is the empty
-/// view: the plain answer.
+/// each `remove` declaration were absent from its namespace. A move is an
+/// `add` at the destination plus a `remove` at the source; a namespace
+/// moves only through `rehome_ns`. The default is the empty view: the
+/// plain answer. An invalid entry is an [`NsViewError`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NsCounterfactual<'a> {
     /// Namespaces that do not exist in the unit.
     pub new_ns: &'a [NewNs],
-    /// `(namespace, new parent)`: the namespace leaves its parent (its
-    /// name is no longer a member there) and becomes a member of the new
-    /// parent, with its content, its using-directives and its inline
-    /// namespaces. The last entry for a namespace wins.
+    /// `(namespace, new parent)`: the namespace (a `Namespace`
+    /// declaration, not an alias) leaves its parent (its name is no longer
+    /// a member there) and becomes a member of the new parent, with its
+    /// content, its using-directives and its inline namespaces. The last
+    /// entry for a namespace wins.
     pub rehome_ns: &'a [(DeclId, NsRef)],
     /// `(namespace, declaration)`: the declaration is a member of the
     /// namespace. A declaration is matched by its own name and hides the
     /// namespace's directive closure like any own declaration; a
     /// `UsingDirective` adds the directive (a namespace alias as its
-    /// target resolves); a `Using` brings its shadows (each found as
-    /// [`NsHeld::UsingDecl`]); a `NamespaceAlias` is found by its name
-    /// (and [`resolve_ns_path`] follows it). Never subject to `remove`.
+    /// target resolves); a `Using` (or one of its shadows, which stands
+    /// for it) brings what its qualified name finds under the view, each
+    /// found as [`NsHeld::UsingDecl`]; a `NamespaceAlias` is found by its
+    /// name (and [`resolve_ns_path`] follows it). Never subject to
+    /// `remove`. A `Namespace` declaration is an error (use `rehome_ns`).
     pub add: &'a [(NsRef, DeclId)],
-    /// Declarations treated as absent from wherever the unit declares
-    /// them: a table entry is dropped when it is a declaration of the same
-    /// entity (same first declaration); removing a `Using` drops its
-    /// shadows, removing a `UsingDirective` drops that directive (the
-    /// namespace still nominates the target if another directive of it
-    /// does). A using-shadow is its own entity: removing a target keeps
-    /// its shadows.
-    pub remove: &'a [DeclId],
+    /// `(namespace, declaration)`: the declarations of the declaration's
+    /// entity (same first declaration) that the namespace holds as its own
+    /// members are absent (so removing `a::f` of an `extern "C"` function
+    /// keeps `b::f`). The namespace is the one the declaration is a member
+    /// of, past `extern "C"`/`export` blocks (an inline namespace's own
+    /// members are removed from the inline namespace). Removing a `Using`,
+    /// or one of its shadows, removes the using-declaration; removing a
+    /// `UsingDirective` drops that directive (the namespace still
+    /// nominates the target if another directive of it does). A
+    /// `Namespace` declaration is an error (use `rehome_ns`).
+    pub remove: &'a [(NsRef, DeclId)],
 }
 
 impl NsCounterfactual<'_> {
@@ -188,6 +197,82 @@ impl NsCounterfactual<'_> {
     }
 }
 
+/// An invalid [`NsCounterfactual`] or query namespace.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum NsViewError {
+    /// A `DeclId` past the unit's declarations.
+    NoSuchDecl(DeclId),
+    /// `NsRef::New(i)` with `i` past `new_ns`.
+    NoSuchNewNs(u32),
+    /// A namespace position (the query, a parent, an `add` or `remove`
+    /// namespace) holds a declaration that is neither a namespace, a
+    /// namespace alias nor the translation unit.
+    NotANamespace(DeclId),
+    /// A `rehome_ns` entry is not a `Namespace` declaration (an alias, or
+    /// any other declaration).
+    RehomeNotNamespace(DeclId),
+    /// An `add` or `remove` of a `Namespace` declaration: namespaces move
+    /// with `rehome_ns`.
+    NamespaceInAddRemove(DeclId),
+    /// The view's namespace tree has a cycle through this namespace.
+    ParentCycle(NsRef),
+}
+
+impl std::fmt::Display for NsViewError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NsViewError::NoSuchDecl(d) => write!(f, "no declaration {}", d.index()),
+            NsViewError::NoSuchNewNs(i) => write!(f, "no new namespace {i}"),
+            NsViewError::NotANamespace(d) => {
+                write!(f, "declaration {} is not a namespace", d.index())
+            }
+            NsViewError::RehomeNotNamespace(d) => {
+                write!(f, "re-homed declaration {} is not a namespace declaration", d.index())
+            }
+            NsViewError::NamespaceInAddRemove(d) => write!(
+                f,
+                "namespace {} in add or remove; move namespaces with rehome_ns",
+                d.index()
+            ),
+            NsViewError::ParentCycle(r) => write!(f, "namespace parent cycle through {r:?}"),
+        }
+    }
+}
+
+impl std::error::Error for NsViewError {}
+
+/// What a using-declaration found by a lookup brings in, under the view.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum NsUsingSet {
+    /// The empty view: the unit's own shadows (exact).
+    Unit,
+    /// Recomputed under the view: a qualified lookup of the
+    /// using-declarator's name in the namespace its qualifier names.
+    Recomputed,
+    /// Under a non-empty view, but not recomputed: the qualifier names no
+    /// namespace (a `using enum`, an enumeration or class qualifier), or
+    /// the using-declarations name each other in a cycle. The entry is the
+    /// unit's shadow and may be stale.
+    NotRecomputed,
+}
+
+/// How a using-declaration makes a declaration a member of a namespace.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct NsUsing {
+    /// The `Using` (or `UsingEnum`) declaration; `None` for a shadow the
+    /// `Ast` links to none.
+    pub using_decl: Option<DeclId>,
+    /// The unit's `UsingShadow` of the found declaration; `None` when only
+    /// the view brings it in.
+    pub shadow: Option<DeclId>,
+    /// The namespace that holds the using-declaration: where the unit
+    /// declares it (an inline namespace of the queried one included), or
+    /// the `add` namespace for an added one.
+    pub at: NsRef,
+    /// Whether the set was recomputed under the view.
+    pub set: NsUsingSet,
+}
+
 /// How the namespace that holds a declaration holds it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum NsHeld {
@@ -199,12 +284,9 @@ pub enum NsHeld {
         /// The inline namespace that declares it (the innermost).
         via: NsRef,
     },
-    /// Introduced by a using-declaration: `shadow` is the `UsingShadow`
-    /// (whose context says which namespace of the set holds it).
-    UsingDecl {
-        /// The using-shadow.
-        shadow: DeclId,
-    },
+    /// Introduced by a using-declaration of the namespace or its inline
+    /// set.
+    UsingDecl(NsUsing),
 }
 
 /// How a declaration found by [`lookup_in_namespace`] became visible in
@@ -220,10 +302,7 @@ pub enum NsHow {
     },
     /// Introduced into `N` (or its inline namespace set) by a
     /// using-declaration.
-    UsingDecl {
-        /// The using-shadow; the found declaration is its target.
-        shadow: DeclId,
-    },
+    UsingDecl(NsUsing),
     /// Found through `N`'s using-directive closure.
     Directive {
         /// The namespaces nominated along the chain of directives, from
@@ -244,8 +323,8 @@ pub enum NsHow {
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct NsFound {
     /// What was found: `Real(d)`, the latest declaration of its entity or
-    /// a using-shadow's target; `New(i)`, a namespace the view creates,
-    /// found by its name.
+    /// a using-declaration's target; `New(i)`, a namespace the view
+    /// creates, found by its name.
     pub decl: NsRef,
     /// How it became visible.
     pub how: NsHow,
@@ -295,14 +374,19 @@ impl NsLookup {
 /// same way. Overload sets are returned whole; nothing is resolved. Point
 /// of declaration does not matter (end-of-unit answer; a position-aware
 /// variant is WP-3696 package 5a). Computed from the existing tables,
-/// nothing is stored. An `ns` that names no namespace finds nothing.
+/// nothing is stored.
+///
+/// # Errors
+/// An invalid view entry or query namespace ([`NsViewError`]).
 pub fn lookup_in_namespace(
     ast: &Ast,
     ns: NsRef,
     name: DeclName,
     cf: &NsCounterfactual<'_>,
-) -> NsLookup {
-    View::new(ast, cf).lookup(ns, name, &|_| true)
+) -> Result<NsLookup, NsViewError> {
+    let v = View::new(ast, cf)?;
+    let n = v.check_ns(ns)?;
+    Ok(v.lookup(n, name, &|_| true))
 }
 
 /// The namespace `path` names from namespace `from` under view `cf`
@@ -310,16 +394,19 @@ pub fn lookup_in_namespace(
 /// component is looked up as a nested-name-specifier
 /// ([basic.lookup.qual.general]/1: only namespaces and types are
 /// considered) with [`lookup_in_namespace`]'s rule, following namespace
-/// aliases. `None` when a component finds no namespace, finds a type, or
-/// finds two different namespaces. An empty path is `from`.
+/// aliases. `Ok(None)` when a component finds no namespace, finds a type,
+/// or finds two different namespaces. An empty path is `from`.
+///
+/// # Errors
+/// An invalid view entry or `from` ([`NsViewError`]).
 pub fn resolve_ns_path(
     ast: &Ast,
     cf: &NsCounterfactual<'_>,
     from: NsRef,
     path: &[Symbol],
-) -> Option<NsRef> {
-    let v = View::new(ast, cf);
-    let mut cur = v.norm(from)?;
+) -> Result<Option<NsRef>, NsViewError> {
+    let v = View::new(ast, cf)?;
+    let mut cur = v.check_ns(from)?;
     for &sym in path {
         let r = v.lookup(cur, DeclName::ident(sym), &|item| v.nested_name_kind(item));
         let mut next: Option<NsRef> = None;
@@ -327,18 +414,21 @@ pub fn resolve_ns_path(
             let n = match f.decl {
                 NsRef::New(i) => NsRef::New(i),
                 NsRef::Real(d) => match ast.decls.get(d).kind() {
-                    DeclKind::Namespace | DeclKind::NamespaceAlias => v.norm(f.decl)?,
-                    _ => return None,
+                    DeclKind::Namespace | DeclKind::NamespaceAlias => NsRef::Real(v.ns_primary(d)),
+                    _ => return Ok(None),
                 },
             };
             if next.is_some_and(|m| m != n) {
-                return None;
+                return Ok(None);
             }
             next = Some(n);
         }
-        cur = next?;
+        match next {
+            Some(n) => cur = n,
+            None => return Ok(None),
+        }
     }
-    Some(cur)
+    Ok(Some(cur))
 }
 
 /// The namespaces a lookup in `ns` under view `cf` walks when `ns` itself
@@ -347,9 +437,16 @@ pub fn resolve_ns_path(
 /// [`lookup_in_namespace`]'s walk order (breadth first), each with its
 /// path (as [`NsHow::Directive`]'s: a shortest chain, the first in
 /// declaration order).
-pub fn ns_closure(ast: &Ast, ns: NsRef, cf: &NsCounterfactual<'_>) -> Vec<(NsRef, Vec<NsRef>)> {
-    let v = View::new(ast, cf);
-    let Some(n) = v.norm(ns) else { return Vec::new() };
+///
+/// # Errors
+/// An invalid view entry or `ns` ([`NsViewError`]).
+pub fn ns_closure(
+    ast: &Ast,
+    ns: NsRef,
+    cf: &NsCounterfactual<'_>,
+) -> Result<Vec<(NsRef, Vec<NsRef>)>, NsViewError> {
+    let v = View::new(ast, cf)?;
+    let n = v.check_ns(ns)?;
     let mut parents: Vec<(NsRef, NsRef)> = Vec::new();
     walk_closure(
         n,
@@ -360,7 +457,7 @@ pub fn ns_closure(ast: &Ast, ns: NsRef, cf: &NsCounterfactual<'_>) -> Vec<(NsRef
             false
         },
     );
-    parents.iter().map(|&(m, _)| (m, chain(&parents, n, m))).collect()
+    Ok(parents.iter().map(|&(m, _)| (m, chain(&parents, n, m))).collect())
 }
 
 /// The chain of namespaces from `n` (excluded) to `m` through the
@@ -389,16 +486,89 @@ struct View<'a, 'c> {
     /// The using-directives differ from the unit's tables: `layout`, or a
     /// `UsingDirective` is added or removed.
     dirs: bool,
+    /// The using-declarations being recomputed (a cycle guard).
+    using_stack: RefCell<Vec<DeclId>>,
+    /// The `UsingDirective` declarations of each namespace read so far
+    /// (`dirs` views only).
+    dir_cache: RefCell<Vec<(DeclId, Vec<DeclId>)>>,
 }
 
 impl<'a, 'c> View<'a, 'c> {
-    fn new(ast: &'a Ast, cf: &'c NsCounterfactual<'c>) -> Self {
+    /// The view, after checking every entry of `cf`.
+    fn new(ast: &'a Ast, cf: &'c NsCounterfactual<'c>) -> Result<Self, NsViewError> {
         let layout = !cf.new_ns.is_empty() || !cf.rehome_ns.is_empty();
-        let is_dir = |d: DeclId| ast.decls.get(d).kind() == DeclKind::UsingDirective;
-        let dirs = layout
-            || cf.add.iter().any(|&(_, d)| is_dir(d))
-            || cf.remove.iter().any(|&d| is_dir(d));
-        View { ast, cf, layout, dirs }
+        let mut v = View {
+            ast,
+            cf,
+            layout,
+            dirs: layout,
+            using_stack: RefCell::default(),
+            dir_cache: RefCell::default(),
+        };
+        if cf.is_empty() {
+            return Ok(v);
+        }
+        for n in cf.new_ns {
+            v.check_ns(n.parent)?;
+        }
+        for &(d, p) in cf.rehome_ns {
+            v.check_decl(d)?;
+            if ast.decls.get(d).kind() != DeclKind::Namespace {
+                return Err(NsViewError::RehomeNotNamespace(d));
+            }
+            v.check_ns(p)?;
+        }
+        for &(t, d) in cf.add.iter().chain(cf.remove) {
+            v.check_ns(t)?;
+            v.check_decl(d)?;
+            match ast.decls.get(d).kind() {
+                DeclKind::Namespace => return Err(NsViewError::NamespaceInAddRemove(d)),
+                DeclKind::UsingDirective => v.dirs = true,
+                _ => {}
+            }
+        }
+        if layout {
+            let starts = (0..cf.new_ns.len() as u32)
+                .map(NsRef::New)
+                .chain(cf.rehome_ns.iter().map(|&(d, _)| NsRef::Real(v.ns_primary(d))));
+            for s in starts {
+                let mut seen = vec![s];
+                let mut cur = s;
+                while let Some(p) = v.parent(cur) {
+                    if seen.contains(&p) {
+                        return Err(NsViewError::ParentCycle(p));
+                    }
+                    seen.push(p);
+                    cur = p;
+                }
+            }
+        }
+        Ok(v)
+    }
+
+    fn check_decl(&self, d: DeclId) -> Result<(), NsViewError> {
+        if d.index() < self.ast.decls.next_id().index() {
+            Ok(())
+        } else {
+            Err(NsViewError::NoSuchDecl(d))
+        }
+    }
+
+    /// `r` as the view names namespaces, after checking it names one.
+    fn check_ns(&self, r: NsRef) -> Result<NsRef, NsViewError> {
+        match r {
+            NsRef::Real(d) => {
+                self.check_decl(d)?;
+                match self.ast.decls.get(d).kind() {
+                    DeclKind::Namespace | DeclKind::NamespaceAlias | DeclKind::TranslationUnit => {
+                        Ok(NsRef::Real(self.ns_primary(d)))
+                    }
+                    _ => Err(NsViewError::NotANamespace(d)),
+                }
+            }
+            NsRef::New(i) if (i as usize) < self.cf.new_ns.len() => Ok(r),
+            NsRef::New(i) => Err(NsViewError::NoSuchNewNs(i)),
+        }
     }
 
     /// The primary namespace a declaration of a namespace (or an alias)
@@ -408,24 +578,23 @@ impl<'a, 'c> View<'a, 'c> {
         ast.primary_context(ast.redecl_context(ast.resolve_alias(d)))
     }
 
-    /// `r` as the view names namespaces; `None` for an index past
-    /// `new_ns`.
-    fn norm(&self, r: NsRef) -> Option<NsRef> {
+    /// `r` (checked by [`View::new`]) as the view names namespaces.
+    fn norm(&self, r: NsRef) -> NsRef {
         match r {
-            NsRef::Real(d) => Some(NsRef::Real(self.ns_primary(d))),
-            NsRef::New(i) => ((i as usize) < self.cf.new_ns.len()).then_some(r),
+            NsRef::Real(d) => NsRef::Real(self.ns_primary(d)),
+            NsRef::New(_) => r,
         }
     }
 
     /// The enclosing namespace of `y` in the view.
     fn parent(&self, y: NsRef) -> Option<NsRef> {
         match y {
-            NsRef::New(i) => self.cf.new_ns.get(i as usize).and_then(|n| self.norm(n.parent)),
+            NsRef::New(i) => self.cf.new_ns.get(i as usize).map(|n| self.norm(n.parent)),
             NsRef::Real(d) => {
                 if let Some(&(_, p)) =
                     self.cf.rehome_ns.iter().rev().find(|&&(r, _)| self.ns_primary(r) == d)
                 {
-                    return self.norm(p);
+                    return Some(self.norm(p));
                 }
                 if d == self.ast.tu || self.ast.decls.get(d).kind() != DeclKind::Namespace {
                     return None;
@@ -490,22 +659,26 @@ impl<'a, 'c> View<'a, 'c> {
         set
     }
 
-    /// True when table entry `d` is absent from the view: removed, a
-    /// shadow of a removed using-declaration, or a re-homed namespace's
-    /// name in its old parent.
+    /// True when table entry `d` is absent from the view: removed from the
+    /// namespace it is a member of (a shadow with its using-declaration),
+    /// or a re-homed namespace's name in its old parent.
     fn removed(&self, d: DeclId) -> bool {
         let ast = self.ast;
+        if ast.decls.get(d).kind() == DeclKind::Namespace {
+            let e = ast.first(d);
+            return self.cf.rehome_ns.iter().any(|&(r, _)| self.ns_primary(r) == e);
+        }
+        if self.cf.remove.is_empty() {
+            return false;
+        }
+        let home = NsRef::Real(semantic_namespace(ast, d));
         let e = ast.first(d);
-        if self.cf.remove.iter().any(|&r| ast.first(r) == e) {
-            return true;
-        }
-        if let Some(u) = ast.shadow_using(d)
-            && self.cf.remove.contains(&u)
-        {
-            return true;
-        }
-        ast.decls.get(d).kind() == DeclKind::Namespace
-            && self.cf.rehome_ns.iter().any(|&(r, _)| self.ns_primary(r) == e)
+        let using = ast.shadow_using(d);
+        self.cf.remove.iter().any(|&(ns, r)| {
+            self.norm(ns) == home
+                && (ast.first(r) == e
+                    || using.is_some_and(|u| r == u || ast.shadow_using(r) == Some(u)))
+        })
     }
 
     /// Calls `f(item, held)` for each declaration namespace `x` holds
@@ -514,7 +687,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// skipped) in table order; with a changed layout, the entries of
     /// namespaces moved into its inline set, re-homed and new namespaces
     /// named `name`; then the `add`s for `x` or its inline set, in `add`
-    /// order. A using-shadow is reported as its target.
+    /// order. A using-declaration is reported as what it brings in.
     fn own_set(
         &self,
         x: NsRef,
@@ -523,97 +696,244 @@ impl<'a, 'c> View<'a, 'c> {
         f: &mut dyn FnMut(NsRef, NsHeld),
     ) {
         let ast = self.ast;
-        let cf = self.cf;
-        let emit = |d: DeclId, held: NsHeld, f: &mut dyn FnMut(NsRef, NsHeld)| {
-            let (item, held) = match ast.decls.get(d).kind() {
-                DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => {
-                    (NsRef::Real(ast.strip_shadow(d)), NsHeld::UsingDecl { shadow: d })
-                }
-                _ => (NsRef::Real(d), held),
-            };
-            if accept(item) {
-                f(item, held);
-            }
-        };
-        let gone = |d: DeclId, flags: LookupFlags| {
-            flags.contains(LookupFlags::ADL_ONLY) || (!cf.is_empty() && self.removed(d))
-        };
+        let usings: RefCell<Vec<DeclId>> = RefCell::default();
         if let NsRef::Real(xd) = x {
             for (d, flags) in ast.lookup.lookup_local(xd, name).iter_with_flags() {
-                if gone(d, flags) {
+                if flags.contains(LookupFlags::ADL_ONLY) || (!self.cf.is_empty() && self.removed(d))
+                {
                     continue;
                 }
+                let home = NsRef::Real(semantic_namespace(ast, d));
                 let held = if flags.contains(LookupFlags::VIA_INLINE) {
-                    let h = NsRef::Real(semantic_namespace(ast, d));
-                    if self.layout && self.holds(h, x).is_none() {
+                    if self.layout && self.holds(home, x).is_none() {
                         continue;
                     }
-                    NsHeld::Inline { via: h }
+                    NsHeld::Inline { via: home }
                 } else {
                     NsHeld::Own
                 };
-                emit(d, held, f);
+                self.entry(d, held, home, name, &usings, accept, f);
             }
         }
         if self.layout {
-            for y in self.inline_set(x) {
-                let NsRef::Real(yd) = y else { continue };
-                if let NsRef::Real(xd) = x
-                    && inline_member_of(ast, yd, xd)
-                {
-                    // Already in `x`'s table as `VIA_INLINE` entries.
-                    continue;
-                }
-                for (d, flags) in ast.lookup.lookup_local(yd, name).iter_with_flags() {
-                    if !flags.contains(LookupFlags::VIA_INLINE) && !gone(d, flags) {
-                        emit(d, NsHeld::Inline { via: y }, f);
+            self.layout_entries(x, name, &usings, accept, f);
+        }
+        self.added_entries(x, name, &usings, accept, f);
+    }
+
+    /// Reports table entry (or added declaration) `d` of namespace
+    /// `holder`, held as `held`; a shadow stands for its using-declaration
+    /// (reported once per query, through `usings`).
+    #[allow(clippy::too_many_arguments)]
+    fn entry(
+        &self,
+        d: DeclId,
+        held: NsHeld,
+        holder: NsRef,
+        name: DeclName,
+        usings: &RefCell<Vec<DeclId>>,
+        accept: &dyn Fn(NsRef) -> bool,
+        f: &mut dyn FnMut(NsRef, NsHeld),
+    ) {
+        let ast = self.ast;
+        match ast.decls.get(d).kind() {
+            DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => {
+                let u = ast.shadow_using(d);
+                if self.cf.is_empty() || u.is_none() {
+                    let set = if self.cf.is_empty() {
+                        NsUsingSet::Unit
+                    } else {
+                        NsUsingSet::NotRecomputed
+                    };
+                    let item = NsRef::Real(ast.strip_shadow(d));
+                    let how = NsUsing { using_decl: u, shadow: Some(d), at: holder, set };
+                    if accept(item) {
+                        f(item, NsHeld::UsingDecl(how));
                     }
+                } else if let Some(u) = u
+                    && !usings.borrow().contains(&u)
+                {
+                    usings.borrow_mut().push(u);
+                    self.using_set(u, name, holder, accept, f);
                 }
             }
-            for &(r, p) in cf.rehome_ns {
-                let r = self.ns_primary(r);
-                if ast.decls.get(r).name() == name
-                    && self.parent(NsRef::Real(r)) == self.norm(p)
-                    && let Some(held) = self.norm(p).and_then(|p| self.holds(p, x))
-                {
-                    let item = NsRef::Real(ast.latest(r));
-                    if accept(item) {
-                        f(item, held);
-                    }
-                }
-            }
-            for (i, n) in cf.new_ns.iter().enumerate() {
-                if DeclName::ident(n.name) == name
-                    && let Some(held) = self.norm(n.parent).and_then(|p| self.holds(p, x))
-                {
-                    let item = NsRef::New(i as u32);
-                    if accept(item) {
-                        f(item, held);
-                    }
+            _ => {
+                if accept(NsRef::Real(d)) {
+                    f(NsRef::Real(d), held);
                 }
             }
         }
-        for &(t, d) in cf.add {
-            match ast.decls.get(d).kind() {
-                DeclKind::UsingDirective => {}
-                DeclKind::Using | DeclKind::UsingEnum => {
-                    for s in ast.using_shadows(d) {
-                        if ast.decls.get(s).name() == name
-                            && let Some(held) = self.norm(t).and_then(|t| self.holds(t, x))
-                        {
-                            emit(s, held, f);
-                        }
+    }
+
+    /// The part of `x`'s own set that only a view changing the namespace
+    /// tree has: entries of real namespaces moved into its inline set, and
+    /// re-homed and new namespaces named `name`.
+    fn layout_entries(
+        &self,
+        x: NsRef,
+        name: DeclName,
+        usings: &RefCell<Vec<DeclId>>,
+        accept: &dyn Fn(NsRef) -> bool,
+        f: &mut dyn FnMut(NsRef, NsHeld),
+    ) {
+        let ast = self.ast;
+        for y in self.inline_set(x) {
+            let NsRef::Real(yd) = y else { continue };
+            if let NsRef::Real(xd) = x
+                && inline_member_of(ast, yd, xd)
+            {
+                // Already in `x`'s table as `VIA_INLINE` entries.
+                continue;
+            }
+            for (d, flags) in ast.lookup.lookup_local(yd, name).iter_with_flags() {
+                if !flags.contains(LookupFlags::VIA_INLINE)
+                    && !flags.contains(LookupFlags::ADL_ONLY)
+                    && !self.removed(d)
+                {
+                    self.entry(d, NsHeld::Inline { via: y }, y, name, usings, accept, f);
+                }
+            }
+        }
+        for &(r, p) in self.cf.rehome_ns {
+            let r = self.ns_primary(r);
+            let p = self.norm(p);
+            if ast.decls.get(r).name() == name
+                && self.parent(NsRef::Real(r)) == Some(p)
+                && let Some(held) = self.holds(p, x)
+            {
+                let item = NsRef::Real(ast.latest(r));
+                if accept(item) {
+                    f(item, held);
+                }
+            }
+        }
+        for (i, n) in self.cf.new_ns.iter().enumerate() {
+            if DeclName::ident(n.name) == name
+                && let Some(held) = self.holds(self.norm(n.parent), x)
+            {
+                let item = NsRef::New(i as u32);
+                if accept(item) {
+                    f(item, held);
+                }
+            }
+        }
+    }
+
+    /// The `add`s for `x` or its inline set, in `add` order.
+    fn added_entries(
+        &self,
+        x: NsRef,
+        name: DeclName,
+        usings: &RefCell<Vec<DeclId>>,
+        accept: &dyn Fn(NsRef) -> bool,
+        f: &mut dyn FnMut(NsRef, NsHeld),
+    ) {
+        let ast = self.ast;
+        for &(t, d) in self.cf.add {
+            let t = self.norm(t);
+            let Some(held) = self.holds(t, x) else { continue };
+            let kind = ast.decls.get(d).kind();
+            let using = match kind {
+                DeclKind::Using | DeclKind::UsingEnum => Some(d),
+                DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => ast.shadow_using(d),
+                _ => None,
+            };
+            match (kind, using) {
+                (DeclKind::UsingDirective, _) => {}
+                (_, Some(u)) => {
+                    let named = ast.decls.get(u).name() == name
+                        || ast.using_shadows(u).any(|s| ast.decls.get(s).name() == name);
+                    if named && !usings.borrow().contains(&u) {
+                        usings.borrow_mut().push(u);
+                        self.using_set(u, name, t, accept, f);
                     }
                 }
                 _ => {
-                    if ast.decls.get(d).name() == name
-                        && let Some(held) = self.norm(t).and_then(|t| self.holds(t, x))
-                    {
-                        emit(d, held, f);
+                    if ast.decls.get(d).name() == name {
+                        self.entry(d, held, t, name, usings, accept, f);
                     }
                 }
             }
         }
+    }
+
+    /// What using-declaration `u`, held by namespace `at`, brings in under
+    /// `name` in a non-empty view: a qualified lookup of `name` in the
+    /// namespace its qualifier names, under the same view (recursively,
+    /// guarded against cycles); else, flagged, the unit's shadows.
+    fn using_set(
+        &self,
+        u: DeclId,
+        name: DeclName,
+        at: NsRef,
+        accept: &dyn Fn(NsRef) -> bool,
+        f: &mut dyn FnMut(NsRef, NsHeld),
+    ) {
+        let ast = self.ast;
+        let target = match (ast.decls.get(u).kind(), ast.using_qualifier(u)) {
+            (DeclKind::Using, Some(q)) => match ast.types.nns_view(q) {
+                Nns::Namespace { ns, .. } | Nns::NamespaceAlias { ns, .. } => {
+                    Some(NsRef::Real(self.ns_primary(ns)))
+                }
+                Nns::Global => Some(NsRef::Real(ast.tu)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let cycle = self.using_stack.borrow().contains(&u);
+        let shadow_of = |t: DeclId| {
+            let e = ast.first(t);
+            ast.using_shadows(u).find(|&s| ast.first(ast.strip_shadow(s)) == e)
+        };
+        match target {
+            Some(tns) if !cycle => {
+                self.using_stack.borrow_mut().push(u);
+                let r = self.lookup(tns, name, &|_| true);
+                self.using_stack.borrow_mut().pop();
+                for found in r.found {
+                    let NsRef::Real(t) = found.decl else { continue };
+                    let how = NsUsing {
+                        using_decl: Some(u),
+                        shadow: shadow_of(t),
+                        at,
+                        set: NsUsingSet::Recomputed,
+                    };
+                    if accept(found.decl) {
+                        f(found.decl, NsHeld::UsingDecl(how));
+                    }
+                }
+            }
+            _ => {
+                for s in ast.using_shadows(u) {
+                    if ast.decls.get(s).name() != name {
+                        continue;
+                    }
+                    let item = NsRef::Real(ast.strip_shadow(s));
+                    let how = NsUsing {
+                        using_decl: Some(u),
+                        shadow: Some(s),
+                        at,
+                        set: NsUsingSet::NotRecomputed,
+                    };
+                    if accept(item) {
+                        f(item, NsHeld::UsingDecl(how));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The `UsingDirective` declarations of namespace `y` (primary), read
+    /// once per query.
+    fn directive_decls_of(&self, y: DeclId, out: &mut Vec<DeclId>) {
+        if let Some((_, v)) = self.dir_cache.borrow().iter().find(|(k, _)| *k == y) {
+            out.extend_from_slice(v);
+            return;
+        }
+        let mut v = Vec::new();
+        directive_decls(self.ast, y, &mut v);
+        out.extend_from_slice(&v);
+        self.dir_cache.borrow_mut().push((y, v));
     }
 
     /// Calls `f(target, directive)` for each namespace `x`'s
@@ -636,15 +956,15 @@ impl<'a, 'c> View<'a, 'c> {
         let mut decls: Vec<DeclId> = Vec::new();
         for &y in &holders {
             if let NsRef::Real(yd) = y {
-                directive_decls(ast, yd, &mut decls);
+                self.directive_decls_of(yd, &mut decls);
             }
         }
         decls.sort_unstable();
         decls.dedup();
-        decls.retain(|d| !self.cf.remove.contains(d));
+        decls.retain(|&d| !self.removed(d));
         for &(t, d) in self.cf.add {
             if ast.decls.get(d).kind() == DeclKind::UsingDirective
-                && self.norm(t).is_some_and(|t| holders.contains(&t))
+                && holders.contains(&self.norm(t))
             {
                 decls.push(d);
             }
@@ -700,10 +1020,10 @@ impl<'a, 'c> View<'a, 'c> {
         }
     }
 
-    fn lookup(&self, ns: NsRef, name: DeclName, accept: &dyn Fn(NsRef) -> bool) -> NsLookup {
+    /// The lookup of `name` in `n` (checked) under the view.
+    fn lookup(&self, n: NsRef, name: DeclName, accept: &dyn Fn(NsRef) -> bool) -> NsLookup {
         let ast = self.ast;
         let mut out = NsLookup::default();
-        let Some(n) = self.norm(ns) else { return out };
         let mut entities: Vec<NsRef> = Vec::new();
         let entity = |r: NsRef| match r {
             NsRef::Real(d) => NsRef::Real(ast.first(d)),
@@ -716,7 +1036,7 @@ impl<'a, 'c> View<'a, 'c> {
                 let how = match held {
                     NsHeld::Own => NsHow::Own,
                     NsHeld::Inline { via } => NsHow::Inline { via },
-                    NsHeld::UsingDecl { shadow } => NsHow::UsingDecl { shadow },
+                    NsHeld::UsingDecl(u) => NsHow::UsingDecl(u),
                 };
                 out.found.push(NsFound { decl, how });
             }
@@ -762,10 +1082,11 @@ impl<'a, 'c> View<'a, 'c> {
     }
 }
 
-/// The namespace (primary) a declaration is a member of, past transparent
-/// contexts (`extern "C"` blocks, `export`, unscoped enumerations).
+/// The namespace (primary) declaration `d` is a member of, past
+/// transparent contexts (`extern "C"` blocks, `export`, unscoped
+/// enumerations).
 fn semantic_namespace(ast: &Ast, d: DeclId) -> DeclId {
-    let mut c = ast.decls.get(ast.first(d)).ctx().unwrap_or(ast.tu);
+    let mut c = ast.decls.get(d).ctx().unwrap_or(ast.tu);
     for _ in 0..CHAIN_BOUND {
         if !ast.is_transparent(c) {
             break;
