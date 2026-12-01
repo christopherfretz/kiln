@@ -352,6 +352,11 @@ pub enum FileOrigin {
     /// ([`SourceManager::set_overlay`]): the overlay's bytes, loaded as
     /// [`SourceManager::load_file`] loads a file.
     Overlay,
+    /// Identified by file identity (`stat`) only, with zero bytes read and
+    /// zero location space consumed ([`SourceManager::identify_regular_file`],
+    /// [`SourceManager::add_identified_virtual`]). If later loaded, the same
+    /// [`FileId`] transitions to its loaded origin.
+    Identified,
 }
 
 /// Where a buffer's text comes from.
@@ -390,15 +395,33 @@ struct Body {
     outcome: LazyOutcome,
 }
 
+/// The loaded state of a [`FileEntry`]: populated at creation for loaded,
+/// virtual, or lazy buffers, or populated once when an identify-only entry is
+/// promoted by a later load.
 #[derive(Debug)]
-struct FileEntry {
-    /// Raw value of the buffer's first location.
+struct LoadedEntry {
+    /// Raw value of the buffer's first location (always >= 1).
     start: u32,
-    name: Box<str>,
     /// Length of the text, known before a lazy buffer is read.
     len: u32,
     origin: Origin,
-    /// The text: set at creation, or on first use for a lazy buffer.
+    /// Name given on live load when it differs from `FileEntry::name` (set on
+    /// promotion from an identify-only entry so an earlier skipped-group probe
+    /// using an alternate spelling never perturbs `__FILE__`).
+    name: Option<Box<str>>,
+}
+
+#[derive(Debug)]
+struct FileEntry {
+    name: Box<str>,
+    /// Disk path (joined with `work_dir`) recorded for an identify-only entry
+    /// so snapshot save/restore can re-identify it by `stat` without reading.
+    identified_path: Option<PathBuf>,
+    /// Present once the buffer has been loaded; `None` while identify-only
+    /// (zero bytes read, zero location space consumed).
+    loaded: OnceLock<LoadedEntry>,
+    /// The text: set at creation, on promotion from identify-only, or on first
+    /// use for a lazy buffer.
     body: OnceLock<Body>,
     /// Offsets of the first byte of every line; built on first use.
     lines: OnceLock<Box<[u32]>>,
@@ -407,30 +430,72 @@ struct FileEntry {
 }
 
 impl FileEntry {
+    fn is_loaded(&self) -> bool {
+        self.loaded.get().is_some()
+    }
+
+    fn is_identified_only(&self) -> bool {
+        self.loaded.get().is_none()
+    }
+
+    fn start(&self) -> u32 {
+        self.loaded.get().map_or(0, |l| l.start)
+    }
+
     fn len(&self) -> u32 {
-        self.len
+        self.loaded.get().map_or(0, |l| l.len)
     }
 
-    /// True unless this is a lazy buffer whose file changed: such a buffer
-    /// keeps the recorded text, and a load of the file gets a new one.
+    fn name(&self) -> &str {
+        self.loaded.get().and_then(|l| l.name.as_deref()).unwrap_or(&self.name)
+    }
+
+    fn origin(&self) -> Option<&Origin> {
+        self.loaded.get().map(|l| &l.origin)
+    }
+
+    /// True if this is a loaded buffer usable as a disk load (false for an
+    /// identify-only entry or a lazy buffer whose file on disk changed).
     fn available_as_disk(&self) -> bool {
-        !matches!(self.origin, Origin::Lazy { .. }) || self.body().outcome == LazyOutcome::Disk
+        match self.loaded.get() {
+            None => false,
+            Some(l) => {
+                !matches!(l.origin, Origin::Lazy { .. })
+                    || self.body_if_loaded().is_some_and(|b| b.outcome == LazyOutcome::Disk)
+            }
+        }
     }
 
-    fn body(&self) -> &Body {
-        self.body.get_or_init(|| match &self.origin {
+    /// True if this entry can be returned directly by `identify_regular_file`
+    /// without reading any file (covers identify-only, eager, and unread or
+    /// disk-matching lazy buffers).
+    fn reusable_for_identify(&self) -> bool {
+        match self.loaded.get() {
+            None => true,
+            Some(l) => match l.origin {
+                Origin::Lazy { .. } => {
+                    self.body.get().is_none_or(|b| b.outcome == LazyOutcome::Disk)
+                }
+                Origin::Disk | Origin::Virtual | Origin::Overlay => true,
+            },
+        }
+    }
+
+    fn body_if_loaded(&self) -> Option<&Body> {
+        let l = self.loaded.get()?;
+        Some(self.body.get_or_init(|| match &l.origin {
             Origin::Lazy { path, hash, copy } => {
-                let body = resolve_lazy(path, self.len, *hash, copy.as_ref());
-                self.check_directives(body)
+                let body = resolve_lazy(path, l.len, *hash, copy.as_ref());
+                self.check_directives(body, l.len)
             }
-            // Eager buffers set their body at creation.
+            // Eager buffers set their body at creation or promotion.
             Origin::Disk | Origin::Virtual | Origin::Overlay => Body {
                 text: String::new().into_boxed_str(),
                 original: OnceLock::new(),
                 report: LoadReport::default(),
                 outcome: LazyOutcome::Unavailable,
             },
-        })
+        }))
     }
 
     /// The `#line` directives of a lazy buffer that was just read hold
@@ -439,7 +504,7 @@ impl FileEntry {
     /// directive whose `phys_line` is not that line makes the buffer
     /// unavailable, as a changed file does, so no wrong presumed line is
     /// ever printed. The line starts computed for the check are kept.
-    fn check_directives(&self, body: Body) -> Body {
+    fn check_directives(&self, body: Body, len: u32) -> Body {
         let dirs = self.line_directives.read().unwrap_or_else(PoisonError::into_inner);
         if dirs.is_empty() || body.outcome == LazyOutcome::Unavailable {
             return body;
@@ -449,26 +514,35 @@ impl FileEntry {
             d.offset as usize <= body.text.len() && line_col_in(&starts, d.offset).0 == d.phys_line
         });
         if !fits {
-            return unavailable(self.len);
+            return unavailable(len);
         }
         let _ = self.lines.set(starts);
         body
     }
 
     fn text(&self) -> &str {
-        &self.body().text
+        self.body_if_loaded().map_or("", |b| &b.text)
     }
 
-    /// False for a lazy buffer whose recorded text could not be found.
+    /// False for an identify-only entry or a lazy buffer whose recorded text
+    /// could not be found.
     fn available(&self) -> bool {
-        self.body().outcome != LazyOutcome::Unavailable
+        self.body_if_loaded().is_some_and(|b| b.outcome != LazyOutcome::Unavailable)
     }
 
     fn line_starts(&self) -> &[u32] {
+        static EMPTY_LINES: [u32; 1] = [0];
         // The text first: reading a lazy buffer may fill `lines` itself
         // (`check_directives`), which must not happen inside this init.
-        let text = self.text();
-        self.lines.get_or_init(|| compute_line_starts(text))
+        let Some(body) = self.body_if_loaded() else {
+            return &EMPTY_LINES;
+        };
+        self.lines.get_or_init(|| compute_line_starts(&body.text))
+    }
+
+    fn load_report(&self) -> &LoadReport {
+        static EMPTY_REPORT: LoadReport = LoadReport { replacements: Vec::new() };
+        self.body_if_loaded().map_or(&EMPTY_REPORT, |b| &b.report)
     }
 }
 
@@ -988,6 +1062,83 @@ impl SourceManager {
         self.load(path, true)
     }
 
+    /// Identifies the regular file at `path` by file identity (`stat`,
+    /// `(dev, ino)` on Unix) without opening, reading, or UTF-8-decoding it,
+    /// and without consuming file location space (WP-3862, WP-3865).
+    ///
+    /// If the file already has a [`FileId`] (loaded, lazy, or previously
+    /// identified), returns that same id. Otherwise allocates an
+    /// identify-only entry ([`FileOrigin::Identified`]); a later
+    /// [`load_file`](Self::load_file) / [`load_regular_file`](Self::load_regular_file)
+    /// / [`add_lazy_file`](Self::add_lazy_file) of the same file promotes that
+    /// exact [`FileId`] in place. Overlay entries are resolved without
+    /// invoking lazy overlay loaders.
+    ///
+    /// # Errors
+    /// The path does not exist, cannot be `stat`ed, is a directory, or is not
+    /// a regular file.
+    pub fn identify_regular_file(&self, path: &Path) -> io::Result<FileId> {
+        let disk = self.work_dir().join(path);
+        self.identify_from(path, &disk)
+    }
+
+    fn identify_from(&self, path: &Path, disk: &Path) -> io::Result<FileId> {
+        let meta = match fs::metadata(disk) {
+            Ok(m) => m,
+            Err(e) => {
+                return match self.overlay.get() {
+                    Some(o) => self.identify_absent(o, path, disk, e),
+                    None => Err(e),
+                };
+            }
+        };
+        if meta.is_dir() {
+            return Err(is_a_directory());
+        }
+        if !meta.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
+        }
+        let key = file_key(disk, &meta)?;
+        if matches!(self.overlaid(&key), Some(Held::Removed)) {
+            return Err(overlay::not_found());
+        }
+        let mut by_path = lock(&self.by_path);
+        if let Some(&id) = by_path.get(&key)
+            && self.file(id).reusable_for_identify()
+        {
+            return Ok(id);
+        }
+        let id = self.push_identified(path.to_string_lossy().into(), Some(disk.to_owned()));
+        by_path.insert(key, id);
+        Ok(id)
+    }
+
+    fn identify_absent(
+        &self,
+        o: &Overlay,
+        path: &Path,
+        disk: &Path,
+        error: io::Error,
+    ) -> io::Result<FileId> {
+        let key = match self.absent(o, disk) {
+            Resolved::Created { key, .. } => key.0,
+            Resolved::CreatedDir(_) => return Err(is_a_directory()),
+            Resolved::Disk { redirected: Some(at), .. } => {
+                return self.identify_from(path, &at);
+            }
+            Resolved::Disk { redirected: None, .. } | Resolved::Missing => {
+                return Err(error);
+            }
+        };
+        let mut by_path = lock(&self.by_path);
+        if let Some(&id) = by_path.get(&key) {
+            return Ok(id);
+        }
+        let id = self.push_identified(path.to_string_lossy().into(), None);
+        by_path.insert(key, id);
+        Ok(id)
+    }
+
     /// [`load_regular_file`](Self::load_regular_file) when the caller
     /// already holds the file's expected text (a module file's copy of it,
     /// spec/modules.md §11.3): when the file is not loaded yet and its size
@@ -1037,17 +1188,19 @@ impl SourceManager {
             };
         }
         let mut by_path = lock(&self.by_path);
-        if let Some(&id) = by_path.get(&key)
-            && self.file(id).available_as_disk()
-        {
-            return Ok((id, Some(text)));
+        let existing_identified = match by_path.get(&key).copied() {
+            Some(id) if self.file(id).is_identified_only() => Some(id),
+            Some(id) if self.file(id).available_as_disk() => return Ok((id, Some(text))),
+            _ => None,
+        };
+        let name: Box<str> = path.to_string_lossy().into();
+        if let Some(id) = existing_identified {
+            return match self.promote_file(id, name, text, LoadReport::default(), Origin::Disk) {
+                Ok(()) => Ok((id, None)),
+                Err(e) => Err((e.into(), String::new())),
+            };
         }
-        match self.push_file(
-            path.to_string_lossy().into(),
-            text,
-            LoadReport::default(),
-            Origin::Disk,
-        ) {
+        match self.push_file(name, text, LoadReport::default(), Origin::Disk) {
             Ok(id) => {
                 by_path.insert(key, id);
                 Ok((id, None))
@@ -1086,11 +1239,11 @@ impl SourceManager {
             None => None,
         };
         let mut by_path = lock(&self.by_path);
-        if let Some(&id) = by_path.get(&key)
-            && self.file(id).available_as_disk()
-        {
-            return Ok(id);
-        }
+        let existing_identified = match by_path.get(&key).copied() {
+            Some(id) if self.file(id).is_identified_only() => Some(id),
+            Some(id) if self.file(id).available_as_disk() => return Ok(id),
+            _ => None,
+        };
         let (text, report, original, origin) = if let Some(c) = replaced {
             let Some(b) = c.bytes_noting(&self.overlay_failures) else {
                 return Err(load_failed().into());
@@ -1113,8 +1266,12 @@ impl SourceManager {
             let (text, report) = decode_utf8(bytes);
             (text.into_boxed_str(), report, None, Origin::Disk)
         };
-        let id =
-            self.push_file_boxed(path.to_string_lossy().into(), text, original, report, origin)?;
+        let name: Box<str> = path.to_string_lossy().into();
+        if let Some(id) = existing_identified {
+            self.promote_file_boxed(id, name, text, original, report, origin)?;
+            return Ok(id);
+        }
+        let id = self.push_file_boxed(name, text, original, report, origin)?;
         by_path.insert(key, id);
         Ok(id)
     }
@@ -1142,9 +1299,11 @@ impl SourceManager {
             }
         };
         let mut by_path = lock(&self.by_path);
-        if let Some(&id) = by_path.get(&key) {
-            return Ok(id);
-        }
+        let existing_identified = match by_path.get(&key).copied() {
+            Some(id) if self.file(id).is_identified_only() => Some(id),
+            Some(id) => return Ok(id),
+            None => None,
+        };
         let Some(bytes) = content.bytes_noting(&self.overlay_failures) else {
             return Err(load_failed().into());
         };
@@ -1152,13 +1311,12 @@ impl SourceManager {
             return Err(LoadError::LocSpaceExhausted);
         }
         let (text, report) = decode_utf8_slice(&bytes);
-        let id = self.push_file_boxed(
-            path.to_string_lossy().into(),
-            text,
-            Some(bytes),
-            report,
-            Origin::Overlay,
-        )?;
+        let name: Box<str> = path.to_string_lossy().into();
+        if let Some(id) = existing_identified {
+            self.promote_file_boxed(id, name, text, Some(bytes), report, Origin::Overlay)?;
+            return Ok(id);
+        }
+        let id = self.push_file_boxed(name, text, Some(bytes), report, Origin::Overlay)?;
         by_path.insert(key, id);
         Ok(id)
     }
@@ -1167,6 +1325,30 @@ impl SourceManager {
     /// `<command line>`, `<scratch space>`). Never deduplicated.
     pub fn add_virtual(&self, name: &str, contents: String) -> Result<FileId, LocSpaceExhausted> {
         self.push_file(name.into(), contents, LoadReport::default(), Origin::Virtual)
+    }
+
+    /// Adds an identify-only virtual entry named `name`, consuming zero file
+    /// location space (for in-memory test resolvers, mirroring
+    /// [`identify_regular_file`](Self::identify_regular_file)). Call
+    /// [`promote_virtual`](Self::promote_virtual) if the file is later loaded.
+    pub fn add_identified_virtual(&self, name: &str) -> FileId {
+        self.push_identified(name.into(), None)
+    }
+
+    /// Promotes an identify-only entry created by
+    /// [`add_identified_virtual`](Self::add_identified_virtual) to a loaded
+    /// virtual buffer with `contents` on the same [`FileId`]. No-op if `file`
+    /// is already loaded.
+    ///
+    /// # Errors
+    /// [`LocSpaceExhausted`] if file location space is used up.
+    pub fn promote_virtual(&self, file: FileId, contents: String) -> Result<(), LocSpaceExhausted> {
+        let f = self.file(file);
+        if f.is_loaded() {
+            return Ok(());
+        }
+        let name: Box<str> = f.name().into();
+        self.promote_file(file, name, contents, LoadReport::default(), Origin::Virtual)
     }
 
     /// Adds the file at `path`, recorded (by a declaration image,
@@ -1202,13 +1384,21 @@ impl SourceManager {
             None => {}
         }
         let mut by_path = lock(&self.by_path);
-        if let Some(&id) = by_path.get(&key) {
-            return LazyFile::Loaded(id);
-        }
+        let existing_identified = match by_path.get(&key).copied() {
+            Some(id) if self.file(id).is_identified_only() => Some(id),
+            Some(id) => return LazyFile::Loaded(id),
+            None => None,
+        };
         if meta.len() != u64::from(len) {
             return LazyFile::Changed;
         }
         let origin = Origin::Lazy { path: path.to_owned(), hash, copy };
+        if let Some(id) = existing_identified {
+            return match self.promote_entry(id, name.into(), len, None, origin) {
+                Ok(()) => LazyFile::Added(id),
+                Err(LocSpaceExhausted) => LazyFile::Exhausted,
+            };
+        }
         match self.push_entry(name.into(), len, None, origin) {
             Ok(id) => {
                 by_path.insert(key, id);
@@ -1226,7 +1416,7 @@ impl SourceManager {
             .filter_map(|i| {
                 let f = self.files.get(i)?;
                 let o = f.body.get()?.outcome;
-                (matches!(f.origin, Origin::Lazy { .. }) && o != LazyOutcome::Disk)
+                (matches!(f.origin(), Some(Origin::Lazy { .. })) && o != LazyOutcome::Disk)
                     .then_some((FileId(i), o))
             })
             .collect()
@@ -1238,19 +1428,22 @@ impl SourceManager {
     pub fn lazy_reads(&self, below: usize) -> (usize, u64) {
         (0..self.files.len().min(u32::try_from(below).unwrap_or(u32::MAX)))
             .filter_map(|i| self.files.get(i))
-            .filter(|f| matches!(f.origin, Origin::Lazy { .. }) && f.body.get().is_some())
-            .fold((0, 0), |(n, b), f| (n + 1, b + u64::from(f.len)))
+            .filter(|f| matches!(f.origin(), Some(Origin::Lazy { .. })) && f.body.get().is_some())
+            .fold((0, 0), |(n, b), f| (n + 1, b + u64::from(f.len())))
     }
 
     /// True if `file`'s text has length `len` and [`content_hash`]
     /// `hash`. A lazy buffer not read yet is compared by what it was
-    /// recorded with, without reading it.
+    /// recorded with, without reading it. False for an identify-only entry.
     pub fn same_content(&self, file: FileId, len: u32, hash: u64) -> bool {
         let f = self.file(file);
-        if f.len != len {
+        let Some(l) = f.loaded.get() else {
+            return false;
+        };
+        if l.len != len {
             return false;
         }
-        if let Origin::Lazy { hash: h, .. } = &f.origin
+        if let Origin::Lazy { hash: h, .. } = &l.origin
             && f.body.get().is_none()
         {
             return *h == hash;
@@ -1260,6 +1453,7 @@ impl SourceManager {
 
     /// The buffer of the file at `path`, if it is loaded (identified as
     /// [`load_file`](Self::load_file) identifies it), without reading it.
+    /// Returns `None` for an identify-only entry whose bytes were not loaded.
     pub fn loaded_file(&self, path: &Path) -> Option<FileId> {
         let disk = self.work_dir().join(path);
         let key = match fs::metadata(&disk) {
@@ -1270,12 +1464,27 @@ impl SourceManager {
                 _ => return None,
             },
         };
-        lock(&self.by_path).get(&key).copied()
+        let id = lock(&self.by_path).get(&key).copied()?;
+        self.file(id).is_loaded().then_some(id)
+    }
+
+    /// True if `file` has a loaded buffer (false for an identify-only entry
+    /// created by [`identify_regular_file`](Self::identify_regular_file) or
+    /// [`add_identified_virtual`](Self::add_identified_virtual) that has not
+    /// been promoted by a load).
+    pub fn is_loaded(&self, file: FileId) -> bool {
+        self.file(file).is_loaded()
+    }
+
+    /// Total file location-space positions allocated so far (out of 2^31 - 1).
+    /// Identify-only entries consume 0 positions.
+    pub fn file_loc_space_used(&self) -> u64 {
+        lock(&self.alloc).next_file.saturating_sub(1)
     }
 
     /// True for an in-memory buffer ([`add_virtual`](Self::add_virtual)).
     pub fn is_virtual(&self, file: FileId) -> bool {
-        matches!(self.file(file).origin, Origin::Virtual)
+        matches!(self.file(file).origin(), Some(Origin::Virtual))
     }
 
     /// True if `file` has a `#line` directive or line marker
@@ -1358,15 +1567,16 @@ impl SourceManager {
         if end > FILE_SPACE_END {
             return Err(LocSpaceExhausted);
         }
+        let loaded = OnceLock::new();
+        let _ = loaded.set(LoadedEntry { start: start as u32, len, origin, name: None });
         let cell = OnceLock::new();
         if let Some(b) = body {
             let _ = cell.set(b);
         }
         let idx = self.files.push(FileEntry {
-            start: start as u32,
             name,
-            len,
-            origin,
+            identified_path: None,
+            loaded,
             body: cell,
             lines: OnceLock::new(),
             line_directives: RwLock::new(Vec::new()),
@@ -1379,6 +1589,84 @@ impl SourceManager {
         });
         alloc.next_file = end;
         Ok(FileId(idx))
+    }
+
+    fn push_identified(&self, name: Box<str>, identified_path: Option<PathBuf>) -> FileId {
+        let _alloc = lock(&self.alloc);
+        let idx = self.files.push(FileEntry {
+            name,
+            identified_path,
+            loaded: OnceLock::new(),
+            body: OnceLock::new(),
+            lines: OnceLock::new(),
+            line_directives: RwLock::new(Vec::new()),
+        });
+        FileId(idx)
+    }
+
+    fn promote_file(
+        &self,
+        id: FileId,
+        name: Box<str>,
+        text: String,
+        report: LoadReport,
+        origin: Origin,
+    ) -> Result<(), LocSpaceExhausted> {
+        self.promote_file_boxed(id, name, text.into_boxed_str(), None, report, origin)
+    }
+
+    fn promote_file_boxed(
+        &self,
+        id: FileId,
+        name: Box<str>,
+        text: Box<str>,
+        original: Option<Arc<[u8]>>,
+        report: LoadReport,
+        origin: Origin,
+    ) -> Result<(), LocSpaceExhausted> {
+        if text.len() as u64 >= FILE_SPACE_END {
+            return Err(LocSpaceExhausted);
+        }
+        let len = text.len() as u32;
+        let orig = OnceLock::new();
+        if let Some(b) = original {
+            let _ = orig.set(b);
+        }
+        let body = Body { text, original: orig, report, outcome: LazyOutcome::Disk };
+        self.promote_entry(id, name, len, Some(body), origin)
+    }
+
+    fn promote_entry(
+        &self,
+        id: FileId,
+        name: Box<str>,
+        len: u32,
+        body: Option<Body>,
+        origin: Origin,
+    ) -> Result<(), LocSpaceExhausted> {
+        let mut alloc = lock(&self.alloc);
+        let f = self.file(id);
+        if f.is_loaded() {
+            return Ok(());
+        }
+        let start = alloc.next_file;
+        let end = start + u64::from(len) + 1;
+        if end > FILE_SPACE_END {
+            return Err(LocSpaceExhausted);
+        }
+        if let Some(b) = body {
+            let _ = f.body.set(b);
+        }
+        self.ranges.push(FileRange {
+            start: start as u32,
+            len,
+            file: id,
+            included_from: Loc::INVALID,
+        });
+        let name_override = (*name != *f.name).then_some(name);
+        let _ = f.loaded.set(LoadedEntry { start: start as u32, len, origin, name: name_override });
+        alloc.next_file = end;
+        Ok(())
     }
 
     /// Allocates a new location range for one inclusion of `file`,
@@ -1395,13 +1683,15 @@ impl SourceManager {
     /// [`LocSpaceExhausted`] if file location space is used up.
     ///
     /// # Panics
-    /// If `file` was not created by this manager.
+    /// If `file` was not created by this manager or is identify-only.
     pub fn add_inclusion(
         &self,
         file: FileId,
         included_from: Loc,
     ) -> Result<Loc, LocSpaceExhausted> {
-        let len = self.file(file).len();
+        let f = self.file(file);
+        assert!(f.is_loaded(), "add_inclusion on identify-only {file:?}");
+        let len = f.len();
         let mut alloc = lock(&self.alloc);
         let start = alloc.next_file;
         let end = start + u64::from(len) + 1;
@@ -1483,8 +1773,9 @@ impl SourceManager {
     /// name, never by the presumed name, which `#line` sets in any file
     /// (WP-2622).
     pub fn is_written_in_scratch_space(&self, loc: Loc) -> bool {
-        self.find_file(self.expansion_loc(loc))
-            .is_some_and(|(_, f, _)| matches!(f.origin, Origin::Virtual) && &*f.name == SCRATCH)
+        self.find_file(self.expansion_loc(loc)).is_some_and(|(_, f, _)| {
+            matches!(f.origin(), Some(Origin::Virtual)) && f.name() == SCRATCH
+        })
     }
 
     /// Whether `loc` is a macro location spelled in a system header
@@ -1534,12 +1825,12 @@ impl SourceManager {
 
     /// The buffer's name: the path as first loaded, or the virtual name.
     pub fn file_name(&self, file: FileId) -> &str {
-        &self.file(file).name
+        self.file(file).name()
     }
 
-    /// Decoding report for the buffer (empty for virtual buffers).
+    /// Decoding report for the buffer (empty for virtual and identify-only buffers).
     pub fn load_report(&self, file: FileId) -> &LoadReport {
-        &self.file(file).body().report
+        self.file(file).load_report()
     }
 
     /// Every buffer created so far, in [`FileId`] order (creation order).
@@ -1550,11 +1841,12 @@ impl SourceManager {
 
     /// Where the buffer's text comes from. Does not read a lazy buffer.
     pub fn file_origin(&self, file: FileId) -> FileOrigin {
-        match self.file(file).origin {
-            Origin::Disk => FileOrigin::Disk,
-            Origin::Virtual => FileOrigin::Virtual,
-            Origin::Lazy { .. } => FileOrigin::Lazy,
-            Origin::Overlay => FileOrigin::Overlay,
+        match self.file(file).origin() {
+            None => FileOrigin::Identified,
+            Some(Origin::Disk) => FileOrigin::Disk,
+            Some(Origin::Virtual) => FileOrigin::Virtual,
+            Some(Origin::Lazy { .. }) => FileOrigin::Lazy,
+            Some(Origin::Overlay) => FileOrigin::Overlay,
         }
     }
 
@@ -1563,15 +1855,15 @@ impl SourceManager {
     /// [`text`](Self::text) and the [`load_report`](Self::load_report)'s
     /// replacements (borrowed from the text when the file was valid UTF-8;
     /// a byte-order mark is part of the text, so it is there too). For a
-    /// virtual buffer, its text. `None` for a lazy buffer that was never
-    /// read, or whose file no longer held the recorded text (its text is a
-    /// recorded copy or blank, not bytes read from disk). Does not read a
-    /// lazy buffer.
+    /// virtual buffer, its text. `None` for an identify-only entry, a lazy
+    /// buffer that was never read, or whose file no longer held the recorded
+    /// text (its text is a recorded copy or blank, not bytes read from disk).
+    /// Does not read a lazy buffer.
     pub fn original_bytes(&self, file: FileId) -> Option<std::borrow::Cow<'_, [u8]>> {
         let f = self.file(file);
-        let body = match f.origin {
+        let body = match f.origin()? {
             Origin::Lazy { .. } => f.body.get().filter(|b| b.outcome == LazyOutcome::Disk)?,
-            Origin::Disk | Origin::Virtual | Origin::Overlay => f.body(),
+            Origin::Disk | Origin::Virtual | Origin::Overlay => f.body_if_loaded()?,
         };
         if let Some(orig) = body.original.get() {
             return Some(std::borrow::Cow::Borrowed(orig));
@@ -1601,12 +1893,13 @@ impl SourceManager {
     /// shared across callers (`Arc::ptr_eq`). Returns `None` when kiln
     /// holds no read bytes (whenever
     /// [`original_bytes`](Self::original_bytes) is `None`, such as an
-    /// unread or changed lazy buffer). Does not read a lazy buffer.
+    /// identify-only entry or an unread or changed lazy buffer). Does not
+    /// read a lazy buffer.
     pub fn shared_original_bytes(&self, file: FileId) -> Option<Arc<[u8]>> {
         let f = self.file(file);
-        let body = match f.origin {
+        let body = match f.origin()? {
             Origin::Lazy { .. } => f.body.get().filter(|b| b.outcome == LazyOutcome::Disk)?,
-            Origin::Disk | Origin::Virtual | Origin::Overlay => f.body(),
+            Origin::Disk | Origin::Virtual | Origin::Overlay => f.body_if_loaded()?,
         };
         Some(Arc::clone(body.original.get_or_init(|| {
             let text = body.text.as_bytes();
@@ -1634,17 +1927,22 @@ impl SourceManager {
     /// back with [`loc_in_range_of`](Self::loc_in_range_of).
     ///
     /// # Panics
-    /// If `offset > text(file).len()`.
+    /// If `file` is identify-only or `offset > text(file).len()`.
     pub fn loc(&self, file: FileId, offset: u32) -> Loc {
         let f = self.file(file);
+        assert!(f.is_loaded(), "loc on identify-only {file:?}");
         assert!(offset <= f.len(), "offset {offset} past end of {file:?} (len {})", f.len());
-        Loc(f.start + offset)
+        Loc(f.start() + offset)
     }
 
     /// The span of the whole buffer, `[offset 0, end-of-file)`.
+    /// Returns [`Span::INVALID`] for an identify-only entry.
     pub fn file_span(&self, file: FileId) -> Span {
         let f = self.file(file);
-        Span::new(Loc(f.start), Loc(f.start + f.len()))
+        if !f.is_loaded() {
+            return Span::INVALID;
+        }
+        Span::new(Loc(f.start()), Loc(f.start() + f.len()))
     }
 
     /// Splits a *file* location into its buffer and byte offset. Returns
@@ -2074,9 +2372,9 @@ impl SourceManager {
             dirs.partition_point(|d| d.offset <= off).checked_sub(1).map(|i| dirs[i])
         };
         let Some(d) = directive else {
-            return Some(PresumedLoc { file, file_name: &f.name, line, col });
+            return Some(PresumedLoc { file, file_name: f.name(), line, col });
         };
-        let file_name = d.name.and_then(|n| self.presumed_names.get(n)).map_or(&*f.name, |n| &**n);
+        let file_name = d.name.and_then(|n| self.presumed_names.get(n)).map_or(f.name(), |n| &**n);
         Some(PresumedLoc {
             file,
             file_name,
@@ -2203,9 +2501,9 @@ mod tests {
 
         let df = sm.load_regular_file(&disk_path).unwrap();
         // Default path: no shared buffer allocated on load or original_bytes().
-        assert!(sm.file(df).body().original.get().is_none());
+        assert!(sm.file(df).body_if_loaded().unwrap().original.get().is_none());
         assert_eq!(sm.original_bytes(df).as_deref(), Some(&b"int disk_x;\n"[..]));
-        assert!(sm.file(df).body().original.get().is_none());
+        assert!(sm.file(df).body_if_loaded().unwrap().original.get().is_none());
         // Opt-in path: allocated once and shared across callers.
         let b1 = sm.shared_original_bytes(df).unwrap();
         let b2 = sm.shared_original_bytes(df).unwrap();
@@ -2250,7 +2548,7 @@ mod tests {
             let id = sm.load_file(&path).unwrap();
             assert_eq!(sm.file_origin(id), FileOrigin::Disk, "{name}");
             // Before caching: exercises original_bytes' direct / rebuilt path.
-            assert!(sm.file(id).body().original.get().is_none(), "{name}");
+            assert!(sm.file(id).body_if_loaded().unwrap().original.get().is_none(), "{name}");
             assert_eq!(
                 sm.original_bytes(id).as_deref(),
                 Some(expected),
@@ -2268,6 +2566,103 @@ mod tests {
                 "{name}: original_bytes after cache"
             );
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn identify_regular_file_uses_zero_loc_space_and_promotes_in_place() {
+        let dir = std::env::temp_dir().join(format!("kiln-sm-identify-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+
+        let a_path = dir.join("a.h");
+        let a_alt = dir.join("sub").join("..").join("a.h");
+        let b_path = dir.join("b.h");
+        let bin_path = dir.join("bin.dat");
+        let ov_replaced = dir.join("ov_rep.h");
+        let ov_created = dir.join("ov_new.h");
+        let ov_deleted = dir.join("ov_rem.h");
+        fs::write(&a_path, "int a = 1;\n").unwrap();
+        fs::write(&b_path, "int b = 2;\n").unwrap();
+        fs::write(&bin_path, vec![0xFFu8; 4096]).unwrap();
+        fs::write(&ov_replaced, "int disk;\n").unwrap();
+        fs::write(&ov_deleted, "int gone;\n").unwrap();
+
+        let loader_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c1 = Arc::clone(&loader_calls);
+        let c2 = Arc::clone(&loader_calls);
+        let mut ov = Overlay::new();
+        ov.replace_with(
+            &ov_replaced,
+            Box::new(move || {
+                c1.fetch_add(1, Ordering::SeqCst);
+                Ok(Arc::from(b"int replaced;\n".as_slice()))
+            }),
+        )
+        .unwrap();
+        ov.create_with(
+            &ov_created,
+            Box::new(move || {
+                c2.fetch_add(1, Ordering::SeqCst);
+                Ok(Arc::from(b"int created;\n".as_slice()))
+            }),
+        )
+        .unwrap();
+        ov.remove(&ov_deleted).unwrap();
+
+        let sm = SourceManager::new();
+        sm.set_overlay(Arc::new(ov));
+
+        // 1. Identify-only uses 0 loc space, does not read, and does not invoke overlay loaders.
+        assert_eq!(sm.file_loc_space_used(), 0);
+        let bin_id = sm.identify_regular_file(&bin_path).unwrap();
+        assert_eq!(sm.file_loc_space_used(), 0);
+        assert_eq!(sm.file_origin(bin_id), FileOrigin::Identified);
+        assert!(!sm.is_loaded(bin_id));
+        assert_eq!(sm.loaded_file(&bin_path), None);
+        assert_eq!(sm.original_bytes(bin_id), None);
+        assert_eq!(sm.shared_original_bytes(bin_id), None);
+        assert_eq!(sm.file_span(bin_id), Span::INVALID);
+        // Repeat identify returns the exact same FileId.
+        assert_eq!(sm.identify_regular_file(&bin_path).unwrap(), bin_id);
+
+        // 2. Identify via alternate spelling, load another file, then promote via canonical spelling:
+        //    shares exact FileId AND adopts live load's name!
+        let a_id = sm.identify_regular_file(&a_alt).unwrap();
+        assert_eq!(sm.file_loc_space_used(), 0);
+        assert_eq!(sm.file_name(a_id), a_alt.to_string_lossy());
+        let b_id = sm.load_regular_file(&b_path).unwrap();
+        assert_ne!(a_id, b_id);
+        let loc_after_b = sm.file_loc_space_used();
+        assert!(loc_after_b > 0);
+        let a_loaded = sm.load_regular_file(&a_path).unwrap();
+        assert_eq!(a_loaded, a_id);
+        assert!(sm.is_loaded(a_id));
+        assert_eq!(sm.file_origin(a_id), FileOrigin::Disk);
+        assert_eq!(sm.file_name(a_id), a_path.to_string_lossy());
+        assert_eq!(sm.text(a_id), "int a = 1;\n");
+        assert_eq!(sm.loaded_file(&a_path), Some(a_id));
+        // Reverse order: identify after load returns the same FileId with zero loc space change.
+        let loc_after_a = sm.file_loc_space_used();
+        assert_eq!(sm.identify_regular_file(&b_path).unwrap(), b_id);
+        assert_eq!(sm.file_loc_space_used(), loc_after_a);
+
+        // 3. Overlay: identify does not invoke lazy loaders, removed returns NotFound,
+        //    later load promotes the exact same FileId to FileOrigin::Overlay!
+        let rep_id = sm.identify_regular_file(&ov_replaced).unwrap();
+        let new_id = sm.identify_regular_file(&ov_created).unwrap();
+        assert!(sm.identify_regular_file(&ov_deleted).is_err());
+        assert_eq!(loader_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(sm.file_loc_space_used(), loc_after_a);
+
+        assert_eq!(sm.load_regular_file(&ov_replaced).unwrap(), rep_id);
+        assert_eq!(sm.load_regular_file(&ov_created).unwrap(), new_id);
+        assert_eq!(loader_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(sm.file_origin(rep_id), FileOrigin::Overlay);
+        assert_eq!(sm.file_origin(new_id), FileOrigin::Overlay);
+        assert_eq!(sm.text(rep_id), "int replaced;\n");
+        assert_eq!(sm.text(new_id), "int created;\n");
 
         let _ = fs::remove_dir_all(&dir);
     }
