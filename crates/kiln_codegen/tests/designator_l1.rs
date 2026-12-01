@@ -259,72 +259,72 @@ impl Gen {
     }
 
     /// A type's element spelling and its array bounds.
-    fn spell(&self, t: &Ty) -> (String, String) {
-        match t {
+    fn spell(&self, ty: &Ty) -> (String, String) {
+        match ty {
             Ty::Int => ("int".into(), String::new()),
             Ty::Rec(r) => (self.recs[*r].name.clone(), String::new()),
-            Ty::Arr(e, n) => {
-                let (b, d) = self.spell(e);
-                (b, format!("[{n}]{d}"))
+            Ty::Arr(elem, len) => {
+                let (base, dims) = self.spell(elem);
+                (base, format!("[{len}]{dims}"))
             }
         }
     }
 
-    /// Every pointer constant naming subobject `e` (path `path`; the
+    /// Every pointer constant naming subobject `expr` (path `path`; the
     /// complete object it is part of at `complete`) or one below it.
     fn visit(
         &self,
-        e: &str,
-        t: &Ty,
+        expr: &str,
+        ty: &Ty,
         path: &[PStep],
         complete: &[PStep],
         out: &mut Vec<(String, Key)>,
     ) {
         let canon = |past: bool| -> (Vec<PStep>, bool) {
             match path.last() {
-                Some(&PStep::Index(i, n)) if past && i + 1 < n => {
-                    let mut p = path.to_vec();
-                    *p.last_mut().unwrap() = PStep::Index(i + 1, n);
-                    (p, false)
+                Some(&PStep::Index(i, len)) if past && i + 1 < len => {
+                    let mut next = path.to_vec();
+                    *next.last_mut().unwrap() = PStep::Index(i + 1, len);
+                    (next, false)
                 }
                 _ => (path.to_vec(), past),
             }
         };
+        let own = match ty {
+            Ty::Int => Some("int".to_owned()),
+            Ty::Rec(r) => Some(self.recs[*r].name.clone()),
+            Ty::Arr(..) => None,
+        };
         for past in [false, true] {
             let plus = if past { " + 1" } else { "" };
-            let (p, ps) = canon(past);
-            out.push((format!("static_cast<const void *>(&({e}){plus})"), (p, ps, "void".into())));
-            let own = match t {
-                Ty::Int => Some("int".to_owned()),
-                Ty::Rec(r) => Some(self.recs[*r].name.clone()),
-                Ty::Arr(..) => None,
-            };
-            if let Some(own) = own {
-                let (p, ps) = canon(past);
-                out.push((format!("&({e}){plus}"), (p, ps, own)));
+            let (steps, is_past) = canon(past);
+            let cast = format!("static_cast<const void *>(&({expr}){plus})");
+            out.push((cast, (steps.clone(), is_past, "void".into())));
+            if let Some(own) = &own {
+                out.push((format!("&({expr}){plus}"), (steps, is_past, own.clone())));
             }
         }
-        match t {
+        match ty {
             Ty::Int => {}
-            Ty::Arr(el, n) => {
-                for i in 0..*n {
-                    let mut p = path.to_vec();
-                    p.push(PStep::Index(i, *n));
-                    self.visit(&format!("({e})[{i}]"), el, &p, &p, out);
+            Ty::Arr(elem, len) => {
+                for i in 0..*len {
+                    let mut sub = path.to_vec();
+                    sub.push(PStep::Index(i, *len));
+                    self.visit(&format!("({expr})[{i}]"), elem, &sub, &sub, out);
                 }
             }
             Ty::Rec(r) => {
                 let rec = &self.recs[*r];
-                for &(b, v) in &rec.bases {
-                    let mut p = if v { complete.to_vec() } else { path.to_vec() };
-                    p.push(if v { PStep::VBase(b) } else { PStep::Base(b) });
-                    let x = format!("static_cast<{}&>({e})", self.recs[b].name);
-                    self.visit(&x, &Ty::Rec(b), &p, complete, out);
+                for &(base, virt) in &rec.bases {
+                    let mut sub = if virt { complete.to_vec() } else { path.to_vec() };
+                    sub.push(if virt { PStep::VBase(base) } else { PStep::Base(base) });
+                    let cast = format!("static_cast<{}&>({expr})", self.recs[base].name);
+                    self.visit(&cast, &Ty::Rec(base), &sub, complete, out);
                 }
                 for f in &rec.fields {
-                    let mut p = path.to_vec();
-                    p.push(PStep::Field(f.name.clone()));
-                    self.visit(&format!("({e}).{}", f.name), &f.ty, &p, &p, out);
+                    let mut sub = path.to_vec();
+                    sub.push(PStep::Field(f.name.clone()));
+                    self.visit(&format!("({expr}).{}", f.name), &f.ty, &sub, &sub, out);
                 }
             }
         }

@@ -1507,16 +1507,27 @@ impl Types {
                     // the access through the result checks the active
                     // member.
                     let mut single = None;
+                    // Union members of one type at one offset (`union { N
+                    // a; N b; }`) have one answer: each is asked once, so
+                    // nested such unions cost their depth, not 2^depth
+                    // (WP-3869).
+                    let mut tried: Vec<(OTy, u64)> = Vec::new();
                     for sized in [true, false] {
                         for f in self.near(t, rel) {
                             let sz = self.size(f.ty);
                             if f.width.is_some() || (sz > 0) != sized {
                                 continue;
                             }
-                            if rel >= f.offset
-                                && rel < f.offset + sz.max(1)
-                                && let Some(r) = self.extent_in(f.ty, base + f.offset, o, p, false)
+                            if rel < f.offset
+                                || rel >= f.offset + sz.max(1)
+                                || (union && tried.contains(&(f.ty, f.offset)))
                             {
+                                continue;
+                            }
+                            if union {
+                                tried.push((f.ty, f.offset));
+                            }
+                            if let Some(r) = self.extent_in(f.ty, base + f.offset, o, p, false) {
                                 if !union || r.2 {
                                     return Some(r);
                                 }

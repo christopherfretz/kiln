@@ -3348,7 +3348,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }
             Shape::Record { members, union: false } => members
                 .iter()
-                .filter(|m| !m.is_virtual && !(m.bit_width.is_some() && m.name.is_empty()))
+                .filter(|m| !(m.is_virtual || (m.bit_width.is_some() && m.name.is_empty())))
                 .all(|m| self.member_zero(img, m, at)),
             Shape::Record { members, union: true } => self.union_zero(img, &members, at),
         }

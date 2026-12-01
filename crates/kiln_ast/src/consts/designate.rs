@@ -123,6 +123,16 @@ impl Walk {
         matches!(self.steps.last(), Some(&Step::Index(i)) if self.last_len.is_some_and(|n| i + 1 < n))
     }
 
+    /// Appends `step` (`default`: a union's default member; `name` when
+    /// names are kept).
+    fn push(&mut self, step: Step, default: bool, names: bool, name: &str) {
+        self.steps.push(step);
+        self.default_member.push(default);
+        if names {
+            self.names.push(name.to_owned());
+        }
+    }
+
     /// Whether the walk enters every union member of `sel`.
     pub(crate) fn enters(&self, sel: &[DeclId]) -> bool {
         sel.iter().all(|&f| self.union_members().any(|(g, _)| g == f))
@@ -245,6 +255,43 @@ fn union_member<'m, E: PrintEnv + ?Sized>(
     Some((def, true))
 }
 
+/// The member of a non-union class (`members`; `whole`: a most derived
+/// object) a designator through byte `off` enters: the first eligible
+/// one covering `off` that holds a subobject of the target type there
+/// (C6), or without a target the first covering one.
+fn class_member<'m, E: PrintEnv + ?Sized>(
+    members: &'m [Member],
+    off: u64,
+    whole: bool,
+    holds: Option<&mut Holds<'_, E>>,
+) -> Option<&'m Member> {
+    let mut it = members.iter().filter(|m| eligible(m, whole) && covers(m, off));
+    match holds {
+        Some(h) => it.find(|m| h.holds(m.ty, off - m.offset_bits / 8, m.field.is_some(), 0)),
+        None => it.next(),
+    }
+}
+
+/// The step entering member `m` of a class (`members`, a union when
+/// `union`): a field with its union index, or a base; `None` for a
+/// member that is neither.
+fn member_step(members: &[Member], m: &Member, union: bool) -> Option<Step> {
+    match (m.field, m.base_class) {
+        (Some(field), _) => Some(Step::Field {
+            field,
+            union_index: union.then(|| {
+                members
+                    .iter()
+                    .filter(|x| x.field.is_some())
+                    .position(|x| x.field == Some(field))
+                    .map_or(0, |i| i as u32)
+            }),
+        }),
+        (None, Some(class)) => Some(Step::Base { class, is_virtual: m.is_virtual }),
+        (None, None) => None,
+    }
+}
+
 /// The designator walk (spec/ast.md §9.1 "Designators"): from an object
 /// of type `root` to the object of type `pointee` a pointer at byte
 /// `offset` designates, entering each union by the member union path
@@ -286,11 +333,7 @@ pub fn walk<E: PrintEnv + ?Sized>(
                 return w;
             }
             _ => {
-                w.steps.push(Step::Opaque);
-                w.default_member.push(false);
-                if names {
-                    w.names.push(String::new());
-                }
+                w.push(Step::Opaque, false, names, "");
                 return w;
             }
         }
@@ -310,11 +353,7 @@ pub fn walk<E: PrintEnv + ?Sized>(
                 if i >= len {
                     break;
                 }
-                w.steps.push(Step::Index(i));
-                w.default_member.push(false);
-                if names {
-                    w.names.push(String::new());
-                }
+                w.push(Step::Index(i), false, names, "");
                 w.last_len = Some(len);
                 pos -= i * stride;
                 cur = elem;
@@ -325,34 +364,11 @@ pub fn walk<E: PrintEnv + ?Sized>(
                 let pick = if union {
                     union_member(&members, pos, sel, holds.as_mut())
                 } else {
-                    let mut it = members.iter().filter(|m| eligible(m, whole) && covers(m, pos));
-                    match holds.as_mut() {
-                        Some(h) => it
-                            .find(|m| h.holds(m.ty, pos - m.offset_bits / 8, m.field.is_some(), 0)),
-                        None => it.next(),
-                    }
-                    .map(|m| (m, false))
+                    class_member(&members, pos, whole, holds.as_mut()).map(|m| (m, false))
                 };
                 let Some((m, default)) = pick else { break };
-                let step = match (m.field, m.base_class) {
-                    (Some(field), _) => Step::Field {
-                        field,
-                        union_index: union.then(|| {
-                            members
-                                .iter()
-                                .filter(|x| x.field.is_some())
-                                .position(|x| x.field == Some(field))
-                                .map_or(0, |i| i as u32)
-                        }),
-                    },
-                    (None, Some(class)) => Step::Base { class, is_virtual: m.is_virtual },
-                    (None, None) => break,
-                };
-                w.steps.push(step);
-                w.default_member.push(union && default);
-                if names {
-                    w.names.push(m.name.clone());
-                }
+                let Some(step) = member_step(&members, m, union) else { break };
+                w.push(step, union && default, names, &m.name);
                 pos -= m.offset_bits / 8;
                 cur = m.ty;
                 whole = m.field.is_some();
@@ -369,11 +385,7 @@ pub fn walk<E: PrintEnv + ?Sized>(
         }
     }
     if !ok {
-        w.steps.push(Step::Opaque);
-        w.default_member.push(false);
-        if names {
-            w.names.push(String::new());
-        }
+        w.push(Step::Opaque, false, names, "");
         return w;
     }
     w.object_ty = Some(QualType::new(cur.ty(), quals));

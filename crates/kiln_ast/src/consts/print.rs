@@ -808,7 +808,7 @@ impl Printer<'_> {
                 }
                 let shown = members
                     .iter()
-                    .filter(|m| !m.is_virtual && !(m.bit_width.is_some() && m.name.is_empty()));
+                    .filter(|m| !(m.is_virtual || (m.bit_width.is_some() && m.name.is_empty())));
                 if self.opts.gcc && shown.clone().next().is_none() {
                     // GCC prints an empty CONSTRUCTOR as `T()`.
                     out.push_str("()");
