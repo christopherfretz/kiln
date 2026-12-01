@@ -2856,7 +2856,21 @@ impl Sema<'_, '_> {
         if let Some(m) = method {
             // At the member's name, as clang's `MarkMemberReferenced`.
             let at = if n.kind() == ExprKind::MemberExpr { n.loc() } else { loc };
-            if self.unevaluated == 0 {
+            // [basic.def.odr]/10: a pure virtual function named without a
+            // qualifier is called virtually, which is no odr-use (clang
+            // `MarkMemberReferenced` with `performsVirtualDispatch`); it
+            // is only referenced (spec/abi.md "Emission query", the USED
+            // contract).
+            let virtual_pure = n.kind() == ExprKind::MemberExpr
+                && !self.ast.exprs.decl_ref_extra(x).is_some_and(|e| e.qualifier.is_some())
+                && self
+                    .ast
+                    .redecls_of(m)
+                    .any(|r| self.ast.decls.function(r).is_some_and(|f| f.spec.is_pure()));
+            if virtual_pure {
+                self.ast.decls.set_flags(m, DeclFlags::REFERENCED);
+                self.exc_spec_needed(m, at);
+            } else if self.unevaluated == 0 {
                 self.mark_function_referenced(m, at);
             } else {
                 self.exc_spec_needed(m, at);

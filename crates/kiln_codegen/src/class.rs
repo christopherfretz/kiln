@@ -867,18 +867,19 @@ impl Cg<'_> {
     }
 
     /// The linkage clang gives a definition of function `d`
-    /// (`getFunctionLinkage`, as [`Cg::set_def_linkage`] sets it).
+    /// (`getFunctionLinkage`, as [`Cg::set_def_linkage`] sets it): a match
+    /// over [`kiln_abi::emission::Emit::definition`], with
+    /// `available_externally` for a definition kept under an explicit
+    /// instantiation declaration or `gnu_inline` (spec/abi.md "Emission
+    /// query").
     pub(crate) fn fn_def_linkage(&self, d: DeclId) -> Linkage {
-        if self.fn_internal(d) {
-            Linkage::Internal
-        } else if self.is_available_externally_fn(self.ast.first(d)) {
-            Linkage::AvailableExternally
-        } else if self.is_explicit_inst_definition(d) {
-            Linkage::WeakOdr
-        } else if self.fn_is_inline(d) {
-            Linkage::LinkOnceOdr
-        } else {
-            Linkage::External
+        use kiln_abi::emission::{Always, Emission, OnUse};
+        match self.em().definition(d) {
+            Emission::OnUse(OnUse::Internal) => Linkage::Internal,
+            _ if self.is_available_externally_fn(self.ast.first(d)) => Linkage::AvailableExternally,
+            Emission::Always(Always::WeakOdr) => Linkage::WeakOdr,
+            Emission::OnUse(_) => Linkage::LinkOnceOdr,
+            _ => Linkage::External,
         }
     }
 

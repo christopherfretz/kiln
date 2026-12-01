@@ -3,13 +3,14 @@
 //! string literals and the module trailer.
 
 use kiln_abi::call::{ArgKind, CallInfo, classify_call};
+use kiln_abi::emission::{EmissionOpts, Emit};
 use kiln_abi::irtype::{IrType, IrTypes, record_kind_prefix};
 use kiln_abi::mangle;
 use kiln_abi::{Arch, Target};
+use kiln_ast::decl::FriendTarget;
 use kiln_ast::decl::{
     ConstexprKind, DeclFlags, DeclKind, DefinitionBits, TemplLinkKind, VarStorage,
 };
-use kiln_ast::decl::{FriendKind, FriendTarget};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{BuiltinType, CallConv, ParamAbi, PrintOptions, TypeView, print_type};
 use kiln_ast::{Ast, DeclId, QualType};
@@ -1713,77 +1714,23 @@ impl<'a> Cg<'a> {
 
     // ---- linkage -------------------------------------------------------
 
-    /// Whether `d` is a templated entity ([temp.pre]/8): the pattern of a
-    /// template or a partial specialization, or declared in one (an
-    /// out-of-line member definition `template<class T> void A<T>::g()
-    /// {}` is a member of `A`'s pattern). Templated entities are never
-    /// emitted; only their instantiations are (clang `isDependentContext`
-    /// in `EmitTopLevelDecl`).
-    pub(crate) fn is_templated(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        let mut c = Some(d);
-        while let Some(x) = c {
-            let n = ast.decls.get(x);
-            if kiln_ast::templates::is_template_kind(n.kind()) {
-                return true;
-            }
-            if matches!(
-                ast.templ_link(x).get(),
-                Some((TemplLinkKind::Pattern | TemplLinkKind::PartialSpecialization, _))
-            ) {
-                return true;
-            }
-            if n.kind() == DeclKind::TranslationUnit {
-                return false;
-            }
-            c = n.ctx();
-        }
-        false
+    /// The emission rules (spec/abi.md "Emission query") this unit's
+    /// linkage decisions are matches over, with its language options.
+    pub(crate) fn em(&self) -> Emit<'a> {
+        Emit::new(
+            self.ast,
+            EmissionOpts { c: self.opts.c.is_some(), gnu89_inline: self.opts.gnu89_inline },
+        )
     }
 
-    /// Whether `d` is (a member of) an implicit template instantiation,
-    /// which has vague (`linkonce_odr`) linkage.
+    /// [`Emit::is_templated`] (spec/abi.md "Emission query").
+    pub(crate) fn is_templated(&self, d: DeclId) -> bool {
+        self.em().is_templated(d)
+    }
+
+    /// [`Emit::is_implicit_instantiation`] (spec/abi.md "Emission query").
     pub(crate) fn is_implicit_instantiation(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        let first = ast.first(d);
-        match ast.templ_link(first).get() {
-            Some((TemplLinkKind::MemberOfSpecialization, i)) => {
-                // An explicitly specialized member is an ordinary
-                // function (WP-106).
-                if ast
-                    .templates
-                    .member_spec(i)
-                    .is_some_and(|m| m.kind == SpecKind::ExplicitSpecialization)
-                {
-                    return false;
-                }
-                // A function first declared by a friend declaration of a
-                // class template specialization and defined outside the
-                // class is an ordinary function ([class.friend]/6, WP-1620:
-                // libc++'s `__get_ostream_file`).
-                if ast.decls.get(first).misc().friend() != FriendKind::None
-                    && ast.redecls_of(first).any(|r| {
-                        ast.decls.function(r).is_some_and(|f| f.body.is_some())
-                            && ast.decls.get(r).misc().friend() == FriendKind::None
-                    })
-                {
-                    return false;
-                }
-                // A member excluded from its class's explicit
-                // instantiation stays implicitly instantiated (clang
-                // `InstantiateClassMembers` leaves its kind).
-                let ctx = ast.decls.get(first).ctx();
-                ast.excluded_from_explicit_instantiation(first)
-                    || ctx.is_none_or(|c| match ast.spec_info(c) {
-                        Some((_, s)) => s.kind == SpecKind::ImplicitInstantiation,
-                        None => true,
-                    })
-            }
-            Some((TemplLinkKind::Specialization, _)) => {
-                ast.spec_info(first).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
-            }
-            _ => false,
-        }
+        self.em().is_implicit_instantiation(d)
     }
 
     /// The definition of a function whose definition is emitted on first
@@ -1870,30 +1817,19 @@ impl<'a> Cg<'a> {
         })
     }
 
+    /// [`Emit::fn_is_inline`] (spec/abi.md "Emission query").
     pub fn fn_is_inline(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        // C: an inline function is discardable only when internal or an
-        // inline definition; an external one is a strong definition.
-        if self.opts.c.is_some() {
-            return self.c_inline_specified(d)
-                && (self.fn_internal(d) || self.c_inline_definition_only(ast.first(d)));
-        }
-        self.is_implicit_instantiation(d)
-            || ast.redecls_of(d).any(|r| {
-                ast.decls.function(r).is_some_and(|f| {
-                    f.spec.is_inline()
-                        || f.spec.implicit_inline()
-                        || f.spec.constexpr_kind() != ConstexprKind::None
-                })
-            })
+        self.em().fn_is_inline(d)
     }
 
+    /// [`Emit::fn_internal`] (spec/abi.md "Emission query").
     pub fn fn_internal(&self, d: DeclId) -> bool {
-        mangle::is_internal_symbol(self.ast, d)
+        self.em().fn_internal(d)
     }
 
+    /// [`Emit::discardable_fn`] (spec/abi.md "Emission query").
     pub(crate) fn discardable_fn(&self, d: DeclId) -> bool {
-        self.fn_internal(d) || (self.fn_is_inline(d) && !self.is_explicit_inst_definition(d))
+        self.em().discardable_fn(d)
     }
 
     pub(crate) fn var_is_inline(&self, d: DeclId) -> bool {
@@ -1975,40 +1911,14 @@ impl<'a> Cg<'a> {
             || self.explicit_def_imported(first) == Some(true)
     }
 
-    /// Whether the explicit instantiation definition that governs
-    /// variable or function `first` ([`Self::explicit_inst_kind`]) was
-    /// written in an imported named-module unit (spec/modules.md §7
-    /// "Explicit instantiations"): `Some(true)` there (that unit's object
-    /// file defines it; this one declares it, even an inline function
-    /// at -O1, as clang 22), `Some(false)` in this unit or in a header
-    /// unit (this object defines it `weak_odr`, whoever created the
-    /// specialization), `None` when no explicit instantiation definition
-    /// governs it or modules are not in use. The unit is the one sema
-    /// recorded when it ran the definition, else the owner of the
-    /// specialization (a module file's own records).
+    /// [`Emit::explicit_def_imported`] (spec/abi.md "Emission query").
     pub(crate) fn explicit_def_imported(&self, first: DeclId) -> Option<bool> {
-        let m = &self.ast.modules;
-        if !m.active {
-            return None;
-        }
-        let (gov, kind) = self.ast.governing_explicit_inst(first)?;
-        if kind != SpecKind::ExplicitInstantiationDefinition {
-            return None;
-        }
-        let unit = m.explicit_inst_def_unit(gov).unwrap_or_else(|| m.owner(gov).unit);
-        Some(m.is_imported_named_unit(unit))
+        self.em().explicit_def_imported(first)
     }
 
-    /// Whether definition `d` belongs to an imported named-module unit's
-    /// object file (spec/modules.md §7): an explicitly instantiated
-    /// specialization or member belongs to the unit holding its explicit
-    /// instantiation definition ([`Self::explicit_def_imported`]), any
-    /// other declaration to its owner.
+    /// [`Emit::owned_by_imported_unit`] (spec/abi.md "Emission query").
     pub(crate) fn owned_by_imported_unit(&self, d: DeclId) -> bool {
-        match self.explicit_def_imported(self.ast.first(d)) {
-            Some(imported) => imported,
-            None => self.ast.modules.is_imported_named_unit_decl(d),
-        }
+        self.em().owned_by_imported_unit(d)
     }
 
     /// clang `GVA_AvailableExternally` kept by `shouldEmitFunction`: an
@@ -2022,86 +1932,9 @@ impl<'a> Cg<'a> {
             && self.explicit_def_imported(first) != Some(true)
     }
 
-    /// clang `GVA_AvailableExternally`: `first` is under an explicit
-    /// instantiation declaration or is a GNU inline function, so the
-    /// program's definition lives in another translation unit.
-    ///
-    /// A function explicitly defaulted on its first declaration is not
-    /// instantiated but implicitly defined where it is odr-used
-    /// ([dcl.fct.def.default]/5), so the explicit instantiation does not
-    /// provide it (libstdc++'s `extern template class
-    /// __shared_ptr<filesystem::_Dir>` does not export `__shared_ptr(const
-    /// __shared_ptr&) = default`).
+    /// [`Emit::elsewhere_reason`] is `Some` (clang `GVA_AvailableExternally`).
     fn defined_elsewhere(&self, first: DeclId) -> bool {
-        let defaulted = self
-            .ast
-            .decls
-            .function(first)
-            .is_some_and(|f| f.spec.defaulted() == kiln_ast::decl::Defaulted::Explicit);
-        (!defaulted
-            && self.explicit_inst_kind(first) == Some(SpecKind::ExplicitInstantiationDeclaration))
-            || self.is_gnu_inline_fn(first)
-            || self.c_inline_definition_only(first)
-    }
-
-    /// C: some declaration of function `d` is `inline`.
-    fn c_inline_specified(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        ast.redecls_of(d).any(|r| ast.decls.function(r).is_some_and(|f| f.spec.is_inline()))
-    }
-
-    /// C: function `first`, with external linkage, has an inline
-    /// definition that is not externally visible, so another translation
-    /// unit provides the symbol (clang
-    /// `FunctionDecl::isInlineDefinitionExternallyVisible` false;
-    /// spec/landed/sema-conv/WP-1276.md "inline"). C99 ([6.7.4]/7): every
-    /// file-scope declaration is `inline` and none `extern`. GNU89
-    /// (`-fgnu89-inline`, before C99, or `gnu_inline`): the definition is
-    /// `extern inline` and no declaration is `inline` without `extern`.
-    fn c_inline_definition_only(&self, first: DeclId) -> bool {
-        let ast = self.ast;
-        if self.opts.c.is_none() || self.fn_internal(first) || !self.c_inline_specified(first) {
-            return false;
-        }
-        let spec = |r: DeclId| ast.decls.function(r).map(|f| f.spec);
-        let ext = |s: kiln_ast::decl::FnSpec| s.storage() == kiln_ast::decl::FnStorage::Extern;
-        let gnu =
-            self.opts.gnu89_inline || self.has_fn_attr(first, kiln_ast::attr::AttrKind::GNU_INLINE);
-        if gnu {
-            let def = ast
-                .redecls_of(first)
-                .find(|&r| ast.decls.function(r).is_some_and(|f| f.body.is_some()));
-            let Some(def_spec) = def.and_then(spec) else { return false };
-            if !(def_spec.is_inline() && ext(def_spec)) {
-                return false;
-            }
-            return !ast
-                .redecls_of(first)
-                .any(|r| spec(r).is_some_and(|s| s.is_inline() && !ext(s)));
-        }
-        let file_scope = |r: DeclId| {
-            ast.decls
-                .lexical_ctx(r)
-                .is_some_and(|c| ast.decls.get(c).kind() == DeclKind::TranslationUnit)
-        };
-        !ast.redecls_of(first)
-            .filter(|&r| file_scope(r))
-            .any(|r| spec(r).is_some_and(|s| !s.is_inline() || ext(s)))
-    }
-
-    /// clang `basicGVALinkageForFunction`'s GNU inline rule: in C++ an
-    /// inline function with external linkage that carries `gnu_inline`
-    /// (on any redeclaration; Sema keeps it only on an `inline`-specified
-    /// one) has a definition that is not externally visible
-    /// (`isInlineDefinitionExternallyVisible` is false in C++, with or
-    /// without `extern`): another translation unit, typically the C
-    /// library, provides the symbol (spec/codegen.md "GNU inline
-    /// functions").
-    fn is_gnu_inline_fn(&self, first: DeclId) -> bool {
-        self.opts.c.is_none()
-            && self.ast.decls.function(first).is_some()
-            && self.has_fn_attr(first, kiln_ast::attr::AttrKind::GNU_INLINE)
-            && !self.fn_internal(first)
+        self.em().elsewhere_reason(first).is_some()
     }
 
     /// clang `shouldEmitFunction` for a function under an explicit
@@ -2237,22 +2070,14 @@ impl<'a> Cg<'a> {
         })
     }
 
-    /// Whether a redeclaration of `d` carries an attribute of kind `k`.
+    /// [`Emit::has_fn_attr`] (spec/abi.md "Emission query").
     pub(crate) fn has_fn_attr(&self, d: DeclId, k: kiln_ast::attr::AttrKind) -> bool {
-        let ast = self.ast;
-        ast.redecls_of(d).any(|r| {
-            ast.lists
-                .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
-                .any(|a| ast.attrs.get(a).kind == k)
-        })
+        self.em().has_fn_attr(d, k)
     }
 
-    /// Whether variable or function `first` is under an explicit
-    /// instantiation definition, itself or through its enclosing class
-    /// specialization ([temp.explicit]/10; clang `GVA_StrongODR`: the
-    /// definition is emitted `weak_odr` in a comdat, even when unused).
+    /// [`Emit::is_explicit_inst_definition`] (spec/abi.md "Emission query").
     pub(crate) fn is_explicit_inst_definition(&self, first: DeclId) -> bool {
-        self.explicit_inst_kind(first) == Some(SpecKind::ExplicitInstantiationDefinition)
+        self.em().is_explicit_inst_definition(first)
     }
 
     /// The explicit instantiation kind that governs variable or function
