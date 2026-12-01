@@ -1531,6 +1531,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-2002 | host calls: an integer-only fast builtin, only if a tooling client needs more than ~7M calls/s | WP-1990 | open |
 | WP-1930 | written-reference table stage 1 (tooling clients): opt-in AST side table of written names, dump, expression/member names and qualifier components | - | done: `kiln_ast::written_refs` (28-byte entries, transient in snapshots), `-fkiln-dump-written-refs`, harness `written-refs:`, spec/ast.md §18 |
 | WP-3921 | `extern "C"` with internal linkage (`__attribute__((internal_linkage))`, `static`, braced `const` variables): do not merge into or record in `Sema::extern_c` | WP-1930 | done |
+| WP-3943 | [temp.pre]/6 "templates must have C++ linkage"; `internal_linkage` on a function redeclaration after its definition is an error; invalid friend default-argument redeclaration and clang's `CheckDeclInExpr` call recovery | WP-3921 | in progress |
 | WP-3922 | friend function declarations inside `extern "C"` blocks: chain with `Sema::extern_c` entities across namespaces in either order | WP-1930 | done |
 | WP-3923 | block-scope `extern` variables and block-scope function declarations inside `extern "C"`: chain with `Sema::extern_c` entities across namespaces in either order | WP-1930 | done |
 | WP-3924 | tooling clients: `Ast::enclosing_namespace(&self, d: DeclId) -> DeclId` climbing semantic contexts to the primary enclosing namespace or `TranslationUnit` | WP-1930 | done |
