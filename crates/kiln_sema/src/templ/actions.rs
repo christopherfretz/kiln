@@ -1886,10 +1886,41 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// `template<params> concept name = e;` ([temp.concept]/1); the head
-    /// was consumed by [`Sema::take_template_head`].
+    /// The concept `name` at `loc` of `template<params> concept name =`,
+    /// made at its name, before its constraint-expression: its locus is
+    /// immediately after its concept-name ([basic.scope.pdecl]), so the
+    /// declarations in the constraint-expression follow it (spec/ast.md
+    /// §4.6). It stays out of lookup until [`Sema::act_concept`] (or
+    /// [`Sema::act_concept_failed`]) finishes it: the constraint-expression
+    /// does not find it ([temp.concept]).
+    pub fn act_concept_start(
+        &mut self,
+        head: TemplateParamListId,
+        name: Symbol,
+        loc: Loc,
+    ) -> DeclId {
+        let h = DeclHead::new(self.ctx, DeclName::ident(name), loc);
+        let c = self.builder().concept_deferred(h, head);
+        self.builder().unregister_name(c);
+        c
+    }
+
+    /// Concept `c` ([`Sema::act_concept_start`]) whose constraint-expression
+    /// failed to parse (diagnosed): invalid, out of lookup, with an error
+    /// expression as its constraint.
+    pub fn act_concept_failed(&mut self, c: DeclId, loc: Loc) {
+        let e = self.act_on_error_expr(&[], loc);
+        self.builder().set_concept_constraint(c, e);
+        self.invalidate(c);
+        self.act_on_concept_error();
+    }
+
+    /// `template<params> concept name = e;` ([temp.concept]/1): finishes
+    /// concept `c` ([`Sema::act_concept_start`]); the head was consumed by
+    /// [`Sema::take_template_head`].
     pub fn act_concept(
         &mut self,
+        c: DeclId,
         head: TemplateParamListId,
         name: Symbol,
         loc: Loc,
@@ -1932,10 +1963,9 @@ impl Sema<'_, '_> {
         // the name in the scope (clang `CheckConceptRedefinition`: the new
         // concept is not added to the scope; WP-3856).
         let conflict = merged.is_none() && self.diagnose_concept_redefinition(name, head, e, loc);
-        let h = DeclHead::new(self.ctx, DeclName::ident(name), loc);
-        let c = self.builder().concept(h, head, e);
-        if merged.is_some() || conflict {
-            self.builder().unregister_name(c);
+        self.builder().set_concept_constraint(c, e);
+        if merged.is_none() && !conflict {
+            self.builder().reregister_name(c);
         }
         self.module_check_concept_exposure(c);
         c

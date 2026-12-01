@@ -1,4 +1,4 @@
-Namespace 'legacy'  full=5:1-11:2 } name=5:11-5:17 'legacy' body=5:18-11:2 ns=5:1
+Namespace 'legacy'  full=5:1-11:2 } name=5:11-5:17 'legacy' body=5:18-11:2 ns=5:1 rbrace=11:1
 TemplateTypeParm 'legacy::T'  full=6:13-6:20 - name=6:19-6:20 'T'
 CXXRecord 'legacy::C'  full=6:3-6:31 ; own=6:22-6:30 name=6:29-6:30 'C'
 ClassTemplate 'legacy::C'  full=6:3-6:31 ; own=6:22-6:30 name=6:29-6:30 'C'
@@ -8,7 +8,7 @@ TemplateTypeParm 'legacy::T'  full=9:13-9:20 - name=9:19-9:20 'T'
 Var 'legacy::var'  full=9:3-9:30 ; own=9:26-9:29 name=9:26-9:29 'var' specs-end=9:25
 VarTemplate 'legacy::var'  full=9:3-9:30 ; own=9:26-9:29 name=9:26-9:29 'var' specs-end=9:25
 Var 'legacy::var'  full=10:3-10:35 ; own=10:26-10:34 name=10:26-10:34 'var<int>' specs-end=10:25
-Namespace 'legacy'  full=12:1-18:2 } name=12:11-12:17 'legacy' body=12:18-18:2 ns=12:1
+Namespace 'legacy'  full=12:1-18:2 } name=12:11-12:17 'legacy' body=12:18-18:2 ns=12:1 rbrace=18:1
 CXXRecord 'legacy::C'  full=13:3-13:63 ; own=13:15-13:62 name=13:22-13:29 'C<char>' body=13:30-13:62
 CXXMethod 'legacy::C<char>::f'  full=13:32-13:60 } own=13:43-13:60 name=13:43-13:44 'f' body=13:47-13:60 specs-end=13:42
 Function 'legacy::g'  full=14:3-14:31 } own=14:14-14:31 name=14:14-14:15 'g' body=14:18-14:31 specs-end=14:13

@@ -80,6 +80,104 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `Shape::Vector`), mangled per the Itanium ABI (`XtlDv...EE`, verified
   against clang on AArch64 and x86-64), and round-tripped through PCH
   and BMI.
+### Added (WP-3893, WP-3894)
+
+- The opt-in preprocessing record (`-fkiln-pp-record`) adds O(1) `push_of(i)`,
+  live `#line` / GNU line-marker rows, and macro reads for `push_macro` /
+  `pop_macro` events, requested by a tooling client (`spec/pp.md`
+  "Preprocessing record"):
+  - `PpRecord::push_of(i)` is now O(1) via a stored matching-`Push` index on
+    `StackEvent` (20 -> 24 bytes), with per-symbol `Push` index stacks rebuilt
+    on PCH snapshot restore so a consumer `Pop` links to a prefix `Push`.
+  - `PpRecord::line_directives() -> &[LineDirective]` (8 bytes per row,
+    `{ hash, end }`, kept in both `Full` and `Structure` scopes, never in
+    skipped conditional groups) records every live `#line` directive and GNU
+    line marker (`# <n> ["file" [flags...]]`) in source order, with
+    `ReadOwner::Line(u32)` carrying `Expanded(e)` reads for macro-expanded
+    operands.
+  - `ReadOwner::Stack(u32)` carries `Expanded(e)` and `Left` reads (unbound
+    identifiers and uninvoked function-like macros with `def()`) for
+    `push_macro`/`pop_macro` events (`Push`, `Pop`, and `PopUnmatched`),
+    covering both operand expansions (`#pragma push_macro(S)`, `_Pragma(S)`)
+    and every read since the enclosing outermost macro expansion started
+    (including argument pre-expansion such as `XCAT(PUSH_IF_, A)`). Plain
+    `#pragma push_macro("M")` has an empty read set. Uses a fail-closed
+    8,192-read bound that sets `StackEvent::reads_incomplete()` /
+    `PpRecord::stack_reads_incomplete()` (`reads <key> incomplete` in
+    `-fkiln-dump-pp-record`).
+  - PCH `FORMAT_VERSION` 218 (`038e5aa4c400dbf0`).
+### Added (WP-3875)
+
+- Namespace-definition records and declaration file-range queries on the
+  opt-in declaration-extent table (`-fkiln-decl-extents`), requested by a
+  tooling client (spec/ast.md §19.4, §19.10):
+  - `NamespaceHead` (16 bytes; 20 bytes per opening in `ns_heads`,
+    +2,752 bytes on `<bits/stdc++.h>`, 0 bytes when off) now records the
+    exact raw `Loc` of the closing `}` token (`rbrace`, including digraph
+    `%>`, macro tokens, or cross-file braces; `None` only when EOF error
+    recovery saw no `}`).
+  - `NamespaceDef`, `Ast::namespace_def(d)` / `Ast::namespace_defs()`,
+    and `DeclExtents::verify_namespace_defs(ast)` expose one row per
+    parsed namespace-definition opening — `namespace` and optional
+    `inline` keyword locations, name token span (`None` for anonymous
+    namespaces), `{` and optional `}` locations, nested-namespace
+    component index/count and first component `DeclId`, lexical parent
+    `DeclId` (`TranslationUnit`, enclosing `Namespace`, `LinkageSpec`, or
+    `Export`), and header attribute / not-spelled flags. Locations are
+    raw token `Loc`s, never repaired into another file.
+  - `-fkiln-dump-decl-extents` adds `ns-exp=` (for a macro-expanded
+    `namespace` keyword), `rbrace=` / `rbrace-exp=` / `rbrace=none`,
+    `nested=<i>/<n>` (for nested definitions), and
+    `parent=LinkageSpec|Export` (when lexically inside a transparent
+    linkage specification or export). `-fsyntax-only` runs
+    `verify_namespace_defs` whenever `-fkiln-decl-extents` is enabled, and
+    `cargo xtask extents` enables `-fkiln-decl-extents` so the corpus sweep
+    verifies the invariant on every unit.
+  - `FileRange`, `FileRangeError` (`NoExtent`, `SpansFiles`,
+    `MacroSpansFiles`, `Synthetic`, `Imported`, `StaleFile`),
+    `Ast::decl_file_range(d, sm)`,
+    `DeclExtents::decl_row_file_range(d, n, sm)`, and
+    `DeclExtents::span_file_range(span, sm)` compute the smallest
+    contiguous byte range in one file covering a declaration's text,
+    expanding macro-expanded tokens outward to their whole outermost
+    invocation (including closing `)` of multi-line function-like macros),
+    and returning an explicit error when tokens, a recorded interior
+    `#include` or `#embed`, or a cross-file macro invocation span multiple
+    files, have no real file location, touch partial module-image location
+    records (`Imported`), or target a lazily-loaded/recorded module file
+    whose on-disk bytes no longer match (`StaleFile`; backed by
+    lazily-indexed O(log N) `SourceManager::has_inclusion_or_embed_in`,
+    `SourceManager::has_cross_file_macro_in`,
+    `SourceManager::is_partial_entry`, and
+    `SourceManager::file_matches_disk`). Module images
+    (`-fkiln-bmi-image`) carry each extent row's pre-computed verdict
+    (using a 1-byte `OkSameAsFull` tag when `Ok` matches the row's carried
+    raw `full` span) so imported declarations return the exact exporter
+    verdict without relying on omitted import-side source records.
+  - PCH `FORMAT_VERSION` 219, BMI capsule `FORMAT_VERSION` 2, module
+    `IMAGE_VERSION` 121.
+### Fixed (WP-3912, WP-3916, WP-3917)
+
+- A variable template whose declared type is a class-template placeholder
+  (including a template template parameter: `TT vt(1.5)`, `TT vu = TT(1.5)`,
+  `H2 vd(T{})`, list-init, `const`/`constexpr`, default-initialized TTP, and
+  partial specializations) now instantiates its initializer and deduces its
+  specialization type when named, instead of leaving an undeduced placeholder
+  type (WP-3912). Found by a tooling client.
+- A range-based `for` with a class-template placeholder loop variable over a
+  dependent range (`for (H2 h : a)` with a type-dependent range or
+  dependent-sized array) now marks the loop variable's type as the dependent
+  placeholder (`deduced: Some(DEPENDENT)`), so calls taking it resolve at
+  instantiation rather than silently binding early at definition, while
+  non-dependent ranges still deduce eagerly (WP-3916). Found by a tooling
+  client.
+- Parenthesised CTAD new-type-ids (`new (H2)(t)`, `new (H2){t}`,
+  `new (TT)(1.5)`, `new (H2 const)(t)`, `new (buf) (H2)(t)`, and non-template
+  `new (H2)(1)`) are now recognized as type-ids rather than placement
+  arguments and follow the same CTAD and dependence rules as unparenthesised
+  `new H2(...)`, while placement arguments that are CTAD expressions
+  (`new (H2(1)) int`, `new (H2{1}) int`) remain placement arguments
+  (WP-3917). Found by a tooling client.
 
 ### Fixed (WP-3883, WP-3884)
 
@@ -171,6 +269,106 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `TT x(i)`) is a dependent type in the pattern rather than an
   undeduced placeholder, so tooling that reads the pattern sees a
   type-dependent expression.
+### Added (WP-3900, WP-3901)
+
+- A declaration-order contract for tooling clients (spec/ast.md §4.6):
+  the `DeclId` order of written declarations is the translation-unit
+  order of their loci ([basic.scope.pdecl]), macro expansions included.
+  Exempt: declarations in class bodies, in trailing requires-clauses and
+  in enum-bases, explicit specializations and instantiations, labels
+  and imported declarations; `Ast::decl_order(sm).contains(d)` (or
+  `Ast::in_decl_order`) says whether a declaration is in the order.
+  `Ast::decl_order_violations` checks the contract over the
+  declaration-extent table, and `KILN_DECL_ORDER_VERIFY=1` makes kiln++
+  report each violation as an internal-check error (its diagnostic ID
+  makes the PCH snapshot `FORMAT_VERSION` 220).
+- The written-reference table's `using-directive` entries and their
+  qualifier entries carry `enclosing` = the directive's
+  `UsingDirective` declaration, as namespace-alias entries do; the dump
+  prints `in=using-directive@<line>:<col>` (spec/ast.md §18.3).
+
+### Changed (WP-3900)
+
+- A concept is made at its name, before its constraint-expression, and
+  a template parameter after its default argument, at their loci
+  ([basic.scope.pdecl]): the declarations in a concept's
+  constraint-expression (a requires-expression's parameters, lambdas'
+  declarations) now follow it, and those in a template parameter's
+  default precede it. Lookup is unchanged: the concept's name is still
+  found only after its definition.
+### Added (WP-3899)
+
+- Added `Ast::formal_linkage(DeclId) -> Linkage` for pure [basic.link]/3-6
+  language-rule linkage, while `Ast::linkage` computes effective / symbol
+  linkage (weakening function and class template specializations and partial
+  specializations by their template, and all specializations by their
+  template arguments — recursively through compound types, parameter packs,
+  nested specializations, template template arguments,
+  pointer/reference/member-pointer/reflection/class-type NTTPs and
+  `TemplateParamObject`s, and closure types or local classes; for
+  variable-template specializations, explicit specializations keep their own
+  declared linkage, instantiations take `static` from the matched pattern,
+  and only `[[clang::internal_linkage]]` on the pattern weakens — and
+  weakening non-`extern "C"` namespace-scope and class-member functions and
+  variables by their declared type), agreeing with
+  `kiln_abi::mangle::is_internal_symbol` and LLVM IR linkage (found by a
+  tooling client; spec/ast.md §4.5, §29.4).
+- Added `Ast::is_tu_local(DeclId) -> Option<bool>` implementing
+  [basic.link]/15.1-15.4 and /16 bullet by bullet independently of
+  `Ast::linkage`, returning `None` when undecidable (spec/ast.md §4.5,
+  §29.4). Also extended module exposure checks for template template,
+  non-type, and pack arguments ([basic.link]/15.4).
+
+### Fixed (WP-3897, WP-3899, WP-3895)
+
+- Fixed `std::meta::has_linkage(^^::)` and `std::meta::has_external_linkage(^^::)`
+  to return `true` (changed from `false`), matching GCC 16.1 and [basic.link]/4
+  for the global namespace.
+- A friend function template instantiated from a class template that
+  redeclares a written namespace-scope function template no longer stamps
+  `instantiated_from` onto the written namespace-scope declaration; only
+  the instantiated friend template carries `instantiated_from == Some(pattern)`,
+  while `Sema::inst_template` and `Sema::inst_lexical_class` find the
+  defining friend along the symmetric `redecls_of` chain (found by a
+  tooling client; spec/ast.md §4.4).
+- The written-reference dump (`-fkiln-dump-written-refs`) now formats
+  anonymous struct/union and unnamed-tag locations using only the file's
+  base name (independent of cwd-relative command-line paths) and prints
+  each enclosing scope once instead of duplicating enclosing classes for
+  anonymous members (found by a tooling client; spec/ast.md §18.6,
+  §18.7.5).
+### Fixed (WP-3921, WP-3922, WP-3923)
+
+- Internal-linkage functions and variables inside `extern "C"` blocks
+  (via `__attribute__((internal_linkage))` / `[[clang::internal_linkage]]`,
+  `#pragma clang attribute`, `static`, or a non-volatile `const` variable
+  in a braced specification; found by a tooling client) no longer match or
+  populate the TU-wide `Sema::extern_c` table (`record_extern_c` now runs
+  after declaration attributes are attached, and `extern_c_prev` checks
+  internal linkage ahead of matching). Two internal-linkage definitions of
+  the same name in different namespaces stay distinct internal symbols
+  matching clang 19 and 22.
+- Unqualified friend function declarations inside classes in `extern "C"`
+  blocks (`namespace a { extern "C" { struct S { friend void cf(int); }; } }`)
+  now chain with `extern "C"` declarations of the same name in other
+  namespaces in either order, producing a single entity and symbol while
+  leaving non-`extern "C"` friends unchained.
+- Block-scope `extern` variables and block-scope function declarations
+  inside `extern "C"` (`namespace a { extern "C" { struct S { int m() { extern int cv; return cv; } }; } }`)
+  now chain with `extern "C"` declarations of the same name in other
+  namespaces in either order, while leaving non-`extern` locals and
+  block-scope `extern` declarations outside `extern "C"` unchained. No PCH
+  or module image schema change.
+
+### Added (WP-3924)
+
+- `Ast::enclosing_namespace(&self, d: DeclId) -> DeclId` (for tooling
+  clients, documented in `spec/ast.md` beside `redecl_context` /
+  `primary_context`): climbs semantic contexts (`DeclNode::ctx`) through
+  classes, functions, enumerations, `LinkageSpec`, and `Export` to the
+  innermost enclosing `Namespace` or `TranslationUnit`, applying
+  `primary_context` so reopened namespaces return their first declaration
+  and without skipping inline namespaces.
 
 ### Added (WP-3849)
 

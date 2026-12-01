@@ -286,3 +286,70 @@ const std::type_info& ti() { return typeid(info); }
         assert_eq!(lines, want.iter().map(String::as_str).collect::<Vec<_>>(), "{mode:?}: {ir}");
     }
 }
+
+/// [basic.link]/16.3.2 (WP-3899): a reflected direct base-class relationship
+/// `(D, B)` is TU-local (emitted `internal`) if EITHER `D` OR `B` is TU-local,
+/// and `linkonce_odr` only when both `D` and `B` are externally visible.
+#[test]
+fn base_spec_tu_local_linkage() {
+    let src = r"
+namespace std {
+  using __kiln_size_t = decltype(sizeof 0);
+  template <class T> struct allocator {
+    using value_type = T;
+    constexpr allocator() noexcept = default;
+    constexpr T* allocate(__kiln_size_t n) { return static_cast<T*>(::operator new(n * sizeof(T))); }
+    constexpr void deallocate(T* p, __kiln_size_t) noexcept { ::operator delete(p); }
+  };
+  template <class T, class A = allocator<T>> class vector {
+    T* __begin_ = nullptr;
+    T* __end_ = nullptr;
+    T* __cap_ = nullptr;
+   public:
+    using value_type = T;
+    using size_type = __kiln_size_t;
+    constexpr vector() noexcept = default;
+    constexpr ~vector() { if (__begin_) A().deallocate(__begin_, __kiln_size_t(__cap_ - __begin_)); }
+    constexpr const T& operator[](size_type i) const noexcept { return __begin_[i]; }
+  };
+  namespace meta {
+    using info = decltype(^^int);
+    class access_context {
+      consteval access_context(info s, info d) noexcept : __scope_(s), __designating_(d) {}
+     public:
+      static consteval access_context unchecked() noexcept { return {info(), info()}; }
+     private:
+      info __scope_;
+      info __designating_;
+    };
+    consteval std::vector<info> bases_of(info r, access_context ctx);
+  }
+}
+struct ExtBase {};
+namespace {
+  struct AB {};
+  struct AD : ExtBase {};
+}
+struct D : AB {};
+struct ED : ExtBase {};
+template <std::meta::info R> int rb() { return 1; }
+int use_rb() {
+  constexpr auto b_d_ab = std::meta::bases_of(^^D, std::meta::access_context::unchecked())[0];
+  constexpr auto b_ad_ext = std::meta::bases_of(^^AD, std::meta::access_context::unchecked())[0];
+  constexpr auto b_ed_ext = std::meta::bases_of(^^ED, std::meta::access_context::unchecked())[0];
+  return rb<b_d_ab>() + rb<b_ad_ext>() + rb<b_ed_ext>();
+}
+";
+    let (ir, syms, _, _) = lower_as(src, "rb", ReflectionMangling::Gcc);
+    assert_eq!(syms.len(), 3);
+    let defs = symbols(&ir, "_Z2rbI");
+    assert_eq!(defs.len(), 3, "expected 3 rb specializations in IR:\n{ir}");
+    let find_link = |sym: &str| defs.iter().find(|(s, _)| s == sym).map_or("", |(_, l)| l.as_str());
+    assert_eq!(find_link(&syms[0]), "internal", "rb<base(D, AB)> must be internal: {defs:?}");
+    assert_eq!(find_link(&syms[1]), "internal", "rb<base(AD, ExtBase)> must be internal: {defs:?}");
+    assert_eq!(
+        find_link(&syms[2]),
+        "linkonce_odr",
+        "rb<base(ED, ExtBase)> must be linkonce_odr: {defs:?}"
+    );
+}
