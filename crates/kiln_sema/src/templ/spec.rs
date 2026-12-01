@@ -186,6 +186,28 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// [temp.explicit]/3: an explicit instantiation of a class names a
+    /// specialization (`template class X<int>;`), it does not define a
+    /// class. A class-specifier with a body and a plain name after
+    /// `[extern] template` (`template class x {};`): "class cannot be
+    /// defined in an explicit instantiation" at `at` (its `{` or `:`),
+    /// recovering as the class definition without the `template`
+    /// (clang's `ParseClassSpecifier`).
+    pub fn act_explicit_inst_class_definition(&mut self, at: Loc) {
+        let Some((_, template_loc)) = self.templ.explicit_inst else { return };
+        if !self.at_explicit_head() {
+            return;
+        }
+        self.templ.explicit_inst = None;
+        let template_range = Span::new(template_loc, template_loc.with_offset(8));
+        let e = self
+            .diag(DiagId::parse_template_defn_explicit_instantiation, at)
+            .arg(1u8)
+            .range(template_range)
+            .fixit(FixIt::remove(template_range));
+        self.emit(e);
+    }
+
     /// The explicit instantiation ended.
     pub fn act_explicit_inst_end(&mut self) {
         self.templ.explicit_inst = None;

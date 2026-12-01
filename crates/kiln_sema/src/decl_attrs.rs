@@ -819,6 +819,17 @@ impl Sema<'_, '_> {
                         "functions, global variables, Objective-C methods, and Objective-C properties",
                     )
             }
+            // clang `handleAbiTagAttr`: no tags is valid only on a
+            // namespace (`Sema::act_on_namespace_attrs`); elsewhere the
+            // count is checked here, after the subject.
+            AttrKind::ABI_TAG if node.b != 0 => {
+                let shown = self.attr_shown(&node, "abi_tag");
+                let msg = self
+                    .diag(DiagId::sema_attribute_too_few_arguments_one, node.loc)
+                    .arg(format!("'{shown}'"));
+                self.emit(msg);
+                false
+            }
             AttrKind::PREFERRED_NAME => self.check_preferred_name(d, node),
             // clang `handleDeprecatedAttr`: not (yet) on a
             // using-declaration.

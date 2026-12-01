@@ -187,6 +187,11 @@ not NFC_QC=Yes (full normalization); recording a diagnostic. `spelling()` borrow
   lexer; WP-3802).
 - A file not ending in newline records `NoNewlineAtEof` (whole-file lexers
   only).
+- A whole-file lexer's `Eof` is placed on the file's final newline (one `\n`
+  or `\r`, or a `\r\n` / `\n\r` pair) when the file ends in one, else at its
+  end: a diagnostic at the end of the file names its last line (clang
+  `Preprocessor::getCurLexerEndPos`; WP-3846,
+  `lex.phases/eof-diagnostic-on-last-line.cpp`).
 - NUL is whitespace (`NullCharacter`). Non-ASCII whitespace (U+0085, U+00A0,
   U+1680, U+180E, U+2000–200A, U+2028/9, U+202F, U+205F, U+3000) is
   whitespace with `UnicodeWhitespace` (clang's compile-mode extension).

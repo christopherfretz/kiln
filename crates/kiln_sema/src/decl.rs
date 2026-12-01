@@ -15905,8 +15905,12 @@ impl Sema<'_, '_> {
 
     /// GNU `abi_tag("t", ...)`: string literals, kept sorted and unique
     /// (clang `handleAbiTagAttr`) as one interned symbol in `a`, the tags
-    /// separated by `,` (spec/abi.md §8.15). A tag-less `abi_tag` (only
-    /// meaningful on an inline namespace) is dropped.
+    /// separated by `,` (spec/abi.md §8.15). A tag-less `abi_tag` is kept
+    /// with `b` = 1: clang counts its arguments only after the
+    /// subject is known (`handleAbiTagAttr`): on an inline namespace it
+    /// tags with the namespace's name (`Sema::act_on_namespace_attrs`),
+    /// on another declaration it is "takes at least 1 argument"
+    /// (`check_decl_attrs`).
     fn abi_tag_attribute(
         &mut self,
         syntax: AttrSyntax,
@@ -15928,13 +15932,11 @@ impl Sema<'_, '_> {
             let id = self.ast.exprs.string_lit(lit);
             tags.push(String::from_utf8_lossy(self.ast.strings.bytes(id)).into_owned());
         }
-        if tags.is_empty() {
-            return None;
-        }
         tags.sort();
         tags.dedup();
         let a = self.intern(&tags.join(",")).index();
-        let node = AttrNode { kind: AttrKind::ABI_TAG, syntax, flags: 0, loc, a, b: 0 };
+        let b = u32::from(args.is_empty());
+        let node = AttrNode { kind: AttrKind::ABI_TAG, syntax, flags: 0, loc, a, b };
         Some(self.ast.attrs.push(node))
     }
 
