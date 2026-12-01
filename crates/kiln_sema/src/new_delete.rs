@@ -867,9 +867,13 @@ impl Sema<'_, '_> {
 
     /// The allocated type `elem` with a placeholder for a deduced class
     /// type deduced from `init` (WP-071b): the dependent placeholder for a
-    /// type-dependent initializer (WP-3880); any other `elem` unchanged.
-    /// `None` after a diagnostic at `at`.
+    /// type-dependent initializer, or for one naming a template template
+    /// parameter (WP-3880); any other `elem` unchanged. `None` after a
+    /// diagnostic at `at`.
     fn new_ctad_elem(&mut self, elem: QualType, init: &NewInit, at: Loc) -> Option<QualType> {
+        if let Some(t) = self.dependent_ttp_placeholder(elem) {
+            return Some(t);
+        }
         if !self.is_ctad_placeholder(elem) {
             return Some(elem);
         }

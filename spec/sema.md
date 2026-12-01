@@ -2613,8 +2613,14 @@ and returns the scope it names:
   as `C *` and rejected at instantiation, and the call was bound at
   definition, a silent wrong overload). A new-expression that is
   dependent only through its placement arguments deduces its
-  initializer's type at definition. Tests
+  initializer's type at definition. A placeholder naming a template
+  template parameter is a dependent type ([temp.dep.type]/7) whatever
+  its initializer: `TT(i)`, `TT{i}`, `new TT(i)` and `TT x(i)` take the
+  dependent DTS (`dependent_ttp_placeholder`, WP-3880), never the
+  undeduced one, so each expression is type-dependent and the variable's
+  type dependent in the pattern. Tests
   `temp.dep.expr/p3-new-class-template-placeholder-*`,
+  `temp.dep.expr/p3-template-template-param-placeholder-run.cpp`,
   `temp.dep.expr/p3-class-template-placeholder-type-dependent-ast.cpp`,
   `kiln_parse/tests/dependent_ctad_canonical.rs`.
 

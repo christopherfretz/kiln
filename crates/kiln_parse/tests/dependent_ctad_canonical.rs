@@ -364,17 +364,23 @@ fn placeholder_of(ast: &Ast, e: kiln_ast::ExprId) -> kiln_ast::QualType {
 }
 
 /// WP-3880 ([temp.dep.expr]/3): in a pattern, a placeholder for a
-/// deduced class type deduced from a type-dependent initializer is the
-/// dependent placeholder (`deduced: Some(DEPENDENT)`), never an undeduced
-/// one (`deduced: None`), and its expression is type-dependent:
-/// `new H2(t)`, `new H2{t}`.
+/// deduced class type deduced from a type-dependent initializer, and
+/// any one naming a template template parameter, is the dependent
+/// placeholder (`deduced: Some(DEPENDENT)`), never an undeduced one
+/// (`deduced: None`), and its expression is type-dependent: `new H2(t)`,
+/// `new H2{t}`, `TT(i)`, `TT{i}`, `new TT(i)`; a variable `TT f(i)` has
+/// the dependent placeholder as its type.
 #[test]
 fn dependent_ctad_expression_types_in_pattern() {
     let src = r"
 template <class T> struct H2 { H2(T) {} };
-template <class T> void pat(T t) {
+template <class T, template <class> class TT> void pat(T t, int i) {
   auto *a = new H2(t);
   auto b = new H2{t};
+  auto c = TT(i);
+  auto d = TT{i};
+  auto *e = new TT(i);
+  TT f(i);
 }
 ";
     parse(src, |ast| {
@@ -383,7 +389,7 @@ template <class T> void pat(T t) {
             .unwrap()
             .pattern
             .unwrap();
-        for name in ["a", "b"] {
+        for name in ["a", "b", "c", "d", "e"] {
             let v = find_var_in_fn(ast, pat, name);
             let init = ast.decls.var(v).unwrap().init.expect("initializer");
             assert!(
@@ -402,6 +408,13 @@ template <class T> void pat(T t) {
                 ast.types.is_dependent(ast.decls.get(v).ty().unwrap()),
                 "`{name}`'s declared type was deduced in the pattern"
             );
+        }
+        let f = find_var_in_fn(ast, pat, "f");
+        match ast.types.view(ast.decls.get(f).ty().unwrap().ty()) {
+            TypeView::DeducedTemplateSpecialization { deduced, .. } => {
+                assert_eq!(deduced, Some(kiln_ast::QualType::DEPENDENT), "`f`");
+            }
+            other => panic!("`f`: expected a DTST, got {other:?}"),
         }
     });
 }

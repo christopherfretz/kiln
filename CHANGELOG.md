@@ -18,6 +18,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   instantiation instead of being bound at definition to an overload
   that does not see `C<int> *` (a silent wrong overload). Found by a
   tooling client.
+- In a template, a placeholder for a deduced class type naming a
+  template template parameter (`TT(i)`, `TT{i}`, `new TT(i)`,
+  `TT x(i)`) is a dependent type in the pattern rather than an
+  undeduced placeholder, so tooling that reads the pattern sees a
+  type-dependent expression.
 
 ### Added (WP-3849)
 
