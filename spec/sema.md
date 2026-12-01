@@ -1098,8 +1098,17 @@ translation unit that fails costs about what it costs clang:
   (clang's `MergeVarDeclTypes` for a local variable). An instantiated
   block-scope `extern` declaration keeps its function as its context but
   names the namespace-scope entity, which the mangler resolves
-  (spec/abi.md §8.27, WP-462). Test:
-  tests/conformance/basic.link/local-extern-template-pattern.cpp (WP-330).
+  (spec/abi.md §8.27, WP-462). Block-scope operator and literal-operator
+  declarations participate in the same redeclaration lookup (using
+  `redecl_candidates` for the enclosing namespace, including hidden
+  friends and inline namespaces, and `local_externs` by `DeclName` with
+  a sentinel `Symbol` for non-identifiers), enter `Scope::local_names`
+  for unqualified lookup, defer dependent-type redeclaration matching in
+  template patterns until instantiation, and are remapped from pattern
+  to instantiation in `Substituter::oper_rebuild_set` / `remap_oper_set`
+  (WP-3927). Test:
+  tests/conformance/basic.link/local-extern-template-pattern.cpp (WP-330),
+  tests/conformance/temp.inst/local-function-redecl-chain-run.cpp (WP-3927).
 - **`classify_name`** gives the parser a name's category: type,
   namespace, value, or undeclared.
   Landed (WP-140): a non-dependent typedef or alias qualifier is
@@ -5222,14 +5231,18 @@ instantiation unless stated.
     The storage class itself stays `None`, so the AST dump shows no
     `extern`, as in clang. `extern "C" int x; extern "C" int x = 1;`
     is a declaration followed by its definition.
-  - [dcl.link]/6-7 (`extern_c.rs`, WP-3921, WP-3922, WP-3923):
+  - [dcl.link]/6-7 (`extern_c.rs`, WP-3921, WP-3922, WP-3923, WP-3936):
     `Sema::extern_c` maps each name declared as a C-linkage function or
     variable (non-template; namespace-scope, unqualified friend in a class
     inside `extern "C"`, or block-scope function / `extern` variable
-    declaration inside `extern "C"`) to its latest declaration, recorded
-    after declaration attributes are attached (`act_on_declarator`,
+    declaration inside `extern "C"`, including lambdas and non-dependent
+    or instantiated generic-lambda declarations) to its latest declaration,
+    recorded after declaration attributes are attached (`act_on_declarator`,
     `declare_friend_fn`) so `Ast::is_extern_c` sees `internal_linkage`
-    attributes as well as `static` and `const`. An unqualified function or
+    attributes as well as `static` and `const`. Return-type conflicts
+    between two `extern "C"` declarations check `enclosing_linkage_lang`
+    so block-scope declarations inside `extern "C"` match clang 19
+    (`ovl_diff_return_type`) and clang 22 (`conflicting_types`). An unqualified function or
     variable declared with C language linkage that finds no redeclaration
     by ordinary lookup links to that entity's redecl group, so two
     `extern "C" void f();` in different namespaces (including friends and

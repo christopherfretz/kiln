@@ -8,6 +8,37 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3927, WP-3936, WP-3944)
+
+- **WP-3927:** Block-scope function declarations (including overloaded
+  operators such as `operator==`, literal operators such as
+  `operator""_k`, and declarations matching hidden friends) inside
+  function-template instantiations, class-template member functions, and
+  generic lambdas now chain onto their enclosing namespace-scope entity
+  in either order (`find_prev_function` now searches `redecl_candidates`
+  with full `DeclName`, records block-scope operators/literal operators
+  in `local_externs` and `Scope::local_names`, defers dependent-type
+  block-scope function matching until instantiation, preserves
+  `FnStorage::Extern` in `pattern_declspec`, and remaps pattern
+  block-scope operator declarations in `Substituter::oper_rebuild_set` /
+  `remap_oper_set`; found by a tooling client). No PCH or module image
+  schema change.
+- **WP-3936:** Block-scope `extern` declarations inside `extern "C"`
+  blocks (member functions, lambdas, lambdas in namespaces, members of
+  classes in unnamed namespaces, lambdas in member functions, and
+  generic-lambda instantiations; covered by WP-3923 + WP-3927; found by
+  a tooling client) now also report clang 22's `conflicting types`
+  diagnostic on return-type mismatch (`enclosing_linkage_lang` instead
+  of `ctx_is_extern_c`) and diagnose non-dependent `extern "C"`
+  conflicts in generic lambdas in either order, while leaving
+  non-`extern "C"` block-scope declarations and non-`extern` locals
+  unchained. No PCH or module image schema change.
+- **WP-3944:** `extern "C"` internal-linkage separation (A1:
+  `__attribute__((internal_linkage))` in separate namespaces inside
+  `extern "C"`) and friend-in-`extern "C"` cross-namespace chaining
+  (A2), covered by WP-3921 and WP-3922, verified with AST redeclaration
+  chain tests and clang-19 `nm` parity.
+
 ### Fixed (WP-3921, WP-3922, WP-3923)
 
 - Internal-linkage functions and variables inside `extern "C"` blocks

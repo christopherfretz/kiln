@@ -3602,22 +3602,43 @@ impl Sema<'_, '_> {
             return self.pick_prev_function_first(&hidden, new);
         }
         let ns = self.enclosing_namespace()?;
-        let name = dname.as_ident()?;
+        let mut cands: Vec<DeclId> = Vec::new();
         if self.in_local_scope() {
-            let mut outer = self.lookup_in(ns, name, LookupKind::Ordinary).decls;
-            outer.retain(|&d| matches!(self.kind_of(d), DeclKind::Var | DeclKind::Function));
-            if let Some(p) = self.pick_prev_function(&outer, new) {
-                return Some(p);
+            // A dependent block-scope function declaration in a template
+            // pattern (e.g. `T foo(int);`) is matched when instantiated, not
+            // against a namespace-scope declaration in the pattern (clang
+            // `CheckFunctionDeclaration`; WP-3927).
+            if self.in_template() && self.ast.types.is_dependent(new.ty) {
+                return None;
             }
+            // [basic.link]/6, [dcl.meaning.general]/3.5: a block-scope
+            // function declaration's target scope is the innermost enclosing
+            // namespace scope (including inline namespaces, operators,
+            // literal operators, and hidden friends, excluding dependent
+            // friends of uninstantiated class templates and using-shadows;
+            // WP-3927).
+            cands.extend(
+                self.redecl_candidates(ns, dname, &new).into_iter().map(|(d, _)| d).filter(|&d| {
+                    matches!(self.kind_of(d), DeclKind::Var | DeclKind::Function)
+                        && !self.is_dependent_friend_fn(d)
+                }),
+            );
         }
         let ns = self.ast.first(ns);
-        let locals: Vec<DeclId> = self
-            .local_externs
-            .iter()
-            .filter(|&&(n, s, _)| n == ns && s == name)
-            .map(|x| x.2)
-            .collect();
-        self.pick_prev_function(&locals, new)
+        let ident = dname.as_ident();
+        cands.extend(
+            self.local_externs
+                .iter()
+                .filter(|&&(n, s, x)| {
+                    n == ns
+                        && ident.is_none_or(|name| s == name)
+                        && self.ast.decls.get(x).name() == dname
+                })
+                .map(|x| x.2),
+        );
+        cands.sort_unstable();
+        cands.dedup();
+        self.pick_prev_function(&cands, new)
     }
 
     /// Whether the friend `d` naming a member function of class `ctx`
@@ -5986,7 +6007,13 @@ impl Sema<'_, '_> {
                 let main = !friend && self.is_global_main_name(ctx, name);
                 let p = match self.main_overload_prev(name).filter(|_| main) {
                     Some(p) => Some(p),
-                    None => self.extern_c_prev(name, false, own, d.name_loc()),
+                    None => self.extern_c_prev(
+                        name,
+                        false,
+                        own,
+                        self.ast.types.is_dependent(ty),
+                        d.name_loc(),
+                    ),
                 };
                 // Two `overloadable` C-linkage functions of different
                 // types overload (clang `IsOverload`); one of the same
@@ -6574,10 +6601,12 @@ impl Sema<'_, '_> {
                         };
                     // clang 22 reports two `extern "C"` declarations
                     // differing in return type as conflicting types
-                    // (spec/sema.md §1.1).
+                    // (spec/sema.md §1.1; WP-3936: through classes/functions).
                     let both_c = self.clang_compat >= 22
                         && kiln_abi::mangle::is_extern_c(&self.ast, p)
-                        && self.ctx_is_extern_c(self.context());
+                        && !method
+                        && !(friend && d.trailing_requires.is_some())
+                        && self.enclosing_linkage_lang(self.context()) == Some(LinkageLang::C);
                     let msg = if same_params && !both_c && !self.is_c() && !abis_differ {
                         self.diag(DiagId::sema_ovl_diff_return_type, d.name_loc())
                     } else if extern_c_redecl || both_c || self.is_c() || abis_differ {
@@ -6807,9 +6836,8 @@ impl Sema<'_, '_> {
             // (`declare_friend`, spec/ast.md §23).
             self.pending_qualified_friend = Some((f, deferred_friend || deferred_method_friend));
         }
-        if d.op_name.is_none() && d.lit_suffix.is_none() {
-            self.note_local_extern(name, f);
-        }
+        let local_sym = dname.as_ident().unwrap_or(Symbol::from_index(u32::MAX));
+        self.note_local_extern(local_sym, f);
         // Where a constexpr or consteval defaulted assignment or comparison
         // that cannot be one is diagnosed (`check_defaulted_impl`).
         if (method || friend)
@@ -6841,6 +6869,9 @@ impl Sema<'_, '_> {
             {
                 self.invalidate(f);
             }
+            if !method && !friend && self.in_local_scope() {
+                self.push_local_name(dname, f);
+            }
         } else if let Some(op) = d.op_name {
             if matches!(
                 op,
@@ -6866,9 +6897,11 @@ impl Sema<'_, '_> {
                 self.invalidate(f);
             }
             // A block-scope operator declaration: a local class's friend
-            // may redeclare it ([class.friend]/11).
-            if !method && !friend {
+            // may redeclare it ([class.friend]/11), and unqualified lookup
+            // in the block finds it ([basic.scope.block], WP-3927).
+            if !method && !friend && self.in_local_scope() {
                 self.push_local_operator(op, f);
+                self.push_local_name(dname, f);
             }
         } else {
             self.register_local(name, f);
@@ -8471,7 +8504,13 @@ impl Sema<'_, '_> {
                 && (!self.in_local_scope() || spec.storage() == VarStorage::Extern) =>
             {
                 let internal = self.var_decl_is_internal(ds, d, ty, spec, ext, lexical);
-                self.extern_c_prev(name, true, internal, d.name_loc())
+                self.extern_c_prev(
+                    name,
+                    true,
+                    internal,
+                    self.ast.types.is_dependent(ty),
+                    d.name_loc(),
+                )
             }
             p => p,
         };
