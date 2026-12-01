@@ -397,7 +397,9 @@ impl Sema<'_, '_> {
     /// definition-context found set, the rows made per application of
     /// each expansion (spec/ast.md §18.13.6). Nothing when no operand
     /// could have class or enumeration type (a fold over a pack of
-    /// `int` template parameters is built-in in every expansion).
+    /// `int` template parameters is built-in in every expansion), except
+    /// for a binary `->*` fold, where an intermediate built-in `p ->* m`
+    /// can produce a class or enumeration lvalue (WP-3842).
     pub fn note_written_fold(&mut self, e: ExprId, toks: &[Span]) {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return;
@@ -407,8 +409,12 @@ impl Sema<'_, '_> {
             return;
         }
         let ops = [ExprId::from_raw(n.a()), ExprId::from_raw(n.b())];
+        let binary_arrow_star = BinaryOp::from_u8(n.aux()) == Some(BinaryOp::PtrMemI)
+            && ops[0].is_some()
+            && ops[1].is_some();
         if ops.iter().flatten().any(|&o| self.contains_errors(o))
-            || !ops.iter().flatten().any(|&o| self.written_could_overload(o))
+            || (!binary_arrow_star
+                && !ops.iter().flatten().any(|&o| self.written_could_overload(o)))
         {
             return;
         }
