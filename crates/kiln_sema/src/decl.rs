@@ -9769,6 +9769,14 @@ impl Sema<'_, '_> {
 
     /// A variable declared without an initializer ([dcl.init]/7).
     pub fn act_on_uninit(&mut self, v: DeclId) {
+        // A non-defining redeclaration of an already-initialized explicit
+        // specialization reuses the existing `DeclId` (WP-3892): do not
+        // default-initialize or re-check it.
+        if self.ast.decls.var(v).is_some_and(|x| x.init.is_some()) {
+            self.lambda_mangle.var = None;
+            self.initializing = None;
+            return;
+        }
         self.check_cleanup_deduced(v);
         // clang `ActOnUninitializedDecl`: a `loader_uninitialized`
         // variable is not default-initialized (WP-813).

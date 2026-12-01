@@ -748,7 +748,12 @@ impl Sema<'_, '_> {
                 return Err(());
             }
             SpecKind::ExplicitSpecialization => {
-                let prev_def = Self::declares_definition(d, vspec)
+                // [temp.expl.spec]/14: an explicit specialization of a static
+                // data member template without an initializer is a declaration,
+                // not a definition (WP-3892).
+                let defines = Self::declares_definition(d, vspec)
+                    && !(d.init_style.is_none() && self.is_in_record_ctx(spec));
+                let prev_def = defines
                     .then(|| self.ast.redecls_of(spec).find(|&r| self.ast.is_var_definition(r)))
                     .flatten();
                 if let Some(prev_def) = prev_def
