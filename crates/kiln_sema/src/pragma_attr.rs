@@ -500,6 +500,30 @@ impl Sema<'_, '_> {
         self.add_pragma_attrs_to(&subject, attrs);
     }
 
+    /// Whether any active `#pragma clang attribute` group would push
+    /// `AttrKind::INTERNAL_LINKAGE` onto a declaration described by
+    /// `(kind, ty, local, tls)`. Read-only (does not mark rules used) so
+    /// redeclaration lookup can check it before attributes are attached.
+    pub(crate) fn pragma_has_internal_linkage(
+        &self,
+        kind: DeclKind,
+        ty: Option<QualType>,
+        local: bool,
+        tls: bool,
+    ) -> bool {
+        if self.pragma_attrs.is_empty() || !self.inst.stack.is_empty() {
+            return false;
+        }
+        let subject = Subject { kind, ty, local, tls, union: false };
+        self.pragma_attrs.iter().any(|g| {
+            g.entries.iter().any(|e| {
+                e.attr.is_some_and(|a| {
+                    self.ast.attrs.get(a).kind == kiln_ast::attr::AttrKind::INTERNAL_LINKAGE
+                }) && e.rules.iter().any(|&r| self.pragma_rule_applies(r, &subject))
+            })
+        })
+    }
+
     fn add_pragma_attrs_to(&mut self, subject: &Subject, attrs: &mut Vec<AttrId>) {
         let mut add: Vec<AttrNode> = Vec::new();
         let mut groups = std::mem::take(&mut self.pragma_attrs);

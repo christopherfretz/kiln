@@ -3038,7 +3038,22 @@ These refine or replace the text above where they differ; each says why.
    rule); the high bit of each raw entry is `via_inline`.
 6. **Lookup placement.** `ctx` is first mapped through `redecl_context`
    (skips `LinkageSpec`/`Export`) and `primary_context` (namespace → first
-   declaration; class/enum → its definition, else itself). Only TU,
+   declaration; class/enum → its definition, else itself). Beside them,
+   `Ast::enclosing_namespace(d) -> DeclId` (WP-3924) walks semantic
+   contexts (`DeclNode::ctx`) from `d` through classes, functions,
+   enumerations, `LinkageSpec`, `Export`, and any other non-namespace
+   declaration to the innermost enclosing `Namespace` or `TranslationUnit`
+   (itself included when `d` is already one), with `primary_context`
+   applied so reopened namespaces return their first declaration and
+   `TranslationUnit` (`self.tu`) counts as the global namespace. Inline
+   namespaces are not skipped (an inline namespace returns itself, and its
+   members return that inline namespace). Following semantic contexts
+   means a `DeclKind::Friend` node yields its befriending class's
+   enclosing namespace, while the befriended declaration (`Function`,
+   `CXXRecord`, …) yields its own semantic enclosing namespace (the
+   befriending class's namespace for an unqualified hidden friend; the
+   nominated namespace for a qualified cross-namespace friend such as
+   `friend void M::g();`). Only TU,
    Namespace, CXXRecord, ClassTemplate(Partial)Specialization and Enum own
    tables; a decl in any other context (function, block) gets no table
    entry and is not appended to a member list. Unscoped enumerators are

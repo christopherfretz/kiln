@@ -8,6 +8,39 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3921, WP-3922, WP-3923)
+
+- Internal-linkage functions and variables inside `extern "C"` blocks
+  (via `__attribute__((internal_linkage))` / `[[clang::internal_linkage]]`,
+  `#pragma clang attribute`, `static`, or a non-volatile `const` variable
+  in a braced specification; found by a tooling client) no longer match or
+  populate the TU-wide `Sema::extern_c` table (`record_extern_c` now runs
+  after declaration attributes are attached, and `extern_c_prev` checks
+  internal linkage ahead of matching). Two internal-linkage definitions of
+  the same name in different namespaces stay distinct internal symbols
+  matching clang 19 and 22.
+- Unqualified friend function declarations inside classes in `extern "C"`
+  blocks (`namespace a { extern "C" { struct S { friend void cf(int); }; } }`)
+  now chain with `extern "C"` declarations of the same name in other
+  namespaces in either order, producing a single entity and symbol while
+  leaving non-`extern "C"` friends unchained.
+- Block-scope `extern` variables and block-scope function declarations
+  inside `extern "C"` (`namespace a { extern "C" { struct S { int m() { extern int cv; return cv; } }; } }`)
+  now chain with `extern "C"` declarations of the same name in other
+  namespaces in either order, while leaving non-`extern` locals and
+  block-scope `extern` declarations outside `extern "C"` unchained. No PCH
+  or module image schema change.
+
+### Added (WP-3924)
+
+- `Ast::enclosing_namespace(&self, d: DeclId) -> DeclId` (for tooling
+  clients, documented in `spec/ast.md` beside `redecl_context` /
+  `primary_context`): climbs semantic contexts (`DeclNode::ctx`) through
+  classes, functions, enumerations, `LinkageSpec`, and `Export` to the
+  innermost enclosing `Namespace` or `TranslationUnit`, applying
+  `primary_context` so reopened namespaces return their first declaration
+  and without skipping inline namespaces.
+
 ### Fixed (WP-3888, WP-3889, WP-3892, WP-3896)
 
 - **WP-3888:** Implicit `co_await __promise.initial_suspend()` and
