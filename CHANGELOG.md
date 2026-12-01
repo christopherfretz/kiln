@@ -107,6 +107,34 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   disambiguation despite accepting it in `using`/`typedef`/`static_cast`/bare
   `new`/`catch`/`requires`), verified by `ext.gnu.typeof/unqual-type-id.cpp`.
 
+### Fixed (WP-3926, WP-3931, WP-3939)
+
+- **WP-3926:** Mangling a generic or templated lambda whose trailing
+  requires-clause names its own init-capture(s) no longer recurses forever
+  through `operator()`'s requires-clause and overflows the stack: `Mangler`
+  tracks active `encoding_stack` and `active_requires`, encodes references
+  to the lambda's own init-capture as implicit-object member access
+  (`dtdefpT <source-name>`, non-primary) matching `[expr.prim.lambda.capture]/6`,
+  and guards `Mangler::encoding` against general cycles (failing closed via
+  `unmangleable`).
+- **WP-3931:** Forming a pointer-to-member type or declaring a non-type
+  template parameter of pointer-to-member type whose class is an incomplete
+  class template specialization (`template<class> struct E; template<int E<int>::*> int m();`,
+  including through type aliases, `decltype(...)`, member classes, and splices)
+  no longer requires the class to be complete or implicitly instantiates it
+  when `::` is immediately followed by `*` (`[dcl.mptr]/1`, `[temp.inst]/2`),
+  while value-typed incomplete class NTTPs and nested member-class lookups
+  (`E<int>::Inner::*`) continue to be rejected as in clang.
+- **WP-3939:** Lambda expressions (as well as nested class definitions,
+  consteval blocks, and GNU statement expressions) appearing inside an
+  explicit specialization's, partial specialization's, or explicit
+  instantiation's template arguments, parameter types, or trailing return
+  type (`template<> struct X<decltype([] { int k2 = 0; return k2; }())> {};`)
+  no longer inherit the enclosing declaration's pending `template<>` /
+  `[extern] template` / template-head state (`Sema::hide_open_heads` now
+  clears all pending template-declaration markers and `parse_lambda_expr`
+  saves and restores them across the lambda).
+
 ### Fixed (WP-3888, WP-3889, WP-3892, WP-3896)
 
 - **WP-3888:** Implicit `co_await __promise.initial_suspend()` and
