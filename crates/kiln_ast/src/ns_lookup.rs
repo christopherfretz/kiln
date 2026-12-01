@@ -49,6 +49,10 @@ const USING_DEPTH_BOUND: usize = 64;
 /// written name is refused.
 const ALIAS_DEPTH_BOUND: usize = 16;
 
+/// How many namespaces of a re-homed namespace's subtree are checked
+/// against a written name before it is refused.
+const SUBTREE_BOUND: usize = 4096;
+
 /// The order in which [`walk_closure`] visits the nominated namespaces.
 /// Both visit the same set of namespaces.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -182,14 +186,17 @@ pub struct NsCounterfactual<'a> {
     /// for it) brings what its qualified name finds under the view, each
     /// found as [`NsHeld::UsingDecl`]; a `NamespaceAlias` is found by its
     /// name (and [`resolve_ns_path`] follows it). Never subject to
-    /// `remove`. The declaration keeps its place in the unit's
-    /// declaration order (a using-declaration sees what precedes it). A
+    /// `remove`. Where the declaration is inserted is not given, so it
+    /// has no place in the declaration order: a using-declaration whose
+    /// recomputation meets it is [`NsUsingSet::NotRecomputed`]. A
     /// `Namespace` declaration is an error (use `rehome_ns`).
     pub add: &'a [(NsRef, DeclId)],
-    /// `(namespace, declaration)`: the declarations of the declaration's
-    /// entity (same first declaration) that the namespace holds as its own
-    /// members are absent (so removing `a::f` of an `extern "C"` function
-    /// keeps `b::f`). The namespace must be the one the declaration is a
+    /// `(namespace, declaration)`: the declaration is absent from the
+    /// namespace (so removing `a::f` of an `extern "C"` function keeps
+    /// `b::f`); its entity stays a member while an ordinary declaration of
+    /// it there (not a friend, not a block-scope `extern`) is left, so an
+    /// entity declared twice is removed by removing both. The namespace
+    /// must be the one the declaration is a
     /// member of, past `extern "C"`/`export` blocks (for a shadow, its
     /// using-declaration's), else [`NsViewError::NotAMember`] (an inline
     /// namespace's own members are removed from the inline namespace, not
@@ -308,9 +315,12 @@ pub enum NsUsingSet {
     /// exactly, and the entry is the unit's shadow, which may be stale.
     /// The qualifier names no namespace (a `using enum`, an enumeration or
     /// class qualifier); the view may change what the qualifier as
-    /// written denotes; the recomputation reached a using-declaration or
-    /// using-directive that is itself refused, or found a namespace; or it
-    /// passed the depth bound.
+    /// written denotes; the view leaves the order of a declaration and the
+    /// using-declaration unknown (an added declaration, using-directive or
+    /// using-declaration, a re-homing moving one of them); the
+    /// recomputation reached a using-declaration or using-directive that
+    /// is itself refused, or found a namespace; or it passed the depth
+    /// bound.
     NotRecomputed,
 }
 
@@ -565,7 +575,9 @@ struct View<'a, 'c> {
     /// using-declaration's written name denotes, by declaration.
     written_cache: RefCell<Vec<(DeclId, bool)>>,
     /// The written-reference entries of using-directives' namespace names
-    /// and namespace aliases' targets, built on first use.
+    /// and namespace aliases' targets, when the table has grown since the
+    /// shared index ([`WrittenRefs`](crate::written_refs::WrittenRefs)'s)
+    /// was built: built on first use.
     ref_index: RefCell<Option<RefIndex>>,
 }
 
@@ -582,12 +594,35 @@ enum UsingOutcome {
 }
 
 /// Entries of the written-reference table, for written names.
-#[derive(Default)]
-struct RefIndex {
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RefIndex {
+    /// The table's length when built.
+    len: usize,
     /// `(range.lo, range.hi, entry)` of each `UsingDirective` entry.
     udir: Vec<(u32, u32, WrittenRefId)>,
-    /// `(alias, entry)` of each namespace alias's target entry.
+    /// `(enclosing, entry)` of each `NamespaceAlias` entry.
     alias: Vec<(DeclId, WrittenRefId)>,
+}
+
+impl RefIndex {
+    /// Scans `refs` once.
+    fn build(refs: &crate::written_refs::WrittenRefs) -> RefIndex {
+        let mut x = RefIndex { len: refs.len(), ..RefIndex::default() };
+        for (id, r) in refs.iter() {
+            match r.role {
+                RefRole::UsingDirective => {
+                    x.udir.push((r.range.lo.to_raw(), r.range.hi.to_raw(), id));
+                }
+                RefRole::NamespaceAlias => {
+                    if let Some(a) = r.enclosing {
+                        x.alias.push((a, id));
+                    }
+                }
+                _ => {}
+            }
+        }
+        x
+    }
 }
 
 /// A name as written: its components, outermost first, or not known.
@@ -822,31 +857,93 @@ impl<'a, 'c> View<'a, 'c> {
         if self.cf.remove.is_empty() {
             return false;
         }
-        let home = NsRef::Real(semantic_namespace(ast, d));
+        let hd = semantic_namespace(ast, d);
+        let home = NsRef::Real(hd);
         let e = ast.first(d);
-        let using = ast.shadow_using(d);
-        self.cf.remove.iter().any(|&(ns, r)| {
-            self.norm(ns) == home
-                && (ast.first(r) == e
-                    || using.is_some_and(|u| r == u || ast.shadow_using(r) == Some(u)))
-        })
+        if let Some(u) = ast.shadow_using(d) {
+            return self.cf.remove.iter().any(|&(ns, r)| {
+                self.norm(ns) == home
+                    && (ast.first(r) == e || r == u || ast.shadow_using(r) == Some(u))
+            });
+        }
+        // Per declaration: the entity stays while an ordinary declaration
+        // of it in `home` is left.
+        self.cf.remove.iter().any(|&(ns, r)| self.norm(ns) == home && ast.first(r) == e)
+            && !ast.redecls_of(d).any(|r| self.ordinary_in(r, hd))
     }
 
     /// True when declaration `d`'s entity is visible as a member of its
     /// namespace before declaration `limit` ([namespace.udecl]/11): an
     /// ordinary declaration of it there (not a friend declaration, not a
-    /// block-scope `extern`) was made before `limit`. Always true without
-    /// a limit. A view's `add` keeps its declaration's place in the unit.
+    /// block-scope `extern`, not removed by the view) was made before
+    /// `limit`. Always true without a limit. Where the view moves one of
+    /// them relative to the other the order is not known: a refusal
+    /// ([`View::precedes`]).
     fn visible(&self, d: DeclId, limit: Option<DeclId>) -> bool {
         let Some(l) = limit else { return true };
         let ast = self.ast;
         let home = semantic_namespace(ast, d);
-        ast.redecls_of(d).any(|r| {
-            let m = ast.decls.get(r).misc();
-            r.index() < l.index()
-                && m.friend() == FriendKind::None
-                && !m.local_extern()
-                && semantic_namespace(ast, r) == home
+        ast.redecls_of(d).any(|r| self.ordinary_in(r, home) && self.precedes(r, l))
+    }
+
+    /// True when declaration `r` makes its entity a member of namespace
+    /// `home` (primary) in the view: an ordinary declaration there (not a
+    /// friend declaration, not a block-scope `extern`) that the view does
+    /// not remove.
+    fn ordinary_in(&self, r: DeclId, home: DeclId) -> bool {
+        let m = self.ast.decls.get(r).misc();
+        m.friend() == FriendKind::None
+            && !m.local_extern()
+            && semantic_namespace(self.ast, r) == home
+            && !self.cf.remove.iter().any(|&(_, x)| x == r)
+    }
+
+    /// True when declaration `d` precedes declaration `l` in the unit and
+    /// the view keeps their order: a re-homing that moves one of them
+    /// (inside a re-homed namespace) without the other leaves the order
+    /// unknown, a refusal ([`NsViewError::Unanswerable`]).
+    fn precedes(&self, d: DeclId, l: DeclId) -> bool {
+        if !self.cf.rehome_ns.is_empty() && self.rehomed_around(d) != self.rehomed_around(l) {
+            self.refuse(NsViewError::Unanswerable(l));
+            return false;
+        }
+        d.index() < l.index()
+    }
+
+    /// The re-homed namespaces (primary, sorted) declaration `d` is, or
+    /// is inside, lexically or semantically.
+    fn rehomed_around(&self, d: DeclId) -> Vec<DeclId> {
+        let ast = self.ast;
+        let mut out = Vec::new();
+        for lexical in [false, true] {
+            let mut cur = Some(d);
+            for _ in 0..CHAIN_BOUND {
+                let Some(c) = cur else { break };
+                if ast.decls.get(c).kind() == DeclKind::Namespace {
+                    let p = self.ns_primary(c);
+                    if !out.contains(&p)
+                        && self.cf.rehome_ns.iter().any(|&(r, _)| self.ns_primary(r) == p)
+                    {
+                        out.push(p);
+                    }
+                }
+                cur = if lexical { ast.decls.lexical_ctx(c) } else { ast.decls.get(c).ctx() };
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// True when the view adds declaration (or using-declaration) `d`:
+    /// where it goes in the declaration order is not given.
+    fn is_added(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        self.cf.add.iter().any(|&(_, a)| {
+            a == d
+                || (matches!(
+                    ast.decls.get(a).kind(),
+                    DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow
+                ) && ast.shadow_using(a) == Some(d))
         })
     }
 
@@ -870,9 +967,7 @@ impl<'a, 'c> View<'a, 'c> {
         let usings: RefCell<Vec<DeclId>> = RefCell::default();
         if let NsRef::Real(xd) = x {
             for (d, flags) in ast.lookup.lookup_local(xd, name).iter_with_flags() {
-                if flags.contains(LookupFlags::ADL_ONLY)
-                    || (!self.cf.is_empty() && self.removed(d))
-                    || !self.visible(d, limit)
+                if flags.contains(LookupFlags::ADL_ONLY) || (!self.cf.is_empty() && self.removed(d))
                 {
                     continue;
                 }
@@ -885,6 +980,9 @@ impl<'a, 'c> View<'a, 'c> {
                 } else {
                     NsHeld::Own
                 };
+                if !self.visible(d, limit) {
+                    continue;
+                }
                 self.entry(d, held, home, name, &usings, accept, f);
             }
         }
@@ -975,8 +1073,8 @@ impl<'a, 'c> View<'a, 'c> {
             let p = self.norm(p);
             if ast.decls.get(r).name() == name
                 && self.parent(NsRef::Real(r)) == Some(p)
-                && self.visible(r, limit)
                 && let Some(held) = self.holds(p, x)
+                && self.visible(r, limit)
             {
                 let item = NsRef::Real(ast.latest(r));
                 if accept(item) {
@@ -1022,16 +1120,16 @@ impl<'a, 'c> View<'a, 'c> {
                 (_, Some(u)) => {
                     let named = ast.decls.get(u).name() == name
                         || ast.using_shadows(u).any(|s| ast.decls.get(s).name() == name);
-                    if named && self.visible(u, limit) && !usings.borrow().contains(&u) {
+                    if named && limit.is_some() {
+                        self.refuse(NsViewError::Unanswerable(u));
+                    } else if named && !usings.borrow().contains(&u) {
                         usings.borrow_mut().push(u);
                         self.using_set(u, name, t, accept, f);
                     }
                 }
-                _ => {
-                    if ast.decls.get(d).name() == name && self.visible(d, limit) {
-                        self.entry(d, held, t, name, usings, accept, f);
-                    }
-                }
+                _ if ast.decls.get(d).name() != name => {}
+                _ if limit.is_some() => self.refuse(NsViewError::Unanswerable(d)),
+                _ => self.entry(d, held, t, name, usings, accept, f),
             }
         }
     }
@@ -1066,6 +1164,7 @@ impl<'a, 'c> View<'a, 'c> {
                                 r.index() < u.index()
                                     && m.friend() == FriendKind::None
                                     && !m.local_extern()
+                                    && !self.cf.remove.iter().any(|&(_, x)| x == r)
                             })
                             .unwrap_or(t),
                     };
@@ -1119,7 +1218,7 @@ impl<'a, 'c> View<'a, 'c> {
         };
         let outcome = match target {
             None => UsingOutcome::NotExact,
-            Some(_) if self.written_unsafe(u) => UsingOutcome::NotExact,
+            Some(_) if self.is_added(u) || self.written_unsafe(u) => UsingOutcome::NotExact,
             Some(_)
                 if self.using_stack.borrow().len() >= USING_DEPTH_BOUND
                     || self.using_stack.borrow().contains(&u) =>
@@ -1181,26 +1280,30 @@ impl<'a, 'c> View<'a, 'c> {
         } else {
             self.using_written(d)
         };
-        let b = self.path_unsafe(&w, 0);
+        let b = self.path_unsafe(&w, d, 0);
         self.written_cache.borrow_mut().push((d, b));
         b
     }
 
-    /// True when the view may change what written name `w` denotes: it
-    /// introduces, moves, adds or removes a namespace or declaration
-    /// named like a component (or, for a name not known, any name a
-    /// nested-name-specifier can find), adds or removes a using-directive
-    /// nominating a namespace where a component's name is found, or
-    /// re-homes a namespace when the first component is unqualified (its
-    /// unqualified lookup depends on the namespace tree). Each alias
-    /// component's own written target too.
-    fn path_unsafe(&self, w: &Written, depth: usize) -> bool {
+    /// True when the view may change what written name `w` (written in
+    /// declaration `at`) denotes: it introduces, moves, adds or removes a
+    /// namespace or declaration named like a component (or, for a name
+    /// not known, any name a nested-name-specifier can find), adds or
+    /// removes a using-directive nominating a namespace where a
+    /// component's name is found, or re-homes a namespace that encloses
+    /// `at` (when the first component is unqualified) or that holds,
+    /// directly or in a nested namespace, a namespace where a component's
+    /// name is found ([`View::rehome_touches`]). Each alias component's
+    /// own written target too.
+    fn path_unsafe(&self, w: &Written, at: DeclId, depth: usize) -> bool {
         match w {
             Written::Unknown => self.touches_nested_names(),
             Written::Known { names, global, aliases } => {
-                self.touches_names(names, *global)
+                self.touches_names(names, *global, at)
                     || (!aliases.is_empty() && depth >= ALIAS_DEPTH_BOUND)
-                    || aliases.iter().any(|&a| self.path_unsafe(&self.alias_written(a), depth + 1))
+                    || aliases
+                        .iter()
+                        .any(|&a| self.path_unsafe(&self.alias_written(a), a, depth + 1))
             }
         }
     }
@@ -1225,24 +1328,16 @@ impl<'a, 'c> View<'a, 'c> {
             })
     }
 
-    /// [`View::path_unsafe`] for known component `names`.
-    fn touches_names(&self, names: &[DeclName], global: bool) -> bool {
+    /// [`View::path_unsafe`] for known component `names` written in `at`.
+    fn touches_names(&self, names: &[DeclName], global: bool, at: DeclId) -> bool {
         let ast = self.ast;
         let cf = self.cf;
         let hit = |n: DeclName| names.contains(&n);
         if cf.new_ns.iter().any(|n| hit(DeclName::ident(n.name))) {
             return true;
         }
-        if !global && !cf.rehome_ns.is_empty() {
+        if !cf.rehome_ns.is_empty() && self.rehome_touches(names, global, at) {
             return true;
-        }
-        for &(r, _) in cf.rehome_ns {
-            let r = self.ns_primary(r);
-            if hit(ast.decls.get(r).name())
-                || (self.is_inline(NsRef::Real(r)) && names.iter().any(|&n| self.unit_finds(r, n)))
-            {
-                return true;
-            }
         }
         for &(_, d) in cf.add.iter().chain(cf.remove) {
             if hit(ast.decls.get(d).name()) {
@@ -1266,6 +1361,64 @@ impl<'a, 'c> View<'a, 'c> {
                     || ast.using_shadows(u).any(|s| hit(ast.decls.get(s).name())))
             {
                 return true;
+            }
+        }
+        false
+    }
+
+    /// A re-homing may change what component `names` written in `at`
+    /// denote: a re-homed namespace
+    /// - is named like a component;
+    /// - encloses `at` (lexically or semantically) when the first
+    ///   component is unqualified: the scopes its unqualified lookup
+    ///   searches move;
+    /// - or holds a namespace (itself, or one nested in it, at most
+    ///   [`SUBTREE_BOUND`] of them, else assumed) whose own set, inline
+    ///   set or nominated namespaces find a component's name in the unit:
+    ///   what it contributes moves with it (an inline set, and where a
+    ///   using-directive's names appear, [namespace.udir]/2).
+    ///
+    /// A re-homed namespace that does none of these leaves the lookups of
+    /// the written name as they are.
+    fn rehome_touches(&self, names: &[DeclName], global: bool, at: DeclId) -> bool {
+        let ast = self.ast;
+        if !global && !self.rehomed_around(at).is_empty() {
+            return true;
+        }
+        for &(r, _) in self.cf.rehome_ns {
+            let r = self.ns_primary(r);
+            if names.contains(&ast.decls.get(r).name()) {
+                return true;
+            }
+            // The namespaces of `r`'s subtree, through every reopening.
+            let mut spaces = vec![r];
+            let mut i = 0;
+            while let Some(&s) = spaces.get(i) {
+                i += 1;
+                if names.iter().any(|&n| self.unit_finds(s, n)) {
+                    return true;
+                }
+                let mut ctxs: Vec<DeclId> = ast.redecls_of(s).collect();
+                while let Some(c) = ctxs.pop() {
+                    if ast.decls.member_list(c).is_none() {
+                        continue;
+                    }
+                    for m in ast.members(c) {
+                        match ast.decls.get(m).kind() {
+                            DeclKind::Namespace => {
+                                let p = ast.first(m);
+                                if !spaces.contains(&p) {
+                                    if spaces.len() >= SUBTREE_BOUND {
+                                        return true;
+                                    }
+                                    spaces.push(p);
+                                }
+                            }
+                            DeclKind::LinkageSpec | DeclKind::Export => ctxs.push(m),
+                            _ => {}
+                        }
+                    }
+                }
             }
         }
         false
@@ -1318,27 +1471,34 @@ impl<'a, 'c> View<'a, 'c> {
         }
         let Some(ext) = ast.decl_extent(d) else { return Written::Unknown };
         let (lo, hi) = (ext.name.lo.to_raw(), ext.name.hi.to_raw());
-        self.build_ref_index();
-        let id = self.ref_index.borrow().as_ref().and_then(|x| {
+        let id = self.with_ref_index(|x| {
             x.udir.iter().find(|&&(l, h, _)| l == lo && h == hi).map(|&(_, _, id)| id)
         });
+        let refs = &ast.written_refs;
         match id {
-            Some(id) => self.entry_written(id),
-            None => Written::Unknown,
+            Some(id)
+                if refs.get(id).role == RefRole::UsingDirective
+                    && refs.get(id).range.lo.to_raw() == lo
+                    && refs.get(id).range.hi.to_raw() == hi =>
+            {
+                self.entry_written(id)
+            }
+            _ => Written::Unknown,
         }
     }
 
     /// The target written in namespace alias `a`'s definition.
     fn alias_written(&self, a: DeclId) -> Written {
-        self.build_ref_index();
-        let id = self
-            .ref_index
-            .borrow()
-            .as_ref()
-            .and_then(|x| x.alias.iter().find(|(k, _)| *k == a).map(|&(_, id)| id));
+        let id = self.with_ref_index(|x| x.alias.iter().find(|(k, _)| *k == a).map(|&(_, id)| id));
+        let refs = &self.ast.written_refs;
         match id {
-            Some(id) => self.entry_written(id),
-            None => Written::Unknown,
+            Some(id)
+                if refs.get(id).role == RefRole::NamespaceAlias
+                    && refs.get(id).enclosing == Some(a) =>
+            {
+                self.entry_written(id)
+            }
+            _ => Written::Unknown,
         }
     }
 
@@ -1367,31 +1527,18 @@ impl<'a, 'c> View<'a, 'c> {
         Written::Unknown
     }
 
-    /// Builds [`View::ref_index`] once (empty when the table is off).
-    fn build_ref_index(&self) {
-        if self.ref_index.borrow().is_some() {
-            return;
-        }
-        let mut x = RefIndex::default();
+    /// `f` on the index of the written-reference table: the unit's
+    /// shared one (built by the first view that needs it), or this
+    /// query's own when the table has grown since. Entries taken from it
+    /// are checked by the caller; one missing is a written name not known.
+    fn with_ref_index<T>(&self, f: impl FnOnce(&RefIndex) -> T) -> T {
         let refs = &self.ast.written_refs;
-        if refs.is_on() || !refs.is_empty() {
-            for (id, r) in refs.iter() {
-                match r.role {
-                    RefRole::UsingDirective => {
-                        x.udir.push((r.range.lo.to_raw(), r.range.hi.to_raw(), id));
-                    }
-                    RefRole::NamespaceAlias => {
-                        if let Some(a) = r.enclosing
-                            && self.ast.decls.get(a).kind() == DeclKind::NamespaceAlias
-                        {
-                            x.alias.push((a, id));
-                        }
-                    }
-                    _ => {}
-                }
-            }
+        let shared = refs.ns_index.get_or_init(|| RefIndex::build(refs));
+        if shared.len == refs.len() {
+            return f(shared);
         }
-        *self.ref_index.borrow_mut() = Some(x);
+        let mut own = self.ref_index.borrow_mut();
+        f(own.get_or_insert_with(|| RefIndex::build(refs)))
     }
 
     /// The `UsingDirective` declarations of namespace `y` (primary), read
@@ -1425,7 +1572,7 @@ impl<'a, 'c> View<'a, 'c> {
             }
             return;
         }
-        let before = |d: DeclId| limit.is_none_or(|l| d.index() < l.index());
+        let before = |d: DeclId| limit.is_none_or(|l| self.precedes(d, l));
         let mut holders = vec![x];
         holders.extend(self.inline_set(x));
         let mut decls: Vec<DeclId> = Vec::new();
@@ -1440,9 +1587,14 @@ impl<'a, 'c> View<'a, 'c> {
         for &(t, d) in self.cf.add {
             if ast.decls.get(d).kind() == DeclKind::UsingDirective
                 && holders.contains(&self.norm(t))
-                && before(d)
             {
-                decls.push(d);
+                if limit.is_some() {
+                    // Where it goes relative to the using-declaration
+                    // being recomputed is not given.
+                    self.refuse(NsViewError::Unanswerable(d));
+                } else {
+                    decls.push(d);
+                }
             }
         }
         let mut seen: Vec<NsRef> = Vec::new();

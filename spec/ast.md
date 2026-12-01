@@ -965,17 +965,21 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   - `add (ns, d)` makes `d` a member of `ns`: a declaration counts under
     its own name only, hides `ns`'s closure like any own declaration, and
     is found through `ns`'s inline enclosing namespaces and through
-    directives reaching `ns`. An added declaration keeps its place in the
-    unit's declaration order (for the point-of-declaration rule below):
-    the view changes membership, not order. A `UsingDirective` adds its
-    directive to
-    `ns` (its target is the nominated namespace; an alias resolves). A
+    directives reaching `ns`. The view does not say where an added
+    declaration is inserted, so it has no place in the declaration order:
+    a point-of-declaration check that meets one is refused (below). A
+    `UsingDirective` adds its directive to `ns` (its target is the
+    nominated namespace; an alias resolves). A
     `Using`, `UsingEnum` or one of their shadows (which stands for its
     using-declaration) adds the using-declaration, `at` = `ns`. A
     `NamespaceAlias` is found under its name and `resolve_ns_path`
     follows it. `add`s are never removed.
-  - `remove (ns, d)` drops the declarations of `d`'s entity (same first
-    declaration) that `ns` holds as its own members. `ns` must be the
+  - `remove (ns, d)` drops declaration `d` from `ns`: the entity stays a
+    member while an ordinary declaration of it there (not a friend
+    declaration, not a block-scope `extern`) is left, so removing a
+    friend declaration keeps the namespace-scope one, removing the
+    namespace-scope one leaves a hidden friend (not found), and moving an
+    entity declared twice removes both declarations. `ns` must be the
     namespace `d` is a member of past `extern "C"`/`export` blocks (for a
     shadow, its using-declaration's); any other namespace, such as the
     enclosing namespace of the inline namespace that declares `d`, is
@@ -997,9 +1001,13 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     its entity in that namespace (not a friend declaration, not a
     block-scope `extern`) comes before the using-declaration in the
     unit's declaration order, a using-directive when it does. So an
-    unrelated view gives the plain answer, an overload added to that
-    namespace (declared before the using-declaration) is brought in, one
-    declared after it is not, and a removed target is not. Each
+    unrelated view gives the plain answer, one declared after it is not
+    brought in, and a removed target is not. An added declaration or
+    using-directive met by the recomputation, an added using-declaration
+    itself, and a re-homing that moves one of a declaration and the
+    using-declaration (inside a re-homed namespace) without the other
+    leave the order unknown: the set is refused (`NotRecomputed`), never
+    guessed. Each
     declaration brought in is reported as the declaration the unit's
     shadow names, else its latest declaration before the
     using-declaration. A using-declaration whose set becomes empty makes
@@ -1009,8 +1017,9 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     exactly, the unit's shadows are reported flagged
     `NsUsingSet::NotRecomputed`: a `using enum`, an enumeration or class
     qualifier; a qualifier whose written name the view may change (below);
-    a recomputation that reaches a refused using-declaration (the flag
-    propagates outward) or a refused directive, or finds a namespace;
+    an order the view leaves unknown (above); a recomputation that
+    reaches a refused using-declaration (the flag propagates outward) or
+    a refused directive, or finds a namespace;
     recomputations nested past 64 deep. Recomputations are cached per
     query, so diamonds of using-declarations cost one recomputation each.
   - **Written names are not re-resolved.** The namespace names written
@@ -1024,13 +1033,20 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     namespace's implicit directive writes nothing). The view may change a
     known written name when it creates or re-homes a namespace, or adds
     or removes a declaration (any kind, a using-declaration by its
-    shadows' names too), named like a component; re-homes an inline
-    namespace in which a component's name is found; adds or removes a
+    shadows' names too), named like a component; adds or removes a
     using-directive nominating a namespace in which a component's name
-    is found (nested-name-specifier lookup, in the unit); re-homes any
-    namespace when the first component is unqualified (its unqualified
-    lookup depends on the namespace tree); or may change an alias
-    component's own written target (followed 16 deep). An unknown
+    is found (nested-name-specifier lookup, in the unit); re-homes a
+    namespace that encloses the directive or using-declaration (lexically
+    or semantically) when the first component is unqualified (the scopes
+    its unqualified lookup searches move); re-homes a namespace that
+    holds, itself or in a nested namespace (4096 checked, else assumed),
+    a namespace whose own set, inline set or nominated namespaces find a
+    component's name in the unit (what it contributes moves with it: an
+    inline set, and where a using-directive's names appear,
+    [namespace.udir]/2); or may change an alias component's own written
+    target (followed 16 deep). Any other re-homing leaves the written
+    name as it is, so `using namespace std;` and `using std::swap;` are
+    answered under a re-homing unrelated to `std`. An unknown
     written name may change under any view that creates or re-homes a
     namespace, or adds or removes an alias, a type, a using-declaration
     or a using-directive. A lookup that walks a directive whose written
@@ -1078,9 +1094,12 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   each walked namespace's directive declarations from its member lists
   instead of `using_dirs`, once per namespace per query (cached in the
   query). A recomputed using-declaration costs one nested lookup, once
-  per query. Checking a directive's written name scans the
-  written-reference table once per query (for its directive and alias
-  entries); each written name is checked once per query.
+  per query. Checking a directive's written name reads an index of the
+  written-reference table's directive and alias entries, built by the
+  first view that needs it (one scan) and shared by later queries on
+  the unit (a query builds its own if the table has grown since); each
+  written name is checked once per query, a re-homing by a walk of the
+  re-homed namespace's subtree.
 - Tests: `crates/kiln_parse/tests/ns_qual_lookup.rs` (own declarations
   over reopenings; nested inline namespaces and one reopened non-inline;
   a three-directive chain with a cycle; own name hides the closure; two
@@ -1090,14 +1109,21 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   that does not exist (`legacy => acme`); new and re-homed inline
   namespaces, nested ones included; added and removed using-directives,
   using-declarations, shadows and aliases; a using-declaration recomputed
-  both ways, one declared after it not brought in, a `using enum` flagged
+  (an overload removed), refused when the recomputation meets an added
+  declaration (`to_s` moved from after the using-declaration to the
+  namespace it names, in source order), an added using-directive, an
+  added using-declaration or a re-homing moving a declaration relative to
+  it; per-declaration removal (a friend declaration, a namespace-scope
+  one, one of two redeclarations); a `using enum` flagged
   and the flag propagated through another using-declaration; an emptied
   using-declaration (directly and through another) an error; the
   point-of-declaration rule (a later overload, a hidden friend
   redeclared later, a later redeclaration); the depth bound and a
   40-deep diamond; written names checked with and without the
   written-reference table (a new namespace, an added alias, a re-homing,
-  `::`-qualified, a function move); the directive-declaration path with
+  `::`-qualified, a function move); re-homings under `using namespace
+  std;` and `using std::swap;` (unrelated: answered; an inline namespace
+  declaring `std` moved in, the enclosing namespace moved: refused); the directive-declaration path with
   an unnamed namespace and `extern "C++"`; `extern "C"` scoped removal; a
   removal from the wrong namespace; every other `NsViewError`, parent
   cycles included; `resolve_ns_path`; `ns_closure`; every plain query

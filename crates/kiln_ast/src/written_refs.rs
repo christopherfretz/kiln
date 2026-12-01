@@ -872,6 +872,12 @@ pub struct WrittenRefs {
     /// §23.4, §18; WP-3782). Empty (0 bytes) when recording is off or no
     /// friend template-head was recorded.
     friend_head_refs: Vec<(TemplateParamListId, u32, u32)>,
+    /// The using-directive and namespace-alias entries a namespace-lookup
+    /// view reads written names from (spec/ast.md §4.3.1), built on the
+    /// first view's first use and shared by every later query; a view
+    /// checks each entry it takes from it, and builds its own when the
+    /// table has grown since. Never carried.
+    pub(crate) ns_index: std::sync::OnceLock<crate::ns_lookup::RefIndex>,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less

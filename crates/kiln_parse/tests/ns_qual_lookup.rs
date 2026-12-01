@@ -12,7 +12,7 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, FriendKind};
 use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::ns_lookup::{
     NewNs, NsCounterfactual, NsHeld, NsHow, NsLookup, NsRef, NsUsing, NsUsingSet, NsViewError,
@@ -462,7 +462,8 @@ fn counterfactual_add_hides_closure() {
 }
 
 /// A removal that empties a namespace's own set makes the lookup search
-/// its directive closure again; a removal reaches every redeclaration.
+/// its directive closure again. A removal is per declaration: the entity
+/// stays while another declaration of it is left.
 #[test]
 fn counterfactual_remove_reopens_closure() {
     let u = parse(
@@ -471,8 +472,11 @@ fn counterfactual_remove_reopens_closure() {
          namespace N { extern int x; }",
     );
     assert_eq!(u.qi("N", "x"), "x@3 own");
-    let x = u.ast.first(u.decl("N", "x"));
-    let cf = NsCounterfactual { remove: &[(NsRef::Real(u.ns("N")), x)], ..Default::default() };
+    let (n, last) = (NsRef::Real(u.ns("N")), u.decl("N", "x"));
+    let first = u.ast.first(last);
+    let cf = NsCounterfactual { remove: &[(n, first)], ..Default::default() };
+    assert_eq!(u.qc("N", "x", &cf), "x@3 own");
+    let cf = NsCounterfactual { remove: &[(n, first), (n, last)], ..Default::default() };
     assert_eq!(u.qc("N", "x", &cf), "x@1 dir[D]@2/own");
 }
 
@@ -640,13 +644,15 @@ fn counterfactual_using_declarations() {
         ..Default::default()
     };
     assert_eq!(u.qe("UA", "u", &cf), NsViewError::UsingNamesNothing(ua));
+    // An added using-declaration has no place in the declaration order,
+    // so what precedes it is not known: its set is not recomputed.
     let ub = u.member("UB", DeclKind::Using);
     let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("UA")), ub)], ..Default::default() };
-    assert_eq!(u.qc("UA", "v", &cf), "v@1 using@3:UA+");
-    assert_eq!(u.qc("UC", "v", &cf), "v@1 dir[UA]@4/using@3:UA+");
+    assert_eq!(u.qc("UA", "v", &cf), "v@1 using@3:UA?");
+    assert_eq!(u.qc("UC", "v", &cf), "v@1 dir[UA]@4/using@3:UA?");
     let vs = u.decl("UB", "v");
     let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("UC")), vs)], ..Default::default() };
-    assert_eq!(u.qc("UC", "v", &cf), "v@1 using@3:UC+");
+    assert_eq!(u.qc("UC", "v", &cf), "v@1 using@3:UC?");
 }
 
 /// [namespace.alias]: an alias as a directive's target resolves to its
@@ -700,53 +706,111 @@ fn closure_enumeration() {
 
 /// [namespace.udecl]/1, /11: under a view, a using-declaration brings in
 /// what its qualified name finds under the same view among the
-/// declarations before it (an added declaration keeps its place in the
-/// unit), so an overload added to (or removed from) the namespace it
-/// names changes what it brings in, one declared after it does not, and
-/// a set left empty is an ill-formed program. A `using enum` is not
+/// declarations before it, so an overload removed from the namespace it
+/// names is no longer brought in, and a set left empty is an ill-formed
+/// program. An added declaration has no place in the declaration order
+/// (the view does not say where it is inserted), so a recomputation that
+/// meets one is refused (`NotRecomputed`): moving `to_s(long)` from
+/// `legacy`, declared after the using-declaration, into `detail`, declared
+/// before it, brings it in when pasted into `detail`'s block (clang finds
+/// both overloads) and not when pasted after `api`. A `using enum` is not
 /// recomputed and says so.
 #[test]
 fn counterfactual_using_declaration_recomputed() {
     let u = parse(
-        "namespace legacy { void to_s(long); }
-         namespace detail { void to_s(int); }
+        "namespace detail { void to_s(int); void to_s(char); }
          namespace api { using detail::to_s; }
          namespace user { using namespace api; }
          namespace E1 { enum class C { a }; }
          namespace UE { using enum E1::C; }
-         namespace late { void to_s(char); }",
+         namespace legacy { void to_s(long); }",
     );
     let (detail, legacy) = (NsRef::Real(u.ns("detail")), NsRef::Real(u.ns("legacy")));
+    let own = u.ast.lookup_local(u.ns("detail"), u.id("to_s")).to_vec();
+    assert_eq!(u.qi("api", "to_s"), "to_s@1 using@2:api; to_s@1 using@2:api");
     let moved = u.decl("legacy", "to_s");
-    assert_eq!(u.qi("api", "to_s"), "to_s@2 using@3:api");
     let cf = NsCounterfactual {
         add: &[(detail, moved)],
         remove: &[(legacy, moved)],
         ..Default::default()
     };
-    assert_eq!(u.qc("api", "to_s", &cf), "to_s@2 using@3:api+; to_s@1 using@-:api+");
+    assert_eq!(u.qc("api", "to_s", &cf), "to_s@1 using@2:api?; to_s@1 using@2:api?");
     assert_eq!(
         u.qc("user", "to_s", &cf),
-        "to_s@2 dir[api]@4/using@3:api+; to_s@1 dir[api]@4/using@-:api+"
+        "to_s@1 dir[api]@3/using@2:api?; to_s@1 dir[api]@3/using@2:api?"
     );
-    // Declared after the using-declaration: not brought in, as in the
-    // source with the move made (clang finds only `to_s(int)` there).
-    let late = u.decl("late", "to_s");
-    let cf_late = NsCounterfactual {
-        add: &[(detail, late)],
-        remove: &[(NsRef::Real(u.ns("late")), late)],
-        ..Default::default()
-    };
-    assert_eq!(u.qc("api", "to_s", &cf_late), "to_s@2 using@3:api+");
-    // The reverse: the target leaves the named namespace, and the
+    // One overload removed: recomputed exactly.
+    let one = NsCounterfactual { remove: &[(detail, own[1])], ..Default::default() };
+    assert_eq!(u.qc("api", "to_s", &one), "to_s@1 using@2:api+");
+    // The reverse: the targets leave the named namespace, and the
     // using-declaration names nothing.
     let gone =
-        NsCounterfactual { remove: &[(detail, u.decl("detail", "to_s"))], ..Default::default() };
+        NsCounterfactual { remove: &[(detail, own[0]), (detail, own[1])], ..Default::default() };
     let api_using = u.member("api", DeclKind::Using);
     assert_eq!(u.qe("api", "to_s", &gone), NsViewError::UsingNamesNothing(api_using));
     assert_eq!(u.qe("user", "to_s", &gone), NsViewError::UsingNamesNothing(api_using));
-    assert_eq!(u.qi("UE", "a"), "a@5 using@6:UE");
-    assert_eq!(u.qc("UE", "a", &cf), "a@5 using@6:UE?");
+    assert_eq!(u.qi("UE", "a"), "a@4 using@5:UE");
+    assert_eq!(u.qc("UE", "a", &cf), "a@4 using@5:UE?");
+}
+
+/// An added using-directive has no place in the declaration order
+/// either: a recomputation whose lookup meets one is refused, while the
+/// plain lookup through it (no point of declaration) is answered.
+#[test]
+fn counterfactual_added_directive_before_using() {
+    let u = parse(
+        "namespace S { void g(int); }
+         namespace T { using namespace S; }
+         namespace V { using T::g; }
+         namespace R { void g(long); }
+         namespace K { using namespace R; }",
+    );
+    assert_eq!(u.qi("V", "g"), "g@1 using@3:V");
+    let kd = u.member("K", DeclKind::UsingDirective);
+    let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("T")), kd)], ..Default::default() };
+    assert_eq!(u.qc("V", "g", &cf), "g@1 using@3:V?");
+    assert_eq!(u.qc("T", "g", &cf), "g@1 dir[S]@2/own; g@4 dir[R]@5/own");
+}
+
+/// A re-homing that moves a declaration relative to a using-declaration
+/// (an inline namespace moved into the namespace it names) leaves their
+/// order unknown: refused. One the recomputation never meets does not.
+#[test]
+fn counterfactual_rehome_relative_order() {
+    let u = parse(
+        "namespace A { inline namespace v1 { void f(int); } }
+         namespace B { using A::f; }
+         namespace C { inline namespace v2 { void f(long); } }
+         namespace D {}",
+    );
+    assert_eq!(u.qi("B", "f"), "f@1 using@2:B");
+    let into = [(u.ns("C::v2"), NsRef::Real(u.ns("A")))];
+    let cf = NsCounterfactual { rehome_ns: &into, ..Default::default() };
+    assert_eq!(u.qc("B", "f", &cf), "f@1 using@2:B?");
+    let away = [(u.ns("C::v2"), NsRef::Real(u.ns("D")))];
+    let cf = NsCounterfactual { rehome_ns: &away, ..Default::default() };
+    assert_eq!(u.qc("B", "f", &cf), "f@1 using@2:B+");
+}
+
+/// A removal is per declaration ([namespace.memdef]/3): removing only a
+/// friend declaration leaves the namespace-scope one; removing only the
+/// namespace-scope one leaves a hidden friend, which qualified lookup does
+/// not find.
+#[test]
+fn counterfactual_remove_per_declaration() {
+    let u = parse("namespace A { struct S { friend void f(S); }; void f(S); }");
+    let a = NsRef::Real(u.ns("A"));
+    let ns_decl = u.decl("A", "f");
+    let friend = u
+        .ast
+        .redecls_of(ns_decl)
+        .find(|&r| u.ast.decls.get(r).misc().friend() != FriendKind::None)
+        .expect("the friend declaration");
+    assert_eq!(u.qi("A", "f"), "f@1 own");
+    let cf = NsCounterfactual { remove: &[(a, friend)], ..Default::default() };
+    assert_eq!(u.qc("A", "f", &cf), "f@1 own");
+    let cf = NsCounterfactual { remove: &[(a, ns_decl)], ..Default::default() };
+    assert_eq!(u.qc("A", "f", &cf), "");
 }
 
 /// Namespaces move only through `rehome_ns`: a `Namespace` declaration in
@@ -894,9 +958,8 @@ fn counterfactual_remove_not_a_member() {
 
 /// The names written in using-directives and using-declarations were
 /// resolved in the unit. A view that may change what they denote (a new
-/// or re-homed namespace or an added alias named like a component; any
-/// re-homing for a name whose first component is unqualified) is refused,
-/// never answered with the old namespace. With the written-reference and
+/// or re-homed namespace or an added alias named like a component) is
+/// refused, never answered with the old namespace. With the written-reference and
 /// declaration-extent tables on, a directive is checked by its written
 /// name; without them its name is not known and any change a
 /// nested-name-specifier can see refuses it. A using-declaration's
@@ -929,11 +992,11 @@ fn counterfactual_written_names() {
     let alias = u.decl("hold", "detail");
     let cf = NsCounterfactual { add: &[(acme, alias)], ..Default::default() };
     assert_eq!(u.qe("acme", "f", &cf), NsViewError::Unanswerable(dir));
-    // A re-homing refuses `detail` (unqualified lookup depends on the
-    // tree), not `::detail`.
+    // A re-homing of a namespace that neither encloses the directive nor
+    // holds a `detail`: answered, `detail` and `::detail` alike.
     let mv = [(u.ns("mover::m"), NsRef::Real(u.ast.tu))];
     let cf = NsCounterfactual { rehome_ns: &mv, ..Default::default() };
-    assert_eq!(u.qe("acme", "f", &cf), NsViewError::Unanswerable(dir));
+    assert_eq!(u.qc("acme", "f", &cf), "f@1 dir[detail]@2/own");
     assert_eq!(u.qc("acme3", "f", &cf), "f@1 dir[detail]@5/own");
     // The written names not recorded.
     let bare = parse_with(src, false);
@@ -951,6 +1014,46 @@ fn counterfactual_written_names() {
         ..Default::default()
     };
     assert_eq!(bare.qc("acme", "f", &cf), "f@1 dir[detail]@2/own; f@4 dir[detail]@2/own");
+}
+
+/// A re-homing changes an unqualified written name only when the
+/// re-homed namespace is named like a component, encloses the directive
+/// or using-declaration, or holds (in its subtree, its inline set or its
+/// nominated namespaces) a namespace a component's name finds. Otherwise
+/// `using namespace std;` and `using std::swap;` are answered.
+#[test]
+fn counterfactual_rehome_written_names() {
+    let u = parse(
+        "namespace std { void swap(int&, int&); }
+         namespace app { using namespace std; }
+         namespace app2 { using std::swap; }
+         namespace other { namespace inner { int k; } }
+         namespace pkg { inline namespace v1 { namespace std { void swap(long&, long&); } } }
+         namespace host {}",
+    );
+    let dir = u.member("app", DeclKind::UsingDirective);
+    assert_eq!(u.qi("app", "swap"), "swap@1 dir[std]@2/own");
+    assert_eq!(u.qi("app2", "swap"), "swap@1 using@3:app2");
+    // Unrelated: answered.
+    let mv = [(u.ns("other::inner"), NsRef::Real(u.ast.tu))];
+    let cf = NsCounterfactual { rehome_ns: &mv, ..Default::default() };
+    assert_eq!(u.qc("app", "swap", &cf), "swap@1 dir[std]@2/own");
+    assert_eq!(u.qc("app2", "swap", &cf), "swap@1 using@3:app2+");
+    // `pkg::v1` (inline, declaring a `std`) moved into `app` would make
+    // `std` there name `app::v1::std`: refused.
+    let mv = [(u.ns("pkg::v1"), NsRef::Real(u.ns("app")))];
+    let cf = NsCounterfactual { rehome_ns: &mv, ..Default::default() };
+    assert_eq!(u.qe("app", "swap", &cf), NsViewError::Unanswerable(dir));
+    let mv = [(u.ns("pkg::v1"), NsRef::Real(u.ns("app2")))];
+    let cf = NsCounterfactual { rehome_ns: &mv, ..Default::default() };
+    assert_eq!(u.qc("app2", "swap", &cf), "swap@1 using@3:app2?");
+    // The scope holding the directive (or using-declaration) moved.
+    let mv = [(u.ns("app"), NsRef::Real(u.ns("host")))];
+    let cf = NsCounterfactual { rehome_ns: &mv, ..Default::default() };
+    assert_eq!(u.qe("app", "swap", &cf), NsViewError::Unanswerable(dir));
+    let mv = [(u.ns("app2"), NsRef::Real(u.ns("host")))];
+    let cf = NsCounterfactual { rehome_ns: &mv, ..Default::default() };
+    assert_eq!(u.qc("app2", "swap", &cf), "swap@1 using@3:app2?");
 }
 
 /// A using-declaration whose recomputation reaches one that is refused
