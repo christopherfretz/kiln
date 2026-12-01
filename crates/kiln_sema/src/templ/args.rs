@@ -17,6 +17,7 @@ use crate::overload::Ics;
 use crate::overload::address::AddrCtx;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
+use crate::templ::written::{WrittenScope, WrittenSide};
 
 /// The converted arguments of a template-id (§3.1): `sugared` keeps the
 /// arguments as written (types with their sugar; non-type arguments as
@@ -1206,10 +1207,14 @@ impl Sema<'_, '_> {
             return Ok(ty);
         }
         let args = self.prior_levels(tmpl, depth, prior);
+        let decl = self.ast.decls.get(p).loc();
         self.in_template_context(tmpl, |s| {
             let mut s = Substituter::new(s, &args);
             s.final_subst = true;
-            s.ty(ty, at).map_err(|_| ())
+            // Its type is written before its name (spec/sema-templates.md §5.8).
+            let scope =
+                WrittenScope { side: WrittenSide::Before, bound: decl, ..WrittenScope::after(at) };
+            s.with_written_scope(scope, |s| s.ty(ty, at)).map_err(|_| ())
         })
         .map(|t| self.adjust_nttp_type(t))
     }
@@ -2380,7 +2385,11 @@ impl Sema<'_, '_> {
                     let mut sub = Substituter::new(s, &args);
                     sub.declarator_name = name;
                     sub.chunk_loc = chunk;
-                    let r = sub.template_arg(def, at);
+                    // Written after the parameter's name, from its `=`
+                    // when that was recorded (spec/sema-templates.md §5.8).
+                    let r = sub.with_written_scope(WrittenScope::after(at), |sub| {
+                        sub.template_arg(def, at)
+                    });
                     if let Some(c) = outer {
                         s.ctx = c;
                     }

@@ -844,6 +844,8 @@ impl Sema<'_, '_> {
         let mut mask = 0u64;
         let mut first: Option<Diag> = None;
         let mut args = Vec::with_capacity(params.len());
+        // Each group's written names follow the previous group's (§5.8).
+        let mut after = at;
         for (i, &p) in params.iter().enumerate() {
             let group: &[TemplateArg] = if i < fixed {
                 written.get(i).map_or(&[], std::slice::from_ref)
@@ -870,7 +872,8 @@ impl Sema<'_, '_> {
                     args.push(TemplateArg::NULL);
                     continue;
                 }
-                let r = self.subst_concept_arg_group(entity, levels, at, group, i >= fixed);
+                let ctx = (at, &mut after);
+                let r = self.subst_concept_arg_group(entity, levels, ctx, group, i >= fixed);
                 match r {
                     Some((Some(a), Ok(()))) if self.kind_of(p) == DeclKind::NonTypeTemplateParm => {
                         self.convert_concept_arg(c, depth, p, a, at, &args, mask)
@@ -988,17 +991,33 @@ impl Sema<'_, '_> {
     /// The written arguments `group` of one parameter of a concept-id in
     /// [`Self::sat_concept_id_partial`], substituted with `levels`: one
     /// argument, or (`pack`) the trailing pack's group as one pack
-    /// argument (a group written as a single pack stays that pack).
+    /// argument (a group written as a single pack stays that pack). Its
+    /// dependent names are their occurrences from `after` on, which then
+    /// moves past the ones it used (spec/sema-templates.md §5.8).
     fn subst_concept_arg_group(
         &mut self,
         entity: DeclId,
         levels: &MultiLevelArgs,
-        at: Loc,
+        (at, after): (Loc, &mut Loc),
         group: &[TemplateArg],
         pack: bool,
     ) -> Option<SubstOutcome<TemplateArg>> {
         let list = self.ast.types.arg_list(group);
-        let r = self.constraint_subst(entity, levels, at, |sub| sub.args(list, at).ok());
+        let scope = crate::templ::written::WrittenScope {
+            bound: *after,
+            ..crate::templ::written::WrittenScope::after(at)
+        };
+        let mut mark = None;
+        let r = self.constraint_subst(entity, levels, at, |sub| {
+            sub.with_written_scope(scope, |s| {
+                let l = s.args(list, at).ok();
+                mark = s.written_mark();
+                l
+            })
+        });
+        if let Some(m) = mark {
+            *after = (*after).max(m.with_offset(1));
+        }
         r.map(|(l, st)| {
             let l = l.and_then(|l| {
                 let xs = self.ast.types.args(l);

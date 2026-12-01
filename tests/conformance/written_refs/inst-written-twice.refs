@@ -1,0 +1,339 @@
+19:26-19:30  base  'Base' -> Base@18:8 in=n::S@19:22
+20:26-20:30  base  'Base' -> Base@18:8 in=m::T@20:22
+22:44-22:45  type  'T' -> T@22:17 in=R::type@22:37
+23:27-23:28  type  'T' -> T@23:17 in=(anonymous)@23:28
+23:50-23:51  nns  'T' -> T@23:17 in=a@23:37
+23:53-23:54  type  'X' -> (dependent) q=23:50 in=a@23:37
+23:53-23:54  type  'X' -> n::S::X@19:40 spec=h1<n::S>@23:24
+23:76-23:77  nns  'T' -> T@23:17 in=b@23:63
+23:79-23:80  type  'X' -> (dependent) q=23:76 in=b@23:63
+23:79-23:80  type  'X' -> n::S::X@19:40 spec=h1<n::S>@23:24
+23:91-23:92  expr  'a' -> a@23:37 in=h1@23:24
+23:93-23:94  member  'v' -> (dependent) in=h1@23:24
+23:93-23:94  member  'v' -> n::S::X::v@19:48 spec=h1<n::S>@23:24
+23:97-23:98  expr  'b' -> b@23:63 in=h1@23:24
+23:99-23:100  member  'v' -> (dependent) in=h1@23:24
+23:99-23:100  member  'v' -> n::S::X::v@19:48 spec=h1<n::S>@23:24
+23:95-23:96  operator  '+' -> (dependent) in=h1@23:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+23:95-23:96  operator  '+' -> (builtin) spec=h1<n::S>@23:24 how=builtin
+24:27-24:28  type  'T' -> T@24:17 in=(anonymous)@24:28
+24:49-24:50  nns  'T' -> T@24:17 in=a@24:36
+24:52-24:53  type  'X' -> (dependent) q=24:49 in=a@24:36
+24:52-24:53  type  'X' -> n::S::X@19:40 spec=h2<n::S>@24:24
+24:56-24:57  member  'v' -> (dependent) in=a@24:36
+24:56-24:57  member  'v' -> n::S::X::v@19:48 spec=h2<n::S>@24:24
+24:76-24:77  nns  'T' -> T@24:17 in=b@24:63
+24:79-24:80  type  'X' -> (dependent) q=24:76 in=b@24:63
+24:79-24:80  type  'X' -> n::S::X@19:40 spec=h2<n::S>@24:24
+24:83-24:84  member  'v' -> (dependent) in=b@24:63
+24:83-24:84  member  'v' -> n::S::X::v@19:48 spec=h2<n::S>@24:24
+24:93-24:94  expr  'a' -> a@24:36 in=h2@24:24
+24:97-24:98  expr  'b' -> b@24:63 in=h2@24:24
+25:27-25:28  type  'T' -> T@25:17 in=(anonymous)@25:28
+25:41-25:42  nns  'T' -> T@25:17 in=a@25:46
+25:44-25:45  type  'X' -> (dependent) q=25:41 in=a@25:46
+25:44-25:45  type  'X' -> n::S::X@19:40 spec=h3<n::S>@25:24
+25:49-25:50  expr  'a' -> a@25:46 in=h3@25:24
+25:62-25:63  nns  'T' -> T@25:17 in=h3@25:24
+25:65-25:66  type  'X' -> (dependent) q=25:62 in=h3@25:24
+25:65-25:66  type  'X' -> n::S::X@19:40 spec=h3<n::S>@25:24
+25:51-25:52  operator  '=' -> (dependent) in=h3@25:24 search=operator=:per-instantiation(member)
+25:51-25:52  operator  '=' -> n::S::X::operator=@19:40 spec=h3<n::S>@25:24 how=member search=operator=:member
+25:77-25:78  expr  'a' -> a@25:46 in=h3@25:24
+25:79-25:80  member  'v' -> (dependent) in=h3@25:24
+25:79-25:80  member  'v' -> n::S::X::v@19:48 spec=h3<n::S>@25:24
+26:27-26:28  type  'T' -> T@26:17 in=(anonymous)@26:28
+26:49-26:50  nns  'T' -> T@26:17 in=h4@26:24
+26:52-26:53  type  'X' -> (dependent) q=26:49 in=h4@26:24
+26:52-26:53  type  'X' -> n::S::X@19:40 spec=h4<n::S>@26:24
+26:57-26:58  member  'v' -> (dependent) in=h4@26:24
+26:57-26:58  member  'v' -> n::S::X::v@19:48 spec=h4<n::S>@26:24
+26:71-26:72  nns  'T' -> T@26:17 in=h4@26:24
+26:74-26:75  type  'X' -> (dependent) q=26:71 in=h4@26:24
+26:74-26:75  type  'X' -> n::S::X@19:40 spec=h4<n::S>@26:24
+26:79-26:80  member  'v' -> (dependent) in=h4@26:24
+26:79-26:80  member  'v' -> n::S::X::v@19:48 spec=h4<n::S>@26:24
+26:59-26:60  operator  '+' -> (dependent) in=h4@26:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+26:59-26:60  operator  '+' -> (builtin) spec=h4<n::S>@26:24 how=builtin
+27:27-27:28  type  'T' -> T@27:17 in=(anonymous)@27:28
+27:41-27:42  nns  'T' -> T@27:17 in=a@27:46
+27:44-27:45  type  'X' -> (dependent) q=27:41 in=a@27:46
+27:44-27:45  type  'X' -> n::S::X@19:40 spec=g2<n::S>@27:24
+27:59-27:60  nns  'T' -> T@27:17 in=a@27:46
+27:62-27:63  type  'X' -> (dependent) q=27:59 in=a@27:46
+27:62-27:63  type  'X' -> n::S::X@19:40 spec=g2<n::S>@27:24
+27:74-27:75  expr  'a' -> a@27:46 in=g2@27:24
+27:76-27:77  member  'v' -> (dependent) in=g2@27:24
+27:76-27:77  member  'v' -> n::S::X::v@19:48 spec=g2<n::S>@27:24
+28:27-28:28  type  'T' -> T@28:17 in=(anonymous)@28:28
+28:48-28:49  nns  'T' -> T@28:17 in=g3@28:24
+28:51-28:52  type  'X' -> (dependent) q=28:48 in=g3@28:24
+28:51-28:52  type  'X' -> n::S::X@19:40 spec=g3<n::S>@28:24
+28:55-28:56  member  'v' -> (dependent) in=g3@28:24
+28:55-28:56  member  'v' -> n::S::X::v@19:48 spec=g3<n::S>@28:24
+28:68-28:69  nns  'T' -> T@28:17 in=g3@28:24
+28:71-28:72  type  'X' -> (dependent) q=28:68 in=g3@28:24
+28:71-28:72  type  'X' -> n::S::X@19:40 spec=g3<n::S>@28:24
+28:75-28:76  member  'v' -> (dependent) in=g3@28:24
+28:75-28:76  member  'v' -> n::S::X::v@19:48 spec=g3<n::S>@28:24
+28:57-28:58  operator  '+' -> (dependent) in=g3@28:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+28:57-28:58  operator  '+' -> (builtin) spec=g3<n::S>@28:24 how=builtin
+29:27-29:28  type  'T' -> T@29:17 in=(anonymous)@29:28
+29:39-29:40  nns  'T' -> T@29:17 in=(anonymous)@29:44
+29:42-29:43  type  'X' -> (dependent) q=29:39 in=(anonymous)@29:44
+29:42-29:43  type  'X' -> n::S::X@19:40 spec=g4<n::S>@29:24
+29:59-29:60  nns  'T' -> T@29:17 in=(anonymous)@29:64
+29:62-29:63  type  'X' -> (dependent) q=29:59 in=(anonymous)@29:64
+29:62-29:63  type  'X' -> n::S::X@19:40 spec=g4<n::S>@29:24
+30:27-30:28  type  'T' -> T@30:17 in=(anonymous)@30:28
+30:55-30:56  nns  'T' -> T@30:17 in=g5@30:24
+30:58-30:59  type  'X' -> (dependent) q=30:55 in=g5@30:24
+30:58-30:59  type  'X' -> n::S::X@19:40 spec=g5<n::S>@30:24
+30:79-30:80  nns  'T' -> T@30:17 in=g5@30:24
+30:82-30:83  type  'X' -> (dependent) q=30:79 in=g5@30:24
+30:82-30:83  type  'X' -> n::S::X@19:40 spec=g5<n::S>@30:24
+31:27-31:28  type  'T' -> T@31:17 in=(anonymous)@31:28
+31:54-31:55  nns  'T' -> T@31:17 in=p@31:37
+31:57-31:58  type  'X' -> (dependent) q=31:54 in=p@31:37
+31:57-31:58  type  'X' -> n::S::X@19:40 spec=f3<n::S>@31:24
+31:41-31:44  operator  'new' -> (dependent) in=p@31:37
+31:41-31:44  operator  'new' -> operator new@? spec=f3<n::S>@31:24 how=qualified
+31:68-31:69  expr  'p' -> p@31:37 in=v@31:64
+31:71-31:72  member  'v' -> (dependent) in=v@31:64
+31:71-31:72  member  'v' -> n::S::X::v@19:48 spec=f3<n::S>@31:24
+31:69-31:71  operator  '->' -> (dependent) in=v@31:64 search=operator->:per-instantiation(member)
+31:69-31:71  operator  '->' -> (builtin) spec=f3<n::S>@31:24 how=builtin
+31:81-31:82  expr  'p' -> p@31:37 in=f3@31:24
+31:74-31:80  operator  'delete' -> (dependent) in=f3@31:24
+31:74-31:80  operator  'delete' -> operator delete@? spec=f3<n::S>@31:24 how=qualified
+31:91-31:92  expr  'v' -> v@31:64 in=f3@31:24
+32:27-32:28  type  'T' -> T@32:17 in=(anonymous)@32:28
+32:60-32:61  nns  'T' -> T@32:17 in=f4@32:24
+32:63-32:64  type  'X' -> (dependent) q=32:60 in=f4@32:24
+32:63-32:64  type  'X' -> n::S::X@19:40 spec=f4<n::S>@32:24
+32:75-32:76  nns  'T' -> T@32:17 in=f4@32:24
+32:78-32:79  type  'X' -> (dependent) q=32:75 in=f4@32:24
+32:78-32:79  type  'X' -> n::S::X@19:40 spec=f4<n::S>@32:24
+32:83-32:84  member  'v' -> (dependent) in=f4@32:24
+32:83-32:84  member  'v' -> n::S::X::v@19:48 spec=f4<n::S>@32:24
+33:27-33:28  type  'T' -> T@33:17 in=(anonymous)@33:28
+33:39-33:40  nns  'T' -> T@33:17 in=y@33:44
+33:42-33:43  type  'X' -> (dependent) q=33:39 in=y@33:44
+33:42-33:43  type  'X' -> n::S::X@19:40 spec=f5<n::S>@33:24
+33:57-33:58  nns  'T' -> T@33:17 in=y@33:44
+33:60-33:61  type  'X' -> (dependent) q=33:57 in=y@33:44
+33:60-33:61  type  'X' -> n::S::X@19:40 spec=f5<n::S>@33:24
+33:74-33:75  expr  'y' -> y@33:44 in=f5@33:24
+33:76-33:77  member  'v' -> (dependent) in=f5@33:24
+33:76-33:77  member  'v' -> n::S::X::v@19:48 spec=f5<n::S>@33:24
+34:27-34:28  type  'T' -> T@34:17 in=(anonymous)@34:28
+34:39-34:40  nns  'T' -> T@34:17 in=y@34:61
+34:51-34:52  nns  'B' -> (dependent) q=34:39 in=y@34:61
+34:51-34:52  nns  'B' -> Base::B@18:60 spec=fd<m::T>@34:24 naming=m::T@20:22
+34:59-34:60  type  'Y' -> (dependent) q=34:51 in=y@34:61
+34:59-34:60  type  'Y' -> Base::B<int>::Y@18:71 spec=fd<m::T>@34:24
+34:74-34:75  nns  'T' -> T@34:17 in=y@34:61
+34:86-34:87  nns  'B' -> (dependent) q=34:74 in=y@34:61
+34:86-34:87  nns  'B' -> Base::B@18:60 spec=fd<m::T>@34:24 naming=m::T@20:22
+34:94-34:95  type  'Y' -> (dependent) q=34:86 in=y@34:61
+34:94-34:95  type  'Y' -> Base::B<int>::Y@18:71 spec=fd<m::T>@34:24
+35:27-35:28  type  'T' -> T@35:17 in=(anonymous)@35:28
+36:24-36:25  type  'T' -> T@35:17 in=g6@35:24
+36:51-36:52  nns  'T' -> T@35:17 in=g6@35:24
+36:54-36:55  type  'X' -> (dependent) q=36:51 in=g6@35:24
+36:58-36:59  member  'v' -> (dependent) in=g6@35:24
+37:19-37:20  nns  'T' -> T@35:17 in=g6@35:24
+37:22-37:23  type  'X' -> (dependent) q=37:19 in=g6@35:24
+37:22-37:23  type  'X' -> n::S::X@19:40 spec=g6<n::S>@35:24
+37:26-37:27  member  'v' -> (dependent) in=g6@35:24
+37:26-37:27  member  'v' -> n::S::X::v@19:48 spec=g6<n::S>@35:24
+39:27-39:28  type  'T' -> T@39:17 in=(anonymous)@39:28
+40:24-40:25  type  'T' -> T@39:17 in=g9@39:24
+40:44-40:45  nns  'T' -> T@39:17 in=a@40:49
+40:47-40:48  type  'X' -> (dependent) q=40:44 in=a@40:49
+40:61-40:62  expr  'a' -> a@40:49 in=g9@39:24
+40:63-40:64  member  'v' -> (dependent) in=g9@39:24
+40:84-40:85  nns  'T' -> T@39:17 in=g9@39:24
+41:87-41:88  type  'X' -> (dependent) q=40:84 in=g9@39:24
+41:87-41:88  type  'X' -> Base::X@18:22 spec=g9<m::T>@39:24 naming=m::T@20:22
+41:91-41:92  member  'v' -> (dependent) in=g9@39:24
+41:91-41:92  member  'v' -> Base::X::v@18:30 spec=g9<m::T>@39:24
+42:28-42:29  type  'T' -> T@42:17 in=(anonymous)@42:29
+42:53-42:54  type  'T' -> T@42:17 in=q1@42:25
+42:51-42:52  nns  'R' -> R@22:27 in=q1@42:25
+42:57-42:61  type  'type' -> (dependent) q=42:51 in=q1@42:25
+42:57-42:61  type  'type' -> R<int>::type@22:37 spec=q1<int>@42:25
+42:40-42:41  nns  'P' -> P@21:36 in=q1@42:25
+42:69-42:74  expr  'value' -> (dependent) q=42:40 in=q1@42:25
+42:69-42:74  expr  'value' -> P<int, int>::value@21:62 spec=q1<int>@42:25
+42:91-42:92  type  'T' -> T@42:17 in=q1@42:25
+42:89-42:90  nns  'R' -> R@22:27 in=q1@42:25
+42:95-42:99  type  'type' -> (dependent) q=42:89 in=q1@42:25
+42:95-42:99  type  'type' -> R<int>::type@22:37 spec=q1<int>@42:25
+42:78-42:79  nns  'P' -> P@21:36 in=q1@42:25
+42:108-42:113  expr  'value' -> (dependent) q=42:78 in=q1@42:25
+42:108-42:113  expr  'value' -> P<int, long>::value@21:62 spec=q1<int>@42:25
+42:75-42:77  operator  '&&' -> (dependent) in=q1@42:25 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
+42:75-42:77  operator  '&&' -> (builtin) spec=q1<int>@42:25 how=builtin
+43:29-43:30  nns  'T' -> T@43:17 in=r1@43:34
+43:32-43:33  type  'X' -> (dependent) q=43:29 in=r1@43:34
+43:32-43:33  type  'X' -> n::S::X@19:40 spec=r1<n::S>@43:34
+43:37-43:38  type  'T' -> T@43:17 in=(anonymous)@43:38
+43:49-43:50  nns  'T' -> T@43:17 in=x@43:54
+43:52-43:53  type  'X' -> (dependent) q=43:49 in=x@43:54
+43:52-43:53  type  'X' -> n::S::X@19:40 spec=r1<n::S>@43:34
+43:66-43:67  expr  'x' -> x@43:54 in=r1@43:34
+44:42-44:43  nns  'T' -> T@44:17 in=A2@44:26
+44:45-44:46  type  'X' -> (dependent) q=44:42 in=A2@44:26
+44:45-44:46  type  'X' -> n::S::X@19:40 spec=A2@44:26
+44:57-44:58  nns  'T' -> T@44:17 in=A2@44:26
+44:60-44:61  type  'X' -> (dependent) q=44:57 in=A2@44:26
+44:60-44:61  type  'X' -> n::S::X@19:40 spec=A2@44:26
+44:31-44:32  template  'P' -> P@21:36 in=A2@44:26
+45:43-45:44  nns  'T' -> T@45:17 in=C2@45:27
+45:46-45:47  type  'X' -> (dependent) q=45:43 in=C2@45:27
+45:46-45:47  type  'X' -> n::S::X@19:40 spec=C2<n::S>@45:27
+45:58-45:59  nns  'T' -> T@45:17 in=C2@45:27
+45:61-45:62  type  'X' -> (dependent) q=45:58 in=C2@45:27
+45:61-45:62  type  'X' -> n::S::X@19:40 spec=C2<n::S>@45:27
+45:32-45:33  base  'P' -> P@21:36 in=C2@45:27
+46:47-46:48  nns  'T' -> T@46:17 in=vv@46:24
+46:50-46:51  type  'X' -> (dependent) q=46:47 in=vv@46:24
+46:50-46:51  type  'X' -> n::S::X@19:40 spec=vv<n::S>@46:24
+46:62-46:63  nns  'T' -> T@46:17 in=vv@46:24
+46:65-46:66  type  'X' -> (dependent) q=46:62 in=vv@46:24
+46:65-46:66  type  'X' -> n::S::X@19:40 spec=vv<n::S>@46:24
+46:36-46:37  template  'P' -> P@21:36 in=vv@46:24
+47:53-47:54  nns  'T' -> T@47:17 in=HQ@47:28
+47:56-47:57  type  'X' -> (dependent) q=47:53 in=HQ@47:28
+47:56-47:57  type  'X' -> n::S::X@19:40 spec=HQ@47:28
+47:68-47:69  nns  'T' -> T@47:17 in=HQ@47:28
+47:71-47:72  type  'X' -> (dependent) q=47:68 in=HQ@47:28
+47:71-47:72  type  'X' -> n::S::X@19:40 spec=HQ@47:28
+48:54-48:55  type  'A' -> A@48:17 in=Same@48:37
+48:57-48:58  type  'B' -> B@48:26 in=Same@48:37
+49:47-49:48  nns  'T' -> T@49:17 in=HC@49:28
+49:50-49:51  type  'X' -> (dependent) q=49:47 in=HC@49:28
+49:50-49:51  type  'X' -> n::S::X@19:40 spec=HC@49:28
+49:62-49:63  nns  'T' -> T@49:17 in=HC@49:28
+49:65-49:66  type  'X' -> (dependent) q=49:62 in=HC@49:28
+49:65-49:66  type  'X' -> n::S::X@19:40 spec=HC@49:28
+49:33-49:37  concept  'Same' -> Same@48:37 in=HC@49:28
+50:32-50:33  type  'T' -> T@50:17 in=hc@50:39
+50:29-50:31  concept  'HC' -> HC@49:28 in=hc@50:39
+50:42-50:43  type  'T' -> T@50:17 in=(anonymous)@50:43
+52:46-52:48  nns  'Ts' -> Ts@52:20 in=AV@52:30
+52:50-52:51  type  'X' -> (dependent) q=52:46 in=AV@52:30
+52:50-52:51  type  'X' -> Base::X@18:22 spec=AV@52:30 naming=m::T@20:22
+52:50-52:51  type  'X' -> n::S::X@19:40 spec=AV@52:30
+52:65-52:67  nns  'Ts' -> Ts@52:20 in=AV@52:30
+52:69-52:70  type  'X' -> (dependent) q=52:65 in=AV@52:30
+52:69-52:70  type  'X' -> Base::X@18:22 spec=AV@52:30 naming=m::T@20:22
+52:69-52:70  type  'X' -> n::S::X@19:40 spec=AV@52:30
+52:35-52:36  template  'V' -> V@51:30 in=AV@52:30
+53:47-53:49  nns  'Ts' -> Ts@53:20 in=SV::a@53:76
+53:51-53:52  type  'X' -> (dependent) q=53:47 in=SV::a@53:76
+53:51-53:52  type  'X' -> Base::X@18:22 spec=SV<n::S, m::T>@53:31 naming=m::T@20:22
+53:51-53:52  type  'X' -> n::S::X@19:40 spec=SV<n::S, m::T>@53:31
+53:66-53:68  nns  'Ts' -> Ts@53:20 in=SV::a@53:76
+53:70-53:71  type  'X' -> (dependent) q=53:66 in=SV::a@53:76
+53:70-53:71  type  'X' -> Base::X@18:22 spec=SV<n::S, m::T>@53:31 naming=m::T@20:22
+53:70-53:71  type  'X' -> n::S::X@19:40 spec=SV<n::S, m::T>@53:31
+53:36-53:37  template  'V' -> V@51:30 in=SV::a@53:76
+54:31-54:33  type  'Ts' -> Ts@54:20 in=(anonymous)@54:36
+54:65-54:67  nns  'Ts' -> Ts@54:20 in=fv@54:28
+54:69-54:70  type  'X' -> (dependent) q=54:65 in=fv@54:28
+54:69-54:70  type  'X' -> Base::X@18:22 spec=fv<n::S, m::T>@54:28 naming=m::T@20:22
+54:69-54:70  type  'X' -> n::S::X@19:40 spec=fv<n::S, m::T>@54:28
+54:84-54:86  nns  'Ts' -> Ts@54:20 in=fv@54:28
+54:88-54:89  type  'X' -> (dependent) q=54:84 in=fv@54:28
+54:88-54:89  type  'X' -> Base::X@18:22 spec=fv<n::S, m::T>@54:28 naming=m::T@20:22
+54:88-54:89  type  'X' -> n::S::X@19:40 spec=fv<n::S, m::T>@54:28
+54:54-54:55  template  'V' -> V@51:30 in=fv@54:28
+55:9-55:11  expr  'h1' -> h1<n::S>@23:24 found=h1@23:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:12-55:13  nns  'n' -> n@19:11 in=a@55:5
+55:15-55:16  type  'S' -> n::S@19:22 q=55:12 in=a@55:5
+55:22-55:24  expr  'h2' -> h2<n::S>@24:24 found=h2@24:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:25-55:26  nns  'n' -> n@19:11 in=a@55:5
+55:28-55:29  type  'S' -> n::S@19:22 q=55:25 in=a@55:5
+55:35-55:37  expr  'h3' -> h3<n::S>@25:24 found=h3@25:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:38-55:39  nns  'n' -> n@19:11 in=a@55:5
+55:41-55:42  type  'S' -> n::S@19:22 q=55:38 in=a@55:5
+55:48-55:50  expr  'h4' -> h4<n::S>@26:24 found=h4@26:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:51-55:52  nns  'n' -> n@19:11 in=a@55:5
+55:54-55:55  type  'S' -> n::S@19:22 q=55:51 in=a@55:5
+55:61-55:63  expr  'g2' -> g2<n::S>@27:24 found=g2@27:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:64-55:65  nns  'n' -> n@19:11 in=a@55:5
+55:67-55:68  type  'S' -> n::S@19:22 q=55:64 in=a@55:5
+55:74-55:76  expr  'g3' -> g3<n::S>@28:24 found=g3@28:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:77-55:78  nns  'n' -> n@19:11 in=a@55:5
+55:80-55:81  type  'S' -> n::S@19:22 q=55:77 in=a@55:5
+55:87-55:89  expr  'g4' -> g4<n::S>@29:24 found=g4@29:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+55:90-55:91  nns  'n' -> n@19:11 in=a@55:5
+55:93-55:94  type  'S' -> n::S@19:22 q=55:90 in=a@55:5
+56:9-56:11  expr  'g5' -> g5<n::S>@30:24 found=g5@30:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+56:12-56:13  nns  'n' -> n@19:11 in=a@55:5
+56:15-56:16  type  'S' -> n::S@19:22 q=56:12 in=a@55:5
+56:22-56:24  expr  'f3' -> f3<n::S>@31:24 found=f3@31:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+56:25-56:26  nns  'n' -> n@19:11 in=a@55:5
+56:28-56:29  type  'S' -> n::S@19:22 q=56:25 in=a@55:5
+56:35-56:37  expr  'f4' -> f4<n::S>@32:24 found=f4@32:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+56:38-56:39  nns  'n' -> n@19:11 in=a@55:5
+56:41-56:42  type  'S' -> n::S@19:22 q=56:38 in=a@55:5
+56:48-56:50  expr  'f5' -> f5<n::S>@33:24 found=f5@33:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+56:51-56:52  nns  'n' -> n@19:11 in=a@55:5
+56:54-56:55  type  'S' -> n::S@19:22 q=56:51 in=a@55:5
+56:61-56:63  expr  'fd' -> fd<m::T>@34:24 found=fd@34:24 in=a@55:5 how=both adl-ns=m@20:11,:: adl-cls=m::T@20:22,Base@18:8
+56:64-56:65  nns  'm' -> m@20:11 in=a@55:5
+56:67-56:68  type  'T' -> m::T@20:22 q=56:64 in=a@55:5
+56:74-56:76  expr  'g6' -> g6<n::S>@35:24 found=g6@35:24 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+56:77-56:78  nns  'n' -> n@19:11 in=a@55:5
+56:80-56:81  type  'S' -> n::S@19:22 q=56:77 in=a@55:5
+56:87-56:89  expr  'g9' -> g9<m::T>@39:24 found=g9@39:24 in=a@55:5 how=both adl-ns=m@20:11,:: adl-cls=m::T@20:22,Base@18:8
+56:90-56:91  nns  'm' -> m@20:11 in=a@55:5
+56:93-56:94  type  'T' -> m::T@20:22 q=56:90 in=a@55:5
+57:9-57:11  expr  'q1' -> q1<int>@42:25 found=q1@42:25 in=a@55:5 adl-ns=
+57:17-57:19  expr  'r1' -> r1<n::S>@43:34 found=r1@43:34 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+57:20-57:21  nns  'n' -> n@19:11 in=a@55:5
+57:23-57:24  type  'S' -> n::S@19:22 q=57:20 in=a@55:5
+57:32-57:33  member  'v' -> n::S::X::v@19:48 in=a@55:5
+57:39-57:40  nns  'n' -> n@19:11 in=a@55:5
+57:42-57:43  type  'S' -> n::S@19:22 q=57:39 in=a@55:5
+57:36-57:38  expr  'vv' -> vv@46:24 found=vv@46:24 in=a@55:5
+57:47-57:49  expr  'hc' -> hc<n::S>@50:39 found=hc@50:39 in=a@55:5 how=both adl-ns=n@19:11,:: adl-cls=n::S@19:22,Base@18:8
+57:50-57:51  nns  'n' -> n@19:11 in=a@55:5
+57:53-57:54  type  'S' -> n::S@19:22 q=57:50 in=a@55:5
+57:60-57:62  expr  'fv' -> fv<S, T>@54:28 found=fv@54:28 in=a@55:5 how=both adl-ns=n@19:11,::,m@20:11 adl-cls=n::S@19:22,Base@18:8,m::T@20:22
+57:63-57:64  nns  'n' -> n@19:11 in=a@55:5
+57:66-57:67  type  'S' -> n::S@19:22 q=57:63 in=a@55:5
+57:71-57:72  nns  'm' -> m@20:11 in=a@55:5
+57:74-57:75  type  'T' -> m::T@20:22 q=57:71 in=a@55:5
+58:4-58:5  nns  'n' -> n@19:11 in=a2@58:10
+58:7-58:8  type  'S' -> n::S@19:22 q=58:4 in=a2@58:10
+58:1-58:3  template  'A2' -> A2@44:26 in=a2@58:10
+59:4-59:5  nns  'n' -> n@19:11 in=av@59:16
+59:7-59:8  type  'S' -> n::S@19:22 q=59:4 in=av@59:16
+59:10-59:11  nns  'm' -> m@20:11 in=av@59:16
+59:13-59:14  type  'T' -> m::T@20:22 q=59:10 in=av@59:16
+59:1-59:3  template  'AV' -> AV@52:30 in=av@59:16
+60:4-60:5  nns  'n' -> n@19:11 in=sv@60:16
+60:7-60:8  type  'S' -> n::S@19:22 q=60:4 in=sv@60:16
+60:10-60:11  nns  'm' -> m@20:11 in=sv@60:16
+60:13-60:14  type  'T' -> m::T@20:22 q=60:10 in=sv@60:16
+60:1-60:3  template  'SV' -> SV@53:31 in=sv@60:16
+61:4-61:5  nns  'n' -> n@19:11 in=c2@61:10
+61:7-61:8  type  'S' -> n::S@19:22 q=61:4 in=c2@61:10
+61:1-61:3  template  'C2' -> C2@45:27 in=c2@61:10
+62:18-62:19  nns  'n' -> n@19:11 in=static_assert@62:1
+62:21-62:22  type  'S' -> n::S@19:22 q=62:18 in=static_assert@62:1
+62:15-62:17  concept  'HQ' -> HQ@47:28 in=static_assert@62:1
+token-less  30:61  builtin-conversion -> (builtin) how=builtin
+token-less  31:41  operator-new -> operator new@? spec=f3<n::S>@31:24 how=qualified
+token-less  31:41  operator-delete -> operator delete@? spec=f3<n::S>@31:24 how=qualified
+token-less  31:74  operator-delete -> operator delete@? spec=f3<n::S>@31:24 how=qualified
+token-less  31:74  destructor -> n::S::X::~X@19:40 spec=f3<n::S>@31:24 how=member
+token-less  36:30  builtin-conversion -> (builtin) how=builtin
+token-less  40:30  builtin-conversion -> (builtin) how=builtin
+token-less  46:29  builtin-conversion -> (builtin) how=builtin
+token-less  54:47  builtin-conversion -> (builtin) how=builtin
+token-less  57:11  builtin-conversion -> (builtin) how=builtin

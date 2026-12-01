@@ -43,6 +43,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   "Completeness" lists the entries covered, the ones not covered yet
   (dependent expressions) and the exemption for a redeclaration's
   template-head.
+- A dependent elaborated-type-specifier (`struct T::Y *p`, `friend
+  struct T::Y;`) gets its per-specialization rows; before, it got none.
+- A dependent type written more than once in a template (`typename
+  T::X a = typename T::X{};`, two functional casts, an alias template's
+  or base-specifier's `P<typename T::X, typename T::X>`, two type
+  requirements, a concept-id's arguments, a qualifier in an
+  expression's template arguments) gets its row at each occurrence;
+  before, the rows of all landed on the nearest one and the others got
+  none. An occurrence chosen by distance alone among several notes a
+  miss, and diagnostics for a type in an expression point at its own
+  occurrence (spec/sema-templates.md §5.8, spec/ast.md §18.9.4).
+- `std::meta::substitute` keeps the rows of the template-id it forms
+  (an alias template's aliased type, a default template argument, a
+  concept's requirements), keyed by the template; before, they were
+  dropped with its SFINAE frame (spec/ast.md §18.9.2).
 
 ### Added (WP-3849)
 

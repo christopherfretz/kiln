@@ -715,7 +715,13 @@ impl Substituter<'_, '_, '_> {
             }
             DeclKind::NonTypeTemplateParm => {
                 let t = self.decl_ty(p);
-                let (ty, expanded) = self.nttp_param_ty(t, pi.pack, n.loc())?;
+                // Its type is written before its name (spec/sema-templates.md §5.8).
+                let scope = crate::templ::written::WrittenScope {
+                    side: crate::templ::written::WrittenSide::Before,
+                    ..crate::templ::written::WrittenScope::after(n.loc())
+                };
+                let (ty, expanded) =
+                    self.with_written_scope(scope, |s| s.nttp_param_ty(t, pi.pack, n.loc()))?;
                 let np =
                     self.sema.builder().non_type_template_parm(h, ty, depth, pi.index, pi.pack);
                 if let Some(l) = expanded {
@@ -755,7 +761,14 @@ impl Substituter<'_, '_, '_> {
             // so a closure type created here is dependent.
             let head = std::mem::replace(&mut self.sema.templ.member_head_default, true);
             self.sema.ast.templates.dependent_depth += 1;
-            let a = self.template_arg(a, n.loc());
+            // Written after the parameter's name (spec/sema-templates.md
+            // §5.8), from its `=` when that was recorded.
+            let from = self.sema.templ.default_locs.get(&p).copied().unwrap_or(n.loc());
+            let scope = crate::templ::written::WrittenScope {
+                bound: from,
+                ..crate::templ::written::WrittenScope::after(n.loc())
+            };
+            let a = self.with_written_scope(scope, |s| s.template_arg(a, n.loc()));
             self.sema.ast.templates.dependent_depth -= 1;
             self.sema.templ.member_head_default = head;
             self.sema.act_on_end_template_param_default(saved);

@@ -725,10 +725,18 @@ impl Substituter<'_, '_, '_> {
     /// declarator-id, or where it would be.
     fn decl_written_scope(&self, d: DeclId, loc: Loc) -> WrittenScope {
         match self.sema.ast.decls.cold.begin_loc.get(d) {
-            Some(&begin) if begin < loc => {
-                WrittenScope { anchor: loc, side: WrittenSide::After, bound: begin }
-            }
-            _ => WrittenScope { anchor: loc, side: WrittenSide::Before, bound: loc },
+            Some(&begin) if begin < loc => WrittenScope {
+                anchor: loc,
+                side: WrittenSide::After,
+                bound: begin,
+                limit: Loc::INVALID,
+            },
+            _ => WrittenScope {
+                anchor: loc,
+                side: WrittenSide::Before,
+                bound: loc,
+                limit: Loc::INVALID,
+            },
         }
     }
 
@@ -746,7 +754,15 @@ impl Substituter<'_, '_, '_> {
         let ast = &self.sema.ast;
         let conversion = ast.decls.get(d).name().kind() == DeclNameKind::Conversion;
         if !trailing && !conversion {
-            return (WrittenScope { anchor: loc, side: WrittenSide::Before, bound: loc }, true);
+            return (
+                WrittenScope {
+                    anchor: loc,
+                    side: WrittenSide::Before,
+                    bound: loc,
+                    limit: Loc::INVALID,
+                },
+                true,
+            );
         }
         // After the `->` when it was recorded: the last parameter's own
         // type may name the same entity after its name.
@@ -755,7 +771,7 @@ impl Substituter<'_, '_, '_> {
             Some(&arrow) if trailing => arrow,
             _ => last.map_or(loc, |p| ast.decls.get(p).loc().max(loc)),
         };
-        (WrittenScope { anchor: loc, side: WrittenSide::After, bound }, false)
+        (WrittenScope { anchor: loc, side: WrittenSide::After, bound, limit: Loc::INVALID }, false)
     }
 
     /// Return type `ret` of pattern function `d` substituted, with `d`'s
@@ -1277,7 +1293,11 @@ impl Substituter<'_, '_, '_> {
         // and stops at the first failure, so a leading return type is
         // substituted before the parameters and a trailing one after
         // (clang `TransformFunctionProtoType`).
-        let leading_ret = (!info.trailing_return()).then(|| self.ret_ty(pat, p.ret(), loc));
+        // Each return type's dependent names are its own occurrences
+        // (§5.8), as when the declaration is instantiated.
+        let (ret_scope, _) = self.ret_written_scope(pat, info.trailing_return(), loc);
+        let leading_ret = (!info.trailing_return())
+            .then(|| self.with_written_scope(ret_scope, |s| s.ret_ty(pat, p.ret(), loc)));
         let (params, leading_ret) = match leading_ret {
             Some(Err(e)) => (Err(e), None),
             Some(Ok(r)) => (self.param_infos(pat), Some(r)),
@@ -1298,7 +1318,7 @@ impl Substituter<'_, '_, '_> {
         let sig = params.and_then(|params| {
             let ret = match leading_ret {
                 Some(r) => r,
-                None => self.ret_ty(pat, p.ret(), loc)?,
+                None => self.with_written_scope(ret_scope, |s| s.ret_ty(pat, p.ret(), loc))?,
             };
             self.check_return_type(ret, loc)?;
             let ret_loc = self.sema.type_spec_locs.get(&pat).copied().unwrap_or(loc);
@@ -1804,7 +1824,7 @@ impl Substituter<'_, '_, '_> {
         // `typedef T x;` names its type from its decl-specifiers (or
         // before `x`), `using x = T;` after `x`.
         let scope = if n.kind() == DeclKind::TypeAlias {
-            WrittenScope { anchor: loc, side: WrittenSide::After, bound: loc }
+            WrittenScope { anchor: loc, side: WrittenSide::After, bound: loc, limit: Loc::INVALID }
         } else {
             self.decl_written_scope(d, loc)
         };

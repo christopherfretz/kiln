@@ -4294,7 +4294,9 @@ a separate table: the main table keeps one entry per written name.
 - **Completeness** (WP-3919). The guarantee covers exactly these
   dependent entries (role and pattern node, §18.9.4), called *covered*:
   a dependent type (`PatternNode::Type`: a typename-specifier or a
-  dependent template-id, role `type` or `template`) and the dependent
+  dependent template-id, role `type` or `template`; a dependent
+  elaborated-type-specifier, role `type` in `struct T::Y *p` and
+  `elaborated` in `friend struct T::Y;`) and the dependent
   components of its qualifier (role `nns`); a dependent template name
   written as a template template argument or default
   (`PatternNode::Template`, role `template`) and its qualifier's
@@ -4315,7 +4317,18 @@ a separate table: the main table keeps one entry per written name.
   `spec_misses()` is empty and `unrecorded()` names no source of the
   entry (§18.10.3). The exceptions, by design: a substitution failure, a
   check that is not an instantiation (§18.9.2's last paragraph) and an
-  alias specialization reused (§18.9.3) record nothing; a member
+  alias specialization reused (§18.9.3) record nothing; the first is
+  benign, since a resolution dropped with a failed substitution cannot
+  change that failure (the specialization is not formed), and the
+  last records nothing new (the reused specialization's rows are
+  already there, keyed by the alias template). A partial specialization
+  match is a check: its resolutions are covered only with keyed
+  written refs on (`-fkiln-written-ref-keys`, §18.14), as rows under its
+  `PartialMatch` key (`key=partial:...` in the dump); without keys a
+  client cannot learn from the table which names a match resolved. A
+  `std::meta::substitute` that succeeds is not such a check: the
+  template-id it forms records its rows as any use of it would
+  (§18.9.2). A member
   template's declaration substituted by its class's instantiation
   records nothing for the names that depend on the member template's
   own parameters (§18.9.4 "Further nodes"); and an entry in the
@@ -4523,7 +4536,15 @@ body substitution, a structured binding's initializer) are transparent.
 A frame that is a check, not an instantiation, stops the walk with no
 key, so nothing is recorded: partial specialization matching,
 default-argument checking, template template argument matching,
-building deduction guides, `std::meta::substitute`. A partial
+building deduction guides. `std::meta::substitute`
+([meta.reflection.substitute]) forms its template-id under a
+`MetaSubstitution` SFINAE frame of the template; the frames inside it
+key the rows as for any use of that template-id (an alias template's
+aliased type and a default template argument: the template; a
+concept's satisfaction: the concept), and the frame keeps the rows
+keyed by the template when the substitution succeeds (a failure drops
+them, §18.9.3; WP-3919,
+`tests/conformance/written_refs/inst-meta-substitute.cpp`). A partial
 specialization match has no `specs()` key; with keys on it is recorded
 in the keyed table, under its `PartialMatch` key (§18.14).
 
@@ -4815,7 +4836,10 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   instantiation, was never written as such and has no entry);
   `note_written_spec_using` for an `UnresolvedUsingValue` or
   `UnresolvedUsingTypename` pattern (a resolved using-declarator has no
-  node by design), `at` its name; `note_written_spec_friend` for a
+  node by design), `at` its name; `dependent_tag_name` for a dependent
+  elaborated-type-specifier, whether it names a class of its kind or
+  not (its `PatternNode::Type`; the parser notes the friend form's node,
+  `note_written_type_node`); `note_written_spec_friend` for a
   dependent friend specialization named by an identifier (an
   operator-function-id such as `operator+ <>` has no entry to miss), `at`
   its name. A failure inside a SFINAE context, which records nothing
@@ -4826,6 +4850,20 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   (WP-3933): a member of the current instantiation written `this->m` or
   `R::m` is resolved at definition (its entry is not dependent and has
   no node), so a missing node alone does not mean a dropped row there.
+  A dependent type's row lands on the occurrence of its name that the
+  substitution stands for (spec/sema-templates.md §5.8's written
+  scopes: a declaration's type, a return type, an alias template's
+  aliased type after its `using`, a base-specifier, a type requirement
+  after its `typename`, a concept-id's arguments in order, and a type or
+  qualifier written in an expression, from the expression's start to its
+  end), so a type written twice (`typename T::X a = typename T::X{};`)
+  gets a row at each place. The choice is checked, not trusted: an
+  expression's scope with no occurrence of the type in its range gives
+  no pattern node, a miss at the anchor; and an occurrence chosen by
+  distance alone among several of the same dependent type (no scope
+  applied, or none on the scope's side) notes a miss at that occurrence
+  besides its row (`Substituter::written_guessed`), since it may stand
+  for another one (WP-3919; `written_refs/inst-written-twice.cpp`).
   A miss is the fail-closed backstop of §18.9.1's completeness: a
   silent drop would let a client read "no rows" as "never substituted".
   The corpus has none: every `written_refs` test's dump has no

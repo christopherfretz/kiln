@@ -111,8 +111,6 @@ pub(super) enum NodeRec {
         entry: u32,
         decl: u32,
     },
-    /// A dependent operator's token in a body expression
-    /// (`PatternNode::Oper`, spec/ast.md §18.13.6).
     /// A dependent template name written as a template template
     /// argument (`PatternNode::Template`, WP-3919): its carrier type
     /// `nns::template name<>` (WP-1342) and its name's location.
@@ -121,6 +119,8 @@ pub(super) enum NodeRec {
         ty: u32,
         loc: u32,
     },
+    /// A dependent operator's token in a body expression
+    /// (`PatternNode::Oper`, spec/ast.md §18.13.6).
     Oper {
         entry: u32,
         expr: u32,

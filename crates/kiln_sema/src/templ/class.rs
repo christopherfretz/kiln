@@ -24,6 +24,7 @@ use crate::scope::{Scope, ScopeKind};
 use crate::templ::args::{ConvertedArgs, LevelMode, MultiLevelArgs};
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::{LocalLate, LocalMethod, SubstFail, SubstResult, Substituter};
+use crate::templ::written;
 
 /// The parse state set aside while an instantiation runs in the context
 /// of its template (§4.5): an instantiation can be triggered from deep
@@ -582,7 +583,10 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.written_locs = false;
             sub.map_contexts(&pairs);
-            sub.ty(u, at)
+            // The aliased type is written after the `using`: each of its
+            // dependent names is its own occurrence there (spec/ast.md
+            // §18.9.4), though diagnostics point at the `using`.
+            sub.with_written_scope(written::WrittenScope::after(at), |sub| sub.ty(u, at))
         });
         self.pop_inst_frame();
         let Ok(u) = r else {
@@ -2665,7 +2669,8 @@ impl Substituter<'_, '_, '_> {
                 let exprs: Vec<kiln_ast::ExprId> =
                     per_elem.iter().map(|&a| self.sema.ast.annots.get(a).expr).collect();
                 let elems = self.expand_pattern(|s| {
-                    let ty = s.element_ty(b.ty, b.loc)?;
+                    let scope = written::WrittenScope::after(b.loc);
+                    let ty = s.with_written_scope(scope, |s| s.element_ty(b.ty, b.loc))?;
                     let es = exprs.iter().map(|&e| s.expr(e)).collect::<SubstResult<Vec<_>>>()?;
                     Ok((ty, es))
                 });
@@ -2724,7 +2729,9 @@ impl Substituter<'_, '_, '_> {
                 }
                 continue;
             }
-            if let Ok(ty) = self.ty(b.ty, b.loc) {
+            // The base's type is written after its start (§5.8).
+            let scope = written::WrittenScope::after(b.loc);
+            if let Ok(ty) = self.with_written_scope(scope, |s| s.ty(b.ty, b.loc)) {
                 if let Some(pat) = &pat_bases
                     && let Some(&item) = pat.items.get(bi)
                 {

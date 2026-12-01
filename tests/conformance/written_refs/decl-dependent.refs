@@ -10,6 +10,7 @@
 16:16-16:20  using-decl  'size' -> Plain::size@10:7 q=16:9 in=Uses::size@16:16
 17:16-17:17  nns  'T' -> T@13:17 in=Uses@13:27
 17:19-17:26  elaborated  'Builder' -> (dependent) q=17:16 in=Uses@13:27
+17:19-17:26  elaborated  'Builder' -> Base::Builder@27:10 spec=Uses<Base>@13:27
 18:17-18:22  elaborated  'Plain' -> Plain@9:8 in=Uses@13:27
 21:3-21:4  type  'T' -> T@20:17 in=Shape::width@21:5
 23:26-23:27  type  'T' -> T@23:17 in=make@23:29

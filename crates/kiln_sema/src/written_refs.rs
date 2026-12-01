@@ -638,6 +638,19 @@ impl Sema<'_, '_> {
         self.push_written_ref(range, entity, None, role, q, flags)
     }
 
+    /// The dependent entry `id` names the dependent type `t` written at
+    /// `loc` (`friend class T::X;`): `t`'s pattern node, for the rows of
+    /// the specializations that substitute it (spec/ast.md §18.9.4).
+    pub fn note_written_type_node(&mut self, id: WrittenRefId, t: QualType, loc: kiln_source::Loc) {
+        if self.records_written_refs()
+            && self.inst.stack.is_empty()
+            && !self.ast.types.is_error(t)
+            && self.ast.types.is_dependent(t)
+        {
+            self.ast.written_refs.note_pattern_node(PatternNode::Type(t.without_quals(), loc), id);
+        }
+    }
+
     /// The template-id declarator-id entry `id` (an explicit
     /// specialization's, an explicit instantiation's or a friend
     /// function template specialization's) names `t`, the template its

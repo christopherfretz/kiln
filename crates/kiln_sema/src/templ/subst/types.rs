@@ -833,7 +833,7 @@ impl Substituter<'_, '_, '_> {
                         | kiln_ast::types::TagKeyword::Union
                         | kiln_ast::types::TagKeyword::Enum
                 ) {
-                    return self.dependent_tag_name(keyword, n, name, ctx, loc);
+                    return self.dependent_tag_name(q, keyword, (n, name), ctx, loc);
                 }
                 let found = self.sema.lookup_qualified(ctx, name, LookupKind::Ordinary);
                 // [class.member.lookup]/6, [temp.local]/4: the
@@ -1483,15 +1483,16 @@ impl Substituter<'_, '_, '_> {
     /// keyword): a tag of `ctx` whose kind agrees with the class-key.
     fn dependent_tag_name(
         &mut self,
+        q: QualType,
         keyword: kiln_ast::types::TagKeyword,
-        nns: kiln_ast::NnsId,
-        name: kiln_source::symbol::Symbol,
+        (nns, name): (kiln_ast::NnsId, kiln_source::symbol::Symbol),
         ctx: DeclId,
         loc: Loc,
     ) -> SubstResult<QualType> {
         use kiln_ast::types::TagKeyword as K;
         let found = self.sema.lookup_qualified(ctx, name, LookupKind::Tag);
         let Some(&d) = found.decls.first() else {
+            self.note_spec_type(q, loc, None, None, Some(nns), None);
             let kind = match keyword {
                 K::Union => 2u8,
                 K::Class => 3,
@@ -1508,6 +1509,7 @@ impl Substituter<'_, '_, '_> {
             return Err(SubstFail);
         };
         if !self.sema.tag_matches(d, keyword) {
+            self.note_spec_type(q, loc, None, None, Some(nns), None);
             // At the class-key, as clang (the name is `loc`).
             let kw = self.sema.tag_keyword_loc(loc);
             self.sema.diag_wrong_tag(crate::decl::sym_str(self.sema, name), kw, d);
@@ -1515,6 +1517,10 @@ impl Substituter<'_, '_, '_> {
         }
         self.sema.mark_type_referenced(d);
         self.sema.check_found_access(&found, loc);
+        // What the elaborated name resolved to in this specialization
+        // (spec/ast.md §18.9.4).
+        let first = found.found.first().copied();
+        self.note_spec_type(q, loc, Some(d), first, Some(nns), found.naming);
         let t = self.decl_type(d);
         Ok(self.sema.ast.types.elaborated(keyword, Some(nns), t))
     }

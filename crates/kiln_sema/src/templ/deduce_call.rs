@@ -201,7 +201,12 @@ impl Sema<'_, '_> {
         held: &mut Vec<Diag>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Option<(R, Result<(), Option<Diag>>)> {
-        self.in_sfinae_frame(kind, ft, args, loc, held, false, f)
+        // `std::meta::substitute` forms a template-id whose alias,
+        // default template arguments and constraints record rows keyed by
+        // the template itself: a substitution that succeeds keeps them
+        // (spec/ast.md §18.9.2).
+        let keep_own = kind == FrameKind::MetaSubstitution;
+        self.in_sfinae_frame(kind, ft, args, loc, held, keep_own, f)
     }
 
     /// [`Self::in_sfinae_held`]; `keep_own`: the written-reference rows
