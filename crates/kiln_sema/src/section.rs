@@ -164,7 +164,7 @@ impl Sema<'_, '_> {
         let global = !ctx.is_some_and(|c| self.ast.decls.get(c).kind().is_function())
             || matches!(var.spec.storage(), VarStorage::Static | VarStorage::Extern)
             || var.spec.tls() != kiln_ast::decl::TlsKind::None;
-        if !global || !self.is_var_definition(v) {
+        if !global || !self.ast.is_var_definition(v) {
             return;
         }
         let kinds = [
@@ -245,7 +245,7 @@ impl Sema<'_, '_> {
         let global = !ctx.is_some_and(|c| self.ast.decls.get(c).kind().is_function())
             || matches!(var.spec.storage(), VarStorage::Static | VarStorage::Extern)
             || var.spec.tls() != kiln_ast::decl::TlsKind::None;
-        if !global || !self.is_var_definition(v) {
+        if !global || !self.ast.is_var_definition(v) {
             return;
         }
         let flags = if self.constant_storage(ty) {

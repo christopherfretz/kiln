@@ -174,7 +174,7 @@ impl Sema<'_, '_> {
         reported: &mut bool,
     ) {
         let def = if self.kind_of(d) == DeclKind::Var {
-            self.ast.redecls_of(prev).find(|&r| r != d && self.is_var_definition(r))
+            self.ast.redecls_of(prev).find(|&r| r != d && self.ast.is_var_definition(r))
         } else {
             self.ast.definition(prev).filter(|&f| f != d)
         };

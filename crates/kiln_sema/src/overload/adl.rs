@@ -4,35 +4,16 @@
 use kiln_ast::decl::DeclKind;
 use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
-use kiln_ast::types::{ArgView, TypeView};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
 use crate::Sema;
 use crate::lookup::LookupKind;
 
-/// The associated namespaces and classes of a call's arguments
-/// ([basic.lookup.argdep]/3), each a primary context / first declaration,
-/// in discovery order.
-#[derive(Default, Debug)]
-pub(crate) struct AssocSet {
-    /// Associated namespaces (primary contexts).
-    pub namespaces: Vec<DeclId>,
-    /// Associated classes (first declarations).
-    pub classes: Vec<DeclId>,
-    /// Associated enumerations (first declarations; [basic.lookup.argdep]/3.3).
-    pub enums: Vec<DeclId>,
-    /// Classes whose direct enclosing class and (for specializations) own
-    /// template arguments have been expanded ([basic.lookup.argdep]/3.2,
-    /// WP-3730). Kept separate from `classes`, which also holds classes added
-    /// only as enclosing classes or bases.
-    expanded: Vec<DeclId>,
-    /// Classes whose direct and indirect bases have been walked (WP-3730).
-    /// Kept separate from `classes` so a class first reached only as an
-    /// enclosing class still has its bases walked if later reached as an
-    /// argument or as a base of another associated class.
-    bases_expanded: Vec<DeclId>,
-}
+/// The associated namespaces, classes and enumerations of a call's
+/// arguments ([basic.lookup.argdep]/3): the finished-unit set
+/// (`kiln_ast::assoc`, spec/ast.md §29.2).
+pub(crate) use kiln_ast::assoc::AssocSet;
 
 /// What an argument-dependent lookup saw, for lookup provenance
 /// (spec/ast.md §18.7.4): returned by [`Sema::adl_lookup_explained`] when
@@ -48,228 +29,45 @@ pub(crate) struct AdlFacts {
     pub only: Vec<DeclId>,
 }
 
-/// Bound on the type recursion (template arguments of template
-/// arguments …); deeper parts add nothing.
-const MAX_DEPTH: u32 = 64;
+/// Bound on re-instantiating associated classes
+/// ([`Sema::adl_associated_set`]).
+const MAX_DEPTH: u32 = kiln_ast::assoc::MAX_ASSOC_DEPTH;
 
-pub(crate) fn is_class_kind(k: DeclKind) -> bool {
-    matches!(
-        k,
-        DeclKind::CXXRecord
-            | DeclKind::ClassTemplateSpecialization
-            | DeclKind::ClassTemplatePartialSpecialization
-    )
-}
+pub(crate) use kiln_ast::assoc::is_class_kind;
 
 impl Sema<'_, '_> {
-    /// The innermost namespace (or the translation unit) enclosing `d`,
-    /// as a primary context.
-    pub(crate) fn innermost_namespace(&self, d: DeclId) -> Option<DeclId> {
-        let mut cur = self.ast.decls.get(d).ctx();
-        while let Some(c) = cur {
-            if matches!(self.kind_of(c), DeclKind::Namespace | DeclKind::TranslationUnit) {
-                return Some(self.ast.primary_context(c));
-            }
-            cur = self.ast.decls.get(c).ctx();
-        }
-        None
-    }
-
-    fn assoc_namespace(&self, ns: DeclId, out: &mut AssocSet) {
-        if out.namespaces.contains(&ns) {
-            return;
-        }
-        out.namespaces.push(ns);
-        // [basic.lookup.argdep]/3: an inline namespace adds its enclosing
-        // namespace, and a namespace its inline namespaces.
-        if self.kind_of(ns) == DeclKind::Namespace
-            && self
-                .ast
-                .decls
-                .namespace(self.ast.first(ns))
-                .is_some_and(kiln_ast::decl::NamespaceData::is_inline)
-            && let Some(p) = self.ast.decls.get(ns).ctx()
-            && matches!(self.kind_of(p), DeclKind::Namespace | DeclKind::TranslationUnit)
-        {
-            self.assoc_namespace(self.ast.primary_context(p), out);
-        }
-        let children = self.ast.lookup.inline_children(ns).to_vec();
-        for c in children {
-            self.assoc_namespace(c, out);
-        }
-    }
-
-    fn assoc_entity_ns(&self, d: DeclId, out: &mut AssocSet) {
-        if let Some(ns) = self.innermost_namespace(d) {
-            self.assoc_namespace(ns, out);
-        }
-    }
-
-    /// Adds class `c` (and its innermost enclosing namespace, nothing else)
-    /// as an associated class.
-    fn assoc_class_only(&self, c: DeclId, out: &mut AssocSet) {
-        let f = self.ast.first(c);
-        if out.classes.contains(&f) {
-            return;
-        }
-        out.classes.push(f);
-        self.assoc_entity_ns(c, out);
-    }
-
-    /// [basic.lookup.argdep]/3.2: the class, the class it is a member of,
-    /// its bases; a specialization's template arguments (its own only:
-    /// not a base's or the enclosing class's, as clang
-    /// `addAssociatedClassesAndNamespaces`).
-    ///
-    /// Presence in `out.classes` is tracked separately from `out.expanded`
-    /// (enclosing class and template arguments) and `out.bases_expanded`
-    /// (base-class walk), so a class first added only as an enclosing class
-    /// or a base is still fully expanded when later reached as an associated
-    /// class itself, and has its bases walked when later reached as a base
-    /// (WP-3730).
-    fn assoc_class(&self, c: DeclId, out: &mut AssocSet, depth: u32) {
-        let f = self.ast.first(c);
-        self.assoc_class_only(c, out);
-        if out.expanded.contains(&f) {
-            return;
-        }
-        out.expanded.push(f);
-        if let Some(p) = self.ast.decls.get(c).ctx()
-            && is_class_kind(self.kind_of(p))
-        {
-            self.assoc_class_only(p, out);
-        }
-        if let Some((_, s)) = self.ast.spec_info(c) {
-            let args = s.args;
-            self.assoc_args(args, out, depth + 1);
-        }
-        let mut stack = Vec::new();
-        if !out.bases_expanded.contains(&f) {
-            out.bases_expanded.push(f);
-            stack.push(self.ast.definition(c).unwrap_or(c));
-        }
-        while let Some(x) = stack.pop() {
-            let bases: Vec<QualType> =
-                self.ast.decls.bases(x, &self.ast.lists).map(|b| b.ty).collect();
-            for bt in bases {
-                if let Some(b) = self.ast.types.as_record(bt) {
-                    self.assoc_class_only(b, out);
-                    let bf = self.ast.first(b);
-                    if !out.bases_expanded.contains(&bf) {
-                        out.bases_expanded.push(bf);
-                        stack.push(self.ast.definition(b).unwrap_or(b));
-                    }
-                }
-            }
-        }
-    }
-
-    fn assoc_args(&self, l: kiln_ast::ArgListId, out: &mut AssocSet, depth: u32) {
-        if depth > MAX_DEPTH {
-            return;
-        }
-        let args = self.ast.types.args(l).to_vec();
-        for a in args {
-            match a.view() {
-                ArgView::Type(t) => self.assoc_type(t, out, depth + 1),
-                ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
-                    // /3.2: a template template argument's template: its
-                    // namespace, and its class if a member.
-                    if let Some(d) = self.ast.types.template_decl(n) {
-                        if let Some(p) = self.ast.decls.get(d).ctx()
-                            && is_class_kind(self.kind_of(p))
-                        {
-                            self.assoc_class_only(p, out);
-                        }
-                        self.assoc_entity_ns(d, out);
-                    }
-                }
-                ArgView::Pack(p) => self.assoc_args(p, out, depth + 1),
-                _ => {}
-            }
-        }
-    }
-
-    /// The associated entities of type `t` ([basic.lookup.argdep]/3).
+    /// The associated entities of type `t` ([basic.lookup.argdep]/3):
+    /// the finished-unit rule (`kiln_ast::assoc::add_type_associated`),
+    /// with `std::meta` found by sema's qualified lookup (using-directives
+    /// followed) and cached. Instantiating the associated class template
+    /// specializations is [`Self::adl_associated_set`]'s part.
     pub(crate) fn assoc_type(&self, t: QualType, out: &mut AssocSet, depth: u32) {
-        if depth > MAX_DEPTH {
-            return;
-        }
-        match self.ast.types.canonical_view(t) {
-            TypeView::Pointer(p)
-            | TypeView::LValueRef(p)
-            | TypeView::RValueRef(p)
-            | TypeView::IncompleteArray(p)
-            | TypeView::Atomic(p) => self.assoc_type(p, out, depth + 1),
-            TypeView::ConstantArray(a) => self.assoc_type(a.elem, out, depth + 1),
-            TypeView::Function(f) => {
-                let ps: Vec<QualType> = self.ast.types.params(&f).to_vec();
-                for p in ps {
-                    self.assoc_type(p, out, depth + 1);
-                }
-                self.assoc_type(f.ret(), out, depth + 1);
-            }
-            TypeView::MemberPointer { pointee, class } => {
-                self.assoc_type(QualType::from(class), out, depth + 1);
-                self.assoc_type(pointee, out, depth + 1);
-            }
-            TypeView::Record(d) => self.assoc_class(d, out, depth),
-            TypeView::Enum(d) => {
-                // /3.3: the innermost enclosing namespace; the class of
-                // which it is a member.
-                if let Some(p) = self.ast.decls.get(d).ctx()
-                    && is_class_kind(self.kind_of(p))
-                {
-                    self.assoc_class_only(p, out);
-                }
-                let f = self.ast.first(d);
-                if !out.enums.contains(&f) {
-                    out.enums.push(f);
-                }
-                self.assoc_entity_ns(d, out);
-            }
-            // [basic.lookup.argdep]/3.1 (P2996R13): the associated set
-            // of std::meta::info is the enumeration std::meta::operators,
-            // so std::meta is its associated namespace and an
-            // unqualified `type_of(r)` finds std::meta::type_of.
-            TypeView::Builtin(_) if self.is_meta_info(t) => self.assoc_meta_info(out),
-            _ => {}
-        }
+        let meta = || self.std_meta_assoc();
+        kiln_ast::assoc::add_type_associated(&self.ast, t, out, depth, &meta);
     }
 
-    /// [`Self::assoc_type`] of `std::meta::info`: `std::meta::operators`
-    /// and namespace `std::meta`, once `<meta>` declared them.
-    fn assoc_meta_info(&self, out: &mut AssocSet) {
+    /// `std::meta` and `std::meta::operators` once `<meta>` declared them
+    /// ([basic.lookup.argdep]/3.1, P2996R13).
+    fn std_meta_assoc(&self) -> Option<kiln_ast::assoc::StdMeta> {
         let ns = if let Some(ns) = self.std_meta_ns.get() {
             ns
         } else {
             let std = self.intern("std");
             let found = self.lookup_qualified(self.ast.tu, std, LookupKind::Nested);
-            let Some(std) =
-                found.decls.iter().copied().find(|&d| self.kind_of(d) == DeclKind::Namespace)
-            else {
-                return;
-            };
+            let std =
+                found.decls.iter().copied().find(|&d| self.kind_of(d) == DeclKind::Namespace)?;
             let meta = self.intern("meta");
             let found = self.lookup_qualified(std, meta, LookupKind::Nested);
-            let Some(ns) =
-                found.decls.iter().copied().find(|&d| self.kind_of(d) == DeclKind::Namespace)
-            else {
-                return;
-            };
+            let ns =
+                found.decls.iter().copied().find(|&d| self.kind_of(d) == DeclKind::Namespace)?;
             let ns = self.ast.primary_context(ns);
             self.std_meta_ns.set(Some(ns));
             ns
         };
         let operators = self.intern("operators");
         let found = self.lookup_qualified(ns, operators, LookupKind::Ordinary);
-        if let Some(e) = found.decls.iter().copied().find(|&d| self.kind_of(d) == DeclKind::Enum) {
-            let f = self.ast.first(e);
-            if !out.enums.contains(&f) {
-                out.enums.push(f);
-            }
-        }
-        self.assoc_namespace(ns, out);
+        let operators = found.decls.iter().copied().find(|&d| self.kind_of(d) == DeclKind::Enum);
+        Some(kiln_ast::assoc::StdMeta { ns, operators })
     }
 
     /// The associated entities of argument `e`; an overload-set argument

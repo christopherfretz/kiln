@@ -5,9 +5,8 @@
 //! destructors).
 
 use kiln_abi::mangle;
-use kiln_ast::decl::{DeclKind, DefinitionBits, NamespaceData, TagKind};
+use kiln_ast::decl::{DeclKind, DefinitionBits, TagKind};
 use kiln_ast::expr::{CastKind, ExprFlags, ExprKind, NewExtra, UnaryOp};
-use kiln_ast::names::OverloadedOperator;
 use kiln_ast::types::TypeView;
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_llvm::intrinsics::OverflowOp;
@@ -27,22 +26,8 @@ use crate::ubsan::{Tck, TypeCheck};
 use kiln_ast::sanitize::SanitizerSet as San;
 
 /// What clang knows about a global allocation or deallocation function
-/// (`isReplaceableGlobalAllocationFunction`,
-/// `isReservedGlobalPlacementOperator`).
-#[derive(Clone, Copy, Debug, Default)]
-#[allow(clippy::struct_excessive_bools, reason = "independent facts, as clang's predicates")]
-pub(crate) struct AllocFn {
-    /// `operator new` / `operator new[]`.
-    pub is_new: bool,
-    /// A replaceable global allocation or deallocation function.
-    pub replaceable: bool,
-    /// The reserved placement form `(size_t, void*)` / `(void*, void*)`.
-    pub reserved: bool,
-    /// Replaceable, with a `const std::nothrow_t&` parameter.
-    pub nothrow_t: bool,
-    /// Replaceable, with a `std::align_val_t` parameter at this index.
-    pub align_param: Option<usize>,
-}
+/// (`kiln_ast::alloc_fn`).
+pub(crate) type AllocFn = kiln_ast::alloc_fn::GlobalAllocFn;
 
 /// The irregular partial-array cleanup of an array new-initializer.
 #[derive(Clone, Copy, Debug)]
@@ -59,74 +44,7 @@ impl Cg<'_> {
     /// The allocation-function facts of `d`, if it is a global
     /// `operator new`/`new[]`/`delete`/`delete[]`.
     pub(crate) fn alloc_fn(&self, d: DeclId) -> Option<AllocFn> {
-        let ast = self.ast;
-        let t = &ast.types;
-        let n = ast.decls.get(d);
-        if n.kind() != DeclKind::Function {
-            return None;
-        }
-        let is_new = match n.name().as_operator()? {
-            OverloadedOperator::New | OverloadedOperator::ArrayNew => true,
-            OverloadedOperator::Delete | OverloadedOperator::ArrayDelete => false,
-            _ => return None,
-        };
-        if !n.ctx().is_some_and(|c| self.is_tu_level(c)) {
-            return None;
-        }
-        let p = *t.proto(n.ty()?)?;
-        let params = t.params(&p);
-        let variadic = p.variadic();
-        let mut a = AllocFn { is_new, ..AllocFn::default() };
-        a.reserved = params.len() == 2
-            && !variadic
-            && t.canonical(params[1]).quals_bits() == 0
-            && matches!(t.canonical_view(params[1]),
-                TypeView::Pointer(pq) if t.canonical(pq) == QualType::unqual(kiln_ast::TypeId::VOID));
-        if variadic || params.is_empty() || params.len() > 4 {
-            return Some(a);
-        }
-        if params.len() == 1 {
-            a.replaceable = true;
-            return Some(a);
-        }
-        let at = |i: usize| params.get(i).copied();
-        let mut i = 1;
-        let mut sized = false;
-        let size_t = t.canonical(QualType::unqual(t.target().size_t));
-        if !is_new && at(i).is_some_and(|q| t.canonical(q) == size_t) {
-            sized = true;
-            i += 1;
-        }
-        if at(i).is_some_and(|q| self.is_std_enum(q, "align_val_t")) {
-            a.align_param = Some(i);
-            i += 1;
-        }
-        if !sized
-            && let Some(q) = at(i)
-            && t.is_reference(q)
-        {
-            let pt = t.canonical(t.pointee(q)?);
-            if pt.quals_bits() != 1 {
-                return Some(a);
-            }
-            if t.as_record(pt).is_some_and(|r| self.in_std(r, "nothrow_t")) {
-                a.nothrow_t = true;
-                i += 1;
-            }
-        }
-        if !sized
-            && let Some(q) = at(i)
-            && let Some(ed) = t.as_enum(q)
-            && self.decl_named(ed, "__hot_cold_t")
-        {
-            i += 1;
-        }
-        a.replaceable = i == params.len();
-        if !a.replaceable {
-            a.nothrow_t = false;
-            a.align_param = None;
-        }
-        Some(a)
+        self.ast.global_alloc_fn(d)
     }
 
     pub(crate) fn decl_named(&self, d: DeclId, name: &str) -> bool {
@@ -137,21 +55,7 @@ impl Cg<'_> {
     /// `d` is named `name` and declared in namespace `std` (clang
     /// `isInStdNamespace`: through inline namespaces).
     pub(crate) fn in_std(&self, d: DeclId, name: &str) -> bool {
-        let decls = &self.ast.decls;
-        if !self.decl_named(d, name) {
-            return false;
-        }
-        let mut ns = decls.get(d).ctx();
-        while let Some(n) = ns
-            && decls.namespace(n).is_some_and(NamespaceData::is_inline)
-        {
-            ns = decls.get(n).ctx();
-        }
-        ns.is_some_and(|n| {
-            decls.get(n).kind() == DeclKind::Namespace
-                && self.decl_named(n, "std")
-                && decls.get(n).ctx().is_some_and(|c| self.is_tu_level(c))
-        })
+        self.ast.in_std_namespace(d, name)
     }
 
     /// `q` is a `std::type_identity` specialization, the first parameter
