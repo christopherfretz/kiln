@@ -100,7 +100,7 @@ impl Sema<'_, '_> {
     /// clang never notes its use (`getBuiltinID` is nonzero).
     fn entity_defined(&self, first: DeclId) -> bool {
         match self.ast.decls.get(first).kind() {
-            DeclKind::Var => self.ast.redecls_of(first).any(|r| self.is_var_definition(r)),
+            DeclKind::Var => self.ast.redecls_of(first).any(|r| self.ast.is_var_definition(r)),
             k if k.is_function() => {
                 self.ast.definition(first).is_some()
                     || self.ast.builtin_alias(first).is_some()

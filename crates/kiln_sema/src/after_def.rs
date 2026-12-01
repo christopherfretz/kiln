@@ -130,7 +130,7 @@ impl Sema<'_, '_> {
                     if c {
                         self.ast.decls.var(p).is_some_and(|v| v.init.is_some())
                     } else {
-                        self.is_var_definition(p)
+                        self.ast.is_var_definition(p)
                     }
                 })
             }

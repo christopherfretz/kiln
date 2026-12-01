@@ -1016,7 +1016,7 @@ impl Sema<'_, '_> {
             let found = self.lookup_in_class_dn(c, ne, LookupKind::Ordinary);
             return !found.decls.iter().any(|&x| self.functions_correspond(f, x));
         }
-        let Some(ns) = self.innermost_namespace(f) else { return true };
+        let Some(ns) = self.ast.innermost_namespace(f) else { return true };
         let ns1 = self.ast.first(ns);
         let raws: Vec<DeclId> = self.ast.lookup_local(ns, ne).iter().collect();
         !raws.iter().any(|&raw| {

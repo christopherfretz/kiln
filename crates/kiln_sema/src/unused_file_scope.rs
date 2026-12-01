@@ -82,10 +82,10 @@ impl Sema<'_, '_> {
             let at = redecls
                 .iter()
                 .copied()
-                .find(|&r| self.is_var_definition(r))
+                .find(|&r| self.ast.is_var_definition(r))
                 .or_else(|| {
                     redecls.iter().copied().find(|&r| {
-                        self.is_member_spec_declaration(r) && !self.is_in_class_static(r)
+                        self.is_member_spec_declaration(r) && !self.ast.is_in_class_static(r)
                     })
                 })
                 .unwrap_or(first);
@@ -243,7 +243,7 @@ impl Sema<'_, '_> {
             return true;
         }
         if kinds.contains(&SpecKind::ExplicitSpecialization) {
-            return redecls.iter().any(|&r| !self.is_in_class_static(r));
+            return redecls.iter().any(|&r| !self.ast.is_in_class_static(r));
         }
         false
     }
