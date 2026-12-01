@@ -1419,6 +1419,14 @@ pub(crate) struct Compiler<'a> {
     /// The operator location of the innermost read-modify-write being
     /// compiled (clang reports union active-member faults there).
     rmw_loc: Option<Loc>,
+    /// The access kind of the innermost read-modify-write (`ak::ASSIGN`,
+    /// `ak::INCREMENT`, or `ak::DECREMENT`).
+    rmw_ak: u32,
+    /// Deferred union member activations and active-member checks for the
+    /// lvalue chain currently being compiled (WP-3947): emitted once the full
+    /// lvalue (including every subscript index) has been evaluated, right
+    /// before the store, load, or read-modify-write.
+    pending_unions: Vec<PendingUnion>,
     /// The evaluated common expressions of the enclosing GNU binary
     /// conditionals, keyed by the expression (an `OpaqueValueExpr` names
     /// its source).
@@ -1525,6 +1533,28 @@ pub(crate) struct ElemTrack {
     pub(crate) off: u64,
 }
 
+/// A deferred union active-member operation recorded while evaluating an
+/// lvalue chain (WP-3947): emitted in outermost-to-innermost order once all
+/// subexpressions of the lvalue (such as array subscript indices) have been
+/// evaluated.
+#[derive(Clone, Copy)]
+struct PendingUnion {
+    /// Register holding the address of the union object.
+    p: u32,
+    /// Field index within `rt`.
+    idx: u32,
+    /// Union type.
+    rt: OTy,
+    /// Member access expression.
+    e: ExprId,
+    /// Diagnostic location for `ActiveCheck`.
+    loc: Loc,
+    /// `true` => `Op::SetActive`, `false` => `Op::ActiveCheck`.
+    activate: bool,
+    /// Access kind (`ak::ASSIGN`, `ak::READ`, `ak::INCREMENT`, `ak::DECREMENT`).
+    akind: u32,
+}
+
 /// The value an `OpaqueValueExpr` stands for.
 #[derive(Clone, Copy)]
 enum Opaque {
@@ -1547,6 +1577,8 @@ impl<'a> Compiler<'a> {
             contract_aliases: Vec::new(),
             pending: Vec::new(),
             rmw_loc: None,
+            rmw_ak: ak::ASSIGN,
+            pending_unions: Vec::new(),
             opaque: FxHashMap::default(),
             cond_places: Vec::new(),
             catch_obj: None,
@@ -1618,10 +1650,34 @@ impl<'a> Compiler<'a> {
 
     /// The place of the operand `x` of read-modify-write `op_e`.
     fn lv_rmw(&mut self, x: ExprId, op_e: ExprId) -> Place {
-        let saved = self.rmw_loc.replace(self.b.ast().exprs.get(op_e).loc());
+        let ast = self.b.ast();
+        let ak = if ast.exprs.get(op_e).kind() == ExprKind::UnaryOperator {
+            match ast.exprs.unary_op(op_e) {
+                UnaryOp::PreInc | UnaryOp::PostInc => ak::INCREMENT,
+                UnaryOp::PreDec | UnaryOp::PostDec => ak::DECREMENT,
+                _ => ak::ASSIGN,
+            }
+        } else {
+            ak::ASSIGN
+        };
+        let saved = self.rmw_loc.replace(ast.exprs.get(op_e).loc());
+        let saved_ak = std::mem::replace(&mut self.rmw_ak, ak);
         let p = self.lv(x, Access::Rmw);
+        self.rmw_ak = saved_ak;
         self.rmw_loc = saved;
         p
+    }
+
+    /// Emits all deferred union member activations and active-member checks
+    /// recorded while evaluating an lvalue chain (WP-3947).
+    fn flush_union_ops(&mut self, ops: Vec<PendingUnion>) {
+        for u in ops {
+            if u.activate {
+                self.emit_at(Op::SetActive, 0, &[u.p, u.idx, u.rt.0], u.e);
+            } else {
+                self.emit_site(Op::ActiveCheck, u.akind, &[u.p, u.idx, u.rt.0], u.e, u.loc);
+            }
+        }
     }
 
     fn emit_site(&mut self, op: Op, aux: u32, args: &[u32], e: ExprId, loc: Loc) -> usize {
@@ -6447,7 +6503,37 @@ impl Compiler<'_> {
         }
     }
 
+    /// Like [`Compiler::lv_mem`], keeping deferred union ops in the enclosing
+    /// lvalue chain so they run after all sibling subexpressions (such as
+    /// subscript indices) have been evaluated (WP-3947).
+    fn lv_mem_sub(&mut self, e: ExprId, acc: Access) -> u32 {
+        match self.lv_sub(e, acc) {
+            Place::Mem(p) => p,
+            Place::Reg(_) | Place::Bits { .. } | Place::Lane { .. } | Place::Cond { .. } => {
+                self.trap(e, "kiln: internal: the address of a register value was taken");
+                self.reg()
+            }
+        }
+    }
+
     fn lv(&mut self, e: ExprId, acc: Access) -> Place {
+        let (place, ops) = self.lv_defer(e, acc);
+        self.flush_union_ops(ops);
+        place
+    }
+
+    /// Evaluates glvalue `e` with access `acc` and returns its place together
+    /// with any deferred union activations/checks (WP-3947). Callers that
+    /// diagnose volatile glvalues before union access (e.g. [`Compiler::assign`])
+    /// flush the returned list after checking volatility.
+    fn lv_defer(&mut self, e: ExprId, acc: Access) -> (Place, Vec<PendingUnion>) {
+        let saved = std::mem::take(&mut self.pending_unions);
+        let place = self.lv_sub(e, acc);
+        let ops = std::mem::replace(&mut self.pending_unions, saved);
+        (place, ops)
+    }
+
+    fn lv_sub(&mut self, e: ExprId, acc: Access) -> Place {
         if self.variably_modified(e) || self.dependent_trap(e) {
             return Place::Mem(self.reg());
         }
@@ -6455,32 +6541,35 @@ impl Compiler<'_> {
         match n.kind() {
             ExprKind::ParenExpr => {
                 let op = self.ast().exprs.operand(e);
-                self.lv(op, acc)
+                // [class.union.general]/6: parentheses are not in S(E), so
+                // `(u.m) = x` and `(u.m)[i] = x` do not activate `m`.
+                let sub = if acc == Access::Write { Access::Rmw } else { acc };
+                self.lv_sub(op, sub)
             }
             ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr
                 if self.ast().exprs.selected_operand(e).is_some() =>
             {
                 let op = self.ast().exprs.selected_operand(e).expect("guarded");
-                self.lv(op, acc)
+                self.lv_sub(op, acc)
             }
             ExprKind::CXXRewrittenBinaryOperator => {
                 let op = self.ast().exprs.rewritten_semantic(e);
-                self.lv(op, acc)
+                self.lv_sub(op, acc)
             }
             ExprKind::PseudoObjectExpr => {
                 let r = self.bind_pseudo(e, acc);
-                let p = self.lv(r, acc);
+                let p = self.lv_sub(r, acc);
                 self.unbind_pseudo(e);
                 p
             }
             ExprKind::SubstNonTypeTemplateParmExpr => {
                 let op = self.ast().exprs.subst_replacement(e);
-                self.lv(op, acc)
+                self.lv_sub(op, acc)
             }
             ExprKind::CXXDefaultArgExpr if default_arg_of(self.ast(), e).is_some() => {
                 let d = default_arg_of(self.ast(), e).unwrap_or(e);
                 let saved = self.enter_default_arg(e);
-                let r = self.lv(d, acc);
+                let r = self.lv_sub(d, acc);
                 self.srcloc = saved;
                 r
             }
@@ -6513,7 +6602,7 @@ impl Compiler<'_> {
                     let unrep = self.unrepresentable_here(e, d).map(|v| (v, e));
                     let saved = self.unrep_var;
                     self.unrep_var = unrep.or(saved);
-                    let p = self.lv(b, acc);
+                    let p = self.lv_sub(b, acc);
                     self.unrep_var = saved;
                     return p;
                 }
@@ -6704,12 +6793,12 @@ impl Compiler<'_> {
                     let inner = self.ast().exprs.operand(pe0);
                     let sub = if acc == Access::Addr { Access::Addr } else { acc };
                     if pe == a {
-                        let p = self.lv_mem(inner, sub);
+                        let p = self.lv_mem_sub(inner, sub);
                         let p = self.tag_array_base(inner, p, acc);
                         (p, self.index_rv(ie, false))
                     } else {
                         let i = self.index_rv(ie, false);
-                        let p = self.lv_mem(inner, sub);
+                        let p = self.lv_mem_sub(inner, sub);
                         (self.tag_array_base(inner, p, acc), i)
                     }
                 } else if pe == a {
@@ -6749,7 +6838,7 @@ impl Compiler<'_> {
                         Place::Mem(r)
                     }
                     UnaryOp::Real | UnaryOp::Imag => self.real_imag_lv(e, acc),
-                    UnaryOp::Extension => self.lv(x, acc),
+                    UnaryOp::Extension => self.lv_sub(x, acc),
                     UnaryOp::PreInc | UnaryOp::PreDec => {
                         let place = self.lv_rmw(x, e);
                         let xty = self.ety(x);
@@ -6766,7 +6855,9 @@ impl Compiler<'_> {
                     BinaryOp::Comma => {
                         let [a, b] = self.ast().exprs.operands(e);
                         self.effect(a);
-                        self.lv(b, acc)
+                        // [class.union.general]/6: comma is not in S(E).
+                        let sub = if acc == Access::Write { Access::Rmw } else { acc };
+                        self.lv_sub(b, sub)
                     }
                     _ if op.is_compound_assignment() => self.compound_assign(e),
                     _ if op.is_ptr_mem() => self.mp_access(e, acc),
@@ -6783,7 +6874,7 @@ impl Compiler<'_> {
                 // designates the object, and one without a source is not a
                 // constant expression (clang `VisitOpaqueValueExpr`).
                 None => match self.ast().exprs.opaque_source(e) {
-                    Some(src) => self.lv(src, acc),
+                    Some(src) => self.lv_sub(src, acc),
                     None => {
                         self.throw_invalid(e);
                         Place::Mem(self.reg())
@@ -6791,41 +6882,47 @@ impl Compiler<'_> {
                 },
             },
             ExprKind::BinaryConditionalOperator => {
-                let [common, cond, t, f] = self.bind_common(e, acc);
+                // [class.union.general]/6: conditional is not in S(E); each
+                // branch flushes its own checks inside its taken path.
+                let sub = if acc == Access::Write { Access::Rmw } else { acc };
+                let [common, cond, t, f] = self.bind_common(e, sub);
                 let c = self.rv(cond);
                 if n.object_kind() == ObjectKind::BitField && acc != Access::Addr {
-                    let place = self.cond_bits_place(c, t, f, acc);
+                    let place = self.cond_bits_place(c, t, f, sub);
                     self.opaque.remove(&common);
                     return place;
                 }
                 let r = self.reg();
                 let j = self.jmp_if(c, false);
-                let pt = self.lv_mem(t, acc);
+                let pt = self.lv_mem(t, sub);
                 self.emit(Op::Mov, 0, &[r, pt]);
                 let end = self.jmp();
                 self.patch_here(j);
-                let pf = self.lv_mem(f, acc);
+                let pf = self.lv_mem(f, sub);
                 self.emit(Op::Mov, 0, &[r, pf]);
                 self.patch_here(end);
                 self.opaque.remove(&common);
                 Place::Mem(r)
             }
             ExprKind::ConditionalOperator => {
+                // [class.union.general]/6: conditional is not in S(E); each
+                // branch flushes its own checks inside its taken path.
+                let sub = if acc == Access::Write { Access::Rmw } else { acc };
                 let fold = self.bcp_fold_enter(ExprId::new(n.a()));
                 let c = self.rv(ExprId::new(n.a()));
                 let [t, f] = self.ast().exprs.cond_arms(e);
                 if n.object_kind() == ObjectKind::BitField && acc != Access::Addr {
-                    let place = self.cond_bits_place(c, t, f, acc);
+                    let place = self.cond_bits_place(c, t, f, sub);
                     self.bcp_fold_exit(fold);
                     return place;
                 }
                 let r = self.reg();
                 let j = self.jmp_if(c, false);
-                let pt = self.lv_mem(t, acc);
+                let pt = self.lv_mem(t, sub);
                 self.emit(Op::Mov, 0, &[r, pt]);
                 let end = self.jmp();
                 self.patch_here(j);
-                let pf = self.lv_mem(f, acc);
+                let pf = self.lv_mem(f, sub);
                 self.emit(Op::Mov, 0, &[r, pf]);
                 self.patch_here(end);
                 self.bcp_fold_exit(fold);
@@ -6833,7 +6930,7 @@ impl Compiler<'_> {
             }
             ExprKind::ConstantExpr => {
                 let op = self.ast().exprs.operand(e);
-                self.lv(op, acc)
+                self.lv_sub(op, acc)
             }
             k if k.is_cast()
                 && matches!(
@@ -6845,7 +6942,7 @@ impl Compiler<'_> {
                 ) =>
             {
                 let op = self.ast().exprs.operand(e);
-                self.lv(op, acc)
+                self.lv_sub(op, acc)
             }
             // [expr.reinterpret.cast]/11: the glvalue `reinterpret_cast`
             // designates the operand's object; not a constant expression
@@ -6868,7 +6965,7 @@ impl Compiler<'_> {
                     Access::Addr => Access::Addr,
                     Access::Read | Access::Rmw => Access::Addr,
                 };
-                Place::Mem(self.lv_mem(op, sub))
+                Place::Mem(self.lv_mem_sub(op, sub))
             }
             k if k.is_cast()
                 && n.value_category().is_glvalue()
@@ -6886,7 +6983,7 @@ impl Compiler<'_> {
                     Access::Addr => Access::Addr,
                     Access::Read | Access::Rmw => Access::Read,
                 };
-                let p = self.lv_mem(op, sub);
+                let p = self.lv_mem_sub(op, sub);
                 let r = self.reg();
                 self.class_cast(e, p, r, false, down);
                 if acc == Access::Addr && !down {
@@ -7068,7 +7165,7 @@ impl Compiler<'_> {
                 Access::Addr => Access::Addr,
                 Access::Read | Access::Rmw => Access::Read,
             };
-            self.lv_mem(base, sub)
+            self.lv_mem_sub(base, sub)
         };
         // `p->m` checks its operand for null even at offset 0 (clang:
         // "cannot access field of null pointer"); `.` on an lvalue cannot
@@ -7093,21 +7190,47 @@ impl Compiler<'_> {
                 // only if `m` is of non-class type or of a class type
                 // with a non-deleted trivial default constructor (or an
                 // array of such); otherwise `m` must already be active
-                // (WP-1575; checked as a write to it).
+                // (WP-1575; checked as a write to it). Deferred until the
+                // full lvalue (including subscript indices) is evaluated
+                // (WP-3947).
                 Access::Write if !self.implicit_union_member(fi.ty) => {
                     let loc = self.rmw_loc.unwrap_or_else(|| self.node(e).loc());
-                    self.emit_site(Op::ActiveCheck, ak::ASSIGN, &[p, idx as u32, rt.0], e, loc);
+                    self.pending_unions.push(PendingUnion {
+                        p,
+                        idx: idx as u32,
+                        rt,
+                        e,
+                        loc,
+                        activate: false,
+                        akind: ak::ASSIGN,
+                    });
                 }
                 Access::Write => {
-                    self.emit_at(Op::SetActive, 0, &[p, idx as u32, rt.0], e);
+                    self.pending_unions.push(PendingUnion {
+                        p,
+                        idx: idx as u32,
+                        rt,
+                        e,
+                        loc: self.node(e).loc(),
+                        activate: true,
+                        akind: ak::ASSIGN,
+                    });
                 }
                 Access::Read | Access::Rmw => {
                     let (akind, loc) = match (acc, self.rmw_loc) {
-                        (Access::Rmw, Some(l)) => (ak::ASSIGN, l),
-                        (Access::Rmw, None) => (ak::ASSIGN, self.node(e).loc()),
+                        (Access::Rmw, Some(l)) => (self.rmw_ak, l),
+                        (Access::Rmw, None) => (self.rmw_ak, self.node(e).loc()),
                         _ => (ak::READ, self.begin(e)),
                     };
-                    self.emit_site(Op::ActiveCheck, akind, &[p, idx as u32, rt.0], e, loc);
+                    self.pending_unions.push(PendingUnion {
+                        p,
+                        idx: idx as u32,
+                        rt,
+                        e,
+                        loc,
+                        activate: false,
+                        akind,
+                    });
                 }
                 Access::Addr => {}
             }
@@ -7119,7 +7242,10 @@ impl Compiler<'_> {
             q = self.tag_union_chain(e, q);
         }
         if is_reference_decl(self.ast(), fd) {
-            // A reference member holds its referent's address.
+            // A reference member holds its referent's address: flush any
+            // deferred union checks on its enclosing object before loading it.
+            let ops = std::mem::take(&mut self.pending_unions);
+            self.flush_union_ops(ops);
             let a = self.reg();
             self.emit_at(Op::Load, ak::READ, &[a, q, fi.ty.0], e);
             return Place::Mem(a);
@@ -7166,9 +7292,12 @@ impl Compiler<'_> {
         // [expr.assign]/1: the right operand is sequenced first.
         let r = self.rv_copy(b);
         let saved = self.rmw_loc.replace(self.node(e).loc());
-        let place = self.lv(a, Access::Write);
+        let saved_ak = std::mem::replace(&mut self.rmw_ak, ak::ASSIGN);
+        let (place, ops) = self.lv_defer(a, Access::Write);
+        self.rmw_ak = saved_ak;
         self.rmw_loc = saved;
         self.volatile_glvalue(a, ak::ASSIGN, e);
+        self.flush_union_ops(ops);
         self.store(place, r, ty, ak::ASSIGN, e);
         place
     }

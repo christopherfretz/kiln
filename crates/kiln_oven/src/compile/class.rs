@@ -1656,10 +1656,34 @@ impl Compiler<'_> {
             && spec.is_some_and(kiln_ast::decl::FnSpec::is_trivial)
             && self.ast().decls.get(md).name().as_operator()
                 == Some(kiln_ast::names::OverloadedOperator::Equal);
+        // [expr.ass]/1 (C++17+): for `a = b` using a trivial copy/move
+        // assignment operator, evaluate `b` before `a` so a side effect in
+        // `b` runs before `a` activates its union member (WP-3947).
+        let cls = self.method_class(md);
+        let trivial_copy_rhs = if trivial_assign
+            && !arrow
+            && spec.is_some_and(|s| {
+                s.is_trivial()
+                    && (self.b.cxx_year() >= 2014
+                        || s.constexpr_kind() != kiln_ast::decl::ConstexprKind::None)
+            })
+            && let (Some(cls), [src]) = (cls, args)
+            && matches!(self.kind(cls), TyKind::Record { .. })
+        {
+            let read = !self.o.types.holds_no_data(cls);
+            Some(self.lv_mem(*src, if read { Access::Read } else { Access::Addr }))
+        } else {
+            None
+        };
         let this = if arrow {
             self.member_object(obj, |c| c.rv(obj))
         } else if self.node(obj).value_category().is_glvalue() {
-            self.lv_mem(obj, if trivial_assign { Access::Write } else { Access::Addr })
+            let saved = trivial_assign.then(|| self.rmw_loc.replace(self.node(e).loc()));
+            let p = self.lv_mem(obj, if trivial_assign { Access::Write } else { Access::Addr });
+            if let Some(prev) = saved {
+                self.rmw_loc = prev;
+            }
+            p
         } else {
             let oty = self.ety(obj);
             self.materialize(obj, oty)
@@ -1682,7 +1706,6 @@ impl Compiler<'_> {
             self.next = m;
         }
         let callee_e = callee;
-        let cls = self.method_class(md);
         let callee = match cls {
             Some(cls) if dispatch => Callee::Virtual(md, cls),
             _ => Callee::Direct(md),
@@ -1722,8 +1745,13 @@ impl Compiler<'_> {
             && let (Some(cls), [src]) = (cls, args)
             && let TyKind::Record { union, .. } = self.kind(cls)
         {
-            let read = !self.o.types.holds_no_data(cls);
-            let s = self.lv_mem(*src, if read { Access::Read } else { Access::Addr });
+            let s = match trivial_copy_rhs {
+                Some(s) => s,
+                None => {
+                    let read = !self.o.types.holds_no_data(cls);
+                    self.lv_mem(*src, if read { Access::Read } else { Access::Addr })
+                }
+            };
             self.emit_site(Op::Copy, 4 | if union { 0 } else { 2 }, &[this, s, cls.0], e, loc);
             return this;
         }

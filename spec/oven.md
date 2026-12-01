@@ -1044,7 +1044,11 @@ pays nothing for it.
   is a writable static allocation (`Origin::Var`) holding `value`, or
   indeterminate without one; its `mutable` members are outside their
   lifetime, so reading or writing them faults. Any other variable's
-  object is external: every access faults. `const_context` is clang's
+  object is external (`Origin::External`, unbacked): every data access
+  and dynamic-type read (`VCall`, `typeid`) faults, while `Op::SetVptr`
+  on entry to its destructor is a no-op (`RunState::destroying_var`,
+  WP-3940) so a defaulted or empty `constexpr` virtual destructor has
+  constant destruction under C++20+. `const_context` is clang's
   "is constant-initialized static" flag (lax evaluation, `RunState`).
   Silent, not recorded; an outermost evaluation (false when nested); the
   temporary object is freed (`Memory::free_static`, "Abstract memory")
@@ -3503,6 +3507,14 @@ exists; otherwise the assignment is "assignment to object outside its
 lifetime" ([basic.life]/7)
 (`tests/conformance/class.union/constexpr-destroy-member-then-union.cpp`,
 `tests/conformance/basic.life/constexpr-lifetime-union-ended.cpp`).
+Union member activations (`Op::SetActive`) and active-member checks
+(`Op::ActiveCheck`) collected along an lvalue chain are deferred until the
+full lvalue—including array subscript indices—has been evaluated
+(`Compiler::pending_unions`, `lv_defer`, `flush_union_ops`, WP-3947), so
+`u.b[(u.a[0] = 7, 1)] = 5` and `u.b[u.a[0]] = 5` evaluate their indices
+before activating `b` at store time, and parenthesized, comma, and
+conditional LHS forms outside `[class.union.general]/6` `S(E)` check
+rather than activate.
 No new memory state: the entry already existed and is removed with the
 destruction. Clang 19 accepts destroying a union with a user-provided
 destructor twice and reading a member after it; kiln rejects both.

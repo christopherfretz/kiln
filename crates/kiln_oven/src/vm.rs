@@ -136,6 +136,9 @@ pub(crate) struct RunState {
     /// instruction executes again on its return and ends the object's
     /// lifetime without looking for its registration (0: none).
     pub end_param: u64,
+    /// Inside [`crate::Oven::destroy_var`] (`Oven::has_constant_destruction`):
+    /// `Op::SetVptr` is a no-op on an unbacked external object (WP-3940).
+    pub destroying_var: bool,
     /// The evaluation is manifestly constant-evaluated ([expr.const]/20):
     /// `__builtin_is_constant_evaluated()` yields true. A trial fold
     /// ([`crate::Oven::try_fold`]) yields false.
