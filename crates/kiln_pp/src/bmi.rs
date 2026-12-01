@@ -28,7 +28,9 @@ pub const MAGIC: [u8; 8] = *b"KILNBMI\0";
 /// The first 4 bytes of a clang module file (an AST file).
 pub const CLANG_MAGIC: [u8; 4] = *b"CPCH";
 /// The layout version this reader accepts and this writer produces.
-pub const FORMAT_VERSION: u32 = 1;
+/// Version 2 (WP-3875): each [`CapsuleFile`] carries the exporter's absolute
+/// `disk_path` alongside its spelled `path` and text.
+pub const FORMAT_VERSION: u32 = 2;
 /// The kind byte of a source capsule.
 pub const KIND_CAPSULE: u8 = 1;
 /// The kind byte of a capsule followed by sections (spec/modules.md
@@ -105,6 +107,9 @@ impl UnitKind {
 pub struct CapsuleFile {
     /// The path it was first loaded by, as the compile spelled it.
     pub path: String,
+    /// Its absolute on-disk path when the module file was built (empty for
+    /// virtual / in-memory buffers).
+    pub disk_path: String,
     /// Its text (after UTF-8 decoding, as the source manager held it).
     pub text: String,
 }
@@ -113,6 +118,7 @@ impl fmt::Debug for CapsuleFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CapsuleFile")
             .field("path", &self.path)
+            .field("disk_path", &self.disk_path)
             .field("len", &self.text.len())
             .finish()
     }
@@ -645,7 +651,8 @@ pub fn sniff(path: &Path) -> Sniffed {
 /// capsule always gives the same bytes.
 #[must_use]
 pub fn write(c: &Capsule) -> Vec<u8> {
-    let size: usize = c.files.iter().map(|f| f.path.len() + f.text.len() + 8).sum();
+    let size: usize =
+        c.files.iter().map(|f| f.path.len() + f.disk_path.len() + f.text.len() + 12).sum();
     let mut w = W(Vec::with_capacity(size + c.predefines.len() + 4096));
     w.0.extend_from_slice(&MAGIC);
     w.u32(FORMAT_VERSION);
@@ -660,6 +667,7 @@ pub fn write(c: &Capsule) -> Vec<u8> {
     w.len(c.files.len());
     for f in &c.files {
         w.str(&f.path);
+        w.str(&f.disk_path);
         w.str(&f.text);
     }
     w.len(c.includes.len());
@@ -1092,10 +1100,10 @@ fn body(r: &mut R<'_>) -> Res<Capsule> {
     let predefines = r.str()?;
     let fingerprint = r.pairs()?;
     let imports = r.pairs()?;
-    let nfiles = r.count(8)?;
+    let nfiles = r.count(12)?;
     let mut files = Vec::with_capacity(nfiles);
     for _ in 0..nfiles {
-        files.push(CapsuleFile { path: r.str()?, text: r.str()? });
+        files.push(CapsuleFile { path: r.str()?, disk_path: r.str()?, text: r.str()? });
     }
     if files.is_empty() {
         return corrupt("no main file");
@@ -1213,8 +1221,16 @@ mod tests {
             fingerprint: vec![("std".into(), "-std=c++20".into())],
             imports: vec![("n".into(), "n.pcm".into())],
             files: vec![
-                CapsuleFile { path: "m.cppm".into(), text: "export module m:p;\n".into() },
-                CapsuleFile { path: "h.h".into(), text: "int x;\n".into() },
+                CapsuleFile {
+                    path: "m.cppm".into(),
+                    disk_path: "/proj/m.cppm".into(),
+                    text: "export module m:p;\n".into(),
+                },
+                CapsuleFile {
+                    path: "h.h".into(),
+                    disk_path: "/proj/h.h".into(),
+                    text: "int x;\n".into(),
+                },
             ],
             includes: vec![
                 IncludeEntry {

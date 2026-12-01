@@ -374,8 +374,8 @@ impl Recorder {
 struct Replay {
     /// The module file's path.
     path: String,
-    /// Each file's path and, until it is loaded, its text.
-    files: Vec<(String, Option<String>)>,
+    /// Each file's spelled path, exporter absolute disk path, and (until loaded) text.
+    files: Vec<(String, String, Option<String>)>,
     ids: Vec<Option<FileId>>,
     index: HashMap<FileId, u32>,
     includes: HashMap<IncludeKey, Option<IncludeHit>>,
@@ -396,7 +396,7 @@ impl Replay {
         let ids = vec![None; c.files.len()];
         Replay {
             path,
-            files: c.files.into_iter().map(|f| (f.path, Some(f.text))).collect(),
+            files: c.files.into_iter().map(|f| (f.path, f.disk_path, Some(f.text))).collect(),
             ids,
             index: HashMap::new(),
             includes: c.includes.into_iter().map(|e| (e.key, e.hit)).collect(),
@@ -1218,18 +1218,20 @@ impl Preprocessor<'_, '_> {
             self.log_image(key, Some("it imports other units".to_owned()));
             return Some(c);
         }
-        let (main_path, main_text) = (c.files[0].path.clone(), c.files[0].text.clone());
-        let main_disk = bmi::image_header(&bytes).and_then(|h| {
-            h.files
-                .first()
-                .filter(|f| f.text.is_none() && !f.path.is_empty())
-                .map(|f| f.path.to_owned())
-        });
-        let Some(main_file) = self.load_recorded_at(
-            &main_path,
-            main_disk.as_deref().unwrap_or(&main_path),
-            main_text,
-        ) else {
+        let (main_path, main_capsule_disk, main_text) =
+            (c.files[0].path.clone(), c.files[0].disk_path.clone(), c.files[0].text.clone());
+        let main_disk = bmi::image_header(&bytes)
+            .and_then(|h| {
+                h.files
+                    .first()
+                    .filter(|f| f.text.is_none() && !f.path.is_empty())
+                    .map(|f| f.path.to_owned())
+            })
+            .or_else(|| (!main_capsule_disk.is_empty()).then_some(main_capsule_disk));
+        let Some(main_file) = (match main_disk.as_deref() {
+            Some(disk) => self.load_recorded_at(&main_path, disk, main_text),
+            None => self.sm.add_recorded_copy(&main_path, main_text).ok(),
+        }) else {
             self.emit(Diag::new(DiagId::pp_module_file_not_found, span).arg(path));
             return None;
         };
@@ -1526,6 +1528,11 @@ impl Preprocessor<'_, '_> {
             .iter()
             .map(|&f| CapsuleFile {
                 path: self.sm.file_name(f).to_owned(),
+                disk_path: self
+                    .sm
+                    .disk_path(f)
+                    .and_then(|p| p.to_str().map(str::to_owned))
+                    .unwrap_or_default(),
                 text: self.sm.text(f).to_owned(),
             })
             .collect();
@@ -1680,24 +1687,26 @@ impl Preprocessor<'_, '_> {
         if let Some(id) = *r.ids.get(k)? {
             return Some(id);
         }
-        let (path, text) = r.files.get_mut(k)?;
+        let (path, disk_path, text) = r.files.get_mut(k)?;
         let text = text.take()?;
         let path = path.clone();
-        let id = self.load_recorded(&path, text)?;
+        let disk_path = disk_path.clone();
+        let id = if disk_path.is_empty() {
+            self.sm.add_recorded_copy(&path, text).ok()?
+        } else {
+            self.load_recorded_at(&path, &disk_path, text)?
+        };
         let r = self.modules.as_mut()?.replays.get_mut(i)?;
         r.ids[k] = Some(id);
         r.index.insert(id, idx);
         Some(id)
     }
 
-    /// Loads a capsule file `path` recorded with `text`: the file itself
-    /// when it still holds the recorded text (its `FileId` is then shared
-    /// with any textual inclusion of it, §6); otherwise the recorded text
-    /// under the file's name (§11.3).
-    fn load_recorded(&mut self, path: &str, text: String) -> Option<FileId> {
-        self.load_recorded_at(path, path, text)
-    }
-
+    /// Loads a capsule file named `name`, anchored to its exporter absolute
+    /// `disk_path`, recorded with `text`: the file itself when it still holds
+    /// the recorded text (its `FileId` is then shared with any textual
+    /// inclusion of it, §6); otherwise a recorded fallback copy under `name`
+    /// (§11.3).
     fn load_recorded_at(&mut self, name: &str, disk_path: &str, text: String) -> Option<FileId> {
         match self.sm.load_regular_file_expecting_as(name, Path::new(disk_path), text) {
             Ok((id, None)) => Some(id),

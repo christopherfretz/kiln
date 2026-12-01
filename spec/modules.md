@@ -1223,9 +1223,11 @@ preprocessing, so that replaying it is the original compile:
   plus the git sha when the build recorded one);
 - the named-module imports of the unit, each with the path it was found
   at (a source or a module file);
-- the file table: the path and text of the unit's main file and of every
-  file its preprocessing read (headers, header units nested in it), in
-  first-read order, the main file first;
+- the file table: the spelled path, exporter absolute disk path (empty
+  for virtual/in-memory buffers; added in format version 2, WP-3875), and
+  text of the unit's main file and of every file its preprocessing read
+  (headers, header units nested in it), in first-read order, the main file
+  first;
 - the include log: every `#include`, `#include_next`, `#import`,
   `__has_include(_next)` and header-unit lookup, keyed by (includer's file
   index or `<built-in>`, name, `<>`/`""`, kind, `lookup_from`), with its
@@ -1272,7 +1274,7 @@ All integers are little-endian. A file is:
 
 ```
 magic      8 bytes   "KILNBMI\0"
-format     u32       1
+format     u32       2 (since WP-3875: each file entry carries path, disk_path, text)
 kind       u8        1 = source capsule, 2 = capsule plus sections (§11.11)
 header     version string, sha string, module key, unit kind (u8)
 body       predefines, fingerprint, imports, files, include log, embed log
@@ -1355,7 +1357,7 @@ for a driver input):
 | no module file or source found | `fatal error: module 'M' not found` (§2, unchanged) |
 | `-fmodule-file=` names a missing file | `fatal error: module file 'x.pcm' not found` |
 | the file holds another module | `fatal error: module file 'x.pcm' holds module 'N', not 'M'` |
-| built by another kiln version, or another format version | `fatal error: module file 'x.pcm' was built by kiln V1; this is kiln V2` / `... has format version F, expected 1` |
+| built by another kiln version, or another format version | `fatal error: module file 'x.pcm' was built by kiln V1; this is kiln V2` / `... has format version F, expected 2` |
 | bad checksum, truncated, malformed | `fatal error: module file 'x.pcm' is corrupt: <reason>` |
 | clang's PCM (`CPCH` magic) | `fatal error: module file 'x.pcm' was built by clang; kiln reads only its own module files` |
 | a `.pcm` input that is not a kiln module file | `fatal error: 'x.pcm' is not a kiln module file` |

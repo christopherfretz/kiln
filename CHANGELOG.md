@@ -56,7 +56,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     (using a 1-byte `OkSameAsFull` tag when `Ok` matches the row's carried
     raw `full` span) so imported declarations return the exact exporter
     verdict without relying on omitted import-side source records.
-  - PCH `FORMAT_VERSION` 217, module `IMAGE_VERSION` 120.
+  - PCH `FORMAT_VERSION` 217, BMI capsule `FORMAT_VERSION` 2, module
+    `IMAGE_VERSION` 120.
 
 ### Fixed (WP-3883, WP-3884)
 

@@ -7915,9 +7915,29 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
   `NamespaceHead` keywords/`}`, and any `WrittenAttr` spans). Byte offsets
   are relative to `sm.text(file)` (helper `FileRange::text(sm)` slices it).
   For lazily-loaded or recorded module/snapshot files, returning `Ok`
-  requires that the on-disk file still match the buffer's recorded length
-  and content hash (`SourceManager::file_matches_disk`); a stale, missing,
-  or stand-in recorded copy returns `Err(FileRangeError::StaleFile)`.
+  requires that `SourceManager::file_matches_disk(file)` succeed:
+  - **Path-identity rule.** The path resolved by the importer from the
+    buffer's name (`sm.work_dir().join(sm.file_name(file))`) and the
+    exporter's verified absolute disk path (`ImageFile::path` for
+    declaration-image files, `CapsuleFile::disk_path` for replayed module
+    files) must both refer to the same regular on-disk file (identical
+    `FileKey` — `(dev, ino)` on Unix, canonical path elsewhere — and not
+    overlaid). If the importer runs in another working directory where an
+    exporter-relative buffer name (`p.cppm`, `./h.h`) does not resolve to
+    the exporter's verified file — including when a decoy or byte-identical
+    copy exists at the importer-relative path — `file_matches_disk` fails
+    closed and returns `Err(FileRangeError::StaleFile)`.
+  - **Content check.** The verified on-disk file's decoded UTF-8 bytes must
+    still match the buffer's recorded byte length and **64-bit FNV-1a**
+    content hash (`kiln_source::hash::content_hash`, not cryptographic).
+  - **Caching and non-rechecked origins.** Disk verification (both
+    path-identity and 64-bit FNV-1a content check) runs **once per buffer
+    per process** and is cached via `OnceLock`. Normal `Disk`, `Virtual`,
+    and `Overlay` buffers are not re-checked against the filesystem, so a
+    long-lived client holding a `SourceManager` can still observe `Ok`
+    after a subsequent on-disk edit.
+  A stale, missing, path-mismatched, or stand-in recorded copy returns
+  `Err(FileRangeError::StaleFile)`.
 - **Macro invocations included.** Every macro-expanded token walks outward
   through `SourceManager::expansion_info` to its outermost invocation in
   one file, including the entire invocation: macro name through closing `)`
@@ -7968,9 +7988,11 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
     declaration's stored verdict.
   - `FileRangeError::StaleFile`: the target `SourceManager` buffer comes
     from a lazily-loaded or recorded module/snapshot file whose on-disk
-    bytes no longer match the buffer's recorded length and content hash
-    (modified — including same-length edits — missing, or a recorded
-    fallback stand-in copy).
+    bytes no longer match the buffer's recorded length and 64-bit FNV-1a
+    hash (modified — including same-length edits — or missing), whose
+    importer-resolved buffer name (`sm.work_dir().join(sm.file_name(file))`)
+    does not identify the same on-disk file (`FileKey`) as the exporter's
+    verified absolute path, or which is a recorded fallback stand-in copy.
 - **Module images (`-fkiln-bmi-image`).** A module image carries only
   source-manager records referenced by carried locations, so an interior
   `#include`, `#embed`, or cross-file macro whose tokens are not carried
@@ -7994,7 +8016,8 @@ pre-computed verdict in `DeclExtents::imported_ranges`):
   `set_namespace_rbrace` clears its stored verdict).
 
 Tests: `crates/kiln_source/src/manager.rs`
-(`range_boundary_queries_cover_inclusions_embeds_and_cross_file_macros`),
+(`range_boundary_queries_cover_inclusions_embeds_and_cross_file_macros`,
+`file_matches_disk_enforces_path_identity_against_work_dir`),
 `crates/kiln_ast/src/decl_extents.rs` (row sizes, off records
 nothing, set and share, `semi`/`prefix`, truncation, lambda names,
 module rows only when on, the trimmed capacity;
@@ -8021,8 +8044,11 @@ verifying `namespace_defs()` round-trip and invariant),
 (`image_decl_file_range_preserves_interior_errors_and_ok_controls`,
 `image_span_file_range_rejects_partial_records`,
 `stale_module_files_do_not_return_ok_file_ranges`,
+`image_cross_dir_decoy_buffers_do_not_return_ok_file_ranges`,
+`replay_cross_dir_identical_copy_does_not_return_ok_file_ranges`,
 verifying exact `decl_file_range` agreement, `span_file_range` fail-closed
-`Imported` rejection, and `StaleFile` detection across module compilation,
+`Imported` rejection, path-identity enforcement across working directories,
+and `StaleFile` detection across module compilation,
 `-fkiln-bmi-image`, replay, and transitive module re-exports, WP-3875)
 and `tests/conformance/decl_extents/` (one per case of §19.2-§19.6,
 macros, templates, a PCH and module-image round trips:

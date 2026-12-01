@@ -374,8 +374,10 @@ enum Origin {
     /// was missing or changed ([`SourceManager::add_recorded_copy`]).
     RecordedCopy,
     /// On disk at `path`, read on first use and checked against the
-    /// recorded `hash`; `copy` is the fallback.
-    Lazy { path: PathBuf, hash: u64, copy: Option<LazyCopy> },
+    /// recorded `hash`; `copy` is the fallback. `path_verified` caches the
+    /// one-time path-identity check confirming that `work_dir().join(name)`
+    /// resolves to the same on-disk file as `path`.
+    Lazy { path: PathBuf, hash: u64, copy: Option<LazyCopy>, path_verified: OnceLock<bool> },
     /// A file on disk, its bytes the overlay's ([`SourceManager::set_overlay`]).
     Overlay,
 }
@@ -498,7 +500,7 @@ impl FileEntry {
     fn body_if_loaded(&self) -> Option<&Body> {
         let l = self.loaded.get()?;
         Some(self.body.get_or_init(|| match &l.origin {
-            Origin::Lazy { path, hash, copy } => {
+            Origin::Lazy { path, hash, copy, path_verified: _ } => {
                 let body = resolve_lazy(path, l.len, *hash, copy.as_ref());
                 self.check_directives(body, l.len)
             }
@@ -1466,7 +1468,8 @@ impl SourceManager {
         if meta.len() != u64::from(len) {
             return LazyFile::Changed;
         }
-        let origin = Origin::Lazy { path: path.to_owned(), hash, copy };
+        let origin =
+            Origin::Lazy { path: path.to_owned(), hash, copy, path_verified: OnceLock::new() };
         if let Some(id) = existing_identified {
             return match self.promote_entry(id, name.into(), len, None, origin) {
                 Ok(()) => LazyFile::Added(id),
@@ -1562,17 +1565,57 @@ impl SourceManager {
         matches!(self.file(file).origin(), Some(Origin::Virtual | Origin::RecordedCopy))
     }
 
+    /// The absolute on-disk path of `file` when it originated from a disk file
+    /// (resolved against [`Self::work_dir`]); `None` for virtual/recorded-copy
+    /// buffers or identify-only entries.
+    pub fn disk_path(&self, file: FileId) -> Option<PathBuf> {
+        let f = self.files.get(file.0)?;
+        let path = match f.origin()? {
+            Origin::Disk | Origin::Overlay => Path::new(f.name()),
+            Origin::ExpectedDisk { path, .. } | Origin::Lazy { path, .. } => path.as_path(),
+            Origin::Virtual | Origin::RecordedCopy => return None,
+        };
+        self.work_dir().absolute(path).ok()
+    }
+
+    /// True when `self.work_dir().join(name)` and `self.work_dir().join(verified_path)`
+    /// both refer to the same regular on-disk file (identical [`FileKey`], and not
+    /// overlaid).
+    fn same_disk_file(&self, name: &str, verified_path: &Path) -> bool {
+        if name.is_empty() || verified_path.as_os_str().is_empty() {
+            return false;
+        }
+        let named = self.work_dir().join(Path::new(name));
+        let verified = self.work_dir().join(verified_path);
+        let Ok(named_meta) = fs::metadata(&named) else { return false };
+        if !named_meta.is_file() {
+            return false;
+        }
+        let Ok(verified_meta) = fs::metadata(&verified) else { return false };
+        if !verified_meta.is_file() {
+            return false;
+        }
+        let Ok(named_key) = file_key(&named, &named_meta) else { return false };
+        let Ok(verified_key) = file_key(&verified, &verified_meta) else { return false };
+        named_key == verified_key && self.overlaid(&named_key).is_none()
+    }
+
     /// Returns `true` when `file`'s buffer text is known to match its source:
     /// - buffers read from disk ([`Origin::Disk`]), overlaid buffers
     ///   ([`Origin::Overlay`]), and ordinary virtual buffers
     ///   ([`Origin::Virtual`]) return `true` with no disk I/O;
     /// - a lazy buffer ([`Origin::Lazy`]) resolves against disk on first check
     ///   and returns `true` only if the on-disk file matches its recorded
-    ///   length and content hash ([`LazyOutcome::Disk`]);
+    ///   length and 64-bit FNV-1a content hash ([`LazyOutcome::Disk`]) AND
+    ///   `self.work_dir().join(self.file_name(file))` identifies the same
+    ///   on-disk file ([`FileKey`]) as the verified path (cached once per
+    ///   buffer);
     /// - a buffer accepted by size match alone
-    ///   ([`Self::load_regular_file_expecting`]) reads the on-disk file once
-    ///   and caches whether its decoded UTF-8 text matches the buffer's length
-    ///   and content hash;
+    ///   ([`Self::load_regular_file_expecting`]) verifies path identity and
+    ///   reads the on-disk file once, caching whether `self.work_dir().join(file_name)`
+    ///   identifies the same on-disk file as the verified path and whether its
+    ///   decoded UTF-8 text matches the buffer's length and 64-bit FNV-1a
+    ///   content hash;
     /// - a recorded fallback copy ([`Self::add_recorded_copy`]), an
     ///   identify-only entry, or an unknown [`FileId`] returns `false`.
     pub fn file_matches_disk(&self, file: FileId) -> bool {
@@ -1581,13 +1624,18 @@ impl SourceManager {
         match origin {
             Origin::Disk | Origin::Virtual | Origin::Overlay => true,
             Origin::RecordedCopy => false,
-            Origin::Lazy { .. } => {
+            Origin::Lazy { path, path_verified, .. } => {
                 f.body_if_loaded().is_some_and(|b| b.outcome == LazyOutcome::Disk)
+                    && *path_verified.get_or_init(|| self.same_disk_file(f.name(), path))
             }
             Origin::ExpectedDisk { path, verified } => *verified.get_or_init(|| {
+                if !self.same_disk_file(f.name(), path) {
+                    return false;
+                }
                 let expected = f.text();
                 let expected_hash = content_hash(expected.as_bytes());
-                fs::File::open(path)
+                let verified_path = self.work_dir().join(path);
+                fs::File::open(&verified_path)
                     .and_then(|mut file| {
                         file.metadata().and_then(|m| read_open_file(&mut file, &m))
                     })
@@ -2907,6 +2955,86 @@ mod tests {
         assert!(sm.has_cross_file_macro_in(m(15), m(16)), "hi is inclusive for end");
         assert!(!sm.has_cross_file_macro_in(m(16), m(20)), "lo is exclusive for end");
         assert!(!sm.has_cross_file_macro_in(m(8), m(15)));
+    }
+
+    #[test]
+    fn file_matches_disk_enforces_path_identity_against_work_dir() {
+        let root = std::env::temp_dir().join(format!("kiln-sm-path-id-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir_a = root.join("a");
+        let dir_b = root.join("b");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+
+        let text_p = "int ok = 1;\n";
+        let text_h = "int hh = 2;\n";
+        let a_p = dir_a.join("p.cppm");
+        let a_h = dir_a.join("h.h");
+        fs::write(&a_p, text_p).unwrap();
+        fs::write(&a_h, text_h).unwrap();
+        // Byte-identical copies in `b/` have distinct inodes / canonical paths.
+        fs::write(dir_b.join("p.cppm"), text_p).unwrap();
+        fs::write(dir_b.join("h.h"), text_h).unwrap();
+
+        // Importer in `b/` naming buffers by exporter-relative names fails closed.
+        let sm_b = SourceManager::new();
+        sm_b.set_work_dir(WorkDir::at(&dir_b).unwrap());
+        let (p_b, back) =
+            sm_b.load_regular_file_expecting_as("p.cppm", &a_p, text_p.to_owned()).unwrap();
+        assert!(back.is_none());
+        let LazyFile::Added(h_b) = sm_b.add_lazy_file(
+            "./h.h",
+            &a_h,
+            text_h.len() as u32,
+            content_hash(text_h.as_bytes()),
+            None,
+        ) else {
+            panic!("expected LazyFile::Added");
+        };
+        assert!(!sm_b.file_matches_disk(p_b), "ExpectedDisk with relative name in dir b");
+        assert!(!sm_b.file_matches_disk(h_b), "Lazy with relative name in dir b");
+
+        // Importer in `b/` naming buffers by absolute path succeeds.
+        let (p_abs, _) = sm_b
+            .load_regular_file_expecting_as(a_p.to_str().unwrap(), &a_p, text_p.to_owned())
+            .unwrap();
+        // `a_p` was already in `by_path` under `p_b`, so test a fresh manager.
+        let _ = p_abs;
+        let sm_b2 = SourceManager::new();
+        sm_b2.set_work_dir(WorkDir::at(&dir_b).unwrap());
+        let (p_abs2, _) = sm_b2
+            .load_regular_file_expecting_as(a_p.to_str().unwrap(), &a_p, text_p.to_owned())
+            .unwrap();
+        let LazyFile::Added(h_abs2) = sm_b2.add_lazy_file(
+            a_h.to_str().unwrap(),
+            &a_h,
+            text_h.len() as u32,
+            content_hash(text_h.as_bytes()),
+            None,
+        ) else {
+            panic!("expected LazyFile::Added");
+        };
+        assert!(sm_b2.file_matches_disk(p_abs2), "ExpectedDisk with absolute name");
+        assert!(sm_b2.file_matches_disk(h_abs2), "Lazy with absolute name");
+
+        // Importer in `a/` with relative names succeeds.
+        let sm_a = SourceManager::new();
+        sm_a.set_work_dir(WorkDir::at(&dir_a).unwrap());
+        let (p_a, _) =
+            sm_a.load_regular_file_expecting_as("p.cppm", &a_p, text_p.to_owned()).unwrap();
+        let LazyFile::Added(h_a) = sm_a.add_lazy_file(
+            "./h.h",
+            &a_h,
+            text_h.len() as u32,
+            content_hash(text_h.as_bytes()),
+            None,
+        ) else {
+            panic!("expected LazyFile::Added");
+        };
+        assert!(sm_a.file_matches_disk(p_a), "ExpectedDisk in exporter dir a");
+        assert!(sm_a.file_matches_disk(h_a), "Lazy in exporter dir a");
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

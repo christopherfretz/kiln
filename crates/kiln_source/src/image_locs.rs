@@ -285,8 +285,7 @@ impl LocTable {
         let path = if sm.is_virtual(file) {
             String::new()
         } else {
-            std::path::absolute(name)
-                .ok()
+            sm.disk_path(file)
                 .and_then(|p| p.to_str().map(str::to_owned))
                 .ok_or("a file whose path is not absolute-able UTF-8")?
         };
