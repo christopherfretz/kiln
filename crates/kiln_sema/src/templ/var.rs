@@ -62,7 +62,7 @@ impl Sema<'_, '_> {
                 self.discard_resolved_nttp_exprs(written);
                 return Err(());
             }
-            return Ok(s);
+            return Ok(self.ast.latest(s));
         }
         let sugared = self.settle_inst_sugar(conv.sugared);
         let s = self.instantiate_var_spec_decl(tmpl, sugared, conv.canonical, written.len(), loc);
@@ -606,11 +606,14 @@ impl Sema<'_, '_> {
         // The arguments as written, beside the converted ones the
         // specialization is keyed by (spec/ast.md §8.3, WP-3016, WP-3766).
         let w = self.resolved_written_arg_list(&sid.args);
-        if head.is_none()
-            && (self.ast.templates.args_as_written(v).is_some()
-                || self.ast.templates.has_spec_written_args_extra(v))
-        {
-            self.record_extra_spec_written_args(v, sid.loc, w);
+        if head.is_none() {
+            let first = self.ast.first(v);
+            if self.ast.templates.args_as_written(first).is_some()
+                || self.ast.templates.has_spec_written_args_extra(first)
+            {
+                self.record_extra_spec_written_args(first, sid.loc, w);
+            }
+            self.ast.templates.set_args_as_written(v, w, false);
         } else {
             self.ast.templates.set_args_as_written(v, w, false);
         }
@@ -745,18 +748,25 @@ impl Sema<'_, '_> {
                 return Err(());
             }
             SpecKind::ExplicitSpecialization => {
-                if Self::declares_definition(d, vspec)
-                    && self.ast.is_var_definition(spec)
-                    && !self.module_merge_hidden_definition(spec)
+                let prev_def = Self::declares_definition(d, vspec)
+                    .then(|| self.ast.redecls_of(spec).find(|&r| self.ast.is_var_definition(r)))
+                    .flatten();
+                if let Some(prev_def) = prev_def
+                    && !self.module_merge_hidden_definition(prev_def)
                 {
                     let msg = self
                         .diag(DiagId::sema_redefinition, loc)
                         .arg(self.spec_decl_name(tmpl, info.print_args));
-                    let msg = self.note_prev(msg, spec, true);
+                    let msg = self.note_prev(msg, prev_def, true);
                     self.emit(msg);
                     return Err(());
                 }
-                return Ok(spec);
+                let lexical = self.ctx;
+                let v = self.builder().var_spec_redecl(spec, lexical, loc, ty, vspec);
+                if self.kind_of(lexical) == DeclKind::CXXRecord {
+                    self.set_member_access(v);
+                }
+                return Ok(v);
             }
         }
         self.ast.templates.update_spec(i, |s| {

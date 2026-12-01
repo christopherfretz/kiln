@@ -147,6 +147,8 @@ pub enum AttrArg {
 #[derive(Clone, Debug)]
 pub struct EnumBuild {
     decl: DeclId,
+    /// The context current where the definition began, restored at `}` (WP-3874).
+    outer: DeclId,
     /// The fixed underlying type, if any.
     fixed: Option<QualType>,
     /// The value of the previous enumerator.
@@ -11470,15 +11472,16 @@ impl Sema<'_, '_> {
                     // A class template redeclaration is a new decl with a
                     // `ClassTemplateDecl` of its own (clang
                     // `CheckClassTemplate`; `finish_template_pattern`
-                    // checks its head, [temp.param]/12, /14), and so is a
-                    // class redeclaration `struct N; struct N;` (clang
-                    // `ActOnTag`): both join `p`'s chain (below).
-                    if inst || head.is_none() && is_enum {
-                        if is_enum && !inst && fixed.is_none() {
-                            self.check_forward_ref_enum(Some(p), nloc);
-                        }
+                    // checks its head, [temp.param]/12, /14), and so are a
+                    // class redeclaration `struct N; struct N;` and an
+                    // enumeration redeclaration `enum class E : int;` (clang
+                    // `ActOnTag`, WP-3874): all join `p`'s chain (below).
+                    if inst {
                         self.module_merge_hidden_redecl(p);
                         return p;
+                    }
+                    if head.is_none() && is_enum {
+                        self.module_merge_hidden_redecl(p);
                     }
                 }
             } else if let Some(q) = qualifier {
@@ -12207,7 +12210,8 @@ impl Sema<'_, '_> {
         if use_ == TagUse::Reference && fixed.is_none() && scoped == 0 {
             return;
         }
-        let Some(pe) = self.ast.decls.enumeration(p).copied() else { return };
+        let base = self.ast.definition(p).unwrap_or_else(|| self.ast.first(p));
+        let Some(pe) = self.ast.decls.enumeration(base).copied() else { return };
         let prev_scoped = pe.flags & EnumData::SCOPED != 0;
         let msg = if prev_scoped != (scoped != 0) {
             Some(self.diag(DiagId::sema_enum_scoped_mismatch, loc).arg(if prev_scoped {
@@ -12470,6 +12474,7 @@ impl Sema<'_, '_> {
             .and_then(|x| if x.is_fixed() { x.int_type } else { None });
         self.enums.push(EnumBuild {
             decl: e,
+            outer: self.ctx,
             fixed,
             last: None,
             enumerators: Vec::new(),
@@ -12965,12 +12970,7 @@ impl Sema<'_, '_> {
     pub fn act_on_finish_enum_definition(&mut self, e: DeclId) {
         self.scopes.pop();
         let Some(build) = self.enums.pop() else { return };
-        self.ctx = self
-            .ast
-            .decls
-            .lexical_ctx(e)
-            .or_else(|| self.ast.decls.get(e).ctx())
-            .unwrap_or(self.ast.tu);
+        self.ctx = build.outer;
         let dependent = self.ast.types.is_dependent(self.tag_type(e));
         // A GNU `mode` on the enumeration sets its underlying type (clang
         // `AddModeAttr` on an `EnumDecl`, from `int` when not fixed).

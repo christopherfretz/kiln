@@ -69,6 +69,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   no-`await_transform`, and nested coroutine templates. No PCH or module image
   format bump.
 
+### Fixed (WP-3874)
+
+- Per-opening `DeclArena::members(opening)` and `DeclArena::lexical_ctx(d)`
+  are now exact after an explicit specialization or opaque enumeration
+  redeclaration in an earlier namespace opening (including nested
+  `namespace a::b` and `extern "C++" {}`), found by a tooling client:
+  - Redeclarations and definitions of class template explicit
+    specializations (`AstBuilder::class_spec_redecl`) and variable template
+    explicit specializations (`AstBuilder::var_spec_redecl`), as well as
+    forward redeclarations of opaque enumerations (`act_on_tag_impl`), now
+    create their own redeclaration `DeclId` in the opening where they are
+    written with `lexical_ctx` pointing to that opening, instead of reusing
+    the first declaration's `DeclId`.
+  - `act_on_start_delayed_class`/`act_on_finish_delayed_class` and
+    `act_on_start_enum_definition`/`act_on_finish_enum_definition` now save
+    and restore `Sema::ctx` on a stack rather than reconstructing it from
+    the declaration's `lexical_ctx`, preventing trailing declarations after
+    a class body replay from landing in an earlier namespace opening.
+  - Module declaration images (`bmi_image/classtempl.rs`, `latedef.rs`)
+    round-trip redeclared explicit specializations directly with no PCH
+    (`213`) or BMI (`117`) format bump. spec/ast.md §4.1/§4.3.
+
 ### Added (WP-3850)
 
 - The declaration-extent table (`-fkiln-decl-extents`) records each
