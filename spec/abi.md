@@ -895,7 +895,18 @@ points, thunks and method indices are clang's.
     without a size (an error or dependent placeholder, which only an
     undiagnosed instantiation failure lets reach codegen) lowers to
     `i8`, like the other unrepresentable builtins (`IrTypes::builtin`;
-    WP-582, spec/landed/codegen/WP-582.md).
+    WP-582, spec/landed/codegen/WP-582.md);
+  - LLVM `DataLayout` vector sizing (`IrTypes::size_align` and codegen's
+    `Cg::ir_layout`, WP-3946): neither target specifies `v` alignments in
+    its data layout, so `<N x T>` has both alloc size and ABI alignment
+    equal to `next_power_of_two(ceil(elem_bits * N / 8))` with no 16-byte
+    cap (`x86_fp80` lanes are 80 bits, matching `DataLayout::getTypeSizeInBits`).
+    On AArch64 (where C++ vector alignment caps at 16 bytes), a record or
+    union containing a >16-byte vector whose C++ size or field offset is
+    not a multiple of the vector's LLVM ABI alignment lowers to a packed
+    IR struct `<{ ... }>` in both type lowering and constant emission
+    (`tests/codegen/vector_record_array_const.cpp`,
+    `tests/conformance/ext.vector/vector-record-array-stride-run.cpp`).
 - **Argument passing** (`call.rs`): `can_pass_in_registers` follows
   clang's `canPassInRegisters`. A class with a non-trivial copy or move
   constructor or destructor, or with all of them deleted, is passed
