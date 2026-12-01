@@ -222,6 +222,14 @@ impl Substituter<'_, '_, '_> {
     /// The body of a function: a compound statement whose scope is the
     /// function's own (opened by `act_on_start_function_def`).
     pub(crate) fn body(&mut self, s: StmtId) -> StmtId {
+        // A coroutine template's body statement carries its definition-context
+        // `operator co_await` set for the implicit `initial_suspend` and
+        // `final_suspend` awaits (WP-3888).
+        if let Some(ord) = self.sema.ast.templates.oper_lookups.set_of_stmt(s)
+            && let Some(st) = self.sema.func.as_mut()
+        {
+            st.coro.get_or_insert_with(Default::default).suspend_oper_set = Some(ord);
+        }
         let n = *self.sema.ast.stmts.get(s);
         if n.kind() != StmtKind::CompoundStmt {
             return self.stmt(s);

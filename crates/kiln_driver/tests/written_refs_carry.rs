@@ -2144,3 +2144,160 @@ static_assert(!__is_convertible(lib::A, S2));
         assert!(used.stdout.contains(needle), "missing {needle:?} in:\n{}", used.stdout);
     }
 }
+
+/// spec/ast.md §18.7.4, §18.16 (WP-3885): ADL namespace bringers, looked-up
+/// names, and lookup routes (including `UsingShadow`s on template
+/// specializations, rewritten comparisons, and `SpecRef` rows) round-trip
+/// byte-identically through a PCH snapshot.
+#[test]
+fn adl_routes_and_bringers_round_trip_through_pch() {
+    let dir = scratch("adl-routes-pch");
+    let hdr = "\
+#pragma once
+namespace legacy {
+  namespace detail {
+    template <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }
+    template <class T> constexpr bool operator==(T a, T b) { return a.v == b.v; }
+  }
+  using detail::operator|;
+  using detail::operator==;
+  enum F : unsigned { fx = 1, fy = 2 };
+  struct K { int v; };
+  inline namespace v1 { struct A {}; int fv1(A) { return 1; } }
+  int rf(A) { return 2; }
+}
+template <class T> T merge(T a, T b) { return a | b; }
+";
+    let main = "\
+#include \"h.h\"
+int main() {
+  auto e = legacy::fx | legacy::fy;
+  bool b = legacy::K{1} != legacy::K{2};
+  auto m = merge(legacy::fx, legacy::fy);
+  int r = rf(legacy::A{}) + fv1(legacy::A{});
+  return int(e) + int(b) + int(m) + r;
+}
+";
+    std::fs::write(dir.join("h.h"), hdr).unwrap();
+    std::fs::write(dir.join("m.cpp"), main).unwrap();
+
+    let direct = kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "m.cpp"]);
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+
+    let pch = kiln(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-include-pch",
+            "h.h.pch",
+            "-fkiln-dump-written-refs",
+            "m.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH dump must match direct dump byte-for-byte");
+
+    for needle in [
+        "adl-bring=legacy@h.h:2:11<-legacy::F@h.h:9:8;legacy::v1@h.h:11:20<-legacy::F@h.h:9:8 routes=adl-ns(legacy@h.h:2:11->legacy::operator|@h.h:7:17)",
+        "names=operator!=,operator== routes=adl-ns(legacy@h.h:2:11->legacy::operator==@h.h:8:17)",
+        "spec=merge<legacy::F>@h.h:14:22 how=adl adl-ns=legacy@h.h:2:11,legacy::v1@h.h:11:20 adl-enum=legacy::F@h.h:9:8 adl-bring=legacy@h.h:2:11<-legacy::F@h.h:9:8;legacy::v1@h.h:11:20<-legacy::F@h.h:9:8 routes=adl-ns(legacy@h.h:2:11->legacy::operator|@h.h:7:17)",
+        "routes=adl-ns(legacy@h.h:2:11->legacy::rf@h.h:12:7)",
+        "routes=adl-ns(legacy::v1@h.h:11:20->legacy::fv1@h.h:11:42)",
+    ] {
+        assert!(via_pch.stdout.contains(needle), "missing {needle:?} in:\n{}", via_pch.stdout);
+    }
+}
+
+/// spec/ast.md §18.7.4, §18.16 (WP-3885): ADL bringers, looked-up names, and
+/// lookup routes (for entries inside the module unit as well as consumer calls
+/// and instantiations of exported templates) survive a C++20 module declaration
+/// image (`-fkiln-bmi-image`) round-trip.
+#[test]
+fn adl_routes_and_bringers_round_trip_through_module_image() {
+    let dir = scratch("adl-routes-bmi");
+    let mod_src = "\
+export module wp3885_mod;
+export namespace legacy {
+  namespace detail {
+    template <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }
+    template <class T> constexpr bool operator==(T a, T b) { return a.v == b.v; }
+  }
+  using detail::operator|;
+  using detail::operator==;
+  enum F : unsigned { fx = 1, fy = 2 };
+  struct K { int v; };
+  inline namespace v1 { struct A {}; int fv1(A) { return 1; } }
+  int rf(A) { return 2; }
+  struct Q { friend int operator+(Q, Q) { return 0; } };
+}
+export template <class T> T merge(T a, T b) { return a | b; }
+export inline int in_mod() {
+  return int(legacy::fx | legacy::fy) + int(legacy::K{1} != legacy::K{2}) + (legacy::Q{} + legacy::Q{});
+}
+";
+    let imp_src = "\
+import wp3885_mod;
+int use_mod() {
+  auto e = legacy::fx | legacy::fy;
+  bool b = legacy::K{1} != legacy::K{2};
+  auto m = merge(legacy::fx, legacy::fy);
+  int r = rf(legacy::A{}) + fv1(legacy::A{});
+  return int(e) + int(b) + int(m) + r + in_mod();
+}
+";
+    std::fs::write(dir.join("wp3885_mod.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp3885_mod.cppm",
+            "-o",
+            "wp3885_mod.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+
+    let used = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp3885_mod=wp3885_mod.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(used.code, 0, "{}", used.stderr);
+    assert!(
+        used.stderr.contains("imported 'wp3885_mod' from its declaration image"),
+        "{}",
+        used.stderr
+    );
+
+    for needle in [
+        "in=in_mod@wp3885_mod.cppm:16:19 how=adl adl-ns=legacy@wp3885_mod.cppm:2:18,legacy::v1@wp3885_mod.cppm:11:20 adl-enum=legacy::F@wp3885_mod.cppm:9:8 adl-bring=legacy@wp3885_mod.cppm:2:18<-legacy::F@wp3885_mod.cppm:9:8;legacy::v1@wp3885_mod.cppm:11:20<-legacy::F@wp3885_mod.cppm:9:8 routes=adl-ns(legacy@wp3885_mod.cppm:2:18->legacy::operator|@wp3885_mod.cppm:7:17)",
+        "in=in_mod@wp3885_mod.cppm:16:19 rewritten how=adl adl-ns=legacy@wp3885_mod.cppm:2:18,legacy::v1@wp3885_mod.cppm:11:20 adl-cls=legacy::K@wp3885_mod.cppm:10:10 adl-bring=legacy@wp3885_mod.cppm:2:18<-legacy::K@wp3885_mod.cppm:10:10;legacy::v1@wp3885_mod.cppm:11:20<-legacy::K@wp3885_mod.cppm:10:10 names=operator!=,operator== routes=adl-ns(legacy@wp3885_mod.cppm:2:18->legacy::operator==@wp3885_mod.cppm:8:17)",
+        "in=in_mod@wp3885_mod.cppm:16:19 how=adl adl-ns=legacy@wp3885_mod.cppm:2:18,legacy::v1@wp3885_mod.cppm:11:20 adl-cls=legacy::Q@wp3885_mod.cppm:13:10 adl-bring=legacy@wp3885_mod.cppm:2:18<-legacy::Q@wp3885_mod.cppm:13:10;legacy::v1@wp3885_mod.cppm:11:20<-legacy::Q@wp3885_mod.cppm:13:10 routes=adl-friend(legacy::Q@wp3885_mod.cppm:13:10->legacy::operator+@wp3885_mod.cppm:13:25)",
+        "spec=merge<legacy::F>@wp3885_mod.cppm:15:29 how=adl adl-ns=legacy@wp3885_mod.cppm:2:18,legacy::v1@wp3885_mod.cppm:11:20 adl-enum=legacy::F@wp3885_mod.cppm:9:8 adl-bring=legacy@wp3885_mod.cppm:2:18<-legacy::F@wp3885_mod.cppm:9:8;legacy::v1@wp3885_mod.cppm:11:20<-legacy::F@wp3885_mod.cppm:9:8 routes=adl-ns(legacy@wp3885_mod.cppm:2:18->legacy::operator|@wp3885_mod.cppm:7:17)",
+        "routes=adl-ns(legacy@wp3885_mod.cppm:2:18->legacy::rf@wp3885_mod.cppm:12:7)",
+        "routes=adl-ns(legacy::v1@wp3885_mod.cppm:11:20->legacy::fv1@wp3885_mod.cppm:11:42)",
+    ] {
+        assert!(used.stdout.contains(needle), "missing {needle:?} in:\n{}", used.stdout);
+    }
+}

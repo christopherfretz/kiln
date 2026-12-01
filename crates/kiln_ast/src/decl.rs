@@ -1122,10 +1122,21 @@ impl VarSpec {
     /// instantiated static data member becomes inline with its deferred
     /// initializer and takes its form, [temp.inst]/4),
     /// and `cxx_for_range` (a for-range-declaration is known as one after
-    /// it is declared, clang `ActOnCXXForRangeDecl`), and the placeholder
-    /// kind (set when the initializer deduces the type).
-    pub const LATE: VarSpec =
-        VarSpec((3 << 14) | (1 << 13) | (1 << 12) | (1 << 10) | (1 << 9) | (1 << 6) | (1 << 5));
+    /// it is declared, clang `ActOnCXXForRangeDecl`), the placeholder
+    /// kind (set when the initializer deduces the type), and `constexpr` /
+    /// `constinit` (merged when a defining explicit specialization follows a
+    /// non-defining declaration, [temp.expl.spec]/14; WP-3892).
+    pub const LATE: VarSpec = VarSpec(
+        (3 << 14)
+            | (1 << 13)
+            | (1 << 12)
+            | (1 << 10)
+            | (1 << 9)
+            | (1 << 8)
+            | (1 << 7)
+            | (1 << 6)
+            | (1 << 5),
+    );
 
     /// The static-initialization fact recorded in bits 16 to 23
     /// (spec/ast.md §25; [`DeclArena::set_static_init_fact`]), if any.

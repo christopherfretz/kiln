@@ -5,18 +5,18 @@
 20:20-20:21  type  'T' -> T@20:17 in=ref@20:23
 24:37-24:38  type  'T' -> T@24:17 in=swappable@24:27
 24:56-24:60  expr  'swap' -> (dependent) in=swappable@24:27 def=0+adl
-24:56-24:60  expr  'swap' -> a::swap@15:6 key=partial:swappable@24:27<a::X, void> how=adl adl-ns=a@13:11 adl-cls=a::X@14:8
-24:56-24:60  expr  'swap' -> a::swap@17:6 key=partial:swappable@24:27<a::Y, void> how=adl adl-ns=a@13:11 adl-cls=a::Y@16:8
+24:56-24:60  expr  'swap' -> a::swap@15:6 key=partial:swappable@24:27<a::X, void> how=adl adl-ns=a@13:11 adl-cls=a::X@14:8 adl-bring=a@13:11<-a::X@14:8 routes=adl-ns(a@13:11->a::swap@15:6)
+24:56-24:60  expr  'swap' -> a::swap@17:6 key=partial:swappable@24:27<a::Y, void> how=adl adl-ns=a@13:11 adl-cls=a::Y@16:8 adl-bring=a@13:11<-a::Y@16:8 routes=adl-ns(a@13:11->a::swap@17:6)
 24:65-24:66  type  'T' -> T@24:17 in=swappable@24:27
 24:61-24:64  expr  'ref' -> (dependent) in=swappable@24:27 def=1+adl
 24:61-24:64  expr  'ref' def=ref@20:23
-24:61-24:64  expr  'ref' -> ref<a::X>@20:23 found=ref@20:23 key=partial:swappable@24:27<a::X, void> adl-ns=
-24:61-24:64  expr  'ref' -> ref<a::Y>@20:23 found=ref@20:23 key=partial:swappable@24:27<a::Y, void> adl-ns=
+24:61-24:64  expr  'ref' -> ref<a::X>@20:23 found=ref@20:23 key=partial:swappable@24:27<a::X, void> adl-ns= routes=ord(::->ref@20:23)
+24:61-24:64  expr  'ref' -> ref<a::Y>@20:23 found=ref@20:23 key=partial:swappable@24:27<a::Y, void> adl-ns= routes=ord(::->ref@20:23)
 24:75-24:76  type  'T' -> T@24:17 in=swappable@24:27
 24:71-24:74  expr  'ref' -> (dependent) in=swappable@24:27 def=1+adl
 24:71-24:74  expr  'ref' def=ref@20:23
-24:71-24:74  expr  'ref' -> ref<a::X>@20:23 found=ref@20:23 key=partial:swappable@24:27<a::X, void> adl-ns=
-24:71-24:74  expr  'ref' -> ref<a::Y>@20:23 found=ref@20:23 key=partial:swappable@24:27<a::Y, void> adl-ns=
+24:71-24:74  expr  'ref' -> ref<a::X>@20:23 found=ref@20:23 key=partial:swappable@24:27<a::X, void> adl-ns= routes=ord(::->ref@20:23)
+24:71-24:74  expr  'ref' -> ref<a::Y>@20:23 found=ref@20:23 key=partial:swappable@24:27<a::Y, void> adl-ns= routes=ord(::->ref@20:23)
 24:40-24:46  template  'void_t' -> void_t@19:27 in=swappable@24:27
 24:27-24:36  spec-target  'swappable' -> swappable@21:41 in=swappable@24:27
 28:34-28:35  type  'T' -> T@27:17 in=user::v@28:20

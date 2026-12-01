@@ -520,6 +520,9 @@ pub struct Sema<'a, 'sm> {
     /// tokens are checked to be one run of source text
     /// (spec/ast.md §18.2.1).
     pub(crate) recent_toks: written_refs::RecentTokens,
+    /// Transient ordinary-lookup provenance carried from the original lookup
+    /// to written-reference route recording (WP-3885; empty when off).
+    pub(crate) written_walk_prov: lookup::WrittenWalkScratch,
     /// `-fkiln-dump-cfg`: build the graph of every analysed body and
     /// append its dump to [`Sema::cfg_out`] (spec/sema.md §7.5.1).
     pub cfg_dump: bool,
@@ -1705,6 +1708,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             complex_promoted: false,
             complex_div_unmet: (None, Vec::new()),
             recent_toks: written_refs::RecentTokens::default(),
+            written_walk_prov: lookup::WrittenWalkScratch::default(),
             cfg_dump: false,
             cfg_stats: false,
             full_deduction: false,

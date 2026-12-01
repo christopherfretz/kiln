@@ -35,5 +35,5 @@
 33:59-33:60  nns  'W' -> W@30:27 in=scoped@33:25
 33:65-33:67  type  'In' -> (dependent) q=33:59 in=scoped@33:25
 33:70-33:72  type  'In' -> (dependent) q=33:59 tilde=33:69 in=scoped@33:25
-34:20-34:29  expr  'dependent' -> dependent<int>@26:25 found=dependent@26:25 in=use@34:6 adl-ns=
+34:20-34:29  expr  'dependent' -> dependent<int>@26:25 found=dependent@26:25 in=use@34:6 adl-ns= routes=ord(::->dependent@26:25)
 34:30-34:31  expr  'p' -> p@34:15 in=use@34:6
