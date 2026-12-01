@@ -1861,6 +1861,210 @@ fn counterfactual_move_structured_bindings() {
     assert_eq!(u.qc("B", "b", &cf), "b@2 own");
 }
 
+/// The lookup of `name` in `B` after class `C` of `A` moves to `B`
+/// (rendered, or the error).
+fn move_c(src: &str, name: &str) -> Result<String, NsViewError> {
+    let u = parse(src);
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let c = u.decl("A", "C");
+    let cf = NsCounterfactual { add: &[(b, c)], remove: &[(a, c)], ..Default::default() };
+    lookup_in_namespace(&u.ast, b, u.id(name), &cf).map(|r| u.render(&r, &cf))
+}
+
+fn refused(r: &Result<String, NsViewError>) -> bool {
+    matches!(r, Err(NsViewError::Unanswerable(_)))
+}
+
+/// A friend of a class template (or of a member class template) may have
+/// dependent types, so it conflicts with any declaration of another
+/// entity at its destination (clang 19 on the moved source: "functions
+/// that differ only in their return type", "redefinition of 'f'").
+#[test]
+fn counterfactual_move_templated_friends() {
+    for src in [
+        "namespace A { template <class T> struct C { friend void f(T) {} }; }
+         namespace B { int f(int); }
+         A::C<int> x;",
+        "namespace A { struct C { template <class T> struct D { friend void f(T) {} }; }; }
+         namespace B { int f(int); }
+         A::C::D<int> x;",
+        "namespace A { template <class T> struct C { friend void f(T) {} }; }
+         namespace B { void f(long) {} }
+         A::C<long> x;",
+    ] {
+        assert!(refused(&move_c(src, "f")), "{src}");
+    }
+}
+
+/// A nested class defined outside its class carries its friends with the
+/// class; a member defined outside the class (in the namespace the class
+/// leaves) makes the move ill-formed (clang 19: "cannot define or
+/// redeclare 'm' here because namespace 'A' does not enclose namespace
+/// 'C'").
+#[test]
+fn counterfactual_move_class_out_of_line_members() {
+    assert!(refused(&move_c(
+        "namespace A { struct C { struct D; }; struct C::D { friend int f(); }; }
+         namespace B { void f(); }",
+        "f"
+    )));
+    for src in [
+        "namespace A { struct C { void m(); }; void C::m() {} }\nnamespace B {}",
+        "namespace A { struct C { struct D; }; struct C::D {}; }\nnamespace B {}",
+        "namespace A { struct C { static int v; }; int C::v = 1; }\nnamespace B {}",
+        "namespace A { struct C { struct D { void m(); }; }; void C::D::m() {} }\nnamespace B {}",
+        "namespace A { template <class T> struct C { void m(); };
+                       template <class T> void C<T>::m() {} }
+         namespace B {}",
+    ] {
+        assert!(refused(&move_c(src, "C")), "{src}");
+    }
+    // Members defined in the class move with it.
+    assert_eq!(
+        move_c("namespace A { struct C { void m() {} struct D {}; }; }\nnamespace B {}", "C"),
+        Ok("C@1 own".to_owned())
+    );
+}
+
+/// An unqualified `friend class D` names (or declares) a class of the
+/// innermost enclosing namespace, looked up again where the class moves
+/// (clang 19: "template 'D' cannot be referenced with the 'class'
+/// specifier", the same for a typedef); one found in the class itself
+/// stays.
+#[test]
+fn counterfactual_move_class_friend_classes() {
+    for src in [
+        "namespace A { class D; struct C { friend class D; }; }
+         namespace B { template <class> class D; }",
+        "namespace A { class D; struct C { friend class D; }; }
+         namespace B { typedef int D; }",
+        "namespace A { struct C { friend class D; }; }
+         namespace B { typedef int D; }",
+    ] {
+        assert!(refused(&move_c(src, "D")), "{src}");
+    }
+    // Another class of that name, or none: befriended or declared there.
+    assert_eq!(
+        move_c(
+            "namespace A { class D; struct C { friend class D; }; }\nnamespace B { class D; }",
+            "D"
+        ),
+        Ok("D@2 own".to_owned())
+    );
+    assert_eq!(
+        move_c("namespace A { class D; struct C { friend class D; }; }\nnamespace B {}", "D"),
+        Ok(String::new())
+    );
+    assert_eq!(
+        move_c(
+            "namespace A { struct C { class D; friend class D; }; }\nnamespace B { typedef int D; }",
+            "D"
+        ),
+        Ok("D@2 own".to_owned())
+    );
+}
+
+/// A friend naming a specialization (`friend void g<>(int)`) is matched
+/// against the templates its name finds where the class goes (clang 19
+/// without one: "no function template matches function template
+/// specialization 'g'"): refused.
+#[test]
+fn counterfactual_move_class_friend_specialization() {
+    let src = "namespace A { template <class T> void g(T); struct C { friend void g<>(int); }; }
+               namespace B {}";
+    assert!(refused(&move_c(src, "g")));
+}
+
+/// A class nested deeper than the walk's bound is not read: the lookups
+/// in its destination are refused, not answered without its friends.
+#[test]
+fn counterfactual_move_class_nesting_bound() {
+    let nest = |depth: usize| {
+        let mut s = String::from("namespace A { struct C { ");
+        for k in 0..depth {
+            let _ = write!(s, "struct N{k} {{ ");
+        }
+        s += "friend int f(); ";
+        for _ in 0..depth {
+            s += "}; ";
+        }
+        s += "}; }\nnamespace B { void f(); int g(); }";
+        s
+    };
+    assert!(refused(&move_c(&nest(10), "f")));
+    assert_eq!(move_c(&nest(10), "g"), Ok("g@2 own".to_owned()));
+    assert!(refused(&move_c(&nest(70), "g")));
+}
+
+/// A tuple-like structured binding's holding variable moves with its
+/// binding: the binding moved with all of its declaration is answered.
+#[test]
+fn counterfactual_move_tuple_like_bindings() {
+    let u = parse(
+        "namespace std {
+           template <class> struct tuple_size;
+           template <unsigned long, class> struct tuple_element;
+         }
+         struct P { int x, y; template <unsigned long I> int get() const { return I ? y : x; } };
+         template <> struct std::tuple_size<P> { static constexpr unsigned long value = 2; };
+         template <unsigned long I> struct std::tuple_element<I, P> { using type = int; };
+         namespace A { auto [a, b] = P{1, 2}; }
+         namespace B {}",
+    );
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let all: Vec<DeclId> =
+        u.ast.redecls_of(u.ns("A")).flat_map(|r| u.ast.members(r).collect::<Vec<_>>()).collect();
+    let add: Vec<_> = all.iter().map(|&m| (b, m)).collect();
+    let remove: Vec<_> = all.iter().map(|&m| (a, m)).collect();
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    assert_eq!(u.qc("A", "a", &cf), "");
+    assert_eq!(u.qc("B", "a", &cf), "a@8 own");
+}
+
+/// Moving n using-directives costs a lookup time linear in n: whether a
+/// nominated namespace finds a written name is answered once per name,
+/// not by a lookup in every nominated namespace at each check.
+#[test]
+fn counterfactual_directive_move_cost_is_linear() {
+    let time = |n: usize| {
+        let mut s = String::new();
+        for k in 0..n {
+            let _ = writeln!(s, "namespace D{k} {{ int x{k}; }}");
+        }
+        // `::`-qualified: the unit's own lookup of each name then reads
+        // the global namespace alone, not the directives before it.
+        s += "namespace A {\n";
+        for k in 0..n {
+            let _ = writeln!(s, "using namespace ::D{k};");
+        }
+        s += "}\nnamespace B {}\n";
+        let u = parse(&s);
+        let (src, dst) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+        let ds: Vec<DeclId> = u.ast.members(u.ns("A")).collect();
+        let add: Vec<_> = ds.iter().map(|&m| (dst, m)).collect();
+        let remove: Vec<_> = ds.iter().map(|&m| (src, m)).collect();
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let r = lookup_in_namespace(&u.ast, dst, u.id("x0"), &cf).expect("answered");
+                let e = start.elapsed();
+                assert_eq!(r.found.len(), 1);
+                e
+            })
+            .min()
+            .unwrap()
+    };
+    let t1 = time(1000);
+    let t2 = time(2000);
+    let t4 = time(4000);
+    println!("directives moved: 1000 in {t1:?}; 2000 in {t2:?}; 4000 in {t4:?}");
+    assert!(
+        t4 <= t1 * 8 + std::time::Duration::from_millis(5),
+        "moving directives made the lookup superlinear: {t4:?} for 4000 against {t1:?} for 1000"
+    );
+}
+
 /// Moving n overloads of one name together costs a lookup of that name
 /// time linear in n: the conflict test keys the declarations by
 /// parameter-type-list instead of comparing them pairwise (which took

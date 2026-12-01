@@ -113,9 +113,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (a template's explicit and partial specializations included; an
   unscoped enumeration's enumerators, an anonymous union's members and a
   structured binding declaration's bindings move with it); a partial
-  move, and a move into a namespace whose declaration of the name it
-  (or a friend a moved class carries) may conflict with or redeclare,
-  are refused. An `extern "C"` or `export` block in the view is an
+  move (a class with a member defined outside it included), and a move
+  into a namespace whose declaration of the name it (or a friend a moved
+  class carries: friend functions, templated classes' friends, friend
+  classes, friend template-ids) may conflict with or redeclare, are
+  refused. An `extern "C"` or `export` block in the view is an
   error (its members are moved instead). An added using-directive's, using-declaration's or namespace
   alias's written name is looked up again from its new place, and an
   alias whose target the view may change is not followed. Under a
@@ -125,8 +127,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   ill-formed, and an inconsistent view is a typed `NsViewError`, never a
   panic. A lookup under a view costs time linear in the view's size plus
   the declarations of the looked-up name and the namespaces it walks
-  (overloads moved together are keyed by parameter-type-list, and each
-  walked namespace reads only its own adds).
+  (overloads moved together are keyed by parameter-type-list, each
+  walked namespace reads only its own adds, and the names moved
+  using-directives' namespaces find are checked once per name).
+  `LookupTables::keys` iterates the lookup table's keys.
   `resolve_ns_path` names a namespace under the view and `ns_closure` lists
   the namespaces a lookup walks. Requested by a refactoring tool. The closure
   walk (`ns_lookup::walk_closure`) is now shared with sema's qualified lookup,

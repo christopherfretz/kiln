@@ -851,6 +851,8 @@ fields used by fewer than ~5% of decls of a kind go there.
   ([namespace.def.general]/7); `LookupTables::using_directives(ctx)` and
   `has_no_using_directives()` read them. Adding one bumps the table
   generation. Block-scope directives are sema's scope stack.
+  `LookupTables::keys()` iterates every `(context, name)` key, in no
+  order (a scan of the whole table, for §4.3.1's written-name check).
 
 #### 4.3.1 Qualified lookup into a namespace on the finished unit (WP-3848)
 For tooling clients that read the `Ast` after the translation unit (no
@@ -994,17 +996,42 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     namespace its carrier is added to without it, or a member added
     without its carrier, is `Unanswerable(declaration added)`. Moved
     along, each is an added declaration like any other (the conflict
-    test below included). An added class carries its friend functions,
-    friend function templates and friend classes into its new namespace
-    ([namespace.memdef]/3: an unqualified friend declares a member of the
-    innermost enclosing namespace; those of nested classes and member
-    class templates, 64 deep, too; a qualified friend naming the class's
-    namespace is counted as well, an over-refusal): a lookup of a
-    friend's name in the class's new namespace is
-    `Unanswerable(friend declaration)` when the friend may conflict with,
-    or redeclare, a declaration there (the test below; a friend of a
-    templated class may conflict with any other entity), though the
-    friend itself is never found. An added
+    test below included). A tuple-like binding's holding variable
+    moves with its binding and takes no part in the conflict test. An
+    added class carries its friends into its new namespace
+    ([namespace.memdef]/3: an unqualified friend is looked up in, or
+    declares a member of, the innermost enclosing namespace). The view
+    reads every declaration of the class (a class template's pattern),
+    and of each class and class template nested in it, a nested class
+    defined outside its class included, at most 64 deep; an added class
+    nested deeper makes every lookup in its new namespace
+    `Unanswerable(class)`. Carried are: friend functions and function
+    templates of the class's namespace (a qualified friend naming it is
+    counted as well, an over-refusal); friend classes, that is each
+    unqualified `friend class-key identifier` that names a class of a
+    namespace (not one found in a class scope: the class itself, a class
+    enclosing the friend, a base's member) or declares one; and friends
+    named by an unqualified template-id (`friend void g<>(int);`,
+    `friend class D<int>;`, under the template's name; a friend read
+    from a module image, whose written form is not carried, too). A
+    lookup of a friend's name in the class's new namespace is
+    `Unanswerable(friend's declaration or class)` when the friend may
+    conflict with, or redeclare, a declaration there (the test below): a
+    friend of a templated class (a class template, a partial
+    specialization, or a class nested in one) may have dependent types
+    and conflicts with any declaration of another entity; a friend
+    class conflicts with any declaration of the name but a class (a
+    template, a typedef, a variable or a function there make
+    `friend class D;` ill-formed or refused; another class is befriended
+    instead, and with none the friend declares one, which no qualified
+    lookup finds); a friend named by a template-id is always refused (its
+    template is looked up again from the new place). An elaborated
+    friend the view cannot name makes every lookup there refused. The
+    friends themselves are never found. A class with a member declared
+    outside it (`void C::m() {}`, `struct C::D {...};`, `int C::v;`, in
+    any namespace) is a partial move: those declarations stay behind
+    (the view cannot move a class member), where the move makes them
+    ill-formed. An added
     declaration that may conflict with, or redeclare, a declaration of its
     name in its new namespace is `Unanswerable(declaration)` too: an own
     entry there (hidden friends included, a using-declaration's shadows as
@@ -1151,16 +1178,25 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     and the namespaces it walks, apart from the using-declaration
     recomputations it meets: `add` and `remove` are indexed once per
     query (by namespace, by namespace and entity, by namespace and
-    name, the friends added classes carry by namespace and name, and
-    the names they declare for the written-name checks), so each
-    walked namespace reads only its own adds. The conflict test keys
+    name, the friends added classes carry by namespace and name, in one
+    walk of their declarations, and the names they declare for the
+    written-name checks), so each walked namespace reads only its own
+    adds. The conflict test keys
     what a namespace declares under the name by parameter-type-list
     (functions without C language linkage), function template or other,
     once per query and name, so n overloads moved together cost O(n)
     per lookup of their name; the using-declarations of the name there
     are compared one by one. The written-name check of each directive
-    or using-declaration met also reads the namespaces the added and
-    removed using-directives nominate.
+    or using-declaration met also asks whether a namespace the added and
+    removed using-directives nominate finds a component's name, once per
+    name and query: the lookups run only when a namespace those reach
+    (through using-directives and inline namespaces) has a table entry
+    for the name, found by probing each table for up to 64 such
+    namespaces, or for more, from one scan of the unit's table keys
+    (`LookupTables::keys`), so n directives moved together cost O(n)
+    plus that scan per lookup (the closure walk's visited set is hashed
+    past 32 namespaces, and the per-query caches and the
+    written-reference index are hashed too).
   - A move is an `add` at the destination plus a scoped `remove` at the
     source. To move an entity, list every declaration of it in `remove`
     and the moved ones in `add`; a partial move is refused; a move into a namespace that does not exist is a `new_ns`
@@ -1268,9 +1304,20 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   redeclaring a function of the old namespace, a nested class's friend,
   a friend function template, against an added declaration and another
   moved class's friend: refused; another parameter-type-list and no
-  declaration there: answered); a structured binding declaration moved
+  declaration there: answered); a friend of a class template, of a
+  member class template (against a return type and a definition), of a
+  nested class defined outside its class (refused); a member defined
+  outside its class (function, nested class, static data member, a
+  nested class's function, a class template's function: the class
+  refused; members defined inside: answered); a `friend class D;`
+  against a class template, a typedef (refused), another class, none,
+  and one found in the class (answered); a friend template-id
+  (refused); friends 10 deep (refused against a function there;
+  others answered) and a class nested 70 deep (refused); a structured
+  binding declaration moved
   without its bindings, a binding without it (refused at both ends) and
-  all together (answered); 2,000 overloads moved together against 500
+  all together, tuple-like too (answered); 1,000, 2,000 and 4,000
+  using-directives moved together (linear cost); 2,000 overloads moved together against 500
   (linear cost); a lookup walking 1,000 using-directives with 4,000 adds
   against 1,000 (each namespace reads its own adds); an `extern "C"`
   block in `add` and `remove` (an error) and its member moved
