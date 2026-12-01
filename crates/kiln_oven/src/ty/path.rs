@@ -305,7 +305,7 @@ impl Types {
     /// [`Types::extent`] below the leading arrays of `t`, cached per
     /// record.
     pub(super) fn extent_cached(&self, t: OTy, rel: u64, p: OTy) -> Extent {
-        cached(&self.paths.extents, (t, rel, p), || self.extent_in(t, 0, rel, p, false))
+        cached(&self.paths.extents, (t, rel, p), || self.extent_in(t, 0, rel, p, false, None))
     }
 
     /// [`Types::extent`] of the byte at `off` of a `root` object (`past`:
@@ -329,7 +329,7 @@ impl Types {
         if let Some(r) = self.paths.front.get(root, o, p) {
             return r;
         }
-        let r = self.extent_in(root, 0, o, p, true);
+        let r = self.extent_in(root, 0, o, p, true, None);
         if let Some((lo, n, true)) = r {
             let es = self.size(p);
             if es > 0

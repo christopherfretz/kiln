@@ -69,12 +69,28 @@ fn member(name: &str, t: u32, off: u64, size: u64, field: u32) -> Member {
         size,
         bit_width: None,
         field: Some(DeclId::new(field)),
+        base_class: None,
+        is_virtual: false,
+        mutable: false,
     }
 }
 
 struct Env;
 
 impl PrintEnv for Env {
+    fn size_of(&self, t: QualType) -> Option<u64> {
+        Some(match self.shape(t) {
+            Shape::Int { width, .. } => u64::from(width).div_ceil(8),
+            Shape::Bool => 1,
+            Shape::Float(_) | Shape::Pointer { .. } => 8,
+            Shape::Array { stride, len, .. } => stride * len,
+            Shape::Record { members, .. } => {
+                members.iter().map(|m| m.offset_bits / 8 + m.size).max().unwrap_or(1)
+            }
+            _ => return None,
+        })
+    }
+
     fn shape(&self, t: QualType) -> Shape {
         let int =
             |width, signed, suffix| Shape::Int { width, signed, style: IntStyle::Plain { suffix } };
@@ -133,6 +149,9 @@ impl PrintEnv for Env {
                     size: 0,
                     bit_width: Some(w),
                     field: f.map(DeclId::new),
+                    base_class: None,
+                    is_virtual: false,
+                    mutable: false,
                 };
                 Shape::Record {
                     members: vec![
@@ -1148,18 +1167,19 @@ fn print_union_paths() {
     let (a, b, s_) = (DeclId::new(111), DeclId::new(112), DeclId::new(113));
     // The canonical path drops the default member (`a` for an int at 0,
     // `s` for its `a` member's int at 0 only when named).
-    assert!(canonical_union_path(&Env, ty(UU), 0, ty(INT), &[a]).is_empty());
-    assert_eq!(canonical_union_path(&Env, ty(UU), 0, ty(INT), &[b]), [b]);
-    assert_eq!(canonical_union_path(&Env, ty(UU), 0, ty(INT), &[s_]), [s_]);
-    assert!(canonical_union_path(&Env, ty(UU), 8, ty(INT_PTR), &[s_]).is_empty());
-    assert!(canonical_union_path(&Env, ty(UU), 0, ty(INT), &[]).is_empty());
+    assert!(canonical_union_path(&Env, ty(UU), 0, ty(INT), false, &[a]).is_empty());
+    assert_eq!(canonical_union_path(&Env, ty(UU), 0, ty(INT), false, &[b]), [b]);
+    assert_eq!(canonical_union_path(&Env, ty(UU), 0, ty(INT), false, &[s_]), [s_]);
+    assert!(canonical_union_path(&Env, ty(UU), 8, ty(INT_PTR), false, &[s_]).is_empty());
+    assert!(canonical_union_path(&Env, ty(UU), 0, ty(INT), false, &[]).is_empty());
+    // The `int *` member at 8 is designated through a `void *`.
     let mut ptr = |offset, path: &[DeclId]| {
         let unions = st.push_union_path(path).unwrap();
         st.push_scalar(Scalar::Pointer {
             ty: ty(INT_PTR),
             base: PtrBase::Decl(DeclId::new(8)),
             offset,
-            designated: None,
+            designated: (offset == 8).then(|| ty(INT_PTR)),
             past: false,
             unions,
         })

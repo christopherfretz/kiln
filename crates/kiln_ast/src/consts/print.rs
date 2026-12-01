@@ -12,6 +12,7 @@ use std::cell::Cell;
 use std::fmt::Write as _;
 
 use super::ConstStore;
+use super::designate::Step;
 use super::float::format_float;
 use super::value::{ByteImage, ConstValue, FloatKind, IntBits, PtrBase, Scalar};
 use crate::ids::{ConstValueId, DeclId, QualType, ReflectionId};
@@ -122,24 +123,38 @@ pub enum IntStyle {
     Enum,
 }
 
-/// A record member as the printer needs it.
+/// A record member as the printer needs it: a direct base, a field, or a
+/// virtual base of the record as a most derived object.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Member {
-    /// The field name; empty for a base class subobject or an unnamed
-    /// bit-field.
+    /// The field name; for a base class subobject, the class's
+    /// unqualified name (clang `printName`); empty for an unnamed
+    /// bit-field or member.
     pub name: String,
     /// The member's type.
     pub ty: QualType,
     /// Offset from the start of the record, in bits (a multiple of 8
-    /// except for bit-fields).
+    /// except for bit-fields); a virtual base's is its offset in the
+    /// record as a complete object.
     pub offset_bits: u64,
-    /// Size in bytes (0 for bit-fields and empty members).
+    /// Size in bytes (0 for bit-fields and empty members); a base with
+    /// virtual bases occupies its non-virtual size.
     pub size: u64,
     /// Width of a bit-field.
     pub bit_width: Option<u32>,
     /// The `FieldDecl` (`None` for bases); matches
     /// [`UnionMember::field`](super::UnionMember::field).
     pub field: Option<DeclId>,
+    /// The base class (its first declaration) of a base subobject.
+    pub base_class: Option<DeclId>,
+    /// A virtual base: listed after the fields, at its offset in the
+    /// complete object, so present only in an object that is the most
+    /// derived one (spec/ast.md §9.1 "Designators", C2). No constant
+    /// value has one (a class with a virtual base is not a literal type),
+    /// so image readers skip it.
+    pub is_virtual: bool,
+    /// A `mutable` field.
+    pub mutable: bool,
 }
 
 /// What the printer needs to know about a type.
@@ -185,7 +200,9 @@ pub enum Shape {
         /// Number of elements.
         len: u64,
     },
-    /// A class or union, members in declaration order with bases first.
+    /// A class or union, members in declaration order with direct
+    /// non-virtual bases first, then every virtual base
+    /// ([`Member::is_virtual`]).
     Record {
         /// The members.
         members: Vec<Member>,
@@ -210,6 +227,21 @@ pub trait PrintEnv {
     fn decl_type(&self, decl: DeclId) -> Option<QualType> {
         let _ = decl;
         None
+    }
+    /// `sizeof(ty)`, if known (the designator of a past-the-end pointer
+    /// starts at the end minus the pointee's size; spec/ast.md §9.1
+    /// "Designators", C3).
+    fn size_of(&self, ty: QualType) -> Option<u64> {
+        let _ = ty;
+        None
+    }
+    /// Appends a client's own spelling of the pointer-like value `value`
+    /// (a pointer, a null pointer, a pointer to member), top-level or
+    /// inside an aggregate, and returns true; false (the default) leaves
+    /// it to the printer.
+    fn write_pointer(&self, value: ConstValueId, out: &mut String) -> bool {
+        let _ = (value, out);
+        false
     }
     /// Whether [`Self::decl_name`] names temporary `decl` exactly: the
     /// object of a CWG 3135 holding variable, named as its structured
@@ -451,6 +483,13 @@ impl Printer<'_> {
 
     fn value(&self, id: ConstValueId, depth: u32, out: &mut String) {
         match self.store.get(id) {
+            ConstValue::Scalar(
+                s @ (Scalar::Pointer { .. } | Scalar::Null { .. } | Scalar::MemberPtr { .. }),
+            ) => {
+                if !self.env.write_pointer(id, out) {
+                    self.scalar(&s, out);
+                }
+            }
             ConstValue::Scalar(s) => self.scalar(&s, out),
             ConstValue::Aggregate(img) => self.object(&img, img.ty, 0, depth, out),
         }
@@ -465,9 +504,9 @@ impl Printer<'_> {
                 out.push('0');
             }
             Scalar::Null { .. } => out.push_str("nullptr"),
-            Scalar::Pointer { ty, base, offset, designated, unions, .. } => {
+            Scalar::Pointer { ty, base, offset, designated, past, unions } => {
                 let sel = self.store.union_path(unions);
-                self.pointer(ty, base, offset, designated, sel, out);
+                self.pointer(ty, base, (offset, past), designated, sel, out);
             }
             Scalar::MemberPtr { member, .. } => {
                 out.push('&');
@@ -532,15 +571,15 @@ impl Printer<'_> {
         }
     }
 
-    /// A `void *` prints the designator of the object it `designated`:
-    /// the whole object one past its end as `&x + 1`, and (as a template
-    /// argument) an array variable's address as the array (`arr`; clang
-    /// keys the argument by the declaration, ignoring the decay).
+    /// A `void *` prints the designator of the object it `designated`,
+    /// and (as a template argument) an array variable's address as the
+    /// array (`arr`; clang keys the argument by the declaration, ignoring
+    /// the decay).
     fn pointer(
         &self,
         ty: QualType,
         base: PtrBase,
-        offset: u64,
+        (offset, past): (u64, bool),
         designated: Option<QualType>,
         sel: &[DeclId],
         out: &mut String,
@@ -552,18 +591,13 @@ impl Printer<'_> {
         let pointee = designated.or(pointee);
         let mut amp = !(reference && self.template());
         if let (PtrBase::Decl(d), Some(t)) = (base, designated)
+            && offset == 0
+            && self.template()
             && let Some(whole) = self.env.decl_type(d)
             && self.env.same_unqualified(whole, t)
+            && matches!(self.env.shape(whole), Shape::Array { .. })
         {
-            if offset != 0 {
-                out.push('&');
-                self.env.decl_name(d, out);
-                out.push_str(" + 1");
-                return;
-            }
-            if self.template() && matches!(self.env.shape(whole), Shape::Array { .. }) {
-                amp = false;
-            }
+            amp = false;
         }
         match base {
             PtrBase::StringLit { lit, .. } => {
@@ -631,7 +665,7 @@ impl Printer<'_> {
                     out.push('&');
                 }
                 self.env.decl_name(d, out);
-                self.designator(self.env.decl_type(d), offset, pointee, sel, out);
+                self.designator(self.env.decl_type(d), (offset, past), pointee, sel, out);
             }
             PtrBase::Const(c) => {
                 self.lost();
@@ -639,112 +673,62 @@ impl Printer<'_> {
                     out.push('&');
                 }
                 let _ = write!(out, "#c{}", c.index());
-                self.designator(Some(self.store.ty(c)), offset, pointee, sel, out);
+                self.designator(Some(self.store.ty(c)), (offset, past), pointee, sel, out);
             }
         }
     }
 
-    /// Appends the designator (`[2].x`) of byte `offset` in an object of
-    /// type `ty`, entering the union members union path `sel` names, or
+    /// Appends the designator (`[2].x`, `.B::x`, `.a + 1`) of the pointer
+    /// at byte `offset` (`past`: its stored past-the-end bit) of an
+    /// object of type `ty`, as clang's `APValue::printPretty` prints its
+    /// lvalue path ([`super::designate::walk`], spec/ast.md §9.3), or
     /// `+offset` if it cannot be recovered.
     fn designator(
         &self,
         ty: Option<QualType>,
-        offset: u64,
+        (offset, past): (u64, bool),
         pointee: Option<QualType>,
         sel: &[DeclId],
         out: &mut String,
     ) {
-        let mut d = String::new();
-        if let Some(ty) = ty
-            && self.walk(ty, offset, pointee, sel, &mut d)
-        {
-            out.push_str(&d);
-            return;
+        if let Some(ty) = ty {
+            let w = super::designate::walk(self.env, ty, offset, pointee, past, sel, true);
+            if w.complete() {
+                // clang's `CastToBase`: every field after a base step
+                // names the last base.
+                let mut base: Option<&str> = None;
+                let last = w.steps.len().wrapping_sub(1);
+                for (i, (step, name)) in w.steps.iter().zip(&w.names).enumerate() {
+                    match *step {
+                        Step::Index(k) if w.past && i == last => {
+                            let _ = write!(out, "[{}]", k + 1);
+                        }
+                        Step::Index(k) => {
+                            let _ = write!(out, "[{k}]");
+                        }
+                        Step::Base { .. } => base = Some(name),
+                        Step::Field { .. } if name.is_empty() => {}
+                        Step::Field { .. } => {
+                            out.push('.');
+                            if let Some(b) = base {
+                                out.push_str(b);
+                                out.push_str("::");
+                            }
+                            out.push_str(name);
+                        }
+                        Step::Opaque => {}
+                    }
+                }
+                if w.past && !matches!(w.steps.last(), Some(Step::Index(_))) {
+                    out.push_str(" + 1");
+                }
+                return;
+            }
         }
         if offset != 0 {
             self.lost();
             let _ = write!(out, "+{offset}");
         }
-    }
-
-    fn walk(
-        &self,
-        ty: QualType,
-        offset: u64,
-        pointee: Option<QualType>,
-        sel: &[DeclId],
-        d: &mut String,
-    ) -> bool {
-        self.walk_at(ty, offset, pointee, sel, d, 0)
-    }
-
-    /// [`Self::walk`] at nesting `depth`. Several members can share an
-    /// offset (an empty base, a `[[no_unique_address]]` member): each is
-    /// tried until one holds `pointee`. A union is entered by the member
-    /// union path `sel` names, else by its default member
-    /// ([`super::union_path_member`], spec/ast.md §9.1 "Union paths"),
-    /// before the others.
-    fn walk_at(
-        &self,
-        mut ty: QualType,
-        mut offset: u64,
-        pointee: Option<QualType>,
-        sel: &[DeclId],
-        d: &mut String,
-        depth: u32,
-    ) -> bool {
-        // Bounded by the nesting depth of the type; 4096 guards a cyclic
-        // (buggy) environment.
-        for _ in depth..4096 {
-            if offset == 0 && pointee.is_none_or(|p| self.env.same_unqualified(p, ty)) {
-                return true;
-            }
-            match self.env.shape(ty) {
-                Shape::Array { elem, stride, len } if stride != 0 => {
-                    let i = offset / stride;
-                    if i > len || (i == len && !offset.is_multiple_of(stride)) {
-                        return false;
-                    }
-                    let _ = write!(d, "[{i}]");
-                    if i == len {
-                        return true; // one past the end
-                    }
-                    offset -= i * stride;
-                    ty = elem;
-                }
-                Shape::Record { members, union } => {
-                    let first = if union {
-                        super::union_path_member(self.env, &members, offset, pointee, sel)
-                    } else {
-                        None
-                    };
-                    let hits = first.into_iter().chain(members.iter().filter(|m| {
-                        let at = m.offset_bits / 8;
-                        m.bit_width.is_none()
-                            && m.offset_bits % 8 == 0
-                            && at <= offset
-                            && (offset < at + m.size || (offset == at && m.size == 0))
-                            && first.is_none_or(|f| f.field != m.field)
-                    }));
-                    let len = d.len();
-                    for m in hits {
-                        if !m.name.is_empty() {
-                            d.push('.');
-                            d.push_str(&m.name);
-                        }
-                        let at = offset - m.offset_bits / 8;
-                        if self.walk_at(m.ty, at, pointee, sel, d, depth + 1) {
-                            return true;
-                        }
-                        d.truncate(len);
-                    }
-                    return false;
-                }
-                _ => return offset == 0,
-            }
-        }
-        false
     }
 
     /// Prints the object of type `ty` at byte `at` of `img`.
@@ -866,8 +850,9 @@ impl Printer<'_> {
                     out.push('}');
                     return;
                 }
-                let shown =
-                    members.iter().filter(|m| !(m.bit_width.is_some() && m.name.is_empty()));
+                let shown = members
+                    .iter()
+                    .filter(|m| !(m.is_virtual || (m.bit_width.is_some() && m.name.is_empty())));
                 if self.opts.gcc && shown.clone().next().is_none() {
                     // GCC prints an empty CONSTRUCTOR as `T()`.
                     out.push_str("()");

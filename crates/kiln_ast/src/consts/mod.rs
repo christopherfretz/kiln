@@ -39,6 +39,7 @@
 //! images. All pools are addressed by `u32`: an image, and the sum of all
 //! images, is limited to 4 GiB ([`ConstError::Capacity`]).
 
+mod designate;
 mod float;
 pub mod fltstr;
 mod print;
@@ -46,13 +47,15 @@ mod snap;
 mod upath;
 mod value;
 
+pub use designate::{Designator, Step, Walk, walk as designate};
 pub use float::{
     canonicalize_float_bits, format_float, format_float_clang, format_float_exact,
     format_float_gcc, to_f64,
 };
 pub use print::{IntStyle, Member, NoEnv, PrintEnv, PrintOptions, PrintStyle, Shape};
 pub use upath::{
-    canonical_union_path, union_default_member, union_members_entered, union_path_member,
+    canonical_union_path, canonical_union_pointer, union_default_member, union_members_entered,
+    union_path_member,
 };
 pub use value::{
     ByteImage, ByteRange, ConstError, ConstValue, FloatKind, IntBits, MemberKind, NullKind,
