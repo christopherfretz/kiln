@@ -39,9 +39,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`W(operator EF(junk)) ==`, `W(EF(junk) operator) ==`, also behind a
   `//` comment), an argument whose invocation spells other arguments
   that the body drops (`W(SEL(junk, operator)) ==` with
-  `#define SEL(a, b) b`), and a range of a macro body that would cover a
-  parameter (`M2(R{}, ==)` with `#define M2(o, x) o.operator x`) also
-  make it inexact.
+  `#define SEL(a, b) b`), a function-like macro whose body spells a
+  token of the name while its arguments are not blank
+  (`OPN(junk) ==` with `#define OPN(z) operator`, `operator EQF(junk)`,
+  a directive between its parentheses), and a range of a macro body that
+  would cover a parameter (`M2(R{}, ==)` with
+  `#define M2(o, x) o.operator x`) also make it inexact.
 - A constructor's or destructor's ref-qualifier error in a header
   entered twice is reported once per entry, as clang 19 does; it was
   reported once.

@@ -332,12 +332,37 @@ Macro expansions (modeled on clang's expansion `SLocEntry`s, index-based):
   (or an inner level). When the token's
   spelling is not in the invocation's own space (a pre-expanded
   argument, `W(OP) ==`), it is first walked out to that space with the
-  same checked steps; failing that, the step is not taken. A walk is
-  bounded by 256 steps, counting the steps of the edge checks it makes;
-  `gap_range`, each of the two walks that check a `makeFileCharRange`
-  result, and the stepwise search each have their own bound, and
-  running out fails closed. The rule applies to the begin and the end
-  of the mapped range, whichever way it is found.
+  same checked steps; failing that, the step is not taken. The edge
+  checks of one walk take at most 256 steps in all (a check's steps may
+  check further edges); `gap_range`, each of the two walks that check a
+  `makeFileCharRange` result, and the stepwise search each have their
+  own budget, and running out fails closed. The walk's own steps,
+  including steps out of macro bodies, draw on no budget: they are
+  bounded only by the 4096-step chain bound (so a name passed through
+  128 or more forwarding macros, `W(W(...W(operator)...)) ==`, runs out
+  of edge-check steps and is `None`, while one through 127 maps). The
+  rule applies to the begin and the end of the mapped range, whichever
+  way it is found.
+
+  A step out of a macro body (from its first or last location to the
+  start or end of the invocation) takes in the whole invocation, so for
+  a function-like macro the arguments must be blank (whitespace, line
+  splices, comments), except the first argument of an invocation whose
+  argument the begin left and the last of one whose argument the end
+  left (their edge checks made them first and last; the name's tokens
+  are in them). The check is made on the level the ends meet in, over
+  every body either end stepped out of on the way, including in edge
+  checks; failing it, the result is `None`. So `OPN(junk) ==` with
+  `#define OPN(z) operator`, `operator EQF(junk)` with
+  `#define EQF(z) ==`, `W(OPN(junk)) ==`, `OPX(int x = 5, junk) ==` with
+  `#define OPX(...) operator`, and an invocation whose parentheses hold
+  a directive (`OPN(` and `) ==` around `#if 1`/`#endif` lines) are
+  `None`, while `OPN( /**/ ) ==`, `OPF(int)` with
+  `#define OPF(t) operator t` and `J0(operator)` with
+  `#define J0(x) x ==` map to the invocation. An argument text holding
+  a character or string literal is not split and fails closed.
+  `gap_range` does not make this check: the text it gives lies between
+  the invocation and the next token, not inside the invocation.
 
   Each step that leaves an argument records the argument's invocation
   and parameter use (the parameter token in the macro body), including

@@ -92,3 +92,26 @@ bool t4 = S{}.PB(operator, ])(0);
 // Arguments of two invocations, and one parameter use: exact.
 bool v3 = R{}.W(operator) W(==)(R{});
 bool c10 = R{}.W(W(operator) ==)(R{});
+// A step out of a macro body takes in the whole invocation: its
+// arguments must be blank, apart from one an end of the name left.
+#define OPN(z) operator
+#define EQF(z) ==
+#define OPX(...) operator
+bool b1 = R{}.OPN(junk) ==(R{});
+bool b2 = R{}.operator EQF(junk)(R{});
+bool b3 = R{}.W(OPN(junk)) ==(R{});
+bool b4 = R{}.OPN(SEL(x, y)) ==(R{});
+bool b5 = R{}.OPX(int x = 5, junk) ==(R{});
+bool b6 = R{}.OPN(
+#if 1
+#endif
+) ==(R{});
+bool b7 = R{}.operator EQF(
+#define ZZ 1
+)(R{});
+// Still exact: blank arguments, and the argument the name's end left.
+#define OPF(t) operator t
+#define J0(x) x ==
+bool b8 = R{}.OPN( /**/ ) ==(R{});
+int b9 = C{}.OPF(int)();
+bool b10 = R{}.J0(operator)(R{});

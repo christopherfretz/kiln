@@ -3413,7 +3413,15 @@ all of these hold, and inexact otherwise (it fails closed):
   other arguments' text (`R{}.W(SEL(junk, operator)) ==(r)` with
   `#define SEL(a, b) b`). The check reads forwards, so a `(` in a
   comment (`W(EF(junk) // (` with `operator) ==` on the next line) is
-  not taken for the invocation's.
+  not taken for the invocation's. A token of the name that a
+  function-like macro's body spells makes the mapping take in the
+  whole invocation, so the invocation's arguments must be blank too,
+  apart from an argument the name's first token begins or its last
+  ends: `R{}.OPN(junk) ==(r)` with `#define OPN(z) operator`,
+  `R{}.operator EQF(junk)(r)` with `#define EQF(z) ==`, and an
+  invocation whose parentheses hold a directive are inexact, while
+  `R{}.OPN() ==(r)` and `C{}.OPF(int)()` with
+  `#define OPF(t) operator t` map to the invocation.
   The mapping also fails, and the name is inexact, when its first and
   last tokens come from two arguments of one invocation with a token of
   the macro body between them (`C{}.PK(operator, int)()` with
