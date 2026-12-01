@@ -311,6 +311,27 @@ generic) and, for the last three, a context declaration that prefixes its
 name. `LambdaData.mangling` records both. Any other closure has no
 number and no linkage: its members are internal and it mangles as an
 anonymous class (`$_N`). See abi.md §8.9.
+A static data member of a templated class (clang `TemplatedVariable`:
+`Var->getDeclContext()->isRecord() && IsInNonspecializedTemplate`) is a
+numbering context too: its out-of-class definition `template<class T>
+int TC<T>::c = g([]{…});` in the class template, a partial
+specialization or a member class of one, and that definition's
+instantiation (`_ZNK2TCIiE1cMUlvE_clEv`, `_ZNK3OutIiE2In1cMUlvE_clEv`);
+a non-templated class's (`int S::c = …;`, an explicit specialization's
+member) is not, and stays `$_N`. The instantiated definition of a member
+of a member class belongs to that class, as clang's does
+(`instantiate_static_member_def`). An instantiated default member
+initializer is numbered in its class with no context declaration
+(clang `InstantiateInClassInitializer` sets none, so `Normal` with
+`inTemplateInstantiation()` applies: `_ZNK2TCIiEUlvE_clEv`, where the
+non-template class's is `_ZNK2NC1mMUlvE_clEv`; clang 19 and 22). An
+instantiated default argument of a member function template's
+specialization is numbered per parameter only if the specialization was
+formed from the in-class declaration: clang forms it from the template's
+latest declaration, whose lexical context an out-of-line one keeps, so a
+`DA::f<int>()` after `template<class T> int DA::f(int x) {…}` gets
+`$_0` (`spec_formed_out_of_line`, declarations being numbered in
+creation order). WP-3942, `tests/codegen/lambda_linkage_templated_contexts.cpp`.
 `tests/codegen/lambda_in_template_mangling.cpp` checks the templated
 cases IR-exact. An instantiated default argument (`templ/default_args.rs`)
 is substituted in the function's own context with

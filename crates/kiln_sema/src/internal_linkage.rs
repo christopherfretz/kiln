@@ -74,8 +74,12 @@ impl Sema<'_, '_> {
             let name = format!("'{}'", self.attr_shown(&node, "internal_linkage"));
             // `SubjectList<[Var, Function, CXXRecord]>`; a `Var` of a
             // kind other than exactly `VarDecl` (a parameter, a variable
-            // template specialization, a decomposition) gets the
-            // hand-written list, without the serial comma.
+            // template specialization or partial specialization, a
+            // decomposition) gets the hand-written list, without the
+            // serial comma. Dropped there, the attribute leaves the
+            // partial specialization's instantiations their usual linkage
+            // (`template<class T> [[clang::internal_linkage]] int v<T*>`:
+            // `_Z1vIPiE` is `linkonce_odr`, clang 19 and 22; WP-3942).
             let what = match kind {
                 k if k.is_function() => None,
                 DeclKind::CXXRecord
@@ -85,7 +89,11 @@ impl Sema<'_, '_> {
                     if self.ast.decls.decomp_bindings(d).is_none()
                         && !matches!(
                             self.ast.templ_link(d).get(),
-                            Some((TemplLinkKind::Specialization, _))
+                            Some((
+                                TemplLinkKind::Specialization
+                                    | TemplLinkKind::PartialSpecialization,
+                                _
+                            ))
                         ) =>
                 {
                     None

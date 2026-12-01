@@ -982,6 +982,16 @@ points, thunks and method indices are clang's.
   linkage. A namespace-scope variable whose type, or a function whose
   parameter types, have no linkage is unique-external (clang
   `getLVForNamespaceScopeDecl`): emitted `internal`, keeping its name.
+  The context is the closure's owner (clang `getLVForClosureType`): a
+  closure initializing a variable is externally visible only if that
+  variable is, its template arguments included ([basic.link]/15: a
+  lambda in `vt<(anonymous)::X>`'s or `VM::v<(anonymous)::X>`'s
+  initializer is `internal`, not a `linkonce_odr` that two units would
+  merge); one created in a member function's default argument takes the
+  function's linkage whether or not the function is inline (an
+  out-of-line `DA::f`'s `_ZZN2DA1fEiEd_NKUlvE_clEv` is `linkonce_odr`;
+  WP-3942, `tests/codegen/lambda_linkage_templated_contexts.cpp`,
+  `basic.link/templated-closure-linkage-two-units-run.cpp`).
 - **Mangling** (`mangle.rs`, Itanium §5.1.8): a numbered closure is
   `<closure-type-name> ::= Ul <lambda-sig> E [ <number> ] _` (`Ul..E_`
   for number 1, `Ul..E0_` for 2, ...), its signature the call operator's

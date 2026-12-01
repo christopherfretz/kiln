@@ -3338,6 +3338,17 @@ instantiation unless stated.
     position on a function definition`. Test:
     `tests/conformance/ext.gnu.alias/alias-diagnostics.cpp`,
     `tests/conformance/ext.gnu.weak/weakref-diagnostics.cpp`.
+  - `internal_linkage` (GNU syntax or `clang::`; WP-807,
+    `internal_linkage.rs`): subjects are exactly a variable, a function
+    or a class; on a variable template's explicit or partial
+    specialization (clang's `VarTemplateSpecializationDecl` and
+    `VarTemplatePartialSpecializationDecl` are not plain `VarDecl`s) it
+    is `'internal_linkage' attribute only applies to variables,
+    functions and classes` (-Wignored-attributes) and dropped, so a
+    partial specialization's instantiations keep their usual linkage
+    (`template<class T> [[clang::internal_linkage]] int v<T*>`:
+    `_Z1vIPiE` is `linkonce_odr`, clang 19 and 22; WP-3942). Tests:
+    `tests/conformance/ext.gnu.internal_linkage/`.
   - `may_alias` (GNU syntax or `gnu::`; WP-423, clang `MayAliasAttr`):
     kept on any declaration without a diagnostic (no subject list); with
     arguments `'may_alias' attribute takes no arguments`. A GNU

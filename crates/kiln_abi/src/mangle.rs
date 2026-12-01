@@ -669,14 +669,27 @@ impl<'a> Vis<'a> {
             // externally visible only if that variable is. The variable's
             // own type is the closure, so only its declared linkage is
             // consulted (`IgnoreVarTypeLinkage`).
+            // A specialization's template arguments count too
+            // (`mergeTemplateLV`): `vt<(anonymous)::X>`'s closure is
+            // internal ([basic.link]/15; WP-3942).
             if let Some(c) = ast.exprs.lambdas.get(l).mangling.context
                 && matches!(
                     ast.decls.get(c).kind(),
                     DeclKind::Var | DeclKind::VarTemplateSpecialization
                 )
-                && has_internal_linkage(ast, c)
+                && (has_internal_linkage(ast, c)
+                    || ast.spec_info(c).is_some_and(|(_, s)| !self.args(s.args)))
             {
                 return false;
+            }
+            // A closure created in a default argument (of a member
+            // function, declared in its class) takes the function's
+            // linkage, whether or not the function is inline (clang
+            // `getLVForClosureType` with a `ParmVarDecl` context:
+            // `_ZZN2DA1fEiEd_NKUlvE_clEv` is `linkonce_odr` for an
+            // out-of-line `DA::f`; WP-3942).
+            if let Some(p) = closure_param_ctx(ast, d) {
+                return ast.decls.get(p).ctx().is_some_and(|f| !is_internal_symbol(ast, f));
             }
             // A closure created in a function template specialization's
             // signature is externally visible if the template's pattern, its
@@ -786,7 +799,7 @@ pub fn has_internal_linkage(ast: &Ast, d: DeclId) -> bool {
             return true;
         }
         // Its owner's linkage is the closure's own (above).
-        if closure_signature_fn(ast, ctx).is_some() {
+        if closure_signature_fn(ast, ctx).is_some() || closure_param_ctx(ast, ctx).is_some() {
             return false;
         }
         c = effective_ctx(ast, ctx);

@@ -2219,7 +2219,12 @@ impl Sema<'_, '_> {
                 vspec.is_inline() && (!pspec.is_inline() || pspec.is_inline_implied()),
             )
             .with_constexpr(vspec.is_constexpr());
-        let mut h = kiln_ast::DeclHead::new(spec, pn.name(), pn.loc());
+        // A member of a member class of the specialization
+        // (`template<class T> int Out<T>::In::c = …;`) belongs to that
+        // class, as its in-class declaration does: a closure in its
+        // initializer mangles as `N3OutIiE2In1cMUlvE_E` (WP-3942).
+        let owner = self.ast.decls.get(v).ctx().unwrap_or(spec);
+        let mut h = kiln_ast::DeclHead::new(owner, pn.name(), pn.loc());
         h.lexical = Some(lexical);
         // The definition belongs to the specialization, which is not a
         // dependent context ([temp.dep.type]/1; clang's
@@ -2251,12 +2256,12 @@ impl Sema<'_, '_> {
         if let Some(&at) = self.constinit_locs.get(&pdef) {
             self.constinit_locs.insert(d, at);
         }
-        self.in_inst_context(spec, |s| {
+        self.in_inst_context(owner, |s| {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.map_contexts(&pairs);
             // [class.static.data]/3: the initializer is in the scope of
-            // the class.
+            // the class (the member class, for a member of one).
             sub.sema.initializing = Some(d);
             // A failure was diagnosed; the variable is left uninitialized.
             let _ = sub.var_init(pdef, d);
