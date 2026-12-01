@@ -68,13 +68,19 @@ enum Val {
 }
 
 fn unpack(kind: FloatKind, a: u128) -> Val {
+    let a = kiln_ast::consts::canonicalize_float_bits(kind, a);
     let f = Fmt::of(kind);
     let sign = a >> (f.total() - 1) & 1 == 1;
     let ef = (a >> f.mfield()) & f.emask();
     let field = a & ((1u128 << f.mfield()) - 1);
-    let frac = if f.explicit { field & ((1u128 << (f.p - 1)) - 1) } else { field };
+    let int_bit = 1u128 << (f.p - 1);
+    let frac = if f.explicit { field & (int_bit - 1) } else { field };
     if ef == f.emask() {
-        return if frac == 0 { Val::Inf(sign) } else { Val::NaN(sign, frac << (129 - f.p)) };
+        return if (!f.explicit || field & int_bit != 0) && frac == 0 {
+            Val::Inf(sign)
+        } else {
+            Val::NaN(sign, frac << (129 - f.p))
+        };
     }
     let (int, e0) = if ef == 0 {
         if field == 0 {

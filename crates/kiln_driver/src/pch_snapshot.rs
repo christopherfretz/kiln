@@ -222,7 +222,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// namespace heads.
 /// version 215 (WP-3849) `WrittenRefsSection::search_pool`, `search_rows` and
 /// `spec_search_rows` for operator name searches.
-pub(crate) const FORMAT_VERSION: u32 = 215;
+/// version 216 (WP-3862, WP-3863, WP-3865) `FileEntry` identify-only tag (`IDENTIFIED`),
+/// `Preprocessor::import_entered`, and `SkippedInclusion::resolution` (`SkippedIncResolution`)
+/// for identify-only `#embed`/skipped-probe `FileId`s, `#import` isolation, and opt-in
+/// skipped-group inclusion resolution in `PpRecord`.
+pub(crate) const FORMAT_VERSION: u32 = 216;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -281,6 +285,7 @@ fn excluded(args: &Args) -> Args {
         // "Preprocessing record", stage 4).
         pp_record: d.pp_record,
         pp_record_scope: d.pp_record_scope,
+        pp_record_resolve_skipped: d.pp_record_resolve_skipped,
         dump_pp_record: d.dump_pp_record,
         dump_pp_record_source_order: d.dump_pp_record_source_order,
         // The builtin-macro literal table is the consumer's own: a

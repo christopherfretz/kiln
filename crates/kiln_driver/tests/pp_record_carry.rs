@@ -526,3 +526,281 @@ int use_v = sub_v + pre_bytes[0];
         narrowed.stdout
     );
 }
+
+/// WP-3862 + WP-3865: PCH snapshot round-trip preserves `Embedded` row's
+/// `FileId` and `SkippedInclusion::resolution` (`Found`/`NotFound`/`Unresolved`),
+/// and `-M` dependency output is not perturbed by `-fkiln-pp-record-resolve-skipped`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pch_snapshot_carries_embed_file_id_and_skipped_resolution() {
+    let d = tree(
+        "wp3862_3865",
+        &[
+            ("b.h", "inline int b_fn() { return 1; }\n"),
+            ("only_skipped.h", "#error MUST_NOT_ENTER\n"),
+            (
+                "pre.h",
+                "\
+#ifndef PRE_H
+#define PRE_H
+#include \"b.h\"
+const char emb[] = {
+#embed \"b.h\"
+};
+#if 0
+#include \"only_skipped.h\"
+#include \"no_such.h\"
+#include MACRO_HDR
+#endif
+#endif
+",
+            ),
+            (
+                "t.cpp",
+                "\
+#if 0
+#include \"b.h\"
+#endif
+int use_it() { return b_fn() + emb[0]; }
+",
+            ),
+        ],
+    );
+
+    // 1. `-M` dependency output is identical with `-fkiln-pp-record-resolve-skipped` on vs off
+    //    (and never lists `only_skipped.h`!).
+    let m_off = ok(&d, &["-M", "-include", "pre.h", "-Wno-c23-extensions", "t.cpp"]);
+    let m_on = ok(
+        &d,
+        &[
+            "-M",
+            "-include",
+            "pre.h",
+            "-Wno-c23-extensions",
+            "-fkiln-pp-record-resolve-skipped",
+            "t.cpp",
+        ],
+    );
+    assert_eq!(m_off.stdout, m_on.stdout);
+    assert!(!m_on.stdout.contains("only_skipped.h"), "{}", m_on.stdout);
+
+    // 2. PCH snapshot round-trip with `-fkiln-pp-record-resolve-skipped`.
+    let p = ok(
+        &d,
+        &[
+            "-Wno-c23-extensions",
+            "-fkiln-pp-record-resolve-skipped",
+            "-fkiln-pch-snapshot=write",
+            "-v",
+            "-x",
+            "c++-header",
+            "pre.h",
+            "-o",
+            "pre.pch",
+        ],
+    );
+    assert!(p.stderr.contains("snapshot written"), "{}", p.stderr);
+
+    let snap = ok(
+        &d,
+        &[
+            "-Wno-c23-extensions",
+            "-include-pch",
+            "pre.pch",
+            "-fkiln-pch-snapshot=load",
+            "-v",
+            "-fkiln-pp-record-resolve-skipped",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "t.cpp",
+        ],
+    );
+    assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
+    let plain = ok(
+        &d,
+        &[
+            "-Wno-c23-extensions",
+            "-include",
+            "pre.h",
+            "-fkiln-pp-record-resolve-skipped",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "t.cpp",
+        ],
+    );
+    assert_eq!(snap.stdout, plain.stdout);
+    assert!(snap.stdout.ends_with("\nrecord complete\n"), "{}", snap.stdout);
+    assert!(snap.stdout.contains("embedded file b.h"), "{}", snap.stdout);
+    assert!(
+        snap.stdout.contains("include \"only_skipped.h\" header-name")
+            && snap.stdout.contains(" file only_skipped.h "),
+        "{}",
+        snap.stdout
+    );
+    assert!(
+        snap.stdout.contains("include \"no_such.h\" header-name")
+            && snap.stdout.contains(" not-found "),
+        "{}",
+        snap.stdout
+    );
+    assert!(
+        snap.stdout.contains("include \"b.h\" header-name") && snap.stdout.contains(" file b.h "),
+        "{}",
+        snap.stdout
+    );
+}
+
+/// WP-3863: PCH snapshot, header units, and named modules match clang 19 & 22
+/// for `#import` after `#include` (and `#include` after `#import`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3863_import_after_include_pch_and_modules() {
+    let d = tree(
+        "wp3863",
+        &[
+            ("b.h", "inline int m() { return 1; }\n"),
+            ("pch_inc.h", "#include \"b.h\"\n"),
+            ("pch_imp.h", "#import \"b.h\"\n"),
+            ("use_imp.cpp", "#import \"b.h\"\nint main() { return m(); }\n"),
+            ("use_inc.cpp", "#include \"b.h\"\nint main() { return m(); }\n"),
+            // Header units & named module
+            ("hu_inc.h", "#include \"b.h\"\n"),
+            ("hu_imp.h", "#import \"b.h\"\n"),
+            (
+                "hu_use_imp.cpp",
+                "import \"hu_inc.h\";\n#import \"b.h\"\n#import \"hu_inc.h\"\nint main() { return m(); }\n",
+            ),
+            (
+                "hu_use_inc.cpp",
+                "import \"hu_imp.h\";\n#include \"b.h\"\nint main() { return m(); }\n",
+            ),
+            (
+                "m.cppm",
+                "module;\n#include \"b.h\"\nexport module M;\nexport int f() { return 2; }\n",
+            ),
+            ("m_use_imp.cpp", "import M;\n#import \"b.h\"\nint main() { return m() + f(); }\n"),
+        ],
+    );
+
+    // 1. PCH `#include "b.h"` -> consumer `#import "b.h"` skips (and records `skipped-once`).
+    ok(
+        &d,
+        &[
+            "-Wno-import-preprocessor-directive-pedantic",
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "pch_inc.h",
+            "-o",
+            "pch_inc.pch",
+        ],
+    );
+    let r = ok(
+        &d,
+        &[
+            "-Wno-import-preprocessor-directive-pedantic",
+            "-include-pch",
+            "pch_inc.pch",
+            "-fkiln-pch-snapshot=load",
+            "-v",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "use_imp.cpp",
+        ],
+    );
+    assert!(r.stderr.contains("snapshot matches; restoring it"), "{}", r.stderr);
+    assert!(
+        r.stdout.contains("import \"b.h\"") && r.stdout.contains("skipped-once file b.h"),
+        "{}",
+        r.stdout
+    );
+
+    // 2. PCH itself is unguarded `b.h` -> consumer `#import "b.h"` skips.
+    ok(
+        &d,
+        &[
+            "-Wno-import-preprocessor-directive-pedantic",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "b.h",
+            "-o",
+            "b.pch",
+        ],
+    );
+    let r2 = ok(
+        &d,
+        &[
+            "-Wno-import-preprocessor-directive-pedantic",
+            "-include-pch",
+            "b.pch",
+            "-fkiln-pch-snapshot=load",
+            "-v",
+            "-fsyntax-only",
+            "use_imp.cpp",
+        ],
+    );
+    assert!(r2.stderr.contains("snapshot matches; restoring it"), "{}", r2.stderr);
+
+    // 3. PCH `#import "b.h"` -> consumer `#include "b.h"` skips.
+    ok(
+        &d,
+        &[
+            "-Wno-import-preprocessor-directive-pedantic",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "pch_imp.h",
+            "-o",
+            "pch_imp.pch",
+        ],
+    );
+    let r3 = ok(
+        &d,
+        &[
+            "-Wno-import-preprocessor-directive-pedantic",
+            "-include-pch",
+            "pch_imp.pch",
+            "-fkiln-pch-snapshot=load",
+            "-v",
+            "-fsyntax-only",
+            "use_inc.cpp",
+        ],
+    );
+    assert!(r3.stderr.contains("snapshot matches; restoring it"), "{}", r3.stderr);
+
+    // 4. Header units (in-process): HU `#include "b.h"` -> `#import "b.h"` & `#import "hu_inc.h"` skip;
+    //    HU `#import "b.h"` -> `#include "b.h"` skips!
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "-Wno-import-preprocessor-directive-pedantic",
+            "-fsyntax-only",
+            "hu_use_imp.cpp",
+        ],
+    );
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "-Wno-import-preprocessor-directive-pedantic",
+            "-fsyntax-only",
+            "hu_use_inc.cpp",
+        ],
+    );
+
+    // 5. Named module GMF `#include "b.h"` -> consumer `#import "b.h"` ENTERS `b.h` (so `m()` is declared!).
+    ok(&d, &["-std=c++26", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "-Wno-import-preprocessor-directive-pedantic",
+            "-fmodule-file=M=m.pcm",
+            "-fsyntax-only",
+            "m_use_imp.cpp",
+        ],
+    );
+}

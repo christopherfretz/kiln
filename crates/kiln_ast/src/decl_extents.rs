@@ -643,7 +643,9 @@ impl DeclExtents {
     /// extents, in declaration-id order; a module or import declaration's
     /// line comes before the row of the first declaration made after it.
     pub fn dump(&self, ast: &crate::Ast, sm: &SourceManager, main: Option<FileId>) -> String {
-        let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22).closures_as_lambda();
+        let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22)
+            .closures_as_lambda()
+            .exact_floats();
         let pos = |loc: Loc| -> String {
             match sm.line_col(sm.spelling_loc(loc)) {
                 Some(lc) if Some(lc.file) == main => format!("{}:{}", lc.line, lc.col),
