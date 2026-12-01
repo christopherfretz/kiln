@@ -4488,7 +4488,7 @@ impl Sema<'_, '_> {
             };
             let v = self.act_on_var(ds, ty, d, name);
             if let Some(tl) = ds.type_loc
-                && self.is_ctad_placeholder(ty)
+                && (self.is_ctad_placeholder(ty) || self.template_param_placeholder(ty).is_some())
             {
                 let _ = self.templ.ctad_var_type_locs.insert(v, tl);
             }
@@ -10539,7 +10539,7 @@ impl Sema<'_, '_> {
             this_watch: std::mem::take(&mut self.this_watch),
             contract_ctx: std::mem::take(&mut self.contract_ctx),
         });
-        let mut fs = Scope::new(ScopeKind::Function, None);
+        let mut fs = Scope::new(ScopeKind::Function, Some(f));
         fs.errors = self.diags.unrecoverable_error_count();
         self.scopes.push(fs);
         self.c_inject_param_tags();
@@ -13306,6 +13306,7 @@ impl Sema<'_, '_> {
                 && let Some(e) = s.entity
             {
                 self.ast.add_using_directive(e, nominated);
+                self.written_walk_prov.udir_unique.clear();
             }
         }
         d

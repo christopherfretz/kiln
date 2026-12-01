@@ -1,6 +1,6 @@
 16:14-16:18  nns  'impl' -> impl@8:11 in=compute@21:5 exp=21:1
 21:5-21:12  using-decl  'compute' -> impl::compute@9:5 q=16:14 in=compute@21:5 exp=21:1
-16:14-16:18  using-directive  'impl' -> impl@8:11 in=(tu) exp=22:17
+16:14-16:18  using-directive  'impl' -> impl@8:11 in=using-directive@22:1 exp=22:17
 16:14-16:18  ns-alias  'impl' -> impl@8:11 in=alias@23:11 exp=23:19
 16:14-16:18  nns  'impl' -> impl@8:11 in=impl::compute@24:8 exp=24:1
 18:53-18:54  expr  'v' -> v@18:41 in=impl::compute@24:8 exp=24:1

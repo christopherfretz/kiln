@@ -205,7 +205,7 @@
 96:17-96:19  member  'mf' -> B<Arg>::mf@56:8 spec=D<Arg>::m@93:8
 96:20-96:21  expr  't' -> t@93:12 in=D::m@93:8
 103:17-103:20  type  'Arg' -> Arg@100:8 in=(anonymous)@103:20 how=injected
-107:3-107:8  expr  'calls' -> calls<Arg>@59:25 found=calls@59:25 in=use@106:6 how=both adl-ns=:: adl-cls=Arg@100:8
+107:3-107:8  expr  'calls' -> calls<Arg>@59:25 found=calls@59:25 in=use@106:6 how=both adl-ns=:: adl-cls=Arg@100:8 adl-bring=::<-Arg@100:8 routes=ord(::->calls@59:25),adl-ns(::->calls@59:25)
 107:9-107:12  type  'Arg' -> Arg@100:8 in=use@106:6
 108:5-108:8  type  'Arg' -> Arg@100:8 in=use@106:6
 108:3-108:4  template  'D' -> D@92:27 in=use@106:6

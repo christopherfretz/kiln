@@ -1,4 +1,4 @@
-Namespace 'n'  full=7:1-15:2 } name=7:11-7:12 'n' body=7:13-15:2 ns=7:1
+Namespace 'n'  full=7:1-15:2 } name=7:11-7:12 'n' body=7:13-15:2 ns=7:1 rbrace=15:1
 CXXRecord 'n::S'  full=8:1-14:3 ; own=8:1-14:2 name=8:8-8:9 'S' body=8:10-14:2
 ParmVar '(anonymous)'  full=9:15-9:24 - own=9:23-9:24 specs-end=9:22
 CXXMethod 'n::S::operator+'  full=9:3-9:32 ; own=9:5-9:31 name=9:5-9:14 'operator+' specs-end=9:4

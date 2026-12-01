@@ -444,6 +444,16 @@ impl<'a> AstBuilder<'a> {
         }
     }
 
+    /// Enters `d`'s name in the lookup tables again after
+    /// [`Self::unregister_name`] (a concept made before its
+    /// constraint-expression, spec/ast.md §4.6).
+    pub fn reregister_name(&mut self, d: DeclId) {
+        let n = *self.ast.decls.get(d);
+        if let Some(ctx) = n.ctx() {
+            self.register_name(ctx, n.name(), d, None, false, false);
+        }
+    }
+
     /// Takes `d` out of every lookup table [`AstBuilder::add`] entered
     /// its name in (the context and the enclosing ones an unscoped
     /// enumeration or inline namespace reaches): a redefined class or

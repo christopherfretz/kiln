@@ -14,7 +14,7 @@
 22:10-22:11  expr  'a' -> a@19:7 in=both@18:24
 22:14-22:15  expr  'b' -> b@20:7 in=both@18:24
 22:18-22:19  expr  'c' -> c@21:7 in=both@18:24
-25:20-25:24  expr  'both' -> both<Good>@18:24 found=both@18:24 in=run@25:5 how=both adl-ns=:: adl-cls=Good@10:8
+25:20-25:24  expr  'both' -> both<Good>@18:24 found=both@18:24 in=run@25:5 how=both adl-ns=:: adl-cls=Good@10:8 adl-bring=::<-Good@10:8 routes=ord(::->both@18:24),adl-ns(::->both@18:24)
 25:25-25:29  type  'Good' -> Good@10:8 in=run@25:5
-25:35-25:39  expr  'both' -> both<Bad>@18:24 found=both@18:24 in=run@25:5 how=both adl-ns=:: adl-cls=Bad@14:8
+25:35-25:39  expr  'both' -> both<Bad>@18:24 found=both@18:24 in=run@25:5 how=both adl-ns=:: adl-cls=Bad@14:8 adl-bring=::<-Bad@14:8 routes=ord(::->both@18:24),adl-ns(::->both@18:24)
 25:40-25:43  type  'Bad' -> Bad@14:8 in=run@25:5
