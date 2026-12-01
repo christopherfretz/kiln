@@ -7,15 +7,55 @@ def builtin:_Pragma _Pragma builtin
 def pragma-push.cpp:828 min file dir pragma-push.cpp:820..pragma-push.cpp:833 = 2 ended popped pragma-push.cpp:847/1
 undef pragma-push.cpp:809 min ends pragma-push.cpp:798
 push pragma-push.cpp:804/1 min saves pragma-push.cpp:798
+read pragma-push.cpp:804/1 expanded PUSH pragma-push.cpp:472 at pragma-push.cpp:804 exp pragma-push.cpp:804
+read pragma-push.cpp:804/1 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b0 exp pragma-push.cpp:804/1
 push pragma-push.cpp:804/2 max saves undefined
+read pragma-push.cpp:804/2 expanded PUSH pragma-push.cpp:472 at pragma-push.cpp:804 exp pragma-push.cpp:804
+read pragma-push.cpp:804/2 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b0 exp pragma-push.cpp:804/1
+read pragma-push.cpp:804/2 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b4 exp pragma-push.cpp:804/2
 push pragma-push.cpp:804/3 a saves undefined
+read pragma-push.cpp:804/3 expanded PUSH pragma-push.cpp:472 at pragma-push.cpp:804 exp pragma-push.cpp:804
+read pragma-push.cpp:804/3 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b0 exp pragma-push.cpp:804/1
+read pragma-push.cpp:804/3 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b4 exp pragma-push.cpp:804/2
+read pragma-push.cpp:804/3 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b8 exp pragma-push.cpp:804/3
 push pragma-push.cpp:804/4 b saves undefined
+read pragma-push.cpp:804/4 expanded PUSH pragma-push.cpp:472 at pragma-push.cpp:804 exp pragma-push.cpp:804
+read pragma-push.cpp:804/4 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b0 exp pragma-push.cpp:804/1
+read pragma-push.cpp:804/4 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b4 exp pragma-push.cpp:804/2
+read pragma-push.cpp:804/4 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b8 exp pragma-push.cpp:804/3
+read pragma-push.cpp:804/4 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b12 exp pragma-push.cpp:804/4
 push pragma-push.cpp:804/5 c saves undefined
+read pragma-push.cpp:804/5 expanded PUSH pragma-push.cpp:472 at pragma-push.cpp:804 exp pragma-push.cpp:804
+read pragma-push.cpp:804/5 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b0 exp pragma-push.cpp:804/1
+read pragma-push.cpp:804/5 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b4 exp pragma-push.cpp:804/2
+read pragma-push.cpp:804/5 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b8 exp pragma-push.cpp:804/3
+read pragma-push.cpp:804/5 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b12 exp pragma-push.cpp:804/4
+read pragma-push.cpp:804/5 expanded _Pragma builtin:_Pragma at pragma-push.cpp:804:b16 exp pragma-push.cpp:804/5
 pop pragma-push.cpp:847/1 min restores pragma-push.cpp:798 replaces pragma-push.cpp:828 push pragma-push.cpp:804/1
+read pragma-push.cpp:847/1 expanded POP pragma-push.cpp:638 at pragma-push.cpp:847 exp pragma-push.cpp:847
+read pragma-push.cpp:847/1 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b0 exp pragma-push.cpp:847/1
 pop pragma-push.cpp:847/2 max restores undefined replaces undefined push pragma-push.cpp:804/2
+read pragma-push.cpp:847/2 expanded POP pragma-push.cpp:638 at pragma-push.cpp:847 exp pragma-push.cpp:847
+read pragma-push.cpp:847/2 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b0 exp pragma-push.cpp:847/1
+read pragma-push.cpp:847/2 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b4 exp pragma-push.cpp:847/2
 pop pragma-push.cpp:847/3 a restores undefined replaces undefined push pragma-push.cpp:804/3
+read pragma-push.cpp:847/3 expanded POP pragma-push.cpp:638 at pragma-push.cpp:847 exp pragma-push.cpp:847
+read pragma-push.cpp:847/3 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b0 exp pragma-push.cpp:847/1
+read pragma-push.cpp:847/3 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b4 exp pragma-push.cpp:847/2
+read pragma-push.cpp:847/3 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b8 exp pragma-push.cpp:847/3
 pop pragma-push.cpp:847/4 b restores undefined replaces undefined push pragma-push.cpp:804/4
+read pragma-push.cpp:847/4 expanded POP pragma-push.cpp:638 at pragma-push.cpp:847 exp pragma-push.cpp:847
+read pragma-push.cpp:847/4 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b0 exp pragma-push.cpp:847/1
+read pragma-push.cpp:847/4 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b4 exp pragma-push.cpp:847/2
+read pragma-push.cpp:847/4 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b8 exp pragma-push.cpp:847/3
+read pragma-push.cpp:847/4 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b12 exp pragma-push.cpp:847/4
 pop pragma-push.cpp:847/5 c restores undefined replaces undefined push pragma-push.cpp:804/5
+read pragma-push.cpp:847/5 expanded POP pragma-push.cpp:638 at pragma-push.cpp:847 exp pragma-push.cpp:847
+read pragma-push.cpp:847/5 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b0 exp pragma-push.cpp:847/1
+read pragma-push.cpp:847/5 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b4 exp pragma-push.cpp:847/2
+read pragma-push.cpp:847/5 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b8 exp pragma-push.cpp:847/3
+read pragma-push.cpp:847/5 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b12 exp pragma-push.cpp:847/4
+read pragma-push.cpp:847/5 expanded _Pragma builtin:_Pragma at pragma-push.cpp:847:b16 exp pragma-push.cpp:847/5
 exp pragma-push.cpp:804 PUSH def pragma-push.cpp:472 end pragma-push.cpp:804
 exp pragma-push.cpp:804/1 _Pragma def builtin:_Pragma name pragma-push.cpp:804:b0 parent pragma-push.cpp:804 end pragma-push.cpp:804:b3 empty
 exp pragma-push.cpp:804/2 _Pragma def builtin:_Pragma name pragma-push.cpp:804:b4 parent pragma-push.cpp:804 end pragma-push.cpp:804:b7 empty

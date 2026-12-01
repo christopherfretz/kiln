@@ -91,7 +91,8 @@
 
 use kiln_ast::decl::{ConstexprKind, DeclKind};
 use kiln_ast::expr::ExprKind;
-use kiln_ast::types::{ArgView, TypeView};
+use kiln_ast::ids::ArgListId;
+use kiln_ast::types::{ArgView, TemplateName, TypeView};
 use kiln_ast::{DeclId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -1414,29 +1415,79 @@ impl Sema<'_, '_> {
                 }
             }
             DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                if self.has_internal_linkage(d) {
-                    return true;
-                }
-                // [basic.link]/16.4: a specialization with a TU-local
-                // type argument.
-                return self.ast.spec_info(d).is_some_and(|(_, i)| {
+                // [basic.link]/15.3-15.4: a class template specialization is
+                // TU-local for module exposure when its template is TU-local
+                // or any of its template arguments (type, template, value, or
+                // pack) is TU-local (not when a type argument is a local class
+                // of a non-TU-local function, [basic.link]/15.1.2).
+                if let Some((_, i)) = self.ast.spec_info(d) {
+                    if self.has_internal_linkage(i.template) {
+                        return true;
+                    }
                     let args = self.ast.types.canonical_args(i.args);
-                    self.ast.types.args(args).to_vec().into_iter().any(|a| match a.view() {
-                        ArgView::Type(t) => self.type_tu_local(t, 0).is_some(),
-                        _ => false,
-                    })
-                });
-            }
-            DeclKind::Enum | DeclKind::ClassTemplate | DeclKind::Concept => {
+                    return self.arg_list_has_tu_local(args, 0);
+                }
                 return self.has_internal_linkage(d);
             }
-            k if k.is_function() => {}
+            DeclKind::Enum
+            | DeclKind::ClassTemplate
+            | DeclKind::TypeAliasTemplate
+            | DeclKind::Concept => {
+                return self.has_internal_linkage(d);
+            }
+            k if k.is_function() => {
+                if let Some((_, i)) = self.ast.spec_info(d) {
+                    if self.is_tu_local_entity(i.template) {
+                        return true;
+                    }
+                    let args = self.ast.types.canonical_args(i.args);
+                    if self.arg_list_has_tu_local(args, 0) {
+                        return true;
+                    }
+                }
+            }
+            DeclKind::VarTemplateSpecialization => {
+                if let Some((_, i)) = self.ast.spec_info(d) {
+                    if self.is_tu_local_entity(i.template) {
+                        return true;
+                    }
+                    let args = self.ast.types.canonical_args(i.args);
+                    if self.arg_list_has_tu_local(args, 0) {
+                        return true;
+                    }
+                }
+            }
             DeclKind::FunctionTemplate => {}
             _ => return false,
         }
         // A function or variable of the global module fragment: GCC 16.1
         // only warns (`-Wexpose-global-module-tu-local`).
         self.ast.modules.purview_module(d).is_some() && self.has_internal_linkage(d)
+    }
+
+    /// Whether any template argument in canonical `list` is TU-local
+    /// ([basic.link]/15.4): type arguments, template template arguments,
+    /// non-type template arguments (type or referent), and packs.
+    fn arg_list_has_tu_local(&self, list: ArgListId, depth: usize) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        let args = self.ast.types.args(list).to_vec();
+        args.into_iter().any(|a| match a.view() {
+            ArgView::Type(t) => self.type_tu_local(t, depth + 1).is_some(),
+            ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
+                match self.ast.types.template_name_view(self.ast.types.canonical_template_name(n)) {
+                    TemplateName::Template(t) => self.is_tu_local_entity(t),
+                    _ => false,
+                }
+            }
+            ArgView::Value { ty, value } => {
+                self.type_tu_local(ty, depth + 1).is_some()
+                    || self.tu_local_referent(value).is_some()
+            }
+            ArgView::Pack(p) => self.arg_list_has_tu_local(p, depth + 1),
+            _ => false,
+        })
     }
 
     /// The TU-local class or enumeration type `ty` is built from, if any
