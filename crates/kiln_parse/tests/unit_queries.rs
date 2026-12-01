@@ -105,11 +105,7 @@ impl Unit {
     fn type_names(&self, t: QualType) -> String {
         let types = &self.ast.types;
         let t = types.pointee(t).unwrap_or(t);
-        types
-            .as_record(t)
-            .or_else(|| types.as_enum(t))
-            .map(|d| self.name(d))
-            .unwrap_or_default()
+        types.as_record(t).or_else(|| types.as_enum(t)).map(|d| self.name(d)).unwrap_or_default()
     }
 
     /// The declared type of variable `n`.
@@ -202,7 +198,9 @@ fn var_definition_basic_def() {
     // [temp.expl.spec]/14: an explicit specialization of a static data
     // member without an initializer declares.
     let at_tu = |v: DeclId| {
-        ast.decls.lexical_ctx(v).is_some_and(|l| ast.decls.get(l).kind() == DeclKind::TranslationUnit)
+        ast.decls
+            .lexical_ctx(v)
+            .is_some_and(|l| ast.decls.get(l).kind() == DeclKind::TranslationUnit)
     };
     let n: Vec<bool> =
         u.vars("n").into_iter().filter(|&v| at_tu(v)).map(|v| ast.is_var_definition(v)).collect();
@@ -417,7 +415,8 @@ fn visibility_template_arguments() {
     let def = VisibilityOptions::default();
     let vis = |d: DeclId| visibility(ast, d, &def);
     let is_fn = |k: DeclKind| k.is_function();
-    let is_cls = |k: DeclKind| matches!(k, DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization);
+    let is_cls =
+        |k: DeclKind| matches!(k, DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization);
     assert_eq!(vis(u.spec_of("tf", "H", is_fn)), Visibility::Hidden);
     assert_eq!(vis(u.spec_of("tf", "D", is_fn)), Visibility::Default);
     assert_eq!(vis(u.spec_of("TP", "H", is_cls)), Visibility::Hidden);
