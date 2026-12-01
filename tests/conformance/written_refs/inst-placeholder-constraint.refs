@@ -1,0 +1,61 @@
+16:26-16:30  base  'Base' -> Base@15:8 in=n::S@16:22
+17:48-17:49  type  'U' -> U@17:26 in=C@17:37
+18:41-18:42  nns  'T' -> T@18:17 in=v@18:52
+18:44-18:45  type  'X' -> (dependent) q=18:41 in=v@18:52
+18:44-18:45  type  'X' -> n::S::X@16:40 spec=f<n::S>@18:24
+18:30-18:31  concept  'C' -> C@17:37 in=v@18:52
+18:66-18:67  expr  'v' -> v@18:52 in=f@18:24
+19:12-19:13  nns  'n' -> n@16:11 in=f_@19:5
+19:15-19:16  type  'S' -> n::S@16:22 q=19:12 in=f_@19:5
+19:10-19:11  expr  'f' -> f<n::S>@18:24 found=f@18:24 in=f_@19:5 adl-ns=
+20:31-20:32  nns  'T' -> T@20:17 in=g@20:42
+20:34-20:35  type  'X' -> (dependent) q=20:31 in=g@20:42
+20:34-20:35  type  'X' -> n::S::X@16:40 spec=g<n::S>@20:42
+20:20-20:21  concept  'C' -> C@17:37 in=g@20:42
+21:12-21:13  nns  'n' -> n@16:11 in=g_@21:5
+21:15-21:16  type  'S' -> n::S@16:22 q=21:12 in=g_@21:5
+21:10-21:11  expr  'g' -> g<n::S>@20:42 found=g@20:42 in=g_@21:5 adl-ns=
+22:31-22:32  nns  'T' -> T@22:17 in=vt@22:42
+22:34-22:35  type  'X' -> (dependent) q=22:31 in=vt@22:42
+22:34-22:35  type  'X' -> n::S::X@16:40 spec=vt<n::S>@22:42
+22:20-22:21  concept  'C' -> C@17:37 in=vt@22:42
+23:14-23:15  nns  'n' -> n@16:11 in=vt_@23:5
+23:17-23:18  type  'S' -> n::S@16:22 q=23:14 in=vt_@23:5
+23:11-23:13  expr  'vt' -> vt@22:42 found=vt@22:42 in=vt_@23:5
+24:53-24:54  nns  'T' -> T@24:17 in=p@24:64
+24:56-24:57  type  'X' -> (dependent) q=24:53 in=p@24:64
+24:56-24:57  type  'X' -> n::S::X@16:40 spec=h()::(lambda)::operator()@24:39
+24:42-24:43  concept  'C' -> C@17:37 in=p@24:64
+24:76-24:77  expr  'p' -> p@24:64 in=h()::(lambda)::operator()@24:39
+24:89-24:90  expr  'l' -> l@24:35 in=h@24:24
+24:90-24:91  operator  '(' -> (dependent) close=24:92 in=h@24:24 search=operator():per-instantiation(member,conversions)
+24:90-24:91  operator  '(' -> h()::(lambda)::operator()<int>@24:39 found=h()::(lambda)::operator()@24:39 spec=h<n::S>@24:24 how=member search=operator():member+conversions
+25:12-25:13  nns  'n' -> n@16:11 in=h_@25:5
+25:15-25:16  type  'S' -> n::S@16:22 q=25:12 in=h_@25:5
+25:10-25:11  expr  'h' -> h<n::S>@24:24 found=h@24:24 in=h_@25:5 adl-ns=
+26:48-26:49  nns  'T' -> T@26:17 in=v@26:59
+26:51-26:52  type  'X' -> (dependent) q=26:48 in=v@26:59
+26:37-26:38  concept  'C' -> C@17:37 in=v@26:59
+26:73-26:74  expr  'v' -> v@26:59 in=f_unused@26:24
+27:31-27:32  nns  'T' -> T@27:17 in=g_unused@27:42
+27:34-27:35  type  'X' -> (dependent) q=27:31 in=g_unused@27:42
+27:20-27:21  concept  'C' -> C@17:37 in=g_unused@27:42
+28:31-28:32  nns  'T' -> T@28:17 in=vt_unused@28:42
+28:34-28:35  type  'X' -> (dependent) q=28:31 in=vt_unused@28:42
+28:20-28:21  concept  'C' -> C@17:37 in=vt_unused@28:42
+29:60-29:61  nns  'T' -> T@29:17 in=p@29:71
+29:63-29:64  type  'X' -> (dependent) q=29:60 in=p@29:71
+29:49-29:50  concept  'C' -> C@17:37 in=p@29:71
+29:83-29:84  expr  'p' -> p@29:71 in=h_unused()::(lambda)::operator()@29:46
+29:96-29:97  expr  'l' -> l@29:42 in=h_unused@29:24
+29:97-29:98  operator  '(' -> (dependent) close=29:99 in=h_unused@29:24 search=operator():per-instantiation(member,conversions)
+30:54-30:55  nns  'T' -> T@30:17 in=p@30:66
+30:57-30:58  type  'X' -> (dependent) q=30:54 in=p@30:66
+30:57-30:58  type  'X' -> n::S::X@16:40 spec=ptr<n::S>@30:24
+30:43-30:44  concept  'C' -> C@17:37 in=p@30:66
+30:71-30:72  expr  'i' -> i@30:36 in=p@30:66
+30:82-30:83  expr  'p' -> p@30:66 in=ptr@30:24
+31:16-31:17  nns  'n' -> n@16:11 in=ptr_@31:5
+31:19-31:20  type  'S' -> n::S@16:22 q=31:16 in=ptr_@31:5
+31:12-31:15  expr  'ptr' -> ptr<n::S>@30:24 found=ptr@30:24 in=ptr_@31:5 adl-ns=
+token-less  17:53  builtin-conversion -> (builtin) how=builtin

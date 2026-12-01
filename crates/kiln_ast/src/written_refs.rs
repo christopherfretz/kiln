@@ -852,6 +852,11 @@ pub struct WrittenRefs {
     /// Stage 5 (§18.10): the sources whose names this table has no
     /// entries for although it is on.
     unrecorded: Vec<Unrecorded>,
+    /// The per-specialization rows a recording site could not place
+    /// (spec/ast.md §18.9.4 "Misses"), each kept once, in recording order.
+    spec_misses: Vec<SpecMiss>,
+    /// The index of [`Self::spec_misses`].
+    spec_miss_seen: HashSet<SpecMiss>,
     /// The leading `::` and `~` tokens of the entries that have one, by
     /// entry (§18.11.2).
     leads: Vec<RefLead>,
@@ -1072,6 +1077,21 @@ pub const SPEC_DEAD: u8 = 0x80;
 /// specialization that reached the token from one that never did (a
 /// discarded `if constexpr` branch has no row).
 pub const SPEC_BUILTIN: u8 = 32;
+
+/// A per-specialization row a recording site could not place
+/// (spec/ast.md §18.9.4 "Misses"): an instantiation keyed by `spec`
+/// resolved a dependent name substituted at `at` whose pattern entry it
+/// could not find. The rows of `spec` (and so of the entries of the
+/// template it specializes) are incomplete: a client reads an entry with
+/// no rows as "never substituted" only while this list is empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct SpecMiss {
+    /// The specialization the row would have been keyed by (§18.9.2).
+    pub spec: DeclId,
+    /// Where the name was substituted: its written occurrence, or the
+    /// substitution's anchor when it has none.
+    pub at: Loc,
+}
 
 /// What one dependent name of a template pattern resolved to in one
 /// specialization (spec/ast.md §18.9; 32 bytes).
@@ -1979,6 +1999,23 @@ impl WrittenRefs {
     #[inline]
     pub fn pattern_entry(&self, n: PatternNode) -> Option<WrittenRefId> {
         if self.spec_nodes.is_empty() { None } else { self.spec_nodes.get(&n).copied() }
+    }
+
+    /// Notes that a recording site could not place a row of `m.spec`
+    /// (§18.9.4 "Misses"); kept once, nothing when off or while pattern
+    /// nodes are suspended.
+    pub fn note_spec_miss(&mut self, m: SpecMiss) {
+        if self.on && !self.no_nodes && self.spec_miss_seen.insert(m) {
+            self.spec_misses.push(m);
+        }
+    }
+
+    /// The rows the recording sites could not place (§18.9.4 "Misses"),
+    /// in recording order: empty when every substituted dependent name
+    /// found its entry, so that an entry with no rows was never
+    /// substituted (§18.9.1 "Completeness").
+    pub fn spec_misses(&self) -> &[SpecMiss] {
+        &self.spec_misses
     }
 
     // The found set of a dependent entry (spec/ast.md §18.12).
@@ -2916,16 +2953,20 @@ impl WrittenRefs {
         let pend = (size_of::<(ExprId, (WrittenRefId, DeclId))>() as u64) * 2;
         let seen = (size_of::<(SpecRef, u32)>() as u64) * 2;
         let udir = (size_of::<((WrittenRefId, DeclId), DeclId)>() as u64) * 2;
+        // A miss in the list and in its index.
+        let miss = (size_of::<SpecMiss>() as u64) * 3;
         let live = self.specs.len() as u64 * row
             + self.spec_udirs.len() as u64 * udir
             + self.spec_nodes.len() as u64 * node
             + self.spec_pending.len() as u64 * pend
-            + self.spec_seen.len() as u64 * seen;
+            + self.spec_seen.len() as u64 * seen
+            + self.spec_misses.len() as u64 * miss;
         let reserved = self.specs.capacity() as u64 * row
             + self.spec_udirs.capacity() as u64 * udir
             + self.spec_nodes.capacity() as u64 * node
             + self.spec_pending.capacity() as u64 * pend
-            + self.spec_seen.capacity() as u64 * seen;
+            + self.spec_seen.capacity() as u64 * seen
+            + self.spec_misses.capacity() as u64 * miss;
         (live, reserved)
     }
 
@@ -3119,6 +3160,21 @@ impl WrittenRefs {
         let canon_decl = |d: DeclId, out: &mut String| decl_in(&canon, d, out);
         let mut out = String::new();
         self.dump_unrecorded(sm, &mut out);
+        // The rows no recording site could place (§18.9.4 "Misses"),
+        // sorted.
+        let mut misses: Vec<String> = self
+            .spec_misses
+            .iter()
+            .map(|m| {
+                let mut l = format!("spec-miss  {} spec=", pos(m.at));
+                Self::write_spec_decl(m.spec, ast, &canon, &pos, &mut l);
+                l.push('\n');
+                l
+            })
+            .collect();
+        misses.sort();
+        misses.dedup();
+        out.extend(misses);
         // The per-specialization entries of each pattern entry (§18.9.5).
         let mut by_entry: HashMap<WrittenRefId, Vec<(SpecRefId, &SpecRef)>> = HashMap::new();
         for (sid, r) in self.specs() {
@@ -3919,6 +3975,25 @@ mod tests {
         assert_eq!(t.pattern_udir(WrittenRefId::from_index(0), DeclId::new(3)), None);
         assert_eq!(t.pattern_entry(PatternNode::Expr(ExprId::new(3))), None);
         assert_eq!(t.spec_mem(), (0, 0));
+    }
+
+    #[test]
+    fn spec_misses_are_kept_once_and_not_when_off_or_suspended() {
+        let m = SpecMiss { spec: DeclId::new(5), at: Loc::from_raw(40) };
+        let mut t = WrittenRefs::default();
+        t.note_spec_miss(m);
+        assert!(t.spec_misses().is_empty());
+        t.set_on(true);
+        let was = t.set_pattern_nodes(false);
+        t.note_spec_miss(m);
+        assert!(t.spec_misses().is_empty());
+        t.set_pattern_nodes(was);
+        t.note_spec_miss(m);
+        t.note_spec_miss(m);
+        let n = SpecMiss { spec: DeclId::new(6), at: Loc::from_raw(40) };
+        t.note_spec_miss(n);
+        assert_eq!(t.spec_misses(), &[m, n]);
+        assert!(t.spec_mem().0 > 0);
     }
 
     #[test]

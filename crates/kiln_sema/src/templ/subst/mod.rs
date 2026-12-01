@@ -366,6 +366,35 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
+    /// Whether the dependent type `q` substituted at anchor `loc` has a
+    /// pattern node (spec/ast.md §18.9.4).
+    pub(crate) fn has_spec_type_node(&self, q: QualType, loc: Loc) -> bool {
+        self.sema.ast.written_refs.has_pattern_nodes() && {
+            let at = self.pattern_loc(q, loc);
+            self.sema.ast.written_refs.pattern_entry(PatternNode::Type(q.without_quals(), at)).is_some()
+        }
+    }
+
+    /// The dependent type `q`, substituted at anchor `loc`, was rebuilt
+    /// as `r`, still dependent (a member template's declaration
+    /// substituted with its class's arguments, a generic lambda's body
+    /// rebuilt by the enclosing instantiation): `r` is written where `q`
+    /// was (§5.8; a rebuilt type has no occurrence of its own, and the
+    /// instantiation that resolves it substitutes it with an anchor of its
+    /// own, the use or the default argument), and stands for `q`'s
+    /// pattern node ([`Self::note_spec_still_dependent`]).
+    pub(crate) fn rebuilt_still_dependent(&mut self, q: QualType, loc: Loc, r: QualType) {
+        if r != q && self.sema.templ.written_locs.contains_key(&WrittenKey::Type(q)) {
+            let at = self.written_peek(WrittenKey::Type(q), loc);
+            let v = self.sema.templ.written_locs.entry(WrittenKey::Type(r)).or_default();
+            let i = v.partition_point(|&l| l < at);
+            if v.get(i) != Some(&at) {
+                v.insert(i, at);
+            }
+        }
+        self.note_spec_still_dependent(q, loc, r);
+    }
+
     /// The dependent type `q`, substituted at anchor `loc`, was rebuilt
     /// as `r`, still dependent (a generic lambda's body rebuilt by the
     /// enclosing template's instantiation): `r`'s node stands for `q`'s

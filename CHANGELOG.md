@@ -8,6 +8,30 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3919, WP-3920)
+
+- The written-reference table records the per-specialization rows of
+  the template-head of a member template of a class template (a
+  non-type parameter's dependent type such as `typename T::X *Q` or
+  `T::template Z<int> *Q`, and a default type argument such as
+  `class U = typename T::X`, in member function, class, alias and
+  variable templates, at any depth and in partial specializations):
+  the rebuilt type the class's instantiation makes is now written where
+  the pattern's was, so the member template specialization finds the
+  pattern's entry. Diagnostics in such a substitution now point at the
+  name as written, as clang's do (spec/ast.md §18.9.2, §18.9.4).
+- The dependent names of a deduced placeholder's type-constraint
+  (`C<typename T::X> auto` for a variable in a function template's
+  body, a function template's return type and a variable template) get
+  their per-specialization rows (spec/ast.md §18.9.4).
+- A type recording site that cannot find the pattern entry of a
+  dependent type it substituted no longer drops the row silently: it
+  notes a miss, which `WrittenRefs::spec_misses()` exposes, the dump prints as
+  a `spec-miss` line, and PCH snapshots and module images carry
+  (`FORMAT_VERSION` 216, `IMAGE_VERSION` 119). With no misses, an entry
+  with no rows was never substituted (spec/ast.md §18.9.1
+  "Completeness").
+
 ### Added (WP-3849)
 
 - The written-reference table records the operator name searches of

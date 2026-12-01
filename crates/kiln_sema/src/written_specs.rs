@@ -233,6 +233,19 @@ impl Sema<'_, '_> {
         self.push_written_spec(w, keys, None, None, None);
     }
 
+    /// A recording site could not find the pattern node of the dependent
+    /// name it substituted at `at` (§18.9.4 "Misses"): the row it would
+    /// have recorded for the current specialization is counted instead of
+    /// dropped, so a client can tell an incomplete table from a name never
+    /// substituted. Nothing outside an instantiation (no key, nothing
+    /// would have been recorded).
+    pub(crate) fn note_written_spec_miss(&mut self, at: Loc) {
+        if let Some(spec) = self.written_spec_key() {
+            let m = kiln_ast::written_refs::SpecMiss { spec, at };
+            self.ast.written_refs.note_spec_miss(m);
+        }
+    }
+
     /// The substituter resolved the dependent type `q`, written with its
     /// name at `loc` (§5.8's occurrence), as naming `entity` (found as
     /// `found`) after the substituted qualifier `nns` (§18.9.4).
@@ -247,6 +260,11 @@ impl Sema<'_, '_> {
     ) {
         let node = PatternNode::Type(q.without_quals(), loc);
         let Some(w) = self.ast.written_refs.pattern_entry(node) else {
+            // A name that fails in a SFINAE context records nothing
+            // anyway (§18.9.3).
+            if entity.is_some() || !self.inst.stack.is_sfinae() {
+                self.note_written_spec_miss(loc);
+            }
             return;
         };
         let Some(keys) = self.written_row_keys(w, Some(node)) else { return };

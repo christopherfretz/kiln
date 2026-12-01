@@ -820,7 +820,7 @@ impl Substituter<'_, '_, '_> {
                     // Substituted with dependent arguments (an alias
                     // template named in a template): still dependent.
                     let r = self.sema.ast.types.dependent_name(keyword, n, name);
-                    self.note_spec_still_dependent(q, loc, r);
+                    self.rebuilt_still_dependent(q, loc, r);
                     return Ok(r);
                 }
                 let ctx = self.nns_context(n, self.written(WrittenKey::Nns(nns), loc))?;
@@ -1127,7 +1127,7 @@ impl Substituter<'_, '_, '_> {
                         .ast
                         .types
                         .dependent_template_specialization(keyword, n, name, args);
-                    self.note_spec_still_dependent(q, loc, r);
+                    self.rebuilt_still_dependent(q, loc, r);
                     return Ok(r);
                 }
                 // `T::template X<args>` ([temp.names]/5): the member
@@ -1142,8 +1142,12 @@ impl Substituter<'_, '_, '_> {
                 }
                 let shadow = self.sema.written_template_shadow(name, Some(ctx), d);
                 // `T::template X<U>` names the member template `d` in this
-                // specialization (spec/ast.md §18.9, WP-3731).
-                self.note_spec_type(q, loc, Some(d), shadow, Some(n), Some(ctx));
+                // specialization (spec/ast.md §18.9, WP-3731). As a
+                // qualifier component its row is the qualifier entry's
+                // (§18.9.4), so no type node is a miss there.
+                if !as_nns || self.has_spec_type_node(q, loc) {
+                    self.note_spec_type(q, loc, Some(d), shadow, Some(n), Some(ctx));
+                }
                 let underlying = self.sema.template_name_for(d);
                 let tn = self.sema.ast.types.template_name(TemplateName::Qualified {
                     nns: n,
