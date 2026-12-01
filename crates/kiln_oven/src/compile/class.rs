@@ -1662,11 +1662,7 @@ impl Compiler<'_> {
         let cls = self.method_class(md);
         let trivial_copy_rhs = if trivial_assign
             && !arrow
-            && spec.is_some_and(|s| {
-                s.is_trivial()
-                    && (self.b.cxx_year() >= 2014
-                        || s.constexpr_kind() != kiln_ast::decl::ConstexprKind::None)
-            })
+            && self.b.cxx_year() >= 2017
             && let (Some(cls), [src]) = (cls, args)
             && matches!(self.kind(cls), TyKind::Record { .. })
         {

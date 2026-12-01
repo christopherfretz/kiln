@@ -693,7 +693,23 @@ impl Sema<'_, '_> {
     /// `DefaultedDestructorIsConstexpr`; variant members with trivial
     /// non-constexpr destructors (e.g. a class with a virtual base) still
     /// clear it in both clang 19 and clang 22.
+    ///
+    /// Memoized per completed class definition in
+    /// `SpecialState::subobjects_constexpr_dtor` so deep multi-field class
+    /// DAGs stay linear instead of exponential.
     fn subobjects_have_constexpr_dtor(&self, c: DeclId) -> bool {
+        let d = self.class_def(c);
+        if let Some(&cached) = self.special.subobjects_constexpr_dtor.borrow().get(&d) {
+            return cached;
+        }
+        let ok = self.compute_subobjects_have_constexpr_dtor(d);
+        if self.defn_bits(d).contains(DefinitionBits::COMPLETE) {
+            self.special.subobjects_constexpr_dtor.borrow_mut().insert(d, ok);
+        }
+        ok
+    }
+
+    fn compute_subobjects_have_constexpr_dtor(&self, c: DeclId) -> bool {
         let union = self.is_union(c);
         for b in self.ast.decls.bases(c, &self.ast.lists) {
             if let Some(bc) = self.base_class(b)
@@ -1280,8 +1296,15 @@ impl Sema<'_, '_> {
         let dtor_ok = if self.std < kiln_lex::Std::Cxx20 {
             bits.contains(DefinitionBits::TRIVIAL_DTOR)
         } else {
-            let defaulted_ok = (no_vbases || self.special.vbase_dtor_constexpr.contains(&d))
-                && (self.std > kiln_lex::Std::Cxx20 || self.subobjects_have_constexpr_dtor(d));
+            let sub_ok = if self.std == kiln_lex::Std::Cxx20 {
+                let ok = self.subobjects_have_constexpr_dtor(d);
+                self.special.subobjects_constexpr_dtor.borrow_mut().insert(d, ok);
+                ok
+            } else {
+                true
+            };
+            let defaulted_ok =
+                (no_vbases || self.special.vbase_dtor_constexpr.contains(&d)) && sub_ok;
             match decl.dtor_kind {
                 DtorKind::ExplicitConstexpr => true,
                 DtorKind::InClassDefaulted | DtorKind::Implicit => defaulted_ok,
