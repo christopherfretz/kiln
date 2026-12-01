@@ -983,24 +983,38 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     specialization or partial specialization in `add` is found only
     through its template: it is skipped when its template is added to the
     same namespace, and `Unanswerable(specialization)` for a lookup of
-    its name there otherwise. An unscoped enumeration's enumerators and a
+    its name there otherwise. An unscoped enumeration's enumerators, a
     namespace-scope anonymous union's members (the table's
-    `IndirectField`s; the union's variable and class carry them) are
-    declared in the namespace with what carries them: a lookup that meets
+    `IndirectField`s; the union's variable and class carry them) and a
+    namespace-scope structured binding declaration's bindings (its
+    unnamed variable carries them, [dcl.struct.bind]) are declared in
+    the namespace with what carries them: a lookup that meets
     one removed without its carrier, or kept while its carrier is
     removed, is `Unanswerable(member)`; one of a member's name in a
     namespace its carrier is added to without it, or a member added
     without its carrier, is `Unanswerable(declaration added)`. Moved
     along, each is an added declaration like any other (the conflict
-    test below included). An added
+    test below included). An added class carries its friend functions,
+    friend function templates and friend classes into its new namespace
+    ([namespace.memdef]/3: an unqualified friend declares a member of the
+    innermost enclosing namespace; those of nested classes and member
+    class templates, 64 deep, too; a qualified friend naming the class's
+    namespace is counted as well, an over-refusal): a lookup of a
+    friend's name in the class's new namespace is
+    `Unanswerable(friend declaration)` when the friend may conflict with,
+    or redeclare, a declaration there (the test below; a friend of a
+    templated class may conflict with any other entity), though the
+    friend itself is never found. An added
     declaration that may conflict with, or redeclare, a declaration of its
     name in its new namespace is `Unanswerable(declaration)` too: an own
     entry there (hidden friends included, a using-declaration's shadows as
-    its set in the view), a namespace the view puts there, or another
+    its set in the view), a namespace the view puts there, another
     `add` there, from any namespace (a using-declaration's set may have
     grown since they stood together; another added using-declaration
     counts by its set recomputed there, and always when the declaration
-    checked is a using-declaration too). Two declarations of different entities may
+    checked is a using-declaration too or two using-declarations of the
+    name are added there), or a friend an added class carries there. Two
+    declarations of different entities may
     conflict unless both are functions without C language linkage whose
     parameter-type-lists (or `...`) differ, or one is a function and the
     other a function template ([basic.scope.scope]/4); a class and a
@@ -1126,16 +1140,27 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     name may change is `NsViewError::Unanswerable(directive)`; a
     using-declaration's set is `NotRecomputed`. Moving functions and
     variables refuses only as stated above: a possible conflict or
-    redeclaration in the new namespace, a partial move, or an anonymous
-    union's variable moved apart from its members.
+    redeclaration in the new namespace (with a friend a moved class
+    carries there too), a partial move, a variable moved apart from the
+    anonymous union members or structured bindings it carries, or a
+    point-of-declaration check (a using-declaration recomputed with a
+    bound, or one added) that meets the added declaration, whose place
+    in the declaration order the view does not give.
   - **Cost.** A lookup under a view costs time linear in the size of
-    `add` and `remove` (each `add` is indexed once per query by
-    namespace and entity, and by namespace and name) plus the
-    declarations of the name it looks up, apart from the
-    using-declaration recomputations and written-name checks it meets.
-    The conflict test compares declarations of one name in one namespace
-    pairwise: n declarations of a name added to one namespace (n
-    overloads moved together) cost O(n²) per lookup of that name.
+    `add` and `remove` plus the declarations of the name it looks up
+    and the namespaces it walks, apart from the using-declaration
+    recomputations it meets: `add` and `remove` are indexed once per
+    query (by namespace, by namespace and entity, by namespace and
+    name, the friends added classes carry by namespace and name, and
+    the names they declare for the written-name checks), so each
+    walked namespace reads only its own adds. The conflict test keys
+    what a namespace declares under the name by parameter-type-list
+    (functions without C language linkage), function template or other,
+    once per query and name, so n overloads moved together cost O(n)
+    per lookup of their name; the using-declarations of the name there
+    are compared one by one. The written-name check of each directive
+    or using-declaration met also reads the namespaces the added and
+    removed using-directives nominate.
   - A move is an `add` at the destination plus a scoped `remove` at the
     source. To move an entity, list every declaration of it in `remove`
     and the moved ones in `add`; a partial move is refused; a move into a namespace that does not exist is a `new_ns`
@@ -1147,8 +1172,10 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     or `remove` namespace) naming a declaration that is not a namespace,
     alias or the translation unit (`NotANamespace`), a `rehome_ns` entry
     that is not a `Namespace` declaration (`RehomeNotNamespace`), a
-    `Namespace` declaration in `add` or `remove` (`NamespaceInAddRemove`:
-    use `rehome_ns`), a `remove` naming a namespace the declaration is
+    `Namespace` declaration, or an `extern "C"` or `export` block
+    (`LinkageSpec`, `Export`), in `add` or `remove`
+    (`NamespaceInAddRemove`: use `rehome_ns`, or list the block's
+    members), a `remove` naming a namespace the declaration is
     not a member of (`NotAMember`), a cycle in the view's namespace tree
     (`ParentCycle`). Then, while answering: `Unanswerable` and
     `UsingNamesNothing` above.
@@ -1236,7 +1263,18 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   (answered); a directive moved into a namespace declared before its
   target (refused); a move of 4,000 enumerators and 16,000 functions
   whose lookup stays within a constant factor of the same move without
-  enumerators (linear cost); a `using enum` flagged
+  enumerators (linear cost); a class moved with a friend that conflicts
+  in its new namespace (return type, a second definition, a friend
+  redeclaring a function of the old namespace, a nested class's friend,
+  a friend function template, against an added declaration and another
+  moved class's friend: refused; another parameter-type-list and no
+  declaration there: answered); a structured binding declaration moved
+  without its bindings, a binding without it (refused at both ends) and
+  all together (answered); 2,000 overloads moved together against 500
+  (linear cost); a lookup walking 1,000 using-directives with 4,000 adds
+  against 1,000 (each namespace reads its own adds); an `extern "C"`
+  block in `add` and `remove` (an error) and its member moved
+  (answered); a `using enum` flagged
   and the flag propagated through another using-declaration; an emptied
   using-declaration (directly and through another) an error; the
   point-of-declaration rule (a later overload, a hidden friend

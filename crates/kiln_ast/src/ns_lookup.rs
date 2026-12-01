@@ -42,6 +42,9 @@ use crate::written_refs::{QualLink, RefRole, WrittenRefId};
 /// counterfactual re-homing can make a cycle).
 const CHAIN_BOUND: usize = 4096;
 
+/// How deep [`View::moved_friends`] follows nested classes.
+const NEST_BOUND: u32 = 64;
+
 /// How deep using-declaration recomputations nest before the set is
 /// refused (`NotRecomputed`).
 const USING_DEPTH_BOUND: usize = 64;
@@ -252,8 +255,9 @@ pub enum NsViewError {
     /// A `rehome_ns` entry is not a `Namespace` declaration (an alias, or
     /// any other declaration).
     RehomeNotNamespace(DeclId),
-    /// An `add` or `remove` of a `Namespace` declaration: namespaces move
-    /// with `rehome_ns`.
+    /// An `add` or `remove` of a `Namespace` declaration (namespaces move
+    /// with `rehome_ns`), or of an `extern "C"` or `export` block (a
+    /// `LinkageSpec` or `Export` declaration: list its members instead).
     NamespaceInAddRemove(DeclId),
     /// A `remove` entry names a namespace `decl` is not a member of: not
     /// its namespace past `extern "C"`/`export` blocks (for a shadow, its
@@ -276,9 +280,11 @@ pub enum NsViewError {
     /// the written name); a declaration the view adds that may conflict
     /// with, or redeclare, one in its new namespace, or moves only part
     /// of its entity (a redeclaration or a specialization left behind);
-    /// an enumerator or anonymous union member moved apart from what
-    /// carries it, or such a carrier; or a declaration whose relative
-    /// order the view leaves unknown. An added declaration's written
+    /// a friend an added class carries into its new namespace that may
+    /// conflict there; an enumerator, anonymous union member or
+    /// structured binding moved apart from what carries it, or such a
+    /// carrier; or a declaration whose relative order the view leaves
+    /// unknown. An added declaration's written
     /// names are looked up again from its new namespace, on the unit (not
     /// under the view); written names are never re-resolved in place.
     Unanswerable(DeclId),
@@ -301,7 +307,8 @@ impl std::fmt::Display for NsViewError {
             }
             NsViewError::NamespaceInAddRemove(d) => write!(
                 f,
-                "namespace {} in add or remove; move namespaces with rehome_ns",
+                "namespace or linkage block {} in add or remove; move namespaces with \
+                 rehome_ns and a block's members one by one",
                 d.index()
             ),
             NsViewError::NotAMember { ns, decl } => {
@@ -620,6 +627,25 @@ struct View<'a, 'c> {
     /// shadow standing for it) under its own name and each of its
     /// shadows' names. Built on first use ([`View::dest_conflict`]).
     add_names: OnceCell<HashMap<(NsRef, DeclName), Vec<DeclId>>>,
+    /// The positions in `add` of each namespace's (normalized) adds, in
+    /// `add` order. Built on first use ([`View::added_entries`]).
+    add_by_ns: OnceCell<HashMap<NsRef, Vec<u32>>>,
+    /// The namespaces each declaration is added to
+    /// ([`View::add_namespaces_of`]).
+    add_ns_of: OnceCell<HashMap<DeclId, Vec<NsRef>>>,
+    /// The names every `add` and `remove` declares (a using-declaration's
+    /// shadows' too), and the namespaces the added and removed
+    /// using-directives nominate ([`View::touches_names`]).
+    touch_index: OnceCell<(HashSet<DeclName>, Vec<DeclId>)>,
+    /// [`View::touches_nested_names`]'s scan of `add` and `remove`.
+    nested_touch: OnceCell<bool>,
+    /// The friend declarations the added classes carry into their new
+    /// namespace, by `(namespace normalized, name)`
+    /// ([`View::moved_friends`]).
+    friend_index: OnceCell<HashMap<(NsRef, DeclName), Vec<MovedFriend>>>,
+    /// What namespace `t` declares under a name in the view, for the
+    /// conflict test, by `(t, name)` ([`View::summary`]).
+    summaries: RefCell<HashMap<(NsRef, DeclName), std::rc::Rc<NameSummary>>>,
     /// `remove`, indexed. Built on first use ([`View::rm`]).
     remove_index: OnceCell<RemoveIndex>,
     /// The written-reference entries of using-directives' namespace names
@@ -627,6 +653,71 @@ struct View<'a, 'c> {
     /// shared index ([`WrittenRefs`](crate::written_refs::WrittenRefs)'s)
     /// was built: built on first use.
     ref_index: RefCell<Option<RefIndex>>,
+}
+
+/// A friend declaration an added class carries into its new namespace.
+#[derive(Clone, Copy)]
+struct MovedFriend {
+    /// The friend function, function template or class declaration.
+    decl: DeclId,
+    /// Declared in a templated class: its types may be dependent, so it
+    /// may conflict with any declaration of another entity.
+    templated: bool,
+}
+
+/// Up to two distinct entities (first declarations).
+#[derive(Clone, Copy, Default)]
+struct Two([Option<DeclId>; 2]);
+
+impl Two {
+    fn put(&mut self, e: DeclId) {
+        if self.0.contains(&Some(e)) {
+            return;
+        }
+        if let Some(slot) = self.0.iter_mut().find(|x| x.is_none()) {
+            *slot = Some(e);
+        }
+    }
+
+    /// True when an entity other than `e` was put.
+    fn other_than(self, e: DeclId) -> bool {
+        self.0.iter().flatten().any(|&x| x != e)
+    }
+}
+
+/// How the conflict test classifies a declaration
+/// ([`View::may_correspond`]): a function without C language linkage
+/// with a known parameter-type-list (keyed by it), a function template,
+/// or anything else (which may correspond with any other entity).
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum ConflictClass {
+    /// `(variadic, canonical parameter types)`.
+    Plain(bool, Vec<crate::ids::QualType>),
+    Template,
+    Other,
+}
+
+/// What a namespace declares under one name in the view, for
+/// [`View::dest_conflict`]: its own table entries (not through an inline
+/// namespace, not removed), the `add`s to it and the friends added
+/// classes carry into it, by entity and [`ConflictClass`].
+#[derive(Default)]
+struct NameSummary {
+    /// Every non-using declaration.
+    any: Two,
+    /// Functions by parameter-type-list.
+    plain: HashMap<(bool, Vec<crate::ids::QualType>), Two>,
+    /// Function templates.
+    template: Two,
+    /// The others.
+    other: Two,
+    /// The using-declarations of the namespace's table (by a shadow
+    /// present in the view).
+    table_usings: Vec<DeclId>,
+    /// The added using-declarations (a shadow stands for its own).
+    added_usings: Vec<DeclId>,
+    /// A namespace the view re-homes or creates there has the name.
+    namespace: bool,
 }
 
 /// [`NsCounterfactual::remove`], indexed for O(1) membership tests.
@@ -731,6 +822,12 @@ impl<'a, 'c> View<'a, 'c> {
             moved_dir_cache: RefCell::default(),
             add_index: OnceCell::new(),
             add_names: OnceCell::new(),
+            add_by_ns: OnceCell::new(),
+            add_ns_of: OnceCell::new(),
+            touch_index: OnceCell::new(),
+            nested_touch: OnceCell::new(),
+            friend_index: OnceCell::new(),
+            summaries: RefCell::default(),
             remove_index: OnceCell::new(),
             ref_index: RefCell::default(),
         };
@@ -750,7 +847,10 @@ impl<'a, 'c> View<'a, 'c> {
         for &(t, d) in cf.add.iter().chain(cf.remove) {
             v.check_ns(t)?;
             v.check_decl(d)?;
-            if ast.decls.get(d).kind() == DeclKind::Namespace {
+            if matches!(
+                ast.decls.get(d).kind(),
+                DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export
+            ) {
                 return Err(NsViewError::NamespaceInAddRemove(d));
             }
         }
@@ -838,16 +938,13 @@ impl<'a, 'c> View<'a, 'c> {
             return true;
         }
         let ast = self.ast;
-        self.cf.add.iter().any(|&(t, x)| {
-            x == a
-                && match (self.norm(t), &w) {
-                    (NsRef::Real(td), Written::Known { global, comps, .. }) => {
-                        let first_t = ast.first(td);
-                        !self.rehomed_around(first_t).is_empty()
-                            || !self.written_same_from(comps, *global, first_t)
-                    }
-                    _ => true,
-                }
+        self.add_namespaces_of(a).iter().any(|&t| match (t, &w) {
+            (NsRef::Real(td), Written::Known { global, comps, .. }) => {
+                let first_t = ast.first(td);
+                !self.rehomed_around(first_t).is_empty()
+                    || !self.written_same_from(comps, *global, first_t)
+            }
+            _ => true,
         })
     }
 
@@ -1061,15 +1158,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// True when the view adds using-declaration `u` (or one of its
     /// shadows) to namespace `at`.
     fn added_at(&self, u: DeclId, at: NsRef) -> bool {
-        let ast = self.ast;
-        self.cf.add.iter().any(|&(t, a)| {
-            (a == u
-                || (matches!(
-                    ast.decls.get(a).kind(),
-                    DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow
-                ) && ast.shadow_using(a) == Some(u)))
-                && self.norm(t) == at
-        })
+        self.add_namespaces_of(u).contains(&at)
     }
 
     /// True when added declaration `d` moves only part of its entity:
@@ -1143,7 +1232,8 @@ impl<'a, 'c> View<'a, 'c> {
     /// The declarations (first ones) whose move carries table entry `x`
     /// with it, as its namespace declares both: an unscoped enumeration
     /// for its enumerator; a namespace-scope anonymous union's variable
-    /// and class for a member reached through it. Empty for others.
+    /// and class for a member reached through it; a structured binding
+    /// declaration's variable for a binding. Empty for others.
     fn carriers(&self, x: DeclId) -> Vec<DeclId> {
         let ast = self.ast;
         let mut out = Vec::new();
@@ -1154,6 +1244,13 @@ impl<'a, 'c> View<'a, 'c> {
                     && ast.is_transparent(c)
                 {
                     out.push(ast.first(c));
+                }
+            }
+            DeclKind::Binding => {
+                if let Some(v) = ast.decls.binding_decomp(x)
+                    && ast.decls.get(v).kind() == DeclKind::Var
+                {
+                    out.push(ast.first(v));
                 }
             }
             DeclKind::IndirectField => {
@@ -1191,7 +1288,8 @@ impl<'a, 'c> View<'a, 'c> {
     }
 
     /// True when added declaration `d` carries a member named `name`
-    /// ([`View::carriers`]: an enumerator, an anonymous union's member)
+    /// ([`View::carriers`]: an enumerator, an anonymous union's member, a
+    /// structured binding)
     /// that the view does not add to namespace `t` with it, or is such a
     /// member, named `name`, added without what carries it. Costs O(1)
     /// for a `d` that is neither named `name` nor a possible carrier (an
@@ -1226,63 +1324,208 @@ impl<'a, 'c> View<'a, 'c> {
         }
     }
 
-    /// True when added declaration (or using-declaration) `d`, bringing
-    /// `sides` into namespace `t` (`d` itself, or a using-declaration's
-    /// set), may conflict with, or redeclare, something `t` declares under
-    /// `name` in the view ([namespace.udecl]/14, [basic.scope.scope]/4,
-    /// [basic.link]/11): its own table entries (not those through an
-    /// inline namespace; hidden friends included; a using-declaration's
-    /// shadows as its set in the view), namespaces the view re-homes or
-    /// creates in it, and other `add`s to it (from any namespace: a
-    /// using-declaration's set may have grown since they stood together),
-    /// not `d`'s entity. Two declarations conflict unless
-    /// [`View::may_correspond`] rules it out; another added
+    /// True when added declaration (or using-declaration, or a friend an
+    /// added class carries) `d`, bringing `sides` into namespace `t` (`d`
+    /// itself, or a using-declaration's set), may conflict with, or
+    /// redeclare, something `t` declares under `name` in the view
+    /// ([namespace.udecl]/14, [basic.scope.scope]/4, [basic.link]/11):
+    /// its own table entries (not those through an inline namespace;
+    /// hidden friends included; a using-declaration's shadows as its set
+    /// in the view), namespaces the view re-homes or creates in it, other
+    /// `add`s to it (from any namespace: a using-declaration's set may
+    /// have grown since they stood together) and the friends added
+    /// classes carry into it, not `d`'s entity. Two declarations conflict
+    /// unless [`View::may_correspond`] rules it out; another added
     /// using-declaration counts by its set recomputed there, and always
-    /// when `d` is a using-declaration too. Costs O(k) in the k
-    /// declarations of `name` in `t` (the adds are indexed by namespace
-    /// and name), so n declarations of one name added to one namespace
-    /// cost O(n²) per lookup of that name (each against the others).
+    /// when `d` is a using-declaration too, or when two are added. Costs
+    /// O(|sides|) plus the using-declarations of `name` there: the rest
+    /// is a [`NameSummary`] built once per query and name.
     fn dest_conflict(&self, t: NsRef, name: DeclName, d: DeclId, sides: &[DeclId]) -> bool {
         let ast = self.ast;
         let t = self.norm(t);
-        let home = self.member_home(d);
-        if t == NsRef::Real(home) {
+        if t == NsRef::Real(self.member_home(d)) {
             return false;
         }
-        let e = ast.first(d);
+        let sum = self.summary(t, name);
+        if sum.namespace {
+            return true;
+        }
+        let clash_one = |side: DeclId| {
+            let side = ast.strip_shadow(side);
+            let ent = ast.first(side);
+            match self.conflict_class(side, false) {
+                ConflictClass::Plain(variadic, params) => {
+                    sum.plain.get(&(variadic, params)).is_some_and(|two| two.other_than(ent))
+                        || sum.other.other_than(ent)
+                }
+                ConflictClass::Template => {
+                    sum.template.other_than(ent) || sum.other.other_than(ent)
+                }
+                ConflictClass::Other => sum.any.other_than(ent),
+            }
+        };
+        if sides.iter().any(|&s| clash_one(s)) {
+            return true;
+        }
         let clash = |x: DeclId| sides.iter().any(|&s| self.may_correspond(s, x));
-        let using_of = |a: DeclId| match ast.decls.get(a).kind() {
+        let d_using = self.using_of(d);
+        let set_clashes = |u: DeclId| match self.using_outcome(u, name, t) {
+            UsingOutcome::Exact(found) => found.iter().any(|&f| clash(f)),
+            _ => true,
+        };
+        if sum.table_usings.iter().any(|&u| Some(u) != d_using && set_clashes(u)) {
+            return true;
+        }
+        let others: Vec<DeclId> =
+            sum.added_usings.iter().copied().filter(|&u| Some(u) != d_using).collect();
+        match others.as_slice() {
+            [] => false,
+            // Recomputing it would check it against `d` again.
+            [u] if d_using.is_none() => set_clashes(*u),
+            // Two added using-declarations of one name are not compared.
+            _ => true,
+        }
+    }
+
+    /// The positions in `add` of the adds to namespace `y` (normalized),
+    /// in `add` order. Indexed once per query.
+    fn adds_in(&self, y: NsRef) -> &[u32] {
+        self.add_by_ns
+            .get_or_init(|| {
+                let mut index: HashMap<NsRef, Vec<u32>> = HashMap::new();
+                for (i, &(at, _)) in self.cf.add.iter().enumerate() {
+                    index.entry(self.norm(at)).or_default().push(i as u32);
+                }
+                index
+            })
+            .get(&y)
+            .map_or(&[][..], Vec::as_slice)
+    }
+
+    /// The namespaces (normalized) the view adds declaration `a` to; for a
+    /// using-declaration, also those it adds one of its shadows to.
+    /// Indexed once per query.
+    fn add_namespaces_of(&self, a: DeclId) -> &[NsRef] {
+        let ast = self.ast;
+        self.add_ns_of
+            .get_or_init(|| {
+                let mut index: HashMap<DeclId, Vec<NsRef>> = HashMap::new();
+                for &(at, x) in self.cf.add {
+                    let at = self.norm(at);
+                    index.entry(x).or_default().push(at);
+                    if matches!(
+                        ast.decls.get(x).kind(),
+                        DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow
+                    ) && let Some(u) = ast.shadow_using(x)
+                    {
+                        index.entry(u).or_default().push(at);
+                    }
+                }
+                index
+            })
+            .get(&a)
+            .map_or(&[][..], Vec::as_slice)
+    }
+
+    /// The using-declaration `a` is or stands for (a shadow's).
+    fn using_of(&self, a: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        match ast.decls.get(a).kind() {
             DeclKind::Using | DeclKind::UsingEnum => Some(a),
             DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => ast.shadow_using(a),
             _ => None,
+        }
+    }
+
+    /// `s`'s [`ConflictClass`]; `templated` (a friend of a templated
+    /// class) is always `Other`.
+    fn conflict_class(&self, s: DeclId, templated: bool) -> ConflictClass {
+        let ast = self.ast;
+        match ast.decls.get(s).kind() {
+            _ if templated => ConflictClass::Other,
+            DeclKind::Function if !ast.is_extern_c(s) => {
+                let types = &ast.types;
+                match ast.decls.get(s).ty().and_then(|q| types.proto(q)) {
+                    Some(p) => ConflictClass::Plain(
+                        p.variadic(),
+                        types.params(p).iter().map(|&x| types.canonical(x)).collect(),
+                    ),
+                    None => ConflictClass::Other,
+                }
+            }
+            DeclKind::FunctionTemplate => ConflictClass::Template,
+            _ => ConflictClass::Other,
+        }
+    }
+
+    /// The [`NameSummary`] of `name` in namespace `t` (normalized), built
+    /// once per query.
+    fn summary(&self, t: NsRef, name: DeclName) -> std::rc::Rc<NameSummary> {
+        if let Some(x) = self.summaries.borrow().get(&(t, name)) {
+            return std::rc::Rc::clone(x);
+        }
+        let ast = self.ast;
+        let mut sum = NameSummary::default();
+        let put = |sum: &mut NameSummary, x: DeclId, templated: bool| {
+            let e = ast.first(x);
+            sum.any.put(e);
+            match self.conflict_class(x, templated) {
+                ConflictClass::Plain(v, k) => sum.plain.entry((v, k)).or_default().put(e),
+                ConflictClass::Template => sum.template.put(e),
+                ConflictClass::Other => sum.other.put(e),
+            }
         };
         if let NsRef::Real(td) = t {
             for (x, flags) in ast.lookup.lookup_local(td, name).iter_with_flags() {
-                if flags.contains(LookupFlags::VIA_INLINE)
-                    || self.removed(x)
-                    || ast.first(x) == e
-                    || using_of(x) == Some(d)
-                {
+                if flags.contains(LookupFlags::VIA_INLINE) || self.removed(x) {
                     continue;
                 }
-                let hit = match using_of(x) {
-                    Some(u) => match self.using_outcome(u, name, t) {
-                        UsingOutcome::Exact(found) => found.iter().any(|&f| clash(f)),
-                        _ => true,
-                    },
-                    None => clash(x),
-                };
-                if hit {
-                    return true;
+                match self.using_of(x) {
+                    Some(u) => {
+                        if !sum.table_usings.contains(&u) {
+                            sum.table_usings.push(u);
+                        }
+                    }
+                    None => put(&mut sum, x, false),
                 }
             }
         }
-        let adds = self.add_names.get_or_init(|| {
+        for &a in self.add_names().get(&(t, name)).map_or(&[][..], Vec::as_slice) {
+            match self.using_of(a) {
+                Some(u) => {
+                    if !sum.added_usings.contains(&u) {
+                        sum.added_usings.push(u);
+                    }
+                }
+                None => put(&mut sum, a, false),
+            }
+        }
+        for fr in self.moved_friends(t, name) {
+            put(&mut sum, fr.decl, fr.templated);
+        }
+        sum.namespace =
+            self.cf.rehome_ns.iter().any(|&(r, p)| {
+                ast.decls.get(self.ns_primary(r)).name() == name && self.norm(p) == t
+            }) || self
+                .cf
+                .new_ns
+                .iter()
+                .any(|n| DeclName::ident(n.name) == name && self.norm(n.parent) == t);
+        let sum = std::rc::Rc::new(sum);
+        self.summaries.borrow_mut().insert((t, name), std::rc::Rc::clone(&sum));
+        sum
+    }
+
+    /// The `add`s that are not using-directives, by `(namespace
+    /// normalized, name)` ([`View::add_names`]).
+    fn add_names(&self) -> &HashMap<(NsRef, DeclName), Vec<DeclId>> {
+        let ast = self.ast;
+        self.add_names.get_or_init(|| {
             let mut index: HashMap<(NsRef, DeclName), Vec<DeclId>> = HashMap::new();
             for &(at, a) in self.cf.add {
                 let at = self.norm(at);
                 let mut names = Vec::new();
-                match using_of(a) {
+                match self.using_of(a) {
                     Some(u) => {
                         names.push(ast.decls.get(u).name());
                         names.extend(ast.using_shadows(u).map(|sh| ast.decls.get(sh).name()));
@@ -1297,32 +1540,79 @@ impl<'a, 'c> View<'a, 'c> {
                 }
             }
             index
+        })
+    }
+
+    /// The friend declarations named `name` that the classes added to
+    /// namespace `t` (normalized) carry there: each friend of an added
+    /// class declaration (its member list, nested classes and class
+    /// templates included, 64 deep) whose namespace is the class's
+    /// ([namespace.memdef]/3: an unqualified friend declares a member of
+    /// the innermost enclosing namespace, which moves with the class).
+    /// A qualified friend naming that namespace counts too (an
+    /// over-refusal). Indexed once per query.
+    fn moved_friends(&self, t: NsRef, name: DeclName) -> Vec<MovedFriend> {
+        let ast = self.ast;
+        let index = self.friend_index.get_or_init(|| {
+            let mut index: HashMap<(NsRef, DeclName), Vec<MovedFriend>> = HashMap::new();
+            for &(at, a) in self.cf.add {
+                let (templated, rec) = match ast.decls.get(a).kind() {
+                    DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => (false, a),
+                    DeclKind::ClassTemplatePartialSpecialization => (true, a),
+                    DeclKind::ClassTemplate => match ast.template_info(a).and_then(|i| i.pattern) {
+                        Some(p) => (true, p),
+                        None => continue,
+                    },
+                    _ => continue,
+                };
+                let at = self.norm(at);
+                let home = semantic_namespace(ast, a);
+                let mut stack = vec![(rec, templated, 0u32)];
+                while let Some((r, templated, depth)) = stack.pop() {
+                    for m in ast.members(r) {
+                        let md = ast.decls.get(m);
+                        let target = match md.kind() {
+                            DeclKind::Friend => match ast.decls.friend_target(m) {
+                                crate::decl::FriendTarget::Decl(fd) => Some(fd),
+                                crate::decl::FriendTarget::Type { owned_tag, .. } => owned_tag,
+                            },
+                            DeclKind::CXXRecord
+                                if depth < NEST_BOUND && !md.has(DeclFlags::IMPLICIT) =>
+                            {
+                                stack.push((m, templated, depth + 1));
+                                None
+                            }
+                            DeclKind::ClassTemplate
+                            | DeclKind::ClassTemplatePartialSpecialization
+                                if depth < NEST_BOUND =>
+                            {
+                                let p = match md.kind() {
+                                    DeclKind::ClassTemplate => {
+                                        ast.template_info(m).and_then(|i| i.pattern)
+                                    }
+                                    _ => Some(m),
+                                };
+                                if let Some(p) = p {
+                                    stack.push((p, true, depth + 1));
+                                }
+                                None
+                            }
+                            _ => None,
+                        };
+                        if let Some(fd) = target
+                            && semantic_namespace(ast, fd) == home
+                        {
+                            index
+                                .entry((at, ast.decls.get(fd).name()))
+                                .or_default()
+                                .push(MovedFriend { decl: fd, templated });
+                        }
+                    }
+                }
+            }
+            index
         });
-        self.cf
-            .rehome_ns
-            .iter()
-            .any(|&(r, p)| ast.decls.get(self.ns_primary(r)).name() == name && self.norm(p) == t)
-            || self
-                .cf
-                .new_ns
-                .iter()
-                .any(|n| DeclName::ident(n.name) == name && self.norm(n.parent) == t)
-            || adds.get(&(t, name)).is_some_and(|v| {
-                v.iter().any(|&a| {
-                    if a == d || using_of(a) == Some(d) {
-                        return false;
-                    }
-                    match using_of(a) {
-                        // Recomputing it would check it against `d` again.
-                        Some(_) if using_of(d).is_some() => true,
-                        Some(u) => match self.using_outcome(u, name, t) {
-                            UsingOutcome::Exact(found) => found.iter().any(|&f| clash(f)),
-                            _ => true,
-                        },
-                        None => clash(a),
-                    }
-                })
-            })
+        index.get(&(t, name)).cloned().unwrap_or_default()
     }
 
     /// False only when declarations `a` and `b` (a shadow stands for its
@@ -1525,7 +1815,10 @@ impl<'a, 'c> View<'a, 'c> {
         }
     }
 
-    /// The `add`s for `x` or its inline set, in `add` order.
+    /// The `add`s for `x` or its inline set, in `add` order (only those
+    /// namespaces' adds are read). A friend an added class carries there
+    /// that may conflict with a declaration of `name` refuses the lookup
+    /// ([`View::moved_friends`]; it is not found, being a friend).
     #[allow(clippy::too_many_arguments)]
     fn added_entries(
         &self,
@@ -1537,7 +1830,22 @@ impl<'a, 'c> View<'a, 'c> {
         f: &mut dyn FnMut(NsRef, NsHeld),
     ) {
         let ast = self.ast;
-        for &(t, d) in self.cf.add {
+        if self.cf.add.is_empty() {
+            return;
+        }
+        let mut positions: Vec<u32> = Vec::new();
+        for holder in std::iter::once(x).chain(self.inline_set(x)) {
+            positions.extend_from_slice(self.adds_in(holder));
+            for fr in self.moved_friends(holder, name) {
+                if self.dest_conflict(holder, name, fr.decl, &[fr.decl]) {
+                    self.refuse(NsViewError::Unanswerable(fr.decl));
+                }
+            }
+        }
+        positions.sort_unstable();
+        positions.dedup();
+        for pos in positions {
+            let (t, d) = self.cf.add[pos as usize];
             let t = self.norm(t);
             let Some(held) = self.holds(t, x) else { continue };
             let kind = ast.decls.get(d).kind();
@@ -1556,14 +1864,14 @@ impl<'a, 'c> View<'a, 'c> {
                         self.refuse(NsViewError::Unanswerable(d));
                     }
                 }
-                (_, Some(u)) => {
-                    let named = ast.decls.get(u).name() == name
-                        || ast.using_shadows(u).any(|s| ast.decls.get(s).name() == name);
+                (_, Some(ud)) => {
+                    let named = ast.decls.get(ud).name() == name
+                        || ast.using_shadows(ud).any(|s| ast.decls.get(s).name() == name);
                     if named && (limit.is_some() || self.unplaced.get()) {
-                        self.refuse(NsViewError::Unanswerable(u));
-                    } else if named && !usings.borrow().contains(&u) {
-                        usings.borrow_mut().push(u);
-                        self.using_set(u, name, t, accept, f);
+                        self.refuse(NsViewError::Unanswerable(ud));
+                    } else if named && !usings.borrow().contains(&ud) {
+                        usings.borrow_mut().push(ud);
+                        self.using_set(ud, name, t, accept, f);
                     }
                 }
                 _ if self.carried_left(d, name, t) => {
@@ -1937,16 +2245,18 @@ impl<'a, 'c> View<'a, 'c> {
         let cf = self.cf;
         !cf.new_ns.is_empty()
             || !cf.rehome_ns.is_empty()
-            || cf.add.iter().chain(cf.remove).any(|&(_, d)| {
-                matches!(
-                    self.ast.decls.get(d).kind(),
-                    DeclKind::NamespaceAlias
-                        | DeclKind::UsingDirective
-                        | DeclKind::Using
-                        | DeclKind::UsingEnum
-                        | DeclKind::UsingShadow
-                        | DeclKind::ConstructorUsingShadow
-                ) || self.nested_name_kind(NsRef::Real(d))
+            || *self.nested_touch.get_or_init(|| {
+                cf.add.iter().chain(cf.remove).any(|&(_, d)| {
+                    matches!(
+                        self.ast.decls.get(d).kind(),
+                        DeclKind::NamespaceAlias
+                            | DeclKind::UsingDirective
+                            | DeclKind::Using
+                            | DeclKind::UsingEnum
+                            | DeclKind::UsingShadow
+                            | DeclKind::ConstructorUsingShadow
+                    ) || self.nested_name_kind(NsRef::Real(d))
+                })
             })
     }
 
@@ -1961,31 +2271,34 @@ impl<'a, 'c> View<'a, 'c> {
         if !cf.rehome_ns.is_empty() && self.rehome_touches(names, global, at) {
             return true;
         }
-        for &(_, d) in cf.add.iter().chain(cf.remove) {
-            if hit(ast.decls.get(d).name()) {
-                return true;
-            }
-            let using = match ast.decls.get(d).kind() {
-                DeclKind::Using | DeclKind::UsingEnum => Some(d),
-                DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => ast.shadow_using(d),
-                DeclKind::UsingDirective => {
-                    if let Some(t) = ast.using_target(d)
-                        && names.iter().any(|&n| self.unit_finds(self.ns_primary(t), n))
-                    {
-                        return true;
+        let (moved_names, targets) = self.touch_index.get_or_init(|| {
+            let mut moved_names = HashSet::new();
+            let mut targets = Vec::new();
+            for &(_, d) in cf.add.iter().chain(cf.remove) {
+                moved_names.insert(ast.decls.get(d).name());
+                let using = match ast.decls.get(d).kind() {
+                    DeclKind::Using | DeclKind::UsingEnum => Some(d),
+                    DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => ast.shadow_using(d),
+                    DeclKind::UsingDirective => {
+                        if let Some(t) = ast.using_target(d) {
+                            let t = self.ns_primary(t);
+                            if !targets.contains(&t) {
+                                targets.push(t);
+                            }
+                        }
+                        None
                     }
-                    None
+                    _ => None,
+                };
+                if let Some(u) = using {
+                    moved_names.insert(ast.decls.get(u).name());
+                    moved_names.extend(ast.using_shadows(u).map(|sh| ast.decls.get(sh).name()));
                 }
-                _ => None,
-            };
-            if let Some(u) = using
-                && (hit(ast.decls.get(u).name())
-                    || ast.using_shadows(u).any(|s| hit(ast.decls.get(s).name())))
-            {
-                return true;
             }
-        }
-        false
+            (moved_names, targets)
+        });
+        names.iter().any(|n| moved_names.contains(n))
+            || targets.iter().any(|&t| names.iter().any(|&n| self.unit_finds(t, n)))
     }
 
     /// A re-homing may change what component `names` written in `at`
@@ -2224,10 +2537,15 @@ impl<'a, 'c> View<'a, 'c> {
                 }
             }
         }
-        for &(t, d) in self.cf.add {
-            if ast.decls.get(d).kind() == DeclKind::UsingDirective
-                && holders.contains(&self.norm(t))
-            {
+        let mut positions: Vec<u32> = Vec::new();
+        for &y in &holders {
+            positions.extend_from_slice(self.adds_in(y));
+        }
+        positions.sort_unstable();
+        positions.dedup();
+        for i in positions {
+            let (t, d) = self.cf.add[i as usize];
+            if ast.decls.get(d).kind() == DeclKind::UsingDirective {
                 if limit.is_some() || self.unplaced.get() {
                     // Where it goes relative to the using-declaration
                     // being recomputed is not given.
@@ -2307,15 +2625,14 @@ impl<'a, 'c> View<'a, 'c> {
     ) -> NsLookup {
         let ast = self.ast;
         let mut out = NsLookup::default();
-        let mut entities: Vec<NsRef> = Vec::new();
+        // The entities reported (a set: an overload set can be large).
+        let mut entities: HashSet<NsRef> = HashSet::new();
         let entity = |r: NsRef| match r {
             NsRef::Real(d) => NsRef::Real(ast.first(d)),
             NsRef::New(_) => r,
         };
         self.own_set(n, name, limit, accept, &mut |decl, held| {
-            let e = entity(decl);
-            if !entities.contains(&e) {
-                entities.push(e);
+            if entities.insert(entity(decl)) {
                 let how = match held {
                     NsHeld::Own => NsHow::Own,
                     NsHeld::Inline { via } => NsHow::Inline { via },
@@ -2342,11 +2659,9 @@ impl<'a, 'c> View<'a, 'c> {
                 let mut hit = false;
                 self.own_set(m, name, limit, accept, &mut |decl, held| {
                     hit = true;
-                    let e = entity(decl);
-                    if entities.contains(&e) {
+                    if !entities.insert(entity(decl)) {
                         return;
                     }
-                    entities.push(e);
                     let path = path.get_or_insert_with(|| chain(&parents, n, m)).clone();
                     let head = path[0];
                     let known = first_dir.iter().find(|(h, _)| *h == head).map(|&(_, d)| d);

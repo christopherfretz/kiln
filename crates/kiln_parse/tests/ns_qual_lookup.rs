@@ -1741,6 +1741,7 @@ fn counterfactual_carried_members_cost_is_linear() {
     };
     let with = time(&build(true));
     let without = time(&build(false));
+    println!("enumerators moved: {with:?}; functions instead: {without:?}");
     assert!(
         with <= without * 4 + std::time::Duration::from_millis(5),
         "moving enumerators made the lookup superlinear: {with:?} against {without:?}"
@@ -1761,4 +1762,206 @@ fn counterfactual_alias_moved_into_its_target() {
     let cf = NsCounterfactual { add: &[(x, ax)], remove: &[(n, ax)], ..Default::default() };
     assert_eq!(u.resolve("X::AX", &cf), "X");
     assert_eq!(u.resolve("X::AX::AX", &cf), "X");
+}
+
+/// A moved class's friend functions are declared in its new namespace
+/// ([namespace.memdef]/3), hidden or not: one that may conflict with, or
+/// redeclare, a declaration of its name there is refused like an added
+/// declaration (clang on the moved source: "functions that differ only
+/// in their return type cannot be overloaded"; a definition twice: a
+/// redefinition). One that cannot correspond is answered.
+#[test]
+fn counterfactual_move_class_with_friends() {
+    let moved = |src: &str| {
+        let u = parse(src);
+        let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+        let c = u.decl("A", "C");
+        let cf = NsCounterfactual { add: &[(b, c)], remove: &[(a, c)], ..Default::default() };
+        lookup_in_namespace(&u.ast, b, u.id("f"), &cf).map(|r| u.render(&r, &cf))
+    };
+    let refused = |r: Result<String, NsViewError>| matches!(r, Err(NsViewError::Unanswerable(_)));
+    assert!(refused(moved(
+        "namespace A { struct C { friend int f(); }; }\nnamespace B { void f(); }"
+    )));
+    assert!(refused(moved(
+        "namespace A { struct C { friend void f() {} }; }\nnamespace B { void f() {} }"
+    )));
+    // A friend redeclaring a function of its namespace moves too.
+    assert!(refused(moved(
+        "namespace A { int f(); struct C { friend int f(); }; }\nnamespace B { void f(); }"
+    )));
+    // A nested class's friend, and a friend function template.
+    assert!(refused(moved(
+        "namespace A { struct C { struct D { friend int f(); }; }; }\nnamespace B { void f(); }"
+    )));
+    assert!(refused(moved(
+        "namespace A { struct C { template <class T> friend void f(T); }; }
+         namespace B { template <class T> void f(T); }"
+    )));
+    // Another parameter-type-list: an overload, the hidden friend not found.
+    assert_eq!(
+        moved("namespace A { struct C { friend int f(int); }; }\nnamespace B { void f(); }"),
+        Ok("f@2 own".to_owned())
+    );
+    assert_eq!(
+        moved("namespace A { struct C { friend int f(); }; }\nnamespace B {}"),
+        Ok(String::new())
+    );
+    // Against an added declaration, and another moved class's friend.
+    let u = parse(
+        "namespace A { struct C { friend int f(); }; }
+         namespace D { struct E { friend void f(); }; void f(); }
+         namespace B {}",
+    );
+    let (na, nb, nd) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")), NsRef::Real(u.ns("D")));
+    let (cc, ce) = (u.decl("A", "C"), u.decl("D", "E"));
+    let df = u.decl("D", "f");
+    let cf = NsCounterfactual {
+        add: &[(nb, cc), (nb, df)],
+        remove: &[(na, cc), (nd, df)],
+        ..Default::default()
+    };
+    assert!(refused(lookup_in_namespace(&u.ast, nb, u.id("f"), &cf).map(|r| u.render(&r, &cf))));
+    let cf = NsCounterfactual {
+        add: &[(nb, cc), (nb, ce)],
+        remove: &[(na, cc), (nd, ce)],
+        ..Default::default()
+    };
+    assert!(refused(lookup_in_namespace(&u.ast, nb, u.id("f"), &cf).map(|r| u.render(&r, &cf))));
+}
+
+/// A namespace-scope structured binding declaration declares its
+/// bindings with its (unnamed) variable ([dcl.struct.bind]): they move
+/// together, or the lookup is refused.
+#[test]
+fn counterfactual_move_structured_bindings() {
+    let u = parse(
+        "struct P { int a, b; };
+         namespace A { static auto [a, b] = P{1, 2}; }
+         namespace B {}",
+    );
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let var = u.member("A", DeclKind::Var);
+    let (ba, bb) = (u.decl("A", "a"), u.decl("A", "b"));
+    // The variable alone.
+    let cf = NsCounterfactual { add: &[(b, var)], remove: &[(a, var)], ..Default::default() };
+    assert_eq!(u.qe("B", "a", &cf), NsViewError::Unanswerable(var));
+    assert_eq!(u.qe("A", "a", &cf), NsViewError::Unanswerable(ba));
+    // A binding alone.
+    let cf = NsCounterfactual { add: &[(b, ba)], remove: &[(a, ba)], ..Default::default() };
+    assert_eq!(u.qe("B", "a", &cf), NsViewError::Unanswerable(ba));
+    assert_eq!(u.qe("A", "a", &cf), NsViewError::Unanswerable(ba));
+    // All of it.
+    let cf = NsCounterfactual {
+        add: &[(b, var), (b, ba), (b, bb)],
+        remove: &[(a, var), (a, ba), (a, bb)],
+        ..Default::default()
+    };
+    assert_eq!(u.qc("A", "a", &cf), "");
+    assert_eq!(u.qc("B", "b", &cf), "b@2 own");
+}
+
+/// Moving n overloads of one name together costs a lookup of that name
+/// time linear in n: the conflict test keys the declarations by
+/// parameter-type-list instead of comparing them pairwise (which took
+/// 0.7 s for 1,000 and 11 s for 4,000 in a debug build).
+#[test]
+fn counterfactual_overload_move_cost_is_linear() {
+    let time = |n: usize| {
+        let mut s = String::new();
+        for k in 0..n {
+            let _ = writeln!(s, "struct S{k} {{}};");
+        }
+        s += "namespace A {\n";
+        for k in 0..n {
+            let _ = writeln!(s, "void f(S{k});");
+        }
+        s += "}\nnamespace B {}\n";
+        let u = parse(&s);
+        let (src, dst) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+        let fs: Vec<DeclId> = u.ast.members(u.ns("A")).collect();
+        let add: Vec<_> = fs.iter().map(|&m| (dst, m)).collect();
+        let remove: Vec<_> = fs.iter().map(|&m| (src, m)).collect();
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let r = lookup_in_namespace(&u.ast, dst, u.id("f"), &cf).expect("answered");
+                let e = start.elapsed();
+                assert_eq!(r.found.len(), n);
+                e
+            })
+            .min()
+            .unwrap()
+    };
+    let small = time(500);
+    let large = time(2000);
+    println!("overloads moved: 500 in {small:?}; 2000 in {large:?}");
+    assert!(
+        large <= small * 8 + std::time::Duration::from_millis(5),
+        "moving overloads made the lookup superlinear: {large:?} for 2000 against {small:?} for 500"
+    );
+}
+
+/// An `extern "C"` or `export` block is not a declaration a view moves:
+/// its members are listed instead (the block in `add` or `remove` is an
+/// error, like a namespace).
+#[test]
+fn counterfactual_linkage_block_in_add_remove() {
+    let u = parse("namespace A { extern \"C\" { void f(); } }\nnamespace B {}");
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let ls = u.member("A", DeclKind::LinkageSpec);
+    let cf = NsCounterfactual { add: &[(b, ls)], ..Default::default() };
+    assert_eq!(u.qe("B", "f", &cf), NsViewError::NamespaceInAddRemove(ls));
+    let cf = NsCounterfactual { remove: &[(a, ls)], ..Default::default() };
+    assert_eq!(u.qe("A", "f", &cf), NsViewError::NamespaceInAddRemove(ls));
+    let fd = u.decl("A", "f");
+    let cf = NsCounterfactual { add: &[(b, fd)], remove: &[(a, fd)], ..Default::default() };
+    assert_eq!(u.qc("B", "f", &cf), "f@1 own");
+}
+
+/// A lookup walking many nominated namespaces reads only each one's own
+/// `add`s: its cost does not grow with the adds to other namespaces
+/// (before the adds were indexed by namespace, 4,000 adds and 1,000
+/// using-directives took 1 s in a debug build).
+#[test]
+fn counterfactual_closure_walk_cost_ignores_other_adds() {
+    let mut s = String::new();
+    for k in 0..1000 {
+        let _ = writeln!(s, "namespace D{k} {{ int x{k}; }}");
+    }
+    s += "namespace N {\n";
+    for k in 0..1000 {
+        let _ = writeln!(s, "using namespace D{k};");
+    }
+    s += "}\nnamespace A {\n";
+    for k in 0..4000 {
+        let _ = writeln!(s, "void g{k}();");
+    }
+    s += "}\nnamespace B {}\n";
+    let u = parse(&s);
+    let (src, dst) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let gs: Vec<DeclId> = u.ast.members(u.ns("A")).collect();
+    let time = |n: usize| {
+        let add: Vec<_> = gs[..n].iter().map(|&m| (dst, m)).collect();
+        let remove: Vec<_> = gs[..n].iter().map(|&m| (src, m)).collect();
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ns("N")), u.id("zzz"), &cf);
+                let e = start.elapsed();
+                assert!(r.expect("answered").found.is_empty());
+                e
+            })
+            .min()
+            .unwrap()
+    };
+    let small = time(1000);
+    let large = time(4000);
+    println!("closure walk: 1000 adds in {small:?}; 4000 in {large:?}");
+    assert!(
+        large <= small * 2 + std::time::Duration::from_millis(5),
+        "the closure walk read every add: {large:?} for 4000 against {small:?} for 1000"
+    );
 }

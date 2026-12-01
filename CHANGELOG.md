@@ -111,10 +111,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   when every place in its new namespace gives the same set), so an unrelated
   view gives the plain answer. A move lists every declaration of the entity
   (a template's explicit and partial specializations included; an
-  unscoped enumeration's enumerators and an anonymous union's members
-  move with it); a partial move, and a move into a namespace whose
-  declaration of the name it may conflict with or redeclare, are
-  refused. An added using-directive's, using-declaration's or namespace
+  unscoped enumeration's enumerators, an anonymous union's members and a
+  structured binding declaration's bindings move with it); a partial
+  move, and a move into a namespace whose declaration of the name it
+  (or a friend a moved class carries) may conflict with or redeclare,
+  are refused. An `extern "C"` or `export` block in the view is an
+  error (its members are moved instead). An added using-directive's, using-declaration's or namespace
   alias's written name is looked up again from its new place, and an
   alias whose target the view may change is not followed. Under a
   view the answer is exact or refused: a set kiln cannot recompute is
@@ -122,8 +124,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   change is refused, a using-declaration left naming nothing is reported as
   ill-formed, and an inconsistent view is a typed `NsViewError`, never a
   panic. A lookup under a view costs time linear in the view's size plus
-  the declarations of the looked-up name (n overloads of one name moved
-  together are compared pairwise).
+  the declarations of the looked-up name and the namespaces it walks
+  (overloads moved together are keyed by parameter-type-list, and each
+  walked namespace reads only its own adds).
   `resolve_ns_path` names a namespace under the view and `ns_closure` lists
   the namespaces a lookup walks. Requested by a refactoring tool. The closure
   walk (`ns_lookup::walk_closure`) is now shared with sema's qualified lookup,
