@@ -42,6 +42,9 @@ pub(super) struct NestedRec {
 enum Key {
     Ty(QRef),
     Nns(Vec<NnsRec>),
+    /// A dependent template name, by its carrier type `nns::template
+    /// name<>` (WP-1342, WP-3919).
+    Tmpl(u32),
 }
 
 impl Writer<'_, '_, '_> {
@@ -59,6 +62,17 @@ impl Writer<'_, '_, '_> {
                 WrittenKey::Nns(n) if self.nns_carried(n) => match self.nns_steps(n) {
                     Ok(s) => Key::Nns(s),
                     Err(_) => continue,
+                },
+                WrittenKey::Template(n) => match self.s.ast.types.template_name_view(n) {
+                    kiln_ast::types::TemplateName::DependentIdentifier { nns, name }
+                        if self.nns_carried(nns) =>
+                    {
+                        match self.dep_tname_carrier(nns, name) {
+                            Ok(t) => Key::Tmpl(t),
+                            Err(_) => continue,
+                        }
+                    }
+                    _ => continue,
                 },
                 _ => continue,
             };
@@ -529,6 +543,10 @@ pub(super) fn encode_written(w: &mut Wr, v: &[WrittenRec]) {
                 w.u8(1);
                 w.steps(s);
             }
+            Key::Tmpl(t) => {
+                w.u8(2);
+                w.u32(*t);
+            }
         }
         w.len(r.locs.len());
         for &l in &r.locs {
@@ -544,6 +562,7 @@ pub(super) fn decode_written(r: &mut Rd<'_>) -> Res<Vec<WrittenRec>> {
         let key = match r.u8()? {
             0 => Key::Ty(r.q()?),
             1 => Key::Nns(r.steps()?),
+            2 => Key::Tmpl(r.u32()?),
             _ => return bad("bad written-location key"),
         };
         let k = r.count(4)?;
@@ -603,6 +622,9 @@ pub(super) fn validate_written(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> R
     for r in &img.written {
         let ok = match &r.key {
             Key::Ty(q) => qref_ok(*q),
+            Key::Tmpl(t) => {
+                qref_ok(QRef { ty: *t, quals: 0 }) && super::tttp::dep_tname_ty(img, *t)
+            }
             Key::Nns(s) => {
                 super::steps_ok(img, s, img.decls.len())
                     && s.iter().all(|st| !matches!(st, NnsRec::Ty(q, _) if !qref_ok(*q)))
@@ -628,6 +650,13 @@ impl Sema<'_, '_> {
         for r in &img.written {
             let key = match &r.key {
                 Key::Ty(q) => WrittenKey::Type(self.image_ty(img, tys, ids, *q)),
+                Key::Tmpl(t) => {
+                    let q = self.image_ty(img, tys, ids, QRef { ty: *t, quals: 0 });
+                    match self.image_dep_tname(q) {
+                        Some(n) => WrittenKey::Template(n),
+                        None => continue,
+                    }
+                }
                 Key::Nns(s) => {
                     let mut qt = |me: &mut Self, q: QRef| me.image_ty(img, tys, ids, q);
                     match self.image_nns(img, s, ids, &mut qt) {
@@ -791,20 +820,34 @@ mod tests {
                 locs: vec![320, 330],
             },
         ];
+        // `T::template x` (WP-3919): the carrier type of the name.
+        let carrier = BUILTINS + 1 + img.types.len() as u32;
+        img.types.push(super::super::TyRec::Dep(super::super::deptypes::DepTy::Tmpl {
+            kw: kiln_ast::types::TagKeyword::Typename as u8,
+            steps: vec![NnsRec::Ty(t, false)],
+            name: 0,
+            args: Vec::new(),
+        }));
+        img.written.push(WrittenRec { key: Key::Tmpl(carrier), locs: vec![340] });
         img
     }
 
     /// spec/modules.md §11.11 "Dependent types" (WP-1284;
-    /// spec/sema-templates.md §5.8): written locations round-trip; a key
-    /// naming a type or a parameter name the image does not have is an
-    /// error.
+    /// spec/sema-templates.md §5.8): written locations round-trip (a
+    /// dependent template name's too, WP-3919); a key naming a type or a
+    /// parameter name the image does not have, or a template name key whose
+    /// type is no carrier, is an error.
     #[test]
     fn written_locations() {
         type Corrupt = (&'static str, fn(&mut Image));
         let img = written_sample();
         assert_eq!(decode(&encode(&img)), Ok(img));
-        let corrupt: [Corrupt; 3] = [
+        let corrupt: [Corrupt; 5] = [
             ("type out of range", |i| i.written[0].key = Key::Ty(QRef { ty: 9999, quals: 0 })),
+            ("template name carrier out of range", |i| i.written[2].key = Key::Tmpl(9999)),
+            ("template name key of no carrier", |i| {
+                i.written[2].key = Key::Tmpl(BUILTINS + 1 + 3);
+            }),
             ("identifier out of range", |i| i.written[1].key = Key::Nns(vec![NnsRec::Ident(99)])),
             ("type step out of range", |i| {
                 i.written[1].key = Key::Nns(vec![NnsRec::Ty(QRef { ty: 9999, quals: 0 }, false)]);

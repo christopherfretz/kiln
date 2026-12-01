@@ -24,13 +24,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`C<typename T::X> auto` for a variable in a function template's
   body, a function template's return type and a variable template) get
   their per-specialization rows (spec/ast.md §18.9.4).
-- A type recording site that cannot find the pattern entry of a
-  dependent type it substituted no longer drops the row silently: it
-  notes a miss, which `WrittenRefs::spec_misses()` exposes, the dump prints as
-  a `spec-miss` line, and PCH snapshots and module images carry
-  (`FORMAT_VERSION` 216, `IMAGE_VERSION` 119). With no misses, an entry
-  with no rows was never substituted (spec/ast.md §18.9.1
-  "Completeness").
+- A dependent template name written as a template template argument
+  or default (`Def<T::template Z>`, `template <class> class Tm =
+  T::template Z`, also in a member template's head and as a pack
+  expansion) gets its per-specialization rows; before, it got none
+  (spec/ast.md §18.9.4 "Template names").
+- A recording site for a dependent type, template name, using-declarator
+  or dependent identifier-named friend specialization that cannot find
+  the pattern entry it substituted no longer drops the row silently: it
+  notes a
+  miss, which `WrittenRefs::spec_misses()` exposes, the dump prints as a
+  `spec-miss` line, and PCH snapshots and module images carry
+  (`FORMAT_VERSION` 216, `IMAGE_VERSION` 119). For those entries, with no
+  misses, no rows means never substituted; spec/ast.md §18.9.1
+  "Completeness" lists the entries covered, the ones not covered yet
+  (dependent expressions) and the exemption for a redeclaration's
+  template-head.
 
 ### Added (WP-3849)
 

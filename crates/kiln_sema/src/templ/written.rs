@@ -8,7 +8,7 @@
 //! the one on the declared type's side of the declarator-id (clang keeps a
 //! `TypeLoc` per occurrence and reports at the name).
 
-use kiln_ast::ids::{NnsId, QualType};
+use kiln_ast::ids::{NnsId, QualType, TemplateNameId};
 use kiln_source::Loc;
 
 use crate::Sema;
@@ -64,6 +64,9 @@ pub(crate) enum WrittenKey {
     Type(QualType),
     /// A dependent nested-name-specifier component (`T::N::`).
     Nns(NnsId),
+    /// A dependent template name (`T::template Z` as a template template
+    /// argument).
+    Template(TemplateNameId),
 }
 
 impl Sema<'_, '_> {

@@ -11,6 +11,8 @@
 // forms, the others' by the member template of the class
 // specialization ([temp.mem]/1, [temp.param]/5, [temp.arg.general]/9).
 // Member templates never used record nothing, and nothing is a miss.
+// Two specializations of one member class template resolve its default
+// argument differently: two rows under one key (`D1<int>::I`).
 //@ written-refs: inst-member-template-head.refs
 //@ std: c++20
 struct Base { struct X { int m; }; template <class> struct Z { int m; }; };
@@ -59,3 +61,7 @@ int o = O<int>::M<long>::g(n::S{});
 template <class P, class R> struct PS;
 template <class P> struct PS<P, int> { template <class T, typename T::X *Q = nullptr, class U = typename T::X> static int g(T) { return 0; } };
 int ps = PS<char, int>::g(n::S{});
+namespace m { struct T { struct X { long b; }; }; }
+template <class P> struct D1 { template <class U, class D = typename U::X> struct I { D d; }; };
+D1<int>::I<n::S> d1a;
+D1<int>::I<m::T> d1b;

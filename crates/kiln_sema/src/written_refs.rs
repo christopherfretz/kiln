@@ -585,7 +585,21 @@ impl Sema<'_, '_> {
             Some(d) => (self.written_template_shadow(lookup.0, lookup.1, d), 0),
             None => (None, REF_DEPENDENT),
         };
-        self.push_written_ref(range, entity, found, role, q, flags)
+        let id = self.push_written_ref(range, entity, found, role, q, flags)?;
+        // A dependent `nns::template name` is resolved by the
+        // instantiation, found again by where its name is written (stage
+        // 4, spec/ast.md §18.9.4).
+        if let ArgView::Template(tn) | ArgView::TemplateExpansion { name: tn, .. } = arg.view()
+            && flags == REF_DEPENDENT
+            && matches!(
+                self.ast.types.template_name_view(tn),
+                TemplateName::DependentIdentifier { .. }
+            )
+        {
+            self.note_written_loc(crate::templ::written::WrittenKey::Template(tn), range.lo);
+            self.ast.written_refs.note_pattern_node(PatternNode::Template(tn, range.lo), id);
+        }
+        Some(id)
     }
 
     /// Records the pack named by `sizeof...(name)` at `range` (role

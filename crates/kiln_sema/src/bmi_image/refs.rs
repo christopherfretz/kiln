@@ -32,7 +32,7 @@ use super::body::PARAM;
 use super::{ArgRec, Image, LEX_TU, Locs, NONE, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
 use kiln_ast::names::OverloadedOperator;
-use kiln_ast::types::TemplateArg;
+use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, FoundDecl, FoundSetId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP,
     RefLookup, RefQualifier, RefRole, RootSlot, RootTag, SEARCH_ADL, SpecRef, SpecRefId, SubstKind,
@@ -113,6 +113,14 @@ pub(super) enum NodeRec {
     },
     /// A dependent operator's token in a body expression
     /// (`PatternNode::Oper`, spec/ast.md §18.13.6).
+    /// A dependent template name written as a template template
+    /// argument (`PatternNode::Template`, WP-3919): its carrier type
+    /// `nns::template name<>` (WP-1342) and its name's location.
+    Template {
+        entry: u32,
+        ty: u32,
+        loc: u32,
+    },
     Oper {
         entry: u32,
         expr: u32,
@@ -737,6 +745,15 @@ impl Writer<'_, '_, '_> {
                         .map_err(|_| "a dependent written operator outside the image's bodies")?,
                     slot,
                 },
+                PatternNode::Template(n, l) => {
+                    let TemplateName::DependentIdentifier { nns, name } =
+                        self.s.ast.types.template_name_view(n)
+                    else {
+                        continue;
+                    };
+                    let loc = self.ref_loc(l)?;
+                    NodeRec::Template { entry, ty: self.dep_tname_carrier(nns, name)?, loc }
+                }
             });
         }
         let mut udirs: Vec<((WrittenRefId, DeclId), DeclId)> = t.pattern_udirs().collect();
@@ -751,6 +768,40 @@ impl Writer<'_, '_, '_> {
             out.udirs.push(words);
         }
         Ok(())
+    }
+}
+
+/// One pattern node record: its tag, then its words.
+fn encode_node(b: &mut Wr, n: &NodeRec) {
+    match *n {
+        NodeRec::Expr { entry, expr } => {
+            b.u8(0);
+            b.u32(entry);
+            b.u32(expr);
+        }
+        NodeRec::Type { entry, ty, loc } => {
+            b.u8(1);
+            b.u32(entry);
+            b.q(ty);
+            b.u32(loc);
+        }
+        NodeRec::Decl { entry, decl } => {
+            b.u8(2);
+            b.u32(entry);
+            b.u32(decl);
+        }
+        NodeRec::Oper { entry, expr, slot } => {
+            b.u8(3);
+            b.u32(entry);
+            b.u32(expr);
+            b.u8(slot);
+        }
+        NodeRec::Template { entry, ty, loc } => {
+            b.u8(4);
+            b.u32(entry);
+            b.u32(ty);
+            b.u32(loc);
+        }
     }
 }
 
@@ -788,30 +839,7 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
     }
     b.len(t.nodes.len());
     for n in &t.nodes {
-        match *n {
-            NodeRec::Expr { entry, expr } => {
-                b.u8(0);
-                b.u32(entry);
-                b.u32(expr);
-            }
-            NodeRec::Type { entry, ty, loc } => {
-                b.u8(1);
-                b.u32(entry);
-                b.q(ty);
-                b.u32(loc);
-            }
-            NodeRec::Decl { entry, decl } => {
-                b.u8(2);
-                b.u32(entry);
-                b.u32(decl);
-            }
-            NodeRec::Oper { entry, expr, slot } => {
-                b.u8(3);
-                b.u32(entry);
-                b.u32(expr);
-                b.u8(slot);
-            }
-        }
+        encode_node(&mut b, n);
     }
     b.len(t.udirs.len());
     for u in &t.udirs {
@@ -994,6 +1022,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
             1 => NodeRec::Type { entry: r.u32()?, ty: r.q()?, loc: r.u32()? },
             2 => NodeRec::Decl { entry: r.u32()?, decl: r.u32()? },
             3 => NodeRec::Oper { entry: r.u32()?, expr: r.u32()?, slot: r.u8()? },
+            4 => NodeRec::Template { entry: r.u32()?, ty: r.u32()?, loc: r.u32()? },
             _ => return bad("bad written-reference pattern node"),
         });
     }
@@ -1145,6 +1174,9 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         NodeRec::Type { entry, ty, .. } => entry < ne && qref_ok(ty),
         NodeRec::Decl { entry, decl } => entry < ne && word_ok(decl),
         NodeRec::Oper { entry, expr, slot } => entry < ne && expr < nx && slot < 2,
+        NodeRec::Template { entry, ty, .. } => {
+            entry < ne && qref_ok(QRef { ty, quals: 0 }) && super::tttp::dep_tname_ty(img, ty)
+        }
     });
     let ok_udirs = t.udirs.iter().all(|&[entry, d, u]| entry < ne && word_ok(d) && word_ok(u));
     // By entry, once each; a `::` only on an entry after a leading `::`,
@@ -1407,7 +1439,7 @@ pub(super) fn refs_offsets(img: &Image, offs: &mut Vec<u32>) {
         offs.extend([e.words[0], e.words[1]].into_iter().filter(|&o| o != NONE));
     }
     for n in &t.nodes {
-        if let NodeRec::Type { loc, .. } = *n
+        if let NodeRec::Type { loc, .. } | NodeRec::Template { loc, .. } = *n
             && loc != NONE
         {
             offs.push(loc);
@@ -1427,6 +1459,9 @@ pub(super) fn refs_offsets(img: &Image, offs: &mut Vec<u32>) {
 /// The section's declaration words and argument-dependent sets, mapped
 /// to the importer's.
 type RefMaps<'a> = (&'a dyn Fn(u32) -> Option<DeclId>, &'a dyn Fn(u32) -> Option<AdlSet>);
+
+/// A record word's declaration and a location word's location.
+type NodeMaps<'a> = (&'a dyn Fn(u32) -> Option<DeclId>, &'a dyn Fn(u32) -> Loc);
 
 /// What [`Sema::image_refs`] maps the section's words with.
 pub(super) struct RefsCtx<'x> {
@@ -1504,21 +1539,9 @@ impl Sema<'_, '_> {
         let spec_ids = self.image_specs(t, &pushed, (&dec, &set));
         self.image_spec_misses(t, &dec, &loc);
         for n in &t.nodes {
-            let (entry, node) = match *n {
-                NodeRec::Expr { entry, expr } => (entry, PatternNode::Expr(cx.built.expr(expr))),
-                NodeRec::Type { entry, ty, loc: l } => {
-                    let q = self.image_ty(img, tys, cx.ids, ty);
-                    (entry, PatternNode::Type(q, loc(l)))
-                }
-                NodeRec::Decl { entry, decl } => match dec(decl) {
-                    Some(d) => (entry, PatternNode::Decl(d)),
-                    None => continue,
-                },
-                NodeRec::Oper { entry, expr, slot } => {
-                    (entry, PatternNode::Oper(cx.built.expr(expr), slot))
-                }
-            };
-            self.ast.written_refs.note_pattern_node(node, pushed[entry as usize]);
+            if let Some((entry, node)) = self.image_node(img, tys, cx, *n, (&dec, &loc)) {
+                self.ast.written_refs.note_pattern_node(node, pushed[entry as usize]);
+            }
         }
         for &[entry, d, u] in &t.udirs {
             if let (Some(d), Some(u)) = (dec(d), dec(u)) {
@@ -1541,6 +1564,32 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.record_friend_head_refs(head, lo, hi);
             }
         }
+    }
+
+    /// The pattern node `n` names and the index of its entry (`None`:
+    /// its declaration or template name is not the importer's).
+    fn image_node(
+        &mut self,
+        img: &Image,
+        tys: &mut Vec<QualType>,
+        cx: &RefsCtx<'_>,
+        n: NodeRec,
+        (dec, loc): NodeMaps<'_>,
+    ) -> Option<(u32, PatternNode)> {
+        Some(match n {
+            NodeRec::Expr { entry, expr } => (entry, PatternNode::Expr(cx.built.expr(expr))),
+            NodeRec::Type { entry, ty, loc: l } => {
+                (entry, PatternNode::Type(self.image_ty(img, tys, cx.ids, ty), loc(l)))
+            }
+            NodeRec::Decl { entry, decl } => (entry, PatternNode::Decl(dec(decl)?)),
+            NodeRec::Oper { entry, expr, slot } => {
+                (entry, PatternNode::Oper(cx.built.expr(expr), slot))
+            }
+            NodeRec::Template { entry, ty, loc: l } => {
+                let q = self.image_ty(img, tys, cx.ids, QRef { ty, quals: 0 });
+                (entry, PatternNode::Template(self.image_dep_tname(q)?, loc(l)))
+            }
+        })
     }
 
     /// The unit's token-less selections (spec/ast.md §18.15).
@@ -1920,6 +1969,7 @@ mod tests {
     use super::super::tests::sample;
     use super::super::{decode, decode_with, encode};
     use super::*;
+    use kiln_ast::types::BuiltinType;
 
     /// `sample` with a table: entry 0 names record 1 (with a type pattern
     /// node), entry 1 the first parameter, qualified by entry 0, with a
@@ -1933,7 +1983,7 @@ mod tests {
     /// key's one argument list (spec/ast.md §18.14.10).
     fn with_table() -> Image {
         let mut img = sample();
-        let int = QRef { ty: kiln_ast::types::BuiltinType::Int as u32, quals: 0 };
+        let int = QRef { ty: BuiltinType::Int as u32, quals: 0 };
         let entry = |words, role: RefRole| EntryRec { words, role: role as u8, flags: 0, how: 1 };
         img.refs = Refs::Table(Box::new(RefsRec {
             sets: vec![(1, 0, vec![0])],
@@ -2148,6 +2198,18 @@ mod tests {
         let mut bytes = encode(&with_table());
         bytes.truncate(bytes.len() - 1);
         assert!(decode_with(&bytes, false).is_err());
+    }
+
+    /// A dependent template name's node (WP-3919) names its carrier type
+    /// `nns::template name<>`: another type, or none, is an error.
+    #[test]
+    fn template_name_nodes_are_validated() {
+        for ty in [BuiltinType::Int as u32, 999_999] {
+            let mut img = with_table();
+            table(&mut img).nodes[1] = NodeRec::Template { entry: 0, ty, loc: 5 };
+            assert!(decode(&encode(&img)).is_err(), "{ty}");
+            assert!(decode_with(&encode(&img), false).is_ok(), "{ty}");
+        }
     }
 
     #[test]

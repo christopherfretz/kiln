@@ -16,7 +16,9 @@ use std::num::NonZeroU32;
 use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
-use crate::ids::{ArgListId, DeclId, ExprId, QualType, RawId, StmtId, TemplateParamListId};
+use crate::ids::{
+    ArgListId, DeclId, ExprId, QualType, RawId, StmtId, TemplateNameId, TemplateParamListId,
+};
 use crate::mem::MemRow;
 use crate::types::TypeNames;
 
@@ -1045,6 +1047,11 @@ pub enum PatternNode {
     /// apart from [`PatternNode::Expr`]: a dependent `t->m` is the node of
     /// both the `->` and the member name.
     Oper(ExprId, u8),
+    /// A dependent template name `nns::template name` written as a
+    /// template template argument (or a template template parameter's
+    /// default) with its name at the location (spec/ast.md §18.9.4,
+    /// WP-3919).
+    Template(TemplateNameId, Loc),
 }
 
 /// The id of a per-specialization entry (index + 1).

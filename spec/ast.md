@@ -4291,23 +4291,44 @@ a separate table: the main table keeps one entry per written name.
   equal however each spelled the arguments (an alias, a
   using-declaration, a qualified name: [temp.type]/1 makes them one
   specialization).
-- **Completeness** (WP-3919). An entry with no rows (`specs_of(entry)`
-  empty) was never substituted by an instantiation of this translation
-  unit, as long as `spec_misses()` is empty and `unrecorded()` names no
-  source of the entry (§18.10.3). The exceptions, by design: a
-  substitution failure, a check that is not an instantiation (§18.9.2's
-  last paragraph) and an alias specialization reused (§18.9.3) record
-  nothing, and a member template's declaration substituted by its
-  class's instantiation records nothing for the names that depend on
-  the member template's own parameters (§18.9.4 "Further nodes"). A
-  type recording site that substitutes a dependent type and cannot find
-  the pattern entry it stands for does not drop the row silently: it
-  notes a miss (§18.9.4 "Misses"). A client that relies on "no rows, never
-  substituted" refuses (or falls back to a conservative answer) when
-  `spec_misses()` is not empty; a miss names the specialization whose
-  rows are incomplete and where the name was substituted, so a client
-  may narrow the refusal to the entries of that specialization's
-  template.
+- **Completeness** (WP-3919). The guarantee covers exactly these
+  dependent entries (role and pattern node, §18.9.4), called *covered*:
+  a dependent type (`PatternNode::Type`: a typename-specifier or a
+  dependent template-id, role `type` or `template`) and the dependent
+  components of its qualifier (role `nns`); a dependent template name
+  written as a template template argument or default
+  (`PatternNode::Template`, role `template`) and its qualifier's
+  components; a dependent using-declarator (`PatternNode::Decl`, role
+  `using-decl`) and its qualifier's components; and a dependent friend
+  specialization named by an identifier (`PatternNode::Decl`, §23). For a
+  covered entry, no rows (`specs_of(entry)` empty) means no
+  instantiation of this translation unit substituted it, as long as
+  `spec_misses()` is empty and `unrecorded()` names no source of the
+  entry (§18.10.3). The exceptions, by design: a substitution failure, a
+  check that is not an instantiation (§18.9.2's last paragraph) and an
+  alias specialization reused (§18.9.3) record nothing; a member
+  template's declaration substituted by its class's instantiation
+  records nothing for the names that depend on the member template's
+  own parameters (§18.9.4 "Further nodes"); and an entry in the
+  template-head of a redeclaration that is not the first declaration
+  (`ast.first(D) != D` for the entry's enclosing `D`; an out-of-line
+  member template definition `template <class P> template <class T,
+  typename T::X *Q> int C<P>::g(T) {}`, a function template declared and
+  then defined) gets no rows: an instantiation substitutes the first
+  declaration's head, whose entries get the rows. A client maps such an
+  entry to the first declaration's head by parameter position. A covered recording site
+  that substitutes a dependent name and cannot find the pattern entry it
+  stands for does not drop the row silently: it notes a miss (§18.9.4
+  "Misses"). A client that relies on "no rows, never substituted"
+  refuses (or falls back to a conservative answer) when `spec_misses()`
+  is not empty; a miss names the specialization whose rows are
+  incomplete and where the name was substituted, so a client may narrow
+  the refusal to the entries of that specialization's template.
+  **Not covered yet** (no rows is not proof): dependent expressions
+  (role `expr`/`member`, `PatternNode::Expr`; misses are WP-3933),
+  dependent operators (`PatternNode::Oper`), dependent calls' overload
+  sets, and every other role. For those, no rows means only that none
+  was recorded.
 - **Off.** Recording sites test one map, empty when off
   (`has_pattern_nodes`, §18.9.4): nothing is allocated and nothing is
   recorded; §18.9.6 measures it.
@@ -4581,7 +4602,12 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   for the operator token of a dependent operator expression `e` (§18.13.6;
   slot 1 is a binary fold's second token, else 0), apart from
   `Expr(e)` because a dependent `t->m` is the node of both `->` and
-  `m`.
+  `m`, and `PatternNode::Template(n, loc)` for a dependent template name
+  `n` (`nns::template name`, interned) written as a template template
+  argument or a template template parameter's default (`Def<T::template
+  Z>`, `template <class> class Tm = T::template Z`; WP-3919), at its
+  name's location, which is also recorded as its written location
+  (`WrittenKey::Template(n)`, §5.8's map for a template name).
 - **Expressions.** `Substituter::expr` and `Substituter::callee` look
   the pattern node up after each rebuild. The rebuilt node's target
   (`written_target`, §18.4) gives the row: a declaration, a concept or a
@@ -4635,6 +4661,21 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   keyed as §18.9.2 says (WP-3919: before, the rebuilt node was keyed by
   the class instantiation's anchor, which the member template
   specialization's anchor never matched, and its rows were lost).
+- **Template names** (WP-3919). `Substituter::template_name` resolves a
+  dependent template name `nns::template name` to the member template
+  `d` of the substituted qualifier's class and records the row on its
+  entry, `PatternNode::Template(n, loc)` at the occurrence nearest the
+  anchor (as for a type), with `d`, the shadow lookup found it through,
+  the naming class, and rows for its qualifier's dependent components
+  (`note_spec_template_name`). One still dependent (a member template's
+  template template parameter default `T::template Z` substituted by its
+  class's instantiation) is rebuilt with the substituted qualifier and
+  written where the pattern's was, its node standing for the same entry
+  (`rebuilt_template_name`), so the member template specialization
+  resolves it; a pack expansion `Ts::template Z...` gets a row per
+  element. Keys as §18.9.2 says: `TT<int>::I` for a member class
+  template's default, `TT2<int>::g<n::S, n::S::Z>` for a member function
+  template's.
 - **Further nodes.** A rebuild that leaves a node still dependent adds a
   further pattern node of the same entry only when the rebuilt node
   differs from the one substituted. A member template's signature and
@@ -4752,19 +4793,31 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   through `Substituter::ty` / `Substituter::expr` as anywhere, keyed by
   `written_spec_key` / `set_spec_key` per §18.9.2 (WP-3743).
 
-- **Misses** (WP-3919). A type site (`note_written_spec_type`) that
-  finds no pattern node for the dependent type it resolved, while the
-  instantiation has a key (§18.9.2) and pattern nodes are not
-  suspended, notes a `SpecMiss { spec, at }` (`spec_misses()`, kept
-  once): `spec` the key the row would have had, `at` the name's written
-  occurrence (or the substitution's anchor when it has none). A failure
-  inside a SFINAE context, which records nothing anyway (§18.9.3), is no
-  miss, and neither is a `T::template X<U>` substituted as a qualifier
-  component: its row is the qualifier entry's (role `nns`), not a type
-  node's. Expression sites note no miss: a member of the current
-  instantiation written `this->m` or `R::m` is resolved at definition
-  (its entry is not dependent and has no node), so a missing node there
-  does not mean a dropped row. A miss is the fail-closed backstop of §18.9.1's completeness: a
+- **Misses** (WP-3919). Each covered recording site (§18.9.1
+  "Completeness") notes a `SpecMiss { spec, at }` (`spec_misses()`,
+  kept once) when it finds no pattern node for what it substituted,
+  while the instantiation has a key (§18.9.2) and pattern nodes are not
+  suspended: `spec` the key the row would have had, `at` the name's
+  written occurrence (or the substitution's anchor when it has none).
+  The sites: `note_written_spec_node` for a dependent type it resolved
+  (`PatternNode::Type`) and for a dependent template name
+  (`PatternNode::Template`) whose written locations were recorded (one
+  the substituter formed itself, a member template of the current
+  instantiation, was never written as such and has no entry);
+  `note_written_spec_using` for an `UnresolvedUsingValue` or
+  `UnresolvedUsingTypename` pattern (a resolved using-declarator has no
+  node by design), `at` its name; `note_written_spec_friend` for a
+  dependent friend specialization named by an identifier (an
+  operator-function-id such as `operator+ <>` has no entry to miss), `at`
+  its name. A failure inside a SFINAE context, which records nothing
+  anyway (§18.9.3), is no miss, and neither is a `T::template X<U>`
+  substituted as a qualifier component: its row is the qualifier
+  entry's (role `nns`), not a type node's. Expression sites
+  (`note_written_spec_expr`, operators, calls) note no miss yet
+  (WP-3933): a member of the current instantiation written `this->m` or
+  `R::m` is resolved at definition (its entry is not dependent and has
+  no node), so a missing node alone does not mean a dropped row there.
+  A miss is the fail-closed backstop of §18.9.1's completeness: a
   silent drop would let a client read "no rows" as "never substituted".
   The corpus has none: every `written_refs` test's dump has no
   `spec-miss` line. A table restored from an unrecorded prefix
@@ -4899,9 +4952,17 @@ member template heads (a non-type parameter's dependent type, a
 `T::template Z<int>` type and a default type argument in member
 function, class, alias and variable templates; the three reduced
 repros; unused controls; two levels; a partial specialization's member
-template; carried by a precompiled header:
+template; two specializations of one member class template resolving
+its default differently, two rows under one key; carried by a
+precompiled header:
 `inst-member-template-head`, `inst-member-template-head-pch`,
-`inst-member-template-head-pch-include`, WP-3919), deduced placeholders
+`inst-member-template-head-pch-include`, WP-3919), dependent template
+names as template template arguments and defaults (a class member, a
+function body, member class and function templates' defaults, a
+template's own default, two levels, a pack expansion, unused controls;
+carried by a module image: `inst-template-template-arg`,
+`inst-template-template-arg-module-image`,
+`inst-template-template-arg-module-replay`, WP-3919), deduced placeholders
 with a dependent type-constraint (a body variable, a return type, a
 variable template, under a pointer declarator, a generic lambda's
 parameter, used and unused: `inst-placeholder-constraint`, WP-3920), a dependent call with one candidate, viable or not, in a constraint, a deduction and a body
@@ -6324,7 +6385,13 @@ the image's node tag 3 (entry, expression, slot; a slot of 2 or more is
 rejected), so a consumer's or importer's instantiations of a dependent
 operator from the PCH or module record their rows: PCH
 `FORMAT_VERSION` 168, `IMAGE_VERSION` 91. The flag `SPEC_BUILTIN` is a
-`SpecRef::flags` bit and needs no new column.
+`SpecRef::flags` bit and needs no new column. WP-3919 adds
+`PatternNode::Template(n, loc)` to the snapshot's section (and
+`WrittenKey::Template(n)` to the snapshotted written locations), and
+carries both in the image by the dependent template name's carrier type
+`nns::template name<>` (WP-1342): node tag 4 (entry, carrier type,
+location) and written-location key tag 2 (the carrier type), each
+validated to be such a carrier.
 `Inputs/refs_pch.h` and `Inputs/refs_mod.cppm` end with an overloaded
 `+`, a `[]` with its close and a ud-suffix, then a dependent `t + t`
 and a fold `(t + ...)` the consumer instantiates, so `pch.refs` and

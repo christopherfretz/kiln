@@ -23,7 +23,7 @@ pub(crate) use local::{LocalLate, LocalMethod};
 
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclFlags, DeclKind, EnumData};
-use kiln_ast::ids::{ArgListId, ListId, NnsId, QualType};
+use kiln_ast::ids::{ArgListId, ListId, NnsId, QualType, TemplateNameId};
 use kiln_ast::types::{ArgView, Nns, TemplateArg, TemplateName, TypeFlags};
 use kiln_ast::written_refs::PatternNode;
 use kiln_source::Loc;
@@ -362,7 +362,62 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     ) {
         if self.sema.ast.written_refs.has_pattern_nodes() {
             let at = self.pattern_loc(q, loc);
-            self.sema.note_written_spec_type(q, at, entity, found, nns, naming);
+            let node = PatternNode::Type(q.without_quals(), at);
+            self.sema.note_written_spec_node(node, entity, found, nns, naming);
+        }
+    }
+
+    /// The written occurrence of the dependent template name `n` that
+    /// anchor `loc` stands for ([`Self::pattern_loc`]'s for a template
+    /// name).
+    fn template_name_loc(&self, n: TemplateNameId, loc: Loc) -> Loc {
+        let key = WrittenKey::Template(n);
+        if self.written_locs { self.written(key, loc) } else { self.sema.written_loc(key, loc) }
+    }
+
+    /// The dependent template name `n` (`nns::template name`, a template
+    /// template argument), substituted at anchor `loc`, names the member
+    /// template `d` (found as `found`) of the class `naming` after the
+    /// substituted qualifier `nns`: its per-specialization entry
+    /// (spec/ast.md §18.9.4, WP-3919). Only a name written as such (its
+    /// written locations recorded) has an entry: one the substituter made
+    /// up (a member template of the current instantiation) has none, and
+    /// is no miss.
+    pub(crate) fn note_spec_template_name(
+        &mut self,
+        n: TemplateNameId,
+        loc: Loc,
+        d: DeclId,
+        found: Option<DeclId>,
+        (nns, naming): (NnsId, DeclId),
+    ) {
+        if self.sema.ast.written_refs.has_pattern_nodes()
+            && self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n))
+        {
+            let node = PatternNode::Template(n, self.template_name_loc(n, loc));
+            self.sema.note_written_spec_node(node, Some(d), found, Some(nns), Some(naming));
+        }
+    }
+
+    /// The dependent template name `n`, substituted at anchor `loc`, was
+    /// rebuilt as `r`, still dependent (a member template's template
+    /// template parameter default substituted with its class's
+    /// arguments): `r` is written where `n` was and its node stands for
+    /// `n`'s entry ([`Self::rebuilt_still_dependent`]'s for a template
+    /// name).
+    fn rebuilt_template_name(&mut self, n: TemplateNameId, loc: Loc, r: TemplateNameId) {
+        if r == n || !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
+            return;
+        }
+        let at = self.template_name_loc(n, loc);
+        let v = self.sema.templ.written_locs.entry(WrittenKey::Template(r)).or_default();
+        let i = v.partition_point(|&l| l < at);
+        if v.get(i) != Some(&at) {
+            v.insert(i, at);
+        }
+        let refs = &mut self.sema.ast.written_refs;
+        if let Some(w) = refs.pattern_entry(PatternNode::Template(n, at)) {
+            refs.note_pattern_node(PatternNode::Template(r, at), w);
         }
     }
 
@@ -764,11 +819,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// not written with `template` (`X<int>::apply` kept as first written
     /// on a specialization, clang 22): clang 22 prints the substituted
     /// template-id with it (`'X<int>::apply<int>'`).
-    pub(crate) fn ttp_arg_qualifier(
-        &mut self,
-        n: kiln_ast::ids::TemplateNameId,
-        loc: Loc,
-    ) -> Option<NnsId> {
+    pub(crate) fn ttp_arg_qualifier(&mut self, n: TemplateNameId, loc: Loc) -> Option<NnsId> {
         let TemplateName::TemplateTemplateParm { depth, index, .. } =
             self.sema.ast.types.template_name_view(n)
         else {
@@ -797,7 +848,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         depth: u16,
         index: u32,
         loc: Loc,
-    ) -> SubstResult<kiln_ast::ids::TemplateNameId> {
+    ) -> SubstResult<TemplateNameId> {
         let ArgView::Pack(l) = a.view() else { return Err(SubstFail) };
         let len = self.sema.ast.types.args(l).len();
         self.sweep_kept(len, |s| s.parm_pack_name(decl), loc)?;
@@ -814,10 +865,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// expansion is rebuilt.
     fn subst_ttp_pack_name(
         &mut self,
-        n: kiln_ast::ids::TemplateNameId,
+        n: TemplateNameId,
         args: ArgListId,
         loc: Loc,
-    ) -> SubstResult<kiln_ast::ids::TemplateNameId> {
+    ) -> SubstResult<TemplateNameId> {
         let len = self.sema.ast.types.args(args).len();
         if self.pack.keep && self.pack_index.is_none() {
             self.sweep_kept(len, |_| crate::templ::pack::PackName::outer(), loc)?;
@@ -842,10 +893,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// new depth.
     fn retained_ttp_name(
         &mut self,
-        n: kiln_ast::ids::TemplateNameId,
+        n: TemplateNameId,
         nd: u16,
         loc: Loc,
-    ) -> SubstResult<kiln_ast::ids::TemplateNameId> {
+    ) -> SubstResult<TemplateNameId> {
         match self.sema.ast.types.template_name_view(n) {
             TemplateName::TemplateTemplateParm { decl, .. } => {
                 let mut np = self.find_instantiated_decl(decl, loc)?;
@@ -867,11 +918,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
 
     /// Substitutes into a template name (a template template parameter
     /// becomes its argument's template).
-    pub fn template_name(
-        &mut self,
-        n: kiln_ast::ids::TemplateNameId,
-        loc: Loc,
-    ) -> SubstResult<kiln_ast::ids::TemplateNameId> {
+    pub fn template_name(&mut self, n: TemplateNameId, loc: Loc) -> SubstResult<TemplateNameId> {
         match self.sema.ast.types.template_name_view(n) {
             TemplateName::TemplateTemplateParm { depth, index, .. }
             | TemplateName::CanonTemplateTemplateParm { depth, index, .. } => {
@@ -936,13 +983,22 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 // generic lambda of the template being instantiated, any
                 // dependent component, [temp.dep.type]/6): kept.
                 if self.nns_still_dependent(q) {
-                    return Ok(self
+                    let r = self
                         .sema
                         .ast
                         .types
-                        .template_name(TemplateName::DependentIdentifier { nns: q, name }));
+                        .template_name(TemplateName::DependentIdentifier { nns: q, name });
+                    self.rebuilt_template_name(n, loc, r);
+                    return Ok(r);
                 }
                 let d = self.member_template_named(q, name, loc)?;
+                // Its row (spec/ast.md §18.9.4, WP-3919).
+                if self.sema.ast.written_refs.has_pattern_nodes()
+                    && let Ok(ctx) = self.nns_context(q, loc)
+                {
+                    let shadow = self.sema.written_template_shadow(name, Some(ctx), d);
+                    self.note_spec_template_name(n, loc, d, shadow, (q, ctx));
+                }
                 let underlying = self.sema.template_name_for(d);
                 Ok(self.sema.ast.types.template_name(TemplateName::Qualified {
                     nns: q,

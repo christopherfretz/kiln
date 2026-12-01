@@ -644,7 +644,9 @@ mod tests {
 
     /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip in
     /// recording order with their index rebuilt (a miss noted again after
-    /// the restore is kept once); a miss carried twice is rejected.
+    /// the restore is kept once); a miss carried twice, or of a
+    /// declaration past the reading AST's (the id check every carried
+    /// declaration gets), is rejected.
     #[test]
     fn spec_misses_round_trip_and_are_validated() {
         let tu = DeclId::new(ast_tu_index());
@@ -665,6 +667,14 @@ mod tests {
         let mut section = ast.written_refs.section();
         section.spec_misses.push(m);
         assert!(WrittenRefs::from_section(section, true).is_err(), "a miss twice");
+        let mut far = new_ast();
+        far.written_refs.set_on(true);
+        let _ = far.written_refs.push(entry(RefQualifier::NONE));
+        far.written_refs.note_spec_miss(SpecMiss { spec: DeclId::new(1 << 20), at: m.at });
+        let bytes = put(&far);
+        let mut rd = Reader::new(&bytes);
+        let e = new_ast().get_written_refs(&mut rd, (true, false), 0).unwrap_err();
+        assert!(format!("{e:?}").contains("declaration id out of range"), "{e:?}");
     }
 
     /// spec/ast.md §18.12: the found sets round trip (the content index
