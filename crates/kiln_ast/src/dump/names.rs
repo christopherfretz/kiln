@@ -1065,6 +1065,7 @@ impl<'a> AstNames<'a> {
                 (p != 0).then_some(p)
             }
             TypeView::ConstantArray(a) => self.size_of(a.elem).map(|s| s * a.size),
+            TypeView::Complex(e) => self.size_of(e).map(|s| s * 2),
             TypeView::Record(d) => self.ast.layouts.get(self.ast.first(d)).map(|l| l.size),
             TypeView::Enum(d) => {
                 self.ast.decls.enumeration(d)?.int_type.and_then(|t| self.size_of(t))
@@ -1228,16 +1229,36 @@ impl<'a> AstNames<'a> {
         };
         let union = self.ast.decls.record(def).is_some_and(|r| r.tag == TagKind::Union);
         let mut members = Vec::new();
-        for &(base, off) in &*layout.bases {
-            let Some(ty) = self.ast.decls.get(base).ty() else { return Shape::Unknown };
-            members.push(Member {
-                name: String::new(),
+        // A base subobject: a class with virtual bases occupies its
+        // non-virtual part only (its virtual bases are the most derived
+        // object's).
+        let base = |b: DeclId, off: u64, is_virtual: bool| -> Option<Member> {
+            let ty = self.ast.decls.get(b).ty()?;
+            let size = match self
+                .ast
+                .definition(b)
+                .and_then(|d| self.ast.layouts.get(self.ast.first(d)))
+            {
+                Some(l) if !l.vbases.is_empty() => l.nv_size,
+                _ => self.size_of(ty).unwrap_or(0),
+            };
+            let mut name = String::new();
+            self.write_name(b, &mut name);
+            Some(Member {
+                name,
                 ty,
                 offset_bits: off * 8,
-                size: self.size_of(ty).unwrap_or(0),
+                size,
                 bit_width: None,
                 field: None,
-            });
+                base_class: Some(self.ast.first(b)),
+                is_virtual,
+                mutable: false,
+            })
+        };
+        for &(b, off) in &*layout.bases {
+            let Some(m) = base(b, off, false) else { return Shape::Unknown };
+            members.push(m);
         }
         for (i, f) in self.fields(def).enumerate() {
             let Some(&offset_bits) = layout.fields.get(i) else { return Shape::Unknown };
@@ -1251,6 +1272,7 @@ impl<'a> AstNames<'a> {
                 .map(|w| w as u32);
             let mut name = String::new();
             self.write_name(f, &mut name);
+            let mutable = self.ast.decls.field(f).is_some_and(crate::decl::FieldData::is_mutable);
             members.push(Member {
                 name,
                 ty,
@@ -1258,7 +1280,17 @@ impl<'a> AstNames<'a> {
                 size: if bit_width.is_some() { 0 } else { self.size_of(ty).unwrap_or(0) },
                 bit_width,
                 field: Some(f),
+                base_class: None,
+                is_virtual: false,
+                mutable,
             });
+        }
+        // Every virtual base, at its offset in the complete object
+        // (spec/ast.md §9.1 "Designators", C2).
+        for &(b, off) in &*layout.vbases {
+            if let Some(m) = base(b, off, true) {
+                members.push(m);
+            }
         }
         Shape::Record { members, union }
     }
@@ -2297,6 +2329,10 @@ impl PrintEnv for AstNames<'_> {
         self.shape_at(ty, 0)
     }
 
+    fn size_of(&self, ty: QualType) -> Option<u64> {
+        AstNames::size_of(self, ty)
+    }
+
     fn float_suffix(&self, ty: QualType) -> &'static str {
         use crate::types::BuiltinType as B;
         match self.ast.types.builtin(ty) {
@@ -2492,6 +2528,10 @@ impl TypeNames for Ast {
 impl PrintEnv for Ast {
     fn shape(&self, ty: QualType) -> Shape {
         AstNames::new(self).shape(ty)
+    }
+
+    fn size_of(&self, ty: QualType) -> Option<u64> {
+        AstNames::new(self).size_of(ty)
     }
 
     fn float_suffix(&self, ty: QualType) -> &'static str {

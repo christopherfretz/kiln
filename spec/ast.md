@@ -2464,6 +2464,25 @@ struct UnionMember { at: u32, field: DeclId }       // active member of the unio
     of the target type" is memoized per `(type, position)` for the walk,
     so a type whose unions repeat one member type (`union { N a; N
     b; }`, nested 40 deep) costs depth times members.
+    The Oven freezes a pointer into a union in this canonical form
+    (`consts::canonical_union_pointer`, the cold path of a register
+    that carries a union member designator): its arithmetic takes the
+    extent of an array member holding the byte, which may be a sibling
+    of the member the pointer designates, so the frozen `past` is
+    re-derived from the walk. Past the end of an element another
+    element follows, the pointer designates that element (C3); a
+    pointer the walk at its offset cannot lead through the members its
+    designator names, but the walk past the object before it can, is
+    one past the end of that object (`&u.a + 1` beside `int b[2]`).
+    Where the sibling's extent already moved the offset onto an
+    element of the designated member (`&u.b[0][0] + 1` beside `int
+    a[2]` when `b` is `int[2][1]`), the bit is lost before the freeze:
+    a known Oven gap (the WP-3869 follow-up, xfail
+    `tests/conformance/temp.arg.nontype/designator-union-sibling-array-arith.cpp`).
+    A member pointer's `natural` (its own type: no base/derived path
+    and the member's declared type as pointee) is derived the same way,
+    `Ast::member_pointer_natural(value)`, not stored: it is a function
+    of `(ty, member, path)`, so it never splits a value.
     `PrintEnv::size_of(ty)` (default `None`) gives the sizes C3 needs;
     `PrintEnv::write_pointer(value, out) -> bool` (default false) lets
     a client print a pointer-like value itself: the printer calls it

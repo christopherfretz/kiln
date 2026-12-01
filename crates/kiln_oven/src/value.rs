@@ -1153,7 +1153,8 @@ impl Oven {
                 }
                 _ => return Err(Freeze::Fault(FailKind::NotConstant)),
             };
-            let unions = self.frozen_union_path(b, base, offset, q, designated, past, desig);
+            let (unions, past) =
+                self.frozen_union_path(b, base, offset, q, designated, past, desig);
             return Ok(Scalar::Pointer { ty: q, base, offset, designated, past, unions });
         }
         // A temporary extended by the variable being initialized
@@ -1173,7 +1174,8 @@ impl Oven {
                 self.let_pending.push((t, Ptr::with_off(raw, 0, false)));
             }
             let base = PtrBase::Temporary(t);
-            let unions = self.frozen_union_path(b, base, offset, q, designated, past, desig);
+            let (unions, past) =
+                self.frozen_union_path(b, base, offset, q, designated, past, desig);
             return Ok(Scalar::Pointer { ty: q, base, offset, designated, past, unions });
         }
         // The variable being initialized: a permitted result when it has
@@ -1197,7 +1199,8 @@ impl Oven {
                 return Err(Freeze::Fault(FailKind::NotConstant));
             }
             let base = PtrBase::Decl(ast.first(d));
-            let unions = self.frozen_union_path(b, base, offset, q, designated, past, desig);
+            let (unions, past) =
+                self.frozen_union_path(b, base, offset, q, designated, past, desig);
             return Ok(Scalar::Pointer { ty: q, base, offset, designated, past, unions });
         }
         if self.run.silent {
@@ -1280,8 +1283,12 @@ impl Oven {
     /// "Union paths") of a pointer to `offset` of `base` of type `q`
     /// whose register carried union member designator `desig`: each
     /// level of the designator as its member's `FieldDecl`, kept where it
-    /// is not its union's default member. [`UnionPath::NONE`] without a
-    /// designator (no work), past the end, or without a pointee type.
+    /// is not its union's default member; a past-the-end pointer's are
+    /// those of the object it is past (spec/ast.md §9.1 "Designators",
+    /// C4); with the canonical past-the-end bit for it
+    /// ([`kiln_ast::consts::canonical_union_pointer`]). [`UnionPath::NONE`]
+    /// and `past` without a designator (no work) or without a pointee
+    /// type.
     #[allow(clippy::too_many_arguments, reason = "the parts of one pointer")]
     fn frozen_union_path(
         &self,
@@ -1292,11 +1299,11 @@ impl Oven {
         designated: Option<QualType>,
         past: bool,
         desig: u32,
-    ) -> UnionPath {
-        if desig == 0 || past {
-            return UnionPath::NONE;
+    ) -> (UnionPath, bool) {
+        if desig == 0 {
+            return (UnionPath::NONE, past);
         }
-        self.frozen_union_path_slow(b, base, offset, q, designated, desig)
+        self.frozen_union_path_slow(b, base, (offset, past), q, designated, desig)
     }
 
     #[cold]
@@ -1305,11 +1312,11 @@ impl Oven {
         &self,
         b: &mut dyn SemaBridge,
         base: PtrBase,
-        offset: u64,
+        (offset, past): (u64, bool),
         q: QualType,
         designated: Option<QualType>,
         desig: u32,
-    ) -> UnionPath {
+    ) -> (UnionPath, bool) {
         let ast = b.ast();
         let root = match base {
             PtrBase::Decl(d) | PtrBase::Temporary(d) => ast.decls.get(d).ty(),
@@ -1317,14 +1324,15 @@ impl Oven {
             _ => None,
         };
         let pointee = designated.or_else(|| ast.types.pointee(q));
-        let (Some(root), Some(pointee)) = (root, pointee) else { return UnionPath::NONE };
+        let (Some(root), Some(pointee)) = (root, pointee) else { return (UnionPath::NONE, past) };
         let sel: Vec<DeclId> = self
             .udesig
             .levels(desig)
             .filter_map(|(u, i)| self.types.fields(u).get(i as usize).map(|f| f.decl))
             .collect();
-        let path = kiln_ast::consts::canonical_union_path(ast, root, offset, pointee, &sel);
-        b.consts().push_union_path(&path).unwrap_or(UnionPath::NONE)
+        let (path, past) =
+            kiln_ast::consts::canonical_union_pointer(ast, root, offset, pointee, past, &sel);
+        (b.consts().push_union_path(&path).unwrap_or(UnionPath::NONE), past)
     }
 
     pub(crate) fn freeze_aggregate(
@@ -2859,10 +2867,10 @@ impl Oven {
         // union member its designator enters, the default ones too: a
         // pointer derived from it (`&p->x` of `p = &u.t`) designates the
         // same members (spec/oven.md "Freeze and thaw").
-        if past || (unions.is_none() && !self.in_union_object(raw)) {
+        if unions.is_none() && !self.in_union_object(raw) {
             return v;
         }
-        let desig = self.thaw_union_path(b, base, offset, (sty, designated), unions);
+        let desig = self.thaw_union_path(b, base, (offset, past), (sty, designated), unions);
         crate::vm::udesig::with_desig(v, desig)
     }
 
@@ -2885,7 +2893,7 @@ impl Oven {
         &mut self,
         b: &mut dyn SemaBridge,
         base: PtrBase,
-        offset: u64,
+        (offset, past): (u64, bool),
         (sty, designated): (QualType, Option<QualType>),
         p: UnionPath,
     ) -> u32 {
@@ -2899,7 +2907,7 @@ impl Oven {
         let pointee = designated.or_else(|| ast.types.pointee(sty));
         let fields = match (root, pointee) {
             (Some(r), Some(pt)) => {
-                kiln_ast::consts::union_members_entered(ast, r, offset, pt, &sel)
+                kiln_ast::consts::union_members_entered(ast, r, offset, pt, past, &sel)
             }
             _ => sel,
         };

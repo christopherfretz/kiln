@@ -613,6 +613,18 @@ impl Types {
 
     /// The bytes spanning the union subobjects `union_pos[a..b]`
     /// ([`TyInfo::uhull`]), clamped to `u32` offsets.
+    /// Sorts union positions by offset and keeps one entry per `(offset,
+    /// union type)`, the key of the union's active-member entry
+    /// (`mem::UKey`): two members of one union holding the same union at
+    /// the same offset (`union { N a; N b; }`) list it once, so a type's
+    /// list is linear in its size, not exponential in its nesting depth
+    /// (spec/oven.md, WP-3869). The first occurrence keeps its place.
+    fn dedup_union_pos(upos: &mut Vec<(u64, OTy)>) {
+        upos.sort_by_key(|&(o, _)| o);
+        let mut seen = std::collections::HashSet::with_capacity(upos.len());
+        upos.retain(|&p| seen.insert(p));
+    }
+
     fn union_hull(&self, a: u32, b: u32) -> (u32, u32) {
         let us = &self.union_pos[a as usize..b as usize];
         let lo = us.iter().map(|&(o, _)| o).min();
@@ -1363,7 +1375,7 @@ impl Types {
             // The base-subobject view: the same fields up to the virtual
             // bases (a prefix of the complete class's field list).
             let mut nv_upos = upos.clone();
-            nv_upos.sort_by_key(|&(o, _)| o);
+            Self::dedup_union_pos(&mut nv_upos);
             let ustart = self.union_pos.len() as u32;
             self.union_pos.extend(nv_upos);
             let uend = self.union_pos.len() as u32;
@@ -1416,7 +1428,7 @@ impl Types {
         let first = self.fields.len() as u32;
         let count = fields.len() as u32;
         self.fields.extend(fields);
-        upos.sort_by_key(|&(o, _)| o);
+        Self::dedup_union_pos(&mut upos);
         let ustart = self.union_pos.len() as u32;
         self.union_pos.extend(upos);
         let uend = self.union_pos.len() as u32;

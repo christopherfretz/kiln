@@ -3230,8 +3230,26 @@ impl Oven {
         }
         match self.types.extent(a.ty, off, p.past, elem) {
             Some((start, n, arr)) => Ok((start, n, (off - start) / es, arr)),
-            None => Err(Fault::ArrayIndex { idx: 1, n: 1, array: false }),
+            None => match self.empty_base_extent(a.ty, off, p.past, elem) {
+                Some(start) => Ok((start, 1, (off - start) / es, false)),
+                None => Err(Fault::ArrayIndex { idx: 1, n: 1, array: false }),
+            },
         }
+    }
+
+    /// The start of the subobject of type `elem` a pointer at byte `off`
+    /// (`past`: one past its end) of an object of type `root` designates
+    /// when [`crate::ty::Types::extent`] does not see it (an empty base,
+    /// or a `[[no_unique_address]]` member of one, is no field): an
+    /// object that is not an array element ([expr.add]/4), so
+    /// `&static_cast<E&>(d) + 1` is its past-the-end pointer (WP-3869).
+    #[cold]
+    #[inline(never)]
+    fn empty_base_extent(&self, root: OTy, off: u64, past: bool, elem: OTy) -> Option<u64> {
+        let o = if past { off.checked_sub(self.types.size(elem).max(1))? } else { off };
+        (self.types.empty_base_owner(root, o, elem).is_some()
+            || self.types.has_subobject(root, o, elem))
+        .then_some(o)
     }
 
     /// `p + i` for a pointer `raw` to `elem` (spec/oven.md "Pointer

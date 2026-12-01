@@ -4168,7 +4168,16 @@ resolves (WP-201). A class's members may overlap too: an empty
 ([intro.object]/9; libc++ `layout_stride::mapping`'s empty `extents`
 before its `strides` array), so `Types::extent_in` tries every
 non-bit-field member containing the byte, union or not, and takes the
-first that resolves (WP-282). Extents compare element types up to array-element
+first that resolves (WP-282). An empty base class is no field, so no
+extent holds it: pointer arithmetic on a pointer to one (`&static_cast<E
+&>(d) + 1`) falls back to `Oven::empty_base_extent`, an object that is
+no array element ([expr.add]/4), found by `Types::empty_base_owner` on
+the cold path (WP-3869). Within a union the extent is that of the
+first array member holding the byte, whichever member the pointer's
+union member designator names; the freeze re-derives `past` from the
+designator (spec/ast.md §9.1 "Designators"), but where the sibling's
+extent moved the pointer onto an element of the designated member the
+difference is lost (a known gap, the WP-3869 follow-up). Extents compare element types up to array-element
 qualifiers (`Types::same_unqualified`): `p[1][2]` through a `const S&`
 designates the member `P[2][3]` although the subscript's element type is
 `const P[3]` (WP-201). A function named by a `DeclRefExpr` or a member access
