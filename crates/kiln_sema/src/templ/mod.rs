@@ -1849,6 +1849,27 @@ impl Sema<'_, '_> {
     /// clang 19 gives no location).
     pub(crate) fn check_template_in_local_class(&mut self, friend: bool, begin: Loc) -> bool {
         let Some(list) = self.templ.cur else { return false };
+        let invented = self.templ.heads.iter().any(|h| h.invented && h.list == Some(list));
+        let loc = if invented && begin != Loc::INVALID {
+            begin
+        } else {
+            self.ast.templates.param_list(list).template_loc
+        };
+        // [temp.pre]/4 (clang `CheckTemplateDeclScope`, `err_template_linkage`):
+        // templates must have C++ linkage. Checked before the local-class check
+        // so a member template of a local class inside `extern "C"` gets the
+        // linkage error, matching clang.
+        if let Some(ls) = self.enclosing_extern_c_spec(self.ctx) {
+            let note = self.diag(DiagId::note_extern_c_begins_here, self.ast.decls.get(ls).loc());
+            let msg = self.diag(DiagId::sema_template_linkage, loc).with_note(note);
+            self.emit(msg);
+            if self.kind_of(self.ctx) == DeclKind::CXXRecord
+                && self.is_local_class(self.ast.definition(self.ctx).unwrap_or(self.ctx))
+            {
+                self.templ.local_template = true;
+            }
+            return false;
+        }
         if self.kind_of(self.ctx) != DeclKind::CXXRecord {
             return false;
         }
@@ -1856,12 +1877,6 @@ impl Sema<'_, '_> {
         if !self.is_local_class(class) {
             return false;
         }
-        let invented = self.templ.heads.iter().any(|h| h.invented && h.list == Some(list));
-        let loc = if invented && begin != Loc::INVALID {
-            begin
-        } else {
-            self.ast.templates.param_list(list).template_loc
-        };
         if friend {
             self.error(DiagId::sema_template_outside_namespace_or_class, loc);
             self.templ.cur = None;

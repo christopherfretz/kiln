@@ -298,4 +298,129 @@ impl Sema<'_, '_> {
         self.emit(msg);
         true
     }
+
+    /// The innermost lexically enclosing `extern "C"` linkage specification
+    /// of `ctx`, if any (clang `DeclContext::isInExternCContext` with the
+    /// `LinkageSpecDecl` anchor). Walks through classes, functions,
+    /// namespaces, and export blocks; an intervening `extern "C++"` stops
+    /// the walk and returns `None`.
+    pub(crate) fn enclosing_extern_c_spec(&self, ctx: DeclId) -> Option<DeclId> {
+        let mut c = Some(ctx);
+        for _ in 0..10_000 {
+            let x = c?;
+            if self.kind_of(x) == DeclKind::LinkageSpec {
+                return self
+                    .ast
+                    .decls
+                    .scope(x)
+                    .is_some_and(|s| s.linkage_lang() == Some(LinkageLang::C))
+                    .then_some(x);
+            }
+            if self.kind_of(x) == DeclKind::TranslationUnit {
+                return None;
+            }
+            c = self.ast.decls.lexical_ctx(x).or_else(|| self.ast.decls.get(x).ctx());
+        }
+        None
+    }
+
+    /// clang `-Wextern-c-compat` (`Sema::CheckCompletedCXXClass`,
+    /// `warn_extern_c_compat`): a C-like struct or union inside an
+    /// `extern "C"` context that has size 0 in C (empty, or containing only
+    /// zero-width unnamed bit-fields and zero-sized fields) warns that it
+    /// has non-zero size in C++.
+    pub(crate) fn check_extern_c_compat(&mut self, r: DeclId) {
+        if self.is_c() || !self.diags.is_enabled(DiagId::sema_extern_c_compat) {
+            return;
+        }
+        let Some(rec) = self.ast.decls.record(r).copied() else { return };
+        if !matches!(rec.tag, kiln_ast::decl::TagKind::Struct | kiln_ast::decl::TagKind::Union)
+            || rec.lambda.is_some()
+            || rec.bases != kiln_ast::ListId::EMPTY
+            || self.ast.spec_info(r).is_some()
+            || self.is_dependent_ctx(r)
+            || self.ast.described_template(self.ast.first(r)).is_some()
+            || self.enclosing_extern_c_spec(r).is_none()
+        {
+            return;
+        }
+        let mut has_any_field = false;
+        let mut non_bitfield_count: usize = 0;
+        let members: Vec<DeclId> = self.ast.decls.members(r).collect();
+        for m in members {
+            let n = self.ast.decls.get(m);
+            let kind = n.kind();
+            if n.has(kiln_ast::decl::DeclFlags::IMPLICIT) && kind != DeclKind::Field {
+                continue;
+            }
+            match kind {
+                DeclKind::Field => {
+                    if n.has(kiln_ast::decl::DeclFlags::INVALID) {
+                        return;
+                    }
+                    let Some(fd) = self.ast.decls.field(m) else { return };
+                    if fd.flags & kiln_ast::decl::FieldData::HAS_DEFAULT_INIT != 0
+                        || fd.init.is_some()
+                    {
+                        return;
+                    }
+                    has_any_field = true;
+                    if let Some(bw) = fd.bit_width {
+                        if n.name().is_empty() && crate::conv::eval_width(self, bw) == Some(0) {
+                            continue;
+                        }
+                        return;
+                    }
+                    let Some(ty) = n.ty() else { return };
+                    if matches!(
+                        self.ast.types.canonical_view(ty),
+                        kiln_ast::types::TypeView::IncompleteArray(_)
+                    ) {
+                        return;
+                    }
+                    if crate::target::size_align(&self.ast, ty, self.abi())
+                        .is_none_or(|(s, _)| s != 0)
+                    {
+                        return;
+                    }
+                    non_bitfield_count += 1;
+                }
+                // C-like non-field declarations, plus variable/class/type-alias
+                // member templates (which clang drops before adding to the
+                // record in `extern "C"`, leaving an otherwise empty struct
+                // C-like, whereas a member function template is still added
+                // and disqualifies it).
+                DeclKind::IndirectField
+                | DeclKind::Enum
+                | DeclKind::VarTemplate
+                | DeclKind::ClassTemplate
+                | DeclKind::TypeAliasTemplate => {}
+                DeclKind::CXXRecord => {
+                    if self
+                        .ast
+                        .decls
+                        .record(m)
+                        .is_none_or(|x| x.tag == kiln_ast::decl::TagKind::Class)
+                    {
+                        return;
+                    }
+                }
+                _ => return,
+            }
+        }
+        let at = self
+            .ast
+            .decls
+            .cold
+            .begin_loc
+            .get(r)
+            .copied()
+            .unwrap_or_else(|| self.ast.decls.get(r).loc());
+        let msg = self
+            .diag(DiagId::sema_extern_c_compat, at)
+            .arg(u8::from(!has_any_field))
+            .arg(u8::from(rec.tag == kiln_ast::decl::TagKind::Union))
+            .arg(u8::from(non_bitfield_count > 1));
+        self.emit(msg);
+    }
 }

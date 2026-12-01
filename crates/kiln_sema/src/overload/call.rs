@@ -337,7 +337,7 @@ impl Sema<'_, '_> {
         // winner among them is clang's `IsADLCandidate` (§2.2).
         let adl_found: Vec<DeclId> = cands[decls.len()..].iter().map(|&(d, _)| d).collect();
         let last = cands.last().copied();
-        cands.retain(|&(d, _)| !self.ast.decls.get(d).has(DeclFlags::INVALID));
+        cands.retain(|&(d, _)| !self.is_invalid_candidate(d));
         // Only invalid functions (already diagnosed) were found: clang's
         // `resolveKind` keeps the last one, and the call is resolved
         // against it (a redeclaration of an invalid function is invalid,
@@ -851,6 +851,20 @@ impl Sema<'_, '_> {
         None
     }
 
+    /// Whether declaration `d` is invalid as a lookup / overload candidate:
+    /// clang `LookupResult::resolveKind` drops declarations whose canonical
+    /// declaration is invalid (unless none are valid), whereas an invalid
+    /// redefinition of an already-valid function (whose `ast.first(d)` is
+    /// valid, e.g. a duplicate body or `= delete`) stays in the overload set
+    /// and appears in candidate notes.
+    pub(crate) fn is_invalid_candidate(&self, d: DeclId) -> bool {
+        let n = self.ast.decls.get(d);
+        if !n.has(DeclFlags::INVALID) {
+            return false;
+        }
+        !n.kind().is_function() || self.ast.decls.get(self.ast.first(d)).has(DeclFlags::INVALID)
+    }
+
     /// The type of clang's `RecoveryExpr` for the failed call of `set`
     /// (`chooseRecoveryType`): the return type of the best candidate,
     /// else the one return type of the viable candidates, else of all
@@ -858,7 +872,7 @@ impl Sema<'_, '_> {
     fn recovery_type(&self, set: &OverloadCandidateSet, out: OvlOutcome) -> Option<QualType> {
         let ret = |c: &super::Candidate| -> Option<QualType> {
             let d = c.decl?;
-            if self.ast.decls.get(d).has(DeclFlags::INVALID) {
+            if self.is_invalid_candidate(d) {
                 return None;
             }
             let t = self.ast.decls.get(d).ty()?;

@@ -113,7 +113,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             if (kind.is_function() || kind == DeclKind::Var)
-                && let Some(prev) = self.ast.prev(d)
+                && let Some(prev) = self.attr_merge_prev(d)
                 && !self.ast.has_internal_linkage_attr(prev)
             {
                 self.internal_linkage_on_redecl(d, prev, node, name, &mut dropped_redecl);
@@ -173,10 +173,23 @@ impl Sema<'_, '_> {
         name: String,
         reported: &mut bool,
     ) {
+        // clang `MergeVarDecl` runs `checkNewAttributesAfterDef` before
+        // `mergeInternalLinkageAttr` (so after a variable definition it is a
+        // `-Wignored-attributes` warning); `MergeFunctionDecl` diagnoses
+        // `err_attribute_missing_on_first_decl` even after a function
+        // definition.
         let def = if self.kind_of(d) == DeclKind::Var {
-            self.ast.redecls_of(prev).find(|&r| r != d && self.ast.is_var_definition(r))
+            let c = self.is_c();
+            self.ast.redecls_of(prev).find(|&r| {
+                r != d
+                    && if c {
+                        self.ast.decls.var(r).is_some_and(|v| v.init.is_some())
+                    } else {
+                        self.ast.is_var_definition(r)
+                    }
+            })
         } else {
-            self.ast.definition(prev).filter(|&f| f != d)
+            None
         };
         if let Some(def) = def {
             let prev_def =

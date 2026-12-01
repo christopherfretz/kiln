@@ -518,7 +518,7 @@ impl Sema<'_, '_> {
     /// redefining a data member of its name ([basic.scope.scope]/4)
     /// leaves the name denoting the data member.
     fn drop_invalid_members(&self, found: &mut crate::lookup::Found) {
-        let keep: Vec<bool> = found.decls.iter().map(|&d| !self.is_invalid_decl(d)).collect();
+        let keep: Vec<bool> = found.decls.iter().map(|&d| !self.is_invalid_candidate(d)).collect();
         if found.decls.len() < 2 || keep.iter().all(|&k| k) || !keep.iter().any(|&k| k) {
             return;
         }

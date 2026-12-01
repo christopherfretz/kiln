@@ -8,6 +8,37 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3958)
+
+- Diagnostic parity fixes matching clang 19 and clang 22:
+  - Added `-Wextern-c-compat` (`Group::ExternCCompat`, `sema_extern_c_compat`)
+    warning on C-like `struct`/`union` definitions in `extern "C"` contexts
+    that have size 0 in C and non-zero size in C++, together with `[temp.pre]/4`
+    `templates must have C++ linkage` (`sema_template_linkage`, noting the
+    enclosing `extern "C"` specification); `extern "C"` structs whose only
+    member is a variable, class, or alias member template still emit
+    `-Wextern-c-compat` while member function templates do not, matching clang.
+  - `internal_linkage` attribute checks (`check_internal_linkage_attrs`) now
+    consult `attr_merge_prev` so invalid variable and out-of-line static data
+    member redefinitions after a definition emit the `-Wignored-attributes`
+    `"attribute declaration must precede definition"` warning before the
+    redefinition error, while function redeclarations after a definition emit
+    `"'internal_linkage' attribute does not appear on the first declaration"`.
+  - Overload candidate filtering (`is_invalid_candidate`) keeps invalid
+    redefinitions of already-valid functions (whose canonical declaration is
+    valid) in free-call, member-call, operator, and address-of-overload sets
+    and candidate notes, while marking return-type-only redeclarations
+    (`sema_ovl_diff_return_type`) invalid so they neither duplicate candidate
+    notes nor cause spurious ambiguity.
+  - Conflicting storage-class and `constexpr`/`consteval`/`constinit`
+    specifier combinations (`cannot combine with previous '...' declaration
+    specifier`) no longer mark the `DeclSpec` invalid, keeping the preceding
+    valid specifier so subsequent calls and uses (such as `extern mutable int
+    bl(int); bl(1, 2);`) are still checked.
+  - PCH snapshot `FORMAT_VERSION` bumped 220 → 221 for the two new `DiagId`s
+    (`sema_extern_c_compat`, `sema_template_linkage`); no BMI or AST schema
+    changes.
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by
