@@ -5425,7 +5425,10 @@ impl Sema<'_, '_> {
         if let Some(t) = self.finish_template_pattern(td) {
             self.set_member_access(t);
         }
-        self.check_using_shadow_conflict(td, DeclName::ident(name));
+        // An alias template's conflicts are reported at its `using`.
+        let at = (self.ast.described_template(td).is_some() && using_loc.is_valid())
+            .then_some(using_loc);
+        self.check_using_shadow_conflict_at(td, DeclName::ident(name), at);
         self.add_pragma_attrs(td, &mut attrs);
         if !attrs.is_empty() {
             // The declarator's subject table ([dcl.attr], spec/sema.md

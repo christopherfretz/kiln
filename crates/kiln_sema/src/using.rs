@@ -1322,7 +1322,7 @@ impl Sema<'_, '_> {
                 // of symbol", noted at the using-declarator (WP-3856).
                 let Some(n) = name.as_ident() else { continue };
                 let msg = self
-                    .diag(DiagId::sema_redefinition_different_kind, self.decl_loc(d))
+                    .diag(DiagId::sema_redefinition_different_kind, at.unwrap_or(self.decl_loc(d)))
                     .arg(sym_str(self, n))
                     .with_note(self.diag(DiagId::note_previous_definition, self.decl_loc(s)));
                 self.emit(msg);

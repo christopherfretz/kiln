@@ -110,8 +110,8 @@ impl Sema<'_, '_> {
     ///   declaration of the scope's namespace that no declaration of the
     ///   scope redeclares (a function template overloads a function);
     /// - a block-scope `extern` or function declaration against a
-    ///   namespace, enumerator, class, variable or function template or
-    ///   concept of the innermost enclosing namespace.
+    ///   namespace, enumerator, class, variable, alias or function
+    ///   template or concept of the innermost enclosing namespace.
     pub(crate) fn form_kind_conflict(&self, name: Symbol, new: NewForm) -> Option<KindHit> {
         if self.is_c() {
             return None;
@@ -138,6 +138,7 @@ impl Sema<'_, '_> {
                             | DeclKind::EnumConstant
                             | DeclKind::ClassTemplate
                             | DeclKind::VarTemplate
+                            | DeclKind::TypeAliasTemplate
                             | DeclKind::Concept
                     ) || new == NewForm::BlockVar && k == DeclKind::FunctionTemplate
                 });
