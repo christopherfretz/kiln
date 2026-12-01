@@ -695,16 +695,16 @@ impl Sema<'_, '_> {
     /// clear it in both clang 19 and clang 22.
     ///
     /// Memoized per completed class definition in
-    /// `SpecialState::subobjects_constexpr_dtor` so deep multi-field class
+    /// `ClassifyMemo::subobjects_constexpr_dtor` so deep multi-field class
     /// DAGs stay linear instead of exponential.
     fn subobjects_have_constexpr_dtor(&self, c: DeclId) -> bool {
         let d = self.class_def(c);
-        if let Some(&cached) = self.special.subobjects_constexpr_dtor.borrow().get(&d) {
+        if let Some(&cached) = self.classify_memo.borrow().subobjects_constexpr_dtor.get(&d) {
             return cached;
         }
         let ok = self.compute_subobjects_have_constexpr_dtor(d);
         if self.defn_bits(d).contains(DefinitionBits::COMPLETE) {
-            self.special.subobjects_constexpr_dtor.borrow_mut().insert(d, ok);
+            self.classify_memo.borrow_mut().subobjects_constexpr_dtor.insert(d, ok);
         }
         ok
     }
@@ -1298,7 +1298,7 @@ impl Sema<'_, '_> {
         } else {
             let sub_ok = if self.std == kiln_lex::Std::Cxx20 {
                 let ok = self.subobjects_have_constexpr_dtor(d);
-                self.special.subobjects_constexpr_dtor.borrow_mut().insert(d, ok);
+                self.classify_memo.borrow_mut().subobjects_constexpr_dtor.insert(d, ok);
                 ok
             } else {
                 true

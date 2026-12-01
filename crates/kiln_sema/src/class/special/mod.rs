@@ -223,11 +223,6 @@ pub(crate) struct SpecialState {
     /// in C++23 by clang's running `DefaultedDestructorIsConstexpr` flag
     /// (`vbase_flag_cxx23`; spec/sema-class.md §4.6).
     pub vbase_dtor_constexpr: FxHashSet<DeclId>,
-    /// Memo for [`Sema::subobjects_have_constexpr_dtor`] in C++20 (WP-3948),
-    /// keyed by class definition `DeclId`, so nested class DAGs (e.g. a
-    /// 3-field-per-level chain) stay linear in the number of classes rather
-    /// than exponential. Transient; recomputed on demand after PCH restore.
-    pub subobjects_constexpr_dtor: std::cell::RefCell<FxHashMap<DeclId, bool>>,
     /// The FP pragma state at the declaration of each implicit or
     /// explicitly defaulted special member and defaulted comparison (its
     /// first declaration; an out-of-class `= default` replaces it): its
