@@ -553,6 +553,10 @@ impl kiln_ast::consts::PrintEnv for SpellEnv<'_, '_, '_> {
         self.names.shape(ty)
     }
 
+    fn size_of(&self, ty: kiln_ast::QualType) -> Option<u64> {
+        self.names.size_of(ty)
+    }
+
     /// A declaration as clang names it, its scope's specializations with
     /// their arguments (`S<int>::m`); for GCC a variable template
     /// specialization with its own as well (`ns::vt<int>`, WP-1258).
