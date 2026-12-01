@@ -31,9 +31,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `inexact`). The first case crashed a debug build; the others recorded
   text that is not the name. The check fails closed: a name of more than
   one token that is longer than the parser's 32-token window, an
-  `#include` or directive between two of its tokens, and tokens from two
-  arguments of one macro invocation (`P(operator, ==)`) also make it
-  inexact.
+  `#include` or directive between two of its tokens, tokens from two
+  arguments of one macro invocation (`P(operator, ==)`, also through a
+  nested macro, `#define P(a, b) I(a) b`), and an empty macro expansion
+  between a token and the edge of its argument (`W(operator EF(junk))
+  ==`, `W(EF(junk) operator) ==`) also make it inexact.
 - A constructor's or destructor's ref-qualifier error in a header
   entered twice is reported once per entry, as clang 19 does; it was
   reported once.

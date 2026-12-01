@@ -32,3 +32,39 @@
 48:10-48:11  type  'R' -> R@13:8 in=m@48:6
 48:16-48:27  member  'operator ==' -> R::operator==@13:17 in=m@48:6 exp=48:14
 48:29-48:30  type  'R' -> R@13:8 in=m@48:6
+53:11-53:12  type  'R' -> R@13:8 in=n1@53:6
+53:18-53:26  member  'operator' -> R::operator==@13:17 in=n1@53:6 inexact exp=53:15
+53:32-53:33  type  'R' -> R@13:8 in=n1@53:6
+54:11-54:12  type  'R' -> R@13:8 in=n2@54:6
+54:18-54:26  member  'operator' -> R::operator==@13:17 in=n2@54:6 inexact exp=54:15
+54:32-54:33  type  'R' -> R@13:8 in=n2@54:6
+55:11-55:12  type  'R' -> R@13:8 in=n3@55:6
+55:22-55:30  member  'operator' -> R::operator==@13:17 in=n3@55:6 inexact exp=55:15
+55:32-55:33  type  'R' -> R@13:8 in=n3@55:6
+60:11-60:12  type  'R' -> R@13:8 in=o1@60:6
+60:17-60:25  member  'operator' -> R::operator==@13:17 in=o1@60:6 inexact exp=60:15
+60:39-60:40  type  'R' -> R@13:8 in=o1@60:6
+61:11-61:12  type  'R' -> R@13:8 in=o2@61:6
+61:15-61:23  member  'operator' -> R::operator==@13:17 in=o2@61:6 inexact
+61:39-61:40  type  'R' -> R@13:8 in=o2@61:6
+62:11-62:12  type  'R' -> R@13:8 in=o3@62:6
+62:26-62:34  member  'operator' -> R::operator==@13:17 in=o3@62:6 inexact exp=62:15
+62:39-62:40  type  'R' -> R@13:8 in=o3@62:6
+63:11-63:12  type  'R' -> R@13:8 in=o4@63:6
+63:17-63:25  member  'operator' -> R::operator==@13:17 in=o4@63:6 inexact exp=63:15
+63:33-63:34  type  'R' -> R@13:8 in=o4@63:6
+64:11-64:12  type  'R' -> R@13:8 in=o5@64:6
+11:12-11:20  member  'operator' -> R::operator==@13:17 in=o5@64:6 inexact exp=64:15
+64:33-64:34  type  'R' -> R@13:8 in=o5@64:6
+66:11-66:12  type  'R' -> R@13:8 in=o6@66:6
+66:15-66:35  member  'W( operator /**/) ==' -> R::operator==@13:17 expr=66:18 in=o6@66:6
+66:36-66:37  type  'R' -> R@13:8 in=o6@66:6
+67:11-67:12  type  'R' -> R@13:8 in=o7@67:6
+67:15-67:23  member  'W(OP) ==' -> R::operator==@13:17 expr=11:12 in=o7@67:6
+67:24-67:25  type  'R' -> R@13:8 in=o7@67:6
+71:14-71:15  type  'R' -> R@13:8 in=o8@71:6 exp=71:11
+70:20-70:30  member  'operator x' -> R::operator==@13:17 in=o8@71:6 exp=71:11
+71:23-71:24  type  'R' -> R@13:8 in=o8@71:6
+72:14-72:15  type  'R' -> R@13:8 in=o9@72:6 exp=72:11
+70:20-70:28  member  'operator' -> R::operator==@13:17 in=o9@72:6 inexact exp=72:11
+72:28-72:29  type  'R' -> R@13:8 in=o9@72:6

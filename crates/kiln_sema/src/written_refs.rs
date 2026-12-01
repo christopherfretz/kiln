@@ -1494,7 +1494,9 @@ impl Sema<'_, '_> {
     /// `operator` a macro spells, `==` written in the file) is mapped into
     /// one by [`SourceManager::one_space_range`]. Exact only when its
     /// tokens are all among the parser's recent ones, each gap between
-    /// two of them is blank ([`blank_between`]) and the mapping succeeds;
+    /// two of them is blank ([`blank_between`]) and the mapping succeeds
+    /// (which also checks that a macro argument the first token begins,
+    /// or the last ends, has nothing else written at that edge);
     /// a name no longer all kept is exact only as one token. Otherwise
     /// the range is the name's first token, flagged [`REF_INEXACT`]:
     /// still a valid range, and never one that takes in text of other
@@ -1519,7 +1521,9 @@ impl Sema<'_, '_> {
                     None => Span::new(range.lo, end),
                 },
                 Some(end) => Span::new(range.lo, end),
-                None => sm.one_space_range(range).unwrap_or(range),
+                // No token found at the start: an empty range there, in
+                // one location space whatever the ends were.
+                None => Span::new(range.lo, range.lo),
             },
         };
         (first, false)

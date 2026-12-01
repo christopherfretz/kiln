@@ -3229,13 +3229,21 @@ all of these hold, and inexact otherwise (it fails closed):
   `#define VA(...) __VA_OPT__(operator) ==`: `operator) ==`), tokens
   from two arguments of one invocation (`R{}.P(operator, ==)(r)` with
   `#define P(a, b) a b`, whose invocation spells the comma, or
-  `Q(==, operator)` with the arguments in the other order) and a token
+  `Q(==, operator)` with the arguments in the other order, at any
+  level of nesting: `#define P(a, b) I(a) b`; `I(operator) I(==)` too,
+  conservatively), text an empty macro expansion leaves between a token
+  and the edge of its argument (`R{}.W(operator EF(junk)) ==(r)` with
+  `#define EF(x)`, or an empty object-like macro there) and a token
   pasted from two arguments (`CAT(oper, ator)==`) each make the name
-  inexact.
+  inexact. Blanks there are fine (`W( operator /**/) ==`).
 - **The name maps into one space.** `one_space_range` must give a
   range: `operator` before an `#include` whose header spells `==`, and
   `W(R{}.OP) == r` with `#define W(x) x` (where the invocation also
-  spells `R{}.`), are inexact.
+  spells `R{}.`), are inexact, and so is a name whose first token
+  begins a macro argument after an empty expansion
+  (`R{}.W(EF(junk) operator) ==(r)`), or whose last token ends one
+  before such an expansion: the mapping checks both edges the same
+  way.
 
 A tooling client that rewrites names skips an inexact entry
 or handles it by hand; it never edits text that is not the name. The

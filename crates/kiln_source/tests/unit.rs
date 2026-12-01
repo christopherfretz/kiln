@@ -1125,3 +1125,112 @@ fn cpp_rescan_expansion_entries_list_the_table() {
     assert_eq!(new.len(), 1);
     assert_eq!((new[0].index, new[0].info.base, new[0].parent), (3, more, Some(0)));
 }
+
+/// spec/source.md "Ranges in one location space": the gap between two
+/// tokens that leave macro arguments. Simulates
+/// ```text
+/// #define W(x) x
+/// #define P(a, b) a b
+/// #define Q(a, b) W(a) b
+/// #define O a
+/// W( a /**/) b W(a EF(j)) b W(EF(j) a) b P(a, b) Q(a, b) W(O) b
+/// ```
+/// (`EF(j)` expands to nothing).
+#[test]
+fn cpp_subst_gap_ranges_across_arguments() {
+    let src = "#define W(x) x\n#define P(a, b) a b\n#define Q(a, b) W(a) b\n#define O a\n\
+               W( a /**/) b W(a EF(j)) b W(EF(j) a) b P(a, b) Q(a, b) W(O) b\n";
+    let sm = SourceManager::new();
+    let f = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+    let at = |off: u32| sm.loc(f, off);
+    let line = nth(src, "W( a", 0);
+    let used = |s: &str| line + nth(&src[line as usize..], s, 0);
+    let span_of = |s: &str| Span::new(at(used(s)), at(used(s) + s.len() as u32));
+    let text = |s: Span| sm.span_text(s).map(str::to_owned);
+    let w_body = nth(src, "x\n", 0);
+    // A use of `W` with the argument spelled at `arg` (one token).
+    let use_w = |inv: Span, arg: Loc| {
+        let name = Span::new(inv.lo, inv.lo.with_offset(1));
+        let body = sm.add_expansion(at(w_body), 1, inv, ExpansionKind::Macro { name }).unwrap();
+        let param = Span::new(body, body.with_offset(1));
+        sm.add_expansion(arg, 1, param, ExpansionKind::MacroArg).unwrap()
+    };
+    let b_after = |inv: &str| at(used(inv) + inv.len() as u32 + 1);
+
+    // Only blanks between `a` and its argument's `)`: the gap is the
+    // file text after the invocation.
+    let inv = span_of("W( a /**/)");
+    let arg_a = use_w(inv, at(used("a /**/")));
+    let gap = sm.gap_range(arg_a.with_offset(1), b_after("W( a /**/)")).unwrap();
+    assert_eq!(text(gap).as_deref(), Some(" "));
+    let range = sm.one_space_range(Span::new(arg_a, b_after("W( a /**/)").with_offset(1))).unwrap();
+    assert_eq!(text(range).as_deref(), Some("W( a /**/) b"));
+
+    // An empty expansion after `a` in its argument: no gap.
+    let arg_a = use_w(span_of("W(a EF(j))"), at(used("a EF")));
+    assert_eq!(sm.gap_range(arg_a.with_offset(1), b_after("W(a EF(j))")), None);
+    // ... before `a`: the range cannot begin at the invocation.
+    let arg_a = use_w(span_of("W(EF(j) a)"), at(used("a) b P")));
+    let b_tok = b_after("W(EF(j) a)");
+    assert_eq!(sm.one_space_range(Span::new(arg_a, b_tok.with_offset(1))), None);
+    assert_eq!(text(sm.gap_range(arg_a.with_offset(1), b_tok).unwrap()).as_deref(), Some(" "));
+
+    // Two arguments of one invocation: the comma between them is in the
+    // invocation's text.
+    let inv = span_of("P(a, b)");
+    let name = Span::new(inv.lo, inv.lo.with_offset(1));
+    let p_exp =
+        sm.add_expansion(at(nth(src, "a b\n", 0)), 3, inv, ExpansionKind::Macro { name }).unwrap();
+    let pa = sm
+        .add_expansion(
+            at(used("a, b)")),
+            1,
+            Span::new(p_exp, p_exp.with_offset(1)),
+            ExpansionKind::MacroArg,
+        )
+        .unwrap();
+    let pb = sm
+        .add_expansion(
+            at(used("a, b)") + 3),
+            1,
+            Span::new(p_exp.with_offset(2), p_exp.with_offset(3)),
+            ExpansionKind::MacroArg,
+        )
+        .unwrap();
+    assert_eq!(sm.gap_range(pa.with_offset(1), pb), None);
+
+    // The same through a nested macro: `a` leaves `W`'s argument for
+    // `Q`'s body before it leaves `Q`'s argument; the flag sticks.
+    let inv = span_of("Q(a, b)");
+    let name = Span::new(inv.lo, inv.lo.with_offset(1));
+    let q_body = nth(src, "W(a) b\n", 0);
+    let q_exp = sm.add_expansion(at(q_body), 6, inv, ExpansionKind::Macro { name }).unwrap();
+    let qa = sm
+        .add_expansion(
+            at(used("a, b) W")),
+            1,
+            Span::new(q_exp.with_offset(2), q_exp.with_offset(3)),
+            ExpansionKind::MacroArg,
+        )
+        .unwrap();
+    let wa = use_w(Span::new(q_exp, q_exp.with_offset(4)), qa);
+    let qb = sm
+        .add_expansion(
+            at(used("a, b) W") + 3),
+            1,
+            Span::new(q_exp.with_offset(5), q_exp.with_offset(6)),
+            ExpansionKind::MacroArg,
+        )
+        .unwrap();
+    assert_eq!(sm.gap_range(wa.with_offset(1), qb), None);
+
+    // A pre-expanded argument: its spelling is `O`'s body, which steps
+    // out to the invocation `O` before its edge is read.
+    let o_name = span_of("O");
+    let o_exp = sm
+        .add_expansion(at(nth(src, "a\nW(", 0)), 1, o_name, ExpansionKind::Macro { name: o_name })
+        .unwrap();
+    let arg_a = use_w(span_of("W(O)"), o_exp);
+    let gap = sm.gap_range(arg_a.with_offset(1), b_after("W(O)")).unwrap();
+    assert_eq!(text(gap).as_deref(), Some(" "));
+}

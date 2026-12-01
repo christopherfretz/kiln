@@ -46,3 +46,27 @@ bool k = R{}.P(operator, ==)(R{});
 bool l = R{}.Q(==, operator)(R{});
 // One run within one argument stays exact.
 bool m = R{}.W(operator ==)(R{});
+// Through a nested macro: tokens that left two arguments at any level.
+#define P1(a, b) W(a) b
+#define P2(a, b) a W(b)
+#define Q2(a, b) W(b) a
+bool n1 = R{}.P1(operator, ==)(R{});
+bool n2 = R{}.P2(operator, ==)(R{});
+bool n3 = R{}.Q2(==, operator)(R{});
+// An empty expansion between a token and the edge of its argument is
+// text that is not the name.
+#define E0
+#define EF(x)
+bool o1 = R{}.W(operator EF(junk)) ==(R{});
+bool o2 = R{}.operator W(EF(junk) ==)(R{});
+bool o3 = R{}.W(EF(junk) operator) ==(R{});
+bool o4 = R{}.W(operator E0) ==(R{});
+bool o5 = R{}.W(OP EF(junk)) ==(R{});
+// Still exact: only blanks between the tokens and their argument's edges.
+bool o6 = R{}.W( operator /**/) ==(R{});
+bool o7 = R{}.W(OP) ==(R{});
+// A later argument: the comma before it is its edge. A comment there is
+// not read backwards, so the name fails closed.
+#define M2(o, x) o.operator x
+bool o8 = M2(R{}, ==)(R{});
+bool o9 = M2(R{}, /**/ ==)(R{});
