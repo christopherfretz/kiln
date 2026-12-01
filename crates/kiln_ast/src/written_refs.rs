@@ -3484,7 +3484,8 @@ impl WrittenRefs {
     pub fn dump(&self, ast: &crate::Ast, sm: &SourceManager, main: Option<FileId>) -> String {
         let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22)
             .closures_as_lambda()
-            .exact_floats();
+            .exact_floats()
+            .basename_locations();
         // (file prefix outside the main file, `line:col`) of a spelling.
         let pos2 = |loc: Loc| -> (String, String) {
             match sm.line_col(sm.spelling_loc(loc)) {
@@ -3509,6 +3510,12 @@ impl WrittenRefs {
             // it (§18.3).
             if ast.decls.get(d).kind() == crate::decl::DeclKind::StaticAssert {
                 out.push_str("static_assert@");
+                out.push_str(&pos(ast.decls.get(d).loc()));
+                return;
+            }
+            // Nor has a using-directive: its `using` names it (§18.3).
+            if ast.decls.get(d).kind() == crate::decl::DeclKind::UsingDirective {
+                out.push_str("using-directive@");
                 out.push_str(&pos(ast.decls.get(d).loc()));
                 return;
             }

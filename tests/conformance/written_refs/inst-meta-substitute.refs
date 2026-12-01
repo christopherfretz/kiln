@@ -455,7 +455,7 @@ kiln_meta.h:358:28-358:29  expr  'n' -> std::meta::n@kiln_meta.h:357:15 in=std::
 kiln_meta.h:358:33-358:34  expr  's' -> s@kiln_meta.h:356:44 in=std::meta::name_is@kiln_meta.h:356:16
 kiln_meta.h:360:11-360:12  expr  'n' -> std::meta::n@kiln_meta.h:357:15 in=std::meta::name_is@kiln_meta.h:356:16
 kiln_meta.h:360:17-360:18  expr  's' -> s@kiln_meta.h:356:44 in=std::meta::name_is@kiln_meta.h:356:16
-kiln_meta.h:377:5-377:6  type  'T' -> T@kiln_meta.h:373:17 in=std::optional::std::optional::(anonymous union at tests/support/kiln_meta.h:375:3)::__val_@kiln_meta.h:377:7
+kiln_meta.h:377:5-377:6  type  'T' -> T@kiln_meta.h:373:17 in=std::optional::(anonymous union at kiln_meta.h:375:3)::__val_@kiln_meta.h:377:7
 kiln_meta.h:383:23-383:24  type  'T' -> T@kiln_meta.h:373:17 in=std::optional::optional<T>@kiln_meta.h:385:13
 kiln_meta.h:384:40-384:41  type  'U' -> U@kiln_meta.h:383:19 in=std::optional::optional<T>@kiln_meta.h:385:13
 kiln_meta.h:384:44-384:52  type  'optional' -> std::optional@kiln_meta.h:374:7 in=std::optional::optional<T>@kiln_meta.h:385:13 how=injected
@@ -467,7 +467,7 @@ kiln_meta.h:385:50-385:51  type  'U' -> U@kiln_meta.h:383:19 in=std::optional::o
 kiln_meta.h:385:55-385:56  expr  'v' -> v@kiln_meta.h:385:26 in=std::optional::optional<T>@kiln_meta.h:385:13
 kiln_meta.h:385:60-385:70  mem-init  '__engaged_' -> std::optional::__engaged_@kiln_meta.h:379:8 in=std::optional::optional<T>@kiln_meta.h:385:13
 kiln_meta.h:386:54-386:64  expr  '__engaged_' -> std::optional::__engaged_@kiln_meta.h:379:8 in=std::optional::has_value@kiln_meta.h:386:18
-kiln_meta.h:387:58-387:64  expr  '__val_' -> std::optional::std::optional::(anonymous union at tests/support/kiln_meta.h:375:3)::__val_@kiln_meta.h:377:7 in=std::optional::operator*@kiln_meta.h:387:22
+kiln_meta.h:387:58-387:64  expr  '__val_' -> std::optional::(anonymous union at kiln_meta.h:375:3)::__val_@kiln_meta.h:377:7 in=std::optional::operator*@kiln_meta.h:387:22
 kiln_meta.h:405:25-405:28  nns  'std' -> std@kiln_meta.h:23:11 in=s@kiln_meta.h:405:42
 kiln_meta.h:405:30-405:41  type  'string_view' -> std::string_view@kiln_meta.h:121:7 q=kiln_meta.h:405:25 in=s@kiln_meta.h:405:42
 kiln_meta.h:406:25-406:28  nns  'std' -> std@kiln_meta.h:23:11 in=s@kiln_meta.h:406:44

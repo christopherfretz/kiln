@@ -104,7 +104,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 121;
+pub(crate) const IMAGE_VERSION: u32 = 122;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -3860,6 +3860,11 @@ impl Writer<'_, '_, '_> {
         self.lt.borrow_mut().loc(self.s.diags.sm(), l)
     }
 
+    /// The image file-table index of `f` (S7: [`locs`]).
+    fn file_ix(&self, f: FileId) -> W<u32> {
+        self.lt.borrow_mut().file_index(self.s.diags.sm(), f)
+    }
+
     fn name_ix(map: &mut FxHashMap<String, u32>, list: &mut Vec<String>, s: &str) -> u32 {
         if let Some(&i) = map.get(s) {
             return i;
@@ -6820,7 +6825,7 @@ impl Sema<'_, '_> {
         }
         self.image_virtuals(img, &ids);
         self.image_decl_locs(img, &ids, |o| main.get(o));
-        self.image_extents(img, &ids, None, |o| main.get(o));
+        self.image_extents(img, &ids, None, files, |o| main.get(o));
         self.image_splits(img, |o| main.get(o));
         self.image_local_externs(img, &ids);
         // The requires-expression parameters, which the types of their
@@ -6830,7 +6835,7 @@ impl Sema<'_, '_> {
         // consecutive.
         let reqs = self.image_requires(img, &mut tys, &ids, main);
         // Their declaration extents, now that they are built (WP-2091).
-        self.image_extents(img, &ids, Some(&reqs.params), |o| main.get(o));
+        self.image_extents(img, &ids, Some(&reqs.params), files, |o| main.get(o));
         self.image_texprs.req_params.clone_from(&reqs.params);
         if let Some(n) = img.types.len().checked_sub(1) {
             let last = QRef { ty: BUILTINS + 1 + n as u32, quals: 0 };
@@ -7941,6 +7946,73 @@ mod tests {
         fuzz(&encode(&sample()));
         fuzz(&encode(&class_sample()));
         fuzz(&encode(&template_sample()));
+        fuzz(&encode(&extents_sample()));
+    }
+
+    fn extents_sample() -> Image {
+        let mut img = sample();
+        img.files = vec![FileRec {
+            name: "m.cppm".to_owned(),
+            path: "/tmp/m.cppm".to_owned(),
+            len: 200,
+            hash: 1,
+            system: false,
+            text: None,
+            lines: Vec::new(),
+        }];
+        img.slocs = vec![
+            SlocRec::File { file: 0, from: NONE, marks: Vec::new() },
+            SlocRec::Macro { spelling: 10, len: 5, exp: [20, 25], name: [20, 22] },
+        ];
+        let mut locs = [NONE; 10];
+        locs[0] = 10;
+        locs[1] = 40;
+        img.extents.entries = vec![
+            (0, NONE, locs, 1, extents::RangeVerdict::OkSameAsFull),
+            (1, NONE, locs, 1, extents::RangeVerdict::Ok { file: 0, start: 50, end: 90 }),
+            (2, NONE, locs, 1, extents::RangeVerdict::SpansFiles),
+            (3, NONE, locs, 1, extents::RangeVerdict::Imported),
+            (4, NONE, locs, 1, extents::RangeVerdict::StaleFile),
+        ];
+        img
+    }
+
+    #[test]
+    fn extent_verdicts_compact_encoding_and_validation() {
+        type Corrupt = (&'static str, fn(&mut Image));
+        let img = extents_sample();
+        let encoded = encode(&img);
+        assert_eq!(decode(&encoded), Ok(img.clone()));
+
+        // `OkSameAsFull` saves 12 bytes compared to explicit `Ok { file, start, end }`.
+        let mut explicit = img.clone();
+        explicit.extents.entries[0].4 = extents::RangeVerdict::Ok { file: 0, start: 10, end: 40 };
+        assert_eq!(encode(&explicit).len(), encoded.len() + 12);
+
+        // Corrupt `OkSameAsFull` cases must all be rejected cleanly.
+        let cases: [Corrupt; 4] = [
+            ("full is NONE", |i| {
+                i.extents.entries[0].2[0] = NONE;
+            }),
+            ("full lo > hi", |i| {
+                i.extents.entries[0].2[0] = 50;
+                i.extents.entries[0].2[1] = 20;
+            }),
+            ("full crosses past file len into macro sloc", |i| {
+                i.extents.entries[0].2[0] = 190;
+                i.extents.entries[0].2[1] = 202;
+            }),
+            ("full lies in a macro sloc", |i| {
+                // Record 0 covers 0..=200, so record 1 (Macro) starts at 201.
+                i.extents.entries[0].2[0] = 201;
+                i.extents.entries[0].2[1] = 204;
+            }),
+        ];
+        for (why, mutate) in cases {
+            let mut bad = img.clone();
+            mutate(&mut bad);
+            assert!(decode(&encode(&bad)).is_err(), "{why}");
+        }
     }
 
     /// Stage S6: `sample` plus, at global scope, `export using ns::f;`

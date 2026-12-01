@@ -34,9 +34,10 @@ use crate::Sema;
 use kiln_ast::DeclId;
 use kiln_ast::attr::AttrKind;
 use kiln_ast::decl_extents::{
-    DeclEnd, DeclExtent, ModuleDeclExtent, ModuleDeclKind, NamespaceHead, WrittenAttr,
+    DeclEnd, DeclExtent, FileRange, FileRangeError, ModuleDeclExtent, ModuleDeclKind,
+    NamespaceHead, WrittenAttr,
 };
-use kiln_source::{Loc, Span};
+use kiln_source::{FileId, Loc, Span};
 
 /// The locations of one row, in [`DeclExtent`] field order.
 const LOCS: usize = 10;
@@ -49,8 +50,34 @@ const OWN: u32 = NONE;
 /// after every record's row.
 const REQ: u32 = NONE - 1;
 
-/// One row: (record, parameter position or [`OWN`], locations, end).
-type Entry = (u32, u32, [u32; LOCS], u8);
+/// Pre-computed `decl_row_file_range` verdict carried per extent row
+/// (spec/ast.md §19.10, spec/modules.md §11.11; WP-3875).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum RangeVerdict {
+    /// `Ok(FileRange { file, start, end })` with `file` an index into
+    /// `Image::files`.
+    Ok { file: u32, start: u32, end: u32 },
+    /// `Err(FileRangeError::NoExtent)`.
+    NoExtent,
+    /// `Err(FileRangeError::SpansFiles)`.
+    SpansFiles,
+    /// `Err(FileRangeError::MacroSpansFiles)`.
+    MacroSpansFiles,
+    /// `Err(FileRangeError::Synthetic)`.
+    Synthetic,
+    /// 1-byte compact `Ok`: the verdict equals the row's carried raw `full`
+    /// span (both ends are non-macro locations in the same `SlocRec::File`
+    /// record).
+    OkSameAsFull,
+    /// `Err(FileRangeError::Imported)`.
+    Imported,
+    /// `Err(FileRangeError::StaleFile)`.
+    StaleFile,
+}
+
+/// One row: (record, parameter position or [`OWN`], locations, end,
+/// file-range verdict).
+type Entry = (u32, u32, [u32; LOCS], u8, RangeVerdict);
 
 /// The bit of an entry's end byte that makes it a later row of the
 /// declaration the entry before it is a row of (a declaration written more
@@ -68,15 +95,16 @@ type AttrEntry = (u32, u16, u8, u32, u32);
 /// The section, ascending by record and position.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(super) struct Extents {
-    entries: Vec<Entry>,
+    pub(super) entries: Vec<Entry>,
     /// The module declaration's row, in an image without a preamble.
     module: Option<[u32; MLOCS]>,
     /// The rows' written attributes, ascending by entry, a row's in
     /// source order.
     attrs: Vec<AttrEntry>,
     /// The namespace opening records' headers: (record, `namespace`,
-    /// `inline` or [`NONE`], flags), ascending by record (WP-3850).
-    heads: Vec<(u32, u32, u32, u8)>,
+    /// `inline` or [`NONE`], `rbrace` or [`NONE`], flags), ascending by
+    /// record (WP-3850, WP-3875).
+    heads: Vec<(u32, u32, u32, u32, u8)>,
 }
 
 fn module_locs_of(e: &ModuleDeclExtent) -> [Loc; MLOCS] {
@@ -146,8 +174,9 @@ impl Writer<'_, '_, '_> {
             if let Some(h) = self.s.ast.decl_extents.namespace_head(d) {
                 let kw = self.loc(h.namespace_kw);
                 let inl = h.inline().map_or(Ok(NONE), |l| self.loc(l));
-                match (kw, inl) {
-                    (Ok(kw), Ok(inl)) => heads.push((i, kw, inl, h.flags)),
+                let rb = h.rbrace().map_or(Ok(NONE), |l| self.loc(l));
+                match (kw, inl, rb) {
+                    (Ok(kw), Ok(inl), Ok(rb)) => heads.push((i, kw, inl, rb, h.flags)),
                     _ => self.miss(i, "a namespace header the image does not carry")?,
                 }
             }
@@ -162,9 +191,16 @@ impl Writer<'_, '_, '_> {
                 let es: Vec<DeclExtent> = table.rows_of(x).copied().collect();
                 for (n, e) in es.iter().enumerate() {
                     let later = if n == 0 { 0 } else { LATER };
-                    match self.extent_locs(e) {
-                        Some(locs) => out.push((i, k, locs, end_code(e.end) | later)),
-                        None => self.miss(i, "a declaration extent the image does not carry")?,
+                    let locs = self.extent_locs(e);
+                    let verdict = self
+                        .extent_verdict(
+                            e,
+                            self.s.ast.decl_extents.decl_row_file_range(x, n, self.s.diags.sm()),
+                        )
+                        .ok();
+                    match (locs, verdict) {
+                        (Some(locs), Some(v)) => out.push((i, k, locs, end_code(e.end) | later, v)),
+                        _ => self.miss(i, "a declaration extent the image does not carry")?,
                     }
                     let at = u32::try_from(out.len() - 1).unwrap_or(NONE);
                     let was: Vec<WrittenAttr> = self.s.ast.decl_extents.row_attrs(x, n).collect();
@@ -185,15 +221,51 @@ impl Writer<'_, '_, '_> {
         params.sort_unstable();
         for (k, x) in params {
             let Some(e) = self.s.ast.decl_extents.get(x).copied() else { continue };
-            match self.extent_locs(&e) {
-                Some(locs) => out.push((REQ, k, locs, end_code(e.end))),
-                None => self.miss(NONE, "a declaration extent the image does not carry")?,
+            let locs = self.extent_locs(&e);
+            let verdict = self
+                .extent_verdict(&e, self.s.ast.decl_extents.decl_file_range(x, self.s.diags.sm()))
+                .ok();
+            match (locs, verdict) {
+                (Some(locs), Some(v)) => out.push((REQ, k, locs, end_code(e.end), v)),
+                _ => self.miss(NONE, "a declaration extent the image does not carry")?,
             }
         }
         self.img.extents.entries = out;
         self.img.extents.attrs = attrs;
         self.img.extents.heads = heads;
         Ok(())
+    }
+
+    /// Encodes a row's file-range verdict into the image's file table, using
+    /// the 1-byte [`RangeVerdict::OkSameAsFull`] tag when an `Ok` verdict
+    /// equals `e.full`'s raw file range.
+    fn extent_verdict(
+        &self,
+        e: &DeclExtent,
+        v: Result<FileRange, FileRangeError>,
+    ) -> W<RangeVerdict> {
+        match v {
+            Ok(r) => {
+                let sm = self.s.diags.sm();
+                if e.full.lo.is_file()
+                    && e.full.hi.is_file()
+                    && sm.offset_of(e.full.lo) == Some((r.file, r.start))
+                    && sm.offset_of(e.full.hi) == Some((r.file, r.end))
+                    && sm.same_entry_distance(e.full.lo, e.full.hi) == Some(r.end - r.start)
+                {
+                    Ok(RangeVerdict::OkSameAsFull)
+                } else {
+                    let file = self.file_ix(r.file)?;
+                    Ok(RangeVerdict::Ok { file, start: r.start, end: r.end })
+                }
+            }
+            Err(FileRangeError::NoExtent) => Ok(RangeVerdict::NoExtent),
+            Err(FileRangeError::SpansFiles) => Ok(RangeVerdict::SpansFiles),
+            Err(FileRangeError::MacroSpansFiles) => Ok(RangeVerdict::MacroSpansFiles),
+            Err(FileRangeError::Synthetic) => Ok(RangeVerdict::Synthetic),
+            Err(FileRangeError::Imported) => Ok(RangeVerdict::Imported),
+            Err(FileRangeError::StaleFile) => Ok(RangeVerdict::StaleFile),
+        }
     }
 
     /// The image offsets of `e`'s locations; `None` when one cannot be
@@ -216,13 +288,28 @@ const HAS_MODULE: u32 = 0x8000_0000;
 pub(super) fn encode_extents(w: &mut Wr, s: &Extents) {
     let n = u32::try_from(s.entries.len()).unwrap_or(HAS_MODULE - 1).min(HAS_MODULE - 1);
     w.u32(n | if s.module.is_some() { HAS_MODULE } else { 0 });
-    for (i, k, locs, end) in &s.entries {
+    for (i, k, locs, end, verdict) in &s.entries {
         w.u32(*i);
         w.u32(*k);
         for &o in locs {
             w.u32(o);
         }
         w.u8(*end);
+        match *verdict {
+            RangeVerdict::Ok { file, start, end } => {
+                w.u8(0);
+                w.u32(file);
+                w.u32(start);
+                w.u32(end);
+            }
+            RangeVerdict::NoExtent => w.u8(1),
+            RangeVerdict::SpansFiles => w.u8(2),
+            RangeVerdict::MacroSpansFiles => w.u8(3),
+            RangeVerdict::Synthetic => w.u8(4),
+            RangeVerdict::OkSameAsFull => w.u8(5),
+            RangeVerdict::Imported => w.u8(6),
+            RangeVerdict::StaleFile => w.u8(7),
+        }
     }
     for &o in s.module.iter().flatten() {
         w.u32(o);
@@ -235,10 +322,11 @@ pub(super) fn encode_extents(w: &mut Wr, s: &Extents) {
         w.u32(hi);
     }
     w.u32(u32::try_from(s.heads.len()).unwrap_or(u32::MAX));
-    for &(i, kw, inl, flags) in &s.heads {
+    for &(i, kw, inl, rb, flags) in &s.heads {
         w.u32(i);
         w.u32(kw);
         w.u32(inl);
+        w.u32(rb);
         w.u8(flags);
     }
 }
@@ -246,7 +334,7 @@ pub(super) fn encode_extents(w: &mut Wr, s: &Extents) {
 pub(super) fn decode_extents(r: &mut Rd) -> Res<Extents> {
     let word = r.u32()?;
     let n = (word & !HAS_MODULE) as usize;
-    if n.saturating_mul(4 * (LOCS + 2) + 1) > r.0.len() {
+    if n.saturating_mul(4 * (LOCS + 2) + 2) > r.0.len() {
         return bad("length exceeds the section");
     }
     let mut entries = Vec::with_capacity(n);
@@ -256,7 +344,19 @@ pub(super) fn decode_extents(r: &mut Rd) -> Res<Extents> {
         for slot in &mut locs {
             *slot = r.u32()?;
         }
-        entries.push((i, k, locs, r.u8()?));
+        let end = r.u8()?;
+        let verdict = match r.u8()? {
+            0 => RangeVerdict::Ok { file: r.u32()?, start: r.u32()?, end: r.u32()? },
+            1 => RangeVerdict::NoExtent,
+            2 => RangeVerdict::SpansFiles,
+            3 => RangeVerdict::MacroSpansFiles,
+            4 => RangeVerdict::Synthetic,
+            5 => RangeVerdict::OkSameAsFull,
+            6 => RangeVerdict::Imported,
+            7 => RangeVerdict::StaleFile,
+            _ => return bad("bad declaration extent file-range verdict"),
+        };
+        entries.push((i, k, locs, end, verdict));
     }
     let module = if word & HAS_MODULE == 0 {
         None
@@ -279,20 +379,52 @@ pub(super) fn decode_extents(r: &mut Rd) -> Res<Extents> {
         attrs.push((row, (ks & 0xffff) as u16, syntax, r.u32()?, r.u32()?));
     }
     let nh = r.u32()? as usize;
-    if nh.saturating_mul(13) > r.0.len() {
+    if nh.saturating_mul(17) > r.0.len() {
         return bad("length exceeds the section");
     }
     let mut heads = Vec::with_capacity(nh);
     for _ in 0..nh {
-        heads.push((r.u32()?, r.u32()?, r.u32()?, r.u8()?));
+        heads.push((r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u8()?));
     }
     Ok(Extents { entries, module, attrs, heads })
+}
+
+/// Checks that image locations `(lo, hi)` are a valid non-macro span within
+/// a single `SlocRec::File` record (`start <= end <= f.len`).
+fn full_file_range_ok(
+    bases: &[u32],
+    files: &[kiln_source::image_locs::FileRec],
+    slocs: &[kiln_source::image_locs::SlocRec],
+    lo: u32,
+    hi: u32,
+) -> bool {
+    if lo == NONE || hi == NONE || lo > hi {
+        return false;
+    }
+    let Some(idx) = bases.partition_point(|&b| b <= lo).checked_sub(1) else { return false };
+    let Some(kiln_source::image_locs::SlocRec::File { file, .. }) = slocs.get(idx) else {
+        return false;
+    };
+    let Some(f) = files.get(*file as usize) else { return false };
+    let base = bases[idx];
+    let (Some(start), Some(end)) = (lo.checked_sub(base), hi.checked_sub(base)) else {
+        return false;
+    };
+    start <= end && end <= f.len
 }
 
 /// The section's records are in range and ascending, a parameter's
 /// position is its function record's, and its ends known.
 pub(super) fn validate_extents(img: &Image) -> Res<()> {
     let e = &img.extents.entries;
+    let bases = if e.iter().any(|x| matches!(x.4, RangeVerdict::OkSameAsFull)) {
+        match super::locs::validate(&img.files, &img.slocs) {
+            Ok(b) => Some(b),
+            Err(why) => return bad(why),
+        }
+    } else {
+        None
+    };
     let in_range = |i: u32, k: u32| match img.decls.get(i as usize) {
         None => i == REQ && (k as usize) < img.reqs.nparams,
         Some(_) if k == OWN => true,
@@ -303,7 +435,23 @@ pub(super) fn validate_extents(img: &Image) -> Res<()> {
     let ascends = |a: &Entry, b: &Entry| {
         (a.0, a.1) < (b.0, b.1) && b.3 & LATER == 0 || (a.0, a.1) == (b.0, b.1) && b.3 & LATER != 0
     };
-    let ok = e.iter().all(|&(i, k, _, end)| in_range(i, k) && end & !LATER <= 2)
+    let verdict_ok = |locs: &[u32; LOCS], v: RangeVerdict| match v {
+        RangeVerdict::Ok { file, start, end } => {
+            img.files.get(file as usize).is_some_and(|f| start <= end && end <= f.len)
+        }
+        RangeVerdict::OkSameAsFull => bases
+            .as_deref()
+            .is_some_and(|b| full_file_range_ok(b, &img.files, &img.slocs, locs[0], locs[1])),
+        RangeVerdict::NoExtent
+        | RangeVerdict::SpansFiles
+        | RangeVerdict::MacroSpansFiles
+        | RangeVerdict::Synthetic
+        | RangeVerdict::Imported
+        | RangeVerdict::StaleFile => true,
+    };
+    let ok = e
+        .iter()
+        .all(|&(i, k, ref locs, end, v)| in_range(i, k) && end & !LATER <= 2 && verdict_ok(locs, v))
         && e.first().is_none_or(|f| f.3 & LATER == 0)
         && e.windows(2).all(|w| ascends(&w[0], &w[1]))
         && (img.extents.module.is_none() || img.preamble == NONE)
@@ -317,8 +465,8 @@ pub(super) fn validate_extents(img: &Image) -> Res<()> {
         })
         && img.extents.attrs.windows(2).all(|w| w[0].0 <= w[1].0)
         // A namespace header names a namespace record, at most once, in
-        // order, with its keyword and known flags (WP-3850).
-        && img.extents.heads.iter().all(|&(i, kw, _, flags)| {
+        // order, with its keyword and known flags (WP-3850, WP-3875).
+        && img.extents.heads.iter().all(|&(i, kw, _, _, flags)| {
             img.decls.get(i as usize).is_some_and(|d| matches!(d.payload, super::Payload::Namespace))
                 && kw != NONE
                 && flags & !(NamespaceHead::HAS_ATTRS | NamespaceHead::NOT_SPELLED) == 0
@@ -329,13 +477,17 @@ pub(super) fn validate_extents(img: &Image) -> Res<()> {
 
 /// The section's locations, for the decoder's offset check.
 pub(super) fn extent_offsets(img: &Image, offs: &mut Vec<u32>) {
-    for (_, _, locs, _) in &img.extents.entries {
+    for (_, _, locs, _, _) in &img.extents.entries {
         offs.extend(locs.iter().copied().filter(|&o| o != NONE));
     }
     offs.extend(img.extents.module.iter().flatten().copied().filter(|&o| o != NONE));
     offs.extend(img.extents.attrs.iter().flat_map(|&(_, _, _, lo, hi)| [lo, hi]));
     offs.extend(
-        img.extents.heads.iter().flat_map(|&(_, kw, inl, _)| [kw, inl]).filter(|&o| o != NONE),
+        img.extents
+            .heads
+            .iter()
+            .flat_map(|&(_, kw, inl, rb, _)| [kw, inl, rb])
+            .filter(|&o| o != NONE),
     );
 }
 
@@ -370,19 +522,21 @@ impl Sema<'_, '_> {
         img: &Image,
         ids: &[DeclId],
         reqs: Option<&[DeclId]>,
+        files: &[FileId],
         at: impl Fn(u32) -> Loc,
     ) {
         if !self.ast.decl_extents.is_on() {
             return;
         }
-        // The namespace openings' headers (WP-3850), with the records.
-        for &(i, kw, inl, flags) in img.extents.heads.iter().filter(|_| reqs.is_none()) {
+        // The namespace openings' headers (WP-3850, WP-3875), with the records.
+        for &(i, kw, inl, rb, flags) in img.extents.heads.iter().filter(|_| reqs.is_none()) {
             let Some(&d) = ids.get(i as usize) else { continue };
             let inline_kw = if inl == NONE { Loc::INVALID } else { at(inl) };
-            let h = NamespaceHead { namespace_kw: at(kw), inline_kw, flags };
+            let rbrace = if rb == NONE { Loc::INVALID } else { at(rb) };
+            let h = NamespaceHead { namespace_kw: at(kw), inline_kw, rbrace, flags };
             self.ast.decl_extents.set_namespace_head(d, h);
         }
-        for (row, (i, k, locs, end)) in img.extents.entries.iter().enumerate() {
+        for (row, (i, k, locs, end, range_verdict)) in img.extents.entries.iter().enumerate() {
             if (*i == REQ) != reqs.is_some() {
                 continue;
             }
@@ -416,19 +570,51 @@ impl Sema<'_, '_> {
                     _ => DeclEnd::Other,
                 },
             };
+            let verdict = match *range_verdict {
+                RangeVerdict::Ok { file, start, end } => {
+                    let Some(&file) = files.get(file as usize) else { continue };
+                    Ok(FileRange { file, start, end })
+                }
+                RangeVerdict::OkSameAsFull => {
+                    let sm = self.diags.sm();
+                    let (Some((f1, start)), Some((f2, end))) =
+                        (sm.offset_of(e.full.lo), sm.offset_of(e.full.hi))
+                    else {
+                        continue;
+                    };
+                    if f1 != f2 || start > end {
+                        continue;
+                    }
+                    Ok(FileRange { file: f1, start, end })
+                }
+                RangeVerdict::NoExtent => Err(FileRangeError::NoExtent),
+                RangeVerdict::SpansFiles => Err(FileRangeError::SpansFiles),
+                RangeVerdict::MacroSpansFiles => Err(FileRangeError::MacroSpansFiles),
+                RangeVerdict::Synthetic => Err(FileRangeError::Synthetic),
+                RangeVerdict::Imported => Err(FileRangeError::Imported),
+                RangeVerdict::StaleFile => Err(FileRangeError::StaleFile),
+            };
             let later = end & LATER != 0;
             let pattern = self.ast.template_info(d).and_then(|t| t.pattern);
             let table = &mut self.ast.decl_extents;
             match pattern {
                 // A template shares its pattern's rows, the later ones too.
-                Some(p) if !later && table.rows_of(p).next() == Some(&e) => table.share(d, p),
+                Some(p)
+                    if !later
+                        && table.rows_of(p).next() == Some(&e)
+                        && table.imported_file_range_at(p, 0) == Some(verdict) =>
+                {
+                    table.share(d, p);
+                }
                 Some(p) if later && table.shares(d, p) => {}
                 _ => {
                     if later {
                         table.redeclare(d);
                     }
                     table.set(d, e);
-                    // The row's written attributes (WP-2541).
+                    // The row's written attributes (WP-2541); set the imported
+                    // verdict afterward because `add_attr` clears any stale
+                    // verdict on a mutated row.
                     let row = u32::try_from(row).unwrap_or(NONE);
                     let lo = img.extents.attrs.partition_point(|a| a.0 < row);
                     for &(_, kind, syntax, a, b) in
@@ -438,6 +624,7 @@ impl Sema<'_, '_> {
                         let span = Span::new(at(a), at(b));
                         table.add_attr(d, WrittenAttr { kind: AttrKind(kind), syntax, span });
                     }
+                    table.set_imported_file_range(d, verdict);
                 }
             }
         }

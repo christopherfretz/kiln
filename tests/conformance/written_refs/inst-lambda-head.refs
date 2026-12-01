@@ -45,7 +45,7 @@
 38:53-38:54  type  'X' -> n::S::X@15:40 spec=nest()::(lambda)::operator()(int)::(lambda)::operator()<n::S, void>@38:14
 38:34-38:40  template  'void_t' -> void_t@13:27 in=nest()::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@38:14
 38:57-38:58  type  'T' -> T@38:23 in=(anonymous)@38:58
-39:12-39:13  expr  'g' -> (lambda at tests/conformance/written_refs/inst-lambda-head.cpp:37:12)::g@38:10 in=nest()::(lambda)::operator()@37:12
+39:12-39:13  expr  'g' -> (lambda at inst-lambda-head.cpp:37:12)::g@38:10 in=nest()::(lambda)::operator()@37:12
 39:14-39:15  nns  'n' -> n@15:11 in=nest()::(lambda)::operator()@37:12
 39:17-39:18  type  'S' -> n::S@15:22 q=39:14 in=nest()::(lambda)::operator()@37:12
 39:13-39:14  operator  '(' -> (dependent) close=39:20 in=nest()::(lambda)::operator()@37:12 search=operator():per-instantiation(member,conversions)
@@ -58,7 +58,7 @@
 44:51-44:52  type  'X' -> n::S::X@15:40 spec=(lambda)::operator()()::(lambda)::operator()<n::S, void>@44:12
 44:32-44:38  template  'void_t' -> void_t@13:27 in=(lambda)::operator()()::(lambda)::operator()@44:12
 44:55-44:56  type  'T' -> T@44:21 in=(anonymous)@44:56
-45:10-45:11  expr  'g' -> (lambda at tests/conformance/written_refs/inst-lambda-head.cpp:43:29)::g@44:8 in=(lambda)::operator()@43:29
+45:10-45:11  expr  'g' -> (lambda at inst-lambda-head.cpp:43:29)::g@44:8 in=(lambda)::operator()@43:29
 45:12-45:13  nns  'n' -> n@15:11 in=(lambda)::operator()@43:29
 45:15-45:16  type  'S' -> n::S@15:22 q=45:12 in=(lambda)::operator()@43:29
 45:11-45:12  operator  '(' -> (dependent) close=45:18 in=(lambda)::operator()@43:29 search=operator():per-instantiation(member,conversions)
