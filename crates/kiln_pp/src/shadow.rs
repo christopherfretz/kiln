@@ -574,7 +574,7 @@ impl Preprocessor<'_, '_> {
         if self.shadow.is_none() {
             return;
         }
-        if let Some(r) = self.record.as_deref() {
+        if let Some(r) = self.record.as_deref_mut() {
             r.set_flag(RecordFlags::SHADOW_INCOMPLETE);
         }
         self.shadow_world();
@@ -891,7 +891,7 @@ impl Preprocessor<'_, '_> {
     /// on the whole chain.
     pub(crate) fn shadow_depth_limit(&mut self) {
         if self.shadow.is_some()
-            && let Some(r) = self.record.as_deref()
+            && let Some(r) = self.record.as_deref_mut()
         {
             r.set_flag(RecordFlags::SHADOW_INCOMPLETE);
         }

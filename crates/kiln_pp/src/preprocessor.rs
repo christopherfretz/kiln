@@ -832,16 +832,15 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         // the end of its expansion. If location space is exhausted the
         // inclusion lexes in the buffer's own range (no include stack in
         // its diagnostics) rather than failing.
-        let base = inc
-            .and_then(|at| self.sm.add_inclusion(file, self.sm.expansion_loc(at)).ok())
-            .unwrap_or_else(|| {
-                if inc.is_some()
-                    && let Some(r) = &self.record
-                {
-                    r.set_flag(crate::record::RecordFlags::LOC_SPACE_EXHAUSTED);
-                }
-                self.sm.loc(file, 0)
-            });
+        let base = inc.and_then(|at| self.sm.add_inclusion(file, self.sm.expansion_loc(at)).ok());
+        let base = base.unwrap_or_else(|| {
+            if inc.is_some()
+                && let Some(r) = self.record.as_deref_mut()
+            {
+                r.set_flag(crate::record::RecordFlags::LOC_SPACE_EXHAUSTED);
+            }
+            self.sm.loc(file, 0)
+        });
         if system {
             self.sm.set_file_kind(base, file_kind(system, extern_c));
         }
@@ -1386,9 +1385,6 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         if self.frames.len() <= 1 {
             let _ = t;
-            if let Some(r) = self.record.as_deref_mut() {
-                r.shadow_end();
-            }
             return true;
         }
         if self.state_hooks.is_some() && self.in_predefines() {

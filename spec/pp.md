@@ -1987,9 +1987,13 @@ volatile root is stable, and naming such files is the client's
 responsibility: a hard link into a volatile directory reached only by its
 other name, and a file a symbolic link inside a volatile directory points
 to (`own/k.h -> ../dep/k.h`) when it is reached only as `dep/k.h` (when it
-is also reached as `own/k.h`, it turns volatile there, as above). The `<built-in>` predefines buffer is stable without
-asking. `Havoc` is `F1` (default) or `All` (below). `params` (V4) is
-reserved: param roots are not computed yet. Driver:
+is also reached as `own/k.h`, it turns volatile there, as above).
+Volatility comes from the spellings this run met, so on a translation
+unit that fails, `-E` (which reads to the end) and `-fsyntax-only` (whose
+run a fatal error cuts short) can disagree. The `<built-in>` predefines
+buffer is stable without asking. `Havoc` is `F1` (default) or `All`
+(below). `params` (V4) is reserved: param roots are not computed yet.
+Driver:
 `-fkiln-pp-shadow-volatile=<prefix>` (repeatable; prefixes and names are
 resolved against the working directory, `-working-directory` included; a
 file is volatile when its spelling lies under a prefix at a
@@ -2049,12 +2053,13 @@ the clock (`__DATE__`, `__TIME__`, `__TIMESTAMP__` never diverge).
 
 > `None` ⇒ in every variant, this read finds the same binding or value.
 
-The promise is unconditional once the run has ended: a record with
-`SHADOW_INCOMPLETE` (below) has every read `Indirect`, including the reads
-made before shadow preprocessing lost track, which are rewritten when the
-main file ends. While the run is still going, `PpRecord::divergence(&Read)`
-folds the flag in (`Indirect` for every read once it is set); the dump
-prints that.
+The promise holds however the run ends, a fatal error included: a record
+with `SHADOW_INCOMPLETE` (below) has every read `Indirect`. The moment the
+flag first turns on, every read made so far is rewritten `Indirect` in one
+pass, and every later read is stored `Indirect`. `PpRecord::divergence(&Read)`
+answers the same as `Read::divergence()` (a copy of a read taken before
+the flag turned on keeps its old answer).
+
 `Direct`: the name's current binding (or non-binding) was made by a
 volatile `#define` or `#undef`, and its binding under V1 is known.
 `Indirect`: every other case in which sameness is not proved. A wrong
@@ -2141,11 +2146,11 @@ every stack unknown and `__COUNTER__` divergent (all names hot):
 **`SHADOW_INCOMPLETE`.** `RecordFlags::SHADOW_INCOMPLETE` (dump name
 `shadow-incomplete`) says shadow preprocessing could not follow part of
 the run, so nothing it computed is a promise: every read is `Indirect`
-(reads made after the flag is set are stored so, earlier ones are
-rewritten at the end of the main file, and `PpRecord::divergence` answers
-so at any time) and `influenced` answers `true` for every row. Set when a PCH
-snapshot or a preprocessor-state record is restored (the shadow tables are
-not carried; the restored reads carry no divergence), on any header-unit
+(the reads made before the flag first turned on are rewritten at that
+moment, later ones are stored so) and `influenced` answers `true` for
+every row. Set when a PCH snapshot or a preprocessor-state record is
+restored (the shadow tables are not carried; the restored reads are
+`Indirect`), on any header-unit
 import, on the include depth limit, on `TRUNCATED` or
 `LOC_SPACE_EXHAUSTED`, when a file entered as stable is later classified
 volatile (Options), and when the run assembles (`-x

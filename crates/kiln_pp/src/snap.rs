@@ -443,7 +443,7 @@ impl Preprocessor<'_, '_> {
             m.builtin_file = builtin_file;
         }
         if let Some(r) = &self.record {
-            r.set_flag(crate::record::RecordFlags::RESTORED);
+            r.set_plain_flag(crate::record::RecordFlags::RESTORED);
         }
         self.shadow_incomplete();
         Ok(())

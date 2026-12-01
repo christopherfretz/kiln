@@ -908,9 +908,9 @@ impl RecordFlags {
     /// Shadow preprocessing could not follow part of the run (a restored
     /// prefix, a header unit, assembler-with-cpp, the include depth
     /// limit, a record overflow, a stable-entered file turned volatile):
-    /// every read is `Indirect` ([`PpRecord::divergence`], and
-    /// `Read::divergence` once the run has ended) and every row is
-    /// influenced (spec/pp.md "Shadow preprocessing").
+    /// every read is `Indirect` (the reads made before it first turned on
+    /// are rewritten at that moment, later ones stored so) and every row
+    /// is influenced (spec/pp.md "Shadow preprocessing").
     pub const SHADOW_INCOMPLETE: RecordFlags = RecordFlags(16);
 
     /// No gap.
@@ -1194,7 +1194,22 @@ impl PpRecord {
 
     // ---- building (the preprocessor's hooks) ----
 
-    pub(crate) fn set_flag(&self, f: RecordFlags) {
+    /// Sets `f`, a flag that never makes the record `SHADOW_INCOMPLETE`
+    /// (`RESTORED`, `IMPORTED`), from a shared borrow.
+    pub(crate) fn set_plain_flag(&self, f: RecordFlags) {
+        debug_assert!(
+            f.0 & (RecordFlags::TRUNCATED.0
+                | RecordFlags::LOC_SPACE_EXHAUSTED.0
+                | RecordFlags::SHADOW_INCOMPLETE.0)
+                == 0
+        );
+        self.flags.set(RecordFlags(self.flags.get().0 | f.0));
+    }
+
+    /// Sets `f`; dropped reads or locations make a shadow record
+    /// `SHADOW_INCOMPLETE`, and the first time that flag turns on every
+    /// read made so far fails closed.
+    pub(crate) fn set_flag(&mut self, f: RecordFlags) {
         let mut f = f.0;
         // Dropped reads or locations: shadow's promises do not hold.
         if self.shadow.is_some()
@@ -1202,7 +1217,13 @@ impl PpRecord {
         {
             f |= RecordFlags::SHADOW_INCOMPLETE.0;
         }
-        self.flags.set(RecordFlags(self.flags.get().0 | f));
+        let was = self.flags.get();
+        self.flags.set(RecordFlags(was.0 | f));
+        if f & RecordFlags::SHADOW_INCOMPLETE.0 != 0
+            && !was.contains(RecordFlags::SHADOW_INCOMPLETE)
+        {
+            self.shadow_failed_now();
+        }
     }
 
     /// The preprocessing record's scope ([`crate::PpOptions::pp_record_scope`],

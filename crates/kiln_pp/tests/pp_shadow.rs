@@ -38,15 +38,18 @@ fn with_shadow<R>(
     sh: Option<Shadow>,
     f: impl FnOnce(&PpRecord, String) -> R,
 ) -> R {
-    with_shadow_opts(src, hdrs, sh, |_| {}, f)
+    with_shadow_opts(src, hdrs, sh, |_| {}, None, f)
 }
 
-/// [`with_shadow`], with `tweak` applied to the options.
+/// [`with_shadow`], with `tweak` applied to the options, and the run cut
+/// short before the token spelled `stop` (as a fatal error stops the
+/// parser before the main file ends).
 fn with_shadow_opts<R>(
     src: &str,
     hdrs: &[(&str, &str)],
     sh: Option<Shadow>,
     tweak: impl FnOnce(&mut PpOptions),
+    stop: Option<&str>,
     f: impl FnOnce(&PpRecord, String) -> R,
 ) -> R {
     let interner = Interner::new();
@@ -72,7 +75,11 @@ fn with_shadow_opts<R>(
         if t.kind == TokKind::Eof {
             break;
         }
-        toks.push((t.span.lo, kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned()));
+        let text = kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned();
+        if stop == Some(text.as_str()) {
+            break;
+        }
+        toks.push((t.span.lo, text));
     }
     let rec = pp.record().expect("recording is on");
     let d = rec.dump(&sm, &interner, &toks);
@@ -669,30 +676,37 @@ fn shadow_cost() {
 /// `SHADOW_INCOMPLETE` fails closed on the read side too: once the run
 /// could not be followed (here the include depth limit, [cpp.include]),
 /// every read is `Indirect`, both those made before the gap and after it,
-/// through `Read::divergence` and `PpRecord::divergence` alike
-/// ([cpp.cond]).
+/// through `Read::divergence` and `PpRecord::divergence` alike, also when
+/// the run is cut short before the main file ends ([cpp.cond]).
 #[test]
 fn incomplete_reads_fail_closed() {
-    let src = "#define FOO 1\n#ifdef FOO\n#endif\n#include \"r.h\"\n#if FOO\n#endif\n";
+    let src =
+        "#define FOO 1\n#ifdef FOO\n#endif\n#include \"r.h\"\nint stopper;\n#if FOO\n#endif\n";
     let hdrs = [("r.h", "#include \"r.h\"\n")];
-    let sh = Some(volatile(false));
-    with_shadow_opts(
-        src,
-        &hdrs,
-        sh,
-        |o| o.max_include_depth = 4,
-        |rec, d| {
-            assert!(rec.gaps().contains(RecordFlags::SHADOW_INCOMPLETE), "{d}");
-            let mut n = 0;
-            for c in (0..rec.conds().len()).map(CondIx::from_index) {
-                for rd in rec.reads(c) {
-                    n += 1;
-                    assert_eq!(rd.divergence(), Divergence::Indirect, "{d}");
-                    assert_eq!(rec.divergence(rd), Divergence::Indirect, "{d}");
+    // To the end, and cut short after the flag turned on (only the read
+    // made before it is in the record).
+    for (stop, want) in [(None, 2), (Some("stopper"), 1)] {
+        let sh = Some(volatile(false));
+        with_shadow_opts(
+            src,
+            &hdrs,
+            sh,
+            |o| o.max_include_depth = 4,
+            stop,
+            |rec, d| {
+                assert!(rec.gaps().contains(RecordFlags::SHADOW_INCOMPLETE), "{d}");
+                let mut n = 0;
+                for c in (0..rec.conds().len()).map(CondIx::from_index) {
+                    for rd in rec.reads(c) {
+                        n += 1;
+                        assert_eq!(rd.divergence(), Divergence::Indirect, "{stop:?}: {d}");
+                        assert_eq!(rec.divergence(rd), Divergence::Indirect, "{stop:?}: {d}");
+                    }
                 }
-            }
-            assert_eq!(n, 2, "{d}");
-            assert!(!d.lines().any(|l| l.starts_with("read ") && !l.contains(" div=")), "{d}");
-        },
-    );
+                assert_eq!(n, want, "{stop:?}: {d}");
+                let bare = d.lines().any(|l| l.starts_with("read ") && !l.contains(" div="));
+                assert!(!bare, "{stop:?}: {d}");
+            },
+        );
+    }
 }

@@ -131,10 +131,11 @@ impl Read {
 
     /// Whether the read may find a different binding or value in a
     /// variant ([`crate::PpOptions::shadow`], spec/pp.md "Shadow
-    /// preprocessing"): always `None` with shadow preprocessing off. Once
-    /// the run has ended, every read of a
-    /// [`super::RecordFlags::SHADOW_INCOMPLETE`] record is `Indirect`; while
-    /// it runs, [`super::PpRecord::divergence`] folds that flag in.
+    /// preprocessing"): always `None` with shadow preprocessing off. Every
+    /// read of a [`super::RecordFlags::SHADOW_INCOMPLETE`] record is
+    /// `Indirect`: the reads made before the flag first turned on are
+    /// rewritten in one pass at that moment, later ones are stored so, so
+    /// this holds however the run ends (a fatal error included).
     /// Inclusion decisions carry no read yet (until K2), so the absence
     /// of `Indirect` on an inclusion row is not proof of anything.
     pub fn divergence(&self) -> super::Divergence {

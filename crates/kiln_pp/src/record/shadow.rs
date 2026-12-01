@@ -9,9 +9,9 @@ use crate::options::Havoc;
 /// Whether a read may find a different binding or value in a variant
 /// (spec/pp.md "Shadow preprocessing"). `None` is a promise: the read
 /// finds the same in every variant. A
-/// [`RecordFlags::SHADOW_INCOMPLETE`] record makes none: every read is
-/// `Indirect` ([`PpRecord::divergence`]; `Read::divergence` once the run
-/// has ended).
+/// [`RecordFlags::SHADOW_INCOMPLETE`] record makes none: when the flag
+/// first turns on, every read made so far is rewritten `Indirect` in one
+/// pass, and every later read is stored `Indirect`, however the run ends.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Divergence {
     /// The same in every variant (always, with shadow preprocessing off).
@@ -130,10 +130,10 @@ impl PpRecord {
     }
 
     /// The divergence of `rd`, a read of this record (spec/pp.md "Shadow
-    /// preprocessing"): `rd.divergence()`, or `Indirect` for every read
-    /// while the record is [`RecordFlags::SHADOW_INCOMPLETE`] (a read
-    /// made before the gap was found fails closed too). The same as
-    /// `rd.divergence()` once the run has ended.
+    /// preprocessing"): `Indirect` for every read of a
+    /// [`RecordFlags::SHADOW_INCOMPLETE`] record. Always equal to
+    /// `rd.divergence()`, whose bits the flag rewrote when it turned on; a
+    /// copy of a read taken before that keeps its old answer.
     pub fn divergence(&self, rd: &super::Read) -> Divergence {
         if self.shadow_failed() { Divergence::Indirect } else { rd.divergence() }
     }
@@ -144,10 +144,12 @@ impl PpRecord {
         if self.shadow_failed() { READ_DIVERGES } else { bits }
     }
 
-    /// The run ended: a `SHADOW_INCOMPLETE` record makes every read
-    /// `Indirect`, so `Read::divergence` keeps the `None` promise alone.
-    pub(crate) fn shadow_end(&mut self) {
-        if self.shadow_failed() {
+    /// `SHADOW_INCOMPLETE` just turned on (`set_flag`): every read made
+    /// so far becomes `Indirect` in one pass, and every later one is
+    /// stored so ([`Self::fold_div`]), so `Read::divergence` keeps the
+    /// `None` promise however the run ends.
+    pub(super) fn shadow_failed_now(&mut self) {
+        if self.shadow.is_some() {
             self.s3.fail_closed();
         }
     }
@@ -199,10 +201,11 @@ impl PpRecord {
         self.shadow.as_deref_mut().is_some_and(|s| std::mem::take(&mut s.row_div))
     }
 
-    /// After a restore: the restored reads carry no divergence (the
-    /// producer's classifier is not the consumer's), and with shadow on
-    /// the record is [`RecordFlags::SHADOW_INCOMPLETE`]; `shadow` is the
-    /// fresh record's tables.
+    /// After a restore: the producer's divergence is dropped (its
+    /// classifier is not the consumer's); with shadow on the record is
+    /// [`RecordFlags::SHADOW_INCOMPLETE`] and every restored read
+    /// `Indirect`, with it off every read `None`; `shadow` is the fresh
+    /// record's tables.
     pub(crate) fn restore_shadow(&mut self, shadow: Option<Box<RecShadow>>) {
         self.s3.clear_divergence();
         if let Some(mut s) = shadow {
@@ -211,6 +214,9 @@ impl PpRecord {
             s.exp_div.clear();
             self.shadow = Some(s);
             self.set_flag(RecordFlags::SHADOW_INCOMPLETE);
+            // Already set by the producer: no transition, so fail closed
+            // here.
+            self.s3.fail_closed();
         } else {
             self.shadow = None;
             let f = self.flags.get();
