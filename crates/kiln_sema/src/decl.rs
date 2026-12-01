@@ -8490,19 +8490,25 @@ impl Sema<'_, '_> {
                 if compatible {
                     // clang `VarDecl::isThisDeclarationADefinition`: an
                     // `alias` declaration is a definition (`hasDefiningAttr`),
-                    // so `int v;` after one redefines `v`. Walk the chain so a
-                    // non-defining redeclaration (such as a block-scope
-                    // `extern`) does not hide an earlier definition.
-                    let prev_def_decl = self.ast.redecls_of(p).find(|&r| {
-                        (self.ast.is_var_definition(r) && !self.c_tentative(r))
-                            || self.own_alias_attr(r).is_some()
-                    });
+                    // so `int v;` after one redefines `v`. Only walk the chain
+                    // for a defining redeclaration (so `def -> block extern ->
+                    // def` diagnoses redefinition without turning long `extern`
+                    // redeclaration chains quadratic).
+                    let tentative = self.is_c() && !self.in_local_scope();
+                    let prev_def_decl = if (self.ast.is_var_definition(p) && !self.c_tentative(p))
+                        || self.own_alias_attr(p).is_some()
+                    {
+                        Some(p)
+                    } else if !(ext || tentative) {
+                        self.ast.redecls_of(p).find(|&r| {
+                            (self.ast.is_var_definition(r) && !self.c_tentative(r))
+                                || self.own_alias_attr(r).is_some()
+                        })
+                    } else {
+                        None
+                    };
                     let prev_def = prev_def_decl.is_some();
                     let n = sym_str(self, name);
-                    // C ([6.9.2]/2): without its initializer the new
-                    // declaration is tentative; a redefinition is found
-                    // when one is added (`c_init_redefines`).
-                    let tentative = self.is_c() && !self.in_local_scope();
                     let (conflict, stash) = self.capturing(|s| {
                         s.diagnose_var_storage_redecl(p, spec.storage(), &n, d.name_loc()) || {
                             s.check_tls_redecl(p, spec.tls(), prev_def, d.name_loc(), &n);
