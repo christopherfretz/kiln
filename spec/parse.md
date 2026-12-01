@@ -2489,8 +2489,12 @@ for `^^`, §5 for splices).
       for a handler) is counted by its handler, after the subject
       checks, as clang; the table's count is checked at parse only for
       the handlers that would accept a wrong count or word it otherwise
-      (`counted_at_parse` in `crates/kiln_parse/src/attr.rs`: `abi_tag`,
-      `aligned`, `alloc_size`, `format`, `mode`, `section`, ...).
+      (`counted_at_parse` in `crates/kiln_parse/src/attr.rs`: `aligned`,
+      `alloc_size`, `format`, `mode`, `section`, ...). Not `abi_tag`:
+      the table's minimum of 1 was probed on a function, but clang's
+      handler allows no tags on an inline namespace (its name is the
+      tag), so its handler counts after the subject (spec/abi.md §8.15,
+      WP-3844).
   - A known attribute's invalid argument drops it (clang
     `ParseAttributeArgsCommon` returns on an `ExprError`), so nothing
     more is said about it (WP-1880): `aligned(undeclared)` and
@@ -2728,11 +2732,20 @@ for `^^`, §5 for splices).
   `target`, `target_version`, `unavailable`, `annotate`, `model`,
   `nodiscard`, `warn_unused_result`, `section` and `tls_model`, the first
   two of `deprecated`, every one of `target_clones`, `no_sanitize`,
-  `abi_tag` and `no_builtin`. Another token there is `expected string
-  literal as argument of 'x' attribute` at that token, the rest of the
-  clause is skipped and the attribute dropped, without the token being
-  parsed as an expression (`[[deprecated(x)]]` reports no undeclared
-  `x`).
+  `abi_tag` and `no_builtin`. As clang's
+  `ParseUnevaluatedStringInAttribute`, the literal (adjacent literals
+  concatenated, perhaps from a macro) may be written in any number of
+  parentheses, which are dropped: glibc's fortify headers write
+  `__diagnose_if__((c), (msg), "warning")` (WP-3844; the same holds for
+  the string positions of the argument table). Another token there,
+  inside the parentheses if any, is `expected string literal as argument
+  of 'x' attribute` at that token, then each unclosed `(` is `expected
+  ')'` there (clang's `BalancedDelimiterTracker`, which skips to the
+  `)`); the rest of the clause is skipped and the attribute dropped,
+  without the token being parsed as an expression (`[[deprecated(x)]]`
+  reports no undeclared `x`). Tests:
+  `tests/conformance/dcl.attr.grammar/attribute-string-argument-parenthesized{,-invalid}.cpp`,
+  `tests/conformance/ext.gnu.builtins/fortify-source-glibc-headers-run.cpp`.
 - **Attribute-list recovery (WP-182):** after an attribute in `[[...]]`,
   anything but `,` or `]` reports `expected ','` after the previous token
   (`[[assume x]]`, `[[assume(x)(x)]]`), then skips to the `]` (stopping

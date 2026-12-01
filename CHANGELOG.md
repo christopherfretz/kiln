@@ -31,6 +31,10 @@ API ([docs/STABILITY.md](docs/STABILITY.md)), and nothing in this
 release changes what that page promises. The gate results will be in
 `docs/status/release-1.4.0.md`.
 
+### Fixed (WP-3844)
+
+- A string-literal attribute argument in parentheses is accepted again, as clang does (glibc 2.41's fortify headers, `-O2 -D_FORTIFY_SOURCE=2/3` with `<string.h>`, write `__diagnose_if__(c, (msg), "warning")`), and a tag-less `abi_tag` on an inline namespace tags with the namespace's name instead of being "takes at least 1 argument" (regressions of WP-1879).
+
 ### Fixed (WP-3803)
 
 - Array declarator bounds of class type (`int ca[CI{}];`) now undergo
