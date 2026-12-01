@@ -280,6 +280,9 @@ impl Preprocessor<'_, '_> {
             return Some(t);
         }
         if def.function_like && !self.peek_lparen() {
+            if self.rec_scratch_depth > 0 {
+                self.rec_scratch_left(t.tok.span.lo, s, Some(&def));
+            }
             return Some(t);
         }
         self.expand_macro(t, &def)
@@ -287,9 +290,20 @@ impl Preprocessor<'_, '_> {
 
     /// Expands an enabled macro invocation whose name is `t` (clang
     /// `HandleMacroExpandedIdentifier`).
-    #[allow(clippy::too_many_lines)]
     fn expand_macro(&mut self, t: PpTok, def: &Def) -> Option<PpTok> {
         let full = self.rec_full();
+        if full {
+            self.rec_scratch_enter();
+        }
+        let res = self.expand_macro_inner(t, def, full);
+        if full {
+            self.rec_scratch_leave();
+        }
+        res
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn expand_macro_inner(&mut self, t: PpTok, def: &Def, full: bool) -> Option<PpTok> {
         let parent = if full { self.rec_parent() } else { u32::MAX };
         if let Some(b) = def.builtin {
             self.callbacks.macro_expands(&t.tok, def, t.tok.span);
@@ -344,13 +358,16 @@ impl Preprocessor<'_, '_> {
             r.tok.span = Span::new(loc, loc.with_offset(hi - lo));
             r.set_flag(TokFlags::START_OF_LINE, sol);
             r.set_flag(TokFlags::LEADING_SPACE, ls);
-            if let Some(s) = r.ident()
-                && let Some(nd) = self.macros.get_rc(s)
-                && (!nd.enabled.get() || Rc::ptr_eq(nd, def))
-            {
-                r.pf.insert(PpFlags::NO_EXPAND);
-                if !Rc::ptr_eq(nd, def) || def.function_like {
-                    self.diag_disabled(r.tok.span);
+            if let Some(s) = r.ident() {
+                if let Some(nd) = self.macros.get_rc(s) {
+                    if !nd.enabled.get() || Rc::ptr_eq(nd, def) {
+                        r.pf.insert(PpFlags::NO_EXPAND);
+                        if !Rc::ptr_eq(nd, def) || def.function_like {
+                            self.diag_disabled(r.tok.span);
+                        }
+                    }
+                } else if full {
+                    self.rec_scratch_left(r.tok.span.lo, s, None);
                 }
             }
             return Some(r);
@@ -384,6 +401,9 @@ impl Preprocessor<'_, '_> {
             self.free_args(Some(a));
         }
         def.enabled.set(false);
+        if full {
+            self.rec_scratch_depth += 1;
+        }
         self.frames.push(Frame::Macro(MacroFrame {
             toks,
             idx: 0,
@@ -395,6 +415,7 @@ impl Preprocessor<'_, '_> {
             exp: range,
             name_span: t.tok.span,
             no_expand: false,
+            rec_scratch: full,
             rec,
         }));
         None
@@ -619,7 +640,11 @@ impl Preprocessor<'_, '_> {
                     if let Some(d) = &m.def {
                         d.enabled.set(true);
                     }
+                    let rec_scratch = m.rec_scratch;
                     self.give_buf(m.toks);
+                    if rec_scratch {
+                        self.rec_scratch_leave();
+                    }
                 }
                 Some(f @ Frame::File(_)) => {
                     self.frames.push(f);
@@ -810,6 +835,14 @@ impl Preprocessor<'_, '_> {
                 let use_pre = self.needs_preexpansion(a.raw(argno));
                 if use_pre {
                     self.pre_expand(a, argno);
+                } else if self.rec_scratch_depth > 0 {
+                    for t in a.raw(argno) {
+                        if let Some(s) = t.ident()
+                            && !t.pf.contains(PpFlags::NO_EXPAND)
+                        {
+                            self.rec_scratch_left(t.tok.span.lo, s, None);
+                        }
+                    }
                 }
                 let src: &[PpTok] = match &a.pre[argno] {
                     Some(p) if use_pre => &p[..p.len() - 1],

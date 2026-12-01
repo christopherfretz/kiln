@@ -46,7 +46,7 @@ wp3885-legacy.h:15:15-15:25  using-decl  'operator==' -> legacy::detail::operato
 41:7-41:8  type  'T' -> r4_d::T@40:8 in=(anonymous)@41:8
 44:7-44:11  nns  'r4_d' -> r4_d@39:11 in=r4_e::f@44:13
 44:13-44:14  using-decl  'f' -> r4_d::f@41:5 q=44:7 in=r4_e::f@44:13
-47:17-47:21  using-directive  'r4_d' -> r4_d@39:11 in=(tu)
+47:17-47:21  using-directive  'r4_d' -> r4_d@39:11 in=using-directive@47:1
 48:14-48:18  nns  'r4_e' -> r4_e@43:11 in=R4V@48:8
 48:20-48:21  base  'U' -> r4_e::U@45:8 q=48:14 in=R4V@48:8
 48:23-48:27  nns  'r4_d' -> r4_d@39:11 in=R4V@48:8
@@ -110,7 +110,7 @@ wp3885-legacy.h:15:15-15:25  using-decl  'operator==' -> legacy::detail::operato
 91:63-91:64  expr  'v' -> v@91:47 in=udl_ns2::operator""_w@91:15
 93:7-93:14  nns  'udl_ns1' -> udl_ns1@87:11 in=operator""_k@93:16
 93:16-93:28  using-decl  'operator""_k' -> udl_ns1::operator""_k@88:15 q=93:7 in=operator""_k@93:16
-94:17-94:24  using-directive  'udl_ns2' -> udl_ns2@90:11 in=(tu)
+94:17-94:24  using-directive  'udl_ns2' -> udl_ns2@90:11 in=using-directive@94:1
 95:26-95:28  ud-suffix  '_k' -> udl_ns1::operator""_k@88:15 found=operator""_k@93:16 in=test_udl@95:5 routes=ord(::->operator""_k@93:16)
 95:32-95:34  ud-suffix  '_w' -> udl_ns2::operator""_w@91:15 in=test_udl@95:5 udir=udl_ns2@94:1 routes=ord(::,udir=udl_ns2@94:1->udl_ns2::operator""_w@91:15)
 104:3-104:7  type  'Iter' -> rng::detail::Iter@101:8 in=rng::detail::Iter::operator++@104:9 how=injected

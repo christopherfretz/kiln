@@ -19,7 +19,7 @@ use kiln_lex::{Interner, Std, TokKind};
 use kiln_pp::state::PpState;
 use kiln_pp::{
     ClangFeatures, CondIx, CondKind, CondOutcome, DefSource, DirGroup, ExpFlags, ExpIx,
-    HeaderSearch, IncContext, IncIx, IncKind, IncOutcome, IncludeResolver, MadeKind,
+    HeaderSearch, IncContext, IncIx, IncKind, IncOutcome, IncludeResolver, LineDirective, MadeKind,
     MemoryResolver, ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, PpRecordScope,
     Preprocessor, PrintOptions, ReadKind, ReadOwner, RealFs, RecordCarry, RecordFlags,
     SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution,
@@ -2457,6 +2457,657 @@ fn inc_reads_structure_scope_bytes_and_snapshot() {
         },
     );
     assert!(struct_bytes < full_bytes, "struct={struct_bytes} full={full_bytes}");
+}
+
+/// Helper: runs `src` with command-line `-D` / `-U` macros and full recording.
+fn with_record_cmds<R>(
+    src: &str,
+    r: MemoryResolver,
+    cmds: &[kiln_pp::CmdMacro],
+    f: impl FnOnce(&SourceManager, &Interner, &PpRecord, &[(Loc, String)]) -> R,
+) -> R {
+    use kiln_pp::{PredefConfig, build_predefines};
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.predefines = build_predefines(PREDEFINES, &PredefConfig::new(true), cmds);
+    opts.reproducible_time = Some(("Jan  1 2000".to_owned(), "00:00:00".to_owned()));
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(r));
+    pp.enter_main_file(main);
+    let mut toks = Vec::new();
+    loop {
+        let t = pp.next();
+        if t.kind == TokKind::Eof {
+            break;
+        }
+        toks.push((t.span.lo, kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned()));
+    }
+    let rec = pp.record().expect("recording is on");
+    f(&sm, &interner, rec, &toks)
+}
+
+/// WP-3894: client repro `XCAT(PUSH_IF_, A)` with `-DA=1` vs `-DA=0`:
+/// `-DA=1` produces `int no;` and records `Expanded` reads for `XCAT`, `A`,
+/// `CAT`, `PUSH_IF_1`, and `_Pragma` on the triggered `Push` event;
+/// `-DA=0` produces `int yes;` and has only the two plain `#pragma` events.
+#[test]
+fn stack_reads_xcat_push_if_repro() {
+    use kiln_pp::CmdMacro;
+    let src = "\
+#define M 1
+#pragma push_macro(\"M\")
+#define M 0
+#define PUSH_IF_1 _Pragma(\"push_macro(\\\"M\\\")\")
+#define PUSH_IF_0
+#define XCAT(a,b) CAT(a,b)
+#define CAT(a,b) a##b
+XCAT(PUSH_IF_, A)
+#pragma pop_macro(\"M\")
+#if M
+int yes;
+#else
+int no;
+#endif
+";
+    // -DA=1 -> extra push of M=0, so pop restores M=0 -> `int no;`
+    with_record_cmds(
+        src,
+        MemoryResolver::new(),
+        &[CmdMacro::Define("A=1".into())],
+        |sm, interner, rec, toks| {
+            check_complete(sm, rec, &locs(toks));
+            let spellings: Vec<&str> = toks.iter().map(|t| t.1.as_str()).collect();
+            assert_eq!(spellings, ["int", "no", ";"]);
+            let user_ev: Vec<(usize, &StackEvent)> = rec
+                .stack_events()
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| rec.inclusion_of(sm, e.at) != IncContext::Builtin)
+                .collect();
+            assert_eq!(user_ev.len(), 3);
+            let (i0, ev0) = user_ev[0];
+            let (i1, ev1) = user_ev[1];
+            let (i2, ev2) = user_ev[2];
+            assert_eq!(ev0.kind(), StackKind::Push);
+            assert_eq!(ev1.kind(), StackKind::Push);
+            assert_eq!(ev2.kind(), StackKind::Pop);
+            assert_eq!(rec.push_of(i2), Some(i1));
+            // Plain `#pragma push_macro("M")` and `#pragma pop_macro("M")` have empty reads.
+            assert!(rec.reads(ReadOwner::Stack(i0 as u32)).is_empty());
+            assert!(rec.reads(ReadOwner::Stack(i2 as u32)).is_empty());
+            // The XCAT-triggered Push carries XCAT, A, CAT, PUSH_IF_1, _Pragma.
+            assert!(!ev1.reads_incomplete());
+            let rds = rec.reads(ReadOwner::Stack(i1 as u32));
+            let expanded_names: Vec<&str> = rds
+                .iter()
+                .filter(|rd| matches!(rd.kind(), ReadKind::Expanded(_)))
+                .map(|rd| interner.as_str(rd.name))
+                .collect();
+            assert_eq!(expanded_names, ["XCAT", "A", "CAT", "PUSH_IF_1", "_Pragma"]);
+            // Verify `A`'s read points to the command-line definition of `A`.
+            let a_rd = rds.iter().find(|rd| interner.as_str(rd.name) == "A").unwrap();
+            assert_eq!(rec.def(a_rd.def().unwrap()).source, DefSource::CommandLine);
+        },
+    );
+
+    // -DA=0 -> no extra push, so pop restores M=1 -> `int yes;`
+    with_record_cmds(
+        src,
+        MemoryResolver::new(),
+        &[CmdMacro::Define("A=0".into())],
+        |sm, _, rec, toks| {
+            check_complete(sm, rec, &locs(toks));
+            let spellings: Vec<&str> = toks.iter().map(|t| t.1.as_str()).collect();
+            assert_eq!(spellings, ["int", "yes", ";"]);
+            let user_ev: Vec<(usize, &StackEvent)> = rec
+                .stack_events()
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| rec.inclusion_of(sm, e.at) != IncContext::Builtin)
+                .collect();
+            assert_eq!(user_ev.len(), 2);
+            assert_eq!(rec.push_of(user_ev[1].0), Some(user_ev[0].0));
+            assert!(rec.reads(ReadOwner::Stack(user_ev[0].0 as u32)).is_empty());
+            assert!(rec.reads(ReadOwner::Stack(user_ev[1].0 as u32)).is_empty());
+        },
+    );
+}
+
+/// WP-3894: `-DPROLOGUE=_Pragma("push_macro(\"M\")")`, `DOPUSH` under `#ifdef A` /
+/// `#else`, `#pragma push_macro(S)`, `_Pragma(S)`, `_Pragma("push_macro(S)")`,
+/// plain `#pragma push_macro("M")`, and `PopUnmatched` via macro / `_Pragma`.
+#[test]
+fn stack_reads_prologue_dopush_operands_and_unmatched() {
+    use kiln_pp::CmdMacro;
+    let src = "\
+#define M 1
+PROLOGUE
+#ifdef A
+#define DOPUSH _Pragma(\"push_macro(\\\"M\\\")\")
+#else
+#define DOPUSH
+#endif
+DOPUSH
+#define S \"M\"
+#pragma push_macro(S)
+#define PS \"push_macro(\\\"M\\\")\"
+_Pragma(PS)
+_Pragma(\"push_macro(S)\")
+#pragma push_macro(\"M\")
+#define BAD_NAME \"NEVER_PUSHED\"
+#define UNMATCHED_POP _Pragma(\"pop_macro(\\\"NEVER_PUSHED\\\")\")
+UNMATCHED_POP
+#pragma pop_macro(BAD_NAME)
+";
+    with_record_cmds(
+        src,
+        MemoryResolver::new(),
+        &[
+            CmdMacro::Define("PROLOGUE=_Pragma(\"push_macro(\\\"M\\\")\")".into()),
+            CmdMacro::Define("A=1".into()),
+        ],
+        |sm, interner, rec, toks| {
+            check_complete(sm, rec, &locs(toks));
+            let user_ev: Vec<(usize, &StackEvent)> = rec
+                .stack_events()
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| rec.inclusion_of(sm, e.at) != IncContext::Builtin)
+                .collect();
+            assert_eq!(user_ev.len(), 8);
+            let exp_names = |k: usize| -> Vec<&str> {
+                let idx = user_ev[k].0 as u32;
+                rec.reads(ReadOwner::Stack(idx))
+                    .iter()
+                    .filter(|rd| matches!(rd.kind(), ReadKind::Expanded(_)))
+                    .map(|rd| interner.as_str(rd.name))
+                    .collect()
+            };
+            // 0: PROLOGUE
+            assert_eq!(user_ev[0].1.kind(), StackKind::Push);
+            assert_eq!(exp_names(0), ["PROLOGUE", "_Pragma"]);
+            // 1: DOPUSH under #ifdef A
+            assert_eq!(user_ev[1].1.kind(), StackKind::Push);
+            assert_eq!(exp_names(1), ["DOPUSH", "_Pragma"]);
+            // 2: #pragma push_macro(S)
+            assert_eq!(user_ev[2].1.kind(), StackKind::Push);
+            assert_eq!(user_ev[2].1.exp(), None);
+            assert_eq!(exp_names(2), ["S"]);
+            // 3: _Pragma(PS)
+            assert_eq!(user_ev[3].1.kind(), StackKind::Push);
+            assert_eq!(exp_names(3), ["PS", "_Pragma"]);
+            // 4: _Pragma("push_macro(S)")
+            assert_eq!(user_ev[4].1.kind(), StackKind::Push);
+            assert_eq!(exp_names(4), ["_Pragma", "S"]);
+            // 5: plain #pragma push_macro("M") -> empty read set!
+            assert_eq!(user_ev[5].1.kind(), StackKind::Push);
+            assert!(rec.reads(ReadOwner::Stack(user_ev[5].0 as u32)).is_empty());
+            // 6: UNMATCHED_POP (PopUnmatched via macro / _Pragma)
+            assert_eq!(user_ev[6].1.kind(), StackKind::PopUnmatched);
+            assert_eq!(rec.push_of(user_ev[6].0), None);
+            assert_eq!(exp_names(6), ["UNMATCHED_POP", "_Pragma"]);
+            // 7: #pragma pop_macro(BAD_NAME) (PopUnmatched via directive macro operand)
+            assert_eq!(user_ev[7].1.kind(), StackKind::PopUnmatched);
+            assert_eq!(rec.push_of(user_ev[7].0), None);
+            assert_eq!(exp_names(7), ["BAD_NAME"]);
+        },
+    );
+}
+
+/// WP-3894: `Left` reads on stack events — unbound identifier `A` after `#undef A`
+/// in `XCAT(PUSH_IF_, A)`, and a function-like macro name not followed by `(`
+/// carrying its `DefIx`.
+#[test]
+fn stack_reads_left_unbound_and_fn_like_macro() {
+    let src = "\
+#define M 1
+#define A 1
+#undef A
+#define FN(x) x
+#define PUSH_IF_A _Pragma(\"push_macro(\\\"M\\\")\")
+#define PUSH_IF_FN _Pragma(\"push_macro(\\\"M\\\")\")
+#define XCAT(a,b) CAT(a,b)
+#define CAT(a,b) a##b
+XCAT(PUSH_IF_, A)
+XCAT(PUSH_IF_, FN)
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        check_complete(sm, rec, &locs(toks));
+        assert_eq!(rec.stack_events().len(), 2);
+
+        // Event 0: `A` was `#undef`ed -> `Left` read of `A` with `def() == None`.
+        let rds0 = rec.reads(ReadOwner::Stack(0));
+        let a_rd = rds0
+            .iter()
+            .find(|rd| interner.as_str(rd.name) == "A")
+            .expect("expected Left read of A");
+        assert_eq!(a_rd.kind(), ReadKind::Left);
+        assert_eq!(a_rd.def(), None);
+
+        // Event 1: `FN` is function-like not followed by `(` -> `Left` read of `FN` with its `def`.
+        let rds1 = rec.reads(ReadOwner::Stack(1));
+        let fn_rd = rds1
+            .iter()
+            .find(|rd| interner.as_str(rd.name) == "FN")
+            .expect("expected Left read of FN");
+        assert_eq!(fn_rd.kind(), ReadKind::Left);
+        let fn_def = fn_rd.def().expect("function-like Left read carries DefIx");
+        assert_eq!(interner.as_str(rec.def(fn_def).def.name()), "FN");
+    });
+}
+
+/// WP-3894: scratch buffer overflow fails closed — marks `reads_incomplete()` on
+/// the affected `StackEvent` (and in dump), never silently drops reads, and resets
+/// cleanly for subsequent outermost expansions.
+#[test]
+fn stack_reads_overflow_marks_incomplete_fail_closed() {
+    let src = "\
+#define M 1
+#define A4 u u u u
+#define A16 A4 A4 A4 A4
+#define A64 A16 A16 A16 A16
+#define A256 A64 A64 A64 A64
+#define A1024 A256 A256 A256 A256
+#define A4096 A1024 A1024 A1024 A1024
+#define BIG A4096 A4096 A16 _Pragma(\"push_macro(\\\"M\\\")\")
+BIG
+#define S \"M\"
+#pragma pop_macro(S)
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, _| {
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 2);
+        assert_eq!(ev[0].kind(), StackKind::Push);
+        assert!(ev[0].reads_incomplete(), "overflowing outermost expansion must fail closed");
+        assert!(rec.stack_reads_incomplete(0));
+        assert!(
+            rec.reads(ReadOwner::Stack(0)).is_empty(),
+            "incomplete stack event skips copying reads"
+        );
+        // Next stack event in a fresh outermost scope is NOT marked incomplete.
+        assert_eq!(ev[1].kind(), StackKind::Pop);
+        assert!(!ev[1].reads_incomplete());
+        assert!(!rec.stack_reads_incomplete(1));
+        assert_eq!(rec.push_of(1), Some(0));
+        let d = rec.dump(sm, interner, &[]);
+        assert!(d.contains(" incomplete\n"), "dump must report incomplete reads:\n{d}");
+    });
+}
+
+/// WP-3894: many stack events in one outermost expansion share a single growing
+/// prefix in O(reads + events) memory, and events past the 8,192-read cap skip
+/// copying reads altogether (O(events) memory).
+#[test]
+fn stack_reads_shared_prefix_many_events_and_overflow() {
+    use std::fmt::Write as _;
+
+    // 1. 2,000 push/pop pairs in one object macro (4,000 events, 4,001 reads — under cap).
+    let mut src = String::from("#define Q 1\n#define MANY");
+    for _ in 0..2000 {
+        src.push_str(" _Pragma(\"push_macro(\\\"Q\\\")\") _Pragma(\"pop_macro(\\\"Q\\\")\")");
+    }
+    src.push_str("\nMANY\n");
+    with_record(&src, MemoryResolver::new(), |_, interner, rec, _| {
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 4000);
+        let first_ptr = rec.reads(ReadOwner::Stack(0)).as_ptr();
+        for (i, e) in ev.iter().enumerate() {
+            assert!(!e.reads_incomplete(), "event {i} should fit under cap");
+            let rds = rec.reads(ReadOwner::Stack(i as u32));
+            assert_eq!(rds.len(), i + 2, "event {i} should have MANY + (i+1) _Pragma reads");
+            assert_eq!(rds.as_ptr(), first_ptr, "events in one expansion must share one prefix");
+        }
+        let last = rec.reads(ReadOwner::Stack(3999));
+        assert_eq!(interner.as_str(last[0].name), "MANY");
+        assert_eq!(interner.as_str(last[1].name), "_Pragma");
+        assert_eq!(interner.as_str(last[4000].name), "_Pragma");
+        // O(reads + events): 4001 reads (~64 KiB) + 4000 events + 4001 exps — well under 4 MiB.
+        assert!(rec.bytes() < 4 * 1024 * 1024, "record bytes too large: {}", rec.bytes());
+    });
+
+    // 2. Same 2,000 pairs with A4096 A4096 filler in front (past the 8,192-read cap).
+    let mut big = String::from(
+        "#define Q 1\n\
+         #define E\n\
+         #define A4 E E E E\n\
+         #define A16 A4 A4 A4 A4\n\
+         #define A64 A16 A16 A16 A16\n\
+         #define A256 A64 A64 A64 A64\n\
+         #define A1024 A256 A256 A256 A256\n\
+         #define A4096 A1024 A1024 A1024 A1024\n\
+         #define BIG A4096 A4096",
+    );
+    for _ in 0..2000 {
+        let _ =
+            write!(big, " _Pragma(\"push_macro(\\\"Q\\\")\") _Pragma(\"pop_macro(\\\"Q\\\")\")");
+    }
+    big.push_str("\nBIG\n");
+    with_record(&big, MemoryResolver::new(), |_, _, rec, _| {
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 4000);
+        for (i, e) in ev.iter().enumerate() {
+            assert!(e.reads_incomplete(), "event {i} past cap must be incomplete");
+            assert!(
+                rec.reads(ReadOwner::Stack(i as u32)).is_empty(),
+                "incomplete event {i} must not copy reads"
+            );
+        }
+        // Zero reads stored for the 4,000 incomplete events; record stays tiny.
+        assert!(rec.bytes() < 4 * 1024 * 1024, "overflow record bytes too large: {}", rec.bytes());
+    });
+
+    // 3. Interleaved Left + Expanded reads across multiple events in one expansion,
+    //    then crossing the cap mid-expansion leaves earlier events intact and marks
+    //    only the post-overflow event incomplete.
+    let mixed = "\
+#define Q 1
+#define H
+#define A4 u u u u
+#define A16 A4 A4 A4 A4
+#define A64 A16 A16 A16 A16
+#define A256 A64 A64 A64 A64
+#define A1024 A256 A256 A256 A256
+#define A4096 A1024 A1024 A1024 A1024
+#define MIX u0 _Pragma(\"push_macro(\\\"Q\\\")\") u1 H u2 _Pragma(\"pop_macro(\\\"Q\\\")\") A4096 A4096 _Pragma(\"push_macro(\\\"Q\\\")\")
+MIX
+";
+    with_record(mixed, MemoryResolver::new(), |_, interner, rec, _| {
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 3);
+        assert!(!ev[0].reads_incomplete());
+        assert!(!ev[1].reads_incomplete());
+        assert!(ev[2].reads_incomplete());
+        assert!(rec.reads(ReadOwner::Stack(2)).is_empty());
+
+        let r0 = rec.reads(ReadOwner::Stack(0));
+        let r1 = rec.reads(ReadOwner::Stack(1));
+        assert_eq!(r0.as_ptr(), r1.as_ptr());
+        let fmt = |list: &[kiln_pp::Read]| -> Vec<(&str, bool)> {
+            list.iter()
+                .map(|r| (interner.as_str(r.name), matches!(r.kind(), ReadKind::Expanded(_))))
+                .collect()
+        };
+        assert_eq!(fmt(r0), [("MIX", true), ("u0", false), ("_Pragma", true)]);
+        assert_eq!(
+            fmt(r1),
+            [
+                ("MIX", true),
+                ("u0", false),
+                ("_Pragma", true),
+                ("u1", false),
+                ("H", true),
+                ("u2", false),
+                ("_Pragma", true),
+            ]
+        );
+    });
+}
+
+/// WP-3893(b): `#line` with macro operands, GNU linemarkers `# <n> "file"`,
+/// `inclusion_of` context, `ReadOwner::Line(ix)`, and NO rows in skipped groups.
+#[test]
+fn line_directives_macro_gnu_and_skipped() {
+    let hdr = "\
+#define HL 100
+#line HL \"virt_h.cpp\"
+# 200 \"gnu_h.cpp\"
+#if 0
+#line 999 \"dead_h.cpp\"
+#endif
+int h_ok = 1;
+";
+    let main = "\
+#define L 42
+#define F \"virt.cpp\"
+#line L F
+# 77 \"gnu.cpp\" 1
+#include \"h.h\"
+#if 0
+#line 99 \"dead.cpp\"
+# 88 \"dead_gnu.cpp\"
+#endif
+#line 55
+int m_ok = 1;
+";
+    let r = MemoryResolver::new().with_header("h.h", hdr);
+    with_record(main, r, |sm, interner, rec, toks| {
+        check_complete(sm, rec, &locs(toks));
+        // Filter out `<built-in>` linemarkers from predefines; check user rows.
+        let user_lines: Vec<(u32, LineDirective)> = rec
+            .line_directives()
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| rec.inclusion_of(sm, l.hash) != IncContext::Builtin)
+            .map(|(i, &l)| (i as u32, l))
+            .collect();
+        // 5 live rows: `#line L F`, `# 77 "gnu.cpp" 1`, `#line HL "virt_h.cpp"`, `# 200 "gnu_h.cpp"`, `#line 55`.
+        // ZERO rows from `#if 0` skipped groups!
+        assert_eq!(user_lines.len(), 5, "expected 5 live line directives, got {user_lines:?}");
+        // Contexts: 0, 1, 4 in Main; 2, 3 in h.h's Inclusion instance.
+        let h_inc = IncContext::Inclusion(IncIx::from_index(0));
+        assert_eq!(rec.inclusion_of(sm, user_lines[0].1.hash), IncContext::Main);
+        assert_eq!(rec.inclusion_of(sm, user_lines[1].1.hash), IncContext::Main);
+        assert_eq!(rec.inclusion_of(sm, user_lines[2].1.hash), h_inc);
+        assert_eq!(rec.inclusion_of(sm, user_lines[3].1.hash), h_inc);
+        assert_eq!(rec.inclusion_of(sm, user_lines[4].1.hash), IncContext::Main);
+        // Span text matches directive logical line.
+        assert_eq!(sm.span_text(user_lines[0].1.directive()), Some("#line L F"));
+        assert_eq!(sm.span_text(user_lines[1].1.directive()), Some("# 77 \"gnu.cpp\" 1"));
+        assert_eq!(sm.span_text(user_lines[4].1.directive()), Some("#line 55"));
+        // Macro reads on `ReadOwner::Line(ix)`:
+        let line_read_names = |ix: u32| -> Vec<&str> {
+            rec.reads(ReadOwner::Line(ix))
+                .iter()
+                .map(|rd| {
+                    assert!(matches!(rd.kind(), ReadKind::Expanded(_)));
+                    interner.as_str(rd.name)
+                })
+                .collect()
+        };
+        assert_eq!(line_read_names(user_lines[0].0), ["L", "F"]);
+        assert!(line_read_names(user_lines[1].0).is_empty());
+        assert_eq!(line_read_names(user_lines[2].0), ["HL"]);
+        assert!(line_read_names(user_lines[3].0).is_empty());
+        assert!(line_read_names(user_lines[4].0).is_empty());
+        // Dump prints `line <key> dir ...` and `read <key> expanded ...`.
+        let d = rec.dump(sm, interner, &[]);
+        assert!(d.contains("line t.cpp:"), "{d}");
+        assert!(d.contains("line h.h:"), "{d}");
+        assert!(d.contains(" expanded L "), "{d}");
+        assert!(d.contains(" expanded F "), "{d}");
+        assert!(d.contains(" expanded HL "), "{d}");
+        assert!(!d.contains("dead.cpp"), "{d}");
+    });
+}
+
+/// WP-3893 + WP-3894: snapshot round-trip preserves `push_of` when `Push` is in
+/// the PCH prefix and `Pop` is in the consumer TU, as well as `line_directives()`,
+/// `ReadOwner::Line`, `ReadOwner::Stack`, and `reads_incomplete`.
+#[test]
+fn push_of_line_and_stack_reads_survive_snapshot() {
+    let prefix = "\
+#define M 1
+#define S \"M\"
+#pragma push_macro(\"M\")
+#pragma push_macro(S)
+#define M 2
+#define PL 30
+#line PL \"pre_virt.h\"
+#define A4 u u u u
+#define A16 A4 A4 A4 A4
+#define A64 A16 A16 A16 A16
+#define A256 A64 A64 A64 A64
+#define A1024 A256 A256 A256 A256
+#define A4096 A1024 A1024 A1024 A1024
+#define BIG A4096 A4096 A16 _Pragma(\"push_macro(\\\"N\\\")\")
+BIG
+";
+    let main = "\
+#pragma pop_macro(\"M\")
+#pragma pop_macro(S)
+#pragma pop_macro(\"N\")
+#pragma pop_macro(\"NEVER\")
+#define ML 40
+#line ML \"main_virt.cpp\"
+int v = M;
+";
+    let s = Setup::memory(MemoryResolver::new());
+    let _run = carry(&s, prefix, main);
+
+    // Inspect the restored record directly to verify O(1) `push_of`,
+    // `line_directives()`, `ReadOwner::Line`, `ReadOwner::Stack`, and `reads_incomplete`.
+    let snap = {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut pp = s.preprocessor(&sm, &engine, &interner, true);
+        let pf = sm.add_virtual("prefix.h", prefix.to_owned()).unwrap();
+        pp.enter_main_file(pf);
+        let _ = all_locs(&mut pp);
+        pp.end_main_file().unwrap();
+        snapshot_with_record(&interner, &sm, &engine, &pp)
+    };
+    let interner: Interner = from_bytes(&snap.bytes[0]).unwrap();
+    let sm: SourceManager = from_bytes(&snap.bytes[1]).unwrap();
+    let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    engine.snap_restore(&mut Reader::new(&snap.bytes[2])).unwrap();
+    let mut pp = s.preprocessor(&sm, &engine, &interner, true);
+    let mut r = Reader::new(&snap.bytes[3]);
+    pp.snap_restore(&mut r).unwrap();
+    assert_eq!(pp.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+    r.finish().unwrap();
+    let m = sm.add_virtual("t.cpp", main.to_owned()).unwrap();
+    pp.enter_next_main_file(m).unwrap();
+    let _ = all_locs(&mut pp);
+    let rec = pp.record().unwrap();
+
+    // Stack events:
+    // 0: Push M (prefix)
+    // 1: Push M via S (prefix, read S)
+    // 2: Push N via BIG (prefix, reads_incomplete = true)
+    // 3: Pop M (consumer -> matches prefix push 1!)
+    // 4: Pop M via S (consumer -> matches prefix push 0!, read S)
+    // 5: Pop N (consumer -> matches prefix push 2!)
+    // 6: PopUnmatched NEVER (consumer -> None)
+    let ev = rec.stack_events();
+    assert_eq!(ev.len(), 7);
+    assert_eq!(rec.push_of(3), Some(1));
+    assert_eq!(rec.push_of(4), Some(0));
+    assert_eq!(rec.push_of(5), Some(2));
+    assert_eq!(rec.push_of(6), None);
+    assert!(ev[2].reads_incomplete());
+    assert!(!ev[3].reads_incomplete());
+    assert_eq!(
+        rec.reads(ReadOwner::Stack(1))
+            .iter()
+            .map(|rd| interner.as_str(rd.name))
+            .collect::<Vec<_>>(),
+        ["S"]
+    );
+    assert_eq!(
+        rec.reads(ReadOwner::Stack(4))
+            .iter()
+            .map(|rd| interner.as_str(rd.name))
+            .collect::<Vec<_>>(),
+        ["S"]
+    );
+    // Line directives: prefix `#line PL` and consumer `#line ML`.
+    let user_lines: Vec<u32> = rec
+        .line_directives()
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| rec.inclusion_of(&sm, l.hash) != IncContext::Builtin)
+        .map(|(i, _)| i as u32)
+        .collect();
+    assert_eq!(user_lines.len(), 2);
+    assert_eq!(
+        rec.reads(ReadOwner::Line(user_lines[0]))
+            .iter()
+            .map(|rd| interner.as_str(rd.name))
+            .collect::<Vec<_>>(),
+        ["PL"]
+    );
+    assert_eq!(
+        rec.reads(ReadOwner::Line(user_lines[1]))
+            .iter()
+            .map(|rd| interner.as_str(rd.name))
+            .collect::<Vec<_>>(),
+        ["ML"]
+    );
+}
+
+/// WP-3894: edge cases — tail-chained function-like macro (`GET_FOO(A)`),
+/// deferred `_Pragma(S)` during argument pre-expansion (`ID(_Pragma(S))`),
+/// `_Pragma("push_macro(...)")` inside `#if`, and `Structure` scope safety for
+/// `line_directives()` / `ReadOwner::Line` / `ReadOwner::Stack` / `stack_reads_incomplete`.
+#[test]
+fn stack_reads_tricky_nesting_and_structure_scope() {
+    let src = "\
+#define M 1
+#define FOO(x) x _Pragma(\"push_macro(\\\"M\\\")\")
+#define GET_FOO FOO
+#define ARG 7
+int t1 = GET_FOO(ARG);
+#define ID(x) x
+#define PS \"push_macro(\\\"M\\\")\"
+ID(_Pragma(PS))
+#define IN_IF _Pragma(\"push_macro(\\\"M\\\")\") 1
+#if IN_IF
+int t2 = 1;
+#endif
+#define L 12
+#line L \"edge.cpp\"
+";
+    with_record(src, MemoryResolver::new(), |sm, interner, rec, toks| {
+        check_complete(sm, rec, &locs(toks));
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 3);
+        let exp_names = |i: u32| -> Vec<&str> {
+            rec.reads(ReadOwner::Stack(i))
+                .iter()
+                .filter(|rd| matches!(rd.kind(), ReadKind::Expanded(_)))
+                .map(|rd| interner.as_str(rd.name))
+                .collect()
+        };
+        // 0: GET_FOO(ARG) -> GET_FOO, FOO, ARG, _Pragma
+        assert_eq!(exp_names(0), ["GET_FOO", "FOO", "ARG", "_Pragma"]);
+        // 1: ID(_Pragma(PS)) -> ID, PS, _Pragma
+        assert_eq!(exp_names(1), ["ID", "PS", "_Pragma"]);
+        // 2: #if IN_IF -> IN_IF, _Pragma (and the #if cond itself STILL has its own reads!)
+        assert_eq!(exp_names(2), ["IN_IF", "_Pragma"]);
+        let if_cond = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                rec.inclusion_of(sm, c.hash) == IncContext::Main && c.kind() == CondKind::If
+            })
+            .map(|(i, _)| CondIx::from_index(i))
+            .unwrap();
+        let if_reads: Vec<&str> =
+            rec.reads(if_cond).iter().map(|rd| interner.as_str(rd.name)).collect();
+        assert_eq!(if_reads, ["IN_IF", "_Pragma"]);
+    });
+
+    // Structure scope keeps `line_directives()` rows, returns empty reads and false incomplete.
+    with_record_scope(src, MemoryResolver::new(), PpRecordScope::Structure, |sm, _, rec, _| {
+        let user_lines: Vec<u32> = rec
+            .line_directives()
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| rec.inclusion_of(sm, l.hash) != IncContext::Builtin)
+            .map(|(i, _)| i as u32)
+            .collect();
+        assert_eq!(user_lines.len(), 1);
+        assert!(rec.reads(ReadOwner::Line(user_lines[0])).is_empty());
+        assert!(rec.stack_events().is_empty());
+        assert!(rec.reads(ReadOwner::Stack(0)).is_empty());
+        assert!(!rec.stack_reads_incomplete(0));
+    });
 }
 
 /// WP-3862: `Embedded` inclusion rows carry the resource's `FileId` (matching

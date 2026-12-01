@@ -1,0 +1,4 @@
+Namespace 'other'  full=ns_split_b.h:1:1-ns_split_b.h:7:3 } name=ns_split_n1.h:1:1-ns_split_n1.h:1:6 'other' body=ns_split_n1.h:1:7-ns_split_b.h:7:3 ns=ns_split_b.h:1:1 rbrace=ns_split_b.h:7:2 header-unspelled
+CXXRecord 'other::legacy'  full=ns_split_n1.h:1:9-ns_split_b.h:7:2 ; own=ns_split_n1.h:1:9-ns_split_b.h:5:50 name=ns_split_b.h:5:1-ns_split_b.h:5:7 'legacy' body=ns_split_b.h:5:8-ns_split_b.h:5:50
+CXXMethod 'other::legacy::g'  full=ns_split_b.h:5:10-ns_split_b.h:5:48 } own=ns_split_b.h:5:31-ns_split_b.h:5:48 name=ns_split_b.h:5:31-ns_split_b.h:5:32 'g' body=ns_split_b.h:5:35-ns_split_b.h:5:48 specs-end=ns_split_b.h:5:30
+StaticAssert '(anonymous)'  full=10:1-10:40 ;
