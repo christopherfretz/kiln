@@ -1797,6 +1797,40 @@ impl Ast {
         }
     }
 
+    /// The innermost enclosing namespace of `d` (itself included when `d`
+    /// is a `Namespace` or `TranslationUnit`), climbing semantic contexts
+    /// (`DeclNode::ctx`) through classes, functions, enumerations,
+    /// `LinkageSpec`, `Export`, and any other non-namespace declaration,
+    /// with [`Self::primary_context`] applied so reopened namespaces
+    /// return their first declaration. The translation unit (`self.tu`)
+    /// counts as the global namespace.
+    ///
+    /// Inline namespaces are not skipped: an inline namespace is itself a
+    /// namespace, so `enclosing_namespace` of an inline namespace (or of a
+    /// member declared inside it) returns that inline namespace's primary
+    /// declaration.
+    ///
+    /// Because the walk follows semantic contexts (`DeclNode::ctx`), a
+    /// `DeclKind::Friend` node (whose semantic context is the befriending
+    /// class) yields the befriending class's enclosing namespace, whereas
+    /// the befriended declaration (`Function`, `FunctionTemplate`,
+    /// `CXXRecord`, ...) yields its own semantic enclosing namespace (the
+    /// befriending class's enclosing namespace for an unqualified hidden
+    /// friend; the nominated namespace for a qualified cross-namespace
+    /// friend such as `friend void M::g();`).
+    pub fn enclosing_namespace(&self, mut d: DeclId) -> DeclId {
+        for _ in 0..10_000 {
+            if matches!(self.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                return self.primary_context(d);
+            }
+            match self.decls.get(d).ctx() {
+                Some(c) => d = c,
+                None => return self.tu,
+            }
+        }
+        self.tu
+    }
+
     /// Records a using-directive in namespace or translation unit `ctx`
     /// nominating namespace `nominated` ([namespace.udir]). The directive
     /// is also recorded in each enclosing namespace of which `ctx` is an
@@ -2456,6 +2490,30 @@ impl Ast {
     /// namespace is inline ([`crate::decl::NamespaceData::is_inline`]).
     pub fn written_inline(&self, d: DeclId) -> Option<kiln_source::Loc> {
         self.decl_extents.written_inline(d)
+    }
+
+    /// The namespace-definition record of opening `d` (§19.4, WP-3875),
+    /// or `None` when `d` is not a recorded namespace opening or the
+    /// declaration-extent table is off.
+    pub fn namespace_def(&self, d: DeclId) -> Option<crate::decl_extents::NamespaceDef> {
+        self.decl_extents.namespace_def(self, d)
+    }
+
+    /// Every recorded namespace-definition opening in declaration order
+    /// (§19.4, WP-3875); empty when the declaration-extent table is off.
+    pub fn namespace_defs(&self) -> crate::decl_extents::NamespaceDefs<'_> {
+        self.decl_extents.namespace_defs(self)
+    }
+
+    /// The smallest contiguous byte range in one source file covering
+    /// declaration `d`'s text, including whole outermost macro invocations
+    /// (§19.10, WP-3875).
+    pub fn decl_file_range(
+        &self,
+        d: DeclId,
+        sm: &kiln_source::SourceManager,
+    ) -> Result<crate::decl_extents::FileRange, crate::decl_extents::FileRangeError> {
+        self.decl_extents.decl_file_range(d, sm)
     }
 
     /// The memory report of every arena (spec/ast.md §2.3), the

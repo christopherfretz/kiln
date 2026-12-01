@@ -461,3 +461,97 @@ fn no_language_linkage() {
     assert_eq!(lang(&ast, &i, DeclKind::ParmVar, "p"), LanguageLinkage::None);
     assert_eq!(lang(&ast, &i, DeclKind::Function, "use"), LanguageLinkage::Cxx);
 }
+
+/// WP-3921: internal-linkage entities (`__attribute__((internal_linkage))`,
+/// `static`, `const` variable in braced `extern "C"`) do not join the TU-wide
+/// `extern "C"` redeclaration table; declarations of the same name in
+/// different namespaces remain distinct entities.
+#[test]
+fn extern_c_internal_linkage_separate_entities() {
+    let (ast, i) = parse(
+        "extern \"C\" {\n\
+           namespace A {\n\
+             __attribute__((internal_linkage)) void f() {}\n\
+             __attribute__((internal_linkage)) int v = 1;\n\
+             const int c = 1;\n\
+           }\n\
+           namespace B {\n\
+             __attribute__((internal_linkage)) void f() {}\n\
+             __attribute__((internal_linkage)) int v = 2;\n\
+             const int c = 2;\n\
+           }\n\
+         }\n",
+    );
+    let fs = all(&ast, &i, DeclKind::Function, "f");
+    assert_eq!(fs.len(), 2);
+    assert_ne!(ast.first(fs[0]), ast.first(fs[1]));
+    let vs = all(&ast, &i, DeclKind::Var, "v");
+    assert_eq!(vs.len(), 2);
+    assert_ne!(ast.first(vs[0]), ast.first(vs[1]));
+    let cs = all(&ast, &i, DeclKind::Var, "c");
+    assert_eq!(cs.len(), 2);
+    assert_ne!(ast.first(cs[0]), ast.first(cs[1]));
+}
+
+/// WP-3922: a friend function declared inside a class in `extern "C"` chains
+/// with an `extern "C"` declaration of the same name in another namespace in
+/// either order; a friend outside `extern "C"` stays unchained.
+#[test]
+fn extern_c_friend_chained() {
+    let (ast, i) = parse(
+        "namespace a { extern \"C\" { struct S { friend void cf(int); }; } }\n\
+         namespace b { extern \"C\" void cf(int) {} }\n\
+         namespace c { extern \"C\" void cf2(int) {} }\n\
+         namespace d { extern \"C\" { struct S2 { friend void cf2(int); }; } }\n\
+         namespace e { struct NonC { friend void nc(int); }; }\n\
+         namespace f { extern \"C\" void nc(int) {} }\n",
+    );
+    let friend_first = all(&ast, &i, DeclKind::Function, "cf");
+    assert_eq!(friend_first.len(), 2);
+    assert_eq!(ast.first(friend_first[0]), ast.first(friend_first[1]));
+    assert_eq!(ast.redecls_of(friend_first[0]).count(), 2);
+
+    let def_first = all(&ast, &i, DeclKind::Function, "cf2");
+    assert_eq!(def_first.len(), 2);
+    assert_eq!(ast.first(def_first[0]), ast.first(def_first[1]));
+    assert_eq!(ast.redecls_of(def_first[0]).count(), 2);
+
+    let ncs = all(&ast, &i, DeclKind::Function, "nc");
+    assert_eq!(ncs.len(), 2);
+    assert_ne!(ast.first(ncs[0]), ast.first(ncs[1]));
+}
+
+/// WP-3923: block-scope `extern` variables and block-scope function
+/// declarations inside `extern "C"` chain with `extern "C"` declarations in
+/// other namespaces in either order; non-`extern "C"` block-scope `extern`
+/// stays unchained.
+#[test]
+fn extern_c_block_scope_chained() {
+    let (ast, i) = parse(
+        "namespace a { extern \"C\" { struct S { int m() { extern int cv; return cv; } }; } }\n\
+         namespace b { extern \"C\" int cv = 1; }\n\
+         namespace c { extern \"C\" int cv2 = 2; }\n\
+         namespace d { extern \"C\" { struct S2 { int m() { extern int cv2; return cv2; } }; } }\n\
+         namespace e { extern \"C\" { struct S3 { int m() { extern int cf(); return cf(); } }; } }\n\
+         namespace f { extern \"C\" int cf() { return 3; } }\n\
+         namespace g { extern \"C\" int cf2() { return 4; } }\n\
+         namespace h { extern \"C\" { struct S4 { int m() { extern int cf2(); return cf2(); } }; } }\n\
+         namespace nc1 { struct S { int m() { extern int non_c; return non_c; } }; }\n\
+         namespace nc2 { int non_c = 5; }\n",
+    );
+    for name_str in ["cv", "cv2"] {
+        let vs = all(&ast, &i, DeclKind::Var, name_str);
+        assert_eq!(vs.len(), 2, "{name_str}");
+        assert_eq!(ast.first(vs[0]), ast.first(vs[1]), "{name_str}");
+        assert_eq!(ast.redecls_of(vs[0]).count(), 2, "{name_str}");
+    }
+    for name_str in ["cf", "cf2"] {
+        let fs = all(&ast, &i, DeclKind::Function, name_str);
+        assert_eq!(fs.len(), 2, "{name_str}");
+        assert_eq!(ast.first(fs[0]), ast.first(fs[1]), "{name_str}");
+        assert_eq!(ast.redecls_of(fs[0]).count(), 2, "{name_str}");
+    }
+    let ncs = all(&ast, &i, DeclKind::Var, "non_c");
+    assert_eq!(ncs.len(), 2);
+    assert_ne!(ast.first(ncs[0]), ast.first(ncs[1]));
+}

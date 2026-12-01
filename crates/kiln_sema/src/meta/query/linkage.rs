@@ -23,7 +23,7 @@ impl Sema<'_, '_> {
     /// alias, a data member, an enumerator, a parameter, a value).
     pub(super) fn linkage_of(&self, x: Reflectee) -> Linkage {
         let d = match x {
-            Reflectee::Namespace(d) => return self.ast.linkage(d),
+            Reflectee::Namespace(d) => return self.ast.formal_linkage(d),
             Reflectee::Type(t) if self.is_alias_type(t) => return Linkage::None,
             Reflectee::Type(t) => {
                 match self.ast.types.as_record(t).or_else(|| self.ast.types.as_enum(t)) {
@@ -60,7 +60,7 @@ impl Sema<'_, '_> {
         if self.kind_of(d) == DeclKind::Namespace {
             return Linkage::None;
         }
-        self.ast.linkage(d)
+        self.ast.formal_linkage(d)
     }
 
     /// `has_c_language_linkage`: a function or variable with linkage

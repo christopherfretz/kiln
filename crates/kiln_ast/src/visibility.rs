@@ -179,8 +179,7 @@ fn uses_type_visibility(ast: &Ast, d: DeclId) -> bool {
 /// Each call starts an empty memo; to ask many, use a
 /// [`VisibilityQuery`]. What this cannot answer is in spec/ast.md §29.3
 /// (a declaration that is not a definition: code generation keeps only
-/// an explicit visibility there; clang's internal linkage of entities
-/// named only through internal types is not modelled).
+/// an explicit visibility there).
 pub fn visibility(ast: &Ast, d: DeclId, opts: &VisibilityOptions) -> Visibility {
     VisibilityQuery::new(ast, *opts).visibility(d)
 }

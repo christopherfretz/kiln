@@ -393,13 +393,21 @@ fn put_ast(ast: &Ast, w: &mut Writer) {
 /// is skipped. `files` is the number of files the restored source manager
 /// holds, for the gap row of a section written with recording off
 /// (spec/ast.md §18.10.1).
-fn get_ast(r: &mut Reader<'_>, into: &mut Ast, files: u32) -> Result<(), SnapError> {
+fn get_ast(
+    r: &mut Reader<'_>,
+    into: &mut Ast,
+    sm: &kiln_source::SourceManager,
+) -> Result<(), SnapError> {
     let mut ast: Ast = r.get()?;
     if !std::ptr::eq(ast.symbols(), into.symbols()) {
         return Err(r.invalid::<Ast>(
             "the AST's interner is not the consumer's (read the interner first, in the same stream)",
         ));
     }
+    if let Err(why) = ast.decl_extents.check_restored_files(sm) {
+        return Err(r.invalid::<Ast>(why));
+    }
+    let files = u32::try_from(sm.file_count()).unwrap_or(u32::MAX);
     ast.get_written_refs(r, (into.written_refs.is_on(), into.written_refs.subst_keys_on()), files)?;
     *into = ast;
     Ok(())
@@ -506,8 +514,7 @@ macro_rules! root_impl {
                 if self.snapshot_ready().is_err() || !self.is_fresh() {
                     return Err(r.invalid::<Self>("restore into a used Sema"));
                 }
-                let files = u32::try_from(self.diags.sm().file_count()).unwrap_or(u32::MAX);
-                at("Sema.ast", get_ast(r, &mut self.ast, files))?;
+                at("Sema.ast", get_ast(r, &mut self.ast, self.diags.sm()))?;
                 mark("ast");
                 if let Some(o) = &mut self.oven {
                     at("Sema.oven", get_oven(r, o))?;
@@ -697,5 +704,58 @@ mod tests {
         assert!(with.len() > want.len() && with.starts_with(&plain));
         // The reading side (skipped off, a gap row for an empty section)
         // is `kiln_ast`'s `off_writes_one_byte_and_reads_nothing`.
+    }
+
+    #[test]
+    fn get_ast_checks_imported_file_range_bounds() {
+        use kiln_ast::DeclId;
+        use kiln_ast::decl_extents::{DeclEnd, DeclExtent, FileRange, FileRangeError};
+        use kiln_source::SourceManager;
+
+        let interner = Arc::new(kiln_source::symbol::Interner::new());
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("m.cppm", "int x;\n".to_owned()).unwrap();
+        let sm2 = SourceManager::new();
+        let _ = sm2.add_virtual("a.cpp", String::new()).unwrap();
+        let oob_file = sm2.add_virtual("b.cpp", String::new()).unwrap();
+
+        let make = |verdict: Result<FileRange, FileRangeError>| {
+            let mut a = ast(&interner);
+            a.decl_extents.set_on(true);
+            let d = DeclId::new(1);
+            a.decl_extents.set(
+                d,
+                DeclExtent {
+                    full: Span::new(Loc::from_raw(1), Loc::from_raw(7)),
+                    end: DeclEnd::Semi,
+                    ..DeclExtent::default()
+                },
+            );
+            a.decl_extents.set_imported_file_range(d, verdict);
+            bytes(|w| {
+                w.put(&interner);
+                put_ast(&a, w);
+            })
+        };
+
+        let restore = |buf: &[u8]| {
+            let mut r = kiln_snap::Reader::new(buf);
+            let syms: Arc<kiln_source::symbol::Interner> = r.get().expect("interner");
+            let mut into = ast(&syms);
+            super::get_ast(&mut r, &mut into, &sm).map(|()| into)
+        };
+
+        let ok_bytes = make(Ok(FileRange { file, start: 0, end: 6 }));
+        let restored = restore(&ok_bytes).expect("valid imported FileRange restores");
+        assert_eq!(
+            restored.decl_extents.imported_file_range_at(DeclId::new(1), 0),
+            Some(Ok(FileRange { file, start: 0, end: 6 }))
+        );
+
+        let bad_file_bytes = make(Ok(FileRange { file: oob_file, start: 0, end: 1 }));
+        assert!(restore(&bad_file_bytes).is_err(), "out-of-bounds FileId must fail restore");
+
+        let bad_end_bytes = make(Ok(FileRange { file, start: 0, end: 99 }));
+        assert!(restore(&bad_end_bytes).is_err(), "end > file_len must fail restore");
     }
 }
