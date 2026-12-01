@@ -495,7 +495,16 @@ impl Substituter<'_, '_, '_> {
                 self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc)
             }
             TypeView::Function(p) => {
-                let ret = self.ty(p.ret(), loc)?;
+                // A function declaration's own type: each part at its
+                // written occurrence (§5.8).
+                let own_decl = if self.own_fn_type { self.own_fn_decl.take() } else { None };
+                let ret = match own_decl {
+                    Some(d) => {
+                        let scope = self.signature_scope(d, None, loc);
+                        self.with_written_scope(scope, |s| s.ty(p.ret(), loc))?
+                    }
+                    None => self.ty(p.ret(), loc)?,
+                };
                 // clang reports at the function type's begin (its return
                 // type, the declaration's decl-specifiers), not the name.
                 let at = self.type_begin.unwrap_or(loc);
@@ -531,31 +540,39 @@ impl Substituter<'_, '_, '_> {
                 // elements carry its ABI (clang `TransformFunctionTypeParams`'
                 // `ExtParameterInfoBuilder`).
                 let mut info = p.info();
-                let (out, abis, origin) = if info.param_abis() == 0 && nested.is_none() {
-                    (self.expand_types(&params, loc), Vec::new(), Vec::new())
-                } else {
-                    let mut out = Vec::with_capacity(params.len());
-                    let mut abis = Vec::with_capacity(params.len());
-                    let mut origin = Vec::with_capacity(params.len());
-                    let mut res = Ok(());
-                    for (i, &t) in params.iter().enumerate() {
-                        match self.expand_types(&[t], loc) {
-                            Ok(v) => {
-                                if info.param_abis() != 0 {
-                                    let abi = self.sema.ast.types.param_abi(info, i);
-                                    abis.extend(std::iter::repeat_n(abi, v.len()));
+                let (out, abis, origin) =
+                    if info.param_abis() == 0 && nested.is_none() && own_decl.is_none() {
+                        (self.expand_types(&params, loc), Vec::new(), Vec::new())
+                    } else {
+                        let mut out = Vec::with_capacity(params.len());
+                        let mut abis = Vec::with_capacity(params.len());
+                        let mut origin = Vec::with_capacity(params.len());
+                        let mut res = Ok(());
+                        for (i, &t) in params.iter().enumerate() {
+                            let r = match own_decl {
+                                Some(d) => {
+                                    let scope = self.signature_scope(d, Some(i), loc);
+                                    self.with_written_scope(scope, |s| s.expand_types(&[t], loc))
                                 }
-                                origin.extend(std::iter::repeat_n(i, v.len()));
-                                out.extend(v);
-                            }
-                            Err(e) => {
-                                res = Err(e);
-                                break;
+                                None => self.expand_types(&[t], loc),
+                            };
+                            match r {
+                                Ok(v) => {
+                                    if info.param_abis() != 0 {
+                                        let abi = self.sema.ast.types.param_abi(info, i);
+                                        abis.extend(std::iter::repeat_n(abi, v.len()));
+                                    }
+                                    origin.extend(std::iter::repeat_n(i, v.len()));
+                                    out.extend(v);
+                                }
+                                Err(e) => {
+                                    res = Err(e);
+                                    break;
+                                }
                             }
                         }
-                    }
-                    (res.map(|()| out), abis, origin)
-                };
+                        (res.map(|()| out), abis, origin)
+                    };
                 (self.type_begin, self.declarator_name, self.chunk_loc) = (outer, name, chunk);
                 let out = out?;
                 if let Some(nested) = &nested {

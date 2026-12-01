@@ -2189,6 +2189,15 @@ impl Sema<'_, '_> {
         // §5.1; WP-2451), so a later run that reaches it replays its
         // diagnostics.
         let unit = self.sess_unit_begin();
+        // The out-of-line definition's own written type.
+        if self.ast.written_refs.has_pattern_nodes() {
+            self.in_inst_context(spec, |s| {
+                let mut sub = Substituter::new(s, &args);
+                sub.entity = Some(spec);
+                sub.map_contexts(&pairs);
+                sub.redecl_written_types(v, pdef);
+            });
+        }
         let pn = *self.ast.decls.get(pdef);
         let lexical = self.ast.decls.lexical_ctx(pdef).unwrap_or(self.ast.tu);
         let mut ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
@@ -2208,7 +2217,8 @@ impl Sema<'_, '_> {
                 let mut sub = Substituter::new(s, &args);
                 sub.entity = Some(spec);
                 sub.map_contexts(&pairs);
-                sub.ty(pty, pn.loc()).ok()
+                let scope = sub.decl_written_scope(pdef, pn.loc());
+                sub.with_written_scope(scope, |sub| sub.ty(pty, pn.loc())).ok()
             });
             if let Some(t) = sty.filter(|&t| !self.is_error_type(t)) {
                 ty = t;
@@ -2575,6 +2585,8 @@ impl Substituter<'_, '_, '_> {
                 lbrace
             };
         sub.map_params(&pp, &fp);
+        // An out-of-line definition's own written types.
+        sub.redecl_written_types(f, pdef);
         // The member was declared from the in-class declaration, whose
         // parameters may be named differently from the out-of-class
         // definition's: the body sees the definition's names (clang

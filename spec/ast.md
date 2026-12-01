@@ -4498,7 +4498,16 @@ a separate table: the main table keeps one entry per written name.
   typename T::X *Q> int C<P>::g(T) {}`, a function template declared and
   then defined) gets no rows: an instantiation substitutes the first
   declaration's head, whose entries get the rows. A client maps such an
-  entry to the first declaration's head by parameter position. A
+  entry to the first declaration's head by parameter position. The
+  types the redeclaration writes outside its template-head do get rows
+  (WP-3919, `written_refs/spec-redecl-types.cpp`): when the definition
+  is instantiated, an out-of-line member function's or a function
+  template's definition that is not its first declaration, and a static
+  data member's out-of-line definition, substitute their own return and
+  parameter types (or the member's type) at their own occurrences
+  (`Substituter::redecl_written_types`, a SFINAE-quiet pass: a failure
+  drops what it recorded and notes a miss), keyed by the member, the
+  function template specialization or the static data member. A
   covered recording site that substitutes a dependent name and cannot
   find the pattern entry it stands for does not drop the row silently: it notes a miss (§18.9.4
   "Misses"). A client that relies on "no rows, never substituted"
@@ -5012,7 +5021,9 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   no node), so a missing node alone does not mean a dropped row there.
   A dependent type's row lands on the occurrence of its name that the
   substitution stands for (spec/sema-templates.md §5.8's written
-  scopes: a declaration's type, a return type, an alias template's
+  scopes: a declaration's type, a return type, each parameter's type, a
+  conversion function's type after `operator`, an enumeration's base
+  after its name, a friend's type after `friend`, an alias template's
   aliased type after its `using`, a base-specifier, a type requirement
   after its `typename`, a concept-id's arguments in order, and a type or
   qualifier written in an expression, from the expression's start to its
@@ -5021,13 +5032,23 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   expression's scope with no occurrence of the type in its range gives
   no pattern node, a miss at the anchor; and an occurrence chosen by
   distance alone among several of the same dependent type (no scope
-  applied, or none on the scope's side) notes a miss at that occurrence
-  besides its row (`Substituter::written_guessed`), since it may stand
-  for another one (WP-3919; `written_refs/inst-written-twice.cpp`).
+  applied, or none on the scope's side) is a guess: it notes a miss at
+  that occurrence and records **no** row (a row there may belong to
+  another occurrence, and the table never holds a wrong row). The
+  guesses are a set of occurrences (`Substituter::written_guessed`,
+  hashed): a guess adds its occurrence, a scoped choice of the same
+  occurrence removes it, and the recording site takes it out as it
+  notes the miss, so a guess is answered once and a stale one cannot
+  turn a later scoped choice into a miss (WP-3919;
+  `written_refs/inst-written-twice.cpp`, `spec-occurrence-scopes.cpp`).
+  Types written through a macro have their expansion's location, which
+  cannot tell two occurrences of one macro apart: those are guesses
+  (`written_refs/spec-explicit-pch.cpp`, the corpus's only `spec-miss`
+  lines, carried in a PCH snapshot as by an include).
   A miss is the fail-closed backstop of §18.9.1's completeness: a
   silent drop would let a client read "no rows" as "never substituted".
-  The corpus has none: every `written_refs` test's dump has no
-  `spec-miss` line. A table restored from an unrecorded prefix
+  Apart from that macro case the corpus has none: no other
+  `written_refs` test's dump has a `spec-miss` line. A table restored from an unrecorded prefix
   (§18.10.3) may note misses for the prefix's templates, which the
   `unrecorded` line already flags. Misses are carried with the rows
   (§18.10): in a PCH snapshot as `WrittenRefsSection::spec_misses`, in

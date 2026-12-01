@@ -27,7 +27,7 @@ use kiln_ast::ids::{ArgListId, ListId, NnsId, QualType, TemplateNameId};
 use kiln_ast::types::{ArgView, Nns, TemplateArg, TemplateName, TypeFlags};
 use kiln_ast::written_refs::PatternNode;
 use kiln_source::Loc;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
@@ -159,6 +159,10 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// parameters are not checked again as a nested function type's
     /// (WP-1823). Taken by that function type.
     pub(crate) own_fn_type: bool,
+    /// The pattern function whose own type `own_fn_type` substitutes,
+    /// when its return and parameter types take their written
+    /// occurrences by its declaration's rules (§5.8).
+    pub(crate) own_fn_decl: Option<DeclId>,
     /// The Swift parameter ABIs of substituted function types are not
     /// checked (`checkExtParameterInfos`): clang 22 compares a
     /// declaration's or an address's deduced function type with the
@@ -186,11 +190,12 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// type: a type the declarator writes again (`T::type (*f)(T::type)`)
     /// resolves to its next occurrence (§5.8).
     written_used: std::cell::RefCell<FxHashMap<WrittenKey, Loc>>,
-    /// The occurrences chosen by distance alone among several of the same
-    /// dependent type (no written scope applied): a pattern node resolved
-    /// at one of them notes a miss, since it may stand for another
-    /// occurrence (spec/ast.md §18.9.4 "Misses").
-    written_guessed: std::cell::RefCell<Vec<Loc>>,
+    /// The occurrences whose latest choice was by distance alone among
+    /// several of the same dependent type (no written scope applied): a
+    /// pattern node resolved at one of them notes a miss instead of a
+    /// row, since it may stand for another occurrence (spec/ast.md
+    /// §18.9.4 "Misses"). A later choice by a written scope removes it.
+    written_guessed: std::cell::RefCell<FxHashSet<Loc>>,
     /// The elements of the enclosing expansion statements being expanded
     /// ([stmt.expand], P1306R5), innermost last: what their
     /// `CXXExpansionSelectExpr`s become.
@@ -279,6 +284,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             partial_pack: None,
             written_locs: true,
             own_fn_type: false,
+            own_fn_decl: None,
             skip_param_abis: false,
             as_callee: false,
             dtor_template_name: false,
@@ -352,11 +358,16 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     ) {
         if self.sema.ast.written_refs.has_pattern_nodes() {
             let at = self.pattern_loc(q, loc);
+            // An occurrence chosen by distance may be another one than
+            // the one substituted: a miss, never a row there.
+            if self.guessed(at) {
+                if entity.is_some() || !self.sema.inst.stack.is_sfinae() {
+                    self.sema.note_written_spec_miss(at);
+                }
+                return;
+            }
             let node = PatternNode::Type(q.without_quals(), at);
             self.sema.note_written_spec_node(node, entity, found, nns, naming);
-            if self.guessed(at) && (entity.is_some() || !self.sema.inst.stack.is_sfinae()) {
-                self.sema.note_written_spec_miss(at);
-            }
         }
     }
 
@@ -487,21 +498,25 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 }
         });
         if !scoped && self.sema.templ.written_locs.get(&key).is_some_and(|v| v.len() > 1) {
-            self.written_guessed.borrow_mut().push(r);
+            self.written_guessed.borrow_mut().insert(r);
+        } else {
+            self.unguess(r);
+        }
+    }
+
+    /// Occurrence `r` was chosen by a written scope: no longer a guess.
+    fn unguess(&self, r: Loc) {
+        let mut g = self.written_guessed.borrow_mut();
+        if !g.is_empty() {
+            g.remove(&r);
         }
     }
 
     /// Whether occurrence `at` was chosen by distance among several
     /// (`written_guessed`); the record is consumed.
     fn guessed(&self, at: Loc) -> bool {
-        let mut g = self.written_guessed.borrow_mut();
-        match g.iter().position(|&l| l == at) {
-            Some(i) => {
-                g.swap_remove(i);
-                true
-            }
-            None => false,
-        }
+        let g = &self.written_guessed;
+        !g.borrow().is_empty() && g.borrow_mut().remove(&at)
     }
 
     /// The occurrences the current *after* scope has used, when it has
@@ -574,7 +589,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             let next = crate::templ::written::WrittenScope { bound: p.with_offset(1), ..sc };
             let l = self.sema.written_loc_in(key, loc, Some(next));
             // None after the previous one: it stays.
-            if l > p { l } else { p }
+            let l = if l > p { l } else { p };
+            self.unguess(l);
+            l
         } else {
             let r = self.sema.written_loc_in(key, loc, Some(sc));
             if self.sema.ast.written_refs.has_pattern_nodes() {

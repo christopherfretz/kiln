@@ -1,0 +1,74 @@
+15:21-15:22  nns  'T' -> T@13:17 in=C::operator typename type-parameter-0-0::X@15:3
+15:24-15:25  type  'X' -> (dependent) q=15:21 in=C::operator typename type-parameter-0-0::X@15:3
+15:24-15:25  type  'X' -> S::X@12:19 spec=C<S>@13:27
+14:28-14:29  nns  'T' -> T@13:17 in=C::q@14:33
+14:31-14:32  type  'X' -> (dependent) q=14:28 in=C::q@14:33
+17:86-17:87  nns  'T' -> T@17:17 in=E3::En@17:72
+17:89-17:90  type  'I' -> (dependent) q=17:86 in=E3::En@17:72
+17:89-17:90  type  'I' -> S::I@12:74 spec=E3<S>@17:27
+17:57-17:58  nns  'T' -> T@17:17 in=E3::q@17:62
+17:60-17:61  type  'I' -> (dependent) q=17:57 in=E3::q@17:62
+18:77-18:78  nns  'T' -> T@18:17 in=E4::Enumeration_with_a_long_name@18:37
+18:80-18:81  type  'I' -> (dependent) q=18:77 in=E4::Enumeration_with_a_long_name@18:37
+18:80-18:81  type  'I' -> S::I@12:74 spec=E4<S>@18:27
+18:114-18:115  nns  'T' -> T@18:17 in=E4::q@18:119
+18:117-18:118  type  'I' -> (dependent) q=18:114 in=E4::q@18:119
+19:51-19:52  nns  'T' -> T@19:17 in=E5::En@19:37
+19:54-19:55  type  'I' -> (dependent) q=19:51 in=E5::En@19:37
+19:54-19:55  type  'I' -> S::I@12:74 spec=E5<S>@19:27
+19:82-19:83  nns  'T' -> T@19:17 in=E5::q@19:87
+19:85-19:86  type  'I' -> (dependent) q=19:82 in=E5::q@19:87
+20:27-20:28  type  'T' -> T@20:17 in=(anonymous)@20:28
+20:64-20:65  nns  'T' -> T@20:17 in=a@20:69
+20:67-20:68  type  'I' -> (dependent) q=20:64 in=a@20:69
+20:83-20:84  nns  'T' -> T@20:17 in=f@20:90
+20:86-20:87  type  'X' -> (dependent) q=20:83 in=f@20:90
+20:86-20:87  type  'X' -> S::X@12:19 spec=g6<S>@20:24
+20:102-20:103  nns  'T' -> T@20:17 in=(anonymous)@20:106
+20:105-20:106  type  'X' -> (dependent) q=20:102 in=(anonymous)@20:106
+20:105-20:106  type  'X' -> S::X@12:19 spec=g6<S>@20:24
+21:37-21:38  nns  'T' -> T@21:17 in=(anonymous)@21:41
+21:40-21:41  type  'X' -> (dependent) q=21:37 in=(anonymous)@21:41
+21:40-21:41  type  'X' -> S::X@12:19 spec=f3<S>@21:25
+21:52-21:53  nns  'T' -> T@21:17 in=(anonymous)@21:56
+21:55-21:56  type  'X' -> (dependent) q=21:52 in=(anonymous)@21:56
+21:55-21:56  type  'X' -> S::X@12:19 spec=f3<S>@21:25
+21:67-21:68  nns  'T' -> T@21:17 in=(anonymous)@21:71
+21:70-21:71  type  'X' -> (dependent) q=21:67 in=(anonymous)@21:71
+21:70-21:71  type  'X' -> S::X@12:19 spec=f3<S>@21:25
+22:37-22:38  nns  'T' -> T@22:17 in=(anonymous)@22:41
+22:40-22:41  type  'X' -> (dependent) q=22:37 in=(anonymous)@22:41
+22:40-22:41  type  'X' -> S::X@12:19 spec=e2<S>@22:25
+22:52-22:53  nns  'T' -> T@22:17 in=(anonymous)@22:56
+22:55-22:56  type  'X' -> (dependent) q=22:52 in=(anonymous)@22:56
+22:55-22:56  type  'X' -> S::X@12:19 spec=e2<S>@22:25
+23:37-23:38  nns  'T' -> T@23:17 in=(anonymous)@23:41
+23:40-23:41  type  'X' -> (dependent) q=23:37 in=(anonymous)@23:41
+23:40-23:41  type  'X' -> S::X@12:19 spec=e1<S>@23:25
+23:54-23:55  nns  'T' -> T@23:17 in=c@23:59
+23:57-23:58  type  'X' -> (dependent) q=23:54 in=c@23:59
+23:57-23:58  type  'X' -> S::X@12:19 spec=e1<S>@23:25
+24:11-24:12  type  'S' -> S@12:8 in=a@24:5
+24:9-24:10  template  'C' -> C@13:27 in=a@24:5
+24:25-24:26  nns  'S' -> S@12:8 in=a@24:5
+24:28-24:29  type  'X' -> S::X@12:19 q=24:25 in=a@24:5
+24:16-24:29  member  'operator S::X' -> C<S>::operator X@15:3 in=a@24:5
+24:32-24:33  member  'v' -> S::X::v@12:27 in=a@24:5
+24:46-24:47  type  'S' -> S@12:8 in=a@24:5
+24:43-24:45  template  'E3' -> E3@17:27 in=a@24:5
+24:62-24:63  type  'S' -> S@12:8 in=a@24:5
+24:59-24:61  template  'E4' -> E4@18:27 in=a@24:5
+24:78-24:79  type  'S' -> S@12:8 in=a@24:5
+24:75-24:77  template  'E5' -> E5@19:27 in=a@24:5
+24:84-24:86  expr  'g6' -> g6<S>@20:24 found=g6@20:24 in=a@24:5 how=both adl-ns=:: adl-cls=S@12:8 adl-bring=::<-S@12:8 routes=ord(::->g6@20:24),adl-ns(::->g6@20:24)
+24:87-24:88  type  'S' -> S@12:8 in=a@24:5
+25:15-25:16  type  'S' -> S@12:8 in=u@25:6
+25:12-25:14  expr  'f3' -> f3<S>@21:25 found=f3@21:25 in=u@25:6 adl-ns= routes=ord(::->f3@21:25)
+25:34-25:35  type  'S' -> S@12:8 in=u@25:6
+25:31-25:33  expr  'e2' -> e2<S>@22:25 found=e2@22:25 in=u@25:6 adl-ns= routes=ord(::->e2@22:25)
+25:49-25:50  type  'S' -> S@12:8 in=u@25:6
+25:46-25:48  expr  'e1' -> e1<S>@23:25 found=e1@23:25 in=u@25:6 adl-ns= routes=ord(::->e1@23:25)
+token-less  20:110  builtin-conversion -> (builtin) spec=g6<S>@20:24 how=builtin
+token-less  24:32  builtin-conversion -> (builtin) how=builtin
+token-less  24:82  builtin-conversion -> (builtin) how=builtin
+token-less  24:86  builtin-conversion -> (builtin) how=builtin

@@ -5707,7 +5707,27 @@ formed it:
     dependent; WP-220), so `auto f(int (*p)(T::type)) -> T::type` finds
     its own occurrence. A conversion function's type, and a trailing
     return type with no recorded `->`, use *after* the last parameter's
-    location.
+    location (for a conversion function, at least its `operator`; also
+    for its name's type when a class's instantiation substitutes it).
+  - An enumeration's base uses *after* the enumeration's name, a
+    friend's type (`friend struct T::Y;`) *after* the friend
+    declaration's start, and a variable template's declared type the
+    variable's rule.
+  - When a call with explicit template arguments substitutes a function
+    template's parameter and return types before the specialization
+    exists (`subst_explicit_param_types`), and when a deduction
+    substitutes the whole function type (`Substituter::own_fn_decl`,
+    the Function view of `subst/types.rs`), each part uses the rule of
+    the pattern's own declarator: the leading return type, each
+    parameter's type and the trailing return type
+    (`Substituter::signature_scope`).
+  - A redeclaration's types: when an out-of-line member function, a
+    function template's definition that is not its first declaration,
+    or a static data member's out-of-line definition is instantiated,
+    its own return and parameter types (or its type) are substituted
+    once more under these rules, quietly, for the per-specialization
+    table only (`Substituter::redecl_written_types`; the instantiation
+    itself keeps the first declaration's types, spec/ast.md §18.9.1).
 - Order. A leading return type is substituted before the parameters, so
   the first error reported is the first one written, as in clang's
   `TransformFunctionProtoType`. A trailing return type is substituted

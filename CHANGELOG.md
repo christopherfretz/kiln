@@ -52,8 +52,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   expression's template arguments) gets its row at each occurrence;
   before, the rows of all landed on the nearest one and the others got
   none. An occurrence chosen by distance alone among several notes a
-  miss, and diagnostics for a type in an expression point at its own
-  occurrence (spec/sema-templates.md §5.8, spec/ast.md §18.9.4).
+  miss and records no row, and diagnostics for a type in an expression
+  point at its own occurrence (spec/sema-templates.md §5.8, spec/ast.md
+  §18.9.4). A conversion function's type, an enumeration's base, a
+  friend's type, a variable template's declared type and the parameter
+  and return types a call with explicit template arguments substitutes
+  each resolve at their own occurrence, also through a PCH.
+- The types written in an out-of-line member function's definition, a
+  static data member's out-of-line definition and a function template
+  defined after its declaration get their own per-specialization rows,
+  keyed by the member or specialization; before, they got none, or a
+  row on the first declaration's occurrence (spec/ast.md §18.9.1).
 - `std::meta::substitute` keeps the rows of the template-id it forms
   (an alias template's aliased type, a default template argument, a
   concept's requirements), keyed by the template; before, they were
