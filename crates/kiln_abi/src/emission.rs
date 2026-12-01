@@ -90,9 +90,11 @@ pub enum OnUse {
     /// Internal linkage (or a type without linkage): local to the object.
     Internal,
     /// The vtable of a class attached to the named module, defined in
-    /// a module implementation unit (`module M;`): `external`, emitted
-    /// where this unit uses it (as clang 19 and 22; an interface or
-    /// partition unit defines it always, spec/modules.md §7).
+    /// a module implementation unit (`module M;`) that does not define
+    /// its key function: `external`, emitted where this unit uses it (as
+    /// clang 19 and 22; one whose key function this unit defines, or an
+    /// interface or partition unit's, is `Always(Strong)`, spec/modules.md
+    /// §7).
     ModuleImplementation,
 }
 
@@ -425,8 +427,26 @@ impl<'a> Emit<'a> {
     /// the explicit instantiation does not provide it; libstdc++'s
     /// `extern template class __shared_ptr<filesystem::_Dir>` does not
     /// export `__shared_ptr(const __shared_ptr&) = default`), a C++ GNU
-    /// inline function, or a C inline definition.
+    /// inline function, or a C inline definition. A GNU `weak` function
+    /// with a body is the exception: clang `getLLVMLinkageForDeclarator`
+    /// tests `weak` before `GVA_AvailableExternally`, so the definition is
+    /// `weak` and emitted where used, at every optimization level
+    /// (`shouldEmitFunction` keeps any linkage but `available_externally`).
     pub fn elsewhere_reason(&self, first: DeclId) -> Option<Elsewhere> {
+        if self.ast.is_weak_decl(first) && self.fn_body(first).is_some() {
+            return None;
+        }
+        self.available_externally_reason(first)
+    }
+
+    /// Whether function `first` is clang `GVA_AvailableExternally`
+    /// ([`Self::elsewhere_reason`] before the `weak` exception): its
+    /// definition is never in a comdat (clang `shouldBeInCOMDAT`).
+    pub fn is_available_externally_gva(&self, first: DeclId) -> bool {
+        self.available_externally_reason(first).is_some()
+    }
+
+    fn available_externally_reason(&self, first: DeclId) -> Option<Elsewhere> {
         let defaulted = self
             .ast
             .decls
@@ -740,11 +760,18 @@ impl<'a> Emit<'a> {
         }
         // clang `isVTableExternal`: the tables of a class attached to a
         // named module are emitted, strongly, only by the unit that
-        // defines it (spec/modules.md §7).
+        // defines it (spec/modules.md §7). An interface or partition unit
+        // defines them all; a module implementation unit those whose key
+        // function it defines (clang 19 and 22, even when the definition
+        // is a later `inline` one), and the others where used.
         if let Some(def) = self.module_attached_class(first) {
             return if self.ast.modules.owner(def).unit != 0 {
                 Emission::Elsewhere(Elsewhere::ImportedModuleUnit)
-            } else if self.unit_defines_module_vtables() {
+            } else if self.ast.modules.units.is_empty() {
+                Emission::Unknown(Unknown::Module)
+            } else if self.unit_defines_module_vtables()
+                || self.key_function(def).is_some_and(|(_, body)| body.is_some())
+            {
                 Emission::Always(Always::Strong)
             } else {
                 Emission::OnUse(OnUse::ModuleImplementation)
@@ -855,7 +882,8 @@ impl<'a> Emit<'a> {
     /// Whether this unit is an interface or partition unit, which
     /// defines the vtables of the dynamic classes attached to its module
     /// whether or not it uses them (clang marks them used at the class's
-    /// completion); a module implementation unit defines them where used.
+    /// completion); a module implementation unit defines them with their
+    /// key function, or where used ([`Self::vtable`]).
     pub fn unit_defines_module_vtables(&self) -> bool {
         use kiln_ast::modules::UnitKind;
         self.ast.modules.active

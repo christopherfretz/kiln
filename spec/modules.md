@@ -797,6 +797,11 @@ every other unit declares it `external`, at every optimization level:
 an importer never copies it `available_externally` (clang
 `canSpeculativelyEmitVTable` refuses a class whose definition comes from
 a named module, `Decl::shouldEmitInExternalSource`; WP-1198). A
+dynamic class attached to the module and defined in a module
+implementation unit has its tables defined there, strongly: when the
+unit defines its key function, even if unused, and otherwise only where
+the unit uses them (clang 19 and 22; `tests/codegen/module_class_impl.cpp`,
+`tests/codegen/module_class_impl_key.cpp`; WP-3867). A
 global-module-fragment class with a key function gets its vtable from
 the unit defining the key function, the module unit itself (deviation
 7); at -O1 an importer may copy it `available_externally`, and its

@@ -3656,9 +3656,12 @@ impl<'a> Cg<'a> {
         if structor_comdat {
             name = mangle::mangle_structor_comdat(self.ast, &mut self.anon, self.ast.first(d));
         }
-        // An inline definition keeps its comdat when `weak`.
+        // An inline definition keeps its comdat when `weak`, unless clang
+        // gives it `GVA_AvailableExternally` (`shouldBeInCOMDAT`: a `weak`
+        // one under an explicit instantiation declaration, or a GNU inline
+        // one, is `weak` with no comdat).
         let comdat = if !internal
-            && (self.fn_is_inline(d)
+            && (self.fn_is_inline(d) && !self.em().is_available_externally_gva(self.ast.first(d))
                 || structor_comdat
                 || self.is_explicit_inst_definition(d)
                 || matches!(linkage, Linkage::WeakOdr | Linkage::LinkOnceOdr))

@@ -399,9 +399,15 @@ impl Cg<'_> {
             .key_function
             .iter()
             .filter_map(|(c, _)| {
+                // A class attached to a named module: an interface or
+                // partition unit lists it in `module_dynamic_classes`, an
+                // importer never defines it; a module implementation unit
+                // defines it with its key function (`Emit::vtable`).
                 if self.class_def(c).is_some_and(|d| {
                     ast.module_attachment(d).is_some()
                         && !self.class_is_templated_or_instantiated(d)
+                        && (ast.modules.owner(d).unit != 0
+                            || self.em().unit_defines_module_vtables())
                 }) {
                     return None;
                 }
