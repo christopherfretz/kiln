@@ -1061,8 +1061,15 @@ impl Sema<'_, '_> {
                 if use_ == TagUse::Definition && self.clang_compat < 22 {
                     self.ast.templates.set_args_as_written(spec, w, true);
                 }
+                let tag = self.spec_redecl_tag(spec, keyword);
                 self.take_spec_class_key(spec, keyword);
-                return Ok(spec);
+                let lexical = self.ctx;
+                let d = self.builder().class_spec_redecl(spec, lexical, name_loc, tag);
+                self.ast.templates.set_args_as_written(d, w, true);
+                if self.kind_of(lexical) == DeclKind::CXXRecord {
+                    self.set_member_access(d);
+                }
+                return Ok(d);
             }
         }
         self.ast.templates.update_spec(i, |s| {
@@ -1093,6 +1100,17 @@ impl Sema<'_, '_> {
             self.set_member_access(spec);
         }
         Ok(spec)
+    }
+
+    /// The class-key for a redeclaration of explicit specialization `spec`
+    /// written with `keyword`: keeps `spec`'s tag across a diagnosed
+    /// union/class mismatch, otherwise takes `keyword`'s tag.
+    fn spec_redecl_tag(&self, spec: DeclId, keyword: TagKeyword) -> TagKind {
+        let tag = Self::tag_kind_of(keyword);
+        match self.ast.decls.record(spec) {
+            Some(r) if (r.tag == TagKind::Union) != (tag == TagKind::Union) => r.tag,
+            _ => tag,
+        }
     }
 
     /// An explicit or partial specialization not yet defined takes the
