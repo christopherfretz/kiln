@@ -10,16 +10,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added (WP-3899)
 
-- `Ast::linkage` now computes the weaker of the template's own linkage and
-  the linkage of every entity named by its template arguments (recursively
+- Added `Ast::formal_linkage(DeclId) -> Linkage` for pure [basic.link]/3-6
+  language-rule linkage, while `Ast::linkage` computes effective / symbol
+  linkage (weakening explicit specializations, partial specializations, and
+  instantiations by their template and template arguments — recursively
   through compound types, parameter packs, nested specializations, template
   template arguments, pointer/reference/member-pointer/reflection/class-type
-  NTTPs and `TemplateParamObject`s, and closure types or local classes) for
-  explicit specializations, partial specializations, and instantiations of
-  function, class, and variable templates, matching clang's local-symbol
-  linkage in LLVM IR (found by a tooling client; spec/ast.md §4.5, §29.4).
-- Added `Ast::is_tu_local(DeclId) -> bool` implementing [basic.link]/14-15
-  TU-local entity rules on the finished `Ast` (spec/ast.md §4.5, §29.4).
+  NTTPs and `TemplateParamObject`s, and closure types or local classes —
+  and weakening non-`extern "C"` namespace-scope and class-member functions
+  and variables by their declared type), agreeing with
+  `kiln_abi::mangle::is_internal_symbol` and LLVM IR linkage (found by a
+  tooling client; spec/ast.md §4.5, §29.4).
+- Added `Ast::is_tu_local(DeclId) -> Option<bool>` implementing
+  [basic.link]/15.1-15.4 and /16 bullet by bullet independently of
+  `Ast::linkage`, returning `None` when undecidable (spec/ast.md §4.5,
+  §29.4). Also extended module exposure checks for template template,
+  non-type, and pack arguments ([basic.link]/15.4).
 
 ### Fixed (WP-3897, WP-3895)
 

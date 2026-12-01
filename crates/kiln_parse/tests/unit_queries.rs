@@ -576,9 +576,9 @@ fn linkage_specialization_tu_local_args() {
     let f_x = u.spec_of("f", "X", is_fn);
     let f_ext = u.spec_of("f", "Ext", is_fn);
     assert_eq!(ast.linkage(f_x), Linkage::Internal);
-    assert!(ast.is_tu_local(f_x));
+    assert_eq!(ast.is_tu_local(f_x), Some(true));
     assert_eq!(ast.linkage(f_ext), Linkage::External);
-    assert!(!ast.is_tu_local(f_ext));
+    assert_eq!(ast.is_tu_local(f_ext), Some(false));
     // Visibility of a TU-local specialization under -fvisibility=hidden is Default.
     assert_eq!(visibility(ast, f_x, &opts(Visibility::Hidden, false)), Visibility::Default);
     assert_eq!(visibility(ast, f_ext, &opts(Visibility::Hidden, false)), Visibility::Hidden);
@@ -591,9 +591,9 @@ fn linkage_specialization_tu_local_args() {
     let c_x = u.spec_of("C", "X", is_cls);
     let c_ext = u.spec_of("C", "Ext", is_cls);
     assert_eq!(ast.linkage(c_x), Linkage::Internal);
-    assert!(ast.is_tu_local(c_x));
+    assert_eq!(ast.is_tu_local(c_x), Some(true));
     assert_eq!(ast.linkage(c_ext), Linkage::External);
-    assert!(!ast.is_tu_local(c_ext));
+    assert_eq!(ast.is_tu_local(c_ext), Some(false));
     for m in u.all("m", |k| k == DeclKind::CXXMethod) {
         let Some(cls) = ast.decls.get(m).ctx() else { continue };
         if ast.spec_info(ast.first(cls)).is_some() {
@@ -613,9 +613,9 @@ fn linkage_specialization_tu_local_args() {
         u.all("PS", is_cls).into_iter().filter(|&d| ast.partial_spec_info(d).is_some()).collect();
     assert_eq!(ps_partials.len(), 2);
     assert_eq!(ast.linkage(ps_partials[0]), Linkage::Internal);
-    assert!(ast.is_tu_local(ps_partials[0]));
+    assert_eq!(ast.is_tu_local(ps_partials[0]), Some(true));
     assert_eq!(ast.linkage(ps_partials[1]), Linkage::External);
-    assert!(!ast.is_tu_local(ps_partials[1]));
+    assert_eq!(ast.is_tu_local(ps_partials[1]), Some(false));
     let ps_specs: Vec<DeclId> =
         u.all("PS", is_cls).into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
     assert_eq!(ps_specs.len(), 2);
@@ -646,7 +646,7 @@ fn linkage_specialization_tu_local_args() {
     assert_eq!(gts.len(), 13);
     assert_eq!(gts.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 7);
     assert_eq!(gts.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 6);
-    assert_eq!(gts.iter().filter(|&&d| ast.is_tu_local(d)).count(), 7);
+    assert_eq!(gts.iter().filter(|&&d| ast.is_tu_local(d) == Some(true)).count(), 7);
 
     // 5. Parameter packs: pack_f<int, X> Internal, pack_f<int, Ext> External.
     let packs: Vec<DeclId> =
@@ -663,13 +663,17 @@ fn linkage_specialization_tu_local_args() {
     assert_eq!(tts.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 1);
 
     // 7. Lambdas & local classes passed to g(T):
-    //    TU-local (6): X, Local, block_lam, anon_lam, static_lam, plain_global_lam
-    //    External (4): Ext, InlLocal, inl_lam, inline_global_lam
+    //    Effective linkage Internal (6): X, Local, block_lam, anon_lam, static_lam, plain_global_lam
+    //    Effective linkage External (4): Ext, InlLocal, inl_lam, inline_global_lam
+    //    Standard [basic.link]/15 TU-local (3): X, anon_lam, static_lam
+    //    (Local, block_lam, plain_global_lam are in non-TU-local owners).
     let gs: Vec<DeclId> =
         u.all("g", is_fn).into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
     assert_eq!(gs.len(), 10);
     assert_eq!(gs.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 6);
     assert_eq!(gs.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 4);
+    assert_eq!(gs.iter().filter(|&&d| ast.is_tu_local(d) == Some(true)).count(), 3);
+    assert_eq!(gs.iter().filter(|&&d| ast.is_tu_local(d) == Some(false)).count(), 7);
 
     // 8. Pointer / reference / function-pointer / class NTTPs:
     let nttp_ptrs: Vec<DeclId> =
@@ -703,10 +707,10 @@ fn linkage_specialization_tu_local_args() {
         .collect();
     assert_eq!(anon_class_nttps.len(), 1);
     assert_eq!(ast.linkage(anon_class_nttps[0]), Linkage::Internal);
-    assert!(ast.is_tu_local(anon_class_nttps[0]));
+    assert_eq!(ast.is_tu_local(anon_class_nttps[0]), Some(true));
 }
 
-/// WP-3899: `Ast::is_tu_local` ([basic.link]/14-15) for namespaces, variables,
+/// WP-3899: `Ast::is_tu_local` ([basic.link]/15-16) for namespaces, variables,
 /// functions, classes, local entities, closures, and non-entity declarations.
 #[test]
 fn is_tu_local_queries() {
@@ -751,42 +755,256 @@ fn is_tu_local_queries() {
     // Unnamed vs named namespaces.
     let anon_ns =
         ast.decls.ids().find(|&d| ast.is_anonymous_namespace(d)).expect("unnamed namespace");
-    assert!(ast.is_tu_local(anon_ns));
-    assert!(!ast.is_tu_local(u.one(DeclKind::Namespace, "named")));
+    assert_eq!(ast.is_tu_local(anon_ns), Some(true));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::Namespace, "named")), Some(false));
 
     // Types.
-    assert!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "AnonS")));
-    assert!(ast.is_tu_local(u.one(DeclKind::Enum, "AnonE")));
-    assert!(!ast.is_tu_local(u.one(DeclKind::CXXRecord, "ExtS")));
-    assert!(!ast.is_tu_local(u.one(DeclKind::Enum, "ExtE")));
-    assert!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "PlainLocal")));
-    assert!(!ast.is_tu_local(u.one(DeclKind::CXXRecord, "InlLocal")));
-    assert!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "SInlLocal")));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "AnonS")), Some(true));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::Enum, "AnonE")), Some(true));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "ExtS")), Some(false));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::Enum, "ExtE")), Some(false));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "PlainLocal")), Some(false));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "InlLocal")), Some(false));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "SInlLocal")), Some(true));
 
     // Variables.
-    assert!(ast.is_tu_local(u.vars("anon_v")[0]));
-    assert!(ast.is_tu_local(u.vars("stat_v")[0]));
-    assert!(ast.is_tu_local(u.vars("const_v")[0]));
-    assert!(!ast.is_tu_local(u.vars("ext_const_v")[0]));
-    assert!(!ast.is_tu_local(u.vars("inl_const_v")[0]));
-    assert!(!ast.is_tu_local(u.vars("ext_v")[0]));
-    assert!(ast.is_tu_local(u.vars("auto_loc")[0]));
-    assert!(ast.is_tu_local(u.vars("stat_loc")[0]));
-    assert!(!ast.is_tu_local(u.vars("blk_ext")[0]));
-    assert!(!ast.is_tu_local(u.vars("inl_stat_loc")[0]));
-    assert!(ast.is_tu_local(u.vars("sinl_stat_loc")[0]));
+    assert_eq!(ast.is_tu_local(u.vars("anon_v")[0]), Some(true));
+    assert_eq!(ast.is_tu_local(u.vars("stat_v")[0]), Some(true));
+    assert_eq!(ast.is_tu_local(u.vars("const_v")[0]), Some(true));
+    assert_eq!(ast.is_tu_local(u.vars("ext_const_v")[0]), Some(false));
+    assert_eq!(ast.is_tu_local(u.vars("inl_const_v")[0]), Some(false));
+    assert_eq!(ast.is_tu_local(u.vars("ext_v")[0]), Some(false));
+    assert_eq!(ast.is_tu_local(u.vars("auto_loc")[0]), Some(false));
+    assert_eq!(ast.is_tu_local(u.vars("stat_loc")[0]), Some(false));
+    assert_eq!(ast.is_tu_local(u.vars("blk_ext")[0]), Some(false));
+    assert_eq!(ast.is_tu_local(u.vars("inl_stat_loc")[0]), Some(false));
+    assert_eq!(ast.is_tu_local(u.vars("sinl_stat_loc")[0]), Some(true));
 
     // Closure types via variable types.
     let closure_of = |var: &str| ast.types.as_record(u.var_type(var)).expect("closure record");
-    assert!(ast.is_tu_local(closure_of("anon_lam")));
-    assert!(ast.is_tu_local(closure_of("plain_lam")));
-    assert!(!ast.is_tu_local(closure_of("inl_lam")));
+    assert_eq!(ast.is_tu_local(closure_of("anon_lam")), Some(true));
+    assert_eq!(ast.is_tu_local(closure_of("plain_lam")), Some(false));
+    assert_eq!(ast.is_tu_local(closure_of("inl_lam")), Some(false));
 
-    // Non-entities per [basic.link]/14 answer false.
-    assert!(!ast.is_tu_local(u.one(DeclKind::Field, "fld")));
-    assert!(!ast.is_tu_local(u.one(DeclKind::Field, "efld")));
-    assert!(!ast.is_tu_local(u.one(DeclKind::EnumConstant, "ae0")));
-    assert!(!ast.is_tu_local(u.one(DeclKind::EnumConstant, "ee0")));
-    assert!(!ast.is_tu_local(u.one(DeclKind::TypeAlias, "Alias")));
-    assert!(!ast.is_tu_local(u.one(DeclKind::ParmVar, "p")));
+    // Non-entities per [basic.link]/15 answer Some(false).
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::Field, "fld")), Some(false));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::Field, "efld")), Some(false));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::EnumConstant, "ae0")), Some(false));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::EnumConstant, "ee0")), Some(false));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::TypeAlias, "Alias")), Some(false));
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::ParmVar, "p")), Some(false));
+}
+
+/// WP-3899: strict `[basic.link]/15` TU-locality, independent of `Ast::linkage`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "single TU exercising every [basic.link]/15 TU-locality case together"
+)]
+fn is_tu_local_basic_link_15() {
+    use kiln_ast::linkage::Linkage;
+    let u = parse(
+        "namespace {\n\
+           struct X {};\n\
+           using AnonAlias = int;\n\
+           typedef int AnonTD;\n\
+           namespace anon_inner {}\n\
+         }\n\
+         namespace named {\n\
+           using ExtAlias = int;\n\
+           typedef int ExtTD;\n\
+         }\n\
+         X ext_x_obj;\n\
+         template <class T> X rx(T) { return {}; }\n\
+         auto el = []() {};\n\
+         static auto il = []() {};\n\
+         inline auto inl_el = []() {};\n\
+         using LamOutside = decltype([]() {});\n\
+         struct { int x; } ext_anon_obj;\n\
+         struct Holder { struct { int y; } m; };\n\
+         void ext_fn() {\n\
+           int autov = 1;\n\
+           static int stv = 2;\n\
+           struct LocC {};\n\
+           enum LocE { le0 };\n\
+           auto bloc = []() {};\n\
+           using LocAlias = int;\n\
+           (void)autov; (void)stv; (void)LocC{}; (void)le0; (void)bloc; (void)sizeof(LocAlias);\n\
+         }\n\
+         static void int_fn() {\n\
+           int iautov = 1;\n\
+           static int istv = 2;\n\
+           struct ILocC {};\n\
+           enum ILocE { ile0 };\n\
+           auto ibloc = []() {};\n\
+           using ILocAlias = int;\n\
+           extern int blk_ext_in_int;\n\
+           (void)iautov; (void)istv; (void)ILocC{}; (void)ile0; (void)ibloc;\n\
+           (void)sizeof(ILocAlias); (void)blk_ext_in_int;\n\
+         }\n\
+         int use_r1() { return sizeof(rx(1)); }\n",
+    );
+    let ast = &u.ast;
+    let closure_of = |var: &str| ast.types.as_record(u.var_type(var)).expect("closure record");
+
+    // Locals inside non-TU-local `ext_fn` are NOT TU-local ([basic.link]/15.1.2).
+    assert_eq!(ast.is_tu_local(u.vars("autov")[0]), Some(false), "autov in ext_fn");
+    assert_eq!(ast.is_tu_local(u.vars("stv")[0]), Some(false), "stv in ext_fn");
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "LocC")), Some(false), "LocC in ext_fn");
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::Enum, "LocE")), Some(false), "LocE in ext_fn");
+    assert_eq!(ast.is_tu_local(closure_of("bloc")), Some(false), "lambda in ext_fn");
+    assert_eq!(
+        ast.is_tu_local(u.one(DeclKind::TypeAlias, "LocAlias")),
+        Some(false),
+        "alias in ext_fn"
+    );
+
+    // Locals inside TU-local `int_fn` ARE TU-local ([basic.link]/15.1.2).
+    assert_eq!(ast.is_tu_local(u.vars("iautov")[0]), Some(true), "iautov in int_fn");
+    assert_eq!(ast.is_tu_local(u.vars("istv")[0]), Some(true), "istv in int_fn");
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::CXXRecord, "ILocC")), Some(true), "ILocC in int_fn");
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::Enum, "ILocE")), Some(true), "ILocE in int_fn");
+    assert_eq!(ast.is_tu_local(closure_of("ibloc")), Some(true), "lambda in int_fn");
+    assert_eq!(
+        ast.is_tu_local(u.one(DeclKind::TypeAlias, "ILocAlias")),
+        Some(true),
+        "alias in int_fn"
+    );
+    // Block-scope `extern` in named/global namespace has external linkage, NOT TU-local.
+    assert_eq!(ast.is_tu_local(u.vars("blk_ext_in_int")[0]), Some(false), "blk_ext_in_int");
+
+    // Lambda in initializer of non-TU-local variable `el` is NOT TU-local ([basic.link]/15.2);
+    // lambda in initializer of TU-local `il` IS TU-local ([basic.link]/15.1.2);
+    // lambda outside class/function/initializer (`LamOutside`) IS TU-local ([basic.link]/15.2).
+    assert_eq!(ast.is_tu_local(u.vars("el")[0]), Some(false), "var el");
+    assert_eq!(ast.is_tu_local(closure_of("el")), Some(false), "closure of el");
+    assert_eq!(ast.linkage(u.vars("el")[0]), Linkage::Internal, "el symbol linkage");
+    assert_eq!(ast.is_tu_local(u.vars("il")[0]), Some(true), "var il");
+    assert_eq!(ast.is_tu_local(closure_of("il")), Some(true), "closure of il");
+    assert_eq!(ast.is_tu_local(closure_of("inl_el")), Some(false), "closure of inl_el");
+    assert_eq!(ast.linkage(u.vars("inl_el")[0]), Linkage::External, "inl_el symbol linkage");
+    let lam_outside = ast
+        .types
+        .as_record(
+            ast.decls.typedef(u.one(DeclKind::TypeAlias, "LamOutside")).expect("alias").underlying,
+        )
+        .expect("LamOutside closure");
+    assert_eq!(ast.is_tu_local(lam_outside), Some(true), "closure outside class/fn/init");
+
+    // `X ext_x_obj;` and `rx<int>` have external formal linkage (exposures, NOT TU-local),
+    // while their effective/symbol linkage is Internal (matching LLVM IR).
+    assert_eq!(ast.is_tu_local(u.vars("ext_x_obj")[0]), Some(false), "ext_x_obj");
+    assert_eq!(ast.linkage(u.vars("ext_x_obj")[0]), Linkage::Internal, "ext_x_obj symbol linkage");
+    let rx_int = u
+        .all("rx", DeclKind::is_function)
+        .into_iter()
+        .find(|&d| ast.spec_info(d).is_some())
+        .expect("rx<int>");
+    assert_eq!(ast.is_tu_local(rx_int), Some(false), "rx<int>");
+    assert_eq!(ast.linkage(rx_int), Linkage::Internal, "rx<int> symbol linkage");
+
+    // Unnamed struct at namespace scope IS TU-local ([basic.link]/15.2), `ext_anon_obj` is NOT.
+    let anon_struct = ast.types.as_record(u.var_type("ext_anon_obj")).expect("unnamed struct");
+    assert_eq!(ast.is_tu_local(anon_struct), Some(true), "unnamed namespace-scope struct");
+    assert_eq!(ast.is_tu_local(u.vars("ext_anon_obj")[0]), Some(false), "ext_anon_obj");
+    assert_eq!(
+        ast.linkage(u.vars("ext_anon_obj")[0]),
+        Linkage::Internal,
+        "ext_anon_obj symbol linkage"
+    );
+    // Unnamed struct inside non-TU-local class-specifier `Holder` is NOT TU-local.
+    let holder_field = u.one(DeclKind::Field, "m");
+    let inner_anon =
+        ast.types.as_record(ast.decls.get(holder_field).ty().expect("field ty")).expect("inner");
+    assert_eq!(ast.is_tu_local(inner_anon), Some(false), "unnamed struct inside Holder");
+
+    // Type aliases / typedefs in unnamed namespace ARE TU-local; in named namespace are NOT.
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::TypeAlias, "AnonAlias")), Some(true), "AnonAlias");
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::Typedef, "AnonTD")), Some(true), "AnonTD");
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::TypeAlias, "ExtAlias")), Some(false), "ExtAlias");
+    assert_eq!(ast.is_tu_local(u.one(DeclKind::Typedef, "ExtTD")), Some(false), "ExtTD");
+}
+
+/// WP-3899: reflection template arguments (`^^::`, namespace aliases, type
+/// aliases in unnamed namespaces, `DataMemberSpec`).
+#[test]
+fn linkage_reflection_args() {
+    use kiln_ast::linkage::Linkage;
+    let opts = ParseOptions { std: Std::Cxx26, reflection: true, ..ParseOptions::default() };
+    let u = parse_with(
+        "namespace std {\n\
+           template <class T>\n\
+           struct optional {\n\
+             T __val_{};\n\
+             bool __engaged_ = false;\n\
+             constexpr optional() = default;\n\
+             template <class U>\n\
+             constexpr optional(U&& v) : __val_(static_cast<U&&>(v)), __engaged_(true) {}\n\
+           };\n\
+           namespace meta {\n\
+             using info = decltype(^^int);\n\
+             struct data_member_options {\n\
+               struct name_type {\n\
+                 bool __u8_ = false;\n\
+                 const char8_t* __u8p_ = nullptr;\n\
+                 decltype(sizeof 0) __u8n_ = 0;\n\
+                 const char* __p_ = nullptr;\n\
+                 decltype(sizeof 0) __n_ = 0;\n\
+                 consteval name_type(const char* s) : __p_(s), __n_(__builtin_strlen(s)) {}\n\
+               };\n\
+               std::optional<name_type> name;\n\
+               std::optional<int> alignment;\n\
+               std::optional<int> bit_width;\n\
+               bool no_unique_address = false;\n\
+             };\n\
+             consteval info data_member_spec(info type, data_member_options options);\n\
+           }\n\
+         }\n\
+         namespace N {}\n\
+         namespace al = N;\n\
+         using EA = int;\n\
+         namespace {\n\
+           struct X {};\n\
+           using AA = int;\n\
+           namespace Hidden {}\n\
+           namespace anon_al = N;\n\
+         }\n\
+         namespace al_hidden = Hidden;\n\
+         template <std::meta::info I> int ri() { return 1; }\n\
+         int use_ri() {\n\
+           constexpr auto dms_int = std::meta::data_member_spec(^^int, {.name = \"a\"});\n\
+           constexpr auto dms_x = std::meta::data_member_spec(^^X, {.name = \"b\"});\n\
+           return ri<^^::>() + ri<^^al>() + ri<^^anon_al>() + ri<^^al_hidden>()\n\
+                + ri<^^AA>() + ri<^^EA>() + ri<dms_int>() + ri<dms_x>();\n\
+         }\n",
+        "t.cpp",
+        &opts,
+    );
+    let mut u = u;
+    let specs: Vec<DeclId> = u
+        .all("ri", DeclKind::is_function)
+        .into_iter()
+        .filter(|&d| u.ast.spec_info(d).is_some())
+        .collect();
+    assert_eq!(specs.len(), 8);
+    let want = [
+        ("ri<^^::>", Linkage::External, Some(false)),
+        ("ri<^^al>", Linkage::External, Some(false)),
+        ("ri<^^anon_al>", Linkage::Internal, Some(true)),
+        ("ri<^^al_hidden>", Linkage::Internal, Some(true)),
+        ("ri<^^AA>", Linkage::Internal, Some(true)),
+        ("ri<^^EA>", Linkage::External, Some(false)),
+        ("ri<dms_int>", Linkage::External, Some(false)),
+        ("ri<dms_x>", Linkage::Internal, Some(true)),
+    ];
+    for (idx, &(label, exp_link, exp_tu_local)) in want.iter().enumerate() {
+        let d = specs[idx];
+        assert_eq!(u.ast.linkage(d), exp_link, "{label} linkage");
+        assert_eq!(u.ast.is_tu_local(d), exp_tu_local, "{label} is_tu_local");
+    }
+    // When DMS descriptions are absent from `Ast`, `is_tu_local` returns `None`
+    // (unknown) rather than guessing.
+    u.ast.reflections.set_dms(Vec::new());
+    assert_eq!(u.ast.is_tu_local(specs[6]), None, "ri<dms_int> without DMS table");
+    assert_eq!(u.ast.is_tu_local(specs[7]), None, "ri<dms_x> without DMS table");
 }
