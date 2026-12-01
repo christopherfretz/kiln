@@ -66,8 +66,7 @@ impl Sema<'_, '_> {
         };
         let operators = self.intern("operators");
         let found = self.lookup_qualified(ns, operators, LookupKind::Ordinary);
-        let operators =
-            found.decls.iter().copied().find(|&d| self.kind_of(d) == DeclKind::Enum);
+        let operators = found.decls.iter().copied().find(|&d| self.kind_of(d) == DeclKind::Enum);
         Some(kiln_ast::assoc::StdMeta { ns, operators })
     }
 

@@ -6827,7 +6827,10 @@ visibility, `-fvisibility=`), `type_visibility` (vtables and RTTI; equal to
 `direct_access_external_data` (spec/driver.md "Options"); and sema's
 `AttrKind::VISIBILITY` / `TYPE_VISIBILITY` attributes (`a`: 0 default,
 1 hidden, 2 protected; spec/sema.md "Visibility attributes"), which
-include those `#pragma GCC visibility push` gives a declaration.
+include those `#pragma GCC visibility push` gives a declaration. The
+`getLVForDecl` part is the finished-unit query `kiln_ast::visibility`
+(spec/ast.md §29.3; WP-3851), held per module as `Cg::vis`; `visibility.rs`
+keeps what is code generation's own (below, and `dso_local`).
 
 **Where it applies.** A definition takes its entity's computed
 visibility; a declaration (and an `available_externally` definition) only

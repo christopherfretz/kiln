@@ -9789,9 +9789,9 @@ impl Sema<'_, '_> {
         });
         let in_class = member
             .then(|| {
-                self.ast
-                    .redecls_of(v)
-                    .find(|&x| x != v && self.ast.is_in_class_static(x) && self.ast.is_var_definition(x))
+                self.ast.redecls_of(v).find(|&x| {
+                    x != v && self.ast.is_in_class_static(x) && self.ast.is_var_definition(x)
+                })
             })
             .flatten();
         if let Some(x) = in_class {

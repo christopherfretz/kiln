@@ -660,7 +660,8 @@ impl Sema<'_, '_> {
         let prev = if let Some(i) = self.find_partial_decl(tmpl, conv.canonical, head) {
             let p = self.ast.templates.partial(i).map(|p| p.partial).ok_or(())?;
             if Self::declares_definition(d, vspec)
-                && let Some(prev_def) = self.ast.redecls_of(p).find(|&r| self.ast.is_var_definition(r))
+                && let Some(prev_def) =
+                    self.ast.redecls_of(p).find(|&r| self.ast.is_var_definition(r))
             {
                 let msg =
                     self.diag(DiagId::sema_redefinition, sid.loc).arg(self.partial_spec_name(p));

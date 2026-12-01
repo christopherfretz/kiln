@@ -8,6 +8,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3851)
+
+- Three semantic queries on the finished unit for tooling clients, each
+  the one implementation sema, constant evaluation and code generation
+  use (spec/ast.md §29): `Ast::is_var_definition` ([basic.def]/2),
+  `kiln_ast::assoc::associated_entities` (the associated namespaces,
+  classes and enumerations of a type, [basic.lookup.argdep]/3) and
+  `kiln_ast::visibility::visibility` (a declaration's symbol visibility
+  under `-fvisibility=`, `-fvisibility-ms-compat` and
+  `-fvisibility-inlines-hidden`, clang `getLVForDecl`). Re-exported from
+  `kiln_parse`.
+
 ## [1.4.0] - 2026-11-30
 
 A feature release with the work made since 1.3.0. Most of it is an

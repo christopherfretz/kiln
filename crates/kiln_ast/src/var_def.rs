@@ -60,4 +60,28 @@ impl Ast {
         };
         self.decls.var(v).is_some_and(|x| !ext(x) || x.init.is_some())
     }
+
+    /// Whether local variable `d` has static or thread storage duration
+    /// (a function-local `static` or `thread_local`; [basic.stc.thread]/1:
+    /// block-scope `thread_local` implies `static`).
+    pub fn is_static_local(&self, d: DeclId) -> bool {
+        self.is_function_local(d)
+            && self.decls.var(d).is_some_and(|v| {
+                v.spec.storage() == VarStorage::Static || v.spec.tls() != crate::decl::TlsKind::None
+            })
+    }
+
+    /// Whether `d` is declared in a function body: its semantic contexts
+    /// reach a function before a namespace or the translation unit.
+    pub fn is_function_local(&self, d: DeclId) -> bool {
+        let mut c = self.decls.get(d).ctx();
+        while let Some(x) = c {
+            match self.decls.get(x).kind() {
+                k if k.is_function() => return true,
+                DeclKind::TranslationUnit | DeclKind::Namespace => return false,
+                _ => c = self.decls.get(x).ctx(),
+            }
+        }
+        false
+    }
 }
