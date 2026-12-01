@@ -2369,12 +2369,12 @@ impl Sema<'_, '_> {
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
         self.in_inst_context(parent, |s| {
-            s.act_on_start_delayed_class(spec);
+            let prev = s.act_on_start_delayed_class(spec);
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.pairs = pairs;
             sub.nsdmi(f, init);
-            s.act_on_finish_delayed_class(spec);
+            s.act_on_finish_delayed_class(spec, prev);
         });
         self.sess_window_end(crate::session::Key::Nsdmi(f), unit);
         self.pop_inst_frame();
@@ -2984,13 +2984,13 @@ impl Substituter<'_, '_, '_> {
                 let _ = self.sema.inst.deferred_nsdmis.insert(field, (spec, init));
             }
         } else {
-            self.sema.act_on_start_delayed_class(spec);
+            let prev = self.sema.act_on_start_delayed_class(spec);
             for (field, init) in fields {
                 if let Some(init) = init {
                     self.nsdmi(field, init);
                 }
             }
-            self.sema.act_on_finish_delayed_class(spec);
+            self.sema.act_on_finish_delayed_class(spec, prev);
         }
     }
 

@@ -185,7 +185,16 @@ struct DeclNode {        // 28 bytes
   removed (WP-2477).
 - The lexical context is stored in a sparse map `lexical_ctx: FxHashMap<
   DeclId, DeclId>` only when it differs from `ctx` (out-of-line member
-  definitions, friends, local externs): flag `HAS_LEXICAL_CTX`.
+  definitions, friends, local externs, redeclarations/definitions in a
+  reopened namespace or linkage specification whose semantic `ctx` is an
+  earlier opening): flag `HAS_LEXICAL_CTX`. For every written declaration
+  `d` — including a definition or redeclaration of a class template
+  explicit or partial specialization, variable template explicit or
+  partial specialization, function template explicit specialization,
+  member class specialization, or opaque enumeration that redeclares an
+  earlier declaration — `DeclArena::lexical_ctx(d)` is the opening
+  (namespace opening, linkage specification, class, or TU) that directly
+  contains `d` (WP-3874).
 - The namespace definition a namespace-scope declaration belongs to
   (clang's `getDeclContext()`, each `namespace N { }` a context of its
   own) is `ctx` unless the sparse map `written_ns` (memory row
@@ -841,7 +850,13 @@ fields used by fewer than ~5% of decls of a kind go there.
   through ids. Class scopes, namespaces and the TU are tables.
 - Lookup *rules* (hiding, using-directives, ADL, two-phase) are sema's;
   the AST answers `lookup_local(ctx, name) -> &[DeclId]` and
-  `members(ctx) -> impl Iterator<DeclId>` (lexical order).
+  `members(ctx) -> impl Iterator<DeclId>` (lexical order). For every
+  namespace opening (and linkage specification) `opening`,
+  `members(opening)` lists exactly the declarations written directly in
+  `opening`, in declaration order, each with `lexical_ctx(d) == Some(opening)`
+  — including redeclarations and definitions of explicit and partial
+  specializations and opaque enumerations declared in an earlier opening
+  (WP-3874).
 - **Using-directives** (WP-339): `using_dirs: FxHashMap<DeclId,
   Vec<DeclId>>` records, per namespace or TU (primary context), the
   namespaces its namespace-scope `using namespace` directives nominate

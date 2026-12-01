@@ -2118,6 +2118,54 @@ impl AstBuilder<'_> {
         d
     }
 
+    /// A redeclaration (or definition) of class template explicit
+    /// specialization `spec` written in lexical context `lexical` at `loc`
+    /// with class-key `tag` ([temp.expl.spec]; WP-3874): joins `spec`'s
+    /// redeclaration chain, shares `spec`'s [`TemplLink::Specialization`] and
+    /// record type, is listed in `lexical`'s member list, and is entered into
+    /// no lookup table (lookup finds the template).
+    pub fn class_spec_redecl(
+        &mut self,
+        spec: DeclId,
+        lexical: DeclId,
+        loc: Loc,
+        tag: crate::decl::TagKind,
+    ) -> DeclId {
+        let first = self.ast.first(spec);
+        let prev = self.ast.latest(first);
+        let n = *self.ast.decls.get(first);
+        let templ = self.ast.decls.record(first).map_or(TemplLink::NONE, |r| r.templ);
+        let ctx = n.ctx().unwrap_or(self.ast.tu);
+        let mut h = DeclHead::new(ctx, n.name(), loc);
+        h.misc = n.misc();
+        if lexical != ctx {
+            h.lexical = Some(lexical);
+        }
+        let ty = self
+            .ast
+            .decls
+            .get(first)
+            .ty()
+            .unwrap_or_else(|| QualType::unqual(self.ast.types.record_type(first)));
+        let redecl = self.redecl_link(Some(prev));
+        let payload = Payload::Record(crate::decl::RecordData {
+            redecl,
+            members: Members::default(),
+            bases: ListId::EMPTY,
+            defn: crate::decl::DefinitionBits::empty(),
+            templ,
+            lambda: None,
+            tag,
+        });
+        let depth = std::mem::take(&mut self.ast.templates.dependent_depth);
+        let d = self.add_pattern(h, DeclKind::CXXRecord, Some(ty), payload);
+        self.ast.templates.dependent_depth = depth;
+        if self.ast.decls.member_list(lexical).is_some() {
+            self.ast.decls.append_member(lexical, d);
+        }
+        d
+    }
+
     /// The class template partial specialization `template<params> class
     /// X<args>` ([temp.spec.partial], sema-templates.md §4.1): a
     /// `CXXRecord` named like the primary `template`, in its semantic
@@ -2440,6 +2488,47 @@ impl AstBuilder<'_> {
         });
         let _ = self.ast.templates.specializations.insert((tmpl, canonical), d);
         self.ast.templates.spec_order.entry(tmpl).or_default().push(d);
+        d
+    }
+
+    /// A redeclaration (or definition) of variable template explicit
+    /// specialization `spec` written in lexical context `lexical` at `loc`
+    /// with declared type `ty` and specifiers `vspec` ([temp.expl.spec];
+    /// WP-3874): joins `spec`'s redeclaration chain, shares `spec`'s
+    /// [`TemplLink::Specialization`], is listed in `lexical`'s member list,
+    /// and is entered into no lookup table (lookup finds the template).
+    pub fn var_spec_redecl(
+        &mut self,
+        spec: DeclId,
+        lexical: DeclId,
+        loc: Loc,
+        ty: QualType,
+        vspec: crate::decl::VarSpec,
+    ) -> DeclId {
+        let first = self.ast.first(spec);
+        let prev = self.ast.latest(first);
+        let n = *self.ast.decls.get(first);
+        let templ = self.ast.decls.var(first).map_or(TemplLink::NONE, |v| v.templ);
+        let ctx = n.ctx().unwrap_or(self.ast.tu);
+        let mut h = DeclHead::new(ctx, n.name(), loc);
+        h.misc = n.misc();
+        if lexical != ctx {
+            h.lexical = Some(lexical);
+        }
+        let redecl = self.redecl_link(Some(prev));
+        let payload = Payload::Var(crate::decl::VarData {
+            redecl,
+            init: None,
+            spec: vspec,
+            eval: crate::decl::VarEval::default(),
+            templ,
+        });
+        let depth = std::mem::take(&mut self.ast.templates.dependent_depth);
+        let d = self.add_pattern(h, DeclKind::Var, Some(ty), payload);
+        self.ast.templates.dependent_depth = depth;
+        if self.ast.decls.member_list(lexical).is_some() {
+            self.ast.decls.append_member(lexical, d);
+        }
         d
     }
 

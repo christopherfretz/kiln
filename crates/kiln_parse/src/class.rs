@@ -736,7 +736,7 @@ impl Parser<'_, '_> {
         // after its head closed: its parameters are visible again.
         let heads = self.s.act_on_reenter_template_scopes(r);
         self.trace(|p| format!("start_delayed_class({})", p.decl_name(r)));
-        self.s.act_on_start_delayed_class(r);
+        let prev_ctx = self.s.act_on_start_delayed_class(r);
         for item in &mut class.items {
             match item {
                 LateItem::Method { f, parts } if ph == Phase::Method => {
@@ -774,7 +774,7 @@ impl Parser<'_, '_> {
             }
         }
         self.trace(|p| format!("finish_delayed_class({})", p.decl_name(r)));
-        self.s.act_on_finish_delayed_class(r);
+        self.s.act_on_finish_delayed_class(r, prev_ctx);
         self.s.act_on_exit_reentered_template_scopes(heads);
     }
 
