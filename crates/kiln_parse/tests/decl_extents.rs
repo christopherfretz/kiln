@@ -496,3 +496,42 @@ INL namespace m {}
     let a_off = find(&off.ast, "a", "Namespace");
     assert_eq!(off.ast.written_inline(a_off), None);
 }
+
+/// A namespace opening's header (spec/ast.md §19.4, WP-3850): the
+/// openings of `namespace a::inline b::c {` share one `namespace` keyword
+/// and are listed together, each with its name in its row and its own
+/// `inline`; an attribute sema drops (unknown `[[foo]]`) still marks the
+/// header; a name from a macro marks it not spelled.
+#[test]
+fn namespace_header_shape() {
+    const SRC: &str = "\
+#define NS n
+namespace a::inline b::c {}
+namespace [[foo]] u {}
+namespace NS {}
+";
+    let at = |sm: &SourceManager, l: kiln_source::Loc| {
+        let lc = sm.line_col(l).expect("a file location");
+        (lc.line, lc.col)
+    };
+    let (sm, _, tu) = parse_src(SRC, true);
+    let ast = &tu.ast;
+    let t = &ast.decl_extents;
+    let c = find(ast, "c", "Namespace");
+    let opened: Vec<DeclId> = t.namespace_openings(c).collect();
+    assert_eq!(opened, [find(ast, "a", "Namespace"), find(ast, "b", "Namespace"), c]);
+    let names: Vec<&str> =
+        opened.iter().map(|&d| text(&sm, ast.decl_extent(d).expect("row").name)).collect();
+    assert_eq!(names, ["a", "b", "c"]);
+    let heads: Vec<_> = opened.iter().map(|&d| t.namespace_head(d).expect("head")).collect();
+    assert!(heads.iter().all(|h| at(&sm, h.namespace_kw) == (2, 1) && h.flags == 0));
+    let inl: Vec<_> = heads.iter().map(|h| h.inline().map(|l| at(&sm, l))).collect();
+    assert_eq!(inl, [None, Some((2, 14)), None]);
+    let u = t.namespace_head(find(ast, "u", "Namespace")).expect("u");
+    assert!(u.has_attrs() && !u.not_spelled());
+    let n = find(ast, "n", "Namespace");
+    assert!(t.namespace_head(n).is_some_and(|h| h.not_spelled() && !h.has_attrs()));
+    assert_eq!(t.namespace_openings(n).count(), 1);
+    let (_, _, off) = parse_src(SRC, false);
+    assert!(off.ast.decl_extents.namespace_head(find(&off.ast, "c", "Namespace")).is_none());
+}

@@ -10,18 +10,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added (WP-3850)
 
-- The declaration-extent table (`-fkiln-decl-extents`) records, per
-  namespace opening, the `inline` written on it and the keyword's
-  location (a macro location when it comes from a macro), requested by a
-  tooling client: `DeclExtents::written_inline(d)` /
+- The declaration-extent table (`-fkiln-decl-extents`) records each
+  namespace opening's header, requested by a tooling client:
+  `DeclExtents::namespace_head(d)` gives the `namespace` keyword's
+  location, the `inline` written on that opening (before `namespace`, or
+  `a::inline b`; a macro location when it comes from a macro), whether
+  the header holds an attribute (also one sema drops) and whether a
+  header token is not spelled in the file (a macro, a `_Pragma`);
+  `namespace_openings(d)` lists the components of a nested definition,
+  each with its name in its row; `written_inline(d)` /
   `Ast::written_inline(d)`. Unlike `NamespaceData::INLINE`, which an
   extension inherits from the original definition
-  ([namespace.def.general]/3), it says which opening wrote the keyword
-  (plain and anonymous openings, each `a::inline b` component, an
-  ill-formed `inline` extension of a non-inline namespace). The dump
-  prints `inline=` (and `inline-exp=`). 8 bytes per opening that wrote
-  `inline`, only with the table on (+216 bytes on `<bits/stdc++.h>`).
-  PCH `FORMAT_VERSION` 213, module `IMAGE_VERSION` 117. spec/ast.md §19.4.
+  ([namespace.def.general]/3), it says which opening wrote the keyword.
+  The dump prints `ns=`, `inline=`, `header-attrs`, `header-unspelled`.
+  16 bytes per namespace opening, only with the table on (+11,008 bytes
+  on `<bits/stdc++.h>`). PCH `FORMAT_VERSION` 213, module
+  `IMAGE_VERSION` 117. spec/ast.md §19.4.
 
 ## [1.4.0] - 2026-11-30
 

@@ -14,7 +14,7 @@
 //! ([`Parser::ext_finish`]). Every helper is one branch when recording
 //! is off; the lead bookkeeping (a `Loc` move) runs regardless.
 
-use kiln_ast::decl_extents::{DeclEnd, DeclExtent};
+use kiln_ast::decl_extents::{DeclEnd, DeclExtent, NamespaceHead};
 use kiln_ast::ids::LambdaId;
 use kiln_ast::{AttrId, DeclId};
 use kiln_lex::{Punct, TokKind};
@@ -22,6 +22,7 @@ use kiln_sema::declspec::{DeclSpec, Declarator};
 use kiln_sema::lambda::LambdaIntroducer;
 use kiln_source::{Loc, Span};
 
+use crate::keywords::Kw;
 use crate::parser::Parser;
 
 impl Parser<'_, '_> {
@@ -116,18 +117,14 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// Completes the rows of `decls`, one declaration that began at
-    /// `begin` and ends at the last token consumed: `full`, `end`, and
-    /// `own` where no narrower part was recorded.
     /// The rows of the namespaces one definition opens (spec/ast.md
     /// §19.4): `namespace a::b::c { }` gives each the whole definition and
     /// the one brace pair, `b` and `c` qualified by the names before
-    /// theirs; `kws[i]` is the `inline` the `i`th opening wrote (WP-3850).
+    /// theirs.
     pub(crate) fn ext_namespace_rows(
         &mut self,
         opened: &[DeclId],
         name_spans: &[Span],
-        kws: &[Option<Loc>],
         open: Loc,
         begin: Loc,
     ) {
@@ -140,13 +137,104 @@ impl Parser<'_, '_> {
                 e.name = name;
                 e.qual = qual;
             }
-            if let Some(&Some(kw)) = kws.get(i) {
-                self.s.ast.decl_extents.set_written_inline(ns, kw);
-            }
         }
         self.ext_finish(opened, begin);
     }
 
+    /// The headers of the namespaces one definition opens, recorded
+    /// together before its body (spec/ast.md §19.4; WP-3850): each
+    /// opening's `inline` (`kws`, in `opened` order), the `namespace`
+    /// keyword `ns_kw` and the header's `flags` they share.
+    pub(crate) fn ext_namespace_heads(
+        &mut self,
+        opened: &[DeclId],
+        kws: impl Iterator<Item = Option<Loc>>,
+        ns_kw: Loc,
+        flags: u8,
+    ) {
+        for (&ns, kw) in opened.iter().zip(kws) {
+            let head =
+                NamespaceHead { namespace_kw: ns_kw, inline_kw: kw.unwrap_or(Loc::INVALID), flags };
+            self.s.ast.decl_extents.set_namespace_head(ns, head);
+        }
+    }
+
+    /// The flags of the namespace header starting at the current token
+    /// (`inline` or `namespace`), read ahead up to its `{` (spec/ast.md
+    /// §19.4; WP-3850): [`NamespaceHead::HAS_ATTRS`] for an
+    /// attribute-specifier, [`NamespaceHead::NOT_SPELLED`] for a token from
+    /// a macro or file text other than whitespace and comments between
+    /// two tokens. Lookahead only (no token is consumed and no event
+    /// fires before its token is); 0 when recording is off.
+    pub(crate) fn ext_namespace_scan(&self) -> u8 {
+        if !self.ext_on() {
+            return 0;
+        }
+        let mut flags = 0;
+        let mut depth = 0u32;
+        let mut prev: Option<Span> = None;
+        // A header is a handful of tokens; the cap bounds a runaway one.
+        for k in 0..4096 {
+            let t = self.peek(k);
+            match t.kind {
+                TokKind::Eof => break,
+                TokKind::Punct(Punct::Semi | Punct::Equal) if depth == 0 => break,
+                TokKind::Punct(Punct::LSquare) => {
+                    flags |= NamespaceHead::HAS_ATTRS;
+                    depth += 1;
+                }
+                TokKind::Punct(Punct::LParen) => depth += 1,
+                TokKind::Punct(Punct::RParen | Punct::RSquare) => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            if matches!(self.kw_of(t), Some(Kw::Attribute | Kw::Declspec | Kw::Alignas)) {
+                flags |= NamespaceHead::HAS_ATTRS;
+            }
+            if self.sm.is_macro_loc(t.span.lo)
+                || prev.is_some_and(|p| !self.only_blank_between(p.hi, t.span.lo))
+            {
+                flags |= NamespaceHead::NOT_SPELLED;
+            }
+            if depth == 0 && t.kind == TokKind::Punct(Punct::LBrace) {
+                break;
+            }
+            prev = Some(t.span);
+        }
+        flags
+    }
+
+    /// True when the file text from `hi` to `lo` (the end of one token
+    /// and the start of the next, both spelled in one file) holds only
+    /// whitespace, comments and line splices.
+    fn only_blank_between(&self, hi: Loc, lo: Loc) -> bool {
+        if self.sm.is_macro_loc(hi) || hi.to_raw() > lo.to_raw() {
+            return false;
+        }
+        let Some(text) = self.sm.span_text(Span::new(hi, lo)) else { return false };
+        let b = text.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            match (b[i], b.get(i + 1)) {
+                (b' ' | b'\t' | b'\n' | b'\r' | b'\x0b' | b'\x0c', _) => i += 1,
+                (b'\\', Some(b'\n' | b'\r')) => i += 2,
+                (b'/', Some(b'/')) => {
+                    while i < b.len() && b[i] != b'\n' {
+                        i += if b[i] == b'\\' { 2 } else { 1 };
+                    }
+                }
+                (b'/', Some(b'*')) => match text[i + 2..].find("*/") {
+                    Some(e) => i += e + 4,
+                    None => return false,
+                },
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Completes the rows of `decls`, one declaration that began at
+    /// `begin` and ends at the last token consumed: `full`, `end`, and
+    /// `own` where no narrower part was recorded.
     pub(crate) fn ext_finish(&mut self, decls: &[DeclId], begin: Loc) {
         if !self.ext_on() || decls.is_empty() {
             return;

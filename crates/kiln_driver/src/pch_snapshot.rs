@@ -216,8 +216,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `#embed` rows share the per-directive reads table with conditionals.
 /// version 212 (WP-3831) two parse diagnostic IDs
 /// (`parse_attributes_on_namespace_alias`, `parse_nested_namespaces_with_attributes`).
-/// version 213 (WP-3850) `DeclExtents::inlines`, the `inline` written on each
-/// namespace opening.
+/// version 213 (WP-3850) `DeclExtents::ns_heads`, each namespace opening's
+/// header (`namespace`/`inline` keywords, attribute and not-spelled flags).
 pub(crate) const FORMAT_VERSION: u32 = 213;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

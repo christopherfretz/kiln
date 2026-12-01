@@ -413,7 +413,8 @@ impl Parser<'_, '_> {
     /// `[inline] namespace [A::B::]N { ... }` ([namespace.def]).
     fn parse_namespace(&mut self) {
         let begin = self.ext_begin();
-        // The `inline` written on this opening (spec/ast.md §19.4).
+        // The header's flags, scanned ahead to its `{` (spec/ast.md §19.4).
+        let head_flags = self.ext_namespace_scan();
         let inline_kw = self.eat_kw(Kw::Inline);
         let inline = inline_kw.is_some();
         let ns_loc = self.bump().span.lo;
@@ -494,6 +495,11 @@ impl Parser<'_, '_> {
             opened.push(self.s.act_on_start_namespace(Some((n, l)), inl.is_some(), ns_loc, open));
         }
         self.apply_namespace_attrs(&opened, &attrs, first_attr_loc, ns_amark);
+        if self.ext_on() {
+            let kws = std::iter::once(inline_kw).filter(|_| names.is_empty());
+            let kws = kws.chain(names.iter().map(|x| x.2));
+            self.ext_namespace_heads(&opened, kws, ns_loc, head_flags);
+        }
         self.bump();
         while !self.at(Punct::RBrace) && !self.at_eof() {
             self.parse_external_declaration();
@@ -507,13 +513,7 @@ impl Parser<'_, '_> {
         }
         self.expect_closing(Punct::RBrace, Punct::LBrace, open);
         if self.ext_on() {
-            // The `inline` each opening wrote (§19.4).
-            let kws: Vec<Option<Loc>> = if names.is_empty() {
-                vec![inline_kw]
-            } else {
-                names.iter().map(|x| x.2).collect()
-            };
-            self.ext_namespace_rows(&opened, &name_spans, &kws, open, begin);
+            self.ext_namespace_rows(&opened, &name_spans, open, begin);
         }
         for ns in opened.into_iter().rev() {
             self.s.act_on_finish_namespace(ns);

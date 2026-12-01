@@ -183,6 +183,49 @@ pub struct WrittenAttr {
     pub span: Span,
 }
 
+/// The header of one namespace opening as written (spec/ast.md §19.4;
+/// WP-3850; 12 bytes): the tokens from its `inline` or `namespace` to its
+/// `{`. Each opening of a nested definition (`namespace a::inline b::c
+/// {`) has one, sharing `namespace_kw` and `flags`; its component's name
+/// is its row's `name`. Locations are raw token locations (§19.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, kiln_snap::Snap)]
+pub struct NamespaceHead {
+    /// The definition's `namespace` keyword.
+    pub namespace_kw: Loc,
+    /// The `inline` written on this opening (before `namespace`, or
+    /// before its component after `::`); invalid when none.
+    pub inline_kw: Loc,
+    /// [`NamespaceHead::HAS_ATTRS`], [`NamespaceHead::NOT_SPELLED`].
+    pub flags: u8,
+}
+
+impl NamespaceHead {
+    /// The header holds an attribute-specifier (`[[...]]`,
+    /// `__attribute__((...))`, `__declspec(...)`, `alignas(...)`), whether
+    /// sema keeps, ignores or drops it.
+    pub const HAS_ATTRS: u8 = 1;
+    /// A header token is not spelled in the file where it stands: it
+    /// comes from a macro expansion, or the file text between two header
+    /// tokens holds more than whitespace and comments (a `_Pragma`, a
+    /// macro that expands to nothing, a directive).
+    pub const NOT_SPELLED: u8 = 2;
+
+    /// The `inline` written on this opening, if any.
+    pub fn inline(&self) -> Option<Loc> {
+        self.inline_kw.is_valid().then_some(self.inline_kw)
+    }
+
+    /// [`NamespaceHead::HAS_ATTRS`].
+    pub const fn has_attrs(&self) -> bool {
+        self.flags & Self::HAS_ATTRS != 0
+    }
+
+    /// [`NamespaceHead::NOT_SPELLED`].
+    pub const fn not_spelled(&self) -> bool {
+        self.flags & Self::NOT_SPELLED != 0
+    }
+}
+
 /// A position in the table, for rollback ([`DeclExtents::truncate`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExtentMark(u32);
@@ -208,10 +251,11 @@ pub struct DeclExtents {
     /// The written attributes of rows ([`WrittenAttr`]; WP-2541): `(row,
     /// attribute)`, ascending by row, a row's in source order.
     attrs: Vec<(u32, WrittenAttr)>,
-    /// The `inline` keyword written on a namespace opening (spec/ast.md
-    /// §19.4; WP-3850): `(row, keyword)`, ascending by row, only for the
-    /// rows of openings that wrote it.
-    inlines: Vec<(u32, Loc)>,
+    /// The header of each namespace opening ([`NamespaceHead`],
+    /// spec/ast.md §19.4; WP-3850): `(opening, header)`, ascending by
+    /// declaration; the openings of one nested definition are adjacent
+    /// and share their `namespace` keyword.
+    ns_heads: Vec<(DeclId, NamespaceHead)>,
 }
 
 impl DeclExtents {
@@ -308,37 +352,50 @@ impl DeclExtents {
         self.attrs.insert(at, (r, a));
     }
 
+    /// The header of namespace opening `d` (spec/ast.md §19.4; WP-3850),
+    /// when it was parsed with recording on.
+    pub fn namespace_head(&self, d: DeclId) -> Option<NamespaceHead> {
+        let k = self.ns_heads.binary_search_by_key(&d, |&(x, _)| x).ok()?;
+        Some(self.ns_heads[k].1)
+    }
+
+    /// The openings of the definition that opens `d`, in source order:
+    /// `a`, `b`, `c` for any of them in `namespace a::b::c {`; `d` alone
+    /// for a definition of one name; none without a header.
+    pub fn namespace_openings(&self, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
+        let (lo, hi) = match self.ns_heads.binary_search_by_key(&d, |&(x, _)| x) {
+            Ok(k) => {
+                let kw = self.ns_heads[k].1.namespace_kw;
+                let same = |&(_, h): &(DeclId, NamespaceHead)| h.namespace_kw == kw;
+                let lo = self.ns_heads[..k].iter().rev().take_while(|x| same(x)).count();
+                let hi = self.ns_heads[k + 1..].iter().take_while(|x| same(x)).count();
+                (k - lo, k + 1 + hi)
+            }
+            Err(_) => (0, 0),
+        };
+        self.ns_heads[lo..hi].iter().map(|&(x, _)| x)
+    }
+
     /// The `inline` keyword written on namespace opening `d` (spec/ast.md
     /// §19.4; WP-3850): its token location as the lexer gave it (a macro
     /// location when it comes from a macro: the source manager's
     /// `spelling_loc` and `expansion_loc` map it). `None` when the opening
     /// wrote none, even if the namespace is inline through an earlier
-    /// opening ([namespace.def.general]/3), and when `d` has no row.
+    /// opening ([namespace.def.general]/3), and without a header.
     pub fn written_inline(&self, d: DeclId) -> Option<Loc> {
-        let r = u32::try_from(self.row_of(d)?).ok()?;
-        let k = self.inlines.binary_search_by_key(&r, |&(x, _)| x).ok()?;
-        Some(self.inlines[k].1)
+        self.namespace_head(d)?.inline()
     }
 
-    /// The `inline` written on the `n`th row of `d` ([`Self::rows_of`]
-    /// order); [`Self::written_inline`] is the last row's.
-    pub fn row_written_inline(&self, d: DeclId, n: usize) -> Option<Loc> {
-        let r = u32::try_from(self.row_indices(d).nth(n)?).ok()?;
-        let k = self.inlines.binary_search_by_key(&r, |&(x, _)| x).ok()?;
-        Some(self.inlines[k].1)
-    }
-
-    /// Records `kw` as the `inline` written on namespace opening `d`'s
-    /// last row; nothing when off, when `d` has no row or `kw` is invalid.
-    pub fn set_written_inline(&mut self, d: DeclId, kw: Loc) {
-        if !self.on || !kw.is_valid() {
+    /// Records `h` as the header of namespace opening `d` (replacing
+    /// one it has); nothing when off. The parser records a definition's
+    /// openings together, before its body.
+    pub fn set_namespace_head(&mut self, d: DeclId, h: NamespaceHead) {
+        if !self.on {
             return;
         }
-        let Some(r) = self.row_of(d) else { return };
-        let r = r as u32;
-        match self.inlines.binary_search_by_key(&r, |&(x, _)| x) {
-            Ok(k) => self.inlines[k].1 = kw,
-            Err(k) => self.inlines.insert(k, (r, kw)),
+        match self.ns_heads.binary_search_by_key(&d, |&(x, _)| x) {
+            Ok(k) => self.ns_heads[k].1 = h,
+            Err(k) => self.ns_heads.insert(k, (d, h)),
         }
     }
 
@@ -412,7 +469,7 @@ impl DeclExtents {
         self.more.shrink_to_fit();
         self.modules.shrink_to_fit();
         self.attrs.shrink_to_fit();
-        self.inlines.shrink_to_fit();
+        self.ns_heads.shrink_to_fit();
     }
 
     /// `d`'s row, created empty when it has none; `None` when off.
@@ -457,7 +514,6 @@ impl DeclExtents {
             if r + 1 == self.rows.len() {
                 self.rows.pop();
                 self.attrs.retain(|&(x, _)| (x as usize) < r);
-                self.inlines.retain(|&(x, _)| (x as usize) < r);
             }
         } else if r + 1 == self.rows.len() {
             self.truncate(ExtentMark(r as u32));
@@ -487,7 +543,6 @@ impl DeclExtents {
         // A later row's first row is before it.
         self.more.retain(|&(_, r)| r < n);
         self.attrs.retain(|&(r, _)| r < n);
-        self.inlines.retain(|&(r, _)| r < n);
         for r in &mut self.index {
             if *r > n {
                 *r = 0;
@@ -520,10 +575,10 @@ impl DeclExtents {
         if !attrs_ok {
             return Err("declaration extent attributes out of order");
         }
-        let inlines_ok = self.inlines.iter().all(|&(r, _)| (r as usize) < self.rows.len())
-            && self.inlines.windows(2).all(|w| w[0].0 < w[1].0);
-        if !inlines_ok {
-            return Err("declaration extent written inlines out of order");
+        let heads_ok = self.ns_heads.iter().all(|&(d, _)| d.index() as usize <= decls)
+            && self.ns_heads.windows(2).all(|w| w[0].0 < w[1].0);
+        if !heads_ok {
+            return Err("namespace headers out of order");
         }
         if self.modules.iter().any(|m| m.before as usize > decls + 1) {
             return Err("module declaration extent past the decl arena");
@@ -539,7 +594,7 @@ impl DeclExtents {
         let sz = size_of::<DeclExtent>() as u64;
         let msz = size_of::<ModuleDeclExtent>() as u64;
         let asz = size_of::<(u32, WrittenAttr)>() as u64;
-        let isz = size_of::<(u32, Loc)>() as u64;
+        let hsz = size_of::<(DeclId, NamespaceHead)>() as u64;
         Some(MemRow::new(
             "decl_extents",
             (self.rows.len() + self.modules.len()) as u64,
@@ -548,30 +603,39 @@ impl DeclExtents {
                 + self.more.len() as u64 * 8
                 + self.modules.len() as u64 * msz
                 + self.attrs.len() as u64 * asz
-                + self.inlines.len() as u64 * isz,
+                + self.ns_heads.len() as u64 * hsz,
             self.rows.capacity() as u64 * sz
                 + self.index.capacity() as u64 * 4
                 + self.more.capacity() as u64 * 8
                 + self.modules.capacity() as u64 * msz
                 + self.attrs.capacity() as u64 * asz
-                + self.inlines.capacity() as u64 * isz,
+                + self.ns_heads.capacity() as u64 * hsz,
         ))
     }
 
-    /// The dump's ` inline=` (and ` inline-exp=`) of table row `r`
-    /// (§19.4, WP-3850).
-    fn dump_inline(
+    /// The dump of namespace opening `d`'s header (§19.4, WP-3850):
+    /// ` ns=`, ` inline=` (and ` inline-exp=`), ` header-attrs`,
+    /// ` header-unspelled`.
+    fn dump_head(
         &self,
-        r: usize,
+        d: DeclId,
         sm: &SourceManager,
         pos: &dyn Fn(Loc) -> String,
         out: &mut String,
     ) {
-        let Ok(k) = self.inlines.binary_search_by_key(&(r as u32), |&(x, _)| x) else { return };
-        let kw = self.inlines[k].1;
-        let _ = write!(out, " inline={}", pos(kw));
-        if sm.is_macro_loc(kw) {
-            let _ = write!(out, " inline-exp={}", pos(sm.expansion_loc(kw)));
+        let Some(h) = self.namespace_head(d) else { return };
+        let _ = write!(out, " ns={}", pos(h.namespace_kw));
+        if let Some(kw) = h.inline() {
+            let _ = write!(out, " inline={}", pos(kw));
+            if sm.is_macro_loc(kw) {
+                let _ = write!(out, " inline-exp={}", pos(sm.expansion_loc(kw)));
+            }
+        }
+        if h.has_attrs() {
+            out.push_str(" header-attrs");
+        }
+        if h.not_spelled() {
+            out.push_str(" header-unspelled");
         }
     }
 
@@ -664,7 +728,7 @@ impl DeclExtents {
             if sm.is_macro_loc(e.full.lo) {
                 let _ = write!(out, " exp={}", pos(sm.expansion_loc(e.full.lo)));
             }
-            self.dump_inline(r, sm, &pos, &mut out);
+            self.dump_head(d, sm, &pos, &mut out);
             for &(_, a) in self.attrs_at(r) {
                 let _ = write!(out, " attr={}@{}", written_attr_name(a), range(a.span));
             }
@@ -885,40 +949,36 @@ mod tests {
         assert!(t.check_restored(1).is_err());
     }
 
-    /// The `inline` written on a namespace opening (spec/ast.md §19.4,
-    /// WP-3850): nothing when off or without a row, one per row, dropped
-    /// with its row by a rollback or a forgotten declaration, and counted
-    /// in the memory row.
+    /// The header of a namespace opening (spec/ast.md §19.4, WP-3850):
+    /// nothing when off, one per opening kept in declaration order, the
+    /// openings of one definition grouped by their `namespace` keyword,
+    /// and counted in the memory row.
     #[test]
-    fn written_inline_is_per_row() {
-        let kw = |x| Loc::from_raw(x);
+    fn namespace_heads_group_by_definition() {
+        let l = |x| Loc::from_raw(x);
+        let head = |kw, inl| NamespaceHead { namespace_kw: l(kw), inline_kw: inl, flags: 0 };
+        assert_eq!(size_of::<NamespaceHead>(), 12);
         let mut t = DeclExtents::default();
-        t.set(row_id(2), row(1, 2));
-        t.set_written_inline(row_id(2), kw(1));
-        assert_eq!(t.written_inline(row_id(2)), None, "off");
+        t.set_namespace_head(row_id(2), head(1, Loc::INVALID));
+        assert_eq!(t.namespace_head(row_id(2)), None, "off");
         t.set_on(true);
-        t.set_written_inline(row_id(2), kw(1));
-        assert_eq!(t.written_inline(row_id(2)), None, "no row");
-        t.set(row_id(2), row(1, 2));
-        t.set(row_id(3), row(3, 4));
         let before = t.mem_row().map(|r| r.live_bytes);
-        t.set_written_inline(row_id(3), kw(3));
-        t.set_written_inline(row_id(2), kw(1));
-        t.set_written_inline(row_id(2), Loc::INVALID);
-        assert_eq!(t.written_inline(row_id(2)), Some(kw(1)));
-        assert_eq!(t.written_inline(row_id(3)), Some(kw(3)));
-        assert_eq!(t.row_written_inline(row_id(3), 0), Some(kw(3)));
-        assert_eq!(t.row_written_inline(row_id(3), 1), None);
-        assert_eq!(t.mem_row().map(|r| r.live_bytes), before.map(|b| b + 16));
-        assert_eq!(t.check_restored(4), Ok(()));
-        let m = t.mark();
-        t.set(row_id(4), row(5, 6));
-        t.set_written_inline(row_id(4), kw(5));
-        t.truncate(m);
-        assert!(t.inlines.iter().all(|&(r, _)| (r as usize) < t.rows.len()));
-        t.forget(row_id(3));
-        assert_eq!(t.written_inline(row_id(3)), None);
-        assert_eq!(t.written_inline(row_id(2)), Some(kw(1)));
-        assert_eq!(t.inlines.len(), 1);
+        // `namespace a::inline b {` (2, 3) and a later `namespace n {`
+        // (5), recorded out of order (an importer may), kept in order.
+        t.set_namespace_head(row_id(5), head(9, Loc::INVALID));
+        t.set_namespace_head(row_id(2), head(1, Loc::INVALID));
+        t.set_namespace_head(row_id(3), head(1, l(4)));
+        assert_eq!(t.written_inline(row_id(3)), Some(l(4)));
+        assert_eq!(t.written_inline(row_id(2)), None);
+        let of = |d| t.namespace_openings(row_id(d)).map(DeclId::index).collect::<Vec<_>>();
+        assert_eq!(of(2), [2, 3]);
+        assert_eq!(of(3), [2, 3]);
+        assert_eq!(of(5), [5]);
+        assert!(of(4).is_empty());
+        assert_eq!(t.mem_row().map(|r| r.live_bytes), before.map(|b| b + 3 * 16));
+        assert_eq!(t.check_restored(5), Ok(()));
+        assert!(t.check_restored(4).is_err());
+        let h = NamespaceHead { flags: NamespaceHead::HAS_ATTRS, ..head(1, Loc::INVALID) };
+        assert!(h.has_attrs() && !h.not_spelled());
     }
 }
