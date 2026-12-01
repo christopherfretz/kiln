@@ -60,15 +60,28 @@ fn kiln(dir: &Path, args: &[&str]) -> Out {
     }
 }
 
-/// The `-std=` and `args:` flags of a corpus file's directives.
+/// The `-std=` and `args:` flags of a corpus file's directives. A `-I`
+/// directory is relative to the repository root, as for the harness.
 fn flags(src: &str) -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut std = "c++26".to_owned();
     let mut out = Vec::new();
     for l in src.lines() {
         if let Some(s) = l.strip_prefix("//@ std:") {
             s.trim().clone_into(&mut std);
         } else if let Some(a) = l.strip_prefix("//@ args:") {
-            out.extend(a.split_whitespace().map(str::to_owned));
+            let mut include = false;
+            for w in a.split_whitespace() {
+                let dir = if include { Some(w) } else { w.strip_prefix("-I") };
+                include = w == "-I";
+                out.push(match dir {
+                    Some(d) if !d.is_empty() && Path::new(d).is_relative() => {
+                        let abs = root.join(d).to_string_lossy().into_owned();
+                        if w == d { abs } else { format!("-I{abs}") }
+                    }
+                    _ => w.to_owned(),
+                });
+            }
         }
     }
     out.insert(0, format!("-std={std}"));
