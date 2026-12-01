@@ -2377,6 +2377,7 @@ impl Cg<'_> {
             D::Vector { len, elem, .. } => {
                 let bits = match ty.int_width(*elem) {
                     Some(w) => u64::from(w) * u64::from(*len),
+                    None if matches!(ty.data(*elem), D::X86Fp80) => 80 * u64::from(*len),
                     None => self.ir_layout(*elem).0 * 8 * u64::from(*len),
                 };
                 let bytes = bits.div_ceil(8).next_power_of_two();

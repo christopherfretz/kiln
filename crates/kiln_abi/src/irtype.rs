@@ -428,6 +428,11 @@ impl<'a> IrTypes<'a> {
             IrType::Vector(e, n) => {
                 let bits = match **e {
                     IrType::Int(b) => u64::from(b),
+                    // LLVM DataLayout: `getTypeSizeInBits(x86_fp80)` is 80
+                    // (not its 16-byte alloc size), so `<3 x x86_fp80>` is 32
+                    // bytes and a struct holding it needs 32 bytes of tail
+                    // padding to reach C++'s 64-byte size (WP-3913).
+                    IrType::X86Fp80 => 80,
                     ref e => self.size_align(e).0 * 8,
                 };
                 let bytes = (bits * n).div_ceil(8).next_power_of_two();
