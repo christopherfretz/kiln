@@ -460,7 +460,9 @@ snapshotted still gets its PCH, with no section. The reasons
 - a part of the state is not at rest at the end of the header
   (`<Type>.<field>: <why>` from the quiescence checks: `Sema`, the
   parser and the preprocessor; for example a header that ends in a
-  global module fragment's `module;` is `Parser.mods: not at rest`);
+  global module fragment's `module;` is `Parser.mods: not at rest`, and
+  any header under `-fkiln-bmi-image`, whose name gate is on,
+  `Preprocessor.name_gate: not at rest`);
 - the prefix's header lookups were not recorded;
 - an encoding error, or a section block that cannot be built (`the
   section block: <why>`).
