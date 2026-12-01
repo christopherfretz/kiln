@@ -35,6 +35,26 @@ release changes what that page promises. The gate results will be in
 
 - A string-literal attribute argument in parentheses is accepted again, as clang does (glibc 2.41's fortify headers, `-O2 -D_FORTIFY_SOURCE=2/3` with `<string.h>`, write `__diagnose_if__(c, (msg), "warning")`), and a tag-less `abi_tag` on an inline namespace tags with the namespace's name instead of being "takes at least 1 argument" (regressions of WP-1879).
 
+### Fixed (WP-3845)
+
+- Constant evaluation no longer crashes on a value-dependent expression.
+  An `enable_if` condition checked for a call in a template definition no
+  longer binds a value-dependent argument (`E(t)`) to its parameter, as
+  clang's `EvaluateWithSubstitution`. A lambda in a default template
+  argument whose body names an open template parameter (an `if constexpr
+  (requires { typename T::type; })`, GCC's lambda-uneval16) now fails the
+  evaluation without a note, as clang 19 and 22 do: every dependent
+  expression the Oven meets fails silently instead of reaching an
+  internal error.
+- A class-type `b ? throw x : A{1}` in a constant expression throws (or,
+  before C++26, is "not valid in a constant expression") instead of
+  crashing the compiler (GCC's constexpr-eh16).
+- `std::move(++p)`, `std::move(p += 1)`, `std::move(p = q)`,
+  `std::move((u, p))` and the other forms the register-local scan looks
+  through keep `p` a register and evaluate: they failed with "the address
+  of a register value was taken", which rejected libstdc++'s
+  `std::ranges::unique_copy` in constant evaluation (25 stdexec TUs).
+
 ### Fixed (WP-3803)
 
 - Array declarator bounds of class type (`int ca[CI{}];`) now undergo

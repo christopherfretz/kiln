@@ -4837,7 +4837,12 @@ instantiation unless stated.
       values fails, the arguments that are not constant expressions on
       their own are dropped and the condition is evaluated again, so
       `__builtin_constant_p(n)` of a non-constant argument is false
-      rather than not constant (clang `EvaluateWithSubstitution`).
+      rather than not constant (clang `EvaluateWithSubstitution`). A
+      type- or value-dependent argument (`E(t)` in a template
+      definition, a call resolved there) is never bound: its parameter
+      has no value, as in clang's `EvaluateWithSubstitution`, and the
+      Oven never sees the dependent expression (WP-3845;
+      `dcl.attr.enable_if/dependent-argument-unbound.cpp`).
     - A call without overload resolution (a member call, a call through
       a name of one function) is checked on its converted arguments in
       `convert_call_args`, the object argument of an explicit object
