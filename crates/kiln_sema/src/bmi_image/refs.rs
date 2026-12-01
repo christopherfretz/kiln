@@ -70,8 +70,6 @@ const TOKEN_LESS_BYTES: usize = 1 + 8 * 4 + 3;
 const FRIEND_HEAD_REF_BYTES: usize = 4 * 4;
 const SEARCH_BYTES: usize = 5 * 4;
 const SEARCH_ROW_BYTES: usize = 2 * 4;
-/// One per-specialization miss: the specialization's word and a location.
-const SPEC_MISS_BYTES: usize = 2 * 4;
 
 /// One entry: `lo, hi, entity, found, enclosing, qualifier, udir, adl`
 /// (declaration words, the qualifier an earlier entry's index,
@@ -853,11 +851,6 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
     encode_token_less(&mut b, &t.token_less);
     encode_friend_head_refs(&mut b, &t.friend_head_refs);
     encode_search(&mut b, t);
-    b.len(t.spec_misses.len());
-    for &[spec, at] in &t.spec_misses {
-        b.u32(spec);
-        b.u32(at);
-    }
     // A recorded table is never empty (its six counts): the length
     // tells it from the table off.
     w.len(b.0.len());
@@ -877,7 +870,8 @@ fn encode_friend_head_refs(b: &mut Wr, rows: &[[u32; 4]]) {
 }
 
 /// The section's operator search records and rows (spec/ast.md
-/// §18.13.10; WP-3849).
+/// §18.13.10; WP-3849), then the per-specialization misses (two words
+/// each like a row; §18.9.4, WP-3919).
 fn encode_search(b: &mut Wr, t: &RefsRec) {
     b.len(t.search_pool.len());
     for w in &t.search_pool {
@@ -885,7 +879,7 @@ fn encode_search(b: &mut Wr, t: &RefsRec) {
             b.u32(x);
         }
     }
-    for rows in [&t.search_rows, &t.spec_search_rows] {
+    for rows in [&t.search_rows, &t.spec_search_rows, &t.spec_misses] {
         b.len(rows.len());
         for &[row, rec] in rows {
             b.u32(row);
@@ -1050,14 +1044,11 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     for _ in 0..r.count(SEARCH_BYTES)? {
         t.search_pool.push([r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?]);
     }
-    for _ in 0..r.count(SEARCH_ROW_BYTES)? {
-        t.search_rows.push([r.u32()?, r.u32()?]);
-    }
-    for _ in 0..r.count(SEARCH_ROW_BYTES)? {
-        t.spec_search_rows.push([r.u32()?, r.u32()?]);
-    }
-    for _ in 0..r.count(SPEC_MISS_BYTES)? {
-        t.spec_misses.push([r.u32()?, r.u32()?]);
+    // The search rows, then the misses (two words each).
+    for rows in [&mut t.search_rows, &mut t.spec_search_rows, &mut t.spec_misses] {
+        for _ in 0..r.count(SEARCH_ROW_BYTES)? {
+            rows.push([r.u32()?, r.u32()?]);
+        }
     }
     if !r.0.is_empty() {
         return bad("trailing bytes in the written references");
@@ -1511,12 +1502,7 @@ impl Sema<'_, '_> {
             }
         }
         let spec_ids = self.image_specs(t, &pushed, (&dec, &set));
-        for &[spec, at] in &t.spec_misses {
-            if let Some(spec) = dec(spec) {
-                let m = kiln_ast::written_refs::SpecMiss { spec, at: loc(at) };
-                self.ast.written_refs.note_spec_miss(m);
-            }
-        }
+        self.image_spec_misses(t, &dec, &loc);
         for n in &t.nodes {
             let (entry, node) = match *n {
                 NodeRec::Expr { entry, expr } => (entry, PatternNode::Expr(cx.built.expr(expr))),
@@ -1592,6 +1578,22 @@ impl Sema<'_, '_> {
                 how: RefLookup::from_u8(r.how).unwrap_or_default(),
                 flags: r.flags,
             });
+        }
+    }
+
+    /// The section's per-specialization misses (spec/ast.md §18.9.4
+    /// "Misses", WP-3919), noted again.
+    fn image_spec_misses(
+        &mut self,
+        t: &RefsRec,
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+        loc: &dyn Fn(u32) -> Loc,
+    ) {
+        for &[spec, at] in &t.spec_misses {
+            if let Some(spec) = dec(spec) {
+                let m = kiln_ast::written_refs::SpecMiss { spec, at: loc(at) };
+                self.ast.written_refs.note_spec_miss(m);
+            }
         }
     }
 
@@ -2289,15 +2291,12 @@ mod tests {
         let mut img = with_table();
         table(&mut img).spec_misses = vec![[7, 1], [LEX_TU, NONE]];
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
-        let corrupt: [(&str, fn(&mut RefsRec)); 2] = [
-            ("a miss without a specialization", |t| t.spec_misses[0][0] = NONE),
-            ("a miss of no record", |t| t.spec_misses[0][0] = 9999),
-        ];
-        for (what, mutate) in corrupt {
+        // A miss without a specialization, then one of no record.
+        for spec in [NONE, 9999] {
             let mut bad = img.clone();
-            mutate(table(&mut bad));
-            assert!(decode(&encode(&bad)).is_err(), "{what}");
-            assert!(decode_with(&encode(&bad), false).is_ok(), "{what}");
+            table(&mut bad).spec_misses[0][0] = spec;
+            assert!(decode(&encode(&bad)).is_err(), "{spec}");
+            assert!(decode_with(&encode(&bad), false).is_ok(), "{spec}");
         }
     }
 

@@ -371,7 +371,11 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     pub(crate) fn has_spec_type_node(&self, q: QualType, loc: Loc) -> bool {
         self.sema.ast.written_refs.has_pattern_nodes() && {
             let at = self.pattern_loc(q, loc);
-            self.sema.ast.written_refs.pattern_entry(PatternNode::Type(q.without_quals(), at)).is_some()
+            self.sema
+                .ast
+                .written_refs
+                .pattern_entry(PatternNode::Type(q.without_quals(), at))
+                .is_some()
         }
     }
 

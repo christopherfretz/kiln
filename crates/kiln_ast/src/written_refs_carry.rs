@@ -33,8 +33,8 @@ use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
     OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, RefExtra, RefLead,
-    RefRole, RootSlot, RootTag, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey,
+    RefRole, RootSlot, RootTag, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstKey, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey,
     TokenLessSelection, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
