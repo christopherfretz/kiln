@@ -2618,10 +2618,24 @@ and returns the scope it names:
   its initializer: `TT(i)`, `TT{i}`, `new TT(i)` and `TT x(i)` take the
   dependent DTS (`dependent_ttp_placeholder`, WP-3880), never the
   undeduced one, so each expression is type-dependent and the variable's
-  type dependent in the pattern. Tests
+  type dependent in the pattern (including uninitialized `TT x;`, WP-3912).
+  A variable template whose declared type is a class-template placeholder
+  instantiates its initializer eagerly in `get_var_spec` when named, as
+  `auto` variable templates do (`is_ctad_placeholder`, WP-3912). In a
+  range-based `for` over a dependent range, a CTAD placeholder loop
+  variable takes the dependent DTS (`dependent_ctad_placeholder`, WP-3916),
+  while a non-dependent range deduces eagerly at definition. Parenthesised
+  new-type-ids (`new (C)(t)`, `new (C){t}`, `new (TT)(1.5)`, `new (buf) (C)(t)`)
+  recognize CTAD template names in `paren_is_type_id` (`scan_new_ctad_name`,
+  WP-3917) and take the same CTAD and dependence path as unparenthesised
+  `new C(...)`, while placement arguments that are CTAD expressions
+  (`new (C(1)) int`, `new (C{1}) int`) remain placement arguments. Tests
   `temp.dep.expr/p3-new-class-template-placeholder-*`,
   `temp.dep.expr/p3-template-template-param-placeholder-run.cpp`,
   `temp.dep.expr/p3-class-template-placeholder-type-dependent-ast.cpp`,
+  `dcl.type.class.deduct/var-template-placeholder-*`,
+  `stmt.ranged/ctad-dependent-range-*`,
+  `expr.new/ctad-paren-type-id-*`,
   `kiln_parse/tests/dependent_ctad_canonical.rs`.
 
 - **Inherited-constructor guides (P2582, WP-359).** See

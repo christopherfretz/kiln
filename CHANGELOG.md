@@ -145,6 +145,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     verdict without relying on omitted import-side source records.
   - PCH `FORMAT_VERSION` 219, BMI capsule `FORMAT_VERSION` 2, module
     `IMAGE_VERSION` 121.
+### Fixed (WP-3912, WP-3916, WP-3917)
+
+- A variable template whose declared type is a class-template placeholder
+  (including a template template parameter: `TT vt(1.5)`, `TT vu = TT(1.5)`,
+  `H2 vd(T{})`, list-init, `const`/`constexpr`, default-initialized TTP, and
+  partial specializations) now instantiates its initializer and deduces its
+  specialization type when named, instead of leaving an undeduced placeholder
+  type (WP-3912). Found by a tooling client.
+- A range-based `for` with a class-template placeholder loop variable over a
+  dependent range (`for (H2 h : a)` with a type-dependent range or
+  dependent-sized array) now marks the loop variable's type as the dependent
+  placeholder (`deduced: Some(DEPENDENT)`), so calls taking it resolve at
+  instantiation rather than silently binding early at definition, while
+  non-dependent ranges still deduce eagerly (WP-3916). Found by a tooling
+  client.
+- Parenthesised CTAD new-type-ids (`new (H2)(t)`, `new (H2){t}`,
+  `new (TT)(1.5)`, `new (H2 const)(t)`, `new (buf) (H2)(t)`, and non-template
+  `new (H2)(1)`) are now recognized as type-ids rather than placement
+  arguments and follow the same CTAD and dependence rules as unparenthesised
+  `new H2(...)`, while placement arguments that are CTAD expressions
+  (`new (H2(1)) int`, `new (H2{1}) int`) remain placement arguments
+  (WP-3917). Found by a tooling client.
 
 ### Fixed (WP-3883, WP-3884)
 
