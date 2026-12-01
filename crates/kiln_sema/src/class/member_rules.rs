@@ -27,11 +27,11 @@ impl Sema<'_, '_> {
     pub(crate) fn static_member_reinit(&mut self, v: DeclId, init: &Initializer) -> bool {
         let n = *self.ast.decls.get(v);
         let Some(ctx) = n.ctx() else { return false };
-        if self.kind_of(ctx) != DeclKind::CXXRecord || self.is_in_class_static(v) {
+        if self.kind_of(ctx) != DeclKind::CXXRecord || self.ast.is_in_class_static(v) {
             return false;
         }
         let first = self.ast.first(v);
-        if first == v || !self.is_in_class_static(first) {
+        if first == v || !self.ast.is_in_class_static(first) {
             return false;
         }
         let Some(old) = self.ast.decls.var(first).and_then(|x| x.init) else { return false };

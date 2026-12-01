@@ -9003,3 +9003,104 @@ initializers used by `e`, and lambda capture initializers all count.
 - **Tests**: `crates/kiln_parse/tests/side_effects.rs`
   (`contract_table_core_expressions`, `template_pattern_and_instantiations`,
   `erroneous_expression_is_true`).
+
+## 29. Semantic queries on the finished unit (WP-3851)
+
+Three rules that used to be reachable only through a live `Sema` or the
+code generator are answered on the finished `Ast`. Each is the one
+implementation: sema, the constant evaluator and code generation call it,
+so a tooling client gets the compiler's own answer. Re-exported from
+`kiln_parse` (`associated_entities`, `AssocSet`, `visibility`,
+`Visibility`, `VisibilityOptions`).
+
+### 29.1 Is a variable declaration a definition ([basic.def]/2)
+
+`Ast::is_var_definition(v) -> bool` (`crates/kiln_ast/src/var_def.rs`;
+clang `VarDecl::isThisDeclarationADefinition`, a tentative definition
+counting as one). Not a definition: a static data member declared in its
+class unless `inline` (`constexpr` implies it; /2.4); an out-of-class
+redeclaration without an initializer of a static data member defined in
+its class with `constexpr` (/2.5, [depr.static.constexpr];
+`Ast::redundant_constexpr_member_redecl`); an explicit specialization of a
+static data member without an initializer ([temp.expl.spec]/14); `extern`,
+or the declaration directly in a braceless `extern "C"` ([dcl.link]/8),
+without an initializer, unless that declaration itself carries GNU
+`selectany`. Everything else is, a C file-scope tentative definition (C
+[6.9.2]/2) and a block-scope variable included; a declaration that is
+not a variable is not. Helpers: `Ast::is_in_class_static`,
+`Ast::is_static_local`, `Ast::is_function_local`.
+
+The finished-unit answer is complete: every input is a declaration's own
+specifiers, initializer, attributes and contexts.
+
+### 29.2 Associated entities of a type ([basic.lookup.argdep]/3)
+
+`kiln_ast::assoc::associated_entities(ast, t) -> AssocSet`: the associated
+namespaces (primary contexts; inline namespaces and their enclosing
+namespace per /3), classes and enumerations (first declarations) in
+discovery order: a class, the class it is a member of, its direct and
+indirect bases, a specialization's own template arguments (not a base's
+or the enclosing class's); an enumeration and its class (/3.3); through
+pointers, references, arrays, `_Atomic`, function types and member
+pointers; a template template argument's namespace and class;
+`std::meta::info` associates `std::meta` and `std::meta::operators`
+(/3.1, P2996R13). The type recursion stops past depth
+`MAX_ASSOC_DEPTH` (64). `add_type_associated(ast, t, out, depth, meta)`
+adds to an existing set with a caller-supplied `std::meta` resolver.
+
+Sema's argument-dependent lookup (`Sema::adl_associated_set`) calls the
+same function after instantiating each associated class template
+specialization that has no definition, then recomputes. What the
+finished unit cannot answer:
+
+- An associated class template specialization that was never
+  instantiated (named only through a pointer or reference) has no
+  definition, so its bases, and what they associate, are missing.
+- `std::meta` is found through the unit's lookup tables (which include
+  inline namespaces' members) but not through using-directives, which
+  sema's qualified lookup follows.
+
+### 29.3 Symbol visibility of a declaration
+
+`kiln_ast::visibility::visibility(ast, d, &VisibilityOptions) ->
+Visibility` (clang `NamedDecl::getVisibility`, `getLVForDecl`'s
+visibility part). `VisibilityOptions` holds the command-line inputs:
+`value` (`-fvisibility=`; hidden under `-fvisibility-ms-compat`), `ty`
+(type visibility: `value`, default under `-fvisibility-ms-compat`),
+`inlines_hidden` (`-fvisibility-inlines-hidden`) and `clang_compat` (from
+22 a function template specialization takes its template's visibility).
+A class, enumeration, alias or class template answers its type
+visibility (that of its vtable, VTT and RTTI), anything else its value
+visibility. A declaration of internal linkage (`Ast::linkage`) answers
+default. The rule (attributes on the declaration, its pattern, its class
+and enclosing namespaces, `#pragma GCC visibility`, template arguments,
+static locals and local classes of inline functions) is spec/codegen.md
+§8. `VisibilityQuery` keeps a memo for many questions; code generation
+holds one per module (`Cg::vis`) and adds what is its own: a declaration
+that is not a definition keeps only an explicit visibility
+(`Cg::decl_visibility`), a symbol of local linkage is made default, and
+`dso_local`.
+
+What the finished-unit version cannot answer: the visibility of a
+declaration's symbol when it is not a definition (above); the internal
+linkage clang gives an entity named only through types of internal
+linkage, which `Ast::linkage` does not model, so such a specialization
+answers its computed visibility, not default; and, within a cycle (a
+closure type naming its own owner variable), the answer may depend on
+which declaration was asked first, as in code generation.
+
+### 29.4 Tests
+
+`crates/kiln_parse/tests/unit_queries.rs`: `var_definition_basic_def`,
+`var_definition_c_tentative`, `associated_entities_basic_lookup_argdep`,
+`associated_entities_uninstantiated_specialization`,
+`associated_entities_meta_info`, `visibility_default_hidden_class_member`
+(default, `-fvisibility=hidden`, class against member attribute,
+anonymous namespace, `-fvisibility-ms-compat`),
+`visibility_template_arguments`, `visibility_inlines_hidden`. That the
+existing callers keep their behaviour is the corpus (the
+`basic.lookup.argdep`, `class.static.data`, `depr.static.constexpr`,
+`temp.expl.spec` and `tests/codegen/visibility_*` tests). The constant
+evaluator's "declared here" note used a narrower copy of §29.1 that took
+an in-class static data member with an initializer for a definition:
+`tests/conformance/expr.const/declared-here-static-member-definition.cpp`.

@@ -2153,7 +2153,7 @@ impl Sema<'_, '_> {
         let Some(pattern) = self.ast.instantiated_from(v) else { return };
         let Some(pdef) = self.ast.redecls_of(pattern).find(|&x| {
             self.kind_of(x) == DeclKind::Var
-                && !self.is_in_class_static(x)
+                && !self.ast.is_in_class_static(x)
                 && !self.ast.decls.get(x).has(DeclFlags::INVALID)
         }) else {
             return;

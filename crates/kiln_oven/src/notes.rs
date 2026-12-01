@@ -2146,7 +2146,7 @@ fn indexes_vla(ast: &Ast, e: ExprId) -> bool {
 /// `findCompleteObject`: the `DeclRefExpr`'s declaration, replaced by
 /// `getDefinition()`); `d` itself when `e` is not such a name.
 fn used_redecl(ast: &Ast, e: Option<ExprId>, d: DeclId) -> DeclId {
-    if let Some(def) = ast.redecls_of(d).find(|&v| is_var_definition(ast, v)) {
+    if let Some(def) = ast.redecls_of(d).find(|&v| ast.is_var_definition(v)) {
         return def;
     }
     let Some(mut e) = e else { return d };
@@ -2163,31 +2163,6 @@ fn used_redecl(ast: &Ast, e: Option<ExprId>, d: DeclId) -> DeclId {
         }
     }
     d
-}
-
-/// Whether variable declaration `v` is a definition ([basic.def]/2): one
-/// with an initializer, or neither `extern` nor a static data member
-/// declared in its class without `inline` nor an explicit specialization
-/// of a static data member ([temp.expl.spec]/14).
-fn is_var_definition(ast: &Ast, v: DeclId) -> bool {
-    use kiln_ast::decl::VarStorage;
-    let Some(x) = ast.decls.var(v) else { return false };
-    if x.init.is_some() {
-        return true;
-    }
-    let ctx = ast.decls.get(v).ctx();
-    let in_class = ctx.is_some_and(|c| {
-        ast.decls.get(c).kind() == DeclKind::CXXRecord
-            && ast.decls.lexical_ctx(v).is_some_and(|l| ast.first(l) == ast.first(c))
-    });
-    if in_class {
-        return x.spec.is_inline();
-    }
-    // [temp.expl.spec]/14: `template<> int C<char>::n;` declares.
-    if ast.is_member_spec_declaration(v) {
-        return false;
-    }
-    x.spec.storage() != VarStorage::Extern && !ast.decls.is_single_line_linkage(v)
 }
 
 /// The callee's spelling for "'f' evaluates to a null function pointer".

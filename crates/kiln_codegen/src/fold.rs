@@ -1161,21 +1161,10 @@ fn names_reflection_holder(ast: &Ast, mut e: ExprId) -> bool {
 /// (a function-local `static` or `thread_local`; [basic.stc.thread]/1:
 /// block-scope `thread_local` implies `static`).
 pub(crate) fn is_static_local(ast: &Ast, d: DeclId) -> bool {
-    is_local(ast, d)
-        && ast.decls.var(d).is_some_and(|v| {
-            v.spec.storage() == VarStorage::Static || v.spec.tls() != kiln_ast::decl::TlsKind::None
-        })
+    ast.is_static_local(d)
 }
 
 /// Whether `d` is a variable declared in a function body.
 pub(crate) fn is_local(ast: &Ast, d: DeclId) -> bool {
-    let mut c = ast.decls.get(d).ctx();
-    while let Some(x) = c {
-        match ast.decls.get(x).kind() {
-            k if k.is_function() => return true,
-            DeclKind::TranslationUnit | DeclKind::Namespace => return false,
-            _ => c = ast.decls.get(x).ctx(),
-        }
-    }
-    false
+    ast.is_function_local(d)
 }
