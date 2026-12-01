@@ -1111,17 +1111,44 @@ impl Sema<'_, '_> {
         args
     }
 
+    /// If `tmpl` is a namespace-scope template whose definition comes from
+    /// an instantiated friend template in a class template specialization
+    /// ([temp.friend]/1, [temp.inst]/4; WP-3897), returns
+    /// `(friend_redecl, pattern_template)`. A bodyless friend redeclaring a
+    /// namespace-scope template returns `None`, leaving instantiation to
+    /// the namespace-scope definition.
+    fn friend_def_inst_redecl(&self, tmpl: DeclId) -> Option<(DeclId, DeclId)> {
+        self.ast.redecls_of(tmpl).find_map(|y| {
+            let t = self.ast.templates.instantiated_from_map(y)?;
+            if !kiln_ast::templates::is_template_kind(self.kind_of(t)) {
+                return None;
+            }
+            let pat = self.pattern_of(t)?;
+            let has_body = self.ast.decls.function(pat).is_some_and(|f| f.body.is_some())
+                || self.delayed_bodies.contains(&pat);
+            has_body.then_some((y, t))
+        })
+    }
+
     /// The template whose pattern instantiates the specializations of
     /// `tmpl`: the member template of a class template `tmpl` was
     /// instantiated from ([temp.mem]; its pattern is never substituted
-    /// on its own, as clang's `getTemplateInstantiationPattern`), else
-    /// `tmpl`.
+    /// on its own, as clang's `getTemplateInstantiationPattern`), or for a
+    /// friend function template defined in a class template specialization
+    /// the pattern template of that defining friend redeclaration
+    /// ([temp.friend]/1), else `tmpl`.
     pub(crate) fn inst_template(&self, tmpl: DeclId) -> DeclId {
-        self.ast
-            .templates
-            .instantiated_from_map(tmpl)
-            .filter(|&t| kiln_ast::templates::is_template_kind(self.kind_of(t)))
-            .unwrap_or(tmpl)
+        let is_member =
+            self.ast.decls.get(tmpl).ctx().is_some_and(|c| self.kind_of(c) == DeclKind::CXXRecord);
+        if is_member {
+            return self
+                .ast
+                .templates
+                .instantiated_from_map(tmpl)
+                .filter(|&t| kiln_ast::templates::is_template_kind(self.kind_of(t)))
+                .unwrap_or(tmpl);
+        }
+        self.friend_def_inst_redecl(tmpl).map_or(tmpl, |(_, t)| t)
     }
 
     /// The argument levels enclosing `tmpl`'s own parameters: those of
@@ -1145,23 +1172,29 @@ impl Sema<'_, '_> {
     /// friend template defined in a class template, the class that
     /// declared it (its lexical context; [temp.friend]/1).
     pub(crate) fn inst_lexical_class(&self, tmpl: DeclId) -> DeclId {
-        // A friend template declared first elsewhere and defined in a
-        // later class template specialization: the defining
-        // redeclaration carries the same pattern link.
-        let link = self.ast.templates.instantiated_from_map(tmpl);
-        let tmpl = match link {
-            Some(_) if self.ast.first(tmpl) == tmpl => self
-                .ast
-                .redecls_of(tmpl)
-                .find(|&y| y != tmpl && self.ast.templates.instantiated_from_map(y) == link)
-                .unwrap_or(tmpl),
-            _ => tmpl,
-        };
         let ctx = self.ast.decls.get(tmpl).ctx().unwrap_or(self.ast.tu);
-        if self.kind_of(ctx) != DeclKind::CXXRecord
-            && let Some(l) = self.ast.decls.lexical_ctx(tmpl)
+        if self.kind_of(ctx) == DeclKind::CXXRecord {
+            return ctx;
+        }
+        // A friend template declared first elsewhere and defined in a
+        // later class template specialization: prefer the defining friend
+        // redeclaration's lexical class.
+        if let Some((y, _)) = self.friend_def_inst_redecl(tmpl)
+            && let Some(l) = self.ast.decls.lexical_ctx(y)
             && self.kind_of(l) == DeclKind::CXXRecord
         {
+            return l;
+        }
+        if let Some(l) = self.ast.decls.lexical_ctx(tmpl)
+            && self.kind_of(l) == DeclKind::CXXRecord
+        {
+            return l;
+        }
+        if let Some(l) = self.ast.redecls_of(tmpl).find_map(|y| {
+            self.ast.templates.instantiated_from_map(y)?;
+            let l = self.ast.decls.lexical_ctx(y)?;
+            (self.kind_of(l) == DeclKind::CXXRecord).then_some(l)
+        }) {
             return l;
         }
         ctx

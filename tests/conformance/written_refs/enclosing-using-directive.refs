@@ -1,0 +1,13 @@
+15:16-15:21  ns-alias  'inner' -> legacy::inner@12:11 in=legacy::al@15:11
+17:19-17:21  using-directive  'al' -> legacy::al@15:11 in=using-directive@17:3 exp=19:1
+28:17-28:22  nns  'outer' -> outer@22:11 in=using-directive@28:1
+28:24-28:28  using-directive  'deep' -> outer::deep@23:11 q=28:17 in=using-directive@28:1
+29:19-29:25  using-directive  'legacy' -> legacy@11:11 q=::29:17 in=using-directive@29:1
+32:19-32:24  using-directive  'outer' -> outer@22:11 in=using-directive@32:3
+33:10-33:15  expr  'value' -> outer::deep::value@24:5 in=read@31:5 udir=outer::deep@28:1
+33:18-33:22  nns  'deep' -> outer::deep@23:11 in=read@31:5 udir=outer@32:3
+33:24-33:29  expr  'value' -> outer::deep::value@24:5 q=33:18 in=read@31:5
+36:34-36:39  nns  'outer' -> outer@22:11 in=using-directive@36:18 exp=38:3
+36:41-36:45  using-directive  'deep' -> outer::deep@23:11 q=36:34 in=using-directive@36:18 exp=38:3
+39:3-39:4  type  'I' -> legacy::inner::I@13:8 in=i@39:5 udir=legacy::inner@17:3
+40:9-40:10  expr  'i' -> i@39:5 in=block@37:6
