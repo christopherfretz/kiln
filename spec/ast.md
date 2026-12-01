@@ -9100,4 +9100,7 @@ anonymous namespace, `-fvisibility-ms-compat`),
 `visibility_template_arguments`, `visibility_inlines_hidden`. That the
 existing callers keep their behaviour is the corpus (the
 `basic.lookup.argdep`, `class.static.data`, `depr.static.constexpr`,
-`temp.expl.spec` and `tests/codegen/visibility_*` tests).
+`temp.expl.spec` and `tests/codegen/visibility_*` tests). The constant
+evaluator's "declared here" note used a narrower copy of §29.1 that took
+an in-class static data member with an initializer for a definition:
+`tests/conformance/expr.const/declared-here-static-member-definition.cpp`.

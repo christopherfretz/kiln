@@ -20,6 +20,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `-fvisibility-inlines-hidden`, clang `getLVForDecl`). Re-exported from
   `kiln_parse`.
 
+### Fixed (WP-3851)
+
+- The "declared here" note on a constant-expression read of a static
+  data member that is not usable names its out-of-class definition, not
+  the in-class declaration with an initializer, which is no definition
+  ([basic.def]/2.4); the constant evaluator now uses the shared
+  definition query.
+
 ## [1.4.0] - 2026-11-30
 
 A feature release with the work made since 1.3.0. Most of it is an
