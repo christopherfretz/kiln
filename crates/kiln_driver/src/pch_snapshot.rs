@@ -228,7 +228,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// skipped-group inclusion resolution in `PpRecord`.
 /// version 217 (WP-3885) `AdlSet` bringer slices and written-reference lookup
 /// route sets (`route_sets`, `route_names`, `route_items`, `spec_ord_routes`).
-pub(crate) const FORMAT_VERSION: u32 = 217;
+/// version 218 (WP-3893, WP-3894) `StackEvent::push` (O(1) `push_of`),
+/// `PpRecord::line_directives` (`LineDirective`), `Stage3::has_non_cond_reads`
+/// (`ReadOwner::{Cond, Inc, Line}`), and `Stage3::stack_reads_pool` /
+/// `Stage3::stack_read_ranges` (shared-prefix `ReadOwner::Stack` reads plus
+/// `reads_incomplete`).
+pub(crate) const FORMAT_VERSION: u32 = 218;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

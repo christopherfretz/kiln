@@ -69,6 +69,32 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `Shape::Vector`), mangled per the Itanium ABI (`XtlDv...EE`, verified
   against clang on AArch64 and x86-64), and round-tripped through PCH
   and BMI.
+### Added (WP-3893, WP-3894)
+
+- The opt-in preprocessing record (`-fkiln-pp-record`) adds O(1) `push_of(i)`,
+  live `#line` / GNU line-marker rows, and macro reads for `push_macro` /
+  `pop_macro` events, requested by a tooling client (`spec/pp.md`
+  "Preprocessing record"):
+  - `PpRecord::push_of(i)` is now O(1) via a stored matching-`Push` index on
+    `StackEvent` (20 -> 24 bytes), with per-symbol `Push` index stacks rebuilt
+    on PCH snapshot restore so a consumer `Pop` links to a prefix `Push`.
+  - `PpRecord::line_directives() -> &[LineDirective]` (8 bytes per row,
+    `{ hash, end }`, kept in both `Full` and `Structure` scopes, never in
+    skipped conditional groups) records every live `#line` directive and GNU
+    line marker (`# <n> ["file" [flags...]]`) in source order, with
+    `ReadOwner::Line(u32)` carrying `Expanded(e)` reads for macro-expanded
+    operands.
+  - `ReadOwner::Stack(u32)` carries `Expanded(e)` and `Left` reads (unbound
+    identifiers and uninvoked function-like macros with `def()`) for
+    `push_macro`/`pop_macro` events (`Push`, `Pop`, and `PopUnmatched`),
+    covering both operand expansions (`#pragma push_macro(S)`, `_Pragma(S)`)
+    and every read since the enclosing outermost macro expansion started
+    (including argument pre-expansion such as `XCAT(PUSH_IF_, A)`). Plain
+    `#pragma push_macro("M")` has an empty read set. Uses a fail-closed
+    8,192-read bound that sets `StackEvent::reads_incomplete()` /
+    `PpRecord::stack_reads_incomplete()` (`reads <key> incomplete` in
+    `-fkiln-dump-pp-record`).
+  - PCH `FORMAT_VERSION` 218 (`038e5aa4c400dbf0`).
 
 ### Fixed (WP-3883, WP-3884)
 
