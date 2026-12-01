@@ -941,6 +941,15 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
     b.u32(t.keys_left_out[1]);
 }
 
+/// The `N` words of a fixed-size record, in order.
+fn u32_words<const N: usize>(r: &mut Rd) -> Res<[u32; N]> {
+    let mut words = [0; N];
+    for x in &mut words {
+        *x = r.u32()?;
+    }
+    Ok(words)
+}
+
 /// Reads the section; `want`: the importer records (otherwise the
 /// section is skipped undecoded).
 pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
@@ -964,17 +973,11 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
         t.sets.push((ns, cls, list));
     }
     for _ in 0..r.count(ENTRY_BYTES)? {
-        let mut words = [0; 8];
-        for x in &mut words {
-            *x = r.u32()?;
-        }
+        let words = u32_words(&mut r)?;
         t.entries.push(EntryRec { words, role: r.u8()?, flags: r.u8()?, how: r.u8()? });
     }
     for _ in 0..r.count(SPEC_BYTES)? {
-        let mut words = [0; 7];
-        for x in &mut words {
-            *x = r.u32()?;
-        }
+        let words = u32_words(&mut r)?;
         t.specs.push(SpecRec { words, flags: r.u8()?, how: r.u8()? });
     }
     for _ in 0..r.count(NODE_BYTES)? {
@@ -990,16 +993,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
         t.udirs.push([r.u32()?, r.u32()?, r.u32()?]);
     }
     for _ in 0..r.count(LEAD_BYTES)? {
-        t.leads.push([
-            r.u32()?,
-            r.u32()?,
-            r.u32()?,
-            r.u32()?,
-            r.u32()?,
-            r.u32()?,
-            r.u32()?,
-            r.u32()?,
-        ]);
+        t.leads.push(u32_words(&mut r)?);
     }
     for _ in 0..r.count(FOUND_SET_BYTES)? {
         let (how, flags) = (r.u8()?, r.u8()?);
@@ -1024,10 +1018,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     decode_keys(&mut r, &mut t)?;
     for _ in 0..r.count(TOKEN_LESS_BYTES)? {
         let cause_kind = r.u8()?;
-        let mut words = [0; 8];
-        for x in &mut words {
-            *x = r.u32()?;
-        }
+        let words = u32_words(&mut r)?;
         t.token_less.push(TokenLessRec {
             cause_kind,
             words,
