@@ -481,9 +481,21 @@ impl Ast {
             return Linkage::None;
         }
         if let Some((_, s)) = self.spec_info(d) {
-            let tmpl = self.formal_linkage_depth(s.template, depth + 1);
-            if tmpl != Linkage::None {
-                return weaker(base, tmpl);
+            let is_var = matches!(
+                self.decls.get(d).kind(),
+                DeclKind::Var | DeclKind::VarTemplateSpecialization
+            );
+            if is_var {
+                if s.kind != SpecKind::ExplicitSpecialization
+                    && var_spec_pattern_has_internal_attr(self, s.from)
+                {
+                    return Linkage::Internal;
+                }
+            } else {
+                let tmpl = self.formal_linkage_depth(s.template, depth + 1);
+                if tmpl != Linkage::None {
+                    return weaker(base, tmpl);
+                }
             }
         } else if let Some((_, p)) = self.partial_spec_info(d) {
             let tmpl = self.formal_linkage_depth(p.template, depth + 1);
@@ -736,8 +748,25 @@ impl<'a> LinkageWalk<'a> {
         }
         let mut l = base;
         if let Some((_, s)) = ast.spec_info(d) {
-            let tmpl = self.decl_linkage(s.template, depth + 1);
-            l = weaker(l, if tmpl == Linkage::None { Linkage::Internal } else { tmpl });
+            let is_var = matches!(
+                ast.decls.get(d).kind(),
+                DeclKind::Var | DeclKind::VarTemplateSpecialization
+            );
+            if is_var {
+                // Explicit specializations of a `static` / `internal_linkage`
+                // variable template keep their own declared linkage (clang
+                // `getLVForNamespaceScopeDecl`); instantiations copy `static`
+                // from their matched pattern (`s.from`), so only an
+                // `internal_linkage` attribute on `s.from` weakens `l` here.
+                if s.kind != SpecKind::ExplicitSpecialization
+                    && var_spec_pattern_has_internal_attr(ast, s.from)
+                {
+                    l = Linkage::Internal;
+                }
+            } else {
+                let tmpl = self.decl_linkage(s.template, depth + 1);
+                l = weaker(l, if tmpl == Linkage::None { Linkage::Internal } else { tmpl });
+            }
             if l != Linkage::Internal {
                 l = weaker(l, self.args_linkage(s.args));
             }
@@ -991,7 +1020,7 @@ impl<'a> LinkageWalk<'a> {
         if ast.in_anonymous_namespace(v) && !ast.extern_c_escapes_unnamed_namespace(v) {
             return Linkage::Internal;
         }
-        if ast.has_internal_linkage_attr(v) || ast.internal_by_declaration(v) {
+        if ast.has_internal_linkage_attr(v) {
             return Linkage::Internal;
         }
         let mut l = match ast.semantic_parent(v) {
@@ -1011,6 +1040,9 @@ impl<'a> LinkageWalk<'a> {
                     DeclKind::TranslationUnit | DeclKind::Namespace
                 ) =>
             {
+                if ast.internal_by_declaration(v) {
+                    return Linkage::Internal;
+                }
                 if ast.modules.active && ast.module_attachment(v).is_some() && !ast.is_exported(v) {
                     Linkage::Module
                 } else {
@@ -1020,8 +1052,14 @@ impl<'a> LinkageWalk<'a> {
             _ => Linkage::Internal,
         };
         if let Some((_, s)) = ast.spec_info(v) {
-            l = weaker(l, self.entity_ref_linkage(s.template));
-            l = weaker(l, self.args_linkage(s.args));
+            if s.kind != SpecKind::ExplicitSpecialization
+                && var_spec_pattern_has_internal_attr(ast, s.from)
+            {
+                l = Linkage::Internal;
+            }
+            if l != Linkage::Internal {
+                l = weaker(l, self.args_linkage(s.args));
+            }
         }
         l
     }
@@ -1195,7 +1233,16 @@ impl<'a> LinkageWalk<'a> {
             Reflectee::NamespaceAlias(d) => self.namespace_alias_linkage(d),
             Reflectee::Template(n) => self.template_name_linkage(n),
             Reflectee::Value(v) | Reflectee::Object(v) => self.value_linkage(v),
-            Reflectee::BaseSpec(d, _) => self.tag_arg_linkage(d),
+            Reflectee::BaseSpec(d, i) => {
+                let mut l = self.tag_arg_linkage(d);
+                if l != Linkage::Internal
+                    && let Some(def) = ast.definition(d)
+                    && let Some(base) = ast.decls.bases(def, &ast.lists).nth(i as usize)
+                {
+                    l = weaker(l, self.type_arg_linkage(base.ty));
+                }
+                l
+            }
             Reflectee::FnParam(f, _) => self.entity_ref_linkage(f),
             Reflectee::DataMemberSpec(s) => match ast.reflections.dms(s) {
                 Some(d) => {
@@ -1695,10 +1742,22 @@ impl<'a> TuLocalWalk<'a> {
                 }
                 _ => self.decl(d),
             },
-            Reflectee::Namespace(d)
-            | Reflectee::NamespaceAlias(d)
-            | Reflectee::BaseSpec(d, _)
-            | Reflectee::FnParam(d, _) => self.decl(d),
+            Reflectee::Namespace(d) | Reflectee::NamespaceAlias(d) | Reflectee::FnParam(d, _) => {
+                self.decl(d)
+            }
+            // [basic.link]/16.3.2: a reflected direct base-class relationship
+            // (D, B) is TU-local if either D or B is TU-local.
+            Reflectee::BaseSpec(d, i) => {
+                let derived = self.decl(d);
+                if derived == Some(true) {
+                    return Some(true);
+                }
+                let base = ast
+                    .definition(d)
+                    .and_then(|def| ast.decls.bases(def, &ast.lists).nth(i as usize))
+                    .and_then(|b| self.ty(b.ty, false));
+                opt_or(derived, base)
+            }
             Reflectee::Template(n) => self.template_name(n, false),
             Reflectee::Value(v) | Reflectee::Object(v) => self.value(v),
             // [basic.link]/16.3.3: DataMemberSpec is TU-local when its type
@@ -1762,6 +1821,17 @@ impl<'a> TuLocalWalk<'a> {
             }
         }
     }
+}
+
+/// Whether the instantiated pattern `from` of a variable template
+/// specialization carries `[[clang::internal_linkage]]`.
+fn var_spec_pattern_has_internal_attr(ast: &Ast, from: DeclId) -> bool {
+    let f = ast.first(from);
+    ast.has_internal_linkage_attr(f)
+        || ast
+            .template_info(f)
+            .and_then(|i| i.pattern)
+            .is_some_and(|p| ast.has_internal_linkage_attr(ast.first(p)))
 }
 
 /// True if local entities inside function `f` take `f`'s linkage (clang

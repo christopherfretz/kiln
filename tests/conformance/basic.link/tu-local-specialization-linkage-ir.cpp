@@ -13,11 +13,34 @@ namespace {
 struct X {};
 template <class T> struct TT {};
 auto anon_lam = []() {};
+struct NS {
+  static inline auto nl = [] { return 4; };
+};
 } // namespace
 static int static_obj = 7;
 struct Ext {};
 template <class T> struct ExtTT {};
 int ext_obj = 8;
+
+struct SM {
+  static inline auto ml = [] { return 1; };
+  static constexpr auto cl = [] { return 2; };
+};
+template <class T> struct MC {
+  template <class U> static int mt(U) { return 1; }
+};
+template <class T> struct MTS {
+  static inline auto tl = [] { return 3; };
+};
+template <class T> struct Outer {
+  template <class U> static inline int vt = 3;
+};
+
+template <class T> static int vt8 = 1;
+template <> int vt8<char> = 2;
+template <class T> static int vt8c = 1;
+template <> int vt8c<X> = 2;
+template <class T> static int vt8d = 1;
 
 namespace legacy {
 template <class T> int f(T) { return 0; }
@@ -91,5 +114,9 @@ int use() {
          vt_inst<X> + vt_inst<Ext> + vp<X *> + vp<Ext *> + g(static_cast<X *>(nullptr)) +
          g(TS<X>{}) + pack_f(1, X{}) + pack_f(1, Ext{}) + tt_f<TT>() + tt_f<ExtTT>() +
          g(anon_lam) + nttp_f<&static_obj>() + nttp_f<&ext_obj>() +
-         class_nttp_f<Holder{&static_obj}>() + class_nttp_f<Holder{&ext_obj}>();
+         class_nttp_f<Holder{&static_obj}>() + class_nttp_f<Holder{&ext_obj}>() +
+         MC<decltype(SM::ml)>::mt(1) + MC<decltype(SM::cl)>::mt(1) +
+         MC<decltype(MTS<int>::tl)>::mt(1) + MC<decltype(NS::nl)>::mt(1) +
+         Outer<decltype(SM::ml)>::vt<int> + Outer<decltype(NS::nl)>::vt<int> + g(SM::ml) +
+         g(NS::nl) + vt8<char> + vt8c<X> + vt8d<int>;
 }

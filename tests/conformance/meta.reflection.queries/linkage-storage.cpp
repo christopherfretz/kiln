@@ -45,6 +45,7 @@ auto lam = [] {};
 inline auto ilam = [] {};
 struct SL { static constexpr auto m = [] {}; };
 
+static_assert(has_external_linkage(^^::) && has_linkage(^^::));
 static_assert(has_external_linkage(^^N) && has_external_linkage(^^N::nv));
 static_assert(has_external_linkage(^^N::NS) && has_linkage(^^N::NS));
 static_assert(!has_linkage(^^NA));

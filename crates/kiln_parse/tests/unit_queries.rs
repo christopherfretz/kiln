@@ -12,7 +12,7 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::types::ArgView;
 use kiln_ast::visibility::{Visibility, VisibilityOptions, visibility};
 use kiln_ast::{Ast, DeclId, QualType};
-use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
 use kiln_lex::Std;
 use kiln_parse::{ParseOptions, parse_file};
 use kiln_sema::target::{Arch, Target};
@@ -42,6 +42,22 @@ fn parse_with(src: &str, name: &str, opts: &ParseOptions) -> Unit {
 fn parse(src: &str) -> Unit {
     let opts = ParseOptions { std: Std::Cxx26, ..ParseOptions::default() };
     parse_with(src, "t.cpp", &opts)
+}
+
+fn parse_allow_warnings(src: &str) -> Unit {
+    let opts = ParseOptions { std: Std::Cxx26, ..ParseOptions::default() };
+    let i = Arc::new(Interner::new());
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let target = Target::for_arch(Arch::X86_64);
+    let ast = parse_file(&sm, &i, file, &engine, target, &opts);
+    let errors: Vec<String> =
+        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+    drop(engine);
+    Unit { ast, i }
 }
 
 impl Unit {
@@ -926,13 +942,36 @@ fn is_tu_local_basic_link_15() {
 }
 
 /// WP-3899: reflection template arguments (`^^::`, namespace aliases, type
-/// aliases in unnamed namespaces, `DataMemberSpec`).
+/// aliases in unnamed namespaces, `DataMemberSpec`, base-specifier
+/// relationships).
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "single reflection TU exercising all reflection template-argument linkage forms"
+)]
 fn linkage_reflection_args() {
     use kiln_ast::linkage::Linkage;
     let opts = ParseOptions { std: Std::Cxx26, reflection: true, ..ParseOptions::default() };
     let u = parse_with(
         "namespace std {\n\
+           using __kiln_size_t = decltype(sizeof 0);\n\
+           template <class T> struct allocator {\n\
+             using value_type = T;\n\
+             constexpr allocator() noexcept = default;\n\
+             constexpr T* allocate(__kiln_size_t n) { return static_cast<T*>(::operator new(n * sizeof(T))); }\n\
+             constexpr void deallocate(T* p, __kiln_size_t) noexcept { ::operator delete(p); }\n\
+           };\n\
+           template <class T, class A = allocator<T>> class vector {\n\
+             T* __begin_ = nullptr;\n\
+             T* __end_ = nullptr;\n\
+             T* __cap_ = nullptr;\n\
+            public:\n\
+             using value_type = T;\n\
+             using size_type = __kiln_size_t;\n\
+             constexpr vector() noexcept = default;\n\
+             constexpr ~vector() { if (__begin_) A().deallocate(__begin_, __kiln_size_t(__cap_ - __begin_)); }\n\
+             constexpr const T& operator[](size_type i) const noexcept { return __begin_[i]; }\n\
+           };\n\
            template <class T>\n\
            struct optional {\n\
              T __val_{};\n\
@@ -943,6 +982,15 @@ fn linkage_reflection_args() {
            };\n\
            namespace meta {\n\
              using info = decltype(^^int);\n\
+             class access_context {\n\
+               consteval access_context(info s, info d) noexcept : __scope_(s), __designating_(d) {}\n\
+              public:\n\
+               static consteval access_context unchecked() noexcept { return {info(), info()}; }\n\
+              private:\n\
+               info __scope_;\n\
+               info __designating_;\n\
+             };\n\
+             consteval std::vector<info> bases_of(info r, access_context ctx);\n\
              struct data_member_options {\n\
                struct name_type {\n\
                  bool __u8_ = false;\n\
@@ -963,19 +1011,28 @@ fn linkage_reflection_args() {
          namespace N {}\n\
          namespace al = N;\n\
          using EA = int;\n\
+         struct ExtBase {};\n\
          namespace {\n\
            struct X {};\n\
+           struct AB {};\n\
+           struct AD : ExtBase {};\n\
            using AA = int;\n\
            namespace Hidden {}\n\
            namespace anon_al = N;\n\
          }\n\
+         struct D : AB {};\n\
+         struct ED : ExtBase {};\n\
          namespace al_hidden = Hidden;\n\
          template <std::meta::info I> int ri() { return 1; }\n\
          int use_ri() {\n\
            constexpr auto dms_int = std::meta::data_member_spec(^^int, {.name = \"a\"});\n\
            constexpr auto dms_x = std::meta::data_member_spec(^^X, {.name = \"b\"});\n\
+           constexpr auto b_d_ab = std::meta::bases_of(^^D, std::meta::access_context::unchecked())[0];\n\
+           constexpr auto b_ad_ext = std::meta::bases_of(^^AD, std::meta::access_context::unchecked())[0];\n\
+           constexpr auto b_ed_ext = std::meta::bases_of(^^ED, std::meta::access_context::unchecked())[0];\n\
            return ri<^^::>() + ri<^^al>() + ri<^^anon_al>() + ri<^^al_hidden>()\n\
-                + ri<^^AA>() + ri<^^EA>() + ri<dms_int>() + ri<dms_x>();\n\
+                + ri<^^AA>() + ri<^^EA>() + ri<dms_int>() + ri<dms_x>()\n\
+                + ri<b_d_ab>() + ri<b_ad_ext>() + ri<b_ed_ext>();\n\
          }\n",
         "t.cpp",
         &opts,
@@ -986,7 +1043,7 @@ fn linkage_reflection_args() {
         .into_iter()
         .filter(|&d| u.ast.spec_info(d).is_some())
         .collect();
-    assert_eq!(specs.len(), 8);
+    assert_eq!(specs.len(), 11);
     let want = [
         ("ri<^^::>", Linkage::External, Some(false)),
         ("ri<^^al>", Linkage::External, Some(false)),
@@ -996,15 +1053,159 @@ fn linkage_reflection_args() {
         ("ri<^^EA>", Linkage::External, Some(false)),
         ("ri<dms_int>", Linkage::External, Some(false)),
         ("ri<dms_x>", Linkage::Internal, Some(true)),
+        ("ri<base(D, AB)>", Linkage::Internal, Some(true)),
+        ("ri<base(AD, ExtBase)>", Linkage::Internal, Some(true)),
+        ("ri<base(ED, ExtBase)>", Linkage::External, Some(false)),
     ];
     for (idx, &(label, exp_link, exp_tu_local)) in want.iter().enumerate() {
         let d = specs[idx];
         assert_eq!(u.ast.linkage(d), exp_link, "{label} linkage");
         assert_eq!(u.ast.is_tu_local(d), exp_tu_local, "{label} is_tu_local");
     }
+    // Global namespace (`TranslationUnit`) has External formal and effective linkage.
+    let tu = u
+        .ast
+        .decls
+        .ids()
+        .find(|&d| u.ast.decls.get(d).kind() == DeclKind::TranslationUnit)
+        .expect("TU");
+    assert_eq!(u.ast.formal_linkage(tu), Linkage::External, "TU formal_linkage");
+    assert_eq!(u.ast.linkage(tu), Linkage::External, "TU linkage");
     // When DMS descriptions are absent from `Ast`, `is_tu_local` returns `None`
     // (unknown) rather than guessing.
     u.ast.reflections.set_dms(Vec::new());
     assert_eq!(u.ast.is_tu_local(specs[6]), None, "ri<dms_int> without DMS table");
     assert_eq!(u.ast.is_tu_local(specs[7]), None, "ri<dms_x> without DMS table");
+}
+
+/// WP-3899: static data member closures keep their enclosing class's linkage
+/// (and visibility under `-fvisibility=hidden`), and explicit specializations
+/// of `static` variable templates keep external linkage unless declared
+/// `static` or carrying TU-local arguments.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "single TU exercising static member closures, visibility, and explicit var specs"
+)]
+fn linkage_static_member_closures_and_explicit_var_specs() {
+    use kiln_ast::linkage::Linkage;
+    let u = parse_allow_warnings(
+        "struct S {\n\
+           static inline auto ml = [] { return 1; };\n\
+           static constexpr auto cl = [] { return 2; };\n\
+         };\n\
+         template <class T> struct C {\n\
+           template <class U> static int mt(U) { return 1; }\n\
+         };\n\
+         template <class T> struct TS {\n\
+           static inline auto tl = [] { return 3; };\n\
+         };\n\
+         template <class T> struct Outer {\n\
+           template <class U> static inline int vt = 3;\n\
+         };\n\
+         namespace {\n\
+           struct AnonX {};\n\
+           struct NS { static inline auto nl = [] { return 4; }; };\n\
+         }\n\
+         template <class T> int g(T) { return 1; }\n\
+         template <class T> static int vt8 = 1;\n\
+         template <> int vt8<char> = 2;\n\
+         template <class T> static int vt8b = 1;\n\
+         template <> static int vt8b<char> = 2;\n\
+         template <class T> static int vt8c = 1;\n\
+         template <> int vt8c<AnonX> = 2;\n\
+         template <class T> static int vt8d = 1;\n\
+         int use() {\n\
+           return C<decltype(S::ml)>::mt(1)\n\
+                + C<decltype(S::cl)>::mt(1)\n\
+                + C<decltype(TS<int>::tl)>::mt(1)\n\
+                + C<decltype(NS::nl)>::mt(1)\n\
+                + Outer<decltype(S::ml)>::vt<int>\n\
+                + Outer<decltype(NS::nl)>::vt<int>\n\
+                + g(S::ml) + g(NS::nl)\n\
+                + vt8<char> + vt8b<char> + vt8c<AnonX> + vt8d<int>;\n\
+         }\n",
+    );
+    let ast = &u.ast;
+    let is_var = |k: DeclKind| matches!(k, DeclKind::Var | DeclKind::VarTemplateSpecialization);
+    let closure_of = |d: DeclId| {
+        ast.types.as_record(ast.decls.get(d).ty().expect("var ty")).expect("closure record")
+    };
+
+    let ml = u.vars("ml")[0];
+    let cl = u.vars("cl")[0];
+    let tl = u
+        .vars("tl")
+        .into_iter()
+        .find(|&d| ast.semantic_parent(d).is_some_and(|p| ast.spec_info(ast.first(p)).is_some()))
+        .expect("TS<int>::tl");
+    let nl = u.vars("nl")[0];
+
+    assert_eq!(ast.linkage(ml), Linkage::External, "S::ml linkage");
+    assert_eq!(ast.is_tu_local(ml), Some(false), "S::ml is_tu_local");
+    assert_eq!(ast.is_tu_local(closure_of(ml)), Some(false), "closure(S::ml) is_tu_local");
+
+    assert_eq!(ast.linkage(cl), Linkage::External, "S::cl linkage");
+    assert_eq!(ast.is_tu_local(cl), Some(false), "S::cl is_tu_local");
+    assert_eq!(ast.is_tu_local(closure_of(cl)), Some(false), "closure(S::cl) is_tu_local");
+
+    assert_eq!(ast.linkage(tl), Linkage::External, "TS<int>::tl linkage");
+    assert_eq!(ast.is_tu_local(tl), Some(false), "TS<int>::tl is_tu_local");
+    assert_eq!(ast.is_tu_local(closure_of(tl)), Some(false), "closure(TS<int>::tl) is_tu_local");
+
+    assert_eq!(ast.linkage(nl), Linkage::Internal, "NS::nl linkage");
+    assert_eq!(ast.is_tu_local(nl), Some(true), "NS::nl is_tu_local");
+    assert_eq!(ast.is_tu_local(closure_of(nl)), Some(true), "closure(NS::nl) is_tu_local");
+
+    // Member templates of C<decltype(...)>: 3 External (ml, cl, tl), 1 Internal (nl).
+    let mts: Vec<DeclId> = u
+        .all("mt", DeclKind::is_function)
+        .into_iter()
+        .filter(|&d| ast.spec_info(d).is_some())
+        .collect();
+    assert_eq!(mts.len(), 4);
+    assert_eq!(mts.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 3);
+    assert_eq!(mts.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 1);
+
+    // Outer<decltype(...)>::vt<int>: 1 External (ml), 1 Internal (nl).
+    let vts: Vec<DeclId> =
+        u.all("vt", is_var).into_iter().filter(|&d| ast.spec_info(d).is_some()).collect();
+    assert_eq!(vts.len(), 2);
+    assert_eq!(vts.iter().filter(|&&d| ast.linkage(d) == Linkage::External).count(), 1);
+    assert_eq!(vts.iter().filter(|&&d| ast.linkage(d) == Linkage::Internal).count(), 1);
+
+    // g<decltype(S::ml)> External, g<decltype(NS::nl)> Internal.
+    let gs: Vec<DeclId> = u
+        .all("g", DeclKind::is_function)
+        .into_iter()
+        .filter(|&d| ast.spec_info(d).is_some())
+        .collect();
+    assert_eq!(gs.len(), 2);
+    assert_eq!(ast.linkage(gs[0]), Linkage::External, "g<decltype(S::ml)>");
+    assert_eq!(ast.linkage(gs[1]), Linkage::Internal, "g<decltype(NS::nl)>");
+
+    // Visibility under `-fvisibility=hidden`: external members/specializations get Hidden,
+    // internal `NS::nl` keeps Default.
+    let hidden = VisibilityOptions {
+        value: Visibility::Hidden,
+        ty: Visibility::Hidden,
+        ..VisibilityOptions::default()
+    };
+    assert_eq!(visibility(ast, ml, &hidden), Visibility::Hidden, "vis(S::ml)");
+    assert_eq!(visibility(ast, cl, &hidden), Visibility::Hidden, "vis(S::cl)");
+    assert_eq!(visibility(ast, tl, &hidden), Visibility::Hidden, "vis(TS<int>::tl)");
+    assert_eq!(visibility(ast, gs[0], &hidden), Visibility::Hidden, "vis(g<decltype(S::ml)>)");
+    assert_eq!(visibility(ast, nl, &hidden), Visibility::Default, "vis(NS::nl)");
+
+    // Explicit specialization of `static` variable template.
+    let var_spec = |name: &str| {
+        u.all(name, is_var)
+            .into_iter()
+            .find(|&d| ast.spec_info(d).is_some())
+            .expect("variable template specialization")
+    };
+    assert_eq!(ast.linkage(var_spec("vt8")), Linkage::External, "vt8<char>");
+    assert_eq!(ast.linkage(var_spec("vt8b")), Linkage::Internal, "vt8b<char> (static)");
+    assert_eq!(ast.linkage(var_spec("vt8c")), Linkage::Internal, "vt8c<AnonX>");
+    assert_eq!(ast.linkage(var_spec("vt8d")), Linkage::Internal, "vt8d<int> (implicit inst)");
 }

@@ -26,6 +26,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `Ast::linkage`, returning `None` when undecidable (spec/ast.md §4.5,
   §29.4). Also extended module exposure checks for template template,
   non-type, and pack arguments ([basic.link]/15.4).
+- Fixed `std::meta::has_linkage(^^::)` and `std::meta::has_external_linkage(^^::)`
+  to return `true` (changed from `false`), matching GCC 16.1 and [basic.link]/4
+  for the global namespace.
 
 ### Fixed (WP-3897, WP-3895)
 

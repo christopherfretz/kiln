@@ -29,7 +29,7 @@ use kiln_ast::types::{
 use super::{
     Mangler, Structor, StructorSpelling, enclosing_function, has_internal_linkage, in_anon_ns,
     is_anon_ns, is_function_kind, is_internal_symbol, mangle_param_object, tag_externally_visible,
-    type_externally_visible, value_externally_visible,
+    template_pattern_is_internal, type_externally_visible, value_externally_visible,
 };
 
 /// How a `std::meta::info` value mangles (`-fkiln-reflection-mangling=`,
@@ -80,11 +80,21 @@ pub(super) fn reflection_externally_visible(ast: &Ast, id: ReflectionId) -> bool
                 && !in_anon_ns(ast, target)
         }
         Reflectee::Template(n) => match ast.types.template_name_view(n) {
-            TemplateName::Template(t) => !has_internal_linkage(ast, t),
+            TemplateName::Template(t) => {
+                !has_internal_linkage(ast, t) && !template_pattern_is_internal(ast, t)
+            }
             _ => true,
         },
         Reflectee::Value(v) | Reflectee::Object(v) => value_externally_visible(ast, v),
-        Reflectee::BaseSpec(d, _) => tag_externally_visible(ast, ast.first(d)),
+        // [basic.link]/16.3.2: a reflected direct base-class relationship (D, B)
+        // is TU-local if either D or B is TU-local.
+        Reflectee::BaseSpec(d, i) => {
+            tag_externally_visible(ast, ast.first(d))
+                && ast
+                    .definition(d)
+                    .and_then(|def| ast.decls.bases(def, &ast.lists).nth(i as usize))
+                    .is_none_or(|b| type_externally_visible(ast, b.ty))
+        }
         Reflectee::FnParam(f, _) => !is_internal_symbol(ast, f),
         // Its type's and annotations' linkage, once described.
         Reflectee::DataMemberSpec(s) => ast.reflections.dms(s).is_some_and(|d| {
@@ -116,8 +126,7 @@ fn alias_visible(ast: &Ast, q: QualType) -> bool {
             let tmpl_ok =
                 match ast.types.template_name_view(ast.types.canonical_template_name(name)) {
                     TemplateName::Template(t) => {
-                        !has_internal_linkage(ast, t)
-                            && ast.linkage(t) != kiln_ast::linkage::Linkage::Internal
+                        !has_internal_linkage(ast, t) && !template_pattern_is_internal(ast, t)
                     }
                     _ => true,
                 };
