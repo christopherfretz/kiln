@@ -291,8 +291,16 @@ impl Sema<'_, '_> {
     /// definition; its instantiation adds argument-dependent lookup only.
     /// Nothing is recorded when no operand can instantiate to a class or
     /// enumeration type ([over.match.oper]/1: overload resolution never runs),
-    /// except for `operator co_await`, where `await_transform` or `yield_value`
-    /// may produce a class awaitable from any operand type (WP-3805).
+    /// except for:
+    /// - `operator co_await`, where `await_transform` or `yield_value` may
+    ///   produce a class awaitable from any operand type (WP-3805);
+    /// - a binary fold-expression over `->*`, where an intermediate built-in
+    ///   `p ->* m` on pointer and pointer-to-member operands can yield a class
+    ///   or enumeration lvalue for a subsequent `->*` (WP-3842);
+    /// - a still-dependent operator or fold rebuilt from a pattern that
+    ///   already recorded a set, preserving that set across partial
+    ///   instantiations.
+    ///
     /// The set is the `Ast`'s (`templates.oper_lookups`, interned by
     /// content; spec/ast.md §8.5, WP-2021), so it outlives sema and a
     /// module image carries it. A dependent expression rebuilt by a
@@ -300,7 +308,14 @@ impl Sema<'_, '_> {
     pub(crate) fn note_dependent_oper(&mut self, e: ExprId, op: Option<OO>, operands: &[ExprId]) {
         let rebuilt = self.oper_override.take();
         let Some(op) = op.filter(|&o| has_nonmember_candidates(o)) else { return };
-        if op != OO::Coawait && !operands.iter().any(|&o| self.could_overload_operand(o)) {
+        let binary_arrow_star_fold = op == OO::ArrowStar
+            && self.ast.exprs.get(e).kind() == ExprKind::CXXFoldExpr
+            && operands.len() == 2;
+        if op != OO::Coawait
+            && !binary_arrow_star_fold
+            && !matches!(rebuilt, Some((OperCands::Set(_), _)))
+            && !operands.iter().any(|&o| self.could_overload_operand(o))
+        {
             return;
         }
         let set = match rebuilt {

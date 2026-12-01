@@ -5011,3 +5011,80 @@ template void f2<int>();
         }
     });
 }
+
+/// WP-3842: a binary `->*` fold whose written operands are non-overloadable
+/// (`T*`, `X T::*`) records `dependent_oper_candidates` and two `DEPENDENT`
+/// written-ref entries (one per `->*` token, slots 0 and 1) with the
+/// definition-context found set and using-directive provenance, plus
+/// per-specialization rows (`(builtin)`, `Unqualified` with `udir`, and `Adl`
+/// without `udir`).
+#[test]
+fn binary_arrow_star_fold_written_refs_and_join() {
+    let src = "\
+struct D { int v; };
+struct C { D d; int i; };
+namespace adl_ns {
+struct D { int v; };
+struct C { D d; int i; };
+}
+namespace u_before {
+int operator->*(const D&, int C::*);
+}
+using namespace u_before;
+template <class T, class... X> auto pm_fold(T* p, X T::*... m) { return (p ->* ... ->* m); }
+namespace u_after {
+int operator->*(D&, int C::*);
+}
+using namespace u_after;
+namespace adl_ns {
+int operator->*(D&, int C::*);
+}
+int use() {
+  C c{};
+  adl_ns::C ac{};
+  return pm_fold(&c, &C::d, &C::i) + pm_fold(&ac, &adl_ns::C::d, &adl_ns::C::i);
+}
+";
+    with_ast(src, |ast, sm| {
+        use kiln_ast::expr::ExprKind;
+        use kiln_ast::written_refs::{
+            PatternNode, REF_DEPENDENT, RefLookup, RefRole, SPEC_BUILTIN,
+        };
+        let t = &ast.written_refs;
+        let folds: Vec<kiln_ast::ExprId> = (1..=ast.exprs.len() as u32)
+            .map(kiln_ast::ExprId::new)
+            .filter(|&e| ast.exprs.get(e).kind() == ExprKind::CXXFoldExpr)
+            .collect();
+        assert_eq!(folds.len(), 1, "one binary ->* fold");
+        let fold = folds[0];
+        let cands = ast
+            .dependent_oper_candidates(fold)
+            .expect("binary ->* fold must record dependent_oper_candidates");
+        assert_eq!(cands.len(), 1, "only u_before::operator->* is in definition set");
+
+        for slot in [0u8, 1u8] {
+            let id = t
+                .pattern_entry(PatternNode::Oper(fold, slot))
+                .unwrap_or_else(|| panic!("missing pattern entry for slot {slot}"));
+            let r = t.get(id);
+            assert_eq!(r.role, RefRole::Operator);
+            assert_ne!(r.flags & REF_DEPENDENT, 0);
+            let set = t.found_at_definition(id).expect("found_at_definition");
+            assert!(set.adl(), "found set carries ADL");
+            assert_eq!(set.decls.len(), 1);
+
+            let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+            let builtins = rows.iter().filter(|s| s.flags & SPEC_BUILTIN != 0).count();
+            assert_eq!(builtins, 2, "two specializations each have a built-in step (slot {slot})");
+            let unqual = rows
+                .iter()
+                .find(|s| s.how == RefLookup::Unqualified)
+                .expect("Unqualified row via u_before");
+            assert!(unqual.udir.is_some(), "Unqualified row via u_before must record udir");
+            let adl = rows.iter().find(|s| s.how == RefLookup::Adl).expect("Adl row via adl_ns");
+            assert!(adl.udir.is_none(), "Adl row must not record udir");
+            assert_eq!(line_col(sm, ast.decls.get(unqual.entity.expect("entity")).loc()).0, 8);
+            assert_eq!(line_col(sm, ast.decls.get(adl.entity.expect("entity")).loc()).0, 17);
+        }
+    });
+}

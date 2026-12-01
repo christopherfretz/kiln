@@ -252,7 +252,7 @@ impl Writer<'_, '_, '_> {
                 }
                 _ => return Err("an explicit specialization or instantiation"),
             }
-            if si.from != d {
+            if si.from != ast.first(d) {
                 return Err("an explicit specialization or instantiation");
             }
             let template = self.template_rec(si.template, tkind)?;
@@ -751,11 +751,16 @@ fn written_ok(w: &WrittenArgs, expr_ok: &dyn Fn(&CArg) -> bool) -> bool {
 }
 
 /// Whether record `r` of `ClassSpec` `c` has a valid `prev` link: none,
-/// or for a partial specialization an earlier partial specialization of the
-/// same template (WP-3740).
+/// or an earlier specialization of the same kind and template (WP-3740,
+/// WP-3874).
 fn class_spec_prev_ok(img: &Image, r: &super::DeclRec, c: &ClassSpec) -> bool {
     r.prev == NONE
-        || (c.head.is_some() && r.prev < c.rec && partial_of(img, r.prev) == Some(c.template))
+        || (r.prev < c.rec
+            && if c.head.is_some() {
+                partial_of(img, r.prev) == Some(c.template)
+            } else {
+                explicit_of(img, r.prev) == Some(c.template)
+            })
 }
 
 /// Checks the section and claims each partial specialization and its
@@ -914,13 +919,27 @@ impl Sema<'_, '_> {
             return self.builder().record(h, tag, None);
         };
         self.discard_resolved_nttp_exprs(&args);
+        let lexical = h.lexical.unwrap_or(h.ctx);
+        let w = self.ast.types.arg_list(&args);
+        let already = prev.is_some()
+            || self
+                .ast
+                .spec_info(spec)
+                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
+        if already {
+            let d = self.builder().class_spec_redecl(spec, lexical, h.loc, tag);
+            self.image_set_written(img, tys, ids, c, w, d);
+            if h.misc.access() != kiln_ast::decl::Access::None {
+                self.ast.decls.set_access(d, h.misc.access());
+            }
+            return d;
+        }
         if let Some((k, _)) = self.ast.spec_info(spec) {
             self.ast.templates.update_spec(k, |s| {
                 s.kind = SpecKind::ExplicitSpecialization;
                 s.from = spec;
             });
         }
-        let w = self.ast.types.arg_list(&args);
         self.image_set_written(img, tys, ids, c, w, spec);
         if let Some(r) = self.ast.decls.record(spec)
             && r.tag != tag
@@ -929,7 +948,6 @@ impl Sema<'_, '_> {
         {
             self.ast.decls.set_definition_tag(spec, tag);
         }
-        let lexical = h.lexical.unwrap_or(h.ctx);
         self.builder().declare_spec_in(spec, lexical, h.loc);
         if h.misc.access() != kiln_ast::decl::Access::None {
             self.ast.decls.set_access(spec, h.misc.access());
@@ -973,6 +991,20 @@ impl Sema<'_, '_> {
         let spec =
             self.find_or_create_var_spec(tmpl, &args, &locs, h.loc, ty, vspec, false).ok()?;
         self.discard_resolved_nttp_exprs(&args);
+        let lexical = h.lexical.unwrap_or(h.ctx);
+        let already = prev.is_some()
+            || self
+                .ast
+                .spec_info(spec)
+                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
+        if already {
+            let d = self.builder().var_spec_redecl(spec, lexical, h.loc, ty, vspec);
+            self.image_set_written(img, tys, ids, c, al, d);
+            if h.misc.access() != kiln_ast::decl::Access::None {
+                self.ast.decls.set_access(d, h.misc.access());
+            }
+            return Some(d);
+        }
         self.image_set_written(img, tys, ids, c, al, spec);
         if let Some((k, _)) = self.ast.spec_info(spec) {
             self.ast.templates.update_spec(k, |s| {
@@ -980,7 +1012,6 @@ impl Sema<'_, '_> {
                 s.from = spec;
             });
         }
-        let lexical = h.lexical.unwrap_or(h.ctx);
         self.builder().declare_spec_in(spec, lexical, h.loc);
         Some(spec)
     }
