@@ -30,7 +30,7 @@ use crate::declspec::{
     SpecialName, StorageSpec, TypeSpecKind, Width,
 };
 use crate::init::Initializer;
-use crate::kind_conflict::NewKind;
+use crate::kind_conflict::{NewForm, NewKind};
 use crate::local_friend::LocalFriend;
 use crate::lookup::{LookupKind, is_tag_kind, is_type_kind};
 use crate::overload::redecl::NewFn;
@@ -3524,6 +3524,11 @@ impl Sema<'_, '_> {
         {
             return Some(p);
         }
+        // A variable template redeclares no block-scope variable; it
+        // conflicts with one (`form_kind_conflict`, WP-3856).
+        if self.primary_template_head() {
+            return None;
+        }
         let ns = self.ast.first(ns);
         self.local_externs.iter().rev().find(|&&(n, s, _)| n == ns && s == name).map(|x| x.2)
     }
@@ -5210,6 +5215,13 @@ impl Sema<'_, '_> {
             } else {
                 invalid = !self.check_typedef_of_tag(tag, underlying, d.name_loc());
             }
+        } else if d.qualifier.is_none()
+            && let Some(crate::kind_conflict::KindHit::Decl(p)) =
+                self.form_kind_conflict(name, NewForm::Typedef)
+        {
+            // A block-scope `extern` of the namespace (WP-3856).
+            self.diag_typedef_different_kind(p, name, alias_using, d.name_loc());
+            invalid = true;
         }
         let kind = if alias { DeclKind::TypeAlias } else { DeclKind::Typedef };
         let mut h = DeclHead::new(ctx, DeclName::ident(name), d.name_loc());
@@ -5413,7 +5425,10 @@ impl Sema<'_, '_> {
         if let Some(t) = self.finish_template_pattern(td) {
             self.set_member_access(t);
         }
-        self.check_using_shadow_conflict(td, DeclName::ident(name));
+        // An alias template's conflicts are reported at its `using`.
+        let at = (self.ast.described_template(td).is_some() && using_loc.is_valid())
+            .then_some(using_loc);
+        self.check_using_shadow_conflict_at(td, DeclName::ident(name), at);
         self.add_pragma_attrs(td, &mut attrs);
         if !attrs.is_empty() {
             // The declarator's subject table ([dcl.attr], spec/sema.md
@@ -6057,6 +6072,35 @@ impl Sema<'_, '_> {
         {
             invalid_redecl |=
                 self.diagnose_template_kind_conflict(name, NewKind::Function, d.name_loc());
+        }
+        // A primary function template against a namespace, variable,
+        // enumerator, typedef-name or concept of the scope, or a
+        // block-scope `extern` variable of the namespace (WP-3856).
+        if prev.is_none()
+            && !invalid_redecl
+            && !method
+            && !friend
+            && d.qualifier.is_none()
+            && self.primary_template_head()
+            && dname.as_ident().is_some()
+        {
+            invalid_redecl |=
+                self.diagnose_form_kind_conflict(name, NewForm::FunctionTemplate, d.name_loc());
+        }
+        // A block-scope function declaration against a namespace,
+        // enumerator, class or variable template or concept of the
+        // innermost enclosing namespace, its target scope (WP-3856).
+        if prev.is_none()
+            && !invalid_redecl
+            && !method
+            && !friend
+            && d.qualifier.is_none()
+            && self.templ.cur.is_none()
+            && self.in_local_scope()
+            && dname.as_ident().is_some()
+        {
+            invalid_redecl |=
+                self.diagnose_form_kind_conflict(name, NewForm::BlockFunction, d.name_loc());
         }
         let matches_member = prev.is_some_and(|p| {
             self.kind_of(p) == DeclKind::CXXMethod
@@ -8134,10 +8178,25 @@ impl Sema<'_, '_> {
         if self.diagnose_ambiguous_qualified_var(name, d) {
             return true;
         }
-        no_prev
-            && d.qualifier.is_none()
-            && self.templ.cur.is_none()
-            && self.diagnose_template_kind_conflict(name, NewKind::Var, d.name_loc())
+        if !no_prev || d.qualifier.is_some() {
+            return false;
+        }
+        if self.templ.cur.is_none() {
+            return self.diagnose_template_kind_conflict(name, NewKind::Var, d.name_loc());
+        }
+        // A primary variable template against any other kind of the
+        // scope but a variable template (WP-3856).
+        self.primary_template_head()
+            && self.diagnose_form_kind_conflict(name, NewForm::VarTemplate, d.name_loc())
+    }
+
+    /// Whether the template head being declared has template parameters
+    /// (a primary template's, not `template<>`).
+    pub(crate) fn primary_template_head(&self) -> bool {
+        self.templ.cur.is_some_and(|c| {
+            let l = self.ast.templates.param_list(c);
+            self.ast.lists.iter::<DeclId>(l.params).next().is_some()
+        })
     }
 
     /// `int Q::t;` naming members of several inline namespaces of `Q`:
@@ -8366,6 +8425,17 @@ impl Sema<'_, '_> {
         };
         let using_conflict = self.diagnose_qualified_var_using_conflict(ctx, d, name);
         let ambiguous = !using_conflict && self.diagnose_var_kind_conflict(name, d, prev.is_none());
+        // A block-scope `extern` against a namespace, enumerator, class,
+        // variable or function template or concept of the innermost
+        // enclosing namespace, its target scope (WP-3856).
+        let ambiguous = ambiguous
+            || !using_conflict
+                && prev.is_none()
+                && local.is_none()
+                && spec.storage() == VarStorage::Extern
+                && d.qualifier.is_none()
+                && self.in_local_scope()
+                && self.diagnose_form_kind_conflict(name, NewForm::BlockVar, d.name_loc());
         let no_member = !using_conflict
             && prev.is_none()
             && !ambiguous
@@ -11277,6 +11347,22 @@ impl Sema<'_, '_> {
                     opaque_enum,
                     nloc,
                 );
+                // A using-shadow of the scope, or a block-scope `extern` of
+                // the namespace (WP-3856); against a shadow clang reports
+                // at the class-key.
+                if !conflict
+                    && head.is_some()
+                    && use_ != TagUse::Reference
+                    && let Some(hit) = self.form_kind_conflict(n, NewForm::ClassTemplate)
+                {
+                    let at = if matches!(hit, crate::kind_conflict::KindHit::Shadow(_)) {
+                        loc
+                    } else {
+                        nloc
+                    };
+                    self.report_form_kind_conflict(n, NewForm::ClassTemplate, hit, at);
+                    conflict = true;
+                }
                 conflict_visible =
                     conflict && use_ == TagUse::Reference && self.conflict_tag_visible(n);
             }
@@ -12626,6 +12712,18 @@ impl Sema<'_, '_> {
         } else {
             self.lookup_current_scope_outside_enum(name)
         };
+        // A block-scope `extern` or function declaration whose target
+        // scope is the enumeration's namespace (WP-3856,
+        // [dcl.meaning.general]/3; clang's redeclaration lookup finds it).
+        let clash = clash.or_else(|| {
+            if scoped || self.is_c() || self.enumerator_is_local(e) {
+                return None;
+            }
+            let ns = self.ast.redecl_context(self.ast.decls.get(e).ctx()?);
+            matches!(self.kind_of(ns), DeclKind::Namespace | DeclKind::TranslationUnit)
+                .then(|| self.local_externs_named(ns, name).next())
+                .flatten()
+        });
         // clang `ActOnEnumConstant`: a template parameter, then any other
         // entity, hidden.
         self.check_template_param_shadow(name, loc);
@@ -12929,6 +13027,7 @@ impl Sema<'_, '_> {
     ) -> DeclId {
         let mut prev = None;
         if let Some((n, nloc)) = name {
+            let mut conflict = false;
             for p in self.lookup_current_scope(n) {
                 if self.ast.decls.get(p).kind() == DeclKind::Namespace {
                     prev = Some(p);
@@ -12938,7 +13037,13 @@ impl Sema<'_, '_> {
                         .arg(sym_str(self, n));
                     let msg = self.note_prev(msg, p, true);
                     self.emit(msg);
+                    conflict = true;
                 }
+            }
+            // A using-shadow of the scope or a block-scope `extern` of the
+            // namespace named `n` (WP-3856).
+            if prev.is_none() && !conflict {
+                self.diagnose_form_kind_conflict(n, NewForm::Namespace, nloc);
             }
             if prev.is_none() {
                 // [namespace.def.general]/3: the name is also searched for
@@ -14619,6 +14724,54 @@ impl Sema<'_, '_> {
             })
     }
 
+    /// Whether `found`, a lookup for a nested-name-specifier, a
+    /// namespace-name or a template-name, holds distinct entities that
+    /// are all members of namespaces ([basic.lookup.general]/1): two
+    /// namespaces (an alias counting as the namespace it names), two
+    /// types (a typedef-name counting as its type) or two templates.
+    /// Class-scope results are [`Sema::diagnose_member_ambiguity`]'s.
+    pub(crate) fn is_ambiguous_namespace_scope_lookup(&self, found: &crate::lookup::Found) -> bool {
+        #[derive(PartialEq)]
+        enum Key {
+            Namespace(DeclId),
+            Type(QualType),
+            Other(DeclId),
+        }
+        if found.decls.len() < 2 || found.ambiguity.is_some() {
+            return false;
+        }
+        let mut keys: Vec<Key> = Vec::new();
+        for &x in &found.decls {
+            let d = self.ast.strip_shadow(x);
+            let in_namespace = self.ast.decls.get(d).ctx().is_some_and(|c| {
+                matches!(
+                    self.kind_of(self.ast.redecl_context(c)),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                )
+            });
+            if !in_namespace || self.ast.decls.get(d).has(DeclFlags::INVALID) {
+                return false;
+            }
+            let key = match self.kind_of(d) {
+                DeclKind::Namespace => Key::Namespace(self.ast.first(d)),
+                DeclKind::NamespaceAlias => {
+                    Key::Namespace(self.ast.first(self.ast.resolve_alias(d)))
+                }
+                DeclKind::UnresolvedUsingTypename | DeclKind::UnresolvedUsingIfExists => {
+                    return false;
+                }
+                _ => match self.designated_type(d) {
+                    Some(t) => Key::Type(t),
+                    None => Key::Other(self.ast.first(d)),
+                },
+            };
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        keys.len() > 1
+    }
+
     /// The canonical type a type declaration `d` designates (a typedef's
     /// underlying type, a class's type), the identity of a type name for
     /// lookup ([class.member.lookup]/3, [dcl.typedef]/3); `None` for a
@@ -14865,6 +15018,29 @@ impl Sema<'_, '_> {
         self.nested_name_from_found_written(prefix.map(|q| (q, None)), name, found, loc)
     }
 
+    /// Reports an ambiguous nested-name-specifier lookup: `In` found in
+    /// two bases names no class ([class.member.lookup]/6), and `N::` whose
+    /// lookup finds two namespaces or types of namespace scope (`::N` and
+    /// `::I::N` with `I` inline, or two using-directives';
+    /// [basic.lookup.general]/1, [namespace.def.general]/7, WP-3856), as
+    /// clang's `BuildCXXNestedNameSpecifier` does.
+    fn diagnose_nested_name_ambiguity(
+        &mut self,
+        found: &crate::lookup::Found,
+        name: Symbol,
+        unqualified: bool,
+        loc: Loc,
+    ) -> bool {
+        if self.diagnose_member_ambiguity(found, DeclName::ident(name), loc) {
+            return true;
+        }
+        if !self.is_ambiguous_namespace_scope_lookup(found) {
+            return false;
+        }
+        self.diagnose_ambiguous_reference(DeclName::ident(name), &found.decls, unqualified, loc);
+        true
+    }
+
     /// [`Sema::nested_name_from_found`] after a prefix given with its
     /// specifier as written, if known.
     fn nested_name_from_found_written(
@@ -14875,9 +15051,7 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Option<(DeclId, DeclId)> {
         let prefix = written.map(|w| w.0);
-        // [class.member.lookup]/6: `In` found in two bases names no class
-        // (clang's `BuildCXXNestedNameSpecifier` reports the ambiguity).
-        if self.diagnose_member_ambiguity(found, DeclName::ident(name), loc) {
+        if self.diagnose_nested_name_ambiguity(found, name, prefix.is_none(), loc) {
             return None;
         }
         let Some(&d) = found.decls.first() else {

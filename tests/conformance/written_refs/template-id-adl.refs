@@ -39,21 +39,21 @@
 35:56-35:57  expr  'h' def=B::h@34:39
 35:56-35:57  expr  'h' -> B::h<int>@34:39 found=B::h@34:39 spec=B::run<n::A>@35:26
 35:58-35:59  expr  't' -> t@35:32 in=B::run@35:26
-35:54-35:55  operator  '+' -> (dependent) in=B::run@35:26 def=1+adl
+35:54-35:55  operator  '+' -> (dependent) in=B::run@35:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 35:54-35:55  operator  '+' def=operator+@25:24
 35:54-35:55  operator  '+' -> (builtin) spec=B::run<n::A>@35:26 how=builtin
 35:63-35:65  expr  'hb' -> (dependent) in=B::run@35:26 def=1
 35:63-35:65  expr  'hb' def=Base::hb@28:33
 35:63-35:65  expr  'hb' -> Base::hb<int>@28:33 found=Base::hb@28:33 spec=B::run<n::A>@35:26
 35:71-35:72  expr  't' -> t@35:32 in=B::run@35:26
-35:61-35:62  operator  '+' -> (dependent) in=B::run@35:26 def=1+adl
+35:61-35:62  operator  '+' -> (dependent) in=B::run@35:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 35:61-35:62  operator  '+' def=operator+@25:24
 35:61-35:62  operator  '+' -> (builtin) spec=B::run<n::A>@35:26 how=builtin
 35:76-35:86  expr  'operator()' -> (dependent) in=B::run@35:26 def=1
 35:76-35:86  expr  'operator()' def=Base::operator()@29:33
 35:76-35:86  expr  'operator()' -> Base::operator()<int>@29:33 found=Base::operator()@29:33 spec=B::run<n::A>@35:26
 35:92-35:93  expr  't' -> t@35:32 in=B::run@35:26
-35:74-35:75  operator  '+' -> (dependent) in=B::run@35:26 def=1+adl
+35:74-35:75  operator  '+' -> (dependent) in=B::run@35:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 35:74-35:75  operator  '+' def=operator+@25:24
 35:74-35:75  operator  '+' -> (builtin) spec=B::run<n::A>@35:26 how=builtin
 38:31-38:35  base  'Base' -> Base@27:8 in=D@38:27
@@ -68,7 +68,7 @@
 39:57-39:67  expr  'operator()' def=Base::operator()@29:33
 39:57-39:67  expr  'operator()' -> Base::operator()<int>@29:33 found=Base::operator()@29:33 spec=D<int>::run<n::A>@39:26
 39:73-39:74  expr  't' -> t@39:32 in=D::run@39:26
-39:55-39:56  operator  '+' -> (dependent) in=D::run@39:26 def=1+adl
+39:55-39:56  operator  '+' -> (dependent) in=D::run@39:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 39:55-39:56  operator  '+' def=operator+@25:24
 39:55-39:56  operator  '+' -> (builtin) spec=D<int>::run<n::A>@39:26 how=builtin
 42:33-42:34  type  'T' -> T@42:17 in=t@42:35
@@ -80,13 +80,13 @@
 43:24-43:26  expr  'ff' def=ff@24:24
 43:24-43:26  expr  'ff' -> ff<int>@24:24 found=ff@24:24 spec=run_free<n::A>@42:24
 43:33-43:34  expr  't' -> t@42:35 in=run_free@42:24
-43:21-43:22  operator  '+' -> (dependent) in=run_free@42:24 def=1+adl
+43:21-43:22  operator  '+' -> (dependent) in=run_free@42:24 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 43:21-43:22  operator  '+' def=operator+@25:24
 43:21-43:22  operator  '+' -> (builtin) spec=run_free<n::A>@42:24 how=builtin
 43:38-43:43  expr  'p0846' -> (dependent) in=run_free@42:24 def=0+adl
 43:38-43:43  expr  'p0846' -> n::p0846<int>@16:24 found=n::p0846@16:24 spec=run_free<n::A>@42:24 how=adl adl-ns=n@9:11 adl-cls=n::A@10:8
 43:49-43:50  expr  't' -> t@42:35 in=run_free@42:24
-43:36-43:37  operator  '+' -> (dependent) in=run_free@42:24 def=1+adl
+43:36-43:37  operator  '+' -> (dependent) in=run_free@42:24 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 43:36-43:37  operator  '+' def=operator+@25:24
 43:36-43:37  operator  '+' -> (builtin) spec=run_free<n::A>@42:24 how=builtin
 43:54-43:63  expr  'operator+' -> (dependent) in=run_free@42:24 def=1+adl
@@ -94,7 +94,7 @@
 43:54-43:63  expr  'operator+' -> n::operator+<int>@17:24 found=n::operator+@17:24 spec=run_free<n::A>@42:24 how=adl adl-ns=n@9:11 adl-cls=n::A@10:8
 43:69-43:70  expr  't' -> t@42:35 in=run_free@42:24
 43:72-43:73  expr  't' -> t@42:35 in=run_free@42:24
-43:52-43:53  operator  '+' -> (dependent) in=run_free@42:24 def=1+adl
+43:52-43:53  operator  '+' -> (dependent) in=run_free@42:24 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 43:52-43:53  operator  '+' def=operator+@25:24
 43:52-43:53  operator  '+' -> (builtin) spec=run_free<n::A>@42:24 how=builtin
 43:78-43:87  expr  'operator+' -> (dependent) in=run_free@42:24 def=1
@@ -102,7 +102,7 @@
 43:78-43:87  expr  'operator+' -> operator+<int>@25:24 found=operator+@25:24 spec=run_free<n::A>@42:24
 43:94-43:95  expr  't' -> t@42:35 in=run_free@42:24
 43:97-43:98  expr  't' -> t@42:35 in=run_free@42:24
-43:75-43:76  operator  '+' -> (dependent) in=run_free@42:24 def=1+adl
+43:75-43:76  operator  '+' -> (dependent) in=run_free@42:24 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 43:75-43:76  operator  '+' def=operator+@25:24
 43:75-43:76  operator  '+' -> (builtin) spec=run_free<n::A>@42:24 how=builtin
 47:3-47:4  nns  'n' -> n@9:11 in=a@47:8
