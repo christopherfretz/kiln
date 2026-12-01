@@ -719,14 +719,17 @@ impl Sema<'_, '_> {
     /// names the pattern (`'v'`, `'u<T *>'`) rather than the
     /// specialization: clang's `BuildVarTemplateInstantiation` charges
     /// the declaration's instantiation (and the initializer that deduces
-    /// an undeduced type there) to the pattern, except for a member
+    /// an undeduced type there, a deduced class type's too) to the
+    /// pattern, except for a member
     /// template of a class template specialization.
     fn var_frame_names_pattern(&self, f: &InstFrame) -> bool {
         if self.inst_template(f.template) != f.template {
             return false;
         }
         f.kind == FrameKind::VarTemplateInstantiation
-            || self.ast.decls.get(f.entity).ty().is_some_and(|t| self.contains_undeduced_auto(t))
+            || self.ast.decls.get(f.entity).ty().is_some_and(|t| {
+                self.contains_undeduced_auto(t) || self.undeduced_ctad(t).is_some()
+            })
     }
 
     /// Ends a frame's `-ftime-trace` span: the detail is the frame's note

@@ -67,10 +67,13 @@ impl Sema<'_, '_> {
         let sugared = self.settle_inst_sugar(conv.sugared);
         let s = self.instantiate_var_spec_decl(tmpl, sugared, conv.canonical, written.len(), loc);
         if let Ok(v) = s
-            && self.contains_undeduced_auto(self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR))
+            && let Some(ty) = self.ast.decls.get(v).ty()
+            && (self.contains_undeduced_auto(ty) || self.undeduced_ctad(ty).is_some())
         {
             // [dcl.spec.auto.general]/11: the type comes from the
-            // initializer, needed now (`auto&` and `auto*` too).
+            // initializer, needed now (`auto&` and `auto*` too); so does
+            // a deduced class type's ([dcl.type.class.deduct]/1,
+            // [temp.inst]/7: `template<class T> H v = T{};`, WP-3861).
             self.instantiate_var_spec_init(v, loc);
         }
         if s.is_err() {

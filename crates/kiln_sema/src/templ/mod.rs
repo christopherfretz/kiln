@@ -365,6 +365,12 @@ pub struct TemplState {
     /// not substituted yet: deduction checks the associated constraints
     /// first ([`Sema::get_function_spec_signature`], §6.1).
     pub(crate) explicit_pending: kiln_source::fx::FxHashSet<DeclId>,
+    /// Class-scope explicit specializations of a constructor or
+    /// `operator=` template in a class template that no template deduced
+    /// in the pattern (declared as plain members there), with a member
+    /// template of the name: each instantiation of the class matches them
+    /// again ([temp.expl.spec]/2, [temp.dep.general]; WP-3861).
+    pub(crate) dependent_member_specs: kiln_source::fx::FxHashMap<DeclId, DeclId>,
     /// The warnings a SFINAE context held back while a function template
     /// specialization's signature was substituted, by specialization:
     /// reported at its first use (clang's `SuppressedDiagnostics`,

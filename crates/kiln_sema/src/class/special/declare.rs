@@ -535,23 +535,38 @@ impl Sema<'_, '_> {
             );
             return None;
         }
+        let mut dependent_spec = None;
         if matched.is_none()
-            && (!in_class || !self.in_template())
             && shape != Shape::Dtor
-            && self.at_explicit_head()
-            && self.templ.explicit_spec.is_some()
+            && ((self.at_explicit_head() && self.templ.explicit_spec.is_some())
+                || d.spec_id.is_some())
         {
             // [temp.expl.spec]/1, /2 (CWG727), [temp.deduct.decl]: after
             // `template<>`, the declarator names an explicit specialization
             // of a constructor (conversion function, `operator=`) template,
-            // deduced from its type (WP-668, WP-3794).
+            // deduced from its type (WP-668, WP-3794). In a class template
+            // too, and again in each instantiation of it, where `d.spec_id`
+            // says the pattern's member was one (WP-3861).
             let templates = if let Shape::Conv(_) = shape {
                 if in_class { Vec::new() } else { self.conversion_templates_of(ctx) }
             } else {
                 let found: Vec<DeclId> = self.ast.lookup_local(class, name).iter().collect();
                 self.function_templates_in(&found)
             };
-            if !templates.is_empty() {
+            // [temp.expl.spec]/2, [temp.dep.general]: in a dependent class
+            // a declarator no template deduces yet (`template<> W(T)` of
+            // `template<class U> W(U *)`) is a dependent specialization,
+            // matched in each instantiation (clang
+            // `CheckDependentFunctionTemplateSpecialization`); meanwhile
+            // it is declared as a plain member.
+            if in_class
+                && d.spec_id.is_none()
+                && self.in_template()
+                && let Some(&t) = templates.first()
+                && self.match_function_spec_quiet(&templates, name, ty, sloc).is_none()
+            {
+                dependent_spec = Some(t);
+            } else if !templates.is_empty() {
                 // [dcl.fct.spec]/4: `explicit` is allowed only on a
                 // constructor or conversion function inside its class
                 // definition (also checked before returning early for an
@@ -752,6 +767,9 @@ impl Sema<'_, '_> {
         let vds = ds_virt.as_ref().unwrap_or(ds);
         let virt = self.virtual_decl(vds, d, ty, site, &mut spec);
         let f = self.builder().function(h, fkind, ty, spec, prev_ok);
+        if let Some(t) = dependent_spec {
+            let _ = self.templ.dependent_member_specs.insert(f, t);
+        }
         self.finish_virtual_decl(f, &virt);
         if redecl_invalid || *invalid {
             self.invalidate(f);
