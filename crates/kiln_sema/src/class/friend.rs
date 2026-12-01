@@ -600,6 +600,9 @@ impl Sema<'_, '_> {
             self.check_friend_template_defaults(head);
         }
         let target = self.finish_template_pattern(f).unwrap_or(f);
+        if d.qualifier.is_none() && d.op_name.is_none() && d.lit_suffix.is_none() {
+            self.record_extern_c(name, f);
+        }
         if let Some(nns) = d.qualifier_nns {
             self.builder().set_decl_qualifier(f, nns);
         }

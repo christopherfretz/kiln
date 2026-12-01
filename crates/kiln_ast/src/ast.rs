@@ -1797,6 +1797,40 @@ impl Ast {
         }
     }
 
+    /// The innermost enclosing namespace of `d` (itself included when `d`
+    /// is a `Namespace` or `TranslationUnit`), climbing semantic contexts
+    /// (`DeclNode::ctx`) through classes, functions, enumerations,
+    /// `LinkageSpec`, `Export`, and any other non-namespace declaration,
+    /// with [`Self::primary_context`] applied so reopened namespaces
+    /// return their first declaration. The translation unit (`self.tu`)
+    /// counts as the global namespace.
+    ///
+    /// Inline namespaces are not skipped: an inline namespace is itself a
+    /// namespace, so `enclosing_namespace` of an inline namespace (or of a
+    /// member declared inside it) returns that inline namespace's primary
+    /// declaration.
+    ///
+    /// Because the walk follows semantic contexts (`DeclNode::ctx`), a
+    /// `DeclKind::Friend` node (whose semantic context is the befriending
+    /// class) yields the befriending class's enclosing namespace, whereas
+    /// the befriended declaration (`Function`, `FunctionTemplate`,
+    /// `CXXRecord`, ...) yields its own semantic enclosing namespace (the
+    /// befriending class's enclosing namespace for an unqualified hidden
+    /// friend; the nominated namespace for a qualified cross-namespace
+    /// friend such as `friend void M::g();`).
+    pub fn enclosing_namespace(&self, mut d: DeclId) -> DeclId {
+        for _ in 0..10_000 {
+            if matches!(self.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                return self.primary_context(d);
+            }
+            match self.decls.get(d).ctx() {
+                Some(c) => d = c,
+                None => return self.tu,
+            }
+        }
+        self.tu
+    }
+
     /// Records a using-directive in namespace or translation unit `ctx`
     /// nominating namespace `nominated` ([namespace.udir]). The directive
     /// is also recorded in each enclosing namespace of which `ctx` is an

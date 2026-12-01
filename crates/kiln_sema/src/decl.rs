@@ -4532,6 +4532,9 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             let _ = self.builder().attach_attrs(decl, &attrs);
         }
+        if d.qualifier.is_none() && d.op_name.is_none() && d.lit_suffix.is_none() {
+            self.record_extern_c(name, decl);
+        }
         Some(decl)
     }
 
@@ -5949,23 +5952,38 @@ impl Sema<'_, '_> {
         } else {
             self.find_prev_function(dname, d.qualifier, new_fn)
         };
-        // [dcl.link]/6: a C-linkage function of another scope.
+        // [dcl.link]/6: a C-linkage function of another scope (namespace-scope,
+        // unqualified friend in `extern "C"`, or block-scope function
+        // declaration; WP-3921, WP-3922, WP-3923).
         let mut extern_c_redecl = false;
         let prev = match prev {
             None if !method
-                && !friend
                 && !invalid_decl
+                && !invalid_redecl
                 && !main_invalid
+                && !bad_local_friend
+                && !(friend
+                    && (self.in_templated_class(Some(lexical))
+                        || d.trailing_requires.is_some()))
                 && d.qualifier.is_none()
                 && self.templ.cur.is_none()
                 && dname.as_ident().is_some() =>
             {
-                // WP-803: a `pass_object_size` overload is never the C
-                // entity of its name (clang `IsOverload`).
-                let own = new_fn.is_static || new_fn.pass_object_size;
+                // WP-803 / WP-3921: a `static`, `internal_linkage`, or
+                // `pass_object_size` function is never the C entity of its name.
+                let own = new_fn.is_static
+                    || new_fn.pass_object_size
+                    || self.has_written_internal_linkage(
+                        ds,
+                        d,
+                        DeclKind::Function,
+                        ty,
+                        false,
+                        false,
+                    );
                 // `main` is not overloaded: another signature conflicts
                 // ([basic.start.main]/3).
-                let main = self.is_global_main_name(ctx, name);
+                let main = !friend && self.is_global_main_name(ctx, name);
                 let p = match self.main_overload_prev(name).filter(|_| main) {
                     Some(p) => Some(p),
                     None => self.extern_c_prev(name, false, own, d.name_loc()),
@@ -6791,9 +6809,6 @@ impl Sema<'_, '_> {
         }
         if d.op_name.is_none() && d.lit_suffix.is_none() {
             self.note_local_extern(name, f);
-            if !method && !friend && d.qualifier.is_none() {
-                self.record_extern_c(name, f);
-            }
         }
         // Where a constexpr or consteval defaulted assignment or comparison
         // that cannot be one is diagnosed (`check_defaulted_impl`).
@@ -8448,10 +8463,15 @@ impl Sema<'_, '_> {
         // does one whose type named no type (`zz v;`, `R::f(v);`; WP-411).
         let unmerged = using_conflict || ambiguous || self.untyped_invalid(ds) || ds.type_error;
         prev = prev.filter(|_| !unmerged);
-        // [dcl.link]/6-7: a C-linkage variable of another scope.
+        // [dcl.link]/6-7: a C-linkage variable of another scope (namespace-scope
+        // or block-scope `extern`; WP-3921, WP-3923).
         let prev = match prev {
-            None if d.qualifier.is_none() => {
-                self.extern_c_prev(name, true, spec.storage() == VarStorage::Static, d.name_loc())
+            None if d.qualifier.is_none()
+                && self.templ.cur.is_none()
+                && (!self.in_local_scope() || spec.storage() == VarStorage::Extern) =>
+            {
+                let internal = self.var_decl_is_internal(ds, d, ty, spec, ext, lexical);
+                self.extern_c_prev(name, true, internal, d.name_loc())
             }
             p => p,
         };
@@ -8470,19 +8490,30 @@ impl Sema<'_, '_> {
                 if compatible {
                     // clang `VarDecl::isThisDeclarationADefinition`: an
                     // `alias` declaration is a definition (`hasDefiningAttr`),
-                    // so `int v;` after one redefines `v`.
-                    let prev_def = (self.ast.is_var_definition(p) && !self.c_tentative(p))
-                        || self.own_alias_attr(p).is_some();
-                    let n = sym_str(self, name);
-                    // C ([6.9.2]/2): without its initializer the new
-                    // declaration is tentative; a redefinition is found
-                    // when one is added (`c_init_redefines`).
+                    // so `int v;` after one redefines `v`. Only walk the chain
+                    // for a defining redeclaration (so `def -> block extern ->
+                    // def` diagnoses redefinition without turning long `extern`
+                    // redeclaration chains quadratic).
                     let tentative = self.is_c() && !self.in_local_scope();
+                    let prev_def_decl = if (self.ast.is_var_definition(p) && !self.c_tentative(p))
+                        || self.own_alias_attr(p).is_some()
+                    {
+                        Some(p)
+                    } else if !(ext || tentative) {
+                        self.ast.redecls_of(p).find(|&r| {
+                            (self.ast.is_var_definition(r) && !self.c_tentative(r))
+                                || self.own_alias_attr(r).is_some()
+                        })
+                    } else {
+                        None
+                    };
+                    let prev_def = prev_def_decl.is_some();
+                    let n = sym_str(self, name);
                     let (conflict, stash) = self.capturing(|s| {
                         s.diagnose_var_storage_redecl(p, spec.storage(), &n, d.name_loc()) || {
                             s.check_tls_redecl(p, spec.tls(), prev_def, d.name_loc(), &n);
                             s.diagnose_var_redecl_conflict(
-                                p,
+                                prev_def_decl.unwrap_or(p),
                                 &n,
                                 d.name_loc(),
                                 ext || tentative,
@@ -8600,9 +8631,6 @@ impl Sema<'_, '_> {
         }
         if spec.storage() == VarStorage::Extern {
             self.note_local_extern(name, v);
-        }
-        if d.qualifier.is_none() {
-            self.record_extern_c(name, v);
         }
         v
     }
