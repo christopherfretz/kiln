@@ -14,5 +14,5 @@
 22:1-22:8  template  'unit_of' -> unit_of@18:26 in=m@22:17
 23:9-23:13  type  'Feet' -> Feet@12:8 in=f@23:15
 23:1-23:8  template  'unit_of' -> unit_of@18:26 in=f@23:15
-token-less  22:21  builtin-conversion -> (builtin) how=builtin
-token-less  23:19  builtin-conversion -> (builtin) how=builtin
+token-less  22:21  builtin-conversion -> (builtin) in=m@22:17 how=builtin
+token-less  23:19  builtin-conversion -> (builtin) in=f@23:15 how=builtin

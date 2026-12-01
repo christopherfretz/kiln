@@ -85,7 +85,7 @@
 65:67-65:70  expr  'lam' -> lam<int>@50:24 found=lam@50:24 in=run@61:5 adl-ns= routes=ord(::->lam@50:24)
 66:10-66:17  expr  'discard' -> discard<F>@54:24 found=discard@54:24 in=run@61:5 how=both adl-ns=:: adl-cls=F@16:8 adl-bring=::<-F@16:8 routes=ord(::->discard@54:24),adl-ns(::->discard@54:24)
 66:18-66:19  type  'F' -> F@16:8 in=run@61:5
-token-less  40:43  conversion-function -> Fp::operator int (*)(int)@32:3 spec=call<Fp>@40:24 how=member
-token-less  55:29  builtin-conversion -> (builtin) how=builtin
-token-less  64:51  builtin-conversion -> (builtin) how=builtin
-token-less  64:63  builtin-conversion -> (builtin) how=builtin
+token-less  40:43  conversion-function -> Fp::operator int (*)(int)@32:3 in=call<Fp>@40:24 spec=call<Fp>@40:24 how=member
+token-less  55:29  builtin-conversion -> (builtin) in=discard@54:24 how=builtin
+token-less  64:51  builtin-conversion -> (builtin) in=run@61:5 how=builtin
+token-less  64:63  builtin-conversion -> (builtin) in=run@61:5 how=builtin

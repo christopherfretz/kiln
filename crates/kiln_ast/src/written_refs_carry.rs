@@ -1301,6 +1301,7 @@ mod tests {
         let row = TokenLessSelection {
             cause: TokenLessCause::Decl(d1),
             loc: Loc::from_raw(5),
+            holder: None,
             spec: None,
             entity: Some(d1),
             found: None,

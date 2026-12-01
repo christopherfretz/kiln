@@ -69,7 +69,7 @@ const GROUP_BYTES: usize = 1 + 2 * 4;
 /// keyed row.
 const KEY_BYTES: usize = 2 + 4 + 4 + 4 + 1 + 4 + 4;
 const KEY_ROW_BYTES: usize = 7 * 4 + 2;
-const TOKEN_LESS_BYTES: usize = 1 + 9 * 4 + 3;
+const TOKEN_LESS_BYTES: usize = 1 + 10 * 4 + 3;
 const FRIEND_HEAD_REF_BYTES: usize = 4 * 4;
 const SEARCH_BYTES: usize = 5 * 4;
 const SEARCH_ROW_BYTES: usize = 2 * 4;
@@ -207,12 +207,12 @@ pub(super) struct RefsRec {
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
-/// 3 = Decl), `words = [cause, loc, spec, entity, found, udir, adl, index, routes]`,
-/// `role`, `how`, `flags`.
+/// 3 = Decl), `words = [cause, loc, spec, entity, found, udir, adl, index, routes,
+/// holder]`, `role`, `how`, `flags`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct TokenLessRec {
     cause_kind: u8,
-    words: [u32; 9],
+    words: [u32; 10],
     role: u8,
     how: u8,
     flags: u8,
@@ -595,10 +595,13 @@ impl Writer<'_, '_, '_> {
                     None => (0u8, NONE),
                 },
             };
+            // A holder the image does not carry (a declaration of a body it
+            // leaves out) is dropped, as such a cause is (§18.15.5).
+            let holder = self.ref_opt(r.holder).unwrap_or(NONE);
             let loc = self.ref_loc(r.loc)?;
             out.token_less.push(TokenLessRec {
                 cause_kind,
-                words: [cause_word, loc, spec, entity, found, udir, adl, r.index, routes],
+                words: [cause_word, loc, spec, entity, found, udir, adl, r.index, routes, holder],
                 role: r.role as u8,
                 how: r.how as u8,
                 flags: r.flags,
@@ -1231,7 +1234,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     decode_keys(&mut r, &mut t)?;
     for _ in 0..r.count(TOKEN_LESS_BYTES)? {
         let cause_kind = r.u8()?;
-        let mut words = [0; 9];
+        let mut words = [0; 10];
         for x in &mut words {
             *x = r.u32()?;
         }
@@ -1426,7 +1429,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     let ok_keys = keys_ok(img, t, qref_ok, &word_ok);
     let nstmts = img.bodies.stmts.len() as u32;
     let ok_token_less = t.token_less.iter().all(|r| {
-        let [cause, _, spec, entity, found, udir, adl, _, routes] = r.words;
+        let [cause, _, spec, entity, found, udir, adl, _, routes, holder] = r.words;
         let cause_ok = match r.cause_kind {
             0 => cause == NONE,
             1 => cause < nx,
@@ -1439,6 +1442,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && d_ok(entity)
             && d_ok(found)
             && d_ok(udir)
+            && d_ok(holder)
             && (adl == NONE || adl < ns)
             && (routes == NONE || routes < nrs)
             && TokenLessRole::from_u8(r.role).is_some()
@@ -1870,7 +1874,7 @@ impl Sema<'_, '_> {
         (dec, set, route_ids): RefMaps<'_>,
     ) {
         for r in &t.token_less {
-            let [cause_word, l, spec, entity, found, udir, adl, index, routes] = r.words;
+            let [cause_word, l, spec, entity, found, udir, adl, index, routes, holder] = r.words;
             let cause = match r.cause_kind {
                 1 => TokenLessCause::Expr(cx.built.expr(cause_word)),
                 2 => TokenLessCause::Stmt(cx.built.stmt(cause_word)),
@@ -1891,6 +1895,7 @@ impl Sema<'_, '_> {
             let _ = self.ast.written_refs.push_token_less(TokenLessSelection {
                 cause,
                 loc: loc(l),
+                holder: dec(holder),
                 spec: dec(spec).map(|d| self.ast.first(d)),
                 entity: dec(entity).map(|d| self.ast.first(d)),
                 found: dec(found).map(|d| self.ast.first(d)),
@@ -2508,14 +2513,14 @@ mod tests {
             token_less: vec![
                 TokenLessRec {
                     cause_kind: 3,
-                    words: [0, 0, NONE, 1, NONE, NONE, 0, 2, NONE],
+                    words: [0, 0, NONE, 1, NONE, NONE, 0, 2, NONE, 0],
                     role: TokenLessRole::Get as u8,
                     how: RefLookup::Adl as u8,
                     flags: 0,
                 },
                 TokenLessRec {
                     cause_kind: 0,
-                    words: [NONE, 0, NONE, NONE, NONE, NONE, NONE, 0, NONE],
+                    words: [NONE, 0, NONE, NONE, NONE, NONE, NONE, 0, NONE, LEX_TU],
                     role: TokenLessRole::BuiltinConversion as u8,
                     how: RefLookup::Builtin as u8,
                     flags: 0,
@@ -2528,7 +2533,7 @@ mod tests {
         assert!(decode_with(&bytes, false).is_ok());
 
         // Validation catches bad cause_kind, bad expr/stmt/decl cause, bad role, bad adl.
-        let bad_cases: [(&str, Mutator); 6] = [
+        let bad_cases: [(&str, Mutator); 7] = [
             ("unknown cause kind", |r| r.cause_kind = 9),
             ("none cause with non-NONE word", |r| {
                 r.cause_kind = 0;
@@ -2544,6 +2549,7 @@ mod tests {
             }),
             ("unknown role", |r| r.role = 250),
             ("adl set past sets", |r| r.words[6] = 5),
+            ("holder past records", |r| r.words[9] = 9999),
         ];
         for (what, mutate) in bad_cases {
             let mut bad = img.clone();

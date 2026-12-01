@@ -68,6 +68,6 @@
 38:50-38:55  concept  'Sized' -> Sized@17:9 in=use@35:5
 38:67-38:68  type  'W' -> W@14:8 in=use@35:5
 38:61-38:66  concept  'Sized' -> Sized@17:9 in=use@35:5
-token-less  22:63  builtin-conversion -> (builtin) how=builtin
-token-less  38:50  builtin-conversion -> (builtin) how=builtin
-token-less  38:61  builtin-conversion -> (builtin) how=builtin
+token-less  22:63  builtin-conversion -> (builtin) in=Small@22:9 how=builtin
+token-less  38:50  builtin-conversion -> (builtin) in=use@35:5 how=builtin
+token-less  38:61  builtin-conversion -> (builtin) in=use@35:5 how=builtin

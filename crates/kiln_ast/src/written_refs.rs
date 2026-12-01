@@ -919,13 +919,20 @@ impl TokenLessRole {
 /// seen through the read API.
 pub const TOKEN_LESS_DEAD: u8 = 0x80;
 
-/// One token-less selection (spec/ast.md §18.15, WP-3706; 44 bytes).
+/// One token-less selection (spec/ast.md §18.15, WP-3706; 48 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct TokenLessSelection {
     /// The AST node that caused the selection.
     pub cause: TokenLessCause,
     /// Source location of the causing construct.
     pub loc: Loc,
+    /// The declaration that holds the implicit use, by the rule of an
+    /// entry's `enclosing` (§18.3, WP-3957): the defaulted comparison, the
+    /// decomposition declaration, else the innermost function, variable,
+    /// class or namespace whose text holds the causing construct (narrowed
+    /// by the same claims). `None` only where an entry would have none
+    /// either (§18.15.1).
+    pub holder: Option<DeclId>,
     /// The specialization whose instantiation made this selection, or `None`
     /// for non-dependent code (including non-dependent selections inside a
     /// template definition).
@@ -2938,7 +2945,8 @@ impl WrittenRefs {
     }
 
     /// Moves live token-less rows recorded since `mark` under specialization
-    /// `from` to `to` (default template argument deduction, §18.9.3).
+    /// `from` to `to` (default template argument deduction, §18.9.3); a row
+    /// `from` held moves with it (§18.15.1).
     pub fn rekey_token_less_since(&mut self, mark: u32, from: DeclId, to: DeclId) {
         for i in mark as usize..self.token_less.len() {
             crate::expr::note_search_steps(1);
@@ -2950,6 +2958,9 @@ impl WrittenRefs {
                 self.dec_token_less_pattern(Self::token_less_key(&r));
                 let mut updated = r;
                 updated.spec = Some(to);
+                if updated.holder == Some(from) {
+                    updated.holder = Some(to);
+                }
                 if self.token_less_seen.contains_key(&updated) {
                     self.token_less[i].flags |= TOKEN_LESS_DEAD;
                     self.unindex_token_less_cause(r.cause, i as u32);
@@ -3104,11 +3115,40 @@ impl WrittenRefs {
     /// every entry after `m` whose `enclosing` existed at `m` gets
     /// `enclosing = d` (an entry of a declaration nested inside keeps
     /// its own; spec/ast.md §18.3).
+    ///
+    /// The live non-dependent token-less rows recorded after `m` are
+    /// claimed by the same test on their `holder` (§18.15.1, WP-3957); a
+    /// per-specialization row (`spec: Some`) was recorded inside an
+    /// instantiation, whose holder is the specialization's, and keeps it.
     pub fn claim(&mut self, m: RefMark, d: DeclId) {
         let start = m.entries as usize;
         for r in self.entries.iter_mut().skip(start) {
             if r.enclosing.is_none_or(|e| e.index() <= m.decls) {
                 r.enclosing = Some(d);
+            }
+        }
+        for i in m.token_less as usize..self.token_less.len() {
+            let r = self.token_less[i];
+            if r.flags & TOKEN_LESS_DEAD != 0
+                || r.spec.is_some()
+                || r.holder.is_some_and(|e| e.index() > m.decls)
+                || r.holder == Some(d)
+            {
+                continue;
+            }
+            let idx = i as u32;
+            if self.token_less_seen.get(&r) == Some(&idx) {
+                self.token_less_seen.remove(&r);
+            }
+            let updated = TokenLessSelection { holder: Some(d), ..r };
+            if self.token_less_seen.contains_key(&updated) {
+                // The claim made it an exact duplicate of a live row.
+                self.token_less[i].flags |= TOKEN_LESS_DEAD;
+                self.dec_token_less_pattern(Self::token_less_key(&r));
+                self.unindex_token_less_cause(r.cause, idx);
+            } else {
+                self.token_less[i] = updated;
+                self.token_less_seen.insert(updated, idx);
             }
         }
     }
@@ -3201,6 +3241,11 @@ impl WrittenRefs {
             .iter()
             .skip(m.entries as usize)
             .any(|r| r.enclosing.is_none_or(|e| e.index() <= m.decls))
+            || self.token_less.iter().skip(m.token_less as usize).any(|r| {
+                r.flags & TOKEN_LESS_DEAD == 0
+                    && r.spec.is_none()
+                    && r.holder.is_none_or(|e| e.index() <= m.decls)
+            })
     }
 
     /// The memory row (`written_refs`), only when recording is on.
@@ -3613,6 +3658,19 @@ impl WrittenRefs {
             if let Some(f) = r.found {
                 l.push_str(" found=");
                 fmt_decl(f, &mut l);
+            }
+            // The holder, as an entry's `in=` (§18.6, §18.15.4).
+            match r.holder {
+                Some(h) if h == ast.tu => l.push_str(" in=(tu)"),
+                Some(h) => {
+                    l.push_str(" in=");
+                    if !ast.decls.get(h).kind().is_function() && ast.spec_info(h).is_some() {
+                        Self::write_spec_decl(h, ast, fmt_names, pos, &mut l);
+                    } else {
+                        fmt_decl(h, &mut l);
+                    }
+                }
+                None => {}
             }
             let spec_str = if let Some(s) = r.spec {
                 l.push_str(" spec=");
@@ -4659,7 +4717,7 @@ mod tests {
 
     #[test]
     fn token_less_selection_size_and_ops() {
-        assert_eq!(size_of::<TokenLessSelection>(), 44);
+        assert_eq!(size_of::<TokenLessSelection>(), 48);
         for r in TokenLessRole::ALL {
             assert_eq!(TokenLessRole::from_u8(r as u8), Some(r));
         }
@@ -4669,6 +4727,7 @@ mod tests {
         let row = TokenLessSelection {
             cause: TokenLessCause::Expr(ExprId::new(1)),
             loc: Loc::from_raw(10),
+            holder: None,
             spec: None,
             entity: Some(DeclId::new(2)),
             found: None,
@@ -4715,6 +4774,7 @@ mod tests {
         let spec_row = TokenLessSelection {
             cause: TokenLessCause::Stmt(StmtId::new(3)),
             loc: Loc::from_raw(20),
+            holder: None,
             spec: Some(DeclId::new(11)),
             entity: Some(DeclId::new(4)),
             found: Some(DeclId::new(5)),
@@ -4748,6 +4808,7 @@ mod tests {
         let base = TokenLessSelection {
             cause: TokenLessCause::Expr(ExprId::new(1)),
             loc: Loc::from_raw(10),
+            holder: None,
             spec: Some(DeclId::new(5)),
             entity: Some(DeclId::new(2)),
             found: None,
@@ -4824,6 +4885,7 @@ mod tests {
             assert!(t.push_token_less(TokenLessSelection {
                 cause: TokenLessCause::Expr(ExprId::new(i)),
                 loc: Loc::from_raw(i),
+                holder: None,
                 spec: None,
                 ..base
             }));

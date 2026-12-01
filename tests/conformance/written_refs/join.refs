@@ -52,9 +52,9 @@
 37:46-37:48  type  'T0' -> T0@37:24 in=(anonymous)@37:48
 39:1-39:3  type  'WF' -> WF@38:7 in=retarget@39:5
 39:25-39:29  expr  'wrap' -> wrap<3, int>@37:33 found=wrap@37:33 in=retarget@39:5
-token-less  17:8  defaulted-cmp-member[0] -> (builtin) how=builtin routes=none
-token-less  19:46  builtin-conversion -> (builtin) spec=n::V::as<long>@19:24 how=builtin
-token-less  27:20  builtin-conversion -> (builtin) how=builtin
-token-less  27:42  builtin-conversion -> (builtin) how=builtin
-token-less  28:27  builtin-conversion -> (builtin) how=builtin
-token-less  28:59  builtin-conversion -> (builtin) how=builtin
+token-less  17:8  defaulted-cmp-member[0] -> (builtin) in=n::V::operator==@17:8 how=builtin routes=none
+token-less  19:46  builtin-conversion -> (builtin) in=n::V::as<long>@19:24 spec=n::V::as<long>@19:24 how=builtin
+token-less  27:20  builtin-conversion -> (builtin) in=use@25:5 how=builtin
+token-less  27:42  builtin-conversion -> (builtin) in=use@25:5 how=builtin
+token-less  28:27  builtin-conversion -> (builtin) in=use@25:5 how=builtin
+token-less  28:59  builtin-conversion -> (builtin) in=use@25:5 how=builtin

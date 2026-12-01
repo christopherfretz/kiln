@@ -8,6 +8,29 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3957)
+
+- Token-less selection rows name their holder, requested by a refactoring
+  client (spec/ast.md §18.15.1): `TokenLessSelection::holder` (48 bytes)
+  is the declaration whose definition holds the implicit use, by the rule
+  of a written name's `enclosing` (§18.3): the defaulted comparison, the
+  decomposition declaration of a structured binding, else the function,
+  lambda, variable or class holding the construct, narrowed by the same
+  claims; a per-specialization row is held inside its specialization.
+  `-fkiln-dump-written-refs` prints it as `in=`. Carried through PCH
+  snapshots (`FORMAT_VERSION` 218) and module declaration images
+  (`IMAGE_VERSION` 121).
+
+### Fixed (WP-3957)
+
+- A defaulted comparison's subobject rows whose operator was found by
+  ordinary lookup printed `routes=incomplete` even in a non-template
+  class: the routes of the lookup captured at the `= default` are now
+  kept with it (`CompareState::ord_routes`), so they are complete where
+  the same operator expression written there would be (through a
+  using-declaration or a direct using-directive), and stay incomplete for
+  a transitive using-directive chain (spec/ast.md §18.16.4).
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by

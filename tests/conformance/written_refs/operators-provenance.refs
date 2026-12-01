@@ -170,13 +170,13 @@
 132:43-132:54  expr  'dep_eq_both' -> dep_eq_both<n::S>@131:25 found=dep_eq_both@131:25 in=use_dep_both@132:6 adl-ns=n@13:11 adl-cls=n::S@14:8 adl-bring=n@13:11<-n::S@14:8 routes=ord(::->dep_eq_both@131:25)
 132:55-132:56  expr  'a' -> a@132:24 in=use_dep_both@132:6
 132:58-132:59  expr  'b' -> b@132:32 in=use_dep_both@132:6
-token-less  59:76  builtin-conversion -> (builtin) how=builtin
-token-less  62:76  builtin-conversion -> (builtin) how=builtin
-token-less  64:51  builtin-conversion -> (builtin) spec=dep_eq<n::E>@64:25 how=builtin
-token-less  64:56  builtin-conversion -> (builtin) spec=dep_eq<n::E>@64:25 how=builtin
-token-less  65:46  conversion-function -> t::X<m::Y>::operator int@49:3 spec=dep_add<t::X<m::Y>>@65:24 how=member
-token-less  65:46  builtin-conversion -> (builtin) spec=dep_add<n::E>@65:24 how=builtin
-token-less  69:13  builtin-conversion -> (builtin) how=builtin
-token-less  69:18  builtin-conversion -> (builtin) how=builtin
-token-less  73:12  builtin-conversion -> (builtin) how=builtin
-token-less  98:12  conversion-function -> t::X<m::Y>::operator int@49:3 how=member
+token-less  59:76  builtin-conversion -> (builtin) in=u::operator""_u@59:15 how=builtin
+token-less  62:76  builtin-conversion -> (builtin) in=operator""_g@62:15 how=builtin
+token-less  64:51  builtin-conversion -> (builtin) in=dep_eq<n::E>@64:25 spec=dep_eq<n::E>@64:25 how=builtin
+token-less  64:56  builtin-conversion -> (builtin) in=dep_eq<n::E>@64:25 spec=dep_eq<n::E>@64:25 how=builtin
+token-less  65:46  conversion-function -> t::X<m::Y>::operator int@49:3 in=dep_add<t::X<m::Y>>@65:24 spec=dep_add<t::X<m::Y>>@65:24 how=member
+token-less  65:46  builtin-conversion -> (builtin) in=dep_add<n::E>@65:24 spec=dep_add<n::E>@65:24 how=builtin
+token-less  69:13  builtin-conversion -> (builtin) in=r2@69:8 how=builtin
+token-less  69:18  builtin-conversion -> (builtin) in=r2@69:8 how=builtin
+token-less  73:12  builtin-conversion -> (builtin) in=r5@73:7 how=builtin
+token-less  98:12  conversion-function -> t::X<m::Y>::operator int@49:3 in=r6@98:7 how=member

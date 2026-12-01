@@ -1866,6 +1866,20 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The holder a name recorded now gets before any claim (spec/ast.md
+    /// §18.3): the lexical context, where a requires-expression's parameter
+    /// scope, which is not a declaration a reader names, gives its names to
+    /// the context around it.
+    pub(crate) fn written_holder_ctx(&self) -> DeclId {
+        let mut ctx = self.ctx;
+        while self.kind_of(ctx) == DeclKind::RequiresExprBody
+            && let Some(c) = self.ast.decls.get(ctx).ctx()
+        {
+            ctx = c;
+        }
+        ctx
+    }
+
     pub(crate) fn push_written_ref(
         &mut self,
         range: Span,
@@ -1875,15 +1889,7 @@ impl Sema<'_, '_> {
         qualifier: RefQualifier,
         flags: u8,
     ) -> Option<WrittenRefId> {
-        // A requires-expression's parameter scope is not a declaration
-        // a reader names: its names belong to the context around it.
-        let mut ctx = self.ctx;
-        while self.kind_of(ctx) == DeclKind::RequiresExprBody
-            && let Some(c) = self.ast.decls.get(ctx).ctx()
-        {
-            ctx = c;
-        }
-        let enclosing = Some(ctx);
+        let enclosing = Some(self.written_holder_ctx());
         let mut r = WrittenRef {
             range,
             entity,

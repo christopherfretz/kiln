@@ -1,0 +1,163 @@
+16:11-16:17  type  'size_t' -> std::size_t@14:7 in=std::tuple_element@16:37
+19:16-19:31  type  'strong_ordering' -> std::strong_ordering@17:8 in=std::strong_ordering::less@19:32 shared=std::strong_ordering::equal@19:38,std::strong_ordering::greater@19:45 how=injected
+20:36-20:51  type  'strong_ordering' -> std::strong_ordering@17:8 in=(anonymous)@20:51 how=injected
+21:36-21:51  type  'strong_ordering' -> std::strong_ordering@17:8 in=(anonymous)@21:51 how=injected
+28:25-28:26  type  'I' -> n::I@26:8 in=(anonymous)@28:28 how=injected
+29:3-29:4  type  'I' -> n::I@26:8 in=n::I::operator++@29:6 how=injected
+33:3-33:4  type  'I' -> n::I@26:8 in=n::R::b@33:5 shared=n::R::e@33:8
+35:1-35:2  type  'I' -> n::I@26:8 in=n::begin@35:3
+35:9-35:10  type  'R' -> n::R@32:8 in=(anonymous)@35:12
+36:1-36:2  type  'I' -> n::I@26:8 in=n::end@36:3
+36:7-36:8  type  'R' -> n::R@32:8 in=(anonymous)@36:10
+41:11-41:14  nns  'std' -> std@13:11 in=n::get@41:30
+41:16-41:22  type  'size_t' -> std::size_t@14:7 q=41:11 in=n::get@41:30
+41:40-41:41  type  'P' -> n::P@37:8 in=p@41:43
+41:55-41:56  expr  'N' -> N@41:23 in=n::get@41:30
+41:64-41:65  expr  'p' -> p@41:43 in=n::get@41:30
+41:66-41:67  member  'a' -> n::P::a@38:7 in=n::get@41:30
+41:70-41:71  expr  'p' -> p@41:43 in=n::get@41:30
+41:72-41:73  member  'b' -> n::P::b@39:7 in=n::get@41:30
+45:23-45:24  type  'V' -> n::V@42:8 in=(anonymous)@45:26
+45:34-45:35  type  'V' -> n::V@42:8 in=(anonymous)@45:37
+46:1-46:4  nns  'std' -> std@13:11 in=n::operator<=>@46:22
+46:6-46:21  type  'strong_ordering' -> std::strong_ordering@17:8 q=46:1 in=n::operator<=>@46:22
+46:40-46:41  type  'V' -> n::V@42:8 in=(anonymous)@46:43
+46:51-46:52  type  'V' -> n::V@42:8 in=(anonymous)@46:54
+48:20-48:23  nns  'std' -> std@13:11 in=std::tuple_size@48:25
+48:36-48:37  nns  'n' -> n@25:11 in=std::tuple_size@48:25
+48:39-48:40  type  'P' -> n::P@37:8 q=48:36 in=std::tuple_size@48:25
+48:25-48:35  spec-target  'tuple_size' -> std::tuple_size@15:27 q=48:20 in=std::tuple_size@48:25
+49:20-49:23  nns  'std' -> std@13:11 in=std::tuple_size<n::P>::value@49:32
+49:25-49:31  type  'size_t' -> std::size_t@14:7 q=49:20 in=std::tuple_size<n::P>::value@49:32
+51:11-51:14  nns  'std' -> std@13:11 in=std::tuple_element@51:38
+51:16-51:22  type  'size_t' -> std::size_t@14:7 q=51:11 in=std::tuple_element@51:38
+51:33-51:36  nns  'std' -> std@13:11 in=std::tuple_element@51:38
+51:52-51:53  expr  'I' -> I@51:23 in=std::tuple_element@51:38
+51:55-51:56  nns  'n' -> n@25:11 in=std::tuple_element@51:38
+51:58-51:59  type  'P' -> n::P@37:8 q=51:55 in=std::tuple_element@51:38
+51:38-51:51  spec-target  'tuple_element' -> std::tuple_element@16:37 q=51:33 in=std::tuple_element@51:38
+60:3-60:4  nns  'n' -> n@25:11 in=Eq::v@60:8
+60:6-60:7  type  'V' -> n::V@42:8 q=60:3 in=Eq::v@60:8
+61:25-61:27  type  'Eq' -> Eq@59:8 in=(anonymous)@61:29 how=injected
+64:3-64:4  nns  'n' -> n@25:11 in=Sp::v@64:8
+64:6-64:7  type  'V' -> n::V@42:8 q=64:3 in=Sp::v@64:8
+65:3-65:6  nns  'std' -> std@13:11 in=Sp::operator<=>@65:24
+65:8-65:23  type  'strong_ordering' -> std::strong_ordering@17:8 q=65:3 in=Sp::operator<=>@65:24
+65:42-65:44  type  'Sp' -> Sp@63:8 in=(anonymous)@65:46 how=injected
+68:3-68:4  nns  'n' -> n@25:11 in=Out::v@68:8
+68:6-68:7  type  'V' -> n::V@42:8 q=68:3 in=Out::v@68:8
+69:25-69:28  type  'Out' -> Out@67:8 in=(anonymous)@69:30 how=injected
+71:6-71:9  nns  'Out' -> Out@67:8 in=Out::operator==@71:11
+71:28-71:31  type  'Out' -> Out@67:8 in=(anonymous)@71:33 how=injected
+71:11-71:21  redecl  'operator==' -> Out::operator==@69:8 q=71:6 in=Out::operator==@71:11
+74:17-74:18  nns  'n' -> n@25:11 in=(anonymous)@74:6
+74:20-74:21  type  'P' -> n::P@37:8 q=74:17 in=(anonymous)@74:6
+75:17-75:20  type  'Agg' -> Agg@54:8 in=(anonymous)@75:6
+78:17-78:18  nns  'n' -> n@25:11 in=r@78:23
+78:20-78:21  type  'R' -> n::R@32:8 q=78:17 in=r@78:23
+80:16-80:17  expr  'r' -> r@78:23 in=in_function@78:5
+81:5-81:6  expr  's' -> s@79:7 in=in_function@78:5
+81:10-81:11  expr  'x' -> x@80:12 in=in_function@78:5
+84:18-84:19  expr  'r' -> r@78:23 in=in_function(R &)::(lambda)::operator()@82:12
+85:7-85:8  expr  't' -> (lambda at tests/conformance/written_refs/token-less-holders.cpp:82:12)::t@83:9 in=in_function(R &)::(lambda)::operator()@82:12
+85:12-85:13  expr  'x' -> (lambda at tests/conformance/written_refs/token-less-holders.cpp:82:12)::x@84:14 in=in_function(R &)::(lambda)::operator()@82:12
+86:12-86:13  expr  't' -> (lambda at tests/conformance/written_refs/token-less-holders.cpp:82:12)::t@83:9 in=in_function(R &)::(lambda)::operator()@82:12
+88:17-88:18  nns  'n' -> n@25:11 in=(anonymous)@88:8
+88:20-88:21  type  'P' -> n::P@37:8 q=88:17 in=(anonymous)@88:8
+89:10-89:11  expr  's' -> s@79:7 in=in_function@78:5
+89:14-89:15  expr  'l' -> l@82:8 in=in_function@78:5
+89:15-89:16  operator  '(' -> in_function(R &)::(lambda)::operator()@82:12 close=89:16 in=in_function@78:5 how=member routes=none search=operator():member+conversions
+89:20-89:21  expr  'p' -> p@88:9 in=in_function@78:5
+89:24-89:25  expr  'q' -> q@88:12 in=in_function@78:5
+94:3-94:4  nns  'n' -> n@25:11 in=(lambda at tests/conformance/written_refs/token-less-holders.cpp:93:16)::r@94:8
+94:6-94:7  type  'R' -> n::R@32:8 q=94:3 in=(lambda at tests/conformance/written_refs/token-less-holders.cpp:93:16)::r@94:8
+96:16-96:17  expr  'r' -> (lambda at tests/conformance/written_refs/token-less-holders.cpp:93:16)::r@94:8 in=(lambda)::operator()@93:16
+97:5-97:6  expr  's' -> (lambda at tests/conformance/written_refs/token-less-holders.cpp:93:16)::s@95:7 in=(lambda)::operator()@93:16
+97:10-97:11  expr  'x' -> (lambda at tests/conformance/written_refs/token-less-holders.cpp:93:16)::x@96:12 in=(lambda)::operator()@93:16
+98:10-98:11  expr  's' -> (lambda at tests/conformance/written_refs/token-less-holders.cpp:93:16)::s@95:7 in=(lambda)::operator()@93:16
+99:2-99:3  operator  '(' -> (lambda)::operator()@93:16 close=99:3 in=from_var@93:5 how=member routes=none search=operator():member+conversions
+104:3-104:4  type  'T' -> T@103:17 in=Box::t@104:5
+107:18-107:19  expr  't' -> Box::t@104:5 in=Box::sum@105:7
+107:20-107:21  member  'r' -> (dependent) in=Box::sum@105:7
+107:20-107:21  member  'r' -> HasR1::r@114:8 spec=Box<HasR1>::sum@105:7
+107:20-107:21  member  'r' -> HasR2::r@118:8 spec=Box<HasR2>::sum@105:7
+108:7-108:8  expr  's' -> Box::s@106:9 in=Box::sum@105:7
+108:12-108:13  expr  'x' -> Box::x@107:14 in=Box::sum@105:7
+109:19-109:20  expr  't' -> Box::t@104:5 in=Box::@109:10
+109:21-109:22  member  'p' -> (dependent) in=Box::@109:10
+109:21-109:22  member  'p' -> HasR1::p@115:8 spec=Box<HasR1>::sum@105:7
+109:21-109:22  member  'p' -> HasR2::p@119:7 spec=Box<HasR2>::sum@105:7
+110:12-110:13  expr  's' -> Box::s@106:9 in=Box::sum@105:7
+110:16-110:17  expr  'u' -> Box::u@109:11 in=Box::sum@105:7
+110:14-110:15  operator  '+' -> (dependent) in=Box::sum@105:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+110:14-110:15  operator  '+' -> (builtin) spec=Box<HasR1>::sum@105:7 how=builtin routes=none
+110:14-110:15  operator  '+' -> (builtin) spec=Box<HasR2>::sum@105:7 how=builtin routes=none
+110:20-110:21  expr  'w' -> Box::w@109:14 in=Box::sum@105:7
+110:18-110:19  operator  '+' -> (dependent) in=Box::sum@105:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+110:18-110:19  operator  '+' -> (builtin) spec=Box<HasR1>::sum@105:7 how=builtin routes=none
+110:18-110:19  operator  '+' -> (builtin) spec=Box<HasR2>::sum@105:7 how=builtin routes=none
+114:3-114:4  nns  'n' -> n@25:11 in=HasR1::r@114:8
+114:6-114:7  type  'R' -> n::R@32:8 q=114:3 in=HasR1::r@114:8
+115:3-115:4  nns  'n' -> n@25:11 in=HasR1::p@115:8
+115:6-115:7  type  'P' -> n::P@37:8 q=115:3 in=HasR1::p@115:8
+118:3-118:4  nns  'n' -> n@25:11 in=HasR2::r@118:8
+118:6-118:7  type  'R' -> n::R@32:8 q=118:3 in=HasR2::r@118:8
+119:3-119:6  type  'Agg' -> Agg@54:8 in=HasR2::p@119:7
+122:7-122:12  type  'HasR1' -> HasR1@113:8 in=a@122:14
+122:3-122:6  template  'Box' -> Box@103:27 in=a@122:14
+123:7-123:12  type  'HasR2' -> HasR2@117:8 in=b@123:14
+123:3-123:6  template  'Box' -> Box@103:27 in=b@123:14
+124:10-124:11  expr  'a' -> a@122:14 in=twice@121:5
+124:12-124:15  member  'sum' -> Box<HasR1>::sum@105:7 in=twice@121:5
+124:20-124:21  expr  'b' -> b@123:14 in=twice@121:5
+124:22-124:25  member  'sum' -> Box<HasR2>::sum@105:7 in=twice@121:5
+token-less  41:60  builtin-conversion -> (builtin) in=n::get@41:30 how=builtin
+token-less  49:40  builtin-conversion -> (builtin) in=std::tuple_size<n::P>::value@49:32 how=builtin
+token-less  61:8  defaulted-cmp-member[0] -> n::operator==@45:6 in=Eq::operator==@61:8 how=adl adl-ns=n@25:11 adl-cls=n::V@42:8 adl-bring=n@25:11<-n::V@42:8 routes=adl-ns(n@25:11->n::operator==@45:6)
+token-less  65:24  defaulted-cmp-member[0] -> n::operator<=>@46:22 in=Sp::operator<=>@65:24 how=adl adl-ns=n@25:11 adl-cls=n::V@42:8 adl-bring=n@25:11<-n::V@42:8 routes=adl-ns(n@25:11->n::operator<=>@46:22)
+token-less  65:24  defaulted-cmp-member[0] -> n::operator==@45:6 in=Sp::operator==@65:24 how=adl adl-ns=n@25:11 adl-cls=n::V@42:8 adl-bring=n@25:11<-n::V@42:8 routes=adl-ns(n@25:11->n::operator==@45:6)
+token-less  71:11  defaulted-cmp-member[0] -> n::operator==@45:6 in=Out::operator==@71:11 how=adl adl-ns=n@25:11 adl-cls=n::V@42:8 adl-bring=n@25:11<-n::V@42:8 routes=adl-ns(n@25:11->n::operator==@45:6)
+token-less  74:6  tuple-size -> std::tuple_size<P>@48:25 found=std::tuple_size@15:27 in=(anonymous)@74:6 how=qualified
+token-less  74:6  tuple-element[0] -> std::tuple_element<0, P>@51:38 found=std::tuple_element@16:37 in=(anonymous)@74:6 how=qualified
+token-less  74:6  tuple-element[1] -> std::tuple_element<1, P>@51:38 found=std::tuple_element@16:37 in=(anonymous)@74:6 how=qualified
+token-less  74:6  get[0] -> n::get<0UL>@41:30 found=n::get@41:30 in=(anonymous)@74:6 how=adl adl-ns=n@25:11 adl-cls=n::P@37:8 adl-bring=n@25:11<-n::P@37:8 routes=adl-ns(n@25:11->n::get@41:30)
+token-less  74:6  get[1] -> n::get<1UL>@41:30 found=n::get@41:30 in=(anonymous)@74:6 how=adl adl-ns=n@25:11 adl-cls=n::P@37:8 adl-bring=n@25:11<-n::P@37:8 routes=adl-ns(n@25:11->n::get@41:30)
+token-less  75:6  get[0] -> (builtin) in=(anonymous)@75:6 how=builtin routes=none
+token-less  75:6  get[1] -> (builtin) in=(anonymous)@75:6 how=builtin routes=none
+token-less  80:3  range-begin -> n::begin@35:3 in=in_function@78:5 how=adl adl-ns=n@25:11 adl-cls=n::R@32:8 adl-bring=n@25:11<-n::R@32:8 routes=adl-ns(n@25:11->n::begin@35:3)
+token-less  80:3  range-end -> n::end@36:3 in=in_function@78:5 how=adl adl-ns=n@25:11 adl-cls=n::R@32:8 adl-bring=n@25:11<-n::R@32:8 routes=adl-ns(n@25:11->n::end@36:3)
+token-less  80:3  range-ne -> n::I::operator!=@28:8 in=in_function@78:5 how=member names=operator!=,operator== routes=none
+token-less  80:3  range-inc -> n::I::operator++@29:6 in=in_function@78:5 how=member routes=none
+token-less  80:3  range-deref -> n::I::operator*@30:7 in=in_function@78:5 how=member routes=none
+token-less  84:5  range-begin -> n::begin@35:3 in=in_function(R &)::(lambda)::operator()@82:12 how=adl adl-ns=n@25:11 adl-cls=n::R@32:8 adl-bring=n@25:11<-n::R@32:8 routes=adl-ns(n@25:11->n::begin@35:3)
+token-less  84:5  range-end -> n::end@36:3 in=in_function(R &)::(lambda)::operator()@82:12 how=adl adl-ns=n@25:11 adl-cls=n::R@32:8 adl-bring=n@25:11<-n::R@32:8 routes=adl-ns(n@25:11->n::end@36:3)
+token-less  84:5  range-ne -> n::I::operator!=@28:8 in=in_function(R &)::(lambda)::operator()@82:12 how=member names=operator!=,operator== routes=none
+token-less  84:5  range-inc -> n::I::operator++@29:6 in=in_function(R &)::(lambda)::operator()@82:12 how=member routes=none
+token-less  84:5  range-deref -> n::I::operator*@30:7 in=in_function(R &)::(lambda)::operator()@82:12 how=member routes=none
+token-less  88:8  tuple-size -> std::tuple_size<P>@48:25 found=std::tuple_size@15:27 in=(anonymous)@88:8 how=qualified
+token-less  88:8  tuple-element[0] -> std::tuple_element<0, P>@51:38 found=std::tuple_element@16:37 in=(anonymous)@88:8 how=qualified
+token-less  88:8  tuple-element[1] -> std::tuple_element<1, P>@51:38 found=std::tuple_element@16:37 in=(anonymous)@88:8 how=qualified
+token-less  88:8  get[0] -> n::get<0UL>@41:30 found=n::get@41:30 in=(anonymous)@88:8 how=adl adl-ns=n@25:11 adl-cls=n::P@37:8 adl-bring=n@25:11<-n::P@37:8 routes=adl-ns(n@25:11->n::get@41:30)
+token-less  88:8  get[1] -> n::get<1UL>@41:30 found=n::get@41:30 in=(anonymous)@88:8 how=adl adl-ns=n@25:11 adl-cls=n::P@37:8 adl-bring=n@25:11<-n::P@37:8 routes=adl-ns(n@25:11->n::get@41:30)
+token-less  96:3  range-begin -> n::begin@35:3 in=(lambda)::operator()@93:16 how=adl adl-ns=n@25:11 adl-cls=n::R@32:8 adl-bring=n@25:11<-n::R@32:8 routes=adl-ns(n@25:11->n::begin@35:3)
+token-less  96:3  range-end -> n::end@36:3 in=(lambda)::operator()@93:16 how=adl adl-ns=n@25:11 adl-cls=n::R@32:8 adl-bring=n@25:11<-n::R@32:8 routes=adl-ns(n@25:11->n::end@36:3)
+token-less  96:3  range-ne -> n::I::operator!=@28:8 in=(lambda)::operator()@93:16 how=member names=operator!=,operator== routes=none
+token-less  96:3  range-inc -> n::I::operator++@29:6 in=(lambda)::operator()@93:16 how=member routes=none
+token-less  96:3  range-deref -> n::I::operator*@30:7 in=(lambda)::operator()@93:16 how=member routes=none
+token-less  107:5  range-begin -> n::begin@35:3 in=Box<HasR1>::sum@105:7 spec=Box<HasR1>::sum@105:7 how=adl adl-ns=n@25:11 adl-cls=n::R@32:8 adl-bring=n@25:11<-n::R@32:8 routes=adl-ns(n@25:11->n::begin@35:3)
+token-less  107:5  range-begin -> n::begin@35:3 in=Box<HasR2>::sum@105:7 spec=Box<HasR2>::sum@105:7 how=adl adl-ns=n@25:11 adl-cls=n::R@32:8 adl-bring=n@25:11<-n::R@32:8 routes=adl-ns(n@25:11->n::begin@35:3)
+token-less  107:5  range-end -> n::end@36:3 in=Box<HasR1>::sum@105:7 spec=Box<HasR1>::sum@105:7 how=adl adl-ns=n@25:11 adl-cls=n::R@32:8 adl-bring=n@25:11<-n::R@32:8 routes=adl-ns(n@25:11->n::end@36:3)
+token-less  107:5  range-end -> n::end@36:3 in=Box<HasR2>::sum@105:7 spec=Box<HasR2>::sum@105:7 how=adl adl-ns=n@25:11 adl-cls=n::R@32:8 adl-bring=n@25:11<-n::R@32:8 routes=adl-ns(n@25:11->n::end@36:3)
+token-less  107:5  range-ne -> n::I::operator!=@28:8 in=Box<HasR1>::sum@105:7 spec=Box<HasR1>::sum@105:7 how=member names=operator!=,operator== routes=none
+token-less  107:5  range-ne -> n::I::operator!=@28:8 in=Box<HasR2>::sum@105:7 spec=Box<HasR2>::sum@105:7 how=member names=operator!=,operator== routes=none
+token-less  107:5  range-inc -> n::I::operator++@29:6 in=Box<HasR1>::sum@105:7 spec=Box<HasR1>::sum@105:7 how=member routes=none
+token-less  107:5  range-inc -> n::I::operator++@29:6 in=Box<HasR2>::sum@105:7 spec=Box<HasR2>::sum@105:7 how=member routes=none
+token-less  107:5  range-deref -> n::I::operator*@30:7 in=Box<HasR1>::sum@105:7 spec=Box<HasR1>::sum@105:7 how=member routes=none
+token-less  107:5  range-deref -> n::I::operator*@30:7 in=Box<HasR2>::sum@105:7 spec=Box<HasR2>::sum@105:7 how=member routes=none
+token-less  109:10  tuple-size -> std::tuple_size<n::P>@48:25 found=std::tuple_size@15:27 in=Box<HasR1>::@109:10 spec=Box<HasR1>::sum@105:7 how=qualified
+token-less  109:10  tuple-element[0] -> std::tuple_element<0, n::P>@51:38 found=std::tuple_element@16:37 in=Box<HasR1>::@109:10 spec=Box<HasR1>::sum@105:7 how=qualified
+token-less  109:10  tuple-element[1] -> std::tuple_element<1, n::P>@51:38 found=std::tuple_element@16:37 in=Box<HasR1>::@109:10 spec=Box<HasR1>::sum@105:7 how=qualified
+token-less  109:10  get[0] -> n::get<0UL>@41:30 found=n::get@41:30 in=Box<HasR1>::@109:10 spec=Box<HasR1>::sum@105:7 how=adl adl-ns=n@25:11 adl-cls=n::P@37:8 adl-bring=n@25:11<-n::P@37:8 routes=adl-ns(n@25:11->n::get@41:30)
+token-less  109:10  get[0] -> (builtin) in=Box<HasR2>::@109:10 spec=Box<HasR2>::sum@105:7 how=builtin routes=none
+token-less  109:10  get[1] -> n::get<1UL>@41:30 found=n::get@41:30 in=Box<HasR1>::@109:10 spec=Box<HasR1>::sum@105:7 how=adl adl-ns=n@25:11 adl-cls=n::P@37:8 adl-bring=n@25:11<-n::P@37:8 routes=adl-ns(n@25:11->n::get@41:30)
+token-less  109:10  get[1] -> (builtin) in=Box<HasR2>::@109:10 spec=Box<HasR2>::sum@105:7 how=builtin routes=none

@@ -12,6 +12,7 @@
 
 mod access;
 mod compare;
+pub(crate) use compare::CmpOrdRoutes;
 mod construct;
 mod ctor_select;
 mod ctorinit;
