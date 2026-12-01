@@ -8,6 +8,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3950)
+
+- A constant union whose active member is a bit-field (`union { int i : 3;
+  long l; }` initialized with `.i = 1`) is emitted as clang emits it: one
+  `i8` per byte the bit-field covers, with the bits outside the field zero,
+  then the padding (`{ i8 1, [7 x i8] undef }`), instead of the bit-field's
+  storage unit type (`{ i32 1, [4 x i8] undef }`). The same holds for arrays
+  of unions, unions in classes, a local's `__const` copy, template parameter
+  objects and C. A one-byte union tail is `i8` padding, not `[1 x i8]`, as
+  in clang (spec/codegen.md "Constants").
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by

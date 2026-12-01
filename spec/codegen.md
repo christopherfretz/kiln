@@ -985,14 +985,23 @@ them, the aggregate path included (a reversed `<=>` with a class result).
     The full decision rules, from `EmitAutoVarInit` to
     `EmitCXXConstructExpr`, are in `spec/landed/codegen/WP-1008.md`.
 - Constants (`consts.rs`): a union constant is its active member followed
-  by `[N x i8] undef` padding, typed as the union when the element types
+  by `[N x i8] undef` padding (one byte: `i8 undef`; zero bytes instead
+  where C's padding is zeroed), typed as the union when the element types
   match its IR type, else as a literal struct. The active member is the
   one the initializer list names, else the one the Oven recorded in the
   frozen image (`ByteImage::unions`; matched by offset and by the
   member's context, so nested unions at one offset resolve), so a union
   made active by an assignment in a constructor body or by a trivial copy
   assignment (libc++'s `std::string` constructors) is emitted, as clang
-  emits its `APValue` (WP-212). An image with no recorded member is
+  emits its `APValue` (WP-212). An active bit-field is not its storage
+  unit's type: as clang's `ConstantAggregateBuilder::addBits`, it is one
+  `i8` per byte its bits cover from the union's start (bits outside the
+  field zero), so `union { int i : 3; long l; }` with `.i = 1` is
+  `{ i8 1, [7 x i8] undef }` and a 40-bit field is five `i8`s; the
+  padding follows (WP-3950, `tests/codegen/union_bitfield_const.cpp`,
+  `tests/c/dcl/union-bitfield-constant-ir.c`). Every union constant (globals, arrays of unions, a local's
+  `__const` copy, template parameter objects) is built here. An image
+  with no recorded member is
   `zeroinitializer` when all its bytes are zero, else an error. When a
   global's definition has a different IR type from the declaration an
   earlier use created (a union, or a record holding one, initialized

@@ -1141,8 +1141,9 @@ impl Cg<'_> {
     }
 
     /// A union constant (clang `ConstStructBuilder` for unions): the active
-    /// member then `undef` padding, as the union's IR type when the element
-    /// types match it, else a literal struct.
+    /// member (an active bit-field as the `i8`s of the bytes it covers)
+    /// then `undef` padding, as the union's IR type when the element types
+    /// match it, else a literal struct.
     fn union_const(
         &mut self,
         img: &Img,
@@ -1167,23 +1168,39 @@ impl Cg<'_> {
                 ile.and_then(|l| crate::fold::flexible_elements_init(self.ast, l)) == Some(x)
             })
             .and_then(|x| self.folds.get(x).map(|c| (x, c)));
-        let (c, fs) = if let Some((x, v)) = fam {
+        // An active bit-field is written through clang's
+        // `ConstantAggregateBuilder::addBits` (`AppendBitField`): one
+        // `i8` per byte its bits cover, from the union's start, whatever
+        // its storage unit's IR type ([class.bit]/1, [class.union]/2).
+        let bf = self.tys.record(rd).bitfields.get(&f).copied().filter(|b| b.size > 0);
+        let mut elems = Vec::new();
+        let fs = if let Some((x, v)) = fam {
             let xt = self.ast.exprs.get(x).ty();
-            let c = self.const_value(v, xt, Some(x), false)?;
+            elems.push(self.const_value(v, xt, Some(x), false)?);
             let xit = self.tys.convert(xt);
-            (c, self.tys.size_align(&xit).0)
+            self.tys.size_align(&xit).0
+        } else if let Some(b) = bf {
+            // The bits outside the field are zero (`addBits` widens the
+            // value with `zext`); the targets are little-endian.
+            let (first, last) = (u64::from(b.offset), u64::from(b.offset) + u64::from(b.size));
+            let lo = b.storage_offset + first / 8;
+            if lo > 0 {
+                elems.push(self.padding_const(lo));
+            }
+            for k in first / 8..last.div_ceil(8) {
+                let (bl, bh) = (first.max(k * 8) - k * 8, last.min(k * 8 + 8) - k * 8);
+                let mask = ((1u16 << bh) - (1u16 << bl)) as u8;
+                let v = img.byte(off + b.storage_offset + k) & mask;
+                elems.push(self.m.const_int(LTy::I8, i128::from(v)));
+            }
+            b.storage_offset + last.div_ceil(8)
         } else {
             let fit = self.tys.convert(fq);
-            (self.image_const(img, off, &fit, sub)?, self.tys.size_align(&fit).0)
+            elems.push(self.image_const(img, off, &fit, sub)?);
+            self.tys.size_align(&fit).0
         };
-        let mut elems = vec![c];
         if size > fs {
-            let pt = self.m.types.array(LTy::I8, size - fs);
-            elems.push(if self.zero_init_padding() {
-                self.m.const_zero(pt)
-            } else {
-                self.m.const_undef(pt)
-            });
+            elems.push(self.padding_const(size - fs));
         }
         let want = self.m.types.struct_fields(t).map(<[LTy]>::to_vec).unwrap_or_default();
         let got: Vec<LTy> = elems.iter().map(|&v| self.m.const_type(v)).collect();
