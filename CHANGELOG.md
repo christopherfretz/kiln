@@ -8,6 +8,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3959)
+
+- Written references: the per-specialization row of an instantiated
+  unqualified call kept only its selected function, without `how`, the
+  ADL set or the lookup routes, when building the call instantiated a
+  constexpr winner's definition whose own overload resolutions (an
+  overloaded member call such as `c.begin()`) overwrote the
+  last-resolution slot before the call's lookup was described. The
+  call's rows are now kept until it is described (spec/ast.md §18.9.4,
+  §18.16).
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by

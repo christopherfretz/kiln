@@ -954,6 +954,15 @@ pub struct TokenLessSelection {
     pub flags: u8,
 }
 
+/// A rebuilt overload set whose resolution's rows are collected after
+/// nested work ([`WrittenRefs::watch_spec_last`], WP-3959).
+#[derive(Clone, Copy, Debug)]
+struct SpecWatch {
+    set: ExprId,
+    spec: Option<SpecRefId>,
+    key: Option<(ScopeRef, u32)>,
+}
+
 /// The table (spec/ast.md §18). Transient in snapshots (§17).
 #[derive(Clone, Debug, Default)]
 pub struct WrittenRefs {
@@ -1027,6 +1036,13 @@ pub struct WrittenRefs {
     /// The per-specialization entry the last overload-resolution patch
     /// made, with the overload set it resolved.
     spec_last: Option<(ExprId, SpecRefId)>,
+    /// The rebuilt overload sets of instantiated calls whose rows are
+    /// collected only after the call is built (innermost last), each with
+    /// the per-specialization and keyed rows its resolution made: building
+    /// the winner's reference can instantiate a constexpr definition whose
+    /// own resolutions overwrite `spec_last` and the keyed `last` (§18.9.4,
+    /// WP-3959). Transient, as `spec_last`.
+    spec_watch: Vec<SpecWatch>,
     /// The specialization the frames below depth `.0` stand for while a
     /// function template specialization's signature is substituted
     /// (§18.9.2): its declaration exists before its frame's entity says.
@@ -2516,13 +2532,22 @@ impl WrittenRefs {
     /// `index` of scope `scope`.
     pub fn set_subst_last(&mut self, x: ExprId, scope: ScopeRef, index: u32) {
         self.subst.last = Some((x, scope, index));
+        if let Some(w) = self.watch_of(x) {
+            w.key = Some((scope, index));
+        }
     }
 
-    /// The keyed row resolving the overload set `x` made, once.
+    /// The keyed row resolving the overload set `x` made, once (kept by
+    /// [`watch_spec_last`](Self::watch_spec_last) as for
+    /// [`take_spec_last`](Self::take_spec_last)).
     pub fn take_subst_last(&mut self, x: ExprId) -> Option<(ScopeRef, u32)> {
+        let watched = self.watch_of(x).and_then(|w| w.key.take());
         match self.subst.last.take() {
             Some((e, s, i)) if e == x => Some((s, i)),
-            _ => None,
+            other => {
+                self.subst.last = other;
+                watched
+            }
         }
     }
 
@@ -2542,14 +2567,48 @@ impl WrittenRefs {
     /// Remembers that resolving the overload set `x` made entry `id`.
     pub fn set_spec_last(&mut self, x: ExprId, id: SpecRefId) {
         self.spec_last = Some((x, id));
+        if let Some(w) = self.watch_of(x) {
+            w.spec = Some(id);
+        }
     }
 
-    /// The entry resolving the overload set `x` made, once.
+    /// The entry resolving the overload set `x` made, once: from the
+    /// last-resolution slot, or kept by [`watch_spec_last`](Self::watch_spec_last)
+    /// when a nested resolution overwrote the slot meanwhile.
     pub fn take_spec_last(&mut self, x: ExprId) -> Option<SpecRefId> {
+        let watched = self.watch_of(x).and_then(|w| w.spec.take());
         match self.spec_last.take() {
             Some((e, id)) if e == x => Some(id),
-            _ => None,
+            other => {
+                self.spec_last = other;
+                watched
+            }
         }
+    }
+
+    /// The rows resolving the rebuilt overload set `x` makes are kept for
+    /// [`take_spec_last`](Self::take_spec_last) and
+    /// [`take_subst_last`](Self::take_subst_last) until
+    /// [`unwatch_spec_last`](Self::unwatch_spec_last), whatever nested
+    /// resolutions happen in between (§18.9.4, WP-3959).
+    pub fn watch_spec_last(&mut self, x: ExprId) {
+        self.spec_watch.push(SpecWatch { set: x, spec: None, key: None });
+    }
+
+    /// Ends [`watch_spec_last`](Self::watch_spec_last) for `x`.
+    pub fn unwatch_spec_last(&mut self, x: ExprId) {
+        if let Some(i) = self.spec_watch.iter().rposition(|w| w.set == x) {
+            self.spec_watch.remove(i);
+        }
+    }
+
+    /// The innermost watch of the overload set `x`.
+    #[inline]
+    fn watch_of(&mut self, x: ExprId) -> Option<&mut SpecWatch> {
+        if self.spec_watch.is_empty() {
+            return None;
+        }
+        self.spec_watch.iter_mut().rev().find(|w| w.set == x)
     }
 
     /// Sets (or clears, returning the previous one) the specialization
