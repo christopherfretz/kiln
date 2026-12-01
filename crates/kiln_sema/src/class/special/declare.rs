@@ -422,8 +422,23 @@ impl Sema<'_, '_> {
         // (clang `Sema::IsOverload`; spec/sema-overload.md §4.3).
         let enable_if = self.new_fn_enable_if(&d.attrs);
         let cands: Vec<DeclId> = self.ast.lookup_local(class, name).iter().collect();
+        // [temp.expl.spec]/17: when the qualifier's implicit class
+        // specializations took every `template<>` (`template<>
+        // E<int *>::E(int *)`), the declaration is no function template
+        // specialization, so it matches no specialization of a member
+        // template the class declares (`template<> E(T);`, WP-3861) and
+        // none is deduced below (clang: no matching declaration).
+        let member_only = !in_class && self.templ.spec_own_header == Some(false);
         let mut matched = None;
         for c in cands {
+            if member_only
+                && self
+                    .ast
+                    .spec_info(self.ast.first(c))
+                    .is_some_and(|(_, i)| self.kind_of(i.template) == DeclKind::FunctionTemplate)
+            {
+                continue;
+            }
             let c = if templ {
                 // [temp.over.link]/7: member templates are the same entity
                 // only when their template heads are equivalent too; heads
@@ -538,6 +553,7 @@ impl Sema<'_, '_> {
         let mut dependent_spec = None;
         if matched.is_none()
             && shape != Shape::Dtor
+            && !member_only
             && ((self.at_explicit_head() && self.templ.explicit_spec.is_some())
                 || d.spec_id.is_some())
         {

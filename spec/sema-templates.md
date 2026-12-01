@@ -1016,22 +1016,39 @@ All of these are built by sema actions, which compute dependence as in
   template, and each instantiation of the class declares it again
   (`Substituter::member_explicit_fn_spec_id` sets `Declarator::spec_id`,
   which `act_on_special_declarator` takes as the `template<>`), so it is
-  the instantiated member template's specialization: it takes that
-  template's explicit-specifier ([temp.expl.spec]/1, [dcl.fct.spec]/3;
-  the specialization's own, `explicit(expr)` substituted with its
-  deduced arguments and the class's, [temp.deduct.general]/7), and its
+  the instantiated member template's specialization. The specialization
+  takes the TEMPLATE's explicit-specifier ([temp.expl.spec]/1,
+  [dcl.fct.spec]/3; an `explicit(expr)` substituted with the deduced
+  arguments and the class's, [temp.deduct.general]/7); an `explicit`
+  keyword written on the specialization itself is ignored. Its
   definition is the one in the class, instantiated with the class's
   arguments. A declarator no member template deduces in the pattern
   (`template<> Q(T)` of `template<class U> Q(U *)`) is a dependent
   specialization ([temp.dep.general]; clang
   `CheckDependentFunctionTemplateSpecialization`): a plain member there,
   recorded in `TemplState::dependent_member_specs` and matched in each
-  instantiation. An in-class conversion function declarator after
-  `template<>` matches no template (clang: "no function template
-  matches"; kiln declares a plain conversion function). Tests:
-  `temp.expl.spec/explicit-bool-ctor-conv-spec.cpp` (non-template
-  class), `temp.expl.spec/in-class-ctor-spec-explicit-class-template.cpp`,
-  `temp.expl.spec/in-class-ctor-spec-class-template-run.cpp`.
+  instantiation ("no function template matches" with the deduction
+  notes in one where nothing does). The map is carried by the PCH
+  snapshot and by the C++20 module declaration image (its own section,
+  `IMAGE_VERSION` 117; spec/modules.md §11.11). The instantiation's
+  match runs while the parser may hold the `template<>` of an enclosing
+  out-of-line declaration, so it leaves `TemplState::explicit_spec` to
+  that declaration. Out of class ([temp.expl.spec]/17), `template<>
+  template<> W<int>::W(short) {}` (a header for `W<int>`, one for the
+  constructor template) redefines the instantiation's specialization;
+  with one header (all taken by the implicit class specializations) the
+  declaration names a non-template member, which no specialization of
+  a member template matches and no deduction is tried for (clang: "does
+  not match any declaration"). An in-class conversion function
+  declarator after `template<>` matches no template (clang: "no
+  function template matches"; kiln declares a plain conversion
+  function). Tests: `temp.expl.spec/explicit-bool-ctor-conv-spec.cpp`
+  (non-template class),
+  `temp.expl.spec/in-class-ctor-spec-explicit-class-template.cpp`,
+  `temp.expl.spec/in-class-ctor-spec-class-template-run.cpp`,
+  `temp.expl.spec/in-class-ctor-spec-dependent-mismatch-fail.cpp`,
+  `temp.expl.spec/in-class-ctor-spec-out-of-line-{run,member-fail}.cpp`,
+  `temp.expl.spec/in-class-ctor-spec-module{,-image}-run.cpp`.
 
 **Partial specialization.** A non-empty template-head whose
 class-head-name (or variable declarator-id) is a template-id:

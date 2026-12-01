@@ -17,7 +17,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `explicit(expr)` ([temp.expl.spec]/2, [dcl.fct.spec]/3): conversions,
   copy-initialization and overload resolution no longer treat it as a
   converting constructor. One that only an instantiation deduces
-  (`template<> Q(T)` of `template<class U> Q(U *)`) is matched there.
+  (`template<> Q(T)` of `template<class U> Q(U *)`) is matched there,
+  also when the class template comes from a module built with
+  `-fkiln-bmi-image`. An out-of-class `template<> template<>
+  W<int>::W(short) {}` redefines that specialization; with a single
+  `template<>` the definition matches no declaration, as in clang.
 - A variable template or static data member template declared with a
   class template placeholder (`template<class T> H v = T{};`) deduces
   its type when a specialization is named, so `decltype(v<int>)` is

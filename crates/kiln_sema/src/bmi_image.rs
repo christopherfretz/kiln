@@ -104,7 +104,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 116;
+pub(crate) const IMAGE_VERSION: u32 = 117;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -800,6 +800,11 @@ struct Image {
     /// `(decl_rec, bits)` ascending by `decl_rec` (empty in all compat-22 and
     /// clean compat-19 modules).
     eval_rejected_decls: Vec<(u32, u8)>,
+    /// WP-3861: class-scope explicit specializations of a constructor or
+    /// `operator=` template that the class template's pattern declares
+    /// as plain members (`TemplState::dependent_member_specs`),
+    /// `(function_rec, member_template_rec)` ascending by function.
+    dependent_member_specs: Vec<(u32, u32)>,
     /// WP-1934: the written-reference table (spec/ast.md §18.10.2), the
     /// last section.
     refs: refs::Refs,
@@ -1714,6 +1719,7 @@ fn encode(img: &Image) -> Vec<u8> {
     clauses::encode_clauses(&mut w, &img.clauses);
     splits::encode_splits(&mut w, &img.splits);
     encode_eval_rejected_decls(&mut w, &img.eval_rejected_decls);
+    encode_dependent_member_specs(&mut w, &img.dependent_member_specs);
     refs::encode_refs(&mut w, &img.refs);
     w.0
 }
@@ -1724,6 +1730,28 @@ fn encode_eval_rejected_decls(w: &mut Wr, rows: &[(u32, u8)]) {
         w.u32(rec);
         w.u8(bits);
     }
+}
+
+fn encode_dependent_member_specs(w: &mut Wr, rows: &[(u32, u32)]) {
+    w.len(rows.len());
+    for &(f, t) in rows {
+        w.u32(f);
+        w.u32(t);
+    }
+}
+
+fn decode_dependent_member_specs(r: &mut Rd<'_>) -> Res<Vec<(u32, u32)>> {
+    let n = r.count(8)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let f = r.u32()?;
+        let t = r.u32()?;
+        out.push((f, t));
+    }
+    if !out.windows(2).all(|w| w[0].0 < w[1].0) {
+        return bad("dependent member specializations not ascending");
+    }
+    Ok(out)
 }
 
 fn decode_eval_rejected_decls(r: &mut Rd<'_>) -> Res<Vec<(u32, u8)>> {
@@ -2527,6 +2555,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.clauses = clauses::decode_clauses(&mut r)?;
     img.splits = splits::decode_splits(&mut r)?;
     img.eval_rejected_decls = decode_eval_rejected_decls(&mut r)?;
+    img.dependent_member_specs = decode_dependent_member_specs(&mut r)?;
     img.refs = refs::decode_refs(&mut r, want_refs)?;
     if !r.0.is_empty() {
         return bad("trailing bytes");
@@ -2822,6 +2851,15 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
     clauses::validate_clauses(img)?;
     if img.eval_rejected_decls.iter().any(|&(rec, _)| (rec as usize) >= nd) {
         return bad("bad eval-rejected declaration");
+    }
+    for &(f, t) in &img.dependent_member_specs {
+        let fun = img.decls.get(f as usize).map(|d| &d.payload);
+        let tmpl = img.decls.get(t as usize).map(|d| &d.payload);
+        if !matches!(fun, Some(Payload::Function { .. }))
+            || !matches!(tmpl, Some(Payload::Template { kind: 0, .. }))
+        {
+            return bad("bad dependent member specialization");
+        }
     }
     refs::validate_refs(img, &|q| qref_ok(q, nt))?;
     localexterns::validate_local_externs(img)?;
@@ -5303,6 +5341,7 @@ impl Writer<'_, '_, '_> {
         self.clauses_section();
         self.refs_section()?;
         self.eval_rejected_section();
+        self.dependent_member_specs_section()?;
         // Last: only locations the sections above carry.
         self.splits_section();
         Ok(())
@@ -5331,6 +5370,25 @@ impl Writer<'_, '_, '_> {
             }
         });
         self.img.eval_rejected_decls = out;
+    }
+
+    /// The class-scope specializations the pattern declares as plain
+    /// members (WP-3861): an importer matches them in each instantiation
+    /// as replay does, so one whose member template has no record is a
+    /// fallback (its instantiations would keep their own `explicit`).
+    fn dependent_member_specs_section(&mut self) -> W<()> {
+        let mut out = Vec::new();
+        for (f, t) in &self.s.templ.dependent_member_specs {
+            let Some(&rf) = self.recs.get(f) else { continue };
+            let rt = *self
+                .recs
+                .get(t)
+                .ok_or("a class-scope specialization whose member template is outside the image")?;
+            out.push((rf, rt));
+        }
+        out.sort_unstable();
+        self.img.dependent_member_specs = out;
+        Ok(())
     }
 
     /// The module unit's name, keyword and preamble words of the image.
@@ -6934,6 +6992,9 @@ impl Sema<'_, '_> {
         for &(rec, bits) in &img.eval_rejected_decls {
             self.ast.note_var_eval_rejected(ids[rec as usize], bits);
         }
+        for &(f, t) in &img.dependent_member_specs {
+            let _ = self.templ.dependent_member_specs.insert(ids[f as usize], ids[t as usize]);
+        }
         for (g, p) in img
             .decls
             .iter()
@@ -7605,6 +7666,7 @@ mod tests {
             clauses: clauses::Clauses::default(),
             splits: Vec::new(),
             eval_rejected_decls: Vec::new(),
+            dependent_member_specs: Vec::new(),
             refs: refs::Refs::default(),
             explinsts: explinst::ExplInsts::default(),
             patinits: patinit::PatInits::default(),
