@@ -2606,8 +2606,9 @@ context-free defaults (`NoEnv`):
   - `Array { elem, stride, len }`;
   - `Vector { elem, stride, len, bit_packed }` (fixed-length GNU/clang
     vectors, WP-3896; `bit_packed` is true for 1-bit-per-lane `bool` ext
-    vectors; integer lanes print in plain decimal without casts or char
-    quotes, matching clang's `APValue::printPretty`);
+    vectors; vector byte sizes share `TargetTypes::vector_width_align_bits`
+    with `kiln_abi::layout`, WP-3915; integer lanes print in plain decimal
+    without casts or char quotes, matching clang's `APValue::printPretty`);
   - `Record { members, union }`, with each `Member` carrying name, type,
     bit offset, size, bit-field width and `FieldDecl`, bases first;
   - `Unknown`.

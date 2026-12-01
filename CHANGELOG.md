@@ -8,6 +8,33 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3913, WP-3914, WP-3915)
+
+- **WP-3913:** Freezing `long double` (`x86_fp80`) vector constants on
+  x86-64 now checks each lane's initialized value length (`value_len`,
+  10 bytes for x87 80-bit extended) rather than its 16-byte stride with
+  tail padding in `Oven::walk`, preserving real lane values in IR
+  constants, constant evaluation, NTTP equivalence, and Itanium
+  mangling. `IrType::Vector` and codegen `ir_layout` also use LLVM's
+  80-bit element size for `x86_fp80` vectors so structs holding odd-lane
+  `long double` vectors (`ext_vector_type(3)`) emit matching tail
+  padding.
+- **WP-3914:** Array reference and pointer non-type template arguments
+  with qualification conversions (`const`, `volatile`, `const volatile`,
+  multi-dimensional arrays, struct arrays, multi-level pointer
+  conversions, and known-to-unknown bound array conversions) now compare
+  similar types (`TypeContext::similar`, `[conv.qual]/2`) in mangling
+  `lvalue_path`, `Sema::is_subobject_ptr` / `subobject_path`,
+  `nttp_value_expr`, and constant printing, emitting whole-object `cv`
+  conversions instead of `so` subobjects while keeping subobject `so`
+  and no-conversion forms intact.
+- **WP-3915:** Unified vector byte-size calculation in `AstNames::size_of`
+  and `kiln_abi::layout` onto `TargetTypes::vector_width_align_bits`
+  (and fixed `_BitInt` element sizing in `AstNames::size_of` via
+  `TargetTypes::bit_int_size_align_bits`), guarded by an exhaustive
+  `kiln_abi` unit test covering every `VectorKind` and element type on
+  AArch64 and x86-64.
+
 ### Fixed (WP-3888, WP-3889, WP-3892, WP-3896)
 
 - **WP-3888:** Implicit `co_await __promise.initial_suspend()` and

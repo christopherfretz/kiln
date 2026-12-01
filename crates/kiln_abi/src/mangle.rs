@@ -3147,9 +3147,11 @@ impl<'a, 'b> Mangler<'a, 'b> {
         sel: &[DeclId],
     ) -> LvaluePath {
         let ast = self.ast;
-        let same = |a: QualType, b: QualType| {
-            ast.types.canonical(a).without_quals() == ast.types.canonical(b).without_quals()
-        };
+        // Compare similar types ([conv.qual]/2; WP-3914) so an array/pointer
+        // reference or pointer NTTP with a qualification or bound-dropping
+        // conversion designates the whole object (`cv <type> ...`) rather than
+        // descending into element 0 as a `so` subobject.
+        let same = |a: QualType, b: QualType| ast.types.similar(a, b);
         let mut r = LvaluePath::default();
         let Some(mut cur) = obj else {
             r.past_end = offset != 0;

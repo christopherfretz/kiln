@@ -1119,10 +1119,15 @@ unadjusted alignment, as the classification does (WP-583).
   members are `linkonce_odr` in a comdat. `tests/mangle/out_of_line.cpp`.
 - **Class-type and vector NTTPs**: `Xtl <type> <fields> E` (clang's trimming of
   trailing zero members), `Xtl <vec-type> <lanes> EE` for GNU/clang vector
-  NTTPs including bit-packed `bool` ext vectors (trailing `+0`/`false` lanes
-  dropped, `-0.0` kept; WP-3896, `tests/codegen/nttp_vector.cpp`), `so`
-  subobject paths for pointers or references at an offset, `di` designators
-  for unions, and `_ZTA` template parameter objects. `tests/mangle/class_nttp.cpp`.
+  NTTPs including bit-packed `bool` ext vectors and x86-64 `x86_fp80`
+  `long double` vectors (trailing `+0`/`false` lanes dropped, `-0.0` kept;
+  WP-3896, WP-3913, `tests/codegen/nttp_vector.cpp`,
+  `tests/mangle/nttp_vector_long_double.cpp`), `cv <type>` for whole-object
+  array/pointer NTTPs with qualification or bound-dropping conversions
+  (`lvalue_path` compares `TypeContext::similar`, WP-3914,
+  `tests/mangle/nttp_array_qual.cpp`), `so` subobject paths for pointers or
+  references at an offset or subobject, `di` designators for unions, and
+  `_ZTA` template parameter objects. `tests/mangle/class_nttp.cpp`.
 - **`<template-param-decl>`** (clang 18+, cxx-abi #47): `Tn <type>` /
   `Tp` before the argument of an overloadable function template's
   non-type parameter whose type is dependent or undeduced. `Dc` is
