@@ -14,7 +14,10 @@ use crate::cond::{IfContext, IfEvaluator};
 use crate::include::{EmbedRequest, IncludeKind, IncludeRequest, ResolvedInclude};
 use crate::macros::MacroDef;
 use crate::preprocessor::{Cond, Frame, Marker, Preprocessor};
-use crate::record::{CondKind, CondOutcome, DefSource, IncKind, IncOutcome, SkippedIncOperandKind};
+use crate::record::{
+    CondKind, CondOutcome, DefSource, IncKind, IncOutcome, SkippedIncOperandKind,
+    SkippedIncResolution,
+};
 use crate::tok::{PpFlags, PpTok};
 
 /// The directive names the core dispatches on.
@@ -1595,8 +1598,34 @@ impl Preprocessor<'_, '_> {
         let end = self.dir_end;
         let cond = self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
         let parent = self.cur_file_ref().map_or(u32::MAX, |f| f.rec_inc);
+        let resolution = if self.opts.pp_record_resolve_skipped
+            && operand_kind == SkippedIncOperandKind::HeaderName
+            && !self.in_module_replay()
+        {
+            let angled = written.starts_with('<');
+            let inner = &written[1..written.len() - 1];
+            let includer = self.includer();
+            let lookup_from = if kind == IncKind::IncludeNext {
+                self.cur_file_ref().and_then(|f| f.lookup)
+            } else {
+                None
+            };
+            self.resolver.probe_skipped(self.sm, kind, inner, angled, includer, lookup_from)
+        } else {
+            SkippedIncResolution::Unresolved
+        };
         if let Some(r) = self.record.as_deref_mut() {
-            r.push_skipped_inc(kind, hash, end, operand, written, operand_kind, cond, parent);
+            r.push_skipped_inc(
+                kind,
+                hash,
+                end,
+                operand,
+                written,
+                operand_kind,
+                resolution,
+                cond,
+                parent,
+            );
         }
     }
 
@@ -1927,9 +1956,16 @@ impl Preprocessor<'_, '_> {
             return;
         }
         // The multiple-include optimization: re-including a guarded file
-        // whose guard macro is defined has no effect.
-        let once = self.once_files.contains(&r.file);
+        // whose guard macro is defined has no effect. `#import` enters a file
+        // at most once, counting prior `#include` entries (clang
+        // `HeaderSearch::ShouldEnterIncludeFile`, WP-3863), and marks the file
+        // imported so any subsequent `#include` skips it too.
+        let once = self.once_files.contains(&r.file)
+            || (d == Dir::Import && self.import_entered.contains(&r.file));
         if once || self.guards.get(&r.file).is_some_and(|&m| self.macros.is_defined(m)) {
+            if d == Dir::Import {
+                self.once_files.insert(r.file);
+            }
             if self.record.is_some() {
                 self.rec_skipped(ri, &r, once);
             }
@@ -2409,6 +2445,7 @@ impl Preprocessor<'_, '_> {
             offset: params.offset,
             name_span: h.tok.span,
             query_only: true,
+            need_file: false,
         };
         let v = match self.resolve_embed_req(&req) {
             None => 0,
@@ -2456,13 +2493,14 @@ impl Preprocessor<'_, '_> {
             offset: params.offset,
             name_span: ft.tok.span,
             query_only: false,
+            need_file: self.record.is_some(),
         };
         let Some(data) = self.resolve_embed_req(&req) else {
             self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None);
             self.emit(Diag::new(DiagId::pp_file_not_found, ft.tok.span).arg(&req.name));
             return;
         };
-        self.rec_inc_outcome(ri, IncOutcome::Embedded, None, data.lookup);
+        self.rec_inc_outcome(ri, IncOutcome::Embedded, data.file, data.lookup);
         if let (Some(r), Some(p)) = (self.record.as_deref_mut(), data.path.as_deref()) {
             r.set_resource(ri, p);
         }

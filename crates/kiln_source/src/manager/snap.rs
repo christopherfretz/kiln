@@ -35,8 +35,8 @@
 //!
 //! | field | class | how |
 //! |---|---|---|
-//! | `start`, `name`, `len` | state | as data |
-//! | `origin` | state | a buffer read from disk is restored as a lazy buffer of its path, checked against the content hash of its text on first use (`Origin::Lazy`, as [`SourceManager::add_lazy_file`]); a virtual buffer as itself; an overlaid one (`Origin::Overlay`) as a lazy buffer whose recorded copy was used, its text inline (the disk does not hold it) |
+//! | `name`, `loaded` (`start`, `len`, `origin`) | state | loaded buffers carry `start`, effective `name`, `len`, and `origin` (a disk buffer restores as `Origin::Lazy`, a virtual buffer as itself, an overlaid one as a lazy buffer with inline text); identify-only entries (`loaded == None`) carry `start == 0`, `len == 0`, and `identified_path` (`IDENTIFIED` tag, re-`stat`ed in `rebuild_by_path`, zero bytes read) |
+//! | `identified_path` | state | optional disk path for an identify-only entry |
 //! | `origin` (`Lazy::copy`) | rebuilt (lost) | a closure: a lazy buffer whose copy was already used is carried with its text inline; an unread one loses its copy |
 //! | `body` | state / rebuilt | a virtual buffer's text inline; a disk buffer's text is re-read from the file on first use, its load report recomputed then |
 //! | `lines` | rebuilt | the line-start cache, recomputed on first use |
@@ -52,7 +52,7 @@ use kiln_snap::{Desc, Reader, Schema, SchemaHash, Snap, SnapError, Writer};
 
 use super::{
     Alloc, Body, Entry, FILE_SPACE_END, FileEntry, FileKind, FileRange, LazyOutcome, LineDirective,
-    MACRO_SPACE_END, Origin, SourceManager, file_key, lock,
+    LoadedEntry, MACRO_SPACE_END, Origin, SourceManager, file_key, lock,
 };
 use crate::fx::FxHashMap;
 use crate::hash::content_hash;
@@ -64,46 +64,57 @@ const VIRTUAL: u8 = 0;
 const ON_DISK: u8 = 1;
 /// A lazy buffer whose recorded copy was used: path, hash and the text.
 const RECORDED: u8 = 2;
+/// Identify-only entry (`stat`ed for `(dev, ino)` identity only, zero bytes
+/// read and zero file location space consumed): optional disk path.
+const IDENTIFIED: u8 = 3;
 
 /// Buffers (spec/source.md "Snapshots"); see the module docs for the
 /// field classification.
 impl Snap for FileEntry {
     fn put(&self, w: &mut Writer) {
-        let FileEntry { start, name, len, origin, body, lines: _, line_directives } = self;
-        start.put(w);
-        name.put(w);
-        len.put(w);
-        let text = || body.get().map_or("", |b| &b.text);
-        match origin {
-            Origin::Virtual => {
-                w.u8(VIRTUAL);
-                w.str(text());
+        let FileEntry { name: _, identified_path, loaded, body, lines: _, line_directives } = self;
+        self.start().put(w);
+        w.str(self.name());
+        self.len().put(w);
+        match loaded.get() {
+            None => {
+                w.u8(IDENTIFIED);
+                identified_path.put(w);
             }
-            Origin::Disk => {
-                w.u8(ON_DISK);
-                PathBuf::from(&**name).put(w);
-                content_hash(text().as_bytes()).put(w);
-            }
-            Origin::ExpectedDisk { path, .. } => {
-                w.u8(ON_DISK);
-                path.put(w);
-                content_hash(text().as_bytes()).put(w);
-            }
-            // The text is the overlay's or a recorded fallback copy, not the
-            // disk's: carried inline, as a lazy buffer whose recorded copy was used.
-            Origin::Overlay | Origin::RecordedCopy => {
-                w.u8(RECORDED);
-                PathBuf::from(&**name).put(w);
-                content_hash(text().as_bytes()).put(w);
-                w.str(text());
-            }
-            Origin::Lazy { path, hash, copy: _ } => {
-                let copied = body.get().filter(|b| b.outcome == LazyOutcome::Copy);
-                w.u8(if copied.is_some() { RECORDED } else { ON_DISK });
-                path.put(w);
-                hash.put(w);
-                if let Some(b) = copied {
-                    w.str(&b.text);
+            Some(l) => {
+                let text = || body.get().map_or("", |b| &b.text);
+                match &l.origin {
+                    Origin::Virtual => {
+                        w.u8(VIRTUAL);
+                        w.str(text());
+                    }
+                    Origin::Disk => {
+                        w.u8(ON_DISK);
+                        PathBuf::from(self.name()).put(w);
+                        content_hash(text().as_bytes()).put(w);
+                    }
+                    Origin::ExpectedDisk { path, .. } => {
+                        w.u8(ON_DISK);
+                        path.put(w);
+                        content_hash(text().as_bytes()).put(w);
+                    }
+                    // The text is the overlay's or a recorded fallback copy, not the
+                    // disk's: carried inline, as a lazy buffer whose recorded copy was used.
+                    Origin::Overlay | Origin::RecordedCopy => {
+                        w.u8(RECORDED);
+                        PathBuf::from(self.name()).put(w);
+                        content_hash(text().as_bytes()).put(w);
+                        w.str(text());
+                    }
+                    Origin::Lazy { path, hash, copy: _ } => {
+                        let copied = body.get().filter(|b| b.outcome == LazyOutcome::Copy);
+                        w.u8(if copied.is_some() { RECORDED } else { ON_DISK });
+                        path.put(w);
+                        hash.put(w);
+                        if let Some(b) = copied {
+                            w.str(&b.text);
+                        }
+                    }
                 }
             }
         }
@@ -114,9 +125,6 @@ impl Snap for FileEntry {
         let start = u32::get(r)?;
         let name = Box::<str>::get(r)?;
         let len = u32::get(r)?;
-        if u64::from(start) + u64::from(len) >= FILE_SPACE_END {
-            return Err(r.invalid::<Self>("buffer outside the file location space"));
-        }
         let text = |r: &mut Reader<'_>, outcome| {
             let t = r.str()?;
             if t.len() != len as usize {
@@ -129,34 +137,52 @@ impl Snap for FileEntry {
                 outcome,
             })
         };
-        let (origin, body) = match r.u8()? {
-            VIRTUAL => (Origin::Virtual, Some(text(r, LazyOutcome::Disk)?)),
-            tag @ (ON_DISK | RECORDED) => {
-                let path = PathBuf::get(r)?;
-                let hash = u64::get(r)?;
-                let body = if tag == RECORDED { Some(text(r, LazyOutcome::Copy)?) } else { None };
-                (Origin::Lazy { path, hash, copy: None }, body)
+        let tag = r.u8()?;
+        let (identified_path, loaded_entry, body) = if tag == IDENTIFIED {
+            if start != 0 || len != 0 {
+                return Err(r.invalid::<Self>("identify-only entry with nonzero range"));
             }
-            t => return Err(r.bad_tag::<Self>(u64::from(t), 1)),
+            let identified_path = Option::<PathBuf>::get(r)?;
+            (identified_path, None, None)
+        } else {
+            if start == 0 || u64::from(start) + u64::from(len) >= FILE_SPACE_END {
+                return Err(r.invalid::<Self>("buffer outside the file location space"));
+            }
+            let (origin, body) = match tag {
+                VIRTUAL => (Origin::Virtual, Some(text(r, LazyOutcome::Disk)?)),
+                ON_DISK | RECORDED => {
+                    let path = PathBuf::get(r)?;
+                    let hash = u64::get(r)?;
+                    let body =
+                        if tag == RECORDED { Some(text(r, LazyOutcome::Copy)?) } else { None };
+                    (Origin::Lazy { path, hash, copy: None }, body)
+                }
+                t => return Err(r.bad_tag::<Self>(u64::from(t), 3)),
+            };
+            (None, Some(LoadedEntry { start, len, origin, name: None }), body)
         };
         let line_directives = RwLock::<Vec<LineDirective>>::get(r)?;
         {
             let dirs = line_directives.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if dirs.windows(2).any(|p| p[0].offset >= p[1].offset)
+            if (loaded_entry.is_none() && !dirs.is_empty())
+                || dirs.windows(2).any(|p| p[0].offset >= p[1].offset)
                 || dirs.iter().any(|d| d.offset > len || d.phys_line == 0)
             {
                 return Err(r.invalid::<Self>("line directives out of order or range"));
             }
+        }
+        let loaded = OnceLock::new();
+        if let Some(l) = loaded_entry {
+            let _ = loaded.set(l);
         }
         let cell = OnceLock::new();
         if let Some(b) = body {
             let _ = cell.set(b);
         }
         Ok(FileEntry {
-            start,
             name,
-            len,
-            origin,
+            identified_path,
+            loaded,
             body: cell,
             lines: OnceLock::new(),
             line_directives,
@@ -164,11 +190,12 @@ impl Snap for FileEntry {
     }
 
     const SCHEMA_HASH: u64 = SchemaHash::new("root", "FileEntry")
-        .note("FileEntry: tag 0 text | tag 1 path hash | tag 2 path hash text")
+        .note("FileEntry: tag 0 text | tag 1 path hash | tag 2 path hash text | tag 3 opt-path")
         .field::<u32>("start")
         .field::<Box<str>>("name")
         .field::<u32>("len")
         .field::<PathBuf>("path")
+        .field::<Option<PathBuf>>("identified_path")
         .field::<u64>("hash")
         .field::<String>("text")
         .skip("lines", "OnceLock<Box<[u32]>>")
@@ -177,11 +204,12 @@ impl Snap for FileEntry {
     fn schema(s: &mut Schema) {
         let d = Desc::new("root")
             .hash(Self::SCHEMA_HASH)
-            .note("FileEntry: tag 0 text | tag 1 path hash | tag 2 path hash text")
+            .note("FileEntry: tag 0 text | tag 1 path hash | tag 2 path hash text | tag 3 opt-path")
             .field::<u32>("start")
             .field::<Box<str>>("name")
             .field::<u32>("len")
             .field::<PathBuf>("path")
+            .field::<Option<PathBuf>>("identified_path")
             .field::<u64>("hash")
             .field::<String>("text")
             .skip::<OnceLock<Box<[u32]>>>("lines")
@@ -190,6 +218,7 @@ impl Snap for FileEntry {
             u32::schema(s);
             Box::<str>::schema(s);
             PathBuf::schema(s);
+            Option::<PathBuf>::schema(s);
             u64::schema(s);
             String::schema(s);
             RwLock::<Vec<LineDirective>>::schema(s);
@@ -331,25 +360,33 @@ impl SourceManager {
     fn check_restored(&self) -> Result<(), &'static str> {
         let nfiles = self.files.len();
         let names = self.presumed_names.len();
-        // Buffer ranges: each buffer's own range in id order, inclusion
-        // ranges of earlier buffers between them, contiguous from 1.
-        let (mut next_file, mut own) = (1u64, 0u32);
+        // Buffer ranges: each loaded buffer has its own range before any
+        // inclusion ranges of it; identify-only entries have no range. Ranges
+        // tile [1, next_file) contiguously.
+        let mut next_file = 1u64;
+        let mut own_seen = vec![false; nfiles as usize];
         for i in 0..self.ranges.len() {
             let Some(r) = self.ranges.get(i) else { return Err("missing range") };
             let Some(f) = self.files.get(r.file.0) else { return Err("range of an unknown file") };
-            let is_own = r.file.0 == own;
-            if r.file.0 > own
-                || r.len != f.len
-                || u64::from(r.start) != next_file
-                || (is_own && (f.start != r.start || r.included_from.is_valid()))
-            {
+            if !f.is_loaded() || r.len != f.len() || u64::from(r.start) != next_file {
                 return Err("buffer ranges do not tile the file location space");
             }
-            own += u32::from(is_own);
+            let idx = r.file.0 as usize;
+            if r.start == f.start() {
+                if r.included_from.is_valid() || own_seen[idx] {
+                    return Err("buffer ranges do not tile the file location space");
+                }
+                own_seen[idx] = true;
+            } else if !own_seen[idx] {
+                return Err("buffer ranges do not tile the file location space");
+            }
             next_file += u64::from(r.len) + 1;
         }
-        if own != nfiles {
-            return Err("a buffer without its own range");
+        for i in 0..nfiles {
+            let Some(f) = self.files.get(i) else { return Err("missing buffer") };
+            if own_seen[i as usize] != f.is_loaded() {
+                return Err("a buffer without its own range");
+            }
         }
         // Expansion entries: contiguous from `MACRO_BIT`; every location an
         // entry holds was allocated before it; one macro name per macro
@@ -424,14 +461,27 @@ impl SourceManager {
         Ok(())
     }
 
-    /// Re-identifies every on-disk buffer by its path, in id order (a
-    /// later buffer of the same file wins, as when it was loaded). A file
-    /// that is gone is left out: loading it again fails as it would.
+    /// Re-identifies every on-disk and identify-only buffer by its path, in id
+    /// order (a later buffer of the same file wins, as when it was loaded). A
+    /// file that is gone is left out: loading it again fails as it would.
     fn rebuild_by_path(&self) {
         let mut by_path = lock(&self.by_path);
         for i in 0..self.files.len() {
             let Some(f) = self.files.get(i) else { continue };
-            let Origin::Lazy { path, .. } = &f.origin else { continue };
+            let path = match f.origin() {
+                Some(Origin::Lazy { path, .. }) => path.as_path(),
+                None => match f.identified_path.as_deref() {
+                    Some(p) => p,
+                    None => continue,
+                },
+                Some(
+                    Origin::Disk
+                    | Origin::ExpectedDisk { .. }
+                    | Origin::Virtual
+                    | Origin::RecordedCopy
+                    | Origin::Overlay,
+                ) => continue,
+            };
             let Ok(meta) = fs::metadata(path) else { continue };
             if let Ok(key) = file_key(path, &meta) {
                 by_path.insert(key, FileId(i));

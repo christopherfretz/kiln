@@ -26,7 +26,7 @@ const TRIPLES: [&str; 2] = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-g
 
 /// Programs without constructors/destructors (not yet in sema); every
 /// dynamic class has a key function defined out of line.
-const PROGRAMS: [&str; 3] = [
+const PROGRAMS: [&str; 4] = [
     // Non-virtual this thunk.
     "struct A { virtual void f(); int a; };\n\
      struct B { virtual void f(); int b; };\n\
@@ -46,6 +46,10 @@ const PROGRAMS: [&str; 3] = [
      struct X { virtual void f() const; virtual void g() = 0; };\n\
      struct Y : X { void g() override; };\n\
      void X::f() const {} void Y::g() {}\n",
+    // Floating-point NTTP uses clang's 6-digit `%e` spelling (WP-3883).
+    "template <auto V> struct VFloat { virtual void f(); };\n\
+     template <> void VFloat<0.1>::f() {}\n\
+     template <> void VFloat<0.1f>::f() {}\n",
 ];
 
 fn clang_available() -> bool {

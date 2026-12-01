@@ -500,6 +500,7 @@ fn embed_observer_receives_shared_buffer_without_copy() {
         offset: Some(1),
         limit: Some(2),
         query_only: false,
+        need_file: false,
     };
     let data = hs.resolve_embed(&sm, &req).unwrap();
     assert_eq!(data.bytes, b"\x02\x03");

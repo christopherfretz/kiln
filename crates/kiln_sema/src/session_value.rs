@@ -805,7 +805,7 @@ impl<'s> Decoder<'s, '_, '_> {
                 };
                 let mut fields = Vec::new();
                 for m in members {
-                    if *union && (m.field.is_none() || m.field != active) {
+                    if m.is_virtual || *union && (m.field.is_none() || m.field != active) {
                         continue;
                     }
                     let Some(f) = m.field else {
@@ -1024,7 +1024,10 @@ impl<'s> Decoder<'s, '_, '_> {
                         first.into_iter().chain((0..members.len()).filter(|&i| Some(i) != first));
                     for i in order {
                         let m = &members[i];
-                        if m.bit_width.is_some() && m.field.is_none_or(|f| self.is_unnamed(f)) {
+                        // Virtual bases: `walk_virtual_bases`, below.
+                        if m.is_virtual
+                            || m.bit_width.is_some() && m.field.is_none_or(|f| self.is_unnamed(f))
+                        {
                             continue;
                         }
                         let at = m.offset_bits / 8;
