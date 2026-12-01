@@ -610,3 +610,111 @@ fn alias_chain_parsed() {
         assert_eq!(ast.alias_chain(non_alias).collect::<Vec<_>>(), Vec::<DeclId>::new());
     }
 }
+
+/// (WP-3945): `Ast::is_file_context` on parsed declarations across TU,
+/// namespace, `extern "C"`, `export {}`, classes (including out-of-line
+/// definitions), functions (locals, params, block-scope externs), enums /
+/// enumerators, and unqualified hidden friends vs `Friend` nodes.
+#[test]
+fn is_file_context_parsed() {
+    let (ast, interner) = parse(
+        "int g_var;\n\
+         void g_fn();\n\
+         namespace N {\n\
+           int n_var;\n\
+           extern \"C\" { void c_fn(); int c_var; }\n\
+           struct S {\n\
+             int field;\n\
+             static int sm;\n\
+             void method();\n\
+             struct Nested {};\n\
+             enum InnerEnum { InnerVal };\n\
+             friend void hidden_friend(S) {}\n\
+             friend void declared_friend();\n\
+           };\n\
+           int S::sm = 0;\n\
+           void S::method() {}\n\
+         }\n\
+         enum E { EnumVal };\n\
+         enum class SE { ScopedVal };\n\
+         void outer_fn(int param) {\n\
+           int local_var = param;\n\
+           extern int block_ext_var;\n\
+           extern void block_ext_fn();\n\
+           (void)local_var;\n\
+         }\n",
+    );
+
+    // TU, namespaces, namespace-scope decls, `extern "C"` decls -> true.
+    assert!(ast.is_file_context(ast.tu));
+    for (kind, spelling) in [
+        (DeclKind::Var, "g_var"),
+        (DeclKind::Function, "g_fn"),
+        (DeclKind::Namespace, "N"),
+        (DeclKind::Var, "n_var"),
+        (DeclKind::Function, "c_fn"),
+        (DeclKind::Var, "c_var"),
+        (DeclKind::CXXRecord, "S"),
+        (DeclKind::Enum, "E"),
+        (DeclKind::Enum, "SE"),
+        (DeclKind::Function, "outer_fn"),
+        // Unqualified friend functions have the enclosing namespace as their
+        // semantic context (even though their lexical context is `S`).
+        (DeclKind::Function, "hidden_friend"),
+        (DeclKind::Function, "declared_friend"),
+    ] {
+        let d = one(&ast, &interner, kind, spelling);
+        assert!(ast.is_file_context(d), "expected file context for {kind:?} {spelling}");
+    }
+
+    // Class members (in-class and out-of-line definitions), function locals /
+    // params / block-scope externs, enumerators -> false.
+    for (kind, spelling) in [
+        (DeclKind::Field, "field"),
+        (DeclKind::CXXRecord, "Nested"),
+        (DeclKind::Enum, "InnerEnum"),
+        (DeclKind::EnumConstant, "InnerVal"),
+        (DeclKind::EnumConstant, "EnumVal"),
+        (DeclKind::EnumConstant, "ScopedVal"),
+        (DeclKind::ParmVar, "param"),
+        (DeclKind::Var, "local_var"),
+        (DeclKind::Var, "block_ext_var"),
+        (DeclKind::Function, "block_ext_fn"),
+    ] {
+        let d = one(&ast, &interner, kind, spelling);
+        assert!(!ast.is_file_context(d), "expected non-file context for {kind:?} {spelling}");
+    }
+    // Both in-class declarations and out-of-line definitions of class members
+    // have the class as their semantic context.
+    for (kind, spelling) in [(DeclKind::Var, "sm"), (DeclKind::CXXMethod, "method")] {
+        let decls = all(&ast, &interner, kind, spelling);
+        assert_eq!(decls.len(), 2, "{spelling}");
+        for d in decls {
+            assert!(!ast.is_file_context(d), "member {spelling} decl {d:?}");
+        }
+    }
+    // `Friend` nodes themselves belong to the befriending class -> false.
+    let friends: Vec<DeclId> =
+        ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend).collect();
+    assert_eq!(friends.len(), 2);
+    for fr in friends {
+        assert!(!ast.is_file_context(fr), "Friend node {fr:?} should not be file context");
+    }
+
+    // `export { ... }` and `export` declarations at TU and namespace scope -> true.
+    let (mod_ast, mod_i) = parse(
+        "export module m_file_ctx;\n\
+         export int exp_top;\n\
+         export { int exp_blk; }\n\
+         namespace M { export { extern \"C\" { void exp_c_fn(); } } }\n",
+    );
+    for (kind, spelling) in [
+        (DeclKind::Var, "exp_top"),
+        (DeclKind::Var, "exp_blk"),
+        (DeclKind::Namespace, "M"),
+        (DeclKind::Function, "exp_c_fn"),
+    ] {
+        let d = one(&mod_ast, &mod_i, kind, spelling);
+        assert!(mod_ast.is_file_context(d), "expected file context for exported {spelling}");
+    }
+}

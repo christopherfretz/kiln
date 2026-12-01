@@ -289,19 +289,30 @@ impl Ast {
         quals.is_const() && !quals.is_volatile()
     }
 
-    /// True if the semantic context of `d` is a namespace (or the
-    /// translation unit), looking through linkage specifications and
-    /// `export` declarations.
-    fn is_file_context(&self, d: DeclId) -> bool {
+    /// True if the semantic context of `d` is a namespace or the
+    /// translation unit (or `d` has no parent context, i.e. `ast.tu`),
+    /// looking through `LinkageSpec` (`extern "C"` / `extern "C++"`) and
+    /// `Export` (`export { ... }`) blocks.
+    ///
+    /// Reads `d`'s semantic context (`ctx`), not its lexical context:
+    /// global/namespace declarations, declarations inside namespace-scope
+    /// `extern "C"` or `export` blocks, namespaces, `ast.tu`, and
+    /// unqualified hidden friend functions (whose semantic context is the
+    /// enclosing namespace) return `true`; class members (in-class and
+    /// out-of-line definitions), function parameters/locals/block-scope
+    /// `extern`s, enumerators (whose semantic context is the `Enum`), and
+    /// `Friend` nodes return `false`. Bounded to [`MAX_CTX`] steps.
+    pub fn is_file_context(&self, d: DeclId) -> bool {
         let mut c = self.decls.get(d).ctx();
-        while let Some(ctx) = c {
+        for _ in 0..MAX_CTX {
+            let Some(ctx) = c else { return true };
             match self.decls.get(ctx).kind() {
                 DeclKind::TranslationUnit | DeclKind::Namespace => return true,
                 DeclKind::LinkageSpec | DeclKind::Export => c = self.decls.get(ctx).ctx(),
                 _ => return false,
             }
         }
-        true
+        false
     }
 
     /// True if some semantic context of `d` is a function.

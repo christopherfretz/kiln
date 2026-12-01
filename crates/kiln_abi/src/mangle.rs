@@ -736,17 +736,9 @@ impl<'a> Vis<'a> {
 }
 
 /// True if `d`'s semantic context is a namespace (or the translation
-/// unit), looking through linkage specifications.
+/// unit), looking through linkage specifications and `export` blocks.
 fn is_file_context(ast: &Ast, d: DeclId) -> bool {
-    let mut c = ast.decls.get(d).ctx();
-    while let Some(ctx) = c {
-        match ast.decls.get(ctx).kind() {
-            DeclKind::TranslationUnit | DeclKind::Namespace => return true,
-            DeclKind::LinkageSpec | DeclKind::Export => c = ast.decls.get(ctx).ctx(),
-            _ => return false,
-        }
-    }
-    true
+    ast.is_file_context(d)
 }
 
 /// True if `d` (a function, member function, variable or static data

@@ -946,6 +946,18 @@ translation unit, when sema is gone) ask one computation:
   `extern "C"` context keeps it, as in clang (above), a block-scope
   `extern` one in an `extern "C"` function included. In C every function and
   variable with linkage has it.
+- `Ast::is_file_context(d) -> bool` (WP-3945; `crates/kiln_ast/src/linkage.rs`):
+  true when `d`'s semantic context (`ctx`) is a `Namespace` or
+  `TranslationUnit` (or `None`, i.e. `ast.tu`), looking through
+  `LinkageSpec` (`extern "C"` / `extern "C++"`) and `Export`
+  (`export { ... }`) blocks; bounded to `MAX_CTX` steps. Returns `true`
+  for global/namespace declarations, declarations inside namespace-scope
+  `extern "C"` or `export` blocks, namespaces, `ast.tu`, and unqualified
+  hidden friend functions (whose semantic context is the enclosing
+  namespace); returns `false` for class members (including out-of-line
+  definitions), function parameters/locals/block-scope `extern`s,
+  enumerators (whose semantic context is the `Enum`), and `Friend`
+  nodes. `kiln_abi::mangle` delegates to it.
 - `Ast::is_anonymous_namespace(ns) -> bool` and
   `Ast::is_inline_namespace(ns) -> bool` (WP-3935; `crates/kiln_ast/src/linkage.rs`):
   per-entity namespace predicates for tooling clients.

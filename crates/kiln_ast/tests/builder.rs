@@ -1105,3 +1105,65 @@ fn alias_chain_hops_and_cycle_bound() {
     assert!(cyc_steps > 0 && cyc_steps <= 10_000, "unexpected count {cyc_steps}");
     let _ = ast.resolve_alias(cyc1);
 }
+
+/// (WP-3945): `Ast::is_file_context` inspects the semantic context, looking
+/// through `LinkageSpec` and `Export` blocks, returning `true` for
+/// TU/namespace scope (and `ast.tu` itself) and `false` for records,
+/// functions, and enums.
+#[test]
+fn is_file_context_builder() {
+    let mut ast = new_ast();
+    let tu = ast.tu;
+
+    // `ast.tu` itself has no parent context -> true.
+    assert!(ast.is_file_context(tu));
+
+    // Global var, namespace, and nested `LinkageSpec` / `Export` blocks.
+    let g_var = int_var(&mut ast, tu, "g_var");
+    let ns = {
+        let h = head(&ast, tu, "N");
+        ast.builder().namespace(h, false, None)
+    };
+    let ns_var = int_var(&mut ast, ns, "ns_var");
+    let ext_c = ast.builder().linkage_spec(tu, LinkageLang::C, L);
+    let ext_c_var = int_var(&mut ast, ext_c, "ext_c_var");
+    let exp = ast.builder().export_decl(ns, L);
+    let exp_ext = ast.builder().linkage_spec(exp, LinkageLang::Cxx, L);
+    let exp_ext_var = int_var(&mut ast, exp_ext, "exp_ext_var");
+
+    for d in [g_var, ns, ns_var, ext_c, ext_c_var, exp, exp_ext, exp_ext_var] {
+        assert!(ast.is_file_context(d), "expected file context for {d:?}");
+    }
+
+    // Class members, function params/locals, and enumerators -> false.
+    let rec = {
+        let h = head(&ast, tu, "S");
+        ast.builder().record(h, TagKind::Struct, None)
+    };
+    let field = {
+        let h = head(&ast, rec, "f");
+        ast.builder().field(h, builtin(INT), None, 0)
+    };
+    let func = {
+        let h = head(&ast, tu, "fn_");
+        ast.builder().function(h, DeclKind::Function, builtin(INT), FnSpec::new(), None)
+    };
+    let p_name = name(&ast, "p");
+    let param = ast.builder().param(func, p_name, L, builtin(INT), 0, 0);
+    let local = int_var(&mut ast, func, "loc");
+    let en = {
+        let h = head(&ast, tu, "E");
+        ast.builder().enumeration(h, 0, None, None)
+    };
+    let enumerator = {
+        let h = head(&ast, en, "Ev");
+        ast.builder().enumerator(h, None)
+    };
+
+    assert!(ast.is_file_context(rec));
+    assert!(ast.is_file_context(func));
+    assert!(ast.is_file_context(en));
+    for d in [field, param, local, enumerator] {
+        assert!(!ast.is_file_context(d), "expected non-file context for {d:?}");
+    }
+}

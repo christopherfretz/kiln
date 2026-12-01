@@ -8,7 +8,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
-### Added (WP-3935, WP-3937)
+### Added (WP-3935, WP-3937, WP-3945)
 
 - **WP-3935:** Added public `Ast::is_inline_namespace(ns) -> bool` in
   `crates/kiln_ast/src/linkage.rs` right beside `Ast::is_anonymous_namespace`
@@ -21,6 +21,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (canonical first declaration, matching `resolve_alias`), empty for
   non-aliases, bounded to `10_000` hops, reusing `using_target` with zero
   new AST storage.
+- **WP-3945:** Made `Ast::is_file_context(d) -> bool` public in
+  `crates/kiln_ast/src/linkage.rs` with a `MAX_CTX` loop bound (and
+  `kiln_abi::mangle` delegating to it) and documented it in `spec/ast.md`
+  §4.5 (`Ast::enclosing_namespace` is covered by WP-3924, #1045).
 
 ### Changed (WP-3934)
 
