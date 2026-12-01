@@ -2372,8 +2372,10 @@ impl Cg<'_> {
             D::Float => (4, 4),
             D::Double | D::Ptr(_) => (8, 8),
             D::Fp128 | D::X86Fp80 => (16, 16),
-            // The lanes are packed (an `<N x i1>` is `N` bits), the total
-            // rounded up to a power of two.
+            // The lanes are packed (an `<N x i1>` is `N` bits; an
+            // `x86_fp80` is 80 bits), the total rounded up to a power of
+            // two; neither target caps vector ABI alignment in its data
+            // layout (WP-3946).
             D::Vector { len, elem, .. } => {
                 let bits = match ty.int_width(*elem) {
                     Some(w) => u64::from(w) * u64::from(*len),
@@ -2381,7 +2383,7 @@ impl Cg<'_> {
                     None => self.ir_layout(*elem).0 * 8 * u64::from(*len),
                 };
                 let bytes = bits.div_ceil(8).next_power_of_two();
-                (bytes, bytes.min(16))
+                (bytes, bytes)
             }
             _ => (0, 1),
         }
