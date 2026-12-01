@@ -12,13 +12,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Added `Ast::formal_linkage(DeclId) -> Linkage` for pure [basic.link]/3-6
   language-rule linkage, while `Ast::linkage` computes effective / symbol
-  linkage (weakening explicit specializations, partial specializations, and
-  instantiations by their template and template arguments — recursively
-  through compound types, parameter packs, nested specializations, template
-  template arguments, pointer/reference/member-pointer/reflection/class-type
-  NTTPs and `TemplateParamObject`s, and closure types or local classes —
-  and weakening non-`extern "C"` namespace-scope and class-member functions
-  and variables by their declared type), agreeing with
+  linkage (weakening function and class template specializations and partial
+  specializations by their template, and all specializations by their
+  template arguments — recursively through compound types, parameter packs,
+  nested specializations, template template arguments,
+  pointer/reference/member-pointer/reflection/class-type NTTPs and
+  `TemplateParamObject`s, and closure types or local classes; for
+  variable-template specializations, explicit specializations keep their own
+  declared linkage, instantiations take `static` from the matched pattern,
+  and only `[[clang::internal_linkage]]` on the pattern weakens — and
+  weakening non-`extern "C"` namespace-scope and class-member functions and
+  variables by their declared type), agreeing with
   `kiln_abi::mangle::is_internal_symbol` and LLVM IR linkage (found by a
   tooling client; spec/ast.md §4.5, §29.4).
 - Added `Ast::is_tu_local(DeclId) -> Option<bool>` implementing
@@ -26,12 +30,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `Ast::linkage`, returning `None` when undecidable (spec/ast.md §4.5,
   §29.4). Also extended module exposure checks for template template,
   non-type, and pack arguments ([basic.link]/15.4).
+
+### Fixed (WP-3897, WP-3899, WP-3895)
+
 - Fixed `std::meta::has_linkage(^^::)` and `std::meta::has_external_linkage(^^::)`
   to return `true` (changed from `false`), matching GCC 16.1 and [basic.link]/4
   for the global namespace.
-
-### Fixed (WP-3897, WP-3895)
-
 - A friend function template instantiated from a class template that
   redeclares a written namespace-scope function template no longer stamps
   `instantiated_from` onto the written namespace-scope declaration; only

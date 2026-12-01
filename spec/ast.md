@@ -925,16 +925,21 @@ translation unit, when sema is gone) ask one computation:
   `formal_linkage` (and `TemplateParamObject` from its type and value)
   and weakening:
   - explicit specializations, partial specializations, and instantiations
-    of function, class, and variable templates by the template's own
-    linkage and the linkage of every entity named by their template
-    arguments (recursively through compound types, parameter packs,
-    nested specializations, template template arguments, pointer /
-    reference / member-pointer / reflection / class-type NTTPs and
-    `TemplateParamObject`s, and closure types or local classes; a
-    template argument never weakens to `Linkage::None`, and the global
-    namespace `^^::`, global namespace aliases to non-TU-local
-    namespaces, kept type aliases before canonicalization, and
-    `DataMemberSpec` types/annotations match `kiln_abi::mangle::reflect`);
+    of function and class templates by the template's own linkage, and
+    specializations of function, class, and variable templates by the
+    linkage of every entity named by their template arguments (for
+    variable-template specializations, explicit specializations keep
+    their own declared linkage, instantiations take `static` from the
+    matched pattern, and only `[[clang::internal_linkage]]` on the
+    pattern weakens; template-argument weakening walks recursively
+    through compound types, parameter packs, nested specializations,
+    template template arguments, pointer / reference / member-pointer /
+    reflection / class-type NTTPs and `TemplateParamObject`s, and
+    closure types or local classes; a template argument never weakens to
+    `Linkage::None`, and the global namespace `^^::`, global namespace
+    aliases to non-TU-local namespaces, kept type aliases before
+    canonicalization, and `DataMemberSpec` types/annotations match
+    `kiln_abi::mangle::reflect`);
   - non-`extern "C"` namespace-scope and class-member functions and
     variables by their declared type (parameter types and non-deduced
     return type for functions; variable type for variables), agreeing
@@ -953,7 +958,8 @@ translation unit, when sema is gone) ask one computation:
     purposes, and closure types) defined outside a class-specifier,
     function body, or initializer (/15.2); specializations and partial
     specializations of a TU-local template (/15.3) or with a TU-local
-    template argument (/15.4, /16, including reflection values and
+    template argument (/15.4, /16, including reflection values, base
+    relationships `(D, B)` when `D` or `B` is TU-local per /16.3.2, and
     `DataMemberSpec`s per /16.3.3), and members of TU-local class
     template specializations; and `TemplateParamObject`s whose type or
     value is TU-local (/16).
@@ -9499,15 +9505,17 @@ with TU-local template arguments now have `Linkage::Internal` from
 [basic.link]/3-6 (used by reflection's `has_*_linkage` queries and sema's
 redeclaration and module-exposure checks). `Ast::linkage(d)` (§4.5)
 computes effective / symbol linkage (clang `NamedDecl::getLinkageInternal`),
-weakening explicit specializations, partial specializations, and
-instantiations by their template and template arguments (recursively
-through compound types, packs, nested specializations, template template
-arguments, pointer/reference/member-pointer/reflection/class-type NTTPs
-and `TemplateParamObject`s, and closure types or local classes) and
-weakening non-`extern "C"` namespace-scope and class-member functions and
-variables by their declared type — agreeing with
-`kiln_abi::mangle::is_internal_symbol` and LLVM IR linkage for every
-emitted symbol with linkage. `Ast::is_tu_local(d) -> Option<bool>` (§4.5)
+weakening function and class template specializations and partial
+specializations by their template, weakening all specializations by their
+template arguments (recursively through compound types, packs, nested
+specializations, template template arguments, pointer/reference/member-pointer/reflection/class-type
+NTTPs and `TemplateParamObject`s, and closure types or local classes) —
+while variable-template explicit specializations keep their own declared
+linkage, instantiations take `static` from the matched pattern, and only
+`[[clang::internal_linkage]]` on the pattern weakens — and weakening
+non-`extern "C"` namespace-scope and class-member functions and variables
+by their declared type, agreeing with `kiln_abi::mangle::is_internal_symbol`
+and LLVM IR linkage for every emitted symbol with linkage. `Ast::is_tu_local(d) -> Option<bool>` (§4.5)
 implements [basic.link]/15.1-15.4 and /16 bullet by bullet independently
 of `Ast::linkage`, returning `None` when undecidable (cycles, unpopulated
 `DataMemberSpec`, or dependent arguments). Both walks use cycle-safe
