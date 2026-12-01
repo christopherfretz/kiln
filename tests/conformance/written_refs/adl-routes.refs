@@ -1,0 +1,156 @@
+wp3885-legacy.h:7:30-7:31  type  'E' -> E@wp3885-legacy.h:7:17 in=legacy::detail::operator|@wp3885-legacy.h:7:32
+wp3885-legacy.h:7:42-7:43  type  'E' -> E@wp3885-legacy.h:7:17 in=a@wp3885-legacy.h:7:44
+wp3885-legacy.h:7:47-7:48  type  'E' -> E@wp3885-legacy.h:7:17 in=b@wp3885-legacy.h:7:49
+wp3885-legacy.h:8:10-8:11  type  'E' -> E@wp3885-legacy.h:7:17 in=legacy::detail::operator|@wp3885-legacy.h:7:32
+wp3885-legacy.h:8:21-8:22  expr  'a' -> a@wp3885-legacy.h:7:44 in=legacy::detail::operator|@wp3885-legacy.h:7:32
+wp3885-legacy.h:8:35-8:36  expr  'b' -> b@wp3885-legacy.h:7:49 in=legacy::detail::operator|@wp3885-legacy.h:7:32
+wp3885-legacy.h:10:46-10:47  type  'T' -> T@wp3885-legacy.h:10:17 in=a@wp3885-legacy.h:10:48
+wp3885-legacy.h:10:51-10:52  type  'T' -> T@wp3885-legacy.h:10:17 in=b@wp3885-legacy.h:10:53
+wp3885-legacy.h:11:10-11:11  expr  'a' -> a@wp3885-legacy.h:10:48 in=legacy::detail::operator==@wp3885-legacy.h:10:35
+wp3885-legacy.h:11:12-11:13  member  'v' -> (dependent) in=legacy::detail::operator==@wp3885-legacy.h:10:35
+wp3885-legacy.h:11:12-11:13  member  'v' -> legacy::K::v@wp3885-legacy.h:18:7 spec=legacy::detail::operator==<legacy::K>@wp3885-legacy.h:10:35
+wp3885-legacy.h:11:17-11:18  expr  'b' -> b@wp3885-legacy.h:10:53 in=legacy::detail::operator==@wp3885-legacy.h:10:35
+wp3885-legacy.h:11:19-11:20  member  'v' -> (dependent) in=legacy::detail::operator==@wp3885-legacy.h:10:35
+wp3885-legacy.h:11:19-11:20  member  'v' -> legacy::K::v@wp3885-legacy.h:18:7 spec=legacy::detail::operator==<legacy::K>@wp3885-legacy.h:10:35
+wp3885-legacy.h:11:14-11:16  operator  '==' -> (dependent) in=legacy::detail::operator==@wp3885-legacy.h:10:35 def=1+adl
+wp3885-legacy.h:11:14-11:16  operator  '==' def=legacy::detail::operator==@wp3885-legacy.h:10:35
+wp3885-legacy.h:11:14-11:16  operator  '==' -> (builtin) spec=legacy::detail::operator==<legacy::K>@wp3885-legacy.h:10:35 how=builtin routes=none
+wp3885-legacy.h:14:7-14:13  nns  'detail' -> legacy::detail@wp3885-legacy.h:6:11 in=legacy::operator|@wp3885-legacy.h:14:15
+wp3885-legacy.h:14:15-14:24  using-decl  'operator|' -> legacy::detail::operator|@wp3885-legacy.h:7:32 q=wp3885-legacy.h:14:7 in=legacy::operator|@wp3885-legacy.h:14:15
+wp3885-legacy.h:15:7-15:13  nns  'detail' -> legacy::detail@wp3885-legacy.h:6:11 in=legacy::operator==@wp3885-legacy.h:15:15
+wp3885-legacy.h:15:15-15:25  using-decl  'operator==' -> legacy::detail::operator==@wp3885-legacy.h:10:35 q=wp3885-legacy.h:15:7 in=legacy::operator==@wp3885-legacy.h:15:15
+12:10-12:16  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=(anonymous)@12:19
+12:18-12:19  type  'F' -> legacy::F@wp3885-legacy.h:16:6 q=12:10 in=(anonymous)@12:19
+14:24-14:28  expr  'pick' -> pick@12:5 in=test_r1@14:5 adl-ns=legacy@wp3885-legacy.h:5:11 adl-enum=legacy::F@wp3885-legacy.h:16:6 adl-bring=legacy@wp3885-legacy.h:5:11<-legacy::F@wp3885-legacy.h:16:6 routes=ord(::->pick@12:5)
+14:29-14:35  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=test_r1@14:5
+14:37-14:39  expr  'fx' -> legacy::fx@wp3885-legacy.h:16:21 q=14:29 in=test_r1@14:5
+14:42-14:48  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=test_r1@14:5
+14:50-14:52  expr  'fy' -> legacy::fy@wp3885-legacy.h:16:29 q=14:42 in=test_r1@14:5
+14:40-14:41  operator  '|' -> legacy::detail::operator|<F>@wp3885-legacy.h:7:32 found=legacy::operator|@wp3885-legacy.h:14:15 in=test_r1@14:5 how=adl adl-ns=legacy@wp3885-legacy.h:5:11 adl-enum=legacy::F@wp3885-legacy.h:16:6 adl-bring=legacy@wp3885-legacy.h:5:11<-legacy::F@wp3885-legacy.h:16:6 routes=adl-ns(legacy@wp3885-legacy.h:5:11->legacy::operator|@wp3885-legacy.h:14:15)
+22:9-22:10  type  'A' -> r2_legacy::A@21:8 in=(anonymous)@22:10
+24:8-24:9  type  'A' -> r2_legacy::A@21:8 in=(anonymous)@24:9
+26:24-26:26  expr  'rf' -> r2_legacy::rf@24:5 in=test_r2@26:5 how=adl adl-ns=r2_legacy::v1@20:18,r2_legacy@19:11 adl-cls=r2_legacy::A@21:8 adl-bring=r2_legacy::v1@20:18<-r2_legacy::A@21:8;r2_legacy@19:11<-r2_legacy::A@21:8 routes=adl-ns(r2_legacy@19:11->r2_legacy::rf@24:5)
+26:27-26:36  nns  'r2_legacy' -> r2_legacy@19:11 in=test_r2@26:5
+26:38-26:39  type  'A' -> r2_legacy::A@21:8 q=26:27 in=test_r2@26:5
+26:45-26:48  expr  'fv1' -> r2_legacy::fv1@22:5 in=test_r2@26:5 how=adl adl-ns=r2_legacy::v1@20:18,r2_legacy@19:11 adl-cls=r2_legacy::A@21:8 adl-bring=r2_legacy::v1@20:18<-r2_legacy::A@21:8;r2_legacy@19:11<-r2_legacy::A@21:8 routes=adl-ns(r2_legacy::v1@20:18->r2_legacy::fv1@22:5)
+26:49-26:58  nns  'r2_legacy' -> r2_legacy@19:11 in=test_r2@26:5
+26:60-26:61  type  'A' -> r2_legacy::A@21:8 q=26:49 in=test_r2@26:5
+34:43-34:47  nns  'r3_m' -> r3_m@29:11 in=(anonymous)@34:53
+34:51-34:52  template  'X' -> X@34:34 in=(anonymous)@34:53
+34:49-34:50  template  'W' -> r3_m::W@30:44 q=34:43 in=(anonymous)@34:53
+36:24-36:25  expr  'g' -> r3_n::g<r3_n::TT>@34:41 found=r3_n::g@34:41 in=test_r3@36:5 how=adl adl-ns=r3_m@29:11,r3_n@32:11 adl-cls=r3_m::W@30:44 adl-bring=r3_m@29:11<-r3_m::W@30:44;r3_n@32:11<-r3_n::TT@33:25 routes=adl-ns(r3_n@32:11->r3_n::g@34:41)
+36:26-36:30  nns  'r3_m' -> r3_m@29:11 in=test_r3@36:5
+36:34-36:38  nns  'r3_n' -> r3_n@32:11 in=test_r3@36:5
+36:40-36:42  template  'TT' -> r3_n::TT@33:25 q=36:34 in=test_r3@36:5
+36:32-36:33  template  'W' -> r3_m::W@30:44 q=36:26 in=test_r3@36:5
+41:7-41:8  type  'T' -> r4_d::T@40:8 in=(anonymous)@41:8
+44:7-44:11  nns  'r4_d' -> r4_d@39:11 in=r4_e::f@44:13
+44:13-44:14  using-decl  'f' -> r4_d::f@41:5 q=44:7 in=r4_e::f@44:13
+47:17-47:21  using-directive  'r4_d' -> r4_d@39:11 in=(tu)
+48:14-48:18  nns  'r4_e' -> r4_e@43:11 in=R4V@48:8
+48:20-48:21  base  'U' -> r4_e::U@45:8 q=48:14 in=R4V@48:8
+48:23-48:27  nns  'r4_d' -> r4_d@39:11 in=R4V@48:8
+48:29-48:30  base  'T' -> r4_d::T@40:8 q=48:23 in=R4V@48:8
+50:11-50:12  expr  'f' -> r4_d::f@41:5 in=r@50:7 how=both udir=r4_d@47:1 adl-ns=r4_d@39:11 adl-cls=r4_d::T@40:8 adl-bring=r4_d@39:11<-r4_d::T@40:8 routes=ord(::,udir=r4_d@47:1->r4_d::f@41:5),adl-ns(r4_d@39:11->r4_d::f@41:5)
+50:13-50:17  nns  'r4_d' -> r4_d@39:11 in=r@50:7
+50:19-50:20  type  'T' -> r4_d::T@40:8 q=50:13 in=r@50:7
+51:11-51:12  expr  'f' -> r4_d::f@41:5 in=s@51:7 how=both udir=r4_d@47:1 adl-ns=::,r4_e@43:11,r4_d@39:11 adl-cls=R4V@48:8,r4_e::U@45:8,r4_d::T@40:8 adl-bring=::<-R4V@48:8;r4_e@43:11<-r4_e::U@45:8;r4_d@39:11<-r4_d::T@40:8 routes=ord(::,udir=r4_d@47:1->r4_d::f@41:5),adl-ns(r4_e@43:11->r4_e::f@44:13),adl-ns(r4_d@39:11->r4_d::f@41:5)
+51:13-51:16  type  'R4V' -> R4V@48:8 in=s@51:7
+52:10-52:11  expr  'r' -> r@50:7 in=test_r4@49:5
+52:14-52:15  expr  's' -> s@51:7 in=test_r4@49:5
+58:24-58:25  type  'Q' -> r5_n::Q@57:8 in=(anonymous)@58:25 how=injected
+58:27-58:28  type  'Q' -> r5_n::Q@57:8 in=(anonymous)@58:28 how=injected
+61:24-61:28  nns  'r5_n' -> r5_n@56:11 in=test_r5@61:5
+61:30-61:31  type  'Q' -> r5_n::Q@57:8 q=61:24 in=test_r5@61:5
+61:36-61:40  nns  'r5_n' -> r5_n@56:11 in=test_r5@61:5
+61:42-61:43  type  'Q' -> r5_n::Q@57:8 q=61:36 in=test_r5@61:5
+61:34-61:35  operator  '|' -> r5_n::operator|@58:14 in=test_r5@61:5 how=adl adl-ns=r5_n@56:11 adl-cls=r5_n::Q@57:8 adl-bring=r5_n@56:11<-r5_n::Q@57:8 routes=adl-friend(r5_n::Q@57:8->r5_n::operator|@58:14)
+64:25-64:31  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=test_r6@64:6
+64:33-64:34  type  'K' -> legacy::K@wp3885-legacy.h:17:8 q=64:25 in=test_r6@64:6
+64:41-64:47  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=test_r6@64:6
+64:49-64:50  type  'K' -> legacy::K@wp3885-legacy.h:17:8 q=64:41 in=test_r6@64:6
+64:38-64:40  operator  '!=' -> legacy::detail::operator==<legacy::K>@wp3885-legacy.h:10:35 found=legacy::operator==@wp3885-legacy.h:15:15 in=test_r6@64:6 rewritten how=adl adl-ns=legacy@wp3885-legacy.h:5:11 adl-cls=legacy::K@wp3885-legacy.h:17:8 adl-bring=legacy@wp3885-legacy.h:5:11<-legacy::K@wp3885-legacy.h:17:8 names=operator!=,operator== routes=adl-ns(legacy@wp3885-legacy.h:5:11->legacy::operator==@wp3885-legacy.h:15:15)
+65:29-65:30  type  'T' -> T@65:17 in=a@65:31
+65:34-65:35  type  'T' -> T@65:17 in=b@65:36
+65:48-65:49  expr  'a' -> a@65:31 in=neq@65:25
+65:53-65:54  expr  'b' -> b@65:36 in=neq@65:25
+65:50-65:52  operator  '!=' -> (dependent) in=neq@65:25 def=0+adl
+65:50-65:52  operator  '!=' -> legacy::detail::operator==<legacy::K>@wp3885-legacy.h:10:35 found=legacy::operator==@wp3885-legacy.h:15:15 spec=neq<legacy::K>@65:25 rewritten how=adl adl-ns=legacy@wp3885-legacy.h:5:11 adl-cls=legacy::K@wp3885-legacy.h:17:8 adl-bring=legacy@wp3885-legacy.h:5:11<-legacy::K@wp3885-legacy.h:17:8 names=operator!=,operator== routes=adl-ns(legacy@wp3885-legacy.h:5:11->legacy::operator==@wp3885-legacy.h:15:15)
+66:29-66:32  expr  'neq' -> neq<legacy::K>@65:25 found=neq@65:25 in=test_r6_dep@66:6 adl-ns=legacy@wp3885-legacy.h:5:11 adl-cls=legacy::K@wp3885-legacy.h:17:8 adl-bring=legacy@wp3885-legacy.h:5:11<-legacy::K@wp3885-legacy.h:17:8 routes=ord(::->neq@65:25)
+66:33-66:39  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=test_r6_dep@66:6
+66:41-66:42  type  'K' -> legacy::K@wp3885-legacy.h:17:8 q=66:33 in=test_r6_dep@66:6
+66:47-66:53  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=test_r6_dep@66:6
+66:55-66:56  type  'K' -> legacy::K@wp3885-legacy.h:17:8 q=66:47 in=test_r6_dep@66:6
+69:20-69:21  type  'T' -> T@69:17 in=merge@69:22
+69:28-69:29  type  'T' -> T@69:17 in=a@69:30
+69:33-69:34  type  'T' -> T@69:17 in=b@69:35
+69:47-69:48  expr  'a' -> a@69:30 in=merge@69:22
+69:51-69:52  expr  'b' -> b@69:35 in=merge@69:22
+69:49-69:50  operator  '|' -> (dependent) in=merge@69:22 def=0+adl
+69:49-69:50  operator  '|' -> legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 found=legacy::operator|@wp3885-legacy.h:14:15 spec=merge<legacy::F>@69:22 how=adl adl-ns=legacy@wp3885-legacy.h:5:11 adl-enum=legacy::F@wp3885-legacy.h:16:6 adl-bring=legacy@wp3885-legacy.h:5:11<-legacy::F@wp3885-legacy.h:16:6 routes=adl-ns(legacy@wp3885-legacy.h:5:11->legacy::operator|@wp3885-legacy.h:14:15)
+70:1-70:7  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=test_r7@70:11
+70:9-70:10  type  'F' -> legacy::F@wp3885-legacy.h:16:6 q=70:1 in=test_r7@70:11
+70:30-70:35  expr  'merge' -> merge<F>@69:22 found=merge@69:22 in=test_r7@70:11 adl-ns=legacy@wp3885-legacy.h:5:11 adl-enum=legacy::F@wp3885-legacy.h:16:6 adl-bring=legacy@wp3885-legacy.h:5:11<-legacy::F@wp3885-legacy.h:16:6 routes=ord(::->merge@69:22)
+70:36-70:42  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=test_r7@70:11
+70:44-70:46  expr  'fx' -> legacy::fx@wp3885-legacy.h:16:21 q=70:36 in=test_r7@70:11
+70:48-70:54  nns  'legacy' -> legacy@wp3885-legacy.h:5:11 in=test_r7@70:11
+70:56-70:58  expr  'fy' -> legacy::fy@wp3885-legacy.h:16:29 q=70:48 in=test_r7@70:11
+76:24-76:28  nns  'r9_n' -> r9_n@73:11 in=test_r9@76:5
+76:30-76:31  expr  'a' -> r9_n::a@74:10 q=76:24 in=test_r9@76:5
+76:34-76:38  nns  'r9_n' -> r9_n@73:11 in=test_r9@76:5
+76:40-76:41  expr  'a' -> r9_n::a@74:10 q=76:34 in=test_r9@76:5
+76:32-76:33  operator  '|' -> (builtin) in=test_r9@76:5 how=builtin adl-ns=r9_n@73:11 adl-enum=r9_n::E@74:6 adl-bring=r9_n@73:11<-r9_n::E@74:6 routes=none
+81:17-81:18  type  'M' -> mem_ctrl::M@80:8 in=(anonymous)@81:18 how=injected
+84:33-84:41  nns  'mem_ctrl' -> mem_ctrl@79:11 in=test_member_oper@84:5
+84:43-84:44  type  'M' -> mem_ctrl::M@80:8 q=84:33 in=test_member_oper@84:5
+84:49-84:57  nns  'mem_ctrl' -> mem_ctrl@79:11 in=test_member_oper@84:5
+84:59-84:60  type  'M' -> mem_ctrl::M@80:8 q=84:49 in=test_member_oper@84:5
+84:47-84:48  operator  '+' -> mem_ctrl::M::operator+@81:7 in=test_member_oper@84:5 how=member adl-ns=mem_ctrl@79:11 adl-cls=mem_ctrl::M@80:8 adl-bring=mem_ctrl@79:11<-mem_ctrl::M@80:8 routes=none
+88:63-88:64  expr  'v' -> v@88:47 in=udl_ns1::operator""_k@88:15
+91:63-91:64  expr  'v' -> v@91:47 in=udl_ns2::operator""_w@91:15
+93:7-93:14  nns  'udl_ns1' -> udl_ns1@87:11 in=operator""_k@93:16
+93:16-93:28  using-decl  'operator""_k' -> udl_ns1::operator""_k@88:15 q=93:7 in=operator""_k@93:16
+94:17-94:24  using-directive  'udl_ns2' -> udl_ns2@90:11 in=(tu)
+95:26-95:28  ud-suffix  '_k' -> udl_ns1::operator""_k@88:15 found=operator""_k@93:16 in=test_udl@95:5 routes=ord(::->operator""_k@93:16)
+95:32-95:34  ud-suffix  '_w' -> udl_ns2::operator""_w@91:15 in=test_udl@95:5 udir=udl_ns2@94:1 routes=ord(::,udir=udl_ns2@94:1->udl_ns2::operator""_w@91:15)
+104:3-104:7  type  'Iter' -> rng::detail::Iter@101:8 in=rng::detail::Iter::operator++@104:9 how=injected
+103:34-103:35  expr  'p' -> rng::detail::Iter::p@102:7 in=rng::detail::Iter::operator*@103:7
+105:7-105:8  expr  'p' -> rng::detail::Iter::p@102:7 in=rng::detail::Iter::operator++@104:9
+109:17-109:21  type  'Iter' -> rng::detail::Iter@101:8 in=a@109:22
+109:25-109:29  type  'Iter' -> rng::detail::Iter@101:8 in=b@109:30
+109:42-109:43  expr  'a' -> a@109:22 in=rng::detail::operator==@109:6
+109:44-109:45  member  'p' -> rng::detail::Iter::p@102:7 in=rng::detail::operator==@109:6
+109:49-109:50  expr  'b' -> b@109:30 in=rng::detail::operator==@109:6
+109:51-109:52  member  'p' -> rng::detail::Iter::p@102:7 in=rng::detail::operator==@109:6
+111:1-111:5  type  'Iter' -> rng::detail::Iter@101:8 in=rng::detail::begin@111:6
+111:12-111:15  type  'Seq' -> rng::detail::Seq@110:8 in=(anonymous)@111:15
+112:1-112:5  type  'Iter' -> rng::detail::Iter@101:8 in=rng::detail::end@112:6
+112:10-112:13  type  'Seq' -> rng::detail::Seq@110:8 in=(anonymous)@112:13
+114:7-114:13  nns  'detail' -> rng::detail@100:11 in=rng::begin@114:15
+114:15-114:20  using-decl  'begin' -> rng::detail::begin@111:6 q=114:7 in=rng::begin@114:15
+115:7-115:13  nns  'detail' -> rng::detail@100:11 in=rng::end@115:15
+115:15-115:18  using-decl  'end' -> rng::detail::end@112:6 q=115:7 in=rng::end@115:15
+116:7-116:13  nns  'detail' -> rng::detail@100:11 in=rng::operator==@116:15
+116:15-116:25  using-decl  'operator==' -> rng::detail::operator==@109:6 q=116:7 in=rng::operator==@116:15
+117:15-117:21  nns  'detail' -> rng::detail@100:11 in=rng::Wrap@117:8
+117:23-117:26  base  'Seq' -> rng::detail::Seq@110:8 q=117:15 in=rng::Wrap@117:8
+121:16-121:19  nns  'rng' -> rng@99:11 in=test_implicit_range_for@119:5
+121:21-121:25  type  'Wrap' -> rng::Wrap@117:8 q=121:16 in=test_implicit_range_for@119:5
+122:5-122:8  expr  'sum' -> sum@120:7 in=test_implicit_range_for@119:5
+122:12-122:13  expr  'x' -> x@121:12 in=test_implicit_range_for@119:5
+124:10-124:13  expr  'sum' -> sum@120:7 in=test_implicit_range_for@119:5
+token-less  51:13  builtin-conversion -> (builtin) how=builtin
+token-less  76:30  builtin-conversion -> (builtin) how=builtin
+token-less  76:40  builtin-conversion -> (builtin) how=builtin
+token-less  88:63  builtin-conversion -> (builtin) how=builtin
+token-less  91:63  builtin-conversion -> (builtin) how=builtin
+token-less  121:3  range-begin -> rng::detail::begin@111:6 found=rng::begin@114:15 how=adl adl-ns=rng@99:11,rng::detail@100:11 adl-cls=rng::Wrap@117:8,rng::detail::Seq@110:8 adl-bring=rng@99:11<-rng::Wrap@117:8;rng::detail@100:11<-rng::detail::Seq@110:8 routes=adl-ns(rng@99:11->rng::begin@114:15),adl-ns(rng::detail@100:11->rng::detail::begin@111:6)
+token-less  121:3  range-end -> rng::detail::end@112:6 found=rng::end@115:15 how=adl adl-ns=rng@99:11,rng::detail@100:11 adl-cls=rng::Wrap@117:8,rng::detail::Seq@110:8 adl-bring=rng@99:11<-rng::Wrap@117:8;rng::detail@100:11<-rng::detail::Seq@110:8 routes=adl-ns(rng@99:11->rng::end@115:15),adl-ns(rng::detail@100:11->rng::detail::end@112:6)
+token-less  121:3  range-ne -> rng::detail::operator==@109:6 rewritten how=adl adl-ns=rng::detail@100:11 adl-cls=rng::detail::Iter@101:8 adl-bring=rng::detail@100:11<-rng::detail::Iter@101:8 names=operator!=,operator== routes=adl-ns(rng::detail@100:11->rng::detail::operator==@109:6)
+token-less  121:3  range-inc -> rng::detail::Iter::operator++@104:9 how=member routes=none
+token-less  121:3  range-deref -> rng::detail::Iter::operator*@103:7 how=member routes=none
+token-less  121:14  builtin-conversion -> (builtin) how=builtin
+token-less  wp3885-legacy.h:8:21  builtin-conversion -> (builtin) spec=legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 how=builtin
+token-less  wp3885-legacy.h:8:35  builtin-conversion -> (builtin) spec=legacy::detail::operator|<legacy::F>@wp3885-legacy.h:7:32 how=builtin
+token-less  wp3885-legacy.h:16:26  builtin-conversion -> (builtin) how=builtin
+token-less  wp3885-legacy.h:16:34  builtin-conversion -> (builtin) how=builtin

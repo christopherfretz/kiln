@@ -5011,3 +5011,393 @@ template void f2<int>();
         }
     });
 }
+
+/// WP-3885: end-to-end API verification of R1–R7, R9, member operator control,
+/// `UdSuffix`, and existing token-less lookups (range-for & structured binding
+/// `get`), checking bringers (A1–A2), looked-up names (B), and routes (C1–C6).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers R1–R9, member control, UDL, and token-less")]
+fn wp3885_lookup_routes_and_bringers_through_the_api() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::names::{DeclName, OverloadedOperator as OO};
+    use kiln_ast::written_refs::{REF_REWRITTEN, RefLookup, RefRole, RouteKind, TokenLessRole};
+
+    let src = "\
+namespace legacy {
+  namespace detail {
+    template <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }
+    template <class T> constexpr bool operator==(T a, T b) { return a.v == b.v; }
+  }
+  using detail::operator|;
+  using detail::operator==;
+  enum F : unsigned { fx = 1, fy = 2 };
+  struct K { int v; };
+}
+int pick(legacy::F) { return 0; }
+int pick(unsigned) { return 1; }
+int test_r1() { return pick(legacy::fx | legacy::fy); }
+
+namespace r2_legacy {
+  inline namespace v1 {
+    struct A {};
+    int fv1(A) { return 2; }
+  }
+  int rf(A) { return 1; }
+}
+int test_r2() { return rf(r2_legacy::A{}) + fv1(r2_legacy::A{}); }
+
+namespace r3_m { template <template <class> class X> struct W {}; }
+namespace r3_n {
+  template <class> struct TT {};
+  template <template <class> class X> int g(r3_m::W<X>) { return 3; }
+}
+int test_r3() { return g(r3_m::W<r3_n::TT>{}); }
+
+namespace r4_d { struct T {}; int f(T) { return 1; } }
+namespace r4_e { using r4_d::f; struct U {}; }
+using namespace r4_d;
+struct R4V : r4_e::U, r4_d::T {};
+int test_r4() { int r = f(r4_d::T{}); int s = f(R4V{}); return r + s; }
+
+namespace r5_n { struct Q { friend int operator|(Q, Q) { return 0; } }; }
+int test_r5() { return r5_n::Q{} | r5_n::Q{}; }
+
+bool test_r6() { return legacy::K{1} != legacy::K{2}; }
+
+template <class T> T merge(T a, T b) { return a | b; }
+legacy::F test_r7() { return merge(legacy::fx, legacy::fy); }
+
+namespace r9_n { enum E { a }; }
+int test_r9() { return r9_n::a | r9_n::a; }
+
+namespace mem_ctrl { struct M { int operator+(M) const { return 0; } }; }
+int test_mem() { return mem_ctrl::M{} + mem_ctrl::M{}; }
+
+namespace udl_ns1 { constexpr int operator\"\"_k(unsigned long long v) { return int(v); } }
+namespace udl_ns2 { constexpr int operator\"\"_w(unsigned long long v) { return int(v); } }
+using udl_ns1::operator\"\"_k;
+using namespace udl_ns2;
+int test_udl() { return 1_k + 2_w; }
+
+namespace rng {
+  namespace detail {
+    struct Iter { int *p; int operator*() const { return *p; } Iter &operator++() { ++p; return *this; } };
+    bool operator==(Iter a, Iter b) { return a.p == b.p; }
+    struct Seq { int a[2]; };
+    Iter begin(Seq &s) { return {s.a}; }
+    Iter end(Seq &s) { return {s.a + 2}; }
+  }
+  using detail::begin;
+  using detail::end;
+  struct Wrap : detail::Seq {};
+}
+int test_rng() { int sum = 0; for (int x : rng::Wrap{{1, 2}}) sum += x; return sum; }
+";
+
+    with_ast(src, |ast, sm| {
+        let t = &ast.written_refs;
+        let qname = |d: kiln_ast::DeclId| {
+            let mut s = String::new();
+            kiln_ast::types::TypeNames::write_decl_name(ast, d, true, &mut s);
+            s
+        };
+        let find_op_on_line = |line: u32| {
+            t.iter()
+                .find(|(_, r)| r.role == RefRole::Operator && line_col(sm, r.range.lo).0 == line)
+                .map_or_else(|| panic!("no operator entry on line {line}"), |(id, _)| id)
+        };
+        let find_expr_on_line = |line: u32, want: &str| {
+            t.iter()
+                .find(|(_, r)| {
+                    r.role == RefRole::Expr
+                        && line_col(sm, r.range.lo).0 == line
+                        && r.entity.is_some_and(|e| qname(e).ends_with(want))
+                })
+                .map_or_else(|| panic!("no expr entry {want} on line {line}"), |(id, _)| id)
+        };
+
+        // R1: line 13 `legacy::fx | legacy::fy`
+        let r1 = find_op_on_line(13);
+        assert_eq!(t.get(r1).how, RefLookup::Adl);
+        assert!(t.routes_complete(r1));
+        assert_eq!(t.lookup_names(r1), &[DeclName::operator(OO::Pipe)]);
+        let r1_adl = t.adl_set(r1).expect("R1 adl");
+        assert_eq!(r1_adl.namespaces().len(), 1);
+        assert_eq!(qname(r1_adl.namespaces()[0]), "legacy");
+        assert_eq!(
+            r1_adl.namespace_bringers(0).iter().map(|&d| qname(d)).collect::<Vec<_>>(),
+            vec!["legacy::F"]
+        );
+        let r1_rts = t.routes(r1);
+        assert_eq!(r1_rts.len(), 1);
+        assert_eq!(ast.decls.get(r1_rts[0].found).kind(), DeclKind::UsingShadow);
+        assert_eq!(r1_rts[0].kind, RouteKind::AdlNamespace { ns: r1_adl.namespaces()[0] });
+
+        // R2: line 22 `rf(r2_legacy::A{}) + fv1(r2_legacy::A{})`
+        let r2_rf = find_expr_on_line(22, "rf");
+        let r2_adl = t.adl_set(r2_rf).expect("R2 adl");
+        assert_eq!(r2_adl.namespaces().len(), 2);
+        for (ns, bringers) in r2_adl.namespaces_with_bringers() {
+            assert!(matches!(qname(ns).as_str(), "r2_legacy" | "r2_legacy::v1"));
+            assert_eq!(
+                bringers.iter().map(|&d| qname(d)).collect::<Vec<_>>(),
+                vec!["r2_legacy::A"]
+            );
+        }
+        assert!(t.routes_complete(r2_rf));
+        assert_eq!(t.routes(r2_rf).len(), 1);
+        match t.routes(r2_rf)[0].kind {
+            RouteKind::AdlNamespace { ns } => assert_eq!(qname(ns), "r2_legacy"),
+            other => panic!("expected AdlNamespace{{r2_legacy}}, got {other:?}"),
+        }
+        let r2_fv1 = find_expr_on_line(22, "fv1");
+        assert!(t.routes_complete(r2_fv1));
+        assert_eq!(t.routes(r2_fv1).len(), 1, "C4: no second route through enclosing namespace");
+        match t.routes(r2_fv1)[0].kind {
+            RouteKind::AdlNamespace { ns } => assert_eq!(qname(ns), "r2_legacy::v1"),
+            other => panic!("expected AdlNamespace{{r2_legacy::v1}}, got {other:?}"),
+        }
+
+        // R3: line 29 `g(r3_m::W<r3_n::TT>{})`
+        let r3 = find_expr_on_line(29, "g");
+        let r3_adl = t.adl_set(r3).expect("R3 adl");
+        let r3_n_bringers = r3_adl
+            .namespaces_with_bringers()
+            .find(|&(ns, _)| qname(ns) == "r3_n")
+            .expect("r3_n in adl_set")
+            .1;
+        assert_eq!(r3_n_bringers.iter().map(|&d| qname(d)).collect::<Vec<_>>(), vec!["r3_n::TT"]);
+        assert!(t.routes_complete(r3));
+        assert_eq!(t.routes(r3).len(), 1);
+        assert!(
+            matches!(t.routes(r3)[0].kind, RouteKind::AdlNamespace { ns } if qname(ns) == "r3_n")
+        );
+
+        // R4: line 35 `f(r4_d::T{})` and `f(R4V{})`
+        let r4_calls: Vec<_> = t
+            .iter()
+            .filter(|(_, r)| {
+                r.role == RefRole::Expr
+                    && line_col(sm, r.range.lo).0 == 35
+                    && r.entity.is_some_and(|e| qname(e) == "r4_d::f")
+            })
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(r4_calls.len(), 2);
+        // Call 1: Ordinary{udir} + AdlNamespace{r4_d}, how == Both
+        assert_eq!(t.get(r4_calls[0]).how, RefLookup::Both);
+        assert!(t.routes_complete(r4_calls[0]));
+        let r4_1 = t.routes(r4_calls[0]);
+        assert_eq!(r4_1.len(), 2);
+        assert!(matches!(r4_1[0].kind, RouteKind::Ordinary { udir: Some(_), .. }));
+        assert!(matches!(r4_1[1].kind, RouteKind::AdlNamespace { ns } if qname(ns) == "r4_d"));
+        // Call 2: Ordinary{udir} + AdlNamespace{r4_e} (shadow!) + AdlNamespace{r4_d}
+        assert_eq!(t.get(r4_calls[1]).how, RefLookup::Both);
+        assert!(t.routes_complete(r4_calls[1]));
+        let r4_2 = t.routes(r4_calls[1]);
+        assert_eq!(r4_2.len(), 3);
+        let e_route = r4_2
+            .iter()
+            .find(|rt| matches!(rt.kind, RouteKind::AdlNamespace { ns } if qname(ns) == "r4_e"))
+            .expect("AdlNamespace{r4_e}");
+        assert_eq!(ast.decls.get(e_route.found).kind(), DeclKind::UsingShadow);
+
+        // R5: line 38 `r5_n::Q{} | r5_n::Q{}`
+        let r5 = find_op_on_line(38);
+        assert!(t.routes_complete(r5));
+        assert_eq!(t.routes(r5).len(), 1);
+        match t.routes(r5)[0].kind {
+            RouteKind::AdlFriend { class } => assert_eq!(qname(class), "r5_n::Q"),
+            other => panic!("expected AdlFriend{{r5_n::Q}}, got {other:?}"),
+        }
+
+        // R6: line 40 `legacy::K{1} != legacy::K{2}`
+        let r6 = find_op_on_line(40);
+        assert_ne!(t.get(r6).flags & REF_REWRITTEN, 0);
+        assert!(t.routes_complete(r6));
+        assert_eq!(
+            t.lookup_names(r6),
+            &[DeclName::operator(OO::ExclaimEqual), DeclName::operator(OO::EqualEqual)]
+        );
+        assert_eq!(t.routes(r6).len(), 1);
+        assert_eq!(ast.decls.get(t.routes(r6)[0].found).kind(), DeclKind::UsingShadow);
+        assert!(
+            matches!(t.routes(r6)[0].kind, RouteKind::AdlNamespace { ns } if qname(ns) == "legacy")
+        );
+
+        // R7: line 42 `a | b` in `merge<T>` -> SpecRef carries R1's route
+        let r7_pat = find_op_on_line(42);
+        let r7_specs: Vec<_> = t.specs_of(r7_pat).map(|(_, r)| *r).collect();
+        assert_eq!(r7_specs.len(), 1);
+        assert!(t.spec_routes_complete(&r7_specs[0]));
+        let r7_rts = t.spec_routes(&r7_specs[0]);
+        assert_eq!(r7_rts.len(), 1);
+        assert_eq!(ast.decls.get(r7_rts[0].found).kind(), DeclKind::UsingShadow);
+        assert!(matches!(r7_rts[0].kind, RouteKind::AdlNamespace { ns } if qname(ns) == "legacy"));
+
+        // R9: line 46 `r9_n::a | r9_n::a` -> built-in selected: empty routes + ROUTES_COMPLETE
+        let r9 = find_op_on_line(46);
+        assert_eq!(t.get(r9).how, RefLookup::Builtin);
+        assert!(t.routes_complete(r9));
+        assert!(t.routes(r9).is_empty());
+
+        // Member operator control: line 49 `mem_ctrl::M{} + mem_ctrl::M{}` -> empty routes + ROUTES_COMPLETE
+        let mem = find_op_on_line(49);
+        assert_eq!(t.get(mem).how, RefLookup::Member);
+        assert!(t.routes_complete(mem));
+        assert!(t.routes(mem).is_empty());
+
+        // UdSuffix: line 55 `1_k + 2_w`
+        let udls: Vec<_> =
+            t.iter().filter(|(_, r)| r.role == RefRole::UdSuffix).map(|(id, _)| id).collect();
+        assert_eq!(udls.len(), 2);
+        assert!(t.routes_complete(udls[0]));
+        assert_eq!(t.routes(udls[0]).len(), 1);
+        assert_eq!(ast.decls.get(t.routes(udls[0])[0].found).kind(), DeclKind::UsingShadow);
+        assert!(matches!(t.routes(udls[0])[0].kind, RouteKind::Ordinary { udir: None, .. }));
+        assert!(t.routes_complete(udls[1]));
+        assert_eq!(t.routes(udls[1]).len(), 1);
+        assert!(matches!(t.routes(udls[1])[0].kind, RouteKind::Ordinary { udir: Some(_), .. }));
+
+        // Token-less range-for: `begin` has 2 ADL routes (shadow in `rng` + direct in `rng::detail`),
+        // `range-ne` has rewritten `lookup_names = [!=, ==]`.
+        let r_begin = ast
+            .token_less_selections()
+            .find(|r| r.role == TokenLessRole::RangeBegin)
+            .expect("range-begin");
+        assert!(t.token_less_routes_complete(r_begin));
+        assert_eq!(t.token_less_routes(r_begin).len(), 2);
+        assert_eq!(
+            ast.decls.get(t.token_less_routes(r_begin)[0].found).kind(),
+            DeclKind::UsingShadow
+        );
+        let r_ne = ast
+            .token_less_selections()
+            .find(|r| r.role == TokenLessRole::RangeNe)
+            .expect("range-ne");
+        assert!(t.token_less_routes_complete(r_ne));
+        assert_eq!(
+            t.token_less_lookup_names(r_ne),
+            &[DeclName::operator(OO::ExclaimEqual), DeclName::operator(OO::EqualEqual)]
+        );
+    });
+}
+
+/// WP-3885: direct (non-overloaded) unqualified calls (block-scope using,
+/// parenthesized `(f)(x)`, implicit-`this` member), `SubstRef` rows with
+/// `-fkiln-written-ref-keys`, and fail-closed `ROUTES_COMPLETE` on template
+/// token-less operators with definition-context `ord_override`.
+#[test]
+fn wp3885_subst_keys_direct_calls_and_fail_closed() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{RefLookup, RefRole, RouteKind, TokenLessRole};
+
+    let src = "\
+namespace ns {
+  void f(int) {}
+  struct S {
+    void m(int) {}
+    void call_m() { m(1); }
+  };
+}
+void test_direct() {
+  using ns::f;
+  f(1);
+  (f)(2);
+}
+namespace legacy {
+  namespace detail {
+    template <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }
+  }
+  using detail::operator|;
+  enum F : unsigned { fx = 1, fy = 2 };
+}
+template <class...> using void_t = void;
+template <class T, class = void> struct has_or { static constexpr int v = 0; };
+template <class T> struct has_or<T, void_t<decltype(T{} | T{})>> { static constexpr int v = 1; };
+int use_has_or = has_or<legacy::F>::v;
+namespace before {
+  struct It { int *p; };
+  bool operator!=(It a, It b) { return a.p != b.p; }
+  It &operator++(It &a) { ++a.p; return a; }
+  int &operator*(It a) { return *a.p; }
+  struct R { int a[2]; };
+  It begin(R &r) { return {r.a}; }
+  It end(R &r) { return {r.a + 2}; }
+}
+using namespace before;
+template <class T> void dep_rf(T &r) { for (auto x : r) (void)x; }
+void use_dep_rf(before::R &r) { dep_rf(r); }
+";
+
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { written_refs: true, written_ref_keys: true, ..ParseOptions::default() };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "the source compiles");
+    let ast = &tu.ast;
+    let t = &ast.written_refs;
+    let qname = |d: kiln_ast::DeclId| {
+        let mut s = String::new();
+        kiln_ast::types::TypeNames::write_decl_name(ast, d, true, &mut s);
+        s
+    };
+
+    // Implicit-this member call `m(1)` on line 5 -> empty routes + ROUTES_COMPLETE (C1).
+    let m_call = t
+        .iter()
+        .find(|(_, r)| r.role == RefRole::Expr && line_col(&sm, r.range.lo).0 == 5)
+        .map(|(id, _)| id)
+        .expect("m(1)");
+    assert!(t.routes_complete(m_call));
+    assert!(t.routes(m_call).is_empty());
+
+    // Direct block-scope `f(1)` (line 10) and parenthesized `(f)(2)` (line 11):
+    // Ordinary route with UsingShadow preserved!
+    for line in [10u32, 11u32] {
+        let f_call = t
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Expr && line_col(&sm, r.range.lo).0 == line)
+            .map_or_else(|| panic!("f call on line {line}"), |(id, _)| id);
+        assert!(t.routes_complete(f_call));
+        let rts = t.routes(f_call);
+        assert_eq!(rts.len(), 1);
+        assert_eq!(ast.decls.get(rts[0].found).kind(), DeclKind::UsingShadow);
+        assert!(matches!(rts[0].kind, RouteKind::Ordinary { udir: None, .. }));
+    }
+
+    // SubstRef row from `OrType<legacy::F>`: carries R1's shadow route!
+    let mut found_subst_route = false;
+    for (kid, _) in t.subst_keys() {
+        for r in t.subst_rows(kid) {
+            if t.get(r.entry).role == RefRole::Operator && t.subst_routes_complete(r) {
+                let rts = t.subst_routes(r);
+                if rts.len() == 1
+                    && ast.decls.get(rts[0].found).kind() == DeclKind::UsingShadow
+                    && matches!(rts[0].kind, RouteKind::AdlNamespace { ns } if qname(ns) == "legacy")
+                {
+                    found_subst_route = true;
+                }
+            }
+        }
+    }
+    assert!(found_subst_route, "expected SubstRef row for OrType<legacy::F> to carry R1 route");
+
+    // Fail-closed check: `dep_rf(before::R&)` uses `ord_override` with `how=both`;
+    // definition-time ordinary walk provenance is not stored on `OperSetId`, so
+    // `ROUTES_COMPLETE` must NOT be set and routes must be empty (fail closed!).
+    let dep_ne = ast
+        .token_less_selections()
+        .find(|r| r.role == TokenLessRole::RangeNe && r.spec.is_some())
+        .expect("dep RangeNe");
+    assert_eq!(dep_ne.how, RefLookup::Both);
+    assert!(
+        !t.token_less_routes_complete(dep_ne),
+        "must fail closed when ord provenance is absent"
+    );
+    assert!(t.token_less_routes(dep_ne).is_empty());
+}

@@ -3,15 +3,15 @@
 22:20-22:21  type  'T' -> T@22:17 in=declval@22:24
 27:17-27:18  type  'T' -> T@26:17 in=can_swap@27:8
 27:29-27:33  expr  'swap' -> (dependent) in=can_swap@27:8 def=0+adl
-27:29-27:33  expr  'swap' -> n::swap@19:6 key=partial:can_swap@27:8<n::S, void> how=adl adl-ns=n@17:11 adl-cls=n::S@18:8
+27:29-27:33  expr  'swap' -> n::swap@19:6 key=partial:can_swap@27:8<n::S, void> how=adl adl-ns=n@17:11 adl-cls=n::S@18:8 adl-bring=n@17:11<-n::S@18:8 routes=adl-ns(n@17:11->n::swap@19:6)
 27:42-27:43  type  'T' -> T@26:17 in=can_swap@27:8
 27:34-27:41  expr  'declval' -> (dependent) in=can_swap@27:8 def=1+adl
 27:34-27:41  expr  'declval' def=declval@22:24
-27:34-27:41  expr  'declval' -> declval<n::S &>@22:24 found=declval@22:24 key=partial:can_swap@27:8<n::S, void> adl-ns=
+27:34-27:41  expr  'declval' -> declval<n::S &>@22:24 found=declval@22:24 key=partial:can_swap@27:8<n::S, void> adl-ns= routes=ord(::->declval@22:24)
 27:58-27:59  type  'T' -> T@26:17 in=can_swap@27:8
 27:50-27:57  expr  'declval' -> (dependent) in=can_swap@27:8 def=1+adl
 27:50-27:57  expr  'declval' def=declval@22:24
-27:50-27:57  expr  'declval' -> declval<n::S &>@22:24 found=declval@22:24 key=partial:can_swap@27:8<n::S, void> adl-ns=
+27:50-27:57  expr  'declval' -> declval<n::S &>@22:24 found=declval@22:24 key=partial:can_swap@27:8<n::S, void> adl-ns= routes=ord(::->declval@22:24)
 27:8-27:16  spec-target  'can_swap' -> can_swap@23:41 in=can_swap@27:8
 30:24-30:25  nns  'n' -> n@17:11 in=static_assert@30:1
 30:27-30:28  type  'S' -> n::S@18:8 q=30:24 in=static_assert@30:1

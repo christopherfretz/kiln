@@ -24,8 +24,8 @@
 35:22-35:25  member  'own' -> Derived::own@16:7 in=r@35:7
 35:28-35:29  expr  'c' -> c@34:38 in=r@35:7
 35:31-35:34  member  'own' -> Derived::own@16:7 in=r@35:7
-35:29-35:31  operator  '->' -> Chain::operator->@29:9 in=r@35:7 how=member
-35:29-35:31  operator  '->' -> Arrow::operator->@26:12 in=r@35:7 how=member
+35:29-35:31  operator  '->' -> Chain::operator->@29:9 in=r@35:7 how=member routes=none
+35:29-35:31  operator  '->' -> Arrow::operator->@26:12 in=r@35:7 how=member routes=none
 35:37-35:38  expr  'd' -> d@34:17 in=r@35:7
 35:39-35:41  member  'bm' -> ns::Base::bm@10:7 in=r@35:7
 35:44-35:45  expr  'd' -> d@34:17 in=r@35:7
@@ -37,7 +37,7 @@
 35:75-35:77  member  'bm' -> ns::Base::bm@10:7 in=r@35:7
 36:3-36:6  type  'Gen' -> Gen@31:8 in=gen@36:7
 37:10-37:11  expr  'r' -> r@35:7 in=use@34:5
-37:14-37:27  expr  '__builtin_abs' -> __builtin_abs@37:14 in=use@34:5 how=builtin
+37:14-37:27  expr  '__builtin_abs' -> __builtin_abs@37:14 in=use@34:5 how=builtin routes=none
 37:28-37:29  expr  'r' -> r@35:7 in=use@34:5
 37:33-37:36  expr  'gen' -> gen@36:7 in=use@34:5
 37:46-37:48  template  'mt' -> Gen::mt<int>@32:26 found=Gen::mt@32:26 in=use@34:5

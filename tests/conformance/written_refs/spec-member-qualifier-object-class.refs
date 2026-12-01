@@ -22,10 +22,10 @@
 16:50-16:54  nns  'Only' -> W::acme::Only@13:60 spec=g<W>@16:24
 16:56-16:57  member  'f' -> (dependent) q=16:50 in=g@16:24
 16:56-16:57  member  'f' -> WB::f@12:17 spec=g<W>@16:24
-17:9-17:10  expr  'f' -> f<W>@15:24 found=f@15:24 in=x@17:5 how=both adl-ns=::,acme@11:11 adl-cls=W@13:8,acme::B@11:25,WB@12:8
+17:9-17:10  expr  'f' -> f<W>@15:24 found=f@15:24 in=x@17:5 how=both adl-ns=::,acme@11:11 adl-cls=W@13:8,acme::B@11:25,WB@12:8 adl-bring=::<-W@13:8,WB@12:8;acme@11:11<-acme::B@11:25 routes=ord(::->f@15:24),adl-ns(::->f@15:24)
 17:11-17:12  type  'W' -> W@13:8 in=x@17:5
-18:9-18:10  expr  'f' -> f<U>@15:24 found=f@15:24 in=y@18:5 how=both adl-ns=::,acme@11:11 adl-cls=U@14:8,acme::B@11:25
+18:9-18:10  expr  'f' -> f<U>@15:24 found=f@15:24 in=y@18:5 how=both adl-ns=::,acme@11:11 adl-cls=U@14:8,acme::B@11:25 adl-bring=::<-U@14:8;acme@11:11<-acme::B@11:25 routes=ord(::->f@15:24),adl-ns(::->f@15:24)
 18:11-18:12  type  'U' -> U@14:8 in=y@18:5
-19:9-19:10  expr  'g' -> g<W>@16:24 found=g@16:24 in=z@19:5 how=both adl-ns=::,acme@11:11 adl-cls=W@13:8,acme::B@11:25,WB@12:8
+19:9-19:10  expr  'g' -> g<W>@16:24 found=g@16:24 in=z@19:5 how=both adl-ns=::,acme@11:11 adl-cls=W@13:8,acme::B@11:25,WB@12:8 adl-bring=::<-W@13:8,WB@12:8;acme@11:11<-acme::B@11:25 routes=ord(::->g@16:24),adl-ns(::->g@16:24)
 19:23-19:24  type  'W' -> W@13:8 in=z@19:5
 token-less  19:28  builtin-conversion -> (builtin) how=builtin

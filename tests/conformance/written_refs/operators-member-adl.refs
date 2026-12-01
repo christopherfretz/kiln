@@ -36,160 +36,160 @@
 82:5-82:7  type  'D1' -> n1::D1@67:8 q=82:1 in=d_glob@82:8
 83:11-83:17  expr  'b_glob' -> b_glob@81:3 in=r1@83:6
 83:21-83:27  expr  'd_glob' -> d_glob@82:8 in=r1@83:6
-83:18-83:20  operator  '==' -> B::operator==@39:8 in=r1@83:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+83:18-83:20  operator  '==' -> B::operator==@39:8 in=r1@83:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
 85:41-85:42  type  'T' -> T@85:17 in=x@85:43
 85:46-85:47  type  'U' -> U@85:26 in=y@85:48
 85:60-85:61  expr  'x' -> x@85:43 in=dep_eq@85:34
 85:65-85:66  expr  'y' -> y@85:48 in=dep_eq@85:34
 85:62-85:64  operator  '==' -> (dependent) in=dep_eq@85:34 def=0+adl
-85:62-85:64  operator  '==' -> B::operator==@39:8 spec=dep_eq<B, n1::D1>@85:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+85:62-85:64  operator  '==' -> B::operator==@39:8 spec=dep_eq<B, n1::D1>@85:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
 86:41-86:42  type  'T' -> T@86:17 in=x@86:43
 86:46-86:47  type  'U' -> U@86:26 in=y@86:48
 86:60-86:61  expr  'x' -> x@86:43 in=dep_ne@86:34
 86:65-86:66  expr  'y' -> y@86:48 in=dep_ne@86:34
 86:62-86:64  operator  '!=' -> (dependent) in=dep_ne@86:34 def=0+adl
-86:62-86:64  operator  '!=' -> B::operator==@39:8 spec=dep_ne<B, n1::D1>@86:34 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+86:62-86:64  operator  '!=' -> B::operator==@39:8 spec=dep_ne<B, n1::D1>@86:34 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 names=operator!=,operator== routes=none
 87:42-87:43  type  'T' -> T@87:17 in=x@87:44
 87:47-87:48  type  'U' -> U@87:26 in=y@87:49
 87:61-87:62  expr  'x' -> x@87:44 in=dep_rev@87:34
 87:66-87:67  expr  'y' -> y@87:49 in=dep_rev@87:34
 87:63-87:65  operator  '==' -> (dependent) in=dep_rev@87:34 def=0+adl
-87:63-87:65  operator  '==' -> B::operator==@40:8 spec=dep_rev<n2::DTag, B>@87:34 rewritten reversed how=member adl-ns=n2@30:11,:: adl-cls=n2::DTag@34:8,Tag@28:8,B@37:8
+87:63-87:65  operator  '==' -> B::operator==@40:8 spec=dep_rev<n2::DTag, B>@87:34 rewritten reversed how=member adl-ns=n2@30:11,:: adl-cls=n2::DTag@34:8,Tag@28:8,B@37:8 adl-bring=n2@30:11<-n2::DTag@34:8;::<-Tag@28:8,B@37:8 routes=none
 88:42-88:43  type  'T' -> T@88:17 in=x@88:44
 88:47-88:48  type  'U' -> U@88:26 in=y@88:49
 88:61-88:62  expr  'x' -> x@88:44 in=dep_cmp@88:34
 88:67-88:68  expr  'y' -> y@88:49 in=dep_cmp@88:34
 88:63-88:66  operator  '<=>' -> (dependent) in=dep_cmp@88:34 def=0+adl
-88:63-88:66  operator  '<=>' -> B::operator<=>@41:11 spec=dep_cmp<B, n1::D1>@88:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+88:63-88:66  operator  '<=>' -> B::operator<=>@41:11 spec=dep_cmp<B, n1::D1>@88:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
 89:41-89:42  type  'T' -> T@89:17 in=x@89:43
 89:46-89:47  type  'U' -> U@89:26 in=y@89:48
 89:60-89:61  expr  'x' -> x@89:43 in=dep_lt@89:34
 89:64-89:65  expr  'y' -> y@89:48 in=dep_lt@89:34
 89:62-89:63  operator  '<' -> (dependent) in=dep_lt@89:34 def=0+adl
-89:62-89:63  operator  '<' -> B::operator<=>@41:11 spec=dep_lt<B, n1::D1>@89:34 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
-89:62-89:63  operator  '<' -> n2::Ord::operator<@32:8 spec=dep_lt<B, n1::D1>@89:34 rewritten how=member adl-ns=n2@30:11 adl-cls=n2::Ord@31:8
+89:62-89:63  operator  '<' -> B::operator<=>@41:11 spec=dep_lt<B, n1::D1>@89:34 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 names=operator<,operator<=> routes=none
+89:62-89:63  operator  '<' -> n2::Ord::operator<@32:8 spec=dep_lt<B, n1::D1>@89:34 rewritten how=member adl-ns=n2@30:11 adl-cls=n2::Ord@31:8 adl-bring=n2@30:11<-n2::Ord@31:8 names=operator<,operator<=> routes=none
 90:42-90:43  type  'T' -> T@90:17 in=x@90:44
 90:47-90:48  type  'U' -> U@90:26 in=y@90:49
 90:61-90:62  expr  'x' -> x@90:44 in=dep_add@90:34
 90:65-90:66  expr  'y' -> y@90:49 in=dep_add@90:34
 90:63-90:64  operator  '+' -> (dependent) in=dep_add@90:34 def=0+adl
-90:63-90:64  operator  '+' -> B::operator+@42:7 spec=dep_add<B, n1::D1>@90:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+90:63-90:64  operator  '+' -> B::operator+@42:7 spec=dep_add<B, n1::D1>@90:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
 91:45-91:46  type  'T' -> T@91:17 in=x@91:47
 91:50-91:51  type  'U' -> U@91:26 in=y@91:52
 91:64-91:65  expr  'x' -> x@91:47 in=dep_bitand@91:34
 91:68-91:69  expr  'y' -> y@91:52 in=dep_bitand@91:34
 91:66-91:67  operator  '&' -> (dependent) in=dep_bitand@91:34 def=0+adl
-91:66-91:67  operator  '&' -> B::operator&@43:7 spec=dep_bitand<B, n1::D1>@91:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+91:66-91:67  operator  '&' -> B::operator&@43:7 spec=dep_bitand<B, n1::D1>@91:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
 92:43-92:44  type  'T' -> T@92:17 in=x@92:45
 92:48-92:49  type  'U' -> U@92:26 in=y@92:50
 92:62-92:63  expr  'x' -> x@92:45 in=dep_land@92:34
 92:67-92:68  expr  'y' -> y@92:50 in=dep_land@92:34
 92:64-92:66  operator  '&&' -> (dependent) in=dep_land@92:34 def=0+adl
-92:64-92:66  operator  '&&' -> B::operator&&@44:8 spec=dep_land<B, n1::D1>@92:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+92:64-92:66  operator  '&&' -> B::operator&&@44:8 spec=dep_land<B, n1::D1>@92:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
 93:42-93:43  type  'T' -> T@93:17 in=x@93:44
 93:47-93:48  type  'U' -> U@93:26 in=y@93:49
 93:61-93:62  expr  'x' -> x@93:44 in=dep_lor@93:34
 93:66-93:67  expr  'y' -> y@93:49 in=dep_lor@93:34
 93:63-93:65  operator  '||' -> (dependent) in=dep_lor@93:34 def=0+adl
-93:63-93:65  operator  '||' -> B::operator||@45:8 spec=dep_lor<B, n1::D1>@93:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+93:63-93:65  operator  '||' -> B::operator||@45:8 spec=dep_lor<B, n1::D1>@93:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
 94:44-94:45  type  'T' -> T@94:17 in=x@94:46
 94:49-94:50  type  'U' -> U@94:26 in=y@94:51
 94:64-94:65  expr  'x' -> x@94:46 in=dep_comma@94:34
 94:67-94:68  expr  'y' -> y@94:51 in=dep_comma@94:34
 94:65-94:66  operator  ',' -> (dependent) in=dep_comma@94:34 def=0+adl
-94:65-94:66  operator  ',' -> B::operator,@46:7 spec=dep_comma<B, n1::D1>@94:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+94:65-94:66  operator  ',' -> B::operator,@46:7 spec=dep_comma<B, n1::D1>@94:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
 95:33-95:34  type  'T' -> T@95:17 in=x@95:35
 95:48-95:49  expr  'x' -> x@95:35 in=dep_neg@95:25
 95:47-95:48  operator  '-' -> (dependent) in=dep_neg@95:25 def=0+adl
-95:47-95:48  operator  '-' -> B::operator-@47:7 spec=dep_neg<n1::D1>@95:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+95:47-95:48  operator  '-' -> B::operator-@47:7 spec=dep_neg<n1::D1>@95:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 96:33-96:34  type  'T' -> T@96:17 in=x@96:35
 96:48-96:49  expr  'x' -> x@96:35 in=dep_not@96:25
 96:47-96:48  operator  '!' -> (dependent) in=dep_not@96:25 def=0+adl
-96:47-96:48  operator  '!' -> B::operator!@48:8 spec=dep_not<n1::D1>@96:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+96:47-96:48  operator  '!' -> B::operator!@48:8 spec=dep_not<n1::D1>@96:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 97:36-97:37  type  'T' -> T@97:17 in=x@97:38
 97:52-97:53  expr  'x' -> x@97:38 in=dep_preinc@97:25
 97:50-97:52  operator  '++' -> (dependent) in=dep_preinc@97:25 def=0+adl
-97:50-97:52  operator  '++' -> B::operator++@49:7 spec=dep_preinc<n1::D1>@97:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+97:50-97:52  operator  '++' -> B::operator++@49:7 spec=dep_preinc<n1::D1>@97:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 98:36-98:37  type  'T' -> T@98:17 in=x@98:38
 98:52-98:53  expr  'x' -> x@98:38 in=dep_predec@98:25
 98:50-98:52  operator  '--' -> (dependent) in=dep_predec@98:25 def=0+adl
-98:50-98:52  operator  '--' -> B::operator--@50:7 spec=dep_predec<n1::D1>@98:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+98:50-98:52  operator  '--' -> B::operator--@50:7 spec=dep_predec<n1::D1>@98:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 99:37-99:38  type  'T' -> T@99:17 in=x@99:39
 99:51-99:52  expr  'x' -> x@99:39 in=dep_postinc@99:25
 99:52-99:54  operator  '++' -> (dependent) in=dep_postinc@99:25 def=0+adl
-99:52-99:54  operator  '++' -> B::operator++@51:7 spec=dep_postinc<n1::D1>@99:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+99:52-99:54  operator  '++' -> B::operator++@51:7 spec=dep_postinc<n1::D1>@99:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 100:37-100:38  type  'T' -> T@100:17 in=x@100:39
 100:51-100:52  expr  'x' -> x@100:39 in=dep_postdec@100:25
 100:52-100:54  operator  '--' -> (dependent) in=dep_postdec@100:25 def=0+adl
-100:52-100:54  operator  '--' -> B::operator--@52:7 spec=dep_postdec<n1::D1>@100:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+100:52-100:54  operator  '--' -> B::operator--@52:7 spec=dep_postdec<n1::D1>@100:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 101:35-101:36  type  'T' -> T@101:17 in=x@101:37
 101:50-101:51  expr  'x' -> x@101:37 in=dep_deref@101:25
 101:49-101:50  operator  '*' -> (dependent) in=dep_deref@101:25 def=0+adl
-101:49-101:50  operator  '*' -> B::operator*@53:7 spec=dep_deref<n1::D1>@101:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+101:49-101:50  operator  '*' -> B::operator*@53:7 spec=dep_deref<n1::D1>@101:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 102:34-102:35  type  'T' -> T@102:17 in=x@102:36
 102:49-102:50  expr  'x' -> x@102:36 in=dep_addr@102:25
 102:48-102:49  operator  '&' -> (dependent) in=dep_addr@102:25 def=0+adl
-102:48-102:49  operator  '&' -> B::operator&@54:7 spec=dep_addr<n1::D1>@102:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+102:48-102:49  operator  '&' -> B::operator&@54:7 spec=dep_addr<n1::D1>@102:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 103:36-103:37  type  'T' -> T@103:17 in=x@103:38
 103:51-103:52  expr  'x' -> x@103:38 in=dep_bitnot@103:25
 103:50-103:51  operator  '~' -> (dependent) in=dep_bitnot@103:25 def=0+adl
-103:50-103:51  operator  '~' -> B::operator~@55:7 spec=dep_bitnot<n1::D1>@103:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+103:50-103:51  operator  '~' -> B::operator~@55:7 spec=dep_bitnot<n1::D1>@103:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 104:48-104:49  type  'T' -> T@104:17 in=x@104:51
 104:54-104:55  type  'U' -> U@104:26 in=y@104:56
 104:68-104:69  expr  'x' -> x@104:51 in=dep_addassign@104:34
 104:73-104:74  expr  'y' -> y@104:56 in=dep_addassign@104:34
 104:70-104:72  operator  '+=' -> (dependent) in=dep_addassign@104:34 def=0+adl
-104:70-104:72  operator  '+=' -> B::operator+=@56:6 spec=dep_addassign<B, n1::D1>@104:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+104:70-104:72  operator  '+=' -> B::operator+=@56:6 spec=dep_addassign<B, n1::D1>@104:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
 105:48-105:49  type  'T' -> T@105:17 in=x@105:51
 105:54-105:55  type  'U' -> U@105:26 in=y@105:56
 105:68-105:69  expr  'x' -> x@105:51 in=dep_subassign@105:34
 105:73-105:74  expr  'y' -> y@105:56 in=dep_subassign@105:34
 105:70-105:72  operator  '-=' -> (dependent) in=dep_subassign@105:34 def=0+adl
-105:70-105:72  operator  '-=' -> B::operator-=@57:6 spec=dep_subassign<B, n1::D1>@105:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+105:70-105:72  operator  '-=' -> B::operator-=@57:6 spec=dep_subassign<B, n1::D1>@105:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
 106:44-106:45  type  'T' -> T@106:17 in=x@106:47
 106:59-106:60  expr  'x' -> x@106:47 in=dep_addassign_list@106:25
 106:61-106:63  operator  '+=' -> (dependent) in=dep_addassign_list@106:25
-106:61-106:63  operator  '+=' -> B::operator+=@56:6 spec=dep_addassign_list<n1::D1>@106:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+106:61-106:63  operator  '+=' -> B::operator+=@56:6 spec=dep_addassign_list<n1::D1>@106:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 107:41-107:42  type  'T' -> T@107:17 in=x@107:43
 107:46-107:47  type  'U' -> U@107:26 in=y@107:48
 107:60-107:61  expr  'x' -> x@107:43 in=dep_pm@107:34
 107:66-107:67  expr  'y' -> y@107:48 in=dep_pm@107:34
 107:62-107:65  operator  '->*' -> (dependent) in=dep_pm@107:34 def=0+adl
-107:62-107:65  operator  '->*' -> B::operator->*@58:7 spec=dep_pm<n1::D1, n2::DTag>@107:34 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,::,n2@30:11 adl-cls=n1::D1@67:8,B@37:8,n2::DTag@34:8,Tag@28:8
+107:62-107:65  operator  '->*' -> B::operator->*@58:7 spec=dep_pm<n1::D1, n2::DTag>@107:34 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,::,n2@30:11 adl-cls=n1::D1@67:8,B@37:8,n2::DTag@34:8,Tag@28:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8,Tag@28:8;n2@30:11<-n2::DTag@34:8 routes=none
 108:20-108:24  type  'Task' -> Task@70:8 in=dep_coawait@108:25
 108:37-108:38  type  'T' -> T@108:17 in=x@108:39
 108:53-108:54  expr  'x' -> x@108:39 in=dep_coawait@108:25
 108:44-108:52  operator  'co_await' -> (dependent) in=dep_coawait@108:25 def=0+adl
-108:44-108:52  operator  'co_await' -> B::operator co_await@59:9 spec=dep_coawait<n1::D1>@108:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+108:44-108:52  operator  'co_await' -> B::operator co_await@59:9 spec=dep_coawait<n1::D1>@108:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 109:38-109:40  type  'Ts' -> Ts@109:20 in=xs@109:44
 109:58-109:60  expr  'xs' -> xs@109:44 in=dep_fold@109:29
 109:61-109:62  operator  '+' -> (dependent) in=dep_fold@109:29 def=0+adl
-109:61-109:62  operator  '+' -> B::operator+@42:7 spec=dep_fold<B, n1::D1>@109:29 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+109:61-109:62  operator  '+' -> B::operator+@42:7 spec=dep_fold<B, n1::D1>@109:29 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
 110:45-110:46  type  'T' -> T@110:17 in=x@110:48
 110:51-110:52  type  'U' -> U@110:26 in=y@110:53
 110:65-110:66  expr  'x' -> x@110:48 in=dep_assign@110:34
 110:69-110:70  expr  'y' -> y@110:53 in=dep_assign@110:34
 110:67-110:68  operator  '=' -> (dependent) in=dep_assign@110:34
-110:67-110:68  operator  '=' -> B::operator=@60:6 spec=dep_assign<B, n1::D1>@110:34 how=member
+110:67-110:68  operator  '=' -> B::operator=@60:6 spec=dep_assign<B, n1::D1>@110:34 how=member routes=none
 111:33-111:34  type  'T' -> T@111:17 in=x@111:35
 111:47-111:48  expr  'x' -> x@111:35 in=dep_sub@111:25
 111:48-111:49  operator  '[' -> (dependent) close=111:50 in=dep_sub@111:25
-111:48-111:49  operator  '[' -> B::operator[]@61:7 spec=dep_sub<n1::D1>@111:25 naming=n1::D1@67:8 how=member
+111:48-111:49  operator  '[' -> B::operator[]@61:7 spec=dep_sub<n1::D1>@111:25 naming=n1::D1@67:8 how=member routes=none
 112:34-112:35  type  'T' -> T@112:17 in=x@112:36
 112:48-112:49  expr  'x' -> x@112:36 in=dep_call@112:25
 112:49-112:50  operator  '(' -> (dependent) close=112:51 in=dep_call@112:25
-112:49-112:50  operator  '(' -> B::operator()@62:7 spec=dep_call<n1::D1>@112:25 naming=n1::D1@67:8 how=member
+112:49-112:50  operator  '(' -> B::operator()@62:7 spec=dep_call<n1::D1>@112:25 naming=n1::D1@67:8 how=member routes=none
 113:35-113:36  type  'T' -> T@113:17 in=x@113:37
 113:49-113:50  expr  'x' -> x@113:37 in=dep_arrow@113:25
 113:52-113:53  member  'v' -> (dependent) in=dep_arrow@113:25
 113:52-113:53  member  'v' -> B::v@38:7 spec=dep_arrow<n1::D1>@113:25
 113:50-113:52  operator  '->' -> (dependent) in=dep_arrow@113:25
-113:50-113:52  operator  '->' -> B::operator->@63:6 spec=dep_arrow<n1::D1>@113:25 naming=n1::D1@67:8 how=member
+113:50-113:52  operator  '->' -> B::operator->@63:6 spec=dep_arrow<n1::D1>@113:25 naming=n1::D1@67:8 how=member routes=none
 115:1-115:5  type  'Task' -> Task@70:8 in=direct_coawait@115:6
 115:21-115:23  nns  'n1' -> n1@66:11 in=d@115:28
 115:25-115:27  type  'D1' -> n1::D1@67:8 q=115:21 in=d@115:28
 115:42-115:43  expr  'd' -> d@115:28 in=direct_coawait@115:6
-115:33-115:41  operator  'co_await' -> B::operator co_await@59:9 in=direct_coawait@115:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+115:33-115:41  operator  'co_await' -> B::operator co_await@59:9 in=direct_coawait@115:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
 117:14-117:15  type  'B' -> B@37:8 in=b@117:16
 117:19-117:21  nns  'n1' -> n1@66:11 in=d@117:26
 117:23-117:25  type  'D1' -> n1::D1@67:8 q=117:19 in=d@117:26
@@ -197,148 +197,148 @@
 117:33-117:37  type  'DTag' -> n2::DTag@34:8 q=117:29 in=dt@117:38
 118:10-118:11  expr  'b' -> b@117:16 in=use_all@117:6
 118:15-118:16  expr  'd' -> d@117:26 in=use_all@117:6
-118:12-118:14  operator  '==' -> B::operator==@39:8 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
-119:9-119:15  expr  'dep_eq' -> dep_eq<B, n1::D1>@85:34 found=dep_eq@85:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+118:12-118:14  operator  '==' -> B::operator==@39:8 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
+119:9-119:15  expr  'dep_eq' -> dep_eq<B, n1::D1>@85:34 found=dep_eq@85:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_eq@85:34),adl-ns(::->dep_eq@85:34)
 119:16-119:17  expr  'b' -> b@117:16 in=use_all@117:6
 119:19-119:20  expr  'd' -> d@117:26 in=use_all@117:6
 120:10-120:11  expr  'b' -> b@117:16 in=use_all@117:6
 120:15-120:16  expr  'd' -> d@117:26 in=use_all@117:6
-120:12-120:14  operator  '!=' -> B::operator==@39:8 in=use_all@117:6 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
-121:9-121:15  expr  'dep_ne' -> dep_ne<B, n1::D1>@86:34 found=dep_ne@86:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+120:12-120:14  operator  '!=' -> B::operator==@39:8 in=use_all@117:6 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 names=operator!=,operator== routes=none
+121:9-121:15  expr  'dep_ne' -> dep_ne<B, n1::D1>@86:34 found=dep_ne@86:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_ne@86:34),adl-ns(::->dep_ne@86:34)
 121:16-121:17  expr  'b' -> b@117:16 in=use_all@117:6
 121:19-121:20  expr  'd' -> d@117:26 in=use_all@117:6
 122:10-122:12  expr  'dt' -> dt@117:38 in=use_all@117:6
 122:16-122:17  expr  'b' -> b@117:16 in=use_all@117:6
-122:13-122:15  operator  '==' -> B::operator==@40:8 in=use_all@117:6 rewritten reversed how=member adl-ns=n2@30:11,:: adl-cls=n2::DTag@34:8,Tag@28:8,B@37:8
-123:9-123:16  expr  'dep_rev' -> dep_rev<n2::DTag, B>@87:34 found=dep_rev@87:34 in=use_all@117:6 how=both adl-ns=n2@30:11,:: adl-cls=n2::DTag@34:8,Tag@28:8,B@37:8
+122:13-122:15  operator  '==' -> B::operator==@40:8 in=use_all@117:6 rewritten reversed how=member adl-ns=n2@30:11,:: adl-cls=n2::DTag@34:8,Tag@28:8,B@37:8 adl-bring=n2@30:11<-n2::DTag@34:8;::<-Tag@28:8,B@37:8 routes=none
+123:9-123:16  expr  'dep_rev' -> dep_rev<n2::DTag, B>@87:34 found=dep_rev@87:34 in=use_all@117:6 how=both adl-ns=n2@30:11,:: adl-cls=n2::DTag@34:8,Tag@28:8,B@37:8 adl-bring=n2@30:11<-n2::DTag@34:8;::<-Tag@28:8,B@37:8 routes=ord(::->dep_rev@87:34),adl-ns(::->dep_rev@87:34)
 123:17-123:19  expr  'dt' -> dt@117:38 in=use_all@117:6
 123:21-123:22  expr  'b' -> b@117:16 in=use_all@117:6
 124:10-124:11  expr  'b' -> b@117:16 in=use_all@117:6
 124:16-124:17  expr  'd' -> d@117:26 in=use_all@117:6
-124:12-124:15  operator  '<=>' -> B::operator<=>@41:11 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
-125:9-125:16  expr  'dep_cmp' -> dep_cmp<B, n1::D1>@88:34 found=dep_cmp@88:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+124:12-124:15  operator  '<=>' -> B::operator<=>@41:11 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
+125:9-125:16  expr  'dep_cmp' -> dep_cmp<B, n1::D1>@88:34 found=dep_cmp@88:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_cmp@88:34),adl-ns(::->dep_cmp@88:34)
 125:17-125:18  expr  'b' -> b@117:16 in=use_all@117:6
 125:20-125:21  expr  'd' -> d@117:26 in=use_all@117:6
 126:10-126:11  expr  'b' -> b@117:16 in=use_all@117:6
 126:14-126:15  expr  'd' -> d@117:26 in=use_all@117:6
-126:12-126:13  operator  '<' -> B::operator<=>@41:11 in=use_all@117:6 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
-126:12-126:13  operator  '<' -> n2::Ord::operator<@32:8 in=use_all@117:6 rewritten how=member adl-ns=n2@30:11 adl-cls=n2::Ord@31:8
-127:9-127:15  expr  'dep_lt' -> dep_lt<B, n1::D1>@89:34 found=dep_lt@89:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+126:12-126:13  operator  '<' -> B::operator<=>@41:11 in=use_all@117:6 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 names=operator<,operator<=> routes=none
+126:12-126:13  operator  '<' -> n2::Ord::operator<@32:8 in=use_all@117:6 rewritten how=member adl-ns=n2@30:11 adl-cls=n2::Ord@31:8 adl-bring=n2@30:11<-n2::Ord@31:8 names=operator<,operator<=> routes=none
+127:9-127:15  expr  'dep_lt' -> dep_lt<B, n1::D1>@89:34 found=dep_lt@89:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_lt@89:34),adl-ns(::->dep_lt@89:34)
 127:16-127:17  expr  'b' -> b@117:16 in=use_all@117:6
 127:19-127:20  expr  'd' -> d@117:26 in=use_all@117:6
 128:10-128:11  expr  'b' -> b@117:16 in=use_all@117:6
 128:14-128:15  expr  'd' -> d@117:26 in=use_all@117:6
-128:12-128:13  operator  '+' -> B::operator+@42:7 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
-129:9-129:16  expr  'dep_add' -> dep_add<B, n1::D1>@90:34 found=dep_add@90:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+128:12-128:13  operator  '+' -> B::operator+@42:7 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
+129:9-129:16  expr  'dep_add' -> dep_add<B, n1::D1>@90:34 found=dep_add@90:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_add@90:34),adl-ns(::->dep_add@90:34)
 129:17-129:18  expr  'b' -> b@117:16 in=use_all@117:6
 129:20-129:21  expr  'd' -> d@117:26 in=use_all@117:6
 130:10-130:11  expr  'b' -> b@117:16 in=use_all@117:6
 130:14-130:15  expr  'd' -> d@117:26 in=use_all@117:6
-130:12-130:13  operator  '&' -> B::operator&@43:7 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
-131:9-131:19  expr  'dep_bitand' -> dep_bitand<B, n1::D1>@91:34 found=dep_bitand@91:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+130:12-130:13  operator  '&' -> B::operator&@43:7 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
+131:9-131:19  expr  'dep_bitand' -> dep_bitand<B, n1::D1>@91:34 found=dep_bitand@91:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_bitand@91:34),adl-ns(::->dep_bitand@91:34)
 131:20-131:21  expr  'b' -> b@117:16 in=use_all@117:6
 131:23-131:24  expr  'd' -> d@117:26 in=use_all@117:6
 132:10-132:11  expr  'b' -> b@117:16 in=use_all@117:6
 132:15-132:16  expr  'd' -> d@117:26 in=use_all@117:6
-132:12-132:14  operator  '&&' -> B::operator&&@44:8 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
-133:9-133:17  expr  'dep_land' -> dep_land<B, n1::D1>@92:34 found=dep_land@92:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+132:12-132:14  operator  '&&' -> B::operator&&@44:8 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
+133:9-133:17  expr  'dep_land' -> dep_land<B, n1::D1>@92:34 found=dep_land@92:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_land@92:34),adl-ns(::->dep_land@92:34)
 133:18-133:19  expr  'b' -> b@117:16 in=use_all@117:6
 133:21-133:22  expr  'd' -> d@117:26 in=use_all@117:6
 134:10-134:11  expr  'b' -> b@117:16 in=use_all@117:6
 134:15-134:16  expr  'd' -> d@117:26 in=use_all@117:6
-134:12-134:14  operator  '||' -> B::operator||@45:8 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
-135:9-135:16  expr  'dep_lor' -> dep_lor<B, n1::D1>@93:34 found=dep_lor@93:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+134:12-134:14  operator  '||' -> B::operator||@45:8 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
+135:9-135:16  expr  'dep_lor' -> dep_lor<B, n1::D1>@93:34 found=dep_lor@93:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_lor@93:34),adl-ns(::->dep_lor@93:34)
 135:17-135:18  expr  'b' -> b@117:16 in=use_all@117:6
 135:20-135:21  expr  'd' -> d@117:26 in=use_all@117:6
 136:10-136:11  expr  'b' -> b@117:16 in=use_all@117:6
 136:13-136:14  expr  'd' -> d@117:26 in=use_all@117:6
-136:11-136:12  operator  ',' -> B::operator,@46:7 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
-137:9-137:18  expr  'dep_comma' -> dep_comma<B, n1::D1>@94:34 found=dep_comma@94:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+136:11-136:12  operator  ',' -> B::operator,@46:7 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
+137:9-137:18  expr  'dep_comma' -> dep_comma<B, n1::D1>@94:34 found=dep_comma@94:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_comma@94:34),adl-ns(::->dep_comma@94:34)
 137:19-137:20  expr  'b' -> b@117:16 in=use_all@117:6
 137:22-137:23  expr  'd' -> d@117:26 in=use_all@117:6
 138:11-138:12  expr  'd' -> d@117:26 in=use_all@117:6
-138:10-138:11  operator  '-' -> B::operator-@47:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
-139:9-139:16  expr  'dep_neg' -> dep_neg<n1::D1>@95:25 found=dep_neg@95:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+138:10-138:11  operator  '-' -> B::operator-@47:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
+139:9-139:16  expr  'dep_neg' -> dep_neg<n1::D1>@95:25 found=dep_neg@95:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_neg@95:25),adl-ns(::->dep_neg@95:25)
 139:17-139:18  expr  'd' -> d@117:26 in=use_all@117:6
 140:11-140:12  expr  'd' -> d@117:26 in=use_all@117:6
-140:10-140:11  operator  '!' -> B::operator!@48:8 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
-141:9-141:16  expr  'dep_not' -> dep_not<n1::D1>@96:25 found=dep_not@96:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+140:10-140:11  operator  '!' -> B::operator!@48:8 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
+141:9-141:16  expr  'dep_not' -> dep_not<n1::D1>@96:25 found=dep_not@96:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_not@96:25),adl-ns(::->dep_not@96:25)
 141:17-141:18  expr  'd' -> d@117:26 in=use_all@117:6
 142:12-142:13  expr  'd' -> d@117:26 in=use_all@117:6
-142:10-142:12  operator  '++' -> B::operator++@49:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
-143:9-143:19  expr  'dep_preinc' -> dep_preinc<n1::D1>@97:25 found=dep_preinc@97:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+142:10-142:12  operator  '++' -> B::operator++@49:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
+143:9-143:19  expr  'dep_preinc' -> dep_preinc<n1::D1>@97:25 found=dep_preinc@97:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_preinc@97:25),adl-ns(::->dep_preinc@97:25)
 143:20-143:21  expr  'd' -> d@117:26 in=use_all@117:6
 144:12-144:13  expr  'd' -> d@117:26 in=use_all@117:6
-144:10-144:12  operator  '--' -> B::operator--@50:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
-145:9-145:19  expr  'dep_predec' -> dep_predec<n1::D1>@98:25 found=dep_predec@98:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+144:10-144:12  operator  '--' -> B::operator--@50:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
+145:9-145:19  expr  'dep_predec' -> dep_predec<n1::D1>@98:25 found=dep_predec@98:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_predec@98:25),adl-ns(::->dep_predec@98:25)
 145:20-145:21  expr  'd' -> d@117:26 in=use_all@117:6
 146:10-146:11  expr  'd' -> d@117:26 in=use_all@117:6
-146:11-146:13  operator  '++' -> B::operator++@51:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
-147:9-147:20  expr  'dep_postinc' -> dep_postinc<n1::D1>@99:25 found=dep_postinc@99:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+146:11-146:13  operator  '++' -> B::operator++@51:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
+147:9-147:20  expr  'dep_postinc' -> dep_postinc<n1::D1>@99:25 found=dep_postinc@99:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_postinc@99:25),adl-ns(::->dep_postinc@99:25)
 147:21-147:22  expr  'd' -> d@117:26 in=use_all@117:6
 148:10-148:11  expr  'd' -> d@117:26 in=use_all@117:6
-148:11-148:13  operator  '--' -> B::operator--@52:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
-149:9-149:20  expr  'dep_postdec' -> dep_postdec<n1::D1>@100:25 found=dep_postdec@100:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+148:11-148:13  operator  '--' -> B::operator--@52:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
+149:9-149:20  expr  'dep_postdec' -> dep_postdec<n1::D1>@100:25 found=dep_postdec@100:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_postdec@100:25),adl-ns(::->dep_postdec@100:25)
 149:21-149:22  expr  'd' -> d@117:26 in=use_all@117:6
 150:11-150:12  expr  'd' -> d@117:26 in=use_all@117:6
-150:10-150:11  operator  '*' -> B::operator*@53:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
-151:9-151:18  expr  'dep_deref' -> dep_deref<n1::D1>@101:25 found=dep_deref@101:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+150:10-150:11  operator  '*' -> B::operator*@53:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
+151:9-151:18  expr  'dep_deref' -> dep_deref<n1::D1>@101:25 found=dep_deref@101:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_deref@101:25),adl-ns(::->dep_deref@101:25)
 151:19-151:20  expr  'd' -> d@117:26 in=use_all@117:6
 152:11-152:12  expr  'd' -> d@117:26 in=use_all@117:6
-152:10-152:11  operator  '&' -> B::operator&@54:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
-153:9-153:17  expr  'dep_addr' -> dep_addr<n1::D1>@102:25 found=dep_addr@102:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+152:10-152:11  operator  '&' -> B::operator&@54:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
+153:9-153:17  expr  'dep_addr' -> dep_addr<n1::D1>@102:25 found=dep_addr@102:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_addr@102:25),adl-ns(::->dep_addr@102:25)
 153:18-153:19  expr  'd' -> d@117:26 in=use_all@117:6
 154:11-154:12  expr  'd' -> d@117:26 in=use_all@117:6
-154:10-154:11  operator  '~' -> B::operator~@55:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
-155:9-155:19  expr  'dep_bitnot' -> dep_bitnot<n1::D1>@103:25 found=dep_bitnot@103:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+154:10-154:11  operator  '~' -> B::operator~@55:7 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
+155:9-155:19  expr  'dep_bitnot' -> dep_bitnot<n1::D1>@103:25 found=dep_bitnot@103:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_bitnot@103:25),adl-ns(::->dep_bitnot@103:25)
 155:20-155:21  expr  'd' -> d@117:26 in=use_all@117:6
 156:10-156:11  expr  'b' -> b@117:16 in=use_all@117:6
 156:15-156:16  expr  'd' -> d@117:26 in=use_all@117:6
-156:12-156:14  operator  '+=' -> B::operator+=@56:6 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
-157:9-157:22  expr  'dep_addassign' -> dep_addassign<B, n1::D1>@104:34 found=dep_addassign@104:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+156:12-156:14  operator  '+=' -> B::operator+=@56:6 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
+157:9-157:22  expr  'dep_addassign' -> dep_addassign<B, n1::D1>@104:34 found=dep_addassign@104:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_addassign@104:34),adl-ns(::->dep_addassign@104:34)
 157:23-157:24  expr  'b' -> b@117:16 in=use_all@117:6
 157:26-157:27  expr  'd' -> d@117:26 in=use_all@117:6
 158:10-158:11  expr  'b' -> b@117:16 in=use_all@117:6
 158:15-158:16  expr  'd' -> d@117:26 in=use_all@117:6
-158:12-158:14  operator  '-=' -> B::operator-=@57:6 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
-159:9-159:22  expr  'dep_subassign' -> dep_subassign<B, n1::D1>@105:34 found=dep_subassign@105:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+158:12-158:14  operator  '-=' -> B::operator-=@57:6 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=none
+159:9-159:22  expr  'dep_subassign' -> dep_subassign<B, n1::D1>@105:34 found=dep_subassign@105:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_subassign@105:34),adl-ns(::->dep_subassign@105:34)
 159:23-159:24  expr  'b' -> b@117:16 in=use_all@117:6
 159:26-159:27  expr  'd' -> d@117:26 in=use_all@117:6
 160:10-160:11  expr  'd' -> d@117:26 in=use_all@117:6
-160:12-160:14  operator  '+=' -> B::operator+=@56:6 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
-161:9-161:27  expr  'dep_addassign_list' -> dep_addassign_list<n1::D1>@106:25 found=dep_addassign_list@106:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+160:12-160:14  operator  '+=' -> B::operator+=@56:6 in=use_all@117:6 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=none
+161:9-161:27  expr  'dep_addassign_list' -> dep_addassign_list<n1::D1>@106:25 found=dep_addassign_list@106:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_addassign_list@106:25),adl-ns(::->dep_addassign_list@106:25)
 161:28-161:29  expr  'd' -> d@117:26 in=use_all@117:6
 162:10-162:11  expr  'd' -> d@117:26 in=use_all@117:6
 162:16-162:18  expr  'dt' -> dt@117:38 in=use_all@117:6
-162:12-162:15  operator  '->*' -> B::operator->*@58:7 in=use_all@117:6 how=member adl-ns=n1@66:11,::,n2@30:11 adl-cls=n1::D1@67:8,B@37:8,n2::DTag@34:8,Tag@28:8
-163:9-163:15  expr  'dep_pm' -> dep_pm<n1::D1, n2::DTag>@107:34 found=dep_pm@107:34 in=use_all@117:6 how=both adl-ns=n1@66:11,::,n2@30:11 adl-cls=n1::D1@67:8,B@37:8,n2::DTag@34:8,Tag@28:8
+162:12-162:15  operator  '->*' -> B::operator->*@58:7 in=use_all@117:6 how=member adl-ns=n1@66:11,::,n2@30:11 adl-cls=n1::D1@67:8,B@37:8,n2::DTag@34:8,Tag@28:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8,Tag@28:8;n2@30:11<-n2::DTag@34:8 routes=none
+163:9-163:15  expr  'dep_pm' -> dep_pm<n1::D1, n2::DTag>@107:34 found=dep_pm@107:34 in=use_all@117:6 how=both adl-ns=n1@66:11,::,n2@30:11 adl-cls=n1::D1@67:8,B@37:8,n2::DTag@34:8,Tag@28:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8,Tag@28:8;n2@30:11<-n2::DTag@34:8 routes=ord(::->dep_pm@107:34),adl-ns(::->dep_pm@107:34)
 163:16-163:17  expr  'd' -> d@117:26 in=use_all@117:6
 163:19-163:21  expr  'dt' -> dt@117:38 in=use_all@117:6
-164:9-164:23  expr  'direct_coawait' -> direct_coawait@115:6 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+164:9-164:23  expr  'direct_coawait' -> direct_coawait@115:6 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->direct_coawait@115:6),adl-ns(::->direct_coawait@115:6)
 164:24-164:25  expr  'd' -> d@117:26 in=use_all@117:6
-165:9-165:20  expr  'dep_coawait' -> dep_coawait<n1::D1>@108:25 found=dep_coawait@108:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+165:9-165:20  expr  'dep_coawait' -> dep_coawait<n1::D1>@108:25 found=dep_coawait@108:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_coawait@108:25),adl-ns(::->dep_coawait@108:25)
 165:21-165:22  expr  'd' -> d@117:26 in=use_all@117:6
-166:9-166:17  expr  'dep_fold' -> dep_fold<B, D1>@109:29 found=dep_fold@109:29 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+166:9-166:17  expr  'dep_fold' -> dep_fold<B, D1>@109:29 found=dep_fold@109:29 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_fold@109:29),adl-ns(::->dep_fold@109:29)
 166:18-166:19  expr  'b' -> b@117:16 in=use_all@117:6
 166:21-166:22  expr  'd' -> d@117:26 in=use_all@117:6
 167:10-167:11  expr  'b' -> b@117:16 in=use_all@117:6
 167:14-167:15  expr  'd' -> d@117:26 in=use_all@117:6
-167:12-167:13  operator  '=' -> B::operator=@60:6 in=use_all@117:6 how=member
-168:9-168:19  expr  'dep_assign' -> dep_assign<B, n1::D1>@110:34 found=dep_assign@110:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
+167:12-167:13  operator  '=' -> B::operator=@60:6 in=use_all@117:6 how=member routes=none
+168:9-168:19  expr  'dep_assign' -> dep_assign<B, n1::D1>@110:34 found=dep_assign@110:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 adl-bring=::<-B@37:8;n1@66:11<-n1::D1@67:8 routes=ord(::->dep_assign@110:34),adl-ns(::->dep_assign@110:34)
 168:20-168:21  expr  'b' -> b@117:16 in=use_all@117:6
 168:23-168:24  expr  'd' -> d@117:26 in=use_all@117:6
 169:10-169:11  expr  'd' -> d@117:26 in=use_all@117:6
-169:11-169:12  operator  '[' -> B::operator[]@61:7 close=169:13 in=use_all@117:6 how=member
-170:9-170:16  expr  'dep_sub' -> dep_sub<n1::D1>@111:25 found=dep_sub@111:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+169:11-169:12  operator  '[' -> B::operator[]@61:7 close=169:13 in=use_all@117:6 how=member routes=none
+170:9-170:16  expr  'dep_sub' -> dep_sub<n1::D1>@111:25 found=dep_sub@111:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_sub@111:25),adl-ns(::->dep_sub@111:25)
 170:17-170:18  expr  'd' -> d@117:26 in=use_all@117:6
 171:10-171:11  expr  'd' -> d@117:26 in=use_all@117:6
-171:11-171:12  operator  '(' -> B::operator()@62:7 close=171:13 in=use_all@117:6 how=member
-172:9-172:17  expr  'dep_call' -> dep_call<n1::D1>@112:25 found=dep_call@112:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+171:11-171:12  operator  '(' -> B::operator()@62:7 close=171:13 in=use_all@117:6 how=member routes=none
+172:9-172:17  expr  'dep_call' -> dep_call<n1::D1>@112:25 found=dep_call@112:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_call@112:25),adl-ns(::->dep_call@112:25)
 172:18-172:19  expr  'd' -> d@117:26 in=use_all@117:6
 173:10-173:11  expr  'd' -> d@117:26 in=use_all@117:6
 173:13-173:14  member  'v' -> B::v@38:7 in=use_all@117:6
-173:11-173:13  operator  '->' -> B::operator->@63:6 in=use_all@117:6 how=member
-174:9-174:18  expr  'dep_arrow' -> dep_arrow<n1::D1>@113:25 found=dep_arrow@113:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
+173:11-173:13  operator  '->' -> B::operator->@63:6 in=use_all@117:6 how=member routes=none
+174:9-174:18  expr  'dep_arrow' -> dep_arrow<n1::D1>@113:25 found=dep_arrow@113:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 adl-bring=n1@66:11<-n1::D1@67:8;::<-B@37:8 routes=ord(::->dep_arrow@113:25),adl-ns(::->dep_arrow@113:25)
 174:19-174:20  expr  'd' -> d@117:26 in=use_all@117:6
 token-less  15:43  builtin-conversion -> (builtin) how=builtin
 token-less  83:21  builtin-conversion -> (builtin) how=builtin
@@ -358,7 +358,7 @@ token-less  107:66  builtin-conversion -> (builtin) spec=dep_pm<n1::D1, n2::DTag
 token-less  108:25  builtin-conversion -> (builtin) spec=dep_coawait<n1::D1>@108:25 how=builtin
 token-less  108:25  operator-new -> operator new@? spec=dep_coawait<n1::D1>@108:25 how=qualified
 token-less  108:25  operator-delete -> operator delete@? spec=dep_coawait<n1::D1>@108:25 how=qualified
-token-less  108:25  operator-co-await -> (builtin) spec=dep_coawait<n1::D1>@108:25 how=builtin adl-ns=:: adl-cls=Ready@22:8
+token-less  108:25  operator-co-await -> (builtin) spec=dep_coawait<n1::D1>@108:25 how=builtin adl-ns=:: adl-cls=Ready@22:8 adl-bring=::<-Ready@22:8 routes=none
 token-less  108:25  await-ready -> Ready::await_ready@23:8 spec=dep_coawait<n1::D1>@108:25 how=member
 token-less  108:25  await-suspend -> Ready::await_suspend@24:8 spec=dep_coawait<n1::D1>@108:25 how=member
 token-less  108:25  await-resume -> Ready::await_resume@25:7 spec=dep_coawait<n1::D1>@108:25 how=member
@@ -368,7 +368,7 @@ token-less  108:25  promise-final-suspend -> Task::promise_type::final_suspend@7
 token-less  108:25  promise-return-void -> Task::promise_type::return_void@75:10 spec=dep_coawait<n1::D1>@108:25 how=member
 token-less  108:25  promise-unhandled-exception -> Task::promise_type::unhandled_exception@76:10 spec=dep_coawait<n1::D1>@108:25 how=member
 token-less  108:44  builtin-conversion -> (builtin) spec=dep_coawait<n1::D1>@108:25 how=builtin
-token-less  108:44  operator-co-await -> B::operator co_await@59:9 spec=dep_coawait<n1::D1>@108:25 how=member
+token-less  108:44  operator-co-await -> B::operator co_await@59:9 spec=dep_coawait<n1::D1>@108:25 how=member routes=none
 token-less  108:44  await-ready -> Ready::await_ready@23:8 spec=dep_coawait<n1::D1>@108:25 how=member
 token-less  108:44  await-suspend -> Ready::await_suspend@24:8 spec=dep_coawait<n1::D1>@108:25 how=member
 token-less  108:44  await-resume -> Ready::await_resume@25:7 spec=dep_coawait<n1::D1>@108:25 how=member
@@ -377,7 +377,7 @@ token-less  110:69  builtin-conversion -> (builtin) spec=dep_assign<B, n1::D1>@1
 token-less  115:6  builtin-conversion -> (builtin) how=builtin
 token-less  115:6  operator-new -> operator new@? how=qualified
 token-less  115:6  operator-delete -> operator delete@? how=qualified
-token-less  115:6  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@22:8
+token-less  115:6  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@22:8 adl-bring=::<-Ready@22:8 routes=none
 token-less  115:6  await-ready -> Ready::await_ready@23:8 how=member
 token-less  115:6  await-suspend -> Ready::await_suspend@24:8 how=member
 token-less  115:6  await-resume -> Ready::await_resume@25:7 how=member
@@ -387,7 +387,7 @@ token-less  115:6  promise-final-suspend -> Task::promise_type::final_suspend@74
 token-less  115:6  promise-return-void -> Task::promise_type::return_void@75:10 how=member
 token-less  115:6  promise-unhandled-exception -> Task::promise_type::unhandled_exception@76:10 how=member
 token-less  115:33  builtin-conversion -> (builtin) how=builtin
-token-less  115:33  operator-co-await -> B::operator co_await@59:9 how=member
+token-less  115:33  operator-co-await -> B::operator co_await@59:9 how=member routes=none
 token-less  115:33  await-ready -> Ready::await_ready@23:8 how=member
 token-less  115:33  await-suspend -> Ready::await_suspend@24:8 how=member
 token-less  115:33  await-resume -> Ready::await_resume@25:7 how=member

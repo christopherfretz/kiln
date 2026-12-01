@@ -87,8 +87,12 @@ pub(crate) struct WalkProvenance {
     /// where the lookup stopped: the declaration as in the namespace's
     /// table, the nominated namespace, and where the directive is.
     pub udirs: Vec<(DeclId, DeclId, UdirVia)>,
-    /// The namespace or class whose scope the lookup stopped in (its own
-    /// declarations come first).
+    /// The raw declarations directly in `scope` (before `filter` strips
+    /// shadows or deduplicates), populated only when `prov` is true
+    /// (spec/ast.md §18.16, WP-3885).
+    pub own_raws: Vec<DeclId>,
+    /// The namespace, function or class whose scope the lookup stopped in
+    /// (its own declarations come first).
     pub scope: Option<DeclId>,
     /// True when that is a class scope.
     pub in_class: bool,
@@ -705,6 +709,10 @@ impl Sema<'_, '_> {
                 if ident.is_some()
                     && let Some(found) = self.lookup_in_block_scope(s, name, kind)
                 {
+                    if prov {
+                        p.scope = self.enclosing_scope_decl(i);
+                        p.own_raws = self.block_scope_raws(s, name, kind);
+                    }
                     return (found, p);
                 }
                 // An operator or literal-operator name a block-scope
@@ -713,8 +721,20 @@ impl Sema<'_, '_> {
                 if ident.is_none() && !s.local_names.is_empty() {
                     let v: Vec<DeclId> =
                         s.local_names.iter().filter(|e| e.0 == dname).map(|e| e.1).collect();
-                    let found = self.filter(v, kind);
+                    let found = self.filter(v.iter().copied(), kind);
                     if !found.is_empty() {
+                        if prov {
+                            p.scope = self.enclosing_scope_decl(i);
+                            p.own_raws = v
+                                .into_iter()
+                                .filter_map(|raw| {
+                                    if self.ast.decls.hidden_shadow(raw).is_some() {
+                                        return None;
+                                    }
+                                    self.module_visible_redecl(raw)
+                                })
+                                .collect();
+                        }
                         return (found, p);
                     }
                 }
@@ -798,12 +818,52 @@ impl Sema<'_, '_> {
             if !found.is_empty() {
                 if prov {
                     p.scope = Some(entity);
+                    p.own_raws = local
+                        .iter_ordinary()
+                        .filter_map(|raw| {
+                            if self.ast.decls.hidden_shadow(raw).is_some() {
+                                return None;
+                            }
+                            self.module_visible_redecl(raw)
+                        })
+                        .collect();
                 }
                 return (found, p);
             }
             p.udirs.clear();
         }
         (Found::default(), p)
+    }
+
+    /// The nearest enclosing declaration owning scope index `idx` (used only
+    /// when provenance is requested for a block-scope lookup, WP-3885).
+    fn enclosing_scope_decl(&self, idx: usize) -> Option<DeclId> {
+        self.scopes[..=idx].iter().rev().find_map(|s| s.entity).or(Some(self.ctx))
+    }
+
+    /// All visible raw declarations of `name` in block scope `s` (before
+    /// `filter` deduplicates shadows, WP-3885).
+    fn block_scope_raws(
+        &self,
+        s: &crate::scope::Scope,
+        name: Symbol,
+        kind: LookupKind,
+    ) -> Vec<DeclId> {
+        let hidden = |d: DeclId| self.is_elab_only_local(d) || self.is_hidden_local_friend(d);
+        s.locals
+            .iter()
+            .filter(|e| {
+                e.0 == name && !hidden(e.1) && (kind != LookupKind::Ordinary || e.2 == Ns::Ordinary)
+            })
+            .filter_map(|e| {
+                let raw = e.1;
+                if self.ast.decls.hidden_shadow(raw).is_some() {
+                    return None;
+                }
+                let raw = self.module_visible_redecl(raw)?;
+                self.accept(self.ast.strip_shadow(raw), kind).then_some(raw)
+            })
+            .collect()
     }
 
     /// The namespaces nominated by the using-directives visible from the

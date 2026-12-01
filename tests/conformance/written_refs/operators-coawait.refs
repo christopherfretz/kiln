@@ -30,26 +30,26 @@
 67:5-67:10  type  'Plain' -> Plain@36:8 in=ttask::promise_type::await_transform@67:11
 73:1-73:5  type  'task' -> task@51:8 in=direct@73:6
 74:12-74:17  type  'Plain' -> Plain@36:8 in=direct@73:6
-74:3-74:11  operator  'co_await' -> (builtin) in=direct@73:6 how=builtin adl-ns=:: adl-cls=Plain@36:8
+74:3-74:11  operator  'co_await' -> (builtin) in=direct@73:6 how=builtin adl-ns=:: adl-cls=Plain@36:8 adl-bring=::<-Plain@36:8 routes=none
 75:12-75:15  type  'Mem' -> Mem@41:8 in=direct@73:6
-75:3-75:11  operator  'co_await' -> Mem::operator co_await@42:9 in=direct@73:6 how=member adl-ns=:: adl-cls=Mem@41:8
+75:3-75:11  operator  'co_await' -> Mem::operator co_await@42:9 in=direct@73:6 how=member adl-ns=:: adl-cls=Mem@41:8 adl-bring=::<-Mem@41:8 routes=none
 76:12-76:16  type  'Glob' -> Glob@44:8 in=direct@73:6
-76:3-76:11  operator  'co_await' -> operator co_await@45:7 in=direct@73:6 how=both adl-ns=:: adl-cls=Glob@44:8
+76:3-76:11  operator  'co_await' -> operator co_await@45:7 in=direct@73:6 how=both adl-ns=:: adl-cls=Glob@44:8 adl-bring=::<-Glob@44:8 routes=ord(::->operator co_await@45:7),adl-ns(::->operator co_await@45:7)
 77:12-77:14  nns  'ns' -> ns@46:11 in=direct@73:6
 77:16-77:20  type  'Free' -> ns::Free@47:8 q=77:12 in=direct@73:6
-77:3-77:11  operator  'co_await' -> ns::operator co_await@48:7 in=direct@73:6 how=adl adl-ns=ns@46:11 adl-cls=ns::Free@47:8
+77:3-77:11  operator  'co_await' -> ns::operator co_await@48:7 in=direct@73:6 how=adl adl-ns=ns@46:11 adl-cls=ns::Free@47:8 adl-bring=ns@46:11<-ns::Free@47:8 routes=adl-ns(ns@46:11->ns::operator co_await@48:7)
 80:1-80:6  type  'ttask' -> ttask@61:8 in=transformed@80:7
-81:3-81:11  operator  'co_await' -> Mem::operator co_await@42:9 in=transformed@80:7 how=member adl-ns=:: adl-cls=Mem@41:8
-82:3-82:11  operator  'co_await' -> (builtin) in=transformed@80:7 how=builtin adl-ns=:: adl-cls=Plain@36:8
+81:3-81:11  operator  'co_await' -> Mem::operator co_await@42:9 in=transformed@80:7 how=member adl-ns=:: adl-cls=Mem@41:8 adl-bring=::<-Mem@41:8 routes=none
+82:3-82:11  operator  'co_await' -> (builtin) in=transformed@80:7 how=builtin adl-ns=:: adl-cls=Plain@36:8 adl-bring=::<-Plain@36:8 routes=none
 85:20-85:24  type  'task' -> task@51:8 in=await@85:25
 85:31-85:32  type  'T' -> T@85:17 in=t@85:33
 85:47-85:48  expr  't' -> t@85:33 in=await@85:25
 85:38-85:46  operator  'co_await' -> (dependent) in=await@85:25 def=1+adl
 85:38-85:46  operator  'co_await' def=operator co_await@45:7
-85:38-85:46  operator  'co_await' -> (builtin) spec=await<Plain>@85:25 how=builtin adl-ns=:: adl-cls=Plain@36:8
-85:38-85:46  operator  'co_await' -> Mem::operator co_await@42:9 spec=await<Mem>@85:25 how=member adl-ns=:: adl-cls=Mem@41:8
-85:38-85:46  operator  'co_await' -> ns::operator co_await@48:7 spec=await<ns::Free>@85:25 how=adl adl-ns=ns@46:11 adl-cls=ns::Free@47:8
-85:38-85:46  operator  'co_await' -> operator co_await@45:7 spec=await<Glob>@85:25 how=both adl-ns=:: adl-cls=Glob@44:8
+85:38-85:46  operator  'co_await' -> (builtin) spec=await<Plain>@85:25 how=builtin adl-ns=:: adl-cls=Plain@36:8 adl-bring=::<-Plain@36:8 routes=none
+85:38-85:46  operator  'co_await' -> Mem::operator co_await@42:9 spec=await<Mem>@85:25 how=member adl-ns=:: adl-cls=Mem@41:8 adl-bring=::<-Mem@41:8 routes=none
+85:38-85:46  operator  'co_await' -> ns::operator co_await@48:7 spec=await<ns::Free>@85:25 how=adl adl-ns=ns@46:11 adl-cls=ns::Free@47:8 adl-bring=ns@46:11<-ns::Free@47:8 routes=adl-ns(ns@46:11->ns::operator co_await@48:7)
+85:38-85:46  operator  'co_await' -> operator co_await@45:7 spec=await<Glob>@85:25 how=both adl-ns=:: adl-cls=Glob@44:8 adl-bring=::<-Glob@44:8 routes=ord(::->operator co_await@45:7),adl-ns(::->operator co_await@45:7)
 86:20-86:24  type  'task' -> task@51:8 in=never@86:25
 86:31-86:32  type  'T' -> T@86:17 in=t@86:33
 86:47-86:48  expr  't' -> t@86:33 in=never@86:25
@@ -61,22 +61,22 @@
 89:14-89:15  expr  't' -> t@87:35 in=discard@87:25
 89:5-89:13  operator  'co_await' -> (dependent) in=discard@87:25 def=1+adl
 89:5-89:13  operator  'co_await' def=operator co_await@45:7
-94:3-94:8  expr  'await' -> await<Mem>@85:25 found=await@85:25 in=use@93:6 how=both adl-ns=:: adl-cls=Mem@41:8
+94:3-94:8  expr  'await' -> await<Mem>@85:25 found=await@85:25 in=use@93:6 how=both adl-ns=:: adl-cls=Mem@41:8 adl-bring=::<-Mem@41:8 routes=ord(::->await@85:25),adl-ns(::->await@85:25)
 94:9-94:12  type  'Mem' -> Mem@41:8 in=use@93:6
-95:3-95:8  expr  'await' -> await<Plain>@85:25 found=await@85:25 in=use@93:6 how=both adl-ns=:: adl-cls=Plain@36:8
+95:3-95:8  expr  'await' -> await<Plain>@85:25 found=await@85:25 in=use@93:6 how=both adl-ns=:: adl-cls=Plain@36:8 adl-bring=::<-Plain@36:8 routes=ord(::->await@85:25),adl-ns(::->await@85:25)
 95:9-95:14  type  'Plain' -> Plain@36:8 in=use@93:6
-96:3-96:8  expr  'await' -> await<Glob>@85:25 found=await@85:25 in=use@93:6 how=both adl-ns=:: adl-cls=Glob@44:8
+96:3-96:8  expr  'await' -> await<Glob>@85:25 found=await@85:25 in=use@93:6 how=both adl-ns=:: adl-cls=Glob@44:8 adl-bring=::<-Glob@44:8 routes=ord(::->await@85:25),adl-ns(::->await@85:25)
 96:9-96:13  type  'Glob' -> Glob@44:8 in=use@93:6
-97:3-97:8  expr  'await' -> await<ns::Free>@85:25 found=await@85:25 in=use@93:6 adl-ns=ns@46:11 adl-cls=ns::Free@47:8
+97:3-97:8  expr  'await' -> await<ns::Free>@85:25 found=await@85:25 in=use@93:6 adl-ns=ns@46:11 adl-cls=ns::Free@47:8 adl-bring=ns@46:11<-ns::Free@47:8 routes=ord(::->await@85:25)
 97:9-97:11  nns  'ns' -> ns@46:11 in=use@93:6
 97:13-97:17  type  'Free' -> ns::Free@47:8 q=97:9 in=use@93:6
-98:3-98:10  expr  'discard' -> discard<Mem>@87:25 found=discard@87:25 in=use@93:6 how=both adl-ns=:: adl-cls=Mem@41:8
+98:3-98:10  expr  'discard' -> discard<Mem>@87:25 found=discard@87:25 in=use@93:6 how=both adl-ns=:: adl-cls=Mem@41:8 adl-bring=::<-Mem@41:8 routes=ord(::->discard@87:25),adl-ns(::->discard@87:25)
 98:11-98:14  type  'Mem' -> Mem@41:8 in=use@93:6
 token-less  24:43  builtin-conversion -> (builtin) how=builtin
 token-less  73:6  builtin-conversion -> (builtin) how=builtin
 token-less  73:6  operator-new -> operator new@? how=qualified
 token-less  73:6  operator-delete -> operator delete@? how=qualified
-token-less  73:6  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@31:8
+token-less  73:6  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@31:8 adl-bring=::<-Ready@31:8 routes=none
 token-less  73:6  await-ready -> Ready::await_ready@32:8 how=member
 token-less  73:6  await-suspend -> Ready::await_suspend@33:8 how=member
 token-less  73:6  await-resume -> Ready::await_resume@34:8 how=member
@@ -85,28 +85,28 @@ token-less  73:6  promise-initial-suspend -> task::promise_type::initial_suspend
 token-less  73:6  promise-final-suspend -> task::promise_type::final_suspend@55:11 how=member
 token-less  73:6  promise-return-void -> task::promise_type::return_void@57:10 how=member
 token-less  73:6  promise-unhandled-exception -> task::promise_type::unhandled_exception@58:10 how=member
-token-less  74:3  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Plain@36:8
+token-less  74:3  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Plain@36:8 adl-bring=::<-Plain@36:8 routes=none
 token-less  74:3  await-ready -> Plain::await_ready@37:8 how=member
 token-less  74:3  await-suspend -> Plain::await_suspend@38:8 how=member
 token-less  74:3  await-resume -> Plain::await_resume@39:7 how=member
 token-less  74:12  builtin-conversion -> (builtin) how=builtin
 token-less  75:3  builtin-conversion -> (builtin) how=builtin
-token-less  75:3  operator-co-await -> Mem::operator co_await@42:9 how=member
+token-less  75:3  operator-co-await -> Mem::operator co_await@42:9 how=member routes=none
 token-less  75:3  await-ready -> Ready::await_ready@32:8 how=member
 token-less  75:3  await-suspend -> Ready::await_suspend@33:8 how=member
 token-less  75:3  await-resume -> Ready::await_resume@34:8 how=member
 token-less  76:3  builtin-conversion -> (builtin) how=builtin
-token-less  76:3  operator-co-await -> operator co_await@45:7 how=both adl-ns=:: adl-cls=Glob@44:8
+token-less  76:3  operator-co-await -> operator co_await@45:7 how=both adl-ns=:: adl-cls=Glob@44:8 adl-bring=::<-Glob@44:8 routes=ord(::->operator co_await@45:7),adl-ns(::->operator co_await@45:7)
 token-less  76:3  await-ready -> Ready::await_ready@32:8 how=member
 token-less  76:3  await-suspend -> Ready::await_suspend@33:8 how=member
 token-less  76:3  await-resume -> Ready::await_resume@34:8 how=member
 token-less  77:3  builtin-conversion -> (builtin) how=builtin
-token-less  77:3  operator-co-await -> ns::operator co_await@48:7 how=adl adl-ns=ns@46:11 adl-cls=ns::Free@47:8
+token-less  77:3  operator-co-await -> ns::operator co_await@48:7 how=adl adl-ns=ns@46:11 adl-cls=ns::Free@47:8 adl-bring=ns@46:11<-ns::Free@47:8 routes=adl-ns(ns@46:11->ns::operator co_await@48:7)
 token-less  77:3  await-ready -> Ready::await_ready@32:8 how=member
 token-less  77:3  await-suspend -> Ready::await_suspend@33:8 how=member
 token-less  77:3  await-resume -> Ready::await_resume@34:8 how=member
 token-less  78:3  builtin-conversion -> (builtin) how=builtin
-token-less  78:3  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@31:8
+token-less  78:3  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@31:8 adl-bring=::<-Ready@31:8 routes=none
 token-less  78:3  await-ready -> Ready::await_ready@32:8 how=member
 token-less  78:3  await-suspend -> Ready::await_suspend@33:8 how=member
 token-less  78:3  await-resume -> Ready::await_resume@34:8 how=member
@@ -114,7 +114,7 @@ token-less  78:3  promise-yield-value -> task::promise_type::yield_value@56:11 h
 token-less  80:7  builtin-conversion -> (builtin) how=builtin
 token-less  80:7  operator-new -> operator new@? how=qualified
 token-less  80:7  operator-delete -> operator delete@? how=qualified
-token-less  80:7  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@31:8
+token-less  80:7  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@31:8 adl-bring=::<-Ready@31:8 routes=none
 token-less  80:7  await-ready -> Ready::await_ready@32:8 how=member
 token-less  80:7  await-suspend -> Ready::await_suspend@33:8 how=member
 token-less  80:7  await-resume -> Ready::await_resume@34:8 how=member
@@ -125,13 +125,13 @@ token-less  80:7  promise-return-void -> ttask::promise_type::return_void@68:10 
 token-less  80:7  promise-unhandled-exception -> ttask::promise_type::unhandled_exception@69:10 how=member
 token-less  81:3  builtin-conversion -> (builtin) how=builtin
 token-less  81:3  await-transform -> ttask::promise_type::await_transform@66:9 how=member
-token-less  81:3  operator-co-await -> Mem::operator co_await@42:9 how=member
+token-less  81:3  operator-co-await -> Mem::operator co_await@42:9 how=member routes=none
 token-less  81:3  await-ready -> Ready::await_ready@32:8 how=member
 token-less  81:3  await-suspend -> Ready::await_suspend@33:8 how=member
 token-less  81:3  await-resume -> Ready::await_resume@34:8 how=member
 token-less  82:3  builtin-conversion -> (builtin) how=builtin
 token-less  82:3  await-transform -> ttask::promise_type::await_transform@67:11 how=member
-token-less  82:3  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Plain@36:8
+token-less  82:3  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Plain@36:8 adl-bring=::<-Plain@36:8 routes=none
 token-less  82:3  await-ready -> Plain::await_ready@37:8 how=member
 token-less  82:3  await-suspend -> Plain::await_suspend@38:8 how=member
 token-less  82:3  await-resume -> Plain::await_resume@39:7 how=member
@@ -147,10 +147,10 @@ token-less  85:25  operator-delete -> operator delete@? spec=await<Glob>@85:25 h
 token-less  85:25  operator-delete -> operator delete@? spec=await<Mem>@85:25 how=qualified
 token-less  85:25  operator-delete -> operator delete@? spec=await<Plain>@85:25 how=qualified
 token-less  85:25  operator-delete -> operator delete@? spec=await<ns::Free>@85:25 how=qualified
-token-less  85:25  operator-co-await -> (builtin) spec=await<Glob>@85:25 how=builtin adl-ns=:: adl-cls=Ready@31:8
-token-less  85:25  operator-co-await -> (builtin) spec=await<Mem>@85:25 how=builtin adl-ns=:: adl-cls=Ready@31:8
-token-less  85:25  operator-co-await -> (builtin) spec=await<Plain>@85:25 how=builtin adl-ns=:: adl-cls=Ready@31:8
-token-less  85:25  operator-co-await -> (builtin) spec=await<ns::Free>@85:25 how=builtin adl-ns=:: adl-cls=Ready@31:8
+token-less  85:25  operator-co-await -> (builtin) spec=await<Glob>@85:25 how=builtin adl-ns=:: adl-cls=Ready@31:8 adl-bring=::<-Ready@31:8 routes=none
+token-less  85:25  operator-co-await -> (builtin) spec=await<Mem>@85:25 how=builtin adl-ns=:: adl-cls=Ready@31:8 adl-bring=::<-Ready@31:8 routes=none
+token-less  85:25  operator-co-await -> (builtin) spec=await<Plain>@85:25 how=builtin adl-ns=:: adl-cls=Ready@31:8 adl-bring=::<-Ready@31:8 routes=none
+token-less  85:25  operator-co-await -> (builtin) spec=await<ns::Free>@85:25 how=builtin adl-ns=:: adl-cls=Ready@31:8 adl-bring=::<-Ready@31:8 routes=none
 token-less  85:25  await-ready -> Ready::await_ready@32:8 spec=await<Glob>@85:25 how=member
 token-less  85:25  await-ready -> Ready::await_ready@32:8 spec=await<Mem>@85:25 how=member
 token-less  85:25  await-ready -> Ready::await_ready@32:8 spec=await<Plain>@85:25 how=member
@@ -186,10 +186,10 @@ token-less  85:25  promise-unhandled-exception -> task::promise_type::unhandled_
 token-less  85:38  builtin-conversion -> (builtin) spec=await<Glob>@85:25 how=builtin
 token-less  85:38  builtin-conversion -> (builtin) spec=await<Mem>@85:25 how=builtin
 token-less  85:38  builtin-conversion -> (builtin) spec=await<ns::Free>@85:25 how=builtin
-token-less  85:38  operator-co-await -> operator co_await@45:7 spec=await<Glob>@85:25 how=both adl-ns=:: adl-cls=Glob@44:8
-token-less  85:38  operator-co-await -> Mem::operator co_await@42:9 spec=await<Mem>@85:25 how=member
-token-less  85:38  operator-co-await -> (builtin) spec=await<Plain>@85:25 how=builtin adl-ns=:: adl-cls=Plain@36:8
-token-less  85:38  operator-co-await -> ns::operator co_await@48:7 spec=await<ns::Free>@85:25 how=adl adl-ns=ns@46:11 adl-cls=ns::Free@47:8
+token-less  85:38  operator-co-await -> operator co_await@45:7 spec=await<Glob>@85:25 how=both adl-ns=:: adl-cls=Glob@44:8 adl-bring=::<-Glob@44:8 routes=incomplete
+token-less  85:38  operator-co-await -> Mem::operator co_await@42:9 spec=await<Mem>@85:25 how=member routes=none
+token-less  85:38  operator-co-await -> (builtin) spec=await<Plain>@85:25 how=builtin adl-ns=:: adl-cls=Plain@36:8 adl-bring=::<-Plain@36:8 routes=none
+token-less  85:38  operator-co-await -> ns::operator co_await@48:7 spec=await<ns::Free>@85:25 how=adl adl-ns=ns@46:11 adl-cls=ns::Free@47:8 adl-bring=ns@46:11<-ns::Free@47:8 routes=adl-ns(ns@46:11->ns::operator co_await@48:7)
 token-less  85:38  await-ready -> Ready::await_ready@32:8 spec=await<Glob>@85:25 how=member
 token-less  85:38  await-ready -> Ready::await_ready@32:8 spec=await<Mem>@85:25 how=member
 token-less  85:38  await-ready -> Plain::await_ready@37:8 spec=await<Plain>@85:25 how=member
@@ -206,7 +206,7 @@ token-less  85:47  builtin-conversion -> (builtin) spec=await<Plain>@85:25 how=b
 token-less  87:25  builtin-conversion -> (builtin) spec=discard<Mem>@87:25 how=builtin
 token-less  87:25  operator-new -> operator new@? spec=discard<Mem>@87:25 how=qualified
 token-less  87:25  operator-delete -> operator delete@? spec=discard<Mem>@87:25 how=qualified
-token-less  87:25  operator-co-await -> (builtin) spec=discard<Mem>@87:25 how=builtin adl-ns=:: adl-cls=Ready@31:8
+token-less  87:25  operator-co-await -> (builtin) spec=discard<Mem>@87:25 how=builtin adl-ns=:: adl-cls=Ready@31:8 adl-bring=::<-Ready@31:8 routes=none
 token-less  87:25  await-ready -> Ready::await_ready@32:8 spec=discard<Mem>@87:25 how=member
 token-less  87:25  await-suspend -> Ready::await_suspend@33:8 spec=discard<Mem>@87:25 how=member
 token-less  87:25  await-resume -> Ready::await_resume@34:8 spec=discard<Mem>@87:25 how=member

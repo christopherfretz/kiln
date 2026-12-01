@@ -23,7 +23,8 @@ use kiln_ast::ids::RawId;
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::written_refs::{
     AdlSet, FOUND_ADL, FoundDecl, PatternNode, REF_BUILTIN, REF_DEPENDENT, REF_REVERSED,
-    REF_REWRITTEN, REF_UNRESOLVED, RefLookup, RefQualifier, RefRole, SPEC_BUILTIN, WrittenRefId,
+    REF_REWRITTEN, REF_UNRESOLVED, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RouteSetId,
+    SPEC_BUILTIN, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId};
 use kiln_source::{Loc, Span};
@@ -38,12 +39,19 @@ enum OperSel {
     /// A function (`found` when it differs), with the row's flags
     /// (`REWRITTEN`, `REVERSED`), the `how` its lookup says, its
     /// lookup-context (naming) class for `Member`/`Qualified` class lookups,
-    /// and its associated set when ADL ran.
-    Fn((DeclId, Option<DeclId>), u8, Option<RefLookup>, Option<DeclId>, Option<AdlSet>),
+    /// its associated set when ADL ran, and its lookup routes (WP-3885).
+    Fn(
+        (DeclId, Option<DeclId>),
+        u8,
+        Option<RefLookup>,
+        Option<DeclId>,
+        Option<AdlSet>,
+        Option<RouteSetId>,
+    ),
     /// A built-in candidate or no operator function at all, with its
     /// associated set when operator overload resolution ran ADL on a class
-    /// or enumeration operand (WP-3701).
-    Builtin(Option<AdlSet>),
+    /// or enumeration operand (WP-3701) and its lookup routes (WP-3885).
+    Builtin(Option<AdlSet>, Option<RouteSetId>),
     /// Overload resolution failed (diagnosed).
     Unresolved,
     /// Still dependent (a generic lambda's body rebuilt by the enclosing
@@ -86,7 +94,7 @@ impl Sema<'_, '_> {
         }
         match n.kind() {
             ExprKind::CXXOperatorCallExpr if n.loc() == at => {
-                self.push_written_oper_call(x, tok, close, 0, operands);
+                self.push_written_oper_call(x, tok, close, 0, operands, None);
             }
             ExprKind::CXXRewrittenBinaryOperator if n.loc() == at => {
                 self.note_written_rewritten(x, tok);
@@ -95,8 +103,11 @@ impl Sema<'_, '_> {
                 // A surrogate call function ([over.call.object]/2): the
                 // callee is the object implicitly converted to a pointer
                 // to function.
-                if let Some((d, f, _)) = self.written_surrogate(self.ast.exprs.callee(x)) {
-                    self.push_written_oper(tok, (d, f), close, 0);
+                if let Some((d, f, _)) = self.written_surrogate(self.ast.exprs.callee(x))
+                    && let Some(id) = self.push_written_oper(tok, (d, f), close, 0)
+                {
+                    let rs = self.intern_empty_complete_routes(&[DeclName::operator(OO::Call)]);
+                    self.ast.written_refs.set_routes(id, rs);
                 }
             }
             _ if self.is_err_expr(x) => self.note_written_oper_failure(tok, close, operands),
@@ -148,7 +159,7 @@ impl Sema<'_, '_> {
         }
         // The outermost call is the last applied.
         for &c in chain.iter().rev() {
-            self.push_written_oper_call(c, tok, Loc::INVALID, 0, &[]);
+            self.push_written_oper_call(c, tok, Loc::INVALID, 0, &[], None);
         }
     }
 
@@ -194,6 +205,22 @@ impl Sema<'_, '_> {
             Some((d, f)) => (Some(d), f, 0),
             None => (None, None, REF_UNRESOLVED),
         };
+        let routes = target.and_then(|(d, _)| {
+            let winner_key = self.winner_lookup_key(d);
+            let name = self.ast.decls.get(winner_key).name();
+            if name == DeclName::EMPTY {
+                return None;
+            }
+            let (_, p) = self.lookup_name_provenance(name, crate::lookup::LookupKind::Ordinary);
+            let (ord_routes, ord_ok) = self.collect_ordinary_routes_from_walk(winner_key, &p);
+            Some(self.intern_nonmember_routes(
+                RefLookup::Unqualified,
+                &[name],
+                ord_routes,
+                ord_ok,
+                Vec::new(),
+            ))
+        });
         for &range in suffixes {
             let r = self.push_written_ref(
                 range,
@@ -203,6 +230,9 @@ impl Sema<'_, '_> {
                 RefQualifier::NONE,
                 flags,
             );
+            if let (Some(id), Some(rs)) = (r, routes) {
+                self.ast.written_refs.set_routes(id, rs);
+            }
             debug_assert!(r.is_some(), "recording is on");
         }
     }
@@ -304,7 +334,7 @@ impl Sema<'_, '_> {
             ExprKind::CoawaitExpr => {
                 if let Some(c) = self.written_coawait_call(x) {
                     let adl_args = self.written_call_unconverted_args(c);
-                    self.push_written_oper_call(c, tok, Loc::INVALID, 0, &adl_args);
+                    self.push_written_oper_call(c, tok, Loc::INVALID, 0, &adl_args, None);
                 } else if let Some(id) = self.push_written_ref(
                     tok,
                     None,
@@ -317,6 +347,8 @@ impl Sema<'_, '_> {
                     if let Some(adl) = self.written_coawait_builtin_adl(x) {
                         self.ast.written_refs.set_adl(id, adl);
                     }
+                    let rs = self.intern_empty_complete_routes(&[DeclName::operator(OO::Coawait)]);
+                    self.ast.written_refs.set_routes(id, rs);
                 }
             }
             _ if self.is_err_expr(x) && !kids.iter().any(|&k| self.contains_errors(k)) => {
@@ -354,8 +386,8 @@ impl Sema<'_, '_> {
             return None;
         }
         let loc = self.ast.exprs.get(x).loc();
-        let set = self.adl_associated_set(&[a], loc);
-        Some(AdlSet::new(&set.namespaces, &set.classes, &set.enums))
+        let set = self.adl_associated_set_with_bringers(&[a], loc);
+        Some(AdlSet::from_assoc(&set))
     }
 
     /// The allocation or deallocation function of the new- or
@@ -511,29 +543,56 @@ impl Sema<'_, '_> {
             .collect();
         let s = self.ast.written_refs.intern_found(&elems, RefLookup::Unqualified, FOUND_ADL);
         self.ast.written_refs.set_found(id, s);
-        // The using-directive each namespace-scope element was found
-        // through, for the rows that select it (§18.9.1): the scope walk
-        // with the element's name, believed only when it finds it.
-        if cands.is_empty() || !self.any_using_directive() {
+        // The using-directive and definition-time ordinary routes each
+        // candidate was found through, for the rows that select it
+        // (§18.9.1, §18.16, WP-3885): the scope walk with the element's
+        // name, believed only when it finds it.
+        if cands.is_empty() {
             return;
         }
+        let has_udir = self.any_using_directive();
         let r = *self.ast.written_refs.get(id);
+        let mut walks: Vec<(DeclName, (crate::lookup::Found, crate::lookup::WalkProvenance))> =
+            Vec::new();
+        let mut seen_keys: Vec<DeclId> = Vec::new();
         for c in &cands {
             let target = self.ast.strip_shadow(c.decl);
-            if !self.in_namespace_scope(target) {
+            let key = self.ast.first(target);
+            if seen_keys.contains(&key) {
                 continue;
             }
+            seen_keys.push(key);
             let name = self.ast.decls.get(target).name();
-            let Some((found, p)) = self.written_walk(&r, name, crate::lookup::LookupKind::Ordinary)
-            else {
+            if name == DeclName::EMPTY {
                 continue;
+            }
+            let idx = if let Some(i) = walks.iter().position(|(n, _)| *n == name) {
+                i
+            } else {
+                let Some(w) = self.written_walk(&r, name, crate::lookup::LookupKind::Ordinary)
+                else {
+                    continue;
+                };
+                walks.push((name, w));
+                walks.len() - 1
             };
-            let key = self.ast.first(target);
+            let (found, p) = &walks[idx].1;
             if !found.decls.iter().any(|&f| self.ast.first(self.ast.strip_shadow(f)) == key) {
                 continue;
             }
-            if let Some(u) = self.written_udir_of(key, name, &p) {
+            if has_udir
+                && self.in_namespace_scope(target)
+                && let Some(u) = self.written_udir_of(key, name, p)
+            {
                 self.ast.written_refs.note_pattern_udir(id, key, u);
+            }
+            if !self.is_member_or_builtin_fn(target) {
+                let (ord_routes, ord_ok) = self.collect_ordinary_routes_from_walk(key, p);
+                if ord_ok && !ord_routes.is_empty() {
+                    let rs =
+                        self.ast.written_refs.intern_routes(&[name], &ord_routes, ROUTES_COMPLETE);
+                    self.ast.written_refs.note_pattern_ord_routes(id, key, rs);
+                }
             }
         }
     }
@@ -662,7 +721,7 @@ impl Sema<'_, '_> {
                     keys,
                     pattern,
                     pattern,
-                    &[OperSel::Builtin(None)],
+                    &[OperSel::Builtin(None, None)],
                 );
             }
         }
@@ -686,7 +745,7 @@ impl Sema<'_, '_> {
         let keys = if slot == 0 { keys } else { self.rekey(keys, w, node) };
         for sel in picks {
             match sel {
-                OperSel::Fn((d, f), flags, how, naming, adl) => {
+                OperSel::Fn((d, f), flags, how, naming, adl, routes) => {
                     self.push_written_spec_with(
                         w,
                         keys,
@@ -696,9 +755,10 @@ impl Sema<'_, '_> {
                         *how,
                         *naming,
                         adl.clone(),
+                        *routes,
                     );
                 }
-                OperSel::Builtin(adl) => {
+                OperSel::Builtin(adl, routes) => {
                     self.push_written_spec_with(
                         w,
                         keys,
@@ -708,6 +768,7 @@ impl Sema<'_, '_> {
                         None,
                         None,
                         adl.clone(),
+                        *routes,
                     );
                 }
                 OperSel::Unresolved if self.inst.stack.is_sfinae() => {
@@ -716,7 +777,7 @@ impl Sema<'_, '_> {
                     }
                 }
                 OperSel::Unresolved => {
-                    self.push_written_spec_with(w, keys, None, None, 0, None, None, None);
+                    self.push_written_spec_with(w, keys, None, None, 0, None, None, None, None);
                 }
                 OperSel::Dependent => {
                     let new = PatternNode::Oper(rebuilt, slot);
@@ -775,27 +836,38 @@ impl Sema<'_, '_> {
             return vec![OperSel::Dependent];
         }
         match n.kind() {
-            ExprKind::CXXOperatorCallExpr => vec![self.written_call_sel(w, x, 0, operands)],
+            ExprKind::CXXOperatorCallExpr => vec![self.written_call_sel(w, x, 0, operands, None)],
             ExprKind::CXXRewrittenBinaryOperator => {
-                match self.written_rewritten_calls(x, n.loc()) {
-                    Some((first, second, reversed, written)) => {
-                        let flags = REF_REWRITTEN | if reversed { REF_REVERSED } else { 0 };
-                        let first_ops = operands.unwrap_or(&written);
-                        let mut v = vec![self.written_call_sel(w, first, flags, Some(first_ops))];
-                        if let Some(c) = second {
-                            v.push(self.written_call_sel(w, c, REF_REWRITTEN, None));
-                        }
-                        v
+                let written_op =
+                    crate::overload::oper::binary_oper(self.ast.exprs.rewritten_written(x).0);
+                if let Some((first, second, reversed, written)) =
+                    self.written_rewritten_calls(x, n.loc())
+                {
+                    let flags = REF_REWRITTEN | if reversed { REF_REVERSED } else { 0 };
+                    let first_ops = operands.unwrap_or(&written);
+                    let mut v =
+                        vec![self.written_call_sel(w, first, flags, Some(first_ops), written_op)];
+                    if let Some(c) = second {
+                        v.push(self.written_call_sel(w, c, REF_REWRITTEN, None, None));
                     }
-                    None => vec![OperSel::Builtin(None)],
+                    v
+                } else {
+                    let rs = written_op.map(|op| {
+                        let names = self.oper_lookup_names(op, true);
+                        self.intern_empty_complete_routes(&names)
+                    });
+                    vec![OperSel::Builtin(None, rs)]
                 }
             }
-            ExprKind::CallExpr => match self.written_surrogate(self.ast.exprs.callee(x)) {
-                Some((d, f, naming)) => {
-                    vec![OperSel::Fn((d, f), 0, Some(RefLookup::Member), naming, None)]
+            ExprKind::CallExpr => {
+                let rs = Some(self.intern_empty_complete_routes(&[DeclName::operator(OO::Call)]));
+                match self.written_surrogate(self.ast.exprs.callee(x)) {
+                    Some((d, f, naming)) => {
+                        vec![OperSel::Fn((d, f), 0, Some(RefLookup::Member), naming, None, rs)]
+                    }
+                    None => vec![OperSel::Builtin(None, rs)],
                 }
-                None => vec![OperSel::Builtin(None)],
-            },
+            }
             // Stage 6c: the allocation or deallocation function (the
             // global replaceable ones count as functions); a still
             // dependent one stands for the entry.
@@ -812,99 +884,127 @@ impl Sema<'_, '_> {
                         Some(RefLookup::Qualified),
                         naming,
                         None,
+                        None,
                     )]
                 }
                 _ if self.written_alloc_dependent(x) => vec![OperSel::Dependent],
-                _ => vec![OperSel::Builtin(None)],
+                _ => vec![OperSel::Builtin(None, None)],
             },
             ExprKind::DependentCoawaitExpr => vec![OperSel::Dependent],
-            ExprKind::CoawaitExpr => match self.written_coawait_call(x) {
-                Some(c) => vec![self.written_call_sel(w, c, 0, None)],
-                None => vec![OperSel::Builtin(self.written_coawait_builtin_adl(x))],
-            },
-            _ => vec![OperSel::Builtin(self.written_builtin_spec_adl(x, operands))],
+            ExprKind::CoawaitExpr => {
+                if let Some(c) = self.written_coawait_call(x) {
+                    vec![self.written_call_sel(w, c, 0, None, None)]
+                } else {
+                    let adl = self.written_coawait_builtin_adl(x);
+                    let rs =
+                        Some(self.intern_empty_complete_routes(&[DeclName::operator(OO::Coawait)]));
+                    vec![OperSel::Builtin(adl, rs)]
+                }
+            }
+            _ => {
+                let (adl, rs) = self.written_builtin_spec_adl(x, operands);
+                vec![OperSel::Builtin(adl, rs)]
+            }
         }
     }
 
-    /// The associated set for a dependent operator specialization that
-    /// selected a built-in candidate on a class or enumeration operand
-    /// (`[over.match.oper]/1-2`, WP-3701, WP-3789); `None` when no
-    /// overloadable operand is present or the operator has no non-member
-    /// lookup.
+    /// The associated set and route set for a dependent operator
+    /// specialization that selected a built-in candidate (`[over.match.oper]/1-2`,
+    /// WP-3701, WP-3789, WP-3885); `adl` is `None` when no overloadable operand
+    /// is present or the operator has no non-member lookup.
     fn written_builtin_spec_adl(
         &mut self,
         x: ExprId,
         operands: Option<&[ExprId]>,
-    ) -> Option<AdlSet> {
+    ) -> (Option<AdlSet>, Option<RouteSetId>) {
         if self.is_c() {
-            return None;
+            return (None, None);
         }
         let n = *self.ast.exprs.get(x);
         let owned: Vec<ExprId>;
-        let ops: &[ExprId] = match n.kind() {
+        let (ops, written_op, is_binary, member_only): (&[ExprId], Option<OO>, bool, bool) = match n
+            .kind()
+        {
             ExprKind::BinaryOperator => {
                 let bop = self.ast.exprs.binary_op(x);
+                let op = crate::overload::oper::binary_oper(bop);
                 if matches!(bop, BinaryOp::PtrMemD | BinaryOp::Assign) {
-                    return None;
+                    let rs = op.map(|op| {
+                        let names = self.oper_lookup_names(op, true);
+                        self.intern_empty_complete_routes(&names)
+                    });
+                    return (None, rs);
                 }
                 if let Some(ops) = operands {
-                    ops
+                    (ops, op, true, false)
                 } else {
                     let (l, r) = (ExprId::new(n.a()), ExprId::new(n.b()));
                     owned =
                         vec![self.written_oper_unconverted(l), self.written_oper_unconverted(r)];
-                    &owned
+                    (&owned, op, true, false)
                 }
             }
             ExprKind::CompoundAssignOperator => {
+                let op = crate::overload::oper::binary_oper(self.ast.exprs.binary_op(x));
                 if let Some(ops) = operands {
-                    ops
+                    (ops, op, true, false)
                 } else {
                     let (l, r) = (ExprId::new(n.a()), self.ast.exprs.compound_assign(x).rhs);
                     owned =
                         vec![self.written_oper_unconverted(l), self.written_oper_unconverted(r)];
-                    &owned
+                    (&owned, op, true, false)
                 }
             }
             ExprKind::UnaryOperator => {
                 let uop = self.ast.exprs.unary_op(x);
-                if crate::overload::oper::unary_oper(uop).is_none()
+                let op = crate::overload::oper::unary_oper(uop);
+                if op.is_none()
                     || (uop == UnaryOp::AddrOf
                         && self.ast.types.canonical_kind(self.ety(x))
                             == kiln_ast::types::TypeKind::MemberPointer)
                 {
-                    return None;
+                    return (None, None);
                 }
                 if let Some(ops) = operands {
-                    ops
+                    (ops, op, false, false)
                 } else {
                     owned = vec![self.written_oper_unconverted(self.ast.exprs.operand(x))];
-                    &owned
+                    (&owned, op, false, false)
                 }
             }
-            _ => return None,
+            ExprKind::ArraySubscriptExpr => (&[], Some(OO::Subscript), true, true),
+            _ => return (None, None),
         };
-        if !ops.iter().any(|&o| self.overloadable_operand(o)) {
-            return None;
+        let rs = written_op.map(|op| {
+            let names = self.oper_lookup_names(op, is_binary);
+            self.intern_empty_complete_routes(&names)
+        });
+        if member_only || !ops.iter().any(|&o| self.overloadable_operand(o)) {
+            return (None, rs);
         }
-        let a = self.adl_associated_set(ops, n.loc());
-        Some(AdlSet::new(&a.namespaces, &a.classes, &a.enums))
+        let a = self.adl_associated_set_with_bringers(ops, n.loc());
+        (Some(AdlSet::from_assoc(&a)), rs)
     }
 
     /// The selection of the resolved operator call `c`, with `flags`,
     /// re-running ADL against entry `w`'s definition-context found set for
-    /// non-member calls (WP-2920).
+    /// non-member calls (WP-2920) and recording looked-up names & routes
+    /// (WP-3885).
     fn written_call_sel(
         &mut self,
         w: WrittenRefId,
         c: ExprId,
         flags: u8,
         adl_override: Option<&[ExprId]>,
+        written_op: Option<OO>,
     ) -> OperSel {
         let n = *self.ast.exprs.get(c);
         let Some(t) = self.written_callee(self.ast.exprs.callee(c)) else {
             return OperSel::Unresolved;
         };
+        let op = self.ast.exprs.operator_call_op(c);
+        let is_binary = self.ast.lists.iter::<ExprId>(self.ast.exprs.call_args(c)).count() == 2;
+        let names = self.oper_lookup_names(written_op.unwrap_or(op), is_binary);
         if matches!(self.kind_of(t.0), DeclKind::CXXMethod | DeclKind::CXXConversion) {
             let naming = self
                 .ast
@@ -912,10 +1012,7 @@ impl Sema<'_, '_> {
                 .iter::<ExprId>(self.ast.exprs.call_args(c))
                 .next()
                 .and_then(|a| self.written_oper_object_class(a));
-            let adl_set = if !self.is_c()
-                && crate::overload::oper::has_nonmember_candidates(
-                    self.ast.exprs.operator_call_op(c),
-                ) {
+            let adl_set = if !self.is_c() && crate::overload::oper::has_nonmember_candidates(op) {
                 let owned;
                 let args: &[ExprId] = if let Some(a) = adl_override {
                     a
@@ -923,19 +1020,20 @@ impl Sema<'_, '_> {
                     owned = self.written_call_unconverted_args(c);
                     &owned
                 };
-                let a = self.adl_associated_set(args, n.loc());
-                Some(AdlSet::new(&a.namespaces, &a.classes, &a.enums))
+                let a = self.adl_associated_set_with_bringers(args, n.loc());
+                Some(AdlSet::from_assoc(&a))
             } else {
                 None
             };
-            return OperSel::Fn(t, flags, Some(RefLookup::Member), naming, adl_set);
+            let rs = Some(self.intern_empty_complete_routes(&names));
+            return OperSel::Fn(t, flags, Some(RefLookup::Member), naming, adl_set, rs);
         }
         let is_adl = n.has(ExprFlags::ADL);
         let mut how = is_adl.then_some(RefLookup::Adl);
         let mut adl_set = None;
+        let mut facts_kept = None;
+        let dn = DeclName::operator(op);
         if !self.is_c() {
-            let op = self.ast.exprs.operator_call_op(c);
-            let dn = DeclName::operator(op);
             let mut fns: Vec<(DeclId, DeclId)> = if is_adl {
                 Vec::new()
             } else {
@@ -958,16 +1056,37 @@ impl Sema<'_, '_> {
                 owned = self.written_call_unconverted_args(c);
                 &owned
             };
-            if let Some(facts) = self.adl_lookup_explained(dn, args, n.loc(), &mut fns, true)
-                && let Some((refined, set)) = self.written_call_lookup(Some(t.0), t.1, &facts)
-            {
-                if !is_adl || refined == Some(RefLookup::Adl) {
-                    how = refined.or(how);
+            if let Some(facts) = self.adl_lookup_explained(dn, args, n.loc(), &mut fns, true) {
+                if let Some((refined, set)) = self.written_call_lookup(Some(t.0), t.1, &facts) {
+                    if !is_adl || refined == Some(RefLookup::Adl) {
+                        how = refined.or(how);
+                    }
+                    adl_set = Some(set);
                 }
-                adl_set = Some(set);
+                facts_kept = Some(facts);
             }
         }
-        OperSel::Fn(t, flags, how, None, adl_set)
+        let eff_how = how.unwrap_or(RefLookup::Unqualified);
+        let winner_key = self.winner_lookup_key(t.0);
+        let (ord_routes, ord_ok) = if matches!(eff_how, RefLookup::Unqualified | RefLookup::Both) {
+            match self.ast.written_refs.pattern_ord_routes(w, winner_key) {
+                Some(routes) => (routes.to_vec(), true),
+                None => (Vec::new(), false),
+            }
+        } else {
+            (Vec::new(), true)
+        };
+        let adl_routes = if matches!(eff_how, RefLookup::Adl | RefLookup::Both) {
+            facts_kept
+                .as_ref()
+                .map(|f| self.collect_adl_routes(dn, winner_key, &f.assoc))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let rs =
+            Some(self.intern_nonmember_routes(eff_how, &names, ord_routes, ord_ok, adl_routes));
+        OperSel::Fn(t, flags, how, None, adl_set, rs)
     }
 
     /// The pre-derived-to-base object class of a member operator's object
@@ -1028,7 +1147,11 @@ impl Sema<'_, '_> {
             cur = self.ast.lists.iter::<ExprId>(self.ast.exprs.call_args(c)).next();
         }
         if !chain.is_empty() {
-            return chain.iter().rev().map(|&c| self.written_call_sel(w, c, 0, None)).collect();
+            return chain
+                .iter()
+                .rev()
+                .map(|&c| self.written_call_sel(w, c, 0, None, None))
+                .collect();
         }
         if self.is_err_expr(x) {
             // The member access failed: whether its `->` was built in is
@@ -1046,7 +1169,10 @@ impl Sema<'_, '_> {
             Some(&b) if self.ast.types.as_record(self.ety(b)).is_some() => {
                 vec![OperSel::Unresolved]
             }
-            _ => vec![OperSel::Builtin(None)],
+            _ => {
+                let rs = Some(self.intern_empty_complete_routes(&[DeclName::operator(OO::Arrow)]));
+                vec![OperSel::Builtin(None, rs)]
+            }
         }
     }
 
@@ -1182,8 +1308,9 @@ impl Sema<'_, '_> {
     }
 
     /// The entry of the resolved operator call `call` at `tok`, with
-    /// full lookup provenance (`how=adl` / `how=both` / `unqualified`, and
-    /// the associated ADL set for non-member candidates; WP-2920).
+    /// full lookup provenance (`how=adl` / `how=both` / `unqualified`,
+    /// the associated ADL set for non-member candidates; WP-2920; and
+    /// looked-up names & routes; WP-3885).
     fn push_written_oper_call(
         &mut self,
         call: ExprId,
@@ -1191,6 +1318,7 @@ impl Sema<'_, '_> {
         close: Loc,
         flags: u8,
         adl_args: &[ExprId],
+        written_op: Option<OO>,
     ) {
         let n = *self.ast.exprs.get(call);
         // A dependent operator (an unresolved callee) is stage 6b's.
@@ -1200,28 +1328,42 @@ impl Sema<'_, '_> {
         let Some(target) = self.written_callee(self.ast.exprs.callee(call)) else { return };
         let adl = n.has(ExprFlags::ADL);
         let Some(id) = self.push_written_oper(tok, target, close, flags) else { return };
+        let op = self.ast.exprs.operator_call_op(call);
+        let is_binary = self.ast.lists.iter::<ExprId>(self.ast.exprs.call_args(call)).count() == 2;
+        let names = self.oper_lookup_names(written_op.unwrap_or(op), is_binary);
         if matches!(self.kind_of(target.0), DeclKind::CXXMethod | DeclKind::CXXConversion) {
-            if !self.is_c()
-                && crate::overload::oper::has_nonmember_candidates(
-                    self.ast.exprs.operator_call_op(call),
-                )
-            {
-                let a = self.adl_associated_set(adl_args, n.loc());
-                self.ast.written_refs.set_adl(id, AdlSet::new(&a.namespaces, &a.classes, &a.enums));
+            if !self.is_c() && crate::overload::oper::has_nonmember_candidates(op) {
+                let a = self.adl_associated_set_with_bringers(adl_args, n.loc());
+                self.ast.written_refs.set_adl(id, AdlSet::from_assoc(&a));
             }
+            let rs = self.intern_empty_complete_routes(&names);
+            self.ast.written_refs.set_routes(id, rs);
             return;
         }
+        let dn = DeclName::operator(op);
+        let mut prov_walk = None;
+        let mut facts = None;
         if !self.is_c() {
-            let op = self.ast.exprs.operator_call_op(call);
-            let dn = DeclName::operator(op);
             let mut fns: Vec<(DeclId, DeclId)> = if adl {
                 Vec::new()
             } else {
-                let found = self.lookup_operator_name(dn);
-                found.decls.iter().copied().zip(found.found.iter().copied()).collect()
+                let (found, p) = self.lookup_operator_name_provenance(dn);
+                let list = found.decls.iter().copied().zip(found.found.iter().copied()).collect();
+                prov_walk = Some(p);
+                list
             };
-            let facts = self.adl_lookup_explained(dn, adl_args, n.loc(), &mut fns, true);
-            self.note_written_call_lookup(id, facts);
+            facts = self.adl_lookup_explained(dn, adl_args, n.loc(), &mut fns, true);
+            if let Some(f) = facts.as_ref()
+                && let Some((how, set)) = self.written_call_lookup(Some(target.0), target.1, f)
+            {
+                if let Some(how) = how {
+                    self.ast.written_refs.set_how(id, how);
+                    if how == RefLookup::Adl {
+                        self.ast.written_refs.set_using_directive(id, None);
+                    }
+                }
+                self.ast.written_refs.set_adl(id, set);
+            }
         }
         if adl && self.ast.written_refs.get(id).how != RefLookup::Adl {
             // Found only by argument-dependent lookup (clang's
@@ -1229,15 +1371,37 @@ impl Sema<'_, '_> {
             self.ast.written_refs.set_how(id, RefLookup::Adl);
             self.ast.written_refs.set_using_directive(id, None);
         }
+        let eff_how = self.ast.written_refs.get(id).how;
+        let winner_key = self.winner_lookup_key(target.0);
+        let (ord_routes, ord_ok) = if matches!(eff_how, RefLookup::Unqualified | RefLookup::Both) {
+            if let Some(p) = prov_walk.as_ref() {
+                self.collect_ordinary_routes_from_walk(winner_key, p)
+            } else {
+                let (_, p) = self.lookup_operator_name_provenance(dn);
+                self.collect_ordinary_routes_from_walk(winner_key, &p)
+            }
+        } else {
+            (Vec::new(), true)
+        };
+        let adl_routes = if matches!(eff_how, RefLookup::Adl | RefLookup::Both) {
+            facts
+                .as_ref()
+                .map(|f| self.collect_adl_routes(dn, winner_key, &f.assoc))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let rs = self.intern_nonmember_routes(eff_how, &names, ord_routes, ord_ok, adl_routes);
+        self.ast.written_refs.set_routes(id, rs);
     }
 
     /// An `operator` entry for a built-in candidate selected by operator
     /// overload resolution on a class or enumeration operand
     /// ([over.match.oper]/1-2, [over.built]; spec/ast.md §18.13, WP-3701):
-    /// no entity, flag `REF_BUILTIN`, `how=builtin`, and the associated ADL
-    /// set when non-member ADL ran. Operators with no class/enum operand,
-    /// non-overloadable operators (`?:`, `.*`), `&C::m`, and normal function
-    /// calls get no entry.
+    /// no entity, flag `REF_BUILTIN`, `how=builtin`, the associated ADL
+    /// set when non-member ADL ran, and empty complete routes (WP-3885).
+    /// Operators with no class/enum operand, non-overloadable operators
+    /// (`?:`, `.*`), `&C::m`, and normal function calls get no entry.
     fn note_written_oper_builtin(
         &mut self,
         x: ExprId,
@@ -1254,7 +1418,7 @@ impl Sema<'_, '_> {
             return;
         }
         let n = *self.ast.exprs.get(x);
-        let member_only = match n.kind() {
+        let (member_only, written_op, is_binary) = match n.kind() {
             ExprKind::BinaryOperator if n.loc() == at => {
                 let bop = self.ast.exprs.binary_op(x);
                 if matches!(bop, BinaryOp::PtrMemD | BinaryOp::Assign)
@@ -1262,17 +1426,19 @@ impl Sema<'_, '_> {
                 {
                     return;
                 }
-                false
+                (false, crate::overload::oper::binary_oper(bop), true)
             }
             ExprKind::CompoundAssignOperator if n.loc() == at => {
                 if !operands.iter().any(|&o| self.overloadable_operand(o)) {
                     return;
                 }
-                false
+                let op = crate::overload::oper::binary_oper(self.ast.exprs.binary_op(x));
+                (false, op, true)
             }
             ExprKind::UnaryOperator if n.loc() == at => {
                 let uop = self.ast.exprs.unary_op(x);
-                if crate::overload::oper::unary_oper(uop).is_none()
+                let op = crate::overload::oper::unary_oper(uop);
+                if op.is_none()
                     || (uop == UnaryOp::AddrOf
                         && self.ast.types.canonical_kind(self.ety(x))
                             == kiln_ast::types::TypeKind::MemberPointer)
@@ -1280,7 +1446,7 @@ impl Sema<'_, '_> {
                 {
                     return;
                 }
-                false
+                (false, op, false)
             }
             ExprKind::ArraySubscriptExpr => {
                 let has_cls = operands
@@ -1291,7 +1457,7 @@ impl Sema<'_, '_> {
                 if !has_cls {
                     return;
                 }
-                true
+                (true, Some(OO::Subscript), true)
             }
             _ => return,
         };
@@ -1310,8 +1476,13 @@ impl Sema<'_, '_> {
             self.ast.written_refs.set_close(id, close);
         }
         if !member_only {
-            let a = self.adl_associated_set(operands, at);
-            self.ast.written_refs.set_adl(id, AdlSet::new(&a.namespaces, &a.classes, &a.enums));
+            let a = self.adl_associated_set_with_bringers(operands, at);
+            self.ast.written_refs.set_adl(id, AdlSet::from_assoc(&a));
+        }
+        if let Some(op) = written_op {
+            let names = self.oper_lookup_names(op, is_binary);
+            let rs = self.intern_empty_complete_routes(&names);
+            self.ast.written_refs.set_routes(id, rs);
         }
     }
 
@@ -1389,15 +1560,16 @@ impl Sema<'_, '_> {
     /// result with zero is itself an overloaded operator, that function
     /// (`rewritten`), in application order (spec/ast.md §18.13.3).
     fn note_written_rewritten(&mut self, x: ExprId, tok: Span) {
+        let written_op = crate::overload::oper::binary_oper(self.ast.exprs.rewritten_written(x).0);
         let Some((first, second, reversed, written)) = self.written_rewritten_calls(x, tok.lo)
         else {
             return;
         };
         let flags = REF_REWRITTEN | if reversed { REF_REVERSED } else { 0 };
-        self.push_written_oper_call(first, tok, Loc::INVALID, flags, &written);
+        self.push_written_oper_call(first, tok, Loc::INVALID, flags, &written, written_op);
         if let Some(c) = second {
             let adl_args = self.written_call_unconverted_args(c);
-            self.push_written_oper_call(c, tok, Loc::INVALID, REF_REWRITTEN, &adl_args);
+            self.push_written_oper_call(c, tok, Loc::INVALID, REF_REWRITTEN, &adl_args, None);
         }
     }
 

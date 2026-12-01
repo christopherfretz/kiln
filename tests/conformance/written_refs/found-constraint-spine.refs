@@ -118,7 +118,7 @@
 57:53-57:58  expr  'value' -> Pred<long>::value@14:25 spec=FoldDep@57:32
 57:59-57:61  operator  '&&' -> (dependent) in=FoldDep@57:32 def=1+adl
 57:59-57:61  operator  '&&' def=operator&&@23:6
-57:59-57:61  operator  '&&' -> (builtin) spec=FoldDep@57:32 how=builtin
+57:59-57:61  operator  '&&' -> (builtin) spec=FoldDep@57:32 how=builtin routes=none
 60:37-60:38  type  'T' -> T@60:17 in=ns_not@60:72
 60:32-60:36  nns  'Pred' -> Pred@13:27 in=ns_not@60:72
 60:41-60:46  expr  'value' -> (dependent) q=60:32 in=ns_not@60:72
@@ -130,7 +130,7 @@
 60:30-60:31  operator  '!' -> (dependent) in=ns_not@60:72 def=0+adl
 61:30-61:34  expr  'take' -> (dependent) in=ns_call@61:75 def=1+adl
 61:30-61:34  expr  'take' def=take@20:16
-61:30-61:34  expr  'take' -> take@20:16 spec=ns_call@61:75 adl-ns=
+61:30-61:34  expr  'take' -> take@20:16 spec=ns_call@61:75 adl-ns= routes=ord(::->take@20:16)
 61:40-61:41  type  'T' -> T@61:17 in=ns_call@61:75
 61:35-61:39  nns  'Pred' -> Pred@13:27 in=ns_call@61:75
 61:44-61:49  expr  'value' -> (dependent) q=61:35 in=ns_call@61:75
@@ -141,7 +141,7 @@
 61:62-61:67  expr  'other' -> Pred<int>::other@15:25 spec=ns_call@61:75
 61:50-61:52  operator  '&&' -> (dependent) in=ns_call@61:75 def=1+adl
 61:50-61:52  operator  '&&' def=operator&&@23:6
-61:50-61:52  operator  '&&' -> (builtin) spec=ns_call@61:75 how=builtin
+61:50-61:52  operator  '&&' -> (builtin) spec=ns_call@61:75 how=builtin routes=none
 62:40-62:41  type  'T' -> T@62:17 in=ns_cast@62:75
 62:35-62:39  nns  'Pred' -> Pred@13:27 in=ns_cast@62:75
 62:44-62:49  expr  'value' -> (dependent) q=62:35 in=ns_cast@62:75
@@ -152,7 +152,7 @@
 62:62-62:67  expr  'other' -> Pred<int>::other@15:25 spec=ns_cast@62:75
 62:50-62:52  operator  '&&' -> (dependent) in=ns_cast@62:75 def=1+adl
 62:50-62:52  operator  '&&' def=operator&&@23:6
-62:50-62:52  operator  '&&' -> (builtin) spec=ns_cast@62:75 how=builtin
+62:50-62:52  operator  '&&' -> (builtin) spec=ns_cast@62:75 how=builtin routes=none
 63:42-63:43  type  'T' -> T@63:17 in=ns_ccast@63:77
 63:37-63:41  nns  'Pred' -> Pred@13:27 in=ns_ccast@63:77
 63:46-63:51  expr  'value' -> (dependent) q=63:37 in=ns_ccast@63:77
@@ -163,19 +163,19 @@
 63:64-63:69  expr  'other' -> Pred<int>::other@15:25 spec=ns_ccast@63:77
 63:52-63:54  operator  '&&' -> (dependent) in=ns_ccast@63:77 def=1+adl
 63:52-63:54  operator  '&&' def=operator&&@23:6
-63:52-63:54  operator  '&&' -> (builtin) spec=ns_ccast@63:77 how=builtin
+63:52-63:54  operator  '&&' -> (builtin) spec=ns_ccast@63:77 how=builtin routes=none
 64:51-64:52  type  'T' -> T@64:17 in=NS_req_body@64:28
 64:56-64:57  type  'T' -> T@64:17 in=NS_req_body@64:28
 65:3-65:4  expr  'a' -> a@64:53 in=NS_req_body@64:28
 65:8-65:9  expr  'b' -> b@64:58 in=NS_req_body@64:28
 65:5-65:7  operator  '&&' -> (dependent) in=NS_req_body@64:28 def=1+adl
 65:5-65:7  operator  '&&' def=operator&&@23:6
-65:5-65:7  operator  '&&' -> (builtin) spec=NS_req_body@64:28 how=builtin
+65:5-65:7  operator  '&&' -> (builtin) spec=NS_req_body@64:28 how=builtin routes=none
 66:5-66:6  expr  'a' -> a@64:53 in=NS_req_body@64:28
 66:10-66:11  expr  'b' -> b@64:58 in=NS_req_body@64:28
 66:7-66:9  operator  '||' -> (dependent) in=NS_req_body@64:28 def=1+adl
 66:7-66:9  operator  '||' def=operator||@24:6
-66:7-66:9  operator  '||' -> (builtin) spec=NS_req_body@64:28 how=builtin
+66:7-66:9  operator  '||' -> (builtin) spec=NS_req_body@64:28 how=builtin routes=none
 68:42-68:43  type  'T' -> T@68:17 in=ns_targ@68:80
 68:37-68:41  nns  'Pred' -> Pred@13:27 in=ns_targ@68:80
 68:46-68:51  expr  'value' -> (dependent) q=68:37 in=ns_targ@68:80
@@ -186,7 +186,7 @@
 68:64-68:69  expr  'other' -> Pred<int>::other@15:25 spec=ns_targ@68:80
 68:52-68:54  operator  '&&' -> (dependent) in=ns_targ@68:80 def=1+adl
 68:52-68:54  operator  '&&' def=operator&&@23:6
-68:52-68:54  operator  '&&' -> (builtin) spec=ns_targ@68:80 how=builtin
+68:52-68:54  operator  '&&' -> (builtin) spec=ns_targ@68:80 how=builtin routes=none
 68:29-68:35  nns  'BoxVal' -> BoxVal@17:26 in=ns_targ@68:80
 68:73-68:74  expr  'v' -> (dependent) q=68:29 in=ns_targ@68:80
 68:73-68:74  expr  'v' -> BoxVal<true>::v@18:25 spec=ns_targ@68:80
@@ -200,9 +200,9 @@
 69:58-69:63  expr  'other' -> Pred<int>::other@15:25 spec=ns_eq@69:79
 69:46-69:48  operator  '&&' -> (dependent) in=ns_eq@69:79 def=1+adl
 69:46-69:48  operator  '&&' def=operator&&@23:6
-69:46-69:48  operator  '&&' -> (builtin) spec=ns_eq@69:79 how=builtin
+69:46-69:48  operator  '&&' -> (builtin) spec=ns_eq@69:79 how=builtin routes=none
 69:65-69:67  operator  '==' -> (dependent) in=ns_eq@69:79 def=0+adl
-69:65-69:67  operator  '==' -> (builtin) spec=ns_eq@69:79 how=builtin
+69:65-69:67  operator  '==' -> (builtin) spec=ns_eq@69:79 how=builtin routes=none
 70:35-70:36  type  'T' -> T@70:17 in=ns_cond@70:84
 70:30-70:34  nns  'Pred' -> Pred@13:27 in=ns_cond@70:84
 70:39-70:44  expr  'value' -> (dependent) q=70:30 in=ns_cond@70:84
@@ -213,29 +213,29 @@
 70:57-70:62  expr  'other' -> Pred<int>::other@15:25 spec=ns_cond@70:84
 70:45-70:47  operator  '&&' -> (dependent) in=ns_cond@70:84 def=1+adl
 70:45-70:47  operator  '&&' def=operator&&@23:6
-70:45-70:47  operator  '&&' -> (builtin) spec=ns_cond@70:84 how=builtin
+70:45-70:47  operator  '&&' -> (builtin) spec=ns_cond@70:84 how=builtin routes=none
 71:37-71:38  type  'T' -> T@71:17 in=a@71:39
 71:42-71:43  type  'T' -> T@71:17 in=b@71:44
 71:57-71:58  expr  'a' -> a@71:39 in=ns_ordinary@71:25
 71:62-71:63  expr  'b' -> b@71:44 in=ns_ordinary@71:25
 71:59-71:61  operator  '&&' -> (dependent) in=ns_ordinary@71:25 def=1+adl
 71:59-71:61  operator  '&&' def=operator&&@23:6
-71:59-71:61  operator  '&&' -> (builtin) spec=ns_ordinary<bool>@71:25 how=builtin
+71:59-71:61  operator  '&&' -> (builtin) spec=ns_ordinary<bool>@71:25 how=builtin routes=none
 71:68-71:69  expr  'a' -> a@71:39 in=ns_ordinary@71:25
 71:65-71:67  operator  '||' -> (dependent) in=ns_ordinary@71:25 def=1+adl
 71:65-71:67  operator  '||' def=operator||@24:6
-71:65-71:67  operator  '||' -> (builtin) spec=ns_ordinary<bool>@71:25 how=builtin
-74:3-74:4  expr  'f' -> f<int>@33:57 found=f@33:57 in=run@73:5 adl-ns=
-75:3-75:4  expr  'g' -> g<int>@34:61 found=g@34:61 in=run@73:5 adl-ns=
-76:3-76:8  expr  'f_dep' -> f_dep<int>@35:67 found=f_dep@35:67 in=run@73:5 adl-ns=
-77:3-77:8  expr  'g_dep' -> g_dep<int>@36:81 found=g_dep@36:81 in=run@73:5 adl-ns=
-78:3-78:15  expr  'trailing_dep' -> trailing_dep<int>@37:25 found=trailing_dep@37:25 in=run@73:5 adl-ns=
-79:3-79:10  expr  'ns_call' -> ns_call<int>@61:75 found=ns_call@61:75 in=run@73:5 adl-ns=
-80:3-80:10  expr  'ns_cast' -> ns_cast<int>@62:75 found=ns_cast@62:75 in=run@73:5 adl-ns=
-81:3-81:11  expr  'ns_ccast' -> ns_ccast<int>@63:77 found=ns_ccast@63:77 in=run@73:5 adl-ns=
-82:3-82:10  expr  'ns_targ' -> ns_targ<int>@68:80 found=ns_targ@68:80 in=run@73:5 adl-ns=
-83:3-83:8  expr  'ns_eq' -> ns_eq<int>@69:79 found=ns_eq@69:79 in=run@73:5 adl-ns=
-84:3-84:10  expr  'ns_cond' -> ns_cond<int>@70:84 found=ns_cond@70:84 in=run@73:5 adl-ns=
+71:65-71:67  operator  '||' -> (builtin) spec=ns_ordinary<bool>@71:25 how=builtin routes=none
+74:3-74:4  expr  'f' -> f<int>@33:57 found=f@33:57 in=run@73:5 adl-ns= routes=ord(::->f@33:57)
+75:3-75:4  expr  'g' -> g<int>@34:61 found=g@34:61 in=run@73:5 adl-ns= routes=ord(::->g@34:61)
+76:3-76:8  expr  'f_dep' -> f_dep<int>@35:67 found=f_dep@35:67 in=run@73:5 adl-ns= routes=ord(::->f_dep@35:67)
+77:3-77:8  expr  'g_dep' -> g_dep<int>@36:81 found=g_dep@36:81 in=run@73:5 adl-ns= routes=ord(::->g_dep@36:81)
+78:3-78:15  expr  'trailing_dep' -> trailing_dep<int>@37:25 found=trailing_dep@37:25 in=run@73:5 adl-ns= routes=ord(::->trailing_dep@37:25)
+79:3-79:10  expr  'ns_call' -> ns_call<int>@61:75 found=ns_call@61:75 in=run@73:5 adl-ns= routes=ord(::->ns_call@61:75)
+80:3-80:10  expr  'ns_cast' -> ns_cast<int>@62:75 found=ns_cast@62:75 in=run@73:5 adl-ns= routes=ord(::->ns_cast@62:75)
+81:3-81:11  expr  'ns_ccast' -> ns_ccast<int>@63:77 found=ns_ccast@63:77 in=run@73:5 adl-ns= routes=ord(::->ns_ccast@63:77)
+82:3-82:10  expr  'ns_targ' -> ns_targ<int>@68:80 found=ns_targ@68:80 in=run@73:5 adl-ns= routes=ord(::->ns_targ@68:80)
+83:3-83:8  expr  'ns_eq' -> ns_eq<int>@69:79 found=ns_eq@69:79 in=run@73:5 adl-ns= routes=ord(::->ns_eq@69:79)
+84:3-84:10  expr  'ns_cond' -> ns_cond<int>@70:84 found=ns_cond@70:84 in=run@73:5 adl-ns= routes=ord(::->ns_cond@70:84)
 85:3-85:14  template  'FriendOuter' -> FriendOuter@44:27 in=fo@85:20
 86:9-86:11  expr  'fo' -> fo@85:20 in=run@73:5
 87:3-87:10  template  'CtadBox' -> CtadBox@49:27 in=cb@87:11
@@ -245,7 +245,7 @@
 89:44-89:51  concept  'FoldIds' -> FoldIds@56:32 in=ok@89:8
 89:66-89:73  concept  'FoldDep' -> FoldDep@57:32 in=ok@89:8
 90:13-90:24  concept  'NS_req_body' -> NS_req_body@64:28 in=ok@89:8
-90:34-90:45  expr  'ns_ordinary' -> ns_ordinary<bool>@71:25 found=ns_ordinary@71:25 in=ok@89:8 adl-ns=
+90:34-90:45  expr  'ns_ordinary' -> ns_ordinary<bool>@71:25 found=ns_ordinary@71:25 in=ok@89:8 adl-ns= routes=ord(::->ns_ordinary@71:25)
 91:10-91:12  expr  'ok' -> ok@89:8 in=run@73:5
 token-less  26:44  builtin-conversion -> (builtin) how=builtin
 token-less  69:30  builtin-conversion -> (builtin) spec=ns_eq@69:79 how=builtin

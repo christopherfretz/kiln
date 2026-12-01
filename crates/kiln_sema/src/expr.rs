@@ -6006,6 +6006,9 @@ impl Sema<'_, '_> {
         if self.ovl.single_specs.len() > parked {
             self.finish_single_written_specs(parked);
         }
+        if self.records_written_refs() && !self.is_err_expr(r) {
+            self.note_written_direct_call(callee);
+        }
         r
     }
 

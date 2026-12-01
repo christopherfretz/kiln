@@ -29,6 +29,6 @@
 45:9-45:12  nns  'lib' -> lib@9:11 in=helper@45:22
 45:14-45:20  nns  'detail' -> lib::detail@15:11 q=45:9 in=helper@45:22
 45:22-45:28  using-decl  'helper' -> lib::detail::helper@16:5 q=45:14 in=helper@45:22
-46:10-46:11  expr  'f' -> lib::f@10:5 found=f@20:12 in=use@44:5 adl-ns=
+46:10-46:11  expr  'f' -> lib::f@10:5 found=f@20:12 in=use@44:5 adl-ns= routes=ord(::->f@20:12)
 46:17-46:22  expr  'count' -> lib::count@13:5 found=count@21:25 in=use@44:5
-46:25-46:31  expr  'helper' -> lib::detail::helper@16:5 found=helper@45:22 in=use@44:5 adl-ns=
+46:25-46:31  expr  'helper' -> lib::detail::helper@16:5 found=helper@45:22 in=use@44:5 adl-ns= routes=ord(::->helper@45:22)
