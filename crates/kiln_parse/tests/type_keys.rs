@@ -270,3 +270,354 @@ fn declarations_as_values_are_told_apart() {
         "T<&x>",
     );
 }
+
+/// Parses `src` cleanly and returns `(AstNames::for_keys, AstNames::new)`
+/// declaration keys for every explicit instantiation of function `name` in
+/// declaration order.
+fn fn_spec_keys(src: &str, fn_name: &str) -> Vec<(String, String)> {
+    let interner = Arc::new(Interner::new());
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions::default();
+    let ast: Ast = parse_file(&sm, &interner, file, &engine, Target::for_arch(Arch::X86_64), &opts);
+    let diags: Vec<String> = sink.take().iter().map(|d| d.message.clone()).collect();
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+    let key_names = AstNames::for_keys(&ast, &sm);
+    let exact_names = AstNames { exact_floats: true, ..AstNames::new(&ast) };
+    let mut out = Vec::new();
+    for d in ast.decls.ids() {
+        let n = ast.decls.get(d);
+        if !n.kind().is_function() || ast.spec_info(d).is_none() {
+            continue;
+        }
+        if ast.names.simple_spelling(n.name(), &interner).as_deref() != Some(fn_name) {
+            continue;
+        }
+        let mut exact = String::new();
+        exact_names.write_qualified_spec_name(d, &mut exact);
+        if let Some((_, info)) = ast.spec_info(d) {
+            kiln_ast::types::write_arg_list_scoped_of(
+                &ast.types,
+                &exact_names,
+                d,
+                ast.types.canonical_args(info.args),
+                &mut exact,
+            );
+        }
+        exact.push_str("()");
+        out.push((key_names.decl_key(d), exact));
+    }
+    out
+}
+
+/// WP-3883: floating-point non-type template arguments print losslessly with
+/// shortest round-trip digits and type suffix, so distinct values and types
+/// never collide.
+#[test]
+fn float_nttp_keys_are_lossless() {
+    let src = "template <auto V> void ei() {}\n\
+               struct F { double d; };\n\
+               template <const F *P> void pei() {}\n\
+               template <F V> void wrap() { pei<&V>(); }\n\
+               template void ei<1.0>();\n\
+               template void ei<1.0000000000000002>();\n\
+               template void ei<1.0f>();\n\
+               template void ei<1.0000001f>();\n\
+               template void ei<1.0L>();\n\
+               template void ei<(_Float16)1.0>();\n\
+               template void ei<(__bf16)1.0>();\n\
+               template void ei<(__float128)1.0>();\n\
+               template void ei<0.0>();\n\
+               template void ei<-0.0>();\n\
+               template void ei<__builtin_inf()>();\n\
+               template void ei<-__builtin_inf()>();\n\
+               template void ei<__builtin_inff()>();\n\
+               template void ei<__builtin_nan(\"\")>();\n\
+               template void ei<-__builtin_nan(\"\")>();\n\
+               template void ei<__builtin_nan(\"1\")>();\n\
+               template void ei<__builtin_nanf(\"\")>();\n\
+               template void ei<F{0.1}>();\n\
+               template void ei<F{0.10000000000000002}>();\n\
+               template void wrap<F{0.1}>();\n\
+               template void wrap<F{0.10000000000000002}>();\n";
+    let got = fn_spec_keys(src, "ei");
+    let keys: Vec<&str> = got.iter().map(|g| g.0.as_str()).collect();
+    let exact: Vec<&str> = got.iter().map(|g| g.1.as_str()).collect();
+    assert_eq!(keys, exact, "AstNames::for_keys and AstNames with exact_floats agree");
+    assert_eq!(
+        keys,
+        [
+            "ei<1e0>()",
+            "ei<1.0000000000000002e0>()",
+            "ei<1e0f>()",
+            "ei<1.0000001e0f>()",
+            "ei<1e0L>()",
+            "ei<1e0f16>()",
+            "ei<1e0bf16>()",
+            "ei<1e0Q>()",
+            "ei<0e0>()",
+            "ei<-0e0>()",
+            "ei<inf>()",
+            "ei<-inf>()",
+            "ei<(float)inf>()",
+            "ei<nan>()",
+            "ei<-nan>()",
+            "ei<nan(0x1)>()",
+            "ei<(float)nan>()",
+            "ei<F{1e-1}>()",
+            "ei<F{1.0000000000000002e-1}>()",
+        ]
+    );
+    // Every printed name is distinct.
+    for (i, k) in keys.iter().enumerate() {
+        assert!(!keys[..i].contains(k), "duplicate key: {k}");
+    }
+    // Pointers to template parameter objects (&F{0.1} vs &F{0.10000000000000002}).
+    let ptrs = fn_spec_keys(src, "pei");
+    let pkeys: Vec<&str> = ptrs.iter().map(|g| g.0.as_str()).collect();
+    assert_eq!(pkeys, ["pei<&F{1e-1}>()", "pei<&F{1.0000000000000002e-1}>()"]);
+
+    // Extended floating types, subnormals, long double precision, and
+    // non-`auto` floating NTTP parameters stay distinct too.
+    let ext_src = "template <auto V> void ex() {}\n\
+                   template <float V> void fv() {}\n\
+                   template <double V> void dv() {}\n\
+                   template void ex<1.0L>();\n\
+                   template void ex<1.0000000000000000002L>();\n\
+                   template void ex<(_Float32)1.0>();\n\
+                   template void ex<(_Float64)1.0>();\n\
+                   template void ex<(_Float128)1.0>();\n\
+                   template void ex<(_Float32x)1.0>();\n\
+                   template void ex<(_Float64x)1.0>();\n\
+                   template void ex<__builtin_bit_cast(double, 1ULL)>();\n\
+                   template void ex<__builtin_bit_cast(float, 1U)>();\n\
+                   template void fv<1.0f>();\n\
+                   template void fv<1.0000001f>();\n\
+                   template void dv<1.0>();\n\
+                   template void dv<1.0000000000000002>();\n";
+    let ex_got = fn_spec_keys(ext_src, "ex");
+    let ex_keys: Vec<&str> = ex_got.iter().map(|g| g.0.as_str()).collect();
+    assert_eq!(
+        ex_keys,
+        [
+            "ex<1e0L>()",
+            "ex<1.0000000000000000002e0L>()",
+            "ex<1e0f32>()",
+            "ex<1e0f64>()",
+            "ex<1e0f128>()",
+            "ex<1e0f32x>()",
+            "ex<1e0f64x>()",
+            "ex<5e-324>()",
+            "ex<1e-45f>()",
+        ]
+    );
+    let fv_got = fn_spec_keys(ext_src, "fv");
+    let fv_keys: Vec<&str> = fv_got.iter().map(|g| g.0.as_str()).collect();
+    assert_eq!(fv_keys, ["fv<1e0f>()", "fv<1.0000001e0f>()"]);
+    let dv_got = fn_spec_keys(ext_src, "dv");
+    let dv_keys: Vec<&str> = dv_got.iter().map(|g| g.0.as_str()).collect();
+    assert_eq!(dv_keys, ["dv<1e0>()", "dv<1.0000000000000002e0>()"]);
+}
+
+/// WP-3883: `x86_64` x87 80-bit `long double` encodings canonicalize like LLVM
+/// `APFloat` and print losslessly without collisions (runs on both aarch64 and
+/// `x86_64` hosts because `fn_spec_keys` targets `Arch::X86_64`).
+#[test]
+fn x87_long_double_nttp_keys_canonicalize_and_stay_distinct() {
+    let x87_src = "\
+        struct B { unsigned long long lo; unsigned short hi; unsigned short pad[3]; };\n\
+        template <auto V> struct S {};\n\
+        template <auto V> void ld() {}\n\
+        constexpr long double canon = __builtin_bit_cast(long double, B{0x8000000000000000ull, 0x0001, {}});\n\
+        constexpr long double pden  = __builtin_bit_cast(long double, B{0x8000000000000000ull, 0x0000, {}});\n\
+        constexpr long double half  = __builtin_bit_cast(long double, B{0x8000000000000000ull, 0x3ffe, {}});\n\
+        constexpr long double unn   = __builtin_bit_cast(long double, B{0x4000000000000000ull, 0x3fff, {}});\n\
+        constexpr long double pqnan = __builtin_bit_cast(long double, B{0x4000000000000000ull, 0x7fff, {}});\n\
+        constexpr long double uzero = __builtin_bit_cast(long double, B{0x0000000000000000ull, 0x3fff, {}});\n\
+        constexpr long double pinf  = __builtin_bit_cast(long double, B{0x0000000000000000ull, 0x7fff, {}});\n\
+        constexpr long double inf   = __builtin_bit_cast(long double, B{0x8000000000000000ull, 0x7fff, {}});\n\
+        constexpr long double pnan  = __builtin_bit_cast(long double, B{0x0000000000000001ull, 0x7fff, {}});\n\
+        constexpr long double qnan  = __builtin_bit_cast(long double, B{0xc000000000000000ull, 0x7fff, {}});\n\
+        constexpr long double snan  = __builtin_bit_cast(long double, B{0x8000000000000001ull, 0x7fff, {}});\n\
+        static_assert(__is_same(S<canon>, S<pden>));\n\
+        static_assert(!__is_same(S<unn>, S<half>));\n\
+        static_assert(__is_same(S<unn>, S<pqnan>));\n\
+        static_assert(__is_same(S<uzero>, S<pinf>));\n\
+        static_assert(!__is_same(S<pinf>, S<inf>));\n\
+        static_assert(!__is_same(S<pqnan>, S<qnan>));\n\
+        static_assert(!__is_same(S<pnan>, S<snan>));\n\
+        template void ld<canon>();\n\
+        template void ld<half>();\n\
+        template void ld<unn>();\n\
+        template void ld<pinf>();\n\
+        template void ld<inf>();\n\
+        template void ld<pnan>();\n\
+        template void ld<qnan>();\n\
+        template void ld<snan>();\n";
+    let ld_got = fn_spec_keys(x87_src, "ld");
+    let ld_keys: Vec<&str> = ld_got.iter().map(|g| g.0.as_str()).collect();
+    assert_eq!(
+        ld_keys,
+        [
+            "ld<3.3621031431120935063e-4932L>()",
+            "ld<5e-1L>()",
+            "ld<(long double)nan(raw:0x4000000000000000)>()",
+            "ld<(long double)nan(raw:0x0)>()",
+            "ld<(long double)inf>()",
+            "ld<(long double)nan(raw:0x1)>()",
+            "ld<(long double)nan>()",
+            "ld<(long double)snan(0x1)>()",
+        ]
+    );
+    for (i, k) in ld_keys.iter().enumerate() {
+        assert!(!ld_keys[..i].contains(k), "duplicate x87 key: {k}");
+    }
+}
+
+/// WP-3884: union values whose active member is an anonymous struct or union
+/// print `.<anon N> = ...` (0-based field index) rather than `. = ...`, while
+/// named active members stay `.name = ...`.
+#[test]
+fn union_anon_member_nttp_keys_are_distinct() {
+    let src = "union U {\n\
+                 struct { int x; int y; };\n\
+                 struct { int p; int q; };\n\
+                 struct { int r; int s; };\n\
+                 int named;\n\
+               };\n\
+               union U2 {\n\
+                 union {\n\
+                   struct { int a; };\n\
+                   struct { int b; };\n\
+                 };\n\
+                 int z;\n\
+               };\n\
+               #define TWO_ANONS struct { int x; }; struct { int y; };\n\
+               union Um { TWO_ANONS };\n\
+               template <auto V> void ei() {}\n\
+               template void ei<U{.x=1}>();\n\
+               template void ei<U{.p=1}>();\n\
+               template void ei<U{.r=1}>();\n\
+               template void ei<U{.named=1}>();\n\
+               template void ei<U2{.a=1}>();\n\
+               template void ei<U2{.b=1}>();\n\
+               template void ei<U2{.z=1}>();\n\
+               template void ei<Um{.x=1}>();\n\
+               template void ei<Um{.y=1}>();\n";
+    let got = fn_spec_keys(src, "ei");
+    let keys: Vec<&str> = got.iter().map(|g| g.0.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "ei<U{.<anon 0> = {1, 0}}>()",
+            "ei<U{.<anon 1> = {1, 0}}>()",
+            "ei<U{.<anon 2> = {1, 0}}>()",
+            "ei<U{.named = 1}>()",
+            "ei<U2{.<anon 0> = {.<anon 0> = {1}}}>()",
+            "ei<U2{.<anon 0> = {.<anon 1> = {1}}}>()",
+            "ei<U2{.z = 1}>()",
+            "ei<Um{.<anon 0> = {1}}>()",
+            "ei<Um{.<anon 1> = {1}}>()",
+        ]
+    );
+}
+
+/// WP-3881: `AstNames::write_component` is a public API writing only a
+/// declaration's own component (no enclosing scope qualifiers, no template
+/// argument lists, no function parameters, no source locations or ordinals).
+#[test]
+fn write_component_covers_decl_kinds() {
+    const SRC: &str = "namespace ns {\n\
+                         namespace { struct InAnonNs {}; }\n\
+                         struct Outer {\n\
+                           struct Inner {};\n\
+                           Outer();\n\
+                           ~Outer();\n\
+                           int operator+(int) const;\n\
+                           operator int() const;\n\
+                         };\n\
+                         template <class T> struct Box {};\n\
+                         Box<int> b;\n\
+                         template <class T> void f(T) {}\n\
+                         template void f<int>(int);\n\
+                         typedef struct { int a; } TdAnon;\n\
+                         struct { int u; } unnamed_s;\n\
+                         enum NamedE { e0 };\n\
+                         enum { ae0 } unnamed_e;\n\
+                         int operator\"\"_km(unsigned long long);\n\
+                         void g(int) { auto lam = [] {}; (void)lam; }\n\
+                       }\n";
+    let interner = Arc::new(Interner::new());
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", SRC.to_owned()).expect("location space");
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let ast = parse_file(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &ParseOptions::default(),
+    );
+    assert!(sink.take().is_empty(), "unexpected diagnostics");
+
+    let names = AstNames::with_sources(&ast, &sm);
+    let names_local = AstNames { local_scopes: true, ..names };
+    let names_lam = AstNames { closure_as_lambda: true, ..names };
+    let comp = |n: &AstNames<'_>, d: kiln_ast::DeclId| {
+        let mut s = String::new();
+        n.write_component(d, &mut s);
+        s
+    };
+    let find = |kind: DeclKind, pred: &dyn Fn(kiln_ast::DeclId) -> bool| {
+        ast.decls
+            .ids()
+            .find(|&d| ast.decls.get(d).kind() == kind && pred(d))
+            .expect("expected declaration")
+    };
+    let sp = |d| ast.names.simple_spelling(ast.decls.get(d).name(), &interner);
+
+    let outer = find(DeclKind::CXXRecord, &|d| sp(d).as_deref() == Some("Outer"));
+    let unnamed_s = find(DeclKind::CXXRecord, &|d| {
+        names.is_unnamed(d)
+            && ast.decls.typedef_for_anon(d).is_none()
+            && ast.closure_lambda(d).is_none()
+    });
+    let lambda = find(DeclKind::CXXRecord, &|d| ast.closure_lambda(d).is_some());
+    let cases = [
+        (find(DeclKind::Namespace, &|d| sp(d).as_deref() == Some("ns")), "ns"),
+        (find(DeclKind::Namespace, &|d| names.is_unnamed(d)), "(anonymous namespace)"),
+        (find(DeclKind::CXXRecord, &|d| sp(d).as_deref() == Some("Inner")), "Inner"),
+        (find(DeclKind::CXXConstructor, &|d| ast.decls.get(d).ctx() == Some(outer)), "Outer"),
+        (find(DeclKind::CXXDestructor, &|d| ast.decls.get(d).ctx() == Some(outer)), "~Outer"),
+        (find(DeclKind::CXXMethod, &|d| comp(&names, d) == "operator+"), "operator+"),
+        (find(DeclKind::CXXConversion, &|d| ast.decls.get(d).ctx() == Some(outer)), "operator int"),
+        (find(DeclKind::Function, &|d| comp(&names, d) == "operator\"\"_km"), "operator\"\"_km"),
+        (
+            find(DeclKind::CXXRecord, &|d| {
+                ast.spec_info(d).is_some() && sp(d).as_deref() == Some("Box")
+            }),
+            "Box",
+        ),
+        (
+            find(DeclKind::Function, &|d| {
+                ast.spec_info(d).is_some() && sp(d).as_deref() == Some("f")
+            }),
+            "f",
+        ),
+        (find(DeclKind::CXXRecord, &|d| ast.decls.typedef_for_anon(d).is_some()), "TdAnon"),
+        (unnamed_s, "(anonymous struct)"),
+        (lambda, "(anonymous class)"),
+        (find(DeclKind::Enum, &|d| sp(d).as_deref() == Some("NamedE")), "NamedE"),
+        (find(DeclKind::Enum, &|d| names.is_unnamed(d)), "(anonymous enum)"),
+        (find(DeclKind::ParmVar, &|d| names.is_unnamed(d)), ""),
+    ];
+    for (d, want) in cases {
+        assert_eq!(comp(&names, d), want);
+    }
+    assert_eq!(comp(&names_local, unnamed_s), "(unnamed struct)");
+    assert_eq!(comp(&names_lam, lambda), "(lambda)");
+}

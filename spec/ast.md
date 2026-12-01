@@ -2409,8 +2409,109 @@ struct UnionMember { at: u32, field: DeclId }       // active member of the unio
     pointer's designator names) computes it; the Oven calls it when it
     freezes a pointer whose register carries a union member designator
     (spec/oven.md "Union member designators"). A pointer without a
-    pointee type (a `void *` with no `designated`) and a past-the-end
-    pointer keep `NONE`.
+    pointee type (a `void *` with no `designated`) keeps `NONE`. A
+    past-the-end pointer (`past`, or at the end of its complete object)
+    lists the members of the object it is past (rule C4 below: `&t.u.a
+    + 1` and `&t.u.b + 1` are different values, WP-3869).
+  - **Designators** (WP-3869). The full designator of a pointer is
+    **derived on demand**, never stored: `consts::designate` is the one
+    walk from `(root type, offset, pointee, past, unions)` to a
+    `Designator`, and printing (§9.3), mangling (spec/abi.md,
+    `lvalue_path`), the union-path rules above (`canonical_union_path`,
+    `union_members_entered`, `union_path_member`) and clients
+    (`ConstStore::designator(value, env) -> Option<Designator>`) all
+    consume it.
+    ```rust
+    struct Designator {
+        root: PtrBase, root_ty: QualType, // the base object and its type
+        steps: Vec<Step>,                 // outermost first
+        past: bool,                       // one past the end of what `steps` designates
+        object_ty: QualType,              // the designated object's type, cv accumulated
+        natural: bool,                    // pointee type == object type (else a cast)
+        offset: u64,                      // the value's offset: derived, not identity
+    }
+    enum Step { Base { class: DeclId, is_virtual: bool },
+                Field { field: DeclId, union_index: Option<u32> },
+                Index(u64), Opaque }
+    ```
+    The value keeps only the identity-bearing extras a `(base, offset)`
+    pointer cannot recover, and only when it needs them: `past` (an
+    interior past-the-end pointer) and `unions` (a union entered off its
+    default member); every other pointer stores neither (`false`,
+    `NONE`) and pays nothing, in the Oven or in the store.
+    `designate` makes the canonical form:
+    - **C1** One direct base per `Base` step, never flattened
+      (`Shape::Record` lists direct bases first, then fields, then
+      every virtual base at its complete-object offset).
+    - **C2** A virtual base is one `Base { is_virtual: true }` step from
+      the most-derived class of the enclosing complete object (the root,
+      a member, an array element), however the source converted to it;
+      a base subobject is never entered by its own virtual bases.
+    - **C3** "Object + past": a past-the-end pointer designates the
+      object it is past, plus `past`. `&s.a + 1` is `[Field a]` + past,
+      `a + len` is `[.., Index(len - 1)]` + past (an `Index` never
+      equals the length), `&x + 1` is `[]` + past. `past` is the stored
+      bit or the offset being the complete object's size (whose
+      past-ness the offset implies, so the value stores `false`). The
+      object past is the one of the pointee type that ends at the
+      offset: the walk below runs at `offset - sizeof(pointee)`.
+    - **C4** Every union step carries `union_index` (its member's
+      position among the union's fields), the default member included.
+      The member is the one the union path names, if it holds the
+      target there, else the union's default member.
+    - **C5** For a `void *` with `designated`, the steps designate the
+      object the conversion named (of type `designated`), and `natural`
+      is false.
+    - **C6** Members at one offset (an empty base, a
+      `[[no_unique_address]]` member) are told apart by the target
+      type: a class is entered by its first member, in `Shape::Record`
+      order, that covers the position and holds a subobject of the
+      target type there; the walk stops at the outermost subobject of
+      the target type at offset 0.
+    - **C7** The record is total: where no member, element or base holds
+      the target (an incomplete type, a pointee without a size, a
+      reinterpreted offset), the steps end in `Opaque`.
+    Identity laws, for valid template arguments of one type:
+    - **L1** These are equivalent: template-argument-equivalent
+      ([temp.type]/2), equal `(root, steps, past)`, equal
+      `ConstValueId`, equal kiln mangling.
+    - **L2** The record never depends on which redeclaration was seen
+      first (bases are first declarations) or how the argument was
+      spelled (`&s.a + 1`, `s.a_arr + 1`, `(&s.a)[1]` meet in the Oven's
+      `(base, offset, past)`).
+    - **L3** The mangling is a function of the record: `so <type of the
+      designated object> L <base> E [<offset>] <union-selector per
+      union step> [p if past] E`, the plain `L <base> E` form when
+      there are no steps and no past.
+    The walk is linear in the depth of the designated subobject: each
+    level chooses one member (no backtracking), and "holds a subobject
+    of the target type" is memoized per `(type, position)` for the walk,
+    so a type whose unions repeat one member type (`union { N a; N
+    b; }`, nested 40 deep) costs depth times members.
+    The Oven freezes a pointer into a union in this canonical form
+    (`consts::canonical_union_pointer`, the cold path of a register
+    that carries a union member designator). Its arithmetic steps
+    within the members the designator names (spec/oven.md "Union
+    member designators"), so `past` reaches the freeze intact; the freeze still
+    re-derives it from the walk for a pointer the arithmetic gave
+    without a designator. Past the end of an element another element
+    follows, the pointer designates that element (C3); a pointer the
+    walk at its offset cannot lead through the members its designator
+    names, but the walk past the object before it can, is one past the
+    end of that object (`&u.a + 1` beside `int b[2]`). A union path
+    names members, not positions (`&q.b` and `&r.b` of two `union {
+    int a; int b; }` members share one), so it is `past` that tells
+    one past the end of `q.b` from `r.b` at the same address:
+    arithmetic that took a sibling array's extent would lose it.
+    A member pointer's `natural` (its own type: no base/derived path
+    and the member's declared type as pointee) is derived the same way,
+    `Ast::member_pointer_natural(value)`, not stored: it is a function
+    of `(ty, member, path)`, so it never splits a value.
+    `PrintEnv::size_of(ty)` (default `None`) gives the sizes C3 needs;
+    `PrintEnv::write_pointer(value, out) -> bool` (default false) lets
+    a client print a pointer-like value itself: the printer calls it
+    for every pointer, top-level or inside an aggregate, and uses its
+    text when it returns true.
   - `Function` bases carry offset 0 except in a C address constant
     (`(char *)f + 1`, C23 6.6p9, WP-1304).
   - A `LabelDiff` base is the difference of two label addresses as an
@@ -2634,10 +2735,13 @@ context-free defaults (`NoEnv`):
   - `Unknown`.
 - Names: `decl_name` (default `#d17`), `decl_type`, `type_name` (default
   `#t5`), `enumerator`, `reflection` (default `^^#r3`).
-- A pointer's designator (`&u.b`, `&v.t.x`) enters each union by the
-  member its union path names, else by the union's default member
-  (§9.1 "Union paths"); other records are walked as before, each member
-  holding the byte tried in order until one holds the pointee.
+- `size_of(ty)` (default `None`; C3 of §9.1 "Designators") and
+  `write_pointer(value, out) -> bool` (default false: the printer's own
+  spelling).
+- A pointer's designator is `consts::designate`'s (§9.1
+  "Designators"): it enters each union by the member its union path
+  names, else by the union's default member, and other records by the
+  first member holding the pointee.
 
 `PrintOptions { style, max_depth: 10, max_elems: 32, include_type: true,
 enum_cast: false }` are the defaults (`PrintOptions::DEFAULT`).
@@ -2665,17 +2769,22 @@ whether it is exact: false when some part printed as a placeholder (an
   none for `double` and `__fp16`): `1.`, `2.F`, `2.99999992E-5F` (WP-410).
 - **Null values of any kind:** `nullptr`.
 - **Pointers** print as `&name` plus a designator:
-  - The designator is recovered by walking the base's type
-    (`decl_type`, or the `Const` value's type) through array elements
-    `[i]` (one-past-the-end included) and fields `.f`. Bases add no
-    designator.
+  - The designator is `consts::designate`'s (§9.1 "Designators") from
+    the base's type (`decl_type`, or the `Const` value's type), printed
+    as clang's `APValue::printPretty`: an `Index` step `[i]`, a `Field`
+    step `.f`, a `Base` step nothing, except that every field after a
+    base step names the last such base (`&d.B::x`, `&vd.VB::v`). A
+    past-the-end pointer whose last step is `Index(i)` prints `[i + 1]`
+    (`&arr[2]`, `&ua.b[2]`), any other ` + 1` (`&s.a + 1`, `&t.u.b +
+    1`, `&x + 1`, `&d + 1` for `static_cast<B *>(&d) + 1`; WP-3869).
   - The walk stops when the offset is 0 and the type equals the pointee:
     `&arr` vs `&arr[0]`, `&s.in.y`, `&arr[3]`. The types are compared
     ignoring top-level cv, including the cv of array elements
     (`PrintEnv::same_unqualified`, clang `hasSameUnqualifiedType`), so a
     `const int (*)[2][2]` to the `int[2][2]` member of a const object
     prints `&fake.c`, not `&fake.c[0][0]` (WP-792).
-  - If no designator can be recovered, the pointer prints as `&name+off`.
+  - If no designator can be recovered (an `Opaque` step), the pointer
+    prints as `&name+off`.
   - String literals print as `"hi"` at offset 0, otherwise `&"hi"[1]`
     (index in code units, with the `u8`/`u`/`U`/`L` prefix).
   - Other bases: `&f` (function), `&#c12.a` (a `Const` base),
@@ -2686,7 +2795,17 @@ whether it is exact: false when some part printed as a placeholder (an
 - **Aggregates:** `{1, 2, {3}}`.
   - Bases are nested braces. Unnamed bit-fields are skipped, and named
     bit-fields are decoded at bit offsets.
-  - A union with an active member prints `{.x = 1}`; with none, `{}`.
+  - A union with a named active member prints `{.x = 1}`; with an
+    unnamed active member (an anonymous struct or union member), it prints
+    `{.<anon N> = ...}` where `N` is the active member's 0-based index in
+    the record's field list (`U{.<anon 0> = {1, 0}}`,
+    `U{.<anon 1> = {1, 0}}`, nested
+    `U2{.<anon 0> = {.<anon 1> = {1}}}`, WP-3884 — clang's own
+    `.U::(anonymous struct at F:L:C) = ...` embeds paths and collides for
+    macro-expanded anonymous members). Unnamed bit-fields are counted in
+    that 0-based field-list index (`[class.bit]/2` notes they are not
+    members; counting them keeps every field's index distinct). With no
+    active member, `{}`.
   - An aggregate deeper than `max_depth` prints as `{...}`. After
     `max_elems` elements the list ends with `, ...`.
   - An aggregate of `Unknown` shape prints as `{...}`, and an undecodable
@@ -2726,11 +2845,36 @@ whether it is exact: false when some part printed as a placeholder (an
   named, a member or base subobject is a braced list as in the dump
   (`Out{{2}, 1}`, `D{{1}, 2}`; clang's `APValue::printPretty`). The GCC
   form (`gcc`) names every class (`Out{In{2}, 1}`).
-- **Floats** print as clang's `APValue::printPretty` (`GetApproxValue`):
-  the value rounded to `double` (to nearest, ties to even) in C's `%e`
-  form, six digits after the point and an exponent of at least two
-  digits (`1.000000e+00`, `-0.000000e+00`, `1.234568e+08`), an infinity
-  `INF` / `-INF`, any NaN `nan` (`consts::format_float_clang`; WP-1414).
+- **Floats** print by default as clang's `APValue::printPretty`
+  (`GetApproxValue`): rounded to `double` (to nearest, ties to even) in
+  C's `%e` form with six digits after the point, a signed exponent of at
+  least two digits, and no suffix (`1.000000e+00`, `-0.000000e+00`,
+  `1.234568e+08`), `INF` / `-INF`, `nan` (`consts::format_float_clang`;
+  WP-1414), used for diagnostics, constant-evaluation notes, AST and
+  vtable dumps, DWARF debug information, and `__PRETTY_FUNCTION__`.
+  With `exact_floats` (enabled for entity keys via
+  `AstNames::for_keys`, written-reference dumps, declaration-extent
+  dumps, and function-name dump labels/sort keys, WP-3883), floats print
+  losslessly (`consts::format_float_exact`):
+  finite values (including `-0e0` vs `0e0` and subnormals) use the
+  shortest round-trip decimal in `{:e}` notation (`format_float`) followed
+  by the type's suffix (`""` for `double`, `f` for `float`, `L` for
+  `long double`, `f16` for `_Float16`, `fp16` for `__fp16`, `bf16` for
+  `__bf16`, `Q` for `__float128`, `f128` for `_Float128`,
+  `f32`/`f64`/`f32x`/`f64x` for the extended types); infinities print
+  `inf` / `-inf` and NaNs distinguish sign, quiet vs signaling, and
+  payload (`nan`, `-nan`, `nan(0x1)`, `snan(0x...)`, or x87
+  `nan(raw:0x...)` for clear integer bit), prefixed with `(<type>)` for
+  non-`double` types (`(float)inf`, `(float)nan`). On x86_64, x87 80-bit
+  `long double` encodings canonicalize like LLVM `APFloat` when entering
+  constant evaluation (`consts::canonicalize_float_bits`):
+  pseudo-denormals (`exp == 0`, integer bit set) become canonical normals
+  (`exp == 1`) and unnormals (`exp` in `1..0x7fff`, integer bit clear)
+  become `exp == 0x7fff` NaNs (matching pseudo-infinity / pseudo-NaN), so
+  distinct template arguments never print alike. A pointer or reference
+  to a `TemplateParamObject` prints its class-type value (`&F{1e-1}`)
+  under `exact_floats`, and clang's `&<template param F{1.000000e-01}>`
+  in default clang form.
   `gcc_float` keeps GCC's form (spec/reflection.md §3.9).
 - Everything else prints as in the dump.
 - The type (suffix or cast) shows only where clang's `IncludeType` asks
@@ -4964,8 +5108,11 @@ A source whose names could have been carried but were not is listed by
 `WrittenRefs::unrecorded()`, never left as a silent gap:
 
 - `Unrecorded::Prefix { files }`: the snapshot was made with recording
-  off and the consumer records; `files` is the number of files the
-  restored source manager holds (the prefix's files, ids `0..files`).
+  off and the consumer records; `files` is `SourceManager::file_count()`
+  at snapshot time (every file loaded by the prefix has `id < files`;
+  an identify-only `FileId` created by a prefix `#embed` or skipped-inclusion
+  probe also has `id < files` and promotes in place if the consumer later
+  `#include`s it, in which case its consumer-side references are recorded).
   The restored table starts empty.
 - `Unrecorded::Module { module, files }`: the unit `module` (its key)
   was built from an image made with recording off; `files` are its
@@ -7794,16 +7941,36 @@ sequence, the one `TypeContext::profile` interns. A typed walk of
 those words (which of them are canonical type, nested-name-specifier,
 argument-list, template-name and declaration ids) is not public yet.
 
-### 20.5 Printed names: diagnostic, dump, key (WP-2477, WP-2545)
+### 20.5 Printed names: diagnostic, dump, key (WP-2477, WP-2545, WP-3881)
 
 A client that keys anything on a printed type name uses the key printer,
-`kiln_ast::dump::AstNames::for_keys(ast, sources).type_key(q)`: two
-different types never print alike there. The diagnostic printer
-(`DiagNames`, clang's text) and the dump printer (`AstNames`, the AST
-dump's and debug information's text) follow clang, which prints, for
-example, `S<(int *)nullptr>` and `S<(char *)nullptr>` both as
-`S<nullptr>`, and a `Local` class of `f()` and one of `g()` both as
+`kiln_ast::dump::AstNames::for_keys(ast, sources).type_key(q)` (and
+`decl_key(d)` for declarations): two different types or template-argument
+values never print alike there (with lossless floating-point values
+including canonicalized x87 80-bit `long double` encodings, and
+`.<anon N> = ...` union members where `N` is the 0-based index in the
+record's field list, counting unnamed bit-fields even though
+`[class.bit]/2` notes they are not members, so indices cannot collide).
+Written-reference dumps (`WrittenRefs::dump`), declaration-extent dumps
+(`DeclExtents::dump`), and function-name dump labels and sort keys
+(`FnNames::dump`, `FnNames::iter`, while keeping the printed
+`__PRETTY_FUNCTION__` bytes in clang form) also enable `exact_floats`. The
+diagnostic printer (`DiagNames`, clang's text) and the default dump
+printer (`AstNames`, AST/vtable dumps, and `AstNames::for_debug_info`)
+follow clang, which prints, for example, `S<(int *)nullptr>` and
+`S<(char *)nullptr>` both as `S<nullptr>`, `1.0` and `1.0f` both as
+`1.000000e+00`, and a `Local` class of `f()` and one of `g()` both as
 `Local`. spec/types.md §12.1 states which printer prints what.
+
+`AstNames::write_component(d, out)` (WP-3881) is public for tooling
+clients that assemble qualified names component by component: it appends
+only declaration `d`'s own component (its unqualified name via
+`write_name`, or for unnamed declarations its typedef-for-linkage name,
+`(anonymous namespace)`, `(lambda)` under `closure_as_lambda`,
+`(unnamed <tag>)` under `local_scopes`, `(anonymous <tag>)`, or
+`(anonymous enum)`; nothing for unnamed parameters/fields), without any
+enclosing scope qualifiers, template argument lists, function parameters,
+source locations, or local-entity ordinals.
 
 ### 20.6 Stability
 
@@ -8784,7 +8951,8 @@ fn-name '<bytes>' of <function>@<loc>
 ```
 
 `<entity>` is `(dependent)` for a dependent entry; a specialization is
-printed with its arguments, a parameter unqualified. Positions are
+printed with its canonical arguments (with `exact_floats`, WP-3883,
+while `<bytes>` stays in clang form), a parameter unqualified. Positions are
 `line:col` in the main file and `file:line:col` elsewhere. After a
 restored PCH the dump starts with `fn-names: strings of the restored
 prefix have no records`.

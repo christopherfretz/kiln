@@ -13,7 +13,8 @@ use kiln_ast::consts::{
     ByteImage, ByteRange, ConstError, ConstStore, ConstValue, FloatKind, IntBits, IntStyle, Member,
     MemberKind, NoEnv, NullKind, PrintEnv, PrintOptions, PrintStyle, PtrBase, Reloc, Scalar,
     ShadowKind, ShadowRun, Shape, UnionMember, UnionPath, ValueKind, canonical_union_path,
-    format_float_clang, to_f64,
+    canonicalize_float_bits, fltstr, format_float, format_float_clang, format_float_exact,
+    format_float_gcc, to_f64,
 };
 use kiln_ast::strings::{StringEncoding, StringPool};
 use kiln_ast::{
@@ -71,12 +72,28 @@ fn member(name: &str, t: u32, off: u64, size: u64, field: u32) -> Member {
         size,
         bit_width: None,
         field: Some(DeclId::new(field)),
+        base_class: None,
+        is_virtual: false,
+        mutable: false,
     }
 }
 
 struct Env;
 
 impl PrintEnv for Env {
+    fn size_of(&self, t: QualType) -> Option<u64> {
+        Some(match self.shape(t) {
+            Shape::Int { width, .. } => u64::from(width).div_ceil(8),
+            Shape::Bool => 1,
+            Shape::Float(_) | Shape::Pointer { .. } => 8,
+            Shape::Array { stride, len, .. } => stride * len,
+            Shape::Record { members, .. } => {
+                members.iter().map(|m| m.offset_bits / 8 + m.size).max().unwrap_or(1)
+            }
+            _ => return None,
+        })
+    }
+
     fn shape(&self, t: QualType) -> Shape {
         let int =
             |width, signed, suffix| Shape::Int { width, signed, style: IntStyle::Plain { suffix } };
@@ -138,6 +155,9 @@ impl PrintEnv for Env {
                     size: 0,
                     bit_width: Some(w),
                     field: f.map(DeclId::new),
+                    base_class: None,
+                    is_virtual: false,
+                    mutable: false,
                 };
                 Shape::Record {
                     members: vec![
@@ -1153,18 +1173,19 @@ fn print_union_paths() {
     let (a, b, s_) = (DeclId::new(111), DeclId::new(112), DeclId::new(113));
     // The canonical path drops the default member (`a` for an int at 0,
     // `s` for its `a` member's int at 0 only when named).
-    assert!(canonical_union_path(&Env, ty(UU), 0, ty(INT), &[a]).is_empty());
-    assert_eq!(canonical_union_path(&Env, ty(UU), 0, ty(INT), &[b]), [b]);
-    assert_eq!(canonical_union_path(&Env, ty(UU), 0, ty(INT), &[s_]), [s_]);
-    assert!(canonical_union_path(&Env, ty(UU), 8, ty(INT_PTR), &[s_]).is_empty());
-    assert!(canonical_union_path(&Env, ty(UU), 0, ty(INT), &[]).is_empty());
+    assert!(canonical_union_path(&Env, ty(UU), 0, ty(INT), false, &[a]).is_empty());
+    assert_eq!(canonical_union_path(&Env, ty(UU), 0, ty(INT), false, &[b]), [b]);
+    assert_eq!(canonical_union_path(&Env, ty(UU), 0, ty(INT), false, &[s_]), [s_]);
+    assert!(canonical_union_path(&Env, ty(UU), 8, ty(INT_PTR), false, &[s_]).is_empty());
+    assert!(canonical_union_path(&Env, ty(UU), 0, ty(INT), false, &[]).is_empty());
+    // The `int *` member at 8 is designated through a `void *`.
     let mut ptr = |offset, path: &[DeclId]| {
         let unions = st.push_union_path(path).unwrap();
         st.push_scalar(Scalar::Pointer {
             ty: ty(INT_PTR),
             base: PtrBase::Decl(DeclId::new(8)),
             offset,
-            designated: None,
+            designated: (offset == 8).then(|| ty(INT_PTR)),
             past: false,
             unions,
         })
@@ -1247,6 +1268,19 @@ fn print_exact_and_enum_cast() {
         })
         .unwrap();
     assert_eq!(exact(&st, half, &opts), ("1.500000e+00".to_string(), true));
+    let eps = st
+        .push_scalar(Scalar::Float {
+            ty: ty(DOUBLE),
+            kind: FloatKind::Double,
+            bits: u128::from(1.000_000_000_000_000_2f64.to_bits()),
+        })
+        .unwrap();
+    assert_eq!(exact(&st, eps, &opts), ("1.000000e+00".to_string(), false));
+    // With `exact_floats`, lossless shortest round-trip spelling is used.
+    let exact_opts = PrintOptions { exact_floats: true, ..opts };
+    assert_eq!(exact(&st, inf, &exact_opts), ("inf".to_string(), false));
+    assert_eq!(exact(&st, half, &exact_opts), ("1.5e0".to_string(), true));
+    assert_eq!(exact(&st, eps, &exact_opts), ("1.0000000000000002e0".to_string(), true));
 }
 
 #[test]
@@ -1441,6 +1475,265 @@ fn to_f64_rounds_and_saturates() {
     assert_eq!(
         to_f64(FloatKind::X87Extended, (0xbfffu128 << 64) | (1u128 << 63)).to_bits(),
         (-1.0f64).to_bits()
+    );
+}
+
+#[test]
+fn exact_float_template_spelling() {
+    let fmt = |kind, bits, suffix, ty_name| {
+        let mut s = String::new();
+        let fin = format_float_exact(kind, bits, suffix, ty_name, &mut s);
+        (s, fin)
+    };
+    // Double vs float vs long double vs extended formats, distinct suffixes.
+    assert_eq!(
+        fmt(FloatKind::Double, u128::from(1.0f64.to_bits()), "", None),
+        ("1e0".into(), true)
+    );
+    assert_eq!(
+        fmt(FloatKind::Double, u128::from(1.000_000_000_000_000_2f64.to_bits()), "", None),
+        ("1.0000000000000002e0".into(), true)
+    );
+    assert_eq!(
+        fmt(FloatKind::Single, u128::from(1.0f32.to_bits()), "f", Some("float")),
+        ("1e0f".into(), true)
+    );
+    assert_eq!(
+        fmt(FloatKind::Single, u128::from(1.000_000_1f32.to_bits()), "f", Some("float")),
+        ("1.0000001e0f".into(), true)
+    );
+    assert_eq!(
+        fmt(FloatKind::X87Extended, (0x3fffu128 << 64) | (1u128 << 63), "L", Some("long double")),
+        ("1e0L".into(), true)
+    );
+    assert_eq!(fmt(FloatKind::Half, 0x3c00, "f16", Some("_Float16")), ("1e0f16".into(), true));
+    assert_eq!(fmt(FloatKind::Half, 0x3c00, "fp16", Some("__fp16")), ("1e0fp16".into(), true));
+    assert_eq!(fmt(FloatKind::BFloat16, 0x3f80, "bf16", Some("__bf16")), ("1e0bf16".into(), true));
+    assert_eq!(
+        fmt(FloatKind::Quad, 0x3fffu128 << 112, "Q", Some("__float128")),
+        ("1e0Q".into(), true)
+    );
+    assert_eq!(
+        fmt(FloatKind::Quad, 0x3fffu128 << 112, "f128", Some("_Float128")),
+        ("1e0f128".into(), true)
+    );
+    // Signed zero and subnormals.
+    assert_eq!(fmt(FloatKind::Double, 0, "", None), ("0e0".into(), true));
+    assert_eq!(fmt(FloatKind::Double, 1u128 << 63, "", None), ("-0e0".into(), true));
+    assert_eq!(fmt(FloatKind::Single, 1u128 << 31, "f", Some("float")), ("-0e0f".into(), true));
+    assert_eq!(fmt(FloatKind::Double, 1, "", None), ("5e-324".into(), true));
+    assert_eq!(fmt(FloatKind::Single, 1, "f", Some("float")), ("1e-45f".into(), true));
+    assert_eq!(fmt(FloatKind::Half, 1, "f16", Some("_Float16")), ("6e-8f16".into(), true));
+    // Infinities and NaNs (sign, quiet vs signaling, payload, type).
+    assert_eq!(
+        fmt(FloatKind::Double, u128::from(f64::INFINITY.to_bits()), "", None),
+        ("inf".into(), false)
+    );
+    assert_eq!(
+        fmt(FloatKind::Double, u128::from(f64::NEG_INFINITY.to_bits()), "", None),
+        ("-inf".into(), false)
+    );
+    assert_eq!(
+        fmt(FloatKind::Single, u128::from(f32::INFINITY.to_bits()), "f", Some("float")),
+        ("(float)inf".into(), false)
+    );
+    assert_eq!(
+        fmt(FloatKind::Single, u128::from(f32::NEG_INFINITY.to_bits()), "f", Some("float")),
+        ("(float)-inf".into(), false)
+    );
+    assert_eq!(fmt(FloatKind::Double, 0x7ff8_0000_0000_0000, "", None), ("nan".into(), false));
+    assert_eq!(fmt(FloatKind::Double, 0xfff8_0000_0000_0000, "", None), ("-nan".into(), false));
+    assert_eq!(fmt(FloatKind::Double, 0x7ff8_0000_0000_0001, "", None), ("nan(0x1)".into(), false));
+    assert_eq!(
+        fmt(FloatKind::Double, 0xfff8_0000_0000_0002, "", None),
+        ("-nan(0x2)".into(), false)
+    );
+    assert_eq!(
+        fmt(FloatKind::Double, 0x7ff4_0000_0000_0000, "", None),
+        ("snan(0x4000000000000)".into(), false)
+    );
+    assert_eq!(
+        fmt(FloatKind::Single, 0x7fc0_0000, "f", Some("float")),
+        ("(float)nan".into(), false)
+    );
+    assert_eq!(
+        fmt(FloatKind::Single, 0x7fc0_0005, "f", Some("float")),
+        ("(float)nan(0x5)".into(), false)
+    );
+    assert_eq!(
+        fmt(FloatKind::X87Extended, 0x7fffu128 << 64, "L", Some("long double")),
+        ("(long double)nan(raw:0x0)".into(), false)
+    );
+}
+
+#[test]
+fn x87_canonicalization_and_classification() {
+    let x87 = |hi: u16, lo: u64| (u128::from(hi) << 64) | u128::from(lo);
+    let canon = x87(0x0001, 0x8000_0000_0000_0000);
+    let pden = x87(0x0000, 0x8000_0000_0000_0000);
+    let neg_canon = x87(0x8001, 0x8000_0000_0000_0000);
+    let neg_pden = x87(0x8000, 0x8000_0000_0000_0000);
+    let half = x87(0x3ffe, 0x8000_0000_0000_0000);
+    let unn = x87(0x3fff, 0x4000_0000_0000_0000);
+    let unn_zero = x87(0x3fff, 0x0000_0000_0000_0000);
+    let pinf = x87(0x7fff, 0x0000_0000_0000_0000);
+    let neg_pinf = x87(0xffff, 0x0000_0000_0000_0000);
+    let inf = x87(0x7fff, 0x8000_0000_0000_0000);
+    let pseudo_sig = x87(0x7fff, 0x0000_0000_0000_0001);
+    let pseudo_quiet = x87(0x7fff, 0x4000_0000_0000_0000);
+    let quiet_nan = x87(0x7fff, 0xc000_0000_0000_0000);
+    let sig_nan = x87(0x7fff, 0x8000_0000_0000_0001);
+
+    // Pseudo-denormal canonicalizes to normal exp = 1; unnormals canonicalize
+    // to exp = 0x7fff NaN (matching LLVM APFloat / clang).
+    assert_eq!(canonicalize_float_bits(FloatKind::X87Extended, pden), canon);
+    assert_eq!(canonicalize_float_bits(FloatKind::X87Extended, neg_pden), neg_canon);
+    assert_eq!(canonicalize_float_bits(FloatKind::X87Extended, unn), pseudo_quiet);
+    assert_eq!(canonicalize_float_bits(FloatKind::X87Extended, unn_zero), pinf);
+    assert_eq!(canonicalize_float_bits(FloatKind::X87Extended, pinf), pinf);
+    assert_eq!(canonicalize_float_bits(FloatKind::X87Extended, inf), inf);
+
+    let exact = |b: u128| {
+        let mut s = String::new();
+        let fin = format_float_exact(FloatKind::X87Extended, b, "L", Some("long double"), &mut s);
+        (s, fin)
+    };
+    let generic = |b: u128| {
+        let mut s = String::new();
+        format_float(FloatKind::X87Extended, b, &mut s);
+        s
+    };
+    let gcc = |b: u128| {
+        let mut s = String::new();
+        format_float_gcc(FloatKind::X87Extended, b, &mut s);
+        s
+    };
+
+    // Unnormal 0.5 never collides with canonical 0.5; pseudo-infinity never
+    // prints as infinity in any formatter.
+    assert_eq!(exact(half), ("5e-1L".into(), true));
+    assert_eq!(exact(unn), ("(long double)nan(raw:0x4000000000000000)".into(), false));
+    assert_eq!(exact(pseudo_quiet), ("(long double)nan(raw:0x4000000000000000)".into(), false));
+    assert_eq!(exact(quiet_nan), ("(long double)nan".into(), false));
+    assert_eq!(exact(pinf), ("(long double)nan(raw:0x0)".into(), false));
+    assert_eq!(exact(neg_pinf), ("(long double)-nan(raw:0x0)".into(), false));
+    assert_eq!(exact(inf), ("(long double)inf".into(), false));
+    assert_eq!(exact(pseudo_sig), ("(long double)nan(raw:0x1)".into(), false));
+    assert_eq!(exact(sig_nan), ("(long double)snan(0x1)".into(), false));
+    assert_eq!(exact(pden), exact(canon));
+
+    // Shared classification across format_float, format_float_clang, to_f64,
+    // format_float_gcc, and fltstr::note_string.
+    for b in [unn, unn_zero, pinf, neg_pinf, pseudo_sig, pseudo_quiet, quiet_nan, sig_nan] {
+        assert_eq!(generic(b), "nan", "format_float({b:#x})");
+        assert_eq!(clang_float(FloatKind::X87Extended, b), "nan", "clang({b:#x})");
+        assert!(to_f64(FloatKind::X87Extended, b).is_nan(), "to_f64({b:#x})");
+        assert!(gcc(b).ends_with("NaN"), "gcc({b:#x}) = {}", gcc(b));
+        assert!(fltstr::note_string(FloatKind::X87Extended, b).ends_with("NaN"), "note({b:#x})");
+    }
+    assert_eq!(generic(inf), "inf");
+    assert_eq!(clang_float(FloatKind::X87Extended, inf), "INF");
+    assert!(to_f64(FloatKind::X87Extended, inf).is_infinite());
+    assert_eq!(gcc(inf), "+Inf");
+    assert_eq!(fltstr::note_string(FloatKind::X87Extended, inf), "+Inf");
+}
+
+#[test]
+fn print_union_anonymous_active_members() {
+    // Union with three anonymous struct members and one named member.
+    struct AnonUnionEnv;
+    const S_PAIR: u32 = 200;
+    const U_ANON: u32 = 201;
+    const U_INNER: u32 = 202;
+    const U_OUTER: u32 = 203;
+    impl PrintEnv for AnonUnionEnv {
+        fn shape(&self, t: QualType) -> Shape {
+            match t.ty().index() {
+                INT => {
+                    Shape::Int { width: 32, signed: true, style: IntStyle::Plain { suffix: "" } }
+                }
+                S_PAIR => Shape::Record {
+                    members: vec![member("x", INT, 0, 4, 200), member("y", INT, 4, 4, 201)],
+                    union: false,
+                },
+                U_ANON => Shape::Record {
+                    members: vec![
+                        member("", S_PAIR, 0, 8, 210),
+                        member("", S_PAIR, 0, 8, 211),
+                        member("", S_PAIR, 0, 8, 212),
+                        member("named", INT, 0, 4, 213),
+                    ],
+                    union: true,
+                },
+                U_INNER => Shape::Record {
+                    members: vec![member("", S_PAIR, 0, 8, 220), member("", S_PAIR, 0, 8, 221)],
+                    union: true,
+                },
+                U_OUTER => Shape::Record {
+                    members: vec![member("", U_INNER, 0, 8, 230), member("z", INT, 0, 4, 231)],
+                    union: true,
+                },
+                _ => Shape::Unknown,
+            }
+        }
+        fn type_name(&self, t: QualType, out: &mut String) {
+            out.push_str(match t.ty().index() {
+                U_ANON => "U",
+                U_OUTER => "U2",
+                _ => "S",
+            });
+        }
+    }
+    let mut st = ConstStore::default();
+    let strings = StringPool::new();
+    let bytes = le(&[1, 0]);
+    let mk = |st: &mut ConstStore, t: u32, unions: &[UnionMember]| {
+        st.push_aggregate(ByteImage { ty: ty(t), bytes: &bytes, relocs: &[], padding: &[], unions })
+            .unwrap()
+    };
+    let u0 = mk(&mut st, U_ANON, &[UnionMember { at: 0, field: DeclId::new(210) }]);
+    let u1 = mk(&mut st, U_ANON, &[UnionMember { at: 0, field: DeclId::new(211) }]);
+    let u2 = mk(&mut st, U_ANON, &[UnionMember { at: 0, field: DeclId::new(212) }]);
+    let un = mk(&mut st, U_ANON, &[UnionMember { at: 0, field: DeclId::new(213) }]);
+    let n0 = mk(
+        &mut st,
+        U_OUTER,
+        &[
+            UnionMember { at: 0, field: DeclId::new(220) },
+            UnionMember { at: 0, field: DeclId::new(230) },
+        ],
+    );
+    let n1 = mk(
+        &mut st,
+        U_OUTER,
+        &[
+            UnionMember { at: 0, field: DeclId::new(221) },
+            UnionMember { at: 0, field: DeclId::new(230) },
+        ],
+    );
+    let nz = mk(&mut st, U_OUTER, &[UnionMember { at: 0, field: DeclId::new(231) }]);
+    let targ = PrintOptions::with_style(PrintStyle::TemplateArg);
+    assert_eq!(st.display(u0, &strings, &AnonUnionEnv, &targ), "U{.<anon 0> = {1, 0}}");
+    assert_eq!(st.display(u1, &strings, &AnonUnionEnv, &targ), "U{.<anon 1> = {1, 0}}");
+    assert_eq!(st.display(u2, &strings, &AnonUnionEnv, &targ), "U{.<anon 2> = {1, 0}}");
+    assert_eq!(st.display(un, &strings, &AnonUnionEnv, &targ), "U{.named = 1}");
+    assert_eq!(
+        st.display(n0, &strings, &AnonUnionEnv, &targ),
+        "U2{.<anon 0> = {.<anon 0> = {1, 0}}}"
+    );
+    assert_eq!(
+        st.display(n1, &strings, &AnonUnionEnv, &targ),
+        "U2{.<anon 0> = {.<anon 1> = {1, 0}}}"
+    );
+    assert_eq!(st.display(nz, &strings, &AnonUnionEnv, &targ), "U2{.z = 1}");
+    // Dump style uses the same unambiguous designator.
+    assert_eq!(
+        st.display(u0, &strings, &AnonUnionEnv, &PrintOptions::DEFAULT),
+        "{.<anon 0> = {1, 0}}"
+    );
+    assert_eq!(
+        st.display(u1, &strings, &AnonUnionEnv, &PrintOptions::DEFAULT),
+        "{.<anon 1> = {1, 0}}"
     );
 }
 

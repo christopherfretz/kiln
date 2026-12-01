@@ -22,7 +22,8 @@ use kiln_pp::{
     HeaderSearch, IncContext, IncIx, IncKind, IncOutcome, IncludeResolver, MadeKind,
     MemoryResolver, ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, PpRecordScope,
     Preprocessor, PrintOptions, ReadKind, ReadOwner, RealFs, RecordCarry, RecordFlags,
-    SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, StackEvent, StackKind,
+    SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution,
+    StackEvent, StackKind,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{Loc, SourceManager};
@@ -2456,4 +2457,808 @@ fn inc_reads_structure_scope_bytes_and_snapshot() {
         },
     );
     assert!(struct_bytes < full_bytes, "struct={struct_bytes} full={full_bytes}");
+}
+
+/// WP-3862: `Embedded` inclusion rows carry the resource's `FileId` (matching
+/// the source-manager identity of `Entered` rows); a file only probed by
+/// `__has_include` has a `queries()` row with `file` set and no inclusion row.
+#[test]
+fn wp3862_embed_carries_file_id_and_has_include_query_only() {
+    use kiln_pp::MemoryFs;
+
+    fn run_hs(
+        src: &str,
+        record: bool,
+        f: impl FnOnce(&SourceManager, &Interner, Option<&PpRecord>),
+    ) {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = record;
+        let mut fs = MemoryFs::new().with_file("b.h", "int y;\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let hs = HeaderSearch::new(fs, list);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(hs));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        f(&sm, &interner, pp.record());
+    }
+
+    // 1. `__has_include("b.h")` alone: 1 query row with `file` set, NO inclusion row.
+    run_hs("#if __has_include(\"b.h\")\nint y;\n#endif\n", true, |sm, _, rec| {
+        let rec = rec.unwrap();
+        assert!(rec.incs().is_empty(), "expected no inclusion rows, got {:?}", rec.incs());
+        let qs: Vec<_> = rec.queries().collect();
+        assert_eq!(qs.len(), 1);
+        let f = qs[0].file.expect("query row must carry FileId");
+        assert!(sm.file_name(f).ends_with("b.h"), "{}", sm.file_name(f));
+    });
+
+    // 2. `#embed "b.h"` alone: `Embedded` row carries `file` naming `b.h`.
+    run_hs("const char d[] = {\n#embed \"b.h\"\n};\n", true, |sm, interner, rec| {
+        let rec = rec.unwrap();
+        assert_eq!(rec.incs().len(), 1);
+        assert_eq!(rec.incs()[0].outcome, IncOutcome::Embedded);
+        let f = rec.incs()[0].file.expect("WP-3862: Embedded row must carry FileId");
+        assert!(sm.file_name(f).ends_with("b.h"), "{}", sm.file_name(f));
+        let dump = rec.dump(sm, interner, &[]);
+        assert!(dump.contains("embedded file b.h"), "{dump}");
+    });
+
+    // 3. `#include "b.h"` + `#embed "b.h"` (both orders): same `FileId`!
+    for src in [
+        "#include \"b.h\"\nconst char d[] = {\n#embed \"b.h\"\n};\n",
+        "const char d[] = {\n#embed \"b.h\"\n};\n#include \"b.h\"\n",
+    ] {
+        run_hs(src, true, |_, _, rec| {
+            let rec = rec.unwrap();
+            assert_eq!(rec.incs().len(), 2);
+            let entered = rec
+                .incs()
+                .iter()
+                .find(|x| matches!(x.outcome, IncOutcome::Entered { .. }))
+                .unwrap();
+            let embedded = rec.incs().iter().find(|x| x.outcome == IncOutcome::Embedded).unwrap();
+            assert!(entered.file.is_some());
+            assert_eq!(
+                embedded.file, entered.file,
+                "WP-3862: Embedded and Entered FileIds must match"
+            );
+        });
+    }
+
+    // 4. Zero cost when `pp_record` is off: `#embed` does not allocate a `FileId` in `sm`.
+    run_hs("const char d[] = {\n#embed \"b.h\"\n};\n", false, |sm, _, rec| {
+        assert!(rec.is_none());
+        let has_b = sm.file_ids().any(|f| sm.file_name(f).ends_with("b.h"));
+        assert!(!has_b, "pp_record=false must not load embedded file into SourceManager");
+    });
+}
+
+/// WP-3863: `#import` after `#include` of an unguarded file records `SkippedOnce`.
+#[test]
+fn wp3863_import_after_include_records_skipped_once() {
+    let r = MemoryResolver::new().with_header("b.h", "inline int m() { return 1; }\n");
+    with_record("#include \"b.h\"\n#import \"b.h\"\n#include \"b.h\"\n", r, |_, _, rec, _| {
+        assert_eq!(rec.incs().len(), 3);
+        assert!(matches!(rec.incs()[0].outcome, IncOutcome::Entered { .. }));
+        assert_eq!(rec.incs()[1].kind, IncKind::Import);
+        assert_eq!(rec.incs()[1].outcome, IncOutcome::SkippedOnce);
+        assert_eq!(rec.incs()[1].file, rec.incs()[0].file);
+        assert_eq!(rec.incs()[2].kind, IncKind::Include);
+        assert_eq!(rec.incs()[2].outcome, IncOutcome::SkippedOnce);
+        assert_eq!(rec.incs()[2].file, rec.incs()[0].file);
+    });
+}
+
+/// WP-3862: `Embedded` `FileId` survives a `kiln_pp` snapshot round-trip and
+/// works in both `Full` and `Structure` scopes.
+#[test]
+fn wp3862_embed_file_id_snapshot_and_structure_scope() {
+    use kiln_pp::MemoryFs;
+
+    for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let pre = sm
+            .add_virtual("pre.h", "const char d[] = {\n#embed \"res.bin\"\n};\n".to_owned())
+            .unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = true;
+        opts.pp_record_scope = scope;
+        let mut fs = MemoryFs::new();
+        fs.add_file("res.bin", b"\x01\x02\xFF");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(pre);
+        while pp.next().kind != TokKind::Eof {}
+        pp.end_main_file().unwrap();
+
+        let orig_fid = pp.record().unwrap().incs()[0].file.expect("Embedded FileId");
+        assert!(sm.file_name(orig_fid).ends_with("res.bin"));
+
+        let mut w = Writer::new();
+        w.put(&sm);
+        w.put(&interner);
+        pp.snap_put(&mut w).unwrap();
+        pp.snap_put_record(&mut w);
+        let bytes = w.into_bytes();
+
+        let mut r = Reader::new(&bytes);
+        let sm2: SourceManager = r.get().unwrap();
+        let interner2: Interner = r.get().unwrap();
+        let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+        let mut opts2 = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts2.predefines);
+        opts2.pp_record = true;
+        opts2.pp_record_scope = scope;
+        let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts2);
+        pp2.snap_restore(&mut r).unwrap();
+        assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+        let restored_fid = pp2.record().unwrap().incs()[0].file.expect("restored Embedded FileId");
+        assert_eq!(restored_fid, orig_fid);
+        assert!(sm2.file_name(restored_fid).ends_with("res.bin"));
+    }
+}
+
+/// WP-3865: opt-in skipped-inclusion resolution across quote, angled,
+/// `#include_next`, `#import`, `#embed`, `NotFound`, `Unresolved` (macro,
+/// malformed, custom resolver, opt-in off), `Structure` scope, and snapshot
+/// round-trip.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3865_skipped_inclusion_resolution_forms_and_opt_in() {
+    use kiln_pp::MemoryFs;
+
+    assert!(!PpOptions::new(Std::Cxx26).pp_record_resolve_skipped);
+    assert!(!PpOptions::default().pp_record_resolve_skipped);
+
+    let build_fs = || {
+        let mut fs = MemoryFs::new()
+            .with_file("qdir/q.h", "int q;\n")
+            .with_file("d1/chain.h", "#if 0\n#include_next \"chain.h\"\n#include_next <missing_next.h>\n#endif\nint c1;\n")
+            .with_file("d2/chain.h", "#if 0\n#include_next \"chain.h\"\n#endif\nint c2;\n")
+            .with_file("d1/ang.h", "int ang;\n")
+            .with_file("local.h", "int loc;\n")
+            .with_file("imp.h", "int imp;\n")
+            .with_file("embdir/r.bin", "ABC");
+        fs.add_file("local.bin", b"XYZ");
+        fs
+    };
+
+    let main_src = "\
+#define HDR \"local.h\"
+#include \"chain.h\"
+#if 0
+#include \"local.h\"
+#include \"q.h\"
+#include <q.h>
+#include <ang.h>
+#import \"imp.h\"
+#embed \"local.bin\"
+#embed <r.bin>
+#embed <missing.bin>
+#include \"missing.h\"
+#include HDR
+#include
+#endif
+";
+
+    let run = |resolve_skipped: bool, scope: PpRecordScope| {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("t.cpp", main_src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = true;
+        opts.pp_record_scope = scope;
+        opts.pp_record_resolve_skipped = resolve_skipped;
+        let mut fs = build_fs();
+        let specs = [
+            SearchDirSpec::new("qdir", DirGroup::Quoted),
+            SearchDirSpec::new("d1", DirGroup::Angled),
+            SearchDirSpec::new("d2", DirGroup::Angled),
+        ];
+        let list = SearchList::build(&specs, true, &mut fs);
+        let q_before = fs.queries();
+        let hs = HeaderSearch::new(fs, list).with_embed_dirs(vec!["embdir".to_owned()]);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(hs));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+        assert_eq!(engine.warning_count(), 0);
+        let rec = pp.record().unwrap();
+        let rows: Vec<(String, SkippedIncResolution, Option<String>)> = rec
+            .skipped_inclusions()
+            .iter()
+            .map(|s| {
+                (
+                    s.written.to_string(),
+                    s.resolution,
+                    s.resolved_file().map(|f| sm.file_name(f).to_owned()),
+                )
+            })
+            .collect();
+        let dump = rec.dump(&sm, &interner, &[]);
+        // Snapshot round-trip check
+        pp.end_main_file().unwrap();
+        let mut w = Writer::new();
+        w.put(&sm);
+        w.put(&interner);
+        pp.snap_put(&mut w).unwrap();
+        pp.snap_put_record(&mut w);
+        let bytes = w.into_bytes();
+        let mut r = Reader::new(&bytes);
+        let sm2: SourceManager = r.get().unwrap();
+        let interner2: Interner = r.get().unwrap();
+        let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+        let mut opts2 = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts2.predefines);
+        opts2.pp_record = true;
+        opts2.pp_record_scope = scope;
+        opts2.pp_record_resolve_skipped = resolve_skipped;
+        let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts2);
+        pp2.snap_restore(&mut r).unwrap();
+        assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+        let restored_rows: Vec<(String, SkippedIncResolution)> = pp2
+            .record()
+            .unwrap()
+            .skipped_inclusions()
+            .iter()
+            .map(|s| (s.written.to_string(), s.resolution))
+            .collect();
+        assert_eq!(
+            rows.iter().map(|(w, res, _)| (w.clone(), *res)).collect::<Vec<_>>(),
+            restored_rows
+        );
+        (rows, dump, q_before)
+    };
+
+    // Opt-in OFF: every row is Unresolved and dump has no resolved annotations.
+    let (off_rows, off_dump, _) = run(false, PpRecordScope::Full);
+    assert_eq!(off_rows.len(), 13);
+    for (w, res, _) in &off_rows {
+        assert_eq!(*res, SkippedIncResolution::Unresolved, "off should be Unresolved for {w}");
+    }
+    assert!(!off_dump.contains(" not-found"), "{off_dump}");
+
+    // Opt-in ON (both Full and Structure scopes):
+    for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+        let (rows, dump, _) = run(true, scope);
+        assert_eq!(rows.len(), 13);
+        // 0: `#include_next "chain.h"` inside `d1/chain.h` -> resolves to `d2/chain.h`!
+        assert_eq!(rows[0].0, "\"chain.h\"");
+        assert!(matches!(rows[0].1, SkippedIncResolution::Found(_)));
+        assert_eq!(rows[0].2.as_deref(), Some("d2/chain.h"));
+        // 1: `#include_next <missing_next.h>` inside `d1/chain.h` -> NotFound.
+        assert_eq!(rows[1].0, "<missing_next.h>");
+        assert_eq!(rows[1].1, SkippedIncResolution::NotFound);
+        // 2: `#include "local.h"` -> Found (`./local.h`).
+        assert_eq!(rows[2].0, "\"local.h\"");
+        assert!(matches!(rows[2].1, SkippedIncResolution::Found(_)));
+        assert_eq!(rows[2].2.as_deref(), Some("./local.h"));
+        // 3: `#include "q.h"` (-iquote) -> Found (`qdir/q.h`).
+        assert_eq!(rows[3].0, "\"q.h\"");
+        assert_eq!(rows[3].2.as_deref(), Some("qdir/q.h"));
+        // 4: `#include <q.h>` (angled skips -iquote!) -> NotFound.
+        assert_eq!(rows[4].0, "<q.h>");
+        assert_eq!(rows[4].1, SkippedIncResolution::NotFound);
+        // 5: `#include <ang.h>` -> Found (`d1/ang.h`).
+        assert_eq!(rows[5].0, "<ang.h>");
+        assert_eq!(rows[5].2.as_deref(), Some("d1/ang.h"));
+        // 6: `#import "imp.h"` -> Found (`./imp.h`).
+        assert_eq!(rows[6].0, "\"imp.h\"");
+        assert_eq!(rows[6].2.as_deref(), Some("./imp.h"));
+        // 7: `#embed "local.bin"` -> Found (`./local.bin`).
+        assert_eq!(rows[7].0, "\"local.bin\"");
+        assert_eq!(rows[7].2.as_deref(), Some("./local.bin"));
+        // 8: `#embed <r.bin>` (--embed-dir) -> Found (`embdir/r.bin`).
+        assert_eq!(rows[8].0, "<r.bin>");
+        assert_eq!(rows[8].2.as_deref(), Some("embdir/r.bin"));
+        // 9: `#embed <missing.bin>` -> NotFound.
+        assert_eq!(rows[9].0, "<missing.bin>");
+        assert_eq!(rows[9].1, SkippedIncResolution::NotFound);
+        // 10: `#include "missing.h"` -> NotFound.
+        assert_eq!(rows[10].0, "\"missing.h\"");
+        assert_eq!(rows[10].1, SkippedIncResolution::NotFound);
+        // 11: `#include HDR` (macro operand) -> Unresolved.
+        assert_eq!(rows[11].0, "HDR");
+        assert_eq!(rows[11].1, SkippedIncResolution::Unresolved);
+        // 12: `#include` (malformed) -> Unresolved.
+        assert_eq!(rows[12].0, "");
+        assert_eq!(rows[12].1, SkippedIncResolution::Unresolved);
+
+        assert!(dump.contains("file chain.h"), "{dump}");
+        assert!(dump.contains("file q.h"), "{dump}");
+        assert!(dump.contains("not-found"), "{dump}");
+    }
+
+    // Opt-in OFF performs ZERO filesystem lookups for skipped inclusions.
+    {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        struct CountingResolver {
+            probes: Rc<Cell<u32>>,
+        }
+        impl IncludeResolver for CountingResolver {
+            fn resolve(
+                &mut self,
+                _: &SourceManager,
+                _: &kiln_pp::IncludeRequest,
+            ) -> Option<kiln_pp::ResolvedInclude> {
+                None
+            }
+            fn probe_skipped(
+                &mut self,
+                _: &SourceManager,
+                _: IncKind,
+                _: &str,
+                _: bool,
+                _: Option<kiln_source::FileId>,
+                _: Option<u32>,
+            ) -> SkippedIncResolution {
+                self.probes.set(self.probes.get() + 1);
+                SkippedIncResolution::NotFound
+            }
+        }
+        struct DefaultProbeResolver;
+        impl IncludeResolver for DefaultProbeResolver {
+            fn resolve(
+                &mut self,
+                _: &SourceManager,
+                _: &kiln_pp::IncludeRequest,
+            ) -> Option<kiln_pp::ResolvedInclude> {
+                None
+            }
+        }
+        let probes = Rc::new(Cell::new(0));
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("t.cpp", "#if 0\n#include \"a.h\"\n#endif\n".to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = true;
+        opts.pp_record_resolve_skipped = false;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(CountingResolver { probes: Rc::clone(&probes) }));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(probes.get(), 0, "opt-in OFF must make zero probe_skipped calls");
+
+        // Custom resolver using default `probe_skipped` impl -> `Unresolved`.
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("t.cpp", "#if 0\n#include \"a.h\"\n#endif\n".to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = true;
+        opts.pp_record_resolve_skipped = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(DefaultProbeResolver));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(
+            pp.record().unwrap().skipped_inclusions()[0].resolution,
+            SkippedIncResolution::Unresolved
+        );
+    }
+}
+
+/// WP-3865: non-perturbation invariants — resolving skipped inclusions MUST NOT:
+/// (1) emit callbacks / observer events (which feed `-M`/`-MD` and `consulted`),
+/// (2) mark `#pragma once` / `#import` / `entered`,
+/// (3) emit any diagnostic (missing file, bad path, `#include_next` in main),
+/// (4) perturb `LookupLog`, `HeaderSearch::characteristic`, macros, include
+///     guards, or parse/lex the skipped file's contents.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3865_skipped_inclusion_resolution_non_perturbation() {
+    use kiln_pp::{Characteristic, FileChange, MemoryFs, PpCallbacks, SearchEvent};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone)]
+    enum CbEv {
+        Enter(kiln_source::FileId, bool, bool),
+        Exit(kiln_source::FileId, kiln_source::FileId, bool, bool),
+        Line(kiln_source::FileId),
+        Inc(String, bool),
+        Skip(Option<String>),
+    }
+    struct RecCallbacks {
+        events: Rc<RefCell<Vec<CbEv>>>,
+    }
+    impl PpCallbacks for RecCallbacks {
+        fn file_changed(&mut self, c: FileChange) {
+            let ev = match c {
+                FileChange::Enter { file, system, extern_c, .. } => {
+                    CbEv::Enter(file, system, extern_c)
+                }
+                FileChange::Exit { file, exited, system, extern_c, .. } => {
+                    CbEv::Exit(exited, file, system, extern_c)
+                }
+                FileChange::Rename { file, .. } | FileChange::SystemHeader { file, .. } => {
+                    CbEv::Line(file)
+                }
+            };
+            self.events.borrow_mut().push(ev);
+        }
+        fn inclusion_directive(
+            &mut self,
+            req: &kiln_pp::IncludeRequest,
+            res: Option<&kiln_pp::ResolvedInclude>,
+        ) {
+            self.events.borrow_mut().push(CbEv::Inc(req.name.clone(), res.is_some()));
+        }
+        fn file_skipped(&mut self, r: &kiln_pp::ResolvedInclude, _sys: bool) {
+            self.events.borrow_mut().push(CbEv::Skip(r.path.clone()));
+        }
+    }
+
+    let src = "\
+#if 0
+#include \"boom.h\"
+#import \"unguarded.h\"
+#include \"once_hdr.h\"
+#include <sys_only.h>
+#include \"definitely_missing.h\"
+#include_next \"unguarded.h\"
+#embed \"res.bin\"
+#include \"\"
+#include <unterminated
+#endif
+#ifdef LEAKED_MACRO
+#error LEAKED
+#endif
+#include \"unguarded.h\"
+#include \"unguarded.h\"
+#include \"once_hdr.h\"
+#include \"once_hdr.h\"
+";
+
+    let run_case = |resolve_skipped: bool| {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = true;
+        opts.pp_record_resolve_skipped = resolve_skipped;
+        let mut fs = MemoryFs::new()
+            .with_file(
+                "boom.h",
+                "#ifndef BOOM_G\n#define BOOM_G\n#define LEAKED_MACRO 1\n#error MUST_NOT_PARSE\n#endif\n",
+            )
+            .with_file("unguarded.h", "int u;\n")
+            .with_file("once_hdr.h", "#pragma once\nint o;\n")
+            .with_file("sys/sys_only.h", "int s;\n")
+            .with_file("res.bin", "DATA");
+        let specs = [
+            SearchDirSpec::new(".", DirGroup::Angled),
+            SearchDirSpec::new("sys", DirGroup::System),
+        ];
+        let list = SearchList::build(&specs, true, &mut fs);
+        let mut hs = HeaderSearch::new(fs, list);
+        hs.record_lookups();
+        let search_events: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let se2 = Rc::clone(&search_events);
+        hs.set_observer(Box::new(move |_, ev| match ev {
+            SearchEvent::HasInclude { path, .. } => se2.borrow_mut().push(format!("has:{path}")),
+            SearchEvent::Embed { path, .. } => se2.borrow_mut().push(format!("emb:{path}")),
+        }));
+
+        let cb_events: Rc<RefCell<Vec<CbEv>>> = Rc::new(RefCell::new(Vec::new()));
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(hs));
+        pp.set_callbacks(Box::new(RecCallbacks { events: Rc::clone(&cb_events) }));
+        pp.enter_main_file(main);
+        let mut toks = Vec::new();
+        loop {
+            let t = pp.next();
+            if t.kind == TokKind::Eof {
+                break;
+            }
+            toks.push(kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned());
+        }
+        assert_eq!(engine.error_count(), 0);
+        assert_eq!(engine.warning_count(), 0);
+        let lookups = pp.take_lookup_log().unwrap();
+        let rec = pp.record().unwrap();
+
+        if resolve_skipped {
+            let s = rec.skipped_inclusions();
+            let boom_fid = s[0].resolved_file().expect("boom.h found");
+            let unguarded_fid = s[1].resolved_file().expect("unguarded.h found");
+            let once_fid = s[2].resolved_file().expect("once_hdr.h found");
+            let sys_fid = s[3].resolved_file().expect("sys_only.h found");
+            assert_eq!(s[4].resolution, SkippedIncResolution::NotFound);
+            assert_eq!(s[5].resolved_file(), Some(unguarded_fid));
+            assert!(s[6].resolved_file().is_some()); // res.bin
+            assert_eq!(s[7].resolution, SkippedIncResolution::Unresolved);
+            assert_eq!(s[8].resolution, SkippedIncResolution::Unresolved);
+
+            // Invariant 2 & 4: boom.h and sys_only.h were NEVER entered!
+            assert!(!pp.was_entered(boom_fid));
+            assert!(!pp.was_entered(sys_fid));
+            // Live `#include "unguarded.h"` ran TWICE (not blocked by skipped `#import`)!
+            let live_unguarded: Vec<_> =
+                rec.incs().iter().filter(|x| x.file == Some(unguarded_fid)).collect();
+            assert_eq!(live_unguarded.len(), 2);
+            assert!(matches!(live_unguarded[0].outcome, IncOutcome::Entered { .. }));
+            assert!(matches!(live_unguarded[1].outcome, IncOutcome::Entered { .. }));
+            // Live `#include "once_hdr.h"` entered on 1st, skipped-once on 2nd (not blocked by skipped `#include`)!
+            let live_once: Vec<_> =
+                rec.incs().iter().filter(|x| x.file == Some(once_fid)).collect();
+            assert_eq!(live_once.len(), 2);
+            assert!(matches!(live_once[0].outcome, IncOutcome::Entered { .. }));
+            assert_eq!(live_once[1].outcome, IncOutcome::SkippedOnce);
+        }
+
+        let cb: Vec<String> = cb_events
+            .borrow()
+            .iter()
+            .map(|e| match e {
+                CbEv::Enter(f, s, c) => format!("enter:{}:{s}:{c}", sm.file_name(*f)),
+                CbEv::Exit(ex, f, s, c) => {
+                    format!("exit:{}->{}:{s}:{c}", sm.file_name(*ex), sm.file_name(*f))
+                }
+                CbEv::Line(f) => format!("line:{}", sm.file_name(*f)),
+                CbEv::Inc(n, ok) => format!("inc:{n}:{ok}"),
+                CbEv::Skip(p) => format!("skip:{p:?}"),
+            })
+            .collect();
+        let se = search_events.borrow().clone();
+        (toks, cb, se, lookups)
+    };
+
+    let (toks_off, cb_off, se_off, log_off) = run_case(false);
+    let (toks_on, cb_on, se_on, log_on) = run_case(true);
+
+    // Identical token stream, identical callbacks, identical search observer events, identical LookupLog!
+    assert_eq!(toks_off, toks_on, "token stream perturbed!");
+    assert_eq!(cb_off, cb_on, "PpCallbacks perturbed!");
+    assert_eq!(se_off, se_on, "SearchObserver events perturbed!");
+    assert!(se_on.is_empty(), "expected no SearchEvents, got {se_on:?}");
+    assert_eq!(log_off, log_on, "LookupLog perturbed!");
+
+    // Also verify `HeaderSearch::characteristic` (`dir_info`) is untouched by `probe_skipped`!
+    {
+        let sm = SourceManager::new();
+        let mut fs = MemoryFs::new().with_file("sys/s.h", "int s;\n");
+        let list = SearchList::build(&[SearchDirSpec::new("sys", DirGroup::System)], true, &mut fs);
+        let mut hs = HeaderSearch::new(fs, list);
+        let res = hs.probe_skipped(&sm, IncKind::Include, "s.h", true, None, None);
+        let SkippedIncResolution::Found(fid) = res else { panic!("expected Found, got {res:?}") };
+        assert_eq!(
+            hs.characteristic(fid),
+            Characteristic::User,
+            "probe_skipped must not write dir_info"
+        );
+    }
+}
+
+/// WP-3862 (HIGH 1): `#embed "big.bin" limit(4)` with `PpRecord` on identifies
+/// the resource by `(dev, ino)` without loading/UTF-8-decoding it into
+/// `SourceManager` or consuming `FILE_SPACE_END` loc space, and shares the
+/// exact same `FileId` with `#include` in both orders!
+#[test]
+fn wp3862_large_binary_embed_identify_only_and_shared_file_id() {
+    use kiln_pp::{DirGroup, HeaderSearch, RealFs, SearchDirSpec, SearchList};
+    use kiln_source::{FileOrigin, WorkDir};
+
+    let dir = std::env::temp_dir().join(format!("kiln-pp-wp3862-big-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 16 MiB of invalid UTF-8 bytes (0x80..=0xFF) so decoding would have blown up RSS + loc space.
+    let big_bytes: Vec<u8> = (0..(16 * 1024 * 1024)).map(|i| 0x80u8 + (i % 128) as u8).collect();
+    std::fs::write(dir.join("big.bin"), &big_bytes).unwrap();
+    std::fs::write(dir.join("first_embed.h"), "inline int fe = 1;\n").unwrap();
+    std::fs::write(dir.join("first_inc.h"), "inline int fi = 2;\n").unwrap();
+    let main_src = "\
+const unsigned char b[] = {
+#embed \"big.bin\" limit(4)
+};
+const unsigned char e1[] = {
+#embed \"first_embed.h\" limit(4)
+};
+#include \"first_embed.h\"
+#include \"first_inc.h\"
+const unsigned char e2[] = {
+#embed \"first_inc.h\" limit(4)
+};
+";
+    std::fs::write(dir.join("main.cpp"), main_src).unwrap();
+
+    let wd = WorkDir::at(&dir).unwrap();
+    let sm = SourceManager::new();
+    sm.set_work_dir(wd.clone());
+    let interner = Interner::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.pp_record = true;
+    let main = sm.load_file(std::path::Path::new("main.cpp")).unwrap();
+
+    let mut fs = RealFs::in_dir(wd);
+    let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+    let hs = HeaderSearch::new(fs, list);
+
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(hs));
+    pp.enter_main_file(main);
+    while pp.next().kind != TokKind::Eof {}
+    assert_eq!(engine.error_count(), 0);
+
+    let rec = pp.record().unwrap();
+    let incs = rec.incs();
+    assert_eq!(incs.len(), 5, "expected 5 inclusion rows, got {incs:?}");
+
+    // 1. big.bin: Embedded with Some(file_id), identify-only, zero loc space consumed!
+    assert_eq!(incs[0].outcome, IncOutcome::Embedded);
+    let big_fid = incs[0].file.expect("big.bin must have Some(FileId)");
+    assert_eq!(sm.file_origin(big_fid), FileOrigin::Identified);
+    assert!(!sm.is_loaded(big_fid));
+    assert!(sm.original_bytes(big_fid).is_none());
+    assert!(
+        sm.file_loc_space_used() < 64 * 1024,
+        "16 MiB embed leaked into loc space: {}",
+        sm.file_loc_space_used()
+    );
+
+    // 2. `#embed "first_embed.h"` THEN `#include "first_embed.h"`: exact same FileId, promoted!
+    assert_eq!(incs[1].outcome, IncOutcome::Embedded);
+    assert!(matches!(incs[2].outcome, IncOutcome::Entered { .. }));
+    let embed_first_emb = incs[1].file.expect("first_embed.h embed FileId");
+    let embed_first_ent = incs[2].file.expect("first_embed.h enter FileId");
+    assert_eq!(embed_first_emb, embed_first_ent);
+    assert_eq!(sm.file_origin(embed_first_emb), FileOrigin::Disk);
+    assert!(sm.is_loaded(embed_first_emb));
+
+    // 3. `#include "first_inc.h"` THEN `#embed "first_inc.h"`: exact same FileId!
+    assert!(matches!(incs[3].outcome, IncOutcome::Entered { .. }));
+    assert_eq!(incs[4].outcome, IncOutcome::Embedded);
+    let inc_first_ent = incs[3].file.expect("first_inc.h enter FileId");
+    let inc_first_emb = incs[4].file.expect("first_inc.h embed FileId");
+    assert_eq!(inc_first_ent, inc_first_emb);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// WP-3865 (HIGH 2): `#if 0 / #embed "big.bin" / #endif` with
+/// `pp_record_resolve_skipped` identifies without reading or consuming loc
+/// space, and a skipped include via an alternate path does not perturb
+/// `__FILE__` when live-included later.
+#[test]
+fn wp3865_skipped_embed_identify_only_and_alt_path_no_perturbation() {
+    use kiln_pp::{DirGroup, HeaderSearch, RealFs, SearchDirSpec, SearchList};
+    use kiln_source::{FileOrigin, WorkDir};
+
+    let dir = std::env::temp_dir().join(format!("kiln-pp-wp3865-big-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+
+    let big_bytes: Vec<u8> = (0..(16 * 1024 * 1024)).map(|i| 0x80u8 + (i % 128) as u8).collect();
+    std::fs::write(dir.join("big.bin"), &big_bytes).unwrap();
+    std::fs::write(dir.join("sub/a.h"), "const char* p = __FILE__;\n").unwrap();
+    let main_src = "\
+#if 0
+#embed \"big.bin\"
+#include \"sub/../sub/a.h\"
+#endif
+#include \"sub/a.h\"
+";
+    std::fs::write(dir.join("main.cpp"), main_src).unwrap();
+
+    let run_real = |resolve_skipped: bool| {
+        let wd = WorkDir::at(&dir).unwrap();
+        let sm = SourceManager::new();
+        sm.set_work_dir(wd.clone());
+        let interner = Interner::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.pp_record = true;
+        opts.pp_record_resolve_skipped = resolve_skipped;
+        let main = sm.load_file(std::path::Path::new("main.cpp")).unwrap();
+        let mut fs = RealFs::in_dir(wd);
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let hs = HeaderSearch::new(fs, list);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(hs));
+        pp.enter_main_file(main);
+        let mut toks = Vec::new();
+        loop {
+            let t = pp.next();
+            if t.kind == TokKind::Eof {
+                break;
+            }
+            toks.push(kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned());
+        }
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+        if resolve_skipped {
+            let skipped = rec.skipped_inclusions();
+            let big_fid = skipped[0].resolved_file().expect("big.bin Found");
+            assert_eq!(sm.file_origin(big_fid), FileOrigin::Identified);
+            assert!(!sm.is_loaded(big_fid));
+            assert!(
+                sm.file_loc_space_used() < 64 * 1024,
+                "16 MiB skipped embed leaked into loc space: {}",
+                sm.file_loc_space_used()
+            );
+            let a_skipped = skipped[1].resolved_file().expect("a.h Found");
+            let a_entered = rec.incs()[0].file.expect("a.h Entered");
+            assert_eq!(a_skipped, a_entered);
+            assert_eq!(sm.file_origin(a_entered), FileOrigin::Disk);
+            assert!(!sm.file_name(a_entered).contains(".."), "{}", sm.file_name(a_entered));
+        }
+        (toks, sm.file_loc_space_used())
+    };
+
+    let (toks_off, loc_off) = run_real(false);
+    let (toks_on, loc_on) = run_real(true);
+    assert_eq!(toks_off, toks_on, "skipped alternate path must not perturb __FILE__");
+    assert_eq!(loc_off, loc_on, "identify-only skipped probe must consume 0 loc space");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// WP-3865 (LOW 5): a failed `HeaderFs::identify` (simulating `EACCES` /
+/// unreadable file) returns `NotFound` consistently in `probe_skipped`,
+/// matching live include (never `Unresolved`).
+#[test]
+fn wp3865_probe_skipped_eacces_parity() {
+    use kiln_pp::{
+        DirGroup, HeaderFs, HeaderSearch, IncludeResolver, MemoryFs, SearchDirSpec, SearchList,
+    };
+    use std::sync::Arc;
+
+    struct FailingIdentifyFs {
+        inner: MemoryFs,
+        fail_identify: bool,
+    }
+    impl HeaderFs for FailingIdentifyFs {
+        fn dir_identity(&mut self, path: &str) -> Option<String> {
+            self.inner.dir_identity(path)
+        }
+        fn is_dir(&mut self, path: &str) -> bool {
+            self.inner.is_dir(path)
+        }
+        fn open(&mut self, sm: &SourceManager, path: &str) -> Option<kiln_source::FileId> {
+            if self.fail_identify { None } else { self.inner.open(sm, path) }
+        }
+        fn identify(&mut self, sm: &SourceManager, path: &str) -> Option<kiln_source::FileId> {
+            if self.fail_identify { None } else { self.inner.identify(sm, path) }
+        }
+        fn read(&mut self, path: &str) -> Option<Arc<[u8]>> {
+            self.inner.read(path)
+        }
+    }
+
+    let sm = SourceManager::new();
+    let mut fs = FailingIdentifyFs {
+        inner: MemoryFs::new().with_file("inc/secret.h", "int s;\n"),
+        fail_identify: true,
+    };
+    let list = SearchList::build(&[SearchDirSpec::new("inc", DirGroup::Angled)], true, &mut fs);
+    let mut hs = HeaderSearch::new(fs, list);
+    assert_eq!(
+        hs.probe_skipped(&sm, IncKind::Include, "secret.h", true, None, None),
+        SkippedIncResolution::NotFound
+    );
+    assert_eq!(
+        hs.probe_skipped(&sm, IncKind::Embed, "secret.h", false, None, None),
+        SkippedIncResolution::NotFound
+    );
 }

@@ -2601,7 +2601,28 @@ and returns the scope it names:
 - **Dependent initializers.** A type-dependent argument gives the DTS
   deduced as `QualType::DEPENDENT`. The Substituter maps it back to the
   undeduced placeholder, so deduction is redone for the instantiation.
-  A non-dependent use in a template is deduced at definition.
+  A non-dependent use in a template is deduced at definition. A
+  new-expression deduces its allocated type the same way on its
+  dependent path too (`new_ctad_elem`, WP-3880): `new C(t)` / `new C{t}`
+  with a type-dependent `t` allocates the dependent DTS, so its type
+  `C *` is dependent and the expression type-dependent ([temp.dep.expr]/3,
+  clang `DeduceTemplateSpecializationFromInitializer`). An enclosing
+  `auto *p = new C(t)` then keeps `auto *` in the pattern, and a call
+  `pick(new C(t))` is resolved at instantiation (before WP-3880 the
+  undeduced `C *` was non-dependent: the declared `auto *` was deduced
+  as `C *` and rejected at instantiation, and the call was bound at
+  definition, a silent wrong overload). A new-expression that is
+  dependent only through its placement arguments deduces its
+  initializer's type at definition. A placeholder naming a template
+  template parameter is a dependent type ([temp.dep.type]/7) whatever
+  its initializer: `TT(i)`, `TT{i}`, `new TT(i)` and `TT x(i)` take the
+  dependent DTS (`dependent_ttp_placeholder`, WP-3880), never the
+  undeduced one, so each expression is type-dependent and the variable's
+  type dependent in the pattern. Tests
+  `temp.dep.expr/p3-new-class-template-placeholder-*`,
+  `temp.dep.expr/p3-template-template-param-placeholder-run.cpp`,
+  `temp.dep.expr/p3-class-template-placeholder-type-dependent-ast.cpp`,
+  `kiln_parse/tests/dependent_ctad_canonical.rs`.
 
 - **Inherited-constructor guides (P2582, WP-359).** See
   spec/sema-templates.md §6.6.1; neither clang 19 nor clang 22 implements
@@ -14105,8 +14126,8 @@ Coroutine lambdas follow the same rules (spec/sema-lambda.md). Tests:
 `tests/conformance/expr.await/dependent-coawait-two-phase.cpp`,
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-two-phase.cpp`,
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-ok.cpp`,
-`tests/conformance/temp.dep.candidate/coroutine-implicit-suspend-coawait-{errors,ok,pch-ok,module-ok}.cpp`,
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-lib-two-phase.cpp`,
+`tests/conformance/temp.dep.candidate/coroutine-implicit-suspend-coawait-{errors,ok,pch-ok,module-ok}.cpp`,
 `tests/conformance/written_refs/operators-coawait-udir.cpp`.
 
 ### 7.14 Uninitialized locals (`uninit.rs`, WP-862)

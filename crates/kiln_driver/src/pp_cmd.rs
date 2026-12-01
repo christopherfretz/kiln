@@ -282,6 +282,7 @@ impl Job<'_> {
         o.predefines = predefines;
         o.pp_record = a.pp_record || a.dump_pp_record;
         o.pp_record_scope = a.pp_record_scope;
+        o.pp_record_resolve_skipped = a.pp_record_resolve_skipped;
         o.builtin_literals = a.builtin_literals;
         if let Some(epoch) = time::reproducible_epoch(a.reproducible_time, &a.env) {
             let (date, t, stamp) = time::spellings(epoch);
@@ -761,14 +762,18 @@ impl Job<'_> {
         let record = a.pch.record_lookups || hooks.is_some_and(|h| h.record_lookups);
         let resolver = include_resolver(a, sm, list, record, observer);
         let mut opts = self.pp_options_for(predefines, staged);
-        if let Some(h) = hooks
-            && h.pp_record
-        {
-            if !opts.pp_record {
+        if let Some(h) = hooks {
+            if h.pp_record {
+                if !opts.pp_record {
+                    opts.pp_record = true;
+                    opts.pp_record_scope = h.pp_record_scope;
+                } else if h.pp_record_scope.is_full() {
+                    opts.pp_record_scope = kiln_pp::PpRecordScope::Full;
+                }
+            }
+            if h.pp_record_resolve_skipped {
                 opts.pp_record = true;
-                opts.pp_record_scope = h.pp_record_scope;
-            } else if h.pp_record_scope.is_full() {
-                opts.pp_record_scope = kiln_pp::PpRecordScope::Full;
+                opts.pp_record_resolve_skipped = true;
             }
         }
         if !staged {

@@ -2941,12 +2941,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }
             Scalar::Float { kind, bits, .. } => self.float_literal(ty, kind.bits(), bits),
             Scalar::Null { .. } => self.null_literal(ty),
-            Scalar::Pointer { base, offset, designated, unions, .. } => {
+            Scalar::Pointer { base, offset, designated, past, unions, .. } => {
                 let sel = self.ast.consts.union_path(unions);
-                self.pointer_value(ty, base, offset, designated, sel, top);
+                self.pointer_value(ty, base, (offset, past), designated, sel, top);
             }
-            Scalar::MemberPtr { member, path, .. } => {
-                // `[X] [mc <type>] adL <member> E [E] [E]`.
+            Scalar::MemberPtr { member, path, derived, .. } => {
+                // `[X] [mc <type>] adL <member> E [<offset>] [E] [E]`.
                 if top {
                     self.out.push('X');
                 }
@@ -2958,8 +2958,17 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.entity(member);
                 self.out.push('E');
                 if !path.is_empty() {
-                    // The path adjustment (nonzero only for a non-primary
-                    // base) is not computed.
+                    // The `this` adjustment of the conversions, nonzero
+                    // for a non-primary base (WP-3869).
+                    match self.member_ptr_adjustment(member, path, derived) {
+                        Some(0) | None => {}
+                        Some(n) => {
+                            if n < 0 {
+                                self.out.push('n');
+                            }
+                            self.out.push_str(&n.unsigned_abs().to_string());
+                        }
+                    }
                     self.out.push('E');
                 }
                 if top {
@@ -2969,6 +2978,25 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // `L <info-type> <reflection> E` (spec/reflection.md §8.3).
             Scalar::Reflection { id, .. } => self.reflection_literal(ty, Some(id)),
         }
+    }
+
+    /// clang's `ASTContext::getMemberPointerPathAdjustment`: the byte
+    /// offset the base/derived conversions of a member pointer's `path`
+    /// (outermost first) add to `this`, negated for a pointer to a
+    /// derived class's member. `None` when a layout is not known.
+    fn member_ptr_adjustment(&self, member: DeclId, path: &[DeclId], derived: bool) -> Option<i64> {
+        let mut rd = self.ast.first(self.ast.semantic_parent(member)?);
+        let mut adj = 0u64;
+        for &step in path {
+            let step = self.ast.first(step);
+            let (base, der) = if derived { (step, rd) } else { (rd, step) };
+            let l = self.ast.layouts.get(self.ast.first(self.ast.definition(der)?))?;
+            let &(_, off) = l.bases.iter().find(|&&(b, _)| self.ast.first(b) == base)?;
+            adj += off;
+            rd = step;
+        }
+        let adj = i64::try_from(adj).ok()?;
+        Some(if derived { -adj } else { adj })
     }
 
     /// `L <type> <number> E` (`n` for negative; `0`/`1` for `bool`).
@@ -3041,7 +3069,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         &mut self,
         ty: QualType,
         base: PtrBase,
-        offset: u64,
+        (offset, past): (u64, bool),
         designated: Option<QualType>,
         sel: &[DeclId],
         top: bool,
@@ -3081,7 +3109,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         };
         let path = match base {
             PtrBase::Decl(_) | PtrBase::Temporary(_) => {
-                self.lvalue_path(obj_ty, offset, pointee, sel)
+                self.lvalue_path(obj_ty, (offset, past), pointee, sel)
             }
             _ => LvaluePath::default(),
         };
@@ -3134,93 +3162,32 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
     }
 
-    /// The lvalue path from an object of type `obj` to the subobject at
-    /// byte `offset` of type `pointee` (kiln pointers are `(base,
-    /// offset)`; clang keeps the path). A union is entered by the member
-    /// union path `sel` names, else by its default member
-    /// ([`kiln_ast::consts::union_path_member`], WP-2200).
+    /// The lvalue path from an object of type `obj` to the subobject a
+    /// pointer at byte `offset` of type `pointee` designates (`past`: its
+    /// past-the-end bit): the designator of [`kiln_ast::consts::designate`]
+    /// (spec/ast.md §9.1 "Designators", WP-3869), whose union steps are
+    /// the `<union-selector>`s and whose past-the-end flag is `p`.
     fn lvalue_path(
         &self,
         obj: Option<QualType>,
-        offset: u64,
+        (offset, past): (u64, bool),
         pointee: Option<QualType>,
         sel: &[DeclId],
     ) -> LvaluePath {
-        let ast = self.ast;
-        // Compare similar types ([conv.qual]/2; WP-3914) so an array/pointer
-        // reference or pointer NTTP with a qualification or bound-dropping
-        // conversion designates the whole object (`cv <type> ...`) rather than
-        // descending into element 0 as a `so` subobject.
-        let same = |a: QualType, b: QualType| ast.types.similar(a, b);
         let mut r = LvaluePath::default();
-        let Some(mut cur) = obj else {
+        let Some(obj) = obj else {
             r.past_end = offset != 0;
             return r;
         };
-        let mut off = offset;
-        // Bounded by the nesting depth of the type.
-        for _ in 0..4096 {
-            if off == 0 && pointee.is_none_or(|p| same(p, cur)) {
-                break;
-            }
-            match ast.shape(cur) {
-                Shape::Array { elem, stride, len } if stride != 0 => {
-                    let i = off / stride;
-                    r.nonempty = true;
-                    if i >= len {
-                        r.past_end = true;
-                        break;
-                    }
-                    off -= i * stride;
-                    cur = elem;
-                }
-                Shape::Record { members, union } => {
-                    let inside = |m: &&Member| {
-                        let at = m.offset_bits / 8;
-                        m.bit_width.is_none()
-                            && m.offset_bits.is_multiple_of(8)
-                            && at <= off
-                            && (off < at + m.size || (off == at && m.size == 0))
-                    };
-                    let hit = if union {
-                        kiln_ast::consts::union_path_member(ast, &members, off, pointee, sel)
-                    } else {
-                        members
-                            .iter()
-                            .filter(inside)
-                            .find(|m| {
-                                off == m.offset_bits / 8 && pointee.is_some_and(|p| same(p, m.ty))
-                            })
-                            .or_else(|| members.iter().find(inside))
-                    };
-                    let Some(m) = hit else {
-                        // No member holds the byte: one past the end of the
-                        // last member or of a member array (`s.a + 2`),
-                        // which clang mangles as the past-the-end form
-                        // (`soiL_Z1sE8pE`).
-                        r.past_end = off != 0;
-                        break;
-                    };
-                    r.nonempty = true;
-                    if union {
-                        // <union-selector> ::= _ [<number>]
-                        let idx = members
-                            .iter()
-                            .filter(|x| x.field.is_some())
-                            .position(|x| x.field == m.field)
-                            .unwrap_or(0);
-                        r.selectors.push('_');
-                        if idx > 0 {
-                            r.selectors.push_str(&(idx - 1).to_string());
-                        }
-                    }
-                    off -= m.offset_bits / 8;
-                    cur = m.ty;
-                }
-                _ => {
-                    // Past the end of a complete scalar object.
-                    r.past_end = !r.nonempty && offset != 0;
-                    break;
+        let w = kiln_ast::consts::designate(self.ast, obj, offset, pointee, past, sel, false);
+        r.nonempty = !w.steps.is_empty();
+        r.past_end = w.past;
+        for s in &w.steps {
+            // <union-selector> ::= _ [<number>]
+            if let kiln_ast::consts::Step::Field { union_index: Some(i), .. } = *s {
+                r.selectors.push('_');
+                if i > 0 {
+                    r.selectors.push_str(&(i - 1).to_string());
                 }
             }
         }
@@ -3296,7 +3263,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     fields.pop();
                 }
                 let mut bases: Vec<&Member> =
-                    members.iter().filter(|m| m.field.is_none()).collect();
+                    members.iter().filter(|m| m.field.is_none() && !m.is_virtual).collect();
                 if fields.is_empty() {
                     while bases.last().is_some_and(|m| self.member_zero(img, m, at)) {
                         bases.pop();
@@ -3446,7 +3413,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }),
             Shape::Record { members, union: false } => members
                 .iter()
-                .filter(|m| !(m.bit_width.is_some() && m.name.is_empty()))
+                .filter(|m| !(m.is_virtual || (m.bit_width.is_some() && m.name.is_empty())))
                 .all(|m| self.member_zero(img, m, at)),
             Shape::Record { members, union: true } => self.union_zero(img, &members, at),
         }

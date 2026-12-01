@@ -1124,8 +1124,8 @@ unadjusted alignment, as the classification does (WP-583).
   WP-3896, WP-3913, `tests/codegen/nttp_vector.cpp`,
   `tests/mangle/nttp_vector_long_double.cpp`), `cv <type>` for whole-object
   array/pointer NTTPs with qualification or bound-dropping conversions
-  (`lvalue_path` compares `TypeContext::similar`, WP-3914,
-  `tests/mangle/nttp_array_qual.cpp`), `so` subobject paths for pointers or
+  (`lvalue_path` compares via `consts::designate` → `AstNames::same_unqualified`
+  (`TypeContext::similar`), WP-3914, `tests/mangle/nttp_array_qual.cpp`), `so` subobject paths for pointers or
   references at an offset or subobject, `di` designators for unions, and
   `_ZTA` template parameter objects. `tests/mangle/class_nttp.cpp`.
 - **`<template-param-decl>`** (clang 18+, cxx-abi #47): `Tn <type>` /
