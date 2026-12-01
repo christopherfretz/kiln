@@ -8,6 +8,38 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3888, WP-3889, WP-3892, WP-3896)
+
+- **WP-3888:** Implicit `co_await __promise.initial_suspend()` and
+  `co_await __promise.final_suspend()` in coroutine templates now use
+  the template definition's ordinary lookup set for `operator co_await`
+  (recorded on the body statement in `OperLookups::by_stmt`, carried
+  through PCH snapshots and module images without format changes) plus
+  ADL at instantiation, rejecting late non-ADL `operator co_await`
+  declarations declared after the template (matching clang 19/22).
+- **WP-3889:** When a class befriends only a specific specialization of
+  a function template (`friend int g<>(int);`), `is_friend` now marks
+  the pattern-time grant speculative so non-dependent member accesses in
+  the template body (`B::k`, `B{}.s`, private type aliases, private
+  static functions, and lambdas) are recorded in `dependent_access` and
+  re-checked in non-friend instantiations (`g<double>`).
+- **WP-3892:** Explicit specializations of static data member templates
+  without an initializer (`template<> int S::m<int>;`) are now treated
+  as non-defining declarations ([temp.expl.spec]/14) whether they appear
+  before or after the defining specialization, merging `inline`,
+  `constexpr`, `constinit`, and `init_style` onto the specialization
+  when defined later and avoiding bogus redefinition errors or repeated
+  default-initialization.
+- **WP-3896:** Vector-typed non-type template parameter values
+  (`vector_size` and `ext_vector_type`, including bit-packed `bool` ext
+  vectors) now work end-to-end without internal errors: substituted via
+  `ConstantExpr` in Sema (`nttp_value_expr`), thawed in constant
+  evaluation (`valued_leaf`/`init_inner`), printed losslessly in
+  clang's format (`{1, 2, 3, 4}`, `{true, false, true, false}` via
+  `Shape::Vector`), mangled per the Itanium ABI (`XtlDv...EE`, verified
+  against clang on AArch64 and x86-64), and round-tripped through PCH
+  and BMI.
+
 ### Added (WP-3849)
 
 - The written-reference table records the operator name searches of

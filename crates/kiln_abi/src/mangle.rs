@@ -3237,7 +3237,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
     fn image_value(&mut self, img: &ByteImage<'_>, ty: QualType, at: u64, top: bool) {
         let ty = self.value_type(ty);
         let shape = self.ast.shape(ty);
-        let scalar = !matches!(shape, Shape::Array { .. } | Shape::Record { .. });
+        let scalar =
+            !matches!(shape, Shape::Array { .. } | Shape::Vector { .. } | Shape::Record { .. });
         if scalar && let Some(v) = Self::reloc_at(img, at) {
             if let ConstValue::Scalar(s) = self.ast.consts.get(v) {
                 self.scalar_value(ty, &s, top);
@@ -3269,7 +3270,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.ty(ty);
                 self.out.push('E');
             }
-            Shape::Array { elem, stride, len } => {
+            Shape::Array { elem, stride, len }
+            | Shape::Vector { elem, stride, len, bit_packed: false } => {
                 self.out.push_str(if top { "Xtl" } else { "tl" });
                 self.ty(ty);
                 let mut n = len;
@@ -3280,6 +3282,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     self.image_value(img, elem, at + i * stride, false);
                 }
                 self.out.push_str(if top { "EE" } else { "E" });
+            }
+            Shape::Vector { len, bit_packed: true, .. } => {
+                self.bool_vector_value(img, ty, at, len, top);
             }
             Shape::Record { members, union: false } => {
                 let unnamed_bf = |m: &Member| m.bit_width.is_some() && m.name.is_empty();
@@ -3327,6 +3332,32 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.out.push_str(if top { "EE" } else { "E" });
             }
         }
+    }
+
+    /// Mangled bit-packed `bool` ext-vector constant: `[X]tl <vec-type>
+    /// (Lb0E|Lb1E)* E[E]`, trailing `false` lanes omitted (WP-3896).
+    fn bool_vector_value(
+        &mut self,
+        img: &ByteImage<'_>,
+        ty: QualType,
+        at: u64,
+        len: u64,
+        top: bool,
+    ) {
+        self.out.push_str(if top { "Xtl" } else { "tl" });
+        self.ty(ty);
+        let bit_at = |i: u64| -> bool {
+            let b = at * 8 + i;
+            img.bytes.get((b / 8) as usize).is_some_and(|&x| (x >> (b % 8)) & 1 != 0)
+        };
+        let mut n = len;
+        while n > 0 && !bit_at(n - 1) {
+            n -= 1;
+        }
+        for i in 0..n {
+            self.out.push_str(if bit_at(i) { "Lb1E" } else { "Lb0E" });
+        }
+        self.out.push_str(if top { "EE" } else { "E" });
     }
 
     /// Member `m` of the record at byte `at` of `img`.
@@ -3390,7 +3421,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// clang `isZeroInitialized` for the object of type `ty` at byte `at`.
     fn image_zero(&self, img: &ByteImage<'_>, ty: QualType, at: u64) -> bool {
         let shape = self.ast.shape(ty);
-        let scalar = !matches!(shape, Shape::Array { .. } | Shape::Record { .. });
+        let scalar =
+            !matches!(shape, Shape::Array { .. } | Shape::Vector { .. } | Shape::Record { .. });
         if scalar && let Some(v) = Self::reloc_at(img, at) {
             return matches!(self.ast.consts.get(v), ConstValue::Scalar(Scalar::Null { .. }));
         }
@@ -3402,9 +3434,14 @@ impl<'a, 'b> Mangler<'a, 'b> {
             Shape::Float(kind) => read_le(img.bytes, at, kind.value_bytes()) == 0,
             Shape::NullPtr | Shape::Pointer { .. } | Shape::MemberPointer => true,
             Shape::Unknown | Shape::Reflection => false,
-            Shape::Array { elem, stride, len } => {
+            Shape::Array { elem, stride, len }
+            | Shape::Vector { elem, stride, len, bit_packed: false } => {
                 (0..len).all(|i| self.image_zero(img, elem, at + i * stride))
             }
+            Shape::Vector { len, bit_packed: true, .. } => (0..len).all(|i| {
+                let b = at * 8 + i;
+                img.bytes.get((b / 8) as usize).is_none_or(|&x| (x >> (b % 8)) & 1 == 0)
+            }),
             Shape::Record { members, union: false } => members
                 .iter()
                 .filter(|m| !(m.bit_width.is_some() && m.name.is_empty()))

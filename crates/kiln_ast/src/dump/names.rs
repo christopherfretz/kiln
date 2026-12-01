@@ -1190,6 +1190,23 @@ impl<'a> AstNames<'a> {
                 Some(stride) => Shape::Array { elem: e, stride, len: 2 },
                 None => Shape::Unknown,
             },
+            // Fixed-length GNU/clang vectors: `bool` ext vectors pack one bit
+            // per lane; other vectors store `count` contiguous lanes (WP-3896).
+            TypeView::Vector { elem, count, .. } => {
+                if matches!(
+                    types.canonical_view(elem),
+                    TypeView::Builtin(crate::types::BuiltinType::Bool)
+                ) {
+                    Shape::Vector { elem, stride: 0, len: u64::from(count), bit_packed: true }
+                } else {
+                    match self.size_of(elem) {
+                        Some(stride) => {
+                            Shape::Vector { elem, stride, len: u64::from(count), bit_packed: false }
+                        }
+                        None => Shape::Unknown,
+                    }
+                }
+            }
             TypeView::Record(d) => self.record_shape(d),
             TypeView::Enum(d) => {
                 let Some(int) = self.ast.decls.enumeration(d).and_then(|e| e.int_type) else {

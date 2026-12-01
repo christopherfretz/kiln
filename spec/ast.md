@@ -2065,7 +2065,11 @@ unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
 
 - `templates.oper_lookups: kiln_ast::oper_lookup::OperLookups`, insert-
   only: per expression (`ColdMap<ExprId, OperSetId>`, map name
-  `oper_lookup`) an interned set of `OperCandidate { decl, found }`
+  `oper_lookup`) and per statement (`ColdMap<StmtId, OperSetId>`, map
+  name `oper_lookup_stmt`, for dependent `CXXForRangeStmt` and coroutine
+  template body statements carrying the `operator co_await` set for
+  implicit `initial_suspend`/`final_suspend`, WP-3888) an interned set
+  of `OperCandidate { decl, found }`
   (`found` is the `UsingShadow` through which lookup found `decl`, else
   `decl`), in lookup order. Sets are interned by content (one `Vec` of
   spans into one `Vec` of candidates, and a content-hash index), so the
@@ -2600,6 +2604,10 @@ context-free defaults (`NoEnv`):
   - `Pointer { pointee, reference }`, `MemberPointer`, `Reflection`,
     `NullPtr`;
   - `Array { elem, stride, len }`;
+  - `Vector { elem, stride, len, bit_packed }` (fixed-length GNU/clang
+    vectors, WP-3896; `bit_packed` is true for 1-bit-per-lane `bool` ext
+    vectors; integer lanes print in plain decimal without casts or char
+    quotes, matching clang's `APValue::printPretty`);
   - `Record { members, union }`, with each `Member` carrying name, type,
     bit offset, size, bit-field width and `FieldDecl`, bases first;
   - `Unknown`.

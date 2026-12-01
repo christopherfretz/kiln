@@ -55,6 +55,9 @@ const LDOUBLE: u32 = 58; // x87 long double, 16 bytes
 const LD_HOLDER: u32 = 59; // struct { long double v; }
 const BI_ARR: u32 = 60; // _BitInt(200)[1]
 const UU: u32 = 61; // union { int a; int b; P s; } (size 16)
+const VEC4I: u32 = 62; // int __attribute__((vector_size(16)))
+const VEC4C: u32 = 63; // char __attribute__((vector_size(4)))
+const VEC4B: u32 = 64; // bool __attribute__((ext_vector_type(4)))
 
 fn int(v: i128) -> Scalar<'static> {
     Scalar::Int { ty: ty(INT), signed: true, bits: IntBits::from_i128(32, v) }
@@ -102,6 +105,9 @@ impl PrintEnv for Env {
             INFO => Shape::Reflection,
             BI_ARR => Shape::Array { elem: ty(BITINT200), stride: 32, len: 1 },
             ARR3 => Shape::Array { elem: ty(INT), stride: 4, len: 3 },
+            VEC4I => Shape::Vector { elem: ty(INT), stride: 4, len: 4, bit_packed: false },
+            VEC4C => Shape::Vector { elem: ty(CHAR), stride: 1, len: 4, bit_packed: false },
+            VEC4B => Shape::Vector { elem: ty(BOOL), stride: 0, len: 4, bit_packed: true },
             ARR2 => Shape::Array { elem: ty(INT), stride: 4, len: 2 },
             ARR1 => Shape::Array { elem: ty(INT), stride: 4, len: 1 },
             ARR11 => Shape::Array { elem: ty(ARR1), stride: 4, len: 1 },
@@ -1308,6 +1314,25 @@ fn print_aggregates() {
     assert_eq!(show(&st, &strings, biv), "{-3}");
     // Unknown types print opaquely.
     let unk = st.push_aggregate(agg(901, &[1, 2])).unwrap();
+    // Vector shapes (WP-3896): non-bool lanes print in plain decimal without
+    // char quotes or casts, and bit-packed bool ext vectors print true/false.
+    let vi = st.push_aggregate(agg(VEC4I, &le(&[1, 2, 3, 4]))).unwrap();
+    assert_eq!(show(&st, &strings, vi), "{1, 2, 3, 4}");
+    assert_eq!(show_targ(&st, &strings, vi), "{1, 2, 3, 4}");
+    let vc = st.push_aggregate(agg(VEC4C, &[65, 66, 0, 0xff])).unwrap();
+    assert_eq!(show_targ(&st, &strings, vc), "{65, 66, 0, -1}");
+    let vb = st.push_aggregate(agg(VEC4B, &[0b0101])).unwrap();
+    assert_eq!(show(&st, &strings, vb), "{true, false, true, false}");
+    assert_eq!(show_targ(&st, &strings, vb), "{true, false, true, false}");
+    let mut exact = String::new();
+    assert!(st.print_exact(
+        vi,
+        &strings,
+        &Env,
+        &PrintOptions::with_style(PrintStyle::TemplateArg),
+        &mut exact
+    ));
+    assert_eq!(exact, "{1, 2, 3, 4}");
     assert_eq!(show(&st, &strings, unk), "{...}");
     assert_eq!(st.display(a3, &strings, &NoEnv, &PrintOptions::DEFAULT), "{...}");
 }

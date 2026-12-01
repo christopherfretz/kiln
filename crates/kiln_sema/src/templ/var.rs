@@ -745,16 +745,53 @@ impl Sema<'_, '_> {
                 return Err(());
             }
             SpecKind::ExplicitSpecialization => {
-                if Self::declares_definition(d, vspec)
+                // [temp.expl.spec]/14: an explicit specialization of a static
+                // data member template without an initializer is a declaration,
+                // not a definition (WP-3892).
+                let defines = Self::declares_definition(d, vspec)
+                    && !(d.init_style.is_none() && self.is_in_record_ctx(spec));
+                if defines
                     && self.ast.is_var_definition(spec)
                     && !self.module_merge_hidden_definition(spec)
                 {
-                    let msg = self
+                    let prev_loc = if info.point_of_instantiation.is_valid() {
+                        info.point_of_instantiation
+                    } else {
+                        self.ast.decls.get(spec).loc()
+                    };
+                    let mut msg = self
                         .diag(DiagId::sema_redefinition, loc)
-                        .arg(self.spec_decl_name(tmpl, info.print_args));
-                    let msg = self.note_prev(msg, spec, true);
+                        .arg(self.spec_decl_name(tmpl, info.print_args))
+                        .with_note(self.diag(DiagId::note_previous_definition, prev_loc));
+                    if let Some(&at) = self.ast.decls.cold.injection_point.get(spec) {
+                        msg = msg.with_note(self.diag(DiagId::note_kiln_injected_here, at));
+                    }
                     self.emit(msg);
                     return Err(());
+                }
+                let mut late = VarSpec::new();
+                if vspec.is_inline()
+                    && !self.ast.decls.var(spec).is_some_and(|x| x.spec.is_inline())
+                {
+                    late = late.with_inline(true).with_inline_implied(vspec.is_inline_implied());
+                }
+                if vspec.is_constexpr() {
+                    late = late.with_constexpr(true);
+                }
+                if vspec.is_constinit() {
+                    late = late.with_constinit(true);
+                }
+                if let Some(style) = d.init_style {
+                    late = late.with_init_style(style);
+                }
+                if late.bits() != 0 {
+                    self.ast.decls.mark_var(spec, late);
+                }
+                if defines && !self.ast.is_var_definition(spec) {
+                    // Remember the defining redeclaration's location for
+                    // redefinition notes without moving the first declaration's
+                    // `DeclNode::loc` (`spec_written_args`, `decl_extents`).
+                    self.ast.templates.update_spec(i, |s| s.point_of_instantiation = loc);
                 }
                 return Ok(spec);
             }
