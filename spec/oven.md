@@ -557,15 +557,12 @@ pays nothing for it.
     substituted in a constant-evaluated context outside a dependent
     context a closure type that is never dependent
     (`Sema::substituted_lambda_never_dependent`), though its body still
-    names the open template parameter. (Sema makes the closure of a
-    lambda in an alias template or a default template argument
-    substituted with dependent arguments dependent, WP-3860,
-    spec/sema-lambda.md "Always-dependent closures", so GCC's
-    g++.dg/cpp2a/lambda-uneval16.C and lambda-targ10.C no longer get
-    here; the guard stays for the other never-dependent closures, such
-    as a member template's default template argument used in its class
-    template's definition.)
-    (Sema itself keeps dependent call
+    names the open template parameter (a lambda in a default template
+    argument checked for `p<T>` in an alias template, GCC's
+    g++.dg/cpp2a/lambda-uneval16.C; a lambda in an alias template
+    substituted with dependent arguments gets a dependent closure
+    instead and never gets here, WP-3860, spec/sema-lambda.md
+    "Always-dependent closures"). (Sema itself keeps dependent call
     arguments out of an `enable_if` condition's evaluation, spec/sema.md
     §4.) The compiler checks each expression where it
     compiles it (`rv`, `rv_inner`, `init_inner`, `lv`, `effect`;
@@ -578,10 +575,7 @@ pays nothing for it.
     the default template argument ("non-type template argument is not a
     constant expression", no note); GCC 16.1 accepts it.
     Corpus: `temp.dep.constexpr/value-dependent-conditions-not-folded.cpp`,
-    `temp.dep.constexpr/lambda-in-default-template-arg-dependent-args.cpp`
-    (each body form, now substituted with known arguments),
-    `temp.dep.constexpr/lambda-in-member-template-default-arg-current-instantiation.cpp`
-    (still reaches the guard: xfail, a WP-3860 follow-up).
+    `temp.dep.constexpr/never-dependent-lambda-default-arg.cpp`.
 - `Oven::try_fold(bridge, e) -> Option<ConstValueId>`: silent, not
   recorded. **Client contract (WP-3741):** `try_fold`, `fold_rvalue`, and
   `fold_manifest` never panic on any valid, non-dependent expression of a

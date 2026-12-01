@@ -254,13 +254,12 @@ pub struct TemplState {
     /// Not in a snapshot: transient, false at a snapshot point.
     #[snap(skip)]
     pub(crate) member_head_default: bool,
-    /// The instantiation-stack depth of the innermost alias template or
-    /// default template argument frame whose (innermost) arguments are
-    /// dependent: what it substitutes is still a template pattern, so a
-    /// lambda-expression substituted directly under that frame gets a
-    /// dependent closure type ([temp.dep.type]/9,
-    /// [expr.prim.lambda.closure]/2; clang's `ComputeLambdaDependency`
-    /// for an alias, GCC for both; WP-3860). Read by
+    /// The instantiation-stack depth of the innermost alias template frame
+    /// whose arguments (or template name) are dependent: the aliased type
+    /// it substitutes is still a template pattern, so a lambda-expression
+    /// substituted directly under that frame gets a dependent closure
+    /// type ([temp.dep.type]/9, [expr.prim.lambda.closure]/2; clang's
+    /// `ComputeLambdaDependency`; WP-3860). Read by
     /// [`Sema::substituted_lambda_always_dependent`]. Not in a snapshot:
     /// transient, `None` at a snapshot point.
     #[snap(skip)]

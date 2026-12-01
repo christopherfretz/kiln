@@ -404,21 +404,19 @@ impl Sema<'_, '_> {
 
     /// Whether a lambda-expression substituted here gets a dependent
     /// closure type whatever its context: directly under an alias
-    /// template or default template argument frame that substitutes
-    /// dependent arguments (`TemplState::dependent_subst_frame`; clang
-    /// `TemplateInstantiator::ComputeLambdaDependency`'s
-    /// `LDK_AlwaysDependent` for an alias, GCC for both; WP-3860). `AT<T>`
-    /// or `p<T>`'s default in a template definition is still a pattern
-    /// ([temp.dep.type]/9, [expr.prim.lambda.closure]/2): the lambda's
-    /// call is value-dependent there ([temp.dep.constexpr]/2) and is
-    /// evaluated once the arguments are known.
+    /// template frame that substitutes dependent arguments or names its
+    /// template through a dependent name (`TemplState::dependent_subst_frame`;
+    /// clang `TemplateInstantiator::ComputeLambdaDependency`'s
+    /// `LDK_AlwaysDependent`; WP-3860). `AT<T>` in a template definition
+    /// is still a pattern ([temp.dep.type]/9, [expr.prim.lambda.closure]/2):
+    /// the lambda's call is value-dependent there ([temp.dep.constexpr]/2)
+    /// and is evaluated once the arguments are known.
     pub(crate) fn substituted_lambda_always_dependent(&self) -> bool {
         self.templ.dependent_subst_frame == Some(self.inst.stack.len())
     }
 
-    /// Marks the innermost instantiation frame (an alias template's or a
-    /// default template argument's) as substituting dependent arguments
-    /// when `dependent` ([`Sema::substituted_lambda_always_dependent`]);
+    /// Marks the innermost instantiation frame (an alias template's) as
+    /// substituting dependent arguments when `dependent` ([`Sema::substituted_lambda_always_dependent`]);
     /// returns the previous mark, which the caller restores before it
     /// pops the frame.
     pub(crate) fn enter_dependent_subst_frame(&mut self, dependent: bool) -> Option<usize> {
