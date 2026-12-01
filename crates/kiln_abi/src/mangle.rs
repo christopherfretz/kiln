@@ -1764,6 +1764,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// forever (WP-3926). It names the closure's member (`dtdefpT <name>`)
     /// instead, matching implicit-object member access.
     pub(super) fn is_own_init_capture(&self, d: DeclId) -> bool {
+        if self.active_requires.is_empty() {
+            return false;
+        }
         let ast = self.ast;
         if ast.decls.get(d).kind() != DeclKind::Var {
             return false;
