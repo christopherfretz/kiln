@@ -476,7 +476,7 @@ impl<'a> AstBuilder<'a> {
     }
 
     fn is_inline_namespace(&self, ns: DeclId) -> bool {
-        self.ast.decls.namespace(self.ast.first(ns)).is_some_and(NamespaceData::is_inline)
+        self.ast.is_inline_namespace(ns)
     }
 
     /// The redeclaration link of a new declaration: joins `prev`'s group

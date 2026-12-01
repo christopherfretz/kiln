@@ -23,7 +23,7 @@ use kiln_ast::expr::{
 };
 use kiln_ast::names::DeclName;
 use kiln_ast::stmt::{IfData, IfKind, LoopData, StmtKind};
-use kiln_ast::{Ast, DeclHead, DeclId, ExprId, StringLitId};
+use kiln_ast::{Ast, DeclHead, DeclId, ExprId, RawId, StringLitId};
 use kiln_source::Loc;
 
 const L: Loc = Loc::INVALID;
@@ -925,4 +925,183 @@ fn clone_lambda_expr_expr_prim_lambda_closure() {
     let c0 = ast.exprs.clone_with_children(e0, &mut ast.lists, &[]).expect("copied");
     assert!(ast.exprs.lambda(c0).inits.is_none());
     assert_eq!(ast.exprs.lambda(c0).closure, closure);
+}
+
+// ---------------------------------------------------------------------------
+// Inline namespace and namespace alias-chain queries (WP-3935, WP-3937)
+// ---------------------------------------------------------------------------
+
+/// [namespace.def.general]/3 (WP-3935): `Ast::is_inline_namespace` is a
+/// per-entity query reading the original definition's `INLINE` bit across
+/// reopenings, returning `false` for non-namespaces.
+#[test]
+fn is_inline_namespace_per_entity() {
+    let mut ast = new_ast();
+    let tu = ast.tu;
+
+    // 1. Inline only on the first opening: both openings are inline.
+    let a1 = {
+        let h = head(&ast, tu, "A");
+        ast.builder().namespace(h, true, None)
+    };
+    let a2 = {
+        let h = head(&ast, tu, "A");
+        ast.builder().namespace(h, false, Some(a1))
+    };
+    assert!(ast.is_inline_namespace(a1));
+    assert!(ast.is_inline_namespace(a2));
+
+    // 2. Inline only on a later opening (non-inline original): per
+    // [namespace.def.general]/3 and `AstBuilder::is_inline_namespace`,
+    // inlineness comes from the original definition, so both are false.
+    let b1 = {
+        let h = head(&ast, tu, "B");
+        ast.builder().namespace(h, false, None)
+    };
+    let b2 = {
+        let h = head(&ast, tu, "B");
+        ast.builder().namespace(h, true, Some(b1))
+    };
+    assert!(!ast.is_inline_namespace(b1));
+    assert!(!ast.is_inline_namespace(b2));
+
+    // 3. Never inline.
+    let c1 = {
+        let h = head(&ast, tu, "C");
+        ast.builder().namespace(h, false, None)
+    };
+    let c2 = {
+        let h = head(&ast, tu, "C");
+        ast.builder().namespace(h, false, Some(c1))
+    };
+    assert!(!ast.is_inline_namespace(c1));
+    assert!(!ast.is_inline_namespace(c2));
+
+    // 4. Nested combinations: non-inline/inline, inline/non-inline, inline/inline.
+    let outer = {
+        let h = head(&ast, tu, "Outer");
+        ast.builder().namespace(h, false, None)
+    };
+    let inner = {
+        let h = head(&ast, outer, "Inner");
+        ast.builder().namespace(h, true, None)
+    };
+    assert!(!ast.is_inline_namespace(outer));
+    assert!(ast.is_inline_namespace(inner));
+
+    let outer2 = {
+        let h = head(&ast, tu, "Outer2");
+        ast.builder().namespace(h, true, None)
+    };
+    let inner2 = {
+        let h = head(&ast, outer2, "Inner2");
+        ast.builder().namespace(h, false, None)
+    };
+    assert!(ast.is_inline_namespace(outer2));
+    assert!(!ast.is_inline_namespace(inner2));
+
+    let outer3 = {
+        let h = head(&ast, tu, "Outer3");
+        ast.builder().namespace(h, true, None)
+    };
+    let inner3 = {
+        let h = head(&ast, outer3, "Inner3");
+        ast.builder().namespace(h, true, None)
+    };
+    assert!(ast.is_inline_namespace(outer3));
+    assert!(ast.is_inline_namespace(inner3));
+
+    // Unnamed namespaces: plain vs inline.
+    let anon = ast.builder().namespace(DeclHead::new(tu, DeclName::EMPTY, L), false, None);
+    let inl_anon = ast.builder().namespace(DeclHead::new(outer, DeclName::EMPTY, L), true, None);
+    assert!(!ast.is_inline_namespace(anon));
+    assert!(ast.is_inline_namespace(inl_anon));
+
+    // 5. Non-namespace declarations always return false.
+    let rec = {
+        let h = head(&ast, tu, "S");
+        ast.builder().record(h, TagKind::Struct, None)
+    };
+    let func = {
+        let h = head(&ast, tu, "f");
+        ast.builder().function(h, DeclKind::Function, builtin(INT), FnSpec::new(), None)
+    };
+    let alias = {
+        let h = head(&ast, tu, "AliasA");
+        ast.builder().namespace_alias(h, a1, None)
+    };
+    let var = int_var(&mut ast, tu, "x");
+    for d in [tu, rec, func, alias, var] {
+        assert!(!ast.is_inline_namespace(d), "non-namespace {d:?}");
+    }
+}
+
+/// [namespace.alias] (WP-3937): `Ast::alias_chain` yields each intermediate
+/// alias followed by the final namespace (as its first declaration), is
+/// empty for non-aliases, and terminates on malformed cyclic chains.
+#[test]
+fn alias_chain_hops_and_cycle_bound() {
+    let mut ast = new_ast();
+    let tu = ast.tu;
+
+    // 3-hop chain over a reopened namespace.
+    let a1 = {
+        let h = head(&ast, tu, "A");
+        ast.builder().namespace(h, false, None)
+    };
+    let a2 = {
+        let h = head(&ast, tu, "A");
+        ast.builder().namespace(h, false, Some(a1))
+    };
+    let b = {
+        let h = head(&ast, tu, "B");
+        ast.builder().namespace_alias(h, a2, None)
+    };
+    let c = {
+        let h = head(&ast, tu, "C");
+        ast.builder().namespace_alias(h, b, None)
+    };
+    let d = {
+        let h = head(&ast, tu, "D");
+        ast.builder().namespace_alias(h, c, None)
+    };
+
+    assert_eq!(ast.alias_chain(b).collect::<Vec<_>>(), vec![a1]);
+    assert_eq!(ast.alias_chain(c).collect::<Vec<_>>(), vec![b, a1]);
+    assert_eq!(ast.alias_chain(d).collect::<Vec<_>>(), vec![c, b, a1]);
+    assert_eq!(ast.alias_chain(d).last(), Some(ast.resolve_alias(d)));
+    assert_eq!(ast.resolve_alias(a2), a1);
+
+    // Non-aliases yield empty.
+    let var = int_var(&mut ast, tu, "v");
+    for non_alias in [tu, a1, a2, var] {
+        assert_eq!(ast.alias_chain(non_alias).collect::<Vec<_>>(), Vec::<DeclId>::new());
+    }
+
+    // Synthetic self-cycle and 2-cycle must terminate in bounded hops.
+    let self_id = ast.decls.next_id();
+    let self_alias = {
+        let h = head(&ast, tu, "SelfCyc");
+        ast.builder().namespace_alias(h, self_id, None)
+    };
+    assert_eq!(self_alias, self_id);
+    let self_steps = ast.alias_chain(self_alias).count();
+    assert!(self_steps > 0 && self_steps <= 10_000, "unexpected count {self_steps}");
+    let _ = ast.resolve_alias(self_alias);
+
+    let cyc1_id = ast.decls.next_id();
+    let cyc2_id = DeclId::new(cyc1_id.raw() + 1);
+    let cyc1 = {
+        let h = head(&ast, tu, "Cyc1");
+        ast.builder().namespace_alias(h, cyc2_id, None)
+    };
+    let cyc2 = {
+        let h = head(&ast, tu, "Cyc2");
+        ast.builder().namespace_alias(h, cyc1, None)
+    };
+    assert_eq!(cyc1, cyc1_id);
+    assert_eq!(cyc2, cyc2_id);
+    let cyc_steps = ast.alias_chain(cyc1).count();
+    assert!(cyc_steps > 0 && cyc_steps <= 10_000, "unexpected count {cyc_steps}");
+    let _ = ast.resolve_alias(cyc1);
 }

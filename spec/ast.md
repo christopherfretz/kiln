@@ -389,6 +389,16 @@ read with `Ast::using_target`/`Ast::using_qualifier`):
 - `Ast::strip_shadow(d)` looks through a `UsingShadow`;
   `Ast::resolve_alias(d)` follows alias chains to the namespace's first
   declaration.
+- `Ast::alias_chain(d)` (WP-3937) iterates the targets of a
+  `NamespaceAlias` in hop order — each intermediate `NamespaceAlias`
+  followed by the final `Namespace` as its first declaration (matching
+  `Ast::resolve_alias(d)`). For
+  `namespace A {} namespace B = A; namespace C = B; namespace D = C;`,
+  `alias_chain(D)` yields `[C, B, A]`. Empty when `d` is not a
+  `NamespaceAlias`; bounded to `10_000` hops (`Ast::MAX_ALIAS_HOPS`) so
+  malformed cyclic chains terminate. Reuses `Ast::using_target` with no
+  extra AST storage. `Ast::resolve_alias(d)` builds on it. Tests:
+  `crates/kiln_ast/tests/builder.rs`, `crates/kiln_parse/tests/using_linkage.rs`.
 - `prev` replaces an earlier shadow of the same target (or an earlier
   alias to the same namespace) in the lookup table; it is not yet a
   redeclaration-chain link (no `Redecl` payload for these kinds), so
@@ -936,6 +946,18 @@ translation unit, when sema is gone) ask one computation:
   `extern "C"` context keeps it, as in clang (above), a block-scope
   `extern` one in an `extern "C"` function included. In C every function and
   variable with linkage has it.
+- `Ast::is_anonymous_namespace(ns) -> bool` and
+  `Ast::is_inline_namespace(ns) -> bool` (WP-3935; `crates/kiln_ast/src/linkage.rs`):
+  per-entity namespace predicates for tooling clients.
+  `is_anonymous_namespace(ns)` is true when `ns` is an unnamed namespace
+  (`NamespaceData::ANONYMOUS`). `is_inline_namespace(ns)` is true when
+  `ns` is a `Namespace` whose original definition (`Ast::first(ns)`)
+  carries `NamespaceData::INLINE` ([namespace.def.general]/3: every
+  reopening inherits the original definition's inlineness; distinct from
+  `Ast::written_inline(ns)` in §19.4, which reports whether the `inline`
+  keyword was written on that specific opening), and `false` for
+  non-namespaces (including `TranslationUnit` and `NamespaceAlias`).
+  `AstBuilder::is_inline_namespace` delegates to it.
 - `Ast::language_linkage(d) -> LanguageLinkage { Cxx, C, None }` is
   [dcl.link] for tooling clients: `C` when `is_extern_c(d)` (and `d`
   has linkage), `Cxx` for any other function or variable whose name has

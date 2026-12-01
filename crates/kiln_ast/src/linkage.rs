@@ -335,6 +335,15 @@ impl Ast {
         self.decls.namespace(ns).is_some_and(|n| n.flags & NamespaceData::ANONYMOUS != 0)
     }
 
+    /// True if `ns` is an inline namespace ([namespace.def.general]/3:
+    /// whether the namespace's original definition carries
+    /// [`NamespaceData::INLINE`], which every reopening inherits).
+    /// Returns `false` for non-namespaces (including `TranslationUnit`
+    /// and `NamespaceAlias`).
+    pub fn is_inline_namespace(&self, ns: DeclId) -> bool {
+        self.decls.namespace(self.first(ns)).is_some_and(NamespaceData::is_inline)
+    }
+
     /// The linkage of the name of declaration `d` by the language rule
     /// ([basic.link]/3-4), not the symbol's: a variable, function, named
     /// class or enumeration (or one with a typedef name for linkage

@@ -1385,19 +1385,55 @@ impl Ast {
         out
     }
 
+    /// Maximum alias hops followed by [`Ast::alias_chain`] and
+    /// [`Ast::resolve_alias`].
+    const MAX_ALIAS_HOPS: usize = 10_000;
+
+    /// The targets a `NamespaceAlias` denotes, in hop order: each
+    /// intermediate `NamespaceAlias` followed by the final `Namespace`
+    /// as its first declaration (matching [`Ast::resolve_alias`]).
+    ///
+    /// For `namespace A {} namespace B = A; namespace C = B; namespace D = C;`,
+    /// `alias_chain(D)` yields `[C, B, A]`. Empty when `d` is not a
+    /// `NamespaceAlias` (or has no target). Bounded to at most
+    /// [`Self::MAX_ALIAS_HOPS`] hops so a malformed cyclic chain always
+    /// terminates.
+    pub fn alias_chain(&self, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
+        let mut cur = (self.decls.get(d).kind() == DeclKind::NamespaceAlias).then_some(d);
+        let mut remaining = Self::MAX_ALIAS_HOPS;
+        std::iter::from_fn(move || {
+            if remaining == 0 {
+                cur = None;
+                return None;
+            }
+            let c = cur?;
+            remaining -= 1;
+            let Some(t) = self.using_target(c) else {
+                cur = None;
+                return None;
+            };
+            match self.decls.get(t).kind() {
+                DeclKind::NamespaceAlias => {
+                    cur = Some(t);
+                    Some(t)
+                }
+                DeclKind::Namespace => {
+                    cur = None;
+                    Some(self.first(t))
+                }
+                _ => {
+                    cur = None;
+                    Some(t)
+                }
+            }
+        })
+    }
+
     /// The namespace a `NamespaceAlias` denotes (aliases of aliases
-    /// followed), as its first declaration; `d` itself otherwise.
+    /// followed), as its first declaration; `d` itself (or its first
+    /// declaration when `d` is a `Namespace`) otherwise.
     pub fn resolve_alias(&self, d: DeclId) -> DeclId {
-        let mut cur = d;
-        for _ in 0..10_000 {
-            if self.decls.get(cur).kind() != DeclKind::NamespaceAlias {
-                break;
-            }
-            match self.using_target(cur) {
-                Some(t) => cur = t,
-                None => return d,
-            }
-        }
+        let cur = self.alias_chain(d).last().unwrap_or(d);
         if self.decls.get(cur).kind() == DeclKind::Namespace { self.first(cur) } else { cur }
     }
 
