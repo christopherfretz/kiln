@@ -28,6 +28,10 @@ use crate::keywords::Kw;
 use crate::parser::{ParamTypename, Parser};
 use crate::templ::TemplateDeclKind;
 
+/// A name of a namespace definition: the name, its location, and whether
+/// it is inline (`A::inline B`).
+type NamespaceName = (Symbol, Loc, bool);
+
 /// True for a keyword that can begin a type-specifier-seq ([dcl.type]).
 pub(crate) fn is_type_specifier_kw(k: Kw) -> bool {
     matches!(
@@ -445,26 +449,9 @@ impl Parser<'_, '_> {
             self.ext_finish_one(d, begin);
             return;
         }
-        let mut names = Vec::new();
-        // Each name's span (spec/ast.md §19.4).
-        let mut name_spans = Vec::new();
-        if let Some(n) = self.ident() {
-            let l = self.bump().span.lo;
-            names.push((n, l, inline));
-            name_spans.push(Span::new(l, self.prev_end()));
-            while self.at(Punct::ColonColon) {
-                self.bump();
-                let inl = self.eat_kw(Kw::Inline).is_some();
-                let Some(n) = self.ident() else {
-                    self.error_here(DiagId::parse_expected_namespace_name);
-                    self.skip_unsupported_declaration();
-                    return;
-                };
-                let l = self.bump().span.lo;
-                names.push((n, l, inl));
-                name_spans.push(Span::new(l, self.prev_end()));
-            }
-        }
+        let Some((names, name_spans)) = self.parse_namespace_names(inline) else {
+            return;
+        };
         if self.s.clang_compat >= 22 && !names.is_empty() {
             // clang 22: only GNU attributes may follow the name; a C++11
             // specifier-seq there is reported and dropped ([namespace.def]
@@ -481,23 +468,8 @@ impl Parser<'_, '_> {
         } else {
             post_attrs_start
         };
-        // [namespace.def.general]/1: a nested-namespace-definition has no
-        // attribute-specifier-seq and no leading `inline` (`namespace
-        // a::inline b` is the form); clang's
-        // `err_unexpected_nested_namespace_attribute` and
-        // `err_inline_nested_namespace_definition`, before the namespaces
-        // are opened. The outermost namespace stays inline.
         let nested_attrs = names.len() > 1
-            && (had_spec && attrs.is_empty()
-                || attrs.iter().any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION));
-        if nested_attrs {
-            self.s.error(DiagId::parse_nested_namespaces_with_attributes, first_attr_loc);
-        }
-        if names.len() > 1
-            && let Some(il) = inline_loc
-        {
-            self.s.error(DiagId::parse_nested_namespace_inline, il);
-        }
+            && self.diagnose_nested_namespace_head(&attrs, had_spec, first_attr_loc, inline_loc);
         if !self.at(Punct::LBrace) {
             let _ = self.expect(Punct::LBrace);
             self.skip_unsupported_declaration();
@@ -550,6 +522,59 @@ impl Parser<'_, '_> {
         for ns in opened.into_iter().rev() {
             self.s.act_on_finish_namespace(ns);
         }
+    }
+
+    /// The names of a namespace definition after `namespace` and its
+    /// attributes: `N`, `A::B::N` or `A::inline B` (each with its location,
+    /// whether it is inline, and its span, spec/ast.md §19.4); empty for an
+    /// unnamed namespace. `None` after reporting a missing name.
+    fn parse_namespace_names(&mut self, inline: bool) -> Option<(Vec<NamespaceName>, Vec<Span>)> {
+        let mut names = Vec::new();
+        let mut name_spans = Vec::new();
+        if let Some(n) = self.ident() {
+            let l = self.bump().span.lo;
+            names.push((n, l, inline));
+            name_spans.push(Span::new(l, self.prev_end()));
+            while self.at(Punct::ColonColon) {
+                self.bump();
+                let inl = self.eat_kw(Kw::Inline).is_some();
+                let Some(n) = self.ident() else {
+                    self.error_here(DiagId::parse_expected_namespace_name);
+                    self.skip_unsupported_declaration();
+                    return None;
+                };
+                let l = self.bump().span.lo;
+                names.push((n, l, inl));
+                name_spans.push(Span::new(l, self.prev_end()));
+            }
+        }
+        Some((names, name_spans))
+    }
+
+    /// [namespace.def.general]/1: a nested-namespace-definition has no
+    /// attribute-specifier-seq (an empty `[[]]` or one whose attributes
+    /// were all dropped included; annotations alone are kept) and no
+    /// leading `inline` (`namespace a::inline b` is the form): clang's
+    /// `err_unexpected_nested_namespace_attribute` and
+    /// `err_inline_nested_namespace_definition`, in that order, before the
+    /// namespaces are opened; the outermost namespace stays inline
+    /// (WP-3856). Returns whether the attributes were rejected.
+    fn diagnose_nested_namespace_head(
+        &mut self,
+        attrs: &[AttrId],
+        had_spec: bool,
+        first_attr_loc: Loc,
+        inline_loc: Option<Loc>,
+    ) -> bool {
+        let rejected = had_spec && attrs.is_empty()
+            || attrs.iter().any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION);
+        if rejected {
+            self.s.error(DiagId::parse_nested_namespaces_with_attributes, first_attr_loc);
+        }
+        if let Some(il) = inline_loc {
+            self.s.error(DiagId::parse_nested_namespace_inline, il);
+        }
+        rejected
     }
 
     fn apply_namespace_attrs(
