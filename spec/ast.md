@@ -185,7 +185,16 @@ struct DeclNode {        // 28 bytes
   removed (WP-2477).
 - The lexical context is stored in a sparse map `lexical_ctx: FxHashMap<
   DeclId, DeclId>` only when it differs from `ctx` (out-of-line member
-  definitions, friends, local externs): flag `HAS_LEXICAL_CTX`.
+  definitions, friends, local externs, redeclarations/definitions in a
+  reopened namespace or linkage specification whose semantic `ctx` is an
+  earlier opening): flag `HAS_LEXICAL_CTX`. For every written declaration
+  `d` — including a definition or redeclaration of a class template
+  explicit or partial specialization, variable template explicit or
+  partial specialization, function template explicit specialization,
+  member class specialization, or opaque enumeration that redeclares an
+  earlier declaration — `DeclArena::lexical_ctx(d)` is the opening
+  (namespace opening, linkage specification, class, or TU) that directly
+  contains `d` (WP-3874).
 - The namespace definition a namespace-scope declaration belongs to
   (clang's `getDeclContext()`, each `namespace N { }` a context of its
   own) is `ctx` unless the sparse map `written_ns` (memory row
@@ -841,7 +850,13 @@ fields used by fewer than ~5% of decls of a kind go there.
   through ids. Class scopes, namespaces and the TU are tables.
 - Lookup *rules* (hiding, using-directives, ADL, two-phase) are sema's;
   the AST answers `lookup_local(ctx, name) -> &[DeclId]` and
-  `members(ctx) -> impl Iterator<DeclId>` (lexical order).
+  `members(ctx) -> impl Iterator<DeclId>` (lexical order). For every
+  namespace opening (and linkage specification) `opening`,
+  `members(opening)` lists exactly the declarations written directly in
+  `opening`, in declaration order, each with `lexical_ctx(d) == Some(opening)`
+  — including redeclarations and definitions of explicit and partial
+  specializations and opaque enumerations declared in an earlier opening
+  (WP-3874).
 - **Using-directives** (WP-339): `using_dirs: FxHashMap<DeclId,
   Vec<DeclId>>` records, per namespace or TU (primary context), the
   namespaces its namespace-scope `using namespace` directives nominate
@@ -2081,14 +2096,19 @@ unqualified lookup (spec/sema-templates.md §3.5 "Operators"). The set is
   whose operands can instantiate to a class or enumeration type — e.g.
   `T * != T *`, `T * += int`, or a fold over `int`/`bool` — can never
   trigger `[over.match.oper]/1` and records nothing either, matching
-  §18.13.6, WP-3717; likewise every `&&` and `||` on a constraint's
+  §18.13.6, WP-3717, except for dependent `co_await`/`co_yield` (where
+  `await_transform`/`yield_value` can produce a class awaitable from any
+  operand type, WP-3805) and binary folds over `->*` (where an
+  intermediate built-in `p ->* m` on pointer and pointer-to-member
+  operands can yield a class or enumeration lvalue for a later `->*`,
+  WP-3842); likewise every `&&` and `||` on a constraint's
   normalization spine — top-level and parenthesized requires-clauses to
   any nesting depth, concept definitions, nested requirements, and
   substituted/instantiated constraints — is built via
   `act_on_constraint_binary` and records nothing, §18.12.4.1, WP-3775).
   A dependent expression that a
-  substitution rebuilds, still dependent (a generic lambda's body),
-  shares the set of its pattern.
+  substitution rebuilds, still dependent (a generic lambda's body or a
+  partially expanded fold), shares the set of its pattern.
 - Query `Ast::dependent_oper_candidates(e) -> Option<&[OperCandidate]>`;
   `OperLookups::set_of(e)` gives the interned id (equal ids are equal
   sets), `OperLookups::span(id) -> SetSpan { start, len }` where its
@@ -5340,7 +5360,7 @@ instantiated. The found set is that result.
 | `this->a(t)`, `C::a(t)`, `a(t)` (implicit `this`), `this->mt(t)`, `this->template mt<T>(t)`: members of the current instantiation (`CXXDependentScopeMemberExpr`, or an overloaded member access) | class member lookup in the current instantiation: members of the pattern class and its non-dependent bases | none when the class searched has no dependent base, or declares the name itself (its declaration set is the result, a base's member of the name is hidden, [class.member.lookup]/2; a using-declaration of a non-dependent base's member counts, one of a dependent base's member does not; WP-3450); else `DEPENDENT_BASE`: the instantiation looks the name up again, and a different result is ill-formed ([temp.dep.type]/6; not diagnosed, §18.12.6) |
 | a name a dependent using-declarator introduces (`using B<T>::bm; ... bm(t)`) | the class's lookup result, the `UnresolvedUsingValue` an element | `UNRESOLVED_USING`: what it names exists per specialization only |
 | `T::x`, `B<T>::bm(t)` (a dependent qualifier), `t.m(t)`, `this->bm(t)` naming nothing the class declares in a class with a dependent base (a member of an unknown specialization), `using B<T>::bm;` itself, `typename T::ty`, a dependent nested-name-specifier component | no set (`None`): no lookup runs at the definition; all knowledge is per specialization (§18.9) | |
-| a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; for `co_await`, recorded unconditionally even for non-overloadable operands, WP-3805) | `ADL` |
+| a dependent operator `t + t`, a fold's operator, a `co_await` in a coroutine template (§18.13.6) | the definition-context lookup of `operator@` (`Ast::dependent_oper_candidates`, §8.5; recorded unconditionally for `co_await`, WP-3805, and for binary `->*` folds, WP-3842, even when written operands are non-overloadable) | `ADL` |
 | a dependent `t[i]`, `t(x)`, `t->m`, `t = u`, `new T`, `delete p` (§18.13.6) | no set: no definition-context lookup ([over.match.oper]/3.1: member candidates only; [expr.new]/12, [expr.delete]/9: the class's scope, then the global scope) | |
 
 An unqualified name in a class template with a dependent base: the
@@ -5888,7 +5908,9 @@ type-dependent operand is a dependent name ([temp.dep.general]/2,
   specialization: an operand whose type is a class, an enumeration or
   dependent and not a pointer, array or function type (for `[]`, `=`
   and `()`: the object or callee only, [over.sub]/1, [over.ass]/1,
-  [over.call]/1), and no operand containing an error. A fold over
+  [over.call]/1), or a binary `->*` fold (whose intermediate built-in
+  `p ->* m` can produce a class or enumeration lvalue, WP-3842), and no
+  operand containing an error. A fold over
   `int` non-type template parameters, `p + 1` with `p` of type `T *`,
   `a[i]` with `a` of type `T[3]` have no entry.
 - **Found set** (§18.12.2). For an operator other than `=`, `[]`, `()`

@@ -113,6 +113,66 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   with clang's "attributes cannot be specified on a nested namespace
   definition" and "nested namespace definition cannot be 'inline'".
 
+### Fixed (WP-3842)
+
+- Binary fold-expressions over `->*` (such as `(p ->* ... ->* m)` with pointer
+  and pointer-to-member operands, found by a tooling client) now record their
+  definition-context unqualified lookup set for `operator->*` in
+  `templates.oper_lookups` and corresponding `DEPENDENT` written-reference
+  entries on both `->*` tokens even when neither written operand has an
+  overloadable type, because an intermediate built-in `p ->* m` can produce a
+  class or enumeration lvalue for a subsequent `->*` step. Rebuilt
+  still-dependent operators and folds also preserve their pattern's recorded
+  operator set across partial instantiations. Late non-ADL `operator->*`
+  declarations are no longer found by point-of-instantiation lookup, matching
+  clang 19 and 22. Dependent `co_await`/`co_yield` coverage (already handled
+  by WP-3805) is also extended for namespace-scope, non-dependent-promise,
+  no-`await_transform`, and nested coroutine templates. No PCH or module image
+  format bump.
+
+### Fixed (WP-3874)
+
+- Per-opening `DeclArena::members(opening)` and `DeclArena::lexical_ctx(d)`
+  are now exact after an explicit specialization or opaque enumeration
+  redeclaration in an earlier namespace opening (including nested
+  `namespace a::b` and `extern "C++" {}`), found by a tooling client:
+  - Redeclarations and definitions of class template explicit
+    specializations (`AstBuilder::class_spec_redecl`) and variable template
+    explicit specializations (`AstBuilder::var_spec_redecl`), as well as
+    forward redeclarations of opaque enumerations (`act_on_tag_impl`), now
+    create their own redeclaration `DeclId` in the opening where they are
+    written with `lexical_ctx` pointing to that opening, instead of reusing
+    the first declaration's `DeclId`.
+  - `act_on_start_delayed_class`/`act_on_finish_delayed_class` and
+    `act_on_start_enum_definition`/`act_on_finish_enum_definition` now save
+    and restore `Sema::ctx` on a stack rather than reconstructing it from
+    the declaration's `lexical_ctx`, preventing trailing declarations after
+    a class body replay from landing in an earlier namespace opening.
+  - Module declaration images (`bmi_image/classtempl.rs`, `latedef.rs`)
+    round-trip redeclared explicit specializations directly with no PCH
+    (`213`) or BMI (`117`) format bump. spec/ast.md §4.1/§4.3.
+
+### Fixed (WP-3868)
+
+- Elaborated-type-specifiers in qualified friend declarators (such as
+  `friend int ::acme::fs<>(struct MB *);`,
+  `template<class T> friend int ::acme::g(T, struct MB *);`,
+  `friend int ::acme::h(struct MB *);`, or
+  `friend int ::X::f<>(struct MB *);`) and in the template-argument-list
+  of any qualified identifier declarator-id now declare new tags — and
+  redeclare earlier hidden `friend struct MB;` tags — in the enclosing
+  lexical namespace or block scope ([basic.scope.pdecl]/7.2,
+  [dcl.type.elab]/4) rather than in the qualifier's scope (found by a
+  tooling client). Both class and namespace qualifier scopes continue to
+  be entered for unqualified name lookup after the declarator-id per
+  C++23 [basic.lookup.unqual]/1, /6 (standard-over-clang, matching GCC 16),
+  entered after `parse_specialization_declarator_id` so template arguments
+  of a qualified declarator-id bind in the lexical scope; when tag lookup
+  finds no visible tag, `Sema::tag_decl_context` unwinds active
+  `declarator_records` back to the pre-declarator lexical context. No PCH
+  (`FORMAT_VERSION` 213) or BMI (`IMAGE_VERSION` 117) bump.
+  spec/sema.md §4.4, spec/sema-class.md §8.3.
+
 ### Added (WP-3850)
 
 - The declaration-extent table (`-fkiln-decl-extents`) records each
