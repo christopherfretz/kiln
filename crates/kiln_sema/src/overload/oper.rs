@@ -325,6 +325,8 @@ impl Sema<'_, '_> {
                 self.ast.templates.oper_lookups.intern(&fns)
             }
             None => {
+                let at = self.ast.exprs.get(e).loc();
+                self.note_lookup_mark_at(at, true);
                 let mut fns: Vec<OperCandidate> = Vec::new();
                 for name in [Some(op), rewritten_of(op)].into_iter().flatten() {
                     let found = self.lookup_operator_name(DeclName::operator(name));
@@ -556,8 +558,12 @@ impl Sema<'_, '_> {
                 let _ = c;
             }
         }
+        // The operator's lookups run now (spec/ast.md §18.16.1).
+        self.note_lookup_mark_at(loc, true);
+        self.lmarks.suspend(true);
         let (set, out, types, reversible) =
             self.oper_set(form, op, &ops, &brs, args.len(), loc, rewrites, true);
+        self.lmarks.suspend(false);
         let spelling = match form {
             OperForm::Binary(b) => b.spelling(),
             OperForm::Unary(u) => u.spelling(),

@@ -169,6 +169,7 @@ mod visibility;
 mod vla;
 mod weak_import;
 mod written_keys;
+mod written_marks;
 mod written_refs;
 mod written_refs_oper;
 mod written_refs_tokenless;
@@ -1003,6 +1004,9 @@ pub struct Sema<'a, 'sm> {
     /// The open key scopes of the written-reference table's substitution
     /// keys (spec/ast.md §18.14.3); empty with the keys off.
     pub(crate) key_scopes: written_keys::KeyScopes,
+    /// The lookup-time marks' notes (spec/ast.md §18.16); empty with the
+    /// marks off.
+    pub(crate) lmarks: written_marks::LookupMarks,
     /// Transient capture/rewrite scratch for NTTP overload-set resolution
     /// (WP-3826).
     pub(crate) nttp_resolve: templ::NttpResolveScratch,
@@ -1813,6 +1817,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             spare_oven: None,
             eval_replay: None,
             key_scopes: written_keys::KeyScopes::default(),
+            lmarks: written_marks::LookupMarks::default(),
             nttp_resolve: templ::NttpResolveScratch::default(),
             ovl: overload::OverloadScratch::default(),
             trailing_notes: std::cell::RefCell::new(Vec::new()),

@@ -8,6 +8,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3918)
+
+- `-fkiln-written-ref-marks` (with `-fkiln-written-refs` implied;
+  `FrontEndOptions::written_ref_marks`): the written-reference table
+  records, per row, how many declarations the unit held when the lookup
+  that made the row ran (a member body's and a default member
+  initializer's names at the outermost class's end), a bit for a
+  block-scope using-directive visible there, and per
+  per-specialization row the declaration count when its instantiation
+  ran argument-dependent lookup; plus the unit's using-directives in
+  declaration order with their scopes. Rows made without a lookup read
+  `NoContext`; rows from a module image read `Imported`. The dump prints
+  `mark=`, `adl-mark=`, `block-udir`, the directive lines and a summary;
+  PCH snapshots carry the marks (`FORMAT_VERSION` 216). Off, nothing
+  changes (spec/ast.md §18.16).
+
 ### Added (WP-3849)
 
 - The written-reference table records the operator name searches of

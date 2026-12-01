@@ -22,11 +22,17 @@ use crate::types::TypeNames;
 
 #[path = "written_refs_carry.rs"]
 mod carry;
+#[path = "written_refs_marks.rs"]
+mod marks;
 #[path = "written_refs_search.rs"]
 mod search;
 #[path = "written_refs_subst.rs"]
 mod subst;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
+pub use marks::{
+    LookupMark, MARK_BLOCK_DIRECTIVE_VISIBLE, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT,
+    RefDirective,
+};
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
@@ -891,6 +897,9 @@ pub struct WrittenRefs {
     /// WP-3849): interned records and the rows that have one. Empty when
     /// off.
     search: search::SearchTable,
+    /// The lookup-time marks and the directive index (§18.16, WP-3918):
+    /// empty, and never allocated, unless `-fkiln-written-ref-marks` is on.
+    marks: marks::MarkTable,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -1543,7 +1552,13 @@ impl WrittenRefs {
     /// [`RefQualifier::GLOBAL`], with its `::` as the entry's lead, one
     /// from [`specifier_link`](Self::specifier_link) as
     /// [`RefQualifier::SPECIFIER`], with the specifier's first token.
-    pub fn push(&mut self, mut r: WrittenRef) -> Option<WrittenRefId> {
+    pub fn push(&mut self, r: WrittenRef) -> Option<WrittenRefId> {
+        self.push_marked(r, MARK_NO_CONTEXT)
+    }
+
+    /// [`push`](Self::push) with the entry's stored lookup-time mark `w`
+    /// (§18.16; kept only while marks are on).
+    pub fn push_marked(&mut self, mut r: WrittenRef, w: u32) -> Option<WrittenRefId> {
         if !self.on {
             return None;
         }
@@ -1555,6 +1570,7 @@ impl WrittenRefs {
             QualLink::None | QualLink::Entry(_) => {}
         }
         self.entries.push(r);
+        self.push_mark(w);
         let id = WrittenRefId::from_index(self.entries.len() - 1);
         if let Some(c) = tok {
             let (colon, spec) = if spec { (Loc::INVALID, c) } else { (c, Loc::INVALID) };
@@ -2126,6 +2142,7 @@ impl WrittenRefs {
         }
         let i = self.specs.len();
         self.specs.push(r);
+        self.push_spec_mark();
         self.spec_seen.insert(r, i as u32);
         SpecRefId::from_index(i)
     }
@@ -2722,6 +2739,7 @@ impl WrittenRefs {
             return;
         }
         self.entries.truncate(n);
+        self.truncate_marks(n);
         self.truncate_search(n);
         self.leads.retain(|l| l.entry.index() < n);
         self.pending.retain(|_, id| id.index() < n);
@@ -3118,6 +3136,7 @@ impl WrittenRefs {
         let canon = names.canonical_args();
         let canon_decl = |d: DeclId, out: &mut String| decl_in(&canon, d, out);
         let mut out = String::new();
+        let marks = marks::MarkPrinter::new(self, ast, sm);
         self.dump_unrecorded(sm, &mut out);
         // The per-specialization entries of each pattern entry (§18.9.5).
         let mut by_entry: HashMap<WrittenRefId, Vec<(SpecRefId, &SpecRef)>> = HashMap::new();
@@ -3162,6 +3181,10 @@ impl WrittenRefs {
             if let Some(s) = self.search(id) {
                 self.dump_search(s, ast, &pos, &decl, &mut out);
             }
+            // The lookup-time mark (§18.16.4).
+            if let Some(m) = &marks {
+                m.write("mark", self.marks.rows[i], ast, &pos, &mut out);
+            }
             // The found set (§18.12): its size and flags, then one line
             // per element.
             let found = self.found_at_definition(id);
@@ -3177,7 +3200,8 @@ impl WrittenRefs {
             // instantiation does not show (§18.9.5).
             if let Some(v) = by_entry.get(&id) {
                 let head = format!("{lo}-{hi}  {}  '{text}' -> ", r.role.spelling());
-                self.dump_specs(r, v, &head, ast, &canon, &pos, &canon_decl, &mut out);
+                let sp = (&canon, marks.as_ref());
+                self.dump_specs(r, v, &head, ast, sp, &pos, &canon_decl, &mut out);
             }
             // Its keyed rows (§18.14.6), sorted.
             if let Some(v) = keyed.get(&id) {
@@ -3187,6 +3211,7 @@ impl WrittenRefs {
         }
         self.dump_key_blocks(ast, &canon, &names, &pos, &mut out);
         self.dump_token_less(ast, sm, main, &names, &canon, &pos, &decl, &canon_decl, &mut out);
+        self.dump_directives(ast, &pos, &decl, &mut out);
         out
     }
 
@@ -3378,7 +3403,7 @@ impl WrittenRefs {
         rows: &[(SpecRefId, &SpecRef)],
         head: &str,
         ast: &crate::Ast,
-        names: &crate::diag_names::DiagNames<'_>,
+        (names, marks): (&crate::diag_names::DiagNames<'_>, Option<&marks::MarkPrinter>),
         pos: &dyn Fn(Loc) -> String,
         decl: &dyn Fn(DeclId, &mut String),
         out: &mut String,
@@ -3412,6 +3437,14 @@ impl WrittenRefs {
                 }
                 if let Some(s) = self.spec_search(sid) {
                     self.dump_search(s, ast, pos, decl, &mut l);
+                }
+                // The instantiation's argument-dependent lookup mark
+                // (§18.16.4).
+                if let Some(m) = marks
+                    && let Some(&w) = self.marks.spec_rows.get(sid.index())
+                    && w != MARK_NO_CONTEXT
+                {
+                    m.write("adl-mark", w, ast, pos, &mut l);
                 }
                 l.push('\n');
                 l

@@ -431,7 +431,7 @@ impl Sema<'_, '_> {
         let Some((how, set)) = self.written_call_lookup(entity, found, &f) else { return };
         let set = self.ast.written_refs.intern_adl(set);
         if let Some(id) = p.spec {
-            self.ast.written_refs.update_spec(id, |r| {
+            let id = self.ast.written_refs.update_spec(id, |r| {
                 if let Some(h) = how {
                     r.how = h;
                     // Found only by argument-dependent lookup, which
@@ -442,6 +442,9 @@ impl Sema<'_, '_> {
                 }
                 r.adl = Some(set);
             });
+            // The argument-dependent lookup ran at the instantiation
+            // (spec/ast.md §18.16.2).
+            self.set_written_adl_mark(id, f.decls);
         }
         if let Some((k, i)) = p.key {
             let _ = self.key_scope_update(k, i, |r| {
@@ -595,6 +598,11 @@ impl Sema<'_, '_> {
             None => None,
         };
         let spec = keys.spec.map(|_| self.ast.written_refs.push_spec(row));
+        // A dependent operator's argument-dependent lookup ran at this
+        // instantiation, just before (spec/ast.md §18.16.2).
+        if let (Some(id), Some(_)) = (spec, adl_id) {
+            self.set_written_adl_mark(id, self.ast.decls.len());
+        }
         WrittenPush { spec, key }
     }
 

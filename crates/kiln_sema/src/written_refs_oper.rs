@@ -444,7 +444,12 @@ impl Sema<'_, '_> {
         {
             return;
         }
+        // The fold's lookup noted its mark at the `(` (the expression's
+        // location; spec/ast.md §18.16.1): each operator token's entry
+        // takes it.
+        let w = self.take_own_lookup_mark(n.loc(), Loc::INVALID);
         for (slot, &tok) in (0u8..).zip(toks.iter().take(2)) {
+            self.note_own_lookup_mark(tok.lo, w);
             self.push_written_dependent_oper(e, slot, tok, Loc::INVALID, None);
         }
     }
@@ -1684,7 +1689,7 @@ impl Sema<'_, '_> {
         if rewrites {
             (search.ne_scopes, search.ne_found) = self.written_ne_searches(op, ops, def, &adl_eq);
         }
-        (search, Some(AdlFacts { assoc, also, only }))
+        (search, Some(AdlFacts { assoc, also, only, decls: self.ast.decls.len() }))
     }
 
     /// [over.match.oper]/4 (P2468): the searches for `operator!=` that

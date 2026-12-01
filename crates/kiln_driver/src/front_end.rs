@@ -89,6 +89,11 @@ pub struct FrontEndOptions {
     /// `-fkiln-written-ref-keys` on the command line does; implies
     /// `written_refs`. Off by default (WP-3540).
     pub written_ref_keys: bool,
+    /// Record the table's lookup-time marks and directive index too
+    /// (`ParseOptions::written_ref_marks`, spec/ast.md §18.16), as
+    /// `-fkiln-written-ref-marks` on the command line does; implies
+    /// `written_refs`. Off by default (WP-3918).
+    pub written_ref_marks: bool,
     /// Record the declaration-extent table (`ParseOptions::decl_extents`,
     /// spec/ast.md §19), as `-fkiln-decl-extents` on the command line does,
     /// and print nothing: the closure reads it as `fe.ast.decl_extents`.
@@ -163,6 +168,7 @@ impl Default for FrontEndOptions {
             pp_record_scope: kiln_pp::PpRecordScope::Full,
             written_refs: false,
             written_ref_keys: false,
+            written_ref_marks: false,
             decl_extents: false,
             clause_extents: false,
             static_init_facts: false,
@@ -189,6 +195,7 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("pp_record_scope", &self.pp_record_scope)
             .field("written_refs", &self.written_refs)
             .field("written_ref_keys", &self.written_ref_keys)
+            .field("written_ref_marks", &self.written_ref_marks)
             .field("decl_extents", &self.decl_extents)
             .field("clause_extents", &self.clause_extents)
             .field("static_init_facts", &self.static_init_facts)
@@ -806,8 +813,10 @@ fn run_here<R>(
     // The command line's `-fkiln-written-refs`: the parser's option, and
     // the module cache's key of a module built in process (a module file
     // carries the table its producer recorded, spec/ast.md §18.10.2).
-    args.written_refs |= options.written_refs || options.written_ref_keys;
+    args.written_refs |=
+        options.written_refs || options.written_ref_keys || options.written_ref_marks;
     args.written_ref_keys |= options.written_ref_keys;
+    args.written_ref_marks |= options.written_ref_marks;
     args.decl_extents |= options.decl_extents;
     args.clause_extents |= options.clause_extents;
     args.static_init_facts |= options.static_init_facts;

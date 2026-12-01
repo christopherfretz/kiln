@@ -803,6 +803,17 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// Consumes the current token (never `Eof`) and returns it.
     pub(crate) fn bump(&mut self) -> Token {
+        let t = self.bump_token();
+        // The lookup-time marks key a lookup by the tokens around it
+        // (spec/ast.md §18.16.1).
+        if self.s.records_ref_marks() {
+            let next = self.tok().span.hi;
+            self.s.note_token_end(t.span.hi, next);
+        }
+        t
+    }
+
+    fn bump_token(&mut self) -> Token {
         let t = self.tok();
         if t.kind == TokKind::Eof {
             return t;
@@ -1408,11 +1419,15 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             let name = self.ident_of(self.tok_at(i)).ok_or(NoName)?;
             // A name before `::` is looked up for a scope only
             // ([basic.lookup.qual]/1).
+            // The lookup is the name's, not the current token's
+            // (spec/ast.md §18.16.1).
+            self.s.set_lookahead_key(self.tok_at(i).span.hi);
             let mut class = if self.tok_at(i + 1).kind == TokKind::Punct(Punct::ColonColon) {
                 self.s.classify_nested_name(name, qual)
             } else {
                 self.s.classify_name(name, qual)
             };
+            self.s.set_lookahead_key(Loc::INVALID);
             if dep_tid && matches!(class, NameClass::Type(..)) {
                 class = NameClass::Dependent;
             }

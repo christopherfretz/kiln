@@ -1,0 +1,16 @@
+8:19-8:20  type  'P' -> P@8:8 in=P::operator+@8:21 how=injected mark=@8:16
+8:31-8:32  type  'P' -> P@8:8 in=(anonymous)@8:32 how=injected mark=@8:16
+9:28-9:29  type  'T' -> T@9:17 in=t@9:30 mark=@9:17
+9:42-9:43  expr  't' -> t@9:30 in=dep@9:24 mark=@9:24
+9:44-9:45  member  'm' -> (dependent) in=dep@9:24 mark=none
+9:48-9:49  nns  'T' -> T@9:17 in=dep@9:24 mark=@9:24
+9:51-9:52  expr  'n' -> (dependent) q=9:48 in=dep@9:24 mark=none
+9:46-9:47  operator  '+' -> (dependent) in=dep@9:24 search=operator+:unqualified+per-instantiation(member,adl) mark=@9:24 def=0+adl
+11:8-11:12  label  'done' -> done@12:1 in=lab@10:5 mark=none
+15:1-15:2  type  'P' -> P@8:8 in=p@15:3 mark=@12:1
+15:9-15:10  designator  'x' -> P::x@8:16 in=p@15:3 mark=@15:3
+16:1-16:2  type  'P' -> P@8:8 in=q@16:3 mark=@15:3
+16:7-16:8  expr  'p' -> p@15:3 in=q@16:3 mark=@16:3
+16:11-16:12  expr  'p' -> p@15:3 in=q@16:3 mark=@16:3
+16:9-16:10  operator  '+' -> P::operator+@8:21 in=q@16:3 how=member adl-ns=:: adl-cls=P@8:8 search=operator+:member+unqualified+adl() mark=@16:3
+marks: 15 rows, 3 no-context, 0 imported, 0 directives

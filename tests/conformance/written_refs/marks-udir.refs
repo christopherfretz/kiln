@@ -1,0 +1,12 @@
+11:17-11:18  using-directive  'k' -> k@10:11 in=(tu) mark=@10:19
+12:9-12:10  expr  'u' -> k::u@10:19 in=x@12:5 udir=k@11:1 mark=@12:5
+14:16-14:17  nns  'm' -> m@9:11 in=before@14:7 mark=@14:7
+14:19-14:20  expr  'v' -> m::v@9:19 q=14:16 in=before@14:7 mark=@14:7
+16:21-16:22  using-directive  'm' -> m@9:11 in=g@13:5 mark=@14:7
+17:12-17:13  expr  'v' -> m::v@9:19 in=g@13:5 udir=m@16:5 mark=@16:5 block-udir
+17:16-17:17  expr  'w' -> m::w@9:26 in=g@13:5 udir=m@16:5 mark=@16:5 block-udir
+17:20-17:26  expr  'before' -> before@14:7 in=g@13:5 mark=@16:5 block-udir
+20:18-20:19  expr  'u' -> k::u@10:19 in=h@20:5 udir=k@11:1 mark=@20:5
+using-directive 11:1 -> k@10:11 in=(tu)
+using-directive 16:5 -> m@9:11 in=g@13:5 block
+marks: 9 rows, 0 no-context, 0 imported, 2 directives

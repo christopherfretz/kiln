@@ -1476,7 +1476,10 @@ impl Sema<'_, '_> {
                 flags: e.flags,
                 how: RefLookup::from_u8(e.how).unwrap_or_default(),
             };
-            let Some(id) = self.ast.written_refs.push(r) else { return };
+            // The exporter's marks count its own declarations: an
+            // imported entry's is `Imported` (spec/ast.md §18.16.4).
+            let mark = kiln_ast::written_refs::MARK_IMPORTED;
+            let Some(id) = self.ast.written_refs.push_marked(r, mark) else { return };
             pushed.push(id);
             if let Some(u) = dec(udir) {
                 self.ast.written_refs.set_using_directive(id, Some(u));
@@ -1488,6 +1491,15 @@ impl Sema<'_, '_> {
             }
         }
         let spec_ids = self.image_specs(t, &pushed, (&dec, &set));
+        if self.records_ref_marks() {
+            for &id in spec_ids.iter().flatten() {
+                if self.ast.written_refs.spec_mark_of(id)
+                    == kiln_ast::written_refs::LookupMark::NoContext
+                {
+                    self.ast.written_refs.set_spec_mark(id, kiln_ast::written_refs::MARK_IMPORTED);
+                }
+            }
+        }
         for n in &t.nodes {
             let (entry, node) = match *n {
                 NodeRec::Expr { entry, expr } => (entry, PatternNode::Expr(cx.built.expr(expr))),

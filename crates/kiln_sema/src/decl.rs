@@ -4030,6 +4030,14 @@ impl Sema<'_, '_> {
             || self.has_explicit_inst_head()
             || self.templ.member_spec.is_some()
             || !self.templ.spec_headers.is_empty();
+        // A declarator-id that gets an entry (qualified, a friend's, an
+        // explicit specialization's or instantiation's): its
+        // redeclaration lookup runs now (spec/ast.md §18.16.1).
+        if self.lmarks.on
+            && (d.id_link != kiln_ast::written_refs::RefQualifier::NONE || d.friend || explicit)
+        {
+            self.note_lookup_mark_at(d.name_loc(), true);
+        }
         let r = self.act_on_declarator_impl(ds, base, d);
         self.after_def_prev = None;
         self.release_after_def_held();
@@ -11245,6 +11253,12 @@ impl Sema<'_, '_> {
         fixed: Option<QualType>,
         loc: Loc,
     ) -> DeclId {
+        // The tag's lookup runs now, past what the parser read after the
+        // name (`: T` of an enum); its entry takes this mark
+        // (spec/ast.md §18.16.1).
+        if let Some((_, at)) = name {
+            self.note_lookup_mark_at(at, true);
+        }
         self.act_on_tag_impl(
             keyword,
             name,
@@ -14437,6 +14451,12 @@ impl Sema<'_, '_> {
         nested: bool,
         f: impl FnOnce() -> NameClass,
     ) -> NameClass {
+        // A classification is a lookup, also when the memo answers it,
+        // except in a dependent scope, where none runs (spec/ast.md
+        // §18.16.1, [temp.dep.type]/6).
+        if self.records_ref_marks() && qualifier.is_none_or(|q| !self.is_dependent_ctx(q)) {
+            self.note_lookup_mark();
+        }
         let stamp = self.lookup_stamp();
         let key = (name, qualifier, nested);
         {

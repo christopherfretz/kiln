@@ -603,7 +603,9 @@ impl Sema<'_, '_> {
             let rest = text.get(i..).unwrap_or_default();
             i += PUNCT.iter().find(|p| rest.starts_with(p)).map_or(1, |p| p.len());
         }
-        u32::try_from(i).ok().map(|o| sm.loc(file, o))
+        // In the inclusion `at` is in, not the buffer's own range (a
+        // header's tokens are spelled in the range its `#include` entered).
+        u32::try_from(i - start).ok().map(|n| at.with_offset(n))
     }
 }
 

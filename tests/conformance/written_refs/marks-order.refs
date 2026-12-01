@@ -1,0 +1,13 @@
+13:9-13:10  expr  'f' -> f@12:5 in=a@13:5 adl-ns= mark=@13:5
+15:9-15:10  expr  'f' -> f@12:5 in=b@15:5 adl-ns= mark=@15:5
+18:14-18:18  expr  'late' -> Outer::late@22:24 in=Outer::init@18:7 mark=@22:24
+17:22-17:26  expr  'late' -> Outer::late@22:24 in=Outer::get@17:7 mark=@22:24
+17:29-17:34  type  'Inner' -> Outer::Inner@19:10 in=Outer::get@17:7 mark=@22:24
+17:37-17:41  member  'deep' -> Outer::Inner::deep@20:9 in=Outer::get@17:7 mark=@22:24
+20:25-20:29  expr  'late' -> Outer::late@22:24 in=Outer::Inner::deep@20:9 mark=@22:24
+24:9-24:14  type  'Outer' -> Outer@16:8 in=c@24:5 mark=@24:5
+24:17-24:20  member  'get' -> Outer::get@17:7 in=c@24:5 mark=@24:5
+27:11-27:12  expr  'n' -> n@26:7 in=h@25:5 mark=@26:7
+27:23-27:24  expr  'n' -> n@26:7 in=h()::(lambda)::operator()@27:10 mark=@26:7
+27:27-27:28  operator  '(' -> h()::(lambda)::operator()@27:10 close=27:28 in=h@25:5 how=member search=operator():member+conversions mark=@26:7
+marks: 12 rows, 0 no-context, 0 imported, 0 directives
