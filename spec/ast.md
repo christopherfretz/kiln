@@ -884,7 +884,8 @@ pub struct NsUsing { pub using_decl: Option<DeclId>, pub shadow: Option<DeclId>,
 pub enum NsUsingSet { Unit, Recomputed, NotRecomputed }
 pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclId),
                        RehomeNotNamespace(DeclId), NamespaceInAddRemove(DeclId),
-                       ParentCycle(NsRef) }
+                       NotAMember { ns: NsRef, decl: DeclId }, ParentCycle(NsRef),
+                       Unanswerable(DeclId), UsingNamesNothing(DeclId) }
 ```
 
 - **Rule.** `ns` is a namespace (any declaration of it, or an alias,
@@ -903,8 +904,9 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   searched again. Block-scope directives are not in the tables and are
   not followed; an unnamed namespace is reached through its implicit
   directive ([namespace.unnamed]/1). The answer is the one at the end of
-  the unit: point of declaration does not matter (a position-aware
-  variant is WP-3696 package 5a).
+  the unit: the point of the query does not matter (a position-aware
+  variant is WP-3696 package 5a); a using-declaration's own point does
+  (below).
 - **Sets, never verdicts.** Every member of an overload set is returned;
   ambiguity (two namespaces of the closure) is not resolved, a tag is not
   hidden by a non-tag. Each entity is reported once (by first
@@ -941,6 +943,12 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   come in that visiting order, each namespace's own set in its order. An
   entity two chains reach is reported once, with the first chain so found
   (the shortest).
+- **Exact or refused.** Under a view kiln answers exactly or says it
+  cannot: a refused using-declaration set is flagged
+  (`NsUsingSet::NotRecomputed`), a refused lookup is
+  `NsViewError::Unanswerable`, a view that makes the program ill-formed
+  is `NsViewError::UsingNamesNothing`. It never returns a stale or
+  approximated answer unflagged.
 - **Counterfactual view.** `NsCounterfactual::NONE` (or `default()`) is
   the plain answer, on the plain path (the unit's tables and shadows,
   `NsUsingSet::Unit`; no extra work or allocation). Otherwise:
@@ -957,17 +965,22 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   - `add (ns, d)` makes `d` a member of `ns`: a declaration counts under
     its own name only, hides `ns`'s closure like any own declaration, and
     is found through `ns`'s inline enclosing namespaces and through
-    directives reaching `ns`. A `UsingDirective` adds its directive to
+    directives reaching `ns`. An added declaration keeps its place in the
+    unit's declaration order (for the point-of-declaration rule below):
+    the view changes membership, not order. A `UsingDirective` adds its
+    directive to
     `ns` (its target is the nominated namespace; an alias resolves). A
     `Using`, `UsingEnum` or one of their shadows (which stands for its
     using-declaration) adds the using-declaration, `at` = `ns`. A
     `NamespaceAlias` is found under its name and `resolve_ns_path`
     follows it. `add`s are never removed.
   - `remove (ns, d)` drops the declarations of `d`'s entity (same first
-    declaration) that `ns` holds as its own members, `ns` being the
-    namespace they are members of past `extern "C"`/`export` blocks (an
-    inline namespace's members are removed from the inline namespace, and
-    so from its enclosing ones). Scoping matters for one entity declared
+    declaration) that `ns` holds as its own members. `ns` must be the
+    namespace `d` is a member of past `extern "C"`/`export` blocks (for a
+    shadow, its using-declaration's); any other namespace, such as the
+    enclosing namespace of the inline namespace that declares `d`, is
+    `NotAMember` (an inline namespace's members are removed from the
+    inline namespace, and so from its enclosing ones). Scoping matters for one entity declared
     in two namespaces (`extern "C"` functions): removing `a::f` keeps
     `b::f`. Removing a `Using` or one of its shadows removes the
     using-declaration; removing a `UsingDirective` drops that directive
@@ -978,13 +991,52 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     using-declarator's name in the namespace its qualifier named in the
     unit (identity kept under re-homing; `::` is the translation unit),
     by this same rule under the same view, recursively
-    (`NsUsingSet::Recomputed`): an overload added to that namespace is
-    brought in, a removed target is not, and a using-declaration whose
-    set becomes empty contributes nothing (so it no longer hides the
-    closure). When it cannot be recomputed (a `using enum`, an
-    enumeration or class qualifier, using-declarations naming each other
-    in a cycle) the unit's shadows are reported flagged
-    `NsUsingSet::NotRecomputed`; never a silent frozen set.
+    (`NsUsingSet::Recomputed`), seeing only what precedes the
+    using-declaration ([namespace.udecl]/11), the rule the unit's
+    shadows follow: a declaration counts when an ordinary declaration of
+    its entity in that namespace (not a friend declaration, not a
+    block-scope `extern`) comes before the using-declaration in the
+    unit's declaration order, a using-directive when it does. So an
+    unrelated view gives the plain answer, an overload added to that
+    namespace (declared before the using-declaration) is brought in, one
+    declared after it is not, and a removed target is not. Each
+    declaration brought in is reported as the declaration the unit's
+    shadow names, else its latest declaration before the
+    using-declaration. A using-declaration whose set becomes empty makes
+    the program ill-formed ([namespace.udecl]/1): the lookup that reaches
+    it is `NsViewError::UsingNamesNothing(using-declaration)`, also
+    through other using-declarations. When the set cannot be recomputed
+    exactly, the unit's shadows are reported flagged
+    `NsUsingSet::NotRecomputed`: a `using enum`, an enumeration or class
+    qualifier; a qualifier whose written name the view may change (below);
+    a recomputation that reaches a refused using-declaration (the flag
+    propagates outward) or a refused directive, or finds a namespace;
+    recomputations nested past 64 deep. Recomputations are cached per
+    query, so diamonds of using-declarations cost one recomputation each.
+  - **Written names are not re-resolved.** The namespace names written
+    in using-directives and using-declarations were resolved in the unit;
+    kiln does not redo that lookup under the view, it checks whether the
+    view may change it, and refuses then. The written name of a
+    using-declaration is its nested-name-specifier (always known); a
+    using-directive's comes from the written-reference table (§18), found
+    through the declaration-extent table (§19) entry of the directive's
+    name, so it is known only when both tables were on (an unnamed
+    namespace's implicit directive writes nothing). The view may change a
+    known written name when it creates or re-homes a namespace, or adds
+    or removes a declaration (any kind, a using-declaration by its
+    shadows' names too), named like a component; re-homes an inline
+    namespace in which a component's name is found; adds or removes a
+    using-directive nominating a namespace in which a component's name
+    is found (nested-name-specifier lookup, in the unit); re-homes any
+    namespace when the first component is unqualified (its unqualified
+    lookup depends on the namespace tree); or may change an alias
+    component's own written target (followed 16 deep). An unknown
+    written name may change under any view that creates or re-homes a
+    namespace, or adds or removes an alias, a type, a using-declaration
+    or a using-directive. A lookup that walks a directive whose written
+    name may change is `NsViewError::Unanswerable(directive)`; a
+    using-declaration's set is `NotRecomputed`. Moving functions and
+    variables never refuses.
   - A move is an `add` at the destination plus a scoped `remove` at the
     source; a move into a namespace that does not exist is a `new_ns`
     plus the move (`legacy => acme`: `new_ns [acme in ::]`, `rehome_ns
@@ -996,15 +1048,18 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     alias or the translation unit (`NotANamespace`), a `rehome_ns` entry
     that is not a `Namespace` declaration (`RehomeNotNamespace`), a
     `Namespace` declaration in `add` or `remove` (`NamespaceInAddRemove`:
-    use `rehome_ns`), a cycle in the view's namespace tree
-    (`ParentCycle`).
+    use `rehome_ns`), a `remove` naming a namespace the declaration is
+    not a member of (`NotAMember`), a cycle in the view's namespace tree
+    (`ParentCycle`). Then, while answering: `Unanswerable` and
+    `UsingNamesNothing` above.
 - **`resolve_ns_path(ast, cf, from, path)`** names a namespace under the
   view: each component is looked up in the current namespace with the
   rule above, as a nested-name-specifier ([basic.lookup.qual.general]/1:
   only namespaces, aliases and types are considered, so a function or
   variable of the same name neither answers nor hides), following
   aliases. `Ok(None)` when a component finds nothing, a type, or two
-  different namespaces; an empty path is `from`.
+  different namespaces; an empty path is `from`. A refusal met on the
+  way is the error.
 - **`ns_closure(ast, ns, cf)`** lists the namespaces a lookup in `ns`
   walks when nothing stops it: `ns`'s whole using-directive closure, `ns`
   excluded, breadth first, each with its path (the same shortest-chain
@@ -1019,11 +1074,13 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
 - **Cost.** Computed from the existing tables (`lookup_local`,
   `using_dirs`, `inline_children`, member lists); nothing is stored, no
   per-declaration memory. Finding `directive` scans the member lists of
-  `N`'s reopenings once per distinct `path[0]`; a view that changes
-  directives or the namespace tree reads each walked namespace's
-  directive declarations from its member lists instead of `using_dirs`,
-  once per namespace per query (cached in the query). A recomputed
-  using-declaration costs one nested lookup.
+  `N`'s reopenings once per distinct `path[0]`; a non-empty view reads
+  each walked namespace's directive declarations from its member lists
+  instead of `using_dirs`, once per namespace per query (cached in the
+  query). A recomputed using-declaration costs one nested lookup, once
+  per query. Checking a directive's written name scans the
+  written-reference table once per query (for its directive and alias
+  entries); each written name is checked once per query.
 - Tests: `crates/kiln_parse/tests/ns_qual_lookup.rs` (own declarations
   over reopenings; nested inline namespaces and one reopened non-inline;
   a three-directive chain with a cycle; own name hides the closure; two
@@ -1033,11 +1090,19 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   that does not exist (`legacy => acme`); new and re-homed inline
   namespaces, nested ones included; added and removed using-directives,
   using-declarations, shadows and aliases; a using-declaration recomputed
-  both ways and a `using enum` flagged; the directive-declaration path
-  with an unnamed namespace and `extern "C++"`; `extern "C"` scoped
-  removal; every `NsViewError`, parent cycles included;
-  `resolve_ns_path`; `ns_closure`), each plain case cross-checked with
-  clang++-19 on the equivalent `N::name`.
+  both ways, one declared after it not brought in, a `using enum` flagged
+  and the flag propagated through another using-declaration; an emptied
+  using-declaration (directly and through another) an error; the
+  point-of-declaration rule (a later overload, a hidden friend
+  redeclared later, a later redeclaration); the depth bound and a
+  40-deep diamond; written names checked with and without the
+  written-reference table (a new namespace, an added alias, a re-homing,
+  `::`-qualified, a function move); the directive-declaration path with
+  an unnamed namespace and `extern "C++"`; `extern "C"` scoped removal; a
+  removal from the wrong namespace; every other `NsViewError`, parent
+  cycles included; `resolve_ns_path`; `ns_closure`; every plain query
+  also under an unrelated view, which must give the same answer), each
+  plain case cross-checked with clang++-19 on the equivalent `N::name`.
 
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`

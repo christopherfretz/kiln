@@ -20,10 +20,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`NsCounterfactual { new_ns, rehome_ns, add, remove }`) answers what the
   lookup would find if namespaces were created (also ones the unit does not
   have) or re-homed and declarations, using-directives, using-declarations and
-  namespace aliases were added or removed (removal is scoped to a namespace);
-  kiln applies the hiding and the directive closure, and recomputes each
-  using-declaration's set under the view (flagged when it cannot). An
-  inconsistent view is a typed `NsViewError`, never a panic.
+  namespace aliases were added or removed (removal is scoped to the
+  declaration's own namespace); kiln applies the hiding and the directive
+  closure, and recomputes each using-declaration's set under the view by its
+  point of declaration, so an unrelated view gives the plain answer. Under a
+  view the answer is exact or refused: a set kiln cannot recompute is
+  flagged, a lookup through a using-directive whose written name the view may
+  change is refused, a using-declaration left naming nothing is reported as
+  ill-formed, and an inconsistent view is a typed `NsViewError`, never a
+  panic.
   `resolve_ns_path` names a namespace under the view and `ns_closure` lists
   the namespaces a lookup walks. Requested by a refactoring tool. The closure
   walk (`ns_lookup::walk_closure`) is now shared with sema's qualified lookup,
