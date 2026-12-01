@@ -358,7 +358,12 @@ impl Sema<'_, '_> {
             let Some(params) = self.ast.decls.function(o).map(|x| x.params) else { continue };
             let params: Vec<DeclId> = self.ast.lists.iter::<DeclId>(params).collect();
             for (j, p) in params.into_iter().enumerate().skip(skip) {
-                if let Some(Some(a)) = args.get(j - skip) {
+                // A value-dependent argument (`E(t)` in a template) has no
+                // value yet: its parameter is left unbound, as clang's
+                // `EvaluateWithSubstitution` skips it (WP-3845).
+                if let Some(Some(a)) = args.get(j - skip)
+                    && !self.expr_is_value_dependent(*a)
+                {
                     binds.push((p, *a));
                 }
             }

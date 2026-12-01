@@ -728,6 +728,13 @@ impl Sema<'_, '_> {
         };
         let ov = self.builder().opaque_value(common);
         let c = self.act_on_conditional(ov, ov, rhs, loc);
+        if self.is_err_expr(c) {
+            // The recovery holds the operands as written, not the opaque
+            // value bound only by a `BinaryConditionalOperator` (clang's
+            // `RecoveryExpr` over `x` and `y`): a template pattern's
+            // recovery is rebuilt from its children (WP-3846).
+            return self.recover_err(&[common, rhs], loc);
+        }
         if self.ast.exprs.get(c).kind() != ExprKind::ConditionalOperator {
             return c;
         }

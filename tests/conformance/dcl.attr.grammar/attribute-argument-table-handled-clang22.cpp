@@ -1,11 +1,11 @@
 // [dcl.attr.grammar]/4 (GNU extension): an attribute kiln interprets is
 // counted as clang counts it: from the argument table at parse time where
 // kiln's handler would accept a wrong count or word it otherwise
-// (`abi_tag`, `aligned`, `mode`, `format`, `section`), by its handler
-// after the subject check otherwise (`tls_model` on a variable that is
-// not thread-local, `destructor` on a variable: the subject error alone)
-// (spec/parse.md §6.2 "Argument table", WP-1879). Verified against clang
-// 19 and 22.
+// (`aligned`, `mode`, `format`, `section`), by its handler after the
+// subject check otherwise (`abi_tag`, WP-3844; `tls_model` on a variable
+// that is not thread-local, `destructor` on a variable: the subject error
+// alone) (spec/parse.md §6.2 "Argument table", WP-1879). Verified against
+// clang 19 and 22.
 //@ requires: clang>=22
 //@ expect: compile-fail
 //@ strict-diags

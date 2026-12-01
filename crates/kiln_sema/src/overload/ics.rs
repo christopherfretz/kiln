@@ -883,8 +883,14 @@ impl Sema<'_, '_> {
             return self.with_list_array(r, l, elem, to);
         }
         if let Some(c) = self.ast.types.as_record(to) {
-            // /5: std::initializer_list<X>.
+            // /5: std::initializer_list<X>, which must be complete like
+            // every class a list converts to (clang `TryListConversion`
+            // checks completeness first: an undefined
+            // `std::initializer_list` is no conversion, WP-3846).
             if let Some(elem) = self.initializer_list_element(to) {
+                if !self.require_complete_silent(to, Loc::INVALID) {
+                    return Ics::bad(BadKind::InitList, void_from, to);
+                }
                 let mut r = self.worst_element(l, elem, to, opts);
                 match &mut r {
                     Ics::Standard(s) => s.std_init_list = true,

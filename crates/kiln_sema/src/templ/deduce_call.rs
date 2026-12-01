@@ -2213,7 +2213,14 @@ impl Sema<'_, '_> {
         let n = u64::try_from(items.len()).unwrap_or(u64::MAX);
         // clang `DeduceFromInitializerList`: a non-dependent `P'`
         // (`to_array<long>({1, 2})`) deduces nothing from the elements.
-        let items = if self.ast.types.is_dependent(elem) { items } else { Vec::new() };
+        // A pack expansion `P'` (`std::initializer_list<B...>`) deduces
+        // nothing either: clang's `DeduceTemplateArgumentsByTypeMatch`
+        // does no deduction for a `PackExpansionType`, so `B` is the
+        // empty pack and the substitution `initializer_list<>` fails
+        // (GCC agrees; WP-3846).
+        let deducible = self.ast.types.is_dependent(elem)
+            && !matches!(self.ast.types.canonical_view(elem), TypeView::PackExpansion { .. });
+        let items = if deducible { items } else { Vec::new() };
         for v in items {
             let r = match v {
                 crate::init::InitValue::Expr(e) => {

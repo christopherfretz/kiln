@@ -619,7 +619,22 @@ impl<'a> Lexer<'a> {
             }
         }
         let flags = self.take_line_flags();
-        Token { kind: TokKind::Eof, span: Span::empty(self.loc(end)), flags }
+        // A file's end is placed on its final newline, not on the line
+        // after it, so a diagnostic at the end of the file names the last
+        // line written (clang `Preprocessor::getCurLexerEndPos`: one
+        // `\n` or `\r`, or a `\r\n` / `\n\r` pair, backed over).
+        let mut at = end;
+        if self.whole_file {
+            let b = self.src.bytes;
+            let nl = |c: u8| matches!(c, b'\n' | b'\r');
+            if at > 0 && nl(b[at - 1]) {
+                at -= 1;
+                if at > 0 && nl(b[at - 1]) && b[at - 1] != b[at] {
+                    at -= 1;
+                }
+            }
+        }
+        Token { kind: TokKind::Eof, span: Span::empty(self.loc(at)), flags }
     }
 
     /// The non-ASCII arm of [`skip_whitespace`](Self::skip_whitespace):
