@@ -183,6 +183,14 @@ fn check_round_trip(case: &str, orig: &mut Ast, sm: &SourceManager, main: Option
     }
     assert_eq!(orig.decl_extents.len(), restored.decl_extents.len(), "{case}: extent rows");
     assert!(orig.decl_extents.iter().eq(restored.decl_extents.iter()), "{case}: extents");
+    assert!(
+        orig.namespace_defs().eq(restored.namespace_defs()),
+        "{case}: namespace_defs round trip"
+    );
+    restored
+        .decl_extents
+        .verify_namespace_defs(&restored)
+        .unwrap_or_else(|e| panic!("{case}: restored namespace_defs invariant: {e}"));
     assert_eq!(
         orig.decl_extents.dump(orig, sm, main),
         restored.decl_extents.dump(&restored, sm, main),

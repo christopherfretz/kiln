@@ -874,7 +874,13 @@ fields used by fewer than ~5% of decls of a kind go there.
 For a template declaration (whose payload carries no `RedeclGroup` of its
 own), `prev(d)` follows the template's pattern redeclaration chain back to
 the previous template (`described_template`), just as `first(d)` and
-`latest(d)` do (WP-3781).
+`latest(d)` do (WP-3781). For a friend function template instantiated from a
+class template pattern (`Substituter::friend_function_template`, WP-3897),
+`instantiated_from` is recorded only on the instantiated friend template
+declaration itself — never on an earlier written namespace-scope declaration
+in the same redeclaration chain (`Sema::inst_template` and
+`Sema::inst_lexical_class` find the defining friend redeclaration along
+`redecls_of`).
 Types and template keys refer to `first` (spec/types.md: `Record(first)`),
 lookup returns `latest`, codegen emits from `definition`. A redeclaration
 merges into its predecessor's group (sema checks compatibility). The
@@ -889,42 +895,100 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
 mangling, reflection and tooling clients (which read the `Ast` after the
 translation unit, when sema is gone) ask one computation:
 
-- `Ast::linkage(d) -> Linkage { None, Internal, Module, External }` is
-  the language rule of [basic.link]/3-6. A variable, function, named
-  class or enumeration (or one with a typedef name for linkage
-  purposes), template or concept at namespace scope is internal in an
-  unnamed namespace or when `static` (or a non-template, non-volatile
-  `const` variable that is not `inline`, `extern`, attached to a named
-  module or of C language linkage), module when attached to a named
-  module and not exported, else external. A member takes its class's
-  linkage. A local entity has none, except a block-scope function
-  declaration or `extern` variable, which has its first declaration's
-  ([basic.link]/6). When it is the first, it declares a member of the
-  innermost enclosing namespace ([dcl.meaning.general]/3.5), so
-  [basic.link]/4 makes it internal in a function of an unnamed namespace
-  (`namespace { void g() { extern int v; } }`; WP-2623) and external
-  otherwise, whatever its function's linkage (`static void g() { extern
-  int v; }` declares an external `v`). **`extern "C"` in an unnamed
-  namespace** (WP-2624): a function or variable whose target scope is a
-  namespace (a block-scope `extern` one included) and whose first
-  declaration is in an `extern "C"` context keeps external linkage (and
-  C language linkage) in an unnamed namespace. This follows clang
-  (`getLVForNamespaceScopeDecl`, `getLVForLocalDecl`), not the letter of
-  [basic.link]/4 as CWG 1113 and CWG 1603 left it (every name in an
-  unnamed namespace is internal, and [dcl.link]/1, /4 then give it no
-  language linkage), which GCC 16.1 follows (internal; a local symbol
-  that keeps the C name; distinct from a global `extern "C"` entity of
-  the same name). Kiln takes clang's model because its sema already does
-  (such a declaration is one entity with a global `extern "C"`
-  declaration of the same name, CWG 14), and its symbol is clang's (an
-  unmangled external name). `Ast::extern_c_escapes_unnamed_namespace`
-  owns the exception; `Ast::linkage`, `Ast::is_extern_c` and the
-  mangler's `has_internal_linkage` all read it. A namespace is
-  internal when unnamed or inside an unnamed one. Anything else (an
-  alias, a data member, an enumerator, a parameter, a deduction guide, a
-  closure type, a using-declaration or shadow) has none. Reflection's
-  `has_internal_linkage`/`has_external_linkage`/`has_module_linkage`
-  read it (spec/reflection.md).
+- `Ast::formal_linkage(d) -> Linkage { None, Internal, Module, External }`
+  is the language rule of [basic.link]/3-6 (clang
+  `NamedDecl::getFormalLinkage`), without declared-type or
+  template-argument weakening. A variable, function, named class or
+  enumeration (or one with a typedef name for linkage purposes), template
+  or concept at namespace scope is internal in an unnamed namespace or
+  when `static` (or a non-template, non-volatile `const` variable that is
+  not `inline`, `extern`, attached to a named module or of C language
+  linkage), module when attached to a named module and not exported, else
+  external. A member takes its class's linkage. A local entity has none,
+  except a block-scope function declaration or `extern` variable, which
+  has its first declaration's ([basic.link]/6). When it is the first, it
+  declares a member of the innermost enclosing namespace
+  ([dcl.meaning.general]/3.5), so [basic.link]/4 makes it internal in a
+  function of an unnamed namespace (`namespace { void g() { extern int v;
+  } }`; WP-2623) and external otherwise, whatever its function's linkage
+  (`static void g() { extern int v; }` declares an external `v`).
+  **`extern "C"` in an unnamed namespace** (WP-2624): a function or
+  variable whose target scope is a namespace (a block-scope `extern` one
+  included) and whose first declaration is in an `extern "C"` context
+  keeps external linkage (and C language linkage) in an unnamed
+  namespace. This follows clang (`getLVForNamespaceScopeDecl`,
+  `getLVForLocalDecl`), not the letter of [basic.link]/4 as CWG 1113 and
+  CWG 1603 left it (every name in an unnamed namespace is internal, and
+  [dcl.link]/1, /4 then give it no language linkage), which GCC 16.1
+  follows (internal; a local symbol that keeps the C name; distinct from
+  a global `extern "C"` entity of the same name). Kiln takes clang's
+  model because its sema already does (such a declaration is one entity
+  with a global `extern "C"` declaration of the same name, CWG 14), and
+  its symbol is clang's (an unmangled external name).
+  `Ast::extern_c_escapes_unnamed_namespace` owns the exception;
+  `Ast::formal_linkage`, `Ast::linkage`, `Ast::is_extern_c` and the
+  mangler's `has_internal_linkage` all read it. A namespace is internal
+  when unnamed or inside an unnamed one, and external otherwise (including
+  the global namespace `TranslationUnit`). Anything else (an alias, a
+  data member, an enumerator, a parameter, a deduction guide, a closure
+  type, a using-declaration or shadow) has none. Reflection's
+  `has_internal_linkage`/`has_external_linkage`/`has_module_linkage` and
+  sema's redeclaration and module-exposure checks read `formal_linkage`
+  (spec/reflection.md).
+- `Ast::linkage(d) -> Linkage` (WP-3899) is the effective / symbol
+  linkage (clang `NamedDecl::getLinkageInternal`), starting from
+  `formal_linkage` (and `TemplateParamObject` from its type and value)
+  and weakening:
+  - explicit specializations, partial specializations, and instantiations
+    of function and class templates by the template's own linkage, and
+    specializations of function, class, and variable templates by the
+    linkage of every entity named by their template arguments (for
+    variable-template specializations, explicit specializations keep
+    their own declared linkage, instantiations take `static` from the
+    matched pattern, and only `[[clang::internal_linkage]]` on the
+    pattern weakens; template-argument weakening walks recursively
+    through compound types, parameter packs, nested specializations,
+    template template arguments, pointer / reference / member-pointer /
+    reflection / class-type NTTPs and `TemplateParamObject`s, and
+    closure types or local classes; a template argument never weakens to
+    `Linkage::None`, and the global namespace `^^::`, global namespace
+    aliases to non-TU-local namespaces, kept type aliases before
+    canonicalization, and `DataMemberSpec` types/annotations match
+    `kiln_abi::mangle::reflect`);
+  - non-`extern "C"` namespace-scope and class-member functions and
+    variables by their declared type (parameter types and non-deduced
+    return type for functions; variable type for variables), agreeing
+    with `kiln_abi::mangle::is_internal_symbol` and LLVM IR linkage for
+    every emitted symbol with linkage.
+- `Ast::is_tu_local(d) -> Option<bool>` (WP-3899) implements
+  [basic.link]/15-16 bullet by bullet on the finished `Ast`, independent
+  of `Ast::linkage`:
+  - `Some(true)` for unnamed namespaces (and namespaces inside them);
+    entities with internal formal linkage (/15.1.1); entities without
+    linkage (including type aliases/typedefs, function parameters, local
+    variables/classes/enums, and lambda closures) declared or introduced
+    within the definition of a TU-local entity (/15.1.2); namespace
+    aliases in a TU-local scope or aliasing a TU-local namespace; unnamed
+    types (unnamed classes/enums without a typedef name for linkage
+    purposes, and closure types) defined outside a class-specifier,
+    function body, or initializer (/15.2); specializations and partial
+    specializations of a TU-local template (/15.3) or with a TU-local
+    template argument (/15.4, /16, including reflection values, base
+    relationships `(D, B)` when `D` or `B` is TU-local per /16.3.2, and
+    `DataMemberSpec`s per /16.3.3), and members of TU-local class
+    template specializations; and `TemplateParamObject`s whose type or
+    value is TU-local (/16).
+  - `Some(false)` when none of /15.1-15.4 applies (e.g. locals inside a
+    non-TU-local function, a lambda in the initializer of a non-TU-local
+    variable, a namespace-scope variable or function with external formal
+    linkage whose declared type names a TU-local type — an exposure, not
+    TU-local — and non-entities such as data members and enumerators).
+    Note: /15.5 (specializations whose declaration or body is a module
+    exposure) requires sema's exposure state and is not checked here.
+  - `None` when undecidable on the AST (e.g. a cyclic dependency, an
+    unpopulated `DataMemberSpec` description, an unevaluated/dependent
+    template argument expression or type, or an unknown lifetime-extended
+    temporary).
 - `Ast::is_extern_c(d)` is clang's `isExternC`, the symbol view mangling
   and codegen read (`kiln_abi::mangle::is_extern_c` delegates): the
   first declaration is lexically inside an `extern "C"` linkage
@@ -953,6 +1017,156 @@ reads the payloads. Tests: `crates/kiln_parse/tests/using_linkage.rs`,
 `tests/conformance/dcl.link/extern-c-unnamed-namespace-ir.cpp`,
 `tests/conformance/meta.reflection.queries/linkage-block-scope-extern.cpp`,
 `tests/conformance/meta.reflection.queries/linkage-extern-c-unnamed-namespace.cpp`.
+
+### 4.6 Declaration order (WP-3900)
+
+The declaration arena is append-only (§2), so `DeclId` order is the
+order in which sema made the declarations. For tooling clients (a
+client asking "was `D` declared before this using-directive?") it is
+also the order of the declarations' loci, within this class:
+
+**The ordered class.** The written declarations of the translation unit
+(the declarations with a §19 row, `-fkiln-decl-extents`), excluding the
+exemptions below. Namespace- and block-scope declarations of every kind
+are in it: namespaces, aliases, using-directives and -declarations,
+variables, functions, their parameters and locals, classes and
+enumerations (their own declarations; their members are inside their
+bodies), templates and their parameters, concepts, structured bindings,
+the declarations of lambdas' bodies. `Ast::decl_order(sm)` (a
+`DeclOrder`, in `kiln_ast::decl_order`, built from the §19 table in one
+walk) answers `contains(d)`: `d` has a row, this unit owns it, and it is
+none of the exemptions; `Ast::in_decl_order(d, sm)` is the one-off form.
+
+**The guarantee.** For two declarations `a` and `b` of the ordered
+class, `a < b` exactly when `a`'s locus ([basic.scope.pdecl]) precedes
+`b`'s in the translation unit. Sema makes each declaration at its
+locus:
+
+- a declarator's declaration immediately after its complete declarator,
+  before its initializer, trailing requires-clause or body: its
+  parameters, the classes an elaborated-type-specifier in it declares
+  and the declarations in its default arguments, `noexcept` operand and
+  trailing return type precede it (`void f(struct Q*, int a = [] { int
+  k = 0; return k; }())`: `Q`, the first parameter, `a`, `k`, `f`), and
+  a variable precedes the declarations in its initializer;
+- a class, enumeration, namespace or concept immediately after its name
+  (a class's simple-template-id included): the declarations in a
+  base-clause, an enumeration's body or a concept's
+  constraint-expression follow it (a concept is made at its name, out
+  of lookup until its definition is complete, WP-3900);
+- a template parameter after its complete template-parameter
+  ([basic.scope.pdecl]/9): the declarations in its default argument
+  precede it (it is made after its default, WP-3900); a template's
+  parameters precede the templated declaration;
+- an enumerator after its enumerator-definition, an alias-declaration
+  after its defining-type-id, a namespace alias, a using-directive, a
+  `static_assert` and a consteval block at their end: the declarations
+  in them precede them (sema makes a `static_assert` and a consteval
+  block from their finished condition, a consteval block's body being
+  that of its synthesized lambda);
+- a for-range-declaration's variables (and an expansion statement's)
+  after the for-range-initializer ([stmt.ranged]/1, [stmt.expand]).
+
+Macro expansions change nothing (the tokens reach the parser in order:
+`#define M using namespace al; struct A {};` then `M` gives `al` < the
+directive < `A`). Comparing two `DeclId`s is O(1); the client needs no
+position.
+
+**Exemptions** (each confirmed by the investigation, WP-3900;
+`DeclOrder::contains` is false for each):
+
+- *Class bodies.* Member function bodies, default arguments, default
+  member initializers and exception specifications are parsed when the
+  outermost class completes (spec/parse.md §2.4), default member
+  initializers before the member function bodies written above them, so
+  their declarations (locals, using-directives, lambdas' locals, a class
+  an elaborated-type-specifier in a late-parsed default argument
+  declares at namespace scope) follow members written after them. Every
+  declaration written in a class body is exempt.
+- *Trailing requires-clauses.* A function's trailing requires-clause is
+  parsed before sema makes the function, since it takes part in
+  matching redeclarations ([basic.scope.scope]/4), so the declarations
+  in it (a requires-expression's parameters, lambdas' declarations, a
+  class an elaborated-type-specifier there declares) precede the
+  function and its template although its locus is before them: `void
+  f(T t) requires requires(T u) { f(u); }` gives `t` < `u` < `f`. The
+  declarations written from the start of the clause's expression to the
+  function's body (or the end of its declaration) are exempt; the
+  function itself is not.
+- *Enum-bases.* A named enumeration's enum-base is parsed before sema
+  makes the enumeration, since its fixed underlying type takes part in
+  matching redeclarations, so the declarations in it precede the
+  enumeration although its locus is before them (`enum E :
+  decltype(sizeof(struct Q*)) {}`: `Q` < `E`). The declarations written
+  between the enumeration's name and its body are exempt; the
+  enumeration is not.
+- *Specializations.* An explicit specialization or explicit
+  instantiation of a class, function or variable template, or of a
+  member of a class template specialization, is keyed by the
+  specialization's `DeclId` (§19.1 "Keys"), which an earlier use may
+  have made (`S<int>* p;` before `template <> struct S<int> {};`).
+  Likewise a declaration written again under one `DeclId` (a repeated
+  specialization declaration, a repeated opaque enumeration
+  declaration): only its first row is ordered.
+- *Labels.* A label first named by a `goto` before its definition is
+  declared at the `goto`. The table does not say which came first, so
+  every label is exempt.
+- *Imported declarations.* Declarations an imported module or header
+  unit owns (`ModuleTable::owner(d).unit != 0`) are made when the
+  import builds them, in the image's record order (§19.7 `unordered`).
+
+Outside the class, and not written: implicit declarations (special
+members declared lazily at first use, implicit deduction guides,
+builtins and library builtins declared at first call), instantiations
+and their members (an instantiated function's using-directives and
+locals included), and the declarations an error recovery skipped have
+no row and no place in the order. Not suspects: tentative parsing
+declares nothing (spec/parse.md §2.1: the disambiguation scanner only
+classifies names), and a PCH snapshot restores its prefix's
+declarations before the main file's, in their own order.
+
+**The verifier.** `DeclOrder::violations` (`Ast::decl_order_violations(sm)`)
+walks the §19 rows in `DeclId` order, skipping the declarations
+`contains` rejects (it checks labels as below). From each row it bounds
+where the declaration's locus can be, in translation-unit order
+(`decl_order::tu_position`: the `#include` chain down to the file
+location, the expansion point for a macro token):
+
+- exactly, for the kinds whose locus is a token: a class, enumeration,
+  namespace or concept at the end of its name; a template parameter,
+  enumerator, alias-declaration, namespace alias, using-directive,
+  `static_assert` or consteval block at the end of its row; a linkage
+  specification or `export` block at its start;
+- between its name (its first token when unnamed) and the start of its
+  initializer (a variable), of its trailing requires-clause or body (a
+  function), or the end of its row (any other declarator, a
+  using-declaration);
+- a label at or before its definition's name;
+- a structured binding, and a variable whose row ends with neither a
+  `;` nor a `}` (`DeclEnd::Other`: a for-range-declaration's, a
+  condition's), at or after its name only: the row does not bound a
+  for-range variable's locus.
+
+It reports each declaration whose latest possible locus is before the
+earliest possible locus of a declaration with a smaller `DeclId`. Its
+limits: the tokens of one macro expansion compare equal (their
+locations follow the order the expansion allocated them in, not the
+order the parser reads them: a macro argument's tokens are not where
+its parameter is); a declarator made early or late within its bounds
+(a parameter made after its default argument, a variable after its
+initializer's first token) is not caught; structured bindings,
+for-range and condition variables are checked only against the
+declarations after them; labels only against those before them.
+`KILN_DECL_ORDER_VERIFY=1` in a kiln++'s environment turns the table on
+and reports each violation as the error `kiln internal check failed
+(KILN_DECL_ORDER_VERIFY): ...` (`drv_verify_decl_order`), so
+`KILN_DECL_ORDER_VERIFY=1 cargo xtask test tests/conformance` checks
+every unit of the corpus (WP-3900: no violation over its 8,850 tests).
+Tests: `crates/kiln_parse/tests/decl_order.rs` (the repro, the
+suspects, each nested locus above and each exemption by `DeclId`, the
+class-body exemption, and the checker over corpus directories in CI),
+`tests/conformance/decl_extents/order-using-directive.cpp` (the dump
+prints rows in `DeclId` order).
 
 ## 5. Expressions
 ### 5.1 Header
@@ -3038,7 +3252,22 @@ These refine or replace the text above where they differ; each says why.
    rule); the high bit of each raw entry is `via_inline`.
 6. **Lookup placement.** `ctx` is first mapped through `redecl_context`
    (skips `LinkageSpec`/`Export`) and `primary_context` (namespace → first
-   declaration; class/enum → its definition, else itself). Only TU,
+   declaration; class/enum → its definition, else itself). Beside them,
+   `Ast::enclosing_namespace(d) -> DeclId` (WP-3924) walks semantic
+   contexts (`DeclNode::ctx`) from `d` through classes, functions,
+   enumerations, `LinkageSpec`, `Export`, and any other non-namespace
+   declaration to the innermost enclosing `Namespace` or `TranslationUnit`
+   (itself included when `d` is already one), with `primary_context`
+   applied so reopened namespaces return their first declaration and
+   `TranslationUnit` (`self.tu`) counts as the global namespace. Inline
+   namespaces are not skipped (an inline namespace returns itself, and its
+   members return that inline namespace). Following semantic contexts
+   means a `DeclKind::Friend` node yields its befriending class's
+   enclosing namespace, while the befriended declaration (`Function`,
+   `CXXRecord`, …) yields its own semantic enclosing namespace (the
+   befriending class's namespace for an unqualified hidden friend; the
+   nominated namespace for a qualified cross-namespace friend such as
+   `friend void M::g();`). Only TU,
    Namespace, CXXRecord, ClassTemplate(Partial)Specialization and Enum own
    tables; a decl in any other context (function, block) gets no table
    entry and is not appended to a member list. Unscoped enumerators are
@@ -3352,13 +3581,13 @@ edit of this name changes": the unit to check again. The cases
 | a `static_assert` | its condition and message: the `StaticAssert` declaration (a `DeclId` without a name; the dump prints `static_assert@<line>:<col>` of its keyword) |
 | a template | its template-head (each template parameter's type and default argument, the requires-clause): held by the templated declaration, the same declaration that holds the rest of the template's names (a function template's function, a class template's class, an alias template's alias, a variable template's variable); where no template owns the head's parameter list (a class or variable template partial specialization, an out-of-line member of a class template), the declaration the head's declaration declared; an enclosing head (`template<class T> template<class U>`) is held by the same declaration |
 | stage 3: a using-declarator, a namespace alias, a tag declared by a class-, enum- or elaborated-type-specifier | its qualifier and name (the target of an alias); a tag its class-head-name and qualifier, an explicit or partial class specialization's template name |
+| a using-directive (WP-3901) | its qualifier and the nominated namespace's name: its `nns` and `using-directive` entries, at namespace and block scope and when a macro writes it; the `UsingDirective` declaration (a `DeclId` without a name; the dump prints `using-directive@<line>:<col>` of its `using`) |
 
 Not holders: a template parameter (its names are the template's: an
 edit of them changes the template's signature, and the parameter is no
 unit of its own), a requires-expression's parameter scope (its names
 are held by the context around it), a friend's tag names (held by the
-class granting friendship), a using-directive (it declares no named
-entity) and an explicit instantiation of a function or variable (it
+class granting friendship) and an explicit instantiation of a function or variable (it
 declares nothing; its names are held by the context its qualifier
 enters).
 
@@ -3378,8 +3607,13 @@ templated declaration is parsed, `claim_template_head(mark, parsed)`
 gives the head's remaining entries to the templated declaration (the
 pattern of the template whose parameter list the head is, else
 `parsed`, the last declaration the head's simple-declaration declared).
-An enumerator and a `static_assert` claim with `claim_written_names`,
-names only: their closures keep the lexical context (§5.9). The same
+An enumerator, a `static_assert` and a using-directive (its mark taken
+before its qualifier, WP-3901) claim with `claim_written_names`, names
+only: their closures keep the lexical context (§5.9). A using-directive
+whose operand is a splice (`using namespace [:^^a::n:];`) records no
+`using-directive` entry, and the names in the splice's operand keep the
+lexical context; one whose namespace name is not found (diagnosed)
+makes no declaration, so its entries keep the lexical context too. The same
 marks and claims decide closure owners otherwise (§5.9, WP-2023):
 every other claim also claims the closures created since its mark,
 and template parameters claim closures (not names).
@@ -3888,7 +4122,10 @@ name and `:` when not in the main file. `<spelling>` is the source text
 of the range. The fields after `exp=` are the lookup provenance
 (§18.7.5). `<entity>`, `found=` and `in=` print the declaration's
 qualified name (lambdas as `(lambda)`; a function or template
-parameter unqualified) and `@<line>:<col>` of its location; no entity prints `(dependent)` or `(unresolved)`; `in=(tu)`
+parameter unqualified; anonymous structs/unions and other unnamed tags
+print each enclosing scope once and use only the file's base name in
+`at <basename>:<line>:<col>`, never a cwd-relative command-line path,
+WP-3895) and `@<line>:<col>` of its location; no entity prints `(dependent)` or `(unresolved)`; `in=(tu)`
 for the translation unit. `q=` names the qualifier entry by its start
 position; `q=::` is followed by the position of the leading `::` when
 it was recorded (always, since WP-2326; §18.11.2), `q=specifier:` by
@@ -3899,7 +4136,8 @@ its flags (§18.13); `args=` the `<` and `>` of a friend function
 template specialization's template argument list (§18.11.2);
 `shared=` the rest of the declarator group that holds a `GROUP` entry
 with `in=` (§18.3.1). A `static_assert` prints `static_assert@` and its
-keyword's position. A
+keyword's position, a using-directive `using-directive@` and the
+position of its `using` (WP-3901). A
 ud-suffix's position is a column inside its
 literal token. `exp=` is the outermost expansion point of a name written in
 a macro. The harness directive `written-refs: <golden>`
@@ -4172,11 +4410,13 @@ After `exp=` (§18.6), in this order and each only when present:
   the directive's location;
 - `adl-ns=`, `adl-cls=`, `adl-enum=`, `adl-bring=`: the set's namespaces
   (`::` for the global namespace), classes and enumerations,
-  comma-separated, each printed as `<entity>` is, except that an unnamed
-  class or enumeration prints as `(anonymous)@<line>:<col>` (its location
-  names it); a list that is empty is not printed, and an empty set prints
-  `adl-ns=` alone with nothing after it. When per-namespace bringers are
-  recorded (§18.16, WP-3885), `adl-bring=` follows as semicolon-separated
+  comma-separated, each printed as `<entity>` is (using the file's base
+  name and single enclosing scopes for anonymous members, §18.6,
+  WP-3895), except that an unnamed class or enumeration prints as
+  `(anonymous)@<line>:<col>` (its location names it); a list that is
+  empty is not printed, and an empty set prints `adl-ns=` alone with
+  nothing after it. When per-namespace bringers are recorded (§18.16,
+  WP-3885), `adl-bring=` follows as semicolon-separated
   `<ns><-<b1>,<b2>` pairs in `adl-ns` order;
 - `names=<n1>,<n2>` and `routes=...` (§18.16, WP-3885): `names=` lists
   the looked-up names when more than one was considered (`[over.match.oper]/3.4`);
@@ -7441,7 +7681,7 @@ entity)` so instantiation order does not affect the dump.
 #### 18.15.5 Carriage and cost
 
 - **PCH snapshots.** `WrittenRefsSection::token_less` carries the live
-  rows (`FORMAT_VERSION` 203; with `holder` since 218, WP-3957), validated
+  rows (`FORMAT_VERSION` 203; with `holder` since 221, WP-3957), validated
   on restore (every `adl` id in range; live rows indexed in
   `token_less_seen`).
 - **Module images.** The `refs` section (spec/modules.md §11.11)
@@ -7450,7 +7690,7 @@ entity)` so instantiation order does not affect the dump.
   carried body/declaration, or `TokenLessCause::None` when from a
   non-inline function body omitted by the image (preserving `loc` so the
   dump matches a replay identically). `holder` is a tenth word
-  (`IMAGE_VERSION` 121, WP-3957), `NONE` when the image does not carry the
+  (`IMAGE_VERSION` 122, WP-3957), `NONE` when the image does not carry the
   holder's declaration (the importer's row then has `holder: None`).
   Entries in the preamble are skipped (the importer records them by
   replaying the preamble).
@@ -7784,8 +8024,10 @@ body, without re-lexing. `kiln_ast::decl_extents`; the field
   order, a shared row once per declaration), `len()` (rows, a shared
   row once),
   `module_decls()` (the module and import declarations' rows, §19.9),
-  `namespace_head(d)`, `namespace_openings(d)`, `written_inline(d)`
-  (§19.4),
+  `namespace_head(d)`, `namespace_openings(d)`, `written_inline(d)`,
+  `namespace_def(ast, d)`, `namespace_defs(ast)`, `verify_namespace_defs(ast)`
+  (§19.4), `decl_file_range(d, sm)`, `decl_row_file_range(d, n, sm)`,
+  `span_file_range(span, sm)` (§19.10),
   `dump(ast, sm, main)` (§19.7). Helpers on the row: `semi()` (the `;`
   as a span), `qualified_name()` (`[qual, name.hi)`), `prefix()` (the
   decl-specifier part shared by a declarator group).
@@ -7887,51 +8129,99 @@ and `c` is the start of `a` (so `qualified_name()` of `c` is `a::b::c`).
 An inline component (`a::inline b`) is the same. A namespace alias is
 one row from `namespace` to `;` with `name` the alias.
 
-**Headers** (WP-3850). `NamespaceData::INLINE` is the namespace's
-inlineness, which an extension takes from the original definition
-whether it repeats the keyword or not ([namespace.def.general]/3), so
-it cannot say which opening wrote `inline`; a client that rewrites a
-header also needs its shape without re-lexing it. So each opening (each
-row above: a plain opening, a reopening, the anonymous one, each
-component of a nested definition) has a `NamespaceHead` (12 bytes):
+**Headers and namespace-definition records** (WP-3850, WP-3875).
+`NamespaceData::INLINE` is the namespace's inlineness, which an extension
+takes from the original definition whether it repeats the keyword or not
+([namespace.def.general]/3), so it cannot say which opening wrote `inline`;
+a client that rewrites or indexes a header also needs its exact token shape
+and lexical parent without re-lexing it. So each opening (each row above:
+a plain opening, a reopening, the anonymous one, each component of a nested
+definition) has a `NamespaceHead` (16 bytes):
 
 | field | meaning |
 |---|---|
 | `namespace_kw` | the definition's `namespace` keyword (shared by the components of `a::b::c`) |
 | `inline_kw` | the `inline` written on this opening: before `namespace`, or after the `::` before its component (`a::inline b`); invalid when none, also for an extension of an inline namespace that omits it; recorded for an extension that sema rejects for adding it to a non-inline namespace |
-| `flags` | `HAS_ATTRS`: the header holds an attribute-specifier (`[[...]]`, `__attribute__((...))`, `__declspec(...)`, `alignas(...)`), whether sema keeps, ignores or drops it (an unknown `[[foo]]`); `NOT_SPELLED`: a header token is not spelled where it stands, because it comes from a macro expansion (a name `NS` from `#define NS n`) or the file text between two header tokens holds more than whitespace, comments and line splices (a `_Pragma`, a macro that expands to nothing, a directive) |
+| `rbrace` | the closing `}` token consumed at the end of the definition's body (exact raw `Loc`, including digraph `%>` or a macro token; invalid when error recovery hit EOF without a `}`; WP-3875) |
+| `flags` | `HAS_ATTRS`: the header holds an attribute-specifier (`[[...]]`, `__attribute__((...))`, `__declspec(...)`, `alignas(...)`), whether sema keeps, ignores or drops it (an unknown `[[foo]]`); `NOT_SPELLED`: a header token is not spelled where it stands, because it comes from a macro expansion (a name `NS` from `#define NS n`) or the file text between two header tokens holds more than whitespace, comments and line splices (a `_Pragma`, a macro that expands to nothing, a directive, an `#include`) |
 
 The header is the tokens from the opening's `inline` or `namespace` to
 its `{`, both included (a leading `export` and the declaration's other
 leading tokens are not part of it). Each component's name is its row's
-`name`. Locations are raw token locations (§19.6): an `inline` from a
-macro (`#define INL inline`) is a macro location whose `spelling_loc` is
-in the `#define` and whose `expansion_loc` is the use. The parser
-records the openings of a definition together, before its body, and
-reads the flags by looking ahead from the header's first token to its
-`{` (no token is consumed, no event fires early).
+`name`, and its `{` is its row's `body.lo`. Locations are raw token
+locations (§19.6): an `inline` or `namespace` from a macro (`#define INL
+inline`, `#define NS namespace foo {`) is a macro location whose
+`spelling_loc` is in the `#define` and whose `expansion_loc` is the use,
+and a multi-file namespace (e.g. `namespace` in `b.h`, `other {` in `n1.h`,
+`}` in `b.h`) keeps each token's exact raw `Loc` without ever repairing a
+location into another file. The parser records the openings of a definition
+together, before its body, reads the flags by looking ahead from the
+header's first token to its `{` (no token is consumed, no event fires
+early), and records `rbrace` when closing the body.
+
+**Namespace-definition view (`NamespaceDef`, WP-3875).**
+`DeclExtents::namespace_def(ast, d)` / `Ast::namespace_def(d)` (and the
+`ExactSizeIterator` `DeclExtents::namespace_defs(ast)` /
+`Ast::namespace_defs()`) return a `NamespaceDef` per namespace opening in
+declaration order, assembled on demand from `ns_heads`, the opening's
+`DeclExtent`, and `ast.decls.lexical_ctx(d)` (0 extra bytes stored):
+
+| field | type | meaning |
+|---|---|---|
+| `decl` | `DeclId` | the `Namespace` declaration this opening built |
+| `parent` | `DeclId` | lexical parent (`TranslationUnit`, enclosing `Namespace`, `LinkageSpec` for `extern "C++" {}`, `Export` for `export {}` / `export namespace`) |
+| `namespace_kw` | `Loc` | raw `Loc` of `namespace` |
+| `inline_kw` | `Option<Loc>` | raw `Loc` of `inline` written on this opening, if any |
+| `name` | `Option<Span>` | raw name token span; explicitly `None` for an anonymous namespace |
+| `lbrace` | `Loc` | raw `Loc` of `{` |
+| `rbrace` | `Option<Loc>` | raw `Loc` of `}`; `None` only when EOF error recovery consumed no `}` |
+| `component_index` | `u32` | 0-based index within a nested-namespace-definition (`0` when non-nested) |
+| `component_count` | `u32` | component count of the nested-namespace-definition (`1` when non-nested) |
+| `first_decl` | `DeclId` | first component's `DeclId` (`decl` when `component_index == 0`) |
+| `has_attrs` | `bool` | `NamespaceHead::HAS_ATTRS` |
+| `not_spelled` | `bool` | `NamespaceHead::NOT_SPELLED` |
+
+**Invariant** (checked by `DeclExtents::verify_namespace_defs(ast)`): when
+`decl_extents` is on, every non-implicit `Namespace` declaration the parser
+built has a `NamespaceDef` row — including macro-written definitions,
+definitions inside `extern "C++" {}` or `export {}`, anonymous namespaces,
+and multi-file definitions — and every `NamespaceDef` names a written
+`Namespace` with valid `namespace_kw` and `lbrace`, matching name presence,
+in-bounds `component_index < component_count`, consistent `first_decl`, and
+`parent == lexical_ctx`. Off, `namespace_defs()` is empty and
+`namespace_def(d)` is `None`. `-fsyntax-only` runs `verify_namespace_defs`
+whenever `-fkiln-decl-extents` (or `-fkiln-dump-decl-extents`) is on, and
+`cargo xtask extents` passes `-fkiln-decl-extents` and fails any unit whose
+invariant check fails, so every unit of the corpus sweep verifies it.
 
 Read access on `DeclExtents`: `namespace_head(d)` (opening `d`'s
 header), `namespace_openings(d)` (the openings of `d`'s definition in
 source order, `a`, `b`, `c` for any of them: the adjacent heads that
 share the `namespace` keyword), `written_inline(d)` (and
-`Ast::written_inline(d)`, `NamespaceHead::inline()`); `None` / empty
-when `d` has no header or the table is off. Write:
-`set_namespace_head(d, h)`.
+`Ast::written_inline(d)`, `NamespaceHead::inline()`), `namespace_def(ast,
+d)` / `Ast::namespace_def(d)`, `namespace_defs(ast)` /
+`Ast::namespace_defs()`, `verify_namespace_defs(ast)`; `None` / empty when
+`d` has no header or the table is off. Write: `set_namespace_head(d, h)`
+and `set_namespace_rbrace(d, rbrace)`.
 
-Storage: a side list `ns_heads` of `(DeclId, NamespaceHead)`, 16 bytes
-per namespace opening, ascending by declaration; nothing in the row
-(whose three padding bytes cannot hold a `Loc`), nothing per other
-declaration, and nothing when the table is off: it is opt-in with the
-table. A namespace definition is never parsed tentatively, so
-`truncate` leaves the list alone. On `<bits/stdc++.h>` (libstdc++ 14,
-`-std=c++26`): 688 namespace openings, 27 with a written `inline`, 285
-with an attribute in the header, 314 not spelled (the library's
-namespace macros); `decl_extents` grows by 11,008 bytes live (688 x 16,
-4,568,156 to 4,579,164, +0.24%; total accounted memory +0.02%); off,
-the memory report is unchanged (no `decl_extents` row). The dump
-(§19.7) appends ` ns=<L:C>`, ` inline=<L:C>` (` inline-exp=<L:C>` from
-a macro), ` header-attrs` and ` header-unspelled` to a namespace's row.
+Storage: a side list `ns_heads` of `(DeclId, NamespaceHead)`, 20 bytes
+per namespace opening (16 bytes for `NamespaceHead` + 4 for `DeclId`),
+ascending by declaration; nothing in the row (whose three padding bytes
+cannot hold a `Loc`), nothing per other declaration, and nothing when the
+table is off: it is opt-in with the table. A namespace definition is never
+parsed tentatively, so `truncate` leaves the list alone. On
+`<bits/stdc++.h>` (libstdc++ 14, `-std=c++26`): 688 namespace openings,
+27 with a written `inline`, 285 with an attribute in the header, 314 not
+spelled (the library's namespace macros), 22 nested components, 38 inside
+`LinkageSpec`; `ns_heads` holds 13,760 bytes live (688 × 20, +2,752 B over
+WP-3850's 11,008 B; total `decl_extents` 4,581,916 B live and reserved);
+off, the memory report has no `decl_extents` row (0 bytes allocated). The
+dump (§19.7) appends ` ns=<L:C>` (` ns-exp=<L:C>` from a macro),
+` inline=<L:C>` (` inline-exp=<L:C>` from a macro), ` rbrace=<L:C|none>`
+(` rbrace-exp=<L:C>` from a macro), ` nested=<i>/<n>`
+(when `component_count > 1`), ` parent=LinkageSpec|Export` (when lexically
+inside a transparent `LinkageSpec` or `Export`), ` header-attrs` and
+` header-unspelled` to a namespace's row.
 
 ### 19.5 Declarator groups
 
@@ -7975,16 +8265,24 @@ way.
   129; 146 since WP-2091, which adds the module and import declarations'
   rows; 152 since WP-2470, which adds the later rows of §19.1; 157 since
   WP-2541, which adds the written attributes of §19.2; 213 since
-  WP-3850, which adds the namespace headers of §19.4), with its
-  on bit; the consumer then sets that bit from its own
-  options. `-fkiln-decl-extents` is part of the PCH identity (a producer
-  and a consumer must agree); `-fkiln-dump-decl-extents` is not, and
-  makes the producer take two passes.
+  WP-3850, which adds the namespace headers of §19.4; 219 since WP-3875,
+  which adds `NamespaceHead::rbrace`, `DeclExtents::imported_ranges`,
+  `FileRangeError::{Imported, StaleFile}`, and `SourceManager::partial_bases`),
+  with its on bit; the consumer then sets that bit from its own
+  options. `DeclExtents`'s `Snap` codec preserves and validates
+  `imported_ranges` (including checking each `Ok` `FileRange`'s `FileId`
+  and byte range against the restored `SourceManager` via
+  `DeclExtents::check_restored_files`); note that a PCH containing an
+  `import` currently replays rather than snapshotting. `-fkiln-decl-extents`
+  is part of the PCH identity (a producer and a consumer must agree);
+  `-fkiln-dump-decl-extents` is not, and makes the producer take two passes.
 - **Module images** (spec/modules.md §11.11; IMAGE_VERSION 62, 79
   since WP-2091, 81 since WP-2470, which carries every row of a
   declaration written more than once, 84 since WP-2541, which carries
   the rows' written attributes of §19.2, 117 since WP-3850, which
-  carries the namespace openings' headers of §19.4). A
+  carries the namespace openings' headers of §19.4, 121 since WP-3875,
+  which adds `rbrace` to each namespace header entry and carries each
+  extent row's pre-computed file-range verdict of §19.10). A
   module unit parsed with the
   table on carries a row
   per record that has one and per parameter of a function record,
@@ -8021,7 +8319,7 @@ row (`iter()`): by declaration in `DeclId` order, a declaration written
 more than once under one `DeclId` (§19.1) once per row in source order:
 
 ```
-<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [inline=<L:C> [inline-exp=<L:C>]] [header-attrs] [header-unspelled]]
+<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [ns-exp=<L:C>] [inline=<L:C> [inline-exp=<L:C>]] rbrace=<L:C|none> [rbrace-exp=<L:C>] [nested=<i>/<n>] [parent=LinkageSpec|Export] [header-attrs] [header-unspelled]]
 ```
 
 Positions are spelling locations, prefixed with the file's base name and
@@ -8119,16 +8417,159 @@ module fragment's `module;` and the private module fragment's
 a directive the preprocessor rejected. Rows of a unit built from a
 module image: §19.6.
 
-Tests: `crates/kiln_ast/src/decl_extents.rs` (row sizes, off records
+### 19.10 Declaration file ranges (WP-3875)
+
+Raw extent spans (§19.6) keep lexer token locations, which may lie inside
+macro expansions or span included files. For tooling clients that need the
+source-file bytes a declaration's text occupies, `DeclExtents::decl_file_range(d, sm)`
+(forwarded as `Ast::decl_file_range(d, sm)`), `DeclExtents::decl_row_file_range(d, n, sm)`,
+and `DeclExtents::span_file_range(span, sm)` compute `Result<FileRange, FileRangeError>`
+directly from the recorded extent row and `SourceManager` (0 bytes of extra
+storage on parsed TUs; rows imported from a module image carry their
+pre-computed verdict in `DeclExtents::imported_ranges`):
+
+- `FileRange { file: FileId, start: u32, end: u32 }` (12 bytes): the
+  smallest contiguous byte range `[start, end)` in one `SourceManager`
+  buffer (`file`) that contains every recorded token/span of the
+  declaration (`full`, `own`, `name`, `qual`, `body`, `specs_end`, any
+  `NamespaceHead` keywords/`}`, and any `WrittenAttr` spans). Byte offsets
+  are relative to `sm.text(file)` (helper `FileRange::text(sm)` slices it).
+  For lazily-loaded or recorded module/snapshot files, returning `Ok`
+  requires that `SourceManager::file_matches_disk(file)` succeed:
+  - **Path-identity rule.** The path resolved by the importer from the
+    buffer's name (`sm.work_dir().join(sm.file_name(file))`) and the
+    exporter's verified absolute disk path (`ImageFile::path` for
+    declaration-image files, `CapsuleFile::disk_path` for replayed module
+    files) must both refer to the same regular on-disk file (identical
+    `FileKey` — `(dev, ino)` on Unix, canonical path elsewhere — and not
+    overlaid). If the importer runs in another working directory where an
+    exporter-relative buffer name (`p.cppm`, `./h.h`) does not resolve to
+    the exporter's verified file — including when a decoy or byte-identical
+    copy exists at the importer-relative path — `file_matches_disk` fails
+    closed and returns `Err(FileRangeError::StaleFile)`.
+  - **Content check.** The verified on-disk file's decoded UTF-8 bytes must
+    still match the buffer's recorded byte length and **64-bit FNV-1a**
+    content hash (`kiln_source::hash::content_hash`, not cryptographic).
+  - **Caching and non-rechecked origins.** Disk verification (both
+    path-identity and 64-bit FNV-1a content check) runs **once per buffer
+    per process** and is cached via `OnceLock`. Normal `Disk`, `Virtual`,
+    and `Overlay` buffers are not re-checked against the filesystem, so a
+    long-lived client holding a `SourceManager` can still observe `Ok`
+    after a subsequent on-disk edit.
+  A stale, missing, path-mismatched, or stand-in recorded copy returns
+  `Err(FileRangeError::StaleFile)`.
+- **Macro invocations included.** Every macro-expanded token walks outward
+  through `SourceManager::expansion_info` to its outermost invocation in
+  one file, including the entire invocation: macro name through closing `)`
+  for function-like macros (including multi-line invocations and tokens
+  coming from macro arguments or nested macro expansions), or macro name
+  for object-like macros. Unlike `SourceManager::editable_file_range`
+  (spec/source.md "Editable file ranges"), which refuses a declaration that
+  does not begin and end on macro-expansion boundaries (e.g. one of two
+  declarations produced by a single macro), `decl_file_range` includes the
+  whole enclosing invocation.
+- **Never approximate.** When no single contiguous file range exists, the
+  query returns an explicit `Err(FileRangeError)` rather than a partial or
+  repaired range. Beyond checking every recorded span endpoint, both
+  `decl_row_file_range` and `span_file_range` check the interior of the
+  candidate file range `[start, end)` against `SourceManager`'s lazily
+  indexed `#include`/`#embed` sites and cross-file macro invocation
+  endpoints (`SourceManager::has_inclusion_or_embed_in`,
+  `SourceManager::has_cross_file_macro_in`, O(log N) per query after one
+  linear scan). The interior check is conservative: any recorded inclusion
+  inside `[start, end)` — including a zero-token `#include` that actually
+  entered the file — returns `Err(FileRangeError::SpansFiles)`, whereas a
+  skipped re-include (include guard or `#pragma once`) records no inclusion
+  and gives `Ok`, as do normal single-file macro invocations inside
+  `[start, end)` and directives outside `[start, end)`.
+  - `FileRangeError::NoExtent`: `d` has no recorded extent row (recording
+    is off, or `d` is implicit or an instantiation).
+  - `FileRangeError::SpansFiles`: the declaration's tokens (after macro
+    expansion) lie in more than one file or more than one `#include`
+    inclusion of a file (including a multi-file namespace whose `namespace`
+    and `}` lie in one header while its name and `{` lie in an included
+    header), or an `#include`/`#include_next`/`#import` or `#embed`
+    directive occurs inside `[start, end)` (or a span endpoint comes from
+    `#embed`).
+  - `FileRangeError::MacroSpansFiles`: a macro invocation contributing a
+    token — or any cross-file macro invocation starting in `[start, end)`
+    or ending in `(start, end]` — has its outermost start and end in
+    different files or inclusions (e.g. `F(` at the end of a header closed
+    by `3)` in the includer).
+  - `FileRangeError::Synthetic`: a token has no real file location
+    (invalid, unknown, or expanded directly inside `<built-in>`,
+    `<command line>`, or `<scratch space>`).
+  - `FileRangeError::Imported`: `span_file_range` (or a recomputation on a
+    row without a stored verdict) touched a file range or macro expansion
+    entry recreated from a partial module-image location table
+    (`SourceManager::is_partial_entry`), where uncarried interior
+    `#include`/`#embed`/cross-file macro records are absent. Use
+    `decl_file_range` / `decl_row_file_range` to query an imported
+    declaration's stored verdict.
+  - `FileRangeError::StaleFile`: the target `SourceManager` buffer comes
+    from a lazily-loaded or recorded module/snapshot file whose on-disk
+    bytes no longer match the buffer's recorded length and 64-bit FNV-1a
+    hash (modified — including same-length edits — or missing), whose
+    importer-resolved buffer name (`sm.work_dir().join(sm.file_name(file))`)
+    does not identify the same on-disk file (`FileKey`) as the exporter's
+    verified absolute path, or which is a recorded fallback stand-in copy.
+- **Module images (`-fkiln-bmi-image`).** A module image carries only
+  source-manager records referenced by carried locations, so an interior
+  `#include`, `#embed`, or cross-file macro whose tokens are not carried
+  (e.g. a `static_assert` inside an included header) leaves no inclusion or
+  expansion record in the importer's `SourceManager`. `Locs::build_rooted`
+  marks every recreated file range and macro expansion base in
+  `SourceManager::partial_bases`, so `span_file_range` on any imported span
+  fails closed with `Err(FileRangeError::Imported)`. To ensure an imported
+  declaration never falsely returns `Ok`, the image writer evaluates
+  `decl_row_file_range` against the exporting unit's complete
+  `SourceManager` and stores each carried row's `Result<FileRange, FileRangeError>`
+  verdict in the `extents` section (a 1-byte `OkSameAsFull` tag when `Ok`
+  matches the row's carried raw `full` span, an explicit `Ok` file-table
+  index + byte range otherwise, or a 1-byte `FileRangeError` tag). On
+  import, `DeclExtents::imported_ranges` stores the remapped verdict per
+  imported row, and `decl_row_file_range` / `decl_file_range` return it
+  directly (after verifying `SourceManager::file_matches_disk` for `Ok`
+  verdicts) without recomputing from partial import-side records
+  (preserving exact verdicts across transitive module images; mutating a
+  row via `set`, `get_mut`, `entry`, `add_attr`, `set_namespace_head`, or
+  `set_namespace_rbrace` clears its stored verdict).
+
+Tests: `crates/kiln_source/src/manager.rs`
+(`range_boundary_queries_cover_inclusions_embeds_and_cross_file_macros`,
+`file_matches_disk_enforces_path_identity_against_work_dir`),
+`crates/kiln_ast/src/decl_extents.rs` (row sizes, off records
 nothing, set and share, `semi`/`prefix`, truncation, lambda names,
 module rows only when on, the trimmed capacity;
-`namespace_heads_group_by_definition`, WP-3850),
+`namespace_heads_group_by_definition`, WP-3850/WP-3875;
+`imported_file_ranges_preserve_verdicts_and_rollback`,
+`mutating_imported_row_clears_stored_verdict`,
+`imported_range_snapshot_round_trip_and_file_bounds`, WP-3875),
+`crates/kiln_sema/src/bmi_image.rs`
+(`extent_verdicts_compact_encoding_and_validation`, `fuzz_never_panics`),
+`crates/kiln_sema/src/snap.rs`
+(`get_ast_checks_imported_file_range_bounds`),
 `crates/kiln_parse/tests/decl_extents.rs` (the API on parsed source,
 capacity equal to length after the parse; `every_written_declaration_has_a_row`:
 every declaration of a source of every kind has a row but implicit
-declarations and copies, and no instantiation has one;
-`written_inline_is_per_opening` and `namespace_header_shape`, WP-3850),
-`crates/kiln_driver/src/snap_tests.rs` (`snapshot_round_trip_decl_extents`)
+declarations and copies, no instantiation has one, and
+`verify_namespace_defs` passes; `written_inline_is_per_opening` and
+`namespace_header_shape`, WP-3850; `namespace_defs_multifile_repro`,
+`namespace_defs_all_forms_and_parents`, `decl_file_range_macros`,
+`decl_file_range_errors`, `decl_file_range_interior_directives_and_macros`,
+and `namespace_unclosed_eof_dumps_rbrace_none`, WP-3875),
+`crates/kiln_driver/src/snap_tests.rs` (`snapshot_round_trip_decl_extents`,
+verifying `namespace_defs()` round-trip and invariant),
+`crates/kiln_driver/tests/modules_bmi.rs`
+(`image_decl_file_range_preserves_interior_errors_and_ok_controls`,
+`image_span_file_range_rejects_partial_records`,
+`stale_module_files_do_not_return_ok_file_ranges`,
+`image_cross_dir_decoy_buffers_do_not_return_ok_file_ranges`,
+`replay_cross_dir_identical_copy_does_not_return_ok_file_ranges`,
+verifying exact `decl_file_range` agreement, `span_file_range` fail-closed
+`Imported` rejection, path-identity enforcement across working directories,
+and `StaleFile` detection across module compilation,
+`-fkiln-bmi-image`, replay, and transitive module re-exports, WP-3875)
 and `tests/conformance/decl_extents/` (one per case of §19.2-§19.6,
 macros, templates, a PCH and module-image round trips:
 `module-image.cpp`/`module-replay.cpp` for an image without a preamble,
@@ -8138,7 +8579,9 @@ and a header unit; `elaborated-refs.cpp`, `stmt-decls.cpp` and
 `contract-result.cpp` for WP-2629/WP-2630; `written-inline.cpp`,
 `written-inline-mismatch.cpp` and `namespace-header.cpp` for the
 namespace headers of §19.4, which `namespaces.cpp`, `pch.cpp` and the
-module pair also carry, WP-3850).
+module pair also carry, WP-3850; `ns-split-a.cpp`, `ns-split-c.cpp`, and
+`ns-unclosed-eof.cpp` for multi-file and EOF-unclosed namespace
+definitions, WP-3875).
 
 ## 20. Public tables for tooling clients (WP-2024)
 
@@ -9895,14 +10338,36 @@ that is not a definition keeps only an explicit visibility
 `dso_local`.
 
 What the finished-unit version cannot answer: the visibility of a
-declaration's symbol when it is not a definition (above); the internal
-linkage clang gives an entity named only through types of internal
-linkage, which `Ast::linkage` does not model, so such a specialization
-answers its computed visibility, not default; and, within a cycle (a
-closure type naming its own owner variable), the answer may depend on
-which declaration was asked first, as in code generation.
+declaration's symbol when it is not a definition (above); and, within a
+cycle (a closure type naming its own owner variable), the answer may depend
+on which declaration was asked first, as in code generation. (Specializations
+with TU-local template arguments now have `Linkage::Internal` from
+`Ast::linkage` — §4.5, §29.4, WP-3899 — and so answer `Visibility::Default`.)
 
-### 29.4 Tests
+### 29.4 Linkage of specializations and TU-locality ([basic.link]/4, /15-16; WP-3899)
+
+`Ast::formal_linkage(d)` (§4.5) computes the pure language-rule linkage of
+[basic.link]/3-6 (used by reflection's `has_*_linkage` queries and sema's
+redeclaration and module-exposure checks). `Ast::linkage(d)` (§4.5)
+computes effective / symbol linkage (clang `NamedDecl::getLinkageInternal`),
+weakening function and class template specializations and partial
+specializations by their template, weakening all specializations by their
+template arguments (recursively through compound types, packs, nested
+specializations, template template arguments, pointer/reference/member-pointer/reflection/class-type
+NTTPs and `TemplateParamObject`s, and closure types or local classes) —
+while variable-template explicit specializations keep their own declared
+linkage, instantiations take `static` from the matched pattern, and only
+`[[clang::internal_linkage]]` on the pattern weakens — and weakening
+non-`extern "C"` namespace-scope and class-member functions and variables
+by their declared type, agreeing with `kiln_abi::mangle::is_internal_symbol`
+and LLVM IR linkage for every emitted symbol with linkage. `Ast::is_tu_local(d) -> Option<bool>` (§4.5)
+implements [basic.link]/15.1-15.4 and /16 bullet by bullet independently
+of `Ast::linkage`, returning `None` when undecidable (cycles, unpopulated
+`DataMemberSpec`, or dependent arguments). Both walks use cycle-safe
+memoization that never permanently caches cycle-tainted intermediate
+results.
+
+### 29.5 Tests
 
 `crates/kiln_parse/tests/unit_queries.rs`: `var_definition_basic_def`,
 `var_definition_c_tentative`, `associated_entities_basic_lookup_argdep`,
@@ -9910,10 +10375,16 @@ which declaration was asked first, as in code generation.
 `associated_entities_meta_info`, `visibility_default_hidden_class_member`
 (default, `-fvisibility=hidden`, class against member attribute,
 anonymous namespace, `-fvisibility-ms-compat`),
-`visibility_template_arguments`, `visibility_inlines_hidden`. That the
-existing callers keep their behaviour is the corpus (the
-`basic.lookup.argdep`, `class.static.data`, `depr.static.constexpr`,
-`temp.expl.spec` and `tests/codegen/visibility_*` tests). The constant
-evaluator's "declared here" note used a narrower copy of §29.1 that took
-an in-class static data member with an initializer for a definition:
+`visibility_template_arguments`, `visibility_inlines_hidden`,
+`linkage_specialization_tu_local_args`, `is_tu_local_queries`,
+`is_tu_local_basic_link_15`, `linkage_reflection_args`;
+`crates/kiln_codegen/tests/linkage_ir_sweep.rs` (symbol-by-symbol sweep
+comparing `Ast::linkage`, `is_internal_symbol`, and LLVM IR linkage). That
+the existing callers keep their behaviour is the corpus (the
+`basic.lookup.argdep`, `basic.link/tu-local-specialization-linkage-ir.cpp`,
+`basic.link/exposure-ttp-tu-local.cpp`, `class.static.data`,
+`depr.static.constexpr`, `temp.expl.spec` and `tests/codegen/visibility_*`
+tests). The constant evaluator's "declared here" note used a narrower copy
+of §29.1 that took an in-class static data member with an initializer for
+a definition:
 `tests/conformance/expr.const/declared-here-static-member-definition.cpp`.

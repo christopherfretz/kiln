@@ -5,7 +5,7 @@
 28:28-28:29  type  'T' -> T@28:17 in=(anonymous)@28:29
 29:39-29:40  type  'T' -> T@29:17 in=n::u@29:24
 29:37-29:38  expr  'v' -> n::v@22:34 in=n::u@29:24
-32:17-32:18  using-directive  'n' -> n@21:11 in=d@31:11
+32:17-32:18  using-directive  'n' -> n@21:11 in=using-directive@32:1
 35:37-35:38  nns  'n' -> n@21:11 in=g@35:24
 35:40-35:41  expr  'v' -> n::v@22:34 found=n::v@22:34 q=35:37 in=g@35:24
 35:49-35:50  nns  'n' -> n@21:11 in=g@35:24
