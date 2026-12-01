@@ -1627,7 +1627,11 @@ impl Sema<'_, '_> {
         // A using-shadow of the scope or a block-scope `extern` of the
         // namespace named `name` (WP-3856).
         if prev.is_none()
-            && self.diagnose_form_kind_conflict(name, crate::kind_conflict::NewForm::Namespace, name_loc)
+            && self.diagnose_form_kind_conflict(
+                name,
+                crate::kind_conflict::NewForm::Namespace,
+                name_loc,
+            )
         {
             return None;
         }

@@ -117,32 +117,7 @@ impl Sema<'_, '_> {
             return None;
         }
         if matches!(new, NewForm::BlockVar | NewForm::BlockFunction) {
-            if !self.in_local_scope() || self.in_template() {
-                return None;
-            }
-            let ns = self.enclosing_namespace()?;
-            let hit = self
-                .ast
-                .lookup_local(ns, DeclName::ident(name))
-                .iter_with_inline()
-                .filter(|&(_, via_inline)| !via_inline)
-                .map(|(d, _)| d)
-                .find(|&d| {
-                    if self.ast.decls.get(d).misc().friend() == FriendKind::Undeclared {
-                        return false;
-                    }
-                    let k = self.kind_of(d);
-                    matches!(
-                        k,
-                        DeclKind::Namespace
-                            | DeclKind::EnumConstant
-                            | DeclKind::ClassTemplate
-                            | DeclKind::VarTemplate
-                            | DeclKind::TypeAliasTemplate
-                            | DeclKind::Concept
-                    ) || new == NewForm::BlockVar && k == DeclKind::FunctionTemplate
-                });
-            return hit.map(KindHit::Decl);
+            return self.block_kind_conflict(name, new == NewForm::BlockVar);
         }
         let ns = self.current_namespace_scope()?;
         let scope = self.lookup_current_scope(name);
@@ -221,6 +196,38 @@ impl Sema<'_, '_> {
             .map(KindHit::Decl)
     }
 
+    /// [`Sema::form_kind_conflict`] for a block-scope `extern` variable
+    /// (`var`) or function declaration: a namespace, enumerator, class,
+    /// variable or alias template or concept (a function template too, for
+    /// a variable) of the innermost enclosing namespace's own scope.
+    fn block_kind_conflict(&self, name: Symbol, var: bool) -> Option<KindHit> {
+        if !self.in_local_scope() || self.in_template() {
+            return None;
+        }
+        let ns = self.enclosing_namespace()?;
+        self.ast
+            .lookup_local(ns, DeclName::ident(name))
+            .iter_with_inline()
+            .filter(|&(_, via_inline)| !via_inline)
+            .map(|(d, _)| d)
+            .find(|&d| {
+                if self.ast.decls.get(d).misc().friend() == FriendKind::Undeclared {
+                    return false;
+                }
+                let k = self.kind_of(d);
+                matches!(
+                    k,
+                    DeclKind::Namespace
+                        | DeclKind::EnumConstant
+                        | DeclKind::ClassTemplate
+                        | DeclKind::VarTemplate
+                        | DeclKind::TypeAliasTemplate
+                        | DeclKind::Concept
+                ) || var && k == DeclKind::FunctionTemplate
+            })
+            .map(KindHit::Decl)
+    }
+
     /// Reports [`Sema::form_kind_conflict`] for a new declaration of
     /// `name` at `loc`: clang's "redefinition of 'x' as different kind of
     /// symbol" noted at the earlier declaration (or using-declarator); a
@@ -249,9 +256,7 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) {
         let msg = match hit {
-            KindHit::Shadow(s)
-                if matches!(new, NewForm::ClassTemplate | NewForm::VarTemplate) =>
-            {
+            KindHit::Shadow(s) if matches!(new, NewForm::ClassTemplate | NewForm::VarTemplate) => {
                 let t = self.ast.strip_shadow(s);
                 self.diag(DiagId::sema_using_decl_conflict_reverse, loc)
                     .with_note(self.diag(DiagId::note_using_decl_target, self.decl_loc(t)))

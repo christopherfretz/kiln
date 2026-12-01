@@ -14773,14 +14773,14 @@ impl Sema<'_, '_> {
     /// types (a typedef-name counting as its type) or two templates.
     /// Class-scope results are [`Sema::diagnose_member_ambiguity`]'s.
     pub(crate) fn is_ambiguous_namespace_scope_lookup(&self, found: &crate::lookup::Found) -> bool {
-        if found.decls.len() < 2 || found.ambiguity.is_some() {
-            return false;
-        }
         #[derive(PartialEq)]
         enum Key {
             Namespace(DeclId),
             Type(QualType),
             Other(DeclId),
+        }
+        if found.decls.len() < 2 || found.ambiguity.is_some() {
+            return false;
         }
         let mut keys: Vec<Key> = Vec::new();
         for &x in &found.decls {
@@ -15060,6 +15060,29 @@ impl Sema<'_, '_> {
         self.nested_name_from_found_written(prefix.map(|q| (q, None)), name, found, loc)
     }
 
+    /// Reports an ambiguous nested-name-specifier lookup: `In` found in
+    /// two bases names no class ([class.member.lookup]/6), and `N::` whose
+    /// lookup finds two namespaces or types of namespace scope (`::N` and
+    /// `::I::N` with `I` inline, or two using-directives';
+    /// [basic.lookup.general]/1, [namespace.def.general]/7, WP-3856), as
+    /// clang's `BuildCXXNestedNameSpecifier` does.
+    fn diagnose_nested_name_ambiguity(
+        &mut self,
+        found: &crate::lookup::Found,
+        name: Symbol,
+        unqualified: bool,
+        loc: Loc,
+    ) -> bool {
+        if self.diagnose_member_ambiguity(found, DeclName::ident(name), loc) {
+            return true;
+        }
+        if !self.is_ambiguous_namespace_scope_lookup(found) {
+            return false;
+        }
+        self.diagnose_ambiguous_reference(DeclName::ident(name), &found.decls, unqualified, loc);
+        true
+    }
+
     /// [`Sema::nested_name_from_found`] after a prefix given with its
     /// specifier as written, if known.
     fn nested_name_from_found_written(
@@ -15070,22 +15093,7 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Option<(DeclId, DeclId)> {
         let prefix = written.map(|w| w.0);
-        // [class.member.lookup]/6: `In` found in two bases names no class
-        // (clang's `BuildCXXNestedNameSpecifier` reports the ambiguity).
-        if self.diagnose_member_ambiguity(found, DeclName::ident(name), loc) {
-            return None;
-        }
-        // [basic.lookup.general]/1, [namespace.def.general]/7: `N::` whose
-        // lookup finds two namespaces or types of namespace scope (`::N`
-        // and `::I::N` with `I` inline, or two using-directives'),
-        // clang's `err_ambiguous_reference` (WP-3856).
-        if self.is_ambiguous_namespace_scope_lookup(found) {
-            self.diagnose_ambiguous_reference(
-                DeclName::ident(name),
-                &found.decls,
-                prefix.is_none(),
-                loc,
-            );
+        if self.diagnose_nested_name_ambiguity(found, name, prefix.is_none(), loc) {
             return None;
         }
         let Some(&d) = found.decls.first() else {
