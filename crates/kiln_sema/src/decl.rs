@@ -9029,6 +9029,10 @@ impl Sema<'_, '_> {
                 self.discard_initializer(&init);
                 return;
             }
+        } else if let Some(t) = self.dependent_ttp_placeholder(ty) {
+            // `TT x(i);` for a template template parameter `TT` (WP-3880).
+            ty = t;
+            self.ast.decls.set_ty(v, ty);
         }
         let deduced = self.contains_undeduced_auto(ty);
         if deduced {
