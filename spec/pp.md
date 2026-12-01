@@ -1527,7 +1527,9 @@ text.
 
 *Line directives (`Line(u32)`, WP-3893).* `line_directives()` lists every live
 `#line` directive and GNU line marker (`# <n> ["file" [flags...]]`) in source
-order (never rows in skipped conditional groups); each `LineDirective` is 8 bytes
+order (never rows in skipped conditional groups), including ill-formed `#line`
+directives (for example `#line abc` records a row with line 0 alongside its
+diagnostic); each `LineDirective` is 8 bytes
 (`hash: Loc`, `end: Loc`, with `directive() -> Span`) and uses `inclusion_of(sm, row.hash)`
 for its inclusion instance. Kept in both `Full` and `Structure` scopes. In `Full`
 scope, `reads(ReadOwner::Line(ix))` carries an `Expanded(e)` read for every macro
@@ -1566,9 +1568,9 @@ to empty instead of `_Pragma(...)`) has no row in `stack_events()`; the client
 covers the "no event" case from the expansion and condition reads.
 
 Inside an outermost expansion (or `#pragma push_macro`/`pop_macro` operand
-scope), `Expanded` reads are derived on demand from `exps[exp0..]` and only
-`Left` reads (stamped with the current expansion count to preserve exact entry
-order) are buffered in one reusable `Vec<(u32, Read)>` per `Full` record
+scope), `Expanded` reads are materialized from `exps[exp0..]` at each event and
+only `Left` reads (stamped with the current expansion count to preserve exact
+entry order) are buffered in one reusable `Vec<(u32, Read)>` per `Full` record
 (cleared without freeing capacity when the outermost scope ends; zero cost when
 recording is off or `Structure`). When stack events fire inside one outermost
 expansion, they share a single growing prefix slice `[lo..hi)` in
@@ -1581,7 +1583,9 @@ is marked `reads_incomplete()` (`PpRecord::stack_reads_incomplete(i)`) with an
 empty read slice (`&[]`, skipping any copy), failing closed rather than
 silently dropping reads; the overflow flag resets when the outermost expansion
 ends. `reads_incomplete()` is **not** set for record-wide truncation (such as
-the `2^28`-expansion limit), so the client must also check `record.incomplete()`.
+the `2^28`-expansion limit), with one exception: `flush_stack_reads` sets both
+`reads_incomplete()` and `record.incomplete()` when `stack_reads_pool` runs out
+of `u32` index space; clients must therefore still check `record.incomplete()`.
 `Cond`, `Inc`, and `Line` reads share `Stage3::reads` / `Stage3::dir_reads`
 (2-bit tag in `owner`, on-demand sorted index built only when a non-`Cond` read
 exists); `Stack` reads live in `stack_reads_pool` / `stack_read_ranges` (zero

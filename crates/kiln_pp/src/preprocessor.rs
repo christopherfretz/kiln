@@ -438,8 +438,8 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) rec_pragma: u32,
     /// While recording in `Full` scope: active nesting depth of outermost
     /// macro expansions / `#pragma push_macro`/`pop_macro` scopes sharing
-    /// `Stage3::scratch` (0 when recording is off or outside any such scope;
-    /// WP-3894).
+    /// `Stage3::scratch_left` / `Stage3::scratch_active` (0 when recording is
+    /// off or outside any such scope; WP-3894).
     pub(crate) rec_scratch_depth: u32,
     /// The `Eod` location of the directive finished last (its logical
     /// line's newline, or the end of the file).

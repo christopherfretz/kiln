@@ -32,8 +32,8 @@ const OWNER_KIND: u32 = 3 << 30;
 const OWNER_IX: u32 = (1 << 30) - 1;
 
 /// Bit 29 of [`StackEvent::exp`]: the enclosing outermost expansion exceeded
-/// [`STACK_READ_LIMIT`] (or the global reads table hit its index bound) before
-/// this event, so its reads list is incomplete (WP-3894, fail-closed).
+/// [`STACK_READ_LIMIT`] (or `stack_reads_pool` hit its `u32` index bound)
+/// before this event, so its reads list is incomplete (WP-3894, fail-closed).
 const STACK_READS_INCOMPLETE: u32 = 1 << 29;
 /// Reserved bit 28 of [`StackEvent::exp`] (must stay 0).
 const STACK_RESERVED: u32 = 1 << 28;
