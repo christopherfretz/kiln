@@ -218,7 +218,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (`parse_attributes_on_namespace_alias`, `parse_nested_namespaces_with_attributes`).
 /// version 213 (WP-3850) `DeclExtents::ns_heads`, each namespace opening's
 /// header (`namespace`/`inline` keywords, attribute and not-spelled flags).
-/// version 214 (WP-3866) diagnostic ID `drv_verify_written_refs`.
+/// version 214 (WP-3866) diagnostic ID `drv_verify_written_refs`;
+/// `RefLead::expr`, a mapped range's expression location.
 pub(crate) const FORMAT_VERSION: u32 = 214;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

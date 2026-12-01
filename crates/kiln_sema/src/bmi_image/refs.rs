@@ -52,7 +52,7 @@ const ENTRY_BYTES: usize = 8 * 4 + 3;
 const SPEC_BYTES: usize = 7 * 4 + 2;
 const UDIR_BYTES: usize = 3 * 4;
 const NODE_BYTES: usize = 1 + 2 * 4;
-const LEAD_BYTES: usize = 7 * 4;
+const LEAD_BYTES: usize = 8 * 4;
 const FOUND_SET_BYTES: usize = 2 + 4;
 const FOUND_ROW_BYTES: usize = 2 * 4;
 /// The smallest group: its count and two declarations.
@@ -131,7 +131,7 @@ pub(super) struct RefsRec {
     specs: Vec<SpecRec>,
     nodes: Vec<NodeRec>,
     udirs: Vec<[u32; 3]>,
-    leads: Vec<[u32; 7]>,
+    leads: Vec<[u32; 8]>,
     found_sets: Vec<FoundRec>,
     found_rows: Vec<[u32; 2]>,
     groups: Vec<Vec<u32>>,
@@ -352,7 +352,8 @@ impl Writer<'_, '_, '_> {
                 let (colon, tilde) = (self.ref_loc(l.colon)?, self.ref_loc(l.tilde)?);
                 let (spec, close) = (self.ref_loc(l.spec)?, self.ref_loc(l.close)?);
                 let (langle, rangle) = (self.ref_loc(l.langle)?, self.ref_loc(l.rangle)?);
-                out.leads.push([entry, colon, tilde, spec, close, langle, rangle]);
+                let expr = self.ref_loc(l.expr)?;
+                out.leads.push([entry, colon, tilde, spec, close, langle, rangle, expr]);
             }
         }
         self.ref_keys(&map, &mut memo, &mut out);
@@ -882,7 +883,16 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
         t.udirs.push([r.u32()?, r.u32()?, r.u32()?]);
     }
     for _ in 0..r.count(LEAD_BYTES)? {
-        t.leads.push([r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?]);
+        t.leads.push([
+            r.u32()?,
+            r.u32()?,
+            r.u32()?,
+            r.u32()?,
+            r.u32()?,
+            r.u32()?,
+            r.u32()?,
+            r.u32()?,
+        ]);
     }
     for _ in 0..r.count(FOUND_SET_BYTES)? {
         let (how, flags) = (r.u8()?, r.u8()?);
@@ -1022,7 +1032,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     // a specifier's token only on an entry after a specifier, a closing
     // token only on an `operator` entry.
     let ok_leads = t.leads.windows(2).all(|w| w[0][0] < w[1][0])
-        && t.leads.iter().all(|&[entry, colon, _, spec, close, langle, rangle]| {
+        && t.leads.iter().all(|&[entry, colon, _, spec, close, langle, rangle, _]| {
             entry < ne && {
                 let e = &t.entries[entry as usize];
                 let qual = e.words[5];
@@ -1586,9 +1596,11 @@ impl Sema<'_, '_> {
 
     /// The tokens of the unit's entries outside their ranges (spec/ast.md
     /// §18.11.2): a leading `::`, a destructor's `~`, a specifier's first
-    /// token, the `]` or `)` closing an `operator` entry (§18.13).
+    /// token, the `]` or `)` closing an `operator` entry (§18.13), and
+    /// the expression's location of an entry whose range was mapped into
+    /// one location space (§18.2.1).
     fn image_leads(&mut self, t: &RefsRec, pushed: &[WrittenRefId], loc: &dyn Fn(u32) -> Loc) {
-        for &[entry, colon, tilde, spec, close, langle, rangle] in &t.leads {
+        for &[entry, colon, tilde, spec, close, langle, rangle, expr] in &t.leads {
             let some = |o: u32| (o != NONE).then(|| loc(o));
             let id = pushed[entry as usize];
             self.ast.written_refs.set_lead(id, some(colon), some(tilde), some(close));
@@ -1597,6 +1609,9 @@ impl Sema<'_, '_> {
             }
             if let (Some(l), Some(r)) = (some(langle), some(rangle)) {
                 self.ast.written_refs.set_args(id, l, r);
+            }
+            if let Some(e) = some(expr) {
+                self.ast.written_refs.set_expr_lo(id, e);
             }
         }
     }
@@ -1682,7 +1697,10 @@ mod tests {
                 NodeRec::Oper { entry: 1, expr: 0, slot: 1 },
             ],
             udirs: vec![[1, 1, 0]],
-            leads: vec![[1, NONE, 4, NONE, NONE, NONE, NONE], [2, NONE, NONE, 0, NONE, NONE, NONE]],
+            leads: vec![
+                [1, NONE, 4, NONE, NONE, NONE, NONE, NONE],
+                [2, NONE, NONE, 0, NONE, NONE, NONE, NONE],
+            ],
             found_sets: vec![FoundRec { how: 1, flags: 1, decls: vec![[1, 1], [0, 1]] }],
             found_rows: vec![[1, 0]],
             groups: vec![vec![7, 1]],
@@ -1785,7 +1803,9 @@ mod tests {
             ("lead of no entry", |t| t.leads[1][0] = 4),
             ("a `::` on an entry without one", |t| t.leads[0][1] = 4),
             ("a specifier on an entry without one", |t| t.leads[0][3] = 4),
-            ("leads out of order", |t| t.leads.insert(0, [1, NONE, 4, NONE, NONE, NONE, NONE])),
+            ("leads out of order", |t| {
+                t.leads.insert(0, [1, NONE, 4, NONE, NONE, NONE, NONE, NONE])
+            }),
             ("a closing token on an entry that is no operator", |t| t.leads[0][4] = 4),
             ("a `<` without its `>`", |t| t.leads[0][5] = 4),
             ("found set of an unknown lookup", |t| t.found_sets[0].how = 99),

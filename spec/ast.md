@@ -3201,7 +3201,10 @@ operator or type after it is written in the file (`R{}.OP==(r)`,
 invocation `OP` to the end of its last token, the file range a reader
 sees; a name entirely inside one macro body or argument keeps its macro
 locations. The mapping happens before the check, so the check still
-holds every recorded entry to the contract.
+holds every recorded entry to the contract. The expression keeps its
+own location (the macro location of `operator`), so such an entry
+records it as `RefLead::expr` (`WrittenRefs::expr_lo`) and `name_lo`
+returns it: the join (§18.11.1) is unchanged.
 
 The check: `kiln_ast::written_refs::range_fault(sm, range)` returns
 the first broken rule (`Invalid`, `NotOrdered`, `Empty`,
@@ -3782,7 +3785,7 @@ stage 1.
 prints, after diagnostics' end of the TU, one line per entry:
 
 ```
-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [rewritten] [reversed] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
+<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [rewritten] [reversed] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
 ```
 
 Positions are the spelling locations of `lo` and `hi` (the end column
@@ -3796,7 +3799,9 @@ for the translation unit. `q=` names the qualifier entry by its start
 position; `q=::` is followed by the position of the leading `::` when
 it was recorded (always, since WP-2326; §18.11.2), `q=specifier:` by
 the first token of a `decltype(...)::` or splice specifier (WP-2828),
-and `tilde=` gives the `~` of a destructor name; `close=` the `]` or `)`
+and `tilde=` gives the `~` of a destructor name; `expr=` the
+expression's location of an entry whose range was mapped into one
+location space (where it is spelled, §18.2.1); `close=` the `]` or `)`
 of a subscript or call operator entry, and `rewritten` and `reversed`
 its flags (§18.13); `args=` the `<` and `>` of a friend function
 template specialization's template argument list (§18.11.2);
@@ -5091,7 +5096,9 @@ tool that reports on a call) finds the entry of its name by location.
   role `expr`, `member` or `template` has
   `WrittenRefs::name_lo(id) == ast.exprs.get(e).loc()`, and its
   `entity` is `ast.exprs.decl(e)`. `name_lo(id)` is `range.lo`, except
-  for a destructor name, where it is the `~` (`tilde(id)`, §18.11.2).
+  for a destructor name, where it is the `~` (`tilde(id)`, §18.11.2),
+  and for a name whose range was mapped into one location space, where
+  it is the expression's location (`expr_lo(id)`, §18.2.1).
   `ExprNode::loc()` is the one location either expression kind stores:
   the name's, never the qualifier's or the object expression's. A name
   sema resolves once more after recording it follows: a function
@@ -5179,15 +5186,17 @@ tool that reports on a call) finds the entry of its name by location.
 
 #### 18.11.2 The leading `::`, the `~` and the specifier
 
-`RefLead { entry, colon, tilde, spec, close, langle, rangle }` (28
-bytes) gives the tokens of an entry's name outside its `range`: the
+`RefLead { entry, colon, tilde, spec, close, langle, rangle, expr }`
+(32 bytes) gives the tokens of an entry's name outside its `range`: the
 leading `::` of a name whose `qualifier` is `GLOBAL`, the `~` of a
 destructor name (an expression, a pseudo-destructor's type name, or a
 destructor's declarator-id), the first token of the specifier before a
 name whose `qualifier` is `SPECIFIER` (WP-2828), the closing `]` or `)`
 of a subscript or call `operator` entry (§18.13.2, WP-2820), and the
 `<` and `>` of the template argument list after a friend function
-template specialization's name (WP-3008), each `Loc::INVALID` when
+template specialization's name (WP-3008), and the location of the
+name's expression when `range` was mapped into one location space and
+starts elsewhere (`expr`, §18.2.1, WP-3866), each `Loc::INVALID` when
 absent. A cold side table, sorted by entry, holds a row only for the
 entries that have one:
 

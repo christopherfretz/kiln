@@ -74,6 +74,12 @@ pub struct RefLead {
     /// function template specialization's name (`friend void f<>(T);`).
     pub langle: Loc,
     pub rangle: Loc,
+    /// Where the name's expression begins (the location of the
+    /// `DeclRefExpr` or `MemberExpr`) when `range` was mapped into one
+    /// location space and no longer starts there: an operator-function-id
+    /// whose `operator` a macro spells while its next token is written in
+    /// the file (spec/ast.md §18.2.1, §18.11.1).
+    pub expr: Loc,
 }
 
 /// The syntactic role of a written name (spec/ast.md §18.4). The full
@@ -1609,6 +1615,7 @@ impl WrittenRefs {
                 close: none,
                 langle: none,
                 rangle: none,
+                expr: none,
             };
             self.leads.push(l);
         }
@@ -1690,6 +1697,12 @@ impl WrittenRefs {
         l.rangle = rangle;
     }
 
+    /// Sets where the expression of entry `id` begins, when `range` was
+    /// mapped into one location space and starts elsewhere (§18.2.1).
+    pub fn set_expr_lo(&mut self, id: WrittenRefId, at: Loc) {
+        self.lead_mut(id).expr = at;
+    }
+
     /// The row of entry `id`, inserted in order when it has none.
     fn lead_mut(&mut self, id: WrittenRefId) -> &mut RefLead {
         let at = match self.leads.last() {
@@ -1706,6 +1719,7 @@ impl WrittenRefs {
                 close: none,
                 langle: none,
                 rangle: none,
+                expr: none,
             };
             self.leads.insert(at, l);
         }
@@ -1737,6 +1751,13 @@ impl WrittenRefs {
         self.lead(id).map(|l| l.tilde).filter(|l| l.is_valid())
     }
 
+    /// Where the expression of entry `id` begins when its `range` was
+    /// mapped into one location space and starts elsewhere (`None` for
+    /// every other entry, spec/ast.md §18.2.1).
+    pub fn expr_lo(&self, id: WrittenRefId) -> Option<Loc> {
+        self.lead(id).map(|l| l.expr).filter(|l| l.is_valid())
+    }
+
     /// The location of the `]` or `)` that closes the `[` or `(` of the
     /// `operator` entry `id` (a subscript or a call of `operator()` or of
     /// a surrogate call function, spec/ast.md §18.13).
@@ -1762,11 +1783,13 @@ impl WrittenRefs {
     }
 
     /// Where the name of entry `id` begins as an expression stores it:
-    /// the `~` of a destructor name, else `range.lo`. The location of a
+    /// the `~` of a destructor name, else the expression's location when
+    /// `range` was mapped into one location space
+    /// ([`expr_lo`](Self::expr_lo)), else `range.lo`. The location of a
     /// `DeclRefExpr` or `MemberExpr` built from an id-expression or a
     /// member name equals it (the join, spec/ast.md §18.11.1).
     pub fn name_lo(&self, id: WrittenRefId) -> Loc {
-        self.tilde(id).unwrap_or(self.get(id).range.lo)
+        self.tilde(id).or_else(|| self.expr_lo(id)).unwrap_or(self.get(id).range.lo)
     }
 
     /// Where the qualified name ending in entry `id` begins: the leading
@@ -3089,6 +3112,10 @@ impl WrittenRefs {
             out.push_str(" tilde=");
             out.push_str(&pos(t));
         }
+        if let Some(e) = self.expr_lo(id) {
+            out.push_str(" expr=");
+            out.push_str(&pos(e));
+        }
         if let Some(c) = self.close(id) {
             out.push_str(" close=");
             out.push_str(&pos(c));
@@ -3749,8 +3776,22 @@ mod tests {
         let mut out = String::new();
         dump_rewrite_flags(REF_REWRITTEN | REF_REVERSED, &mut out);
         assert_eq!(out, " rewritten reversed");
-        assert_eq!(size_of::<RefLead>(), 28);
+        assert_eq!(size_of::<RefLead>(), 32);
         assert_eq!(size_of::<WrittenRef>(), 28);
+    }
+
+    /// WP-3866 (spec/ast.md §18.2.1, §18.11.1): an entry whose range was
+    /// mapped into one location space keeps its expression's location
+    /// for the join.
+    #[test]
+    fn a_mapped_range_keeps_its_expression_location() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let e = t.push(at(5, RefQualifier::NONE)).unwrap();
+        assert_eq!((t.expr_lo(e), t.name_lo(e)), (None, Loc::from_raw(5)));
+        t.set_expr_lo(e, Loc::from_raw(40));
+        assert_eq!((t.expr_lo(e), t.name_lo(e)), (Some(Loc::from_raw(40)), Loc::from_raw(40)));
+        assert_eq!(t.tilde(e), None);
     }
 
     /// WP-2828 (spec/ast.md §18.11.2): `decltype(s)::N::k`, the entry

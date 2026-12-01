@@ -1,4 +1,4 @@
 11:34-11:35  type  'R' -> R@11:8 in=(anonymous)@11:36 how=injected
-12:10-12:14  expr  'OP==' -> (unresolved) in=d@12:6 adl-ns=:: adl-cls=R@11:8
+12:10-12:14  expr  'OP==' -> (unresolved) expr=10:12 in=d@12:6 adl-ns=:: adl-cls=R@11:8
 12:15-12:16  type  'R' -> R@11:8 in=d@12:6
 12:20-12:21  type  'R' -> R@11:8 in=d@12:6
