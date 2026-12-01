@@ -157,7 +157,10 @@ impl Sema<'_, '_> {
     /// in the instantiated base, a member of an unknown specialization
     /// ([namespace.udecl]/1, [temp.dep.type]/6.3; clang's
     /// `UnresolvedUsingValueDecl` found by `isTemplateName`).
-    fn names_dependent_using(&self, ctx: DeclId, name: Symbol) -> bool {
+    /// Also `ctx::f<args>` without `template` when `f` names a member
+    /// template beside such a declarator (`using T::f; template<class U>
+    /// void f();`): the set is the instantiated class's (WP-3846).
+    pub fn names_dependent_using(&self, ctx: DeclId, name: Symbol) -> bool {
         if self.kind_of(ctx) != DeclKind::CXXRecord {
             return false;
         }
@@ -166,6 +169,15 @@ impl Sema<'_, '_> {
             .decls
             .iter()
             .any(|&d| self.kind_of(self.ast.strip_shadow(d)) == DeclKind::UnresolvedUsingValue)
+    }
+
+    /// True if `found` holds a class member's using-declarator with a
+    /// dependent qualifier (an `UnresolvedUsingValueDecl` outside a block).
+    pub(crate) fn finds_member_dependent_using(&self, found: &crate::lookup::Found) -> bool {
+        found.decls.iter().any(|&d| {
+            let d = self.ast.strip_shadow(d);
+            self.kind_of(d) == DeclKind::UnresolvedUsingValue && !self.is_block_scope_decl(d)
+        })
     }
 
     /// The specifier under which `q::name` names a member of an unknown
@@ -938,6 +950,18 @@ impl Sema<'_, '_> {
                 None => return e,
             },
         };
+        if qualifier.is_none() && self.finds_member_dependent_using(&found) {
+            // A dependent using-declarator beside the member templates
+            // (`using T::f; template<class U> void f();` then `f<int>(1)`):
+            // the set is resolved at instantiation, where the declarator
+            // names the base's members ([namespace.udecl]/1,
+            // [temp.dep.type]/6; clang's `UnresolvedMemberExpr` over the
+            // `UnresolvedUsingValueDecl`), as for `f(1)`
+            // (`Sema::act_on_id_expression_dn`; WP-3846).
+            let n = *self.ast.exprs.get(e);
+            let targs = self.ast.templates.expr_targs.get(e).copied();
+            return self.builder().dependent_member(None, true, name, false, None, targs, n.loc());
+        }
         let decls: Vec<DeclId> = found
             .decls
             .iter()

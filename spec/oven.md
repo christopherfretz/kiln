@@ -551,9 +551,28 @@ pays nothing for it.
     compile, with a silent `NotConstant` failure: it has no value until
     its template is instantiated. Sema folds some such roots in a
     template definition (a condition, a `-W` check); clang never
-    evaluates one. The Oven therefore never compiles a template pattern,
-    and its compiler treats a dependent node kind as unreachable.
-    Corpus: `temp.dep.constexpr/value-dependent-conditions-not-folded.cpp`.
+    evaluates one. The Oven therefore never compiles a template pattern.
+  - **A value-dependent subexpression** (WP-3845): a body the Oven
+    compiles can still hold one. clang gives a lambda-expression
+    substituted in a constant-evaluated context outside a dependent
+    context a closure type that is never dependent
+    (`Sema::substituted_lambda_never_dependent`), though its body still
+    names the open template parameter (a lambda in a default template
+    argument checked for `p<T>` in an alias template, GCC's
+    g++.dg/cpp2a/lambda-uneval16.C). (Sema itself keeps dependent call
+    arguments out of an `enable_if` condition's evaluation, spec/sema.md
+    §4.) The compiler checks each expression where it
+    compiles it (`rv`, `rv_inner`, `init_inner`, `lv`, `effect`;
+    `Compiler::dependent_trap`), an `if` condition before its taken
+    branch, a range-based `for` without iterators and an unexpanded
+    expansion statement: a type- or value-dependent, non-erroneous one
+    fails the evaluation without a note, as clang's `EvaluateCond` and
+    `EvaluateDependentExpr` do, so no dependent node kind reaches the
+    kind matches (where it is unreachable). clang 19 and 22 then reject
+    the default template argument ("non-type template argument is not a
+    constant expression", no note); GCC 16.1 accepts it.
+    Corpus: `temp.dep.constexpr/value-dependent-conditions-not-folded.cpp`,
+    `temp.dep.constexpr/never-dependent-lambda-default-arg.cpp`.
 - `Oven::try_fold(bridge, e) -> Option<ConstValueId>`: silent, not
   recorded. **Client contract (WP-3741):** `try_fold`, `fold_rvalue`, and
   `fold_manifest` never panic on any valid, non-dependent expression of a
@@ -2036,7 +2055,15 @@ A local or parameter is a register when **all** of these hold:
   `is_std_builtin`) is scanned in the call's own context, as a
   parenthesized operand is, and the call compiles to the operand's
   register (`Compiler::reg_through`): `b = std::move(t)` reads `t`;
-  `int &&r = std::move(t)` binds `r` to it (memory);
+  `int &&r = std::move(t)` binds `r` to it (memory). The call designates
+  the register through every form the scan passes its context through
+  (WP-3845; `reg_through` and `Scan::expr` must agree): parentheses, a
+  selected `__builtin_choose_expr`/`_Generic` operand, a no-op glvalue
+  cast, a nested such call, prefix `++`/`--`, `__extension__`, the left
+  operand of `=` or a compound assignment and the right operand of a
+  comma (`std::move(++p)`, libstdc++'s `ranges::unique_copy`); the scan
+  puts the operands of any other form (`c ? a : b`, `*p`, `a[i]`) in
+  memory, and the call then binds the operand's address;
 - **declared without an initializer** (WP-1908): a block-scope variable
   declared by a declaration statement directly in a compound statement
   with no initializer (`size_type n;`) is a register only when

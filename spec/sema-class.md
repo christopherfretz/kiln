@@ -234,8 +234,12 @@ of 'B' follows constexpr declaration" ([dcl.constexpr]/1,
 `check_friend_constexpr_redecl`; GCC 16 does not check friend special members;
 checked at the declaration for non-dependent friends and at instantiation for
 dependent special-member friends, special-member templates, and friend function
-template specializations using `FriendForm::specs`, where clang 19 skips
-dependent special-member and template-specialization friends; WP-1648, WP-3732,
+template specializations of a class template (dependent or not: the friend
+declares the specialization only when the class is instantiated, so one never
+instantiated is not checked, as GCC and clang accept it; WP-3846,
+`class.friend/friend-spec-constexpr-uninstantiated.cpp`) using
+`FriendForm::specs`, where clang 19 skips dependent special-member and
+template-specialization friends; WP-1648, WP-3732,
 `class.friend/friend-special-member-constexpr-redecl.cpp`,
 `class.friend/friend-constexpr-redecl-dependent.cpp`). `constinit` on any
 function or friend function declaration is diagnosed with clang's

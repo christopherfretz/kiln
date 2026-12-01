@@ -50,6 +50,60 @@ API ([docs/STABILITY.md](docs/STABILITY.md)), and nothing in this
 release changes what that page promises. The gate results will be in
 `docs/status/release-1.4.0.md`.
 
+### Fixed (WP-3844)
+
+- A string-literal attribute argument in parentheses is accepted again, as clang does (glibc 2.41's fortify headers, `-O2 -D_FORTIFY_SOURCE=2/3` with `<string.h>`, write `__diagnose_if__(c, (msg), "warning")`), and a tag-less `abi_tag` on an inline namespace tags with the namespace's name instead of being "takes at least 1 argument" (regressions of WP-1879).
+
+### Fixed (WP-3845)
+
+- Constant evaluation no longer crashes on a value-dependent expression.
+  An `enable_if` condition checked for a call in a template definition no
+  longer binds a value-dependent argument (`E(t)`) to its parameter, as
+  clang's `EvaluateWithSubstitution`. A lambda in a default template
+  argument whose body names an open template parameter (an `if constexpr
+  (requires { typename T::type; })`, GCC's lambda-uneval16) now fails the
+  evaluation without a note, as clang 19 and 22 do: every dependent
+  expression the Oven meets fails silently instead of reaching an
+  internal error.
+- A class-type `b ? throw x : A{1}` in a constant expression throws (or,
+  before C++26, is "not valid in a constant expression") instead of
+  crashing the compiler (GCC's constexpr-eh16).
+- `std::move(++p)`, `std::move(p += 1)`, `std::move(p = q)`,
+  `std::move((u, p))` and the other forms the register-local scan looks
+  through keep `p` a register and evaluate: they failed with "the address
+  of a register value was taken", which rejected libstdc++'s
+  `std::ranges::unique_copy` in constant evaluation (25 stdexec TUs).
+
+### Fixed (WP-3846)
+
+Regressions the 1.4.0 release gate's g++.dg row found, each fixed to
+clang 19's behaviour:
+
+- `f<int>(1)` and `D::f<int>(1)` in a class template that has both
+  `using T::f;` (a dependent base) and its own member template `f` are
+  resolved over the instantiated class's whole overload set again, the
+  base's member templates included (they were dropped since WP-3731: "no
+  matching member function"; `D::f<int>` had never worked).
+- `friend constexpr void f<>(int);` in a class template that is never
+  instantiated is accepted again; a friend template specialization's
+  `constexpr` is compared with the template's when the class is
+  instantiated (`[dcl.constexpr]/1`, WP-3732).
+- GNU `x ?: y` whose `x` names a member function without calling it, in a
+  class template, no longer crashes the instantiation ("OpaqueValueExpr
+  rebuilt") after its error.
+- A braced-init-list no longer deduces a pack from `std::initializer_list<B...>`
+  (`B` is the empty pack and the candidate fails, as in clang and GCC; it
+  was accepted since WP-1733).
+- `template class x {};` is clang's error "class cannot be defined in an
+  explicit instantiation" again (accepted since WP-1740).
+- A braced-init-list does not convert to an undefined (incomplete)
+  `std::initializer_list<E>`: no "layout not recognized" error for it, and
+  the initializer-list constructor is not viable (clang's "no matching
+  constructor").
+- An error at the end of a file that ends in a new-line is reported on its
+  last line (the final new-line, where clang places the end of the file),
+  not at column 1 of the line after it.
+
 ### Fixed (WP-3803)
 
 - Array declarator bounds of class type (`int ca[CI{}];`) now undergo
