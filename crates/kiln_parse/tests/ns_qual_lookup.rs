@@ -614,6 +614,18 @@ fn counterfactual_using_directives() {
     // `D1` declares `x`, so the walk for `x` stops there; `y` goes on.
     assert_eq!(u.qc("S", "x", &cf), "x@2 dir[D1]@3/own");
     assert_eq!(u.qc("S", "y", &cf), "y@1 dir[D1,D2]@3/own");
+    // `D1` declared before `D2`: the directive moved into `D1` names no
+    // `D2` there (clang: no namespace named `D2`), so the view is refused.
+    let u = parse(
+        "namespace D1 { int x; }
+         namespace D2 { int x; int y; }
+         namespace S { using namespace D1; }
+         namespace T {}
+         namespace W { using namespace D2; }",
+    );
+    let uw = u.member("W", DeclKind::UsingDirective);
+    let cf = NsCounterfactual { add: &[(NsRef::Real(u.ns("D1")), uw)], ..Default::default() };
+    assert_eq!(u.qe("S", "y", &cf), NsViewError::Unanswerable(uw));
 }
 
 /// [namespace.udecl]/1: an added or removed using-declaration (or one
@@ -1668,4 +1680,85 @@ fn counterfactual_added_name_on_written_path() {
         resolve_ns_path(&u.ast, &cf, NsRef::Real(u.ast.tu), &path),
         Err(NsViewError::Unanswerable(b))
     );
+}
+
+/// The cost of a lookup under a view stays linear in the view's size when
+/// it moves unscoped enumerations with their enumerators: the
+/// carried-member check runs for the looked-up name only (an enumerator
+/// or carrier of another name costs O(1)). Measured against the same
+/// view with functions in place of the enumerators; the quadratic check
+/// made the ratio about 60.
+#[test]
+fn counterfactual_carried_members_cost_is_linear() {
+    let (enums, per, funcs) = (40, 100, 16000);
+    let build = |with_enums: bool| {
+        let mut s = String::from("namespace A {\n");
+        for e in 0..enums {
+            if with_enums {
+                let _ = write!(s, "enum E{e} {{");
+                for k in 0..per {
+                    let _ = write!(s, "e{e}_{k},");
+                }
+                s += "};\n";
+            } else {
+                let _ = writeln!(s, "enum E{e} {{}};");
+                for k in 0..per {
+                    let _ = writeln!(s, "void e{e}_{k}();");
+                }
+            }
+        }
+        for i in 0..funcs {
+            let _ = writeln!(s, "void g{i}();");
+        }
+        s += "}\nnamespace B {}\n";
+        parse(&s)
+    };
+    let time = |u: &Unit| {
+        let (src, dst) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+        let mut moved = Vec::new();
+        for m in u.ast.members(u.ns("A")) {
+            moved.push(m);
+            if u.ast.decls.get(m).kind() == DeclKind::Enum {
+                moved.extend(u.ast.members(m));
+            }
+        }
+        let add: Vec<_> = moved.iter().map(|&m| (dst, m)).collect();
+        let remove: Vec<_> = moved.iter().map(|&m| (src, m)).collect();
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        assert_eq!(u.qc("B", "zzz", &cf), "");
+        let found = u.qc("B", "e3_7", &cf);
+        assert!(found.starts_with("e3_7@") && found.ends_with(" own"), "{found}");
+        (0..5)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let r = lookup_in_namespace(&u.ast, dst, u.id("zzz"), &cf);
+                let e = start.elapsed();
+                assert!(r.is_ok());
+                e
+            })
+            .min()
+            .unwrap()
+    };
+    let with = time(&build(true));
+    let without = time(&build(false));
+    assert!(
+        with <= without * 4 + std::time::Duration::from_millis(5),
+        "moving enumerators made the lookup superlinear: {with:?} against {without:?}"
+    );
+}
+
+/// An alias whose written target is the namespace it moves into: the
+/// target's name is looked up from that namespace's first declaration,
+/// which it finds (clang accepts `namespace X { namespace AX = X; }`).
+#[test]
+fn counterfactual_alias_moved_into_its_target() {
+    let u = parse(
+        "namespace X { int f; }
+         namespace N { namespace AX = X; }",
+    );
+    let (x, n) = (NsRef::Real(u.ns("X")), NsRef::Real(u.ns("N")));
+    let ax = u.decl("N", "AX");
+    let cf = NsCounterfactual { add: &[(x, ax)], remove: &[(n, ax)], ..Default::default() };
+    assert_eq!(u.resolve("X::AX", &cf), "X");
+    assert_eq!(u.resolve("X::AX::AX", &cf), "X");
 }

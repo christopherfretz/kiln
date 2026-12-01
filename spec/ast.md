@@ -1081,12 +1081,17 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     the unit; kiln does not redo that lookup under the view, it checks
     whether the view may change it, and refuses then. An added
     using-directive or using-declaration is written somewhere new: its
-    name is looked up again from there, component by component with only
-    what precedes the new namespace's first declaration (the rule for
-    added using-declarations above), and must name what it named in the
-    unit; otherwise, or when the name is not known or the namespace is a
-    new one, the directive is `Unanswerable(directive)` (an implicit
-    directive writes no name and is kept). A namespace alias's target is
+    name is looked up again from the new namespace, on the unit (not
+    under the view), component by component with only what precedes the
+    new namespace's first declaration, or is that declaration (a
+    namespace's name is declared at its opening, so `namespace X {
+    namespace AX = X; }` is answered), the rule for added
+    using-declarations above; it must name what it named in the unit,
+    and the test of whether the view may change the written name (below)
+    applies on top. Otherwise, or when the name is not known, the
+    namespace is a new one, or it is inside a re-homed namespace, the
+    directive is `Unanswerable(directive)` (an implicit directive writes
+    no name and is kept). A namespace alias's target is
     a written name too: `resolve_ns_path` following an alias, and an
     alias given as a namespace position (the query, a parent, an `add`
     or `remove` namespace), are `Unanswerable(alias)` when the view may
@@ -1120,7 +1125,17 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     or a using-directive. A lookup that walks a directive whose written
     name may change is `NsViewError::Unanswerable(directive)`; a
     using-declaration's set is `NotRecomputed`. Moving functions and
-    variables never refuses.
+    variables refuses only as stated above: a possible conflict or
+    redeclaration in the new namespace, a partial move, or an anonymous
+    union's variable moved apart from its members.
+  - **Cost.** A lookup under a view costs time linear in the size of
+    `add` and `remove` (each `add` is indexed once per query by
+    namespace and entity, and by namespace and name) plus the
+    declarations of the name it looks up, apart from the
+    using-declaration recomputations and written-name checks it meets.
+    The conflict test compares declarations of one name in one namespace
+    pairwise: n declarations of a name added to one namespace (n
+    overloads moved together) cost O(n²) per lookup of that name.
   - A move is an `add` at the destination plus a scoped `remove` at the
     source. To move an entity, list every declaration of it in `remove`
     and the moved ones in `add`; a partial move is refused; a move into a namespace that does not exist is a `new_ns`
@@ -1217,7 +1232,11 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   using-directive's name refused; an alias's target followed by
   `resolve_ns_path` or given as the namespace refused, an unrelated new
   namespace answered; an alias moved where the target names another
-  namespace refused); a `using enum` flagged
+  namespace refused); an alias moved into the namespace it names
+  (answered); a directive moved into a namespace declared before its
+  target (refused); a move of 4,000 enumerators and 16,000 functions
+  whose lookup stays within a constant factor of the same move without
+  enumerators (linear cost); a `using enum` flagged
   and the flag propagated through another using-declaration; an emptied
   using-declaration (directly and through another) an error; the
   point-of-declaration rule (a later overload, a hidden friend

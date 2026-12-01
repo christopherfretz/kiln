@@ -121,7 +121,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   flagged, a lookup through a using-directive whose written name the view may
   change is refused, a using-declaration left naming nothing is reported as
   ill-formed, and an inconsistent view is a typed `NsViewError`, never a
-  panic.
+  panic. A lookup under a view costs time linear in the view's size plus
+  the declarations of the looked-up name (n overloads of one name moved
+  together are compared pairwise).
   `resolve_ns_path` names a namespace under the view and `ns_closure` lists
   the namespaces a lookup walks. Requested by a refactoring tool. The closure
   walk (`ns_lookup::walk_closure`) is now shared with sema's qualified lookup,

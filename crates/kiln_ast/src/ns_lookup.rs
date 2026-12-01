@@ -24,8 +24,8 @@
 //! answer); a position-aware variant is WP-3696 package 5a.
 #![warn(missing_docs)]
 
-use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use kiln_source::symbol::Symbol;
 
@@ -267,11 +267,20 @@ pub enum NsViewError {
     },
     /// The view's namespace tree has a cycle through this namespace.
     ParentCycle(NsRef),
-    /// Refused: the lookup walks this using-directive and the view may
-    /// change what the namespace name written in it denotes (the view
-    /// introduces, moves, adds or removes a name the written name is made
-    /// of or one its lookup depends on, or kiln does not have the written
-    /// name). kiln does not re-resolve written names.
+    /// Refused: kiln cannot answer exactly under the view, because of
+    /// this declaration the lookup met. It is a using-directive, a
+    /// using-declaration or a namespace alias whose written name the view
+    /// may change (it introduces, moves, adds or removes a name the
+    /// written name is made of or one its lookup depends on, the
+    /// declaration moves into a re-homed namespace, or kiln does not have
+    /// the written name); a declaration the view adds that may conflict
+    /// with, or redeclare, one in its new namespace, or moves only part
+    /// of its entity (a redeclaration or a specialization left behind);
+    /// an enumerator or anonymous union member moved apart from what
+    /// carries it, or such a carrier; or a declaration whose relative
+    /// order the view leaves unknown. An added declaration's written
+    /// names are looked up again from its new namespace, on the unit (not
+    /// under the view); written names are never re-resolved in place.
     Unanswerable(DeclId),
     /// The view makes the program ill-formed: this using-declaration,
     /// reached by the lookup, names nothing under the view
@@ -299,11 +308,9 @@ impl std::fmt::Display for NsViewError {
                 write!(f, "declaration {} is not a member of namespace {ns:?}", decl.index())
             }
             NsViewError::ParentCycle(r) => write!(f, "namespace parent cycle through {r:?}"),
-            NsViewError::Unanswerable(d) => write!(
-                f,
-                "the view may change what using-directive {} names; not answered",
-                d.index()
-            ),
+            NsViewError::Unanswerable(d) => {
+                write!(f, "declaration {} makes the lookup unanswerable under the view", d.index())
+            }
             NsViewError::UsingNamesNothing(d) => write!(
                 f,
                 "using-declaration {} names nothing under the view (ill-formed)",
@@ -604,11 +611,37 @@ struct View<'a, 'c> {
     /// Whether an added using-directive nominates the same namespace in
     /// its new namespace, by `(directive, namespace)`.
     moved_dir_cache: RefCell<Vec<((DeclId, NsRef), bool)>>,
+    /// `(namespace, entity)` of each `add`: its namespace normalized
+    /// ([`View::norm`]) and its declaration's first declaration. Built on
+    /// first use ([`View::added_to`]).
+    add_index: OnceCell<HashSet<(NsRef, DeclId)>>,
+    /// The `add`s that are not using-directives, by `(namespace
+    /// normalized, name)`, in `add` order; a using-declaration (or a
+    /// shadow standing for it) under its own name and each of its
+    /// shadows' names. Built on first use ([`View::dest_conflict`]).
+    add_names: OnceCell<HashMap<(NsRef, DeclName), Vec<DeclId>>>,
+    /// `remove`, indexed. Built on first use ([`View::rm`]).
+    remove_index: OnceCell<RemoveIndex>,
     /// The written-reference entries of using-directives' namespace names
     /// and namespace aliases' targets, when the table has grown since the
     /// shared index ([`WrittenRefs`](crate::written_refs::WrittenRefs)'s)
     /// was built: built on first use.
     ref_index: RefCell<Option<RefIndex>>,
+}
+
+/// [`NsCounterfactual::remove`], indexed for O(1) membership tests.
+#[derive(Default)]
+struct RemoveIndex {
+    /// Each removed declaration.
+    decls: HashSet<DeclId>,
+    /// The first declaration of each removed declaration's entity.
+    entities: HashSet<DeclId>,
+    /// `(namespace normalized, first declaration)` of each entry.
+    at: HashSet<(NsRef, DeclId)>,
+    /// `(namespace normalized, d)` of each entry `d`, and `(namespace,
+    /// using-declaration)` of each entry that is a using-declaration's
+    /// shadow.
+    using_at: HashSet<(NsRef, DeclId)>,
 }
 
 /// A recomputation's cache key: `(using-declaration, name, namespace
@@ -696,6 +729,9 @@ impl<'a, 'c> View<'a, 'c> {
             seen_max: Cell::new(0),
             written_cache: RefCell::default(),
             moved_dir_cache: RefCell::default(),
+            add_index: OnceCell::new(),
+            add_names: OnceCell::new(),
+            remove_index: OnceCell::new(),
             ref_index: RefCell::default(),
         };
         if cf.is_empty() {
@@ -931,16 +967,13 @@ impl<'a, 'c> View<'a, 'c> {
         let hd = semantic_namespace(ast, d);
         let home = NsRef::Real(hd);
         let e = ast.first(d);
+        let rm = self.rm();
         if let Some(u) = ast.shadow_using(d) {
-            return self.cf.remove.iter().any(|&(ns, r)| {
-                self.norm(ns) == home
-                    && (ast.first(r) == e || r == u || ast.shadow_using(r) == Some(u))
-            });
+            return rm.at.contains(&(home, e)) || rm.using_at.contains(&(home, u));
         }
         // Per declaration: the entity stays while an ordinary declaration
         // of it in `home` is left.
-        self.cf.remove.iter().any(|&(ns, r)| self.norm(ns) == home && ast.first(r) == e)
-            && !ast.redecls_of(d).any(|r| self.ordinary_in(r, hd))
+        rm.at.contains(&(home, e)) && !ast.redecls_of(d).any(|r| self.ordinary_in(r, hd))
     }
 
     /// True when declaration `d`'s entity is visible as a member of its
@@ -976,7 +1009,7 @@ impl<'a, 'c> View<'a, 'c> {
         m.friend() == FriendKind::None
             && !m.local_extern()
             && semantic_namespace(self.ast, r) == home
-            && !self.cf.remove.iter().any(|&(_, x)| x == r)
+            && !self.in_remove(r)
     }
 
     /// True when declaration `d` precedes declaration `l` in the unit and
@@ -1085,7 +1118,26 @@ impl<'a, 'c> View<'a, 'c> {
 
     /// True when the view removes declaration `d` itself.
     fn in_remove(&self, d: DeclId) -> bool {
-        self.cf.remove.iter().any(|&(_, x)| x == d)
+        !self.cf.remove.is_empty() && self.rm().decls.contains(&d)
+    }
+
+    /// [`View::remove_index`], built on first use.
+    fn rm(&self) -> &RemoveIndex {
+        let ast = self.ast;
+        self.remove_index.get_or_init(|| {
+            let mut x = RemoveIndex::default();
+            for &(ns, r) in self.cf.remove {
+                let ns = self.norm(ns);
+                x.decls.insert(r);
+                x.entities.insert(ast.first(r));
+                x.at.insert((ns, ast.first(r)));
+                x.using_at.insert((ns, r));
+                if let Some(u) = ast.shadow_using(r) {
+                    x.using_at.insert((ns, u));
+                }
+            }
+            x
+        })
     }
 
     /// The declarations (first ones) whose move carries table entry `x`
@@ -1124,30 +1176,44 @@ impl<'a, 'c> View<'a, 'c> {
     /// ([`View::carriers`]) apart: one is removed without the other.
     fn carried_apart(&self, x: DeclId) -> bool {
         let c = self.carriers(x);
-        !c.is_empty()
-            && self.in_remove(x)
-                != self.cf.remove.iter().any(|&(_, r)| c.contains(&self.ast.first(r)))
+        !c.is_empty() && self.in_remove(x) != c.iter().any(|x| self.rm().entities.contains(x))
+    }
+
+    /// True when the view adds a declaration of `x`'s entity to namespace
+    /// `t` (normalized). O(1) after one pass over `add`.
+    fn added_to(&self, t: NsRef, x: DeclId) -> bool {
+        let ast = self.ast;
+        self.add_index
+            .get_or_init(|| {
+                self.cf.add.iter().map(|&(at, a)| (self.norm(at), ast.first(a))).collect()
+            })
+            .contains(&(t, ast.first(x)))
     }
 
     /// True when added declaration `d` carries a member named `name`
     /// ([`View::carriers`]: an enumerator, an anonymous union's member)
     /// that the view does not add to namespace `t` with it, or is such a
-    /// member added without what carries it.
+    /// member, named `name`, added without what carries it. Costs O(1)
+    /// for a `d` that is neither named `name` nor a possible carrier (an
+    /// enumeration, a variable, a class), so a query stays linear in the
+    /// view's size.
     fn carried_left(&self, d: DeclId, name: DeclName, t: NsRef) -> bool {
         let ast = self.ast;
-        let added_to_t =
-            |x: DeclId| self.cf.add.iter().any(|&(at, a)| self.norm(at) == t && a == x);
-        let c = self.carriers(d);
-        if !c.is_empty()
-            && !self.cf.add.iter().any(|&(at, a)| self.norm(at) == t && c.contains(&ast.first(a)))
-        {
-            return true;
+        let decl = ast.decls.get(d);
+        if decl.name() == name {
+            let c = self.carriers(d);
+            if !c.is_empty() && !c.iter().any(|&x| self.added_to(t, x)) {
+                return true;
+            }
+        }
+        if !matches!(decl.kind(), DeclKind::Enum | DeclKind::Var | DeclKind::CXXRecord) {
+            return false;
         }
         let e = ast.first(d);
         ast.lookup
             .lookup_local(semantic_namespace(ast, d), name)
             .iter()
-            .any(|x| self.carriers(x).contains(&e) && !added_to_t(x))
+            .any(|x| self.carriers(x).contains(&e) && !self.added_to(t, x))
     }
 
     /// The template (first declaration) whose explicit specialization or
@@ -1172,7 +1238,10 @@ impl<'a, 'c> View<'a, 'c> {
     /// not `d`'s entity. Two declarations conflict unless
     /// [`View::may_correspond`] rules it out; another added
     /// using-declaration counts by its set recomputed there, and always
-    /// when `d` is a using-declaration too.
+    /// when `d` is a using-declaration too. Costs O(k) in the k
+    /// declarations of `name` in `t` (the adds are indexed by namespace
+    /// and name), so n declarations of one name added to one namespace
+    /// cost O(n²) per lookup of that name (each against the others).
     fn dest_conflict(&self, t: NsRef, name: DeclName, d: DeclId, sides: &[DeclId]) -> bool {
         let ast = self.ast;
         let t = self.norm(t);
@@ -1208,16 +1277,27 @@ impl<'a, 'c> View<'a, 'c> {
                 }
             }
         }
-        let named = |a: DeclId| match using_of(a) {
-            Some(u) => {
-                ast.decls.get(u).name() == name
-                    || ast.using_shadows(u).any(|s| ast.decls.get(s).name() == name)
+        let adds = self.add_names.get_or_init(|| {
+            let mut index: HashMap<(NsRef, DeclName), Vec<DeclId>> = HashMap::new();
+            for &(at, a) in self.cf.add {
+                let at = self.norm(at);
+                let mut names = Vec::new();
+                match using_of(a) {
+                    Some(u) => {
+                        names.push(ast.decls.get(u).name());
+                        names.extend(ast.using_shadows(u).map(|sh| ast.decls.get(sh).name()));
+                    }
+                    None if ast.decls.get(a).kind() == DeclKind::UsingDirective => {}
+                    None => names.push(ast.decls.get(a).name()),
+                }
+                names.sort_unstable();
+                names.dedup();
+                for n in names {
+                    index.entry((at, n)).or_default().push(a);
+                }
             }
-            None => {
-                ast.decls.get(a).kind() != DeclKind::UsingDirective
-                    && ast.decls.get(a).name() == name
-            }
-        };
+            index
+        });
         self.cf
             .rehome_ns
             .iter()
@@ -1227,19 +1307,21 @@ impl<'a, 'c> View<'a, 'c> {
                 .new_ns
                 .iter()
                 .any(|n| DeclName::ident(n.name) == name && self.norm(n.parent) == t)
-            || self.cf.add.iter().any(|&(at, a)| {
-                if self.norm(at) != t || !named(a) || a == d || using_of(a) == Some(d) {
-                    return false;
-                }
-                match using_of(a) {
-                    // Recomputing it would check it against `d` again.
-                    Some(_) if using_of(d).is_some() => true,
-                    Some(u) => match self.using_outcome(u, name, t) {
-                        UsingOutcome::Exact(found) => found.iter().any(|&f| clash(f)),
-                        _ => true,
-                    },
-                    None => clash(a),
-                }
+            || adds.get(&(t, name)).is_some_and(|v| {
+                v.iter().any(|&a| {
+                    if a == d || using_of(a) == Some(d) {
+                        return false;
+                    }
+                    match using_of(a) {
+                        // Recomputing it would check it against `d` again.
+                        Some(_) if using_of(d).is_some() => true,
+                        Some(u) => match self.using_outcome(u, name, t) {
+                            UsingOutcome::Exact(found) => found.iter().any(|&f| clash(f)),
+                            _ => true,
+                        },
+                        None => clash(a),
+                    }
+                })
             })
     }
 
@@ -1277,7 +1359,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// or, when the view removes `d` itself, the latest ordinary
     /// declaration of its entity left in its namespace.
     fn present(&self, d: DeclId) -> DeclId {
-        if !self.cf.remove.iter().any(|&(_, x)| x == d) {
+        if !self.in_remove(d) {
             return d;
         }
         let home = semantic_namespace(self.ast, d);
@@ -1470,13 +1552,7 @@ impl<'a, 'c> View<'a, 'c> {
                 // Found only through its template: answered when the
                 // template moves with it (its declarations to `t`).
                 (_, None) if let Some(tp) = spec_of => {
-                    if ast.decls.get(d).name() == name
-                        && !self
-                            .cf
-                            .add
-                            .iter()
-                            .any(|&(at, a)| self.norm(at) == t && ast.first(a) == tp)
-                    {
+                    if ast.decls.get(d).name() == name && !self.added_to(t, tp) {
                         self.refuse(NsViewError::Unanswerable(d));
                     }
                 }
@@ -1709,8 +1785,11 @@ impl<'a, 'c> View<'a, 'c> {
     /// translation unit's using-directives nominate; it is then looked
     /// up in the translation unit. Each later component is looked up in
     /// the namespace the one before it names ([namespace.qual]). Those
-    /// lookups run on the unit, unplaced: every declaration and
-    /// using-directive they read must precede `dest`.
+    /// lookups run on the unit, not under the view, unplaced: every
+    /// declaration and using-directive they read must precede `dest`, or
+    /// be `dest` itself (a namespace's name is declared at its opening, so
+    /// `namespace X { namespace AX = X; }` is well-formed). The callers
+    /// apply the view-may-change checks on top.
     fn written_same_from(&self, comps: &[DeclId], global: bool, dest: DeclId) -> bool {
         let ast = self.ast;
         let Some(&first_comp) = comps.last() else { return global };
@@ -1746,7 +1825,7 @@ impl<'a, 'c> View<'a, 'c> {
             }
             scope = NsRef::Real(self.ns_primary(c));
         }
-        plain.fail.take().is_none() && plain.seen_max.get() < dest.index()
+        plain.fail.take().is_none() && plain.seen_max.get() <= dest.index()
     }
 
     /// True when using-directive `d`, added to namespace `t`, nominates
