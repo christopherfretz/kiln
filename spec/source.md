@@ -112,22 +112,41 @@ Buffers:
   buffer's content, a lazy one not read yet by what it was recorded
   with. `loaded_file(&Path) -> Option<FileId>` finds the buffer of a
   loaded file without reading it.
-- `file_count()`, `text(FileId) -> &str` (always valid UTF-8),
-  `file_name(FileId) -> &str`, `load_report(FileId) -> &LoadReport` (empty
-  for virtual buffers).
-- `file_ids()` (every buffer, in `FileId` order), `file_origin(FileId) ->
-  FileOrigin` (`Disk`, `Virtual`, `Lazy`, `Overlay`: "Overlay" below),
-  `original_bytes(FileId) ->
+- `identify_regular_file(&Path) -> io::Result<FileId>` (WP-3862, WP-3865):
+  `stat`s a regular file for `(dev, ino)` identity (and consults the overlay
+  without invoking lazy overlay loaders) without reading bytes, UTF-8
+  decoding, or consuming `FILE_SPACE_END` location space. If the file is
+  already in the source manager (loaded, lazy, or already identified-only),
+  its existing `FileId` is returned; otherwise an identify-only entry
+  (`FileOrigin::Identified`) is allocated with zero location space. A later
+  load (`load_file`, `load_regular_file`, `load_regular_file_expecting`,
+  `add_lazy_file`) promotes that same `FileId` in place, allocating its own
+  range and adopting the live load's path spelling.
+  `add_identified_virtual(name)` allocates an identify-only virtual entry
+  (used by `MemoryResolver`), and `promote_virtual(id, name, text)` promotes
+  it in place to a loaded virtual buffer. `is_loaded(FileId) -> bool` is
+  false for identify-only entries and true once loaded;
+  `file_loc_space_used() -> u32` returns the file-space frontier (unchanged
+  by identify-only entries).
+- `file_count()`, `text(FileId) -> &str` (always valid UTF-8; `""` for an
+  identify-only entry), `file_name(FileId) -> &str`, `load_report(FileId) ->
+  &LoadReport` (empty for virtual and identify-only entries).
+- `file_ids()` (every entry in `FileId` order, including identify-only
+  entries), `file_origin(FileId) -> FileOrigin` (`Disk`, `Virtual`, `Lazy`,
+  `Overlay`, `Identified`: "Overlay" below), `original_bytes(FileId) ->
   Option<Cow<[u8]>>`: the bytes a buffer was decoded from, rebuilt from
   the text and the load report's replacements (borrowed when the file was
-  valid UTF-8; a virtual buffer's text; an overlaid file's overlay bytes); `None` for a lazy buffer not read
-  yet or whose text is not the file's (a copy, or unavailable). None of
-  the three reads a lazy buffer (KF1, `kiln_driver::front_end`).
-- `loc(FileId, offset) -> Loc` (panics if `offset > len`; `offset == len`
-  is the EOF location), `file_span(FileId) -> Span` (`[0, len)`): both in
-  the buffer's own range,
-  `offset_of(Loc) -> Option<(FileId, u32)>` (file locations only, in any
-  range of the buffer; `None` for invalid, unknown and macro locations).
+  valid UTF-8; a virtual buffer's text; an overlaid file's overlay bytes);
+  `None` for an identify-only entry or a lazy buffer not read yet or whose
+  text is not the file's (a copy, or unavailable). None of the three reads a
+  lazy or identify-only entry (KF1, `kiln_driver::front_end`).
+- `loc(FileId, offset) -> Loc` (panics on an identify-only entry or if
+  `offset > len`; `offset == len` is the EOF location), `file_span(FileId)
+  -> Span` (`[0, len)` in the buffer's own range, or `Span::INVALID` for an
+  identify-only entry), `offset_of(Loc) -> Option<(FileId, u32)>` (file
+  locations only, in any range of the buffer; `None` for invalid, unknown
+  and macro locations). `add_inclusion` also panics on an identify-only
+  entry.
 
 Inclusions ([cpp.include]; clang allocates a `FileID` per `#include`):
 - `add_inclusion(FileId, included_from: Loc) -> Result<Loc, LocSpaceExhausted>`
@@ -504,7 +523,7 @@ in place: a run with the overlay sees exactly what that run sees.
 - **Header search** (`kiln_pp::OverlayFs`, chosen by the driver only for
   a run with an overlay; `RealFs` has no overlay code): each of
   `HeaderFs`'s queries (`dir_identity`, `is_dir`, `is_file`, `list_dir`,
-  `list_dirs`, `open`, `read`) answers for the tree the overlay
+  `list_dirs`, `open`, `identify`, `read`) answers for the tree the overlay
   describes, through the one resolver; a listing has the names the
   overlay creates in the directory merged in (and keeps a removed name:
   a listed name only permits the `open`, which answers). Header search's
@@ -543,7 +562,10 @@ in place: a run with the overlay sees exactly what that run sees.
   the disk, and an evaluation session takes no overlay.
 - Snapshots: the overlay is configuration, not stored; an overlaid buffer
   is written with its text inline, as a lazy buffer whose recorded copy
-  was used.
+  was used. An identify-only entry for an overlay-created file has no
+  on-disk `identified_path`, so after a snapshot restore `rebuild_by_path`
+  cannot re-index it and a later include of that overlay-created file gets
+  a new `FileId` (known identity split).
 
 ## Phase-1 decoding
 Files are decoded as UTF-8; each maximal invalid subsequence (as
@@ -594,18 +616,29 @@ derive it. The field classification tables are at the impls
   module file's lazy buffer. Its load report is recomputed on that read.
   Virtual buffers (`<built-in>`, `<command line>`, `<scratch space>`) are
   carried inline, and so is a lazy buffer whose recorded copy was used. A
-  lazy buffer not read yet loses its copy closure.
+  lazy buffer not read yet loses its copy closure. An identify-only entry
+  (`FileOrigin::Identified`, tag `IDENTIFIED = 3`) is written with only its
+  optional on-disk `identified_path` (zero content bytes, zero hash,
+  `start == 0`, `len == 0`) and restored as identify-only without reading
+  the file.
 - **Rebuilt**: the path index (`by_path`), by `stat`ing each on-disk
-  buffer's path in id order; line-start tables, on first use.
+  buffer's path and each identify-only entry's `identified_path` in id
+  order (an identify-only entry with `identified_path == None`, such as a
+  virtual or overlay-created identify-only entry, is skipped); line-start
+  tables, on first use.
   **Transient**: the lookup hints. **Configuration** (not stored, set by
   the consumer): the macro prefix map and the source path style.
 - A buffer name is its path as given (`to_string_lossy`): a non-UTF-8 path
   is restored lossily.
 - Decoding validates what queries rely on: ranges tile file space in order
-  with each buffer's own range at its start, expansion entries tile macro
-  space with every link pointing below the entry, one macro name per macro
-  entry, frontiers equal the table ends, sorted file kinds, and every
-  index in range. The `phys_line` of a `#line` directive in a disk buffer
+  and each loaded buffer's own range sits at its recorded `start` (relaxed
+  from strictly `FileId`-monotonic starts because promoting an earlier
+  identify-only `FileId` in place allocates its own range after already
+  allocated ranges; identify-only entries own no range), expansion entries
+  tile macro space with every link pointing below the entry, one macro name
+  per macro entry, frontiers equal the table ends, sorted file kinds, and
+  every index in range. The `phys_line` of a `#line` directive in a disk
+  buffer
   cannot be checked before the text is read: it is checked when the
   buffer is read, and a directive that does not hold the physical line
   of its offset makes the buffer unavailable, as a changed file does

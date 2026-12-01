@@ -218,10 +218,18 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (`parse_attributes_on_namespace_alias`, `parse_nested_namespaces_with_attributes`).
 /// version 213 (WP-3850) `DeclExtents::ns_heads`, each namespace opening's
 /// header (`namespace`/`inline` keywords, attribute and not-spelled flags).
-/// version 214 (WP-3893, WP-3894) `StackEvent::push` (O(1) `push_of`),
+/// version 214 (WP-3856) diagnostic IDs for kind conflicts and nested
+/// namespace heads.
+/// version 215 (WP-3849) `WrittenRefsSection::search_pool`, `search_rows` and
+/// `spec_search_rows` for operator name searches.
+/// version 216 (WP-3862, WP-3863, WP-3865) `FileEntry` identify-only tag (`IDENTIFIED`),
+/// `Preprocessor::import_entered`, and `SkippedInclusion::resolution` (`SkippedIncResolution`)
+/// for identify-only `#embed`/skipped-probe `FileId`s, `#import` isolation, and opt-in
+/// skipped-group inclusion resolution in `PpRecord`.
+/// version 217 (WP-3893, WP-3894) `StackEvent::push` (O(1) `push_of`),
 /// `PpRecord::line_directives` (`LineDirective`), and `Stage3::has_non_cond_reads`
 /// (4-kind `ReadOwner`: `Cond`, `Inc`, `Line`, `Stack`, plus `reads_incomplete`).
-pub(crate) const FORMAT_VERSION: u32 = 214;
+pub(crate) const FORMAT_VERSION: u32 = 217;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -280,6 +288,7 @@ fn excluded(args: &Args) -> Args {
         // "Preprocessing record", stage 4).
         pp_record: d.pp_record,
         pp_record_scope: d.pp_record_scope,
+        pp_record_resolve_skipped: d.pp_record_resolve_skipped,
         dump_pp_record: d.dump_pp_record,
         dump_pp_record_source_order: d.dump_pp_record_source_order,
         // The builtin-macro literal table is the consumer's own: a

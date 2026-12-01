@@ -474,6 +474,15 @@ pub trait HeaderFs {
     /// or `None` if there is no such file.
     fn open(&mut self, sm: &SourceManager, path: &str) -> Option<FileId>;
 
+    /// Identifies the regular file at `path` in `sm` by file identity (`stat`)
+    /// without reading its bytes or consuming file location space (WP-3862,
+    /// WP-3865). Returns the existing [`FileId`] if already loaded or
+    /// identified, or allocates an identify-only entry; `None` if there is no
+    /// such regular file. The default falls back to [`open`](Self::open).
+    fn identify(&mut self, sm: &SourceManager, path: &str) -> Option<FileId> {
+        self.open(sm, path)
+    }
+
     /// The bytes of the regular file at `path` (`#embed`), in a shared
     /// buffer so callers can keep them without copying.
     fn read(&mut self, path: &str) -> Option<Arc<[u8]>>;
@@ -573,6 +582,14 @@ impl HeaderFs for RealFs {
             "header search and its source manager have different working directories"
         );
         sm.load_regular_file(Path::new(path)).ok()
+    }
+
+    fn identify(&mut self, sm: &SourceManager, path: &str) -> Option<FileId> {
+        debug_assert!(
+            self.work_dir.dir().is_none() || sm.work_dir() == &self.work_dir,
+            "header search and its source manager have different working directories"
+        );
+        sm.identify_regular_file(Path::new(path)).ok()
     }
 
     fn read(&mut self, path: &str) -> Option<Arc<[u8]>> {
@@ -708,6 +725,14 @@ impl HeaderFs for OverlayFs {
             "header search and its source manager have different overlays"
         );
         self.real.open(sm, path)
+    }
+
+    fn identify(&mut self, sm: &SourceManager, path: &str) -> Option<FileId> {
+        debug_assert!(
+            sm.overlay().is_some_and(|o| Arc::ptr_eq(o, &self.overlay)),
+            "header search and its source manager have different overlays"
+        );
+        self.real.identify(sm, path)
     }
 
     fn read(&mut self, path: &str) -> Option<Arc<[u8]>> {
@@ -850,11 +875,31 @@ impl HeaderFs for MemoryFs {
         self.opens += 1;
         let n = normalize(path);
         if let Some(&f) = self.loaded.get(&n) {
+            if sm.is_loaded(f) {
+                return Some(f);
+            }
+            let bytes = self.files.get(&n)?;
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            sm.promote_virtual(f, text).ok()?;
             return Some(f);
         }
         let bytes = self.files.get(&n)?;
         let text = String::from_utf8_lossy(bytes).into_owned();
         let f = sm.add_virtual(path, text).ok()?;
+        self.loaded.insert(n, f);
+        Some(f)
+    }
+
+    fn identify(&mut self, sm: &SourceManager, path: &str) -> Option<FileId> {
+        self.stats += 1;
+        let n = normalize(path);
+        if let Some(&f) = self.loaded.get(&n) {
+            return Some(f);
+        }
+        if !self.files.contains_key(&n) {
+            return None;
+        }
+        let f = sm.add_identified_virtual(path);
         self.loaded.insert(n, f);
         Some(f)
     }

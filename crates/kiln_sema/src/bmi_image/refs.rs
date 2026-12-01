@@ -31,12 +31,17 @@
 use super::body::PARAM;
 use super::{ArgRec, Image, LEX_TU, Locs, NONE, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
+use kiln_ast::names::OverloadedOperator;
 use kiln_ast::types::TemplateArg;
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, FoundDecl, FoundSetId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP,
-    RefLookup, RefQualifier, RefRole, RootSlot, RootTag, SpecRef, SubstKind, SubstOutcome,
-    SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, Unrecorded, WrittenRef,
-    WrittenRefId,
+    RefLookup, RefQualifier, RefRole, RootSlot, RootTag, SEARCH_ADL, SpecRef, SpecRefId, SubstKind,
+    SubstOutcome, SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, Unrecorded,
+    WrittenRef, WrittenRefId,
+};
+use kiln_ast::written_refs::{
+    OperSearch, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
+    SEARCH_PER_INSTANTIATION, search_names, search_reversible,
 };
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
 use kiln_source::fx::FxHashMap;
@@ -63,6 +68,8 @@ const KEY_BYTES: usize = 2 + 4 + 4 + 4 + 1 + 4 + 4;
 const KEY_ROW_BYTES: usize = 6 * 4 + 2;
 const TOKEN_LESS_BYTES: usize = 1 + 8 * 4 + 3;
 const FRIEND_HEAD_REF_BYTES: usize = 4 * 4;
+const SEARCH_BYTES: usize = 5 * 4;
+const SEARCH_ROW_BYTES: usize = 2 * 4;
 
 /// One entry: `lo, hi, entity, found, enclosing, qualifier, udir, adl`
 /// (declaration words, the qualifier an earlier entry's index,
@@ -147,6 +154,15 @@ pub(super) struct RefsRec {
     /// start, len]`, sorted by `(friend_rec, head_idx)`; spec/ast.md §23.4,
     /// §18.10.2; WP-3782).
     friend_head_refs: Vec<[u32; 4]>,
+    /// Operator search records (`op | mask << 8 | flags << 16, adl0, adl1,
+    /// ne_scopes, ne_found`: `adl0`, `adl1` and `ne_found` indexes into
+    /// `found_sets`, `ne_scopes` into `sets`, or [`NONE`]), then the `operator` entries'
+    /// rows (`entry, record`) and the per-specialization rows' (`spec,
+    /// record`, `spec` an index into `specs`), each sorted (spec/ast.md
+    /// §18.13.10; WP-3849).
+    search_pool: Vec<[u32; 5]>,
+    search_rows: Vec<[u32; 2]>,
+    spec_search_rows: Vec<[u32; 2]>,
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
@@ -317,7 +333,8 @@ impl Writer<'_, '_, '_> {
                 how: r.how as u8,
             });
         }
-        for (_, s) in t.specs() {
+        let mut spec_map: FxHashMap<SpecRefId, u32> = FxHashMap::default();
+        for (sid, s) in t.specs() {
             let entry = map[s.entry.index()];
             if entry == NONE {
                 continue;
@@ -340,11 +357,13 @@ impl Writer<'_, '_, '_> {
             // A specialization the image does not carry: the importer
             // makes its rows again when it instantiates it.
             if let Some(words) = words {
+                spec_map.insert(sid, out.specs.len() as u32);
                 out.specs.push(SpecRec { words, flags: s.flags, how: s.how as u8 });
             }
         }
         self.ref_nodes(&map, &mut out)?;
-        self.ref_found(&map, &mut out)?;
+        let mut found_memo = FxHashMap::default();
+        self.ref_found(&map, &mut found_memo, &mut out)?;
         self.ref_groups(&mut out)?;
         for l in t.leads() {
             let entry = map[l.entry.index()];
@@ -358,6 +377,7 @@ impl Writer<'_, '_, '_> {
         self.ref_keys(&map, &mut memo, &mut out);
         self.ref_token_less(&mut memo, &mut out)?;
         self.ref_friend_heads(&map, &mut out)?;
+        self.ref_search(&map, &spec_map, (&mut found_memo, &mut memo), &mut out)?;
         self.img.refs = Refs::Table(Box::new(out));
         Ok(())
     }
@@ -570,37 +590,105 @@ impl Writer<'_, '_, '_> {
 
     /// The found sets of the section's dependent entries (spec/ast.md
     /// §18.12), by `map`; an element the image does not carry fails it.
-    fn ref_found(&self, map: &[u32], out: &mut RefsRec) -> W<()> {
+    fn ref_found(
+        &self,
+        map: &[u32],
+        memo: &mut FxHashMap<FoundSetId, u32>,
+        out: &mut RefsRec,
+    ) -> W<()> {
         const UNCARRIED: &str = "a found declaration the image does not carry";
         let t = &self.s.ast.written_refs;
-        let mut memo: FxHashMap<FoundSetId, u32> = FxHashMap::default();
         for &(id, _) in t.found_rows() {
             let entry = map[id.index()];
             let Some(s) = t.found_set_id(id) else { continue };
             if entry == NONE {
                 continue;
             }
-            let set = if let Some(&i) = memo.get(&s) {
-                i
-            } else {
-                let f = t.found_set(s);
-                let mut decls = Vec::with_capacity(f.decls.len());
-                for e in f.decls {
-                    let d = self.ref_word(e.decl).ok_or(UNCARRIED)?;
-                    let g = if e.found == e.decl {
-                        d
-                    } else {
-                        self.ref_word(e.found).ok_or(UNCARRIED)?
-                    };
-                    decls.push([d, g]);
-                }
-                let i = out.found_sets.len() as u32;
-                out.found_sets.push(FoundRec { how: f.how as u8, flags: f.flags, decls });
-                memo.insert(s, i);
-                i
-            };
+            let set = self.ref_found_set(s, memo, out).ok_or(UNCARRIED)?;
             out.found_rows.push([entry, set]);
         }
+        Ok(())
+    }
+
+    /// The index of found set `s` in `out`, interned through `memo`;
+    /// `None` when the image does not carry one of its declarations.
+    fn ref_found_set(
+        &self,
+        s: FoundSetId,
+        memo: &mut FxHashMap<FoundSetId, u32>,
+        out: &mut RefsRec,
+    ) -> Option<u32> {
+        if let Some(&i) = memo.get(&s) {
+            return Some(i);
+        }
+        let f = self.s.ast.written_refs.found_set(s);
+        let mut decls = Vec::with_capacity(f.decls.len());
+        for e in f.decls {
+            let d = self.ref_word(e.decl)?;
+            let g = if e.found == e.decl { d } else { self.ref_word(e.found)? };
+            decls.push([d, g]);
+        }
+        let i = out.found_sets.len() as u32;
+        out.found_sets.push(FoundRec { how: f.how as u8, flags: f.flags, decls });
+        memo.insert(s, i);
+        Some(i)
+    }
+
+    /// The operator search records of the section's `operator` entries
+    /// and per-specialization rows (spec/ast.md §18.13.10): an entry's
+    /// record with a found declaration the image does not carry fails
+    /// the section, a row's is left out (as the row is).
+    fn ref_search(
+        &self,
+        map: &[u32],
+        spec_map: &FxHashMap<SpecRefId, u32>,
+        (found, scopes): (&mut FxHashMap<FoundSetId, u32>, &mut FxHashMap<AdlSetId, u32>),
+        out: &mut RefsRec,
+    ) -> W<()> {
+        let t = &self.s.ast.written_refs;
+        if t.search_rows().is_empty() && t.spec_search_rows().is_empty() {
+            return Ok(());
+        }
+        let mut memo: FxHashMap<[u32; 5], u32> = FxHashMap::default();
+        let mut rec = |s: &OperSearch, out: &mut RefsRec| -> Option<u32> {
+            let head =
+                u32::from(s.op as u8) | (u32::from(s.mask) << 8) | (u32::from(s.flags) << 16);
+            let mut words = [head, NONE, NONE, NONE, NONE];
+            for (w, a) in words[1..3].iter_mut().zip(s.adl) {
+                if let Some(a) = a {
+                    *w = self.ref_found_set(a, found, out)?;
+                }
+            }
+            if let Some(n) = s.ne_scopes {
+                words[3] = self.ref_set(n, scopes, out)?;
+            }
+            if let Some(f) = s.ne_found {
+                words[4] = self.ref_found_set(f, found, out)?;
+            }
+            Some(*memo.entry(words).or_insert_with(|| {
+                out.search_pool.push(words);
+                out.search_pool.len() as u32 - 1
+            }))
+        };
+        for &(id, v) in t.search_rows() {
+            let entry = map[id.index()];
+            if entry == NONE {
+                continue;
+            }
+            let s = &t.search_pool()[v.index()];
+            let r = rec(s, out)
+                .ok_or("an operator search of a declaration the image does not carry")?;
+            out.search_rows.push([entry, r]);
+        }
+        let mut rows = Vec::new();
+        for &(sid, v) in t.spec_search_rows() {
+            let Some(&spec) = spec_map.get(&sid) else { continue };
+            if let Some(r) = rec(&t.search_pool()[v.index()], out) {
+                rows.push([spec, r]);
+            }
+        }
+        rows.sort_unstable();
+        out.spec_search_rows = rows;
         Ok(())
     }
 
@@ -751,6 +839,7 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
     encode_keys(&mut b, t);
     encode_token_less(&mut b, &t.token_less);
     encode_friend_head_refs(&mut b, &t.friend_head_refs);
+    encode_search(&mut b, t);
     // A recorded table is never empty (its six counts): the length
     // tells it from the table off.
     w.len(b.0.len());
@@ -766,6 +855,24 @@ fn encode_friend_head_refs(b: &mut Wr, rows: &[[u32; 4]]) {
         b.u32(idx);
         b.u32(start);
         b.u32(len);
+    }
+}
+
+/// The section's operator search records and rows (spec/ast.md
+/// §18.13.10; WP-3849).
+fn encode_search(b: &mut Wr, t: &RefsRec) {
+    b.len(t.search_pool.len());
+    for w in &t.search_pool {
+        for &x in w {
+            b.u32(x);
+        }
+    }
+    for rows in [&t.search_rows, &t.spec_search_rows] {
+        b.len(rows.len());
+        for &[row, rec] in rows {
+            b.u32(row);
+            b.u32(rec);
+        }
     }
 }
 
@@ -922,6 +1029,15 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     for _ in 0..r.count(FRIEND_HEAD_REF_BYTES)? {
         t.friend_head_refs.push([r.u32()?, r.u32()?, r.u32()?, r.u32()?]);
     }
+    for _ in 0..r.count(SEARCH_BYTES)? {
+        t.search_pool.push([r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(SEARCH_ROW_BYTES)? {
+        t.search_rows.push([r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(SEARCH_ROW_BYTES)? {
+        t.spec_search_rows.push([r.u32()?, r.u32()?]);
+    }
     if !r.0.is_empty() {
         return bad("trailing bytes in the written references");
     }
@@ -975,6 +1091,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
 /// translation unit or parameters, entries and sets the section's, a
 /// qualifier precedes its entry, roles and lookups are known, pattern
 /// nodes name body expressions and types.
+#[allow(clippy::too_many_lines, reason = "one check per list of the section, in format order")]
 pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
     let Refs::Table(t) = &img.refs else { return Ok(()) };
     let nparams = super::body::param_count(img) as u32;
@@ -1077,11 +1194,62 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_keys
         && ok_token_less
         && friend_head_refs_ok(img, t, ne)
+        && search_ok(t, nf, ns)
     {
         Ok(())
     } else {
         bad("bad written references")
     }
+}
+
+/// The operator search records: a known operator and known flags; bits
+/// only for the names its row searches, `member-rev` only on a name with
+/// reversed candidates; a found set exactly with an argument-dependent
+/// search (none per instantiation); conversion functions only on `()`
+/// with `member`; the `operator!=` searches (a scope set, a found set)
+/// together, only with `operator==` searched and not per instantiation;
+/// sets in range (`nf` found sets, `ns` scope sets); rows strictly
+/// ordered, of `operator` entries (spec/ast.md §18.13.10; WP-3849).
+fn search_ok(t: &RefsRec, nf: u32, ns: u32) -> bool {
+    let np = t.search_pool.len() as u32;
+    let is_oper = |entry: u32| {
+        t.entries.get(entry as usize).is_some_and(|e| e.role == RefRole::Operator as u8)
+    };
+    t.search_pool.iter().all(|&[head, a0, a1, scopes, ne_found]| {
+        let op = u8::try_from(head & 0xff).ok().and_then(OverloadedOperator::from_u8);
+        let mask = (head >> 8) & 0xff;
+        let flags = head >> 16;
+        let deferred = flags & u32::from(SEARCH_PER_INSTANTIATION) != 0;
+        op.is_some_and(|op| {
+            let names = search_names(op, true);
+            let bits = |i: usize| (mask >> (4 * i)) & 0xf;
+            let eq_searched =
+                (0..2).any(|i| names[i] == Some(OverloadedOperator::EqualEqual) && bits(i) != 0);
+            let ne_ok = match (scopes, ne_found) {
+                (NONE, NONE) => true,
+                (NONE, _) | (_, NONE) => false,
+                (s, f) => !deferred && eq_searched && s < ns && f < nf,
+            };
+            let conv_ok = flags & u32::from(SEARCH_CONVERSIONS) == 0
+                || (op == OverloadedOperator::Call && bits(0) & u32::from(SEARCH_MEMBER) != 0);
+            flags & !u32::from(SEARCH_FLAGS) == 0
+                && ne_ok
+                && conv_ok
+                && [a0, a1].iter().enumerate().all(|(i, &a)| {
+                    let adl = bits(i) & u32::from(SEARCH_ADL) != 0 && !deferred;
+                    (bits(i) == 0 || names[i].is_some())
+                        && (bits(i) & u32::from(SEARCH_MEMBER_REVERSED) == 0
+                            || names[i].is_some_and(search_reversible))
+                        && (a != NONE) == adl
+                        && (a == NONE || a < nf)
+                })
+        })
+    }) && t.search_rows.windows(2).all(|w| w[0][0] < w[1][0])
+        && t.search_rows.iter().all(|&[entry, rec]| rec < np && is_oper(entry))
+        && t.spec_search_rows.windows(2).all(|w| w[0][0] < w[1][0])
+        && t.spec_search_rows.iter().all(|&[spec, rec]| {
+            rec < np && t.specs.get(spec as usize).is_some_and(|s| is_oper(s.words[0]))
+        })
 }
 
 /// Friend template-head written-reference ranges: strictly ordered by
@@ -1319,7 +1487,7 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.set_adl(id, s);
             }
         }
-        self.image_specs(t, &pushed, (&dec, &set));
+        let spec_ids = self.image_specs(t, &pushed, (&dec, &set));
         for n in &t.nodes {
             let (entry, node) = match *n {
                 NodeRec::Expr { entry, expr } => (entry, PatternNode::Expr(cx.built.expr(expr))),
@@ -1344,7 +1512,9 @@ impl Sema<'_, '_> {
             }
         }
         self.image_leads(t, &pushed, &loc);
-        self.image_found(t, &pushed, &dec);
+        let mut found_ids = vec![None; t.found_sets.len()];
+        self.image_found(t, &pushed, &dec, &mut found_ids);
+        self.image_search(t, &pushed, &spec_ids, (&dec, &set), &mut found_ids);
         self.image_groups(t, &dec);
         self.image_keys(img, tys, cx, t, &pushed, (&dec, &set));
         self.image_token_less(cx, t, &loc, (&dec, &set));
@@ -1397,13 +1567,24 @@ impl Sema<'_, '_> {
     }
 
     /// The unit's per-specialization rows (spec/ast.md §18.9).
-    fn image_specs(&mut self, t: &RefsRec, pushed: &[WrittenRefId], (dec, set): RefMaps<'_>) {
+    /// Returns each row's id in the importer's table (`None` for one of a
+    /// specialization it cannot map).
+    fn image_specs(
+        &mut self,
+        t: &RefsRec,
+        pushed: &[WrittenRefId],
+        (dec, set): RefMaps<'_>,
+    ) -> Vec<Option<SpecRefId>> {
+        let mut ids = Vec::with_capacity(t.specs.len());
         for s in &t.specs {
             let [entry, spec, entity, found, adl, udir, naming] = s.words;
-            let Some(spec) = dec(spec) else { continue };
+            let Some(spec) = dec(spec) else {
+                ids.push(None);
+                continue;
+            };
             let adl = if adl == NONE { None } else { set(adl) };
             let adl = adl.map(|a| self.ast.written_refs.intern_adl(a));
-            self.ast.written_refs.push_spec(SpecRef {
+            let id = self.ast.written_refs.push_spec(SpecRef {
                 entry: pushed[entry as usize],
                 spec,
                 entity: dec(entity),
@@ -1414,7 +1595,9 @@ impl Sema<'_, '_> {
                 flags: s.flags,
                 how: RefLookup::from_u8(s.how).unwrap_or_default(),
             });
+            ids.push(Some(id));
         }
+        ids
     }
 
     /// The unit's substitution keys (spec/ast.md §18.14), when the
@@ -1610,24 +1793,93 @@ impl Sema<'_, '_> {
         t: &RefsRec,
         pushed: &[WrittenRefId],
         dec: &dyn Fn(u32) -> Option<DeclId>,
+        sets: &mut [Option<FoundSetId>],
     ) {
-        let mut sets: Vec<Option<FoundSetId>> = vec![None; t.found_sets.len()];
         for &[entry, set] in &t.found_rows {
-            let s = if let Some(s) = sets[set as usize] {
-                s
-            } else {
-                let f = &t.found_sets[set as usize];
-                let decls = f.decls.iter().map(|&[d, g]| {
-                    let decl = self.ast.first(dec(d)?);
-                    Some(FoundDecl { decl, found: if g == d { decl } else { dec(g)? } })
-                });
-                let Some(decls) = decls.collect::<Option<Vec<FoundDecl>>>() else { continue };
-                let how = RefLookup::from_u8(f.how).unwrap_or_default();
-                let s = self.ast.written_refs.intern_found(&decls, how, f.flags);
-                sets[set as usize] = Some(s);
-                s
-            };
+            let Some(s) = self.image_found_set(t, set, dec, sets) else { continue };
             self.ast.written_refs.set_found(pushed[entry as usize], s);
+        }
+    }
+
+    /// The importer's found set of the section's set `set`, interned once
+    /// through `sets`; `None` when it cannot map an element.
+    fn image_found_set(
+        &mut self,
+        t: &RefsRec,
+        set: u32,
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+        sets: &mut [Option<FoundSetId>],
+    ) -> Option<FoundSetId> {
+        if let Some(s) = sets[set as usize] {
+            return Some(s);
+        }
+        let f = &t.found_sets[set as usize];
+        let decls = f.decls.iter().map(|&[d, g]| {
+            let decl = self.ast.first(dec(d)?);
+            Some(FoundDecl { decl, found: if g == d { decl } else { dec(g)? } })
+        });
+        let decls = decls.collect::<Option<Vec<FoundDecl>>>()?;
+        let how = RefLookup::from_u8(f.how).unwrap_or_default();
+        let s = self.ast.written_refs.intern_found(&decls, how, f.flags);
+        sets[set as usize] = Some(s);
+        Some(s)
+    }
+
+    /// The unit's operator search records (spec/ast.md §18.13.10): one
+    /// with a found set the importer cannot map is left out.
+    fn image_search(
+        &mut self,
+        t: &RefsRec,
+        pushed: &[WrittenRefId],
+        spec_ids: &[Option<SpecRefId>],
+        (dec, scope_set): RefMaps<'_>,
+        sets: &mut [Option<FoundSetId>],
+    ) {
+        let mut recs: Vec<Option<Option<OperSearch>>> = vec![None; t.search_pool.len()];
+        let mut rec = |this: &mut Self, i: u32| -> Option<OperSearch> {
+            if let Some(r) = recs[i as usize] {
+                return r;
+            }
+            let [head, a0, a1, scopes, ne_found] = t.search_pool[i as usize];
+            let r = (|| {
+                let op = OverloadedOperator::from_u8((head & 0xff) as u8)?;
+                let mut adl = [None; 2];
+                for (s, a) in adl.iter_mut().zip([a0, a1]) {
+                    if a != NONE {
+                        *s = Some(this.image_found_set(t, a, dec, sets)?);
+                    }
+                }
+                let ne_scopes = match scopes {
+                    NONE => None,
+                    w => Some(this.ast.written_refs.intern_adl(scope_set(w)?)),
+                };
+                let ne_found = match ne_found {
+                    NONE => None,
+                    w => Some(this.image_found_set(t, w, dec, sets)?),
+                };
+                Some(OperSearch {
+                    op,
+                    mask: (head >> 8) as u8,
+                    flags: (head >> 16) as u8,
+                    adl,
+                    ne_scopes,
+                    ne_found,
+                })
+            })();
+            recs[i as usize] = Some(r);
+            r
+        };
+        for &[entry, i] in &t.search_rows {
+            if let Some(s) = rec(self, i) {
+                self.ast.written_refs.set_search(pushed[entry as usize], s);
+            }
+        }
+        for &[spec, i] in &t.spec_search_rows {
+            if let Some(id) = spec_ids[spec as usize]
+                && let Some(s) = rec(self, i)
+            {
+                self.ast.written_refs.set_spec_search(id, s);
+            }
         }
     }
 }
@@ -1726,6 +1978,9 @@ mod tests {
             keys_left_out: [1, 3],
             token_less: Vec::new(),
             friend_head_refs: Vec::new(),
+            search_pool: Vec::new(),
+            search_rows: Vec::new(),
+            spec_search_rows: Vec::new(),
         }));
         img
     }
@@ -1914,6 +2169,83 @@ mod tests {
             if let Refs::Table(t) = &mut bad.refs {
                 mutate(&mut t.token_less[0]);
             }
+            assert!(decode(&encode(&bad)).is_err(), "{what}");
+            assert!(decode_with(&encode(&bad), false).is_ok(), "{what}");
+        }
+    }
+
+    /// spec/ast.md §18.13.10, [over.match.oper]/3: `with_table` plus an
+    /// `operator` entry (4) with its row: the `!=` record searching
+    /// `operator!=` (member, unqualified, ADL finding nothing) and
+    /// `operator==` (with the reversed member search and ADL finding the
+    /// found set 0); the row's record searching `operator<` by member only.
+    fn with_search() -> Image {
+        let mut img = with_table();
+        let t = table(&mut img);
+        t.entries.push(EntryRec {
+            words: [0, 1, 1, NONE, LEX_TU, NONE, NONE, NONE],
+            role: RefRole::Operator as u8,
+            flags: 0,
+            how: 1,
+        });
+        t.specs.push(SpecRec { words: [4, 7, 1, NONE, NONE, NONE, NONE], flags: 0, how: 1 });
+        let ne = OverloadedOperator::ExclaimEqual as u32;
+        let call = OverloadedOperator::Call as u32;
+        t.search_pool = vec![
+            [ne | (0xfd << 8), 0, 0, 0, 0],
+            [OverloadedOperator::Less as u32 | (1 << 8), NONE, NONE, NONE, NONE],
+            [call | (1 << 8) | (u32::from(SEARCH_CONVERSIONS) << 16), NONE, NONE, NONE, NONE],
+            [
+                ne | (0xf5 << 8) | (u32::from(SEARCH_PER_INSTANTIATION) << 16),
+                NONE,
+                NONE,
+                NONE,
+                NONE,
+            ],
+        ];
+        t.search_rows = vec![[4, 0]];
+        t.spec_search_rows = vec![[1, 1]];
+        img
+    }
+
+    #[test]
+    fn operator_search_round_trip_and_validation() {
+        type Corrupt = (&'static str, fn(&mut RefsRec));
+        let img = with_search();
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        let corrupt: [Corrupt; 21] = [
+            ("unknown operator", |t| t.search_pool[0][0] = 0xfd00),
+            ("bits of a name `+` lacks", |t| {
+                t.search_pool[1][0] = OverloadedOperator::Plus as u32 | (0x11 << 8);
+            }),
+            ("unknown flag", |t| t.search_pool[1][0] |= 4 << 16),
+            ("flags past a byte", |t| t.search_pool[1][0] |= 0x100 << 16),
+            ("found set past the sets", |t| t.search_pool[0][2] = 1),
+            ("found set without an ADL search", |t| t.search_pool[1][1] = 0),
+            ("ADL search without its found set", |t| t.search_pool[0][1] = NONE),
+            ("member-rev on `!=`", |t| t.search_pool[0][0] |= 2 << 8),
+            ("member-rev on `<`", |t| t.search_pool[1][0] |= 2 << 8),
+            ("conversions off `()`", |t| {
+                t.search_pool[1][0] |= u32::from(SEARCH_CONVERSIONS) << 16;
+            }),
+            ("conversions without member", |t| t.search_pool[2][0] &= !(1 << 8)),
+            ("found set per instantiation", |t| t.search_pool[3][1] = 0),
+            ("operator!= searches per instantiation", |t| {
+                t.search_pool[3][3] = 0;
+                t.search_pool[3][4] = 0;
+            }),
+            ("operator!= scopes without found", |t| t.search_pool[0][4] = NONE),
+            ("operator!= found without scopes", |t| t.search_pool[0][3] = NONE),
+            ("operator!= scopes past the sets", |t| t.search_pool[0][3] = 1),
+            ("operator!= searches without operator==", |t| t.search_pool[0][0] &= !(0xf0 << 8)),
+            ("row of an entry that is no operator", |t| t.search_rows[0][0] = 1),
+            ("row of no record", |t| t.search_rows[0][1] = 9),
+            ("rows out of order", |t| t.search_rows.push([4, 1])),
+            ("row of a specialization row that is no operator's", |t| t.spec_search_rows[0][0] = 0),
+        ];
+        for (what, mutate) in corrupt {
+            let mut bad = img.clone();
+            mutate(table(&mut bad));
             assert!(decode(&encode(&bad)).is_err(), "{what}");
             assert!(decode_with(&encode(&bad), false).is_ok(), "{what}");
         }

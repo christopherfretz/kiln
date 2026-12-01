@@ -441,6 +441,7 @@ impl StdCache {
         a.dump_friend_forms = false;
         a.pp_record = false;
         a.pp_record_scope = kiln_pp::PpRecordScope::Full;
+        a.pp_record_resolve_skipped = false;
         a.dump_pp_record = false;
         // A module file carries no builtin-macro literal table (spec/ast.md
         // §22.4).

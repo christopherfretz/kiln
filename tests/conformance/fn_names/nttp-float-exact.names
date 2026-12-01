@@ -1,0 +1,23 @@
+fn-name 'const char *ei() [V = 1.000000e+00]' of ei<1.0000000000000002e0>@9:31
+  [12,14) name 'ei' -> ei<1.0000000000000002e0>@9:31
+  [18,19) binding 'V' -> V@9:16
+fn-name 'const char *ei() [V = 1.000000e+00]' of ei<1e0>@9:31
+  [12,14) name 'ei' -> ei<1e0>@9:31
+  [18,19) binding 'V' -> V@9:16
+fn-name 'const char *ei() [V = 1.000000e+00]' of ei<1e0f>@9:31
+  [12,14) name 'ei' -> ei<1e0f>@9:31
+  [18,19) binding 'V' -> V@9:16
+fn-name 'const char *ei() [V = INF]' of ei<inf>@9:31
+  [12,14) name 'ei' -> ei<inf>@9:31
+  [18,19) binding 'V' -> V@9:16
+fn-name 'const char *ei() [V = U{.<anon 0> = {1}}]' of ei<U{.<anon 0> = {1}}>@9:31
+  [12,14) name 'ei' -> ei<U{.<anon 0> = {1}}>@9:31
+  [18,19) binding 'V' -> V@9:16
+  [22,23) arg 'U' -> U@8:7
+fn-name 'const char *ei() [V = nan]' of ei<nan>@9:31
+  [12,14) name 'ei' -> ei<nan>@9:31
+  [18,19) binding 'V' -> V@9:16
+fn-name 'const char *pf() [P = &<template param F{2.500000e-01}>]' of pf<&F{2.5e-1}>@10:35
+  [12,14) name 'pf' -> pf<&F{2.5e-1}>@10:35
+  [18,19) binding 'P' -> P@10:20
+  [39,40) arg 'F' -> F@7:8

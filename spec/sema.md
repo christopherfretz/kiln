@@ -759,6 +759,26 @@ translation unit that fails costs about what it costs clang:
     to instantiation. Member lookup's subobject merge (`class_hit`)
     keys declarations the same way, and its candidate note names a
     record by its canonical type.
+  - **Ambiguity through inline namespace sets** ([namespace.def.general]/7,
+    [basic.lookup.general]/1, [basic.lookup.qual]/1; WP-3856). A name
+    declared in a namespace and in an element of its inline namespace set
+    (or in two sibling inline namespaces) names two entities, and every
+    lookup that finds both is `reference to 'x' is ambiguous` with a
+    `candidate found by name lookup` note each, not only an
+    id-expression's: a nested-name-specifier (`acme::g()` with `acme` both
+    a namespace and a namespace of an inline namespace;
+    `nested_name_from_found_written`), the namespace-name of a namespace
+    alias or using-directive (`diagnose_ambiguous_namespace_name`) and a
+    class template name in a qualified template-id (`N::C<int>`). For
+    these, `is_ambiguous_namespace_scope_lookup` keys each found
+    namespace member by its first namespace (an alias resolved), its
+    designated type or its first declaration; one key is one entity.
+    The same keys decide a nested-name-specifier that finds a namespace
+    and a class of another namespace through a using-directive, the class
+    first declared by an elaborated-type-specifier in a parameter
+    (`void f(struct acme *);`).
+    Tests: `namespace.def/inline-namespace-ambiguous-lookup.cpp`,
+    `namespace.udir/elaborated-class-vs-namespace-ambiguous.cpp`.
   - **Invalid declarations** (clang `resolveKind`, WP-371): an
     id-expression whose lookup finds several declarations, at most one
     of them valid, names the valid one, else the last one found, with
@@ -2581,7 +2601,28 @@ and returns the scope it names:
 - **Dependent initializers.** A type-dependent argument gives the DTS
   deduced as `QualType::DEPENDENT`. The Substituter maps it back to the
   undeduced placeholder, so deduction is redone for the instantiation.
-  A non-dependent use in a template is deduced at definition.
+  A non-dependent use in a template is deduced at definition. A
+  new-expression deduces its allocated type the same way on its
+  dependent path too (`new_ctad_elem`, WP-3880): `new C(t)` / `new C{t}`
+  with a type-dependent `t` allocates the dependent DTS, so its type
+  `C *` is dependent and the expression type-dependent ([temp.dep.expr]/3,
+  clang `DeduceTemplateSpecializationFromInitializer`). An enclosing
+  `auto *p = new C(t)` then keeps `auto *` in the pattern, and a call
+  `pick(new C(t))` is resolved at instantiation (before WP-3880 the
+  undeduced `C *` was non-dependent: the declared `auto *` was deduced
+  as `C *` and rejected at instantiation, and the call was bound at
+  definition, a silent wrong overload). A new-expression that is
+  dependent only through its placement arguments deduces its
+  initializer's type at definition. A placeholder naming a template
+  template parameter is a dependent type ([temp.dep.type]/7) whatever
+  its initializer: `TT(i)`, `TT{i}`, `new TT(i)` and `TT x(i)` take the
+  dependent DTS (`dependent_ttp_placeholder`, WP-3880), never the
+  undeduced one, so each expression is type-dependent and the variable's
+  type dependent in the pattern. Tests
+  `temp.dep.expr/p3-new-class-template-placeholder-*`,
+  `temp.dep.expr/p3-template-template-param-placeholder-run.cpp`,
+  `temp.dep.expr/p3-class-template-placeholder-type-dependent-ast.cpp`,
+  `kiln_parse/tests/dependent_ctad_canonical.rs`.
 
 - **Inherited-constructor guides (P2582, WP-359).** See
   spec/sema-templates.md §6.6.1; neither clang 19 nor clang 22 implements
@@ -2617,16 +2658,43 @@ argument deduction not allowed in function prototype"); the ids
     a class template redeclaration is, and a later definition joins
     that chain. An enumeration redeclaration creates no decl. Test:
     class.name/redeclaration-ast.cpp.
-  - A reference that declares a new class ([basic.scope.pdecl]/7.2)
+  - A reference that declares a new class ([basic.scope.pdecl]/7.2:
+    "if the *elaborated-type-specifier* is used in the *decl-specifier-seq*
+    or *type-specifier-seq* of a *parameter-declaration* or *type-id* ...
+    the class is declared in the smallest namespace or block scope that
+    contains the declaration"; [dcl.type.elab]/4, [basic.lookup.elab]/2)
     declares it in the smallest enclosing namespace or block scope,
-    skipping class and prototype scopes (`tag_decl_context`). From a
-    local class's member declaration (`void g(struct Q *);`,
-    `struct Q *p;`) that is the block scope enclosing the class: the
-    class's semantic and lexical context is the function, its name is
-    entered in that block (`push_local_block`, past the class scope),
-    and a later `struct Q { ... };` in the block redeclares it (one
-    redeclaration chain, so `a.g(&q)` with `Q q;` type-checks; WP-2506,
+    skipping class, prototype, and active declarator qualifier scopes
+    (`tag_decl_context` unwinds active `declarator_records` entries back to
+    their pre-declarator `ctx`). From a local class's member declaration
+    (`void g(struct Q *);`, `struct Q *p;`) that is the block scope
+    enclosing the class: the class's semantic and lexical context is the
+    function, its name is entered in that block (`push_local_block`, past
+    the class scope), and a later `struct Q { ... };` in the block
+    redeclares it (one redeclaration chain, so `a.g(&q)` with `Q q;`
+    type-checks; WP-2506,
     `basic.scope.pdecl/elaborated-type-local-class-member-{run,refs}.cpp`).
+    In a qualified declarator — including both namespace- and
+    class-qualified friends (`friend int ::acme::fs<>(struct MB *);`,
+    `template<class T> friend int ::acme::g(T, struct MB *);`,
+    `friend int ::acme::h(struct MB *);`,
+    `friend int ::X::f<>(struct MB *);`) and non-friend out-of-line
+    declarations — `act_on_enter_declarator_scope` enters both class and
+    namespace qualifier scopes for unqualified name lookup after the
+    declarator-id per C++23 [basic.lookup.unqual]/1, /6 (standard-over-clang,
+    matching GCC 16; entered after `parse_specialization_declarator_id` so
+    template arguments in a qualified declarator-id bind in the lexical
+    scope). Thus an elaborated-type-specifier `struct MB` first searches
+    the qualifier scope (binding to `acme::MB` if visible there) and then
+    enclosing lexical scopes; when lookup finds no visible tag,
+    `tag_decl_context` resolves the injection context via the pre-declarator
+    `ctx` in `declarator_records` to the enclosing lexical namespace (or
+    block scope for a local class), redeclaring an earlier hidden
+    `friend struct MB;` there via `hidden_friend_tag` /
+    `hidden_local_friend_tag` rather than declaring it in the qualifier's
+    scope (WP-3868,
+    `temp.friend/qualified-friend-elaborated-param{,-denied,-refs}.cpp`,
+    `temp.friend/qualified-friend-ns-scope{,-denied}.cpp`).
   - A definition checks for redefinition and kind mismatch. A
     redefinition ([basic.def.odr]/1) is diagnosed once and recovered
     from as clang's `ActOnTag` does (it makes the new tag anonymous and
@@ -5036,6 +5104,55 @@ instantiation unless stated.
     that namespace. The reopening `NamespaceDecl` has semantic ctx `A::I`
     and lexical ctx `A`. Test:
     tests/conformance/namespace.def/reopen-through-inline.cpp.
+  - **Nested namespace definitions** ([namespace.def.general]/1; WP-3856,
+    `kiln_parse` `parse_namespace`): `namespace A::B {` takes no
+    attribute-specifier-seq, so any specifier, an empty `[[]]` or one whose
+    attributes are all dropped included, is `attributes cannot be specified
+    on a nested namespace definition` at the first specifier (annotations
+    alone are kept, as before), and a leading `inline` is `nested namespace
+    definition cannot be 'inline'` at `inline` (only `A::inline B` is the
+    form); both are reported in that order before the namespaces are
+    opened, and the outermost one is still opened inline, as in clang.
+    Test: `namespace.def/nested-namespace-attributes-inline.cpp`.
+  - **Name-kind conflicts in one namespace scope** ([basic.scope.scope]/4
+    and /6, [dcl.meaning.general]/3, [basic.def.odr]/1, [enum.udecl]/2;
+    WP-3856; `kind_conflict.rs` `form_kind_conflict`).
+    A declaration whose form has no ordinary redeclaration check of its own
+    (a namespace or namespace alias, a typedef-name, a class, function or
+    variable template, a concept, an unscoped enumerator, a block-scope
+    `extern` variable or function declaration) is checked against what the
+    target scope already holds, in either order:
+    - Block-scope `extern int x;` and `void x();` target the innermost
+      enclosing namespace, so they are remembered there
+      (`Sema::local_externs`), and a later namespace, namespace alias,
+      enumerator, typedef-name, class, variable or alias template or
+      concept of that name in the namespace is `redefinition of 'x' as
+      different kind of symbol` (an enumerator: `redefinition of 'x'`),
+      noted at the block declaration; the block declaration after such a
+      member conflicts too (a function template too, for a variable).
+      A redeclaration in the namespace scope itself first takes the
+      remembered declaration as its previous one, as before.
+    - A primary function template conflicts with a namespace, alias,
+      variable, enumerator, typedef-name or concept; a primary variable
+      template with a function or with anything but a variable template;
+      a concept with anything but a concept. A template and a non-template
+      of the same name that are not both functions are different kinds.
+    - A concept redeclared at namespace scope is `redefinition of 'C'`
+      when its template head and constraint are equivalent, else
+      `redefinition of concept 'C' with different template parameters or
+      requirements` (clang `CheckConceptRedefinition`), noted at the
+      first; the new concept is not entered in lookup.
+    - Against a using-shadow (§4.8): a namespace or concept conflicts with
+      any shadow (`redefinition ... as different kind of symbol`, noted at
+      the using-declarator), a class template with a function, variable or
+      enumerator target and a variable template with a class target
+      (`declaration conflicts with target of using declaration already in
+      scope`, reported at the class-key or name).
+    Tests: `basic.scope.scope/block-extern-kind-conflict.cpp`,
+    `basic.scope.scope/template-concept-kind-conflict.cpp`,
+    `basic.scope.scope/using-shadow-kind-conflict.cpp`,
+    `basic.scope.scope/kind-conflict-valid.cpp`,
+    `enum.udecl/namespace-kind-conflict.cpp`.
   - **Mangling and printing an entity of such a reopening** (clang, our
     ABI target; GCC mangles through the semantic path, and GCC
     compatibility is not a goal here). A reopening namespace mangles and
@@ -6035,6 +6152,22 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
   - A class or enumeration and a typedef-name of another type in one
     block scope conflict in either order (GCC 16.1 and the text; clang 22
     accepts the class first; namespace.udecl/p11-block-tag-beside-using-typedef.cpp).
+  - A typedef-name or alias declaration after a shadow whose target is
+    not a type is `redefinition of 'x' as different kind of symbol`,
+    noted at the using-declarator (clang `MergeTypedefNameDecl`); an
+    alias template is reported at its `using`, a class template after a
+    function, variable or enumerator target at its class-key, and a
+    variable template after a class target at its name; a namespace,
+    namespace alias or concept after any shadow is a different kind
+    (§4.6, WP-3856). A using-declarator whose target conflicts with a
+    namespace, namespace alias or another shadow of another kind
+    (`namespace v {} using o::v;`, `using o::v; using p::v;` with `p::v`
+    a function), and a block-scope function or `extern` declaration after
+    a namespace-scope shadow of another kind, are ill-formed
+    ([namespace.udecl]/11, [basic.scope.scope]/6); GCC 14 and 16 reject
+    them, clang 19 and 22 accept, kiln rejects
+    (`basic.scope.scope/using-conflict-clang-accepts.cpp`,
+    `basic.scope.scope/using-shadow-kind-conflict.cpp`).
   - **Member hiding** ([namespace.udecl]/14, WP-612). In a class, a
     member function or member function template and a base member
     function (template) a using-declarator introduces never conflict:
@@ -13977,6 +14110,7 @@ Coroutine lambdas follow the same rules (spec/sema-lambda.md). Tests:
 `tests/conformance/expr.await/dependent-coawait-two-phase.cpp`,
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-two-phase.cpp`,
 `tests/conformance/expr.await/dependent-coawait-nonoverloadable-ok.cpp`,
+`tests/conformance/expr.await/dependent-coawait-nonoverloadable-lib-two-phase.cpp`,
 `tests/conformance/written_refs/operators-coawait-udir.cpp`.
 
 ### 7.14 Uninitialized locals (`uninit.rs`, WP-862)

@@ -81,8 +81,8 @@ pub use record::{
     Arg, CondIx, CondKind, CondOutcome, Conditional, DefEnd, DefIx, DefSource, Definition,
     DumpOptions, ExpFlags, ExpIx, Expansion, ImageUnit, IncContext, IncIx, IncKind, IncOutcome,
     Inclusion, LineDirective, Made, MadeKind, Origin, ParamUse, PpRecord, Query, Read, ReadKind,
-    ReadOwner, RecordCarry, RecordFlags, SkippedIncIx, SkippedIncOperandKind, SkippedInclusion,
-    StackEvent, StackKind, Undef, Use,
+    ReadOwner, RecordCarry, RecordFlags, SkippedIncIx, SkippedIncOperandKind,
+    SkippedIncResolution, SkippedInclusion, StackEvent, StackKind, Undef, Use,
 };
 pub use resolver::{HeaderSearch, SearchEvent, SearchObserver};
 pub use search::{

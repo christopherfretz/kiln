@@ -158,7 +158,7 @@ impl Substituter<'_, '_, '_> {
     /// finishes `outer`'s class contexts.
     fn local_methods(&mut self, outer: DeclId, methods: &[LocalMethod]) {
         let poi = self.sema.ast.decls.get(outer).loc();
-        self.sema.act_on_start_delayed_class(outer);
+        let prev = self.sema.act_on_start_delayed_class(outer);
         for m in methods {
             let chain = self.enter_delayed_chain(outer, m.class);
             // Under its own frame, requested at the outermost local
@@ -181,14 +181,15 @@ impl Substituter<'_, '_, '_> {
             }
             self.leave_delayed_chain(&chain);
         }
-        self.sema.act_on_finish_delayed_class(outer);
+        self.sema.act_on_finish_delayed_class(outer, prev);
         self.sema.act_on_finish_class_contexts(outer);
     }
 
     /// Re-enters the scopes of the member classes between local class
     /// `outer` (already entered) and `class`, outermost first; returns
-    /// them for [`Self::leave_delayed_chain`].
-    fn enter_delayed_chain(&mut self, outer: DeclId, class: DeclId) -> Vec<DeclId> {
+    /// them (paired with their saved outer contexts) for
+    /// [`Self::leave_delayed_chain`].
+    fn enter_delayed_chain(&mut self, outer: DeclId, class: DeclId) -> Vec<(DeclId, DeclId)> {
         let mut chain = Vec::new();
         let mut c = Some(class);
         while let Some(r) = c.filter(|&r| r != outer) {
@@ -198,16 +199,18 @@ impl Substituter<'_, '_, '_> {
             }
             c = self.sema.ast.decls.get(r).ctx();
         }
+        let mut entered = Vec::with_capacity(chain.len());
         for &r in chain.iter().rev() {
-            self.sema.act_on_start_delayed_class(r);
+            let prev = self.sema.act_on_start_delayed_class(r);
+            entered.push((r, prev));
         }
-        chain
+        entered
     }
 
     /// Leaves the scopes entered by [`Self::enter_delayed_chain`].
-    fn leave_delayed_chain(&mut self, chain: &[DeclId]) {
-        for &r in chain {
-            self.sema.act_on_finish_delayed_class(r);
+    fn leave_delayed_chain(&mut self, chain: &[(DeclId, DeclId)]) {
+        for &(r, prev) in chain.iter().rev() {
+            self.sema.act_on_finish_delayed_class(r, prev);
         }
     }
 
@@ -220,7 +223,7 @@ impl Substituter<'_, '_, '_> {
         if late.is_empty() {
             return;
         }
-        self.sema.act_on_start_delayed_class(outer);
+        let prev = self.sema.act_on_start_delayed_class(outer);
         let decls = late.iter().filter(|p| !matches!(p, LocalLate::Nsdmi { .. }));
         let inits = late.iter().filter(|p| matches!(p, LocalLate::Nsdmi { .. }));
         for &part in decls.chain(inits) {
@@ -253,7 +256,7 @@ impl Substituter<'_, '_, '_> {
             self.entity = entity;
             self.leave_delayed_chain(&chain);
         }
-        self.sema.act_on_finish_delayed_class(outer);
+        self.sema.act_on_finish_delayed_class(outer, prev);
     }
 
     /// The first parameter of `f` whose default argument (from pattern
