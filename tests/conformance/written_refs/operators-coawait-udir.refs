@@ -29,28 +29,28 @@
 60:3-60:11  operator  'co_await' -> (dependent) in=dep_coro@59:37 search=operator co_await:unqualified+per-instantiation(member,adl) def=2+adl
 60:3-60:11  operator  'co_await' def=u_before::operator co_await@35:7 udir=u_before@57:1
 60:3-60:11  operator  'co_await' def=u_before::operator co_await@36:7 udir=u_before@57:1
-60:3-60:11  operator  'co_await' -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8 search=operator co_await:member+unqualified+adl(u_after::operator co_await@41:7)
-60:3-60:11  operator  'co_await' -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8 search=operator co_await:member+unqualified+adl()
-60:3-60:11  operator  'co_await' -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8 search=operator co_await:member+unqualified+adl(u_before::operator co_await@35:7,u_before::operator co_await@36:7)
+60:3-60:11  operator  'co_await' -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8 adl-bring=u_after@39:11<-u_after::AdlAw@40:8 routes=adl-ns(u_after@39:11->u_after::operator co_await@41:7) search=operator co_await:member+unqualified+adl(u_after::operator co_await@41:7)
+60:3-60:11  operator  'co_await' -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8 adl-bring=m@29:11<-m::Aw@30:8 routes=ord(::,udir=u_before@57:1->u_before::operator co_await@35:7) search=operator co_await:member+unqualified+adl()
+60:3-60:11  operator  'co_await' -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8 adl-bring=u_before@33:11<-u_before::UAw@34:8 routes=ord(::,udir=u_before@57:1->u_before::operator co_await@36:7),adl-ns(u_before@33:11->u_before::operator co_await@36:7) search=operator co_await:member+unqualified+adl(u_before::operator co_await@35:7,u_before::operator co_await@36:7)
 61:12-61:13  expr  'p' -> p@59:49 in=dep_coro@59:37
 61:3-61:11  operator  'co_await' -> (dependent) in=dep_coro@59:37 search=operator co_await:unqualified+per-instantiation(member,adl) def=2+adl
 61:3-61:11  operator  'co_await' def=u_before::operator co_await@35:7 udir=u_before@57:1
 61:3-61:11  operator  'co_await' def=u_before::operator co_await@36:7 udir=u_before@57:1
-61:3-61:11  operator  'co_await' -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8 search=operator co_await:member+unqualified+adl(u_after::operator co_await@41:7)
-61:3-61:11  operator  'co_await' -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8 search=operator co_await:member+unqualified+adl()
-61:3-61:11  operator  'co_await' -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8 search=operator co_await:member+unqualified+adl(u_before::operator co_await@35:7,u_before::operator co_await@36:7)
+61:3-61:11  operator  'co_await' -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8 adl-bring=u_after@39:11<-u_after::AdlAw@40:8 routes=adl-ns(u_after@39:11->u_after::operator co_await@41:7) search=operator co_await:member+unqualified+adl(u_after::operator co_await@41:7)
+61:3-61:11  operator  'co_await' -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8 adl-bring=m@29:11<-m::Aw@30:8 routes=ord(::,udir=u_before@57:1->u_before::operator co_await@35:7) search=operator co_await:member+unqualified+adl()
+61:3-61:11  operator  'co_await' -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8 adl-bring=u_before@33:11<-u_before::UAw@34:8 routes=ord(::,udir=u_before@57:1->u_before::operator co_await@36:7),adl-ns(u_before@33:11->u_before::operator co_await@36:7) search=operator co_await:member+unqualified+adl(u_before::operator co_await@35:7,u_before::operator co_await@36:7)
 65:17-65:24  using-directive  'u_after' -> u_after@39:11 in=(tu)
 68:12-68:13  nns  'm' -> m@29:11 in=use@67:6
 68:15-68:17  type  'Aw' -> m::Aw@30:8 q=68:12 in=use@67:6
-68:3-68:11  expr  'dep_coro' -> dep_coro<m::Aw, int>@59:37 found=dep_coro@59:37 in=use@67:6 adl-ns=
+68:3-68:11  expr  'dep_coro' -> dep_coro<m::Aw, int>@59:37 found=dep_coro@59:37 in=use@67:6 adl-ns= routes=ord(::->dep_coro@59:37)
 68:19-68:20  expr  'p' -> p@67:15 in=use@67:6
 69:12-69:20  nns  'u_before' -> u_before@33:11 in=use@67:6
 69:22-69:25  type  'UAw' -> u_before::UAw@34:8 q=69:12 in=use@67:6
-69:3-69:11  expr  'dep_coro' -> dep_coro<u_before::UAw, int>@59:37 found=dep_coro@59:37 in=use@67:6 adl-ns=
+69:3-69:11  expr  'dep_coro' -> dep_coro<u_before::UAw, int>@59:37 found=dep_coro@59:37 in=use@67:6 adl-ns= routes=ord(::->dep_coro@59:37)
 69:27-69:28  expr  'p' -> p@67:15 in=use@67:6
 70:12-70:19  nns  'u_after' -> u_after@39:11 in=use@67:6
 70:21-70:26  type  'AdlAw' -> u_after::AdlAw@40:8 q=70:12 in=use@67:6
-70:3-70:11  expr  'dep_coro' -> dep_coro<u_after::AdlAw, int>@59:37 found=dep_coro@59:37 in=use@67:6 adl-ns=
+70:3-70:11  expr  'dep_coro' -> dep_coro<u_after::AdlAw, int>@59:37 found=dep_coro@59:37 in=use@67:6 adl-ns= routes=ord(::->dep_coro@59:37)
 70:28-70:29  expr  'p' -> p@67:15 in=use@67:6
 token-less  16:43  builtin-conversion -> (builtin) how=builtin
 token-less  59:37  builtin-conversion -> (builtin) spec=dep_coro<m::Aw, int>@59:37 how=builtin
@@ -62,9 +62,9 @@ token-less  59:37  operator-new -> operator new@? spec=dep_coro<u_before::UAw, i
 token-less  59:37  operator-delete -> operator delete@? spec=dep_coro<m::Aw, int>@59:37 how=qualified
 token-less  59:37  operator-delete -> operator delete@? spec=dep_coro<u_after::AdlAw, int>@59:37 how=qualified
 token-less  59:37  operator-delete -> operator delete@? spec=dep_coro<u_before::UAw, int>@59:37 how=qualified
-token-less  59:37  operator-co-await -> (builtin) spec=dep_coro<m::Aw, int>@59:37 how=builtin adl-ns=:: adl-cls=Ready@23:8
-token-less  59:37  operator-co-await -> (builtin) spec=dep_coro<u_after::AdlAw, int>@59:37 how=builtin adl-ns=:: adl-cls=Ready@23:8
-token-less  59:37  operator-co-await -> (builtin) spec=dep_coro<u_before::UAw, int>@59:37 how=builtin adl-ns=:: adl-cls=Ready@23:8
+token-less  59:37  operator-co-await -> (builtin) spec=dep_coro<m::Aw, int>@59:37 how=builtin adl-ns=:: adl-cls=Ready@23:8 adl-bring=::<-Ready@23:8 routes=none
+token-less  59:37  operator-co-await -> (builtin) spec=dep_coro<u_after::AdlAw, int>@59:37 how=builtin adl-ns=:: adl-cls=Ready@23:8 adl-bring=::<-Ready@23:8 routes=none
+token-less  59:37  operator-co-await -> (builtin) spec=dep_coro<u_before::UAw, int>@59:37 how=builtin adl-ns=:: adl-cls=Ready@23:8 adl-bring=::<-Ready@23:8 routes=none
 token-less  59:37  await-ready -> Ready::await_ready@24:8 spec=dep_coro<m::Aw, int>@59:37 how=member
 token-less  59:37  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
 token-less  59:37  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
@@ -95,9 +95,9 @@ token-less  60:3  builtin-conversion -> (builtin) spec=dep_coro<u_before::UAw, i
 token-less  60:3  await-transform -> Task<m::Aw>::promise_type::await_transform@51:7 spec=dep_coro<m::Aw, int>@59:37 how=member
 token-less  60:3  await-transform -> Task<u_after::AdlAw>::promise_type::await_transform@51:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
 token-less  60:3  await-transform -> Task<u_before::UAw>::promise_type::await_transform@51:7 spec=dep_coro<u_before::UAw, int>@59:37 how=member
-token-less  60:3  operator-co-await -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 how=unqualified udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8
-token-less  60:3  operator-co-await -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8
-token-less  60:3  operator-co-await -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8
+token-less  60:3  operator-co-await -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 how=unqualified udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8 adl-bring=m@29:11<-m::Aw@30:8 routes=incomplete
+token-less  60:3  operator-co-await -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8 adl-bring=u_after@39:11<-u_after::AdlAw@40:8 routes=adl-ns(u_after@39:11->u_after::operator co_await@41:7)
+token-less  60:3  operator-co-await -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8 adl-bring=u_before@33:11<-u_before::UAw@34:8 routes=incomplete
 token-less  60:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<m::Aw, int>@59:37 how=member
 token-less  60:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
 token-less  60:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
@@ -113,9 +113,9 @@ token-less  61:3  builtin-conversion -> (builtin) spec=dep_coro<u_before::UAw, i
 token-less  61:3  await-transform -> Task<m::Aw>::promise_type::await_transform@52:7 spec=dep_coro<m::Aw, int>@59:37 how=member
 token-less  61:3  await-transform -> Task<u_after::AdlAw>::promise_type::await_transform@52:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
 token-less  61:3  await-transform -> Task<u_before::UAw>::promise_type::await_transform@52:7 spec=dep_coro<u_before::UAw, int>@59:37 how=member
-token-less  61:3  operator-co-await -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 how=unqualified udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8
-token-less  61:3  operator-co-await -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8
-token-less  61:3  operator-co-await -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8
+token-less  61:3  operator-co-await -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 how=unqualified udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8 adl-bring=m@29:11<-m::Aw@30:8 routes=incomplete
+token-less  61:3  operator-co-await -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8 adl-bring=u_after@39:11<-u_after::AdlAw@40:8 routes=adl-ns(u_after@39:11->u_after::operator co_await@41:7)
+token-less  61:3  operator-co-await -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8 adl-bring=u_before@33:11<-u_before::UAw@34:8 routes=incomplete
 token-less  61:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<m::Aw, int>@59:37 how=member
 token-less  61:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
 token-less  61:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member
@@ -128,9 +128,9 @@ token-less  61:3  await-resume -> Ready::await_resume@26:8 spec=dep_coro<u_befor
 token-less  62:3  builtin-conversion -> (builtin) spec=dep_coro<m::Aw, int>@59:37 how=builtin
 token-less  62:3  builtin-conversion -> (builtin) spec=dep_coro<u_after::AdlAw, int>@59:37 how=builtin
 token-less  62:3  builtin-conversion -> (builtin) spec=dep_coro<u_before::UAw, int>@59:37 how=builtin
-token-less  62:3  operator-co-await -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 how=unqualified udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8
-token-less  62:3  operator-co-await -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8
-token-less  62:3  operator-co-await -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8
+token-less  62:3  operator-co-await -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 how=unqualified udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8 adl-bring=m@29:11<-m::Aw@30:8 routes=incomplete
+token-less  62:3  operator-co-await -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8 adl-bring=u_after@39:11<-u_after::AdlAw@40:8 routes=adl-ns(u_after@39:11->u_after::operator co_await@41:7)
+token-less  62:3  operator-co-await -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8 adl-bring=u_before@33:11<-u_before::UAw@34:8 routes=incomplete
 token-less  62:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<m::Aw, int>@59:37 how=member
 token-less  62:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_after::AdlAw, int>@59:37 how=member
 token-less  62:3  await-ready -> Ready::await_ready@24:8 spec=dep_coro<u_before::UAw, int>@59:37 how=member

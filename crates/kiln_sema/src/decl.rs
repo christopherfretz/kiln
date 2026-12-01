@@ -10472,7 +10472,7 @@ impl Sema<'_, '_> {
             this_watch: std::mem::take(&mut self.this_watch),
             contract_ctx: std::mem::take(&mut self.contract_ctx),
         });
-        let mut fs = Scope::new(ScopeKind::Function, None);
+        let mut fs = Scope::new(ScopeKind::Function, Some(f));
         fs.errors = self.diags.unrecoverable_error_count();
         self.scopes.push(fs);
         self.c_inject_param_tags();
@@ -13239,6 +13239,7 @@ impl Sema<'_, '_> {
                 && let Some(e) = s.entity
             {
                 self.ast.add_using_directive(e, nominated);
+                self.written_walk_prov.udir_unique.clear();
             }
         }
         d

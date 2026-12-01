@@ -226,7 +226,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `Preprocessor::import_entered`, and `SkippedInclusion::resolution` (`SkippedIncResolution`)
 /// for identify-only `#embed`/skipped-probe `FileId`s, `#import` isolation, and opt-in
 /// skipped-group inclusion resolution in `PpRecord`.
-pub(crate) const FORMAT_VERSION: u32 = 216;
+/// version 217 (WP-3885) `AdlSet` bringer slices and written-reference lookup
+/// route sets (`route_sets`, `route_names`, `route_items`, `spec_ord_routes`).
+pub(crate) const FORMAT_VERSION: u32 = 217;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

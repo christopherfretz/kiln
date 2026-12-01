@@ -8,6 +8,34 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3885)
+
+- Written-reference lookup routes and ADL namespace bringers, requested by
+  a tooling client (spec/ast.md §18.7.4, §18.16):
+  - `AdlSet` records for each associated namespace the associated entities
+    (classes, enumerations, and templates of template template arguments
+    per `[basic.lookup.argdep]/3.2`) that brought it via the inline
+    namespace closure (`AdlSet::namespace_bringers`,
+    `AdlSet::namespaces_with_bringers`).
+  - Unqualified calls (including direct non-overloaded calls), operators
+    (`[over.match.oper]`), literal operators (`UdSuffix`), and existing
+    token-less unqualified/ADL/operator lookups record their looked-up
+    names (`lookup_names`: written name plus `[over.match.oper]/3.4`
+    rewritten names), all lookup routes of the selected function
+    (`routes`: `Route { found, kind }` with `Ordinary { scope, udir }`,
+    `AdlNamespace { ns }`, `AdlFriend { class }`, preserving
+    `UsingShadow`s even on function template specializations and listing
+    all routes without first-wins), and a fail-closed `ROUTES_COMPLETE`
+    flag (`routes_complete`, with `spec_*`, `subst_*`, and `token_less_*`
+    accessors).
+  - Interned in `WrittenRefs` (keeping `WrittenRef` at 28 bytes); zero
+    cost when written references are off (byte-identical tracked heap on
+    `<bits/stdc++.h>`).
+  - `-fkiln-dump-written-refs` prints `adl-bring=`, `names=` (when
+    multiple), and `routes=`.
+  - Carried through PCH snapshots (`FORMAT_VERSION` 217) and C++20 module
+    declaration images (`IMAGE_VERSION` 120).
+
 ### Fixed (WP-3888, WP-3889, WP-3892, WP-3896)
 
 - **WP-3888:** Implicit `co_await __promise.initial_suspend()` and

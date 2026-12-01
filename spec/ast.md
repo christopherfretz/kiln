@@ -4170,12 +4170,20 @@ After `exp=` (§18.6), in this order and each only when present:
   default;
 - `udir=<ns>@<line>:<col>`: the nominated namespace's qualified name at
   the directive's location;
-- `adl-ns=`, `adl-cls=`, `adl-enum=`: the set's namespaces (`::` for the
-  global namespace), classes and enumerations, comma-separated, each
-  printed as `<entity>` is, except that an unnamed class or enumeration
-  prints as `(anonymous)@<line>:<col>` (its location names it); a list
-  that is empty is not printed, and an empty set prints `adl-ns=` alone
-  with nothing after it.
+- `adl-ns=`, `adl-cls=`, `adl-enum=`, `adl-bring=`: the set's namespaces
+  (`::` for the global namespace), classes and enumerations,
+  comma-separated, each printed as `<entity>` is, except that an unnamed
+  class or enumeration prints as `(anonymous)@<line>:<col>` (its location
+  names it); a list that is empty is not printed, and an empty set prints
+  `adl-ns=` alone with nothing after it. When per-namespace bringers are
+  recorded (§18.16, WP-3885), `adl-bring=` follows as semicolon-separated
+  `<ns><-<b1>,<b2>` pairs in `adl-ns` order;
+- `names=<n1>,<n2>` and `routes=...` (§18.16, WP-3885): `names=` lists
+  the looked-up names when more than one was considered (`[over.match.oper]/3.4`);
+  `routes=` prints `incomplete` when `ROUTES_COMPLETE` is clear, `none`
+  for an empty complete route set (member or built-in selection), or
+  comma-separated `ord(<scope>[,udir=<u@l:c>]-><found>)`,
+  `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`.
 
 #### 18.7.6 Cost
 
@@ -7424,6 +7432,187 @@ Tests: `crates/kiln_ast/src/written_refs.rs`
 (`token-less-range-for`, `token-less-struct-bind`,
 `token-less-conversions`, `token-less-new-delete`,
 `token-less-coroutines`, `token-less-defaulted-cmp`).
+
+### 18.16 Lookup routes of the selected function (WP-3885)
+
+Requested by a tooling client that moves `using detail::operator|;` or
+other namespace-scope declarations across namespaces: knowing only the
+associated namespaces (`AdlSet::namespaces`) and the resolved entity does
+not tell which associated entity brought each namespace, which lookup
+names were considered, or every lookup route (including `UsingShadow`s
+even on function template specializations) through which the selected
+function was found.
+
+#### 18.16.1 Scope and zero-cost opt-in
+
+Everything in this section is recorded **only** when written references
+are on (`Sema::records_written_refs()`). When written references are off,
+bringer tracking in `AssocSet` is disabled (`track_bringers == false`),
+no route sets are computed or interned, and the tracked heap memory is
+byte-identical to a build without this feature.
+
+Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
+`TokenLessSelection` row whose lookup is:
+
+- an unqualified call (including direct non-overloaded calls such as
+  block-scope functions, parenthesized `(f)(x)`, and implicit-`this`
+  member calls);
+- an operator (`[over.match.oper]`);
+- a literal operator (`RefRole::UdSuffix`);
+- an existing token-less unqualified/ADL/operator lookup (`RangeBegin`,
+  `RangeEnd`, `RangeNe`, `RangeInc`, `RangeDeref`, `Get`,
+  `OperatorCoAwait`, `DefaultedCmpMember`).
+
+Bringers and routes are computed without adding new lookups: ordinary
+lookup provenance is carried directly out of the original lookup (with
+no re-walk), and ADL routes re-scan the associated namespaces for the
+selected winner only; the resulting route sets are interned in
+`WrittenRefs`.
+
+#### 18.16.2 Bringers (A1–A2)
+
+`AdlSet` carries, for each namespace in `adl_set.namespaces()`, the
+associated entities that brought it (`AdlSet::namespace_bringers(ns_idx)`,
+`AdlSet::namespaces_with_bringers()`). Templates of template template
+arguments count as associated entities (`[basic.lookup.argdep]/3.2`).
+
+- **A1:** every namespace in `adl_set.namespaces()` has at least one
+  bringer.
+- **A2 (`[basic.lookup.argdep]/3`):** entity `b` brings namespace `N` iff
+  one of the following holds:
+  - `N` is `E`, the innermost enclosing namespace of `b`;
+  - `N` is reached from `E` by repeatedly adding the enclosing namespace
+    of an inline namespace;
+  - `N` is reached by repeatedly adding the inline namespaces directly
+    contained in a namespace already in the set.
+
+#### 18.16.3 Looked-up names (B)
+
+`lookup_names(row) -> &[DeclName]` lists the written name first, followed
+by each rewritten name whose candidates were considered
+(`[over.match.oper]/3.4` in C++20+: e.g., `!=` -> `[operator!=,
+operator==]`; `<`/`<=`/`>`/`>=` -> `[operator<, operator<=>]`; `==` ->
+`[operator==]`).
+
+#### 18.16.4 Routes of the selected function (C1–C6)
+
+`routes(row) -> &[Route]` where `Route { found: DeclId, kind: RouteKind }`
+and `RouteKind` is:
+
+- `Ordinary { scope: DeclId, udir: Option<DeclId> }`, where `scope` is
+  the namespace, translation unit, or function owning the block scope in
+  which ordinary lookup stopped, and `udir` is the direct `UsingDirective`
+  that made `found` visible, if any. A single-hop direct `using namespace`
+  directive (including one declared in an inline namespace of the holding
+  namespace) produces a complete route; when a matching namespace was
+  reached transitively through a chain of `using namespace` directives
+  (length ≥ 2) or via more than one directive path (deduplicated during
+  the walk, or duplicate directives in the same namespace), route
+  collection fails closed (`ROUTES_COMPLETE` clear, empty `routes`);
+- `AdlNamespace { ns: DeclId }`;
+- `AdlFriend { class: DeclId }`.
+
+`found` is the visible declaration as lookup returned it, **before
+shadows are stripped** and without collapsing redeclarations across
+scopes via `first`: the `UsingShadow` when there is one (including when
+the selected entity is a function template specialization), or the
+visible redeclaration in the lookup scope (for example, an `extern "C"`
+redeclaration in the associated namespace or a block-local `extern`
+function declaration).
+
+- **C1:** `routes` is non-empty iff a non-member function was selected.
+  A member function/operator or a built-in candidate gives empty `routes`
+  with `ROUTES_COMPLETE` set.
+- **C2:** all routes are listed; there is no first-wins. The same
+  function found in multiple associated namespaces, or by both ordinary
+  lookup and ADL, or through multiple using-directives / friend classes
+  gets one `Route` per distinct route.
+- **C3:** for a non-member function with `ROUTES_COMPLETE`: `how == Adl`
+  iff there is no `Ordinary` route (and at least one ADL route);
+  `how == Both` iff routes of both kinds exist; `how == Unqualified` iff
+  at least one `Ordinary` route and no ADL route exist.
+- **C4:** for `AdlNamespace { ns }`, `ns` is in `adl_set.namespaces()`
+  and is the exact namespace declaring `found` (for a shadow, the
+  namespace of the using-declaration; a function declared in an inline
+  namespace `v1` gets no second route through its enclosing namespace).
+  For `AdlFriend { class }`, `class` is in `adl_set.classes()`. For
+  `Ordinary { scope, udir }`, `udir` (when `Some`) is a `UsingDirective`
+  whose nominated namespace encloses `found` (up to inline namespaces)
+  and `scope` is a namespace or translation unit; when `udir` is `None`,
+  `scope` is the namespace/translation unit enclosing `found` (up to
+  inline namespaces) or the function lexically owning block-local
+  `found`.
+- **C5:** each interned route set carries `ROUTES_COMPLETE` (`u8 = 1`),
+  queried via `routes_complete(id)`, `spec_routes_complete(row)`,
+  `subst_routes_complete(row)`, and `token_less_routes_complete(row)`.
+  **Fail closed:** if a route cannot be computed exactly (for example, a
+  dependent token-less operator whose definition-context ordinary walk
+  provenance was not stored, a matching namespace reached transitively
+  through a `using namespace` chain or via deduplicated/duplicate
+  directives, or a `UdirVia` that cannot be mapped to a unique directive),
+  `ROUTES_COMPLETE` is left clear and no partial list is marked complete.
+- **C6:** a rewritten or reversed comparison carries the routes of the
+  rewritten name's lookup (`operator==` or `operator<=>`), and the row
+  carries `REF_REWRITTEN` (and `REF_REVERSED` when reversed).
+
+#### 18.16.5 Storage, API, carriage and cost
+
+- **Storage.** `WrittenRef` stays 28 bytes: `routes: Option<RouteSetId>`
+  lives in `RefExtra` alongside `adl`. `SpecRef` (36 B), `SubstRef`
+  (32 B), and `TokenLessSelection` (44 B) carry `routes: Option<RouteSetId>`
+  inline. Route sets are interned by `(flags, names, routes)` into
+  `WrittenRefs::{route_sets, route_names, route_items, route_index}`.
+  Definition-time ordinary routes for dependent calls and operators are
+  cached in `WrittenRefs::spec_ord_routes` so template instantiations can
+  combine them with live ADL routes without re-walking the wrong scope.
+- **Public API.** On `WrittenRefs`: `lookup_names`, `routes`,
+  `route_flags`, `routes_complete`, plus `spec_*`, `subst_*`, and
+  `token_less_*` variants (and `Ast::token_less_*` forwarders); on
+  `AdlSet`: `namespace_bringers`, `bringers`, `namespaces_with_bringers`.
+- **PCH & BMI carriage.** `WrittenRefsSection` carries `AdlSet` bringer
+  slices, `route_sets`, `route_names`, `route_items`, and
+  `spec_ord_routes` (`FORMAT_VERSION` 217, validating A1 bringer spans,
+  route flags, intern uniqueness, and id bounds). The module image `refs`
+  section carries `AdlSetRec` bringers, `route_strings`, `route_sets`,
+  `spec_ord_routes`, and per-row `routes` indices (`IMAGE_VERSION` 120).
+- **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
+  -std=c++26`, harness profile) against the pre-WP-3885 baseline
+  (`06efadd70`):
+  - **Off (baseline vs WP-3885):** tracked heap is byte-identical
+    (`43,754,412` B live, `65,065,415` B reserved); `valgrind --tool=callgrind`
+    instruction count is `10,793,181,536` Ir (baseline) vs
+    `10,760,829,180` Ir (WP-3885, `-0.30%`); median wall/user time
+    `1.41 s / 1.37 s` vs `1.41 s / 1.32 s`; peak RSS `92,564 KB` vs
+    `92,568 KB`.
+  - **On (`-fkiln-written-refs`, baseline vs WP-3885):** `written_refs`
+    live heap grows from `14,608,220` to `18,966,092` B (`+4,357,872` B;
+    total live `58,362,632` -> `62,720,504` B; peak RSS `106,384 KB` ->
+    `110,892 KB`; `13,524` rows with `routes=`, `13,523` complete,
+    `2,397` with `adl-bring=`, `1,098` with `names=`). Because ordinary
+    provenance is reused directly from the original lookup with no
+    re-walk (also removing the pre-existing operator re-walk in
+    `note_written_oper_call`), `callgrind` instruction count drops from
+    `15,486,318,780` Ir (baseline on, `+43.5%` over off) to
+    `12,600,425,489` Ir (WP-3885 on, `+17.1%` over off, `-18.6%` vs
+    baseline on); median wall/user time `1.72 s / 1.68 s` ->
+    `1.62 s / 1.57 s`.
+- **Tests.** `crates/kiln_ast/src/written_refs_carry.rs`
+  (`adl_bringers_and_routes_round_trip_and_validate`),
+  `crates/kiln_sema/src/bmi_image/refs.rs` (`written_refs_section`,
+  `written_refs_section_is_validated`),
+  `crates/kiln_parse/tests/written_refs.rs`
+  (`wp3885_lookup_routes_and_bringers_through_the_api`,
+  `wp3885_subst_keys_direct_calls_and_fail_closed`,
+  `wp3885_block_scope_ordinary_routes_and_extern_c_redecl`),
+  `crates/kiln_parse/tests/written_refs_accounting.rs`
+  (`routes_and_bringers_satisfy_invariants` verifying A1, A2, C1, C3, C4
+  including `Ordinary` scopes with 0 violations across 941 TUs / 2,140
+  ADL sets / 3,639 complete route sets, and
+  `routes_and_bringers_block_scope_and_extern_c_invariants`),
+  `crates/kiln_driver/tests/written_refs_carry.rs`
+  (`adl_routes_and_bringers_round_trip_through_pch`,
+  `adl_routes_and_bringers_round_trip_through_module_image`), and
+  `tests/conformance/written_refs/adl-routes.cpp`.
 
 ## 19. The declaration-extent table (WP-2090)
 

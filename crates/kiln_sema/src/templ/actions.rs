@@ -943,10 +943,15 @@ impl Sema<'_, '_> {
         if self.ast.exprs.get(e).kind() != ExprKind::UnresolvedLookupExpr {
             return e;
         }
-        let found = match qualifier {
-            Some(q) => self.lookup_qualified_dn(q, name, LookupKind::Ordinary),
+        let (found, walk_prov) = match qualifier {
+            Some(q) => (self.lookup_qualified_dn(q, name, LookupKind::Ordinary), None),
             None => match name.as_ident() {
-                Some(id) => self.lookup_name(id, LookupKind::Ordinary),
+                Some(id) if self.records_written_refs() && self.inst.stack.is_empty() => {
+                    let (f, p) =
+                        self.lookup_name_provenance(DeclName::ident(id), LookupKind::Ordinary);
+                    (f, Some(p))
+                }
+                Some(id) => (self.lookup_name(id, LookupKind::Ordinary), None),
                 None => return e,
             },
         };
@@ -977,6 +982,7 @@ impl Sema<'_, '_> {
             })
             .collect();
         if decls.len() != found.decls.len() {
+            self.note_expr_walk_prov(e, walk_prov);
             return e;
         }
         let r = if decls.len() < 2 {
@@ -1006,6 +1012,7 @@ impl Sema<'_, '_> {
             let found = found.found.clone();
             self.ovl.ule_found.insert(r, crate::overload::UleFound { found, naming: Some(naming) });
         }
+        self.note_expr_walk_prov(r, walk_prov);
         r
     }
 
@@ -1144,7 +1151,12 @@ impl Sema<'_, '_> {
         args: &[TemplateArg],
         loc: Loc,
     ) -> ExprId {
-        let found = self.lookup_name(name, LookupKind::Ordinary);
+        let (found, walk_prov) = if self.records_written_refs() && self.inst.stack.is_empty() {
+            let (f, p) = self.lookup_name_provenance(DeclName::ident(name), LookupKind::Ordinary);
+            (f, Some(p))
+        } else {
+            (self.lookup_name(name, LookupKind::Ordinary), None)
+        };
         let decls: Vec<DeclId> = found.decls.iter().map(|&d| self.ast.strip_shadow(d)).collect();
         if !self.template_id_uses_adl(&decls, found.naming) {
             // Ordinary lookup found only non-template functions and
@@ -1168,6 +1180,7 @@ impl Sema<'_, '_> {
             loc,
         );
         self.ast.note_unresolved_found(e, &found.found);
+        self.note_expr_walk_prov(e, walk_prov);
         e
     }
 
@@ -1295,9 +1308,13 @@ impl Sema<'_, '_> {
             Some(q) => self.declare_implicit_named(q, name),
             None => self.declare_implicit_named_in_scope(name),
         }
-        let found = match qualifier {
-            Some(q) => self.lookup_qualified_dn(q, name, LookupKind::Ordinary),
-            None => self.lookup_name_dn(name, LookupKind::Ordinary),
+        let (found, walk_prov) = match qualifier {
+            Some(q) => (self.lookup_qualified_dn(q, name, LookupKind::Ordinary), None),
+            None if self.records_written_refs() && self.inst.stack.is_empty() => {
+                let (f, p) = self.lookup_name_provenance(name, LookupKind::Ordinary);
+                (f, Some(p))
+            }
+            None => (self.lookup_name_dn(name, LookupKind::Ordinary), None),
         };
         let decls: Vec<DeclId> = found.decls.iter().map(|&d| self.ast.strip_shadow(d)).collect();
         let functions = decls.iter().all(|&d| {
@@ -1321,6 +1338,7 @@ impl Sema<'_, '_> {
             }
             let e = self.builder().unresolved_lookup(name, &decls, true, None, Some(list), loc);
             self.ast.note_unresolved_found(e, &found.found);
+            self.note_expr_walk_prov(e, walk_prov);
             return e;
         }
         if decls.is_empty() && qualifier.is_none() {
@@ -1345,6 +1363,7 @@ impl Sema<'_, '_> {
             let found = found.found.clone();
             self.ovl.ule_found.insert(e, crate::overload::UleFound { found, naming: Some(naming) });
         }
+        self.note_expr_walk_prov(e, walk_prov);
         e
     }
 

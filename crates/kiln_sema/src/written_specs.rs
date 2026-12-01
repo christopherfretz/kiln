@@ -8,10 +8,11 @@
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::expr::ExprKind;
+use kiln_ast::names::DeclName;
 use kiln_ast::types::Nns;
 use kiln_ast::written_refs::{
     AdlSet, PatternNode, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RefLookup,
-    SPEC_BUILTIN, ScopeRef, SpecRef, SpecRefId, SubstRef, WrittenRefId,
+    RouteSetId, SPEC_BUILTIN, ScopeRef, SpecRef, SpecRefId, SubstRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Loc;
@@ -275,7 +276,7 @@ impl Sema<'_, '_> {
         &mut self,
         pattern: DeclId,
         inst: Option<DeclId>,
-        scope: Option<(NnsId, DeclId, kiln_ast::names::DeclName)>,
+        scope: Option<(NnsId, DeclId, DeclName)>,
         errors: u32,
     ) {
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Decl(pattern)) else {
@@ -393,12 +394,14 @@ impl Sema<'_, '_> {
 
     /// The call whose rebuilt callee `x` stands for pattern entry `w` in
     /// `spec` was resolved (or failed), after argument-dependent lookup
-    /// saw `facts`: the entry gets `Adl`/`Both` and the associated set
-    /// (§18.7.4, §18.9.4), in its key scope's row as well.
+    /// saw `facts`: the entry gets `Adl`/`Both`, the associated set
+    /// (§18.7.4, §18.9.4) and its lookup routes (§18.16, WP-3885), in its
+    /// key scope's row as well.
     pub(crate) fn note_written_spec_call(
         &mut self,
         x: ExprId,
-        facts: Option<crate::overload::adl::AdlFacts>,
+        name: DeclName,
+        facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
         let mut p = WrittenPush {
             spec: self.ast.written_refs.take_spec_last(x),
@@ -416,20 +419,58 @@ impl Sema<'_, '_> {
             let _ = self.ast.written_refs.take_subst_last(x);
             p = q;
         }
-        let Some(f) = facts else { return };
-        let (entity, found) = match (p.spec, p.key) {
+        let (entry, entity, found, cur_how) = match (p.spec, p.key) {
             (Some(id), _) => {
                 let r = self.ast.written_refs.spec(id);
-                (r.entity, r.found)
+                (r.entry, r.entity, r.found, r.how)
             }
             (None, Some((k, i))) => match self.key_scopes.row(k, i) {
-                Some(r) => (r.entity, r.found),
+                Some(r) => (r.entry, r.entity, r.found, r.how),
                 None => return,
             },
             (None, None) => return,
         };
-        let Some((how, set)) = self.written_call_lookup(entity, found, &f) else { return };
-        let set = self.ast.written_refs.intern_adl(set);
+        let (how, set) = match facts.and_then(|f| self.written_call_lookup(entity, found, f)) {
+            Some((h, s)) => (h, Some(self.ast.written_refs.intern_adl(s))),
+            None => (None, None),
+        };
+        let eff_how = how.unwrap_or(cur_how);
+        let pat = *self.ast.written_refs.get(entry);
+        let routes = if pat.qualifier.link() == QualLink::None
+            && pat.flags & REF_MEMBER == 0
+            && name != DeclName::EMPTY
+            && let Some(e) = entity
+        {
+            if self.is_member_or_builtin_fn(e) {
+                Some(self.intern_empty_complete_routes(&[name]))
+            } else if self.kind_of(e).is_function() {
+                let winner_key = self.winner_lookup_key(e);
+                let (ord_routes, ord_ok) =
+                    if matches!(eff_how, RefLookup::Unqualified | RefLookup::Both) {
+                        match self.ast.written_refs.pattern_ord_routes(entry, winner_key) {
+                            Some(routes) => (routes.to_vec(), true),
+                            None => (Vec::new(), false),
+                        }
+                    } else {
+                        (Vec::new(), true)
+                    };
+                let adl_routes = if matches!(eff_how, RefLookup::Adl | RefLookup::Both) {
+                    facts
+                        .map(|f| self.collect_adl_routes(name, winner_key, &f.assoc))
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                Some(self.intern_nonmember_routes(eff_how, &[name], ord_routes, ord_ok, adl_routes))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if how.is_none() && set.is_none() && routes.is_none() {
+            return;
+        }
         if let Some(id) = p.spec {
             self.ast.written_refs.update_spec(id, |r| {
                 if let Some(h) = how {
@@ -440,7 +481,12 @@ impl Sema<'_, '_> {
                         r.udir = None;
                     }
                 }
-                r.adl = Some(set);
+                if let Some(s) = set {
+                    r.adl = Some(s);
+                }
+                if let Some(rs) = routes {
+                    r.routes = Some(rs);
+                }
             });
         }
         if let Some((k, i)) = p.key {
@@ -451,7 +497,12 @@ impl Sema<'_, '_> {
                         r.udir = None;
                     }
                 }
-                r.adl = Some(set);
+                if let Some(s) = set {
+                    r.adl = Some(s);
+                }
+                if let Some(rs) = routes {
+                    r.routes = Some(rs);
+                }
             });
         }
     }
@@ -470,7 +521,7 @@ impl Sema<'_, '_> {
         if viable {
             let _ = self.resolve_written_spec(s.set, Some(s.func), Some(s.found), s.naming);
         }
-        self.note_written_spec_call(s.set, s.facts);
+        self.note_written_spec_call(s.set, s.name, s.facts.as_ref());
     }
 
     /// The calls built since the parked rows numbered `mark` are done:
@@ -510,7 +561,7 @@ impl Sema<'_, '_> {
         found: Option<DeclId>,
         naming_class: Option<DeclId>,
     ) -> WrittenPush {
-        self.push_written_spec_with(w, keys, entity, found, 0, None, naming_class, None)
+        self.push_written_spec_with(w, keys, entity, found, 0, None, naming_class, None, None)
     }
 
     /// [`Self::push_written_spec`] with a dependent operator's facts
@@ -518,7 +569,8 @@ impl Sema<'_, '_> {
     /// `SPEC_BUILTIN`, which makes the row entity-less and `how`
     /// `Builtin`), `how` (`Member` for a member function, `Adl` or `Both`
     /// from ADL; `None`: as for a name), `naming_class` for member/qualified
-    /// class lookups, and `adl` (the associated set when ADL ran). The row
+    /// class lookups, `adl` (the associated set when ADL ran), and `routes`
+    /// (looked-up names and routes; §18.16, WP-3885). The row
     /// goes to the per-specialization table under `keys.spec` and to the key
     /// scope `keys.key` (spec/ast.md §18.14.3), where an unresolved name
     /// fails the substitution instead.
@@ -533,6 +585,7 @@ impl Sema<'_, '_> {
         how: Option<RefLookup>,
         naming_class: Option<DeclId>,
         adl: Option<AdlSet>,
+        routes: Option<RouteSetId>,
     ) -> WrittenPush {
         let r = *self.ast.written_refs.get(w);
         let builtin = flags & SPEC_BUILTIN != 0;
@@ -548,6 +601,7 @@ impl Sema<'_, '_> {
             entity,
             found: found.filter(|&f| Some(f) != entity),
             adl: adl_id,
+            routes,
             udir: None,
             naming_class: None,
             flags,
