@@ -721,6 +721,12 @@ impl Parser<'_, '_> {
                     false,
                 );
             }
+            // Two namespaces found (an inline namespace's and its
+            // parent's): ambiguous, the directive dropped (WP-3856).
+            if self.s.diagnose_ambiguous_namespace_name(qual, n, nl) {
+                self.skip_to_semi();
+                return Vec::new();
+            }
             // [namespace.udir]/1: only namespace names are considered, so
             // a function of the same name does not hide the namespace.
             let ns = match self.s.classify_name(n, qual) {
