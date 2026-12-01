@@ -33,7 +33,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     8,192-read bound that sets `StackEvent::reads_incomplete()` /
     `PpRecord::stack_reads_incomplete()` (`reads <key> incomplete` in
     `-fkiln-dump-pp-record`).
-  - PCH `FORMAT_VERSION` 217.
+  - PCH `FORMAT_VERSION` 217 (`e34aa147fbef6a20`).
 
 ### Fixed (WP-3883, WP-3884)
 

@@ -2724,7 +2724,10 @@ BIG
         assert_eq!(ev[0].kind(), StackKind::Push);
         assert!(ev[0].reads_incomplete(), "overflowing outermost expansion must fail closed");
         assert!(rec.stack_reads_incomplete(0));
-        assert!(!rec.reads(ReadOwner::Stack(0)).is_empty());
+        assert!(
+            rec.reads(ReadOwner::Stack(0)).is_empty(),
+            "incomplete stack event skips copying reads"
+        );
         // Next stack event in a fresh outermost scope is NOT marked incomplete.
         assert_eq!(ev[1].kind(), StackKind::Pop);
         assert!(!ev[1].reads_incomplete());
@@ -2732,6 +2735,115 @@ BIG
         assert_eq!(rec.push_of(1), Some(0));
         let d = rec.dump(sm, interner, &[]);
         assert!(d.contains(" incomplete\n"), "dump must report incomplete reads:\n{d}");
+    });
+}
+
+/// WP-3894: many stack events in one outermost expansion share a single growing
+/// prefix in O(reads + events) memory, and events past the 8,192-read cap skip
+/// copying reads altogether (O(events) memory).
+#[test]
+fn stack_reads_shared_prefix_many_events_and_overflow() {
+    use std::fmt::Write as _;
+
+    // 1. 2,000 push/pop pairs in one object macro (4,000 events, 4,001 reads — under cap).
+    let mut src = String::from("#define Q 1\n#define MANY");
+    for _ in 0..2000 {
+        src.push_str(" _Pragma(\"push_macro(\\\"Q\\\")\") _Pragma(\"pop_macro(\\\"Q\\\")\")");
+    }
+    src.push_str("\nMANY\n");
+    with_record(&src, MemoryResolver::new(), |_, interner, rec, _| {
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 4000);
+        let first_ptr = rec.reads(ReadOwner::Stack(0)).as_ptr();
+        for (i, e) in ev.iter().enumerate() {
+            assert!(!e.reads_incomplete(), "event {i} should fit under cap");
+            let rds = rec.reads(ReadOwner::Stack(i as u32));
+            assert_eq!(rds.len(), i + 2, "event {i} should have MANY + (i+1) _Pragma reads");
+            assert_eq!(rds.as_ptr(), first_ptr, "events in one expansion must share one prefix");
+        }
+        let last = rec.reads(ReadOwner::Stack(3999));
+        assert_eq!(interner.as_str(last[0].name), "MANY");
+        assert_eq!(interner.as_str(last[1].name), "_Pragma");
+        assert_eq!(interner.as_str(last[4000].name), "_Pragma");
+        // O(reads + events): 4001 reads (~64 KiB) + 4000 events + 4001 exps — well under 4 MiB.
+        assert!(rec.bytes() < 4 * 1024 * 1024, "record bytes too large: {}", rec.bytes());
+    });
+
+    // 2. Same 2,000 pairs with A4096 A4096 filler in front (past the 8,192-read cap).
+    let mut big = String::from(
+        "#define Q 1\n\
+         #define E\n\
+         #define A4 E E E E\n\
+         #define A16 A4 A4 A4 A4\n\
+         #define A64 A16 A16 A16 A16\n\
+         #define A256 A64 A64 A64 A64\n\
+         #define A1024 A256 A256 A256 A256\n\
+         #define A4096 A1024 A1024 A1024 A1024\n\
+         #define BIG A4096 A4096",
+    );
+    for _ in 0..2000 {
+        let _ =
+            write!(big, " _Pragma(\"push_macro(\\\"Q\\\")\") _Pragma(\"pop_macro(\\\"Q\\\")\")");
+    }
+    big.push_str("\nBIG\n");
+    with_record(&big, MemoryResolver::new(), |_, _, rec, _| {
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 4000);
+        for (i, e) in ev.iter().enumerate() {
+            assert!(e.reads_incomplete(), "event {i} past cap must be incomplete");
+            assert!(
+                rec.reads(ReadOwner::Stack(i as u32)).is_empty(),
+                "incomplete event {i} must not copy reads"
+            );
+        }
+        // Zero reads stored for the 4,000 incomplete events; record stays tiny.
+        assert!(rec.bytes() < 4 * 1024 * 1024, "overflow record bytes too large: {}", rec.bytes());
+    });
+
+    // 3. Interleaved Left + Expanded reads across multiple events in one expansion,
+    //    then crossing the cap mid-expansion leaves earlier events intact and marks
+    //    only the post-overflow event incomplete.
+    let mixed = "\
+#define Q 1
+#define H
+#define A4 u u u u
+#define A16 A4 A4 A4 A4
+#define A64 A16 A16 A16 A16
+#define A256 A64 A64 A64 A64
+#define A1024 A256 A256 A256 A256
+#define A4096 A1024 A1024 A1024 A1024
+#define MIX u0 _Pragma(\"push_macro(\\\"Q\\\")\") u1 H u2 _Pragma(\"pop_macro(\\\"Q\\\")\") A4096 A4096 _Pragma(\"push_macro(\\\"Q\\\")\")
+MIX
+";
+    with_record(mixed, MemoryResolver::new(), |_, interner, rec, _| {
+        let ev = rec.stack_events();
+        assert_eq!(ev.len(), 3);
+        assert!(!ev[0].reads_incomplete());
+        assert!(!ev[1].reads_incomplete());
+        assert!(ev[2].reads_incomplete());
+        assert!(rec.reads(ReadOwner::Stack(2)).is_empty());
+
+        let r0 = rec.reads(ReadOwner::Stack(0));
+        let r1 = rec.reads(ReadOwner::Stack(1));
+        assert_eq!(r0.as_ptr(), r1.as_ptr());
+        let fmt = |list: &[kiln_pp::Read]| -> Vec<(&str, bool)> {
+            list.iter()
+                .map(|r| (interner.as_str(r.name), matches!(r.kind(), ReadKind::Expanded(_))))
+                .collect()
+        };
+        assert_eq!(fmt(r0), [("MIX", true), ("u0", false), ("_Pragma", true)]);
+        assert_eq!(
+            fmt(r1),
+            [
+                ("MIX", true),
+                ("u0", false),
+                ("_Pragma", true),
+                ("u1", false),
+                ("H", true),
+                ("u2", false),
+                ("_Pragma", true),
+            ]
+        );
     });
 }
 

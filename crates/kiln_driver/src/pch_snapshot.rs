@@ -227,8 +227,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// for identify-only `#embed`/skipped-probe `FileId`s, `#import` isolation, and opt-in
 /// skipped-group inclusion resolution in `PpRecord`.
 /// version 217 (WP-3893, WP-3894) `StackEvent::push` (O(1) `push_of`),
-/// `PpRecord::line_directives` (`LineDirective`), and `Stage3::has_non_cond_reads`
-/// (4-kind `ReadOwner`: `Cond`, `Inc`, `Line`, `Stack`, plus `reads_incomplete`).
+/// `PpRecord::line_directives` (`LineDirective`), `Stage3::has_non_cond_reads`
+/// (`ReadOwner::{Cond, Inc, Line}`), and `Stage3::stack_reads_pool` /
+/// `Stage3::stack_read_ranges` (shared-prefix `ReadOwner::Stack` reads plus
+/// `reads_incomplete`).
 pub(crate) const FORMAT_VERSION: u32 = 217;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

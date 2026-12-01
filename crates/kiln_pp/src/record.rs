@@ -2529,5 +2529,7 @@ mod tests {
         assert_eq!(size_of::<StackEvent>(), 24);
         assert_eq!(size_of::<stage3::QueryRow>(), 32);
         assert_eq!(size_of::<(u32, u32)>(), 8);
+        assert_eq!(size_of::<(u32, u32, u32)>(), 12);
+        assert_eq!(size_of::<(u32, Read)>(), 20);
     }
 }

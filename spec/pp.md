@@ -1561,17 +1561,32 @@ pre-expansions such as `A` in `XCAT(PUSH_IF_, A)`); and (3) a `Left` read for
 each identifier that macro lookup found unbound (or a function-like macro name
 not followed by `(`, carrying its `def()`) within (1) and (2). A plain
 `#pragma push_macro("M")` has an empty read set (`&[]`); `PopUnmatched` events
-carry reads too. Reads are buffered in one reusable scratch `Vec<Read>` per
-`Full` record (cleared without freeing capacity when the outermost expansion or
-pragma operand scope ends; zero cost when recording is off or `Structure`). If
-the scratch buffer would exceed its bound (8,192 reads), buffering stops and every
-subsequent `StackEvent` in that outermost expansion is marked
-`reads_incomplete()` (`PpRecord::stack_reads_incomplete(i)`), failing closed
-rather than silently dropping reads; the overflow flag resets when the outermost
-expansion ends. All four `ReadOwner` kinds (`Cond`, `Inc`, `Line`, `Stack`) share
-the unified `Stage3::reads` / `Stage3::dir_reads` table (2-bit tag in `owner`,
-on-demand sorted index built only when a non-`Cond` read exists), carried in PCH
-snapshots (`FORMAT_VERSION` 214; `IMAGE_VERSION` unchanged at 117).
+carry reads too. An event suppressed by a macro (for example, a macro expanding
+to empty instead of `_Pragma(...)`) has no row in `stack_events()`; the client
+covers the "no event" case from the expansion and condition reads.
+
+Inside an outermost expansion (or `#pragma push_macro`/`pop_macro` operand
+scope), `Expanded` reads are derived on demand from `exps[exp0..]` and only
+`Left` reads (stamped with the current expansion count to preserve exact entry
+order) are buffered in one reusable `Vec<(u32, Read)>` per `Full` record
+(cleared without freeing capacity when the outermost scope ends; zero cost when
+recording is off or `Structure`). When stack events fire inside one outermost
+expansion, they share a single growing prefix slice `[lo..hi)` in
+`Stage3::stack_reads_pool` indexed by `(stack_ix, lo, hi)` in
+`Stage3::stack_read_ranges` (flushing only the delta reads since the previous
+event in that expansion, so memory and work stay O(reads + events)). If total
+reads in the outermost expansion exceed the per-expansion bound (8,192 reads),
+buffering stops and every subsequent `StackEvent` in that outermost expansion
+is marked `reads_incomplete()` (`PpRecord::stack_reads_incomplete(i)`) with an
+empty read slice (`&[]`, skipping any copy), failing closed rather than
+silently dropping reads; the overflow flag resets when the outermost expansion
+ends. `reads_incomplete()` is **not** set for record-wide truncation (such as
+the `2^28`-expansion limit), so the client must also check `record.incomplete()`.
+`Cond`, `Inc`, and `Line` reads share `Stage3::reads` / `Stage3::dir_reads`
+(2-bit tag in `owner`, on-demand sorted index built only when a non-`Cond` read
+exists); `Stack` reads live in `stack_reads_pool` / `stack_read_ranges` (zero
+allocation when no stack event has reads). All tables are carried in PCH
+snapshots (`FORMAT_VERSION` 217).
 
 **Keys and stability.** The record stores translation-unit-local `Loc`s
 and indices; it does not compute keys. These are stable: the same input
@@ -1872,11 +1887,12 @@ only the record keeps alive. Recording off allocates nothing.
 per made row 8 bytes plus 4 per operand, per stringize entry with at
 least one internal space 8 bytes (inline bitmask up to 31 tokens; plus
 `ceil(n / 8)` overflow bytes when a space lands at token index `>= 31`;
-0 bytes when no internal space, so +0 B on `<bits/stdc++.h>`), per evaluated condition or directive/stack event that
-read something 8 plus 16 per read, per conditional row 4 (`enclosing`)
+0 bytes when no internal space, so +0 B on `<bits/stdc++.h>`), per evaluated condition or directive that
+read something 8 plus 16 per read, per stack event with reads 12 plus 16 per
+unique read in its outermost expansion's shared prefix, per conditional row 4 (`enclosing`)
 and 8 more once `cond_at` is called, per query 32 plus its operand text,
-per stack event 24, plus one reused scratch read buffer (`Vec<Read>`, capped at
-8,192 reads; peak 563 reads / 16 KiB on `<bits/stdc++.h>`). Stage 4 adds 16 per header-unit export (the alias
+per stack event 24, plus one reused `Left`-only scratch buffer (`Vec<(u32, Read)>`,
+20 bytes per entry, capped at 8,192 total reads per outermost expansion). Stage 4 adds 16 per header-unit export (the alias
 and its index entry), per image import 24 plus its module name and 4 per
 file, and per `#embed` resource 24 plus its path. Measured at
 WP-2110 (release build, median of 5): `<bits/stdc++.h>` makes 38,780

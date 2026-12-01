@@ -193,9 +193,6 @@ impl Preprocessor<'_, '_> {
         }
         let Some(r) = self.record.as_deref_mut() else { return u32::MAX };
         let e = r.expansion(def, name, end, parent, ExpFlags::from_bits(flags));
-        if e != u32::MAX && self.rec_scratch_depth > 0 {
-            r.scratch_expanded(e);
-        }
         if let Some(a) = args {
             a.rec = e;
             if e != u32::MAX {
@@ -296,7 +293,7 @@ impl Preprocessor<'_, '_> {
     fn expand_macro(&mut self, t: PpTok, def: &Def) -> Option<PpTok> {
         let full = self.rec_full();
         if full {
-            self.rec_scratch_depth += 1;
+            self.rec_scratch_enter();
         }
         let res = self.expand_macro_inner(t, def, full);
         if full {

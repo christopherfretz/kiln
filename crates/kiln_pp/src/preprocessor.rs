@@ -1312,6 +1312,11 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     #[inline]
     pub(crate) fn rec_scratch_enter(&mut self) {
         if self.rec_full() {
+            if self.rec_scratch_depth == 0
+                && let Some(r) = self.record.as_deref_mut()
+            {
+                r.scratch_begin();
+            }
             self.rec_scratch_depth += 1;
         }
     }

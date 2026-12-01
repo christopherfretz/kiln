@@ -28,7 +28,6 @@ pub(super) const STACK_READ_LIMIT: usize = 8192;
 const OWNER_COND: u32 = 0 << 30;
 const OWNER_INC: u32 = 1 << 30;
 const OWNER_LINE: u32 = 2 << 30;
-const OWNER_STACK: u32 = 3 << 30;
 const OWNER_KIND: u32 = 3 << 30;
 const OWNER_IX: u32 = (1 << 30) - 1;
 
@@ -314,16 +313,15 @@ pub(super) struct Stage3 {
     reads: Vec<Read>,
     /// `(owner, start in reads | TOP for partial condition)`, in recording
     /// order. `owner` carries its kind in bits 30..32 (`OWNER_COND`,
-    /// `OWNER_INC`, `OWNER_LINE`, `OWNER_STACK`) and its row index below.
-    /// Adjacent entries define `[lo..hi)` in `reads` (the last ends at
-    /// `read.done`).
+    /// `OWNER_INC`, `OWNER_LINE`) and its row index below. Adjacent entries
+    /// define `[lo..hi)` in `reads` (the last ends at `read.done`).
     dir_reads: Vec<(u32, u32)>,
-    /// Whether `dir_reads` contains any non-conditional row (`Inc`, `Line`, or
-    /// `Stack`); when false, `dir_reads` is already sorted by `CondIx` and
-    /// searched directly with zero index allocation.
+    /// Whether `dir_reads` contains any non-conditional row (`Inc` or `Line`);
+    /// when false, `dir_reads` is already sorted by `CondIx` and searched
+    /// directly with zero index allocation.
     has_non_cond_reads: bool,
     /// `(owner, pos in dir_reads)` sorted by `owner`, built on demand only
-    /// when `has_non_cond_reads` is true (`Cond`, `Inc`, `Line`, then `Stack`).
+    /// when `has_non_cond_reads` is true (`Cond`, `Inc`, then `Line`).
     #[snap(skip)]
     read_index: std::cell::RefCell<(usize, Vec<(u32, u32)>)>,
     read: ReadState,
@@ -332,17 +330,42 @@ pub(super) struct Stage3 {
     #[snap(skip)]
     query: Option<PendingQuery>,
     stack: Vec<StackEvent>,
+    /// Deduplicated shared-prefix pool of reads for `ReadOwner::Stack` events
+    /// (WP-3894): events in one outermost expansion share a single growing
+    /// prefix slice `[lo..hi)` instead of copying reads per event.
+    stack_reads_pool: Vec<Read>,
+    /// `(stack_ix, lo, hi)` into `stack_reads_pool`, in strictly increasing
+    /// `stack_ix` order (only for complete stack events with non-empty reads).
+    stack_read_ranges: Vec<(u32, u32, u32)>,
     /// Per macro name: indices in `stack` of still-open recorded `Push` events
     /// for O(1) `Pop` -> `Push` linking (WP-3893). Rebuilt on PCH restore.
     #[snap(skip)]
     push_stacks: FxHashMap<Symbol, Vec<u32>>,
-    /// Reusable per-outermost-expansion (and `#pragma push_macro`/`pop_macro`
-    /// operand) read buffer for `ReadOwner::Stack` (WP-3894). Cleared (keeping
-    /// capacity) when the outermost expansion / pragma scope ends.
+    /// Whether an outermost macro expansion or `#pragma push_macro`/`pop_macro`
+    /// operand scope is active for `ReadOwner::Stack` tracking (WP-3894).
     #[snap(skip)]
-    scratch: Vec<Read>,
-    /// Whether `scratch` hit [`STACK_READ_LIMIT`] in the current outermost
-    /// expansion (reset on clear).
+    scratch_active: bool,
+    /// `exps.len()` when the current outermost expansion / pragma scope began;
+    /// `Expanded` reads are derived from `exps[scratch_exp0..]` on demand.
+    #[snap(skip)]
+    scratch_exp0: u32,
+    /// Next unflushed index in `exps` for the active shared prefix.
+    #[snap(skip)]
+    scratch_flushed_exp: u32,
+    /// Next unflushed index in `scratch_left` for the active shared prefix.
+    #[snap(skip)]
+    scratch_flushed_left: usize,
+    /// Active shared prefix `(lo, hi)` in `stack_reads_pool` for stack events
+    /// in the current outermost expansion (`None` until the first event flushes).
+    #[snap(skip)]
+    scratch_span: Option<(u32, u32)>,
+    /// Reusable per-outermost-expansion buffer of `Left` reads only, each
+    /// stamped with `exps.len()` at the point it occurred so incremental
+    /// flushing interleaves `Expanded` and `Left` reads in exact entry order.
+    #[snap(skip)]
+    scratch_left: Vec<(u32, Read)>,
+    /// Whether total reads (`Expanded` + `Left`) in the current outermost
+    /// expansion exceeded [`STACK_READ_LIMIT`] (reset on clear).
     #[snap(skip)]
     scratch_overflow: bool,
     /// Per conditional row: the `CondIx` of the directive whose group
@@ -438,7 +461,6 @@ impl Stage3 {
         let mut prev_cond: Option<u32> = None;
         let mut prev_inc: Option<u32> = None;
         let mut prev_line: Option<u32> = None;
-        let mut prev_stack: Option<u32> = None;
         let mut prev_start = 0u32;
         let mut dir_ok = true;
         for &(owner, start_bits) in &self.dir_reads {
@@ -477,29 +499,41 @@ impl Stage3 {
                     }
                     prev_line = Some(ix);
                 }
-                OWNER_STACK => {
-                    if (ix as usize) >= ns
-                        || start_bits & TOP != 0
-                        || prev_stack.is_some_and(|p| ix <= p)
-                    {
-                        dir_ok = false;
-                        break;
-                    }
-                    prev_stack = Some(ix);
-                }
                 _ => {
                     dir_ok = false;
                     break;
                 }
             }
         }
-        let has_non_cond = prev_inc.is_some() || prev_line.is_some() || prev_stack.is_some();
+        let has_non_cond = prev_inc.is_some() || prev_line.is_some();
         let state = !self.read.active
             && !self.read.pending
             && done == self.reads.len()
             && self.has_non_cond_reads == has_non_cond;
         if !dir_ok || !state || self.read.next_exp as usize > ne {
             return Err("the directive reads are not in order or not at rest");
+        }
+        for r in &self.stack_reads_pool {
+            let exp = match r.bits & READ_KIND {
+                READ_EXPANDED => ((r.bits & IX_MASK) as usize) < ne,
+                READ_LEFT => true,
+                _ => false,
+            };
+            if !exp || !def(r.def) || !sym(r.name) {
+                return Err("a stack-event read out of range");
+            }
+        }
+        let mut prev_stack: Option<u32> = None;
+        for &(ix, lo, hi) in &self.stack_read_ranges {
+            if (ix as usize) >= ns
+                || prev_stack.is_some_and(|p| ix <= p)
+                || lo >= hi
+                || (hi as usize) > self.stack_reads_pool.len()
+                || self.stack[ix as usize].reads_incomplete()
+            {
+                return Err("a stack-event read range out of range");
+            }
+            prev_stack = Some(ix);
         }
         let mut text = 0usize;
         for q in &self.queries {
@@ -553,6 +587,8 @@ impl Stage3 {
             && self.queries.is_empty()
             && self.query_text.is_empty()
             && self.stack.is_empty()
+            && self.stack_reads_pool.is_empty()
+            && self.stack_read_ranges.is_empty()
     }
 
     pub(super) fn narrow_to_structure(&mut self) {
@@ -570,8 +606,15 @@ impl Stage3 {
         self.query_text = String::new();
         self.query = None;
         self.stack = Vec::new();
+        self.stack_reads_pool = Vec::new();
+        self.stack_read_ranges = Vec::new();
         self.push_stacks = FxHashMap::default();
-        self.scratch = Vec::new();
+        self.scratch_active = false;
+        self.scratch_exp0 = 0;
+        self.scratch_flushed_exp = 0;
+        self.scratch_flushed_left = 0;
+        self.scratch_span = None;
+        self.scratch_left = Vec::new();
         self.scratch_overflow = false;
     }
 
@@ -587,9 +630,11 @@ impl Stage3 {
             + self.queries.capacity() * size_of::<QueryRow>()
             + self.query_text.capacity()
             + self.stack.capacity() * size_of::<StackEvent>()
+            + self.stack_reads_pool.capacity() * size_of::<Read>()
+            + self.stack_read_ranges.capacity() * size_of::<(u32, u32, u32)>()
             + self.push_stacks.capacity() * (size_of::<(Symbol, Vec<u32>)>() + 1)
             + self.push_stacks.values().map(|v| v.capacity() * size_of::<u32>()).sum::<usize>()
-            + self.scratch.capacity() * size_of::<Read>()
+            + self.scratch_left.capacity() * size_of::<(u32, Read)>()
             + self.enclosing.capacity() * size_of::<u32>()
             + self.cond_index.borrow().1.capacity() * size_of::<(Loc, u32)>()
     }
@@ -864,42 +909,51 @@ impl PpRecord {
 
     // ---- building: stack-event scratch read buffer (WP-3894) ----
 
-    /// Records expansion `e` in the per-outermost-expansion scratch read buffer.
-    pub(crate) fn scratch_expanded(&mut self, e: u32) {
-        if !self.is_full() || e == NONE || (e as usize) >= self.exps.len() {
+    /// Begins an outermost macro expansion or `#pragma push_macro`/`pop_macro`
+    /// operand scope: records `exp_count()` as the base for on-demand `Expanded`
+    /// reads and resets the `Left`-only scratch buffer and shared prefix cursor.
+    pub(crate) fn scratch_begin(&mut self) {
+        if !self.is_full() {
             return;
         }
-        if self.s3.scratch_overflow {
-            return;
-        }
-        if self.s3.scratch.len() >= STACK_READ_LIMIT {
-            self.s3.scratch_overflow = true;
-            return;
-        }
-        let x = &self.exps[e as usize];
-        let name = self.defs[x.def.index()].def.name;
-        self.s3.scratch.push(Read { at: x.name, name, def: x.def.0, bits: READ_EXPANDED | e });
+        let e0 = self.exp_count();
+        let s = &mut self.s3;
+        s.scratch_active = true;
+        s.scratch_exp0 = e0;
+        s.scratch_flushed_exp = e0;
+        s.scratch_flushed_left = 0;
+        s.scratch_span = None;
+        s.scratch_left.clear();
+        s.scratch_overflow = false;
     }
 
     /// Records an unbound identifier (or uninvoked function-like macro with
-    /// `def`) in the per-outermost-expansion scratch read buffer.
+    /// `def`) in the per-outermost-expansion `Left`-only scratch buffer,
+    /// stamped with the current expansion count to preserve exact entry order.
     pub(crate) fn scratch_left(&mut self, at: Loc, name: Symbol, def: Option<&Rc<MacroDef>>) {
-        if !self.is_full() || self.s3.scratch_overflow {
+        if !self.is_full() || !self.s3.scratch_active || self.s3.scratch_overflow {
             return;
         }
-        if self.s3.scratch.len() >= STACK_READ_LIMIT {
+        let exp_now = self.exp_count();
+        debug_assert!(exp_now >= self.s3.scratch_exp0);
+        let total = (exp_now - self.s3.scratch_exp0) as usize + self.s3.scratch_left.len();
+        if total >= STACK_READ_LIMIT {
             self.s3.scratch_overflow = true;
             return;
         }
         let def = def.map_or(NONE, |d| self.lookup(d).0);
-        self.s3.scratch.push(Read { at, name, def, bits: READ_LEFT | IX_MASK });
+        self.s3.scratch_left.push((exp_now, Read { at, name, def, bits: READ_LEFT | IX_MASK }));
     }
 
     /// Clears the scratch read buffer (retaining capacity) when an outermost
     /// macro expansion or `#pragma push_macro`/`pop_macro` scope ends.
     pub(crate) fn scratch_clear(&mut self) {
-        self.s3.scratch.clear();
-        self.s3.scratch_overflow = false;
+        let s = &mut self.s3;
+        s.scratch_active = false;
+        s.scratch_flushed_left = 0;
+        s.scratch_span = None;
+        s.scratch_left.clear();
+        s.scratch_overflow = false;
     }
 
     // ---- building: queries ----
@@ -1014,30 +1068,7 @@ impl PpRecord {
             }
             StackKind::PopUnmatched => NONE,
         };
-        let mut incomplete = self.s3.scratch_overflow;
-        if !self.s3.scratch.is_empty() {
-            let start = self.s3.read.done;
-            let count = self.s3.scratch.len();
-            if start >= TOP || (start as usize).saturating_add(count) >= TOP as usize {
-                self.set_flag(RecordFlags::TRUNCATED);
-                incomplete = true;
-            } else {
-                let in_prog = if self.s3.read.active || self.s3.read.pending {
-                    Some(self.s3.reads.split_off(start as usize))
-                } else {
-                    debug_assert_eq!(self.s3.reads.len(), start as usize);
-                    None
-                };
-                self.s3.reads.extend_from_slice(&self.s3.scratch);
-                let done = self.s3.reads.len() as u32;
-                self.s3.dir_reads.push((OWNER_STACK | idx, start));
-                self.s3.read.done = done;
-                if let Some(saved) = in_prog {
-                    self.s3.reads.extend_from_slice(&saved);
-                }
-                self.s3.has_non_cond_reads = true;
-            }
-        }
+        let incomplete = self.flush_stack_reads(idx);
         let k = match kind {
             StackKind::Push => 0,
             StackKind::Pop => 1,
@@ -1053,6 +1084,80 @@ impl PpRecord {
             exp: e | (k << 30) | inc_bit,
             push,
         });
+    }
+
+    /// Flushes any unflushed reads in the current outermost expansion into the
+    /// shared prefix span of `stack_reads_pool` for stack event `idx`, returning
+    /// `true` when the event's reads are incomplete (fail-closed, zero copies).
+    fn flush_stack_reads(&mut self, idx: u32) -> bool {
+        let exp_now = self.exp_count();
+        let left_now = self.s3.scratch_left.len();
+        let total_reads = if self.s3.scratch_active {
+            debug_assert!(exp_now >= self.s3.scratch_exp0);
+            (exp_now - self.s3.scratch_exp0) as usize + left_now
+        } else {
+            0
+        };
+        if self.s3.scratch_overflow || total_reads > STACK_READ_LIMIT {
+            // Once over the per-outermost-expansion cap, mark incomplete and skip
+            // copying/appending reads so memory stays O(events).
+            self.s3.scratch_overflow = true;
+            return true;
+        }
+        if total_reads == 0 {
+            return false;
+        }
+        let delta_exp = (exp_now - self.s3.scratch_flushed_exp) as usize;
+        let delta_left = left_now - self.s3.scratch_flushed_left;
+        let delta = delta_exp + delta_left;
+        let pool_len = self.s3.stack_reads_pool.len();
+        if pool_len.saturating_add(delta) > u32::MAX as usize {
+            self.set_flag(RecordFlags::TRUNCATED);
+            return true;
+        }
+        let span_start = match self.s3.scratch_span {
+            Some((s, e)) => {
+                debug_assert_eq!(e as usize, pool_len);
+                s
+            }
+            None => pool_len as u32,
+        };
+        if delta > 1 {
+            self.s3.stack_reads_pool.reserve(delta);
+        }
+        let mut cur_exp = self.s3.scratch_flushed_exp;
+        for j in self.s3.scratch_flushed_left..left_now {
+            let (left_exp, left_read) = self.s3.scratch_left[j];
+            while cur_exp < left_exp {
+                let x = &self.exps[cur_exp as usize];
+                let name = self.defs[x.def.index()].def.name;
+                self.s3.stack_reads_pool.push(Read {
+                    at: x.name,
+                    name,
+                    def: x.def.0,
+                    bits: READ_EXPANDED | cur_exp,
+                });
+                cur_exp += 1;
+            }
+            self.s3.stack_reads_pool.push(left_read);
+        }
+        while cur_exp < exp_now {
+            let x = &self.exps[cur_exp as usize];
+            let name = self.defs[x.def.index()].def.name;
+            self.s3.stack_reads_pool.push(Read {
+                at: x.name,
+                name,
+                def: x.def.0,
+                bits: READ_EXPANDED | cur_exp,
+            });
+            cur_exp += 1;
+        }
+        let span_end = self.s3.stack_reads_pool.len() as u32;
+        self.s3.scratch_flushed_exp = exp_now;
+        self.s3.scratch_flushed_left = left_now;
+        self.s3.scratch_span = Some((span_start, span_end));
+        self.s3.stack_read_ranges.push((idx, span_start, span_end));
+        false
     }
 
     // ---- reading: made tokens ----
@@ -1222,12 +1327,7 @@ impl PpRecord {
                 }
                 OWNER_LINE | l
             }
-            ReadOwner::Stack(s) => {
-                if !self.s3.has_non_cond_reads || s > OWNER_IX {
-                    return None;
-                }
-                OWNER_STACK | s
-            }
+            ReadOwner::Stack(_) => return None,
         };
         if !self.s3.has_non_cond_reads {
             return self.s3.dir_reads.binary_search_by_key(&key, |&(x, _)| x).ok();
@@ -1235,7 +1335,7 @@ impl PpRecord {
         let mut ix = self.s3.read_index.borrow_mut();
         if ix.0 != self.s3.dir_reads.len() {
             let mut v = Vec::with_capacity(self.s3.dir_reads.len());
-            for tag in [OWNER_COND, OWNER_INC, OWNER_LINE, OWNER_STACK] {
+            for tag in [OWNER_COND, OWNER_INC, OWNER_LINE] {
                 for (pos, &(k, _)) in self.s3.dir_reads.iter().enumerate() {
                     if k & OWNER_KIND == tag {
                         v.push((k, pos as u32));
@@ -1266,12 +1366,22 @@ impl PpRecord {
     ///   inside a macro expansion, every expansion and unbound / uninvoked
     ///   function-like identifier lookup since the enclosing outermost
     ///   expansion started up to and including the `_Pragma` (WP-3894); empty
-    ///   for a plain `#pragma push_macro("M")`. Check
-    ///   [`StackEvent::reads_incomplete`] for the fail-closed overflow guard.
+    ///   for a plain `#pragma push_macro("M")` and for an event marked
+    ///   [`StackEvent::reads_incomplete`]. Check
+    ///   [`StackEvent::reads_incomplete`] (and [`PpRecord::incomplete`]) for
+    ///   fail-closed handling.
     ///
     /// Always empty on a [`crate::PpRecordScope::Structure`] record.
     pub fn reads(&self, owner: impl Into<ReadOwner>) -> &[Read] {
-        let Some(i) = self.read_slot(owner.into()) else { return &[] };
+        let owner = owner.into();
+        if let ReadOwner::Stack(s) = owner {
+            let Ok(i) = self.s3.stack_read_ranges.binary_search_by_key(&s, |&(ix, _, _)| ix) else {
+                return &[];
+            };
+            let (_, lo, hi) = self.s3.stack_read_ranges[i];
+            return &self.s3.stack_reads_pool[lo as usize..hi as usize];
+        }
+        let Some(i) = self.read_slot(owner) else { return &[] };
         let lo = (self.s3.dir_reads[i].1 & !TOP) as usize;
         let hi = self
             .s3
