@@ -27,6 +27,50 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   its type when a specialization is named, so `decltype(v<int>)` is
   `H<int>` ([dcl.type.class.deduct]/1, [temp.inst]/7).
 
+### Added (WP-3849)
+
+- The written-reference table records the operator name searches of
+  each `operator` entry and per-specialization row
+  ([over.match.oper]/3): per searched name (`operator!=` and
+  `operator==` for a `!=`, the operator and `operator<=>` for `<`, `>`,
+  `<=`, `>=` from C++20, the operator itself otherwise), whether the
+  member, reversed member, unqualified and argument-dependent searches
+  ran, and what argument-dependent lookup found; for a call on a class
+  object, that its conversion functions were searched
+  ([over.call.object]/2); for `!=` and `==` from C++20, the scopes
+  searched for `operator!=` to decide which `operator==` candidates are
+  rewrite targets and what that found ([over.match.oper]/4). A
+  dependent operator's entry marks the searches each instantiation
+  runs with its own types, which covers instantiations that fail or are
+  substituted out and so have no row. The dump prints
+  `search=operator<op>:<kinds>` and `ne-search=<scopes>:(<found>)`; PCH
+  snapshots and module images carry the records (`FORMAT_VERSION` 213,
+  `IMAGE_VERSION` 117) (spec/ast.md §18.13.10).
+
+### Fixed (WP-3856)
+
+- Declarations of different kinds of one name in one scope are rejected in
+  either order where they were accepted: a block-scope `extern` variable or
+  function and a later namespace, namespace alias, enumerator, typedef-name,
+  class, variable or alias template or concept of the enclosing namespace
+  (`void g() { extern int acme; } namespace acme {}`); a function template,
+  variable template or concept and a declaration of another kind; a
+  redefined concept (clang's "redefinition of concept ... with different
+  template parameters or requirements"); and a namespace, typedef-name,
+  class template, variable template or concept after a using-declarator or
+  `using enum` whose target is of another kind
+  (`using enum E; namespace v2 {}`).
+- A name found both in a namespace and in an element of its inline
+  namespace set is ambiguous wherever it is looked up, also as a
+  nested-name-specifier (`acme::g()`), the namespace of a namespace alias or
+  using-directive, and a class template name in a qualified template-id;
+  so is `acme::` that finds a namespace `acme` and, through a
+  using-directive, a class first declared as `struct acme` in a parameter.
+- A nested namespace definition with an attribute-specifier (also an empty
+  `[[]]`) or a leading `inline` (`inline namespace a::b {}`) is rejected,
+  with clang's "attributes cannot be specified on a nested namespace
+  definition" and "nested namespace definition cannot be 'inline'".
+
 ### Added (WP-3850)
 
 - The declaration-extent table (`-fkiln-decl-extents`) records each

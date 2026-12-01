@@ -90,13 +90,13 @@
 57:20-57:21  expr  'm' -> (dependent) q=57:16 in=DT::pm@57:10 def=1+base+using
 57:20-57:21  expr  'm' def=DT::m@38:18
 57:20-57:21  expr  'm' -> Base<int>::m@20:5 found=DT<int>::m@38:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-57:15-57:16  operator  '&' -> (dependent) in=DT::pm@57:10 def=0+adl
+57:15-57:16  operator  '&' -> (dependent) in=DT::pm@57:10 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 57:15-57:16  operator  '&' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 58:16-58:18  nns  'DT' -> DT@33:8 in=DT::pg@58:10 how=injected
 58:20-58:21  expr  'g' -> (dependent) q=58:16 in=DT::pg@58:10 def=1+base+using
 58:20-58:21  expr  'g' def=DT::g@39:18
 58:20-58:21  expr  'g' -> Base<int>::g@21:7 found=DT<int>::g@39:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-58:15-58:16  operator  '&' -> (dependent) in=DT::pg@58:10 def=0+adl
+58:15-58:16  operator  '&' -> (dependent) in=DT::pg@58:10 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 58:15-58:16  operator  '&' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 59:10-59:12  nns  'DT' -> DT@33:8 in=DT::ph0@59:15 how=injected
 59:25-59:27  nns  'DT' -> DT@33:8 in=DT::ph0@59:15 how=injected
@@ -104,7 +104,7 @@
 59:29-59:30  expr  'h' def=DT::h@40:18
 59:29-59:30  expr  'h' def=DT::h@48:7
 59:29-59:30  expr  'h' -> Base<int>::h@22:7 found=DT<int>::h@40:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-59:24-59:25  operator  '&' -> (dependent) in=DT::ph0@59:15 def=0+adl
+59:24-59:25  operator  '&' -> (dependent) in=DT::ph0@59:15 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 59:24-59:25  operator  '&' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 60:10-60:12  nns  'DT' -> DT@33:8 in=DT::ph1@60:15 how=injected
 60:28-60:30  nns  'DT' -> DT@33:8 in=DT::ph1@60:15 how=injected
@@ -112,240 +112,240 @@
 60:32-60:33  expr  'h' def=DT::h@40:18
 60:32-60:33  expr  'h' def=DT::h@48:7
 60:32-60:33  expr  'h' -> DT<int>::h@48:7 spec=DT<int>::f@50:7
-60:27-60:28  operator  '&' -> (dependent) in=DT::ph1@60:15 def=0+adl
+60:27-60:28  operator  '&' -> (dependent) in=DT::ph1@60:15 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 60:27-60:28  operator  '&' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 61:17-61:19  nns  'DT' -> DT@33:8 in=DT::pmt@61:10 how=injected
 61:30-61:32  expr  'mt' -> (dependent) q=61:17 in=DT::pmt@61:10
 61:30-61:32  expr  'mt' -> Base<int>::mt<int>@25:26 found=DT<int>::mt@43:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-61:16-61:17  operator  '&' -> (dependent) in=DT::pmt@61:10 def=0+adl
+61:16-61:17  operator  '&' -> (dependent) in=DT::pmt@61:10 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 61:16-61:17  operator  '&' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 62:18-62:20  nns  'DT' -> DT@33:8 in=DT::psmt@62:10 how=injected
 62:31-62:34  expr  'smt' -> (dependent) q=62:18 in=DT::psmt@62:10
 62:31-62:34  expr  'smt' -> Base<int>::smt<int>@26:33 found=DT<int>::smt@44:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-62:17-62:18  operator  '&' -> (dependent) in=DT::psmt@62:10 def=0+adl
+62:17-62:18  operator  '&' -> (dependent) in=DT::psmt@62:10 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 62:17-62:18  operator  '&' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 63:12-63:13  expr  'a' -> DT::a@51:8 in=DT::f@50:7
 63:16-63:17  expr  'b' -> DT::b@52:21 in=DT::f@50:7
-63:14-63:15  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+63:14-63:15  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 63:14-63:15  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 63:20-63:22  expr  'in' -> DT::in@53:11 in=DT::f@50:7
 63:23-63:24  member  'v' -> (dependent) in=DT::f@50:7
 63:23-63:24  member  'v' -> Base<int>::Inner::v@18:20 spec=DT<int>::f@50:7
-63:18-63:19  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+63:18-63:19  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 63:18-63:19  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 63:27-63:30  expr  'in2' -> DT::in2@54:24 in=DT::f@50:7
 63:31-63:32  member  'v' -> (dependent) in=DT::f@50:7
 63:31-63:32  member  'v' -> Base<int>::Inner::v@18:20 spec=DT<int>::f@50:7
-63:25-63:26  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+63:25-63:26  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 63:25-63:26  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 63:35-63:36  expr  'e' -> DT::e@55:7 in=DT::f@50:7
-63:33-63:34  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
-63:33-63:34  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin adl-ns=:: adl-cls=Base@16:8 adl-enum=Base<int>::E@19:8
+63:33-63:34  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+63:33-63:34  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin adl-ns=:: adl-cls=Base@16:8 adl-enum=Base<int>::E@19:8 search=operator+:unqualified+adl()
 63:39-63:41  expr  'e2' -> DT::e2@56:20 in=DT::f@50:7
-63:37-63:38  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
-63:37-63:38  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin adl-ns=:: adl-cls=Base@16:8 adl-enum=Base<int>::E@19:8
+63:37-63:38  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+63:37-63:38  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin adl-ns=:: adl-cls=Base@16:8 adl-enum=Base<int>::E@19:8 search=operator+:unqualified+adl()
 64:12-64:13  expr  'm' -> (dependent) in=DT::f@50:7 def=1+base+using
 64:12-64:13  expr  'm' def=DT::m@38:18
 64:12-64:13  expr  'm' -> Base<int>::m@20:5 found=DT<int>::m@38:18 spec=DT<int>::f@50:7
-64:10-64:11  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+64:10-64:11  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 64:10-64:11  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 64:22-64:23  member  'm' -> (dependent) in=DT::f@50:7 def=1+base+using
 64:22-64:23  member  'm' def=DT::m@38:18
 64:22-64:23  member  'm' -> Base<int>::m@20:5 found=DT<int>::m@38:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-64:14-64:15  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+64:14-64:15  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 64:14-64:15  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 64:26-64:28  nns  'DT' -> DT@33:8 in=DT::f@50:7 how=injected
 64:30-64:31  expr  'm' -> (dependent) q=64:26 in=DT::f@50:7 def=1+base+using
 64:30-64:31  expr  'm' def=DT::m@38:18
 64:30-64:31  expr  'm' -> Base<int>::m@20:5 found=DT<int>::m@38:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-64:24-64:25  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+64:24-64:25  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 64:24-64:25  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 65:12-65:13  expr  'g' -> (dependent) in=DT::f@50:7 def=1+base+using
 65:12-65:13  expr  'g' def=DT::g@39:18
 65:12-65:13  expr  'g' -> Base<int>::g@21:7 found=DT<int>::g@39:18 spec=DT<int>::f@50:7
-65:10-65:11  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+65:10-65:11  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 65:10-65:11  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 65:24-65:25  member  'g' -> (dependent) in=DT::f@50:7 def=1+base+using
 65:24-65:25  member  'g' def=DT::g@39:18
 65:24-65:25  member  'g' -> Base<int>::g@21:7 found=DT<int>::g@39:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-65:16-65:17  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+65:16-65:17  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 65:16-65:17  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 65:30-65:32  nns  'DT' -> DT@33:8 in=DT::f@50:7 how=injected
 65:34-65:35  expr  'g' -> (dependent) q=65:30 in=DT::f@50:7 def=1+base+using
 65:34-65:35  expr  'g' def=DT::g@39:18
 65:34-65:35  expr  'g' -> Base<int>::g@21:7 found=DT<int>::g@39:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-65:28-65:29  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+65:28-65:29  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 65:28-65:29  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 66:12-66:13  expr  'h' -> (dependent) in=DT::f@50:7 def=2+base+using
 66:12-66:13  expr  'h' def=DT::h@40:18
 66:12-66:13  expr  'h' def=DT::h@48:7
 66:12-66:13  expr  'h' -> Base<int>::h@22:7 found=DT<int>::h@40:18 spec=DT<int>::f@50:7
-66:10-66:11  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+66:10-66:11  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 66:10-66:11  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 66:18-66:19  expr  'h' -> (dependent) in=DT::f@50:7 def=2+base+using
 66:18-66:19  expr  'h' def=DT::h@40:18
 66:18-66:19  expr  'h' def=DT::h@48:7
 66:18-66:19  expr  'h' -> DT<int>::h@48:7 spec=DT<int>::f@50:7
-66:16-66:17  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+66:16-66:17  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 66:16-66:17  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 66:31-66:32  member  'h' -> (dependent) in=DT::f@50:7 def=2+base+using
 66:31-66:32  member  'h' def=DT::h@40:18
 66:31-66:32  member  'h' def=DT::h@48:7
 66:31-66:32  member  'h' -> Base<int>::h@22:7 found=DT<int>::h@40:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-66:23-66:24  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+66:23-66:24  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 66:23-66:24  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 66:43-66:44  member  'h' -> (dependent) in=DT::f@50:7 def=2+base+using
 66:43-66:44  member  'h' def=DT::h@40:18
 66:43-66:44  member  'h' def=DT::h@48:7
 66:43-66:44  member  'h' -> DT<int>::h@48:7 spec=DT<int>::f@50:7
-66:35-66:36  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+66:35-66:36  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 66:35-66:36  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 66:50-66:52  nns  'DT' -> DT@33:8 in=DT::f@50:7 how=injected
 66:54-66:55  expr  'h' -> (dependent) q=66:50 in=DT::f@50:7 def=2+base+using
 66:54-66:55  expr  'h' def=DT::h@40:18
 66:54-66:55  expr  'h' def=DT::h@48:7
 66:54-66:55  expr  'h' -> Base<int>::h@22:7 found=DT<int>::h@40:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-66:48-66:49  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+66:48-66:49  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 66:48-66:49  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 66:60-66:62  nns  'DT' -> DT@33:8 in=DT::f@50:7 how=injected
 66:64-66:65  expr  'h' -> (dependent) q=66:60 in=DT::f@50:7 def=2+base+using
 66:64-66:65  expr  'h' def=DT::h@40:18
 66:64-66:65  expr  'h' def=DT::h@48:7
 66:64-66:65  expr  'h' -> DT<int>::h@48:7 spec=DT<int>::f@50:7
-66:58-66:59  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+66:58-66:59  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 66:58-66:59  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 67:12-67:13  expr  's' -> (dependent) in=DT::f@50:7 def=1+base+using
 67:12-67:13  expr  's' def=DT::s@41:18
 67:12-67:13  expr  's' -> Base<int>::s@23:21 found=DT<int>::s@41:18 spec=DT<int>::f@50:7
-67:10-67:11  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+67:10-67:11  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 67:10-67:11  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 67:22-67:23  member  's' -> (dependent) in=DT::f@50:7 def=1+base+using
 67:22-67:23  member  's' def=DT::s@41:18
 67:22-67:23  member  's' -> Base<int>::s@23:21 found=DT<int>::s@41:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-67:14-67:15  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+67:14-67:15  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 67:14-67:15  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 67:26-67:28  nns  'DT' -> DT@33:8 in=DT::f@50:7 how=injected
 67:30-67:31  expr  's' -> (dependent) q=67:26 in=DT::f@50:7 def=1+base+using
 67:30-67:31  expr  's' def=DT::s@41:18
 67:30-67:31  expr  's' -> Base<int>::s@23:21 found=DT<int>::s@41:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-67:24-67:25  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+67:24-67:25  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 67:24-67:25  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 68:12-68:13  expr  'u' -> (dependent) in=DT::f@50:7 def=1+base+using
 68:12-68:13  expr  'u' def=DT::u@42:18
 68:12-68:13  expr  'u' -> Base<int>::Base<int>::(anonymous union at tests/conformance/written_refs/member-using-shadow-template.cpp:24:3)::u@24:13 found=DT<int>::u@42:18 spec=DT<int>::f@50:7
-68:10-68:11  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+68:10-68:11  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 68:10-68:11  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 68:22-68:23  member  'u' -> (dependent) in=DT::f@50:7 def=1+base+using
 68:22-68:23  member  'u' def=DT::u@42:18
 68:22-68:23  member  'u' -> Base<int>::Base<int>::(anonymous union at tests/conformance/written_refs/member-using-shadow-template.cpp:24:3)::u@24:13 found=DT<int>::u@42:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-68:14-68:15  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+68:14-68:15  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 68:14-68:15  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 68:26-68:28  nns  'DT' -> DT@33:8 in=DT::f@50:7 how=injected
 68:30-68:31  expr  'u' -> (dependent) q=68:26 in=DT::f@50:7 def=1+base+using
 68:30-68:31  expr  'u' def=DT::u@42:18
 68:30-68:31  expr  'u' -> Base<int>::Base<int>::(anonymous union at tests/conformance/written_refs/member-using-shadow-template.cpp:24:3)::u@24:13 found=DT<int>::u@42:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-68:24-68:25  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+68:24-68:25  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 68:24-68:25  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 69:12-69:14  expr  'mt' -> (dependent) in=DT::f@50:7 def=1+base+using
 69:12-69:14  expr  'mt' def=DT::mt@43:18
 69:12-69:14  expr  'mt' -> Base<int>::mt<int>@25:26 found=DT<int>::mt@43:18 spec=DT<int>::f@50:7
-69:10-69:11  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+69:10-69:11  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 69:10-69:11  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 69:26-69:28  member  'mt' -> (dependent) in=DT::f@50:7 def=1+base+using
 69:26-69:28  member  'mt' def=DT::mt@43:18
 69:26-69:28  member  'mt' -> Base<int>::mt<int>@25:26 found=DT<int>::mt@43:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-69:18-69:19  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+69:18-69:19  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 69:18-69:19  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 69:49-69:51  template  'mt' -> (dependent) in=DT::f@50:7 def=1+base+using
 69:49-69:51  template  'mt' def=DT::mt@43:18
 69:49-69:51  template  'mt' -> Base<int>::mt<int>@25:26 found=DT<int>::mt@43:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-69:32-69:33  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+69:32-69:33  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 69:32-69:33  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 69:62-69:64  nns  'DT' -> DT@33:8 in=DT::f@50:7 how=injected
 69:66-69:68  expr  'mt' -> (dependent) q=69:62 in=DT::f@50:7 def=1+base+using
 69:66-69:68  expr  'mt' def=DT::mt@43:18
 69:66-69:68  expr  'mt' -> Base<int>::mt<int>@25:26 found=DT<int>::mt@43:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-69:60-69:61  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+69:60-69:61  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 69:60-69:61  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 69:74-69:76  nns  'DT' -> DT@33:8 in=DT::f@50:7 how=injected
 69:87-69:89  expr  'mt' -> (dependent) q=69:74 in=DT::f@50:7
 69:87-69:89  expr  'mt' -> Base<int>::mt<int>@25:26 found=DT<int>::mt@43:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-69:72-69:73  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+69:72-69:73  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 69:72-69:73  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 70:12-70:15  expr  'smt' -> (dependent) in=DT::f@50:7 def=1+base+using
 70:12-70:15  expr  'smt' def=DT::smt@44:18
 70:12-70:15  expr  'smt' -> Base<int>::smt<int>@26:33 found=DT<int>::smt@44:18 spec=DT<int>::f@50:7
-70:10-70:11  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+70:10-70:11  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 70:10-70:11  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 70:27-70:30  member  'smt' -> (dependent) in=DT::f@50:7 def=1+base+using
 70:27-70:30  member  'smt' def=DT::smt@44:18
 70:27-70:30  member  'smt' -> Base<int>::smt<int>@26:33 found=DT<int>::smt@44:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-70:19-70:20  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+70:19-70:20  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 70:19-70:20  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 70:51-70:54  template  'smt' -> (dependent) in=DT::f@50:7 def=1+base+using
 70:51-70:54  template  'smt' def=DT::smt@44:18
 70:51-70:54  template  'smt' -> Base<int>::smt<int>@26:33 found=DT<int>::smt@44:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-70:34-70:35  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+70:34-70:35  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 70:34-70:35  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 70:65-70:67  nns  'DT' -> DT@33:8 in=DT::f@50:7 how=injected
 70:69-70:72  expr  'smt' -> (dependent) q=70:65 in=DT::f@50:7 def=1+base+using
 70:69-70:72  expr  'smt' def=DT::smt@44:18
 70:69-70:72  expr  'smt' -> Base<int>::smt<int>@26:33 found=DT<int>::smt@44:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-70:63-70:64  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+70:63-70:64  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 70:63-70:64  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 70:78-70:80  nns  'DT' -> DT@33:8 in=DT::f@50:7 how=injected
 70:91-70:94  expr  'smt' -> (dependent) q=70:78 in=DT::f@50:7
 70:91-70:94  expr  'smt' -> Base<int>::smt<int>@26:33 found=DT<int>::smt@44:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-70:76-70:77  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+70:76-70:77  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 70:76-70:77  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 71:27-71:29  template  'vt' -> (dependent) in=DT::f@50:7 def=1+base+using
 71:27-71:29  template  'vt' def=DT::vt@45:18
 71:27-71:29  template  'vt' -> Base<int>::vt@27:43 found=DT<int>::vt@45:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-71:10-71:11  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+71:10-71:11  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 71:10-71:11  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 71:37-71:39  nns  'DT' -> DT@33:8 in=DT::f@50:7 how=injected
 71:50-71:52  expr  'vt' -> (dependent) q=71:37 in=DT::f@50:7
 71:50-71:52  expr  'vt' -> Base<int>::vt@27:43 found=DT<int>::vt@45:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-71:35-71:36  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+71:35-71:36  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 71:35-71:36  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 71:66-71:68  member  'EV' -> (dependent) in=DT::f@50:7 def=1+base+using
 71:66-71:68  member  'EV' def=DT::EV@37:18
 71:66-71:68  member  'EV' -> Base<int>::EV@19:12 found=DT<int>::EV@37:18 spec=DT<int>::f@50:7 naming=DT<int>@33:8
-71:58-71:59  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
-71:58-71:59  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin adl-ns=:: adl-cls=Base@16:8 adl-enum=Base<int>::E@19:8
+71:58-71:59  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+71:58-71:59  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin adl-ns=:: adl-cls=Base@16:8 adl-enum=Base<int>::E@19:8 search=operator+:unqualified+adl()
 72:20-72:22  expr  'pm' -> DT::pm@57:10 in=DT::f@50:7
-72:17-72:20  operator  '->*' -> (dependent) in=DT::f@50:7 def=0+adl
+72:17-72:20  operator  '->*' -> (dependent) in=DT::f@50:7 search=operator->*:unqualified+per-instantiation(member,adl) def=0+adl
 72:17-72:20  operator  '->*' -> (builtin) spec=DT<int>::f@50:7 how=builtin
-72:10-72:11  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+72:10-72:11  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 72:10-72:11  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 72:34-72:36  expr  'pg' -> DT::pg@58:10 in=DT::f@50:7
-72:31-72:34  operator  '->*' -> (dependent) in=DT::f@50:7 def=0+adl
+72:31-72:34  operator  '->*' -> (dependent) in=DT::f@50:7 search=operator->*:unqualified+per-instantiation(member,adl) def=0+adl
 72:31-72:34  operator  '->*' -> (builtin) spec=DT<int>::f@50:7 how=builtin
-72:37-72:38  operator  '(' -> (dependent) close=72:38 in=DT::f@50:7
+72:37-72:38  operator  '(' -> (dependent) close=72:38 in=DT::f@50:7 search=operator():per-instantiation(member,conversions)
 72:37-72:38  operator  '(' -> (builtin) spec=DT<int>::f@50:7 how=builtin
-72:24-72:25  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+72:24-72:25  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 72:24-72:25  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 72:50-72:53  expr  'ph0' -> DT::ph0@59:15 in=DT::f@50:7
-72:54-72:55  operator  '(' -> (dependent) close=72:55 in=DT::f@50:7
+72:54-72:55  operator  '(' -> (dependent) close=72:55 in=DT::f@50:7 search=operator():per-instantiation(member,conversions)
 72:54-72:55  operator  '(' -> (builtin) spec=DT<int>::f@50:7 how=builtin
-72:40-72:41  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+72:40-72:41  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 72:40-72:41  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 72:67-72:70  expr  'ph1' -> DT::ph1@60:15 in=DT::f@50:7
-72:71-72:72  operator  '(' -> (dependent) close=72:73 in=DT::f@50:7
+72:71-72:72  operator  '(' -> (dependent) close=72:73 in=DT::f@50:7 search=operator():per-instantiation(member,conversions)
 72:71-72:72  operator  '(' -> (builtin) spec=DT<int>::f@50:7 how=builtin
-72:57-72:58  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+72:57-72:58  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 72:57-72:58  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 73:20-73:23  expr  'pmt' -> DT::pmt@61:10 in=DT::f@50:7
-73:17-73:20  operator  '->*' -> (dependent) in=DT::f@50:7 def=0+adl
+73:17-73:20  operator  '->*' -> (dependent) in=DT::f@50:7 search=operator->*:unqualified+per-instantiation(member,adl) def=0+adl
 73:17-73:20  operator  '->*' -> (builtin) spec=DT<int>::f@50:7 how=builtin
-73:24-73:25  operator  '(' -> (dependent) close=73:26 in=DT::f@50:7
+73:24-73:25  operator  '(' -> (dependent) close=73:26 in=DT::f@50:7 search=operator():per-instantiation(member,conversions)
 73:24-73:25  operator  '(' -> (builtin) spec=DT<int>::f@50:7 how=builtin
-73:10-73:11  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+73:10-73:11  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 73:10-73:11  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 73:30-73:34  expr  'psmt' -> DT::psmt@62:10 in=DT::f@50:7
-73:34-73:35  operator  '(' -> (dependent) close=73:36 in=DT::f@50:7
+73:34-73:35  operator  '(' -> (dependent) close=73:36 in=DT::f@50:7 search=operator():per-instantiation(member,conversions)
 73:34-73:35  operator  '(' -> (builtin) spec=DT<int>::f@50:7 how=builtin
-73:28-73:29  operator  '+' -> (dependent) in=DT::f@50:7 def=0+adl
+73:28-73:29  operator  '+' -> (dependent) in=DT::f@50:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 73:28-73:29  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin
 82:29-82:30  type  'U' -> U@82:19 in=(anonymous)@82:30
 87:14-87:16  base  'NB' -> NB@77:8 in=NBD@87:8
@@ -373,7 +373,7 @@
 100:31-100:32  expr  'h' def=NB::h@81:7 found=NBD::h@91:13
 100:31-100:32  expr  'h' def=NBD::h@94:7
 100:31-100:32  expr  'h' -> NB::h@81:7 found=NBD<int>::h@91:13 spec=NBD<int>::f@96:7 naming=NBD<int>@87:8
-100:25-100:26  operator  '&' -> (dependent) in=NBD::ph0@100:16 def=0+adl
+100:25-100:26  operator  '&' -> (dependent) in=NBD::ph0@100:16 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 100:25-100:26  operator  '&' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 101:10-101:13  nns  'NBD' -> NBD@87:8 in=NBD::ph1@101:16 how=injected
 101:29-101:32  nns  'NBD' -> NBD@87:8 in=NBD::ph1@101:16 how=injected
@@ -381,109 +381,109 @@
 101:34-101:35  expr  'h' def=NB::h@81:7 found=NBD::h@91:13
 101:34-101:35  expr  'h' def=NBD::h@94:7
 101:34-101:35  expr  'h' -> NBD<int>::h@94:7 spec=NBD<int>::f@96:7
-101:28-101:29  operator  '&' -> (dependent) in=NBD::ph1@101:16 def=0+adl
+101:28-101:29  operator  '&' -> (dependent) in=NBD::ph1@101:16 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 101:28-101:29  operator  '&' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 102:12-102:13  expr  'a' -> NBD::a@97:8 in=NBD::f@96:7
 102:16-102:17  expr  'b' -> NBD::b@98:13 in=NBD::f@96:7
-102:14-102:15  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+102:14-102:15  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 102:14-102:15  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 102:20-102:21  expr  'm' -> NB::m@79:7 found=NBD::m@89:13 in=NBD::f@96:7
-102:18-102:19  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+102:18-102:19  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 102:18-102:19  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 102:30-102:31  member  'm' -> NB::m@79:7 found=NBD::m@89:13 in=NBD::f@96:7
-102:22-102:23  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+102:22-102:23  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 102:22-102:23  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 102:34-102:37  nns  'NBD' -> NBD@87:8 in=NBD::f@96:7 how=injected
 102:39-102:40  expr  'm' -> NB::m@79:7 found=NBD::m@89:13 q=102:34 in=NBD::f@96:7
-102:32-102:33  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+102:32-102:33  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 102:32-102:33  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 103:12-103:13  expr  'g' -> NB::g@80:7 found=NBD::g@90:13 in=NBD::f@96:7
-103:10-103:11  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+103:10-103:11  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 103:10-103:11  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 103:24-103:25  member  'g' -> NB::g@80:7 found=NBD::g@90:13 in=NBD::f@96:7
-103:16-103:17  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+103:16-103:17  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 103:16-103:17  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 103:30-103:33  nns  'NBD' -> NBD@87:8 in=NBD::f@96:7 how=injected
 103:35-103:36  expr  'g' -> NB::g@80:7 found=NBD::g@90:13 q=103:30 in=NBD::f@96:7
-103:28-103:29  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+103:28-103:29  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 103:28-103:29  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 104:12-104:13  expr  'h' -> (dependent) in=NBD::f@96:7 def=2
 104:12-104:13  expr  'h' def=NB::h@81:7 found=NBD::h@91:13
 104:12-104:13  expr  'h' def=NBD::h@94:7
 104:12-104:13  expr  'h' -> NB::h@81:7 found=NBD<int>::h@91:13 spec=NBD<int>::f@96:7
-104:10-104:11  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+104:10-104:11  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 104:10-104:11  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 104:18-104:19  expr  'h' -> (dependent) in=NBD::f@96:7 def=2
 104:18-104:19  expr  'h' def=NB::h@81:7 found=NBD::h@91:13
 104:18-104:19  expr  'h' def=NBD::h@94:7
 104:18-104:19  expr  'h' -> NBD<int>::h@94:7 spec=NBD<int>::f@96:7
-104:16-104:17  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+104:16-104:17  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 104:16-104:17  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 104:31-104:32  member  'h' -> (dependent) in=NBD::f@96:7 def=2
 104:31-104:32  member  'h' def=NB::h@81:7 found=NBD::h@91:13
 104:31-104:32  member  'h' def=NBD::h@94:7
 104:31-104:32  member  'h' -> NB::h@81:7 found=NBD<int>::h@91:13 spec=NBD<int>::f@96:7 naming=NBD<int>@87:8
-104:23-104:24  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+104:23-104:24  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 104:23-104:24  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 104:43-104:44  member  'h' -> (dependent) in=NBD::f@96:7 def=2
 104:43-104:44  member  'h' def=NB::h@81:7 found=NBD::h@91:13
 104:43-104:44  member  'h' def=NBD::h@94:7
 104:43-104:44  member  'h' -> NBD<int>::h@94:7 spec=NBD<int>::f@96:7
-104:35-104:36  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+104:35-104:36  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 104:35-104:36  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 104:50-104:53  nns  'NBD' -> NBD@87:8 in=NBD::f@96:7 how=injected
 104:55-104:56  expr  'h' -> (dependent) q=104:50 in=NBD::f@96:7 def=2
 104:55-104:56  expr  'h' def=NB::h@81:7 found=NBD::h@91:13
 104:55-104:56  expr  'h' def=NBD::h@94:7
 104:55-104:56  expr  'h' -> NB::h@81:7 found=NBD<int>::h@91:13 spec=NBD<int>::f@96:7 naming=NBD<int>@87:8
-104:48-104:49  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+104:48-104:49  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 104:48-104:49  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 104:61-104:64  nns  'NBD' -> NBD@87:8 in=NBD::f@96:7 how=injected
 104:66-104:67  expr  'h' -> (dependent) q=104:61 in=NBD::f@96:7 def=2
 104:66-104:67  expr  'h' def=NB::h@81:7 found=NBD::h@91:13
 104:66-104:67  expr  'h' def=NBD::h@94:7
 104:66-104:67  expr  'h' -> NBD<int>::h@94:7 spec=NBD<int>::f@96:7
-104:59-104:60  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+104:59-104:60  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 104:59-104:60  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 105:15-105:16  type  'T' -> T@86:17 in=NBD::f@96:7
 105:12-105:14  expr  'mt' -> (dependent) in=NBD::f@96:7 def=1
 105:12-105:14  expr  'mt' def=NB::mt@82:26 found=NBD::mt@92:13
 105:12-105:14  expr  'mt' -> NB::mt<int>@82:26 found=NBD<int>::mt@92:13 spec=NBD<int>::f@96:7
 105:18-105:19  expr  'x' -> x@96:11 in=NBD::f@96:7
-105:10-105:11  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+105:10-105:11  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 105:10-105:11  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 105:32-105:33  type  'T' -> T@86:17 in=NBD::f@96:7
 105:29-105:31  member  'mt' -> (dependent) in=NBD::f@96:7 def=1
 105:29-105:31  member  'mt' def=NB::mt@82:26 found=NBD::mt@92:13
 105:29-105:31  member  'mt' -> NB::mt<int>@82:26 found=NBD<int>::mt@92:13 spec=NBD<int>::f@96:7 naming=NBD<int>@87:8
 105:35-105:36  expr  'x' -> x@96:11 in=NBD::f@96:7
-105:21-105:22  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+105:21-105:22  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 105:21-105:22  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 105:43-105:44  type  'T' -> T@86:17 in=NBD::f@96:7
 105:40-105:42  expr  'vt' -> NB::vt@83:43 found=NBD::vt@93:13 in=NBD::f@96:7
-105:38-105:39  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+105:38-105:39  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 105:38-105:39  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 105:48-105:51  nns  'NBD' -> NBD@87:8 in=NBD::f@96:7 how=injected
 105:56-105:57  type  'T' -> T@86:17 in=NBD::f@96:7
 105:53-105:55  expr  'vt' -> NB::vt@83:43 found=NBD::vt@93:13 q=105:48 in=NBD::f@96:7
-105:46-105:47  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+105:46-105:47  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 105:46-105:47  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 105:70-105:71  type  'T' -> T@86:17 in=NBD::f@96:7
 105:67-105:69  member  'vt' -> NB::vt@83:43 found=NBD::vt@93:13 in=NBD::f@96:7
-105:59-105:60  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+105:59-105:60  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 105:59-105:60  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 106:20-106:22  expr  'pm' -> NBD::pm@99:10 in=NBD::f@96:7
-106:10-106:11  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+106:10-106:11  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 106:10-106:11  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 106:34-106:37  expr  'ph0' -> NBD::ph0@100:16 in=NBD::f@96:7
-106:38-106:39  operator  '(' -> (dependent) close=106:39 in=NBD::f@96:7
+106:38-106:39  operator  '(' -> (dependent) close=106:39 in=NBD::f@96:7 search=operator():per-instantiation(member,conversions)
 106:38-106:39  operator  '(' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
-106:24-106:25  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+106:24-106:25  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 106:24-106:25  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 106:51-106:54  expr  'ph1' -> NBD::ph1@101:16 in=NBD::f@96:7
-106:55-106:56  operator  '(' -> (dependent) close=106:57 in=NBD::f@96:7
+106:55-106:56  operator  '(' -> (dependent) close=106:57 in=NBD::f@96:7 search=operator():per-instantiation(member,conversions)
 106:55-106:56  operator  '(' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
-106:41-106:42  operator  '+' -> (dependent) in=NBD::f@96:7 def=0+adl
+106:41-106:42  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 106:41-106:42  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin
 110:18-110:20  base  'NB' -> NB@77:8 in=NonTmpl@110:8
 111:9-111:11  nns  'NB' -> NB@77:8 in=NonTmpl::h@111:13 how=injected
@@ -508,14 +508,14 @@
 128:17-128:18  expr  'm' -> (dependent) q=128:14 in=pm@128:8
 128:17-128:18  expr  'm' -> Base<int>::m@20:5 found=DT<int>::m@38:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 128:17-128:18  expr  'm' -> NB::m@79:7 found=NBD<int>::m@89:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-128:13-128:14  operator  '&' -> (dependent) in=pm@128:8 def=0+adl
+128:13-128:14  operator  '&' -> (dependent) in=pm@128:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 128:13-128:14  operator  '&' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 128:13-128:14  operator  '&' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 129:14-129:15  nns  'X' -> X@125:17 in=pg@129:8
 129:17-129:18  expr  'g' -> (dependent) q=129:14 in=pg@129:8
 129:17-129:18  expr  'g' -> Base<int>::g@21:7 found=DT<int>::g@39:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 129:17-129:18  expr  'g' -> NB::g@80:7 found=NBD<int>::g@90:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-129:13-129:14  operator  '&' -> (dependent) in=pg@129:8 def=0+adl
+129:13-129:14  operator  '&' -> (dependent) in=pg@129:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 129:13-129:14  operator  '&' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 129:13-129:14  operator  '&' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 130:8-130:9  nns  'X' -> X@125:17 in=ph0@130:12
@@ -523,7 +523,7 @@
 130:25-130:26  expr  'h' -> (dependent) q=130:22 in=ph0@130:12
 130:25-130:26  expr  'h' -> Base<int>::h@22:7 found=DT<int>::h@40:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 130:25-130:26  expr  'h' -> NB::h@81:7 found=NBD<int>::h@91:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-130:21-130:22  operator  '&' -> (dependent) in=ph0@130:12 def=0+adl
+130:21-130:22  operator  '&' -> (dependent) in=ph0@130:12 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 130:21-130:22  operator  '&' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 130:21-130:22  operator  '&' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 131:8-131:9  nns  'X' -> X@125:17 in=ph1@131:12
@@ -531,14 +531,14 @@
 131:28-131:29  expr  'h' -> (dependent) q=131:25 in=ph1@131:12
 131:28-131:29  expr  'h' -> DT<int>::h@48:7 spec=use_dep<DT<int>>@126:5
 131:28-131:29  expr  'h' -> NBD<int>::h@94:7 spec=use_dep<NBD<int>>@126:5
-131:24-131:25  operator  '&' -> (dependent) in=ph1@131:12 def=0+adl
+131:24-131:25  operator  '&' -> (dependent) in=ph1@131:12 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 131:24-131:25  operator  '&' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 131:24-131:25  operator  '&' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 132:15-132:16  nns  'X' -> X@125:17 in=pmt@132:8
 132:27-132:29  expr  'mt' -> (dependent) q=132:15 in=pmt@132:8
 132:27-132:29  expr  'mt' -> Base<int>::mt<int>@25:26 found=DT<int>::mt@43:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 132:27-132:29  expr  'mt' -> NB::mt<int>@82:26 found=NBD<int>::mt@92:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-132:14-132:15  operator  '&' -> (dependent) in=pmt@132:8 def=0+adl
+132:14-132:15  operator  '&' -> (dependent) in=pmt@132:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 132:14-132:15  operator  '&' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 132:14-132:15  operator  '&' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 133:10-133:11  expr  'a' -> a@127:18 in=use_dep@126:5
@@ -546,27 +546,27 @@
 133:16-133:17  member  'm' -> (dependent) in=use_dep@126:5
 133:16-133:17  member  'm' -> Base<int>::m@20:5 found=DT<int>::m@38:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 133:16-133:17  member  'm' -> NB::m@79:7 found=NBD<int>::m@89:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-133:12-133:13  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+133:12-133:13  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 133:12-133:13  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 133:12-133:13  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 133:20-133:22  expr  'px' -> px@126:21 in=use_dep@126:5
 133:24-133:25  member  'm' -> (dependent) in=use_dep@126:5
 133:24-133:25  member  'm' -> Base<int>::m@20:5 found=DT<int>::m@38:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 133:24-133:25  member  'm' -> NB::m@79:7 found=NBD<int>::m@89:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-133:18-133:19  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+133:18-133:19  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 133:18-133:19  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 133:18-133:19  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 133:30-133:31  expr  'x' -> x@126:15 in=use_dep@126:5
-133:29-133:30  operator  '&' -> (dependent) in=use_dep@126:5 def=0+adl
-133:29-133:30  operator  '&' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin adl-ns=:: adl-cls=DT@33:8,Base@16:8
-133:29-133:30  operator  '&' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin adl-ns=:: adl-cls=NBD@87:8,NB@77:8
+133:29-133:30  operator  '&' -> (dependent) in=use_dep@126:5 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+133:29-133:30  operator  '&' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin adl-ns=:: adl-cls=DT@33:8,Base@16:8 search=operator&:member+unqualified+adl()
+133:29-133:30  operator  '&' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin adl-ns=:: adl-cls=NBD@87:8,NB@77:8 search=operator&:member+unqualified+adl()
 133:34-133:35  member  'm' -> (dependent) in=use_dep@126:5
 133:34-133:35  member  'm' -> Base<int>::m@20:5 found=DT<int>::m@38:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 133:34-133:35  member  'm' -> NB::m@79:7 found=NBD<int>::m@89:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-133:32-133:34  operator  '->' -> (dependent) in=use_dep@126:5
+133:32-133:34  operator  '->' -> (dependent) in=use_dep@126:5 search=operator->:per-instantiation(member)
 133:32-133:34  operator  '->' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 133:32-133:34  operator  '->' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
-133:26-133:27  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+133:26-133:27  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 133:26-133:27  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 133:26-133:27  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 133:38-133:39  expr  'x' -> x@126:15 in=use_dep@126:5
@@ -574,7 +574,7 @@
 133:43-133:44  member  'm' -> (dependent) q=133:40 in=use_dep@126:5
 133:43-133:44  member  'm' -> Base<int>::m@20:5 found=DT<int>::m@38:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 133:43-133:44  member  'm' -> NB::m@79:7 found=NBD<int>::m@89:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-133:36-133:37  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+133:36-133:37  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 133:36-133:37  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 133:36-133:37  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 133:47-133:49  expr  'px' -> px@126:21 in=use_dep@126:5
@@ -582,98 +582,98 @@
 133:54-133:55  member  'm' -> (dependent) q=133:51 in=use_dep@126:5
 133:54-133:55  member  'm' -> Base<int>::m@20:5 found=DT<int>::m@38:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 133:54-133:55  member  'm' -> NB::m@79:7 found=NBD<int>::m@89:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-133:45-133:46  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+133:45-133:46  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 133:45-133:46  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 133:45-133:46  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 134:10-134:11  expr  'x' -> x@126:15 in=use_dep@126:5
 134:12-134:13  member  'g' -> (dependent) in=use_dep@126:5
 134:12-134:13  member  'g' -> Base<int>::g@21:7 found=DT<int>::g@39:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 134:12-134:13  member  'g' -> NB::g@80:7 found=NBD<int>::g@90:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-134:8-134:9  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+134:8-134:9  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 134:8-134:9  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 134:8-134:9  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 134:18-134:20  expr  'px' -> px@126:21 in=use_dep@126:5
 134:22-134:23  member  'g' -> (dependent) in=use_dep@126:5
 134:22-134:23  member  'g' -> Base<int>::g@21:7 found=DT<int>::g@39:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 134:22-134:23  member  'g' -> NB::g@80:7 found=NBD<int>::g@90:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-134:16-134:17  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+134:16-134:17  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 134:16-134:17  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 134:16-134:17  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 134:28-134:29  expr  'x' -> x@126:15 in=use_dep@126:5
 134:30-134:31  member  'h' -> (dependent) in=use_dep@126:5
 134:30-134:31  member  'h' -> Base<int>::h@22:7 found=DT<int>::h@40:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 134:30-134:31  member  'h' -> NB::h@81:7 found=NBD<int>::h@91:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-134:26-134:27  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+134:26-134:27  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 134:26-134:27  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 134:26-134:27  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 134:36-134:37  expr  'x' -> x@126:15 in=use_dep@126:5
 134:38-134:39  member  'h' -> (dependent) in=use_dep@126:5
 134:38-134:39  member  'h' -> DT<int>::h@48:7 spec=use_dep<DT<int>>@126:5
 134:38-134:39  member  'h' -> NBD<int>::h@94:7 spec=use_dep<NBD<int>>@126:5
-134:34-134:35  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+134:34-134:35  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 134:34-134:35  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 134:34-134:35  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 134:45-134:47  expr  'px' -> px@126:21 in=use_dep@126:5
 134:49-134:50  member  'h' -> (dependent) in=use_dep@126:5
 134:49-134:50  member  'h' -> Base<int>::h@22:7 found=DT<int>::h@40:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 134:49-134:50  member  'h' -> NB::h@81:7 found=NBD<int>::h@91:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-134:43-134:44  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+134:43-134:44  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 134:43-134:44  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 134:43-134:44  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 134:55-134:57  expr  'px' -> px@126:21 in=use_dep@126:5
 134:59-134:60  member  'h' -> (dependent) in=use_dep@126:5
 134:59-134:60  member  'h' -> DT<int>::h@48:7 spec=use_dep<DT<int>>@126:5
 134:59-134:60  member  'h' -> NBD<int>::h@94:7 spec=use_dep<NBD<int>>@126:5
-134:53-134:54  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+134:53-134:54  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 134:53-134:54  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 134:53-134:54  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 135:10-135:11  expr  'x' -> x@126:15 in=use_dep@126:5
 135:12-135:14  member  'mt' -> (dependent) in=use_dep@126:5
 135:12-135:14  member  'mt' -> Base<int>::mt<int>@25:26 found=DT<int>::mt@43:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 135:12-135:14  member  'mt' -> NB::mt<int>@82:26 found=NBD<int>::mt@92:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-135:8-135:9  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+135:8-135:9  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 135:8-135:9  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 135:8-135:9  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 135:20-135:21  expr  'x' -> x@126:15 in=use_dep@126:5
 135:31-135:33  template  'mt' -> (dependent) in=use_dep@126:5
 135:31-135:33  template  'mt' -> Base<int>::mt<int>@25:26 found=DT<int>::mt@43:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 135:31-135:33  template  'mt' -> NB::mt<int>@82:26 found=NBD<int>::mt@92:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-135:18-135:19  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+135:18-135:19  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 135:18-135:19  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 135:18-135:19  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 135:44-135:46  expr  'px' -> px@126:21 in=use_dep@126:5
 135:48-135:50  member  'mt' -> (dependent) in=use_dep@126:5
 135:48-135:50  member  'mt' -> Base<int>::mt<int>@25:26 found=DT<int>::mt@43:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 135:48-135:50  member  'mt' -> NB::mt<int>@82:26 found=NBD<int>::mt@92:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-135:42-135:43  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+135:42-135:43  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 135:42-135:43  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 135:42-135:43  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 135:56-135:58  expr  'px' -> px@126:21 in=use_dep@126:5
 135:69-135:71  template  'mt' -> (dependent) in=use_dep@126:5
 135:69-135:71  template  'mt' -> Base<int>::mt<int>@25:26 found=DT<int>::mt@43:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 135:69-135:71  template  'mt' -> NB::mt<int>@82:26 found=NBD<int>::mt@92:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-135:54-135:55  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+135:54-135:55  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 135:54-135:55  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 135:54-135:55  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 136:10-136:11  expr  'x' -> x@126:15 in=use_dep@126:5
 136:21-136:23  template  'vt' -> (dependent) in=use_dep@126:5
 136:21-136:23  template  'vt' -> Base<int>::vt@27:43 found=DT<int>::vt@45:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 136:21-136:23  template  'vt' -> NB::vt@83:43 found=NBD<int>::vt@93:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-136:8-136:9  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+136:8-136:9  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 136:8-136:9  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 136:8-136:9  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 136:31-136:33  expr  'px' -> px@126:21 in=use_dep@126:5
 136:44-136:46  template  'vt' -> (dependent) in=use_dep@126:5
 136:44-136:46  template  'vt' -> Base<int>::vt@27:43 found=DT<int>::vt@45:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 136:44-136:46  template  'vt' -> NB::vt@83:43 found=NBD<int>::vt@93:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-136:29-136:30  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+136:29-136:30  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 136:29-136:30  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 136:29-136:30  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 136:54-136:55  nns  'X' -> X@125:17 in=use_dep@126:5
 136:66-136:68  expr  'vt' -> (dependent) q=136:54 in=use_dep@126:5
 136:66-136:68  expr  'vt' -> Base<int>::vt@27:43 found=DT<int>::vt@45:18 spec=use_dep<DT<int>>@126:5 naming=DT<int>@33:8
 136:66-136:68  expr  'vt' -> NB::vt@83:43 found=NBD<int>::vt@93:13 spec=use_dep<NBD<int>>@126:5 naming=NBD<int>@87:8
-136:52-136:53  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+136:52-136:53  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 136:52-136:53  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 136:52-136:53  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 137:11-137:12  expr  'x' -> x@126:15 in=use_dep@126:5
@@ -681,7 +681,7 @@
 137:12-137:14  operator  '.*' -> (dependent) in=use_dep@126:5
 137:12-137:14  operator  '.*' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:12-137:14  operator  '.*' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
-137:8-137:9  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+137:8-137:9  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 137:8-137:9  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:8-137:9  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 137:21-137:22  expr  'x' -> x@126:15 in=use_dep@126:5
@@ -689,10 +689,10 @@
 137:22-137:24  operator  '.*' -> (dependent) in=use_dep@126:5
 137:22-137:24  operator  '.*' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:22-137:24  operator  '.*' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
-137:27-137:28  operator  '(' -> (dependent) close=137:28 in=use_dep@126:5
+137:27-137:28  operator  '(' -> (dependent) close=137:28 in=use_dep@126:5 search=operator():per-instantiation(member,conversions)
 137:27-137:28  operator  '(' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:27-137:28  operator  '(' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
-137:18-137:19  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+137:18-137:19  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 137:18-137:19  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:18-137:19  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 137:33-137:34  expr  'x' -> x@126:15 in=use_dep@126:5
@@ -700,10 +700,10 @@
 137:34-137:36  operator  '.*' -> (dependent) in=use_dep@126:5
 137:34-137:36  operator  '.*' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:34-137:36  operator  '.*' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
-137:40-137:41  operator  '(' -> (dependent) close=137:41 in=use_dep@126:5
+137:40-137:41  operator  '(' -> (dependent) close=137:41 in=use_dep@126:5 search=operator():per-instantiation(member,conversions)
 137:40-137:41  operator  '(' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:40-137:41  operator  '(' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
-137:30-137:31  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+137:30-137:31  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 137:30-137:31  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:30-137:31  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 137:46-137:47  expr  'x' -> x@126:15 in=use_dep@126:5
@@ -711,10 +711,10 @@
 137:47-137:49  operator  '.*' -> (dependent) in=use_dep@126:5
 137:47-137:49  operator  '.*' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:47-137:49  operator  '.*' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
-137:53-137:54  operator  '(' -> (dependent) close=137:55 in=use_dep@126:5
+137:53-137:54  operator  '(' -> (dependent) close=137:55 in=use_dep@126:5 search=operator():per-instantiation(member,conversions)
 137:53-137:54  operator  '(' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:53-137:54  operator  '(' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
-137:43-137:44  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+137:43-137:44  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 137:43-137:44  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:43-137:44  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 137:60-137:61  expr  'x' -> x@126:15 in=use_dep@126:5
@@ -722,10 +722,10 @@
 137:61-137:63  operator  '.*' -> (dependent) in=use_dep@126:5
 137:61-137:63  operator  '.*' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:61-137:63  operator  '.*' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
-137:67-137:68  operator  '(' -> (dependent) close=137:69 in=use_dep@126:5
+137:67-137:68  operator  '(' -> (dependent) close=137:69 in=use_dep@126:5 search=operator():per-instantiation(member,conversions)
 137:67-137:68  operator  '(' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:67-137:68  operator  '(' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
-137:57-137:58  operator  '+' -> (dependent) in=use_dep@126:5 def=0+adl
+137:57-137:58  operator  '+' -> (dependent) in=use_dep@126:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 137:57-137:58  operator  '+' -> (builtin) spec=use_dep<DT<int>>@126:5 how=builtin
 137:57-137:58  operator  '+' -> (builtin) spec=use_dep<NBD<int>>@126:5 how=builtin
 141:19-141:20  type  'X' -> X@140:17 in=x@141:21
@@ -755,31 +755,31 @@
 147:14-147:16  expr  'in' -> in@143:21 in=use_dep_types@141:5
 147:17-147:18  member  'v' -> (dependent) in=use_dep_types@141:5
 147:17-147:18  member  'v' -> Base<int>::Inner::v@18:20 spec=use_dep_types<DT<int>>@141:5
-147:12-147:13  operator  '+' -> (dependent) in=use_dep_types@141:5 def=0+adl
+147:12-147:13  operator  '+' -> (dependent) in=use_dep_types@141:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 147:12-147:13  operator  '+' -> (builtin) spec=use_dep_types<DT<int>>@141:5 how=builtin
 147:21-147:22  expr  'e' -> e@144:17 in=use_dep_types@141:5
-147:19-147:20  operator  '+' -> (dependent) in=use_dep_types@141:5 def=0+adl
-147:19-147:20  operator  '+' -> (builtin) spec=use_dep_types<DT<int>>@141:5 how=builtin adl-ns=:: adl-cls=Base@16:8 adl-enum=Base<int>::E@19:8
+147:19-147:20  operator  '+' -> (dependent) in=use_dep_types@141:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+147:19-147:20  operator  '+' -> (builtin) spec=use_dep_types<DT<int>>@141:5 how=builtin adl-ns=:: adl-cls=Base@16:8 adl-enum=Base<int>::E@19:8 search=operator+:unqualified+adl()
 147:25-147:27  expr  'nt' -> nt@145:32 in=use_dep_types@141:5
 147:28-147:29  member  'v' -> (dependent) in=use_dep_types@141:5
 147:28-147:29  member  'v' -> Base<int>::NT<int>::v@28:36 spec=use_dep_types<DT<int>>@141:5
-147:23-147:24  operator  '+' -> (dependent) in=use_dep_types@141:5 def=0+adl
+147:23-147:24  operator  '+' -> (dependent) in=use_dep_types@141:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 147:23-147:24  operator  '+' -> (builtin) spec=use_dep_types<DT<int>>@141:5 how=builtin
 147:33-147:35  expr  'at' -> at@146:32 in=use_dep_types@141:5
-147:36-147:38  operator  '==' -> (dependent) in=use_dep_types@141:5 def=0+adl
+147:36-147:38  operator  '==' -> (dependent) in=use_dep_types@141:5 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
 147:36-147:38  operator  '==' -> (builtin) spec=use_dep_types<DT<int>>@141:5 how=builtin
-147:30-147:31  operator  '+' -> (dependent) in=use_dep_types@141:5 def=0+adl
+147:30-147:31  operator  '+' -> (dependent) in=use_dep_types@141:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 147:30-147:31  operator  '+' -> (builtin) spec=use_dep_types<DT<int>>@141:5 how=builtin
 147:50-147:51  expr  'x' -> x@141:21 in=use_dep_types@141:5
 147:52-147:54  member  'EV' -> (dependent) in=use_dep_types@141:5
 147:52-147:54  member  'EV' -> Base<int>::EV@19:12 found=DT<int>::EV@37:18 spec=use_dep_types<DT<int>>@141:5 naming=DT<int>@33:8
-147:48-147:49  operator  '+' -> (dependent) in=use_dep_types@141:5 def=0+adl
-147:48-147:49  operator  '+' -> (builtin) spec=use_dep_types<DT<int>>@141:5 how=builtin adl-ns=:: adl-cls=Base@16:8 adl-enum=Base<int>::E@19:8
+147:48-147:49  operator  '+' -> (dependent) in=use_dep_types@141:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+147:48-147:49  operator  '+' -> (builtin) spec=use_dep_types<DT<int>>@141:5 how=builtin adl-ns=:: adl-cls=Base@16:8 adl-enum=Base<int>::E@19:8 search=operator+:unqualified+adl()
 147:57-147:59  expr  'px' -> px@141:27 in=use_dep_types@141:5
 147:61-147:63  member  'EV' -> (dependent) in=use_dep_types@141:5
 147:61-147:63  member  'EV' -> Base<int>::EV@19:12 found=DT<int>::EV@37:18 spec=use_dep_types<DT<int>>@141:5 naming=DT<int>@33:8
-147:55-147:56  operator  '+' -> (dependent) in=use_dep_types@141:5 def=0+adl
-147:55-147:56  operator  '+' -> (builtin) spec=use_dep_types<DT<int>>@141:5 how=builtin adl-ns=:: adl-cls=Base@16:8 adl-enum=Base<int>::E@19:8
+147:55-147:56  operator  '+' -> (dependent) in=use_dep_types@141:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+147:55-147:56  operator  '+' -> (builtin) spec=use_dep_types<DT<int>>@141:5 how=builtin adl-ns=:: adl-cls=Base@16:8 adl-enum=Base<int>::E@19:8 search=operator+:unqualified+adl()
 151:16-151:17  type  'X' -> X@150:17 in=x@151:18
 151:21-151:22  type  'X' -> X@150:17 in=px@151:24
 152:12-152:13  nns  'X' -> X@150:17 in=a@152:18
@@ -788,84 +788,84 @@
 153:14-153:15  nns  'X' -> X@150:17 in=pm@153:8
 153:17-153:18  expr  'm' -> (dependent) q=153:14 in=pm@153:8
 153:17-153:18  expr  'm' -> NB::m@79:7 spec=use_direct<Direct>@151:5 naming=Direct@121:8
-153:13-153:14  operator  '&' -> (dependent) in=pm@153:8 def=0+adl
+153:13-153:14  operator  '&' -> (dependent) in=pm@153:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 153:13-153:14  operator  '&' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 154:14-154:15  nns  'X' -> X@150:17 in=pg@154:8
 154:17-154:18  expr  'g' -> (dependent) q=154:14 in=pg@154:8
 154:17-154:18  expr  'g' -> NB::g@80:7 spec=use_direct<Direct>@151:5 naming=Direct@121:8
-154:13-154:14  operator  '&' -> (dependent) in=pg@154:8 def=0+adl
+154:13-154:14  operator  '&' -> (dependent) in=pg@154:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 154:13-154:14  operator  '&' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 155:10-155:11  expr  'a' -> a@152:18 in=use_direct@151:5
 155:14-155:15  expr  'x' -> x@151:18 in=use_direct@151:5
 155:16-155:17  member  'm' -> (dependent) in=use_direct@151:5
 155:16-155:17  member  'm' -> NB::m@79:7 spec=use_direct<Direct>@151:5 naming=Direct@121:8
-155:12-155:13  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+155:12-155:13  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 155:12-155:13  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 155:20-155:22  expr  'px' -> px@151:24 in=use_direct@151:5
 155:24-155:25  member  'm' -> (dependent) in=use_direct@151:5
 155:24-155:25  member  'm' -> NB::m@79:7 spec=use_direct<Direct>@151:5 naming=Direct@121:8
-155:18-155:19  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+155:18-155:19  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 155:18-155:19  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 155:28-155:29  expr  'x' -> x@151:18 in=use_direct@151:5
 155:30-155:31  nns  'X' -> X@150:17 in=use_direct@151:5
 155:33-155:34  member  'm' -> (dependent) q=155:30 in=use_direct@151:5
 155:33-155:34  member  'm' -> NB::m@79:7 spec=use_direct<Direct>@151:5 naming=Direct@121:8
-155:26-155:27  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+155:26-155:27  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 155:26-155:27  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 155:37-155:39  expr  'px' -> px@151:24 in=use_direct@151:5
 155:41-155:42  nns  'X' -> X@150:17 in=use_direct@151:5
 155:44-155:45  member  'm' -> (dependent) q=155:41 in=use_direct@151:5
 155:44-155:45  member  'm' -> NB::m@79:7 spec=use_direct<Direct>@151:5 naming=Direct@121:8
-155:35-155:36  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+155:35-155:36  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 155:35-155:36  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 156:10-156:11  expr  'x' -> x@151:18 in=use_direct@151:5
 156:12-156:13  member  'g' -> (dependent) in=use_direct@151:5
 156:12-156:13  member  'g' -> NB::g@80:7 spec=use_direct<Direct>@151:5 naming=Direct@121:8
-156:8-156:9  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+156:8-156:9  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 156:8-156:9  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 156:18-156:20  expr  'px' -> px@151:24 in=use_direct@151:5
 156:22-156:23  member  'g' -> (dependent) in=use_direct@151:5
 156:22-156:23  member  'g' -> NB::g@80:7 spec=use_direct<Direct>@151:5 naming=Direct@121:8
-156:16-156:17  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+156:16-156:17  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 156:16-156:17  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 156:28-156:29  expr  'x' -> x@151:18 in=use_direct@151:5
 156:30-156:31  member  'h' -> (dependent) in=use_direct@151:5
 156:30-156:31  member  'h' -> Direct::h@122:7 spec=use_direct<Direct>@151:5
-156:26-156:27  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+156:26-156:27  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 156:26-156:27  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 156:37-156:39  expr  'px' -> px@151:24 in=use_direct@151:5
 156:41-156:42  member  'h' -> (dependent) in=use_direct@151:5
 156:41-156:42  member  'h' -> Direct::h@122:7 spec=use_direct<Direct>@151:5
-156:35-156:36  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+156:35-156:36  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 156:35-156:36  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 157:10-157:11  expr  'x' -> x@151:18 in=use_direct@151:5
 157:21-157:23  template  'mt' -> (dependent) in=use_direct@151:5
 157:21-157:23  template  'mt' -> NB::mt<int>@82:26 found=NB::mt@82:26 spec=use_direct<Direct>@151:5 naming=Direct@121:8
-157:8-157:9  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+157:8-157:9  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 157:8-157:9  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 157:34-157:35  expr  'x' -> x@151:18 in=use_direct@151:5
 157:45-157:47  template  'vt' -> (dependent) in=use_direct@151:5
 157:45-157:47  template  'vt' -> NB::vt@83:43 found=NB::vt@83:43 spec=use_direct<Direct>@151:5 naming=Direct@121:8
-157:32-157:33  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+157:32-157:33  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 157:32-157:33  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 157:55-157:56  nns  'X' -> X@150:17 in=use_direct@151:5
 157:67-157:69  expr  'vt' -> (dependent) q=157:55 in=use_direct@151:5
 157:67-157:69  expr  'vt' -> NB::vt@83:43 found=NB::vt@83:43 spec=use_direct<Direct>@151:5 naming=Direct@121:8
-157:53-157:54  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+157:53-157:54  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 157:53-157:54  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 158:11-158:12  expr  'x' -> x@151:18 in=use_direct@151:5
 158:14-158:16  expr  'pm' -> pm@153:8 in=use_direct@151:5
 158:12-158:14  operator  '.*' -> (dependent) in=use_direct@151:5
 158:12-158:14  operator  '.*' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
-158:8-158:9  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+158:8-158:9  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 158:8-158:9  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 158:21-158:22  expr  'x' -> x@151:18 in=use_direct@151:5
 158:24-158:26  expr  'pg' -> pg@154:8 in=use_direct@151:5
 158:22-158:24  operator  '.*' -> (dependent) in=use_direct@151:5
 158:22-158:24  operator  '.*' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
-158:27-158:28  operator  '(' -> (dependent) close=158:28 in=use_direct@151:5
+158:27-158:28  operator  '(' -> (dependent) close=158:28 in=use_direct@151:5 search=operator():per-instantiation(member,conversions)
 158:27-158:28  operator  '(' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
-158:18-158:19  operator  '+' -> (dependent) in=use_direct@151:5 def=0+adl
+158:18-158:19  operator  '+' -> (dependent) in=use_direct@151:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 158:18-158:19  operator  '+' -> (builtin) spec=use_direct<Direct>@151:5 how=builtin
 161:20-161:21  type  'X' -> X@161:17 in=make@161:22
 165:36-165:37  type  'X' -> X@165:17 in=HasField@165:27
@@ -901,19 +901,19 @@
 178:10-178:17  expr  'use_dep' -> use_dep<DT<int>>@126:5 found=use_dep@126:5 in=run@173:5 how=both adl-ns=:: adl-cls=DT@33:8,Base@16:8
 178:18-178:20  expr  'dt' -> dt@174:11 in=run@173:5
 178:23-178:25  expr  'dt' -> dt@174:11 in=run@173:5
-178:22-178:23  operator  '&' -> (builtin) in=run@173:5 how=builtin adl-ns=:: adl-cls=DT@33:8,Base@16:8
+178:22-178:23  operator  '&' -> (builtin) in=run@173:5 how=builtin adl-ns=:: adl-cls=DT@33:8,Base@16:8 search=operator&:member+unqualified+adl()
 178:29-178:42  expr  'use_dep_types' -> use_dep_types<DT<int>>@141:5 found=use_dep_types@141:5 in=run@173:5 how=both adl-ns=:: adl-cls=DT@33:8,Base@16:8
 178:43-178:45  expr  'dt' -> dt@174:11 in=run@173:5
 178:48-178:50  expr  'dt' -> dt@174:11 in=run@173:5
-178:47-178:48  operator  '&' -> (builtin) in=run@173:5 how=builtin adl-ns=:: adl-cls=DT@33:8,Base@16:8
+178:47-178:48  operator  '&' -> (builtin) in=run@173:5 how=builtin adl-ns=:: adl-cls=DT@33:8,Base@16:8 search=operator&:member+unqualified+adl()
 179:10-179:17  expr  'use_dep' -> use_dep<NBD<int>>@126:5 found=use_dep@126:5 in=run@173:5 how=both adl-ns=:: adl-cls=NBD@87:8,NB@77:8
 179:18-179:21  expr  'nbd' -> nbd@175:12 in=run@173:5
 179:24-179:27  expr  'nbd' -> nbd@175:12 in=run@173:5
-179:23-179:24  operator  '&' -> (builtin) in=run@173:5 how=builtin adl-ns=:: adl-cls=NBD@87:8,NB@77:8
+179:23-179:24  operator  '&' -> (builtin) in=run@173:5 how=builtin adl-ns=:: adl-cls=NBD@87:8,NB@77:8 search=operator&:member+unqualified+adl()
 180:10-180:20  expr  'use_direct' -> use_direct<Direct>@151:5 found=use_direct@151:5 in=run@173:5 how=both adl-ns=:: adl-cls=Direct@121:8,NB@77:8
 180:21-180:24  expr  'dir' -> dir@176:10 in=run@173:5
 180:27-180:30  expr  'dir' -> dir@176:10 in=run@173:5
-180:26-180:27  operator  '&' -> (builtin) in=run@173:5 how=builtin adl-ns=:: adl-cls=Direct@121:8,NB@77:8
+180:26-180:27  operator  '&' -> (builtin) in=run@173:5 how=builtin adl-ns=:: adl-cls=Direct@121:8,NB@77:8 search=operator&:member+unqualified+adl()
 keys  key=partial:HasField@165:27<DT<int>, void> rows=2
 keys  key=partial:HasField@165:27<DT<int>, void> root[0]=DT<int>
 keys  key=partial:HasField@165:27<DT<int>, void> root[1]=decltype(void(make<DT<int>>().m))

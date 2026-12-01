@@ -759,6 +759,26 @@ translation unit that fails costs about what it costs clang:
     to instantiation. Member lookup's subobject merge (`class_hit`)
     keys declarations the same way, and its candidate note names a
     record by its canonical type.
+  - **Ambiguity through inline namespace sets** ([namespace.def.general]/7,
+    [basic.lookup.general]/1, [basic.lookup.qual]/1; WP-3856). A name
+    declared in a namespace and in an element of its inline namespace set
+    (or in two sibling inline namespaces) names two entities, and every
+    lookup that finds both is `reference to 'x' is ambiguous` with a
+    `candidate found by name lookup` note each, not only an
+    id-expression's: a nested-name-specifier (`acme::g()` with `acme` both
+    a namespace and a namespace of an inline namespace;
+    `nested_name_from_found_written`), the namespace-name of a namespace
+    alias or using-directive (`diagnose_ambiguous_namespace_name`) and a
+    class template name in a qualified template-id (`N::C<int>`). For
+    these, `is_ambiguous_namespace_scope_lookup` keys each found
+    namespace member by its first namespace (an alias resolved), its
+    designated type or its first declaration; one key is one entity.
+    The same keys decide a nested-name-specifier that finds a namespace
+    and a class of another namespace through a using-directive, the class
+    first declared by an elaborated-type-specifier in a parameter
+    (`void f(struct acme *);`).
+    Tests: `namespace.def/inline-namespace-ambiguous-lookup.cpp`,
+    `namespace.udir/elaborated-class-vs-namespace-ambiguous.cpp`.
   - **Invalid declarations** (clang `resolveKind`, WP-371): an
     id-expression whose lookup finds several declarations, at most one
     of them valid, names the valid one, else the last one found, with
@@ -5071,6 +5091,55 @@ instantiation unless stated.
     that namespace. The reopening `NamespaceDecl` has semantic ctx `A::I`
     and lexical ctx `A`. Test:
     tests/conformance/namespace.def/reopen-through-inline.cpp.
+  - **Nested namespace definitions** ([namespace.def.general]/1; WP-3856,
+    `kiln_parse` `parse_namespace`): `namespace A::B {` takes no
+    attribute-specifier-seq, so any specifier, an empty `[[]]` or one whose
+    attributes are all dropped included, is `attributes cannot be specified
+    on a nested namespace definition` at the first specifier (annotations
+    alone are kept, as before), and a leading `inline` is `nested namespace
+    definition cannot be 'inline'` at `inline` (only `A::inline B` is the
+    form); both are reported in that order before the namespaces are
+    opened, and the outermost one is still opened inline, as in clang.
+    Test: `namespace.def/nested-namespace-attributes-inline.cpp`.
+  - **Name-kind conflicts in one namespace scope** ([basic.scope.scope]/4
+    and /6, [dcl.meaning.general]/3, [basic.def.odr]/1, [enum.udecl]/2;
+    WP-3856; `kind_conflict.rs` `form_kind_conflict`).
+    A declaration whose form has no ordinary redeclaration check of its own
+    (a namespace or namespace alias, a typedef-name, a class, function or
+    variable template, a concept, an unscoped enumerator, a block-scope
+    `extern` variable or function declaration) is checked against what the
+    target scope already holds, in either order:
+    - Block-scope `extern int x;` and `void x();` target the innermost
+      enclosing namespace, so they are remembered there
+      (`Sema::local_externs`), and a later namespace, namespace alias,
+      enumerator, typedef-name, class, variable or alias template or
+      concept of that name in the namespace is `redefinition of 'x' as
+      different kind of symbol` (an enumerator: `redefinition of 'x'`),
+      noted at the block declaration; the block declaration after such a
+      member conflicts too (a function template too, for a variable).
+      A redeclaration in the namespace scope itself first takes the
+      remembered declaration as its previous one, as before.
+    - A primary function template conflicts with a namespace, alias,
+      variable, enumerator, typedef-name or concept; a primary variable
+      template with a function or with anything but a variable template;
+      a concept with anything but a concept. A template and a non-template
+      of the same name that are not both functions are different kinds.
+    - A concept redeclared at namespace scope is `redefinition of 'C'`
+      when its template head and constraint are equivalent, else
+      `redefinition of concept 'C' with different template parameters or
+      requirements` (clang `CheckConceptRedefinition`), noted at the
+      first; the new concept is not entered in lookup.
+    - Against a using-shadow (§4.8): a namespace or concept conflicts with
+      any shadow (`redefinition ... as different kind of symbol`, noted at
+      the using-declarator), a class template with a function, variable or
+      enumerator target and a variable template with a class target
+      (`declaration conflicts with target of using declaration already in
+      scope`, reported at the class-key or name).
+    Tests: `basic.scope.scope/block-extern-kind-conflict.cpp`,
+    `basic.scope.scope/template-concept-kind-conflict.cpp`,
+    `basic.scope.scope/using-shadow-kind-conflict.cpp`,
+    `basic.scope.scope/kind-conflict-valid.cpp`,
+    `enum.udecl/namespace-kind-conflict.cpp`.
   - **Mangling and printing an entity of such a reopening** (clang, our
     ABI target; GCC mangles through the semantic path, and GCC
     compatibility is not a goal here). A reopening namespace mangles and
@@ -6070,6 +6139,22 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
   - A class or enumeration and a typedef-name of another type in one
     block scope conflict in either order (GCC 16.1 and the text; clang 22
     accepts the class first; namespace.udecl/p11-block-tag-beside-using-typedef.cpp).
+  - A typedef-name or alias declaration after a shadow whose target is
+    not a type is `redefinition of 'x' as different kind of symbol`,
+    noted at the using-declarator (clang `MergeTypedefNameDecl`); an
+    alias template is reported at its `using`, a class template after a
+    function, variable or enumerator target at its class-key, and a
+    variable template after a class target at its name; a namespace,
+    namespace alias or concept after any shadow is a different kind
+    (§4.6, WP-3856). A using-declarator whose target conflicts with a
+    namespace, namespace alias or another shadow of another kind
+    (`namespace v {} using o::v;`, `using o::v; using p::v;` with `p::v`
+    a function), and a block-scope function or `extern` declaration after
+    a namespace-scope shadow of another kind, are ill-formed
+    ([namespace.udecl]/11, [basic.scope.scope]/6); GCC 14 and 16 reject
+    them, clang 19 and 22 accept, kiln rejects
+    (`basic.scope.scope/using-conflict-clang-accepts.cpp`,
+    `basic.scope.scope/using-shadow-kind-conflict.cpp`).
   - **Member hiding** ([namespace.udecl]/14, WP-612). In a class, a
     member function or member function template and a base member
     function (template) a using-declarator introduces never conflict:

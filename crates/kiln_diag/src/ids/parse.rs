@@ -179,6 +179,8 @@ parse_missing_typename = Error (1) "missing 'typename' prior to dependent type n
 parse_ms_attributes_not_enabled = Error (0) "'__declspec' attributes are not enabled; use '-fdeclspec' or '-fms-extensions' to enable support for __declspec attributes";
 parse_multiple_template_declarators = Error (1) "{0:a template declaration|an explicit template specialization|an explicit template instantiation} can only {0:declare|declare|instantiate} a single entity";
 parse_namespace_nonnamespace_scope = Error (0) "namespaces can only be defined in global or namespace scope";
+// WP-3856: clang err_inline_nested_namespace_definition ([namespace.def.general]/1).
+parse_nested_namespace_inline = Error (0) "nested namespace definition cannot be 'inline'";
 parse_nested_namespaces_with_attributes = Error (0) "attributes cannot be specified on a nested namespace definition";
 parse_only_constructors_take_base_inits = Error (0) "only constructors take base initializers";
 parse_paren_sizeof_parameter_pack = Error (1) "missing parentheses around the size of parameter pack '{0}'";
