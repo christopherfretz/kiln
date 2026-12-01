@@ -234,10 +234,17 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Whether pointer value (`pty`, `base`, `offset`) designates a proper
-    /// subobject of a declared object rather than the object itself (or
-    /// its first array element, which an array argument decays to).
-    pub(crate) fn is_subobject_ptr(&self, pty: QualType, base: PtrBase, offset: u64) -> bool {
+    /// Whether pointer/reference value of parameter type `ty` (`pty`, `base`,
+    /// `offset`) designates a proper subobject of a declared object rather than
+    /// the object itself (or, for a pointer, its first array element, which an
+    /// array argument decays to).
+    pub(crate) fn is_subobject_ptr(
+        &self,
+        ty: QualType,
+        pty: QualType,
+        base: PtrBase,
+        offset: u64,
+    ) -> bool {
         let d = match base {
             PtrBase::Decl(d) => d,
             PtrBase::Temporary(t) if self.ast.holding_object(t).is_some() => t,
@@ -254,7 +261,8 @@ impl Sema<'_, '_> {
         if t.is_void(target) || t.same_unqualified(dt, target) {
             return false;
         }
-        !t.element(dt).is_some_and(|e| t.is_array(dt) && t.same_unqualified(e, target))
+        t.is_reference(ty)
+            || !t.element(dt).is_some_and(|e| t.is_array(dt) && t.same_unqualified(e, target))
     }
 
     /// A reference to the object `d` declares: a variable (as an

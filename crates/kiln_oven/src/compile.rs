@@ -7402,12 +7402,13 @@ impl Compiler<'_> {
                 let init = self.ast().exprs.compound_literal_init(e);
                 return self.init_inner(init, p, ty);
             }
-            // A class-type constant template argument named in a
+            // A class-type or vector-type constant template argument named in a
             // substituted declaration (`A<T, []{}>` through an alias
-            // template's deduction guide, WP-1519): its replacement. A
-            // scalar one (a `_Complex` value) is evaluated as an rvalue.
+            // template's deduction guide, WP-1519; vector NTTPs, WP-3896): its
+            // replacement. A scalar one (a `_Complex` value) is evaluated as an
+            // rvalue.
             ExprKind::SubstNonTypeTemplateParmExpr
-                if self.ast().types.as_record(n.ty()).is_some() =>
+                if self.ast().types.as_record(n.ty()).is_some() || self.lanes(ty).is_some() =>
             {
                 let op = self.ast().exprs.subst_replacement(e);
                 return self.init_inner(op, p, ty);
@@ -9131,7 +9132,7 @@ impl Compiler<'_> {
         }
         let info = self.o.types.info(ty);
         (ast.consts.aggregate(cv).is_some()
-            && matches!(info.kind, TyKind::Record { .. })
+            && (matches!(info.kind, TyKind::Record { .. }) || self.lanes(ty).is_some())
             && !info.has_mutable
             && !info.has_vptr)
             .then_some((cv, true))

@@ -684,11 +684,14 @@ impl Sema<'_, '_> {
                 ExprFlags::NONE,
             ));
         }
-        if self.ast.types.as_complex(ty).is_some() {
-            // A `_Complex` argument (a structural type, [temp.param]/7;
-            // clang `BuildExpressionFromNonTypeTemplateArgument`'s
-            // `StructuralValue`): the constant itself, as no literal of
-            // the language spells a complex value (WP-810).
+        if self.ast.types.as_complex(ty).is_some()
+            || matches!(self.ast.types.canonical_view(ty), TypeView::Vector { .. })
+        {
+            // A `_Complex` or GNU/clang vector argument (scalar extensions
+            // clang admits as structural types from C++20; clang
+            // `BuildExpressionFromNonTypeTemplateArgument`'s
+            // `StructuralValue`): the constant itself, as no literal of the
+            // language spells it (WP-810, WP-3896).
             let o = self.builder().opaque_value_of(ty, ValueCategory::PRValue, loc);
             return Some(self.builder().constant_expr(o, Some(v)));
         }
@@ -728,7 +731,7 @@ impl Sema<'_, '_> {
                 Some(self.builder().constant_expr(o, Some(v)))
             }
             Scalar::Pointer { ty: pty, base, offset, unions, .. }
-                if self.is_subobject_ptr(pty, base, offset) =>
+                if self.is_subobject_ptr(ty, pty, base, offset) =>
             {
                 self.subobject_arg_expr(ty, pty, base, (offset, unions), loc).or_else(|| {
                     // A pointer past the end of an object or array (`arr
