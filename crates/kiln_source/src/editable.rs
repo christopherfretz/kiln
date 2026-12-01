@@ -55,22 +55,6 @@ fn skip_blank(mut text: &str) -> &str {
     }
 }
 
-/// Whether the last character of `text` that is not whitespace or a line
-/// splice is the `(` or `,` that begins a macro argument. Comments are
-/// not skipped: read backwards a `*/` cannot be matched to its `/*`
-/// reliably (callers try [`first_arg_blank`] too).
-fn follows_arg_delimiter(text: &str) -> bool {
-    let mut t = text;
-    loop {
-        let trimmed = t.trim_end_matches(char::is_whitespace);
-        let newline = t[trimmed.len()..].contains(['\n', '\r']);
-        match trimmed.strip_suffix('\\') {
-            Some(r) if newline => t = r,
-            _ => return trimmed.ends_with(['(', ',']),
-        }
-    }
-}
-
 /// Whether `text`, from a function-like macro invocation's name, is the
 /// name and `(` followed by blanks only: the argument after it is the
 /// first.
@@ -78,6 +62,18 @@ fn first_arg_blank(text: &str) -> bool {
     let after_name =
         text.trim_start_matches(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '\\'));
     skip_blank(after_name).strip_prefix('(').is_some_and(|r| skip_blank(r).is_empty())
+}
+
+/// A macro argument a step left for its parameter: the base of the
+/// expansion entry the parameter use is in (one per invocation) and the
+/// parameter use's location there.
+type ArgLeft = (Loc, Loc);
+
+/// Whether two sides left different parameter uses of one invocation:
+/// their tokens come from two arguments (or two uses of one), and the
+/// invocation spells the text between them.
+fn two_args(a: &[ArgLeft], b: &[ArgLeft]) -> bool {
+    a.iter().any(|&(inv, p)| b.iter().any(|&(inv_b, q)| inv == inv_b && p != q))
 }
 
 impl SourceManager {
@@ -244,36 +240,51 @@ impl SourceManager {
     /// (the begin steps out of an expansion only from its first location,
     /// the end only from its last, so the result never takes in a token
     /// the range does not: such a name inside a macro body stays in the
-    /// body). `None` when no level does (ends in different files, a begin
-    /// inside a macro argument whose invocation holds other tokens before
-    /// it, unknown locations). Spec: spec/source.md "Ranges in one
-    /// location space".
+    /// body). A step that leaves a macro argument checks the argument's
+    /// edge ([`Self::step_out`]). `None` when no level does (ends in
+    /// different files, a begin inside a macro argument whose invocation
+    /// holds other tokens before it, unknown locations); when the two ends
+    /// left different parameter uses of one invocation (`PK(operator,
+    /// int)` with `#define PK(a, b) a const b`: the invocation spells the
+    /// comma between the arguments); and when the level is a macro body
+    /// that one end reached by leaving an argument, so that the range
+    /// covers a parameter (`o.operator x` for `M2(R{}, ==)` with
+    /// `#define M2(o, x) o.operator x`: the body's text is shared by every
+    /// use of the macro, and `x` is not `==`). Spec: spec/source.md
+    /// "Ranges in one location space".
     pub fn one_space_range(&self, range: Span) -> Option<Span> {
         if self.same_entry_distance(range.lo, range.hi).is_some() {
             return Some(range);
         }
         if let Some(r) = self.file_char_range(range.lo, range.hi)
             && self.same_entry_distance(r.lo, r.hi).is_some()
-            && self.walks_out_to(range.lo, r.lo, false)
-            && self.walks_out_to(range.hi, r.hi, true)
+            && let Some(lo_args) = self.walk_out_to(range.lo, r.lo, false)
+            && let Some(hi_args) = self.walk_out_to(range.hi, r.hi, true)
         {
-            return Some(r);
+            // Every level holds the two arguments' invocation too.
+            return (!two_args(&lo_args, &hi_args)).then_some(r);
         }
         let mut budget = WALK_BUDGET;
-        let mut his = vec![range.hi];
+        // The end's chain: each location, how many arguments the end left
+        // to get there, and whether the step there left one.
+        let mut hi_args = Vec::new();
+        let mut his = vec![(range.hi, 0, false)];
         let mut hi = range.hi;
         while his.len() < MAX_DEPTH as usize
-            && let Some((h, _)) = self.step_out(hi, true, false, &mut budget)
+            && let Some((h, arg)) = self.step_out(hi, true, false, &mut budget, &mut hi_args)
         {
-            his.push(h);
+            his.push((h, hi_args.len(), arg));
             hi = h;
         }
-        let mut lo = range.lo;
+        let (mut lo, mut lo_args, mut lo_param) = (range.lo, Vec::new(), false);
         for _ in 0..MAX_DEPTH {
-            if let Some(&h) = his.iter().find(|&&h| self.same_entry_distance(lo, h).is_some()) {
-                return Some(Span::new(lo, h));
+            if let Some(&(h, n, hi_param)) =
+                his.iter().find(|&&(h, _, _)| self.same_entry_distance(lo, h).is_some())
+            {
+                let exact = !two_args(&lo_args, &hi_args[..n]) && !lo_param && !hi_param;
+                return exact.then_some(Span::new(lo, h));
             }
-            (lo, _) = self.step_out(lo, false, false, &mut budget)?;
+            (lo, lo_param) = self.step_out(lo, false, false, &mut budget, &mut lo_args)?;
         }
         None
     }
@@ -289,35 +300,34 @@ impl SourceManager {
     /// argument's tokens were written, as clang's `getFileLoc` does.
     /// Itself when the two are ordered in one space. `None` when no level
     /// does (the tokens are in different files, an `#include` between
-    /// them, or out of order), and when both sides left a macro argument
-    /// for its parameter at any step on their way to that space: the
-    /// tokens come from two arguments (`P(operator, ==)` with
-    /// `#define P(a, b) a b`, or `#define P(a, b) I(a) b`), whose
-    /// invocations also spell the text between them. Spec: spec/source.md
-    /// "Ranges in one location space".
+    /// them, or out of order), and when the two sides left different
+    /// parameter uses of one invocation on their way to that space,
+    /// directly or through a nested macro: the tokens come from two
+    /// arguments (`P(operator, ==)` with `#define P(a, b) a b`, or
+    /// `#define P(a, b) I(a) b`), whose invocation also spells the text
+    /// between them. Arguments of different invocations are fine
+    /// (`I(operator) I(==)`), as is one parameter use (`I(I(operator)
+    /// ==)`). Spec: spec/source.md "Ranges in one location space".
     pub fn gap_range(&self, end: Loc, start: Loc) -> Option<Span> {
         let mut budget = WALK_BUDGET;
-        // Each side records whether any step on its way left an argument.
-        let mut ends = vec![(end, false)];
+        // The end's chain, with how many arguments it left to get there.
+        let mut e_args = Vec::new();
+        let mut ends = vec![(end, 0)];
         let mut e = end;
-        let mut e_arg = false;
         while ends.len() < MAX_DEPTH as usize
-            && let Some((h, arg)) = self.step_out(e, true, true, &mut budget)
+            && let Some((h, _)) = self.step_out(e, true, true, &mut budget, &mut e_args)
         {
-            e_arg |= arg;
-            ends.push((h, e_arg));
+            ends.push((h, e_args.len()));
             e = h;
         }
-        let (mut s, mut s_arg) = (start, false);
+        let (mut s, mut s_args) = (start, Vec::new());
         for _ in 0..MAX_DEPTH {
-            if let Some(&(e, e_arg)) =
+            if let Some(&(e, n)) =
                 ends.iter().find(|&&(e, _)| self.same_entry_distance(e, s).is_some())
             {
-                return (!(e_arg && s_arg)).then_some(Span::new(e, s));
+                return (!two_args(&e_args[..n], &s_args)).then_some(Span::new(e, s));
             }
-            let (next, arg) = self.step_out(s, false, true, &mut budget)?;
-            s = next;
-            s_arg |= arg;
+            (s, _) = self.step_out(s, false, true, &mut budget, &mut s_args)?;
         }
         None
     }
@@ -328,21 +338,33 @@ impl SourceManager {
     /// left a macro argument for its parameter. Such a step also needs
     /// the argument's written text to hold nothing but blanks between the
     /// token and the argument's edge ([`Self::arg_edge_blank`]); `None`
-    /// when it does not. With `to_spelling`, an argument location that
-    /// cannot step out (the argument continues in the neighbouring entry)
-    /// steps to its immediate spelling instead, which leaves no argument.
+    /// when it does not. Every argument left, by the step or by the walk
+    /// that checks its edge (the token's spelling may itself be an
+    /// argument of an enclosing invocation), is pushed onto `args`. With
+    /// `to_spelling`, an argument location that cannot step out (the
+    /// argument continues in the neighbouring entry) steps to its
+    /// immediate spelling instead, which leaves no argument.
     fn step_out(
         &self,
         loc: Loc,
         at_end: bool,
         to_spelling: bool,
         budget: &mut u32,
+        args: &mut Vec<ArgLeft>,
     ) -> Option<(Loc, bool)> {
         let e = self.expansion_info(loc)?;
         let arg = e.kind == ExpansionKind::MacroArg;
         let out = if at_end { self.at_immediate_end(loc) } else { self.at_immediate_start(loc) };
         match out {
-            Some(o) => (!arg || self.arg_edge_blank(loc, &e, at_end, budget)).then_some((o, arg)),
+            Some(o) if arg => {
+                let param = self.expansion_info(e.expansion.lo)?;
+                if !self.arg_edge_blank(loc, param, at_end, budget, args) {
+                    return None;
+                }
+                args.push((param.base, e.expansion.lo));
+                Some((o, true))
+            }
+            Some(o) => Some((o, false)),
             None if arg && to_spelling => {
                 let s = self.immediate_spelling_loc(loc);
                 s.is_valid().then_some((s, false))
@@ -354,38 +376,45 @@ impl SourceManager {
     /// Whether `from` reaches `to` by [`Self::step_out`] steps on one
     /// side (stepping to the spelling inside a continued argument): the
     /// walk [`Self::file_char_range`] took, with its argument edges
-    /// checked.
-    fn walks_out_to(&self, mut from: Loc, to: Loc, at_end: bool) -> bool {
+    /// checked. The arguments it left, or `None`.
+    fn walk_out_to(&self, mut from: Loc, to: Loc, at_end: bool) -> Option<Vec<ArgLeft>> {
         let mut budget = WALK_BUDGET;
+        let mut args = Vec::new();
         for _ in 0..MAX_DEPTH {
             if from == to {
-                return true;
+                return Some(args);
             }
-            match self.step_out(from, at_end, true, &mut budget) {
-                Some((next, _)) => from = next,
-                None => return false,
-            }
+            (from, _) = self.step_out(from, at_end, true, &mut budget, &mut args)?;
         }
-        false
+        None
     }
 
-    /// Whether the argument entry `e` holding `loc`, the end of its last
-    /// token (`at_end`) or the start of its first, is written with only
-    /// blanks (whitespace, line splices, comments) between that token and
-    /// the argument's edge in its invocation: on the end side the next
-    /// non-blank character is the `)` or `,` that ends the argument; on
-    /// the start side the character before is the `(` or `,` that begins
-    /// it, or the argument is the first and only blanks follow `NAME(`.
-    /// Anything else there is a macro invocation that expanded to nothing
-    /// (`W(operator EF(junk))`), text the token does not stand for. The
-    /// token's spelling is walked out to the invocation's location space
-    /// first (a pre-expanded `W(OP)`), each step checked the same way;
-    /// false when it does not get there, and when the budget of steps
-    /// runs out.
-    fn arg_edge_blank(&self, loc: Loc, e: &ExpansionInfo, at_end: bool, budget: &mut u32) -> bool {
-        let Some(ExpansionInfo { kind: ExpansionKind::Macro { .. }, expansion: inv, .. }) =
-            self.expansion_info(e.expansion.lo)
-        else {
+    /// Whether the argument holding `loc`, the end of its last token
+    /// (`at_end`) or the start of its first, whose parameter use is in the
+    /// expansion entry `param`, is written with only blanks (whitespace,
+    /// line splices, comments) between that token and the invocation's
+    /// edge: on the end side only blanks and the closing `)` follow the
+    /// token, so the argument is the last; on the start side only `NAME`,
+    /// blanks and `(` come before it, so the argument is the first. The
+    /// invocation's text is what a step out of the macro body takes in, so
+    /// anything else there is text the token does not stand for: an empty
+    /// expansion (`W(operator EF(junk))`) or another argument
+    /// (`W(SEL(junk, operator))` with `#define SEL(a, b) b`). (A step whose
+    /// range stays in the body instead covers a parameter, which
+    /// [`Self::one_space_range`] refuses too.) The token's spelling is
+    /// walked out to the invocation's location space first (a pre-expanded
+    /// `W(OP)`), each step checked the same way and its arguments pushed
+    /// onto `args`; false when it does not get there, and when the budget
+    /// of steps runs out.
+    fn arg_edge_blank(
+        &self,
+        loc: Loc,
+        param: ExpansionInfo,
+        at_end: bool,
+        budget: &mut u32,
+        args: &mut Vec<ArgLeft>,
+    ) -> bool {
+        let ExpansionInfo { kind: ExpansionKind::Macro { .. }, expansion: inv, .. } = param else {
             return false;
         };
         let mut s = self.immediate_spelling_loc(loc);
@@ -399,13 +428,9 @@ impl SourceManager {
             {
                 let span = if at_end { Span::new(s, inv.hi) } else { Span::new(inv.lo, s) };
                 let Some(text) = self.span_text(span) else { return false };
-                return if at_end {
-                    skip_blank(text).starts_with([')', ','])
-                } else {
-                    follows_arg_delimiter(text) || first_arg_blank(text)
-                };
+                return if at_end { skip_blank(text) == ")" } else { first_arg_blank(text) };
             }
-            match self.step_out(s, at_end, false, budget) {
+            match self.step_out(s, at_end, false, budget, args) {
                 Some((next, _)) => s = next,
                 None => return false,
             }
@@ -419,5 +444,24 @@ impl SourceManager {
         let (file, lo) = self.offset_of(span.lo)?;
         let (_, hi) = self.offset_of(span.hi)?;
         Some((file, lo, hi))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{first_arg_blank, skip_blank};
+
+    #[test]
+    fn blanks_and_the_first_argument() {
+        assert_eq!(skip_blank(" /* ) */ // ,\n)"), ")");
+        assert_eq!(skip_blank(" // a \\\n b\n,"), ",");
+        assert_eq!(skip_blank(" \\\n )"), ")");
+        assert_eq!(skip_blank(" EF(j))"), "EF(j))");
+        assert!(first_arg_blank("W( /* c */ "));
+        assert!(first_arg_blank("W /**/ (\n"));
+        assert!(!first_arg_blank("W(EF(j) "));
+        assert!(!first_arg_blank("M2(R{}, "));
+        assert!(!first_arg_blank("W(EF(junk) // (\n"));
+        assert!(!first_arg_blank("W(\n#define Z (\n"));
     }
 }

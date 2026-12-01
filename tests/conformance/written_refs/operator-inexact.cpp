@@ -65,8 +65,30 @@ bool o5 = R{}.W(OP EF(junk)) ==(R{});
 // Still exact: only blanks between the tokens and their argument's edges.
 bool o6 = R{}.W( operator /**/) ==(R{});
 bool o7 = R{}.W(OP) ==(R{});
-// A later argument: the comma before it is its edge. A comment there is
-// not read backwards, so the name fails closed.
+// A body range that covers a parameter is the definition's text, not
+// the name's.
 #define M2(o, x) o.operator x
 bool o8 = M2(R{}, ==)(R{});
 bool o9 = M2(R{}, /**/ ==)(R{});
+// A later argument: stepping out of the macro takes in the arguments
+// before it, which the body drops.
+#define SEL(a, b) b
+bool o10 = R{}.operator SEL(junk, ==)(R{});
+bool o11 = R{}.operator SEL(junk, /**/ ==)(R{});
+bool t8 = R{}.W(SEL(junk, operator)) ==(R{});
+// A `//` comment can hold what looks like the invocation's `(`.
+bool t1 = R{}.W(EF(junk) // (
+operator) ==(R{});
+bool t3 = R{}.W(EF(junk) // \
+  (
+operator) ==(R{});
+// Two arguments of one invocation with a body token between them.
+struct CC { operator const int() const { return 0; } };
+struct S { bool operator[](int) const { return false; } };
+#define PK(a, b) a const b
+#define PB(a, b) a [ b
+int v1 = CC{}.PK(operator, int)();
+bool t4 = S{}.PB(operator, ])(0);
+// Arguments of two invocations, and one parameter use: exact.
+bool v3 = R{}.W(operator) W(==)(R{});
+bool c10 = R{}.W(W(operator) ==)(R{});

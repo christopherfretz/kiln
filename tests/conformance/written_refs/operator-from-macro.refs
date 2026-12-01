@@ -24,7 +24,7 @@
 27:14-27:23  member  'ARG(OP)==' -> R::operator==@17:17 expr=10:12 in=j@27:6
 27:24-27:25  type  'R' -> R@17:8 in=j@27:6
 28:10-28:11  type  'R' -> R@17:8 in=k@28:6
-28:18-28:26  member  'operator' -> R::operator==@17:17 in=k@28:6 inexact exp=28:14
+28:14-28:34  member  'ARG(operator)ARG(==)' -> R::operator==@17:17 expr=28:18 in=k@28:6
 28:35-28:36  type  'R' -> R@17:8 in=k@28:6
 29:10-29:11  type  'R' -> R@17:8 in=l@29:6
 29:14-29:24  member  'OP ARG(==)' -> R::operator==@17:17 expr=10:12 in=l@29:6

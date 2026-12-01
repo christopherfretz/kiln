@@ -63,8 +63,33 @@
 67:15-67:23  member  'W(OP) ==' -> R::operator==@13:17 expr=11:12 in=o7@67:6
 67:24-67:25  type  'R' -> R@13:8 in=o7@67:6
 71:14-71:15  type  'R' -> R@13:8 in=o8@71:6 exp=71:11
-70:20-70:30  member  'operator x' -> R::operator==@13:17 in=o8@71:6 exp=71:11
+70:20-70:28  member  'operator' -> R::operator==@13:17 in=o8@71:6 inexact exp=71:11
 71:23-71:24  type  'R' -> R@13:8 in=o8@71:6
 72:14-72:15  type  'R' -> R@13:8 in=o9@72:6 exp=72:11
 70:20-70:28  member  'operator' -> R::operator==@13:17 in=o9@72:6 inexact exp=72:11
 72:28-72:29  type  'R' -> R@13:8 in=o9@72:6
+76:12-76:13  type  'R' -> R@13:8 in=o10@76:6
+76:16-76:24  member  'operator' -> R::operator==@13:17 in=o10@76:6 inexact
+76:39-76:40  type  'R' -> R@13:8 in=o10@76:6
+77:12-77:13  type  'R' -> R@13:8 in=o11@77:6
+77:16-77:24  member  'operator' -> R::operator==@13:17 in=o11@77:6 inexact
+77:44-77:45  type  'R' -> R@13:8 in=o11@77:6
+78:11-78:12  type  'R' -> R@13:8 in=t8@78:6
+78:27-78:35  member  'operator' -> R::operator==@13:17 in=t8@78:6 inexact exp=78:15
+78:41-78:42  type  'R' -> R@13:8 in=t8@78:6
+80:11-80:12  type  'R' -> R@13:8 in=t1@80:6
+81:1-81:9  member  'operator' -> R::operator==@13:17 in=t1@80:6 inexact exp=80:15
+81:14-81:15  type  'R' -> R@13:8 in=t1@80:6
+82:11-82:12  type  'R' -> R@13:8 in=t3@82:6
+84:1-84:9  member  'operator' -> R::operator==@13:17 in=t3@82:6 inexact exp=82:15
+84:14-84:15  type  'R' -> R@13:8 in=t3@82:6
+90:10-90:12  type  'CC' -> CC@86:8 in=v1@90:5
+90:18-90:26  member  'operator' -> CC::operator const int@86:13 in=v1@90:5 inexact exp=90:15
+91:11-91:12  type  'S' -> S@87:8 in=t4@91:6
+91:18-91:26  member  'operator' -> S::operator[]@87:17 in=t4@91:6 inexact exp=91:15
+93:11-93:12  type  'R' -> R@13:8 in=v3@93:6
+93:15-93:32  member  'W(operator) W(==)' -> R::operator==@13:17 expr=93:17 in=v3@93:6
+93:33-93:34  type  'R' -> R@13:8 in=v3@93:6
+94:12-94:13  type  'R' -> R@13:8 in=c10@94:6
+94:16-94:33  member  'W(W(operator) ==)' -> R::operator==@13:17 expr=94:20 in=c10@94:6
+94:34-94:35  type  'R' -> R@13:8 in=c10@94:6

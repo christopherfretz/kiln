@@ -33,9 +33,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   one token that is longer than the parser's 32-token window, an
   `#include` or directive between two of its tokens, tokens from two
   arguments of one macro invocation (`P(operator, ==)`, also through a
-  nested macro, `#define P(a, b) I(a) b`), and an empty macro expansion
-  between a token and the edge of its argument (`W(operator EF(junk))
-  ==`, `W(EF(junk) operator) ==`) also make it inexact.
+  nested macro, `#define P(a, b) I(a) b`, or with a body token between
+  them, `PK(operator, int)` with `#define PK(a, b) a const b`), an empty
+  macro expansion between a token and the edge of its argument
+  (`W(operator EF(junk)) ==`, `W(EF(junk) operator) ==`, also behind a
+  `//` comment), an argument whose invocation spells other arguments
+  that the body drops (`W(SEL(junk, operator)) ==` with
+  `#define SEL(a, b) b`), and a range of a macro body that would cover a
+  parameter (`M2(R{}, ==)` with `#define M2(o, x) o.operator x`) also
+  make it inexact.
 - A constructor's or destructor's ref-qualifier error in a header
   entered twice is reported once per entry, as clang 19 does; it was
   reported once.

@@ -3394,8 +3394,9 @@ all of these hold, and inexact otherwise (it fails closed):
   from two arguments of one invocation (`R{}.P(operator, ==)(r)` with
   `#define P(a, b) a b`, whose invocation spells the comma, or
   `Q(==, operator)` with the arguments in the other order, at any
-  level of nesting: `#define P(a, b) I(a) b`; `I(operator) I(==)` too,
-  conservatively), text an empty macro expansion leaves between a token
+  level of nesting: `#define P(a, b) I(a) b`; two invocations,
+  `I(operator) I(==)`, are fine), text an empty macro expansion leaves
+  between a token
   and the edge of its argument (`R{}.W(operator EF(junk)) ==(r)` with
   `#define EF(x)`, or an empty object-like macro there) and a token
   pasted from two arguments (`CAT(oper, ator)==`) each make the name
@@ -3407,7 +3408,21 @@ all of these hold, and inexact otherwise (it fails closed):
   begins a macro argument after an empty expansion
   (`R{}.W(EF(junk) operator) ==(r)`), or whose last token ends one
   before such an expansion: the mapping checks both edges the same
-  way.
+  way, and an argument other than the first (start) or last (end) of
+  its invocation fails it too: stepping out of the macro takes in the
+  other arguments' text (`R{}.W(SEL(junk, operator)) ==(r)` with
+  `#define SEL(a, b) b`). The check reads forwards, so a `(` in a
+  comment (`W(EF(junk) // (` with `operator) ==` on the next line) is
+  not taken for the invocation's.
+  The mapping also fails, and the name is inexact, when its first and
+  last tokens come from two arguments of one invocation with a token of
+  the macro body between them (`C{}.PK(operator, int)()` with
+  `#define PK(a, b) a const b`), and when it would be a range of a macro
+  body that covers a parameter (`M2(R{}, ==)(r)` with
+  `#define M2(o, x) o.operator x`: the body spells `o.operator x`,
+  which every use of `M2` shares, and editing it would edit the
+  definition, not this name). A name whose tokens a macro body spells
+  entirely keeps its body range: there the body's text is the name.
 
 A tooling client that rewrites names skips an inexact entry
 or handles it by hand; it never edits text that is not the name. The

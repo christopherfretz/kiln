@@ -317,22 +317,43 @@ Macro expansions (modeled on clang's expansion `SLocEntry`s, index-based):
   A step that leaves a macro argument for its parameter is taken only
   when the argument's own written text holds nothing but blanks
   (whitespace, line splices, comments) between the token and the
-  argument's edge: on the end side the next non-blank character after
-  the token's immediate spelling is the `)` or `,` that ends the
-  argument; on the start side the character before the token, past
-  whitespace and splices, is the `(` or `,` that begins it, or the
-  argument is the invocation's first and only blanks follow `NAME(`
-  (a comment before a later argument fails closed: read backwards a
-  `*/` cannot be matched to its `/*`). Anything else there is a macro
-  invocation that expanded to nothing (`W(EF(junk) operator) ==` with
-  `#define EF(x)`), text the range would take in without standing for
-  it; without the step, `None` (or an inner level). When the token's
+  invocation's edge: on the end side only blanks and the closing `)`
+  follow the token's immediate spelling (the argument is the last); on
+  the start side only the macro name, blanks and `(` come before it
+  (the argument is the first). Both are read forwards, from the token
+  or from the name, so a comment is skipped whole and a `(` inside one
+  (`W(EF(junk) // (` before `operator) ==` on the next line) is not
+  taken for the invocation's. Anything else there is text the range
+  would take in without standing for it: a macro invocation that
+  expanded to nothing (`W(EF(junk) operator) ==` with `#define EF(x)`)
+  or another argument (`W(SEL(junk, operator)) ==` and
+  `operator SEL(junk, ==)` with `#define SEL(a, b) b`: a step out of
+  the body takes in the whole invocation); without the step, `None`
+  (or an inner level). When the token's
   spelling is not in the invocation's own space (a pre-expanded
   argument, `W(OP) ==`), it is first walked out to that space with the
-  same checked steps; failing that, and when a bound of 256 steps on
-  the whole walk runs out, the step is not taken. The rule applies to
-  the begin and the end of the mapped range, whichever way it is
-  found.
+  same checked steps; failing that, the step is not taken. A walk is
+  bounded by 256 steps, counting the steps of the edge checks it makes;
+  `gap_range`, each of the two walks that check a `makeFileCharRange`
+  result, and the stepwise search each have their own bound, and
+  running out fails closed. The rule applies to the begin and the end
+  of the mapped range, whichever way it is found.
+
+  Each step that leaves an argument records the argument's invocation
+  and parameter use (the parameter token in the macro body), including
+  the arguments the edge check's walk leaves. The result is `None` when
+  the two ends left different parameter uses of one invocation: the
+  invocation spells the comma between the arguments
+  (`PK(operator, int)` with `#define PK(a, b) a const b`,
+  `PB(operator, ])` with `#define PB(a, b) a [ b`). Arguments of
+  different invocations (`I(operator) I(==)`) and one parameter use
+  (`I(I(operator) ==)`) are fine. It is also `None` when the level the
+  ends meet in is a macro body that one end reached by leaving an
+  argument: the range would cover a parameter of the definition, text
+  every use of the macro shares and that is not the argument
+  (`o.operator x` for `M2(R{}, ==)` with
+  `#define M2(o, x) o.operator x`). A range that a macro body spells
+  entirely keeps its body locations.
 - **Gaps between tokens** (WP-3866): `gap_range(end, start) ->
   Option<Span>`, for the end of one token and the start of the next,
   is the text between them in the first location space both reach in
@@ -342,13 +363,14 @@ Macro expansions (modeled on clang's expansion `SLocEntry`s, index-based):
   the neighbouring entry, as a pre-expanded `ARG(OP INT)` does) steps
   to its spelling instead, where the argument was written (clang's
   `getFileLoc`). `None` when no level does (different files, an
-  `#include` between the tokens, out of order), and when both sides
-  left a macro argument for its parameter at any step on their way to
-  that space (the flag is sticky): the tokens come from two arguments
+  `#include` between the tokens, out of order), and when the two sides
+  left different parameter uses of one invocation on their way to that
+  space, as recorded above: the tokens come from two arguments
   (`P(operator, ==)` with `#define P(a, b) a b`, or with
-  `#define P(a, b) I(a) b` where `operator` first leaves `I`'s
-  argument), whose invocations spell the text between them. The rule is
-  conservative: `I(operator) I(==)` is `None` too. A step that leaves
+  `#define P(a, b) I(a) b`, where `operator` leaves `I`'s argument and,
+  in the walk that checks its edge, `P`'s), whose invocation spells the
+  text between them. `I(operator) I(==)` is the space between the two
+  invocations. A step that leaves
   an argument follows the edge rule of "Ranges in one location space"
   (`W(operator EF(junk)) ==` is `None`; `W( operator /**/) ==` is the
   space after the invocation). The written-reference

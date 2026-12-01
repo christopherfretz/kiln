@@ -1233,4 +1233,12 @@ fn cpp_subst_gap_ranges_across_arguments() {
     let arg_a = use_w(span_of("W(O)"), o_exp);
     let gap = sm.gap_range(arg_a.with_offset(1), b_after("W(O)")).unwrap();
     assert_eq!(text(gap).as_deref(), Some(" "));
+
+    // Two arguments of one invocation with a body token between them: no
+    // one-space range; one end inside `P`'s body at a parameter: none.
+    assert_eq!(sm.one_space_range(Span::new(pa, pb.with_offset(1))), None);
+    assert_eq!(sm.one_space_range(Span::new(p_exp.with_offset(1), pb.with_offset(1))), None);
+    // `P`'s body alone keeps its locations.
+    let body = Span::new(p_exp, p_exp.with_offset(3));
+    assert_eq!(sm.one_space_range(body), Some(body));
 }
