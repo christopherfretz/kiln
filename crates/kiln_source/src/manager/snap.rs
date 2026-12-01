@@ -28,6 +28,7 @@
 //! | `overlay_dirs` | rebuilt (lost) | the overlay's per-run directory cache, empty in a restored manager |
 //! | `overlay_failures` | rebuilt (lost) | the run's failed overlay loads, empty in a restored manager |
 //! | `range_boundaries` | transient | lazily-built interior boundary index, restored empty |
+//! | `partial_bases` | state | sorted raw base locations recreated from partial image location tables |
 //! | `gcc_names` | state | as data |
 //!
 //! `FileEntry`:
@@ -83,9 +84,14 @@ impl Snap for FileEntry {
                 PathBuf::from(&**name).put(w);
                 content_hash(text().as_bytes()).put(w);
             }
-            // The text is the overlay's, not the disk's: carried inline,
-            // as a lazy buffer whose recorded copy was used.
-            Origin::Overlay => {
+            Origin::ExpectedDisk { path, .. } => {
+                w.u8(ON_DISK);
+                path.put(w);
+                content_hash(text().as_bytes()).put(w);
+            }
+            // The text is the overlay's or a recorded fallback copy, not the
+            // disk's: carried inline, as a lazy buffer whose recorded copy was used.
+            Origin::Overlay | Origin::RecordedCopy => {
                 w.u8(RECORDED);
                 PathBuf::from(&**name).put(w);
                 content_hash(text().as_bytes()).put(w);
@@ -218,6 +224,7 @@ impl Snap for SourceManager {
             overlay_dirs: _,
             overlay_failures: _,
             range_boundaries: _,
+            partial_bases,
         } = self;
         presumed_names.put(w);
         files.put(w);
@@ -228,6 +235,7 @@ impl Snap for SourceManager {
         guarded.put(w);
         gcc_names.put(w);
         alloc.put(w);
+        partial_bases.put(w);
     }
 
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapError> {
@@ -241,6 +249,7 @@ impl Snap for SourceManager {
         let guarded: Mutex<FxHashMap<FileId, Box<str>>> = timed(r, "SourceManager.guarded")?;
         let gcc_names: Mutex<FxHashMap<FileId, Box<str>>> = timed(r, "SourceManager.gcc_names")?;
         let alloc: Mutex<Alloc> = timed(r, "SourceManager.alloc")?;
+        let partial_bases: RwLock<Vec<u32>> = timed(r, "SourceManager.partial_bases")?;
         let sm = SourceManager {
             files,
             ranges,
@@ -262,6 +271,7 @@ impl Snap for SourceManager {
             overlay_dirs: Mutex::new(super::DirCache::default()),
             overlay_failures: super::LoadFailures::default(),
             range_boundaries: RwLock::new(super::RangeBoundaryIndex::default()),
+            partial_bases,
         };
         if let Err(why) =
             kiln_snap::timing::timed_part("SourceManager check", || sm.check_restored())
@@ -282,6 +292,7 @@ impl Snap for SourceManager {
         .field::<Mutex<FxHashMap<FileId, Box<str>>>>("guarded")
         .field::<Mutex<FxHashMap<FileId, Box<str>>>>("gcc_names")
         .field::<Mutex<Alloc>>("alloc")
+        .field::<RwLock<Vec<u32>>>("partial_bases")
         .finish();
     fn schema(s: &mut Schema) {
         let d = Desc::new("root")
@@ -294,7 +305,8 @@ impl Snap for SourceManager {
             .field::<RwLock<Vec<(u32, FileKind)>>>("kinds")
             .field::<Mutex<FxHashMap<FileId, Box<str>>>>("guarded")
             .field::<Mutex<FxHashMap<FileId, Box<str>>>>("gcc_names")
-            .field::<Mutex<Alloc>>("alloc");
+            .field::<Mutex<Alloc>>("alloc")
+            .field::<RwLock<Vec<u32>>>("partial_bases");
         if s.register::<Self>(d) {
             super::AppendVec::<Box<str>>::schema(s);
             super::AppendVec::<FileEntry>::schema(s);
@@ -304,6 +316,7 @@ impl Snap for SourceManager {
             RwLock::<Vec<(u32, FileKind)>>::schema(s);
             Mutex::<FxHashMap<FileId, Box<str>>>::schema(s);
             Mutex::<Alloc>::schema(s);
+            RwLock::<Vec<u32>>::schema(s);
         }
     }
 }
@@ -389,6 +402,13 @@ impl SourceManager {
             return Err("file kinds out of order or range");
         }
         drop(kinds);
+        let partial = self.partial_bases.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if partial.windows(2).any(|p| p[0] >= p[1])
+            || partial.iter().any(|&b| !allocated(Loc(b), next_macro))
+        {
+            return Err("partial entry bases out of order or range");
+        }
+        drop(partial);
         for i in 0..nfiles {
             let Some(f) = self.files.get(i) else { return Err("missing buffer") };
             let dirs = f.line_directives.read().unwrap_or_else(std::sync::PoisonError::into_inner);

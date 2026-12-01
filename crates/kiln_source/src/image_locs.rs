@@ -457,6 +457,7 @@ impl Locs {
         root: Loc,
     ) -> Result<Locs, &'static str> {
         let mut m = Locs { runs: Vec::with_capacity(slocs.len()) };
+        let mut partial = Vec::with_capacity(slocs.len());
         for (k, s) in slocs.iter().enumerate() {
             let len = sloc_len(files, s).unwrap_or(0);
             let base = match s {
@@ -498,8 +499,10 @@ impl Locs {
                     .add_expansion(m.get(*spelling), *len, m.span(*exp), ExpansionKind::Embed)
                     .map_err(|_| "no location space")?,
             };
+            partial.push(base);
             m.runs.push((bases[k], len, base));
         }
+        sm.mark_partial_entries(&partial);
         Ok(m)
     }
 

@@ -222,8 +222,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// namespace heads.
 /// version 215 (WP-3849) `WrittenRefsSection::search_pool`, `search_rows` and
 /// `spec_search_rows` for operator name searches.
-/// version 216 (WP-3875) `NamespaceHead::rbrace` in `DeclExtents::ns_heads`
-/// and `DeclExtents::imported_ranges` for BMI-image file-range verdicts.
+/// version 216 (WP-3875) `NamespaceHead::rbrace` in `DeclExtents::ns_heads`,
+/// `DeclExtents::imported_ranges` for BMI-image file-range verdicts,
+/// `FileRangeError::{Imported, StaleFile}`, and `SourceManager::partial_bases`.
 pub(crate) const FORMAT_VERSION: u32 = 216;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

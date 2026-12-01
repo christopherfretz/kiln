@@ -36,7 +36,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     `cargo xtask extents` enables `-fkiln-decl-extents` so the corpus sweep
     verifies the invariant on every unit.
   - `FileRange`, `FileRangeError` (`NoExtent`, `SpansFiles`,
-    `MacroSpansFiles`, `Synthetic`), `Ast::decl_file_range(d, sm)`,
+    `MacroSpansFiles`, `Synthetic`, `Imported`, `StaleFile`),
+    `Ast::decl_file_range(d, sm)`,
     `DeclExtents::decl_row_file_range(d, n, sm)`, and
     `DeclExtents::span_file_range(span, sm)` compute the smallest
     contiguous byte range in one file covering a declaration's text,
@@ -44,12 +45,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     invocation (including closing `)` of multi-line function-like macros),
     and returning an explicit error when tokens, a recorded interior
     `#include` or `#embed`, or a cross-file macro invocation span multiple
-    files or have no real file location (backed by lazily-indexed O(log N)
-    `SourceManager::has_inclusion_or_embed_in` and
-    `SourceManager::has_cross_file_macro_in`). Module images
-    (`-fkiln-bmi-image`) carry each extent row's pre-computed verdict so
-    imported declarations return the exact exporter verdict without relying
-    on omitted import-side source records.
+    files, have no real file location, touch partial module-image location
+    records (`Imported`), or target a lazily-loaded/recorded module file
+    whose on-disk bytes no longer match (`StaleFile`; backed by
+    lazily-indexed O(log N) `SourceManager::has_inclusion_or_embed_in`,
+    `SourceManager::has_cross_file_macro_in`,
+    `SourceManager::is_partial_entry`, and
+    `SourceManager::file_matches_disk`). Module images
+    (`-fkiln-bmi-image`) carry each extent row's pre-computed verdict
+    (using a 1-byte `OkSameAsFull` tag when `Ok` matches the row's carried
+    raw `full` span) so imported declarations return the exact exporter
+    verdict without relying on omitted import-side source records.
   - PCH `FORMAT_VERSION` 216, module `IMAGE_VERSION` 119.
 
 ### Added (WP-3849)

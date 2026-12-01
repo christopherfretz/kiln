@@ -358,8 +358,16 @@ pub enum FileOrigin {
 enum Origin {
     /// Read from disk ([`SourceManager::load_file`]).
     Disk,
+    /// Accepted from a module file's recorded text after matching only the
+    /// on-disk file size ([`SourceManager::load_regular_file_expecting`]),
+    /// without reading the disk file. `verified` caches the on-demand check
+    /// comparing the disk bytes at `path` against this buffer's text.
+    ExpectedDisk { path: PathBuf, verified: OnceLock<bool> },
     /// In memory ([`SourceManager::add_virtual`]).
     Virtual,
+    /// In-memory fallback copy of a recorded module file whose on-disk file
+    /// was missing or changed ([`SourceManager::add_recorded_copy`]).
+    RecordedCopy,
     /// On disk at `path`, read on first use and checked against the
     /// recorded `hash`; `copy` is the fallback.
     Lazy { path: PathBuf, hash: u64, copy: Option<LazyCopy> },
@@ -371,7 +379,9 @@ impl fmt::Debug for Origin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Origin::Disk => f.write_str("Disk"),
+            Origin::ExpectedDisk { path, .. } => write!(f, "ExpectedDisk({})", path.display()),
             Origin::Virtual => f.write_str("Virtual"),
+            Origin::RecordedCopy => f.write_str("RecordedCopy"),
             Origin::Lazy { path, .. } => write!(f, "Lazy({})", path.display()),
             Origin::Overlay => f.write_str("Overlay"),
         }
@@ -424,7 +434,11 @@ impl FileEntry {
                 self.check_directives(body)
             }
             // Eager buffers set their body at creation.
-            Origin::Disk | Origin::Virtual | Origin::Overlay => Body {
+            Origin::Disk
+            | Origin::ExpectedDisk { .. }
+            | Origin::Virtual
+            | Origin::RecordedCopy
+            | Origin::Overlay => Body {
                 text: String::new().into_boxed_str(),
                 original: OnceLock::new(),
                 report: LoadReport::default(),
@@ -652,6 +666,11 @@ pub struct SourceManager {
     /// cross-file macro checks ([`Self::has_inclusion_or_embed_in`],
     /// [`Self::has_cross_file_macro_in`]).
     range_boundaries: RwLock<RangeBoundaryIndex>,
+    /// Sorted raw base [`Loc`]s (`FileRange::start` or expansion `Entry::base`)
+    /// recreated from a partial location table (a BMI declaration image or
+    /// preprocessor-state record, [`crate::image_locs::Locs::build_rooted`]).
+    /// Empty when none were loaded (zero allocation).
+    partial_bases: RwLock<Vec<u32>>,
 }
 
 /// How the source-location builtins (`__builtin_FILE()`,
@@ -826,6 +845,7 @@ impl SourceManager {
             overlay_dirs: Mutex::new(DirCache::default()),
             overlay_failures: LoadFailures::default(),
             range_boundaries: RwLock::new(RangeBoundaryIndex::default()),
+            partial_bases: RwLock::new(Vec::new()),
         }
     }
 
@@ -1024,6 +1044,22 @@ impl SourceManager {
         path: &Path,
         text: String,
     ) -> Result<(FileId, Option<String>), (LoadError, String)> {
+        self.load_regular_file_expecting_as(&path.to_string_lossy(), path, text)
+    }
+
+    /// Like [`load_regular_file_expecting`](Self::load_regular_file_expecting),
+    /// opening `path` on disk while naming the buffer `name` (when a module
+    /// image carries both the display name and the absolute path of its main
+    /// file).
+    ///
+    /// # Errors
+    /// As [`load_regular_file`](Self::load_regular_file), with `text` back.
+    pub fn load_regular_file_expecting_as(
+        &self,
+        name: &str,
+        path: &Path,
+        text: String,
+    ) -> Result<(FileId, Option<String>), (LoadError, String)> {
         let disk = self.work_dir().join(path);
         let opened = fs::File::open(&disk).and_then(|f| f.metadata().map(|m| (f, m)));
         let (file, meta) = match opened {
@@ -1065,10 +1101,10 @@ impl SourceManager {
             return Ok((id, Some(text)));
         }
         match self.push_file(
-            path.to_string_lossy().into(),
+            name.into(),
             text,
             LoadReport::default(),
-            Origin::Disk,
+            Origin::ExpectedDisk { path: disk.into_owned(), verified: OnceLock::new() },
         ) {
             Ok(id) => {
                 by_path.insert(key, id);
@@ -1191,6 +1227,17 @@ impl SourceManager {
         self.push_file(name.into(), contents, LoadReport::default(), Origin::Virtual)
     }
 
+    /// Adds an in-memory fallback copy of a recorded module file whose on-disk
+    /// file was missing or changed. Never deduplicated; [`Self::file_matches_disk`]
+    /// always returns `false` for it.
+    pub fn add_recorded_copy(
+        &self,
+        name: &str,
+        contents: String,
+    ) -> Result<FileId, LocSpaceExhausted> {
+        self.push_file(name.into(), contents, LoadReport::default(), Origin::RecordedCopy)
+    }
+
     /// Adds the file at `path`, recorded (by a declaration image,
     /// spec/modules.md §11.11 "File table") with decoded length `len` and
     /// [`content_hash`] `hash`, under the buffer name `name`, without
@@ -1295,9 +1342,68 @@ impl SourceManager {
         lock(&self.by_path).get(&key).copied()
     }
 
-    /// True for an in-memory buffer ([`add_virtual`](Self::add_virtual)).
+    /// True for an in-memory buffer ([`add_virtual`](Self::add_virtual) or
+    /// [`add_recorded_copy`](Self::add_recorded_copy)).
     pub fn is_virtual(&self, file: FileId) -> bool {
-        matches!(self.file(file).origin, Origin::Virtual)
+        matches!(self.file(file).origin, Origin::Virtual | Origin::RecordedCopy)
+    }
+
+    /// Returns `true` when `file`'s buffer text is known to match its source:
+    /// - buffers read from disk ([`Origin::Disk`]), overlaid buffers
+    ///   ([`Origin::Overlay`]), and ordinary virtual buffers
+    ///   ([`Origin::Virtual`]) return `true` with no disk I/O;
+    /// - a lazy buffer ([`Origin::Lazy`]) resolves against disk on first check
+    ///   and returns `true` only if the on-disk file matches its recorded
+    ///   length and content hash ([`LazyOutcome::Disk`]);
+    /// - a buffer accepted by size match alone
+    ///   ([`Self::load_regular_file_expecting`]) reads the on-disk file once
+    ///   and caches whether its decoded UTF-8 text matches the buffer's length
+    ///   and content hash;
+    /// - a recorded fallback copy ([`Self::add_recorded_copy`]) or an unknown
+    ///   [`FileId`] returns `false`.
+    pub fn file_matches_disk(&self, file: FileId) -> bool {
+        let Some(f) = self.files.get(file.0) else { return false };
+        match &f.origin {
+            Origin::Disk | Origin::Virtual | Origin::Overlay => true,
+            Origin::RecordedCopy => false,
+            Origin::Lazy { .. } => f.body().outcome == LazyOutcome::Disk,
+            Origin::ExpectedDisk { path, verified } => *verified.get_or_init(|| {
+                let expected = f.text();
+                let expected_hash = content_hash(expected.as_bytes());
+                fs::File::open(path)
+                    .and_then(|mut file| {
+                        file.metadata().and_then(|m| read_open_file(&mut file, &m))
+                    })
+                    .ok()
+                    .map(decode_utf8)
+                    .is_some_and(|(disk_text, _)| {
+                        disk_text.len() == expected.len()
+                            && content_hash(disk_text.as_bytes()) == expected_hash
+                    })
+            }),
+        }
+    }
+
+    /// Records the base [`Loc`]s of file ranges and expansion entries recreated
+    /// from a partial location table (e.g. a BMI declaration image).
+    pub fn mark_partial_entries(&self, bases: &[Loc]) {
+        if bases.is_empty() {
+            return;
+        }
+        let mut partial = self.partial_bases.write().unwrap_or_else(PoisonError::into_inner);
+        partial.extend(bases.iter().filter(|l| l.is_valid()).map(|l| l.0));
+        partial.sort_unstable();
+        partial.dedup();
+    }
+
+    /// True if the file range or macro expansion entry starting at `base` was
+    /// recreated from a partial location table ([`Self::mark_partial_entries`]).
+    pub fn is_partial_entry(&self, base: Loc) -> bool {
+        if !base.is_valid() {
+            return false;
+        }
+        let partial = self.partial_bases.read().unwrap_or_else(PoisonError::into_inner);
+        !partial.is_empty() && partial.binary_search(&base.0).is_ok()
     }
 
     /// True if `file` has a `#line` directive or line marker
@@ -1549,6 +1655,12 @@ impl SourceManager {
         self.files.len() as usize
     }
 
+    /// Byte length of `file`'s buffer, or `None` if `file` was not created by
+    /// this manager. Does not read a lazy buffer.
+    pub fn file_len(&self, file: FileId) -> Option<u32> {
+        self.files.get(file.0).map(FileEntry::len)
+    }
+
     /// The buffer's text: always valid UTF-8.
     pub fn text(&self, file: FileId) -> &str {
         self.file(file).text()
@@ -1573,8 +1685,8 @@ impl SourceManager {
     /// Where the buffer's text comes from. Does not read a lazy buffer.
     pub fn file_origin(&self, file: FileId) -> FileOrigin {
         match self.file(file).origin {
-            Origin::Disk => FileOrigin::Disk,
-            Origin::Virtual => FileOrigin::Virtual,
+            Origin::Disk | Origin::ExpectedDisk { .. } => FileOrigin::Disk,
+            Origin::Virtual | Origin::RecordedCopy => FileOrigin::Virtual,
             Origin::Lazy { .. } => FileOrigin::Lazy,
             Origin::Overlay => FileOrigin::Overlay,
         }
@@ -1593,7 +1705,11 @@ impl SourceManager {
         let f = self.file(file);
         let body = match f.origin {
             Origin::Lazy { .. } => f.body.get().filter(|b| b.outcome == LazyOutcome::Disk)?,
-            Origin::Disk | Origin::Virtual | Origin::Overlay => f.body(),
+            Origin::Disk
+            | Origin::ExpectedDisk { .. }
+            | Origin::Virtual
+            | Origin::RecordedCopy
+            | Origin::Overlay => f.body(),
         };
         if let Some(orig) = body.original.get() {
             return Some(std::borrow::Cow::Borrowed(orig));
@@ -1628,7 +1744,11 @@ impl SourceManager {
         let f = self.file(file);
         let body = match f.origin {
             Origin::Lazy { .. } => f.body.get().filter(|b| b.outcome == LazyOutcome::Disk)?,
-            Origin::Disk | Origin::Virtual | Origin::Overlay => f.body(),
+            Origin::Disk
+            | Origin::ExpectedDisk { .. }
+            | Origin::Virtual
+            | Origin::RecordedCopy
+            | Origin::Overlay => f.body(),
         };
         Some(Arc::clone(body.original.get_or_init(|| {
             let text = body.text.as_bytes();

@@ -65,6 +65,14 @@ pub(super) enum RangeVerdict {
     MacroSpansFiles,
     /// `Err(FileRangeError::Synthetic)`.
     Synthetic,
+    /// 1-byte compact `Ok`: the verdict equals the row's carried raw `full`
+    /// span (both ends are non-macro locations in the same `SlocRec::File`
+    /// record).
+    OkSameAsFull,
+    /// `Err(FileRangeError::Imported)`.
+    Imported,
+    /// `Err(FileRangeError::StaleFile)`.
+    StaleFile,
 }
 
 /// One row: (record, parameter position or [`OWN`], locations, end,
@@ -87,7 +95,7 @@ type AttrEntry = (u32, u16, u8, u32, u32);
 /// The section, ascending by record and position.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(super) struct Extents {
-    entries: Vec<Entry>,
+    pub(super) entries: Vec<Entry>,
     /// The module declaration's row, in an image without a preamble.
     module: Option<[u32; MLOCS]>,
     /// The rows' written attributes, ascending by entry, a row's in
@@ -185,11 +193,10 @@ impl Writer<'_, '_, '_> {
                     let later = if n == 0 { 0 } else { LATER };
                     let locs = self.extent_locs(e);
                     let verdict = self
-                        .extent_verdict(self.s.ast.decl_extents.decl_row_file_range(
-                            x,
-                            n,
-                            self.s.diags.sm(),
-                        ))
+                        .extent_verdict(
+                            e,
+                            self.s.ast.decl_extents.decl_row_file_range(x, n, self.s.diags.sm()),
+                        )
                         .ok();
                     match (locs, verdict) {
                         (Some(locs), Some(v)) => out.push((i, k, locs, end_code(e.end) | later, v)),
@@ -216,7 +223,7 @@ impl Writer<'_, '_, '_> {
             let Some(e) = self.s.ast.decl_extents.get(x).copied() else { continue };
             let locs = self.extent_locs(&e);
             let verdict = self
-                .extent_verdict(self.s.ast.decl_extents.decl_file_range(x, self.s.diags.sm()))
+                .extent_verdict(&e, self.s.ast.decl_extents.decl_file_range(x, self.s.diags.sm()))
                 .ok();
             match (locs, verdict) {
                 (Some(locs), Some(v)) => out.push((REQ, k, locs, end_code(e.end), v)),
@@ -229,17 +236,35 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
 
-    /// Encodes a row's file-range verdict into the image's file table.
-    fn extent_verdict(&self, v: Result<FileRange, FileRangeError>) -> W<RangeVerdict> {
+    /// Encodes a row's file-range verdict into the image's file table, using
+    /// the 1-byte [`RangeVerdict::OkSameAsFull`] tag when an `Ok` verdict
+    /// equals `e.full`'s raw file range.
+    fn extent_verdict(
+        &self,
+        e: &DeclExtent,
+        v: Result<FileRange, FileRangeError>,
+    ) -> W<RangeVerdict> {
         match v {
             Ok(r) => {
-                let file = self.file_ix(r.file)?;
-                Ok(RangeVerdict::Ok { file, start: r.start, end: r.end })
+                let sm = self.s.diags.sm();
+                if e.full.lo.is_file()
+                    && e.full.hi.is_file()
+                    && sm.offset_of(e.full.lo) == Some((r.file, r.start))
+                    && sm.offset_of(e.full.hi) == Some((r.file, r.end))
+                    && sm.same_entry_distance(e.full.lo, e.full.hi) == Some(r.end - r.start)
+                {
+                    Ok(RangeVerdict::OkSameAsFull)
+                } else {
+                    let file = self.file_ix(r.file)?;
+                    Ok(RangeVerdict::Ok { file, start: r.start, end: r.end })
+                }
             }
             Err(FileRangeError::NoExtent) => Ok(RangeVerdict::NoExtent),
             Err(FileRangeError::SpansFiles) => Ok(RangeVerdict::SpansFiles),
             Err(FileRangeError::MacroSpansFiles) => Ok(RangeVerdict::MacroSpansFiles),
             Err(FileRangeError::Synthetic) => Ok(RangeVerdict::Synthetic),
+            Err(FileRangeError::Imported) => Ok(RangeVerdict::Imported),
+            Err(FileRangeError::StaleFile) => Ok(RangeVerdict::StaleFile),
         }
     }
 
@@ -281,6 +306,9 @@ pub(super) fn encode_extents(w: &mut Wr, s: &Extents) {
             RangeVerdict::SpansFiles => w.u8(2),
             RangeVerdict::MacroSpansFiles => w.u8(3),
             RangeVerdict::Synthetic => w.u8(4),
+            RangeVerdict::OkSameAsFull => w.u8(5),
+            RangeVerdict::Imported => w.u8(6),
+            RangeVerdict::StaleFile => w.u8(7),
         }
     }
     for &o in s.module.iter().flatten() {
@@ -323,6 +351,9 @@ pub(super) fn decode_extents(r: &mut Rd) -> Res<Extents> {
             2 => RangeVerdict::SpansFiles,
             3 => RangeVerdict::MacroSpansFiles,
             4 => RangeVerdict::Synthetic,
+            5 => RangeVerdict::OkSameAsFull,
+            6 => RangeVerdict::Imported,
+            7 => RangeVerdict::StaleFile,
             _ => return bad("bad declaration extent file-range verdict"),
         };
         entries.push((i, k, locs, end, verdict));
@@ -358,10 +389,42 @@ pub(super) fn decode_extents(r: &mut Rd) -> Res<Extents> {
     Ok(Extents { entries, module, attrs, heads })
 }
 
+/// Checks that image locations `(lo, hi)` are a valid non-macro span within
+/// a single `SlocRec::File` record (`start <= end <= f.len`).
+fn full_file_range_ok(
+    bases: &[u32],
+    files: &[kiln_source::image_locs::FileRec],
+    slocs: &[kiln_source::image_locs::SlocRec],
+    lo: u32,
+    hi: u32,
+) -> bool {
+    if lo == NONE || hi == NONE || lo > hi {
+        return false;
+    }
+    let Some(idx) = bases.partition_point(|&b| b <= lo).checked_sub(1) else { return false };
+    let Some(kiln_source::image_locs::SlocRec::File { file, .. }) = slocs.get(idx) else {
+        return false;
+    };
+    let Some(f) = files.get(*file as usize) else { return false };
+    let base = bases[idx];
+    let (Some(start), Some(end)) = (lo.checked_sub(base), hi.checked_sub(base)) else {
+        return false;
+    };
+    start <= end && end <= f.len
+}
+
 /// The section's records are in range and ascending, a parameter's
 /// position is its function record's, and its ends known.
 pub(super) fn validate_extents(img: &Image) -> Res<()> {
     let e = &img.extents.entries;
+    let bases = if e.iter().any(|x| matches!(x.4, RangeVerdict::OkSameAsFull)) {
+        match super::locs::validate(&img.files, &img.slocs) {
+            Ok(b) => Some(b),
+            Err(why) => return bad(why),
+        }
+    } else {
+        None
+    };
     let in_range = |i: u32, k: u32| match img.decls.get(i as usize) {
         None => i == REQ && (k as usize) < img.reqs.nparams,
         Some(_) if k == OWN => true,
@@ -372,16 +435,23 @@ pub(super) fn validate_extents(img: &Image) -> Res<()> {
     let ascends = |a: &Entry, b: &Entry| {
         (a.0, a.1) < (b.0, b.1) && b.3 & LATER == 0 || (a.0, a.1) == (b.0, b.1) && b.3 & LATER != 0
     };
-    let verdict_ok = |v: RangeVerdict| match v {
+    let verdict_ok = |locs: &[u32; LOCS], v: RangeVerdict| match v {
         RangeVerdict::Ok { file, start, end } => {
             img.files.get(file as usize).is_some_and(|f| start <= end && end <= f.len)
         }
+        RangeVerdict::OkSameAsFull => bases
+            .as_deref()
+            .is_some_and(|b| full_file_range_ok(b, &img.files, &img.slocs, locs[0], locs[1])),
         RangeVerdict::NoExtent
         | RangeVerdict::SpansFiles
         | RangeVerdict::MacroSpansFiles
-        | RangeVerdict::Synthetic => true,
+        | RangeVerdict::Synthetic
+        | RangeVerdict::Imported
+        | RangeVerdict::StaleFile => true,
     };
-    let ok = e.iter().all(|&(i, k, _, end, v)| in_range(i, k) && end & !LATER <= 2 && verdict_ok(v))
+    let ok = e
+        .iter()
+        .all(|&(i, k, ref locs, end, v)| in_range(i, k) && end & !LATER <= 2 && verdict_ok(locs, v))
         && e.first().is_none_or(|f| f.3 & LATER == 0)
         && e.windows(2).all(|w| ascends(&w[0], &w[1]))
         && (img.extents.module.is_none() || img.preamble == NONE)
@@ -486,16 +556,6 @@ impl Sema<'_, '_> {
                     None => continue,
                 }
             };
-            let verdict = match *range_verdict {
-                RangeVerdict::Ok { file, start, end } => {
-                    let Some(&file) = files.get(file as usize) else { continue };
-                    Ok(FileRange { file, start, end })
-                }
-                RangeVerdict::NoExtent => Err(FileRangeError::NoExtent),
-                RangeVerdict::SpansFiles => Err(FileRangeError::SpansFiles),
-                RangeVerdict::MacroSpansFiles => Err(FileRangeError::MacroSpansFiles),
-                RangeVerdict::Synthetic => Err(FileRangeError::Synthetic),
-            };
             let l = |k: usize| if locs[k] == NONE { Loc::INVALID } else { at(locs[k]) };
             let e = DeclExtent {
                 full: Span::new(l(0), l(1)),
@@ -509,6 +569,30 @@ impl Sema<'_, '_> {
                     2 => DeclEnd::Brace,
                     _ => DeclEnd::Other,
                 },
+            };
+            let verdict = match *range_verdict {
+                RangeVerdict::Ok { file, start, end } => {
+                    let Some(&file) = files.get(file as usize) else { continue };
+                    Ok(FileRange { file, start, end })
+                }
+                RangeVerdict::OkSameAsFull => {
+                    let sm = self.diags.sm();
+                    let (Some((f1, start)), Some((f2, end))) =
+                        (sm.offset_of(e.full.lo), sm.offset_of(e.full.hi))
+                    else {
+                        continue;
+                    };
+                    if f1 != f2 || start > end {
+                        continue;
+                    }
+                    Ok(FileRange { file: f1, start, end })
+                }
+                RangeVerdict::NoExtent => Err(FileRangeError::NoExtent),
+                RangeVerdict::SpansFiles => Err(FileRangeError::SpansFiles),
+                RangeVerdict::MacroSpansFiles => Err(FileRangeError::MacroSpansFiles),
+                RangeVerdict::Synthetic => Err(FileRangeError::Synthetic),
+                RangeVerdict::Imported => Err(FileRangeError::Imported),
+                RangeVerdict::StaleFile => Err(FileRangeError::StaleFile),
             };
             let later = end & LATER != 0;
             let pattern = self.ast.template_info(d).and_then(|t| t.pattern);
@@ -528,8 +612,9 @@ impl Sema<'_, '_> {
                         table.redeclare(d);
                     }
                     table.set(d, e);
-                    table.set_imported_file_range(d, verdict);
-                    // The row's written attributes (WP-2541).
+                    // The row's written attributes (WP-2541); set the imported
+                    // verdict afterward because `add_attr` clears any stale
+                    // verdict on a mutated row.
                     let row = u32::try_from(row).unwrap_or(NONE);
                     let lo = img.extents.attrs.partition_point(|a| a.0 < row);
                     for &(_, kind, syntax, a, b) in
@@ -539,6 +624,7 @@ impl Sema<'_, '_> {
                         let span = Span::new(at(a), at(b));
                         table.add_attr(d, WrittenAttr { kind: AttrKind(kind), syntax, span });
                     }
+                    table.set_imported_file_range(d, verdict);
                 }
             }
         }

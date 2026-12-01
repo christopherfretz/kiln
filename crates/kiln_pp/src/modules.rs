@@ -1210,7 +1210,17 @@ impl Preprocessor<'_, '_> {
             return Some(c);
         }
         let (main_path, main_text) = (c.files[0].path.clone(), c.files[0].text.clone());
-        let Some(main_file) = self.load_recorded(&main_path, main_text) else {
+        let main_disk = bmi::image_header(&bytes).and_then(|h| {
+            h.files
+                .first()
+                .filter(|f| f.text.is_none() && !f.path.is_empty())
+                .map(|f| f.path.to_owned())
+        });
+        let Some(main_file) = self.load_recorded_at(
+            &main_path,
+            main_disk.as_deref().unwrap_or(&main_path),
+            main_text,
+        ) else {
             self.emit(Diag::new(DiagId::pp_module_file_not_found, span).arg(path));
             return None;
         };
@@ -1374,7 +1384,11 @@ impl Preprocessor<'_, '_> {
                 continue;
             }
             let id = if let Some(t) = f.text {
-                self.sm.add_virtual(f.name, t.to_owned()).map_err(|e| e.to_string())?
+                if f.name.starts_with('<') {
+                    self.sm.add_virtual(f.name, t.to_owned()).map_err(|e| e.to_string())?
+                } else {
+                    self.sm.add_recorded_copy(f.name, t.to_owned()).map_err(|e| e.to_string())?
+                }
             } else {
                 let mp = self.sm.work_dir().join_str(path).into_owned();
                 let name = f.name.to_owned();
@@ -1662,10 +1676,14 @@ impl Preprocessor<'_, '_> {
     /// with any textual inclusion of it, §6); otherwise the recorded text
     /// under the file's name (§11.3).
     fn load_recorded(&mut self, path: &str, text: String) -> Option<FileId> {
-        match self.sm.load_regular_file_expecting(Path::new(path), text) {
+        self.load_recorded_at(path, path, text)
+    }
+
+    fn load_recorded_at(&mut self, name: &str, disk_path: &str, text: String) -> Option<FileId> {
+        match self.sm.load_regular_file_expecting_as(name, Path::new(disk_path), text) {
             Ok((id, None)) => Some(id),
             Ok((id, Some(text))) if self.sm.text(id) == text => Some(id),
-            Ok((_, Some(text))) | Err((_, text)) => self.sm.add_virtual(path, text).ok(),
+            Ok((_, Some(text))) | Err((_, text)) => self.sm.add_recorded_copy(name, text).ok(),
         }
     }
 

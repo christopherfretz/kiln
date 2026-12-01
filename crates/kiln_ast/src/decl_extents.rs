@@ -374,6 +374,16 @@ pub enum FileRangeError {
     /// directly inside a synthetic buffer such as `<built-in>`,
     /// `<command line>`, or `<scratch space>`).
     Synthetic,
+    /// The span touches a file range or macro expansion recreated from a
+    /// partial module-image location table, where uncarried interior
+    /// `#include`/`#embed`/cross-file macro records are absent (use
+    /// [`DeclExtents::decl_file_range`] / [`DeclExtents::decl_row_file_range`]
+    /// to read an imported declaration's pre-computed verdict).
+    Imported,
+    /// The target buffer comes from a recorded or lazy module/snapshot file
+    /// whose bytes on disk no longer match (modified, missing, or unreadable),
+    /// so byte offsets against the buffer may not match the file on disk.
+    StaleFile,
 }
 
 impl fmt::Display for FileRangeError {
@@ -383,6 +393,10 @@ impl fmt::Display for FileRangeError {
             Self::SpansFiles => f.write_str("declaration tokens span multiple files"),
             Self::MacroSpansFiles => f.write_str("macro invocation spans multiple files"),
             Self::Synthetic => f.write_str("token has no real file location"),
+            Self::Imported => f.write_str("span touches partial module-image source records"),
+            Self::StaleFile => {
+                f.write_str("source file on disk does not match recorded module buffer")
+            }
         }
     }
 }
@@ -515,6 +529,7 @@ impl DeclExtents {
             return;
         }
         let Some(r) = self.row_of(d) else { return };
+        self.clear_imported_file_range(r);
         let r = r as u32;
         let at = self.attrs.partition_point(|&(x, _)| x <= r);
         self.attrs.insert(at, (r, a));
@@ -690,6 +705,9 @@ impl DeclExtents {
             Ok(k) => self.ns_heads[k].1 = h,
             Err(k) => self.ns_heads.insert(k, (d, h)),
         }
+        if let Some(r) = self.first_row(d) {
+            self.clear_imported_file_range(r);
+        }
     }
 
     /// Records `rbrace` as the closing `}` token location of namespace
@@ -701,6 +719,9 @@ impl DeclExtents {
         }
         if let Ok(k) = self.ns_heads.binary_search_by_key(&d, |&(x, _)| x) {
             self.ns_heads[k].1.rbrace = rbrace;
+            if let Some(r) = self.first_row(d) {
+                self.clear_imported_file_range(r);
+            }
         }
     }
 
@@ -710,6 +731,9 @@ impl DeclExtents {
     pub fn span_file_range(span: Span, sm: &SourceManager) -> Result<FileRange, FileRangeError> {
         let (range_start, file, start, end) = expand_span(span, sm)?;
         check_interior(sm, range_start, start, end)?;
+        if !sm.file_matches_disk(file) {
+            return Err(FileRangeError::StaleFile);
+        }
         Ok(FileRange { file, start, end })
     }
 
@@ -718,7 +742,8 @@ impl DeclExtents {
     /// order), including whole outermost macro invocations (spec/ast.md
     /// §19.10; WP-3875). For a row imported from a module image, returns
     /// the verdict computed in the exporting unit without recomputing from
-    /// partial import-side source records.
+    /// partial import-side source records (verifying that an `Ok` target
+    /// buffer matches the file on disk).
     pub fn decl_row_file_range(
         &self,
         d: DeclId,
@@ -727,7 +752,10 @@ impl DeclExtents {
     ) -> Result<FileRange, FileRangeError> {
         let r = self.row_indices(d).nth(row_index).ok_or(FileRangeError::NoExtent)?;
         if let Ok(k) = self.imported_ranges.binary_search_by_key(&(r as u32), |&(x, _)| x) {
-            return self.imported_ranges[k].1;
+            return match self.imported_ranges[k].1 {
+                Ok(fr) if !sm.file_matches_disk(fr.file) => Err(FileRangeError::StaleFile),
+                other => other,
+            };
         }
         let e = &self.rows[r];
         if !e.full.lo.is_valid() || !e.full.hi.is_valid() {
@@ -774,6 +802,9 @@ impl DeclExtents {
             }
         }
         check_interior(sm, range_start, start, end)?;
+        if !sm.file_matches_disk(file) {
+            return Err(FileRangeError::StaleFile);
+        }
         Ok(FileRange { file, start, end })
     }
 
@@ -831,6 +862,16 @@ impl DeclExtents {
         })
     }
 
+    /// Drops any stored imported file-range verdict for table row `r` (called
+    /// when a row or its associated attributes/namespace header is mutated).
+    fn clear_imported_file_range(&mut self, r: usize) {
+        if !self.imported_ranges.is_empty()
+            && let Ok(k) = self.imported_ranges.binary_search_by_key(&(r as u32), |&(x, _)| x)
+        {
+            let _ = self.imported_ranges.remove(k);
+        }
+    }
+
     /// Records `e` as `d`'s extents (replacing its last row); nothing
     /// when off.
     pub fn set(&mut self, d: DeclId, e: DeclExtent) {
@@ -839,11 +880,7 @@ impl DeclExtents {
         }
         if let Some(r) = self.row_of(d) {
             self.rows[r] = e;
-            if !self.imported_ranges.is_empty()
-                && let Ok(k) = self.imported_ranges.binary_search_by_key(&(r as u32), |&(x, _)| x)
-            {
-                let _ = self.imported_ranges.remove(k);
-            }
+            self.clear_imported_file_range(r);
             return;
         }
         let i = d.index() as usize;
@@ -952,9 +989,11 @@ impl DeclExtents {
         }
     }
 
-    /// `d`'s row, to complete it.
+    /// `d`'s row, to complete it (clearing any stored imported verdict on it).
     pub fn get_mut(&mut self, d: DeclId) -> Option<&mut DeclExtent> {
-        self.row_of(d).map(|r| &mut self.rows[r])
+        let r = self.row_of(d)?;
+        self.clear_imported_file_range(r);
+        Some(&mut self.rows[r])
     }
 
     /// The table position now.
@@ -1023,6 +1062,23 @@ impl DeclExtents {
         }
         if self.modules.iter().any(|m| m.before as usize > decls + 1) {
             return Err("module declaration extent past the decl arena");
+        }
+        Ok(())
+    }
+
+    /// Snapshot check against the restored [`SourceManager`]: every `Ok`
+    /// entry in `imported_ranges` names an existing buffer in `sm` and lies
+    /// within that buffer's byte length.
+    pub fn check_restored_files(&self, sm: &SourceManager) -> Result<(), &'static str> {
+        for &(_, v) in &self.imported_ranges {
+            if let Ok(fr) = v {
+                let Some(len) = sm.file_len(fr.file) else {
+                    return Err("declaration extent imported range names an unknown file");
+                };
+                if fr.start > fr.end || fr.end > len {
+                    return Err("declaration extent imported range past end of file");
+                }
+            }
         }
         Ok(())
     }
@@ -1218,7 +1274,7 @@ fn is_synthetic_file(sm: &SourceManager, file: FileId) -> bool {
 }
 
 /// Resolves a file `Loc` into `(range_start, file, byte_offset)`, rejecting
-/// invalid, unknown, and synthetic buffers.
+/// invalid, unknown, synthetic, and partial image-recreated buffers.
 fn resolve_file_loc(sm: &SourceManager, loc: Loc) -> Result<(Loc, FileId, u32), FileRangeError> {
     if !loc.is_file() {
         return Err(FileRangeError::Synthetic);
@@ -1227,6 +1283,9 @@ fn resolve_file_loc(sm: &SourceManager, loc: Loc) -> Result<(Loc, FileId, u32), 
     let (file, off) = sm.offset_of(loc).ok_or(FileRangeError::Synthetic)?;
     if is_synthetic_file(sm, file) {
         return Err(FileRangeError::Synthetic);
+    }
+    if sm.is_partial_entry(range_start) {
+        return Err(FileRangeError::Imported);
     }
     Ok((range_start, file, off))
 }
@@ -1251,6 +1310,9 @@ fn expand_loc(sm: &SourceManager, loc: Loc) -> Result<(Loc, FileId, u32, u32), F
             break;
         }
         let e = sm.expansion_info(lo).ok_or(FileRangeError::Synthetic)?;
+        if sm.is_partial_entry(e.base) {
+            return Err(FileRangeError::Imported);
+        }
         if e.kind == ExpansionKind::Embed {
             return Err(FileRangeError::SpansFiles);
         }
@@ -1275,6 +1337,9 @@ fn expand_loc(sm: &SourceManager, loc: Loc) -> Result<(Loc, FileId, u32, u32), F
             break;
         }
         let e = sm.expansion_info(hi).ok_or(FileRangeError::Synthetic)?;
+        if sm.is_partial_entry(e.base) {
+            return Err(FileRangeError::Imported);
+        }
         hi = e.expansion.hi;
     }
     if hi.is_macro() {
@@ -1619,5 +1684,100 @@ mod tests {
         table.shrink_to_fit();
         let mem = table.mem_row().map(|r| (r.live_bytes, r.reserved_bytes));
         assert!(mem.is_some_and(|(live, res)| live == res), "{mem:?}");
+    }
+
+    #[test]
+    fn mutating_imported_row_clears_stored_verdict() {
+        let mut table = DeclExtents::default();
+        table.set_on(true);
+        let d = row_id(2);
+        table.set(d, row(1, 2));
+
+        table.set_imported_file_range(d, Err(FileRangeError::SpansFiles));
+        let _ = table.get_mut(d);
+        assert_eq!(table.imported_file_range_at(d, 0), None, "get_mut must clear verdict");
+
+        table.set_imported_file_range(d, Err(FileRangeError::SpansFiles));
+        let _ = table.entry(d);
+        assert_eq!(table.imported_file_range_at(d, 0), None, "entry must clear verdict");
+
+        table.set_imported_file_range(d, Err(FileRangeError::SpansFiles));
+        table.add_attr(
+            d,
+            WrittenAttr {
+                kind: crate::attr::AttrKind(0),
+                syntax: crate::attr::AttrSyntax::Cxx11,
+                span: Span::new(Loc::from_raw(1), Loc::from_raw(2)),
+            },
+        );
+        assert_eq!(table.imported_file_range_at(d, 0), None, "add_attr must clear verdict");
+
+        table.set_imported_file_range(d, Err(FileRangeError::SpansFiles));
+        table.set_namespace_head(
+            d,
+            NamespaceHead {
+                namespace_kw: Loc::from_raw(1),
+                inline_kw: Loc::INVALID,
+                rbrace: Loc::INVALID,
+                flags: 0,
+            },
+        );
+        assert_eq!(
+            table.imported_file_range_at(d, 0),
+            None,
+            "set_namespace_head must clear verdict"
+        );
+
+        table.set_imported_file_range(d, Err(FileRangeError::SpansFiles));
+        table.set_namespace_rbrace(d, Loc::from_raw(2));
+        assert_eq!(
+            table.imported_file_range_at(d, 0),
+            None,
+            "set_namespace_rbrace must clear verdict"
+        );
+    }
+
+    #[test]
+    fn imported_range_snapshot_round_trip_and_file_bounds() {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("m.cppm", "int x;\n".to_owned()).unwrap();
+        let mut table = DeclExtents::default();
+        table.set_on(true);
+        let (a, b) = (row_id(2), row_id(3));
+        table.set(a, row(1, 2));
+        table.set_imported_file_range(a, Ok(FileRange { file, start: 0, end: 6 }));
+        table.set(b, row(3, 4));
+        table.set_imported_file_range(b, Err(FileRangeError::SpansFiles));
+
+        let mut w = kiln_snap::Writer::canonical();
+        w.put(&table);
+        let bytes = w.into_bytes();
+        let mut r = kiln_snap::Reader::new(&bytes);
+        let restored: DeclExtents = r.get().expect("round-trip DeclExtents");
+        r.finish().expect("no trailing bytes");
+        assert_eq!(restored.check_restored(3), Ok(()));
+        assert_eq!(restored.check_restored_files(&sm), Ok(()));
+        assert_eq!(
+            restored.imported_file_range_at(a, 0),
+            Some(Ok(FileRange { file, start: 0, end: 6 }))
+        );
+        assert_eq!(restored.imported_file_range_at(b, 0), Some(Err(FileRangeError::SpansFiles)));
+
+        // Out-of-bounds FileId and end > file_len must be rejected.
+        let sm2 = SourceManager::new();
+        let _ = sm2.add_virtual("a.cpp", String::new()).unwrap();
+        let oob_file = sm2.add_virtual("b.cpp", String::new()).unwrap();
+        let mut bad_file = table.clone();
+        bad_file.set_imported_file_range(a, Ok(FileRange { file: oob_file, start: 0, end: 1 }));
+        assert!(bad_file.check_restored_files(&sm).is_err(), "out-of-bounds FileId must fail");
+
+        let mut bad_end = table.clone();
+        bad_end.set_imported_file_range(a, Ok(FileRange { file, start: 0, end: 99 }));
+        assert!(bad_end.check_restored_files(&sm).is_err(), "end > file_len must fail");
+
+        let mut bad_order = table.clone();
+        bad_order.set_imported_file_range(a, Ok(FileRange { file, start: 5, end: 2 }));
+        assert!(bad_order.check_restored(3).is_err(), "start > end must fail");
+        assert!(bad_order.check_restored_files(&sm).is_err(), "start > end must fail");
     }
 }

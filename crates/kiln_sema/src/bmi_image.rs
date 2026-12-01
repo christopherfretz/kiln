@@ -7945,6 +7945,73 @@ mod tests {
         fuzz(&encode(&sample()));
         fuzz(&encode(&class_sample()));
         fuzz(&encode(&template_sample()));
+        fuzz(&encode(&extents_sample()));
+    }
+
+    fn extents_sample() -> Image {
+        let mut img = sample();
+        img.files = vec![FileRec {
+            name: "m.cppm".to_owned(),
+            path: "/tmp/m.cppm".to_owned(),
+            len: 200,
+            hash: 1,
+            system: false,
+            text: None,
+            lines: Vec::new(),
+        }];
+        img.slocs = vec![
+            SlocRec::File { file: 0, from: NONE, marks: Vec::new() },
+            SlocRec::Macro { spelling: 10, len: 5, exp: [20, 25], name: [20, 22] },
+        ];
+        let mut locs = [NONE; 10];
+        locs[0] = 10;
+        locs[1] = 40;
+        img.extents.entries = vec![
+            (0, NONE, locs, 1, extents::RangeVerdict::OkSameAsFull),
+            (1, NONE, locs, 1, extents::RangeVerdict::Ok { file: 0, start: 50, end: 90 }),
+            (2, NONE, locs, 1, extents::RangeVerdict::SpansFiles),
+            (3, NONE, locs, 1, extents::RangeVerdict::Imported),
+            (4, NONE, locs, 1, extents::RangeVerdict::StaleFile),
+        ];
+        img
+    }
+
+    #[test]
+    fn extent_verdicts_compact_encoding_and_validation() {
+        type Corrupt = (&'static str, fn(&mut Image));
+        let img = extents_sample();
+        let encoded = encode(&img);
+        assert_eq!(decode(&encoded), Ok(img.clone()));
+
+        // `OkSameAsFull` saves 12 bytes compared to explicit `Ok { file, start, end }`.
+        let mut explicit = img.clone();
+        explicit.extents.entries[0].4 = extents::RangeVerdict::Ok { file: 0, start: 10, end: 40 };
+        assert_eq!(encode(&explicit).len(), encoded.len() + 12);
+
+        // Corrupt `OkSameAsFull` cases must all be rejected cleanly.
+        let cases: [Corrupt; 4] = [
+            ("full is NONE", |i| {
+                i.extents.entries[0].2[0] = NONE;
+            }),
+            ("full lo > hi", |i| {
+                i.extents.entries[0].2[0] = 50;
+                i.extents.entries[0].2[1] = 20;
+            }),
+            ("full crosses past file len into macro sloc", |i| {
+                i.extents.entries[0].2[0] = 190;
+                i.extents.entries[0].2[1] = 202;
+            }),
+            ("full lies in a macro sloc", |i| {
+                // Record 0 covers 0..=200, so record 1 (Macro) starts at 201.
+                i.extents.entries[0].2[0] = 201;
+                i.extents.entries[0].2[1] = 204;
+            }),
+        ];
+        for (why, mutate) in cases {
+            let mut bad = img.clone();
+            mutate(&mut bad);
+            assert!(decode(&encode(&bad)).is_err(), "{why}");
+        }
     }
 
     /// Stage S6: `sample` plus, at global scope, `export using ns::f;`
