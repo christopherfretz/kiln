@@ -63,8 +63,10 @@ fn using_directive_between_alias_and_class() {
 /// (whose copies of a using-directive have no row), declarations nested
 /// in a declarator (a parameter, a class an elaborated-type-specifier
 /// in a parameter declares: both precede the function, whose locus is
-/// after its declarator), tentatively parsed declarations, and
-/// using-directives at block scope and in a lambda.
+/// after its declarator), tentatively parsed declarations,
+/// using-directives at block scope and in a lambda, and the declarations
+/// in a `static_assert` and a consteval block (both made after their
+/// condition).
 #[test]
 fn suspects_keep_the_order() {
     let src = r"
@@ -93,6 +95,9 @@ void blk() {
 }
 using namespace n;
 namespace al2 = n;
+static_assert([] { int w = 1; return w; }() == 1);
+consteval { int z = 0; static_assert(true); (void)z; }
+int after_blocks;
 ";
     with_tu("suspects.cpp", src, |tu, sm| {
         assert_eq!(tu.ast.decl_order_violations(sm), Vec::<String>::new());

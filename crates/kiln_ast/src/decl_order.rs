@@ -133,8 +133,18 @@ impl crate::Ast {
             // A declaration nested in `d`'s declaration before its body (a
             // parameter, a class an elaborated-type-specifier in a
             // parameter declares) precedes `d`, whose locus is after its
-            // declarator.
-            let before_body = if e.body.lo.is_valid() { e.body.lo } else { e.own.hi };
+            // declarator. A `static_assert` and a consteval block are made
+            // from their finished condition (a consteval block's body is
+            // its lambda's), so all they contain precedes them.
+            let made_at_end =
+                matches!(self.decls.get(d).kind(), DeclKind::StaticAssert | DeclKind::ConstevalBlock);
+            let before_body = if made_at_end && e.full.hi.is_valid() {
+                e.full.hi
+            } else if e.body.lo.is_valid() {
+                e.body.lo
+            } else {
+                e.own.hi
+            };
             let lo = if e.full.lo.is_valid() { e.full.lo } else { e.own.lo };
             if lo.is_valid()
                 && tu_position(sm, lo) <= *mpos

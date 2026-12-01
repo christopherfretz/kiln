@@ -980,8 +980,10 @@ declarator (before its initializer or body), so the parameters and the
 classes an elaborated-type-specifier in its declarator declares
 precede it (`void f(struct Q*)`: `Q`, the parameter, `f`); a class or
 enumeration at its head; a namespace at its name; a template's
-parameters before the templated declaration; a namespace alias and a
-using-directive at their end; a for-range-declaration's variables (and
+parameters before the templated declaration; a namespace alias, a
+using-directive, a `static_assert` and a consteval block at their end
+(the latter two after their condition, a consteval block's body that
+of its synthesized lambda, so the declarations in them precede them); a for-range-declaration's variables (and
 an expansion statement's) after the for-range-initializer
 ([stmt.ranged]/1, [stmt.expand]), so the declarations in the
 initializer precede them. Macro expansions change nothing (the
@@ -1041,7 +1043,7 @@ environment turns the table on and reports each violation as the
 error `kiln internal check failed (KILN_DECL_ORDER_VERIFY): ...`
 (`drv_verify_decl_order`), so `KILN_DECL_ORDER_VERIFY=1 cargo xtask
 test tests/conformance` checks every unit of the corpus (WP-3900: no
-violation over its 8,847 tests). Tests:
+violation over its 8,850 tests). Tests:
 `crates/kiln_parse/tests/decl_order.rs` (the repro, the suspects, the
 class-body exemption, and the checker over corpus directories in CI),
 `tests/conformance/decl_extents/order-using-directive.cpp` (the dump

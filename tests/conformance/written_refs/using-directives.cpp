@@ -5,8 +5,9 @@
 // namespace alias written there names the alias; the alias's own name is
 // a declaration and has no entry. Both look up namespace names only, so
 // the function `outer` does not hide the namespace in `hides`. An
-// alias's names are enclosed by the alias, a directive's by the
-// directive (§18.3, WP-3901).
+// alias's names are enclosed by the alias, and a directive's names by
+// the directive's own declaration, as an alias's are (§18.3,
+// WP-3901).
 //@ written-refs: using-directives.refs
 namespace outer {
 namespace inner {
