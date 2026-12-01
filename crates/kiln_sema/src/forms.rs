@@ -463,7 +463,7 @@ impl Sema<'_, '_> {
             let e = self.recover_err(&Self::list_exprs(l), loc);
             return self.mark_expr_error(e);
         }
-        let ty = if self.is_ctad_placeholder(ty) {
+        let ty = if self.is_ctad_placeholder(ty) || self.template_param_placeholder(ty).is_some() {
             self.act_on_ctad_list_cast_type(ty, l, loc)
         } else {
             self.auto_cast_type(ty, &[], Some(l), loc)
