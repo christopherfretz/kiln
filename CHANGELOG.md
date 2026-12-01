@@ -112,6 +112,48 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`FORMAT_VERSION` 213) or BMI (`IMAGE_VERSION` 117) bump.
   spec/sema.md §4.4, spec/sema-class.md §8.3.
 
+### Added (WP-3865)
+
+- Opt-in skipped-inclusion resolution in the preprocessing record
+  (`PpOptions::pp_record_resolve_skipped`,
+  `FrontEndOptions::pp_record_resolve_skipped`,
+  `-fkiln-pp-record-resolve-skipped`, default off; requested by a tooling
+  client): `SkippedInclusion::resolution` (`SkippedIncResolution`:
+  `Found(FileId) | NotFound | Unresolved`) records what a skipped-group
+  `#include`, `#include_next`, `#import`, or `#embed` directive with a
+  header-name operand would resolve to under the TU's search state at
+  that point (quote/angled, `#include_next` from the directive's search
+  directory entry, `#embed` directories), using identify-only `stat`
+  (`(dev, ino)`) with zero file reads, zero UTF-8 decoding, and zero file
+  location-space consumption, without perturbing `-M`/`-MD` dependencies,
+  `FrontEnd::consulted`, `PpCallbacks`, `#pragma once` / `#import` /
+  `entered` marks, `LookupLog`, header characteristics, include guards,
+  or diagnostics. Performs zero filesystem lookups when off; on
+  `<bits/stdc++.h>` (`-std=c++26`, 367 skipped inclusions), enabling it
+  resolves 336 `Found` and 31 `NotFound` (+57 `statx`, +0 `openat`, +0
+  `read` bytes, +0.15 MiB RSS). Carried through PCH snapshots
+  (`FORMAT_VERSION` 216; module `IMAGE_VERSION` unchanged at 118).
+  spec/pp.md.
+
+### Fixed (WP-3862, WP-3863)
+
+- `PpRecord` `IncOutcome::Embedded` inclusion rows now carry the
+  embedded resource's `FileId` in `Inclusion::file` (the same
+  `SourceManager` identity as `Entered` rows, resolved via identify-only
+  `stat` with zero extra file reads, zero UTF-8 decoding, and zero file
+  location-space consumption; `None` only when replayed from a module
+  file), upholding the invariant that every file entered or embedded has
+  an `Entered`, `Imported`, or `Embedded` row naming it while a file only
+  probed by `__has_include` has only a `queries()` row (found by a
+  tooling client; spec/pp.md).
+- `#import` of an unguarded header already entered by an earlier
+  `#include` now skips re-entry (recording `IncOutcome::SkippedOnce`)
+  and marks the file imported so later `#include`s skip it too, matching
+  clang 19 and 22 (`HeaderSearch::ShouldEnterIncludeFile`), including
+  across PCH snapshots and C++20 header units while keeping named
+  modules' `#import` state isolated without altering
+  `Preprocessor::was_entered` (found by a tooling client; spec/pp.md).
+
 ### Added (WP-3850)
 
 - The declaration-extent table (`-fkiln-decl-extents`) records each
