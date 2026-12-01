@@ -9,14 +9,86 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeView};
 use kiln_ast::written_refs::{
     AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl, PatternNode,
-    QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RangeFault, RefLookup, RefMark,
-    RefQualifier, RefRole, WrittenRef, WrittenRefId,
+    QualLink, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, RangeFault, RefLookup,
+    RefMark, RefQualifier, RefRole, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
-use kiln_source::Span;
+use kiln_source::{Loc, SourceManager, Span};
 
 use crate::Sema;
+
+/// How many consumed tokens [`RecentTokens`] keeps: more than the
+/// tokens of any operator-function-id and of a usual conversion-type-id
+/// (a longer name is not checked).
+const RECENT: usize = 32;
+
+/// The last tokens the parser consumed while the written-reference table
+/// is on, oldest overwritten first: what [`Sema::push_written_ref`]
+/// checks a multi-token name against (spec/ast.md §18.2.1, WP-3866).
+#[derive(Clone, Debug)]
+pub(crate) struct RecentTokens {
+    spans: [Span; RECENT],
+    next: usize,
+    len: usize,
+}
+
+impl Default for RecentTokens {
+    fn default() -> Self {
+        RecentTokens { spans: [Span::INVALID; RECENT], next: 0, len: 0 }
+    }
+}
+
+impl RecentTokens {
+    fn push(&mut self, span: Span) {
+        self.spans[self.next] = span;
+        self.next = (self.next + 1) % RECENT;
+        self.len = (self.len + 1).min(RECENT);
+    }
+
+    /// The `k`th newest token (0 the newest), `k < len`.
+    fn back(&self, k: usize) -> Span {
+        self.spans[(self.next + RECENT - 1 - k) % RECENT]
+    }
+
+    /// The tokens of the name written at `range` as `(last, first)`
+    /// indices for [`Self::back`] (`last <= first`), when all of them are
+    /// still kept.
+    fn name_tokens(&self, range: Span) -> Option<(usize, usize)> {
+        let last = (0..self.len).find(|&k| self.back(k).hi == range.hi)?;
+        let first = (last..self.len).find(|&k| self.back(k).lo == range.lo)?;
+        Some((last, first))
+    }
+}
+
+/// True if the source text between two consecutive tokens, the end of
+/// one at `a` and the start of the next at `b`, is blank (whitespace,
+/// comments, line splices), or the two are in different location spaces
+/// (where [`SourceManager::one_space_range`] decides). `__VA_OPT__(`
+/// and `)` around a token of a macro body are not blank.
+fn blank_between(sm: &SourceManager, a: Loc, b: Loc) -> bool {
+    let Some(d) = sm.same_entry_distance(a, b) else { return true };
+    if d == 0 {
+        return true;
+    }
+    let Some(text) = sm.span_text(Span::new(sm.spelling_loc(a), sm.spelling_loc(b))) else {
+        return true;
+    };
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c.is_ascii_whitespace() || c == '\\' || c == '\x0b' || kiln_lex::is_unicode_whitespace(c)
+        {
+            rest = &rest[c.len_utf8()..];
+        } else if let Some(r) = rest.strip_prefix("//") {
+            rest = r.find('\n').map_or("", |i| &r[i..]);
+        } else if let Some(r) = rest.strip_prefix("/*") {
+            rest = r.find("*/").map_or("", |i| &r[i + 2..]);
+        } else {
+            return false;
+        }
+    }
+    true
+}
 
 /// What a built name expression resolved to.
 #[derive(Clone, Copy)]
@@ -46,7 +118,7 @@ impl Sema<'_, '_> {
     /// `target` (a function template, or a member of a class template
     /// specialization): the parser records the name with it after the
     /// declaration (stage 3, spec/ast.md §18.4).
-    pub(crate) fn note_written_inst_target(&mut self, loc: kiln_source::Loc, target: DeclId) {
+    pub(crate) fn note_written_inst_target(&mut self, loc: Loc, target: DeclId) {
         if self.records_written_refs() {
             self.ast.written_refs.set_inst_target(loc, target);
         }
@@ -778,7 +850,7 @@ impl Sema<'_, '_> {
     /// waits for instantiation, else unresolved when lookup found none.
     pub(crate) fn note_written_offsetof_member(
         &mut self,
-        loc: kiln_source::Loc,
+        loc: Loc,
         field: Option<DeclId>,
         dependent: bool,
     ) {
@@ -807,7 +879,7 @@ impl Sema<'_, '_> {
     /// member of an anonymous member is designated after the anonymous
     /// member itself, so the last call names the member written).
     #[inline]
-    pub(crate) fn resolve_written_designator(&mut self, loc: kiln_source::Loc, field: DeclId) {
+    pub(crate) fn resolve_written_designator(&mut self, loc: Loc, field: DeclId) {
         if self.inst.stack.is_empty()
             && let Some(id) = self.ast.written_refs.designator_at(loc)
         {
@@ -818,7 +890,7 @@ impl Sema<'_, '_> {
 
     /// The end of the token starting at `at` (for a name whose token
     /// the parser no longer holds).
-    pub fn token_end_of(&self, at: kiln_source::Loc) -> Option<kiln_source::Loc> {
+    pub fn token_end_of(&self, at: Loc) -> Option<Loc> {
         self.token_end(at)
     }
 
@@ -857,7 +929,7 @@ impl Sema<'_, '_> {
     }
 
     /// Records a lambda capture's name `[x]` at `loc` naming `var`.
-    pub(crate) fn note_written_capture(&mut self, loc: kiln_source::Loc, var: DeclId) {
+    pub(crate) fn note_written_capture(&mut self, loc: Loc, var: DeclId) {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return;
         }
@@ -1373,13 +1445,9 @@ impl Sema<'_, '_> {
             ctx = c;
         }
         let enclosing = Some(ctx);
-        // A name whose tokens come from different location spaces (an
-        // operator-function-id whose `operator` a macro spells, `==`
-        // written in the file) is mapped to the innermost enclosing
-        // invocations that put it in one (spec/ast.md §18.2.1); the
-        // expression's own location is kept for the join (§18.11.1).
         let written_lo = range.lo;
-        let range = self.diags.sm().one_space_range(range).unwrap_or(range);
+        let (range, exact) = self.written_range(range);
+        let flags = if exact { flags } else { flags | REF_INEXACT };
         let mut r = WrittenRef {
             range,
             entity,
@@ -1401,12 +1469,47 @@ impl Sema<'_, '_> {
         );
         let id = self.ast.written_refs.push(r)?;
         if range.lo != written_lo {
+            // The expression keeps its own location for the join
+            // (spec/ast.md §18.11.1).
             self.ast.written_refs.set_expr_lo(id, written_lo);
         }
         if entity.is_some() {
             self.fill_written_provenance(id);
         }
         Some(id)
+    }
+
+    /// Notes a token the parser consumed (spec/ast.md §18.2.1; called
+    /// only while the table is on).
+    pub fn note_consumed_token(&mut self, span: Span) {
+        self.recent_toks.push(span);
+    }
+
+    /// The range a name written at `range` is recorded with, and whether
+    /// it is exact (spec/ast.md §18.2.1). A name whose tokens come from
+    /// different location spaces (an operator-function-id whose
+    /// `operator` a macro spells, `==` written in the file) is mapped into
+    /// one by [`SourceManager::one_space_range`]. When no range covers
+    /// exactly the name's text (the mapping fails, or text between two of
+    /// its tokens in one space is not blank, as `__VA_OPT__` leaves it),
+    /// the range is the name's first token, flagged
+    /// [`REF_INEXACT`]: still a valid range, and never one that takes
+    /// in text of other tokens.
+    fn written_range(&self, range: Span) -> (Span, bool) {
+        let sm = self.diags.sm();
+        let ring = &self.recent_toks;
+        let toks = ring.name_tokens(range);
+        let one_run = toks.is_none_or(|(last, first)| {
+            (last..first).all(|k| blank_between(sm, ring.back(k + 1).hi, ring.back(k).lo))
+        });
+        if one_run && let Some(r) = sm.one_space_range(range) {
+            return (r, true);
+        }
+        let first = match toks {
+            Some((_, first)) => ring.back(first),
+            None => Span::new(range.lo, self.token_end(range.lo).unwrap_or(range.lo)),
+        };
+        (first, false)
     }
 
     /// What the name expression `e` (implicit conversions peeled)

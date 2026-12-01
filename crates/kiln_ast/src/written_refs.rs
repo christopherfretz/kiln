@@ -294,6 +294,13 @@ pub const REF_GROUP: u8 = 32;
 /// `(builtin)`. Distinguishes a selected built-in candidate from
 /// [`REF_UNRESOLVED`].
 pub const REF_BUILTIN: u8 = 64;
+/// [`WrittenRef::flags`]: the name's tokens are not one run of source
+/// text in one location space (an operator-function-id split by an
+/// `#include`, or whose `operator` comes from a macro argument after
+/// other tokens of the invocation, or whose tokens `__VA_OPT__` emits
+/// apart), so no range covers exactly the name; `range` is its first
+/// token (spec/ast.md §18.2.1, WP-3866). Dumped `inexact`.
+pub const REF_INEXACT: u8 = 128;
 
 /// A declarator group of two or more declarators (spec/ast.md §18.3.1):
 /// a run of [`WrittenRefs`]' group declarations, the first of which an
@@ -3240,6 +3247,9 @@ impl WrittenRefs {
                 out.push_str(" dep");
             }
             dump_rewrite_flags(r.flags, &mut out);
+            if r.flags & REF_INEXACT != 0 {
+                out.push_str(" inexact");
+            }
             if sm.is_macro_loc(r.range.lo) {
                 out.push_str(" exp=");
                 out.push_str(&pos(sm.expansion_loc(r.range.lo)));

@@ -372,6 +372,10 @@ pub struct Sema<'a, 'sm> {
     /// A GNU dialect (`-std=gnu++NN`): some extension warnings are
     /// off by default (clang's `*_in_gnu_mode` diagnostics, WP-183).
     pub gnu: bool,
+    /// The options the unit's tokens were lexed with, for measuring a
+    /// token the parser no longer holds by lexing it again
+    /// (`Sema::token_end`; set by the parser, `None` before it runs).
+    pub lex_opts: Option<kiln_lex::LexOptions>,
     /// GNU89 inline semantics in C (`-fgnu89-inline`, or before C99):
     /// an `extern inline` definition is inline-only and may be followed
     /// by another definition (clang `canRedefineFunction`, WP-1286).
@@ -511,6 +515,11 @@ pub struct Sema<'a, 'sm> {
     /// `ExcessPrecisionNotSatisfied`: the first such division's operator,
     /// and per wider type its count (starting at its index in the list).
     pub(crate) complex_div_unmet: (Option<Loc>, Vec<(QualType, usize)>),
+    /// The last tokens the parser consumed while the written-reference
+    /// table is on (`Sema::note_consumed_token`): a recorded name's
+    /// tokens are checked to be one run of source text
+    /// (spec/ast.md §18.2.1).
+    pub(crate) recent_toks: written_refs::RecentTokens,
     /// `-fkiln-dump-cfg`: build the graph of every analysed body and
     /// append its dump to [`Sema::cfg_out`] (spec/sema.md §7.5.1).
     pub cfg_dump: bool,
@@ -1665,6 +1674,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             expansion_element_init: false,
             expansion_vars: Vec::new(),
             gnu: false,
+            lex_opts: None,
             gnu89_inline: false,
             c: None,
             clang_compat: 22,
@@ -1694,6 +1704,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             fp_eval_on_command_line: false,
             complex_promoted: false,
             complex_div_unmet: (None, Vec::new()),
+            recent_toks: written_refs::RecentTokens::default(),
             cfg_dump: false,
             cfg_stats: false,
             full_deduction: false,

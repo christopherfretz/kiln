@@ -1,0 +1,19 @@
+10:34-10:35  type  'S' -> S@8:8 in=static_assert@10:1
+10:37-10:46  designator  'caf\u00e9' -> S::café@8:16 in=static_assert@10:1
+11:34-11:35  type  'S' -> S@8:8 in=static_assert@11:1
+11:37-12:2  designator  'a\
+b' -> S::ab@8:31 in=static_assert@11:1
+13:34-13:35  type  'S' -> S@8:8 in=static_assert@13:1
+13:37-13:74  designator  'x\N{LATIN SMALL LETTER E WITH ACUTE}y' -> S::xéy@9:8 in=static_assert@13:1
+14:34-14:35  type  'S' -> S@8:8 in=static_assert@14:1
+14:37-14:48  designator  '\U000000e9z' -> S::éz@9:51 in=static_assert@14:1
+19:11-19:18  expr  'x\u00e9' -> xé@16:7 in=g@15:5
+19:29-19:32  expr  'xé' -> xé@16:7 in=g()::(lambda)::operator()@19:10
+19:35-19:36  operator  '(' -> g()::(lambda)::operator()@19:10 close=19:36 in=g@15:5 how=member search=operator():member+conversions
+19:41-20:2  expr  'a\
+b' -> ab@17:7 in=g@15:5
+20:13-20:15  expr  'ab' -> ab@17:7 in=g()::(lambda)::operator()@19:40
+20:18-20:19  operator  '(' -> g()::(lambda)::operator()@19:40 close=20:19 in=g@15:5 how=member search=operator():member+conversions
+token-less  10:51  builtin-conversion -> (builtin) how=builtin
+token-less  13:79  builtin-conversion -> (builtin) how=builtin
+token-less  14:53  builtin-conversion -> (builtin) how=builtin

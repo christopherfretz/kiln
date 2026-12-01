@@ -3101,7 +3101,7 @@ field `Ast::written_refs`. Built in stages:
 | `enclosing` | `Option<DeclId>` (4) | the innermost declaration whose source extent contains the name's first token (§18.3); `None` only when the table was filled without a TU |
 | `qualifier` | `RefQualifier` (4) | for a name written after `::`: the entry of the component immediately to its left, `GLOBAL` for a leading `::`, or `SPECIFIER` after a `decltype(...)::` or splice specifier, which has no entry (§18.11.2, WP-2828); `NONE` for an unqualified name |
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
-| `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1) |
+| `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
@@ -3184,7 +3184,10 @@ documents.)
 
 A range is measured from the token the parser consumed; where the
 parser no longer holds the token, sema re-reads the text from the
-token's start (`Sema::token_end`) and maps the end back with
+token's start (`Sema::token_end`, which hands a name with a `\u`, `\U` or `\N{...}`
+universal-character-name or a line splice to the lexer's own
+`kiln_lex::token_end`, so `caf\u00e9` and `a\` newline `b` are measured
+whole, `written_refs/ucn-splice.cpp`) and maps the end back with
 `SourceManager::loc_in_range_of(start, offset)`, never
 `SourceManager::loc(file, offset)`, which is the buffer's own range:
 for a name in an included header that put `hi` before `lo` (a
@@ -3200,8 +3203,26 @@ operator or type after it is written in the file (`R{}.OP==(r)`,
 `&R::OP==`, `OP int()` with `#define OP operator`) spans from the
 invocation `OP` to the end of its last token, the file range a reader
 sees; a name entirely inside one macro body or argument keeps its macro
-locations. The mapping happens before the check, so the check still
-holds every recorded entry to the contract. The expression keeps its
+locations. The mapping is exact: it never takes in text of a token the
+name does not have.
+
+A name whose tokens are not one run of source text in one space, so no
+range covers exactly its text, is recorded **inexact**: its range is
+the name's first token (still a valid range under the contract) and
+its flags carry `REF_INEXACT` (dumped `inexact`, §18.6). That is a name
+`one_space_range` gives no range for (`operator` before an `#include`
+whose header spells `==`; `W(R{}.OP) == r` with `#define W(x) x`,
+where the invocation also spells `R{}.`), and a name whose tokens lie
+in one space with text between them that is not blank (`R{}.VA(x)(r)`
+with `#define VA(...) __VA_OPT__(operator) ==`: `operator) ==` in the
+body). Sema tells the two apart with the last 32 tokens the parser
+consumed (`RecentTokens`, fed by `Parser::bump` while the table is
+on): the name's tokens are found there by its ends, and the text
+between two of them in one space must be whitespace, comments or line
+splices. A tooling client that rewrites names skips an inexact entry
+or handles it by hand; it never edits text that is not the name. The
+mapping happens before the check, so the check still holds every
+recorded entry to the contract. The expression keeps its
 own location (the macro location of `operator`), so such an entry
 records it as `RefLead::expr` (`WrittenRefs::expr_lo`) and `name_lo`
 returns it: the join (§18.11.1) is unchanged.
@@ -3785,7 +3806,7 @@ stage 1.
 prints, after diagnostics' end of the TU, one line per entry:
 
 ```
-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [rewritten] [reversed] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
+<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
 ```
 
 Positions are the spelling locations of `lo` and `hi` (the end column
@@ -3803,7 +3824,8 @@ and `tilde=` gives the `~` of a destructor name; `expr=` the
 expression's location of an entry whose range was mapped into one
 location space (where it is spelled, §18.2.1); `close=` the `]` or `)`
 of a subscript or call operator entry, and `rewritten` and `reversed`
-its flags (§18.13); `args=` the `<` and `>` of a friend function
+its flags (§18.13); `inexact` an entry whose range is only the name's
+first token (§18.2.1); `args=` the `<` and `>` of a friend function
 template specialization's template argument list (§18.11.2);
 `shared=` the rest of the declarator group that holds a `GROUP` entry
 with `in=` (§18.3.1). A `static_assert` prints `static_assert@` and its

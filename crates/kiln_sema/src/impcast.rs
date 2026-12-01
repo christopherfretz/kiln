@@ -551,7 +551,9 @@ impl Sema<'_, '_> {
     }
 
     /// The end of the identifier, keyword, number or punctuator token at
-    /// `at`, from the source text. For a macro location the token is
+    /// `at`, from the source text (a token holding a backslash, a
+    /// universal-character-name or a line splice, by
+    /// `kiln_lex::token_end`). For a macro location the token is
     /// measured where it is spelled and the end is that far past `at` in
     /// its expansion entry (clang `Lexer::getLocForEndOfToken`); `None`
     /// if it would leave the entry.
@@ -627,6 +629,17 @@ impl Sema<'_, '_> {
             ];
             let rest = text.get(i..).unwrap_or_default();
             i += PUNCT.iter().find(|p| rest.starts_with(p)).map_or(1, |p| p.len());
+        }
+        // A backslash in the token, a universal-character-name (`\u00e9`,
+        // `\U`, `\N{...}`) or a line splice (`a\<newline>b`), is measured
+        // by lexing the token again, as the parser read it ([lex.phases]
+        // phase 2, [lex.universal.char]; WP-3866: such a name was cut at
+        // the backslash).
+        if (text[start] == b'\\' || text.get(i) == Some(&b'\\'))
+            && let Some(opts) = self.lex_opts
+            && let Some(end) = kiln_lex::token_end(sm, self.ast.symbols(), at, opts)
+        {
+            return Some(end);
         }
         // In `at`'s own location range: `sm.loc(file, ..)` is the
         // buffer's own range, before every inclusion of the header

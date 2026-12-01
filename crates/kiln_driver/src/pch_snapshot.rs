@@ -223,7 +223,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 215 (WP-3849) `WrittenRefsSection::search_pool`, `search_rows` and
 /// `spec_search_rows` for operator name searches.
 /// version 216 (WP-3866) diagnostic ID `drv_verify_written_refs`;
-/// `RefLead::expr`, a mapped range's expression location.
+/// `RefLead::expr`, a mapped range's expression location; `Sema::lex_opts`
+/// (configuration) and `Sema::recent_toks` (scratch).
 pub(crate) const FORMAT_VERSION: u32 = 216;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

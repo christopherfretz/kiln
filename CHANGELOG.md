@@ -20,7 +20,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `operator` a macro spells while the next token is written in the file
   (`R{}.OP==(r)` with `#define OP operator`) is recorded as the file
   characters from the invocation through that token
-  (`SourceManager::one_space_range`).
+  (`SourceManager::one_space_range`). A name with a universal-character-name
+  (`caf\u00e9`, `\U...`, `\N{...}`) or a line splice is measured whole, not
+  up to its first backslash.
+- A name that is not one run of source text in one location space
+  (`operator` before an `#include` whose header spells `==`; a macro
+  invocation that spells more than the name, `W(R{}.OP) == r`; a name
+  built by `__VA_OPT__` with text after it in the body) is recorded with
+  its first token as the range and flagged inexact (`REF_INEXACT`, dumped
+  `inexact`). The first case crashed a debug build; the others recorded
+  text that is not the name.
 - A constructor's or destructor's ref-qualifier error in a header
   entered twice is reported once per entry, as clang 19 does; it was
   reported once.

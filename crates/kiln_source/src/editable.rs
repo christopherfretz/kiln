@@ -170,19 +170,21 @@ impl SourceManager {
         (span.lo.is_file() && self.offset_of(span.lo).is_some()).then_some(span)
     }
 
-    /// `range` in one location space: itself when `lo <= hi` in one
-    /// buffer range or expansion entry; else its file characters when
-    /// clang's `makeFileCharRange` rules map it to an ordered file range
-    /// (a name whose first token comes from a macro and whose last is
-    /// written in the file, `OP==` with `#define OP operator`, covers the
-    /// invocation `OP` through `==`); else the innermost pair of
-    /// enclosing invocations that is ordered in one space, the begin
-    /// walking outward through expansion starts and the end through
-    /// (exclusive) expansion ends as [`Self::expansion_span`] does (such
-    /// a name inside a macro body stays in the body). `None` when no level
-    /// puts the ends in one space, in order (ends in different files,
-    /// unknown locations). Spec: spec/source.md "Ranges in one location
-    /// space".
+    /// `range` in one location space, covering exactly the characters
+    /// it stands for: itself when `lo <= hi` in one buffer range or
+    /// expansion entry; else its file characters when clang's
+    /// `makeFileCharRange` rules map it to an ordered file range (a name
+    /// whose first token comes from a macro and whose last is written in
+    /// the file, `OP==` with `#define OP operator`, covers the invocation
+    /// `OP` through `==`); else the first level where the same rules,
+    /// applied one expansion at a time, put the ends in one space in order
+    /// (the begin steps out of an expansion only from its first location,
+    /// the end only from its last, so the result never takes in a token
+    /// the range does not: such a name inside a macro body stays in the
+    /// body). `None` when no level does (ends in different files, a begin
+    /// inside a macro argument whose invocation holds other tokens before
+    /// it, unknown locations). Spec: spec/source.md "Ranges in one
+    /// location space".
     pub fn one_space_range(&self, range: Span) -> Option<Span> {
         if self.same_entry_distance(range.lo, range.hi).is_some() {
             return Some(range);
@@ -192,13 +194,10 @@ impl SourceManager {
         {
             return Some(r);
         }
-        let outward = |loc: Loc, end: bool| {
-            self.expansion_info(loc).map(|e| if end { e.expansion.hi } else { e.expansion.lo })
-        };
         let mut his = vec![range.hi];
         let mut hi = range.hi;
         while his.len() < MAX_DEPTH as usize
-            && let Some(h) = outward(hi, true)
+            && let Some(h) = self.at_immediate_end(hi)
         {
             his.push(h);
             hi = h;
@@ -208,7 +207,7 @@ impl SourceManager {
             if let Some(&h) = his.iter().find(|&&h| self.same_entry_distance(lo, h).is_some()) {
                 return Some(Span::new(lo, h));
             }
-            lo = outward(lo, false)?;
+            lo = self.at_immediate_start(lo)?;
         }
         None
     }
