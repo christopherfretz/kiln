@@ -1240,3 +1240,168 @@ fn counterfactual_using_depth_bound() {
     assert_eq!(u.qc("N70", "f", &cf), "f@1 using@71:N70?");
     assert_eq!(u.qc("P40", "g", &cf), "g@72 using@112:P40+");
 }
+
+/// An added using-declaration's qualifier is looked up from its new
+/// namespace with only what precedes that namespace, component by
+/// component: an alias declared after it (unqualified or after `::`), a
+/// component declared inside a later reopening, or one made ambiguous by
+/// a later inline namespace refuses the set. A namespace reopened later
+/// does not.
+#[test]
+fn counterfactual_added_using_qualifier_positions() {
+    let moved = |src: &str| {
+        let u = parse(src);
+        let using = u.member("lib", DeclKind::Using);
+        let (lib, app) = (NsRef::Real(u.ns("lib")), NsRef::Real(u.ns("app")));
+        let add = [(app, using)];
+        let remove = [(lib, using)];
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        u.qc("app", "f", &cf)
+    };
+    let alias_after = "namespace impl { void f(); }
+         namespace app {}
+         namespace X = impl;
+         namespace lib { using X::f; }";
+    assert_eq!(moved(alias_after), "f@1 using@4:app?");
+    assert_eq!(moved(&alias_after.replace("X::f", "::X::f")), "f@1 using@4:app?");
+    let alias_before = "namespace impl { void f(); }
+         namespace X = impl;
+         namespace app {}
+         namespace lib { using X::f; }";
+    assert_eq!(moved(alias_before), "f@1 using@4:app+");
+    assert_eq!(moved(&alias_before.replace("X::f", "::X::f")), "f@1 using@4:app+");
+    let member_after = "namespace impl { void f(); }
+         namespace a {}
+         namespace app {}
+         namespace a { namespace b = ::impl; }
+         namespace lib { using a::b::f; }";
+    assert_eq!(moved(member_after), "f@1 using@5:app?");
+    let ambiguous_after = "namespace a { namespace b { void f(); } }
+         namespace lib { using a::b::f; }
+         namespace a { inline namespace v { namespace b {} } }
+         namespace app {}";
+    assert_eq!(moved(ambiguous_after), "f@1 using@2:app?");
+    let reopened_after = "namespace a { namespace b { void f(); } }
+         namespace app {}
+         namespace a { void g(); }
+         namespace lib { using a::b::f; }";
+    assert_eq!(moved(reopened_after), "f@1 using@4:app+");
+}
+
+/// [namespace.udecl]/14: an added using-declaration whose function has
+/// the parameter-type-list of a function its new namespace declares
+/// (before or after), or that meets a variable of the name there, is
+/// refused; another overload is answered.
+#[test]
+fn counterfactual_added_using_destination_conflict() {
+    let moved = |src: &str| {
+        let u = parse(src);
+        let using = u.member("lib", DeclKind::Using);
+        let (lib, app) = (NsRef::Real(u.ns("lib")), NsRef::Real(u.ns("app")));
+        let add = [(app, using)];
+        let remove = [(lib, using)];
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        u.qc("app", "swap", &cf)
+    };
+    let base = "namespace s { void swap(int&, int&); }
+         namespace lib { using s::swap; }\n";
+    assert_eq!(
+        moved(&format!("{base}namespace app {{ void swap(int&, int&); }}")),
+        "swap@3 own; swap@1 using@2:app?"
+    );
+    assert_eq!(
+        moved(&format!("{base}namespace app {{ int swap; }}")),
+        "swap@3 own; swap@1 using@2:app?"
+    );
+    assert_eq!(
+        moved(&format!("{base}namespace app {{ void swap(double&, double&); }}")),
+        "swap@3 own; swap@1 using@2:app+"
+    );
+    // The destination declared first, its conflicting function later.
+    let early = "namespace s { void swap(int&, int&); }
+         namespace app {}
+         namespace lib { using s::swap; }
+         namespace app { void swap(int&, int&); }";
+    assert_eq!(moved(early), "swap@4 own; swap@1 using@3:app?");
+}
+
+/// A declaration moved into a namespace that declares the name: another
+/// overload is answered; a function with its parameter-type-list (the
+/// pasted declaration would redeclare it), a class declared there, or a
+/// using-declaration bringing such a function in is refused.
+#[test]
+fn counterfactual_move_into_declaring_namespace() {
+    let moved = |src: &str, n: &str| {
+        let u = parse(src);
+        let d = u.decl("A", n);
+        let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+        let add = [(b, d)];
+        let remove = [(a, d)];
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        lookup_in_namespace(&u.ast, b, u.id(n), &cf).map(|r| u.render(&r, &cf)).map_err(|e| (e, d))
+    };
+    let refused = |r: Result<String, (NsViewError, DeclId)>| match r {
+        Err((NsViewError::Unanswerable(x), d)) => x == d,
+        _ => false,
+    };
+    assert!(refused(moved("namespace A { void f(); } namespace B { void f(); }", "f")));
+    assert!(refused(moved("namespace A { struct S {}; } namespace B { struct S; }", "S")));
+    assert!(refused(moved(
+        "namespace s { void f(); } namespace A { void f(); } namespace B { using s::f; }",
+        "f"
+    )));
+    assert_eq!(
+        moved("namespace A { void f(); }\nnamespace B { void f(int); }", "f"),
+        Ok("f@2 own; f@1 own".to_owned())
+    );
+    assert_eq!(
+        moved(
+            "namespace A { void f(); }\nnamespace s { void f(int); }\nnamespace B { using s::f; }",
+            "f"
+        ),
+        Ok("f@2 using@3:B+; f@1 own".to_owned())
+    );
+}
+
+/// A shadow whose declaration the view removes reports the latest
+/// declaration left before the using-declaration.
+#[test]
+fn counterfactual_removed_shadow_target() {
+    let u = parse(
+        "namespace A { void f(); }
+         namespace A { void f(); }
+         namespace B { using A::f; }",
+    );
+    let f2 = u.decl("A", "f");
+    assert_eq!(u.line(f2), 2);
+    assert_eq!(u.qi("B", "f"), "f@2 using@3:B");
+    let cf = NsCounterfactual { remove: &[(NsRef::Real(u.ns("A")), f2)], ..Default::default() };
+    assert_eq!(u.qc("B", "f", &cf), "f@1 using@3:B+");
+}
+
+/// A function template's explicit specialization left behind, or an
+/// explicit instantiation of it, makes its move partial: refused. With
+/// the specialization removed too, answered.
+#[test]
+fn counterfactual_template_partial_move() {
+    let src = "namespace A { template<class T> void f(T); template<> void f<int>(int); }
+         namespace B {}";
+    let u = parse(src);
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let t = u.decl("A", "f");
+    assert_eq!(u.ast.decls.get(t).kind(), DeclKind::FunctionTemplate);
+    let cf = NsCounterfactual { add: &[(b, t)], remove: &[(a, t)], ..Default::default() };
+    assert_eq!(u.qe("B", "f", &cf), NsViewError::Unanswerable(t));
+    let spec = u.member("A", DeclKind::Function);
+    let cf =
+        NsCounterfactual { add: &[(b, t)], remove: &[(a, t), (a, spec)], ..Default::default() };
+    assert_eq!(u.qc("B", "f", &cf), "f@1 own");
+    let u = parse(
+        "namespace A { template<class T> void f(T) {} template void f<int>(int); }
+         namespace B {}",
+    );
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let t = u.decl("A", "f");
+    let cf = NsCounterfactual { add: &[(b, t)], remove: &[(a, t)], ..Default::default() };
+    assert_eq!(u.qe("B", "f", &cf), NsViewError::Unanswerable(t));
+}

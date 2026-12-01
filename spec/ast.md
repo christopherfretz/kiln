@@ -971,7 +971,23 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     added declaration whose entity has another declaration the view does
     not remove is a partial move (the pasted declaration would declare a
     different entity, or redeclare one elsewhere): a lookup that meets it
-    is `Unanswerable(declaration)`. A
+    is `Unanswerable(declaration)`. A template's explicit specializations
+    and partial specializations (their written declarations) count as its
+    declarations, and an explicit instantiation of it (no declaration the
+    view could remove) always makes its move partial. A friend
+    declaration, a block-scope `extern` declaration or a redeclaration in
+    an `extern "C"` block elsewhere left behind is a partial move too
+    (refused, though some such moves are well-formed). An added
+    declaration that may conflict with, or redeclare, a declaration of its
+    name in its new namespace is `Unanswerable(declaration)` too: an own
+    entry there (hidden friends included, a using-declaration's shadows as
+    its set in the view), a namespace the view puts there, or an `add`
+    there from another namespace (an added using-declaration from another
+    namespace always counts). Two declarations of different entities may
+    conflict unless both are functions without C language linkage whose
+    parameter-type-lists (or `...`) differ, or one is a function and the
+    other a function template ([basic.scope.scope]/4); a class and a
+    function of one name are refused though they may coexist. A
     `UsingDirective` adds its directive to `ns` (its target is the
     nominated namespace; an alias resolves). A
     `Using`, `UsingEnum` or one of their shadows (which stands for its
@@ -1015,19 +1031,23 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     guessed. An added using-declaration (moved into real namespace `t`)
     is recomputed with no point of declaration and is exact when every
     place in `t` gives the same set: its qualifier still names the same
-    namespace written in `t` (it starts with `::`, or no namespace from
-    `t` out to the translation unit declares its first component's name
-    nor does any namespace their using-directives nominate, transitively,
-    and in the translation unit the name finds only the original
-    namespace or alias and nothing its directives nominate declares it),
-    `t` is not inside a re-homed namespace, the lookup meets no added
+    namespace written anywhere in `t` (each component, looked up with
+    only the declarations and using-directives that precede `t`'s first
+    declaration, finds exactly the namespace or alias it found in the
+    unit: the first one, unless after `::`, only when no namespace from
+    `t` out to the translation unit declares its name nor does any
+    namespace their using-directives, or the translation unit's,
+    nominate, transitively; it is then looked up in the translation
+    unit, each later one in the namespace before it), `t` is not inside a re-homed namespace, the lookup meets no added
     declaration or using-directive and none inside a re-homed namespace,
     and every declaration and using-directive it reads (nested
-    recomputations included) precedes `t`'s first declaration; otherwise
-    `NotRecomputed`. Each
+    recomputations included) precedes `t`'s first declaration, and
+    nothing it brings in may conflict with a declaration of its name in
+    `t`, before or after ([namespace.udecl]/14; the test of added
+    declarations above); otherwise `NotRecomputed`. Each
     declaration brought in is reported as the declaration the unit's
-    shadow names, else its latest declaration before the
-    using-declaration. A using-declaration whose set becomes empty makes
+    shadow names (unless the view removes that declaration), else its
+    latest declaration before the using-declaration that the view keeps. A using-declaration whose set becomes empty makes
     the program ill-formed ([namespace.udecl]/1): the lookup that reaches
     it is `NsViewError::UsingNamesNothing(using-declaration)`, also
     through other using-declarations. When the set cannot be recomputed
@@ -1137,7 +1157,19 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   an added `using std::swap;` exact, and refused for each failed
   condition (the first component redeclared in the new namespace or
   nominated at the translation unit, an added declaration met, a later
-  declaration of the name); a `using enum` flagged
+  declaration of the name); its qualifier looked up from the new
+  namespace by position (an alias declared after it, unqualified and
+  after `::`; a component declared in a later reopening; a component made
+  ambiguous by a later inline namespace: refused; a namespace reopened
+  later: answered); a conflict with the new namespace's function of the
+  same parameter-type-list (before and after) or variable refused,
+  another overload answered; a function moved next to one of the same
+  parameter-type-list, a class next to its declaration, or a function
+  next to a using-declaration bringing such a one in, refused, another
+  overload answered; a shadow whose declaration is removed reporting
+  the one left; a function template moved without its explicit
+  specialization or with an explicit instantiation refused, with the
+  specialization answered; a `using enum` flagged
   and the flag propagated through another using-declaration; an emptied
   using-declaration (directly and through another) an error; the
   point-of-declaration rule (a later overload, a hidden friend

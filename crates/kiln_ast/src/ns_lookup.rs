@@ -34,6 +34,7 @@ use crate::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
 use crate::ids::DeclId;
 use crate::lookup::LookupFlags;
 use crate::names::DeclName;
+use crate::templates::SpecKind;
 use crate::types::Nns;
 use crate::written_refs::{QualLink, RefRole, WrittenRefId};
 
@@ -192,8 +193,11 @@ pub struct NsCounterfactual<'a> {
     /// using-declaration is recomputed when every place in the namespace
     /// gives the same set. To move an entity, list every declaration of
     /// it in `remove` and the moved ones here: a declaration whose entity
-    /// keeps another declaration is a partial move, and a lookup that
-    /// meets it is [`NsViewError::Unanswerable`]. A
+    /// keeps another declaration (a template: an explicit or partial
+    /// specialization, or any explicit instantiation) is a partial move,
+    /// and so is one that may conflict with or redeclare a declaration of
+    /// its name in the namespace; a lookup that meets either is
+    /// [`NsViewError::Unanswerable`]. A
     /// `Namespace` declaration is an error (use `rehome_ns`).
     pub add: &'a [(NsRef, DeclId)],
     /// `(namespace, declaration)`: the declaration is absent from the
@@ -964,9 +968,12 @@ impl<'a, 'c> View<'a, 'c> {
         out
     }
 
-    /// Notes declaration `d` read by an unplaced recomputation.
+    /// Notes declaration `d` read by an unplaced recomputation (a
+    /// namespace by its first declaration, where its name is declared).
     fn note(&self, d: DeclId) {
         if self.unplaced.get() {
+            let ast = self.ast;
+            let d = if ast.decls.get(d).kind() == DeclKind::Namespace { ast.first(d) } else { d };
             self.seen_max.set(self.seen_max.get().max(d.index()));
         }
     }
@@ -988,9 +995,154 @@ impl<'a, 'c> View<'a, 'c> {
     /// True when added declaration `d` moves only part of its entity:
     /// another declaration of it is not removed, so the pasted one would
     /// declare a different entity (or redeclare one elsewhere), which the
-    /// view cannot answer.
+    /// view cannot answer. A friend declaration, block-scope `extern` or
+    /// `extern "C"` redeclaration left elsewhere counts too (an
+    /// over-refusal: some such moves are well-formed).
     fn partial_move(&self, d: DeclId) -> bool {
-        self.ast.redecls_of(d).any(|r| r != d && !self.cf.remove.iter().any(|&(_, x)| x == r))
+        let ast = self.ast;
+        if ast.redecls_of(d).any(|r| r != d && !self.in_remove(r)) {
+            return true;
+        }
+        // A template's explicit specializations and partial
+        // specializations are declarations of it too, and an explicit
+        // instantiation names it where it is written (no declaration the
+        // view could remove).
+        let template = match ast.decls.get(d).kind() {
+            DeclKind::FunctionTemplate
+            | DeclKind::ClassTemplate
+            | DeclKind::VarTemplate
+            | DeclKind::TypeAliasTemplate => ast.first(d),
+            _ => match ast.described_template(d) {
+                Some(t) => ast.first(t),
+                None => return false,
+            },
+        };
+        // A written declaration of `s` (one in its context's member
+        // list, not one made while matching it) the view keeps.
+        let kept = |s: DeclId| {
+            ast.redecls_of(s).any(|r| {
+                !self.in_remove(r)
+                    && ast.decls.lexical_ctx(r).is_some_and(|c| ast.members(c).any(|m| m == r))
+            })
+        };
+        let t = &ast.templates;
+        t.specs_of(template).iter().any(|&s| match ast.spec_info(s).map(|(_, i)| i.kind) {
+            Some(
+                SpecKind::ExplicitInstantiationDeclaration
+                | SpecKind::ExplicitInstantiationDefinition,
+            ) => true,
+            Some(SpecKind::ExplicitSpecialization) => kept(s),
+            _ => false,
+        }) || t.partials_of(template).iter().any(|&i| t.partial(i).is_some_and(|p| kept(p.partial)))
+    }
+
+    /// True when the view removes declaration `d` itself.
+    fn in_remove(&self, d: DeclId) -> bool {
+        self.cf.remove.iter().any(|&(_, x)| x == d)
+    }
+
+    /// True when added declaration (or using-declaration) `d`, bringing
+    /// `sides` into namespace `t` (`d` itself, or a using-declaration's
+    /// set), may conflict with, or redeclare, something `t` declares under
+    /// `name` in the view ([namespace.udecl]/14, [basic.scope.scope]/4,
+    /// [basic.link]/11): its own table entries (not those through an
+    /// inline namespace; hidden friends included; a using-declaration's
+    /// shadows as its set in the view), namespaces the view re-homes or
+    /// creates in it, and other `add`s to it. Those from `d`'s own
+    /// namespace already stood beside it there and do not count, nor does
+    /// `d`'s entity. Two declarations conflict unless
+    /// [`View::may_correspond`] rules it out; an added using-declaration
+    /// from elsewhere always counts.
+    fn dest_conflict(&self, t: NsRef, name: DeclName, d: DeclId, sides: &[DeclId]) -> bool {
+        let ast = self.ast;
+        let t = self.norm(t);
+        let home = self.member_home(d);
+        if t == NsRef::Real(home) {
+            return false;
+        }
+        let e = ast.first(d);
+        let clash = |x: DeclId| sides.iter().any(|&s| self.may_correspond(s, x));
+        let using_of = |a: DeclId| match ast.decls.get(a).kind() {
+            DeclKind::Using | DeclKind::UsingEnum => Some(a),
+            DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => ast.shadow_using(a),
+            _ => None,
+        };
+        if let NsRef::Real(td) = t {
+            for (x, flags) in ast.lookup.lookup_local(td, name).iter_with_flags() {
+                if flags.contains(LookupFlags::VIA_INLINE)
+                    || self.removed(x)
+                    || ast.first(x) == e
+                    || using_of(x) == Some(d)
+                {
+                    continue;
+                }
+                let hit = match using_of(x) {
+                    Some(u) => match self.using_outcome(u, name, t) {
+                        UsingOutcome::Exact(found) => found.iter().any(|&f| clash(f)),
+                        _ => true,
+                    },
+                    None => clash(x),
+                };
+                if hit {
+                    return true;
+                }
+            }
+        }
+        let named = |a: DeclId| match using_of(a) {
+            Some(u) => {
+                ast.decls.get(u).name() == name
+                    || ast.using_shadows(u).any(|s| ast.decls.get(s).name() == name)
+            }
+            None => {
+                ast.decls.get(a).kind() != DeclKind::UsingDirective
+                    && ast.decls.get(a).name() == name
+            }
+        };
+        self.cf
+            .rehome_ns
+            .iter()
+            .any(|&(r, p)| ast.decls.get(self.ns_primary(r)).name() == name && self.norm(p) == t)
+            || self
+                .cf
+                .new_ns
+                .iter()
+                .any(|n| DeclName::ident(n.name) == name && self.norm(n.parent) == t)
+            || self.cf.add.iter().any(|&(at, a)| {
+                self.norm(at) == t
+                    && named(a)
+                    && self.member_home(a) != home
+                    && (using_of(a).is_some() || clash(a))
+            })
+    }
+
+    /// False only when declarations `a` and `b` (a shadow stands for its
+    /// target) cannot correspond ([basic.scope.scope]/4) nor declare one
+    /// entity: the same entity; two functions, neither with C language
+    /// linkage, whose parameter-type-lists (or `...`) differ; or a
+    /// function and a function template. Anything else may.
+    fn may_correspond(&self, a: DeclId, b: DeclId) -> bool {
+        let ast = self.ast;
+        let (a, b) = (ast.strip_shadow(a), ast.strip_shadow(b));
+        if ast.first(a) == ast.first(b) {
+            return false;
+        }
+        match (ast.decls.get(a).kind(), ast.decls.get(b).kind()) {
+            (DeclKind::Function, DeclKind::Function) => {
+                if ast.is_extern_c(a) || ast.is_extern_c(b) {
+                    return true;
+                }
+                let types = &ast.types;
+                let proto = |d: DeclId| ast.decls.get(d).ty().and_then(|q| types.proto(q));
+                let (Some(p), Some(q)) = (proto(a), proto(b)) else { return true };
+                let (pa, qa) = (types.params(p), types.params(q));
+                p.variadic() == q.variadic()
+                    && pa.len() == qa.len()
+                    && pa.iter().zip(qa).all(|(&x, &y)| types.canonical(x) == types.canonical(y))
+            }
+            (DeclKind::Function, DeclKind::FunctionTemplate)
+            | (DeclKind::FunctionTemplate, DeclKind::Function) => false,
+            _ => true,
+        }
     }
 
     /// The declaration to report for table entry `d` (not removed): `d`,
@@ -1074,7 +1226,7 @@ impl<'a, 'c> View<'a, 'c> {
                     } else {
                         NsUsingSet::NotRecomputed
                     };
-                    let item = NsRef::Real(ast.strip_shadow(d));
+                    let item = NsRef::Real(self.present(ast.strip_shadow(d)));
                     let how = NsUsing { using_decl: u, shadow: Some(d), at: holder, set };
                     if accept(item) {
                         f(item, NsHeld::UsingDecl(how));
@@ -1187,7 +1339,11 @@ impl<'a, 'c> View<'a, 'c> {
                     }
                 }
                 _ if ast.decls.get(d).name() != name => {}
-                _ if limit.is_some() || self.unplaced.get() || self.partial_move(d) => {
+                _ if limit.is_some()
+                    || self.unplaced.get()
+                    || self.partial_move(d)
+                    || self.dest_conflict(t, name, d, &[d]) =>
+                {
                     self.refuse(NsViewError::Unanswerable(d));
                 }
                 _ => self.entry(d, held, t, name, usings, accept, f),
@@ -1223,15 +1379,15 @@ impl<'a, 'c> View<'a, 'c> {
                     let shadow =
                         ast.using_shadows(u).find(|&s| ast.first(ast.strip_shadow(s)) == e);
                     let decl = match shadow {
-                        Some(s) => ast.strip_shadow(s),
-                        None => ast
+                        Some(s) if !self.in_remove(ast.strip_shadow(s)) => ast.strip_shadow(s),
+                        _ => ast
                             .redecls_of(t)
                             .find(|&r| {
                                 let m = ast.decls.get(r).misc();
                                 r.index() < bound.index()
                                     && m.friend() == FriendKind::None
                                     && !m.local_extern()
-                                    && !self.cf.remove.iter().any(|&(_, x)| x == r)
+                                    && !self.in_remove(r)
                             })
                             .unwrap_or(t),
                     };
@@ -1248,7 +1404,7 @@ impl<'a, 'c> View<'a, 'c> {
                     if ast.decls.get(s).name() != name {
                         continue;
                     }
-                    let item = NsRef::Real(ast.strip_shadow(s));
+                    let item = NsRef::Real(self.present(ast.strip_shadow(s)));
                     let how = NsUsing {
                         using_decl: Some(u),
                         shadow: Some(s),
@@ -1348,7 +1504,10 @@ impl<'a, 'c> View<'a, 'c> {
     ///    namespace;
     /// 3. every declaration and using-directive it reads (nested
     ///    recomputations included) precedes `t`'s first declaration, so
-    ///    every place in `t` sees them all.
+    ///    every place in `t` sees them all;
+    /// 4. nothing it brings in may conflict with a declaration of its
+    ///    name in `t`, before or after ([namespace.udecl]/14,
+    ///    [`View::dest_conflict`]).
     ///
     /// Otherwise `NotExact`.
     fn unplaced_outcome(&self, u: DeclId, name: DeclName, tns: NsRef, t: DeclId) -> UsingOutcome {
@@ -1364,57 +1523,88 @@ impl<'a, 'c> View<'a, 'c> {
         if max >= first_t.index() && !matches!(o, UsingOutcome::NotExact) {
             return UsingOutcome::NotExact;
         }
+        if let UsingOutcome::Exact(found) = &o
+            && self.dest_conflict(NsRef::Real(t), name, u, found)
+        {
+            return UsingOutcome::NotExact;
+        }
         o
     }
 
-    /// True when the qualifier of using-declaration `u`, written in
-    /// namespace `t` (primary), names what it named in the unit: it starts
-    /// with `::`; or no namespace from `t` out to the translation unit
-    /// (excluded) declares its first component's name, nor any namespace
-    /// their using-directives nominate (transitively), and in the
-    /// translation unit the name finds only the original namespace (or
-    /// alias) and nothing its using-directives nominate declares it.
+    /// True when the qualifier of using-declaration `using`, written
+    /// anywhere in namespace `dest` (a first declaration), names what it
+    /// named in the unit: every component, looked up with only the
+    /// declarations and using-directives that precede `dest`, finds
+    /// exactly the namespace (or alias) it found in the unit. The first
+    /// component, unless after `::`, is an unqualified name: no namespace
+    /// from `dest` out to the translation unit (excluded), nor any
+    /// namespace their using-directives nominate (transitively), may
+    /// declare its name anywhere in the unit, nor any namespace the
+    /// translation unit's using-directives nominate; it is then looked
+    /// up in the translation unit. Each later component is looked up in
+    /// the namespace the one before it names ([namespace.qual]). Those
+    /// lookups run on the unit, unplaced: every declaration and
+    /// using-directive they read must precede `dest`.
     fn qualifier_same_from(&self, using: DeclId, dest: DeclId) -> bool {
         let ast = self.ast;
         let Some(mut nns) = ast.using_qualifier(using) else { return false };
-        let mut head = None;
+        // The components, innermost first.
+        let mut comps: Vec<DeclId> = Vec::new();
+        let mut global = None;
         for _ in 0..CHAIN_BOUND {
             let (prefix, component) = match ast.types.nns_view(nns) {
-                Nns::Global => return true,
+                Nns::Global => {
+                    global = Some(true);
+                    break;
+                }
                 Nns::Namespace { prefix, ns } => (prefix, ns),
                 Nns::NamespaceAlias { prefix, alias, .. } => (prefix, alias),
                 _ => return false,
             };
+            comps.push(component);
             if let Some(outer) = prefix {
                 nns = outer;
             } else {
-                head = Some(component);
+                global = Some(false);
                 break;
             }
         }
-        let Some(first_comp) = head else { return false };
-        let n0 = ast.decls.get(first_comp).name();
-        let mut scope = dest;
-        for _ in 0..CHAIN_BOUND {
-            if scope == ast.tu {
-                let same = |e: DeclId| match ast.decls.get(e).kind() {
-                    DeclKind::Namespace => {
-                        ast.decls.get(first_comp).kind() == DeclKind::Namespace
-                            && self.ns_primary(e) == self.ns_primary(first_comp)
-                    }
-                    _ => ast.first(e) == ast.first(first_comp),
-                };
-                let own = ast.lookup.lookup_local(scope, n0);
-                return !own.is_empty()
-                    && own.iter().all(same)
-                    && !self.closure_declares(scope, n0, false);
+        let Some(global) = global else { return false };
+        comps.reverse();
+        let Some(&first_comp) = comps.first() else { return global };
+        if !global {
+            let n0 = ast.decls.get(first_comp).name();
+            let mut scope = dest;
+            for _ in 0..CHAIN_BOUND {
+                if scope == ast.tu || self.closure_declares(scope, n0, true) {
+                    break;
+                }
+                scope = semantic_namespace(ast, scope);
             }
-            if self.closure_declares(scope, n0, true) {
+            if scope != ast.tu || self.closure_declares(scope, n0, false) {
                 return false;
             }
-            scope = semantic_namespace(ast, scope);
         }
-        false
+        let Ok(plain) = View::new(ast, &NsCounterfactual::NONE) else { return false };
+        plain.unplaced.set(true);
+        let mut scope = NsRef::Real(ast.tu);
+        for &c in &comps {
+            let name = ast.decls.get(c).name();
+            let r = plain.lookup(scope, name, &|i| plain.nested_name_kind(i), None);
+            let [fd] = r.found.as_slice() else { return false };
+            let NsRef::Real(d) = fd.decl else { return false };
+            let kind = ast.decls.get(c).kind();
+            let same = ast.decls.get(d).kind() == kind
+                && match kind {
+                    DeclKind::Namespace => self.ns_primary(d) == self.ns_primary(c),
+                    _ => ast.first(d) == ast.first(c),
+                };
+            if !same {
+                return false;
+            }
+            scope = NsRef::Real(self.ns_primary(c));
+        }
+        plain.fail.take().is_none() && plain.seen_max.get() < dest.index()
     }
 
     /// True when namespace `s` (when `own`) or a namespace its
@@ -1748,7 +1938,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// refusal ([`NsViewError::Unanswerable`]).
     fn edges(&self, x: NsRef, limit: Option<DeclId>, f: &mut dyn FnMut(NsRef, Option<DeclId>)) {
         let ast = self.ast;
-        if self.cf.is_empty() && limit.is_none() {
+        if self.cf.is_empty() && limit.is_none() && !self.unplaced.get() {
             if let NsRef::Real(xd) = x {
                 for &t in ast.lookup.using_directives(xd) {
                     f(NsRef::Real(t), None);
