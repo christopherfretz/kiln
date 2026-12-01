@@ -1370,9 +1370,10 @@ Zero cost when recording is off or in `Structure` scope (narrowing
 carried through PCH snapshots (`FORMAT_VERSION` 205; module declaration
 images do not carry `PpRecord`, so `IMAGE_VERSION` is unchanged).
 
-**Condition and inclusion reads** (stage 3; extended by WP-3828).
-`reads(owner)` (`owner: impl Into<ReadOwner>`, accepting either `CondIx` or
-`IncIx`) lists what evaluating a directive read, in entry order; each `Read`
+**Condition, inclusion, `#line`, and stack-event reads** (stage 3; extended by WP-3828, WP-3893, WP-3894).
+`reads(owner)` (`owner: impl Into<ReadOwner>`, accepting `Cond(CondIx)`, `Inc(IncIx)`,
+`Line(u32)`, or `Stack(u32)`) lists what evaluating a directive or `push_macro`/`pop_macro`
+event read, in entry order; each `Read`
 has `kind()`, `name`, `at` and `def()`, the definition bound at that point
 (`None`: not a macro):
 
@@ -1455,18 +1456,53 @@ index, as an inclusion's) and `from_macro` (the header name was
 produced by expansion). A query row is 32 bytes plus its operand's
 text.
 
-**Push and pop** (stage 3). `stack_events()` lists every `push_macro`
+*Line directives (`Line(u32)`, WP-3893).* `line_directives()` lists every live
+`#line` directive and GNU line marker (`# <n> ["file" [flags...]]`) in source
+order (never rows in skipped conditional groups); each `LineDirective` is 8 bytes
+(`hash: Loc`, `end: Loc`, with `directive() -> Span`) and uses `inclusion_of(sm, row.hash)`
+for its inclusion instance. Kept in both `Full` and `Structure` scopes. In `Full`
+scope, `reads(ReadOwner::Line(ix))` carries an `Expanded(e)` read for every macro
+expansion entered while the directive's operands were lexed, in entry order (matching
+`IncIx`: leftover identifiers are not reads, plain literal `#line` / line markers
+carry `&[]`; empty in `Structure` scope).
+
+**Push and pop** (stage 3; extended by WP-3893, WP-3894). `stack_events()` lists every `push_macro`
 and `pop_macro` that named a macro, in order. A `StackEvent` has `at`
 (the directive's `#`; for one run by `_Pragma`, the `_Pragma` token,
-and `exp()` is that `_Pragma`'s expansion), `name`, `kind()`, `def()`
-and `replaced()`: a `Push` saves `def()` (`None`: the name was
+and `exp()` is that `_Pragma`'s expansion), `name`, `kind()`, `def()`,
+`replaced()`, and `reads_incomplete()`: a `Push` saves `def()` (`None`: the name was
 undefined, and the matching pop makes it undefined again); a `Pop`
 makes `def()` current again and ends `replaced()` (whose `ended` is
 `Popped(at)`); a `PopUnmatched` had nothing pushed for the name (kiln
 warns) and changed nothing. `push_of(i)` is the `Push` the `Pop` at
 `stack_events()[i]` undid (`None` when it was pushed before
-recording). Its key is the `#`'s, or the `_Pragma` expansion's key. An
-event is 20 bytes.
+recording), stored directly on the `Pop` row in O(1) (WP-3893; per-symbol
+`Push` index stacks are rebuilt on PCH snapshot restore so a consumer `Pop`
+links in O(1) to a prefix `Push`). Its key is the `#`'s, or the `_Pragma`
+expansion's key. An event is 24 bytes (with `reads_incomplete` packed in bit 29
+of `exp`).
+
+*Stack-event reads (`Stack(u32)`, WP-3894).* `reads(ReadOwner::Stack(i))` holds,
+in entry order: (1) `Expanded(e)` for every expansion entered while the pragma's
+own operand tokens were lexed (`#pragma push_macro(S)`, `_Pragma(S)`,
+`_Pragma("push_macro(S)")`); (2) when the event was produced inside a macro
+expansion, `Expanded(e)` for every expansion entered since the enclosing outermost
+expansion started, up to and including the `_Pragma`'s own (capturing argument
+pre-expansions such as `A` in `XCAT(PUSH_IF_, A)`); and (3) a `Left` read for
+each identifier that macro lookup found unbound (or a function-like macro name
+not followed by `(`, carrying its `def()`) within (1) and (2). A plain
+`#pragma push_macro("M")` has an empty read set (`&[]`); `PopUnmatched` events
+carry reads too. Reads are buffered in one reusable scratch `Vec<Read>` per
+`Full` record (cleared without freeing capacity when the outermost expansion or
+pragma operand scope ends; zero cost when recording is off or `Structure`). If
+the scratch buffer would exceed its bound (8,192 reads), buffering stops and every
+subsequent `StackEvent` in that outermost expansion is marked
+`reads_incomplete()` (`PpRecord::stack_reads_incomplete(i)`), failing closed
+rather than silently dropping reads; the overflow flag resets when the outermost
+expansion ends. All four `ReadOwner` kinds (`Cond`, `Inc`, `Line`, `Stack`) share
+the unified `Stage3::reads` / `Stage3::dir_reads` table (2-bit tag in `owner`,
+on-demand sorted index built only when a non-`Cond` read exists), carried in PCH
+snapshots (`FORMAT_VERSION` 214; `IMAGE_VERSION` unchanged at 117).
 
 **Keys and stability.** The record stores translation-unit-local `Loc`s
 and indices; it does not compute keys. These are stable: the same input
@@ -1514,22 +1550,25 @@ image has), and a last line `record complete`
 or `record incomplete: <flags>`. Stage 3 adds, after the `undef` lines,
 `push <key> <name> saves <def>|undefined`, `pop <key> <name> restores
 <def>|undefined replaces <def>|undefined [push <key>]` and `pop <key>
-<name> unmatched`; after the `exp` lines, `made <origin> <text> = <op>
+<name> unmatched` (each followed by its `read <key> expanded|left ...` lines and
+`reads <key> incomplete` when `reads_incomplete()`); after the `exp` lines, `made <origin> <text> = <op>
 ## <op>... [invalid]`, `made <origin> <text> arg <i>` and `made <origin>
 <text> va-opt <op>...`, then `query <exp> <builtin> <operand>|- =
-<value> [name <lo>..<hi>] [macro] [file <name>] [dir <n>]`; and after
+<value> [name <lo>..<hi>] [macro] [file <name>] [dir <n>]`; after
 each `inc` line any reads of its operand and `#embed` parameters, `read
-<inc> expanded <name> <def>|undefined at <loc> exp <exp>`, and after each
+<inc> expanded <name> <def>|undefined at <loc> exp <exp>`, after each
 `cond` line its reads, `read <cond> tested|expanded|left <name>
 <def>|undefined at <loc> [exp <exp>]`, then `reads <cond> partial` when
-cut off. A `def` line's `ended popped` names the pop's key. Instances are numbered `i1`, `i2`, ...
+cut off; and after the `cond` lines, `line <key> dir <#>..<end>` per live
+`#line` / GNU line marker (omitting `<built-in>` markers), followed in `Full`
+scope by its `read <key> expanded ...` lines. A `def` line's `ended popped` names the pop's key. Instances are numbered `i1`, `i2`, ...
 in row order; the `inc` line that makes one says `ctx i<n>`, and every
-`def`, `undef`, `exp`, `inc`, `skipped-inc`, `cond` and `once` line whose key lies in
+`def`, `undef`, `exp`, `inc`, `skipped-inc`, `cond`, `line` and `once` line whose key lies in
 an instance ends with `in i<n>` (none in the main file), as do the
 stage-3 lines. The `in` field
 is translation-unit local: a comparison across two main files drops it
 and compares the keys, or follows the chain through the `inc` lines.
-Conditionals, queries and stack events in `<built-in>` are not printed; an `-include`'s written
+Conditionals, line directives, queries and stack events in `<built-in>` are not printed; an `-include`'s written
 name is reduced to its last path component. Origins print as
 `<exp>:b<k>` (body token), `<exp>:a<k>@b<use>[<index>]<<from>` (argument,
 then the origin of `from`), `<exp>:<kind>(b<i>..b<j>)` (made), `imported:<module>` (a location
@@ -1687,8 +1726,8 @@ nothing was recorded:
 | `mades()`, `mades_of(e)` | empty iterator |
 | `made_text(sm, loc)`, `made_buffer(sm, loc)` | reads `SourceManager` only (unaffected, never panics) |
 | `stringized_tokens(sm, loc)` | `None` |
-| `reads(c)` / `reads(i)` | `&[]` |
-| `reads_partial(c)` | `false` |
+| `reads(c)` / `reads(i)` / `reads(Line(l))` / `reads(Stack(s))` | `&[]` |
+| `reads_partial(c)` / `stack_reads_incomplete(i)` | `false` |
 | `queries()` | empty iterator (`len() == 0`) |
 | `query(e)` | `None` |
 | `stack_events()` | `&[]` |
@@ -1702,7 +1741,7 @@ nothing was recorded:
 *Dump.* With `-fkiln-pp-record=structure -fkiln-dump-pp-record` (in either
 order), `PpRecord::dump` / `dump_with` prints only the kept sections:
 `inc` (omitting `macro <exp>`, `guard <def>`, and `read` lines), `skipped-inc`, `cond`
-(without `read`/`reads` lines), `once`, `image`, and the final
+(without `read`/`reads` lines), `line` (without `read` lines), `once`, `image`, and the final
 `record complete` / `record incomplete: ...` line. With `-E`, no `tok`
 lines are emitted.
 
@@ -1755,7 +1794,8 @@ measurement host to measure `SemaExpr.cpp`.)
 per definition 32 plus the retained `MacroDef`, per parameter 4, per
 `#undef` 24, and 8 per source-manager macro entry; per conditional
 directive 20, per inclusion directive 72 plus its written name, per
-skipped inclusion 48 plus its written operand text, per
+skipped inclusion 48 plus its written operand text, per live `#line` /
+GNU line marker 8, per
 instance 8 and per `#pragma once` 4 (checked by a unit test in
 `record.rs`). `bytes()` is the total, including the definitions
 only the record keeps alive. Recording off allocates nothing.
@@ -1763,10 +1803,11 @@ only the record keeps alive. Recording off allocates nothing.
 per made row 8 bytes plus 4 per operand, per stringize entry with at
 least one internal space 8 bytes (inline bitmask up to 31 tokens; plus
 `ceil(n / 8)` overflow bytes when a space lands at token index `>= 31`;
-0 bytes when no internal space, so +0 B on `<bits/stdc++.h>`), per evaluated condition that
+0 bytes when no internal space, so +0 B on `<bits/stdc++.h>`), per evaluated condition or directive/stack event that
 read something 8 plus 16 per read, per conditional row 4 (`enclosing`)
 and 8 more once `cond_at` is called, per query 32 plus its operand text,
-per stack event 20. Stage 4 adds 16 per header-unit export (the alias
+per stack event 24, plus one reused scratch read buffer (`Vec<Read>`, capped at
+8,192 reads; peak 563 reads / 16 KiB on `<bits/stdc++.h>`). Stage 4 adds 16 per header-unit export (the alias
 and its index entry), per image import 24 plus its module name and 4 per
 file, and per `#embed` resource 24 plus its path. Measured at
 WP-2110 (release build, median of 5): `<bits/stdc++.h>` makes 38,780

@@ -218,7 +218,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (`parse_attributes_on_namespace_alias`, `parse_nested_namespaces_with_attributes`).
 /// version 213 (WP-3850) `DeclExtents::ns_heads`, each namespace opening's
 /// header (`namespace`/`inline` keywords, attribute and not-spelled flags).
-pub(crate) const FORMAT_VERSION: u32 = 213;
+/// version 214 (WP-3893, WP-3894) `StackEvent::push` (O(1) `push_of`),
+/// `PpRecord::line_directives` (`LineDirective`), and `Stage3::has_non_cond_reads`
+/// (4-kind `ReadOwner`: `Cond`, `Inc`, `Line`, `Stack`, plus `reads_incomplete`).
+pub(crate) const FORMAT_VERSION: u32 = 214;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

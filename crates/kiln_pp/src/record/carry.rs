@@ -92,7 +92,7 @@ impl PpRecord {
         self.images.push(ImageUnit { module: module.into(), at, files: files.into() });
     }
 
-    /// The pointer index of a decoded record.
+    /// The pointer index and `push_macro` index stacks of a decoded record.
     fn rebuild_index(&mut self) {
         self.by_ptr.clear();
         for (i, d) in self.defs.iter().enumerate() {
@@ -101,6 +101,7 @@ impl PpRecord {
         for (a, d) in &self.aliases {
             self.by_ptr.insert(ptr(a), *d);
         }
+        self.s3.rebuild_push_stacks();
     }
 
     fn check_structure_empty(&self) -> Result<(), &'static str> {
@@ -164,13 +165,19 @@ impl PpRecord {
         sym: &dyn Fn(kiln_lex::Symbol) -> bool,
         def: &dyn Fn(&MacroDef) -> bool,
     ) -> Result<(), &'static str> {
-        let (nd, ne, nc, ni) =
-            (self.defs.len(), self.exps.len(), self.conds.len(), self.incs.len());
+        let (nd, ne, nc, ni, nl) = (
+            self.defs.len(),
+            self.exps.len(),
+            self.conds.len(),
+            self.incs.len(),
+            self.line_directives.len(),
+        );
         let below = |v: u32, n: usize| (v as usize) < n;
         let masked = |v: u32, n: usize| v & IX_MASK == IX_MASK || below(v & IX_MASK, n);
         if ne >= IX_MASK as usize
             || nc >= IX_MASK as usize
             || ni >= IX_MASK as usize
+            || nl >= IX_MASK as usize
             || self.skipped_inclusions.len() >= IX_MASK as usize
         {
             return Err("a table past its index space");
@@ -242,7 +249,7 @@ impl PpRecord {
         if !files.chain(image_files).all(|&f| file(f)) || !sym(self.va_opt) {
             return Err("a file id or symbol of the record is not allocated");
         }
-        self.s3.check(nd, ne, nc, ni, sym, file)
+        self.s3.check(nd, ne, nc, ni, nl, sym, file)
     }
 }
 
