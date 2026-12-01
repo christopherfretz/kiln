@@ -343,7 +343,7 @@ impl WrittenRefs {
         let (n, nsets, npool) = (s.entries.len(), s.found_sets.len(), s.search_pool.len());
         let mut index = HashMap::with_capacity(npool);
         for (i, r) in s.search_pool.iter().enumerate() {
-            if !r.is_valid(nsets) {
+            if !r.is_valid(nsets, s.adl_sets.len()) {
                 return Err("an operator search record out of range");
             }
             if index.insert(*r, OperSearchId::from_index(i)).is_some() {
@@ -678,7 +678,10 @@ mod tests {
     #[test]
     fn operator_searches_round_trip_and_are_validated() {
         use crate::names::OverloadedOperator as OO;
-        use crate::written_refs::{OperSearch, SEARCH_ADL, SEARCH_MEMBER};
+        use crate::written_refs::{
+            AdlSet, OperSearch, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_MEMBER,
+            SEARCH_MEMBER_REVERSED,
+        };
         let tu = DeclId::new(ast_tu_index());
         let mut ast = new_ast();
         ast.written_refs.set_on(true);
@@ -688,12 +691,24 @@ mod tests {
         let _plain = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
         let el = FoundDecl { decl: tu, found: tu };
         let f = ast.written_refs.intern_found(&[el], RefLookup::Adl, 0);
+        let nf = ast.written_refs.intern_found(&[el], RefLookup::Qualified, 0);
+        let scopes = ast.written_refs.intern_adl(AdlSet::new(&[tu], &[], &[]));
         let ne = OperSearch {
-            op: OO::ExclaimEqual,
-            mask: SEARCH_MEMBER | SEARCH_ADL | ((SEARCH_MEMBER | SEARCH_ADL) << 4),
-            adl: [None, Some(f)],
+            adl: [Some(f), Some(f)],
+            ne_scopes: Some(scopes),
+            ne_found: Some(nf),
+            ..OperSearch::new(
+                OO::ExclaimEqual,
+                SEARCH_MEMBER
+                    | SEARCH_ADL
+                    | ((SEARCH_MEMBER | SEARCH_MEMBER_REVERSED | SEARCH_ADL) << 4),
+            )
         };
-        let lt = OperSearch { op: OO::Less, mask: SEARCH_MEMBER, adl: [None; 2] };
+        let lt = OperSearch::new(OO::Less, SEARCH_MEMBER);
+        let call =
+            OperSearch { flags: SEARCH_CONVERSIONS, ..OperSearch::new(OO::Call, SEARCH_MEMBER) };
+        let c = ast.written_refs.push(op).unwrap();
+        ast.written_refs.set_search(c, call);
         ast.written_refs.set_search(a, ne);
         ast.written_refs.set_search(b, lt);
         let spec = SpecRef {
@@ -716,6 +731,7 @@ mod tests {
         assert_eq!(back.written_refs.search(a), Some(&ne));
         assert_eq!(back.written_refs.search(b), Some(&lt));
         assert_eq!(back.written_refs.spec_search(sid), Some(&lt));
+        assert_eq!(back.written_refs.search(c), Some(&call));
         let before = back.written_refs.search_pool().len();
         back.written_refs.set_search(b, ne);
         assert_eq!(back.written_refs.search_pool().len(), before, "the index is rebuilt");
@@ -729,9 +745,18 @@ mod tests {
         let mut plain = section.clone();
         plain.search_rows[1].0 = WrittenRefId::from_index(2);
         assert!(WrittenRefs::from_section(plain, true).is_err(), "a row off an operator");
-        let mut bad = section;
-        bad.search_pool[1].adl[0] = Some(f);
+        let mut bad = section.clone();
+        let at = |p: &[OperSearch], r: OperSearch| p.iter().position(|&x| x == r).unwrap();
+        let i = at(&bad.search_pool, lt);
+        bad.search_pool[i].adl[0] = Some(f);
         assert!(WrittenRefs::from_section(bad, true).is_err(), "a found set without ADL");
+        let mut scope = section.clone();
+        scope.adl_sets.clear();
+        assert!(WrittenRefs::from_section(scope, true).is_err(), "a scope set out of range");
+        let mut half = section;
+        let i = at(&half.search_pool, ne);
+        half.search_pool[i].ne_found = None;
+        assert!(WrittenRefs::from_section(half, true).is_err(), "half an operator!= search");
     }
 
     /// spec/ast.md §18.3.1 (WP-3144): the declarator groups round trip;

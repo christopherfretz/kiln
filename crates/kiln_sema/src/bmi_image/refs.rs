@@ -39,7 +39,10 @@ use kiln_ast::written_refs::{
     SubstOutcome, SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, Unrecorded,
     WrittenRef, WrittenRefId,
 };
-use kiln_ast::written_refs::{OperSearch, search_names};
+use kiln_ast::written_refs::{
+    OperSearch, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
+    SEARCH_PER_INSTANTIATION, search_names, search_reversible,
+};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
 use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, Span};
@@ -65,7 +68,7 @@ const KEY_BYTES: usize = 2 + 4 + 4 + 4 + 1 + 4 + 4;
 const KEY_ROW_BYTES: usize = 6 * 4 + 2;
 const TOKEN_LESS_BYTES: usize = 1 + 8 * 4 + 3;
 const FRIEND_HEAD_REF_BYTES: usize = 4 * 4;
-const SEARCH_BYTES: usize = 3 * 4;
+const SEARCH_BYTES: usize = 5 * 4;
 const SEARCH_ROW_BYTES: usize = 2 * 4;
 
 /// One entry: `lo, hi, entity, found, enclosing, qualifier, udir, adl`
@@ -151,12 +154,13 @@ pub(super) struct RefsRec {
     /// start, len]`, sorted by `(friend_rec, head_idx)`; spec/ast.md §23.4,
     /// §18.10.2; WP-3782).
     friend_head_refs: Vec<[u32; 4]>,
-    /// Operator search records (`op | mask << 8, adl0, adl1`, a set an
-    /// index into `found_sets` or [`NONE`]), then the `operator` entries'
+    /// Operator search records (`op | mask << 8 | flags << 16, adl0, adl1,
+    /// ne_scopes, ne_found`: `adl0`, `adl1` and `ne_found` indexes into
+    /// `found_sets`, `ne_scopes` into `sets`, or [`NONE`]), then the `operator` entries'
     /// rows (`entry, record`) and the per-specialization rows' (`spec,
     /// record`, `spec` an index into `specs`), each sorted (spec/ast.md
     /// §18.13.10; WP-3849).
-    search_pool: Vec<[u32; 3]>,
+    search_pool: Vec<[u32; 5]>,
     search_rows: Vec<[u32; 2]>,
     spec_search_rows: Vec<[u32; 2]>,
 }
@@ -373,7 +377,7 @@ impl Writer<'_, '_, '_> {
         self.ref_keys(&map, &mut memo, &mut out);
         self.ref_token_less(&mut memo, &mut out)?;
         self.ref_friend_heads(&map, &mut out)?;
-        self.ref_search(&map, &spec_map, &mut found_memo, &mut out)?;
+        self.ref_search(&map, &spec_map, (&mut found_memo, &mut memo), &mut out)?;
         self.img.refs = Refs::Table(Box::new(out));
         Ok(())
     }
@@ -638,20 +642,28 @@ impl Writer<'_, '_, '_> {
         &self,
         map: &[u32],
         spec_map: &FxHashMap<SpecRefId, u32>,
-        found: &mut FxHashMap<FoundSetId, u32>,
+        (found, scopes): (&mut FxHashMap<FoundSetId, u32>, &mut FxHashMap<AdlSetId, u32>),
         out: &mut RefsRec,
     ) -> W<()> {
         let t = &self.s.ast.written_refs;
         if t.search_rows().is_empty() && t.spec_search_rows().is_empty() {
             return Ok(());
         }
-        let mut memo: FxHashMap<[u32; 3], u32> = FxHashMap::default();
+        let mut memo: FxHashMap<[u32; 5], u32> = FxHashMap::default();
         let mut rec = |s: &OperSearch, out: &mut RefsRec| -> Option<u32> {
-            let mut words = [u32::from(s.op as u8) | (u32::from(s.mask) << 8), NONE, NONE];
-            for (w, a) in words[1..].iter_mut().zip(s.adl) {
+            let head =
+                u32::from(s.op as u8) | (u32::from(s.mask) << 8) | (u32::from(s.flags) << 16);
+            let mut words = [head, NONE, NONE, NONE, NONE];
+            for (w, a) in words[1..3].iter_mut().zip(s.adl) {
                 if let Some(a) = a {
                     *w = self.ref_found_set(a, found, out)?;
                 }
+            }
+            if let Some(n) = s.ne_scopes {
+                words[3] = self.ref_set(n, scopes, out)?;
+            }
+            if let Some(f) = s.ne_found {
+                words[4] = self.ref_found_set(f, found, out)?;
             }
             Some(*memo.entry(words).or_insert_with(|| {
                 out.search_pool.push(words);
@@ -1018,7 +1030,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
         t.friend_head_refs.push([r.u32()?, r.u32()?, r.u32()?, r.u32()?]);
     }
     for _ in 0..r.count(SEARCH_BYTES)? {
-        t.search_pool.push([r.u32()?, r.u32()?, r.u32()?]);
+        t.search_pool.push([r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?]);
     }
     for _ in 0..r.count(SEARCH_ROW_BYTES)? {
         t.search_rows.push([r.u32()?, r.u32()?]);
@@ -1182,7 +1194,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_keys
         && ok_token_less
         && friend_head_refs_ok(img, t, ne)
-        && search_ok(t, nf)
+        && search_ok(t, nf, ns)
     {
         Ok(())
     } else {
@@ -1190,25 +1202,46 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     }
 }
 
-/// The operator search records: a known operator, bits only for the
-/// names its row searches, a found set only with an argument-dependent
-/// search; rows strictly ordered, of `operator` entries (spec/ast.md
-/// §18.13.10; WP-3849).
-fn search_ok(t: &RefsRec, nf: u32) -> bool {
+/// The operator search records: a known operator and known flags; bits
+/// only for the names its row searches, `member-rev` only on a name with
+/// reversed candidates; a found set exactly with an argument-dependent
+/// search (none per instantiation); conversion functions only on `()`
+/// with `member`; the `operator!=` searches (a scope set, a found set)
+/// together, only with `operator==` searched and not per instantiation;
+/// sets in range (`nf` found sets, `ns` scope sets); rows strictly
+/// ordered, of `operator` entries (spec/ast.md §18.13.10; WP-3849).
+fn search_ok(t: &RefsRec, nf: u32, ns: u32) -> bool {
     let np = t.search_pool.len() as u32;
     let is_oper = |entry: u32| {
         t.entries.get(entry as usize).is_some_and(|e| e.role == RefRole::Operator as u8)
     };
-    t.search_pool.iter().all(|&[head, a0, a1]| {
+    t.search_pool.iter().all(|&[head, a0, a1, scopes, ne_found]| {
         let op = u8::try_from(head & 0xff).ok().and_then(OverloadedOperator::from_u8);
-        let mask = head >> 8;
+        let mask = (head >> 8) & 0xff;
+        let flags = head >> 16;
+        let deferred = flags & u32::from(SEARCH_PER_INSTANTIATION) != 0;
         op.is_some_and(|op| {
             let names = search_names(op, true);
-            mask <= 0xff
+            let bits = |i: usize| (mask >> (4 * i)) & 0xf;
+            let eq_searched =
+                (0..2).any(|i| names[i] == Some(OverloadedOperator::EqualEqual) && bits(i) != 0);
+            let ne_ok = match (scopes, ne_found) {
+                (NONE, NONE) => true,
+                (NONE, _) | (_, NONE) => false,
+                (s, f) => !deferred && eq_searched && s < ns && f < nf,
+            };
+            let conv_ok = flags & u32::from(SEARCH_CONVERSIONS) == 0
+                || (op == OverloadedOperator::Call && bits(0) & u32::from(SEARCH_MEMBER) != 0);
+            flags & !u32::from(SEARCH_FLAGS) == 0
+                && ne_ok
+                && conv_ok
                 && [a0, a1].iter().enumerate().all(|(i, &a)| {
-                    let bits = (mask >> (4 * i)) & 0xf;
-                    (bits == 0 || names[i].is_some())
-                        && (a == NONE || (bits & u32::from(SEARCH_ADL) != 0 && a < nf))
+                    let adl = bits(i) & u32::from(SEARCH_ADL) != 0 && !deferred;
+                    (bits(i) == 0 || names[i].is_some())
+                        && (bits(i) & u32::from(SEARCH_MEMBER_REVERSED) == 0
+                            || names[i].is_some_and(search_reversible))
+                        && (a != NONE) == adl
+                        && (a == NONE || a < nf)
                 })
         })
     }) && t.search_rows.windows(2).all(|w| w[0][0] < w[1][0])
@@ -1481,7 +1514,7 @@ impl Sema<'_, '_> {
         self.image_leads(t, &pushed, &loc);
         let mut found_ids = vec![None; t.found_sets.len()];
         self.image_found(t, &pushed, &dec, &mut found_ids);
-        self.image_search(t, &pushed, &spec_ids, &dec, &mut found_ids);
+        self.image_search(t, &pushed, &spec_ids, (&dec, &set), &mut found_ids);
         self.image_groups(t, &dec);
         self.image_keys(img, tys, cx, t, &pushed, (&dec, &set));
         self.image_token_less(cx, t, &loc, (&dec, &set));
@@ -1799,7 +1832,7 @@ impl Sema<'_, '_> {
         t: &RefsRec,
         pushed: &[WrittenRefId],
         spec_ids: &[Option<SpecRefId>],
-        dec: &dyn Fn(u32) -> Option<DeclId>,
+        (dec, scope_set): RefMaps<'_>,
         sets: &mut [Option<FoundSetId>],
     ) {
         let mut recs: Vec<Option<Option<OperSearch>>> = vec![None; t.search_pool.len()];
@@ -1807,7 +1840,7 @@ impl Sema<'_, '_> {
             if let Some(r) = recs[i as usize] {
                 return r;
             }
-            let [head, a0, a1] = t.search_pool[i as usize];
+            let [head, a0, a1, scopes, ne_found] = t.search_pool[i as usize];
             let r = (|| {
                 let op = OverloadedOperator::from_u8((head & 0xff) as u8)?;
                 let mut adl = [None; 2];
@@ -1816,7 +1849,22 @@ impl Sema<'_, '_> {
                         *s = Some(this.image_found_set(t, a, dec, sets)?);
                     }
                 }
-                Some(OperSearch { op, mask: (head >> 8) as u8, adl })
+                let ne_scopes = match scopes {
+                    NONE => None,
+                    w => Some(this.ast.written_refs.intern_adl(scope_set(w)?)),
+                };
+                let ne_found = match ne_found {
+                    NONE => None,
+                    w => Some(this.image_found_set(t, w, dec, sets)?),
+                };
+                Some(OperSearch {
+                    op,
+                    mask: (head >> 8) as u8,
+                    flags: (head >> 16) as u8,
+                    adl,
+                    ne_scopes,
+                    ne_found,
+                })
             })();
             recs[i as usize] = Some(r);
             r
@@ -2142,9 +2190,18 @@ mod tests {
         });
         t.specs.push(SpecRec { words: [4, 7, 1, NONE, NONE, NONE, NONE], flags: 0, how: 1 });
         let ne = OverloadedOperator::ExclaimEqual as u32;
+        let call = OverloadedOperator::Call as u32;
         t.search_pool = vec![
-            [ne | (0xfd << 8), NONE, 0],
-            [OverloadedOperator::Less as u32 | (1 << 8), NONE, NONE],
+            [ne | (0xfd << 8), 0, 0, 0, 0],
+            [OverloadedOperator::Less as u32 | (1 << 8), NONE, NONE, NONE, NONE],
+            [call | (1 << 8) | (u32::from(SEARCH_CONVERSIONS) << 16), NONE, NONE, NONE, NONE],
+            [
+                ne | (0xf5 << 8) | (u32::from(SEARCH_PER_INSTANTIATION) << 16),
+                NONE,
+                NONE,
+                NONE,
+                NONE,
+            ],
         ];
         t.search_rows = vec![[4, 0]];
         t.spec_search_rows = vec![[1, 1]];
@@ -2156,16 +2213,33 @@ mod tests {
         type Corrupt = (&'static str, fn(&mut RefsRec));
         let img = with_search();
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
-        let corrupt: [Corrupt; 9] = [
+        let corrupt: [Corrupt; 21] = [
             ("unknown operator", |t| t.search_pool[0][0] = 0xfd00),
             ("bits of a name `+` lacks", |t| {
                 t.search_pool[1][0] = OverloadedOperator::Plus as u32 | (0x11 << 8);
             }),
-            ("mask past a byte", |t| t.search_pool[1][0] |= 0x100 << 8),
+            ("unknown flag", |t| t.search_pool[1][0] |= 4 << 16),
+            ("flags past a byte", |t| t.search_pool[1][0] |= 0x100 << 16),
             ("found set past the sets", |t| t.search_pool[0][2] = 1),
             ("found set without an ADL search", |t| t.search_pool[1][1] = 0),
+            ("ADL search without its found set", |t| t.search_pool[0][1] = NONE),
+            ("member-rev on `!=`", |t| t.search_pool[0][0] |= 2 << 8),
+            ("member-rev on `<`", |t| t.search_pool[1][0] |= 2 << 8),
+            ("conversions off `()`", |t| {
+                t.search_pool[1][0] |= u32::from(SEARCH_CONVERSIONS) << 16
+            }),
+            ("conversions without member", |t| t.search_pool[2][0] &= !(1 << 8)),
+            ("found set per instantiation", |t| t.search_pool[3][1] = 0),
+            ("operator!= searches per instantiation", |t| {
+                t.search_pool[3][3] = 0;
+                t.search_pool[3][4] = 0;
+            }),
+            ("operator!= scopes without found", |t| t.search_pool[0][4] = NONE),
+            ("operator!= found without scopes", |t| t.search_pool[0][3] = NONE),
+            ("operator!= scopes past the sets", |t| t.search_pool[0][3] = 1),
+            ("operator!= searches without operator==", |t| t.search_pool[0][0] &= !(0xf0 << 8)),
             ("row of an entry that is no operator", |t| t.search_rows[0][0] = 1),
-            ("row of no record", |t| t.search_rows[0][1] = 2),
+            ("row of no record", |t| t.search_rows[0][1] = 9),
             ("rows out of order", |t| t.search_rows.push([4, 1])),
             ("row of a specialization row that is no operator's", |t| t.spec_search_rows[0][0] = 0),
         ];

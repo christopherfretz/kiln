@@ -11,7 +11,7 @@ refs_pch.h:11:51-11:52  expr  't' -> t@refs_pch.h:11:34 in=pch_ns::measure@refs_
 refs_pch.h:11:56-11:57  expr  't' -> t@refs_pch.h:11:34 in=pch_ns::measure@refs_pch.h:11:24
 refs_pch.h:11:58-11:61  member  'get' -> (dependent) in=pch_ns::measure@refs_pch.h:11:24
 refs_pch.h:11:58-11:61  member  'get' -> pch_ns::Pt::get@refs_pch.h:8:7 spec=pch_ns::measure<pch_ns::Pt>@refs_pch.h:11:24
-refs_pch.h:11:54-11:55  operator  '+' -> (dependent) in=pch_ns::measure@refs_pch.h:11:24 search=operator+:unqualified def=0+adl
+refs_pch.h:11:54-11:55  operator  '+' -> (dependent) in=pch_ns::measure@refs_pch.h:11:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 refs_pch.h:11:54-11:55  operator  '+' -> (builtin) spec=pch_ns::measure<pch_ns::Pt>@refs_pch.h:11:24 how=builtin
 refs_pch.h:13:3-13:4  type  'T' -> T@refs_pch.h:12:17 in=pch_ns::Box::value@refs_pch.h:13:5
 refs_pch.h:14:3-14:4  type  'T' -> T@refs_pch.h:12:17 in=pch_ns::Box::get@refs_pch.h:14:5
@@ -48,12 +48,12 @@ refs_pch.h:37:20-37:21  type  'T' -> T@refs_pch.h:37:17 in=pch_ns::doubled@refs_
 refs_pch.h:37:30-37:31  type  'T' -> T@refs_pch.h:37:17 in=t@refs_pch.h:37:32
 refs_pch.h:37:44-37:45  expr  't' -> t@refs_pch.h:37:32 in=pch_ns::doubled@refs_pch.h:37:22
 refs_pch.h:37:48-37:49  expr  't' -> t@refs_pch.h:37:32 in=pch_ns::doubled@refs_pch.h:37:22
-refs_pch.h:37:46-37:47  operator  '+' -> (dependent) in=pch_ns::doubled@refs_pch.h:37:22 search=operator+:unqualified def=1+adl
+refs_pch.h:37:46-37:47  operator  '+' -> (dependent) in=pch_ns::doubled@refs_pch.h:37:22 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 refs_pch.h:37:46-37:47  operator  '+' def=pch_ns::operator+@refs_pch.h:29:11
 refs_pch.h:37:46-37:47  operator  '+' -> pch_ns::operator+@refs_pch.h:29:11 spec=pch_ns::doubled<pch_ns::Pt>@refs_pch.h:37:22 how=both adl-ns=pch_ns@refs_pch.h:4:11 adl-cls=pch_ns::Pt@refs_pch.h:6:8 search=operator+:member+unqualified+adl(pch_ns::operator+@refs_pch.h:29:11)
 refs_pch.h:38:35-38:36  type  'T' -> T@refs_pch.h:38:20 in=t@refs_pch.h:38:40
 refs_pch.h:38:53-38:54  expr  't' -> t@refs_pch.h:38:40 in=pch_ns::summed@refs_pch.h:38:28
-refs_pch.h:38:55-38:56  operator  '+' -> (dependent) in=pch_ns::summed@refs_pch.h:38:28 search=operator+:unqualified def=1+adl
+refs_pch.h:38:55-38:56  operator  '+' -> (dependent) in=pch_ns::summed@refs_pch.h:38:28 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 refs_pch.h:38:55-38:56  operator  '+' def=pch_ns::operator+@refs_pch.h:29:11
 refs_pch.h:38:55-38:56  operator  '+' -> pch_ns::operator+@refs_pch.h:29:11 spec=pch_ns::summed<pch_ns::Pt, pch_ns::Pt, pch_ns::Pt>@refs_pch.h:38:28 how=both adl-ns=pch_ns@refs_pch.h:4:11 adl-cls=pch_ns::Pt@refs_pch.h:6:8 search=operator+:member+unqualified+adl(pch_ns::operator+@refs_pch.h:29:11)
 refs_pch.h:49:14-49:18  type  'Pool' -> pch_ns::Pool@refs_pch.h:44:8 in=pch_ns::churn@refs_pch.h:48:13

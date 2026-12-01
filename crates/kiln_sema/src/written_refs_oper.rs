@@ -28,10 +28,11 @@ use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, UnaryOp}
 use kiln_ast::ids::RawId;
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::written_refs::{
-    AdlSet, FOUND_ADL, FoundDecl, OperSearch, PatternNode, REF_BUILTIN, REF_DEPENDENT,
-    REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, RefLookup, RefQualifier, RefRole, SEARCH_ADL,
-    SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_UNQUALIFIED, SPEC_BUILTIN, WrittenRefId,
-    search_names, search_reversible,
+    AdlSet, AdlSetId, FOUND_ADL, FoundDecl, FoundSetId, OperSearch, PatternNode, REF_BUILTIN,
+    REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, RefLookup, RefQualifier, RefRole,
+    SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
+    SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED, SPEC_BUILTIN, WrittenRefId, search_names,
+    search_reversible,
 };
 use kiln_ast::{DeclId, ExprId};
 use kiln_source::{Loc, Span};
@@ -98,7 +99,7 @@ impl Sema<'_, '_> {
         let n = *self.ast.exprs.get(x);
         if n.is_type_dependent() && !self.is_err_expr(x) {
             if self.written_oper_may_select(x, close, operands) {
-                self.push_written_dependent_oper(x, 0, tok, close);
+                self.push_written_dependent_oper(x, 0, tok, close, None);
             }
             return;
         }
@@ -145,7 +146,7 @@ impl Sema<'_, '_> {
                 && !self.is_err_expr(x)
                 && self.is_dependent_overloadable(self.ety(base))
             {
-                self.push_written_dependent_oper(x, 0, tok, Loc::INVALID);
+                self.push_written_dependent_oper(x, 0, tok, Loc::INVALID, Some(OO::Arrow));
             }
             return;
         }
@@ -322,7 +323,7 @@ impl Sema<'_, '_> {
                 };
                 self.ast.written_refs.note_pattern_node(PatternNode::Oper(x, 0), id);
                 self.note_written_oper_found(id, x);
-                self.note_written_dependent_search(id, x);
+                self.note_written_dependent_search(id, x, Some(OO::Coawait));
             }
             ExprKind::CoawaitExpr => {
                 if let Some(c) = self.written_coawait_call(x) {
@@ -378,7 +379,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let loc = self.ast.exprs.get(x).loc();
-        let (search, facts) = self.written_oper_search(OO::Coawait, &[a], loc, None);
+        let (search, facts) = self.written_oper_search(OO::Coawait, &[a], loc, None, None);
         let set = facts?.assoc;
         Some((AdlSet::new(&set.namespaces, &set.classes, &set.enums), search))
     }
@@ -438,7 +439,7 @@ impl Sema<'_, '_> {
             return;
         }
         for (slot, &tok) in (0u8..).zip(toks.iter().take(2)) {
-            self.push_written_dependent_oper(e, slot, tok, Loc::INVALID);
+            self.push_written_dependent_oper(e, slot, tok, Loc::INVALID, None);
         }
     }
 
@@ -498,7 +499,14 @@ impl Sema<'_, '_> {
     /// A `DEPENDENT` `operator` entry at `tok` for token `slot` of the
     /// dependent expression `x`: its pattern node, its `close`, its found
     /// set and the using-directives its elements were found through.
-    fn push_written_dependent_oper(&mut self, x: ExprId, slot: u8, tok: Span, close: Loc) {
+    fn push_written_dependent_oper(
+        &mut self,
+        x: ExprId,
+        slot: u8,
+        tok: Span,
+        close: Loc,
+        hint: Option<OO>,
+    ) {
         let Some(id) = self.push_written_ref(
             tok,
             None,
@@ -514,7 +522,7 @@ impl Sema<'_, '_> {
         }
         self.ast.written_refs.note_pattern_node(PatternNode::Oper(x, slot), id);
         self.note_written_oper_found(id, x);
-        self.note_written_dependent_search(id, x);
+        self.note_written_dependent_search(id, x, hint);
     }
 
     /// The found set of the dependent operator entry `id` made from `x`
@@ -877,7 +885,7 @@ impl Sema<'_, '_> {
                 },
             },
             _ => {
-                let (adl, search) = self.written_builtin_spec_adl(x, operands);
+                let (adl, search) = self.written_builtin_spec_adl(w, x, operands);
                 vec![OperSel::Builtin(adl, search)]
             }
         }
@@ -890,6 +898,7 @@ impl Sema<'_, '_> {
     /// lookup.
     fn written_builtin_spec_adl(
         &mut self,
+        w: WrittenRefId,
         x: ExprId,
         operands: Option<&[ExprId]>,
     ) -> (Option<AdlSet>, Option<OperSearch>) {
@@ -950,7 +959,7 @@ impl Sema<'_, '_> {
         let ops = ops.to_vec();
         let (search, facts) = match op {
             Some(op) => {
-                let (search, facts) = self.written_oper_search(op, &ops, n.loc(), None);
+                let (search, facts) = self.written_oper_search(op, &ops, n.loc(), None, Some(w));
                 (Some(search), facts)
             }
             None => (None, None),
@@ -993,7 +1002,7 @@ impl Sema<'_, '_> {
                 .iter::<ExprId>(self.ast.exprs.call_args(c))
                 .next()
                 .and_then(|a| self.written_oper_object_class(a));
-            let (search, facts) = self.written_oper_search(op, &args, n.loc(), None);
+            let (search, facts) = self.written_oper_search(op, &args, n.loc(), None, Some(w));
             let adl_set = facts.map(|f| {
                 let a = &f.assoc;
                 AdlSet::new(&a.namespaces, &a.classes, &a.enums)
@@ -1025,7 +1034,7 @@ impl Sema<'_, '_> {
             };
             Some((fop, fns))
         };
-        let (search, facts) = self.written_oper_search(op, &args, n.loc(), sel);
+        let (search, facts) = self.written_oper_search(op, &args, n.loc(), sel, Some(w));
         if let Some(facts) = facts
             && let Some((refined, set)) = self.written_call_lookup(Some(t.0), t.1, &facts)
         {
@@ -1297,7 +1306,7 @@ impl Sema<'_, '_> {
             };
             Some((fop, fns))
         };
-        let (search, facts) = self.written_oper_search(op, ops, n.loc(), sel);
+        let (search, facts) = self.written_oper_search(op, ops, n.loc(), sel, None);
         self.ast.written_refs.set_search(id, search);
         if member {
             if let Some(f) = facts {
@@ -1397,7 +1406,7 @@ impl Sema<'_, '_> {
         }
         let facts = match op {
             Some(op) => {
-                let (search, facts) = self.written_oper_search(op, operands, at, None);
+                let (search, facts) = self.written_oper_search(op, operands, at, None, None);
                 self.ast.written_refs.set_search(id, search);
                 facts
             }
@@ -1414,12 +1423,16 @@ impl Sema<'_, '_> {
 
     /// The search record of a call through a surrogate call function
     /// ([over.call.object]/2) on `operands` (the object first): the
-    /// member `operator()` lookup in the object's class ([over.call]/1);
-    /// the conversion functions to pointer or reference to function are
-    /// no operator name (spec/ast.md §18.13.10).
+    /// member `operator()` lookup in the object's class ([over.call]/1)
+    /// and the search of its conversion functions (`SEARCH_CONVERSIONS`,
+    /// spec/ast.md §18.13.10).
     fn written_surrogate_search(&self, operands: &[ExprId]) -> OperSearch {
         let member = operands.first().is_some_and(|&o| self.written_member_searched(o));
-        OperSearch { op: OO::Call, mask: if member { SEARCH_MEMBER } else { 0 }, adl: [None, None] }
+        if member {
+            OperSearch { flags: SEARCH_CONVERSIONS, ..OperSearch::new(OO::Call, SEARCH_MEMBER) }
+        } else {
+            OperSearch::new(OO::Call, 0)
+        }
     }
 
     /// An `operator` entry at `tok` naming `entity` (found as `found`):
@@ -1573,13 +1586,20 @@ impl Sema<'_, '_> {
     /// declaration found; for `sel`, the selected non-member function's
     /// name and ordinary lookup's candidates of that name, its facts tell
     /// `how` (§18.7.4). The facts are returned whenever ADL ran (their
-    /// `also` and `only` empty without `sel`).
+    /// `also` and `only` empty without `sel`). A call on a class object
+    /// also searched its conversion functions ([over.call.object]/2); a
+    /// `!=` or `==` from C++20 records the [over.match.oper]/4 searches
+    /// for `operator!=` ([`Sema::written_ne_searches`]; `def` is the
+    /// dependent entry whose definition-context found set holds the
+    /// unqualified candidates in an instantiation, `None` for a main
+    /// entry, looked up here).
     pub(crate) fn written_oper_search(
         &mut self,
         op: OO,
         ops: &[ExprId],
         loc: Loc,
         sel: Option<(OO, Vec<(DeclId, DeclId)>)>,
+        def: Option<WrittenRefId>,
     ) -> (OperSearch, Option<AdlFacts>) {
         let binary = ops.len() == 2;
         let rewrites = binary && self.std >= kiln_lex::Std::Cxx20;
@@ -1587,7 +1607,10 @@ impl Sema<'_, '_> {
         let nonmember = !self.is_c() && crate::overload::oper::has_nonmember_candidates(op);
         let member = ops.first().is_some_and(|&o| self.written_member_searched(o));
         let member_rev = rewrites && self.written_member_searched(ops[1]);
-        let mut search = OperSearch { op, mask: 0, adl: [None, None] };
+        let mut search = OperSearch::new(op, 0);
+        if op == OO::Call && member {
+            search.flags |= SEARCH_CONVERSIONS;
+        }
         for (i, name) in names.iter().enumerate() {
             let Some(name) = *name else { continue };
             let mut bits = 0;
@@ -1608,6 +1631,7 @@ impl Sema<'_, '_> {
         let assoc = self.adl_associated_set(ops, loc);
         let (mut also, mut only) = (Vec::new(), Vec::new());
         let mut sel = sel;
+        let mut adl_eq = Vec::new();
         for (i, name) in names.iter().enumerate() {
             let Some(name) = *name else { continue };
             let mut seed = match sel.take() {
@@ -1633,6 +1657,9 @@ impl Sema<'_, '_> {
             if explain {
                 (also, only) = (a, o);
             }
+            if name == OO::EqualEqual {
+                adl_eq.extend(all.iter().map(|&(d, _)| d));
+            }
             let elems: Vec<FoundDecl> = all
                 .iter()
                 .map(|&(d, raw)| {
@@ -1648,7 +1675,109 @@ impl Sema<'_, '_> {
         if let Some((n, mut out)) = sel {
             (also, only) = self.adl_lookup_in(DeclName::operator(n), &assoc, &mut out, true, None);
         }
+        if rewrites {
+            (search.ne_scopes, search.ne_found) = self.written_ne_searches(op, ops, def, &adl_eq);
+        }
         (search, Some(AdlFacts { assoc, also, only }))
+    }
+
+    /// [over.match.oper]/4 (P2468): the searches for `operator!=` that
+    /// decide whether each `operator==` candidate of the rewritten form
+    /// `x == y` of `x != y` (first operand `x`) and of the reversed form
+    /// `y == x` of `x != y` and `x == y` (first operand `y`) is a rewrite
+    /// target: in the first operand's class when that class has member
+    /// `operator==` candidates, and in the innermost namespace of every
+    /// non-member `operator==` unqualified lookup (`def`'s
+    /// definition-context set in an instantiation) or argument-dependent
+    /// lookup (`adl_eq`) found. Returns the scopes (an interned scope set)
+    /// and the `operator!=` declarations found in them (as
+    /// `should_add_reversed_eqeq` searches: class member lookup, the
+    /// namespace's own declarations), or `None`s for another operator or
+    /// when no `operator==` candidate exists (spec/ast.md §18.13.10).
+    fn written_ne_searches(
+        &mut self,
+        op: OO,
+        ops: &[ExprId],
+        def: Option<WrittenRefId>,
+        adl_eq: &[DeclId],
+    ) -> (Option<AdlSetId>, Option<FoundSetId>) {
+        let firsts: &[ExprId] = match (op, ops) {
+            (OO::ExclaimEqual, [_, _]) => ops,
+            (OO::EqualEqual, [_, y]) => std::slice::from_ref(y),
+            _ => return (None, None),
+        };
+        let eq = DeclName::operator(OO::EqualEqual);
+        let ne = DeclName::operator(OO::ExclaimEqual);
+        let mut found: Vec<FoundDecl> = Vec::new();
+        let push = |found: &mut Vec<FoundDecl>, decl: DeclId, raw: DeclId| {
+            if !found.iter().any(|e| e.decl == decl) {
+                found.push(FoundDecl { decl, found: if raw == decl { decl } else { raw } });
+            }
+        };
+        let mut classes: Vec<DeclId> = Vec::new();
+        for &o in firsts {
+            if !self.written_member_searched(o) {
+                continue;
+            }
+            let Some(c) = self.ast.types.as_record(self.ety(o)) else { continue };
+            let c1 = self.ast.first(c);
+            if classes.contains(&c1)
+                || self
+                    .lookup_in_class_dn(c, eq, crate::lookup::LookupKind::Ordinary)
+                    .decls
+                    .is_empty()
+            {
+                continue;
+            }
+            classes.push(c1);
+            let r = self.lookup_in_class_dn(c, ne, crate::lookup::LookupKind::Ordinary);
+            for (&d, &raw) in r.decls.iter().zip(&r.found) {
+                push(&mut found, self.ast.first(d), raw);
+            }
+        }
+        let unq: Vec<DeclId> = match def {
+            Some(w) => self
+                .ast
+                .written_refs
+                .found_at_definition(w)
+                .map(|set| {
+                    set.decls
+                        .iter()
+                        .filter(|e| self.ast.decls.get(e.decl).name() == eq)
+                        .map(|e| e.decl)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            None => self.lookup_operator_name(eq).decls,
+        };
+        let mut namespaces: Vec<DeclId> = Vec::new();
+        for &f in unq.iter().chain(adl_eq) {
+            if self.kind_of(f) == DeclKind::CXXMethod {
+                continue;
+            }
+            if let Some(ns) = self.innermost_namespace(f)
+                && !namespaces.contains(&ns)
+            {
+                namespaces.push(ns);
+            }
+        }
+        for &ns in &namespaces {
+            let ns1 = self.ast.first(ns);
+            let raws: Vec<DeclId> = self.ast.lookup_local(ns, ne).iter().collect();
+            for raw in raws {
+                let x = self.ast.strip_shadow(raw);
+                let lex = self.ast.decls.lexical_ctx(raw).or_else(|| self.ast.decls.get(raw).ctx());
+                if lex.is_some_and(|l| self.ast.first(self.ast.primary_context(l)) == ns1) {
+                    push(&mut found, self.ast.first(x), raw);
+                }
+            }
+        }
+        if classes.is_empty() && namespaces.is_empty() {
+            return (None, None);
+        }
+        let refs = &mut self.ast.written_refs;
+        let scopes = refs.intern_adl(AdlSet::new(&namespaces, &classes, &[]));
+        (Some(scopes), Some(refs.intern_found(&found, RefLookup::Qualified, 0)))
     }
 
     /// Whether member candidates of an operator were looked up in the
@@ -1679,19 +1808,31 @@ impl Sema<'_, '_> {
     }
 
     /// The search record of the dependent operator entry `id` made from
-    /// `x` (spec/ast.md §18.13.10): the names unqualified lookup searched
-    /// at the definition ([temp.dep.candidate]/1, [over.match.oper]/3.2;
-    /// the found set holds what it found); none for an operator whose
-    /// candidates are members only, or when no lookup ran there.
-    fn note_written_dependent_search(&mut self, id: WrittenRefId, x: ExprId) {
-        if self.is_c() || self.ast.dependent_oper_candidates(x).is_none() {
+    /// `x` (spec/ast.md §18.13.10), operator `hint` when `x`'s kind does
+    /// not say (`->`): a per-instantiation record (`SEARCH_PER_INSTANTIATION`)
+    /// with, per name, `unqualified` when lookup ran at the definition
+    /// ([temp.dep.candidate]/1, [over.match.oper]/3.2; the found set holds
+    /// what it found) and the searches each instantiation runs with its own
+    /// types: `member` (/3.1), `member-rev` for a reversible name from C++20
+    /// (/3.4.2, /3.4.4), `adl` for an operator with non-member candidates,
+    /// the conversion functions of a call's object ([over.call.object]/2)
+    /// and, for `operator==`, the [over.match.oper]/4 `operator!=` searches.
+    /// An instantiation that fails or is substituted out (SFINAE, a
+    /// constraint check) leaves no row, so the entry's record is the one
+    /// that covers it.
+    fn note_written_dependent_search(&mut self, id: WrittenRefId, x: ExprId, hint: Option<OO>) {
+        if self.is_c() {
             return;
         }
-        let Some(op) = self.written_dependent_op(x) else { return };
-        if !crate::overload::oper::has_nonmember_candidates(op) {
+        let kind = self.ast.exprs.get(x).kind();
+        let Some(op) = hint.or_else(|| self.written_dependent_op(x)).or(match kind {
+            ExprKind::ArraySubscriptExpr => Some(OO::Subscript),
+            ExprKind::CallExpr => Some(OO::Call),
+            _ => None,
+        }) else {
             return;
-        }
-        let binary = match self.ast.exprs.get(x).kind() {
+        };
+        let binary = match kind {
             ExprKind::BinaryOperator | ExprKind::CompoundAssignOperator | ExprKind::CXXFoldExpr => {
                 true
             }
@@ -1700,12 +1841,28 @@ impl Sema<'_, '_> {
             }
             _ => false,
         };
-        let names = search_names(op, binary && self.std >= kiln_lex::Std::Cxx20);
-        let mut search = OperSearch { op, mask: 0, adl: [None, None] };
+        let rewrites = binary && self.std >= kiln_lex::Std::Cxx20;
+        let nonmember = crate::overload::oper::has_nonmember_candidates(op);
+        let unqualified = nonmember && self.ast.dependent_oper_candidates(x).is_some();
+        let names = search_names(op, rewrites);
+        let mut search = OperSearch::new(op, 0);
+        search.flags = SEARCH_PER_INSTANTIATION;
+        if op == OO::Call {
+            search.flags |= SEARCH_CONVERSIONS;
+        }
         for (i, name) in names.iter().enumerate() {
-            if name.is_some() {
-                search.mask |= SEARCH_UNQUALIFIED << (4 * i);
+            let Some(name) = *name else { continue };
+            let mut bits = SEARCH_MEMBER;
+            if rewrites && search_reversible(name) {
+                bits |= SEARCH_MEMBER_REVERSED;
             }
+            if unqualified {
+                bits |= SEARCH_UNQUALIFIED;
+            }
+            if nonmember {
+                bits |= SEARCH_ADL;
+            }
+            search.mask |= bits << (4 * i);
         }
         self.ast.written_refs.set_search(id, search);
     }

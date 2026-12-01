@@ -10,7 +10,7 @@
 35:37-35:38  type  'P' -> legacy::P@25:8 q=35:29 in=k@35:16
 35:45-35:51  nns  'legacy' -> legacy@24:11 in=k@35:16
 35:53-35:54  type  'P' -> legacy::P@25:8 q=35:45 in=k@35:16
-35:42-35:44  operator  '!=' -> legacy::operator==@28:16 in=k@35:16 rewritten how=adl adl-ns=legacy@24:11 adl-cls=legacy::P@25:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl(legacy::operator==@28:16)
+35:42-35:44  operator  '!=' -> legacy::operator==@28:16 in=k@35:16 rewritten how=adl adl-ns=legacy@24:11 adl-cls=legacy::P@25:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl(legacy::operator==@28:16) ne-search=legacy@24:11:()
 36:16-36:17  expr  'k' -> k@35:16 in=static_assert@36:1 adl-ns=
 41:35-41:36  type  'O' -> ord::O@39:8 in=o@41:38 how=injected
 42:13-42:14  type  'O' -> ord::O@39:8 in=ord::O::operator+@42:15 how=injected
@@ -64,7 +64,7 @@
 76:26-76:27  type  'X' -> rev::X@68:8 q=76:21 in=r1@76:16
 76:34-76:37  nns  'rev' -> rev@67:11 in=r1@76:16
 76:39-76:40  type  'Y' -> rev::Y@71:8 q=76:34 in=r1@76:16
-76:31-76:33  operator  '==' -> rev::operator==@74:16 in=r1@76:16 rewritten reversed how=adl adl-ns=rev@67:11 adl-cls=rev::X@68:8,rev::Y@71:8 search=operator==:member+member-rev+unqualified+adl(rev::operator==@74:16)
+76:31-76:33  operator  '==' -> rev::operator==@74:16 in=r1@76:16 rewritten reversed how=adl adl-ns=rev@67:11 adl-cls=rev::X@68:8,rev::Y@71:8 search=operator==:member+member-rev+unqualified+adl(rev::operator==@74:16) ne-search=rev@67:11:()
 77:15-77:17  expr  'r1' -> r1@76:16 in=static_assert@77:1
 84:21-84:23  nns  'en' -> en@81:11 in=e1@84:16
 84:25-84:26  expr  'a' -> en::a@82:10 q=84:21 in=e1@84:16

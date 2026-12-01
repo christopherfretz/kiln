@@ -44,7 +44,7 @@
 85:20-85:24  type  'task' -> task@51:8 in=await@85:25
 85:31-85:32  type  'T' -> T@85:17 in=t@85:33
 85:47-85:48  expr  't' -> t@85:33 in=await@85:25
-85:38-85:46  operator  'co_await' -> (dependent) in=await@85:25 search=operator co_await:unqualified def=1+adl
+85:38-85:46  operator  'co_await' -> (dependent) in=await@85:25 search=operator co_await:unqualified+per-instantiation(member,adl) def=1+adl
 85:38-85:46  operator  'co_await' def=operator co_await@45:7
 85:38-85:46  operator  'co_await' -> (builtin) spec=await<Plain>@85:25 how=builtin adl-ns=:: adl-cls=Plain@36:8 search=operator co_await:member+unqualified+adl(operator co_await@45:7)
 85:38-85:46  operator  'co_await' -> Mem::operator co_await@42:9 spec=await<Mem>@85:25 how=member adl-ns=:: adl-cls=Mem@41:8 search=operator co_await:member+unqualified+adl(operator co_await@45:7)
@@ -53,13 +53,13 @@
 86:20-86:24  type  'task' -> task@51:8 in=never@86:25
 86:31-86:32  type  'T' -> T@86:17 in=t@86:33
 86:47-86:48  expr  't' -> t@86:33 in=never@86:25
-86:38-86:46  operator  'co_await' -> (dependent) in=never@86:25 search=operator co_await:unqualified def=1+adl
+86:38-86:46  operator  'co_await' -> (dependent) in=never@86:25 search=operator co_await:unqualified+per-instantiation(member,adl) def=1+adl
 86:38-86:46  operator  'co_await' def=operator co_await@45:7
 87:20-87:24  type  'task' -> task@51:8 in=discard@87:25
 87:33-87:34  type  'T' -> T@87:17 in=t@87:35
 88:24-88:25  type  'T' -> T@87:17 in=discard@87:25
 89:14-89:15  expr  't' -> t@87:35 in=discard@87:25
-89:5-89:13  operator  'co_await' -> (dependent) in=discard@87:25 search=operator co_await:unqualified def=1+adl
+89:5-89:13  operator  'co_await' -> (dependent) in=discard@87:25 search=operator co_await:unqualified+per-instantiation(member,adl) def=1+adl
 89:5-89:13  operator  'co_await' def=operator co_await@45:7
 94:3-94:8  expr  'await' -> await<Mem>@85:25 found=await@85:25 in=use@93:6 how=both adl-ns=:: adl-cls=Mem@41:8
 94:9-94:12  type  'Mem' -> Mem@41:8 in=use@93:6

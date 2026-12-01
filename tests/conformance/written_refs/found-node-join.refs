@@ -4,11 +4,11 @@
 26:11-26:12  expr  'a' -> a@25:36 in=ns::tmp@26:5
 27:3-27:4  expr  'a' -> a@25:36 in=ns::swap_ft@25:25
 27:7-27:8  expr  'b' -> b@25:42 in=ns::swap_ft@25:25
-27:5-27:6  operator  '=' -> (dependent) in=ns::swap_ft@25:25
+27:5-27:6  operator  '=' -> (dependent) in=ns::swap_ft@25:25 search=operator=:per-instantiation(member)
 27:5-27:6  operator  '=' -> (builtin) spec=ns::swap_ft<int>@25:25 how=builtin
 28:3-28:4  expr  'b' -> b@25:42 in=ns::swap_ft@25:25
 28:7-28:10  expr  'tmp' -> ns::tmp@26:5 in=ns::swap_ft@25:25
-28:5-28:6  operator  '=' -> (dependent) in=ns::swap_ft@25:25
+28:5-28:6  operator  '=' -> (dependent) in=ns::swap_ft@25:25 search=operator=:per-instantiation(member)
 28:5-28:6  operator  '=' -> (builtin) spec=ns::swap_ft<int>@25:25 how=builtin
 30:50-30:51  type  'T' -> T@30:17 in=a@30:54
 30:57-30:58  expr  'N' -> N@30:34 in=a@30:54
@@ -67,7 +67,7 @@
 72:35-72:39  nns  'Pred' -> Pred@68:27 in=constrained_fn@73:5
 72:45-72:50  expr  'value' -> (dependent) q=72:35 in=constrained_fn@73:5
 72:45-72:50  expr  'value' -> Pred<int>::value@69:25 spec=constrained_fn@73:5
-72:51-72:53  operator  '&&' -> (dependent) in=constrained_fn@73:5 search=operator&&:unqualified def=0+adl
+72:51-72:53  operator  '&&' -> (dependent) in=constrained_fn@73:5 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
 72:51-72:53  operator  '&&' -> (builtin) spec=constrained_fn@73:5 how=builtin
 73:20-73:22  type  'Ts' -> Ts@71:20 in=(anonymous)@73:25
 77:32-77:33  type  'T' -> T@77:17 in=a@77:35
@@ -92,14 +92,14 @@
 95:42-95:45  expr  'val' -> GuardedBox::val@94:5 in=GuardedBox::x@95:7
 96:35-96:38  expr  'val' -> GuardedBox::val@94:5 in=GuardedBox::y@96:7
 96:41-96:44  expr  'val' -> GuardedBox::val@94:5 in=GuardedBox::y@96:7
-96:39-96:40  operator  '+' -> (dependent) in=GuardedBox::y@96:7 search=operator+:unqualified
+96:39-96:40  operator  '+' -> (dependent) in=GuardedBox::y@96:7 search=operator+:unqualified+per-instantiation(member,adl)
 99:7-99:13  expr  'helper' -> (dependent) in=GuardedBox::go@97:7 def=2+adl
 99:7-99:13  expr  'helper' def=helper@89:5
 99:7-99:13  expr  'helper' def=helper@90:5
 99:14-99:15  expr  't' -> t@97:12 in=GuardedBox::go@97:7
 100:14-100:15  expr  't' -> t@97:12 in=GuardedBox::go@97:7
 100:18-100:19  expr  't' -> t@97:12 in=GuardedBox::go@97:7
-100:16-100:17  operator  '+' -> (dependent) in=GuardedBox::go@97:7 search=operator+:unqualified def=1+adl
+100:16-100:17  operator  '+' -> (dependent) in=GuardedBox::go@97:7 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 100:16-100:17  operator  '+' def=operator+@91:5
 102:26-102:27  type  'T' -> T@93:17 in=GuardedBox::go@97:7
 103:7-103:13  expr  'helper' -> (dependent) in=GuardedBox::go@97:7 def=2+adl
@@ -108,7 +108,7 @@
 103:14-103:15  expr  't' -> t@97:12 in=GuardedBox::go@97:7
 104:14-104:15  expr  't' -> t@97:12 in=GuardedBox::go@97:7
 104:18-104:19  expr  't' -> t@97:12 in=GuardedBox::go@97:7
-104:16-104:17  operator  '+' -> (dependent) in=GuardedBox::go@97:7 search=operator+:unqualified def=1+adl
+104:16-104:17  operator  '+' -> (dependent) in=GuardedBox::go@97:7 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 104:16-104:17  operator  '+' def=operator+@91:5
 106:30-106:36  expr  'helper' -> (dependent) in=GuardedBox::a@106:19 def=2+adl
 106:30-106:36  expr  'helper' def=helper@89:5
@@ -117,7 +117,7 @@
 106:37-106:38  expr  't' -> t@97:12 in=GuardedBox::a@106:19
 107:30-107:31  expr  't' -> t@97:12 in=GuardedBox::b@107:19
 107:34-107:35  expr  't' -> t@97:12 in=GuardedBox::b@107:19
-107:32-107:33  operator  '+' -> (dependent) in=GuardedBox::b@107:19 search=operator+:unqualified def=1+adl
+107:32-107:33  operator  '+' -> (dependent) in=GuardedBox::b@107:19 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 107:32-107:33  operator  '+' def=operator+@91:5
 107:32-107:33  operator  '+' -> operator+@91:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 search=operator+:member+unqualified+adl(operator+@91:5)
 108:24-108:30  expr  'helper' -> (dependent) in=GuardedBox::C@108:11 def=2+adl
@@ -127,7 +127,7 @@
 108:31-108:32  expr  't' -> t@97:12 in=GuardedBox::C@108:11
 109:24-109:25  expr  't' -> t@97:12 in=GuardedBox::D@109:11
 109:28-109:29  expr  't' -> t@97:12 in=GuardedBox::D@109:11
-109:26-109:27  operator  '+' -> (dependent) in=GuardedBox::D@109:11 search=operator+:unqualified def=1+adl
+109:26-109:27  operator  '+' -> (dependent) in=GuardedBox::D@109:11 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 109:26-109:27  operator  '+' def=operator+@91:5
 109:26-109:27  operator  '+' -> operator+@91:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 search=operator+:member+unqualified+adl(operator+@91:5)
 110:24-110:30  expr  'helper' -> (dependent) in=GuardedBox::n1@110:10 def=2+adl
@@ -137,7 +137,7 @@
 110:31-110:32  expr  't' -> t@97:12 in=GuardedBox::n1@110:10
 111:24-111:25  expr  't' -> t@97:12 in=GuardedBox::n2@111:10
 111:28-111:29  expr  't' -> t@97:12 in=GuardedBox::n2@111:10
-111:26-111:27  operator  '+' -> (dependent) in=GuardedBox::n2@111:10 search=operator+:unqualified def=1+adl
+111:26-111:27  operator  '+' -> (dependent) in=GuardedBox::n2@111:10 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 111:26-111:27  operator  '+' def=operator+@91:5
 111:26-111:27  operator  '+' -> operator+@91:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 search=operator+:member+unqualified+adl(operator+@91:5)
 112:19-112:20  type  'C' -> GuardedBox::C@108:11 in=GuardedBox::go@97:7

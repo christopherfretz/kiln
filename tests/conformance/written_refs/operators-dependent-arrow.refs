@@ -6,7 +6,7 @@
 21:45-21:46  member  'v' -> S::v@12:7 spec=get<P>@21:24
 21:45-21:46  member  'v' -> S::v@12:7 spec=get<Q>@21:24
 21:45-21:46  member  'v' -> S::v@12:7 spec=get<S *>@21:24
-21:43-21:45  operator  '->' -> (dependent) in=get@21:24
+21:43-21:45  operator  '->' -> (dependent) in=get@21:24 search=operator->:per-instantiation(member)
 21:43-21:45  operator  '->' -> (builtin) spec=get<S *>@21:24 how=builtin
 21:43-21:45  operator  '->' -> P::operator->@15:6 spec=get<P>@21:24 how=member search=operator->:member
 21:43-21:45  operator  '->' -> P::operator->@15:6 spec=get<Q>@21:24 how=member search=operator->:member
@@ -14,19 +14,19 @@
 22:30-22:31  type  'T' -> T@22:17 in=t@22:32
 22:44-22:45  expr  't' -> t@22:32 in=never@22:24
 22:47-22:48  member  'v' -> (dependent) in=never@22:24
-22:45-22:47  operator  '->' -> (dependent) in=never@22:24
+22:45-22:47  operator  '->' -> (dependent) in=never@22:24 search=operator->:per-instantiation(member)
 23:32-23:33  type  'T' -> T@23:17 in=t@23:34
 24:24-24:25  type  'T' -> T@23:17 in=discard@23:24
 25:12-25:13  expr  't' -> t@23:34 in=discard@23:24
 25:15-25:16  member  'v' -> (dependent) in=discard@23:24
-25:13-25:15  operator  '->' -> (dependent) in=discard@23:24
+25:13-25:15  operator  '->' -> (dependent) in=discard@23:24 search=operator->:per-instantiation(member)
 29:29-29:30  type  'T' -> T@29:17 in=t@29:31
 29:43-29:44  expr  't' -> t@29:31 in=call@29:24
 29:45-29:55  member  'operator->' -> (dependent) in=call@29:24
 29:45-29:55  member  'operator->' -> Q::operator->@18:5 spec=call<Q>@29:24
 29:59-29:60  member  'v' -> (dependent) in=call@29:24
 29:59-29:60  member  'v' -> S::v@12:7 spec=call<Q>@29:24
-29:57-29:59  operator  '->' -> (dependent) in=call@29:24
+29:57-29:59  operator  '->' -> (dependent) in=call@29:24 search=operator->:per-instantiation(member)
 29:57-29:59  operator  '->' -> P::operator->@15:6 spec=call<Q>@29:24 how=member search=operator->:member
 32:3-32:4  type  'S' -> S@11:8 in=s@32:5
 33:10-33:13  expr  'get' -> get<Q>@21:24 found=get@21:24 in=run@31:5 how=both adl-ns=:: adl-cls=Q@17:8

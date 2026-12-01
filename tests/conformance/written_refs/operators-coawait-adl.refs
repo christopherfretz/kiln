@@ -74,7 +74,7 @@
 115:20-115:24  type  'task' -> task@73:8 in=cot@115:25
 115:29-115:30  type  'T' -> T@115:17 in=t@115:31
 115:45-115:46  expr  't' -> t@115:31 in=cot@115:25
-115:36-115:44  operator  'co_await' -> (dependent) in=cot@115:25 search=operator co_await:unqualified def=1+adl
+115:36-115:44  operator  'co_await' -> (dependent) in=cot@115:25 search=operator co_await:unqualified+per-instantiation(member,adl) def=1+adl
 115:36-115:44  operator  'co_await' def=g::operator co_await@69:7 found=operator co_await@71:10
 115:36-115:44  operator  'co_await' -> (builtin) spec=cot<d::Aw>@115:25 how=builtin adl-ns=x@48:11 adl-cls=x::X@49:8 search=operator co_await:member+unqualified+adl()
 115:36-115:44  operator  'co_await' -> g::operator co_await@69:7 found=operator co_await@71:10 spec=cot<short>@115:25 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 search=operator co_await:member+unqualified+adl(g::operator co_await@69:7)
@@ -83,7 +83,7 @@
 116:20-116:30  type  'plain_task' -> plain_task@89:8 in=pcot@116:31
 116:36-116:37  type  'T' -> T@116:17 in=t@116:38
 116:52-116:53  expr  't' -> t@116:38 in=pcot@116:31
-116:43-116:51  operator  'co_await' -> (dependent) in=pcot@116:31 search=operator co_await:unqualified def=1+adl
+116:43-116:51  operator  'co_await' -> (dependent) in=pcot@116:31 search=operator co_await:unqualified+per-instantiation(member,adl) def=1+adl
 116:43-116:51  operator  'co_await' def=g::operator co_await@69:7 found=operator co_await@71:10
 116:43-116:51  operator  'co_await' -> (builtin) spec=pcot<d::PlainAw>@116:31 how=builtin adl-ns=d@39:11 adl-cls=d::PlainAw@41:8 search=operator co_await:member+unqualified+adl()
 116:43-116:51  operator  'co_await' -> g::operator co_await@69:7 found=operator co_await@71:10 spec=pcot<g::G>@116:31 how=both adl-ns=g@67:11 adl-cls=g::G@68:8 search=operator co_await:member+unqualified+adl(g::operator co_await@69:7)

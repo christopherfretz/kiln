@@ -78,7 +78,7 @@
 63:17-63:18  expr  'r' -> r@60:36 in=dep_loop@60:24
 63:20-63:23  expr  'sum' -> sum@61:7 in=dep_loop@60:24
 63:27-63:28  expr  'x' -> x@63:13 in=dep_loop@60:24
-63:24-63:26  operator  '+=' -> (dependent) in=dep_loop@60:24 search=operator+=:unqualified def=0+adl
+63:24-63:26  operator  '+=' -> (dependent) in=dep_loop@60:24 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
 63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<int[2]>@60:24 how=builtin
 63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<n::V>@60:24 how=builtin
 63:24-63:26  operator  '+=' -> (builtin) spec=dep_loop<n::W>@60:24 how=builtin

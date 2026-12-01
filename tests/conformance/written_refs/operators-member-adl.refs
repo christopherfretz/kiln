@@ -36,154 +36,154 @@
 82:5-82:7  type  'D1' -> n1::D1@67:8 q=82:1 in=d_glob@82:8
 83:11-83:17  expr  'b_glob' -> b_glob@81:3 in=r1@83:6
 83:21-83:27  expr  'd_glob' -> d_glob@82:8 in=r1@83:6
-83:18-83:20  operator  '==' -> B::operator==@39:8 in=r1@83:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator==:member+member-rev+unqualified+adl()
+83:18-83:20  operator  '==' -> B::operator==@39:8 in=r1@83:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator==:member+member-rev+unqualified+adl() ne-search=n1::D1@67:8:()
 85:41-85:42  type  'T' -> T@85:17 in=x@85:43
 85:46-85:47  type  'U' -> U@85:26 in=y@85:48
 85:60-85:61  expr  'x' -> x@85:43 in=dep_eq@85:34
 85:65-85:66  expr  'y' -> y@85:48 in=dep_eq@85:34
-85:62-85:64  operator  '==' -> (dependent) in=dep_eq@85:34 search=operator==:unqualified def=0+adl
-85:62-85:64  operator  '==' -> B::operator==@39:8 spec=dep_eq<B, n1::D1>@85:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator==:member+member-rev+unqualified+adl()
+85:62-85:64  operator  '==' -> (dependent) in=dep_eq@85:34 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+85:62-85:64  operator  '==' -> B::operator==@39:8 spec=dep_eq<B, n1::D1>@85:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator==:member+member-rev+unqualified+adl() ne-search=n1::D1@67:8:()
 86:41-86:42  type  'T' -> T@86:17 in=x@86:43
 86:46-86:47  type  'U' -> U@86:26 in=y@86:48
 86:60-86:61  expr  'x' -> x@86:43 in=dep_ne@86:34
 86:65-86:66  expr  'y' -> y@86:48 in=dep_ne@86:34
-86:62-86:64  operator  '!=' -> (dependent) in=dep_ne@86:34 search=operator!=:unqualified search=operator==:unqualified def=0+adl
-86:62-86:64  operator  '!=' -> B::operator==@39:8 spec=dep_ne<B, n1::D1>@86:34 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl()
+86:62-86:64  operator  '!=' -> (dependent) in=dep_ne@86:34 search=operator!=:unqualified+per-instantiation(member,adl) search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+86:62-86:64  operator  '!=' -> B::operator==@39:8 spec=dep_ne<B, n1::D1>@86:34 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl() ne-search=B@37:8,n1::D1@67:8:()
 87:42-87:43  type  'T' -> T@87:17 in=x@87:44
 87:47-87:48  type  'U' -> U@87:26 in=y@87:49
 87:61-87:62  expr  'x' -> x@87:44 in=dep_rev@87:34
 87:66-87:67  expr  'y' -> y@87:49 in=dep_rev@87:34
-87:63-87:65  operator  '==' -> (dependent) in=dep_rev@87:34 search=operator==:unqualified def=0+adl
-87:63-87:65  operator  '==' -> B::operator==@40:8 spec=dep_rev<n2::DTag, B>@87:34 rewritten reversed how=member adl-ns=n2@30:11,:: adl-cls=n2::DTag@34:8,Tag@28:8,B@37:8 search=operator==:member+member-rev+unqualified+adl()
+87:63-87:65  operator  '==' -> (dependent) in=dep_rev@87:34 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+87:63-87:65  operator  '==' -> B::operator==@40:8 spec=dep_rev<n2::DTag, B>@87:34 rewritten reversed how=member adl-ns=n2@30:11,:: adl-cls=n2::DTag@34:8,Tag@28:8,B@37:8 search=operator==:member+member-rev+unqualified+adl() ne-search=B@37:8:()
 88:42-88:43  type  'T' -> T@88:17 in=x@88:44
 88:47-88:48  type  'U' -> U@88:26 in=y@88:49
 88:61-88:62  expr  'x' -> x@88:44 in=dep_cmp@88:34
 88:67-88:68  expr  'y' -> y@88:49 in=dep_cmp@88:34
-88:63-88:66  operator  '<=>' -> (dependent) in=dep_cmp@88:34 search=operator<=>:unqualified def=0+adl
+88:63-88:66  operator  '<=>' -> (dependent) in=dep_cmp@88:34 search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
 88:63-88:66  operator  '<=>' -> B::operator<=>@41:11 spec=dep_cmp<B, n1::D1>@88:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator<=>:member+member-rev+unqualified+adl()
 89:41-89:42  type  'T' -> T@89:17 in=x@89:43
 89:46-89:47  type  'U' -> U@89:26 in=y@89:48
 89:60-89:61  expr  'x' -> x@89:43 in=dep_lt@89:34
 89:64-89:65  expr  'y' -> y@89:48 in=dep_lt@89:34
-89:62-89:63  operator  '<' -> (dependent) in=dep_lt@89:34 search=operator<:unqualified search=operator<=>:unqualified def=0+adl
+89:62-89:63  operator  '<' -> (dependent) in=dep_lt@89:34 search=operator<:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
 89:62-89:63  operator  '<' -> B::operator<=>@41:11 spec=dep_lt<B, n1::D1>@89:34 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator<:member+unqualified+adl() search=operator<=>:member+member-rev+unqualified+adl()
 89:62-89:63  operator  '<' -> n2::Ord::operator<@32:8 spec=dep_lt<B, n1::D1>@89:34 rewritten how=member adl-ns=n2@30:11 adl-cls=n2::Ord@31:8 search=operator<:member+unqualified+adl() search=operator<=>:member+unqualified+adl()
 90:42-90:43  type  'T' -> T@90:17 in=x@90:44
 90:47-90:48  type  'U' -> U@90:26 in=y@90:49
 90:61-90:62  expr  'x' -> x@90:44 in=dep_add@90:34
 90:65-90:66  expr  'y' -> y@90:49 in=dep_add@90:34
-90:63-90:64  operator  '+' -> (dependent) in=dep_add@90:34 search=operator+:unqualified def=0+adl
+90:63-90:64  operator  '+' -> (dependent) in=dep_add@90:34 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 90:63-90:64  operator  '+' -> B::operator+@42:7 spec=dep_add<B, n1::D1>@90:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator+:member+unqualified+adl()
 91:45-91:46  type  'T' -> T@91:17 in=x@91:47
 91:50-91:51  type  'U' -> U@91:26 in=y@91:52
 91:64-91:65  expr  'x' -> x@91:47 in=dep_bitand@91:34
 91:68-91:69  expr  'y' -> y@91:52 in=dep_bitand@91:34
-91:66-91:67  operator  '&' -> (dependent) in=dep_bitand@91:34 search=operator&:unqualified def=0+adl
+91:66-91:67  operator  '&' -> (dependent) in=dep_bitand@91:34 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 91:66-91:67  operator  '&' -> B::operator&@43:7 spec=dep_bitand<B, n1::D1>@91:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator&:member+unqualified+adl()
 92:43-92:44  type  'T' -> T@92:17 in=x@92:45
 92:48-92:49  type  'U' -> U@92:26 in=y@92:50
 92:62-92:63  expr  'x' -> x@92:45 in=dep_land@92:34
 92:67-92:68  expr  'y' -> y@92:50 in=dep_land@92:34
-92:64-92:66  operator  '&&' -> (dependent) in=dep_land@92:34 search=operator&&:unqualified def=0+adl
+92:64-92:66  operator  '&&' -> (dependent) in=dep_land@92:34 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
 92:64-92:66  operator  '&&' -> B::operator&&@44:8 spec=dep_land<B, n1::D1>@92:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator&&:member+unqualified+adl()
 93:42-93:43  type  'T' -> T@93:17 in=x@93:44
 93:47-93:48  type  'U' -> U@93:26 in=y@93:49
 93:61-93:62  expr  'x' -> x@93:44 in=dep_lor@93:34
 93:66-93:67  expr  'y' -> y@93:49 in=dep_lor@93:34
-93:63-93:65  operator  '||' -> (dependent) in=dep_lor@93:34 search=operator||:unqualified def=0+adl
+93:63-93:65  operator  '||' -> (dependent) in=dep_lor@93:34 search=operator||:unqualified+per-instantiation(member,adl) def=0+adl
 93:63-93:65  operator  '||' -> B::operator||@45:8 spec=dep_lor<B, n1::D1>@93:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator||:member+unqualified+adl()
 94:44-94:45  type  'T' -> T@94:17 in=x@94:46
 94:49-94:50  type  'U' -> U@94:26 in=y@94:51
 94:64-94:65  expr  'x' -> x@94:46 in=dep_comma@94:34
 94:67-94:68  expr  'y' -> y@94:51 in=dep_comma@94:34
-94:65-94:66  operator  ',' -> (dependent) in=dep_comma@94:34 search=operator,:unqualified def=0+adl
+94:65-94:66  operator  ',' -> (dependent) in=dep_comma@94:34 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 94:65-94:66  operator  ',' -> B::operator,@46:7 spec=dep_comma<B, n1::D1>@94:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator,:member+unqualified+adl()
 95:33-95:34  type  'T' -> T@95:17 in=x@95:35
 95:48-95:49  expr  'x' -> x@95:35 in=dep_neg@95:25
-95:47-95:48  operator  '-' -> (dependent) in=dep_neg@95:25 search=operator-:unqualified def=0+adl
+95:47-95:48  operator  '-' -> (dependent) in=dep_neg@95:25 search=operator-:unqualified+per-instantiation(member,adl) def=0+adl
 95:47-95:48  operator  '-' -> B::operator-@47:7 spec=dep_neg<n1::D1>@95:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 search=operator-:member+unqualified+adl()
 96:33-96:34  type  'T' -> T@96:17 in=x@96:35
 96:48-96:49  expr  'x' -> x@96:35 in=dep_not@96:25
-96:47-96:48  operator  '!' -> (dependent) in=dep_not@96:25 search=operator!:unqualified def=0+adl
+96:47-96:48  operator  '!' -> (dependent) in=dep_not@96:25 search=operator!:unqualified+per-instantiation(member,adl) def=0+adl
 96:47-96:48  operator  '!' -> B::operator!@48:8 spec=dep_not<n1::D1>@96:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 search=operator!:member+unqualified+adl()
 97:36-97:37  type  'T' -> T@97:17 in=x@97:38
 97:52-97:53  expr  'x' -> x@97:38 in=dep_preinc@97:25
-97:50-97:52  operator  '++' -> (dependent) in=dep_preinc@97:25 search=operator++:unqualified def=0+adl
+97:50-97:52  operator  '++' -> (dependent) in=dep_preinc@97:25 search=operator++:unqualified+per-instantiation(member,adl) def=0+adl
 97:50-97:52  operator  '++' -> B::operator++@49:7 spec=dep_preinc<n1::D1>@97:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 search=operator++:member+unqualified+adl()
 98:36-98:37  type  'T' -> T@98:17 in=x@98:38
 98:52-98:53  expr  'x' -> x@98:38 in=dep_predec@98:25
-98:50-98:52  operator  '--' -> (dependent) in=dep_predec@98:25 search=operator--:unqualified def=0+adl
+98:50-98:52  operator  '--' -> (dependent) in=dep_predec@98:25 search=operator--:unqualified+per-instantiation(member,adl) def=0+adl
 98:50-98:52  operator  '--' -> B::operator--@50:7 spec=dep_predec<n1::D1>@98:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 search=operator--:member+unqualified+adl()
 99:37-99:38  type  'T' -> T@99:17 in=x@99:39
 99:51-99:52  expr  'x' -> x@99:39 in=dep_postinc@99:25
-99:52-99:54  operator  '++' -> (dependent) in=dep_postinc@99:25 search=operator++:unqualified def=0+adl
+99:52-99:54  operator  '++' -> (dependent) in=dep_postinc@99:25 search=operator++:unqualified+per-instantiation(member,adl) def=0+adl
 99:52-99:54  operator  '++' -> B::operator++@51:7 spec=dep_postinc<n1::D1>@99:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 search=operator++:member+unqualified+adl()
 100:37-100:38  type  'T' -> T@100:17 in=x@100:39
 100:51-100:52  expr  'x' -> x@100:39 in=dep_postdec@100:25
-100:52-100:54  operator  '--' -> (dependent) in=dep_postdec@100:25 search=operator--:unqualified def=0+adl
+100:52-100:54  operator  '--' -> (dependent) in=dep_postdec@100:25 search=operator--:unqualified+per-instantiation(member,adl) def=0+adl
 100:52-100:54  operator  '--' -> B::operator--@52:7 spec=dep_postdec<n1::D1>@100:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 search=operator--:member+unqualified+adl()
 101:35-101:36  type  'T' -> T@101:17 in=x@101:37
 101:50-101:51  expr  'x' -> x@101:37 in=dep_deref@101:25
-101:49-101:50  operator  '*' -> (dependent) in=dep_deref@101:25 search=operator*:unqualified def=0+adl
+101:49-101:50  operator  '*' -> (dependent) in=dep_deref@101:25 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
 101:49-101:50  operator  '*' -> B::operator*@53:7 spec=dep_deref<n1::D1>@101:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 search=operator*:member+unqualified+adl()
 102:34-102:35  type  'T' -> T@102:17 in=x@102:36
 102:49-102:50  expr  'x' -> x@102:36 in=dep_addr@102:25
-102:48-102:49  operator  '&' -> (dependent) in=dep_addr@102:25 search=operator&:unqualified def=0+adl
+102:48-102:49  operator  '&' -> (dependent) in=dep_addr@102:25 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 102:48-102:49  operator  '&' -> B::operator&@54:7 spec=dep_addr<n1::D1>@102:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 search=operator&:member+unqualified+adl()
 103:36-103:37  type  'T' -> T@103:17 in=x@103:38
 103:51-103:52  expr  'x' -> x@103:38 in=dep_bitnot@103:25
-103:50-103:51  operator  '~' -> (dependent) in=dep_bitnot@103:25 search=operator~:unqualified def=0+adl
+103:50-103:51  operator  '~' -> (dependent) in=dep_bitnot@103:25 search=operator~:unqualified+per-instantiation(member,adl) def=0+adl
 103:50-103:51  operator  '~' -> B::operator~@55:7 spec=dep_bitnot<n1::D1>@103:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 search=operator~:member+unqualified+adl()
 104:48-104:49  type  'T' -> T@104:17 in=x@104:51
 104:54-104:55  type  'U' -> U@104:26 in=y@104:56
 104:68-104:69  expr  'x' -> x@104:51 in=dep_addassign@104:34
 104:73-104:74  expr  'y' -> y@104:56 in=dep_addassign@104:34
-104:70-104:72  operator  '+=' -> (dependent) in=dep_addassign@104:34 search=operator+=:unqualified def=0+adl
+104:70-104:72  operator  '+=' -> (dependent) in=dep_addassign@104:34 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
 104:70-104:72  operator  '+=' -> B::operator+=@56:6 spec=dep_addassign<B, n1::D1>@104:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator+=:member+unqualified+adl()
 105:48-105:49  type  'T' -> T@105:17 in=x@105:51
 105:54-105:55  type  'U' -> U@105:26 in=y@105:56
 105:68-105:69  expr  'x' -> x@105:51 in=dep_subassign@105:34
 105:73-105:74  expr  'y' -> y@105:56 in=dep_subassign@105:34
-105:70-105:72  operator  '-=' -> (dependent) in=dep_subassign@105:34 search=operator-=:unqualified def=0+adl
+105:70-105:72  operator  '-=' -> (dependent) in=dep_subassign@105:34 search=operator-=:unqualified+per-instantiation(member,adl) def=0+adl
 105:70-105:72  operator  '-=' -> B::operator-=@57:6 spec=dep_subassign<B, n1::D1>@105:34 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator-=:member+unqualified+adl()
 106:44-106:45  type  'T' -> T@106:17 in=x@106:47
 106:59-106:60  expr  'x' -> x@106:47 in=dep_addassign_list@106:25
-106:61-106:63  operator  '+=' -> (dependent) in=dep_addassign_list@106:25
+106:61-106:63  operator  '+=' -> (dependent) in=dep_addassign_list@106:25 search=operator+=:per-instantiation(member,adl)
 106:61-106:63  operator  '+=' -> B::operator+=@56:6 spec=dep_addassign_list<n1::D1>@106:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 search=operator+=:member+unqualified+adl()
 107:41-107:42  type  'T' -> T@107:17 in=x@107:43
 107:46-107:47  type  'U' -> U@107:26 in=y@107:48
 107:60-107:61  expr  'x' -> x@107:43 in=dep_pm@107:34
 107:66-107:67  expr  'y' -> y@107:48 in=dep_pm@107:34
-107:62-107:65  operator  '->*' -> (dependent) in=dep_pm@107:34 search=operator->*:unqualified def=0+adl
+107:62-107:65  operator  '->*' -> (dependent) in=dep_pm@107:34 search=operator->*:unqualified+per-instantiation(member,adl) def=0+adl
 107:62-107:65  operator  '->*' -> B::operator->*@58:7 spec=dep_pm<n1::D1, n2::DTag>@107:34 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,::,n2@30:11 adl-cls=n1::D1@67:8,B@37:8,n2::DTag@34:8,Tag@28:8 search=operator->*:member+unqualified+adl()
 108:20-108:24  type  'Task' -> Task@70:8 in=dep_coawait@108:25
 108:37-108:38  type  'T' -> T@108:17 in=x@108:39
 108:53-108:54  expr  'x' -> x@108:39 in=dep_coawait@108:25
-108:44-108:52  operator  'co_await' -> (dependent) in=dep_coawait@108:25 search=operator co_await:unqualified def=0+adl
+108:44-108:52  operator  'co_await' -> (dependent) in=dep_coawait@108:25 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
 108:44-108:52  operator  'co_await' -> B::operator co_await@59:9 spec=dep_coawait<n1::D1>@108:25 naming=n1::D1@67:8 how=member adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8 search=operator co_await:member+unqualified+adl()
 109:38-109:40  type  'Ts' -> Ts@109:20 in=xs@109:44
 109:58-109:60  expr  'xs' -> xs@109:44 in=dep_fold@109:29
-109:61-109:62  operator  '+' -> (dependent) in=dep_fold@109:29 search=operator+:unqualified def=0+adl
+109:61-109:62  operator  '+' -> (dependent) in=dep_fold@109:29 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 109:61-109:62  operator  '+' -> B::operator+@42:7 spec=dep_fold<B, n1::D1>@109:29 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator+:member+unqualified+adl()
 110:45-110:46  type  'T' -> T@110:17 in=x@110:48
 110:51-110:52  type  'U' -> U@110:26 in=y@110:53
 110:65-110:66  expr  'x' -> x@110:48 in=dep_assign@110:34
 110:69-110:70  expr  'y' -> y@110:53 in=dep_assign@110:34
-110:67-110:68  operator  '=' -> (dependent) in=dep_assign@110:34
+110:67-110:68  operator  '=' -> (dependent) in=dep_assign@110:34 search=operator=:per-instantiation(member)
 110:67-110:68  operator  '=' -> B::operator=@60:6 spec=dep_assign<B, n1::D1>@110:34 how=member search=operator=:member
 111:33-111:34  type  'T' -> T@111:17 in=x@111:35
 111:47-111:48  expr  'x' -> x@111:35 in=dep_sub@111:25
-111:48-111:49  operator  '[' -> (dependent) close=111:50 in=dep_sub@111:25
+111:48-111:49  operator  '[' -> (dependent) close=111:50 in=dep_sub@111:25 search=operator[]:per-instantiation(member)
 111:48-111:49  operator  '[' -> B::operator[]@61:7 spec=dep_sub<n1::D1>@111:25 naming=n1::D1@67:8 how=member search=operator[]:member
 112:34-112:35  type  'T' -> T@112:17 in=x@112:36
 112:48-112:49  expr  'x' -> x@112:36 in=dep_call@112:25
-112:49-112:50  operator  '(' -> (dependent) close=112:51 in=dep_call@112:25
-112:49-112:50  operator  '(' -> B::operator()@62:7 spec=dep_call<n1::D1>@112:25 naming=n1::D1@67:8 how=member search=operator():member
+112:49-112:50  operator  '(' -> (dependent) close=112:51 in=dep_call@112:25 search=operator():per-instantiation(member,conversions)
+112:49-112:50  operator  '(' -> B::operator()@62:7 spec=dep_call<n1::D1>@112:25 naming=n1::D1@67:8 how=member search=operator():member+conversions
 113:35-113:36  type  'T' -> T@113:17 in=x@113:37
 113:49-113:50  expr  'x' -> x@113:37 in=dep_arrow@113:25
 113:52-113:53  member  'v' -> (dependent) in=dep_arrow@113:25
 113:52-113:53  member  'v' -> B::v@38:7 spec=dep_arrow<n1::D1>@113:25
-113:50-113:52  operator  '->' -> (dependent) in=dep_arrow@113:25
+113:50-113:52  operator  '->' -> (dependent) in=dep_arrow@113:25 search=operator->:per-instantiation(member)
 113:50-113:52  operator  '->' -> B::operator->@63:6 spec=dep_arrow<n1::D1>@113:25 naming=n1::D1@67:8 how=member search=operator->:member
 115:1-115:5  type  'Task' -> Task@70:8 in=direct_coawait@115:6
 115:21-115:23  nns  'n1' -> n1@66:11 in=d@115:28
@@ -197,19 +197,19 @@
 117:33-117:37  type  'DTag' -> n2::DTag@34:8 q=117:29 in=dt@117:38
 118:10-118:11  expr  'b' -> b@117:16 in=use_all@117:6
 118:15-118:16  expr  'd' -> d@117:26 in=use_all@117:6
-118:12-118:14  operator  '==' -> B::operator==@39:8 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator==:member+member-rev+unqualified+adl()
+118:12-118:14  operator  '==' -> B::operator==@39:8 in=use_all@117:6 how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator==:member+member-rev+unqualified+adl() ne-search=n1::D1@67:8:()
 119:9-119:15  expr  'dep_eq' -> dep_eq<B, n1::D1>@85:34 found=dep_eq@85:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
 119:16-119:17  expr  'b' -> b@117:16 in=use_all@117:6
 119:19-119:20  expr  'd' -> d@117:26 in=use_all@117:6
 120:10-120:11  expr  'b' -> b@117:16 in=use_all@117:6
 120:15-120:16  expr  'd' -> d@117:26 in=use_all@117:6
-120:12-120:14  operator  '!=' -> B::operator==@39:8 in=use_all@117:6 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl()
+120:12-120:14  operator  '!=' -> B::operator==@39:8 in=use_all@117:6 rewritten how=member adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl() ne-search=B@37:8,n1::D1@67:8:()
 121:9-121:15  expr  'dep_ne' -> dep_ne<B, n1::D1>@86:34 found=dep_ne@86:34 in=use_all@117:6 how=both adl-ns=::,n1@66:11 adl-cls=B@37:8,n1::D1@67:8
 121:16-121:17  expr  'b' -> b@117:16 in=use_all@117:6
 121:19-121:20  expr  'd' -> d@117:26 in=use_all@117:6
 122:10-122:12  expr  'dt' -> dt@117:38 in=use_all@117:6
 122:16-122:17  expr  'b' -> b@117:16 in=use_all@117:6
-122:13-122:15  operator  '==' -> B::operator==@40:8 in=use_all@117:6 rewritten reversed how=member adl-ns=n2@30:11,:: adl-cls=n2::DTag@34:8,Tag@28:8,B@37:8 search=operator==:member+member-rev+unqualified+adl()
+122:13-122:15  operator  '==' -> B::operator==@40:8 in=use_all@117:6 rewritten reversed how=member adl-ns=n2@30:11,:: adl-cls=n2::DTag@34:8,Tag@28:8,B@37:8 search=operator==:member+member-rev+unqualified+adl() ne-search=B@37:8:()
 123:9-123:16  expr  'dep_rev' -> dep_rev<n2::DTag, B>@87:34 found=dep_rev@87:34 in=use_all@117:6 how=both adl-ns=n2@30:11,:: adl-cls=n2::DTag@34:8,Tag@28:8,B@37:8
 123:17-123:19  expr  'dt' -> dt@117:38 in=use_all@117:6
 123:21-123:22  expr  'b' -> b@117:16 in=use_all@117:6
@@ -332,7 +332,7 @@
 170:9-170:16  expr  'dep_sub' -> dep_sub<n1::D1>@111:25 found=dep_sub@111:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
 170:17-170:18  expr  'd' -> d@117:26 in=use_all@117:6
 171:10-171:11  expr  'd' -> d@117:26 in=use_all@117:6
-171:11-171:12  operator  '(' -> B::operator()@62:7 close=171:13 in=use_all@117:6 how=member search=operator():member
+171:11-171:12  operator  '(' -> B::operator()@62:7 close=171:13 in=use_all@117:6 how=member search=operator():member+conversions
 172:9-172:17  expr  'dep_call' -> dep_call<n1::D1>@112:25 found=dep_call@112:25 in=use_all@117:6 how=both adl-ns=n1@66:11,:: adl-cls=n1::D1@67:8,B@37:8
 172:18-172:19  expr  'd' -> d@117:26 in=use_all@117:6
 173:10-173:11  expr  'd' -> d@117:26 in=use_all@117:6

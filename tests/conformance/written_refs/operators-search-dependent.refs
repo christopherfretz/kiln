@@ -14,10 +14,10 @@
 24:56-24:57  type  'T' -> T@24:17 in=b@24:59
 24:71-24:72  expr  'a' -> a@24:47 in=ne@24:35
 24:76-24:77  expr  'b' -> b@24:59 in=ne@24:35
-24:73-24:75  operator  '!=' -> (dependent) in=ne@24:35 search=operator!=:unqualified search=operator==:unqualified def=1+adl
+24:73-24:75  operator  '!=' -> (dependent) in=ne@24:35 search=operator!=:unqualified+per-instantiation(member,adl) search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=1+adl
 24:73-24:75  operator  '!=' def=operator==@22:16
-24:73-24:75  operator  '!=' -> legacy::operator==@13:16 spec=ne<legacy::P>@24:35 rewritten how=adl adl-ns=legacy@9:11 adl-cls=legacy::P@10:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl(legacy::operator==@13:16)
-24:73-24:75  operator  '!=' -> mem::Q::operator!=@18:18 spec=ne<mem::Q>@24:35 how=member adl-ns=mem@15:11 adl-cls=mem::Q@16:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl()
+24:73-24:75  operator  '!=' -> legacy::operator==@13:16 spec=ne<legacy::P>@24:35 rewritten how=adl adl-ns=legacy@9:11 adl-cls=legacy::P@10:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl(legacy::operator==@13:16) ne-search=::,legacy@9:11:()
+24:73-24:75  operator  '!=' -> mem::Q::operator!=@18:18 spec=ne<mem::Q>@24:35 how=member adl-ns=mem@15:11 adl-cls=mem::Q@16:8 search=operator!=:member+unqualified+adl() search=operator==:member+member-rev+unqualified+adl() ne-search=:::()
 25:16-25:18  expr  'ne' -> ne<legacy::P>@24:35 found=ne@24:35 in=static_assert@25:1 adl-ns=legacy@9:11 adl-cls=legacy::P@10:8
 25:19-25:25  nns  'legacy' -> legacy@9:11 in=static_assert@25:1
 25:27-25:28  type  'P' -> legacy::P@10:8 q=25:19 in=static_assert@25:1

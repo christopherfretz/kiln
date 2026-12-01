@@ -28,8 +28,9 @@ mod search;
 mod subst;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
 pub use search::{
-    OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
-    SEARCH_UNQUALIFIED, search_names, search_reversible,
+    OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
+    SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
+    search_names, search_reversible,
 };
 
 /// The id of a table entry (index + 1).
@@ -358,6 +359,14 @@ impl RefLookup {
 /// The id of an interned argument-dependent set (index + 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct AdlSetId(NonZeroU32);
+
+impl AdlSetId {
+    /// The set's index in interning order.
+    #[inline]
+    pub const fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+}
 
 /// The associated namespaces, classes and enumerations of an
 /// argument-dependent lookup ([basic.lookup.argdep]/3) in discovery order
@@ -3151,7 +3160,7 @@ impl WrittenRefs {
             self.dump_provenance(id, ast, &names, &pos, &decl, &mut out);
             // The operator name searches (§18.13.10).
             if let Some(s) = self.search(id) {
-                self.dump_search(s, &decl, &mut out);
+                self.dump_search(s, ast, &pos, &decl, &mut out);
             }
             // The found set (§18.12): its size and flags, then one line
             // per element.
@@ -3402,7 +3411,7 @@ impl WrittenRefs {
                     dump_adl(set, ast, pos, decl, &mut l);
                 }
                 if let Some(s) = self.spec_search(sid) {
-                    self.dump_search(s, decl, &mut l);
+                    self.dump_search(s, ast, pos, decl, &mut l);
                 }
                 l.push('\n');
                 l

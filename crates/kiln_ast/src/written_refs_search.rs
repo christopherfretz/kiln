@@ -4,20 +4,25 @@
 //! ([over.match.oper]/3-4), which searches ran for each name (member
 //! candidates in the first operand's class, in the second operand's class
 //! for the reversed candidates, unqualified non-member lookup,
-//! argument-dependent lookup), and per name the declarations
-//! argument-dependent lookup found.
+//! argument-dependent lookup), per name the declarations
+//! argument-dependent lookup found, the conversion functions of a call's
+//! object class ([over.call.object]/2), and the searches for
+//! `operator!=` that decide which `operator==` functions are rewrite
+//! targets ([over.match.oper]/4). A dependent entry's record says which
+//! searches run per instantiation.
 //!
 //! The names are implied by the operator as written and the language
 //! mode (a fixed table, [`search_names`]), so a record is the operator, a
-//! bitmask of the searches and two found-set ids (the table's existing
-//! pool, §18.12). Records are interned (one copy per distinct record) and
-//! attached to rows by two sorted side vectors; off, nothing here
-//! allocates.
+//! bitmask of the searches, flags and four set ids (the table's existing
+//! found-set and scope-set pools, §18.12, §18.7.4). Records are interned
+//! (one copy per distinct record) and attached to rows by two sorted side
+//! vectors; off, nothing here allocates.
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
-use super::{FoundSetId, SpecRefId, WrittenRefId, WrittenRefs};
+use super::{AdlSetId, FoundSetId, SpecRefId, WrittenRefId, WrittenRefs};
+use crate::ids::DeclId;
 use crate::names::OverloadedOperator as OO;
 
 /// [`OperSearch::bits`]: member candidates were looked up in the class of
@@ -37,6 +42,24 @@ pub const SEARCH_UNQUALIFIED: u8 = 4;
 pub const SEARCH_ADL: u8 = 8;
 /// Every search bit of one name.
 pub const SEARCH_ALL: u8 = 15;
+
+/// [`OperSearch::flags`]: a `DEPENDENT` entry's record. Its `member`,
+/// `member-rev` and `adl` bits are searches every instantiation runs with
+/// its own operand types (the classes and namespaces searched, the
+/// declarations found and the [over.match.oper]/4 `operator!=` searches
+/// are per specialization: on the rows of the instantiations that
+/// resolved; an instantiation that failed or was substituted out, in a
+/// SFINAE context or a constraint check, leaves no row), so no
+/// declaration of a searched name can be assumed not to matter to it.
+/// Only `unqualified` ran at the definition ([temp.dep.candidate]/1).
+pub const SEARCH_PER_INSTANTIATION: u8 = 1;
+/// [`OperSearch::flags`]: for a call `o(args)` on an object of class type,
+/// the conversion functions of the object's class (declared in it or a
+/// base, not hidden) were searched for surrogate call functions
+/// ([over.call.object]/2), besides the member `operator()`.
+pub const SEARCH_CONVERSIONS: u8 = 2;
+/// Every flag.
+pub const SEARCH_FLAGS: u8 = 3;
 
 /// The operator names an operator expression written with `op` searches
 /// ([over.match.oper]/3.4): `op` itself, then with `rewrites` (C++20 and
@@ -62,7 +85,7 @@ pub fn search_reversible(name: OO) -> bool {
 }
 
 /// What overload resolution of one operator expression searched
-/// (spec/ast.md §18.13.10; 12 bytes).
+/// (spec/ast.md §18.13.10; 20 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct OperSearch {
     /// The operator as written (`!=` for a `!=` rewritten to `==`; the
@@ -74,13 +97,33 @@ pub struct OperSearch {
     /// low nibble and of the second in the high nibble. A name with no
     /// bit was not searched (before C++20 there is no second name).
     pub mask: u8,
+    /// [`SEARCH_PER_INSTANTIATION`], [`SEARCH_CONVERSIONS`].
+    pub flags: u8,
     /// Per name, the declarations argument-dependent lookup found (an
     /// interned found set, `how` [`RefLookup::Adl`](super::RefLookup::Adl),
-    /// no flags), when it ran.
+    /// no flags), present exactly when it ran (never on a
+    /// [`SEARCH_PER_INSTANTIATION`] record).
     pub adl: [Option<FoundSetId>; 2],
+    /// [over.match.oper]/4 (P2468): the scopes searched for `operator!=`
+    /// to decide whether each `operator==` candidate of a rewritten
+    /// (`x != y` as `x == y`) or reversed (`y == x`) form is a rewrite
+    /// target: the class of the first operand `o` of that form for a
+    /// member candidate, the innermost namespace of a non-member one (an
+    /// interned scope set: namespaces and classes, no enumerations). None
+    /// when no such candidate exists or the form has no rewrites.
+    pub ne_scopes: Option<AdlSetId>,
+    /// The `operator!=` declarations those searches found (a found set,
+    /// `how` [`RefLookup::Qualified`](super::RefLookup::Qualified), no
+    /// flags), present exactly with `ne_scopes`.
+    pub ne_found: Option<FoundSetId>,
 }
 
 impl OperSearch {
+    /// A record of `op` with `mask` and nothing else.
+    pub const fn new(op: OO, mask: u8) -> OperSearch {
+        OperSearch { op, mask, flags: 0, adl: [None, None], ne_scopes: None, ne_found: None }
+    }
+
     /// The searched names with their bits and their argument-dependent
     /// found sets, in table order (the operator, then its rewrite target).
     pub fn names(&self) -> impl Iterator<Item = (OO, u8, Option<FoundSetId>)> + '_ {
@@ -104,16 +147,43 @@ impl OperSearch {
         self.adl.get(i).copied().flatten()
     }
 
-    /// Whether the record is well formed: a known second name only where
-    /// the table has one, a found set only with [`SEARCH_ADL`].
-    pub fn is_valid(&self, nsets: usize) -> bool {
+    /// Whether this is a dependent entry's record whose member and
+    /// argument-dependent searches run per instantiation.
+    pub fn per_instantiation(&self) -> bool {
+        self.flags & SEARCH_PER_INSTANTIATION != 0
+    }
+
+    /// Whether the record is well formed (spec/ast.md §18.13.10): known
+    /// flags; bits only on a name the operator has, `member-rev` only on
+    /// a name with reversed candidates; a found set exactly with `adl`
+    /// (none on a per-instantiation record); conversion functions only on
+    /// `()` with `member`; the `operator!=` searches only with an
+    /// `operator==` name searched, as a scope set and a found set
+    /// together, never per instantiation; ids in range (`nsets` found
+    /// sets, `nscopes` scope sets).
+    pub fn is_valid(&self, nsets: usize, nscopes: usize) -> bool {
         let names = search_names(self.op, true);
-        (0..2).all(|i| {
+        let deferred = self.per_instantiation();
+        let set_ok = |s: Option<FoundSetId>| s.is_none_or(|s| s.index() < nsets);
+        let names_ok = (0..2).all(|i| {
             let bits = self.bits(i);
+            let adl = bits & SEARCH_ADL != 0 && !deferred;
             (bits == 0 || names[i].is_some())
-                && (bits & SEARCH_ADL != 0 || self.adl[i].is_none())
-                && self.adl[i].is_none_or(|s| s.index() < nsets)
-        })
+                && (bits & SEARCH_MEMBER_REVERSED == 0 || names[i].is_some_and(search_reversible))
+                && adl == self.adl[i].is_some()
+                && set_ok(self.adl[i])
+        });
+        let eq_searched = (0..2).any(|i| names[i] == Some(OO::EqualEqual) && self.bits(i) != 0);
+        let ne_ok = match (self.ne_scopes, self.ne_found) {
+            (None, None) => true,
+            (Some(s), Some(f)) => {
+                !deferred && eq_searched && s.index() < nscopes && set_ok(Some(f))
+            }
+            _ => false,
+        };
+        let conv_ok = self.flags & SEARCH_CONVERSIONS == 0
+            || (self.op == OO::Call && self.bits(0) & SEARCH_MEMBER != 0);
+        self.flags & !SEARCH_FLAGS == 0 && names_ok && ne_ok && conv_ok
     }
 }
 
@@ -272,13 +342,38 @@ impl WrittenRefs {
 
     /// The ` search=` fields of a dump line (spec/ast.md §18.13.10): per
     /// searched name `search=operator<op>:<kind>[+<kind>...]`, the `adl`
-    /// kind followed by the found declarations in parentheses, sorted.
+    /// kind followed by the found declarations in parentheses, sorted;
+    /// `+conversions` on `()` with the conversion functions searched; on a
+    /// per-instantiation record the kinds run at the definition, then
+    /// `per-instantiation(<kind>,...)`; then the [over.match.oper]/4
+    /// searches as `ne-search=<scope>,...:(<decl>,...)`.
     pub(super) fn dump_search(
         &self,
         s: &OperSearch,
-        decl: &dyn Fn(crate::ids::DeclId, &mut String),
+        ast: &crate::Ast,
+        pos: &dyn Fn(kiln_source::Loc) -> String,
+        decl: &dyn Fn(DeclId, &mut String),
         out: &mut String,
     ) {
+        let found_list = |f: FoundSetId| -> String {
+            let mut found: Vec<String> = self
+                .found_set(f)
+                .decls
+                .iter()
+                .map(|e| {
+                    let mut l = String::new();
+                    decl(e.decl, &mut l);
+                    if e.found != e.decl {
+                        l.push('~');
+                        decl(e.found, &mut l);
+                    }
+                    l
+                })
+                .collect();
+            found.sort();
+            found.join(",")
+        };
+        let deferred = s.per_instantiation();
         for (name, bits, adl) in s.names() {
             out.push_str(" search=operator");
             // `operator co_await` (and the allocation functions) are
@@ -288,41 +383,73 @@ impl WrittenRefs {
             }
             out.push_str(name.spelling());
             let mut sep = ':';
+            let mut later = Vec::new();
             for (b, word) in [
                 (SEARCH_MEMBER, "member"),
                 (SEARCH_MEMBER_REVERSED, "member-rev"),
                 (SEARCH_UNQUALIFIED, "unqualified"),
                 (SEARCH_ADL, "adl"),
             ] {
-                if bits & b != 0 {
+                if bits & b == 0 {
+                    continue;
+                }
+                if deferred && b != SEARCH_UNQUALIFIED {
+                    later.push(word);
+                    continue;
+                }
+                out.push(sep);
+                out.push_str(word);
+                sep = '+';
+                if b == SEARCH_ADL {
+                    out.push('(');
+                    out.push_str(&adl.map(found_list).unwrap_or_default());
+                    out.push(')');
+                }
+            }
+            if s.flags & SEARCH_CONVERSIONS != 0 && name == OO::Call {
+                if deferred {
+                    later.push("conversions");
+                } else {
                     out.push(sep);
-                    out.push_str(word);
+                    out.push_str("conversions");
                     sep = '+';
                 }
             }
-            if bits & SEARCH_ADL != 0 {
-                let mut found: Vec<String> = adl
-                    .map(|a| {
-                        self.found_set(a)
-                            .decls
-                            .iter()
-                            .map(|e| {
-                                let mut l = String::new();
-                                decl(e.decl, &mut l);
-                                if e.found != e.decl {
-                                    l.push('~');
-                                    decl(e.found, &mut l);
-                                }
-                                l
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                found.sort();
-                out.push('(');
-                out.push_str(&found.join(","));
+            if deferred && name == OO::EqualEqual && bits & SEARCH_MEMBER_REVERSED != 0 {
+                later.push("ne-search");
+            }
+            if !later.is_empty() {
+                out.push(sep);
+                out.push_str("per-instantiation(");
+                out.push_str(&later.join(","));
                 out.push(')');
             }
+        }
+        if let (Some(scopes), Some(found)) = (s.ne_scopes, s.ne_found) {
+            let set = self.adl_set_of(scopes);
+            let mut names: Vec<String> = set
+                .namespaces()
+                .iter()
+                .chain(set.classes())
+                .map(|&d| {
+                    let mut l = String::new();
+                    if d == ast.tu {
+                        l.push_str("::");
+                    } else if ast.decls.get(d).name() == crate::names::DeclName::EMPTY {
+                        l.push_str("(anonymous)@");
+                        l.push_str(&pos(ast.decls.get(d).loc()));
+                    } else {
+                        decl(d, &mut l);
+                    }
+                    l
+                })
+                .collect();
+            names.sort();
+            out.push_str(" ne-search=");
+            out.push_str(&names.join(","));
+            out.push_str(":(");
+            out.push_str(&found_list(found));
+            out.push(')');
         }
     }
 }
@@ -366,7 +493,67 @@ mod tests {
         assert_eq!(search_names(OO::ExclaimEqual, false), [Some(OO::ExclaimEqual), None]);
         assert!(search_reversible(OO::EqualEqual) && search_reversible(OO::Spaceship));
         assert!(!search_reversible(OO::ExclaimEqual) && !search_reversible(OO::Less));
-        assert_eq!(size_of::<OperSearch>(), 12);
+        assert_eq!(size_of::<OperSearch>(), 20);
+    }
+
+    /// spec/ast.md §18.13.10: `is_valid` rejects an `adl` bit without its
+    /// found set (and a set without the bit), `member-rev` on a name with
+    /// no reversed candidates ([over.match.oper]/3.4.2, /3.4.4), unknown
+    /// flags, conversion functions off `()` ([over.call.object]/2), found
+    /// sets on a per-instantiation record, and [over.match.oper]/4
+    /// searches that are half present, on a record with no `operator==`,
+    /// per instantiation or out of range.
+    fn validity(found: FoundSetId) {
+        let plus = OperSearch::new(OO::Plus, SEARCH_ADL);
+        assert!(!plus.is_valid(1, 0), "adl without its found set");
+        assert!(OperSearch { adl: [Some(found), None], ..plus }.is_valid(1, 0));
+        let set_only = OperSearch { adl: [Some(found), None], ..OperSearch::new(OO::Plus, 4) };
+        assert!(!set_only.is_valid(1, 0), "a found set without adl");
+        assert!(
+            !OperSearch::new(OO::Plus, SEARCH_MEMBER_REVERSED).is_valid(0, 0),
+            "`+` has no reversed form"
+        );
+        assert!(
+            !OperSearch::new(OO::ExclaimEqual, SEARCH_MEMBER_REVERSED).is_valid(0, 0),
+            "`operator!=` has no reversed form"
+        );
+        assert!(OperSearch::new(OO::ExclaimEqual, SEARCH_MEMBER_REVERSED << 4).is_valid(0, 0));
+        assert!(
+            !OperSearch { flags: 4, ..OperSearch::new(OO::Plus, 1) }.is_valid(0, 0),
+            "unknown flag"
+        );
+        let call =
+            OperSearch { flags: SEARCH_CONVERSIONS, ..OperSearch::new(OO::Call, SEARCH_MEMBER) };
+        assert!(call.is_valid(0, 0));
+        assert!(!OperSearch { op: OO::Subscript, ..call }.is_valid(0, 0), "conversions off `()`");
+        assert!(!OperSearch { mask: 0, ..call }.is_valid(0, 0), "conversions without member");
+        let dep = OperSearch {
+            flags: SEARCH_PER_INSTANTIATION,
+            ..OperSearch::new(
+                OO::ExclaimEqual,
+                SEARCH_ALL & !SEARCH_MEMBER_REVERSED | SEARCH_ALL << 4,
+            )
+        };
+        assert!(dep.is_valid(0, 0), "per instantiation: no found sets");
+        assert!(!OperSearch { adl: [Some(found), None], ..dep }.is_valid(1, 0));
+        let scopes = AdlSetId(NonZeroU32::new(1).unwrap());
+        let eq = OperSearch {
+            ne_scopes: Some(scopes),
+            ne_found: Some(found),
+            ..OperSearch::new(OO::EqualEqual, SEARCH_MEMBER | SEARCH_MEMBER_REVERSED)
+        };
+        assert!(eq.is_valid(1, 1));
+        assert!(!eq.is_valid(1, 0), "scope set out of range");
+        assert!(!OperSearch { ne_found: None, ..eq }.is_valid(1, 1), "half present");
+        assert!(!OperSearch { ne_scopes: None, ..eq }.is_valid(1, 1), "half present");
+        assert!(!OperSearch { op: OO::Spaceship, ..eq }.is_valid(1, 1), "no `operator==` searched");
+        assert!(
+            !OperSearch { flags: SEARCH_PER_INSTANTIATION, ..eq }.is_valid(1, 1),
+            "per instantiation"
+        );
+        let ne = OperSearch { op: OO::ExclaimEqual, mask: SEARCH_MEMBER_REVERSED << 4, ..eq };
+        assert!(ne.is_valid(1, 1));
+        assert!(!OperSearch { mask: SEARCH_MEMBER, ..ne }.is_valid(1, 1), "`==` not searched");
     }
 
     /// spec/ast.md §18.13.10: records are interned; an entry's record is
@@ -375,7 +562,7 @@ mod tests {
     #[test]
     fn records_rows_and_truncation() {
         let mut t = WrittenRefs::default();
-        let off = OperSearch { op: OO::Plus, mask: SEARCH_MEMBER, adl: [None; 2] };
+        let off = OperSearch::new(OO::Plus, SEARCH_MEMBER);
         let a = t.push(oper());
         assert!(a.is_none(), "off records no entry");
         t.set_on(true);
@@ -384,14 +571,17 @@ mod tests {
         let tu = DeclId::new(1);
         let found = t.intern_found(&[FoundDecl { decl: tu, found: tu }], RefLookup::Adl, 0);
         let ne = OperSearch {
-            op: OO::ExclaimEqual,
-            mask: SEARCH_ALL & !SEARCH_MEMBER_REVERSED | (SEARCH_ALL << 4),
-            adl: [None, Some(found)],
+            adl: [Some(found), Some(found)],
+            ..OperSearch::new(
+                OO::ExclaimEqual,
+                SEARCH_ALL & !SEARCH_MEMBER_REVERSED | (SEARCH_ALL << 4),
+            )
         };
-        assert!(ne.is_valid(1) && !ne.is_valid(0));
-        assert!(!OperSearch { mask: SEARCH_MEMBER << 4, ..off }.is_valid(0), "`+` has one name");
+        assert!(ne.is_valid(1, 0) && !ne.is_valid(0, 0));
+        assert!(!OperSearch { mask: SEARCH_MEMBER << 4, ..off }.is_valid(0, 0), "`+` has one name");
         let names: Vec<_> = ne.names().map(|(n, bits, _)| (n, bits)).collect();
         assert_eq!(names, [(OO::ExclaimEqual, 13), (OO::EqualEqual, SEARCH_ALL)]);
+        validity(found);
         t.set_search(b, ne);
         t.set_search(a, off);
         t.set_search(a, ne);
