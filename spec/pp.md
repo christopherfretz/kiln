@@ -2095,7 +2095,9 @@ every stack unknown and `__COUNTER__` divergent (all names hot):
   diverging read is a world-unknown and makes the instance's line state
   divergent;
 - an inclusion decision diverges when its operand was tainted, after any
-  world-unknown, when its file's once mark or guard mark may differ, or
+  world-unknown, when its file's once mark or guard mark may differ (or,
+  for an `#import`, whether the file was entered: an instance that ran
+  under influenced control counts as a guard mark that may differ), or
   when the guard macro is hot. A diverging skip is a world-unknown; an
   instance entered by a diverging decision, or under influenced control,
   has influenced control throughout. Inclusion decisions record no read of
