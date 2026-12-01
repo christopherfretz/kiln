@@ -91,6 +91,27 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     round-trip redeclared explicit specializations directly with no PCH
     (`213`) or BMI (`117`) format bump. spec/ast.md §4.1/§4.3.
 
+### Fixed (WP-3868)
+
+- Elaborated-type-specifiers in qualified friend declarators (such as
+  `friend int ::acme::fs<>(struct MB *);`,
+  `template<class T> friend int ::acme::g(T, struct MB *);`,
+  `friend int ::acme::h(struct MB *);`, or
+  `friend int ::X::f<>(struct MB *);`) and in the template-argument-list
+  of any qualified identifier declarator-id now declare new tags — and
+  redeclare earlier hidden `friend struct MB;` tags — in the enclosing
+  lexical namespace or block scope ([basic.scope.pdecl]/7.2,
+  [dcl.type.elab]/4) rather than in the qualifier's scope (found by a
+  tooling client). Both class and namespace qualifier scopes continue to
+  be entered for unqualified name lookup after the declarator-id per
+  C++23 [basic.lookup.unqual]/1, /6 (standard-over-clang, matching GCC 16),
+  entered after `parse_specialization_declarator_id` so template arguments
+  of a qualified declarator-id bind in the lexical scope; when tag lookup
+  finds no visible tag, `Sema::tag_decl_context` unwinds active
+  `declarator_records` back to the pre-declarator lexical context. No PCH
+  (`FORMAT_VERSION` 213) or BMI (`IMAGE_VERSION` 117) bump.
+  spec/sema.md §4.4, spec/sema-class.md §8.3.
+
 ### Added (WP-3850)
 
 - The declaration-extent table (`-fkiln-decl-extents`) records each
