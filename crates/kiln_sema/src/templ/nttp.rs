@@ -731,7 +731,7 @@ impl Sema<'_, '_> {
                 Some(self.builder().constant_expr(o, Some(v)))
             }
             Scalar::Pointer { ty: pty, base, offset, unions, .. }
-                if self.is_subobject_ptr(pty, base, offset) =>
+                if self.is_subobject_ptr(ty, pty, base, offset) =>
             {
                 self.subobject_arg_expr(ty, pty, base, (offset, unions), loc).or_else(|| {
                     // A pointer past the end of an object or array (`arr

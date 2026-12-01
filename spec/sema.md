@@ -14069,7 +14069,9 @@ snapshots and module images without format changes). Instantiation restores
 that set on `CoroState::suspend_oper_set` in `Substituter::body` and passes it
 to `operator_coawait_with_ord` in `build_suspend`, so the implicit
 `initial_suspend`/`final_suspend` awaits also reject late non-ADL operators
-declared after the template. Instantiation rebuilds each through
+declared after the template per `[temp.dep.candidate]` (stricter than clang
+and GCC, which still accept a late global-namespace `operator co_await` for a
+type in another namespace). Instantiation rebuilds each through
 `build_coawait_with_ord`/`build_coyield_with_ord`/`build_coreturn`,
 which builds the coroutine as above in the instantiated function.
 Coroutine lambdas follow the same rules (spec/sema-lambda.md). Tests:

@@ -16,7 +16,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (recorded on the body statement in `OperLookups::by_stmt`, carried
   through PCH snapshots and module images without format changes) plus
   ADL at instantiation, rejecting late non-ADL `operator co_await`
-  declarations declared after the template (matching clang 19/22).
+  declarations declared after the template per `[temp.dep.candidate]`
+  (stricter than clang/GCC, which accept a late global-namespace
+  `operator co_await` for a type in another namespace).
 - **WP-3889:** When a class befriends only a specific specialization of
   a function template (`friend int g<>(int);`), `is_friend` now marks
   the pattern-time grant speculative so non-dependent member accesses in
