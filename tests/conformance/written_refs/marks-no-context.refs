@@ -12,5 +12,5 @@
 16:1-16:2  type  'P' -> P@8:8 in=q@16:3 mark=@15:3
 16:7-16:8  expr  'p' -> p@15:3 in=q@16:3 mark=@16:3
 16:11-16:12  expr  'p' -> p@15:3 in=q@16:3 mark=@16:3
-16:9-16:10  operator  '+' -> P::operator+@8:21 in=q@16:3 how=member adl-ns=:: adl-cls=P@8:8 search=operator+:member+unqualified+adl() mark=@16:3
+16:9-16:10  operator  '+' -> P::operator+@8:21 in=q@16:3 how=member adl-ns=:: adl-cls=P@8:8 adl-bring=::<-P@8:8 routes=none search=operator+:member+unqualified+adl() mark=@16:3
 marks: 15 rows, 3 no-context, 0 imported, 0 directives

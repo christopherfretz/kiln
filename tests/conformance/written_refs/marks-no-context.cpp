@@ -1,4 +1,4 @@
-// Entries without a lookup-time mark (spec/ast.md §18.16.1, WP-3918): a
+// Entries without a lookup-time mark (spec/ast.md §18.17.1, WP-3918): a
 // label is not looked up ([stmt.label]), and a dependent member name or a
 // name qualified by a dependent type is looked up only at the
 // instantiation ([temp.dep.type]/6): `mark=none`. A designator's member

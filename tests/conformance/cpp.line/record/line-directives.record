@@ -1,0 +1,12 @@
+def line-directives.cpp:300 L file dir line-directives.cpp:292..line-directives.cpp:304 = 42
+def line-directives.cpp:313 F file dir line-directives.cpp:305..line-directives.cpp:325 = "virt.cpp"
+exp line-directives.cpp:332 L def line-directives.cpp:300 end line-directives.cpp:332 in-directive
+exp line-directives.cpp:334 F def line-directives.cpp:313 end line-directives.cpp:334 in-directive
+cond line-directives.cpp:351 if not-taken cond line-directives.cpp:354..line-directives.cpp:356 group line-directives.cpp:356..line-directives.cpp:377
+cond line-directives.cpp:377 endif closes open line-directives.cpp:351 cond line-directives.cpp:383..line-directives.cpp:383
+line line-directives.cpp:326 dir line-directives.cpp:326..line-directives.cpp:335
+read line-directives.cpp:326 expanded L line-directives.cpp:300 at line-directives.cpp:332 exp line-directives.cpp:332
+read line-directives.cpp:326 expanded F line-directives.cpp:313 at line-directives.cpp:334 exp line-directives.cpp:334
+line line-directives.cpp:336 dir line-directives.cpp:336..line-directives.cpp:350
+line line-directives.cpp:384 dir line-directives.cpp:384..line-directives.cpp:392
+record complete

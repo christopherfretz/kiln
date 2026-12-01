@@ -748,13 +748,63 @@ impl<'s> Decoder<'s, '_, '_> {
         Ok(RunValue::Info(Box::new(InfoValue { kind, display, decl, value })))
     }
 
+    fn array_object(
+        &mut self,
+        img: &ByteImage<'_>,
+        elem: QualType,
+        stride: u64,
+        len: u64,
+        at: u64,
+    ) -> R<RunValue> {
+        if let Some(unit) = char_unit(self.ast, elem) {
+            let n = stride.saturating_mul(len);
+            self.charge(n)?;
+            let a = at as usize;
+            let Some(data) = img.bytes.get(a..a + n as usize) else {
+                return unreadable("a character array");
+            };
+            return Ok(RunValue::Text { unit, data: data.into() });
+        }
+        self.charge(len.saturating_mul(size_of::<RunValue>() as u64))?;
+        let mut out = Vec::with_capacity(len as usize);
+        for i in 0..len {
+            out.push(self.object(img, elem, at + i * stride, true)?);
+        }
+        Ok(RunValue::Array(out.into_boxed_slice()))
+    }
+
+    fn vector_object(
+        &mut self,
+        img: &ByteImage<'_>,
+        elem: QualType,
+        stride: u64,
+        len: u64,
+        bit_packed: bool,
+        at: u64,
+    ) -> R<RunValue> {
+        self.charge(len.saturating_mul(size_of::<RunValue>() as u64))?;
+        let mut out = Vec::with_capacity(len as usize);
+        if bit_packed {
+            for i in 0..len {
+                let b = at * 8 + i;
+                let bit = img.bytes.get((b / 8) as usize).is_some_and(|&x| (x >> (b % 8)) & 1 != 0);
+                out.push(self.int(elem, u128::from(bit), 1, false)?);
+            }
+        } else {
+            for i in 0..len {
+                out.push(self.object(img, elem, at + i * stride, true)?);
+            }
+        }
+        Ok(RunValue::Array(out.into_boxed_slice()))
+    }
+
     /// The object of type `ty` at byte `at` of image `img`: a most
     /// derived object (`whole`, whose virtual bases it holds), or a base
     /// subobject.
     fn object(&mut self, img: &ByteImage<'_>, ty: QualType, at: u64, whole: bool) -> R<RunValue> {
         let shape = self.shape(ty);
         // A pointer-like subobject (an aggregate may start with one).
-        if !matches!(&*shape, Shape::Array { .. } | Shape::Record { .. })
+        if !matches!(&*shape, Shape::Array { .. } | Shape::Vector { .. } | Shape::Record { .. })
             && let Ok(i) = img.relocs.binary_search_by_key(&at, |r| u64::from(r.at))
         {
             return self.value(img.relocs[i].value);
@@ -773,22 +823,9 @@ impl<'s> Decoder<'s, '_, '_> {
                 Ok(RunValue::Float { kind, bits: read_le(img.bytes, at, kind.value_bytes()) })
             }
             Shape::NullPtr => Ok(RunValue::Null),
-            &Shape::Array { elem, stride, len } => {
-                if let Some(unit) = char_unit(self.ast, elem) {
-                    let n = stride.saturating_mul(len);
-                    self.charge(n)?;
-                    let a = at as usize;
-                    let Some(data) = img.bytes.get(a..a + n as usize) else {
-                        return unreadable("a character array");
-                    };
-                    return Ok(RunValue::Text { unit, data: data.into() });
-                }
-                self.charge(len.saturating_mul(size_of::<RunValue>() as u64))?;
-                let mut out = Vec::with_capacity(len as usize);
-                for i in 0..len {
-                    out.push(self.object(img, elem, at + i * stride, true)?);
-                }
-                Ok(RunValue::Array(out.into_boxed_slice()))
+            &Shape::Array { elem, stride, len } => self.array_object(img, elem, stride, len, at),
+            &Shape::Vector { elem, stride, len, bit_packed } => {
+                self.vector_object(img, elem, stride, len, bit_packed, at)
             }
             Shape::Record { members, union } => {
                 self.charge(size_of::<RecordValue>() as u64)?;
@@ -805,7 +842,7 @@ impl<'s> Decoder<'s, '_, '_> {
                 };
                 let mut fields = Vec::new();
                 for m in members {
-                    if *union && (m.field.is_none() || m.field != active) {
+                    if m.is_virtual || *union && (m.field.is_none() || m.field != active) {
                         continue;
                     }
                     let Some(f) = m.field else {
@@ -1024,7 +1061,10 @@ impl<'s> Decoder<'s, '_, '_> {
                         first.into_iter().chain((0..members.len()).filter(|&i| Some(i) != first));
                     for i in order {
                         let m = &members[i];
-                        if m.bit_width.is_some() && m.field.is_none_or(|f| self.is_unnamed(f)) {
+                        // Virtual bases: `walk_virtual_bases`, below.
+                        if m.is_virtual
+                            || m.bit_width.is_some() && m.field.is_none_or(|f| self.is_unnamed(f))
+                        {
                             continue;
                         }
                         let at = m.offset_bits / 8;

@@ -693,7 +693,7 @@ impl Sema<'_, '_> {
 
     /// [`Self::lazily_create_builtin`] for a name's lookup: the lookup
     /// that declared it found it, so its lookup-time mark is taken again
-    /// (spec/ast.md §18.16.1).
+    /// (spec/ast.md §18.17.1).
     pub(crate) fn lookup_builtin(&mut self, name: Symbol, loc: Loc) -> Option<DeclId> {
         let f = self.lazily_create_builtin(name, loc);
         if f.is_some() {

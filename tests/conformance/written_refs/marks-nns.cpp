@@ -1,4 +1,4 @@
-// Lookup-time marks (spec/ast.md §18.16.1, WP-3918) of the components of
+// Lookup-time marks (spec/ast.md §18.17.1, WP-3918) of the components of
 // a nested-name-specifier after a template-id: `X<int>::Y` is looked up
 // once `X<int>` is instantiated, so its mark admits the member class the
 // instantiation made ([temp.inst]/3), at namespace scope, at block scope,

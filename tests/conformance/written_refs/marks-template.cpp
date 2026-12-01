@@ -1,4 +1,4 @@
-// Lookup-time marks of a template (spec/ast.md §18.16.1 (b), WP-3918): the
+// Lookup-time marks of a template (spec/ast.md §18.17.1 (b), WP-3918): the
 // pattern's entry is marked where the definition's lookup ran; a row per
 // specialization found by argument-dependent lookup also carries the mark
 // of that lookup, run at the instantiation ([temp.dep.candidate]/1,

@@ -23,47 +23,47 @@
 30:25-30:26  type  'V' -> lib::V@10:8 q=30:20 in=u@30:27
 30:30-30:31  type  'W' -> W@25:8 in=w@30:32
 31:3-31:4  expr  'v' -> v@30:17 in=use@30:6
-31:4-31:5  operator  '[' -> lib::V::operator[]@11:8 close=31:6 in=use@30:6 how=member search=operator[]:member
+31:4-31:5  operator  '[' -> lib::V::operator[]@11:8 close=31:6 in=use@30:6 how=member routes=none search=operator[]:member
 32:3-32:4  expr  'v' -> v@30:17 in=use@30:6
-32:4-32:5  operator  '(' -> lib::V::operator()@12:7 close=32:9 in=use@30:6 how=member search=operator():member+conversions
+32:4-32:5  operator  '(' -> lib::V::operator()@12:7 close=32:9 in=use@30:6 how=member routes=none search=operator():member+conversions
 33:5-33:6  expr  'v' -> v@30:17 in=use@30:6
-33:3-33:5  operator  '++' -> lib::V::operator++@13:6 in=use@30:6 how=member adl-ns=lib@9:11 adl-cls=lib::V@10:8 search=operator++:member+unqualified+adl()
+33:3-33:5  operator  '++' -> lib::V::operator++@13:6 in=use@30:6 how=member adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=none search=operator++:member+unqualified+adl()
 34:3-34:4  expr  'v' -> v@30:17 in=use@30:6
-34:4-34:6  operator  '++' -> lib::V::operator++@14:5 in=use@30:6 how=member adl-ns=lib@9:11 adl-cls=lib::V@10:8 search=operator++:member+unqualified+adl()
+34:4-34:6  operator  '++' -> lib::V::operator++@14:5 in=use@30:6 how=member adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=none search=operator++:member+unqualified+adl()
 35:3-35:4  expr  'v' -> v@30:17 in=use@30:6
-35:5-35:6  operator  '=' -> lib::V::operator=@15:6 in=use@30:6 how=member search=operator=:member
+35:5-35:6  operator  '=' -> lib::V::operator=@15:6 in=use@30:6 how=member routes=none search=operator=:member
 36:3-36:4  expr  'v' -> v@30:17 in=use@30:6
 36:8-36:9  expr  'u' -> u@30:27 in=use@30:6
-36:5-36:7  operator  '+=' -> lib::V::operator+=@16:6 in=use@30:6 how=member adl-ns=lib@9:11 adl-cls=lib::V@10:8 search=operator+=:member+unqualified+adl()
+36:5-36:7  operator  '+=' -> lib::V::operator+=@16:6 in=use@30:6 how=member adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=none search=operator+=:member+unqualified+adl()
 37:4-37:5  expr  'v' -> v@30:17 in=use@30:6
-37:3-37:4  operator  '!' -> lib::V::operator!@17:8 in=use@30:6 how=member adl-ns=lib@9:11 adl-cls=lib::V@10:8 search=operator!:member+unqualified+adl()
+37:3-37:4  operator  '!' -> lib::V::operator!@17:8 in=use@30:6 how=member adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=none search=operator!:member+unqualified+adl()
 38:4-38:5  expr  'v' -> v@30:17 in=use@30:6
-38:3-38:4  operator  '-' -> lib::operator-@20:3 in=use@30:6 how=adl adl-ns=lib@9:11 adl-cls=lib::V@10:8 search=operator-:member+unqualified+adl(lib::operator-@20:3)
+38:3-38:4  operator  '-' -> lib::operator-@20:3 in=use@30:6 how=adl adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=adl-ns(lib@9:11->lib::operator-@20:3) search=operator-:member+unqualified+adl(lib::operator-@20:3)
 39:3-39:4  expr  'v' -> v@30:17 in=use@30:6
 39:7-39:8  expr  'u' -> u@30:27 in=use@30:6
-39:5-39:6  operator  '*' -> lib::operator*@21:3 in=use@30:6 how=adl adl-ns=lib@9:11 adl-cls=lib::V@10:8 search=operator*:member+unqualified+adl(lib::operator*@21:3)
+39:5-39:6  operator  '*' -> lib::operator*@21:3 in=use@30:6 how=adl adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=adl-ns(lib@9:11->lib::operator*@21:3) search=operator*:member+unqualified+adl(lib::operator*@21:3)
 40:3-40:4  expr  'v' -> v@30:17 in=use@30:6
-40:5-40:7  operator  '<<' -> lib::operator<<@22:3 in=use@30:6 how=adl adl-ns=lib@9:11 adl-cls=lib::V@10:8 search=operator<<:member+unqualified+adl(lib::operator<<@22:3)
+40:5-40:7  operator  '<<' -> lib::operator<<@22:3 in=use@30:6 how=adl adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=adl-ns(lib@9:11->lib::operator<<@22:3) search=operator<<:member+unqualified+adl(lib::operator<<@22:3)
 41:3-41:4  expr  'w' -> w@30:32 in=use@30:6
 41:7-41:8  expr  'w' -> w@30:32 in=use@30:6
-41:5-41:6  operator  '+' -> operator+@26:3 in=use@30:6 how=both adl-ns=:: adl-cls=W@25:8 search=operator+:member+unqualified+adl(operator+@26:3)
+41:5-41:6  operator  '+' -> operator+@26:3 in=use@30:6 how=both adl-ns=:: adl-cls=W@25:8 adl-bring=::<-W@25:8 routes=ord(::->operator+@26:3),adl-ns(::->operator+@26:3) search=operator+:member+unqualified+adl(operator+@26:3)
 42:4-42:5  expr  'w' -> w@30:32 in=use@30:6
-42:3-42:4  operator  '~' -> operator~@27:3 in=use@30:6 how=both adl-ns=:: adl-cls=W@25:8 search=operator~:member+unqualified+adl(operator~@27:3)
+42:3-42:4  operator  '~' -> operator~@27:3 in=use@30:6 how=both adl-ns=:: adl-cls=W@25:8 adl-bring=::<-W@25:8 routes=ord(::->operator~@27:3),adl-ns(::->operator~@27:3) search=operator~:member+unqualified+adl(operator~@27:3)
 43:5-43:6  expr  'w' -> w@30:32 in=use@30:6
-43:3-43:5  operator  '--' -> operator--@28:4 in=use@30:6 how=both adl-ns=:: adl-cls=W@25:8 search=operator--:member+unqualified+adl(operator--@28:4)
+43:3-43:5  operator  '--' -> operator--@28:4 in=use@30:6 how=both adl-ns=:: adl-cls=W@25:8 adl-bring=::<-W@25:8 routes=ord(::->operator--@28:4),adl-ns(::->operator--@28:4) search=operator--:member+unqualified+adl(operator--@28:4)
 44:3-44:4  expr  'v' -> v@30:17 in=use@30:6
-44:5-44:6  operator  '+' -> (builtin) in=use@30:6 how=builtin adl-ns=lib@9:11 adl-cls=lib::V@10:8 search=operator+:member+unqualified+adl()
+44:5-44:6  operator  '+' -> (builtin) in=use@30:6 how=builtin adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=none search=operator+:member+unqualified+adl()
 45:3-45:4  expr  'p' -> p@30:40 in=use@30:6
 46:4-46:5  expr  'p' -> p@30:40 in=use@30:6
 47:31-47:32  expr  'x' -> x@47:19 in=use(V, V, W, int *)::(lambda)::operator()@47:12
 48:3-48:4  expr  'l' -> l@47:8 in=use@30:6
-48:4-48:5  operator  '(' -> use(V, V, W, int *)::(lambda)::operator()@47:12 close=48:6 in=use@30:6 how=member search=operator():member+conversions
+48:4-48:5  operator  '(' -> use(V, V, W, int *)::(lambda)::operator()@47:12 close=48:6 in=use@30:6 how=member routes=none search=operator():member+conversions
 49:9-49:12  nns  'lib' -> lib@9:11 in=operator-@49:14
 49:14-49:23  using-decl  'operator-' -> lib::operator-@20:3 q=49:9 in=operator-@49:14
 50:4-50:5  expr  'u' -> u@30:27 in=use@30:6
-50:3-50:4  operator  '-' -> lib::operator-@20:3 found=operator-@49:14 in=use@30:6 how=both adl-ns=lib@9:11 adl-cls=lib::V@10:8 search=operator-:member+unqualified+adl(lib::operator-@20:3)
+50:3-50:4  operator  '-' -> lib::operator-@20:3 found=operator-@49:14 in=use@30:6 how=both adl-ns=lib@9:11 adl-cls=lib::V@10:8 adl-bring=lib@9:11<-lib::V@10:8 routes=ord(use@30:6->operator-@49:14),adl-ns(lib@9:11->lib::operator-@20:3) search=operator-:member+unqualified+adl(lib::operator-@20:3)
 51:3-51:4  expr  'v' -> v@30:17 in=use@30:6
 51:5-51:6  expr  'v' -> v@30:17 in=use@30:6
-51:6-51:7  operator  '(' -> lib::V::operator()@12:7 close=51:11 in=use@30:6 how=member search=operator():member+conversions
-51:4-51:5  operator  '[' -> lib::V::operator[]@11:8 close=51:12 in=use@30:6 how=member search=operator[]:member
+51:6-51:7  operator  '(' -> lib::V::operator()@12:7 close=51:11 in=use@30:6 how=member routes=none search=operator():member+conversions
+51:4-51:5  operator  '[' -> lib::V::operator[]@11:8 close=51:12 in=use@30:6 how=member routes=none search=operator[]:member
 token-less  44:3  conversion-function -> lib::V::operator int@18:3 how=member

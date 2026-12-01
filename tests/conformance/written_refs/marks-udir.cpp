@@ -1,5 +1,5 @@
 // The block-directive bit of lookup-time marks and the unit's
-// using-directive index (spec/ast.md §18.16.2 to §18.16.4, WP-3918): an
+// using-directive index (spec/ast.md §18.17.2 to §18.17.4, WP-3918): an
 // entry looked up while a block-scope using-directive is visible
 // ([namespace.udir]/2) prints `block-udir`; one under a namespace-scope
 // directive does not. The index lists every using-directive written in

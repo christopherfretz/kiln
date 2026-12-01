@@ -599,9 +599,29 @@ impl SkippedIncOperandKind {
     }
 }
 
+/// What a [`SkippedInclusion`] directive with a header-name operand would
+/// resolve to under the TU's header-search state at that point, when
+/// [`crate::PpOptions::pp_record_resolve_skipped`] is enabled (spec/pp.md
+/// "Preprocessing record", WP-3865).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Snap)]
+pub enum SkippedIncResolution {
+    /// Not resolved: skipped-inclusion resolution was disabled (opt-in off),
+    /// the operand was not a literal header-name (`Macro` or `Malformed`),
+    /// the directive was inside a module-file replay, or lookup failed with an
+    /// error / unsupported resolver.
+    #[default]
+    Unresolved,
+    /// Header or `#embed` search found this file (same [`FileId`] identity as
+    /// live inclusions, without entering it or perturbing preprocessor/driver
+    /// state).
+    Found(FileId),
+    /// Search completed and no matching file was found.
+    NotFound,
+}
+
 /// One inclusion directive (`#include`, `#include_next`, `#import`, `#embed`)
-/// met inside a skipped conditional group (48 bytes plus its written operand;
-/// spec/pp.md "Preprocessing record", WP-3728).
+/// met inside a skipped conditional group (56 bytes plus its written operand;
+/// spec/pp.md "Preprocessing record", WP-3728, WP-3865).
 #[derive(Clone, Debug, Snap)]
 pub struct SkippedInclusion {
     /// The directive's `#`: its key.
@@ -621,6 +641,10 @@ pub struct SkippedInclusion {
     pub kind: IncKind,
     /// Whether `written` is a header-name, a macro operand, or malformed.
     pub operand_kind: SkippedIncOperandKind,
+    /// Would-be header/resource resolution under the TU's search state when
+    /// [`crate::PpOptions::pp_record_resolve_skipped`] is on;
+    /// [`SkippedIncResolution::Unresolved`] otherwise (WP-3865).
+    pub resolution: SkippedIncResolution,
     /// `CondIx` of the innermost enclosing skipped conditional row (`NONE` if
     /// unavailable, e.g. truncated).
     cond: u32,
@@ -645,6 +669,15 @@ impl SkippedInclusion {
     /// From the `#` to the end of the directive's logical line.
     pub fn directive(&self) -> Span {
         Span::new(self.hash, self.end)
+    }
+
+    /// The resolved [`FileId`] when [`Self::resolution`] is
+    /// [`SkippedIncResolution::Found`].
+    pub fn resolved_file(&self) -> Option<FileId> {
+        match self.resolution {
+            SkippedIncResolution::Found(f) => Some(f),
+            SkippedIncResolution::NotFound | SkippedIncResolution::Unresolved => None,
+        }
     }
 
     /// `<...>` (`Some(true)`) or `"..."` (`Some(false)`) when `operand_kind`
@@ -674,6 +707,26 @@ impl SkippedInclusion {
     /// Whether the operand was malformed.
     pub fn is_malformed(&self) -> bool {
         self.operand_kind == SkippedIncOperandKind::Malformed
+    }
+}
+
+/// One live `#line` directive or GNU line marker (`# <n> ["file" [flags...]]`)
+/// (8 bytes; spec/pp.md "Preprocessing record", WP-3893).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snap)]
+pub struct LineDirective {
+    /// The directive's `#`: its key. Use [`PpRecord::inclusion_of`] on `hash`
+    /// to obtain the inclusion instance.
+    pub hash: Loc,
+    /// The end of the directive's logical line (same definition as
+    /// [`Conditional::end`]: its newline past line splices and multi-line
+    /// block comments, or the end of the file).
+    pub end: Loc,
+}
+
+impl LineDirective {
+    /// From the `#` to the end of the directive's logical line.
+    pub fn directive(&self) -> Span {
+        Span::new(self.hash, self.end)
     }
 }
 
@@ -929,6 +982,7 @@ pub struct PpRecord {
     conds: Vec<Conditional>,
     incs: Vec<Inclusion>,
     skipped_inclusions: Vec<SkippedInclusion>,
+    line_directives: Vec<LineDirective>,
     /// Base of each entered inclusion's range with its `IncIx`; sorted by
     /// base.
     inc_bases: Vec<(Loc, u32)>,
@@ -974,6 +1028,7 @@ impl PpRecord {
             conds: Vec::new(),
             incs: Vec::new(),
             skipped_inclusions: Vec::new(),
+            line_directives: Vec::new(),
             inc_bases: Vec::new(),
             onces: Vec::new(),
             resources: Vec::new(),
@@ -1462,7 +1517,7 @@ impl PpRecord {
     }
 
     /// Records an inclusion directive met inside a skipped conditional group
-    /// (WP-3728).
+    /// (WP-3728, WP-3865).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_skipped_inc(
         &mut self,
@@ -1472,6 +1527,7 @@ impl PpRecord {
         operand: Span,
         written: String,
         operand_kind: SkippedIncOperandKind,
+        resolution: SkippedIncResolution,
         cond: u32,
         parent: u32,
     ) {
@@ -1487,6 +1543,7 @@ impl PpRecord {
             written: written.into_boxed_str(),
             kind,
             operand_kind,
+            resolution,
             cond,
             parent,
         });
@@ -1533,6 +1590,28 @@ impl PpRecord {
     /// location of a `_Pragma("once")`), in order.
     pub fn onces(&self) -> &[Loc] {
         &self.onces
+    }
+
+    /// Records a live `#line` directive or GNU line marker (WP-3893); returns
+    /// its index (`NONE` once full).
+    pub(crate) fn push_line_directive(&mut self, hash: Loc, end: Loc) -> u32 {
+        let Ok(ix) = u32::try_from(self.line_directives.len()) else { return NONE };
+        if ix >= IX_MASK {
+            self.set_flag(RecordFlags::TRUNCATED);
+            return NONE;
+        }
+        self.line_directives.push(LineDirective { hash, end });
+        ix
+    }
+
+    /// Every live `#line` directive and GNU line marker, in source order
+    /// (never rows inside skipped conditional groups; spec/pp.md
+    /// "Preprocessing record", WP-3893). Use [`Self::inclusion_of`] on
+    /// [`LineDirective::hash`] for the inclusion instance, and
+    /// [`Self::reads`] with [`ReadOwner::Line`] for macro expansions entered
+    /// while its operands were lexed.
+    pub fn line_directives(&self) -> &[LineDirective] {
+        &self.line_directives
     }
 
     /// The include context of `loc`: the entered inclusion whose range
@@ -1613,6 +1692,7 @@ impl PpRecord {
             + self.incs.iter().map(|x| x.written.len()).sum::<usize>()
             + self.skipped_inclusions.capacity() * size_of::<SkippedInclusion>()
             + self.skipped_inclusions.iter().map(|x| x.written.len()).sum::<usize>()
+            + self.line_directives.capacity() * size_of::<LineDirective>()
             + self
                 .resources
                 .iter()
@@ -1994,6 +2074,7 @@ impl<'r, 's> Dumper<'r, 's> {
         self.write_incs(out);
         self.write_skipped_incs(out);
         self.write_conds(out);
+        self.write_lines(out);
         self.write_onces(out);
         self.write_images(out);
         self.write_gaps(out);
@@ -2087,6 +2168,16 @@ impl<'r, 's> Dumper<'r, 's> {
                 self.file_loc(x.operand.lo),
                 self.file_loc(x.operand.hi),
             );
+            match x.resolution {
+                SkippedIncResolution::Found(f) => {
+                    let n = self.sm.file_name(f);
+                    let _ = write!(out, " file {}", n.rsplit(['/', '\\']).next().unwrap_or(n));
+                }
+                SkippedIncResolution::NotFound => {
+                    out.push_str(" not-found");
+                }
+                SkippedIncResolution::Unresolved => {}
+            }
             if let Some(c) = x.cond() {
                 let _ = write!(out, " cond {}", self.file_loc(r.conds[c.index()].hash));
             }
@@ -2132,6 +2223,27 @@ impl<'r, 's> Dumper<'r, 's> {
             out.push('\n');
             if r.scope.is_full() {
                 self.write_reads(out, c);
+            }
+        }
+    }
+
+    fn write_lines(&self, out: &mut String) {
+        let r = self.r;
+        for (i, x) in r.line_directives.iter().enumerate() {
+            if self.rec_builtin(x.hash) {
+                continue;
+            }
+            let _ = write!(
+                out,
+                "line {} dir {}..{}",
+                self.file_loc(x.hash),
+                self.file_loc(x.hash),
+                self.file_loc(x.end),
+            );
+            self.ctx(out, x.hash);
+            out.push('\n');
+            if r.scope.is_full() {
+                self.write_line_reads(out, i as u32, x.hash);
             }
         }
     }
@@ -2366,8 +2478,8 @@ impl<'r, 's> Dumper<'r, 's> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ArgRow, Conditional, Definition, Expansion, Inclusion, Read, SkippedInclusion, StackEvent,
-        Undef, stage3,
+        ArgRow, Conditional, Definition, Expansion, Inclusion, LineDirective, Read, ReadOwner,
+        SkippedInclusion, StackEvent, Undef, stage3,
     };
     use kiln_source::Loc;
     use std::mem::size_of;
@@ -2410,10 +2522,14 @@ mod tests {
         assert_eq!(size_of::<(Loc, u32)>(), 8);
         assert_eq!(size_of::<Conditional>(), 20);
         assert_eq!(size_of::<Inclusion>(), 72);
-        assert_eq!(size_of::<SkippedInclusion>(), 48);
+        assert_eq!(size_of::<SkippedInclusion>(), 56);
+        assert_eq!(size_of::<LineDirective>(), 8);
         assert_eq!(size_of::<Read>(), 16);
-        assert_eq!(size_of::<StackEvent>(), 20);
+        assert_eq!(size_of::<ReadOwner>(), 8);
+        assert_eq!(size_of::<StackEvent>(), 24);
         assert_eq!(size_of::<stage3::QueryRow>(), 32);
         assert_eq!(size_of::<(u32, u32)>(), 8);
+        assert_eq!(size_of::<(u32, u32, u32)>(), 12);
+        assert_eq!(size_of::<(u32, Read)>(), 20);
     }
 }

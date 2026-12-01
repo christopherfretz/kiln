@@ -398,11 +398,21 @@ impl Sema<'_, '_> {
             for p in d.parens.iter_mut().filter(|p| p.0 > 0) {
                 p.0 += later;
             }
-            let elem = self.type_for_declarator_at(tid.base, tid.loc, &d);
+            let mut elem = self.type_for_declarator_at(tid.base, tid.loc, &d);
             if self.is_error_type(elem) {
                 return self.recover_err(&kids, loc);
             }
-            return self.dependent_new(
+            // [dcl.type.class.deduct]/2, [temp.dep.expr]/3: the placeholder
+            // is deduced here as anywhere (the dependent placeholder for a
+            // type-dependent initializer), so the expression is
+            // type-dependent exactly when the type is, and a call taking it
+            // waits for the instantiation (WP-3880).
+            let written = elem;
+            match self.new_ctad_elem(elem, &init, tid.loc) {
+                Some(t) => elem = t,
+                None => return self.recover_err(&kids, loc),
+            }
+            let expr = self.dependent_new(
                 global,
                 loc,
                 placement,
@@ -412,6 +422,10 @@ impl Sema<'_, '_> {
                 tid.loc,
                 end,
             );
+            if elem != written && self.ast.types.has_written_exprs(written) {
+                self.builder().set_cast_written_type(expr, written);
+            }
+            return expr;
         }
         // Every later bound is a converted constant expression of type
         // `std::size_t` ([expr.new]/6).
@@ -440,18 +454,7 @@ impl Sema<'_, '_> {
             if self.ast.types.has_written_exprs(elem) {
                 written_elem = Some(elem);
             }
-            let t = match &init {
-                NewInit::None => self.deduce_ctad(elem, &[], &[], CtadInit::Direct, tid.loc),
-                NewInit::Paren(es, l, r) => {
-                    let i = Initializer::Paren(es.clone(), *l, *r);
-                    self.ctad_for_initializer(elem, &i, false, tid.loc)
-                }
-                NewInit::List(l) => {
-                    let i = Initializer::List(l.clone());
-                    self.ctad_for_initializer(elem, &i, true, tid.loc)
-                }
-            };
-            match t {
+            match self.new_ctad_elem(elem, &init, tid.loc) {
                 Some(t) => elem = t,
                 None => return self.recover_err(&kids, loc),
             }
@@ -863,6 +866,31 @@ impl Sema<'_, '_> {
             self.note_token_less_new(expr, loc, op_new, op_delete);
         }
         expr
+    }
+
+    /// The allocated type `elem` with a placeholder for a deduced class
+    /// type deduced from `init` (WP-071b): the dependent placeholder for a
+    /// type-dependent initializer, or for one naming a template template
+    /// parameter (WP-3880); any other `elem` unchanged. `None` after a
+    /// diagnostic at `at`.
+    fn new_ctad_elem(&mut self, elem: QualType, init: &NewInit, at: Loc) -> Option<QualType> {
+        if let Some(t) = self.dependent_ttp_placeholder(elem) {
+            return Some(t);
+        }
+        if !self.is_ctad_placeholder(elem) {
+            return Some(elem);
+        }
+        match init {
+            NewInit::None => self.deduce_ctad(elem, &[], &[], CtadInit::Direct, at),
+            NewInit::Paren(es, l, r) => {
+                let i = Initializer::Paren(es.clone(), *l, *r);
+                self.ctad_for_initializer(elem, &i, false, at)
+            }
+            NewInit::List(l) => {
+                let i = Initializer::List(l.clone());
+                self.ctad_for_initializer(elem, &i, true, at)
+            }
+        }
     }
 
     /// A new-expression whose allocated type or operands are dependent,

@@ -1,17 +1,17 @@
 12:26-12:27  type  'T' -> T@12:17 in=t@12:28 mark=@12:17
-12:33-12:34  expr  'g' -> g@11:6 in=h@12:24 adl-ns= mark=@12:24
+12:33-12:34  expr  'g' -> g@11:6 in=h@12:24 adl-ns= routes=ord(::->g@11:6) mark=@12:24
 12:39-12:40  expr  'g' -> (dependent) in=h@12:24 mark=@12:24 def=1+adl
 12:39-12:40  expr  'g' def=g@11:6
-12:39-12:40  expr  'g' -> n::g@14:6 spec=h<n::S>@12:24 how=adl adl-ns=n@10:11 adl-cls=n::S@10:22 adl-mark=@17:5
+12:39-12:40  expr  'g' -> n::g@14:6 spec=h<n::S>@12:24 how=adl adl-ns=n@10:11 adl-cls=n::S@10:22 adl-bring=n@10:11<-n::S@10:22 routes=adl-ns(n@10:11->n::g@14:6) adl-mark=@17:5
 12:41-12:42  expr  't' -> t@12:28 in=h@12:24 mark=@12:24
 12:52-12:53  expr  't' -> t@12:28 in=h@12:24 mark=@12:24
 12:56-12:57  expr  't' -> t@12:28 in=h@12:24 mark=@12:24
 12:54-12:55  operator  '+' -> (dependent) in=h@12:24 search=operator+:unqualified+per-instantiation(member,adl) mark=@12:24 def=0+adl
-12:54-12:55  operator  '+' -> n::operator+@15:5 spec=h<n::S>@12:24 how=adl adl-ns=n@10:11 adl-cls=n::S@10:22 search=operator+:member+unqualified+adl(n::operator+@15:5) adl-mark=@17:5
+12:54-12:55  operator  '+' -> n::operator+@15:5 spec=h<n::S>@12:24 how=adl adl-ns=n@10:11 adl-cls=n::S@10:22 adl-bring=n@10:11<-n::S@10:22 routes=adl-ns(n@10:11->n::operator+@15:5) search=operator+:member+unqualified+adl(n::operator+@15:5) adl-mark=@17:5
 14:8-14:9  type  'S' -> n::S@10:22 in=(anonymous)@14:9 mark=@13:11
 15:15-15:16  type  'S' -> n::S@10:22 in=(anonymous)@15:16 mark=@14:6
 15:18-15:19  type  'S' -> n::S@10:22 in=(anonymous)@15:19 mark=@15:16
-17:11-17:12  expr  'h' -> h<n::S>@12:24 found=h@12:24 in=use@17:5 adl-ns=n@10:11 adl-cls=n::S@10:22 mark=@17:5
+17:11-17:12  expr  'h' -> h<n::S>@12:24 found=h@12:24 in=use@17:5 adl-ns=n@10:11 adl-cls=n::S@10:22 adl-bring=n@10:11<-n::S@10:22 routes=ord(::->h@12:24) mark=@17:5
 17:13-17:14  nns  'n' -> n@10:11 in=use@17:5 mark=@17:5
 17:16-17:17  type  'S' -> n::S@10:22 q=17:13 in=use@17:5 mark=@17:5
 marks: 13 rows, 0 no-context, 0 imported, 0 directives

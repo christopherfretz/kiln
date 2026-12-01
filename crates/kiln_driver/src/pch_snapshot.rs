@@ -222,9 +222,24 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// namespace heads.
 /// version 215 (WP-3849) `WrittenRefsSection::search_pool`, `search_rows` and
 /// `spec_search_rows` for operator name searches.
-/// version 216 (WP-3918) `WrittenRefsSection::marks_on`, `marks` and
-/// `spec_marks` (lookup-time marks), and the `Sema::lmarks` scratch field.
-pub(crate) const FORMAT_VERSION: u32 = 216;
+/// version 216 (WP-3862, WP-3863, WP-3865) `FileEntry` identify-only tag (`IDENTIFIED`),
+/// `Preprocessor::import_entered`, and `SkippedInclusion::resolution` (`SkippedIncResolution`)
+/// for identify-only `#embed`/skipped-probe `FileId`s, `#import` isolation, and opt-in
+/// skipped-group inclusion resolution in `PpRecord`.
+/// version 217 (WP-3885) `AdlSet` bringer slices and written-reference lookup
+/// route sets (`route_sets`, `route_names`, `route_items`, `spec_ord_routes`).
+/// version 218 (WP-3893, WP-3894) `StackEvent::push` (O(1) `push_of`),
+/// `PpRecord::line_directives` (`LineDirective`), `Stage3::has_non_cond_reads`
+/// (`ReadOwner::{Cond, Inc, Line}`), and `Stage3::stack_reads_pool` /
+/// `Stage3::stack_read_ranges` (shared-prefix `ReadOwner::Stack` reads plus
+/// `reads_incomplete`).
+/// version 219 (WP-3875) `NamespaceHead::rbrace` in `DeclExtents::ns_heads`,
+/// `DeclExtents::imported_ranges` for BMI-image file-range verdicts,
+/// `FileRangeError::{Imported, StaleFile}`, and `SourceManager::partial_bases`.
+/// version 220 (WP-3900) the diagnostic ID `drv_verify_decl_order`.
+/// version 221 (WP-3918) `WrittenRefsSection::marks_on`, `marks`, `spec_marks` and
+/// `inst_decls` (lookup-time marks), and the `Sema::lmarks` scratch field.
+pub(crate) const FORMAT_VERSION: u32 = 221;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -284,6 +299,7 @@ fn excluded(args: &Args) -> Args {
         // "Preprocessing record", stage 4).
         pp_record: d.pp_record,
         pp_record_scope: d.pp_record_scope,
+        pp_record_resolve_skipped: d.pp_record_resolve_skipped,
         dump_pp_record: d.dump_pp_record,
         dump_pp_record_source_order: d.dump_pp_record_source_order,
         // The builtin-macro literal table is the consumer's own: a

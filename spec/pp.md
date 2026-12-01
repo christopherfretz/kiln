@@ -57,6 +57,8 @@ packages replace the defaults without changing the core.
 pub trait IncludeResolver {
     fn resolve(&mut self, sm: &SourceManager, req: &IncludeRequest) -> Option<ResolvedInclude>;
     fn resolve_embed(&mut self, sm: &SourceManager, req: &EmbedRequest) -> Option<EmbedData> { None }
+    fn probe_skipped(&mut self, sm: &SourceManager, kind: IncKind, name: &str, angled: bool,
+        includer: Option<FileId>, lookup_from: Option<u32>) -> SkippedIncResolution { Unresolved }
     fn suggest_include(&self, sm: &SourceManager, file: FileId, main_dir: Option<&str>)
         -> Option<String> { None }
 }
@@ -66,8 +68,9 @@ pub enum IncludeKind { Include, IncludeNext, Import, HasInclude, HasIncludeNext 
 pub struct ResolvedInclude { file: FileId, lookup_index: Option<u32>, system: bool,
     extern_c: bool }
 pub struct EmbedRequest { name: String, angled: bool, includer: Option<FileId>,
-    limit: Option<u64>, offset: Option<u64>, name_span: Span, query_only: bool }
-pub struct EmbedData { bytes: Vec<u8> }
+    limit: Option<u64>, offset: Option<u64>, name_span: Span, query_only: bool, need_file: bool }
+pub struct EmbedData { bytes: Vec<u8>, path: Option<String>, lookup: Option<u32>,
+    file: Option<FileId> }
 ```
 
 `suggest_include` names a header for a diagnostic (clang
@@ -123,7 +126,15 @@ tree for tests. The driver builds the list (`spec/driver.md` "Toolchain").
 working directory (spec/driver.md "Working directory"; `RealFs::new()`,
 the process's), and only the paths it opens: every name header search
 builds (`inc/x.h`) stays as written; its `open` loads through the source
-manager, which has the same directory. Module files (`-fmodule-file=`,
+manager, which has the same directory. `HeaderFs::identify(sm, path) ->
+Option<FileId>` (WP-3862, WP-3865; defaults to `open`) identifies a regular
+file by `(dev, ino)` via `SourceManager::identify_regular_file` (on
+`RealFs` and `OverlayFs`) or `SourceManager::add_identified_virtual` (on
+`MemoryFs`) without reading bytes, UTF-8 decoding, or consuming file
+location space; `HeaderSearch::resolve_embed` and `HeaderSearch::probe_skipped`
+use it so `#embed` and skipped-inclusion probes share `FileId` identity
+with live includes without loading the resource as source text. Module
+files (`-fmodule-file=`,
 `-fprebuilt-module-path=`, libc++'s `std` sources), their lazy buffers
 and `header_unit_key_in` resolve against the source manager's.
 
@@ -1199,13 +1210,13 @@ they fill:
 | outcome | meaning | `file`, `lookup` | also |
 |---|---|---|---|
 | `Entered { base }` | the file was entered | yes | `base`: byte 0 of the instance's range |
-| `SkippedOnce` | `#pragma once`, or an earlier `#import` of the file | yes | |
+| `SkippedOnce` | `#pragma once`, an earlier `#import` of the file, or `#import` of a file already entered by `#include` (WP-3863) | yes | |
 | `SkippedGuard { def }` | the file's guard macro was defined | yes | `def: Option<DefIx>`: `Some(d)` for its definition current at the directive (`Restored` if it was not seen made) in `Full` scope; `None` in `Structure` scope (WP-3729) |
 | `DepthLimit` | the directive hit the nesting limit (an error) | yes | |
 | `AfterDepthLimit` | the limit was hit earlier and the file was entered before: not entered again (clang's include-cycle cut) | yes | |
 | `NotFound` | no file (an error) | none | |
 | `Malformed` | no usable header name, or a directive inside macro arguments: nothing was looked up | none | |
-| `Embedded` | an `#embed` whose resource was found | `lookup` only: the index in the `--embed-dir` list it was found at (`None`: relative to the includer, as written, or absolute) | `resource(i)`: the path it was read from (`None` when replayed from a module file, which logs the bytes alone; WP-2260) |
+| `Embedded` | an `#embed` whose resource was found | `file`: the resource's `FileId` in the `SourceManager` (same identity as `Entered` rows' `file`, resolved via identify-only `stat` for `(dev, ino)` with zero extra file reads, zero UTF-8 decoding, and zero file location-space consumption, promoting in place on the same `FileId` if the file is later entered) when the bytes came from a file, `None` only when replayed from a module file (WP-3862; skipped when recording is off); `lookup`: the index in the `--embed-dir` list it was found at (`None`: relative to the includer, as written, or absolute) | `resource(i)`: the path it was read from (`None` when replayed from a module file, which logs the bytes alone; WP-2260) |
 | `Imported` | a header-unit import whose macros came from a module file, or from an earlier import of the unit | yes | an instance when kiln replays the module file's copy of the header |
 
 A header-unit import built from source here is `Entered`, its instance
@@ -1216,21 +1227,79 @@ named-module `import m;` is no inclusion and has no row. An `#include`
 of an importable header is whatever `#include` did with it.
 `__has_include` is not an inclusion.
 
+*Entered-or-embedded invariant (WP-3862).* Every file entered or embedded
+by the translation unit has an `Entered`, `Imported`, or `Embedded` row
+naming its `FileId` (`None` only for an `#embed` replayed from a module
+file). A file only probed by `__has_include("b.h")` has a `queries()`
+row with `file` set, and no inclusion row.
+
 **Skipped inclusions** (`skipped_inclusions()`, `skipped_inclusion(i)`,
-`skipped_inclusions_in(span)`, dense `SkippedIncIx`; stage 2, WP-3728).
-One row per `#include`, `#include_next`, `#import` and `#embed` met
-inside a skipped conditional group, in the order met. A
+`skipped_inclusions_in(span)`, dense `SkippedIncIx`; stage 2, WP-3728,
+WP-3865). One row per `#include`, `#include_next`, `#import` and `#embed`
+met inside a skipped conditional group, in the order met. A
 `SkippedInclusion` has `kind` (`IncKind`: `Include`, `IncludeNext`,
 `Import` or `Embed`), `hash` (the `#`; the row's key), `end` (the end of
 its logical line, defined as `Conditional::end`; `directive()` is
 `hash..end`), `operand` (the file span of the operand as written; an
 empty span right after the directive name when missing), `written` (the
 spelled operand text), `operand_kind` (`SkippedIncOperandKind`),
+`resolution` (`SkippedIncResolution`, with helper `resolved_file()`),
 `angled()`, `cond()` (`Option<CondIx>`, the innermost enclosing skipped
 conditional directive whose group holds it) and `parent()`
 (`Option<IncIx>`, the instance holding the directive, `inclusion_of`
-semantics). No macro expansion, header lookup or evaluation takes place;
-the live inclusion table (`incs()`) and its consumers are unchanged.
+semantics). By default (`PpOptions::pp_record_resolve_skipped == false`)
+no macro expansion, header lookup or evaluation takes place and every row
+has `resolution == SkippedIncResolution::Unresolved`; the live inclusion
+table (`incs()`) and its consumers are unchanged.
+
+*Opt-in resolution (WP-3865).* With `PpOptions::pp_record_resolve_skipped`
+(`FrontEndOptions::pp_record_resolve_skipped`, driver flag
+`-fkiln-pp-record-resolve-skipped`, default off; works in both `Full` and
+`Structure` scopes), kiln probes each `HeaderName` skipped inclusion
+under the TU's header-search state at that point (quote vs angled,
+`#include_next` starting after the directive's file's search-directory
+index, `#embed` over `--embed-dir` / includer / working directory) via
+`IncludeResolver::probe_skipped`:
+
+- `SkippedIncResolution::Found(FileId)`: a matching file was identified
+  via `stat` for `(dev, ino)` with zero file reads, zero UTF-8 decoding,
+  and zero file location-space consumption (same `SourceManager` `FileId`
+  identity as live inclusions; if later live-included, the same `FileId`
+  promotes in place and adopts the live include's path spelling).
+- `SkippedIncResolution::NotFound`: search completed and found no match
+  (matching what a live include reports, including when a cached lookup's
+  identify fails).
+- `SkippedIncResolution::Unresolved`: resolution is off, the operand is
+  `Macro` or `Malformed`, the directive is inside a `.pcm` module-file
+  replay, or a custom resolver did not implement `probe_skipped`.
+
+*Non-perturbation invariants (WP-3865).* Resolving skipped inclusions
+never perturbs preprocessor or driver state:
+
+1. No `-M`/`-MD` dependency entry, `PpCallbacks` notification, or
+   `SearchObserver` (`FrontEnd::consulted`) event is emitted.
+2. No `#pragma once`, `#import`, or `entered` marking is added for the
+   resolved file.
+3. No diagnostics are emitted (missing files, `#include_next` in the main
+   file, malformed operands, etc. stay silent).
+4. No `LookupLog`, `HeaderSearch::characteristic` (`dir_info`), live
+   `HeaderSearch::lookups` (`LookupFileCache`), include-guard, macro,
+   header-map, or module-map side effects occur; the skipped file is only
+   `stat`ed for `(dev, ino)` identity (never read, UTF-8-decoded, lexed, or
+   parsed, consuming zero file location space and storing no content bytes
+   in PCH snapshots). Probing does populate the shared filesystem path
+   (`Missing`/`Identified`), directory-existence (`is_dir`), and
+   miss-triggered directory-listing (`list_dir`) caches, which cannot
+   change lookup results unless the filesystem changes mid-TU.
+
+Carried through PCH snapshots (`FORMAT_VERSION` 216; module declaration
+images do not carry `PpRecord`, so `IMAGE_VERSION` is unchanged at 118);
+`pp_record_resolve_skipped` is excluded from PCH identity like `pp_record`.
+Because it is excluded from PCH identity, a consumer running with
+`-fkiln-pp-record-resolve-skipped` on top of a PCH built without that flag
+sees `SkippedIncResolution::Unresolved` for skipped-inclusion rows that
+came from the PCH prefix (only skipped inclusions parsed in the consumer
+itself are probed). When off it performs zero filesystem lookups.
 
 *Operand rule.* Inside a skipped group, when recording is enabled,
 kiln lexes past an inclusion directive's name with `LexMode::HeaderName`
@@ -1370,9 +1439,10 @@ Zero cost when recording is off or in `Structure` scope (narrowing
 carried through PCH snapshots (`FORMAT_VERSION` 205; module declaration
 images do not carry `PpRecord`, so `IMAGE_VERSION` is unchanged).
 
-**Condition and inclusion reads** (stage 3; extended by WP-3828).
-`reads(owner)` (`owner: impl Into<ReadOwner>`, accepting either `CondIx` or
-`IncIx`) lists what evaluating a directive read, in entry order; each `Read`
+**Condition, inclusion, `#line`, and stack-event reads** (stage 3; extended by WP-3828, WP-3893, WP-3894).
+`reads(owner)` (`owner: impl Into<ReadOwner>`, accepting `Cond(CondIx)`, `Inc(IncIx)`,
+`Line(u32)`, or `Stack(u32)`) lists what evaluating a directive or `push_macro`/`pop_macro`
+event read, in entry order; each `Read`
 has `kind()`, `name`, `at` and `def()`, the definition bound at that point
 (`None`: not a macro):
 
@@ -1455,18 +1525,72 @@ index, as an inclusion's) and `from_macro` (the header name was
 produced by expansion). A query row is 32 bytes plus its operand's
 text.
 
-**Push and pop** (stage 3). `stack_events()` lists every `push_macro`
+*Line directives (`Line(u32)`, WP-3893).* `line_directives()` lists every live
+`#line` directive and GNU line marker (`# <n> ["file" [flags...]]`) in source
+order (never rows in skipped conditional groups), including ill-formed `#line`
+directives (for example `#line abc` records a row with line 0 alongside its
+diagnostic); each `LineDirective` is 8 bytes
+(`hash: Loc`, `end: Loc`, with `directive() -> Span`) and uses `inclusion_of(sm, row.hash)`
+for its inclusion instance. Kept in both `Full` and `Structure` scopes. In `Full`
+scope, `reads(ReadOwner::Line(ix))` carries an `Expanded(e)` read for every macro
+expansion entered while the directive's operands were lexed, in entry order (matching
+`IncIx`: leftover identifiers are not reads, plain literal `#line` / line markers
+carry `&[]`; empty in `Structure` scope).
+
+**Push and pop** (stage 3; extended by WP-3893, WP-3894). `stack_events()` lists every `push_macro`
 and `pop_macro` that named a macro, in order. A `StackEvent` has `at`
 (the directive's `#`; for one run by `_Pragma`, the `_Pragma` token,
-and `exp()` is that `_Pragma`'s expansion), `name`, `kind()`, `def()`
-and `replaced()`: a `Push` saves `def()` (`None`: the name was
+and `exp()` is that `_Pragma`'s expansion), `name`, `kind()`, `def()`,
+`replaced()`, and `reads_incomplete()`: a `Push` saves `def()` (`None`: the name was
 undefined, and the matching pop makes it undefined again); a `Pop`
 makes `def()` current again and ends `replaced()` (whose `ended` is
 `Popped(at)`); a `PopUnmatched` had nothing pushed for the name (kiln
 warns) and changed nothing. `push_of(i)` is the `Push` the `Pop` at
 `stack_events()[i]` undid (`None` when it was pushed before
-recording). Its key is the `#`'s, or the `_Pragma` expansion's key. An
-event is 20 bytes.
+recording), stored directly on the `Pop` row in O(1) (WP-3893; per-symbol
+`Push` index stacks are rebuilt on PCH snapshot restore so a consumer `Pop`
+links in O(1) to a prefix `Push`). Its key is the `#`'s, or the `_Pragma`
+expansion's key. An event is 24 bytes (with `reads_incomplete` packed in bit 29
+of `exp`).
+
+*Stack-event reads (`Stack(u32)`, WP-3894).* `reads(ReadOwner::Stack(i))` holds,
+in entry order: (1) `Expanded(e)` for every expansion entered while the pragma's
+own operand tokens were lexed (`#pragma push_macro(S)`, `_Pragma(S)`,
+`_Pragma("push_macro(S)")`); (2) when the event was produced inside a macro
+expansion, `Expanded(e)` for every expansion entered since the enclosing outermost
+expansion started, up to and including the `_Pragma`'s own (capturing argument
+pre-expansions such as `A` in `XCAT(PUSH_IF_, A)`); and (3) a `Left` read for
+each identifier that macro lookup found unbound (or a function-like macro name
+not followed by `(`, carrying its `def()`) within (1) and (2). A plain
+`#pragma push_macro("M")` has an empty read set (`&[]`); `PopUnmatched` events
+carry reads too. An event suppressed by a macro (for example, a macro expanding
+to empty instead of `_Pragma(...)`) has no row in `stack_events()`; the client
+covers the "no event" case from the expansion and condition reads.
+
+Inside an outermost expansion (or `#pragma push_macro`/`pop_macro` operand
+scope), `Expanded` reads are materialized from `exps[exp0..]` at each event and
+only `Left` reads (stamped with the current expansion count to preserve exact
+entry order) are buffered in one reusable `Vec<(u32, Read)>` per `Full` record
+(cleared without freeing capacity when the outermost scope ends; zero cost when
+recording is off or `Structure`). When stack events fire inside one outermost
+expansion, they share a single growing prefix slice `[lo..hi)` in
+`Stage3::stack_reads_pool` indexed by `(stack_ix, lo, hi)` in
+`Stage3::stack_read_ranges` (flushing only the delta reads since the previous
+event in that expansion, so memory and work stay O(reads + events)). If total
+reads in the outermost expansion exceed the per-expansion bound (8,192 reads),
+buffering stops and every subsequent `StackEvent` in that outermost expansion
+is marked `reads_incomplete()` (`PpRecord::stack_reads_incomplete(i)`) with an
+empty read slice (`&[]`, skipping any copy), failing closed rather than
+silently dropping reads; the overflow flag resets when the outermost expansion
+ends. `reads_incomplete()` is **not** set for record-wide truncation (such as
+the `2^28`-expansion limit), with one exception: `flush_stack_reads` sets both
+`reads_incomplete()` and `record.incomplete()` when `stack_reads_pool` runs out
+of `u32` index space; clients must therefore still check `record.incomplete()`.
+`Cond`, `Inc`, and `Line` reads share `Stage3::reads` / `Stage3::dir_reads`
+(2-bit tag in `owner`, on-demand sorted index built only when a non-`Cond` read
+exists); `Stack` reads live in `stack_reads_pool` / `stack_read_ranges` (zero
+allocation when no stack event has reads). All tables are carried in PCH
+snapshots (`FORMAT_VERSION` 218).
 
 **Keys and stability.** The record stores translation-unit-local `Loc`s
 and indices; it does not compute keys. These are stable: the same input
@@ -1505,7 +1629,7 @@ line per output token at a macro location comes first (an `#embed`'s bytes too, 
 `inc <key> <kind> <written> [macro <exp>] [name <lo>..<hi>] <outcome>
 [file <name>] [dir <n>] [guard <def>] [ctx i<n>]`,
 `skipped-inc <key> <kind> <written>|- <header-name|macro|malformed>
-operand <lo>..<hi> [cond <cond-key>]`, `cond <key> <kind>
+operand <lo>..<hi> [file <name>|not-found] [cond <cond-key>]`, `cond <key> <kind>
 <outcome> [guard] [unterminated] [open <key>|stray] cond <lo>..<hi>
 [group <lo>..<hi>]`, `once <key>` and `image <key> <module> files
 <name>[ +<n>]` (an import built from its declaration image, its key the
@@ -1514,22 +1638,25 @@ image has), and a last line `record complete`
 or `record incomplete: <flags>`. Stage 3 adds, after the `undef` lines,
 `push <key> <name> saves <def>|undefined`, `pop <key> <name> restores
 <def>|undefined replaces <def>|undefined [push <key>]` and `pop <key>
-<name> unmatched`; after the `exp` lines, `made <origin> <text> = <op>
+<name> unmatched` (each followed by its `read <key> expanded|left ...` lines and
+`reads <key> incomplete` when `reads_incomplete()`); after the `exp` lines, `made <origin> <text> = <op>
 ## <op>... [invalid]`, `made <origin> <text> arg <i>` and `made <origin>
 <text> va-opt <op>...`, then `query <exp> <builtin> <operand>|- =
-<value> [name <lo>..<hi>] [macro] [file <name>] [dir <n>]`; and after
+<value> [name <lo>..<hi>] [macro] [file <name>] [dir <n>]`; after
 each `inc` line any reads of its operand and `#embed` parameters, `read
-<inc> expanded <name> <def>|undefined at <loc> exp <exp>`, and after each
+<inc> expanded <name> <def>|undefined at <loc> exp <exp>`, after each
 `cond` line its reads, `read <cond> tested|expanded|left <name>
 <def>|undefined at <loc> [exp <exp>]`, then `reads <cond> partial` when
-cut off. A `def` line's `ended popped` names the pop's key. Instances are numbered `i1`, `i2`, ...
+cut off; and after the `cond` lines, `line <key> dir <#>..<end>` per live
+`#line` / GNU line marker (omitting `<built-in>` markers), followed in `Full`
+scope by its `read <key> expanded ...` lines. A `def` line's `ended popped` names the pop's key. Instances are numbered `i1`, `i2`, ...
 in row order; the `inc` line that makes one says `ctx i<n>`, and every
-`def`, `undef`, `exp`, `inc`, `skipped-inc`, `cond` and `once` line whose key lies in
+`def`, `undef`, `exp`, `inc`, `skipped-inc`, `cond`, `line` and `once` line whose key lies in
 an instance ends with `in i<n>` (none in the main file), as do the
 stage-3 lines. The `in` field
 is translation-unit local: a comparison across two main files drops it
 and compares the keys, or follows the chain through the `inc` lines.
-Conditionals, queries and stack events in `<built-in>` are not printed; an `-include`'s written
+Conditionals, line directives, queries and stack events in `<built-in>` are not printed; an `-include`'s written
 name is reduced to its last path component. Origins print as
 `<exp>:b<k>` (body token), `<exp>:a<k>@b<use>[<index>]<<from>` (argument,
 then the origin of `from`), `<exp>:<kind>(b<i>..b<j>)` (made), `imported:<module>` (a location
@@ -1687,8 +1814,8 @@ nothing was recorded:
 | `mades()`, `mades_of(e)` | empty iterator |
 | `made_text(sm, loc)`, `made_buffer(sm, loc)` | reads `SourceManager` only (unaffected, never panics) |
 | `stringized_tokens(sm, loc)` | `None` |
-| `reads(c)` / `reads(i)` | `&[]` |
-| `reads_partial(c)` | `false` |
+| `reads(c)` / `reads(i)` / `reads(Line(l))` / `reads(Stack(s))` | `&[]` |
+| `reads_partial(c)` / `stack_reads_incomplete(i)` | `false` |
 | `queries()` | empty iterator (`len() == 0`) |
 | `query(e)` | `None` |
 | `stack_events()` | `&[]` |
@@ -1702,7 +1829,7 @@ nothing was recorded:
 *Dump.* With `-fkiln-pp-record=structure -fkiln-dump-pp-record` (in either
 order), `PpRecord::dump` / `dump_with` prints only the kept sections:
 `inc` (omitting `macro <exp>`, `guard <def>`, and `read` lines), `skipped-inc`, `cond`
-(without `read`/`reads` lines), `once`, `image`, and the final
+(without `read`/`reads` lines), `line` (without `read` lines), `once`, `image`, and the final
 `record complete` / `record incomplete: ...` line. With `-E`, no `tok`
 lines are emitted.
 
@@ -1755,7 +1882,8 @@ measurement host to measure `SemaExpr.cpp`.)
 per definition 32 plus the retained `MacroDef`, per parameter 4, per
 `#undef` 24, and 8 per source-manager macro entry; per conditional
 directive 20, per inclusion directive 72 plus its written name, per
-skipped inclusion 48 plus its written operand text, per
+skipped inclusion 56 plus its written operand text, per live `#line` /
+GNU line marker 8, per
 instance 8 and per `#pragma once` 4 (checked by a unit test in
 `record.rs`). `bytes()` is the total, including the definitions
 only the record keeps alive. Recording off allocates nothing.
@@ -1763,10 +1891,12 @@ only the record keeps alive. Recording off allocates nothing.
 per made row 8 bytes plus 4 per operand, per stringize entry with at
 least one internal space 8 bytes (inline bitmask up to 31 tokens; plus
 `ceil(n / 8)` overflow bytes when a space lands at token index `>= 31`;
-0 bytes when no internal space, so +0 B on `<bits/stdc++.h>`), per evaluated condition that
-read something 8 plus 16 per read, per conditional row 4 (`enclosing`)
+0 bytes when no internal space, so +0 B on `<bits/stdc++.h>`), per evaluated condition or directive that
+read something 8 plus 16 per read, per stack event with reads 12 plus 16 per
+unique read in its outermost expansion's shared prefix, per conditional row 4 (`enclosing`)
 and 8 more once `cond_at` is called, per query 32 plus its operand text,
-per stack event 20. Stage 4 adds 16 per header-unit export (the alias
+per stack event 24, plus one reused `Left`-only scratch buffer (`Vec<(u32, Read)>`,
+20 bytes per entry, capped at 8,192 total reads per outermost expansion). Stage 4 adds 16 per header-unit export (the alias
 and its index entry), per image import 24 plus its module name and 4 per
 file, and per `#embed` resource 24 plus its path. Measured at
 WP-2110 (release build, median of 5): `<bits/stdc++.h>` makes 38,780
@@ -1812,7 +1942,22 @@ is 145.7 ms / 30.4 MiB off vs 150.1 ms / 38.1 MiB (+7.7 MiB) on. On
 all libc++ headers and re-includes a dense skipped-group layer 5,120
 times), skipped inclusions add 820,481 rows (48.2 MB: 39.4 MB table +
 8.8 MB operands); `-E` is 866.7 ms / 105.0 MiB recording off vs
-1,093.7 ms / 331.2 MiB (+226.2 MiB total record) recording on.
+1,093.7 ms / 331.2 MiB (+226.2 MiB total record) recording on. Measured
+at WP-3865 (harness build, `-std=c++26`, `<bits/stdc++.h>`, 367 skipped
+inclusions, all `header-name`): option OFF performs 0 `probe_skipped`
+lookups (574 `openat`, 570 `statx`, 24 `getdents64`, 16 `fstat`, 517
+`read` totaling 8,106,548 B, peak RSS 39.02 MiB); option ON resolves
+336 `Found`, 31 `NotFound`, 0 `Unresolved` via identify-only `stat`
+(573 `openat`, 627 `statx` [+57], 24 `getdents64` [+0], 16 `fstat` [+0],
+517 `read` [+0] totaling 8,106,548 B [+0 B], peak RSS 39.17 MiB
+[+0.15 MiB], `pp.record` 9,781,303 B and total tracked memory 53,535,715 B
+identical OFF and ON, `-E` wall time within noise). On a 64 MiB random
+binary file (`-std=c++26 -fsyntax-only`), `#embed "big.bin" limit(4)`
+uses 77.25 MiB RSS / 67,129,421 B read with `PpRecord` OFF vs 77.38 MiB
+RSS / 67,129,421 B read (+0 B read, +1 `statx`) with `PpRecord` ON;
+`#if 0 / #embed "big.bin" / #endif` uses 14.75 MiB RSS / 20,542 B read
+OFF vs 14.75 MiB RSS / 20,542 B read (+0 B read, +1 `statx`, +87 B PCH)
+with `-fkiln-pp-record-resolve-skipped` ON.
 
 **Tests.** `crates/kiln_pp/tests/pp_record.rs` (the parameter-use
 classifier against real expansions, stability, `-E` identity with
@@ -1909,6 +2054,16 @@ goldens under `tests/conformance/cpp.replace/record`, `cpp.cond/record`,
   - A file with a guard is not re-entered while the guard macro is
     defined. It produces no `FileChange` events, which changes the output
     of `-P`.
+  - **`#import` (WP-3863).** Matching clang 19 and 22
+    (`HeaderSearch::ShouldEnterIncludeFile`), `#import` enters a file at
+    most once, counting any prior `#include` entry (recorded as
+    `IncOutcome::SkippedOnce`), and marks the file imported (`once_files`)
+    even when skipped so any subsequent `#include` skips it too. Probing
+    with `__has_include` does not count as entering. PCH snapshots carry
+    both `import_entered` and `once_files`, header units merge their
+    `import_entered` and `once_files` into the importer, and named
+    modules keep `#import` state isolated while leaving
+    `Preprocessor::was_entered` (used by `FrontEnd::consulted`) intact.
 - **Missing `<meta>` (WP-1210, kiln-only).** When an angled
   `#include <meta>` (the name exactly `meta`) is not found and the driver
   set `PpOptions::meta_hint` (C++ at `-std=c++26`/`gnu++26`/`c++2c`, the

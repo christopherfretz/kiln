@@ -221,7 +221,10 @@ impl Sema<'_, '_> {
             return;
         }
         let ty = n.ty().unwrap_or(QualType::ERROR);
-        if self.contains_undeduced_auto(ty) {
+        if self.contains_undeduced_auto(ty)
+            || self.is_ctad_placeholder(ty)
+            || self.template_param_placeholder(ty).is_some()
+        {
             self.ast.decls.set_ty(v, QualType::ERROR);
             self.invalidate(v);
             return;
@@ -439,15 +442,19 @@ impl Sema<'_, '_> {
         };
         if self.is_dependent_type(range_var_ty) {
             // The range is implicitly used as a placeholder; the loop
-            // variable's `auto` is deduced at instantiation.
+            // variable's `auto` or class-template placeholder is deduced
+            // at instantiation ([stmt.ranged]/1, [temp.dep.type]/7, WP-3916).
             self.ast.decls.set_flags(range_var, DeclFlags::USED);
             let n = *self.ast.decls.get(loop_var);
             if !n.has(DeclFlags::INVALID)
                 && let Some(t) = n.ty()
-                && self.contains_undeduced_auto(t)
             {
-                let d = self.dependent_auto(t);
-                self.ast.decls.set_ty(loop_var, d);
+                if self.contains_undeduced_auto(t) {
+                    let d = self.dependent_auto(t);
+                    self.ast.decls.set_ty(loop_var, d);
+                } else if let Some(d) = self.dependent_ctad_placeholder(t) {
+                    self.ast.decls.set_ty(loop_var, d);
+                }
             }
             if self.ast.decls.decomp_bindings(loop_var).is_some() {
                 self.complete_decomposition(loop_var);

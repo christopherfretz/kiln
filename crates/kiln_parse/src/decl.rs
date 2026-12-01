@@ -228,7 +228,7 @@ impl Parser<'_, '_> {
         // declaration ([dcl.fct]/22).
         self.s.act_on_end_abbreviated();
         // Its entries are recorded: the lookups' notes left are not any
-        // entry's (spec/ast.md §18.16.1).
+        // entry's (spec/ast.md §18.17.1).
         self.s.end_ref_mark_notes();
         self.pch_key_end(note);
     }
@@ -513,9 +513,10 @@ impl Parser<'_, '_> {
         for &ns in opened.iter().rev() {
             self.s.pop_namespace_visibility(ns, end);
         }
+        let rbrace = if self.at(Punct::RBrace) { end } else { Loc::INVALID };
         self.expect_closing(Punct::RBrace, Punct::LBrace, open);
         if self.ext_on() {
-            self.ext_namespace_rows(&opened, &name_spans, open, begin);
+            self.ext_namespace_rows(&opened, &name_spans, open, rbrace, begin);
         }
         for ns in opened.into_iter().rev() {
             self.s.act_on_finish_namespace(ns);
@@ -746,6 +747,8 @@ impl Parser<'_, '_> {
                 return vec![d];
             }
             let (q_lo, q_pos) = (self.loc(), self.pos());
+            // The directive holds its own names (spec/ast.md §18.3).
+            let wmark = self.s.written_ref_mark();
             let Ok(qual) = self.parse_nested_name() else {
                 self.skip_to_semi();
                 return Vec::new();
@@ -790,6 +793,7 @@ impl Parser<'_, '_> {
             };
             self.s.act_on_namespace_name_use(ns, nl);
             let d = self.s.act_on_using_directive(ns, loc);
+            self.s.claim_written_names(wmark, Some(d));
             // The nominated namespace's name (§19.2).
             self.ext_name_span(d, q_lo, Span::new(nl, n_hi));
             self.s.act_on_decl_attrs(d, leading);

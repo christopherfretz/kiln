@@ -4,8 +4,8 @@
 16:24-16:25  type  'S' -> n::S@8:8 q=16:21 in=(anonymous)@16:27
 19:3-19:4  nns  'n' -> n@7:11 in=s@19:8
 19:6-19:7  type  'S' -> n::S@8:8 q=19:3 in=s@19:8
-20:3-20:9  expr  'take_s' -> take_s@15:6 in=non_dep@18:6 adl-ns=
-21:3-21:11  expr  'take_ref' -> take_ref@16:6 in=non_dep@18:6 adl-ns=
+20:3-20:9  expr  'take_s' -> take_s@15:6 in=non_dep@18:6 adl-ns= routes=ord(::->take_s@15:6)
+21:3-21:11  expr  'take_ref' -> take_ref@16:6 in=non_dep@18:6 adl-ns= routes=ord(::->take_ref@16:6)
 22:7-22:8  expr  's' -> s@19:8 in=non_dep@18:6
 23:11-23:12  expr  's' -> s@19:8 in=k@23:7
 24:14-24:15  expr  'i' -> i@18:18 in=d@24:10
@@ -26,15 +26,15 @@
 41:17-41:18  type  'S' -> n::S@8:8 q=41:14 in=s@41:19
 42:12-42:13  nns  'n' -> n@7:11 in=use_dep@41:6
 42:15-42:16  type  'S' -> n::S@8:8 q=42:12 in=use_dep@41:6
-42:3-42:11  expr  'dep_conv' -> dep_conv<n::S, int>@29:36 found=dep_conv@29:36 in=use_dep@41:6 adl-ns=
+42:3-42:11  expr  'dep_conv' -> dep_conv<n::S, int>@29:36 found=dep_conv@29:36 in=use_dep@41:6 adl-ns= routes=ord(::->dep_conv@29:36)
 42:18-42:19  expr  'i' -> i@41:26 in=use_dep@41:6
-43:3-43:11  expr  'dep_conv' -> dep_conv<int, n::S>@29:36 found=dep_conv@29:36 in=use_dep@41:6 adl-ns=n@7:11 adl-cls=n::S@8:8
+43:3-43:11  expr  'dep_conv' -> dep_conv<int, n::S>@29:36 found=dep_conv@29:36 in=use_dep@41:6 adl-ns=n@7:11 adl-cls=n::S@8:8 adl-bring=n@7:11<-n::S@8:8 routes=ord(::->dep_conv@29:36)
 43:17-43:18  expr  's' -> s@41:19 in=use_dep@41:6
-44:3-44:11  expr  'dep_conv' -> dep_conv<double, int>@29:36 found=dep_conv@29:36 in=use_dep@41:6 adl-ns=
+44:3-44:11  expr  'dep_conv' -> dep_conv<double, int>@29:36 found=dep_conv@29:36 in=use_dep@41:6 adl-ns= routes=ord(::->dep_conv@29:36)
 44:20-44:21  expr  'i' -> i@41:26 in=use_dep@41:6
-45:3-45:11  expr  'dep_cond' -> dep_cond<n::S>@36:25 found=dep_cond@36:25 in=use_dep@41:6 adl-ns=n@7:11 adl-cls=n::S@8:8
+45:3-45:11  expr  'dep_cond' -> dep_cond<n::S>@36:25 found=dep_cond@36:25 in=use_dep@41:6 adl-ns=n@7:11 adl-cls=n::S@8:8 adl-bring=n@7:11<-n::S@8:8 routes=ord(::->dep_cond@36:25)
 45:12-45:13  expr  's' -> s@41:19 in=use_dep@41:6
-46:3-46:11  expr  'dep_cond' -> dep_cond<int>@36:25 found=dep_cond@36:25 in=use_dep@41:6 adl-ns=
+46:3-46:11  expr  'dep_cond' -> dep_cond<int>@36:25 found=dep_cond@36:25 in=use_dep@41:6 adl-ns= routes=ord(::->dep_cond@36:25)
 46:12-46:13  expr  'i' -> i@41:26 in=use_dep@41:6
 token-less  19:12  converting-ctor -> n::S::S@9:3 how=member
 token-less  20:10  converting-ctor -> n::S::S@9:3 how=member

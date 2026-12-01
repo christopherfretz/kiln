@@ -259,6 +259,7 @@ impl Sema<'_, '_> {
         // The callee's written name, when recorded (spec/ast.md §18.7.4):
         // its argument-dependent lookup is described once resolved.
         let named = self.ignore_parens(callee);
+        let name = self.ast.unresolved_name(named);
         let wref = self.pending_written_ref(named);
         // In an instantiation, the rebuilt name's per-specialization entry
         // (stage 4, §18.9.4), or its key scope's row alone (§18.14.3).
@@ -271,7 +272,7 @@ impl Sema<'_, '_> {
             if r.is_none() {
                 self.written_call_failed(w);
             }
-            self.note_written_call_lookup(w, facts);
+            self.note_written_call_lookup(w, named, name, facts.as_ref());
         } else if wspec {
             let grew = self.ovl.single_specs.len() > parked;
             match self.ovl.single_specs.last_mut() {
@@ -280,7 +281,7 @@ impl Sema<'_, '_> {
                 Some(s) if grew && s.set == named => {
                     s.facts = facts;
                 }
-                _ => self.note_written_spec_call(named, facts),
+                _ => self.note_written_spec_call(named, name, facts.as_ref()),
             }
         }
         r
@@ -414,6 +415,7 @@ impl Sema<'_, '_> {
                     func: d,
                     found: f,
                     naming,
+                    name,
                     facts: None,
                 });
             }

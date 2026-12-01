@@ -66,12 +66,14 @@ impl Sema<'_, '_> {
         }
         let sugared = self.settle_inst_sugar(conv.sugared);
         let s = self.instantiate_var_spec_decl(tmpl, sugared, conv.canonical, written.len(), loc);
-        if let Ok(v) = s
-            && self.contains_undeduced_auto(self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR))
-        {
-            // [dcl.spec.auto.general]/11: the type comes from the
-            // initializer, needed now (`auto&` and `auto*` too).
-            self.instantiate_var_spec_init(v, loc);
+        if let Ok(v) = s {
+            let ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
+            if self.contains_undeduced_auto(ty) || self.is_ctad_placeholder(ty) {
+                // [dcl.spec.auto.general]/11, [dcl.type.class.deduct]/1: the
+                // type comes from the initializer, needed now (`auto&`, `auto*`
+                // and class-template placeholders alike; WP-3912).
+                self.instantiate_var_spec_init(v, loc);
+            }
         }
         if s.is_err() {
             self.discard_resolved_nttp_exprs(written);
@@ -223,7 +225,11 @@ impl Sema<'_, '_> {
             .flatten()
             .filter(|_| self.inst_template(tmpl) != tmpl)
             .and_then(|p| self.ast.decls.get(p).ty())
-            .filter(|&t| !self.is_instantiation_dependent_type(t) && !self.contains_placeholder(t));
+            .filter(|&t| {
+                !self.is_instantiation_dependent_type(t)
+                    && !self.contains_placeholder(t)
+                    && !self.is_ctad_placeholder(t)
+            });
         let ty = self.in_inst_context(ctx, |s| {
             let mut sub = Substituter::new(s, &args);
             sub.map_contexts(&pairs);
@@ -236,6 +242,7 @@ impl Sema<'_, '_> {
             if ty.is_ok() {
                 sub.var_align_attrs(spec, pattern);
                 if !sub.sema.contains_placeholder(pty)
+                    && !sub.sema.is_ctad_placeholder(pty)
                     && let Some(pw) = sub.sema.ast.decls.written_decl_type(pattern)
                     && let Ok(sw) = sub.ty(pw, ploc)
                     && sub.sema.ast.types.has_written_exprs(sw)
@@ -748,7 +755,12 @@ impl Sema<'_, '_> {
                 return Err(());
             }
             SpecKind::ExplicitSpecialization => {
-                let prev_def = Self::declares_definition(d, vspec)
+                // [temp.expl.spec]/14: an explicit specialization of a static
+                // data member template without an initializer is a declaration,
+                // not a definition (WP-3892).
+                let defines = Self::declares_definition(d, vspec)
+                    && !(d.init_style.is_none() && self.is_in_record_ctx(spec));
+                let prev_def = defines
                     .then(|| self.ast.redecls_of(spec).find(|&r| self.ast.is_var_definition(r)))
                     .flatten();
                 if let Some(prev_def) = prev_def

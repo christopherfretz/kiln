@@ -6,11 +6,12 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::ExprKind;
+use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeView};
 use kiln_ast::written_refs::{
     AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl, PatternNode,
-    QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, RefLookup, RefMark, RefQualifier, RefRole,
-    WrittenRef, WrittenRefId,
+    QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED, ROUTES_COMPLETE, RefLookup, RefMark,
+    RefQualifier, RefRole, Route, RouteKind, RouteSetId, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Span;
@@ -295,7 +296,7 @@ impl Sema<'_, '_> {
         x: ExprId,
     ) -> Option<(crate::lookup::Found, DeclId)> {
         let name = self.ast.dependent_member_name(x);
-        if name == kiln_ast::names::DeclName::EMPTY || self.is_dependent_conversion_name(name) {
+        if name == DeclName::EMPTY || self.is_dependent_conversion_name(name) {
             return None;
         }
         let n = self.ast.exprs.get(x);
@@ -327,34 +328,101 @@ impl Sema<'_, '_> {
         Some((found, class))
     }
 
+    /// Stores the ordinary-lookup walk provenance of unqualified function or
+    /// overload expression `e` for `note_pattern_udirs`,
+    /// `note_written_call_lookup`, and `note_written_direct_call` (WP-3885),
+    /// reusing the original lookup with no re-walk.
+    #[inline]
+    pub(crate) fn note_expr_walk_prov(
+        &mut self,
+        e: ExprId,
+        p: Option<crate::lookup::WalkProvenance>,
+    ) {
+        if let Some(p) = p
+            && !p.in_class
+            && p.scope.is_some()
+        {
+            self.written_walk_prov.exprs.insert(e, p);
+        }
+    }
+
     /// The dependent overloaded name `x` of entry `id` (a dependent call's
     /// callee, a template-id with dependent arguments): for each
-    /// namespace-scope declaration its ordinary lookup found through a
-    /// using-directive, that directive, which the rows of the
-    /// specializations that select the declaration name (spec/ast.md
-    /// §18.9.1). Ordinary lookup of such a name runs here, at the
-    /// definition ([temp.dep.candidate]), so the walk is the stage-3 one
-    /// over the scopes of the definition.
+    /// declaration its ordinary lookup found at the definition, records the
+    /// using-directive it was found through (§18.9.1) and its definition-time
+    /// ordinary lookup routes (§18.16, WP-3885). For unqualified names, reuses
+    /// the walk provenance already captured by the original lookup (no new
+    /// lookup); for qualified names, runs only when a using-directive is
+    /// visible.
     fn note_pattern_udirs(&mut self, id: WrittenRefId, x: ExprId) {
-        if self.ast.exprs.get(x).kind() != ExprKind::UnresolvedLookupExpr
-            || !self.any_using_directive()
-        {
+        if self.ast.exprs.get(x).kind() != ExprKind::UnresolvedLookupExpr {
             return;
         }
         let decls = self.ast.unresolved_decls(x);
+        if decls.is_empty() {
+            return;
+        }
         let name = self.ast.unresolved_name(x);
-        if name == kiln_ast::names::DeclName::EMPTY
+        if name == DeclName::EMPTY {
+            return;
+        }
+        let r = *self.ast.written_refs.get(id);
+        let unqual = r.qualifier.link() == QualLink::None && r.flags & REF_MEMBER == 0;
+        if unqual {
+            let Some(p) = self.written_walk_prov.exprs.get(&x).cloned() else {
+                return;
+            };
+            let has_udir = !p.udirs.is_empty();
+            let own_raws: Option<Vec<DeclId>> = (!p.in_block)
+                .then(|| p.scope.map(|scope| self.namespace_scope_raws(scope, name)))
+                .flatten();
+            let mut seen_keys = Vec::new();
+            for d in decls {
+                let target = self.ast.strip_shadow(d);
+                let key = self.ast.first(target);
+                if seen_keys.contains(&key) {
+                    continue;
+                }
+                seen_keys.push(key);
+                if has_udir
+                    && self.in_namespace_scope(target)
+                    && let Some(u) = self.written_udir_of(key, name, &p)
+                {
+                    self.ast.written_refs.note_pattern_udir(id, key, u);
+                }
+                if !self.is_member_or_builtin_fn(target) {
+                    let (ord_routes, ord_ok) = self.collect_ordinary_routes_with_raws(
+                        key,
+                        &p,
+                        own_raws.as_deref().unwrap_or(&p.block_raws),
+                    );
+                    if ord_ok && !ord_routes.is_empty() {
+                        let rs = self.ast.written_refs.intern_routes(
+                            &[name],
+                            &ord_routes,
+                            ROUTES_COMPLETE,
+                        );
+                        self.ast.written_refs.note_pattern_ord_routes(id, key, rs);
+                    }
+                }
+            }
+            return;
+        }
+        if !self.any_using_directive()
             || !decls.iter().any(|&d| self.in_namespace_scope(self.ast.strip_shadow(d)))
         {
             return;
         }
-        let r = *self.ast.written_refs.get(id);
         let Some((found, p)) = self.written_walk(&r, name, crate::lookup::LookupKind::Ordinary)
         else {
             return;
         };
         for d in decls {
-            let key = self.ast.first(self.ast.strip_shadow(d));
+            let target = self.ast.strip_shadow(d);
+            if !self.in_namespace_scope(target) {
+                continue;
+            }
+            let key = self.ast.first(target);
             if !found.decls.iter().any(|&f| self.ast.first(self.ast.strip_shadow(f)) == key) {
                 continue;
             }
@@ -726,7 +794,7 @@ impl Sema<'_, '_> {
         range: Span,
         d: Option<DeclId>,
         qual: Option<DeclId>,
-        name: kiln_ast::names::DeclName,
+        name: DeclName,
         q: RefQualifier,
     ) {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
@@ -849,7 +917,7 @@ impl Sema<'_, '_> {
             0,
         );
         // The capture's lookup ran just now, after the parser left the
-        // name (spec/ast.md §18.16.1).
+        // name (spec/ast.md §18.17.1).
         if let Some(id) = id {
             self.mark_written_ref_now(id);
         }
@@ -934,22 +1002,392 @@ impl Sema<'_, '_> {
     /// The call whose callee's entry is `w` was resolved, after
     /// argument-dependent lookup saw `facts` (`None`: it was not
     /// performed): `how` becomes `Adl` or `Both` when it found the winner,
-    /// and the entry keeps the associated set (spec/ast.md §18.7.4).
+    /// the entry keeps the associated set (spec/ast.md §18.7.4), and an
+    /// unqualified call records its looked-up names and lookup routes
+    /// (§18.16, WP-3885).
     pub(crate) fn note_written_call_lookup(
         &mut self,
         w: WrittenRefId,
-        facts: Option<crate::overload::adl::AdlFacts>,
+        named: ExprId,
+        name: DeclName,
+        facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
-        let Some(f) = facts else { return };
-        let r = *self.ast.written_refs.get(w);
-        let Some((how, set)) = self.written_call_lookup(r.entity, r.found, &f) else { return };
-        if let Some(how) = how {
-            self.ast.written_refs.set_how(w, how);
-            if how == RefLookup::Adl {
-                self.ast.written_refs.set_using_directive(w, None);
+        let ord_prov = self.written_walk_prov.exprs.remove(&named);
+        let mut r = *self.ast.written_refs.get(w);
+        if let Some(f) = facts
+            && let Some((how, set)) = self.written_call_lookup(r.entity, r.found, f)
+        {
+            if let Some(how) = how {
+                self.ast.written_refs.set_how(w, how);
+                r.how = how;
+                if how == RefLookup::Adl {
+                    self.ast.written_refs.set_using_directive(w, None);
+                }
+            }
+            self.ast.written_refs.set_adl(w, set);
+        }
+        if r.qualifier.link() == QualLink::None
+            && r.flags & REF_MEMBER == 0
+            && name != DeclName::EMPTY
+            && let Some(entity) = r.entity
+        {
+            let rs = self.compute_call_routes(&r, name, entity, ord_prov.as_ref(), facts);
+            self.ast.written_refs.set_routes(w, rs);
+        }
+    }
+
+    /// Computes and interns the route set for a direct (non-overloaded)
+    /// unqualified call (`act_on_call`, WP-3885) when recording is on.
+    pub(crate) fn note_written_direct_call(&mut self, callee: ExprId) {
+        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let c = self.ignore_parens(callee);
+        let ord_prov = self.written_walk_prov.exprs.remove(&c);
+        let n = *self.ast.exprs.get(c);
+        if !matches!(n.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
+            return;
+        }
+        let d = self.ast.exprs.decl(c);
+        if !self.kind_of(d).is_function() {
+            return;
+        }
+        let loc = n.loc();
+        let Some(id) = self.ast.written_refs.last_entry_at(loc) else { return };
+        if self.ast.written_refs.route_set_id(id).is_some() {
+            return;
+        }
+        let r = *self.ast.written_refs.get(id);
+        if r.qualifier.link() != QualLink::None
+            || r.flags & REF_MEMBER != 0
+            || r.role != RefRole::Expr
+        {
+            return;
+        }
+        let Some(entity) = r.entity else { return };
+        if self.ast.first(entity) != self.ast.first(d) {
+            return;
+        }
+        let name = self.ast.decls.get(self.winner_lookup_key(entity)).name();
+        if name == DeclName::EMPTY {
+            return;
+        }
+        let rs = self.compute_call_routes(&r, name, entity, ord_prov.as_ref(), None);
+        self.ast.written_refs.set_routes(id, rs);
+    }
+
+    /// Computes and interns the route set for a resolved non-dependent
+    /// unqualified call of `name` selecting `entity`, reusing `ord_prov`
+    /// captured by the original lookup (no re-walk, WP-3885).
+    fn compute_call_routes(
+        &mut self,
+        r: &WrittenRef,
+        name: DeclName,
+        entity: DeclId,
+        ord_prov: Option<&crate::lookup::WalkProvenance>,
+        facts: Option<&crate::overload::adl::AdlFacts>,
+    ) -> RouteSetId {
+        let names = [name];
+        if self.is_member_or_builtin_fn(entity) {
+            return self.intern_empty_complete_routes(&names);
+        }
+        let winner_key = self.winner_lookup_key(entity);
+        let (ord_routes, ord_ok) = if matches!(r.how, RefLookup::Unqualified | RefLookup::Both) {
+            match ord_prov {
+                Some(p) => self.collect_ordinary_routes_from_walk(winner_key, name, p),
+                None => (Vec::new(), false),
+            }
+        } else {
+            (Vec::new(), true)
+        };
+        let adl_routes = if matches!(r.how, RefLookup::Adl | RefLookup::Both) {
+            match facts {
+                Some(f) => self.collect_adl_routes(name, winner_key, &f.assoc),
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        self.intern_nonmember_routes(r.how, &names, ord_routes, ord_ok, adl_routes)
+    }
+
+    /// The canonical lookup key for selected function `entity`: its
+    /// `FunctionTemplate` when `entity` is a specialization, else its first
+    /// declaration (WP-3885).
+    pub(crate) fn winner_lookup_key(&self, entity: DeclId) -> DeclId {
+        if let Some((_, info)) = self.ast.spec_info(entity) {
+            self.ast.first(info.template)
+        } else {
+            self.ast.first(entity)
+        }
+    }
+
+    /// True when `e` is a class member function or compiler built-in (whose
+    /// route set is empty + `ROUTES_COMPLETE` per C1).
+    pub(crate) fn is_member_or_builtin_fn(&self, e: DeclId) -> bool {
+        if self.ast.decls.builtin_id(e).is_some() {
+            return true;
+        }
+        matches!(
+            self.kind_of(e),
+            DeclKind::CXXMethod
+                | DeclKind::CXXConstructor
+                | DeclKind::CXXDestructor
+                | DeclKind::CXXConversion
+        ) || self
+            .ast
+            .decls
+            .get(e)
+            .ctx()
+            .is_some_and(|c| crate::overload::adl::is_class_kind(self.kind_of(c)))
+    }
+
+    /// The looked-up names of operator `written_op` (`[over.match.oper]/3.4`,
+    /// spec/ast.md §18.16, WP-3885).
+    pub(crate) fn oper_lookup_names(&self, written_op: OO, is_binary: bool) -> Vec<DeclName> {
+        let mut names = vec![DeclName::operator(written_op)];
+        if is_binary
+            && self.std >= kiln_lex::Std::Cxx20
+            && let Some(rew) = crate::overload::oper::rewritten_of(written_op)
+        {
+            names.push(DeclName::operator(rew));
+        }
+        names
+    }
+
+    /// The innermost enclosing namespace (or translation unit) of `d`,
+    /// skipping transparent contexts (`extern "C"`, `export`).
+    fn enclosing_ns_of(&self, d: DeclId) -> Option<DeclId> {
+        let mut cur = self.ast.decls.get(d).ctx();
+        for _ in 0..64 {
+            let c = cur?;
+            if self.ast.is_transparent(c) {
+                cur = self.ast.decls.get(c).ctx();
+                continue;
+            }
+            return matches!(self.kind_of(c), DeclKind::Namespace | DeclKind::TranslationUnit)
+                .then(|| self.ast.first(c));
+        }
+        None
+    }
+
+    /// Visible raw ordinary declarations of `name` directly in namespace/TU
+    /// `scope` (O(1) table lookup, no scope walk; WP-3885).
+    pub(crate) fn namespace_scope_raws(&self, scope: DeclId, name: DeclName) -> Vec<DeclId> {
+        self.ast
+            .lookup_local(scope, name)
+            .iter_ordinary()
+            .filter_map(|raw| {
+                if self.ast.decls.hidden_shadow(raw).is_some() {
+                    return None;
+                }
+                self.module_visible_redecl(raw)
+            })
+            .collect()
+    }
+
+    /// All ordinary-lookup routes for `winner_key` from walk provenance `p`
+    /// and pre-fetched `own_raws` (preserving visible redeclarations and
+    /// `UsingShadow`s without first-wins; C2, WP-3885).
+    pub(crate) fn collect_ordinary_routes_with_raws(
+        &mut self,
+        winner_key: DeclId,
+        p: &crate::lookup::WalkProvenance,
+        own_raws: &[DeclId],
+    ) -> (Vec<Route>, bool) {
+        if p.in_class {
+            return (Vec::new(), false);
+        }
+        let Some(scope) = p.scope else {
+            return (Vec::new(), true);
+        };
+        let scope = self.ast.first(scope);
+        let mut routes = Vec::new();
+        let mut ok = true;
+        for &raw in own_raws {
+            if self.ast.first(self.ast.strip_shadow(raw)) == winner_key {
+                let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: None } };
+                if !routes.contains(&rt) {
+                    routes.push(rt);
+                }
             }
         }
-        self.ast.written_refs.set_adl(w, set);
+        self.collect_ordinary_udir_routes(winner_key, scope, &p.udirs, &mut routes, &mut ok);
+        (routes, ok)
+    }
+
+    /// All ordinary-lookup routes for `winner_key` from walk provenance `p`
+    /// (preserving visible redeclarations and `UsingShadow`s without
+    /// first-wins; C2, WP-3885). Reads namespace/TU own declarations directly
+    /// from `ast.lookup_local(scope, name)` with zero intermediate allocation.
+    /// Returns `(routes, ok)` where `ok == false` signals fail-closed.
+    pub(crate) fn collect_ordinary_routes_from_walk(
+        &mut self,
+        winner_key: DeclId,
+        name: DeclName,
+        p: &crate::lookup::WalkProvenance,
+    ) -> (Vec<Route>, bool) {
+        if p.in_class {
+            return (Vec::new(), false);
+        }
+        let Some(scope_raw) = p.scope else {
+            return (Vec::new(), true);
+        };
+        let scope = self.ast.first(scope_raw);
+        let mut routes = Vec::new();
+        let mut ok = true;
+        if p.in_block {
+            for &raw in &p.block_raws {
+                if self.ast.first(self.ast.strip_shadow(raw)) == winner_key {
+                    let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: None } };
+                    if !routes.contains(&rt) {
+                        routes.push(rt);
+                    }
+                }
+            }
+        } else {
+            for raw in self.ast.lookup_local(scope_raw, name).iter_ordinary() {
+                if self.ast.decls.hidden_shadow(raw).is_some() {
+                    continue;
+                }
+                if self.ast.first(self.ast.strip_shadow(raw)) != winner_key {
+                    continue;
+                }
+                let Some(raw) = self.module_visible_redecl(raw) else { continue };
+                let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: None } };
+                if !routes.contains(&rt) {
+                    routes.push(rt);
+                }
+            }
+        }
+        self.collect_ordinary_udir_routes(winner_key, scope, &p.udirs, &mut routes, &mut ok);
+        (routes, ok)
+    }
+
+    fn collect_ordinary_udir_routes(
+        &mut self,
+        winner_key: DeclId,
+        scope: DeclId,
+        udirs: &[crate::lookup::UdirHit],
+        routes: &mut Vec<Route>,
+        ok: &mut bool,
+    ) {
+        for &hit in udirs {
+            if self.ast.decls.hidden_shadow(hit.decl).is_some() {
+                continue;
+            }
+            if self.ast.first(self.ast.strip_shadow(hit.decl)) != winner_key {
+                continue;
+            }
+            let Some(raw) = self.module_visible_redecl(hit.decl) else { continue };
+            if hit.incomplete {
+                *ok = false;
+                continue;
+            }
+            let udir = match hit.via {
+                crate::lookup::UdirVia::Directive(d) => Some(d),
+                crate::lookup::UdirVia::Namespace(h) => {
+                    match self.find_unique_using_directive(h, hit.nominated) {
+                        Some((d, false)) => Some(d),
+                        Some((_, true)) | None => None,
+                    }
+                }
+            };
+            let Some(udir) = udir else {
+                *ok = false;
+                continue;
+            };
+            let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: Some(udir) } };
+            if !routes.contains(&rt) {
+                routes.push(rt);
+            }
+        }
+    }
+
+    /// Re-scans `assoc.namespaces` for `name` matching `winner_key` to build
+    /// all `AdlNamespace` and `AdlFriend` routes (C2, C4, WP-3885).
+    /// `found` is the visible declaration as lookup returned it (before shadows
+    /// are stripped, keeping the redeclaration in `ns` rather than collapsing
+    /// via `first`).
+    pub(crate) fn collect_adl_routes(
+        &self,
+        name: DeclName,
+        winner_key: DeclId,
+        assoc: &crate::overload::adl::AssocSet,
+    ) -> Vec<Route> {
+        let mut routes = Vec::new();
+        for &ns in &assoc.namespaces {
+            let ns_first = self.ast.first(ns);
+            let r = self.ast.lookup_local(ns, name);
+            for (raw, flags) in r.iter_with_flags() {
+                if flags.contains(crate::lookup::LookupFlags::VIA_INLINE) {
+                    continue;
+                }
+                if self.ast.decls.hidden_shadow(raw).is_some() {
+                    continue;
+                }
+                let d = self.ast.strip_shadow(raw);
+                let k = self.kind_of(d);
+                if !(k == DeclKind::Function || k == DeclKind::FunctionTemplate) {
+                    continue;
+                }
+                if self.ast.first(d) != winner_key {
+                    continue;
+                }
+                if flags.contains(crate::lookup::LookupFlags::ADL_ONLY) {
+                    for class in self.friend_classes_in(d, &assoc.classes) {
+                        let rt = Route { found: raw, kind: RouteKind::AdlFriend { class } };
+                        if !routes.contains(&rt) {
+                            routes.push(rt);
+                        }
+                    }
+                } else if self.module_adl_visible(raw, assoc)
+                    && self.enclosing_ns_of(raw) == Some(ns_first)
+                {
+                    let rt = Route { found: raw, kind: RouteKind::AdlNamespace { ns: ns_first } };
+                    if !routes.contains(&rt) {
+                        routes.push(rt);
+                    }
+                }
+            }
+        }
+        routes
+    }
+
+    /// Interns an empty complete route set for a member function or built-in
+    /// selection (C1, C5).
+    pub(crate) fn intern_empty_complete_routes(&mut self, names: &[DeclName]) -> RouteSetId {
+        self.ast.written_refs.intern_routes(names, &[], ROUTES_COMPLETE)
+    }
+
+    /// Builds and interns the route set for a selected non-member function,
+    /// enforcing C1, C3 and fail-closed `ROUTES_COMPLETE` (spec/ast.md §18.16).
+    pub(crate) fn intern_nonmember_routes(
+        &mut self,
+        how: RefLookup,
+        names: &[DeclName],
+        ord_routes: Vec<Route>,
+        ord_ok: bool,
+        adl_routes: Vec<Route>,
+    ) -> RouteSetId {
+        let ord_expected = matches!(how, RefLookup::Unqualified | RefLookup::Both);
+        let adl_expected = matches!(how, RefLookup::Adl | RefLookup::Both);
+        let complete = ord_ok
+            && (!ord_expected || !ord_routes.is_empty())
+            && (ord_expected || ord_routes.is_empty())
+            && (!adl_expected || !adl_routes.is_empty())
+            && (adl_expected || adl_routes.is_empty());
+        if !complete {
+            return self.ast.written_refs.intern_routes(names, &[], 0);
+        }
+        let mut routes = ord_routes;
+        for rt in adl_routes {
+            if !routes.contains(&rt) {
+                routes.push(rt);
+            }
+        }
+        let flags = if routes.is_empty() { 0 } else { ROUTES_COMPLETE };
+        self.ast.written_refs.intern_routes(names, &routes, flags)
     }
 
     /// What argument-dependent lookup's `f` says about a call that
@@ -977,7 +1415,10 @@ impl Sema<'_, '_> {
             return None;
         }
         let how = entity.and_then(|e| {
-            let key = self.ast.first(self.ast.strip_shadow(found.unwrap_or(e)));
+            let key = found.map_or_else(
+                || self.winner_lookup_key(e),
+                |d| self.ast.first(self.ast.strip_shadow(d)),
+            );
             if f.only.contains(&key) {
                 Some(RefLookup::Adl)
             } else if f.also.contains(&key) {
@@ -986,15 +1427,14 @@ impl Sema<'_, '_> {
                 None
             }
         });
-        let a = &f.assoc;
-        Some((how, AdlSet::new(&a.namespaces, &a.classes, &a.enums)))
+        Some((how, AdlSet::from_assoc(&f.assoc)))
     }
 
     /// Sets `how` and the using-directive of entry `id`, which just got
     /// its entity (spec/ast.md §18.7.2, §18.7.3).
     fn fill_written_provenance(&mut self, id: WrittenRefId) {
         // Its walks re-run lookups the entry's own lookup already ran:
-        // they note no lookup-time mark (spec/ast.md §18.16.1).
+        // they note no lookup-time mark (spec/ast.md §18.17.1).
         self.lmarks.suspend(true);
         self.fill_written_provenance_walk(id);
         self.lmarks.suspend(false);
@@ -1044,7 +1484,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let name = self.ast.decls.get(target).name();
-        if name == kiln_ast::names::DeclName::EMPTY {
+        if name == DeclName::EMPTY {
             return None;
         }
         let kind = match r.role {
@@ -1089,7 +1529,7 @@ impl Sema<'_, '_> {
     pub(crate) fn written_walk(
         &self,
         r: &WrittenRef,
-        name: kiln_ast::names::DeclName,
+        name: DeclName,
         kind: crate::lookup::LookupKind,
     ) -> Option<(crate::lookup::Found, crate::lookup::WalkProvenance)> {
         Some(match r.qualifier.link() {
@@ -1115,7 +1555,7 @@ impl Sema<'_, '_> {
     pub(crate) fn written_udir_of(
         &mut self,
         key: DeclId,
-        name: kiln_ast::names::DeclName,
+        name: DeclName,
         p: &crate::lookup::WalkProvenance,
     ) -> Option<DeclId> {
         if p.in_class || p.udirs.is_empty() {
@@ -1128,10 +1568,16 @@ impl Sema<'_, '_> {
             // The scope's own declaration: no directive (§18.7.3).
             return None;
         }
-        let hit = p.udirs.iter().find(|&&(d, _, _)| key_of(self, d) == key).copied();
+        let hit = p.udirs.iter().find(|h| key_of(self, h.decl) == key).copied();
         match hit {
-            Some((_, _, crate::lookup::UdirVia::Directive(d))) => Some(d),
-            Some((_, n, crate::lookup::UdirVia::Namespace(h))) => self.find_using_directive(h, n),
+            Some(crate::lookup::UdirHit { via: crate::lookup::UdirVia::Directive(d), .. }) => {
+                Some(d)
+            }
+            Some(crate::lookup::UdirHit {
+                nominated,
+                via: crate::lookup::UdirVia::Namespace(h),
+                ..
+            }) => self.find_using_directive(h, nominated),
             None => None,
         }
     }
@@ -1202,6 +1648,94 @@ impl Sema<'_, '_> {
         let d = self.scan_using_directive(holder, self.ast.first(nominated), 0);
         self.ast.written_refs.cache_directive(holder, nominated, d);
         d
+    }
+
+    /// The using-directive in namespace `holder` (its reopenings, linkage
+    /// specifications and inline namespaces) nominating `nominated`, along
+    /// with whether more than one such directive exists; cached transiently
+    /// in `written_walk_prov.udir_unique` (spec/ast.md §18.16).
+    fn find_unique_using_directive(
+        &mut self,
+        holder: DeclId,
+        nominated: DeclId,
+    ) -> Option<(DeclId, bool)> {
+        let nominated = self.ast.first(nominated);
+        if let Some(&cached) = self.written_walk_prov.udir_unique.get(&(holder, nominated)) {
+            return cached;
+        }
+        let mut first = None;
+        let mut multiple = false;
+        self.scan_using_directives_multi(holder, nominated, 0, &mut first, &mut multiple);
+        let res = first.map(|d| (d, multiple));
+        self.written_walk_prov.udir_unique.insert((holder, nominated), res);
+        res
+    }
+
+    fn scan_using_directives_multi(
+        &self,
+        ns: DeclId,
+        nominated: DeclId,
+        depth: u32,
+        first: &mut Option<DeclId>,
+        multiple: &mut bool,
+    ) {
+        if depth > 32 || *multiple {
+            return;
+        }
+        let mut opened: Vec<DeclId> = self.ast.redecls_of(ns).collect();
+        opened.reverse();
+        for r in opened {
+            self.scan_members_for_directives_multi(r, nominated, 0, first, multiple);
+            if *multiple {
+                return;
+            }
+        }
+        let inline: Vec<DeclId> = self.ast.lookup.inline_children(self.ast.first(ns)).to_vec();
+        for c in inline {
+            self.scan_using_directives_multi(c, nominated, depth + 1, first, multiple);
+            if *multiple {
+                return;
+            }
+        }
+    }
+
+    fn scan_members_for_directives_multi(
+        &self,
+        ctx: DeclId,
+        nominated: DeclId,
+        depth: u32,
+        first: &mut Option<DeclId>,
+        multiple: &mut bool,
+    ) {
+        if depth > 32 || *multiple {
+            return;
+        }
+        for m in self.ast.decls.members(ctx) {
+            match self.kind_of(m) {
+                DeclKind::UsingDirective
+                    if self.ast.using_target(m).map(|n| self.ast.first(n)) == Some(nominated) =>
+                {
+                    if first.is_some() {
+                        *multiple = true;
+                        return;
+                    }
+                    *first = Some(m);
+                }
+                DeclKind::LinkageSpec | DeclKind::Export => {
+                    self.scan_members_for_directives_multi(
+                        m,
+                        nominated,
+                        depth + 1,
+                        first,
+                        multiple,
+                    );
+                    if *multiple {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     fn scan_using_directive(&self, ns: DeclId, nominated: DeclId, depth: u32) -> Option<DeclId> {
@@ -1379,7 +1913,7 @@ impl Sema<'_, '_> {
         // a dependent scope before the instantiation ([temp.dep.type]/6);
         // an operator's lookup and a designator's member search run after
         // the parser left the token, and note their own marks
-        // (spec/ast.md §18.16.1).
+        // (spec/ast.md §18.17.1).
         let w = match role {
             _ if !self.records_ref_marks() => kiln_ast::written_refs::MARK_NO_CONTEXT,
             _ if role == RefRole::Label

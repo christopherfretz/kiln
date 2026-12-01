@@ -111,7 +111,7 @@ impl Parser<'_, '_> {
             return;
         }
         // The entry takes the redeclaration lookup's mark (spec/ast.md
-        // §18.16.1).
+        // §18.17.1).
         self.s.begin_declarator_ref(d.name_loc());
         self.note_declarator_ref_entry(decl, d);
         self.s.end_declarator_ref();

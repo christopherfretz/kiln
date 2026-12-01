@@ -29,7 +29,7 @@ use kiln_ast::types::{
 use super::{
     Mangler, Structor, StructorSpelling, enclosing_function, has_internal_linkage, in_anon_ns,
     is_anon_ns, is_function_kind, is_internal_symbol, mangle_param_object, tag_externally_visible,
-    type_externally_visible, value_externally_visible,
+    template_pattern_is_internal, type_externally_visible, value_externally_visible,
 };
 
 /// How a `std::meta::info` value mangles (`-fkiln-reflection-mangling=`,
@@ -69,15 +69,32 @@ pub(super) fn reflection_externally_visible(ast: &Ast, id: ReflectionId) -> bool
         Reflectee::Null => true,
         Reflectee::Type(q) => type_externally_visible(ast, q) && alias_visible(ast, q),
         Reflectee::Decl(d) => decl_visible(ast, d),
-        Reflectee::Namespace(d) | Reflectee::NamespaceAlias(d) => {
+        Reflectee::Namespace(d) => {
             !is_anon_ns(ast, d) && !in_anon_ns(ast, d) && enclosing_function(ast, d).is_none()
         }
+        Reflectee::NamespaceAlias(d) => {
+            let target = ast.resolve_alias(d);
+            !in_anon_ns(ast, d)
+                && enclosing_function(ast, d).is_none()
+                && !is_anon_ns(ast, target)
+                && !in_anon_ns(ast, target)
+        }
         Reflectee::Template(n) => match ast.types.template_name_view(n) {
-            TemplateName::Template(t) => !has_internal_linkage(ast, t),
+            TemplateName::Template(t) => {
+                !has_internal_linkage(ast, t) && !template_pattern_is_internal(ast, t)
+            }
             _ => true,
         },
         Reflectee::Value(v) | Reflectee::Object(v) => value_externally_visible(ast, v),
-        Reflectee::BaseSpec(d, _) => tag_externally_visible(ast, ast.first(d)),
+        // [basic.link]/16.3.2: a reflected direct base-class relationship (D, B)
+        // is TU-local if either D or B is TU-local.
+        Reflectee::BaseSpec(d, i) => {
+            tag_externally_visible(ast, ast.first(d))
+                && ast
+                    .definition(d)
+                    .and_then(|def| ast.decls.bases(def, &ast.lists).nth(i as usize))
+                    .is_none_or(|b| type_externally_visible(ast, b.ty))
+        }
         Reflectee::FnParam(f, _) => !is_internal_symbol(ast, f),
         // Its type's and annotations' linkage, once described.
         Reflectee::DataMemberSpec(s) => ast.reflections.dms(s).is_some_and(|d| {
@@ -89,12 +106,31 @@ pub(super) fn reflection_externally_visible(ast: &Ast, id: ReflectionId) -> bool
     }
 }
 
-/// A kept alias (`TypeView::Typedef`) declared in a function or an
-/// unnamed namespace is TU-local.
+/// A kept alias (`TypeView::Typedef` or alias template specialization)
+/// declared in a function, unnamed namespace, or internal class (or with
+/// non-visible template arguments) is TU-local.
 fn alias_visible(ast: &Ast, q: QualType) -> bool {
     match ast.types.view(q.ty()) {
         TypeView::Typedef { decl, .. } => {
-            enclosing_function(ast, decl).is_none() && !in_anon_ns(ast, decl)
+            if enclosing_function(ast, decl).is_some() || in_anon_ns(ast, decl) {
+                return false;
+            }
+            if let Some(parent) = ast.semantic_parent(decl)
+                && is_record(ast, parent)
+            {
+                return tag_externally_visible(ast, ast.first(parent));
+            }
+            true
+        }
+        TypeView::TemplateSpecialization { name, args, alias: true, .. } => {
+            let tmpl_ok =
+                match ast.types.template_name_view(ast.types.canonical_template_name(name)) {
+                    TemplateName::Template(t) => {
+                        !has_internal_linkage(ast, t) && !template_pattern_is_internal(ast, t)
+                    }
+                    _ => true,
+                };
+            tmpl_ok && super::args_externally_visible(ast, args)
         }
         _ => true,
     }
@@ -786,7 +822,7 @@ impl Mangler<'_, '_> {
     fn refl_pointer(&mut self, v: ConstValueId, addr: bool) {
         let ast = self.ast;
         let ty = ast.consts.ty(v);
-        let ConstValue::Scalar(Scalar::Pointer { base, offset, designated, unions, .. }) =
+        let ConstValue::Scalar(Scalar::Pointer { base, offset, designated, unions, past, .. }) =
             ast.consts.get(v)
         else {
             self.value_in_arg(ty, v, false);
@@ -804,8 +840,9 @@ impl Mangler<'_, '_> {
                 let _ = write!(self.out, "L_Z{}{s}E", s.len());
                 return;
             }
-            if let Some(i) =
-                self.array_index(d, offset, designated.or_else(|| ast.types.pointee(ty)))
+            if !past
+                && let Some(i) =
+                    self.array_index(d, offset, designated.or_else(|| ast.types.pointee(ty)))
             {
                 if addr {
                     self.out.push_str("ad");
@@ -819,7 +856,14 @@ impl Mangler<'_, '_> {
             }
         }
         let at = self.out.len();
-        self.pointer_value(ty, base, offset, designated, ast.consts.union_path(unions), false);
+        self.pointer_value(
+            ty,
+            base,
+            (offset, past),
+            designated,
+            ast.consts.union_path(unions),
+            false,
+        );
         if !addr && !is_ref && self.out[at..].starts_with("ad") {
             self.out.replace_range(at..at + 2, "");
         }

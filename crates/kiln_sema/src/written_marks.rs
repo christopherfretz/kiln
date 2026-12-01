@@ -1,4 +1,4 @@
-//! Lookup-time marks of the written-reference table (spec/ast.md §18.16,
+//! Lookup-time marks of the written-reference table (spec/ast.md §18.17,
 //! WP-3918): where sema runs a name lookup for the parser, it notes the
 //! number of declarations then and whether a block-scope using-directive
 //! is visible, keyed by the token the lookup ran at; the entry made for
@@ -77,13 +77,13 @@ pub(crate) struct LookupMarks {
     /// The mark of the declarator-id whose entry is being recorded
     /// ([`Sema::begin_declarator_ref`]).
     declarator: Cell<Option<u32>>,
-    /// The most notes held at once (a measurement; spec/ast.md §18.16.5).
+    /// The most notes held at once (a measurement; spec/ast.md §18.17.5).
     pub(crate) peak: Cell<usize>,
     /// Nonzero while the table's own walks re-run a lookup.
     suspended: Cell<u32>,
     /// The operator token and declaration count of the last operator
     /// argument-dependent lookup (`Sema::oper_set`): an instantiation's
-    /// per-specialization rows take it (spec/ast.md §18.16.1 case (b)).
+    /// per-specialization rows take it (spec/ast.md §18.17.1 case (b)).
     oper_adl: Cell<(Loc, usize)>,
 }
 
@@ -276,13 +276,14 @@ impl Sema<'_, '_> {
 
     /// Per-specialization row `id`'s argument-dependent lookup ran with
     /// `decls` declarations (its instantiation mark, spec/ast.md
-    /// §18.16.1 case (b)); a row deduplicated against an earlier one keeps the
-    /// earlier mark.
+    /// §18.17.1 case (b); `None`: it ran none); a row deduplicated against
+    /// an earlier one keeps the earlier mark.
     pub(crate) fn set_written_adl_mark(
         &mut self,
         id: kiln_ast::written_refs::SpecRefId,
-        decls: usize,
+        decls: Option<usize>,
     ) {
+        let Some(decls) = decls else { return };
         if self.lmarks.on && self.ast.written_refs.spec_mark_of(id) == LookupMark::NoContext {
             self.ast.written_refs.set_spec_mark(id, LookupMark::encode(decls, false));
         }
@@ -314,7 +315,7 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The memory row `sema.ref_mark_notes` (spec/ast.md §18.16.5), only
+    /// The memory row `sema.ref_mark_notes` (spec/ast.md §18.17.5), only
     /// when marks are on: count, the most notes held at once; bytes, the
     /// notes held now and the maps' capacity.
     pub(crate) fn ref_mark_notes_row(&self) -> Option<kiln_ast::mem::MemRow> {
@@ -350,7 +351,7 @@ impl Sema<'_, '_> {
     }
 
     /// The notes not taken, and the most held at once (spec/ast.md
-    /// §18.16.5).
+    /// §18.17.5).
     pub fn ref_mark_notes(&self) -> (usize, usize) {
         let n = self.lmarks.pending.borrow().len() + self.lmarks.own.borrow().len();
         (n, self.lmarks.peak.get())

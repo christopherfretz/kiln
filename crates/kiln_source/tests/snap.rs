@@ -313,6 +313,43 @@ fn source_manager_schema_hash_is_stable() {
 }
 
 #[test]
+fn source_manager_identify_only_and_promoted_round_trip() {
+    let dir = TempDir::new("identify-snap");
+    let big_path = dir.0.join("big.bin");
+    let a_path = dir.0.join("a.h");
+    let b_path = dir.0.join("b.h");
+    fs::write(&big_path, vec![0xFFu8; 65_536]).unwrap();
+    fs::write(&a_path, "int a = 1;\n").unwrap();
+    fs::write(&b_path, "int b = 2;\n").unwrap();
+
+    let sm = SourceManager::new();
+    let big_id = sm.identify_regular_file(&big_path).unwrap();
+    let a_id = sm.identify_regular_file(&a_path).unwrap();
+    let b_id = sm.load_regular_file(&b_path).unwrap();
+    // Promote `a_id` AFTER `b_id` so its own FileRange comes after `b_id`'s!
+    assert_eq!(sm.load_regular_file(&a_path).unwrap(), a_id);
+    assert_eq!(sm.file_origin(big_id), kiln_source::FileOrigin::Identified);
+    assert_eq!(sm.file_origin(a_id), kiln_source::FileOrigin::Disk);
+    assert_eq!(sm.file_origin(b_id), kiln_source::FileOrigin::Disk);
+    // Loc space reflects only `b.h` and `a.h`, NOT the 64 KiB `big.bin`.
+    assert!(sm.file_loc_space_used() < 128, "loc_used={}", sm.file_loc_space_used());
+
+    let bytes = to_bytes(&sm);
+    assert!(bytes.len() < 1024, "snapshot bloated: {} bytes", bytes.len());
+    let restored: SourceManager = from_bytes(&bytes).unwrap();
+    assert_eq!(restored.file_origin(big_id), kiln_source::FileOrigin::Identified);
+    assert!(!restored.is_loaded(big_id));
+    assert_eq!(restored.file_name(big_id), big_path.to_string_lossy());
+    assert_eq!(restored.text(a_id), "int a = 1;\n");
+    assert_eq!(restored.text(b_id), "int b = 2;\n");
+    // Re-identifying `big.bin` after restore yields the exact same FileId.
+    assert_eq!(restored.identify_regular_file(&big_path).unwrap(), big_id);
+    // Promoting `big.bin` after restore also yields the exact same FileId.
+    assert_eq!(restored.load_regular_file(&big_path).unwrap(), big_id);
+    assert!(restored.is_loaded(big_id));
+}
+
+#[test]
 fn interner_round_trip_keeps_every_symbol() {
     let i = Interner::new();
     let words: Vec<String> = (0..5000).map(|k| format!("w{k}")).collect();

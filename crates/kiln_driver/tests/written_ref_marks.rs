@@ -1,5 +1,5 @@
 //! WP-3918: the written-reference table's lookup-time marks (spec/ast.md
-//! §18.16) end to end through `kiln++`. No C++ standard section applies
+//! §18.17) end to end through `kiln++`. No C++ standard section applies
 //! beyond [basic.lookup], [cpp.include] and [module.import]: a mark
 //! records when the lookup that made a row ran; it changes no row.
 //!
@@ -125,7 +125,7 @@ fn raw_field(line: &str, field: &str) -> Option<u32> {
     rest[..end].parse().ok()
 }
 
-/// spec/ast.md §18.16.1: a mark admits what its lookup found. Every
+/// spec/ast.md §18.17.1: a mark admits what its lookup found. Every
 /// line of a raw marks dump (`KILN_WREF_RAW`) with a mark `#<m>` and a
 /// found declaration `#<d>` has `d <= m`; a mark too early is reported.
 fn early_marks(raw_dump: &str) -> Vec<&str> {
@@ -141,7 +141,7 @@ fn early_marks(raw_dump: &str) -> Vec<&str> {
         .collect()
 }
 
-/// spec/ast.md §18.16.4: the sub-switch changes no line of the dump but
+/// spec/ast.md §18.17.4: the sub-switch changes no line of the dump but
 /// its own, on every compiling file of the corpus, every marks dump has
 /// its summary, and no mark is before the declaration its lookup found.
 #[test]
@@ -206,7 +206,7 @@ const MODULE: &str = "export module mk;\nexport namespace mk { inline int one() 
                       export inline int two() { return mk::one() + 1; }\n";
 const IMPORTER: &str = "import mk;\nint g() { return mk::one(); }\n";
 
-/// spec/ast.md §18.16.5: rows merged from a module image index the
+/// spec/ast.md §18.17.5: rows merged from a module image index the
 /// exporting unit's declarations and print `mark=imported`; the
 /// importer's own rows have marks. Whether the unit recorded marks does
 /// not matter (the image carries none).
@@ -272,7 +272,7 @@ const HEADER: &str = "namespace n { struct S { int v; }; inline int f(S s) { ret
 const MAIN: &str =
     "int g() { return n::f(n::S{1}) + X<int>::Y::z + X<long>::template M<int>::k; }\n";
 
-/// spec/ast.md §18.16.5: a snapshot made with the table but without
+/// spec/ast.md §18.17.5: a snapshot made with the table but without
 /// marks, restored by a compile that records marks: the prefix's rows are
 /// `mark=none` and the main file's have marks. Made with marks, the dump
 /// equals the one with the header as an `-include`. Either way no mark
@@ -326,7 +326,7 @@ const SPEC_MAIN: &str = "X<int>* m;\n\
     template <> void X<int>::f(int pb) {}\n\
     template <> struct X<int>::Y { int q; };\n";
 
-/// spec/ast.md §18.16.4: a prefix restored without instantiation runs
+/// spec/ast.md §18.17.4: a prefix restored without instantiation runs
 /// is judged by context. A member its class's instantiation made
 /// (`X<int>::Y`, after `xi`) is skipped even when a later explicit
 /// specialization redeclares it, and the members of an explicit

@@ -324,7 +324,7 @@ impl Sema<'_, '_> {
     ) -> Option<DeclId> {
         let base = self.ctad_friend_check(ds, base, d);
         // The friend's redeclaration lookup runs now (spec/ast.md
-        // §18.16.1).
+        // §18.17.1).
         if let Some(d) = d {
             self.note_lookup_mark_at(d.name_loc(), true);
         }

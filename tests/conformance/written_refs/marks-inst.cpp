@@ -1,5 +1,5 @@
 // The printed lookup-time mark skips the declarations an instantiation
-// made (spec/ast.md §18.16.4, WP-3918): `Outer<int>`'s injected friends
+// made (spec/ast.md §18.17.4, WP-3918): `Outer<int>`'s injected friends
 // and their template parameter, the requires-expression's parameters
 // substituted to check `Addable<int>`, and `Box`'s implicit deduction
 // guides. Each name after them prints the variable declared just before

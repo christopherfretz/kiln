@@ -1,4 +1,4 @@
-// Lookup-time marks (spec/ast.md §18.16, WP-3918): each entry records how
+// Lookup-time marks (spec/ast.md §18.17, WP-3918): each entry records how
 // many declarations existed when its name's lookup ran, printed as the last
 // written declaration then. A name looked up before and after a later
 // declaration gets two marks ([basic.lookup.general]/2: a lookup sees the

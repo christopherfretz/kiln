@@ -512,6 +512,9 @@ pub struct Sema<'a, 'sm> {
     /// `ExcessPrecisionNotSatisfied`: the first such division's operator,
     /// and per wider type its count (starting at its index in the list).
     pub(crate) complex_div_unmet: (Option<Loc>, Vec<(QualType, usize)>),
+    /// Transient ordinary-lookup provenance carried from the original lookup
+    /// to written-reference route recording (WP-3885; empty when off).
+    pub(crate) written_walk_prov: lookup::WrittenWalkScratch,
     /// `-fkiln-dump-cfg`: build the graph of every analysed body and
     /// append its dump to [`Sema::cfg_out`] (spec/sema.md §7.5.1).
     pub cfg_dump: bool,
@@ -1004,7 +1007,7 @@ pub struct Sema<'a, 'sm> {
     /// The open key scopes of the written-reference table's substitution
     /// keys (spec/ast.md §18.14.3); empty with the keys off.
     pub(crate) key_scopes: written_keys::KeyScopes,
-    /// The lookup-time marks' notes (spec/ast.md §18.16); empty with the
+    /// The lookup-time marks' notes (spec/ast.md §18.17); empty with the
     /// marks off.
     pub(crate) lmarks: written_marks::LookupMarks,
     /// Transient capture/rewrite scratch for NTTP overload-set resolution
@@ -1698,6 +1701,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             fp_eval_on_command_line: false,
             complex_promoted: false,
             complex_div_unmet: (None, Vec::new()),
+            written_walk_prov: lookup::WrittenWalkScratch::default(),
             cfg_dump: false,
             cfg_stats: false,
             full_deduction: false,

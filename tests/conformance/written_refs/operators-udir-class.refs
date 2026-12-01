@@ -1,7 +1,7 @@
 18:17-18:18  type  'S' -> n::S@17:8 in=(anonymous)@18:18
 19:17-19:18  nns  'a' -> a@12:11 in=(anonymous)@19:21
 19:20-19:21  type  'U' -> a::U@13:8 q=19:17 in=(anonymous)@19:21
-22:17-22:18  using-directive  'n' -> n@16:11 in=(tu)
+22:17-22:18  using-directive  'n' -> n@16:11 in=using-directive@22:1
 25:20-25:21  type  'T' -> T@25:17 in=val@25:22
 28:25-28:26  type  'C' -> C@27:8 in=(anonymous)@28:28 how=injected
 29:10-29:11  nns  'n' -> n@16:11 in=s@29:15
@@ -19,30 +19,30 @@
 44:40-44:41  type  'U' -> U@43:19 in=C::has_eq@44:10
 44:36-44:39  expr  'val' -> (dependent) in=C::has_eq@44:10 def=1+adl
 44:36-44:39  expr  'val' def=val@25:22
-44:36-44:39  expr  'val' -> val<n::S>@25:22 found=val@25:22 key=partial:C::has_eq@44:10<n::S, void> adl-ns=
+44:36-44:39  expr  'val' -> val<n::S>@25:22 found=val@25:22 key=partial:C::has_eq@44:10<n::S, void> adl-ns= routes=ord(::->val@25:22)
 44:45-44:47  operator  '==' -> (dependent) in=C::has_eq@44:10 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=2+adl
 44:45-44:47  operator  '==' def=n::operator==@18:6 udir=n@22:1
 44:45-44:47  operator  '==' def=n::operator==@19:6 udir=n@22:1
-44:45-44:47  operator  '==' -> n::operator==@18:6 key=partial:C::has_eq@44:10<n::S, void> how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8
+44:45-44:47  operator  '==' -> n::operator==@18:6 key=partial:C::has_eq@44:10<n::S, void> how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 adl-bring=n@16:11<-n::S@17:8 routes=ord(::,udir=n@22:1->n::operator==@18:6),adl-ns(n@16:11->n::operator==@18:6)
 44:20-44:26  template  'void_t' -> void_t@24:27 in=C::has_eq@44:10
 44:10-44:16  spec-target  'has_eq' -> C::has_eq@40:43 in=C::has_eq@44:10
 29:27-29:28  expr  's' -> s@29:15 in=C::g@29:8
-29:29-29:31  operator  '==' -> n::operator==@18:6 in=C::g@29:8 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
+29:29-29:31  operator  '==' -> n::operator==@18:6 in=C::g@29:8 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 adl-bring=n@16:11<-n::S@17:8 routes=ord(::,udir=n@22:1->n::operator==@18:6),adl-ns(n@16:11->n::operator==@18:6) search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
 30:34-30:35  expr  'u' -> u@30:22 in=C::g_unqual@30:8
-30:36-30:38  operator  '==' -> n::operator==@19:6 in=C::g_unqual@30:8 udir=n@22:1 adl-ns=a@12:11 adl-cls=a::U@13:8 search=operator==:member+unqualified+adl() ne-search=n@16:11:()
+30:36-30:38  operator  '==' -> n::operator==@19:6 in=C::g_unqual@30:8 udir=n@22:1 adl-ns=a@12:11 adl-cls=a::U@13:8 adl-bring=a@12:11<-a::U@13:8 routes=ord(::,udir=n@22:1->n::operator==@19:6) search=operator==:member+unqualified+adl() ne-search=n@16:11:()
 31:54-31:59  expr  'other' -> other@31:23 in=C::g_mem@31:8
-31:51-31:53  operator  '==' -> C::operator==@28:8 in=C::g_mem@31:8 how=member adl-ns=:: adl-cls=C@27:8 search=operator==:member+member-rev+unqualified+adl() ne-search=C@27:8,n@16:11:()
+31:51-31:53  operator  '==' -> C::operator==@28:8 in=C::g_mem@31:8 how=member adl-ns=:: adl-cls=C@27:8 adl-bring=::<-C@27:8 routes=none search=operator==:member+member-rev+unqualified+adl() ne-search=C@27:8,n@16:11:()
 34:29-34:30  expr  's' -> s@34:17 in=C::Nested::h@34:10
-34:31-34:33  operator  '==' -> n::operator==@18:6 in=C::Nested::h@34:10 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
+34:31-34:33  operator  '==' -> n::operator==@18:6 in=C::Nested::h@34:10 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 adl-bring=n@16:11<-n::S@17:8 routes=ord(::,udir=n@22:1->n::operator==@18:6),adl-ns(n@16:11->n::operator==@18:6) search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
 37:43-37:44  expr  'x' -> x@37:31 in=C::m@37:27
 37:45-37:47  operator  '==' -> (dependent) in=C::m@37:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=2+adl
 37:45-37:47  operator  '==' def=n::operator==@18:6 udir=n@22:1
 37:45-37:47  operator  '==' def=n::operator==@19:6 udir=n@22:1
-37:45-37:47  operator  '==' -> (builtin) spec=C::m<int>@37:27 how=builtin
-37:45-37:47  operator  '==' -> n::operator==@18:6 spec=C::m<n::S>@37:27 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
-37:45-37:47  operator  '==' -> n::operator==@19:6 spec=C::m<a::U>@37:27 udir=n@22:1 adl-ns=a@12:11 adl-cls=a::U@13:8 search=operator==:member+unqualified+adl() ne-search=n@16:11:()
+37:45-37:47  operator  '==' -> (builtin) spec=C::m<int>@37:27 how=builtin routes=none
+37:45-37:47  operator  '==' -> n::operator==@18:6 spec=C::m<n::S>@37:27 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 adl-bring=n@16:11<-n::S@17:8 routes=ord(::,udir=n@22:1->n::operator==@18:6),adl-ns(n@16:11->n::operator==@18:6) search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
+37:45-37:47  operator  '==' -> n::operator==@19:6 spec=C::m<a::U>@37:27 udir=n@22:1 adl-ns=a@12:11 adl-cls=a::U@13:8 adl-bring=a@12:11<-a::U@13:8 routes=ord(::,udir=n@22:1->n::operator==@19:6) search=operator==:member+unqualified+adl() ne-search=n@16:11:()
 38:56-38:57  expr  's' -> s@38:41 in=C::m_nondep@38:27
-38:58-38:60  operator  '==' -> n::operator==@18:6 in=C::m_nondep@38:27 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
+38:58-38:60  operator  '==' -> n::operator==@18:6 in=C::m_nondep@38:27 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 adl-bring=n@16:11<-n::S@17:8 routes=ord(::,udir=n@22:1->n::operator==@18:6),adl-ns(n@16:11->n::operator==@18:6) search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
 50:25-50:27  type  'CT' -> CT@49:27 in=(anonymous)@50:29 how=injected
 51:12-51:13  type  'T' -> T@49:17 in=x@51:14
 52:15-52:16  nns  'n' -> n@16:11 in=s@52:20
@@ -51,21 +51,21 @@
 51:28-51:30  operator  '==' -> (dependent) in=CT::dep@51:8 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=2+adl
 51:28-51:30  operator  '==' def=n::operator==@18:6 udir=n@22:1
 51:28-51:30  operator  '==' def=n::operator==@19:6 udir=n@22:1
-51:28-51:30  operator  '==' -> (builtin) spec=CT<int>::dep@51:8 how=builtin
-51:28-51:30  operator  '==' -> n::operator==@18:6 spec=CT<n::S>::dep@51:8 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
-51:28-51:30  operator  '==' -> n::operator==@19:6 spec=CT<a::U>::dep@51:8 udir=n@22:1 adl-ns=a@12:11 adl-cls=a::U@13:8 search=operator==:member+unqualified+adl() ne-search=n@16:11:()
+51:28-51:30  operator  '==' -> (builtin) spec=CT<int>::dep@51:8 how=builtin routes=none
+51:28-51:30  operator  '==' -> n::operator==@18:6 spec=CT<n::S>::dep@51:8 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 adl-bring=n@16:11<-n::S@17:8 routes=ord(::,udir=n@22:1->n::operator==@18:6),adl-ns(n@16:11->n::operator==@18:6) search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
+51:28-51:30  operator  '==' -> n::operator==@19:6 spec=CT<a::U>::dep@51:8 udir=n@22:1 adl-ns=a@12:11 adl-cls=a::U@13:8 adl-bring=a@12:11<-a::U@13:8 routes=ord(::,udir=n@22:1->n::operator==@19:6) search=operator==:member+unqualified+adl() ne-search=n@16:11:()
 52:32-52:33  expr  's' -> s@52:20 in=CT::nondep@52:8
-52:34-52:36  operator  '==' -> n::operator==@18:6 in=CT::nondep@52:8 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
+52:34-52:36  operator  '==' -> n::operator==@18:6 in=CT::nondep@52:8 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 adl-bring=n@16:11<-n::S@17:8 routes=ord(::,udir=n@22:1->n::operator==@18:6),adl-ns(n@16:11->n::operator==@18:6) search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
 56:10-56:11  nns  'n' -> n@16:11 in=s@56:15
 56:13-56:14  type  'S' -> n::S@17:8 q=56:10 in=s@56:15
 57:31-57:32  type  'T' -> T@57:19 in=x@57:33
 56:27-56:28  expr  's' -> s@56:15 in=Control::g@56:8
-56:29-56:31  operator  '==' -> n::operator==@18:6 in=Control::g@56:8 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
+56:29-56:31  operator  '==' -> n::operator==@18:6 in=Control::g@56:8 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 adl-bring=n@16:11<-n::S@17:8 routes=ord(::,udir=n@22:1->n::operator==@18:6),adl-ns(n@16:11->n::operator==@18:6) search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
 57:45-57:46  expr  'x' -> x@57:33 in=Control::dep@57:27
 57:47-57:49  operator  '==' -> (dependent) in=Control::dep@57:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=2+adl
 57:47-57:49  operator  '==' def=n::operator==@18:6 udir=n@22:1
 57:47-57:49  operator  '==' def=n::operator==@19:6 udir=n@22:1
-57:47-57:49  operator  '==' -> n::operator==@18:6 spec=Control::dep<n::S>@57:27 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
+57:47-57:49  operator  '==' -> n::operator==@18:6 spec=Control::dep<n::S>@57:27 how=both udir=n@22:1 adl-ns=n@16:11 adl-cls=n::S@17:8 adl-bring=n@16:11<-n::S@17:8 routes=ord(::,udir=n@22:1->n::operator==@18:6),adl-ns(n@16:11->n::operator==@18:6) search=operator==:member+unqualified+adl(n::operator==@18:6,n::operator==@19:6) ne-search=n@16:11:()
 60:12-60:13  type  'C' -> C@27:8 in=c@60:14
 60:17-60:18  nns  'C' -> C@27:8 in=cn@60:27
 60:20-60:26  type  'Nested' -> C::Nested@33:10 q=60:17 in=cn@60:27

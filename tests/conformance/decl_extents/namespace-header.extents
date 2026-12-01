@@ -1,9 +1,9 @@
-Namespace 'a'  full=14:1-14:28 } name=14:11-14:12 'a' body=14:26-14:28 ns=14:1
-Namespace 'a::b'  full=14:1-14:28 } name=14:21-14:22 'b' qual=14:11 body=14:26-14:28 ns=14:1 inline=14:14
-Namespace 'a::c'  full=14:1-14:28 } name=14:24-14:25 'c' qual=14:11 body=14:26-14:28 ns=14:1
-Namespace 'u'  full=15:1-15:23 } name=15:19-15:20 'u' body=15:21-15:23 ns=15:1 header-attrs
-Namespace 'd'  full=16:1-16:30 } name=16:26-16:27 'd' body=16:28-16:30 ns=16:1 header-attrs
-Namespace 'n'  full=17:1-17:16 } name=12:12-12:13 'n' body=17:14-17:16 ns=17:1 header-unspelled
-Namespace 'e'  full=18:1-18:28 } name=18:24-18:25 'e' body=18:26-18:28 ns=18:14 inline=18:1 header-unspelled
-Namespace 'f'  full=19:1-20:3 } name=19:27-19:28 'f' body=20:1-20:3 ns=19:1
-Namespace 'g'  full=21:1-21:54 } name=21:11-21:12 'g' body=21:52-21:54 ns=21:1 header-attrs
+Namespace 'a'  full=14:1-14:28 } name=14:11-14:12 'a' body=14:26-14:28 ns=14:1 rbrace=14:27 nested=0/3
+Namespace 'a::b'  full=14:1-14:28 } name=14:21-14:22 'b' qual=14:11 body=14:26-14:28 ns=14:1 inline=14:14 rbrace=14:27 nested=1/3
+Namespace 'a::c'  full=14:1-14:28 } name=14:24-14:25 'c' qual=14:11 body=14:26-14:28 ns=14:1 rbrace=14:27 nested=2/3
+Namespace 'u'  full=15:1-15:23 } name=15:19-15:20 'u' body=15:21-15:23 ns=15:1 rbrace=15:22 header-attrs
+Namespace 'd'  full=16:1-16:30 } name=16:26-16:27 'd' body=16:28-16:30 ns=16:1 rbrace=16:29 header-attrs
+Namespace 'n'  full=17:1-17:16 } name=12:12-12:13 'n' body=17:14-17:16 ns=17:1 rbrace=17:15 header-unspelled
+Namespace 'e'  full=18:1-18:28 } name=18:24-18:25 'e' body=18:26-18:28 ns=18:14 inline=18:1 rbrace=18:27 header-unspelled
+Namespace 'f'  full=19:1-20:3 } name=19:27-19:28 'f' body=20:1-20:3 ns=19:1 rbrace=20:2
+Namespace 'g'  full=21:1-21:54 } name=21:11-21:12 'g' body=21:52-21:54 ns=21:1 rbrace=21:53 header-attrs

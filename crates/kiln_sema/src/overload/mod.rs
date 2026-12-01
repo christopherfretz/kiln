@@ -432,6 +432,8 @@ pub(crate) struct SingleWrittenSpec {
     pub found: DeclId,
     /// The lookup-context (naming) class of a class member lookup.
     pub naming: Option<DeclId>,
+    /// The looked-up name (WP-3885).
+    pub name: kiln_ast::names::DeclName,
     /// What argument-dependent lookup saw.
     pub facts: Option<adl::AdlFacts>,
 }

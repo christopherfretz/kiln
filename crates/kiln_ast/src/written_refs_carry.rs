@@ -17,7 +17,7 @@
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
 //! | `search.pool`, `search.rows`, `search.spec_rows` (as `search_pool`, `search_rows`, `spec_search_rows`) | state: the operator name searches (§18.13.10, WP-3849) |
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
-//! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.16, WP-3918); `marks_on` records whether the producer recorded them |
+//! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.17, WP-3918); `marks_on` records whether the producer recorded them |
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
 //! | `subst.not_completed` | the parse's own count, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
@@ -33,13 +33,15 @@ use kiln_source::fx::FxHashMap;
 use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, RefExtra, RefLead,
-    RefRole, RootSlot, RootTag, SPEC_DEAD, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey,
-    TokenLessSelection, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, ROUTES_COMPLETE,
+    RefExtra, RefLead, RefRole, RootSlot, RootTag, Route, RouteSetId, RouteSetKey, RouteSetRec,
+    SPEC_DEAD, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection, Unrecorded,
+    WrittenRef, WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::ids::{DeclId, ExprId, TemplateParamListId};
+use crate::names::{DeclName, DeclNameKind};
 
 /// The snapshot form of a recorded table: its state fields, each map as
 /// its entries sorted by key (so the bytes do not depend on hashing).
@@ -49,11 +51,15 @@ pub struct WrittenRefsSection {
     pending: Vec<(ExprId, WrittenRefId)>,
     extra: Vec<(WrittenRefId, RefExtra)>,
     adl_sets: Vec<AdlSet>,
+    route_sets: Vec<RouteSetRec>,
+    route_names: Vec<DeclName>,
+    route_items: Vec<Route>,
     udir_cache: Vec<((DeclId, DeclId), Option<DeclId>)>,
     designators: Vec<(Loc, WrittenRefId)>,
     specs: Vec<SpecRef>,
     spec_nodes: Vec<(PatternNode, WrittenRefId)>,
     spec_udirs: Vec<((WrittenRefId, DeclId), DeclId)>,
+    spec_ord_routes: Vec<((WrittenRefId, DeclId), RouteSetId)>,
     unrecorded: Vec<Unrecorded>,
     leads: Vec<RefLead>,
     found_rows: Vec<(WrittenRefId, FoundSetId)>,
@@ -82,7 +88,7 @@ pub struct WrittenRefsSection {
     search_rows: Vec<(WrittenRefId, OperSearchId)>,
     /// The per-specialization search rows, sorted by row.
     spec_search_rows: Vec<(SpecRefId, OperSearchId)>,
-    /// The producer recorded lookup-time marks (§18.16, WP-3918).
+    /// The producer recorded lookup-time marks (§18.17, WP-3918).
     marks_on: bool,
     /// One stored mark per entry, with `marks_on`.
     marks: Vec<u32>,
@@ -130,11 +136,15 @@ impl WrittenRefs {
             pending: sorted(&self.pending),
             extra: sorted(&self.extra),
             adl_sets: self.adl_sets.clone(),
+            route_sets: self.route_sets.clone(),
+            route_names: self.route_names.clone(),
+            route_items: self.route_items.clone(),
             udir_cache: sorted(&self.udir_cache),
             designators: sorted(&self.designators),
             specs: self.specs.clone(),
             spec_nodes: sorted(&self.spec_nodes),
             spec_udirs: sorted(&self.spec_udirs),
+            spec_ord_routes: sorted(&self.spec_ord_routes),
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
             found_rows: self.found_rows.clone(),
@@ -209,10 +219,12 @@ impl WrittenRefs {
             return Err("a root slot of no substitution key");
         }
         let nsets = s.adl_sets.len();
+        let nroutes = s.route_sets.len();
         let rows_ok = s.subst_rows.iter().all(|r| {
             r.entry.index() < n
                 && s.entries[r.entry.index()].flags & REF_DEPENDENT != 0
                 && r.adl.is_none_or(|a| (a.0.get() as usize) <= nsets)
+                && r.routes.is_none_or(|rt| (rt.0.get() as usize) <= nroutes)
         });
         if !rows_ok {
             return Err("a keyed row of an entry out of range or not dependent");
@@ -265,6 +277,8 @@ impl WrittenRefs {
         let entry_ok = |id: WrittenRefId| id.index() < n;
         let set_ok =
             |a: Option<AdlSetId>| a.is_none_or(|a| (a.0.get() as usize) <= s.adl_sets.len());
+        let route_ok =
+            |rt: Option<RouteSetId>| rt.is_none_or(|r| (r.0.get() as usize) <= s.route_sets.len());
         for (i, r) in s.entries.iter().enumerate() {
             if let QualLink::Entry(q) = r.qualifier.link()
                 && q.index() >= i
@@ -291,21 +305,17 @@ impl WrittenRefs {
             return Err("a written-reference lead out of order or on the wrong entry");
         }
         let ok = s.pending.iter().all(|&(_, id)| entry_ok(id))
-            && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl))
+            && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl) && route_ok(x.routes))
             && s.designators.iter().all(|&(_, id)| entry_ok(id))
             && s.spec_nodes.iter().all(|&(_, id)| entry_ok(id))
             && s.spec_udirs.iter().all(|&((id, _), _)| entry_ok(id))
-            && s.specs.iter().all(|r| entry_ok(r.entry) && set_ok(r.adl));
+            && s.spec_ord_routes.iter().all(|&((id, _), r)| entry_ok(id) && route_ok(Some(r)))
+            && s.specs.iter().all(|r| entry_ok(r.entry) && set_ok(r.adl) && route_ok(r.routes));
         if !ok {
             return Err("a written-reference id out of range");
         }
-        let mut adl_index = HashMap::with_capacity(s.adl_sets.len());
-        for (i, set) in s.adl_sets.iter().enumerate() {
-            let id = AdlSetId(std::num::NonZeroU32::new(i as u32 + 1).expect("i + 1 is never 0"));
-            if adl_index.insert(set.clone(), id).is_some() {
-                return Err("an argument-dependent set interned twice");
-            }
-        }
+        let adl_index = Self::validate_adl_sets(&s.adl_sets)?;
+        let route_index = Self::validate_routes(&s)?;
         let found_index = Self::validate_found(&s, entry_ok)?;
         if !groups_ok(&s) {
             return Err(
@@ -314,7 +324,7 @@ impl WrittenRefs {
         }
         let spec_seen = Self::validate_specs(&s.specs)?;
         let (token_less_seen, token_less_pattern, token_less_by_cause) =
-            Self::validate_token_less(&s.token_less, set_ok)?;
+            Self::validate_token_less(&s.token_less, set_ok, route_ok)?;
         let fhr_ok = s.friend_head_refs.windows(2).all(|w| w[0].0 < w[1].0)
             && s.friend_head_refs
                 .iter()
@@ -332,12 +342,17 @@ impl WrittenRefs {
             extra: s.extra.into_iter().collect(),
             adl_sets: s.adl_sets,
             adl_index,
+            route_sets: s.route_sets,
+            route_names: s.route_names,
+            route_items: s.route_items,
+            route_index,
             udir_cache: s.udir_cache.into_iter().collect(),
             designators: s.designators.into_iter().collect(),
             inst_target: None,
             specs: s.specs,
             spec_nodes: s.spec_nodes.into_iter().collect(),
             spec_udirs: s.spec_udirs.into_iter().collect(),
+            spec_ord_routes: s.spec_ord_routes.into_iter().collect(),
             found_rows: s.found_rows,
             found_sets: s.found_sets,
             found_decls: s.found_decls,
@@ -358,6 +373,73 @@ impl WrittenRefs {
             search,
             ..WrittenRefs::default()
         })
+    }
+
+    fn validate_adl_sets(adl_sets: &[AdlSet]) -> Result<HashMap<AdlSet, AdlSetId>, &'static str> {
+        let mut adl_index = HashMap::with_capacity(adl_sets.len());
+        for (i, set) in adl_sets.iter().enumerate() {
+            if !Self::adl_set_ok(set) {
+                return Err("an argument-dependent set's bringer slices are malformed");
+            }
+            let id = AdlSetId(std::num::NonZeroU32::new(i as u32 + 1).expect("i + 1 is never 0"));
+            if adl_index.insert(set.clone(), id).is_some() {
+                return Err("an argument-dependent set interned twice");
+            }
+        }
+        Ok(adl_index)
+    }
+
+    fn adl_set_ok(set: &AdlSet) -> bool {
+        let ends = set.bringer_ends_raw();
+        let bringers = set.bringers_raw();
+        if ends.is_empty() {
+            return bringers.is_empty();
+        }
+        if ends.len() != set.namespaces().len() {
+            return false;
+        }
+        let mut prev = 0u32;
+        for &end in ends {
+            if end <= prev {
+                return false;
+            }
+            prev = end;
+        }
+        prev as usize == bringers.len()
+    }
+
+    fn validate_routes(
+        s: &WrittenRefsSection,
+    ) -> Result<HashMap<RouteSetKey, RouteSetId>, &'static str> {
+        for &name in &s.route_names {
+            let Some(n) = DeclName::from_raw(name.to_raw()) else {
+                return Err("a lookup route name with a reserved tag");
+            };
+            if n.kind() == DeclNameKind::Operator && n.as_operator().is_none() {
+                return Err("a lookup route operator name out of range");
+            }
+        }
+        let mut route_index = HashMap::with_capacity(s.route_sets.len());
+        for (i, r) in s.route_sets.iter().enumerate() {
+            if r.flags & !ROUTES_COMPLETE != 0 {
+                return Err("a route set with unknown flags");
+            }
+            let nlo = r.names_start as usize;
+            let Some(names) = s.route_names.get(nlo..nlo.saturating_add(r.names_len as usize))
+            else {
+                return Err("a route set past its lookup names");
+            };
+            let rlo = r.routes_start as usize;
+            let Some(routes) = s.route_items.get(rlo..rlo.saturating_add(r.routes_len as usize))
+            else {
+                return Err("a route set past its routes");
+            };
+            let id = RouteSetId(std::num::NonZeroU32::new(i as u32 + 1).expect("i + 1 is never 0"));
+            if route_index.insert((r.flags, names.into(), routes.into()), id).is_some() {
+                return Err("a route set interned twice");
+            }
+        }
+        Ok(route_index)
     }
 
     /// The search records of a section (§18.13.10): each well formed and
@@ -435,9 +517,10 @@ impl WrittenRefs {
     fn validate_token_less(
         rows: &[TokenLessSelection],
         set_ok: impl Fn(Option<AdlSetId>) -> bool,
+        route_ok: impl Fn(Option<RouteSetId>) -> bool,
     ) -> Result<TokenLessIndices, &'static str> {
-        if !rows.iter().all(|r| set_ok(r.adl)) {
-            return Err("a token-less selection's ADL set id out of range");
+        if !rows.iter().all(|r| set_ok(r.adl) && route_ok(r.routes)) {
+            return Err("a token-less selection's ADL or route set id out of range");
         }
         let mut seen = HashMap::with_capacity(rows.len());
         let mut pattern = FxHashMap::default();
@@ -654,7 +737,7 @@ mod tests {
         assert_eq!(back.written_refs.unrecorded(), &[Unrecorded::Prefix { files: 3 }]);
     }
 
-    /// spec/ast.md §18.16 (WP-3918): the stored mark word encodes the
+    /// spec/ast.md §18.17 (WP-3918): the stored mark word encodes the
     /// declaration count and the block-directive bit; the sentinels decode
     /// to their variants and a huge count clamps below them.
     #[test]
@@ -673,7 +756,7 @@ mod tests {
         assert_eq!(LookupMark::NoContext.decls(), None);
     }
 
-    /// spec/ast.md §18.16.5 (WP-3918): marks are kept only under the
+    /// spec/ast.md §18.17.5 (WP-3918): marks are kept only under the
     /// sub-switch, a row pushed before it is on reads `NoContext`, a
     /// truncation drops the marks with the rows, and both columns round
     /// trip through a snapshot; a column that does not match its rows is
@@ -720,6 +803,7 @@ mod tests {
             naming_class: None,
             flags: 0,
             how: RefLookup::None,
+            routes: None,
         };
         let sid = ast.written_refs.push_spec(spec);
         assert_eq!(ast.written_refs.spec_mark_of(sid), LookupMark::NoContext);
@@ -764,7 +848,7 @@ mod tests {
         assert!(WrittenRefs::from_section(off, true).is_err(), "a column without marks");
     }
 
-    /// spec/ast.md §18.16.3 (WP-3918): the directive index answers the
+    /// spec/ast.md §18.17.3 (WP-3918): the directive index answers the
     /// prefix admitted at early mark and which directives are block-scope.
     #[test]
     fn directive_index_prefix_and_block_bits() {
@@ -872,6 +956,7 @@ mod tests {
             entity: None,
             found: None,
             adl: None,
+            routes: None,
             udir: None,
             naming_class: None,
             flags: 0,
@@ -1083,6 +1168,7 @@ mod tests {
             entity: None,
             found: None,
             adl: None,
+            routes: None,
             udir: None,
             naming_class: None,
             flags: SPEC_BUILTIN,
@@ -1155,6 +1241,7 @@ mod tests {
             entity: Some(tu),
             found: None,
             adl: None,
+            routes: None,
             udir: None,
             naming_class: None,
             flags: 0,
@@ -1231,6 +1318,7 @@ mod tests {
             entity: Some(tu),
             found: None,
             adl: None,
+            routes: None,
             udir: None,
             naming_class: None,
             flags: 0,
@@ -1374,6 +1462,7 @@ mod tests {
             found: None,
             udir: None,
             adl: Some(set),
+            routes: None,
             index: 2,
             role: TokenLessRole::Get,
             how: RefLookup::Adl,
@@ -1471,5 +1560,72 @@ mod tests {
         let mut oob = ast.written_refs.section();
         oob.friend_head_refs[1] = (h2, 1, 5);
         assert!(WrittenRefs::from_section(oob, true).is_err());
+    }
+
+    /// WP-3885: `AdlSet` bringer slices, interned `RouteSet`s (lookup names,
+    /// routes, `ROUTES_COMPLETE`), and `spec_ord_routes` round trip and reject
+    /// malformed sections (empty bringer span violating A1, unknown flags,
+    /// duplicate route sets, out-of-range ids).
+    #[test]
+    fn adl_bringers_and_routes_round_trip_and_validate() {
+        use crate::names::{DeclName, OverloadedOperator as OO};
+        use crate::written_refs::{ROUTES_COMPLETE, Route, RouteKind};
+
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let tu = ast.tu;
+        let id = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+
+        let adl = AdlSet::with_bringers(&[tu], &[], &[], &[&[tu]]);
+        ast.written_refs.set_adl(id, adl.clone());
+
+        let names = [DeclName::operator(OO::ExclaimEqual), DeclName::operator(OO::EqualEqual)];
+        let routes = [
+            Route { found: tu, kind: RouteKind::Ordinary { scope: tu, udir: None } },
+            Route { found: tu, kind: RouteKind::AdlNamespace { ns: tu } },
+        ];
+        let rs = ast.written_refs.intern_routes(&names, &routes, ROUTES_COMPLETE);
+        ast.written_refs.set_routes(id, rs);
+        ast.written_refs.note_pattern_ord_routes(id, tu, rs);
+
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("round trip");
+        let b = &back.written_refs;
+        assert_eq!(b.adl_set(id), Some(&adl));
+        assert_eq!(b.adl_set(id).unwrap().namespace_bringers(0), &[tu]);
+        assert_eq!(b.lookup_names(id), &names);
+        assert_eq!(b.routes(id), &routes);
+        assert!(b.routes_complete(id));
+        assert_eq!(b.pattern_ord_routes(id, tu), Some(&routes[..]));
+        // Re-interning hits the rebuilt index.
+        let mut rebuilt = WrittenRefs::from_section(ast.written_refs.section(), true).unwrap();
+        assert_eq!(rebuilt.intern_routes(&names, &routes, ROUTES_COMPLETE), rs);
+
+        // Corrupt bringer ends (violates A1: empty bringer slice for a namespace).
+        let mut bad_a1 = ast.written_refs.section();
+        bad_a1.adl_sets[0] = AdlSet::from_raw_parts(&[tu], &[], &[], vec![0], vec![]);
+        assert!(WrittenRefs::from_section(bad_a1, true).is_err());
+
+        // Corrupt route set flag.
+        let mut bad_flag = ast.written_refs.section();
+        bad_flag.route_sets[0].flags = 0x80;
+        assert!(WrittenRefs::from_section(bad_flag, true).is_err());
+
+        // Duplicate interned route set.
+        let mut dup_rs = ast.written_refs.section();
+        dup_rs.route_sets.push(dup_rs.route_sets[0]);
+        assert!(WrittenRefs::from_section(dup_rs, true).is_err());
+
+        // Out-of-range RouteSetId on RefExtra.
+        let mut oob_rs = ast.written_refs.section();
+        oob_rs.extra[0].1.routes = Some(RouteSetId(std::num::NonZeroU32::new(9).unwrap()));
+        assert!(WrittenRefs::from_section(oob_rs, true).is_err());
+
+        // Out-of-range RouteSetId on spec_ord_routes.
+        let mut oob_ord = ast.written_refs.section();
+        oob_ord.spec_ord_routes[0].1 = RouteSetId(std::num::NonZeroU32::new(9).unwrap());
+        assert!(WrittenRefs::from_section(oob_ord, true).is_err());
     }
 }

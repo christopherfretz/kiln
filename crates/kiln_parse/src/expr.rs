@@ -2067,7 +2067,7 @@ impl Parser<'_, '_> {
                 None
             };
             // The name is looked up once its arguments are parsed: its
-            // lookup notes under the name (spec/ast.md §18.16.1).
+            // lookup notes under the name (spec/ast.md §18.17.1).
             self.s.set_lookahead_key(name_end);
             let r = self.s.act_on_template_kw_member_q(e, qual, name, targs, nl, loc, arrow);
             self.s.set_lookahead_key(Loc::INVALID);

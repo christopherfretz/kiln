@@ -805,7 +805,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     pub(crate) fn bump(&mut self) -> Token {
         let t = self.bump_token();
         // The lookup-time marks key a lookup by the tokens around it
-        // (spec/ast.md §18.16.1).
+        // (spec/ast.md §18.17.1).
         if self.s.records_ref_marks() {
             let next = self.tok().span.hi;
             self.s.note_token_end(t.span.hi, next);
@@ -1378,7 +1378,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// The lookahead's classification of the name at token `i`: a name
     /// before `::` is looked up for a scope only ([basic.lookup.qual]/1).
     /// The lookup is the name's, not the current token's (spec/ast.md
-    /// §18.16.1).
+    /// §18.17.1).
     fn scan_classify(&self, i: usize, name: Symbol, qual: Option<DeclId>) -> NameClass {
         self.s.set_lookahead_key(self.tok_at(i).span.hi);
         let class = if self.tok_at(i + 1).kind == TokKind::Punct(Punct::ColonColon) {
@@ -2366,7 +2366,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 m
             } else if template_kw {
                 // Still at `template`: the name's lookup notes under the
-                // name, as a lookahead's does (spec/ast.md §18.16.1).
+                // name, as a lookahead's does (spec/ast.md §18.17.1).
                 self.s.set_lookahead_key(self.tok_at(self.pos + k).span.hi);
                 let c = self.s.classify_name(name, qual.map(|q| q.0));
                 self.s.set_lookahead_key(Loc::INVALID);

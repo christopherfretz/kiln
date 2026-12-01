@@ -1,4 +1,4 @@
-//! Lookup-time marks (spec/ast.md §18.16, WP-3918): for each row of the
+//! Lookup-time marks (spec/ast.md §18.17, WP-3918): for each row of the
 //! written-reference table, the number of declarations in the unit when
 //! kiln ran the lookup that made it, a bit for a block-scope
 //! using-directive visible there, and for a per-specialization row the
@@ -19,7 +19,7 @@ use crate::ids::DeclId;
 use crate::mem::MemRow;
 
 /// A stored mark's bit: a block-scope using-directive was visible where
-/// the lookup ran (§18.16.2).
+/// the lookup ran (§18.17.2).
 pub const MARK_BLOCK_DIRECTIVE_VISIBLE: u32 = 1 << 31;
 /// The value bits of a stored mark.
 const MARK_VALUE: u32 = !MARK_BLOCK_DIRECTIVE_VISIBLE;
@@ -30,7 +30,7 @@ pub const MARK_IMPORTED: u32 = MARK_VALUE - 1;
 /// The largest declaration count a mark can hold.
 pub const MARK_MAX: u32 = MARK_VALUE - 2;
 
-/// The lookup-time mark of a row (spec/ast.md §18.16.1).
+/// The lookup-time mark of a row (spec/ast.md §18.17.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LookupMark {
     /// The lookup ran when the unit held `decls` declarations: a
@@ -73,7 +73,7 @@ impl LookupMark {
     }
 }
 
-/// One using-directive of the unit (spec/ast.md §18.16.3; 8 bytes).
+/// One using-directive of the unit (spec/ast.md §18.17.3; 8 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RefDirective {
     /// The `UsingDirective` declaration. Its mark is `decl.index()`: it is
@@ -86,7 +86,7 @@ pub struct RefDirective {
     pub scope: DeclId,
 }
 
-/// The marks of [`WrittenRefs`] (spec/ast.md §18.16).
+/// The marks of [`WrittenRefs`] (spec/ast.md §18.17).
 #[derive(Clone, Debug, Default)]
 pub(super) struct MarkTable {
     /// The sub-switch; effective only while the table is on.
@@ -105,7 +105,7 @@ pub(super) struct MarkTable {
     /// The declarations an instantiation made, as runs of indices: run
     /// `(lo, hi)` holds the declarations `d` with `lo < d.index() <= hi`
     /// (declaration counts when an outermost instantiation began and
-    /// ended), in order. The dump's printer skips them (§18.16.4).
+    /// ended), in order. The dump's printer skips them (§18.17.4).
     pub(super) inst_decls: Vec<(u32, u32)>,
     /// The declaration count when the open outermost instantiation began.
     pub(super) inst_start: u32,
@@ -206,7 +206,7 @@ impl WrittenRefs {
         self.marks.rows.truncate(n);
     }
 
-    /// The lookup-time mark of entry `id` (spec/ast.md §18.16.1):
+    /// The lookup-time mark of entry `id` (spec/ast.md §18.17.1):
     /// `NoContext` when marks are off.
     pub fn mark_of(&self, id: WrittenRefId) -> LookupMark {
         self.marks.rows.get(id.index()).map_or(LookupMark::NoContext, |&w| LookupMark::decode(w))
@@ -221,7 +221,7 @@ impl WrittenRefs {
     }
 
     /// The instantiation's argument-dependent lookup mark of
-    /// per-specialization row `id` (spec/ast.md §18.16.1 case (b)):
+    /// per-specialization row `id` (spec/ast.md §18.17.1 case (b)):
     /// `NoContext` when it ran none, or marks are off.
     pub fn spec_mark_of(&self, id: SpecRefId) -> LookupMark {
         self.marks
@@ -254,7 +254,7 @@ impl WrittenRefs {
     }
 
     /// The unit's using-directives in declaration order (spec/ast.md
-    /// §18.16.3), once the parse has ended; empty when marks are off.
+    /// §18.17.3), once the parse has ended; empty when marks are off.
     pub fn directives(&self) -> &[RefDirective] {
         &self.marks.directives
     }
@@ -356,7 +356,7 @@ impl WrittenRefs {
     }
 }
 
-/// The dump's printer of marks (spec/ast.md §18.16.4): a mark prints as
+/// The dump's printer of marks (spec/ast.md §18.17.4): a mark prints as
 /// the position of the last declaration written in a source file that it
 /// admits, so a golden does not move when kiln creates an implicit
 /// declaration.
@@ -452,7 +452,7 @@ fn written_decl(ast: &crate::Ast, sm: &SourceManager, d: DeclId) -> bool {
 }
 
 impl WrittenRefs {
-    /// The directive index section of the dump (spec/ast.md §18.16.4).
+    /// The directive index section of the dump (spec/ast.md §18.17.4).
     pub(super) fn dump_directives(
         &self,
         ast: &crate::Ast,
@@ -497,7 +497,7 @@ impl WrittenRefs {
 
 impl crate::Ast {
     /// Builds the directive index of the written-reference table
-    /// (spec/ast.md §18.16.3) from the declaration arena: every
+    /// (spec/ast.md §18.17.3) from the declaration arena: every
     /// `UsingDirective` written in the source, in creation order, with its
     /// scope (an instantiation's copy, in an instantiated function body,
     /// is left out). Nothing when marks are off. Run when the parse ends.
@@ -536,7 +536,7 @@ impl crate::Ast {
         self.written_refs.set_directives(v);
     }
 
-    /// True when an instantiation made `d` (spec/ast.md §18.16.4): it is
+    /// True when an instantiation made `d` (spec/ast.md §18.17.4): it is
     /// itself an implicit specialization or an instantiated member, or,
     /// recorded with marks on, it is in a run of declarations an
     /// outermost instantiation made (an injected friend, a substituted
