@@ -149,7 +149,9 @@ impl Shadow {
     }
 }
 
-/// The volatile-file classifier of a [`Shadow`].
+/// The volatile-file classifier of a [`Shadow`]. It is asked once per
+/// file and sees one spelling of it (the name it was first found by,
+/// possibly through a symbolic link): canonicalize before matching.
 #[derive(Clone)]
 pub struct VolatileFn(pub std::sync::Arc<dyn Fn(&ShadowFile<'_>) -> bool + Send + Sync>);
 

@@ -1888,12 +1888,16 @@ turns it on; it forces the record on in `Full` scope.
 (`Shadow::new(volatile)` for the defaults). `VolatileFn` wraps
 `Arc<dyn Fn(&ShadowFile<'_>) -> bool + Send + Sync>`, asked once per file
 (the first time it is entered, by `FileId`; `ShadowFile { file, name,
-system }`, `name` as found). The `<built-in>` predefines buffer is stable
-without asking. `Havoc` is `F1` (default) or `All` (below). `params`
+system }`, `name` as found). The classifier sees one spelling per file:
+the name the file was first found by, which may run through a symbolic
+link, so an API client should canonicalize the name (and its own
+volatile roots) before matching. The `<built-in>` predefines buffer is
+stable without asking. `Havoc` is `F1` (default) or `All` (below). `params`
 (V4) is reserved: param roots are not computed yet. Driver:
 `-fkiln-pp-shadow-volatile=<prefix>` (repeatable; a file whose name as
-found lies under a prefix, both resolved lexically against the working
-directory, is volatile), `-fkiln-pp-shadow-havoc=f1|all`,
+found lies under a prefix is volatile; each prefix and name is matched
+both resolved lexically against the working directory and with symbolic
+links resolved, and either match makes the file volatile), `-fkiln-pp-shadow-havoc=f1|all`,
 `-fkiln-pp-shadow-params`; each needs `-fkiln-pp-record[=full]` or
 `-fkiln-dump-pp-record` (spec/driver.md).
 
@@ -1946,9 +1950,12 @@ the clock (`__DATE__`, `__TIME__`, `__TIMESTAMP__` never diverge).
 volatile `#define` or `#undef`, and its binding under V1 is known.
 `Indirect`: every other case in which sameness is not proved. A wrong
 `None` is a correctness bug; an unneeded `Indirect` costs precision only,
-and every rule fails closed. Consequence: when every read of a decision
-row is `None` and the row is not partial, the row has the same outcome in
-every variant that evaluates it. The divergence is stored in `Read::bits`
+and every rule fails closed. Consequence: when every read of a
+conditional row is `None` and the row is not partial, the row has the
+same outcome in every variant that evaluates it. This holds for
+conditional rows only: inclusion decisions carry no read yet (until K2),
+so the absence of `Indirect` on an inclusion row is not proof of
+anything. The divergence is stored in `Read::bits`
 bits 29 (diverges) and 28 (direct); with shadow preprocessing off both are
 zero and the record, its snapshot bytes and its dump are what they were
 without it.
@@ -1965,11 +1972,13 @@ off and when the record has `SHADOW_INCOMPLETE`.
 
 **Modes.** `Havoc::F1` (default, `f1`) is the hybrid: a havoc from
 may-run stable text (the skipped groups of a diverged conditional, the
-taint window after a mention) treats every stacked name as unknown
-(`All`), and a havoc from a V3 rebinding treats only the names with stack
-events so far as unknown (`Stacked`, with S above). `Havoc::All` (`all`)
-is the strict mode: every havoc treats every name with a changed binding
-as unknown. Step 1 computes no havoc (below), so both modes give the same
+taint window after a mention) is handled as under `All` below, and a
+havoc from a V3 rebinding makes unknown only the names with stack events
+so far, plus every stack for later pops (`Stacked`, with S above).
+`Havoc::All` (`all`) is the strict mode: every havoc makes unknown the
+names with stack events so far, every stack for later pops, and also
+every name cleanly rebound since the first havoc (a later pop may undo a
+push made at an earlier havoc site). Step 1 computes no havoc (below), so both modes give the same
 answers; the mode is recorded (`PpRecord::shadow()`, `ShadowInfo { havoc,
 params, stats }`) and printed.
 
@@ -2061,6 +2070,9 @@ with a diverging final read; `Direct` reads; the controls whose reads stay
 and `-E` identical with it off and on; `<bits/stdc++.h>` with nothing
 volatile; the cost probe), the unit tests of `crates/kiln_pp/src/shadow.rs`
 (the transfer rules), `crates/kiln_driver/src/args.rs` (`pp_shadow_flags`),
+`crates/kiln_driver/tests/pp_shadow_volatile.rs` (a volatile file reached
+through a symbolic link to it, a search directory or a prefix that is a
+symbolic link),
 and the dump goldens under `tests/conformance/cpp.cond/shadow`.
 
 ## Behavior (the standard is normative; clang 19 decides what it leaves open)

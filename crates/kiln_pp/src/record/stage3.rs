@@ -132,6 +132,8 @@ impl Read {
     /// Whether the read may find a different binding or value in a
     /// variant ([`crate::PpOptions::shadow`], spec/pp.md "Shadow
     /// preprocessing"): always `None` with shadow preprocessing off.
+    /// Inclusion decisions carry no read yet (until K2), so the absence
+    /// of `Indirect` on an inclusion row is not proof of anything.
     pub fn divergence(&self) -> super::Divergence {
         super::shadow::of_bits(self.bits)
     }

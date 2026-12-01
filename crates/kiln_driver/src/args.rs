@@ -677,6 +677,13 @@ fn lexical_abs(cwd: &str, p: &str) -> String {
     format!("/{}", parts.join("/"))
 }
 
+/// `p` (relative to `cwd`) with every symbolic link, `.` and `..`
+/// resolved (`None` when it does not exist or is not UTF-8).
+fn canonical(cwd: &str, p: &str) -> Option<String> {
+    let c = std::fs::canonicalize(std::path::Path::new(cwd).join(p)).ok()?;
+    c.to_str().map(str::to_owned)
+}
+
 /// `name` (resolved against `cwd`) lies under one of `prefixes` (each
 /// from [`lexical_abs`]) at a path-component boundary
 /// (`-fkiln-pp-shadow-volatile=`).
@@ -1511,11 +1518,21 @@ impl Args {
         self.pp_shadow_flag()?;
         let cwd =
             std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-        let prefixes: Vec<String> =
-            self.pp_shadow_volatile.iter().map(|p| lexical_abs(&cwd, p)).collect();
+        // Each prefix lexically and, when it exists, with its symbolic
+        // links resolved; a file is volatile when either its name or its
+        // canonical path lies under one (the classifier sees one spelling
+        // per file).
+        let mut prefixes: Vec<String> = Vec::new();
+        for p in &self.pp_shadow_volatile {
+            prefixes.push(lexical_abs(&cwd, p));
+            if let Some(c) = canonical(&cwd, p) {
+                prefixes.push(c);
+            }
+        }
         let volatile =
             kiln_pp::VolatileFn(std::sync::Arc::new(move |f: &kiln_pp::ShadowFile<'_>| {
                 under_prefix(&prefixes, &cwd, f.name)
+                    || canonical(&cwd, f.name).is_some_and(|c| under_prefix(&prefixes, &cwd, &c))
             }));
         Some(kiln_pp::Shadow {
             volatile,

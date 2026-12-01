@@ -271,7 +271,11 @@ fn j5_include_operand() {
     );
 }
 
-/// j1: volatile macros that push and pop around a stable rebinding.
+/// j1-like: volatile macros that push and pop around a stable rebinding.
+/// Here `OWN_PUSH`/`OWN_POP` are defined, so this is a real divergence,
+/// not the client's j1 (whose push and pop come from two rebindings and
+/// which is `None` under `F1`, `Indirect` under `All`); that shape is
+/// pinned with the havoc of step 2.
 #[test]
 fn j1_owned_push_pop() {
     diverges(
