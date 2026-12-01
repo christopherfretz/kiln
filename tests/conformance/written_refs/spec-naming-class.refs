@@ -23,21 +23,21 @@
 33:20-33:21  member  'f' -> (dependent) in=member_use@32:24
 33:20-33:21  member  'f' -> MidBase::f@24:7 spec=member_use<MidBase>@32:24
 33:20-33:21  member  'f' -> MidBase::f@24:7 spec=member_use<MidDer>@32:24 naming=MidDer@30:8
-33:16-33:17  operator  '+' -> (dependent) in=member_use@32:24 def=0+adl
+33:16-33:17  operator  '+' -> (dependent) in=member_use@32:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 33:16-33:17  operator  '+' -> (builtin) spec=member_use<MidBase>@32:24 how=builtin routes=none
 33:16-33:17  operator  '+' -> (builtin) spec=member_use<MidDer>@32:24 how=builtin routes=none
 33:27-33:28  expr  't' -> t@32:44 in=member_use@32:24
 33:29-33:30  member  'x' -> (dependent) in=member_use@32:24
 33:29-33:30  member  'x' -> MidBase::x@25:7 spec=member_use<MidBase>@32:24
 33:29-33:30  member  'x' -> MidBase::x@25:7 spec=member_use<MidDer>@32:24 naming=MidDer@30:8
-33:25-33:26  operator  '+' -> (dependent) in=member_use@32:24 def=0+adl
+33:25-33:26  operator  '+' -> (dependent) in=member_use@32:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 33:25-33:26  operator  '+' -> (builtin) spec=member_use<MidBase>@32:24 how=builtin routes=none
 33:25-33:26  operator  '+' -> (builtin) spec=member_use<MidDer>@32:24 how=builtin routes=none
 33:34-33:35  expr  't' -> t@32:44 in=member_use@32:24
-33:36-33:37  operator  '+' -> (dependent) in=member_use@32:24 def=0+adl
-33:36-33:37  operator  '+' -> MidBase::operator+@26:7 spec=member_use<MidBase>@32:24 how=member adl-ns=:: adl-cls=MidBase@22:8 adl-bring=::<-MidBase@22:8 routes=none
-33:36-33:37  operator  '+' -> MidBase::operator+@26:7 spec=member_use<MidDer>@32:24 naming=MidDer@30:8 how=member adl-ns=:: adl-cls=MidDer@30:8,MidBase@22:8 adl-bring=::<-MidDer@30:8,MidBase@22:8 routes=none
-33:31-33:32  operator  '+' -> (dependent) in=member_use@32:24 def=0+adl
+33:36-33:37  operator  '+' -> (dependent) in=member_use@32:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+33:36-33:37  operator  '+' -> MidBase::operator+@26:7 spec=member_use<MidBase>@32:24 how=member adl-ns=:: adl-cls=MidBase@22:8 adl-bring=::<-MidBase@22:8 routes=none search=operator+:member+unqualified+adl()
+33:36-33:37  operator  '+' -> MidBase::operator+@26:7 spec=member_use<MidDer>@32:24 naming=MidDer@30:8 how=member adl-ns=:: adl-cls=MidDer@30:8,MidBase@22:8 adl-bring=::<-MidDer@30:8,MidBase@22:8 routes=none search=operator+:member+unqualified+adl()
+33:31-33:32  operator  '+' -> (dependent) in=member_use@32:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 33:31-33:32  operator  '+' -> (builtin) spec=member_use<MidBase>@32:24 how=builtin routes=none
 33:31-33:32  operator  '+' -> (builtin) spec=member_use<MidDer>@32:24 how=builtin routes=none
 33:43-33:44  expr  't' -> t@32:44 in=member_use@32:24
@@ -47,7 +47,7 @@
 33:47-33:48  member  'g' -> (dependent) in=member_use@32:24
 33:47-33:48  member  'g' -> LeafBase::g@17:7 spec=member_use<MidBase>@32:24 naming=LeafDer@20:8
 33:47-33:48  member  'g' -> LeafBase::g@17:7 spec=member_use<MidDer>@32:24 naming=LeafDer@20:8
-33:41-33:42  operator  '+' -> (dependent) in=member_use@32:24 def=0+adl
+33:41-33:42  operator  '+' -> (dependent) in=member_use@32:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 33:41-33:42  operator  '+' -> (builtin) spec=member_use<MidBase>@32:24 how=builtin routes=none
 33:41-33:42  operator  '+' -> (builtin) spec=member_use<MidDer>@32:24 how=builtin routes=none
 33:53-33:54  expr  't' -> t@32:44 in=member_use@32:24
@@ -57,7 +57,7 @@
 33:57-33:58  member  'v' -> (dependent) in=member_use@32:24
 33:57-33:58  member  'v' -> LeafBase::v@18:7 spec=member_use<MidBase>@32:24 naming=LeafDer@20:8
 33:57-33:58  member  'v' -> LeafBase::v@18:7 spec=member_use<MidDer>@32:24 naming=LeafDer@20:8
-33:51-33:52  operator  '+' -> (dependent) in=member_use@32:24 def=0+adl
+33:51-33:52  operator  '+' -> (dependent) in=member_use@32:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 33:51-33:52  operator  '+' -> (builtin) spec=member_use<MidBase>@32:24 how=builtin routes=none
 33:51-33:52  operator  '+' -> (builtin) spec=member_use<MidDer>@32:24 how=builtin routes=none
 36:34-36:35  base  'T' -> T@36:17 in=Host@36:27
@@ -65,13 +65,13 @@
 37:34-37:35  member  'f' -> MidBase::f@23:7 spec=Host<MidDer>::run@37:7 naming=Host<MidDer>@36:27
 37:46-37:47  member  'x' -> (dependent) in=Host::run@37:7
 37:46-37:47  member  'x' -> MidBase::x@25:7 spec=Host<MidDer>::run@37:7 naming=Host<MidDer>@36:27
-37:38-37:39  operator  '+' -> (dependent) in=Host::run@37:7 def=0+adl
+37:38-37:39  operator  '+' -> (dependent) in=Host::run@37:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 37:38-37:39  operator  '+' -> (builtin) spec=Host<MidDer>::run@37:7 how=builtin routes=none
 37:56-37:57  member  'b' -> (dependent) in=Host::run@37:7
 37:56-37:57  member  'b' -> MidBase::b@28:11 spec=Host<MidDer>::run@37:7 naming=Host<MidDer>@36:27
 37:58-37:59  member  'g' -> (dependent) in=Host::run@37:7
 37:58-37:59  member  'g' -> LeafBase::g@17:7 spec=Host<MidDer>::run@37:7 naming=LeafDer@20:8
-37:48-37:49  operator  '+' -> (dependent) in=Host::run@37:7 def=0+adl
+37:48-37:49  operator  '+' -> (dependent) in=Host::run@37:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 37:48-37:49  operator  '+' -> (builtin) spec=Host<MidDer>::run@37:7 how=builtin routes=none
 40:50-40:51  type  'T' -> T@40:17 in=HasS@40:28
 40:58-40:59  nns  'T' -> T@40:17 in=HasS@40:28

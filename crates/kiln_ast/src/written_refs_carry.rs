@@ -15,9 +15,10 @@
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
+//! | `search.pool`, `search.rows`, `search.spec_rows` (as `search_pool`, `search_rows`, `spec_search_rows`) | state: the operator name searches (§18.13.10, WP-3849) |
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
 //! | `subst.not_completed` | the parse's own count, not carried (a restore starts at 0) |
-//! | `adl_index`, `spec_seen`, `found_index`, `subst.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets` and `subst.keys` |
+//! | `adl_index`, `spec_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
 //! | `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
 //! | `on` | the restoring compilation's own option |
 
@@ -27,12 +28,14 @@ use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::Loc;
 use kiln_source::fx::FxHashMap;
 
+use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
-    RootSlot, RootTag, Route, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SpecRef, SubstKey,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause,
-    TokenLessKey, TokenLessSelection, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    OperSearch, OperSearchId, PatternNode, QualLink, REF_DEPENDENT, REF_GROUP, ROUTES_COMPLETE,
+    RefExtra, RefLead, RefRole, RootSlot, RootTag, Route, RouteSetId, RouteSetKey, RouteSetRec,
+    SPEC_DEAD, SpecRef, SpecRefId, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection, Unrecorded,
+    WrittenRef, WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::ids::{DeclId, ExprId, TemplateParamListId};
@@ -76,6 +79,13 @@ pub struct WrittenRefsSection {
     /// Friend template-head written-reference ranges (`(head, start, len)`,
     /// sorted by `TemplateParamListId`; §23.4, WP-3782).
     friend_head_refs: Vec<(TemplateParamListId, u32, u32)>,
+    /// The operator name search records (§18.13.10, WP-3849), by
+    /// `OperSearchId` index.
+    search_pool: Vec<OperSearch>,
+    /// The main table's search rows, sorted by entry.
+    search_rows: Vec<(WrittenRefId, OperSearchId)>,
+    /// The per-specialization search rows, sorted by row.
+    spec_search_rows: Vec<(SpecRefId, OperSearchId)>,
 }
 
 /// The schema hash of the section's payload, which `Sema`'s snapshot root
@@ -142,6 +152,9 @@ impl WrittenRefs {
             },
             token_less: self.token_less_selections().copied().collect(),
             friend_head_refs: self.friend_head_refs.clone(),
+            search_pool: self.search.pool.clone(),
+            search_rows: self.search.rows.clone(),
+            spec_search_rows: self.search.spec_rows.clone(),
         }
     }
 
@@ -295,6 +308,7 @@ impl WrittenRefs {
         if !fhr_ok {
             return Err("a friend head reference range out of order or out of range");
         }
+        let search = Self::validate_search(&s)?;
         Ok(WrittenRefs {
             on,
             no_nodes: false,
@@ -332,6 +346,7 @@ impl WrittenRefs {
             token_less_pattern,
             token_less_by_cause,
             friend_head_refs: s.friend_head_refs,
+            search,
             ..WrittenRefs::default()
         })
     }
@@ -401,6 +416,43 @@ impl WrittenRefs {
             }
         }
         Ok(route_index)
+    }
+
+    /// The search records of a section (§18.13.10): each well formed and
+    /// interned once, the rows sorted, on `operator` entries and rows of
+    /// the section, naming records of the pool.
+    fn validate_search(s: &WrittenRefsSection) -> Result<SearchTable, &'static str> {
+        let (n, nsets, npool) = (s.entries.len(), s.found_sets.len(), s.search_pool.len());
+        let mut index = HashMap::with_capacity(npool);
+        for (i, r) in s.search_pool.iter().enumerate() {
+            if !r.is_valid(nsets, s.adl_sets.len()) {
+                return Err("an operator search record out of range");
+            }
+            if index.insert(*r, OperSearchId::from_index(i)).is_some() {
+                return Err("an operator search record interned twice");
+            }
+        }
+        let rows_ok = s.search_rows.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.search_rows.iter().all(|&(id, x)| {
+                id.index() < n
+                    && s.entries[id.index()].role == RefRole::Operator
+                    && x.index() < npool
+            })
+            && s.spec_search_rows.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.spec_search_rows.iter().all(|&(id, x)| {
+                id.index() < s.specs.len()
+                    && s.entries[s.specs[id.index()].entry.index()].role == RefRole::Operator
+                    && x.index() < npool
+            });
+        if !rows_ok {
+            return Err("an operator search row out of order, out of range or off an operator");
+        }
+        Ok(SearchTable {
+            pool: s.search_pool.clone(),
+            index,
+            rows: s.search_rows.clone(),
+            spec_rows: s.spec_search_rows.clone(),
+        })
     }
 
     fn validate_found(
@@ -701,6 +753,94 @@ mod tests {
         section.found_sets.pop();
         section.found_sets[0].len = 2;
         assert!(WrittenRefs::from_section(section, true).is_err(), "a set past its elements");
+    }
+
+    /// spec/ast.md §18.13.10 (WP-3849): the operator search records and
+    /// rows round trip (the record index rebuilt); a record interned
+    /// twice, rows out of order and a row off an operator are rejected.
+    #[test]
+    fn operator_searches_round_trip_and_are_validated() {
+        use crate::names::OverloadedOperator as OO;
+        use crate::written_refs::{
+            AdlSet, OperSearch, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_MEMBER,
+            SEARCH_MEMBER_REVERSED,
+        };
+        let tu = DeclId::new(ast_tu_index());
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let op = WrittenRef { role: RefRole::Operator, ..entry(RefQualifier::NONE) };
+        let a = ast.written_refs.push(op).unwrap();
+        let b = ast.written_refs.push(op).unwrap();
+        let _plain = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        let el = FoundDecl { decl: tu, found: tu };
+        let f = ast.written_refs.intern_found(&[el], RefLookup::Adl, 0);
+        let nf = ast.written_refs.intern_found(&[el], RefLookup::Qualified, 0);
+        let scopes = ast.written_refs.intern_adl(AdlSet::new(&[tu], &[], &[]));
+        let ne = OperSearch {
+            adl: [Some(f), Some(f)],
+            ne_scopes: Some(scopes),
+            ne_found: Some(nf),
+            ..OperSearch::new(
+                OO::ExclaimEqual,
+                SEARCH_MEMBER
+                    | SEARCH_ADL
+                    | ((SEARCH_MEMBER | SEARCH_MEMBER_REVERSED | SEARCH_ADL) << 4),
+            )
+        };
+        let lt = OperSearch::new(OO::Less, SEARCH_MEMBER);
+        let call =
+            OperSearch { flags: SEARCH_CONVERSIONS, ..OperSearch::new(OO::Call, SEARCH_MEMBER) };
+        let called = ast.written_refs.push(op).unwrap();
+        ast.written_refs.set_search(called, call);
+        ast.written_refs.set_search(a, ne);
+        ast.written_refs.set_search(b, lt);
+        let spec = SpecRef {
+            entry: a,
+            spec: tu,
+            entity: None,
+            found: None,
+            adl: None,
+            routes: None,
+            udir: None,
+            naming_class: None,
+            flags: 0,
+            how: RefLookup::None,
+        };
+        let sid = ast.written_refs.push_spec(spec);
+        ast.written_refs.set_spec_search(sid, lt);
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        assert_eq!(back.written_refs.search(a), Some(&ne));
+        assert_eq!(back.written_refs.search(b), Some(&lt));
+        assert_eq!(back.written_refs.spec_search(sid), Some(&lt));
+        assert_eq!(back.written_refs.search(called), Some(&call));
+        let before = back.written_refs.search_pool().len();
+        back.written_refs.set_search(b, ne);
+        assert_eq!(back.written_refs.search_pool().len(), before, "the index is rebuilt");
+        let section = ast.written_refs.section();
+        let mut twice = section.clone();
+        twice.search_pool.push(twice.search_pool[0]);
+        assert!(WrittenRefs::from_section(twice, true).is_err(), "a record twice");
+        let mut order = section.clone();
+        order.search_rows.swap(0, 1);
+        assert!(WrittenRefs::from_section(order, true).is_err(), "rows out of order");
+        let mut plain = section.clone();
+        plain.search_rows[1].0 = WrittenRefId::from_index(2);
+        assert!(WrittenRefs::from_section(plain, true).is_err(), "a row off an operator");
+        let mut bad = section.clone();
+        let at = |p: &[OperSearch], r: OperSearch| p.iter().position(|&x| x == r).unwrap();
+        let i = at(&bad.search_pool, lt);
+        bad.search_pool[i].adl[0] = Some(f);
+        assert!(WrittenRefs::from_section(bad, true).is_err(), "a found set without ADL");
+        let mut scope = section.clone();
+        scope.adl_sets.clear();
+        assert!(WrittenRefs::from_section(scope, true).is_err(), "a scope set out of range");
+        let mut half = section;
+        let i = at(&half.search_pool, ne);
+        half.search_pool[i].ne_found = None;
+        assert!(WrittenRefs::from_section(half, true).is_err(), "half an operator!= search");
     }
 
     /// spec/ast.md §18.3.1 (WP-3144): the declarator groups round trip;

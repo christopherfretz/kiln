@@ -26,19 +26,19 @@
 59:34-59:35  type  'A' -> A@59:17 in=dep_coro@59:37
 59:29-59:33  template  'Task' -> Task@44:27 in=dep_coro@59:37
 59:46-59:47  type  'T' -> T@59:26 in=p@59:49
-60:3-60:11  operator  'co_await' -> (dependent) in=dep_coro@59:37 def=2+adl
+60:3-60:11  operator  'co_await' -> (dependent) in=dep_coro@59:37 search=operator co_await:unqualified+per-instantiation(member,adl) def=2+adl
 60:3-60:11  operator  'co_await' def=u_before::operator co_await@35:7 udir=u_before@57:1
 60:3-60:11  operator  'co_await' def=u_before::operator co_await@36:7 udir=u_before@57:1
-60:3-60:11  operator  'co_await' -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8 adl-bring=u_after@39:11<-u_after::AdlAw@40:8 routes=adl-ns(u_after@39:11->u_after::operator co_await@41:7)
-60:3-60:11  operator  'co_await' -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8 adl-bring=m@29:11<-m::Aw@30:8 routes=ord(::,udir=u_before@57:1->u_before::operator co_await@35:7)
-60:3-60:11  operator  'co_await' -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8 adl-bring=u_before@33:11<-u_before::UAw@34:8 routes=ord(::,udir=u_before@57:1->u_before::operator co_await@36:7),adl-ns(u_before@33:11->u_before::operator co_await@36:7)
+60:3-60:11  operator  'co_await' -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8 adl-bring=u_after@39:11<-u_after::AdlAw@40:8 routes=adl-ns(u_after@39:11->u_after::operator co_await@41:7) search=operator co_await:member+unqualified+adl(u_after::operator co_await@41:7)
+60:3-60:11  operator  'co_await' -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8 adl-bring=m@29:11<-m::Aw@30:8 routes=ord(::,udir=u_before@57:1->u_before::operator co_await@35:7) search=operator co_await:member+unqualified+adl()
+60:3-60:11  operator  'co_await' -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8 adl-bring=u_before@33:11<-u_before::UAw@34:8 routes=ord(::,udir=u_before@57:1->u_before::operator co_await@36:7),adl-ns(u_before@33:11->u_before::operator co_await@36:7) search=operator co_await:member+unqualified+adl(u_before::operator co_await@35:7,u_before::operator co_await@36:7)
 61:12-61:13  expr  'p' -> p@59:49 in=dep_coro@59:37
-61:3-61:11  operator  'co_await' -> (dependent) in=dep_coro@59:37 def=2+adl
+61:3-61:11  operator  'co_await' -> (dependent) in=dep_coro@59:37 search=operator co_await:unqualified+per-instantiation(member,adl) def=2+adl
 61:3-61:11  operator  'co_await' def=u_before::operator co_await@35:7 udir=u_before@57:1
 61:3-61:11  operator  'co_await' def=u_before::operator co_await@36:7 udir=u_before@57:1
-61:3-61:11  operator  'co_await' -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8 adl-bring=u_after@39:11<-u_after::AdlAw@40:8 routes=adl-ns(u_after@39:11->u_after::operator co_await@41:7)
-61:3-61:11  operator  'co_await' -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8 adl-bring=m@29:11<-m::Aw@30:8 routes=ord(::,udir=u_before@57:1->u_before::operator co_await@35:7)
-61:3-61:11  operator  'co_await' -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8 adl-bring=u_before@33:11<-u_before::UAw@34:8 routes=ord(::,udir=u_before@57:1->u_before::operator co_await@36:7),adl-ns(u_before@33:11->u_before::operator co_await@36:7)
+61:3-61:11  operator  'co_await' -> u_after::operator co_await@41:7 spec=dep_coro<u_after::AdlAw, int>@59:37 how=adl adl-ns=u_after@39:11 adl-cls=u_after::AdlAw@40:8 adl-bring=u_after@39:11<-u_after::AdlAw@40:8 routes=adl-ns(u_after@39:11->u_after::operator co_await@41:7) search=operator co_await:member+unqualified+adl(u_after::operator co_await@41:7)
+61:3-61:11  operator  'co_await' -> u_before::operator co_await@35:7 spec=dep_coro<m::Aw, int>@59:37 udir=u_before@57:1 adl-ns=m@29:11 adl-cls=m::Aw@30:8 adl-bring=m@29:11<-m::Aw@30:8 routes=ord(::,udir=u_before@57:1->u_before::operator co_await@35:7) search=operator co_await:member+unqualified+adl()
+61:3-61:11  operator  'co_await' -> u_before::operator co_await@36:7 spec=dep_coro<u_before::UAw, int>@59:37 how=both udir=u_before@57:1 adl-ns=u_before@33:11 adl-cls=u_before::UAw@34:8 adl-bring=u_before@33:11<-u_before::UAw@34:8 routes=ord(::,udir=u_before@57:1->u_before::operator co_await@36:7),adl-ns(u_before@33:11->u_before::operator co_await@36:7) search=operator co_await:member+unqualified+adl(u_before::operator co_await@35:7,u_before::operator co_await@36:7)
 65:17-65:24  using-directive  'u_after' -> u_after@39:11 in=(tu)
 68:12-68:13  nns  'm' -> m@29:11 in=use@67:6
 68:15-68:17  type  'Aw' -> m::Aw@30:8 q=68:12 in=use@67:6

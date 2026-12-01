@@ -195,10 +195,30 @@ impl Sema<'_, '_> {
         out: &mut Vec<(DeclId, DeclId)>,
         explain: bool,
     ) -> Option<AdlFacts> {
+        let assoc = self.adl_associated_set_with(args, loc, explain);
+        let (also, only) = self.adl_lookup_in(name, &assoc, out, explain, None);
+        explain.then_some(AdlFacts { assoc, also, only })
+    }
+
+    /// The search of argument-dependent lookup for `name` in the associated
+    /// set `assoc` ([basic.lookup.argdep]/4): appends to `out` the
+    /// `(decl, found)` pairs it does not already hold (by first
+    /// declaration). With `explain`, returns the functions (first
+    /// declarations) found that the first `out.len()` entries already held
+    /// and those only this search found (else two empty lists); with `all`,
+    /// appends there every function found, held or not, once each by first
+    /// declaration (spec/ast.md §18.13.10).
+    pub(crate) fn adl_lookup_in(
+        &mut self,
+        name: DeclName,
+        assoc: &AssocSet,
+        out: &mut Vec<(DeclId, DeclId)>,
+        explain: bool,
+        mut all: Option<&mut Vec<(DeclId, DeclId)>>,
+    ) -> (Vec<DeclId>, Vec<DeclId>) {
         let mut also = Vec::new();
         // The candidates ordinary lookup found, before this lookup's.
         let ordinary = out.len();
-        let assoc = self.adl_associated_set_with(args, loc, explain);
         for &ns in &assoc.namespaces {
             let r = self.ast.lookup_local(ns, name);
             for (raw, flags) in r.iter_with_flags() {
@@ -211,10 +231,15 @@ impl Sema<'_, '_> {
                     if !self.friend_of_any(d, &assoc.classes) {
                         continue;
                     }
-                } else if !self.module_adl_visible(raw, &assoc) {
+                } else if !self.module_adl_visible(raw, assoc) {
                     continue;
                 }
                 let f = self.ast.first(d);
+                if let Some(all) = all.as_deref_mut()
+                    && !all.iter().any(|&(o, _)| self.ast.first(o) == f)
+                {
+                    all.push((d, raw));
+                }
                 if out.iter().any(|&(o, _)| self.ast.first(o) == f) {
                     if explain
                         && !also.contains(&f)
@@ -227,11 +252,12 @@ impl Sema<'_, '_> {
                 out.push((d, raw));
             }
         }
-        explain.then(|| AdlFacts {
-            assoc,
-            also,
-            only: out[ordinary..].iter().map(|&(d, _)| self.ast.first(d)).collect(),
-        })
+        let only = if explain {
+            out[ordinary..].iter().map(|&(d, _)| self.ast.first(d)).collect()
+        } else {
+            Vec::new()
+        };
+        (also, only)
     }
 
     /// All classes in `classes` (in `classes` order) that declare `d` (or

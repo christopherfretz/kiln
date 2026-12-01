@@ -1310,6 +1310,25 @@ impl Sema<'_, '_> {
                 self.invalidate(d);
                 return true;
             }
+            if typedef(self, d)
+                && !is_type_kind(self.kind_of(t))
+                && !matches!(
+                    self.kind_of(t),
+                    DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingIfExists
+                )
+            {
+                // clang `MergeTypedefNameDecl`: a shadow whose target
+                // declares no type is "redefinition ... as different kind
+                // of symbol", noted at the using-declarator (WP-3856).
+                let Some(n) = name.as_ident() else { continue };
+                let msg = self
+                    .diag(DiagId::sema_redefinition_different_kind, at.unwrap_or(self.decl_loc(d)))
+                    .arg(sym_str(self, n))
+                    .with_note(self.diag(DiagId::note_previous_definition, self.decl_loc(s)));
+                self.emit(msg);
+                self.invalidate(d);
+                return true;
+            }
             if !self.using_conflicts(t, d) {
                 continue;
             }
@@ -1522,6 +1541,28 @@ impl Sema<'_, '_> {
             .find(|&d| matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias))
     }
 
+    /// A namespace-name `name` (in `qual`, or unqualified) at `loc` whose
+    /// lookup finds two namespaces ([basic.lookup.general]/1: `::N` and
+    /// `::I::N` with `I` inline, [namespace.def.general]/7): clang's
+    /// "reference to 'N' is ambiguous" with a note per candidate. True
+    /// when diagnosed (WP-3856).
+    pub fn diagnose_ambiguous_namespace_name(
+        &mut self,
+        qual: Option<DeclId>,
+        name: Symbol,
+        loc: Loc,
+    ) -> bool {
+        let found = match qual {
+            Some(q) => self.lookup_qualified(q, name, LookupKind::Namespace),
+            None => self.lookup_name(name, LookupKind::Namespace),
+        };
+        if !self.is_ambiguous_namespace_scope_lookup(&found) {
+            return false;
+        }
+        self.diagnose_ambiguous_reference(DeclName::ident(name), &found.decls, qual.is_none(), loc);
+        true
+    }
+
     /// `namespace name = qual target;` ([namespace.alias]).
     pub fn act_on_namespace_alias(
         &mut self,
@@ -1531,6 +1572,9 @@ impl Sema<'_, '_> {
         target: Symbol,
         target_loc: Loc,
     ) -> Option<DeclId> {
+        if self.diagnose_ambiguous_namespace_name(qual.map(|q| q.ctx), target, target_loc) {
+            return None;
+        }
         let Some(t) = self.lookup_namespace_name(qual.map(|q| q.ctx), target) else {
             self.error(DiagId::parse_expected_namespace_name, target_loc);
             return None;
@@ -1579,6 +1623,17 @@ impl Sema<'_, '_> {
                     return None;
                 }
             }
+        }
+        // A using-shadow of the scope or a block-scope `extern` of the
+        // namespace named `name` (WP-3856).
+        if prev.is_none()
+            && self.diagnose_form_kind_conflict(
+                name,
+                crate::kind_conflict::NewForm::Namespace,
+                name_loc,
+            )
+        {
+            return None;
         }
         let h = DeclHead::new(self.ctx, DeclName::ident(name), name_loc);
         let d = self.builder().namespace_alias(h, t, prev);

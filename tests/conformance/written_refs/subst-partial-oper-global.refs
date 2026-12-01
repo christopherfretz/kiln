@@ -12,7 +12,7 @@
 19:62-19:65  expr  'val' -> (dependent) in=shl@19:27 def=1+adl
 19:62-19:65  expr  'val' def=val@15:22
 19:62-19:65  expr  'val' -> val<a::X>@15:22 found=val@15:22 key=partial:shl@19:27<a::X, void> adl-ns= routes=ord(::->val@15:22)
-19:59-19:61  operator  '<<' -> (dependent) in=shl@19:27 def=1+adl
+19:59-19:61  operator  '<<' -> (dependent) in=shl@19:27 search=operator<<:unqualified+per-instantiation(member,adl) def=1+adl
 19:59-19:61  operator  '<<' def=operator<<@13:5
 19:59-19:61  operator  '<<' -> operator<<@13:5 key=partial:shl@19:27<a::X, void> adl-ns=a@10:11 adl-cls=a::X@11:8 adl-bring=a@10:11<-a::X@11:8 routes=ord(::->operator<<@13:5)
 19:34-19:40  template  'void_t' -> void_t@14:27 in=shl@19:27

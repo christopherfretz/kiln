@@ -9,7 +9,7 @@
 21:18-21:21  type  'Rec' -> lib::Rec@12:8 q=21:13 in=made@26:5 exp=26:1
 27:5-27:8  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=pointer@27:10 exp=27:1
 27:21-27:25  expr  'made' -> made@26:5 in=pointer@27:10
-27:20-27:21  operator  '&' -> (builtin) in=pointer@27:10 how=builtin adl-ns=lib@11:11 adl-cls=lib::Rec@12:8 adl-bring=lib@11:11<-lib::Rec@12:8 routes=none
+27:20-27:21  operator  '&' -> (builtin) in=pointer@27:10 how=builtin adl-ns=lib@11:11 adl-cls=lib::Rec@12:8 adl-bring=lib@11:11<-lib::Rec@12:8 routes=none search=operator&:member+unqualified+adl()
 29:29-29:32  nns  'lib' -> lib@11:11 in=k@29:18
 29:34-29:37  type  'Rec' -> lib::Rec@12:8 q=29:29 in=k@29:18
 29:49-29:50  expr  'k' -> k@29:18 in=defaults@29:5
@@ -40,7 +40,7 @@
 44:44-44:45  expr  't' -> t@44:30 in=twice@44:22
 44:46-44:47  member  'n' -> (dependent) in=twice@44:22
 44:46-44:47  member  'n' -> lib::Rec::n@13:7 spec=twice<lib::Rec>@44:22
-44:48-44:49  operator  '*' -> (dependent) in=twice@44:22 def=0+adl
+44:48-44:49  operator  '*' -> (dependent) in=twice@44:22 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
 44:48-44:49  operator  '*' -> (builtin) spec=twice<lib::Rec>@44:22 how=builtin routes=none
 45:20-45:25  expr  'twice' -> twice<Rec>@44:22 found=twice@44:22 in=instantiated@45:5 adl-ns=lib@11:11 adl-cls=lib::Rec@12:8 adl-bring=lib@11:11<-lib::Rec@12:8 routes=ord(::->twice@44:22)
 45:26-45:29  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=instantiated@45:5
@@ -72,7 +72,7 @@
 50:55-50:56  member  'v' -> lib::Box<>::v@17:5 spec=HasN@50:9
 50:57-50:58  member  'n' -> (dependent) in=HasN@50:9
 50:57-50:58  member  'n' -> lib::Rec::n@13:7 spec=HasN@50:9
-50:51-50:52  operator  '+' -> (dependent) in=HasN@50:9 def=0+adl
+50:51-50:52  operator  '+' -> (dependent) in=HasN@50:9 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 50:51-50:52  operator  '+' -> (builtin) spec=HasN@50:9 how=builtin routes=none
 51:20-51:23  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=static_assert@51:1
 51:15-51:19  concept  'HasN' -> HasN@50:9 in=static_assert@51:1

@@ -4,8 +4,8 @@
 17:30-17:31  type  'B' -> lib::B@15:8 in=(anonymous)@17:31
 22:31-22:32  type  'U' -> U@22:19 in=K::K<T>@22:43
 22:38-22:39  type  'U' -> U@22:19 in=K::K<T>@22:43
-22:35-22:37  operator  '==' -> (dependent) in=K::K<T>@22:43 def=0+adl
-22:35-22:37  operator  '==' -> lib::operator==@16:16 spec=K<int>::K<lib::A>@22:43 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
+22:35-22:37  operator  '==' -> (dependent) in=K::K<T>@22:43 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+22:35-22:37  operator  '==' -> lib::operator==@16:16 spec=K<int>::K<lib::A>@22:43 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 22:45-22:46  type  'U' -> U@22:19 in=(anonymous)@22:46
 24:1-24:2  template  'K' -> K@21:27 in=k@24:8
 24:10-24:13  nns  'lib' -> lib@13:11 in=k@24:8
@@ -13,9 +13,9 @@
 27:33-27:34  type  'U' -> U@27:17 in=(anonymous)@27:34
 28:29-28:30  type  'U' -> U@28:17 in=<deduction guide for G>@28:41
 28:36-28:37  type  'U' -> U@28:17 in=<deduction guide for G>@28:41
-28:33-28:35  operator  '==' -> (dependent) in=<deduction guide for G>@28:41 def=0+adl
-28:33-28:35  operator  '==' -> lib::operator==@16:16 spec=<deduction guide for G><lib::A>@28:41 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
-28:33-28:35  operator  '==' -> lib::operator==@16:16 spec=<deduction guide for GA><lib::A>@32:20 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
+28:33-28:35  operator  '==' -> (dependent) in=<deduction guide for G>@28:41 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+28:33-28:35  operator  '==' -> lib::operator==@16:16 spec=<deduction guide for G><lib::A>@28:41 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
+28:33-28:35  operator  '==' -> lib::operator==@16:16 spec=<deduction guide for GA><lib::A>@32:20 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 28:43-28:44  type  'U' -> U@28:17 in=(anonymous)@28:44
 28:51-28:52  type  'U' -> U@28:17 in=<deduction guide for G>@28:41
 28:49-28:50  template  'G' -> G@27:27 in=<deduction guide for G>@28:41
@@ -30,18 +30,18 @@
 33:14-33:15  type  'A' -> lib::A@14:8 q=33:9 in=ga@33:4
 37:12-37:13  type  'T' -> T@36:17 in=H::H<T>@37:24
 37:19-37:20  type  'T' -> T@36:17 in=H::H<T>@37:24
-37:16-37:18  operator  '==' -> (dependent) in=H::H<T>@37:24 def=0+adl
-37:16-37:18  operator  '==' -> lib::operator==@16:16 spec=<deduction guide for H><lib::A>@37:24 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
-37:16-37:18  operator  '==' -> lib::operator==@16:16 spec=H<lib::A>@36:27 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
+37:16-37:18  operator  '==' -> (dependent) in=H::H<T>@37:24 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+37:16-37:18  operator  '==' -> lib::operator==@16:16 spec=<deduction guide for H><lib::A>@37:24 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
+37:16-37:18  operator  '==' -> lib::operator==@16:16 spec=H<lib::A>@36:27 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 37:26-37:27  type  'T' -> T@36:17 in=(anonymous)@37:27
 39:1-39:2  template  'H' -> H@36:27 in=h@39:3
 39:7-39:10  nns  'lib' -> lib@13:11 in=h@39:3
 39:12-39:13  type  'A' -> lib::A@14:8 q=39:7 in=h@39:3
 43:31-43:32  type  'U' -> U@43:19 in=HT::HT<T>@43:43
 43:38-43:39  type  'U' -> U@43:19 in=HT::HT<T>@43:43
-43:35-43:37  operator  '==' -> (dependent) in=HT::HT<T>@43:43 def=0+adl
-43:35-43:37  operator  '==' -> lib::operator==@16:16 spec=<deduction guide for HT><int, lib::A>@43:43 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
-43:35-43:37  operator  '==' -> lib::operator==@16:16 spec=HT<int>::HT<lib::A>@43:43 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
+43:35-43:37  operator  '==' -> (dependent) in=HT::HT<T>@43:43 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+43:35-43:37  operator  '==' -> lib::operator==@16:16 spec=<deduction guide for HT><int, lib::A>@43:43 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
+43:35-43:37  operator  '==' -> lib::operator==@16:16 spec=HT<int>::HT<lib::A>@43:43 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 43:46-43:47  type  'T' -> T@42:17 in=(anonymous)@43:47
 43:49-43:50  type  'U' -> U@43:19 in=(anonymous)@43:50
 45:1-45:3  template  'HT' -> HT@42:27 in=ht@45:4
@@ -49,22 +49,22 @@
 45:18-45:19  type  'A' -> lib::A@14:8 q=45:13 in=ht@45:4
 49:31-49:32  type  'U' -> U@49:19 in=Conv::operator type-parameter-0-0@49:43
 49:38-49:39  type  'U' -> U@49:19 in=Conv::operator type-parameter-0-0@49:43
-49:35-49:37  operator  '==' -> (dependent) in=Conv::operator type-parameter-0-0@49:43 def=0+adl
-49:35-49:37  operator  '==' -> lib::operator==@16:16 spec=Conv::operator A<lib::A>@49:43 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
+49:35-49:37  operator  '==' -> (dependent) in=Conv::operator type-parameter-0-0@49:43 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+49:35-49:37  operator  '==' -> lib::operator==@16:16 spec=Conv::operator A<lib::A>@49:43 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 49:52-49:53  type  'U' -> U@49:19 in=Conv::operator type-parameter-0-0@49:43
 51:1-51:4  nns  'lib' -> lib@13:11 in=a@51:8
 51:6-51:7  type  'A' -> lib::A@14:8 q=51:1 in=a@51:8
 51:12-51:16  type  'Conv' -> Conv@48:8 in=a@51:8
 55:31-55:32  type  'T' -> T@54:17 in=MT::MT<T>@55:57
 55:38-55:39  type  'T' -> T@54:17 in=MT::MT<T>@55:57
-55:35-55:37  operator  '==' -> (dependent) in=MT::MT<T>@55:57 def=0+adl
-55:35-55:37  operator  '==' -> lib::operator==@16:16 spec=MT<lib::A>::MT<lib::B>@55:57 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
-55:35-55:37  operator  '==' -> lib::operator==@16:16 spec=MT<lib::A>@54:27 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
+55:35-55:37  operator  '==' -> (dependent) in=MT::MT<T>@55:57 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+55:35-55:37  operator  '==' -> lib::operator==@16:16 spec=MT<lib::A>::MT<lib::B>@55:57 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
+55:35-55:37  operator  '==' -> lib::operator==@16:16 spec=MT<lib::A>@54:27 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 55:45-55:46  type  'U' -> U@55:19 in=MT::MT<T>@55:57
 55:52-55:53  type  'U' -> U@55:19 in=MT::MT<T>@55:57
-55:49-55:51  operator  '==' -> (dependent) in=MT::MT<T>@55:57 def=0+adl
-55:49-55:51  operator  '==' -> lib::operator==@17:16 spec=MT<lib::A>::MT<lib::B>@55:57 how=adl adl-ns=lib@13:11 adl-cls=lib::B@15:8 adl-bring=lib@13:11<-lib::B@15:8 routes=adl-ns(lib@13:11->lib::operator==@17:16)
-55:42-55:44  operator  '||' -> (dependent) in=MT::MT<T>@55:57 def=0+adl
+55:49-55:51  operator  '==' -> (dependent) in=MT::MT<T>@55:57 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+55:49-55:51  operator  '==' -> lib::operator==@17:16 spec=MT<lib::A>::MT<lib::B>@55:57 how=adl adl-ns=lib@13:11 adl-cls=lib::B@15:8 adl-bring=lib@13:11<-lib::B@15:8 routes=adl-ns(lib@13:11->lib::operator==@17:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
+55:42-55:44  operator  '||' -> (dependent) in=MT::MT<T>@55:57 search=operator||:unqualified+per-instantiation(member,adl) def=0+adl
 55:42-55:44  operator  '||' -> (builtin) spec=MT<lib::A>::MT<lib::B>@55:57 how=builtin routes=none
 55:60-55:61  type  'U' -> U@55:19 in=(anonymous)@55:61
 57:4-57:7  nns  'lib' -> lib@13:11 in=mt@57:12
@@ -74,8 +74,8 @@
 57:20-57:21  type  'B' -> lib::B@15:8 q=57:15 in=mt@57:12
 61:41-61:42  type  'U' -> U@61:19 in=SpecCtor::SpecCtor@61:53
 61:48-61:49  type  'U' -> U@61:19 in=SpecCtor::SpecCtor@61:53
-61:45-61:47  operator  '==' -> (dependent) in=SpecCtor::SpecCtor@61:53 def=0+adl
-61:45-61:47  operator  '==' -> lib::operator==@16:16 spec=SpecCtor::SpecCtor<lib::A>@61:53 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
+61:45-61:47  operator  '==' -> (dependent) in=SpecCtor::SpecCtor@61:53 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+61:45-61:47  operator  '==' -> lib::operator==@16:16 spec=SpecCtor::SpecCtor<lib::A>@61:53 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 61:62-61:63  type  'U' -> U@61:19 in=(anonymous)@61:63
 63:23-63:31  nns  'SpecCtor' -> SpecCtor@60:8 in=SpecCtor::SpecCtor<A>@63:33
 63:42-63:45  nns  'lib' -> lib@13:11 in=(anonymous)@63:48
@@ -83,8 +83,8 @@
 63:33-63:41  spec-target  'SpecCtor' -> SpecCtor::SpecCtor@61:53 q=63:23 in=SpecCtor::SpecCtor<A>@63:33
 66:41-66:42  type  'U' -> U@66:19 in=SpecMem::SpecMem<T>@66:53
 66:48-66:49  type  'U' -> U@66:19 in=SpecMem::SpecMem<T>@66:53
-66:45-66:47  operator  '==' -> (dependent) in=SpecMem::SpecMem<T>@66:53 def=0+adl
-66:45-66:47  operator  '==' -> lib::operator==@16:16 spec=SpecMem<int>::SpecMem<lib::A>@66:53 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
+66:45-66:47  operator  '==' -> (dependent) in=SpecMem::SpecMem<T>@66:53 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+66:45-66:47  operator  '==' -> lib::operator==@16:16 spec=SpecMem<int>::SpecMem<lib::A>@66:53 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 66:61-66:62  type  'U' -> U@66:19 in=(anonymous)@66:62
 68:35-68:42  nns  'SpecMem' -> SpecMem@65:27 in=SpecMem<int>::SpecMem<A>@68:49
 68:57-68:60  nns  'lib' -> lib@13:11 in=(anonymous)@68:63
@@ -92,8 +92,8 @@
 68:49-68:56  spec-target  'SpecMem' -> SpecMem<int>::SpecMem@66:53 q=68:35 in=SpecMem<int>::SpecMem<A>@68:49
 71:41-71:42  type  'U' -> U@71:19 in=SpecConv::operator type-parameter-0-0@71:53
 71:48-71:49  type  'U' -> U@71:19 in=SpecConv::operator type-parameter-0-0@71:53
-71:45-71:47  operator  '==' -> (dependent) in=SpecConv::operator type-parameter-0-0@71:53 def=0+adl
-71:45-71:47  operator  '==' -> lib::operator==@16:16 spec=SpecConv::operator A<lib::A>@71:53 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
+71:45-71:47  operator  '==' -> (dependent) in=SpecConv::operator type-parameter-0-0@71:53 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+71:45-71:47  operator  '==' -> lib::operator==@16:16 spec=SpecConv::operator A<lib::A>@71:53 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 71:62-71:63  type  'U' -> U@71:19 in=SpecConv::operator type-parameter-0-0@71:53
 73:23-73:31  nns  'SpecConv' -> SpecConv@70:8 in=SpecConv::operator type-parameter-0-0<A>@73:33
 73:42-73:45  nns  'lib' -> lib@13:11 in=SpecConv::operator type-parameter-0-0<A>@73:33
@@ -101,8 +101,8 @@
 73:33-73:48  spec-target  'operator lib::A' -> SpecConv::operator type-parameter-0-0@71:53 q=73:23 in=SpecConv::operator type-parameter-0-0<A>@73:33
 77:12-77:13  type  'T' -> T@76:17 in=OnlyT::OnlyT<T>@77:24
 77:19-77:20  type  'T' -> T@76:17 in=OnlyT::OnlyT<T>@77:24
-77:16-77:18  operator  '==' -> (dependent) in=OnlyT::OnlyT<T>@77:24 def=0+adl
-77:16-77:18  operator  '==' -> lib::operator==@16:16 spec=OnlyT<lib::A>@76:27 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16)
+77:16-77:18  operator  '==' -> (dependent) in=OnlyT::OnlyT<T>@77:24 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+77:16-77:18  operator  '==' -> lib::operator==@16:16 spec=OnlyT<lib::A>@76:27 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 79:7-79:10  nns  'lib' -> lib@13:11 in=ot@79:15
 79:12-79:13  type  'A' -> lib::A@14:8 q=79:7 in=ot@79:15
 79:1-79:6  template  'OnlyT' -> OnlyT@76:27 in=ot@79:15
@@ -110,8 +110,8 @@
 83:14-83:15  type  'B' -> lib::B@15:8 q=83:9 in=(anonymous)@83:15
 84:31-84:32  type  'U' -> U@84:19 in=Multi::Multi@84:43
 84:38-84:39  type  'U' -> U@84:19 in=Multi::Multi@84:43
-84:35-84:37  operator  '==' -> (dependent) in=Multi::Multi@84:43 def=0+adl
-84:35-84:37  operator  '==' -> lib::operator==@17:16 spec=Multi::Multi<lib::B>@84:43 how=adl adl-ns=lib@13:11 adl-cls=lib::B@15:8 adl-bring=lib@13:11<-lib::B@15:8 routes=adl-ns(lib@13:11->lib::operator==@17:16)
+84:35-84:37  operator  '==' -> (dependent) in=Multi::Multi@84:43 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+84:35-84:37  operator  '==' -> lib::operator==@17:16 spec=Multi::Multi<lib::B>@84:43 how=adl adl-ns=lib@13:11 adl-cls=lib::B@15:8 adl-bring=lib@13:11<-lib::B@15:8 routes=adl-ns(lib@13:11->lib::operator==@17:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 84:49-84:50  type  'U' -> U@84:19 in=(anonymous)@84:50
 86:1-86:6  type  'Multi' -> Multi@82:8 in=m@86:7
 86:11-86:14  nns  'lib' -> lib@13:11 in=m@86:7
@@ -121,7 +121,7 @@
 93:37-93:38  type  'U' -> U@93:17 in=(anonymous)@93:38
 94:29-94:30  type  'U' -> U@94:17 in=<deduction guide for SFG>@94:41
 94:36-94:37  type  'U' -> U@94:17 in=<deduction guide for SFG>@94:41
-94:33-94:35  operator  '==' -> (dependent) in=<deduction guide for SFG>@94:41 def=0+adl
+94:33-94:35  operator  '==' -> (dependent) in=<deduction guide for SFG>@94:41 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
 94:45-94:46  type  'U' -> U@94:17 in=(anonymous)@94:46
 94:55-94:56  type  'U' -> U@94:17 in=<deduction guide for SFG>@94:41
 94:51-94:54  template  'SFG' -> SFG@93:27 in=<deduction guide for SFG>@94:41
