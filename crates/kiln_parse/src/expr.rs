@@ -2844,15 +2844,27 @@ impl Parser<'_, '_> {
         };
         let nl = self.bump().span.lo;
         self.note_wname(nl, link);
+        // `D::f<int>` where `D`'s `f` is a member template beside a
+        // dependent using-declarator (`using T::f;`): a member of an
+        // unknown specialization as with `D::template f<int>` (WP-3846).
+        let template_id = self.at(Punct::Less)
+            && (template_kw
+                || qual.is_some_and(|q| {
+                    self.s.names_dependent_using(q.ctx, name)
+                        && matches!(
+                            self.s.classify_name(name, Some(q.ctx)),
+                            NameClass::FunctionTemplate(..)
+                        )
+                }));
         if let Some(q) = qual
-            && let Some(nns) = self.s.dep_member_nns(q, name, template_kw && self.at(Punct::Less))
+            && let Some(nns) = self.s.dep_member_nns(q, name, template_id)
         {
             // `T::template f` with no template argument list
             // ([temp.names]/6; clang's `TNK_Dependent_template_name`).
             if template_kw && !self.at(Punct::Less) {
                 self.s.diag_missing_template_arg_list(nl);
             }
-            let targs = if template_kw && self.at(Punct::Less) {
+            let targs = if template_id {
                 let (args, _, _) = self.parse_template_arg_list()?;
                 Some(self.s.ast.types.arg_list(&args))
             } else {

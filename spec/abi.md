@@ -1257,7 +1257,15 @@ unadjusted alignment, as the classification does (WP-583).
 **abi_tag.** `[[gnu::abi_tag("a","b")]]` / `__attribute__((abi_tag(...)))`
 is an `AttrKind::ABI_TAG` node whose `a` is the interned symbol of the
 sorted, de-duplicated tags joined by `,` (a non-string argument is
-`parse_attribute_requires_string`; an empty list attaches nothing).
+`parse_attribute_requires_string`). Without arguments (`b` = 1 until the
+subject is known, clang `handleAbiTagAttr`) it tags a named inline
+namespace with the namespace's name (`inline namespace __test1
+__attribute__((abi_tag))` gives `_Z1fB7__test1v`,
+`tests/mangle/abi_tag_namespace_no_args.cpp`); on any other declaration
+it is `'abi_tag' attribute takes at least 1 argument` and dropped. On a
+namespace that is not inline, or inline and anonymous, it is
+`'abi_tag' attribute on {non-inline|anonymous} namespace ignored`,
+non-inline checked first, with or without arguments (WP-3844).
 `mangle::abi_tags(ast, d)` finds the tags of a declaration: any redecl
 carrying the attribute, else the template pattern (`template_info`,
 `spec_info` of the primary) or the instantiation source

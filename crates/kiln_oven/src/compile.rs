@@ -1805,6 +1805,19 @@ impl<'a> Compiler<'a> {
         self.trap_loc(loc, msg.to_owned());
     }
 
+    /// Fails the evaluation without a note at `e` if it is type- or
+    /// value-dependent ([`is_dependent_valid`]); returns whether it did.
+    /// Checked where each expression is compiled (`rv`, `rv_inner`,
+    /// `init_inner`, `lv`, `effect`), so no dependent form reaches their
+    /// kind matches (WP-3845).
+    fn dependent_trap(&mut self, e: ExprId) -> bool {
+        if !is_dependent_valid(self.b.ast(), e) {
+            return false;
+        }
+        self.trap(e, "");
+        true
+    }
+
     /// [expr.const]/10.22 (before C++26 and P3068, as clang 19):
     /// evaluating a throw-expression is not a core constant expression;
     /// the generic note at the `throw`.
@@ -2969,12 +2982,30 @@ impl Compiler<'_> {
                         // capture, [basic.def.odr]/5): only the taken one
                         // is compiled. The condition is still tested, as
                         // clang's `EvaluateStmt` does, for the step count.
+                        // A value-dependent condition (in the body of a
+                        // closure clang makes never dependent, though it
+                        // names an open template parameter: a lambda in a
+                        // default template argument) has no value: the
+                        // evaluation fails without a note, as clang's
+                        // `EvaluateCond` does (WP-3845).
+                        if let Some(c) = d.cond
+                            && is_dependent_valid(self.b.ast(), c)
+                        {
+                            self.trap(c, "");
+                            self.close_scope();
+                            self.next = m;
+                            return;
+                        }
                         let taken = match d.cond {
-                            Some(c) if kind == IfKind::Constexpr => self
-                                .stored_value(c)
-                                .and_then(|v| self.ast().consts.scalar(v))
-                                .and_then(|x| scalar_bits(&x))
-                                .map(|b| b != 0),
+                            Some(c)
+                                if kind == IfKind::Constexpr
+                                    && self.node(c).kind() == ExprKind::ConstantExpr =>
+                            {
+                                self.stored_value(c)
+                                    .and_then(|v| self.ast().consts.scalar(v))
+                                    .and_then(|x| scalar_bits(&x))
+                                    .map(|b| b != 0)
+                            }
                             _ => None,
                         };
                         let (then, els) = match taken {
@@ -3193,11 +3224,13 @@ impl Compiler<'_> {
                     self.contract_check(s);
                 }
             }
-            StmtKind::CXXExpansionStmt => unreachable!(
-                "an expansion statement is left unexpanded only in a template pattern \
-                 (`act_on_finish_expansion`); its instantiation is expanded \
-                 (`expand_expansion`), and the Oven compiles no pattern"
-            ),
+            // An expansion statement is left unexpanded only where it is
+            // dependent (`act_on_finish_expansion`): in a template pattern,
+            // which the Oven never compiles, or in the body of a closure
+            // clang makes never dependent though it names an open template
+            // parameter (`is_dependent_valid`): the evaluation fails
+            // without a note (WP-3845).
+            StmtKind::CXXExpansionStmt => self.trap_loc(n.loc(), String::new()),
             StmtKind::CXXCatchStmt => unreachable!(
                 "a handler is only ever a child of its try-block (`act_on_catch`'s results \
                  go to `act_on_try` alone), compiled by `try_stmt`"
@@ -3315,6 +3348,18 @@ impl Compiler<'_> {
         let loc = ast.stmts.get(s).loc();
         let (Some(begin), Some(end), Some(cond), Some(inc)) = (d.begin, d.end, d.cond, d.inc)
         else {
+            // A dependent range (in a closure clang makes never dependent,
+            // `is_dependent_valid`) has no iterators yet: the evaluation
+            // fails without a note, as clang's (WP-3845).
+            if ast
+                .decls
+                .var(d.range)
+                .and_then(|v| v.init)
+                .is_some_and(|i| is_dependent_valid(ast, i))
+            {
+                self.trap_loc(loc, String::new());
+                return;
+            }
             self.trap_loc(loc, "kiln: a range-based for statement without its iterators".into());
             return;
         };
@@ -4513,6 +4558,9 @@ impl Compiler<'_> {
     /// Evaluates scalar prvalue `e` into some register (possibly a local's
     /// own register: the caller must not write it).
     fn rv(&mut self, e: ExprId) -> u32 {
+        if self.dependent_trap(e) {
+            return self.reg();
+        }
         let ast = self.ast();
         let e0 = skip_parens(ast, e);
         let n = *ast.exprs.get(e0);
@@ -4555,7 +4603,7 @@ impl Compiler<'_> {
     }
 
     fn rv_inner(&mut self, e: ExprId, dst: u32) {
-        if self.variably_modified(e) {
+        if self.variably_modified(e) || self.dependent_trap(e) {
             return;
         }
         if self.is_wide_expr(e) {
@@ -4621,7 +4669,7 @@ impl Compiler<'_> {
                     }
                 }
                 None => unreachable!(
-                    "a reflect-expression holds its interned id: sema's `build_reflect_expr` replaces one whose interning failed by a recovery expression, and a value-dependent one is never evaluated (`value::eval_at`)"
+                    "a reflect-expression holds its interned id: sema's `build_reflect_expr` replaces one whose interning failed by a recovery expression, and a value-dependent one is never compiled (`dependent_trap`)"
                 ),
             },
             ExprKind::ArrayTypeTraitExpr => {
@@ -4735,7 +4783,7 @@ impl Compiler<'_> {
                     self.emit_note_rejected(rej);
                 } else {
                     unreachable!(
-                        "a prvalue DeclRefExpr names an enumerator with its value or a function: a variable is an lvalue, a non-type template parameter is replaced by its argument, and a value-dependent enumerator is never evaluated (`value::eval_at`)"
+                        "a prvalue DeclRefExpr names an enumerator with its value or a function: a variable is an lvalue, a non-type template parameter is replaced by its argument, and a value-dependent enumerator is never compiled (`dependent_trap`)"
                     );
                 }
             }
@@ -4918,12 +4966,12 @@ impl Compiler<'_> {
                 match self.ast().exprs.selected_operand(e) {
                     Some(x) => self.rv_inner(x, dst),
                     None => unreachable!(
-                        "only a dependent `__builtin_choose_expr` or `_Generic` has no selected operand, and a value-dependent expression is never evaluated (`value::eval_at`)"
+                        "only a dependent `__builtin_choose_expr` or `_Generic` has no selected operand, and a value-dependent expression is never compiled (`dependent_trap`)"
                     ),
                 }
             }
             k => unreachable!(
-                "`rv_inner` evaluates a scalar prvalue, not a {k:?}: a glvalue takes the arm above, a call and an opaque value their own arms, a class, array or vector prvalue is initialized in memory (`init_inner`), no expression of kind UserDefinedLiteral or EmbedExpr is built (a call; the literals), and the pack, splice and other dependent forms are built value-dependent only (`AstBuilder::size_of_pack`, `fold_expr`, `splice_expr`, ...), never evaluated (`value::eval_at`)"
+                "`rv_inner` evaluates a scalar prvalue, not a {k:?}: a glvalue takes the arm above, a call and an opaque value their own arms, a class, array or vector prvalue is initialized in memory (`init_inner`), no expression of kind UserDefinedLiteral or EmbedExpr is built (a call; the literals), and the pack, splice and other dependent forms are built value-dependent only (`AstBuilder::size_of_pack`, `fold_expr`, `splice_expr`, ...), never compiled (`dependent_trap`)"
             ),
         }
     }
@@ -5965,7 +6013,7 @@ impl Compiler<'_> {
             | CastKind::FloatingComplexCast
             | CastKind::IntegralComplexToFloatingComplex
             | CastKind::FloatingComplexToIntegralComplex => unreachable!(
-                "`cast` evaluates a scalar result: a dependent cast is value-dependent, never evaluated (`value::eval_at`); a union cast is never built (and would have class type) and a complex conversion's result is a complex value, initialized in memory (`init_inner`, `cx_op`): {ck:?}"
+                "`cast` evaluates a scalar result: a dependent cast is value-dependent, never compiled (`dependent_trap`); a union cast is never built (and would have class type) and a complex conversion's result is a complex value, initialized in memory (`init_inner`, `cx_op`): {ck:?}"
             ),
         }
     }
@@ -6335,9 +6383,14 @@ impl Compiler<'_> {
         }
     }
 
-    /// Whether glvalue `e` names a register local, through parentheses,
-    /// no-op glvalue casts and `std::move`-like calls
-    /// ([`regs::std_cast_arg`]).
+    /// Whether glvalue `e` designates a register local: through every
+    /// form the pre-scan passes its context to (`Scan::expr`'s `ok`):
+    /// parentheses, a selected `__builtin_choose_expr` / `_Generic`
+    /// operand, no-op glvalue casts, `std::move`-like calls
+    /// ([`regs::std_cast_arg`]), prefix `++`/`--` and `__extension__`,
+    /// the left operand of an assignment or compound assignment and the
+    /// right operand of a comma (WP-3845: `std::move(++p)`). Each of
+    /// those is a place `lv` computes for a register local too.
     fn reg_through(&self, e: ExprId) -> bool {
         let ast = self.b.ast();
         let mut e = e;
@@ -6345,6 +6398,12 @@ impl Compiler<'_> {
             let n = ast.exprs.get(e);
             match n.kind() {
                 ExprKind::ParenExpr => e = ast.exprs.operand(e),
+                ExprKind::ChooseExpr | ExprKind::GenericSelectionExpr => {
+                    match ast.exprs.selected_operand(e) {
+                        Some(x) => e = x,
+                        None => return false,
+                    }
+                }
                 k if k.is_cast()
                     && n.value_category().is_glvalue()
                     && ast.exprs.cast_kind(e) == CastKind::NoOp =>
@@ -6355,6 +6414,21 @@ impl Compiler<'_> {
                     Some(x) => e = x,
                     None => return false,
                 },
+                ExprKind::UnaryOperator
+                    if matches!(
+                        ast.exprs.unary_op(e),
+                        UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::Extension
+                    ) =>
+                {
+                    e = ast.exprs.operand(e);
+                }
+                ExprKind::BinaryOperator if ast.exprs.binary_op(e) == BinaryOp::Assign => {
+                    e = ast.exprs.operands(e)[0];
+                }
+                ExprKind::BinaryOperator if ast.exprs.binary_op(e) == BinaryOp::Comma => {
+                    e = ast.exprs.operands(e)[1];
+                }
+                ExprKind::CompoundAssignOperator => e = ExprId::new(n.a()),
                 ExprKind::DeclRefExpr => {
                     return matches!(self.locals.get(&ast.exprs.decl(e)), Some(Local::Reg(_)));
                 }
@@ -6374,7 +6448,7 @@ impl Compiler<'_> {
     }
 
     fn lv(&mut self, e: ExprId, acc: Access) -> Place {
-        if self.variably_modified(e) {
+        if self.variably_modified(e) || self.dependent_trap(e) {
             return Place::Mem(self.reg());
         }
         let n = self.node(e);
@@ -6471,7 +6545,7 @@ impl Compiler<'_> {
                         return Place::Mem(self.reg());
                     }
                     k => unreachable!(
-                        "a glvalue DeclRefExpr names a variable, a parameter, a template parameter object, a binding, a function, a member or a result name, not a {k:?}: a non-type template parameter is replaced by its argument, and a value-dependent expression is never evaluated (`value::eval_at`)"
+                        "a glvalue DeclRefExpr names a variable, a parameter, a template parameter object, a binding, a function, a member or a result name, not a {k:?}: a non-type template parameter is replaced by its argument, and a value-dependent expression is never compiled (`dependent_trap`)"
                     ),
                 }
                 // The access through a binding's variable is the binding's.
@@ -6819,7 +6893,9 @@ impl Compiler<'_> {
                 Place::Mem(r)
             }
             // `std::move(t)` of a register local: the local itself (the
-            // pre-scan saw no address of it, `regs::std_cast_arg`).
+            // pre-scan saw no address of it, `regs::std_cast_arg`), also
+            // through `++t`, `t = x`, `(u, t)` and the other forms the scan
+            // looks through (`reg_through`).
             ExprKind::CallExpr
                 if regs::std_cast_arg(self.ast(), e).is_some_and(|x| self.reg_through(x)) =>
             {
@@ -6930,7 +7006,7 @@ impl Compiler<'_> {
                 Place::Mem(self.reg())
             }
             k => unreachable!(
-                "`lv` takes a glvalue or a class prvalue, not a {k:?} ({:?}): the glvalue forms have their arms, no built-in unary or binary operator but those `lv` handles yields a glvalue or a class, and the dependent forms are never evaluated (`value::eval_at`)",
+                "`lv` takes a glvalue or a class prvalue, not a {k:?} ({:?}): the glvalue forms have their arms, no built-in unary or binary operator but those `lv` handles yields a glvalue or a class, and the dependent forms are never compiled (`dependent_trap`)",
                 n.value_category()
             ),
         }
@@ -7225,6 +7301,9 @@ impl Compiler<'_> {
     }
 
     pub(super) fn init_inner(&mut self, e: ExprId, p: u32, ty: OTy) {
+        if self.dependent_trap(e) {
+            return;
+        }
         if self.o.types.has_opaque(ty)
             && !matches!(
                 self.ast().types.canonical_view(self.o.types.info(ty).q),
@@ -7293,6 +7372,10 @@ impl Compiler<'_> {
                 self.emit_at(Op::ZeroInit, 0, &[p, ty.0], e);
                 return;
             }
+            // A `throw` arm of a conditional whose other arm initializes
+            // the object ([expr.cond]/2): the throw, nothing initialized
+            // (WP-3845).
+            ExprKind::CXXThrowExpr => return self.throw_expr(e),
             // `V()` of a vector type: zero lanes ([dcl.init.general]/9;
             // WP-1468).
             ExprKind::CXXScalarValueInitExpr if self.o.types.is_aggregate(ty) => {
@@ -7563,12 +7646,12 @@ impl Compiler<'_> {
                 match self.ast().exprs.selected_operand(e) {
                     Some(x) => self.init_inner(x, p, ty),
                     None => unreachable!(
-                        "only a dependent `__builtin_choose_expr` or `_Generic` has no selected operand, and a value-dependent expression is never evaluated (`value::eval_at`)"
+                        "only a dependent `__builtin_choose_expr` or `_Generic` has no selected operand, and a value-dependent expression is never compiled (`dependent_trap`)"
                     ),
                 }
             }
             k => unreachable!(
-                "`init_inner` reaches its kind match with a class, array, bool vector or wide `_BitInt` prvalue, not a {k:?}: a glvalue is copied (the arm above), a scalar or a vector or complex operation is evaluated before the match, a literal, a reference to a declaration or an arithmetic operator has no aggregate type, and the pack, splice and other dependent forms are built value-dependent only, never evaluated (`value::eval_at`)"
+                "`init_inner` reaches its kind match with a class, array, bool vector or wide `_BitInt` prvalue, not a {k:?}: a glvalue is copied (the arm above), a scalar or a vector or complex operation is evaluated before the match, a literal, a reference to a declaration or an arithmetic operator has no aggregate type, and the pack, splice and other dependent forms are built value-dependent only, never compiled (`dependent_trap`)"
             ),
         }
     }
@@ -7988,7 +8071,7 @@ impl Compiler<'_> {
 
     /// Evaluates `e` for its side effects.
     fn effect(&mut self, e: ExprId) {
-        if self.skip_effects.contains(&e) {
+        if self.skip_effects.contains(&e) || self.dependent_trap(e) {
             return;
         }
         let m = self.next;
@@ -9061,6 +9144,21 @@ pub(crate) fn is_vla(ast: &kiln_ast::Ast, q: QualType) -> bool {
             _ => return false,
         }
     }
+}
+
+/// Whether `e` is type- or value-dependent and not erroneous
+/// ([temp.dep.expr], [temp.dep.constexpr]): it has no value until its
+/// template is instantiated. `value::eval_at` refuses such a root, but a
+/// body the Oven compiles can still hold one: the call operator of a
+/// closure type clang makes never dependent though its body names an
+/// open template parameter (a lambda in a default template argument,
+/// `Sema::substituted_lambda_never_dependent`). Its evaluation fails
+/// without a note, as clang's does (`EvaluateCond`,
+/// `EvaluateDependentExpr`; WP-3845).
+fn is_dependent_valid(ast: &kiln_ast::Ast, e: ExprId) -> bool {
+    use kiln_ast::expr::ExprDeps;
+    let deps = ast.exprs.get(e).deps();
+    deps.intersects(ExprDeps::TYPE.with(ExprDeps::VALUE)) && !deps.contains(ExprDeps::ERROR)
 }
 
 /// Whether `q` (or its array element type) is a class whose definition

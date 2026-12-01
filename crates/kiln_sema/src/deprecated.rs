@@ -15,7 +15,7 @@
 //! increment / decrement of a volatile object, the use of the result of
 //! an assignment to one, and a volatile structured binding declaration.
 
-use kiln_ast::attr::AttrKind;
+use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{BinaryOp, ExprKind};
 use kiln_ast::ids::RawId;
@@ -290,19 +290,27 @@ impl Sema<'_, '_> {
             }
             // `abi_tag` applies to an inline, named namespace (an inline
             // one reopened without `inline` included); clang ignores it
-            // elsewhere with a warning (spec/abi.md §8.15).
+            // elsewhere with a warning, "non-inline" before "anonymous"
+            // (spec/abi.md §8.15). Without arguments it tags with the
+            // namespace's name (clang `handleAbiTagAttr`).
             if attr.kind == AttrKind::ABI_TAG {
-                let anonymous = self.ast.decls.get(ns).name().is_empty();
+                let name = self.ast.decls.get(ns).name();
                 let inline = self
                     .ast
                     .decls
                     .namespace(self.ast.first(ns))
                     .is_some_and(kiln_ast::decl::NamespaceData::is_inline);
-                if anonymous || !inline {
-                    let d = self
-                        .diag(DiagId::sema_abi_tag_namespace, attr.loc)
-                        .arg(u32::from(anonymous));
+                if name.is_empty() || !inline {
+                    let d =
+                        self.diag(DiagId::sema_abi_tag_namespace, attr.loc).arg(u32::from(inline));
                     self.emit(d);
+                    continue;
+                }
+                if attr.b != 0
+                    && let Some(sym) = name.as_ident()
+                {
+                    let tagged = AttrNode { a: sym.index(), b: 0, ..attr };
+                    kept.push(self.ast.attrs.push(tagged));
                     continue;
                 }
             }

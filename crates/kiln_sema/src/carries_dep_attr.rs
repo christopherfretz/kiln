@@ -22,8 +22,22 @@ impl Sema<'_, '_> {
     /// [dcl.attr.depend]/1 for parameter `p`: unless its function
     /// declarator declares a function or lambda (`in_function_decl`, also
     /// set for an exception declaration), each `carries_dependency` is an
-    /// error and is dropped.
+    /// error and is dropped. A tag-less `abi_tag` there is "takes at least
+    /// 1 argument" (clang `handleAbiTagAttr`, WP-3844; on other
+    /// declarations `Sema::check_decl_attrs` says it).
     pub fn act_on_param_decl_attrs(&mut self, p: &mut ParamInfo, in_function_decl: bool) {
+        p.attrs.retain(|&a| {
+            let node = *self.ast.attrs.get(a);
+            if node.kind != AttrKind::ABI_TAG || node.b == 0 {
+                return true;
+            }
+            let shown = self.attr_shown(&node, "abi_tag");
+            let msg = self
+                .diag(DiagId::sema_attribute_too_few_arguments_one, node.loc)
+                .arg(format!("'{shown}'"));
+            self.emit(msg);
+            false
+        });
         if in_function_decl {
             return;
         }

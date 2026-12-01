@@ -156,16 +156,18 @@ fn takes_expr_args(name: &str) -> bool {
 
 /// The attributes of [`takes_expr_args`] whose argument count is checked
 /// at parse time from the argument table (spec/parse.md §6.2 "Argument
-/// table", WP-1879): kiln's handlers of these accept a wrong count
-/// (`abi_tag`) or report it in other words (`aligned(1, 2)` is "takes no
-/// more than 1 argument", a `[[clang::x]]` one at clang 22 is named
-/// `clang::x`). The other handlers count as clang does, after their
-/// subject checks, so they keep clang's order.
+/// table", WP-1879): kiln's handlers of these accept a wrong count or
+/// report it in other words (`aligned(1, 2)` is "takes no more than 1
+/// argument", a `[[clang::x]]` one at clang 22 is named `clang::x`). The
+/// other handlers count as clang does, after their subject checks, so
+/// they keep clang's order. `abi_tag` is one of those: its table minimum
+/// of 1 (probed on a function) does not hold on an inline namespace,
+/// where no tags means the namespace's name (clang `handleAbiTagAttr`,
+/// WP-3844).
 fn counted_at_parse(name: &str) -> bool {
     matches!(
         kiln_ast::attr::normalize_attr_name(name),
-        "abi_tag"
-            | "alias"
+        "alias"
             | "aligned"
             | "alloc_align"
             | "alloc_size"
@@ -1512,19 +1514,19 @@ impl Parser<'_, '_> {
                 }
                 continue;
             }
-            if !self.at_string() && string_literal_arg(&text, args.len() - skipped) {
-                let at = self.tok().span.lo;
-                let d = self.s.diag(DiagId::parse_attribute_requires_string, at).arg(text);
-                self.emit(d);
-                self.skip_until(&[Punct::RParen], false, true);
-                return None;
-            }
+            let string_pos = string_literal_arg(&text, args.len() - skipped);
             // clang parses only a `StringArgument` position as an
             // unevaluated string; `annotate`'s other arguments are
             // expressions (`u8"s"`, `L"w"`; WP-1113).
             let annotate_expr =
                 !args.is_empty() && kiln_ast::attr::normalize_attr_name(&text) == "annotate";
-            let e = if self.at_string() && !annotate_expr {
+            let e = if string_pos {
+                let Some(e) = self.parse_attr_string_arg(&text) else {
+                    self.skip_until(&[Punct::RParen], false, true);
+                    return None;
+                };
+                Some(e)
+            } else if self.at_string() && !annotate_expr {
                 self.parse_string_literal(true)
             } else {
                 self.parse_assignment_expr()
@@ -1557,6 +1559,33 @@ impl Parser<'_, '_> {
         }
         self.expect_closing(Punct::RParen, Punct::LParen, open);
         ok.then_some(args)
+    }
+
+    /// A string-literal argument of attribute `name` (clang
+    /// `ParseUnevaluatedStringInAttribute`): an unevaluated string literal
+    /// (adjacent ones concatenated), perhaps in any number of parentheses,
+    /// which are dropped (glibc's fortify headers write
+    /// `__diagnose_if__(c, (msg), "warning")`). Another token in the
+    /// innermost parentheses is `expected string literal as argument of
+    /// 'name' attribute` there, then each `)` is expected as clang's
+    /// `BalancedDelimiterTracker` does; `None` on any error.
+    fn parse_attr_string_arg(&mut self, name: &str) -> crate::parser::PExpr {
+        // A loop, not recursion: the nesting depth is the user's.
+        let mut opens = Vec::new();
+        while let Some(open) = self.eat(Punct::LParen) {
+            opens.push(open);
+        }
+        let e = if self.at_string() {
+            self.parse_string_literal(true)
+        } else {
+            let d = self.s.diag(DiagId::parse_attribute_requires_string, self.loc()).arg(name);
+            self.emit(d);
+            None
+        };
+        while let Some(open) = opens.pop() {
+            self.expect_closing(Punct::RParen, Punct::LParen, open);
+        }
+        e
     }
 
     /// The arguments of attribute `name` in clang's common form, at the
@@ -1604,17 +1633,12 @@ impl Parser<'_, '_> {
         let skipped = if self.s.clang_compat >= 22 { 0 } else { args.len() };
         let mut pack = false;
         while more {
-            if !self.at_string() && string_at(args.len() - skipped) {
-                let d = self
-                    .s
-                    .diag(DiagId::parse_attribute_requires_string, self.loc())
-                    .arg(text.as_str());
-                self.emit(d);
-                self.skip_until(&[Punct::RParen], true, true);
-                return None;
-            }
-            let e = if self.at_string() && string_at(args.len() - skipped) {
-                self.parse_string_literal(true)
+            let e = if string_at(args.len() - skipped) {
+                let Some(e) = self.parse_attr_string_arg(&text) else {
+                    self.skip_until(&[Punct::RParen], true, true);
+                    return None;
+                };
+                Some(e)
             } else if self.at(Punct::LBrace) {
                 self.parse_init_list().ok().map(|l| self.s.act_on_braced_arg(l))
             } else {

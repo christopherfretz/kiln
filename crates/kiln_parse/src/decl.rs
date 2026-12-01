@@ -2967,6 +2967,12 @@ impl Parser<'_, '_> {
         let tag_amark_end = self.s.ast.clause_extents.attr_mark();
         let use_ = self.tag_use(ds, is_class, final_loc, ctx);
         let scoped = self.enum_key_use((keyword, kw_loc), (scoped, scoped_loc), fixed, use_);
+        // [temp.explicit]/3: `template class x {};` defines no
+        // specialization; clang's error at the `{` (or `:`), recovering as
+        // the plain class definition (WP-3846).
+        if is_class && use_ == TagUse::Definition && !Self::nested_tag_context(ctx) {
+            self.s.act_explicit_inst_class_definition(self.loc());
+        }
         // [expr.prim.id.qual]/3: the nested-name-specifier of a
         // class-head-name or enum-head-name is declarative and cannot
         // contain a splice-scope-specifier; the definition declares
