@@ -8,6 +8,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3856)
+
+- Declarations of different kinds of one name in one scope are rejected in
+  either order where they were accepted: a block-scope `extern` variable or
+  function and a later namespace, namespace alias, enumerator, typedef-name,
+  class, variable or alias template or concept of the enclosing namespace
+  (`void g() { extern int acme; } namespace acme {}`); a function template,
+  variable template or concept and a declaration of another kind; a
+  redefined concept (clang's "redefinition of concept ... with different
+  template parameters or requirements"); and a namespace, typedef-name,
+  class template, variable template or concept after a using-declarator or
+  `using enum` whose target is of another kind
+  (`using enum E; namespace v2 {}`).
+- A name found both in a namespace and in an element of its inline
+  namespace set is ambiguous wherever it is looked up, also as a
+  nested-name-specifier (`acme::g()`), the namespace of a namespace alias or
+  using-directive, and a class template name in a qualified template-id.
+
 ## [1.4.0] - 2026-11-30
 
 A feature release with the work made since 1.3.0. Most of it is an

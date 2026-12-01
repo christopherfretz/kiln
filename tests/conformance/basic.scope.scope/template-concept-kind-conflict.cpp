@@ -1,4 +1,4 @@
-// [basic.scope.scope]/4 and /6, [temp.pre]/7, [temp.concept]/1: a function
+// [basic.scope.scope]/4 and /6, [basic.def.odr]/1, [temp.concept]/1: a function
 // template, variable template or concept and a declaration of another kind
 // of the same name in one namespace scope potentially conflict, in either
 // order. A variable template is no variable, so a class of the name
