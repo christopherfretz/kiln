@@ -8,6 +8,57 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4018)
+
+- Prototype `ParmVar` declarations created while parsing a qualified
+  `friend` declaration whose qualifier names a namespace or class that
+  does not enclose the befriending class (friend function template
+  specializations such as `friend constexpr int ::acme::g<>(C);`,
+  deduced member template specialization friends, special-member
+  friends, `[temp.friend]/5` member friends, nested function-type
+  parameters, class template pattern and instantiation friends, and
+  error-recovery paths) are now adopted by the `Friend` declaration (or
+  the befriending class on error recovery) rather than left owned by the
+  qualifier scope, so `written_refs` `enclosing` chains, `lexical_ctx`,
+  `enclosing_namespace`, and `is_tu_local` resolve to the befriending
+  class consistently with unqualified friend declarations (spec/ast.md
+  §18.3).
+
+### Fixed (WP-4010, WP-4011)
+
+- **WP-4010:** Constrained lambdas written directly inside a `requires { ... }`
+  expression in a `template for` body (in both non-template and template
+  functions, with trailing or template-head `requires`-clauses,
+  `requires`-expression parameters, nested `template for`, local iteration
+  `constexpr` variables, compound requirements, and nested `requires`
+  expressions) now resolve enclosing expansion variables `I` and iteration
+  locals `K` instead of evaluating to `false`. `constraint_has_enclosing_fn`
+  and `Substituter::seed_enclosing_params` now unwrap transparent
+  `RequiresExprBody` contexts, and `expr_has_target` descends into
+  `RequiresExpr` requirements (zero PCH/BMI schema change).
+- **WP-4011:** Returning a `constexpr` expansion variable `I` (or local
+  `constexpr` variable `K`) by value from a generic lambda with a deduced or
+  dependent non-reference return type (`[](auto) { return I; }(0)`,
+  `[]<class T>(T) { return I; }(0)`, `-> decltype(auto) { return I; }`) no
+  longer emits a bogus `"variable 'I' cannot be implicitly captured"` error
+  before return-type deduction inserts `LValueToRValue` (`[basic.def.odr]/5`).
+  Actual odr-uses (address-of `&I`, reference bindings, reference return
+  types, parenthesized `decltype(auto)` return `(I)`, array decay, and
+  non-`constexpr` variables) continue to diagnose implicit-capture errors.
+
+### Fixed (WP-4023, WP-4024)
+
+- Elaborated friend template-ids record the using-declaration that
+  supplied the template name, including on instantiated friends.
+- A friend declared in a nested local class can bind a tag from the
+  enclosing local class's members, bases or using-declarations.
+
+### Added (WP-4004)
+
+- `Ast::udir_path` reports the first verified using-directive path of a
+  written reference, including type, variable, namespace and qualified
+  names. Its status is independent of exhaustive lookup routes.
+
 ### Fixed (WP-3996)
 
 - Function template specializations begin their redeclaration chains at
