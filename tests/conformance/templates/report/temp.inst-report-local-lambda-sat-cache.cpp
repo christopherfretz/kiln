@@ -2,6 +2,7 @@
 // template hit `sat_cache` keyed by `(tmpl, canonical_args)` even though the
 // lambda bypasses the cross-entity `atom_cache` (so distinct `template for`
 // iterations stay isolated without regressing repeated-call performance).
+//@ args: -fclang-compat=22
 //@ inst-report: temp.inst-report-local-lambda-sat-cache.json
 constexpr int check_val(int n) { return n > 0 ? n : 0; }
 
