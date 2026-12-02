@@ -366,7 +366,7 @@
 98:5-98:8  nns  'NBD' -> NBD@87:8 in=NBD::b@98:13 how=injected
 98:10-98:12  type  'Ty' -> NB::Ty@78:9 found=NBD::Ty@88:13 q=98:5 in=NBD::b@98:13
 99:16-99:19  nns  'NBD' -> NBD@87:8 in=NBD::pm@99:10 how=injected
-99:21-99:22  expr  'm' -> NB::m@79:7 found=NBD::m@89:13 q=99:16 in=NBD::pm@99:10
+99:21-99:22  expr  'm' -> NB::m@79:7 found=NBD::m@89:13 q=99:16 in=NBD::pm@99:10 would-be-dep
 100:10-100:13  nns  'NBD' -> NBD@87:8 in=NBD::ph0@100:16 how=injected
 100:26-100:29  nns  'NBD' -> NBD@87:8 in=NBD::ph0@100:16 how=injected
 100:31-100:32  expr  'h' -> (dependent) q=100:26 in=NBD::ph0@100:16 def=2
@@ -387,24 +387,24 @@
 102:16-102:17  expr  'b' -> NBD::b@98:13 in=NBD::f@96:7
 102:14-102:15  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 102:14-102:15  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
-102:20-102:21  expr  'm' -> NB::m@79:7 found=NBD::m@89:13 in=NBD::f@96:7
+102:20-102:21  expr  'm' -> NB::m@79:7 found=NBD::m@89:13 in=NBD::f@96:7 would-be-dep
 102:18-102:19  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 102:18-102:19  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
-102:30-102:31  member  'm' -> NB::m@79:7 found=NBD::m@89:13 in=NBD::f@96:7
+102:30-102:31  member  'm' -> NB::m@79:7 found=NBD::m@89:13 in=NBD::f@96:7 would-be-dep
 102:22-102:23  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 102:22-102:23  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
 102:34-102:37  nns  'NBD' -> NBD@87:8 in=NBD::f@96:7 how=injected
-102:39-102:40  expr  'm' -> NB::m@79:7 found=NBD::m@89:13 q=102:34 in=NBD::f@96:7
+102:39-102:40  expr  'm' -> NB::m@79:7 found=NBD::m@89:13 q=102:34 in=NBD::f@96:7 would-be-dep
 102:32-102:33  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 102:32-102:33  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
-103:12-103:13  expr  'g' -> NB::g@80:7 found=NBD::g@90:13 in=NBD::f@96:7 routes=none
+103:12-103:13  expr  'g' -> NB::g@80:7 found=NBD::g@90:13 in=NBD::f@96:7 would-be-dep routes=none
 103:10-103:11  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 103:10-103:11  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
-103:24-103:25  member  'g' -> NB::g@80:7 found=NBD::g@90:13 in=NBD::f@96:7
+103:24-103:25  member  'g' -> NB::g@80:7 found=NBD::g@90:13 in=NBD::f@96:7 would-be-dep
 103:16-103:17  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 103:16-103:17  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
 103:30-103:33  nns  'NBD' -> NBD@87:8 in=NBD::f@96:7 how=injected
-103:35-103:36  expr  'g' -> NB::g@80:7 found=NBD::g@90:13 q=103:30 in=NBD::f@96:7
+103:35-103:36  expr  'g' -> NB::g@80:7 found=NBD::g@90:13 q=103:30 in=NBD::f@96:7 would-be-dep
 103:28-103:29  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 103:28-103:29  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
 104:12-104:13  expr  'h' -> (dependent) in=NBD::f@96:7 def=2
@@ -460,16 +460,16 @@
 105:21-105:22  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 105:21-105:22  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
 105:43-105:44  type  'T' -> T@86:17 in=NBD::f@96:7
-105:40-105:42  expr  'vt' -> NB::vt@83:43 found=NBD::vt@93:13 in=NBD::f@96:7
+105:40-105:42  expr  'vt' -> NB::vt@83:43 found=NBD::vt@93:13 in=NBD::f@96:7 would-be-dep
 105:38-105:39  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 105:38-105:39  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
 105:48-105:51  nns  'NBD' -> NBD@87:8 in=NBD::f@96:7 how=injected
 105:56-105:57  type  'T' -> T@86:17 in=NBD::f@96:7
-105:53-105:55  expr  'vt' -> NB::vt@83:43 found=NBD::vt@93:13 q=105:48 in=NBD::f@96:7
+105:53-105:55  expr  'vt' -> NB::vt@83:43 found=NBD::vt@93:13 q=105:48 in=NBD::f@96:7 would-be-dep
 105:46-105:47  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 105:46-105:47  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
 105:70-105:71  type  'T' -> T@86:17 in=NBD::f@96:7
-105:67-105:69  member  'vt' -> NB::vt@83:43 found=NBD::vt@93:13 in=NBD::f@96:7
+105:67-105:69  member  'vt' -> NB::vt@83:43 found=NBD::vt@93:13 in=NBD::f@96:7 would-be-dep
 105:59-105:60  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 105:59-105:60  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
 106:20-106:22  expr  'pm' -> NBD::pm@99:10 in=NBD::f@96:7

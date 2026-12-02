@@ -2408,6 +2408,30 @@ fn counterfactual_move_class_out_of_line_members() {
         move_c("namespace A { struct C { void m() {} struct D {}; }; }\nnamespace B {}", "C"),
         Ok("C@1 own".to_owned())
     );
+    // LOW-1 (WP-4001): a friend declaration in `C` whose function is also
+    // declared at namespace scope in `A` is NOT an out-of-line member of `C`,
+    // so moving `C` is accepted; adding a real out-of-line member still refuses.
+    assert_eq!(
+        move_c(
+            "namespace A { void f(int); struct C { friend void f(int); }; }
+             namespace B { void f(char); }",
+            "C"
+        ),
+        Ok("C@1 own".to_owned())
+    );
+    assert_eq!(
+        move_c(
+            "namespace A { void f(int); struct C { friend void f(int); }; }
+             namespace B { void f(char); }",
+            "f"
+        ),
+        Ok("f@2 own".to_owned())
+    );
+    assert!(refused(&move_c(
+        "namespace A { void f(int); struct C { friend void f(int); void m(); }; void C::m() {} }
+         namespace B { void f(char); }",
+        "C"
+    )));
 }
 
 /// An unqualified `friend class D` names (or declares) a class of the
@@ -3459,6 +3483,12 @@ impl Gen {
             let c = self.carrier(&[]);
             items.push(format!("struct {t} Fb : B1 {{ friend {t2} void f(Fb*, {c}); }};"));
         }
+        if self.r.below(4) == 0 {
+            let (t, t2, t3) = (self.tok(), self.tok(), self.tok());
+            items.push(format!(
+                "template <class T> struct {t} Fk {{}}; template <> struct {t2} Fk<int> {{ friend {t3} void f(Fk*, int); }};"
+            ));
+        }
         for _ in 0..=self.r.below(3) {
             let name = if self.r.below(4) == 0 { "g" } else { "f" };
             items.push(self.func(name, &[]));
@@ -3618,6 +3648,7 @@ const GATED_RULES: &[&str] = &[
     "-B:form",
     "-B:value",
     "-C:K",
+    "-C:K-bases",
     "-A:E2",
     "-A:delta",
     "-A:chain",
@@ -4293,11 +4324,17 @@ fn counterfactual_negative_twins() {
             from: "A", to: "B", moved: &["S"], at: "B", q: "f", rule: "-not-signature", live: true,
         },
         Twin {
-            tag: "K",
+            tag: "K-bases",
             src: "struct B1 { typedef int Inner; };
                   namespace A { struct C : B1 { friend void f(C*, Inner); }; }
                   namespace B { void f(int); void f(char); }",
-            from: "A", to: "B", moved: &["C"], at: "B", q: "f", rule: "-C:K", live: false,
+            from: "A", to: "B", moved: &["C"], at: "B", q: "f", rule: "-C:K-bases", live: false,
+        },
+        Twin {
+            tag: "K",
+            src: "namespace A { template<class T> struct Box {}; template<> struct Box<int> { friend void f(Box*, int); }; }
+                  namespace B { void f(int); void f(char); }",
+            from: "A", to: "B", moved: &["#0", "#1"], at: "B", q: "f", rule: "-C:K", live: false,
         },
         Twin {
             tag: "injected",

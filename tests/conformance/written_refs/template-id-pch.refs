@@ -15,7 +15,7 @@ tid_pch.h:5:62-5:63  expr  't' -> t@tid_pch.h:5:28 in=tp::g@tid_pch.h:5:24
 tid_pch.h:5:55-5:56  operator  '+' -> (dependent) in=tp::g@tid_pch.h:5:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 tid_pch.h:5:55-5:56  operator  '+' -> (builtin) spec=tp::g<int>@tid_pch.h:5:24 how=builtin routes=none
 tid_pch.h:8:38-8:39  type  'T' -> T@tid_pch.h:6:17 in=tp::S::a@tid_pch.h:8:7
-tid_pch.h:8:35-8:37  template  'mw' -> tp::S::mw@tid_pch.h:7:43 in=tp::S::a@tid_pch.h:8:7
+tid_pch.h:8:35-8:37  template  'mw' -> tp::S::mw@tid_pch.h:7:43 in=tp::S::a@tid_pch.h:8:7 would-be-dep
 tid_pch.h:8:45-8:46  type  'T' -> T@tid_pch.h:6:17 in=tp::S::a@tid_pch.h:8:7
 tid_pch.h:8:43-8:44  expr  'v' -> tp::v@tid_pch.h:2:34 in=tp::S::a@tid_pch.h:8:7
 tid_pch.h:8:41-8:42  operator  '+' -> (dependent) in=tp::S::a@tid_pch.h:8:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl

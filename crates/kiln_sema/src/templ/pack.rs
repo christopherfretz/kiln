@@ -802,7 +802,7 @@ impl Substituter<'_, '_, '_> {
         self.sema.oper_override = self.oper_rebuild_set(e);
         let r = f(self.sema);
         self.sema.oper_override = None;
-        if self.sema.ast.written_refs.has_pattern_nodes() {
+        if self.sema.ast.written_refs.is_on() {
             self.sema.note_written_spec_fold(e, r, operands);
         }
         r
@@ -813,7 +813,7 @@ impl Substituter<'_, '_, '_> {
     /// alone): its operator entries get a `SPEC_BUILTIN` row
     /// (spec/ast.md §18.13.6).
     fn fold_applied_none(&mut self, e: ExprId) {
-        if self.sema.ast.written_refs.has_pattern_nodes() {
+        if self.sema.ast.written_refs.is_on() {
             self.sema.note_written_spec_fold_none(e);
         }
     }
