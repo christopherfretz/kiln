@@ -72,11 +72,18 @@ fn flags(src: &str) -> Vec<String> {
         if let Some(s) = l.strip_prefix("//@ std:") {
             s.trim().clone_into(&mut std);
         } else if let Some(a) = l.strip_prefix("//@ args:") {
-            out.extend(
-                a.split_whitespace().map(|a| {
-                    if a == MARKS { "-fkiln-written-refs".to_owned() } else { a.to_owned() }
-                }),
-            );
+            // `%{test_dir}` is the test's directory, as the harness
+            // substitutes it (spec/harness.md); no other placeholder is
+            // expected here.
+            let dir = corpus().display().to_string();
+            out.extend(a.split_whitespace().map(|a| {
+                let a = a.replace("%{test_dir}", &dir);
+                assert!(
+                    !a.contains("%{"),
+                    "a harness placeholder this test does not substitute: {a}"
+                );
+                if a == MARKS { "-fkiln-written-refs".to_owned() } else { a }
+            }));
         }
     }
     out.insert(0, format!("-std={std}"));
