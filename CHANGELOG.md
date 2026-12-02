@@ -15,8 +15,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added (WP-3997)
 
-- `kiln_codegen::visibility_options` maps code generation options to the
-  inputs used by AST visibility queries.
+- `kiln_driver::visibility_options` and `kiln_codegen::visibility_options`
+  expose AST visibility inputs from parsed arguments and code generation
+  options, respectively.
 
 ### Fixed (WP-3946)
 

@@ -13,6 +13,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use kiln_ast::visibility::{Visibility as AstVisibility, VisibilityOptions};
 use kiln_codegen::{AutoVarInit, CodegenOptions, RelocModel, Visibility};
 use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, Group};
 use kiln_lex::Interner;
@@ -192,12 +193,32 @@ pub fn ident() -> String {
     format!("kiln version {}", crate::version::VERSION)
 }
 
+/// The AST visibility query options for parsed driver arguments.
+///
+/// Pass the result to `kiln_ast::visibility::VisibilityQuery` to use the
+/// driver's value visibility, type visibility, inline visibility and Clang
+/// compatibility settings. Use [`Args::parse`] to parse command-line flags.
+pub fn visibility_options(args: &Args) -> VisibilityOptions {
+    let value = match args.visibility.unwrap_or_default() {
+        Visibility::Default => AstVisibility::Default,
+        Visibility::Hidden => AstVisibility::Hidden,
+        Visibility::Protected => AstVisibility::Protected,
+    };
+    let ty = if args.visibility_ms_compat { AstVisibility::Default } else { value };
+    VisibilityOptions {
+        value,
+        ty,
+        inlines_hidden: args.visibility_inlines_hidden,
+        clang_compat: args.predef.clang_compat.major(),
+    }
+}
+
 /// The [`CodegenOptions`] fields set by the driver's codegen flags
 /// (spec/driver.md "Codegen flags"), the rest defaulted; `cpu` is the
 /// resolved `-march=` CPU ([`crate::features::TargetFeatures::cpu`]).
 fn codegen_flag_options(a: &Args, cpu: Option<String>, x86: bool) -> CodegenOptions {
     let f = &a.codegen;
-    CodegenOptions {
+    let mut opts = CodegenOptions {
         stack_protector: f.stack_protector(),
         unwind_tables: f.unwind_tables(a.predef.freestanding.unwrap_or(false)),
         no_plt: f.no_plt,
@@ -228,7 +249,9 @@ fn codegen_flag_options(a: &Args, cpu: Option<String>, x86: bool) -> CodegenOpti
             || (f.lto == Some(true)
                 && matches!(Phase::of(a), Phase::Object | Phase::Bitcode | Phase::Link))),
         ..CodegenOptions::default()
-    }
+    };
+    opts.set_visibility_options(visibility_options(a));
+    opts
 }
 
 /// One source input through the frontend and IR generation.
@@ -627,7 +650,6 @@ impl CodegenJob<'_> {
                 opt_level: opt_level(a.opt_flag.as_deref()),
                 opt_size: opt_size(a.opt_flag.as_deref()),
                 strict_aliasing: a.strict_aliasing.unwrap_or(true),
-                clang_compat: a.predef.clang_compat.major(),
                 llvm_major: job.toolchain.llvm_major(),
                 // spec/contracts.md §6.3: kiln's default handler unless the
                 // standard library ships its own (with its `<contracts>`).
@@ -641,13 +663,6 @@ impl CodegenJob<'_> {
                     .auto_var_init_max_size
                     .unwrap_or(kiln_codegen::AUTO_VAR_INIT_MAX_SIZE),
                 auto_var_init_implicit: a.auto_var_init.is_none(),
-                visibility: a.visibility.unwrap_or_default(),
-                type_visibility: if a.visibility_ms_compat {
-                    Visibility::Default
-                } else {
-                    a.visibility.unwrap_or_default()
-                },
-                inlines_hidden: a.visibility_inlines_hidden,
                 reloc: match a.predef.pic.unwrap_or(PicModel::Pie(2)) {
                     PicModel::None => RelocModel::Static,
                     PicModel::Pic(l) => RelocModel::Pic(l),

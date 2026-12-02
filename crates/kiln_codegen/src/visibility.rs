@@ -43,6 +43,16 @@ pub fn visibility_options(opts: &CodegenOptions) -> VisibilityOptions {
     }
 }
 
+impl CodegenOptions {
+    /// Uses the same visibility policy as an AST visibility query.
+    pub fn set_visibility_options(&mut self, opts: VisibilityOptions) {
+        self.visibility = llvm_vis(opts.value);
+        self.type_visibility = llvm_vis(opts.ty);
+        self.inlines_hidden = opts.inlines_hidden;
+        self.clang_compat = opts.clang_compat;
+    }
+}
+
 /// The visibility query of a module over `ast` under `opts`.
 pub(crate) fn query<'a>(ast: &'a Ast, opts: &CodegenOptions) -> VisibilityQuery<'a> {
     VisibilityQuery::new(ast, visibility_options(opts))
