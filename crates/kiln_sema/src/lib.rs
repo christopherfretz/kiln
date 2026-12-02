@@ -913,6 +913,9 @@ pub struct Sema<'a, 'sm> {
     /// known to be non-dependent ([temp.dep.candidate]), and ADL applies
     /// (spec/sema-overload.md §2.2).
     pub(crate) deferring_call_ref: bool,
+    /// Set by [`Sema::act_on_call_name`] for a callee the parser
+    /// classified; taken by the id-expression it builds.
+    pub(crate) classified_call_ref: bool,
     /// Building the type of a function parameter pack's declarator:
     /// a declarator whose type is in error recovers as clang's
     /// `GetFullTypeForDeclarator` does (an erroneous base or chunk is
@@ -1796,6 +1799,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             empty_loop_bodies: kiln_source::fx::FxHashMap::default(),
             group_placeholders: kiln_source::fx::FxHashMap::default(),
             deferring_call_ref: false,
+            classified_call_ref: false,
             declarator_int_recovery: false,
             declarator_declares_fn: false,
             declarator_field: false,

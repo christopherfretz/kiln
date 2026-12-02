@@ -6656,6 +6656,7 @@ impl Sema<'_, '_> {
         // `MergeCXXFunctionDecl` reports any redeclaration of a hidden
         // friend that has one (the friend side is
         // `check_friend_default_args`).
+        let mut friend_dflt_redecl = false;
         if let Some(p) = prev_ok
             && self.ast.decls.get(p).misc().friend() == FriendKind::Undeclared
             && self.has_own_default_arg(p)
@@ -6663,6 +6664,7 @@ impl Sema<'_, '_> {
             let msg = self.diag(DiagId::sema_friend_decl_with_def_arg_redeclared, d.name_loc());
             let msg = self.note_prev(msg, p, false);
             self.emit(msg);
+            friend_dflt_redecl = true;
         }
         if let Some(p) = prev_ok {
             self.check_param_nullability(p, &params);
@@ -6671,7 +6673,7 @@ impl Sema<'_, '_> {
         }
         // clang marks the redeclaration invalid and leaves it out of the
         // redeclaration chain; calls ignore it.
-        if redefined {
+        if redefined || friend_dflt_redecl {
             prev_ok = None;
             invalid_redecl = true;
         }
