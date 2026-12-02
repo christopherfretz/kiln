@@ -16,6 +16,81 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   including searches that exceeded the work limit and reported incomplete
   routes.
 
+### Fixed (WP-3861)
+
+- An in-class explicit specialization of a constructor or `operator=`
+  template of a class template (`template<> W(short) {}`, CWG727) is now
+  the instantiated member template's specialization in every
+  instantiation of the class, so it keeps the template's `explicit` /
+  `explicit(expr)` ([temp.expl.spec]/2, [dcl.fct.spec]/3): conversions,
+  copy-initialization and overload resolution no longer treat it as a
+  converting constructor. One that only an instantiation deduces
+  (`template<> Q(T)` of `template<class U> Q(U *)`) is matched there,
+  also when the class template comes from a module built with
+  `-fkiln-bmi-image`. An out-of-class `template<> template<>
+  W<int>::W(short) {}` redefines that specialization; with a single
+  `template<>` the definition matches no declaration, as in clang.
+
+### Fixed (WP-4018)
+
+- Prototype `ParmVar` declarations created while parsing a qualified
+  `friend` declaration whose qualifier names a namespace or class that
+  does not enclose the befriending class (friend function template
+  specializations such as `friend constexpr int ::acme::g<>(C);`,
+  deduced member template specialization friends, special-member
+  friends, `[temp.friend]/5` member friends, nested function-type
+  parameters, class template pattern and instantiation friends, and
+  error-recovery paths) are now adopted by the `Friend` declaration (or
+  the befriending class on error recovery) rather than left owned by the
+  qualifier scope, so `written_refs` `enclosing` chains, `lexical_ctx`,
+  `enclosing_namespace`, and `is_tu_local` resolve to the befriending
+  class consistently with unqualified friend declarations (spec/ast.md
+  §18.3).
+
+### Fixed (WP-4010, WP-4011)
+
+- **WP-4010:** Constrained lambdas written directly inside a `requires { ... }`
+  expression in a `template for` body (in both non-template and template
+  functions, with trailing or template-head `requires`-clauses,
+  `requires`-expression parameters, nested `template for`, local iteration
+  `constexpr` variables, compound requirements, and nested `requires`
+  expressions) now resolve enclosing expansion variables `I` and iteration
+  locals `K` instead of evaluating to `false`. `constraint_has_enclosing_fn`
+  and `Substituter::seed_enclosing_params` now unwrap transparent
+  `RequiresExprBody` contexts, and `expr_has_target` descends into
+  `RequiresExpr` requirements (zero PCH/BMI schema change).
+- **WP-4011:** Returning a `constexpr` expansion variable `I` (or local
+  `constexpr` variable `K`) by value from a generic lambda with a deduced or
+  dependent non-reference return type (`[](auto) { return I; }(0)`,
+  `[]<class T>(T) { return I; }(0)`, `-> decltype(auto) { return I; }`) no
+  longer emits a bogus `"variable 'I' cannot be implicitly captured"` error
+  before return-type deduction inserts `LValueToRValue` (`[basic.def.odr]/5`).
+  Actual odr-uses (address-of `&I`, reference bindings, reference return
+  types, parenthesized `decltype(auto)` return `(I)`, array decay, and
+  non-`constexpr` variables) continue to diagnose implicit-capture errors.
+
+### Fixed (WP-4023, WP-4024)
+
+- Elaborated friend template-ids record the using-declaration that
+  supplied the template name, including on instantiated friends.
+- A friend declared in a nested local class can bind a tag from the
+  enclosing local class's members, bases or using-declarations.
+
+### Added (WP-4004)
+
+- `Ast::udir_path` reports the first verified using-directive path of a
+  written reference, including type, variable, namespace and qualified
+  names. Its status is independent of exhaustive lookup routes.
+
+### Fixed (WP-4021, WP-4025, WP-4026)
+
+- Array types from cached variable-template specializations complete from
+  a later definition when an expression needs the bound.
+- Qualified friend declarators search the named scope before looking up
+  parameter names from the friend's enclosing scopes.
+- Rejected block-scope qualified function declarations keep their
+  parameters in the lexical declaration's context.
+
 ### Fixed (WP-3996)
 
 - Function template specializations begin their redeclaration chains at
@@ -1323,6 +1398,86 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   ([basic.def]/2.4); the constant evaluator now uses the shared
   definition query.
 
+### Added (WP-3848)
+
+- `kiln_ast::lookup_in_namespace(ast, ns, name, cf)`: qualified lookup of
+  `N::name` on the finished unit ([namespace.qual]/2, spec/ast.md §4.3.1),
+  with no live sema. It returns the found set at the end of the unit, every
+  member of an overload set, each declaration with how it became visible
+  (`Own`, `Inline { via }`, `UsingDecl(NsUsing)`, or `Directive { path,
+  directive, held }` with a shortest chain of using-directives). Hidden
+  friends are not found. A counterfactual view (`NsCounterfactual { new_ns,
+  rehome_ns, add, remove }`) answers what the lookup would find if namespaces
+  were created (also ones the unit does not have) or re-homed and
+  declarations, using-directives, using-declarations and namespace aliases
+  were added or removed (removal is per declaration and scoped to the
+  declaration's own namespace); kiln applies the hiding and the directive
+  closure, and recomputes each using-declaration's set under the view by its
+  point of declaration (refused where the view leaves the order unknown, such
+  as an added declaration; an added using-declaration is exact when every
+  place in its new namespace gives the same set), so an unrelated view gives
+  the plain answer. A move lists every declaration of the entity (a template's
+  explicit and partial specializations included; an unscoped enumeration's
+  enumerators, an anonymous union's members, a structured binding
+  declaration's bindings and a class an elaborated-type-specifier declares
+  move with it); a partial move (a class with a member defined outside it, a
+  class template with a member explicit specialization or instantiation or a
+  deduction guide left behind included), and a move into a namespace whose
+  declaration of the name it (or a friend a moved class carries: friend
+  functions, templated classes' friends, friend classes, friend template-ids;
+  a block-scope `extern` there counts) may conflict with or redeclare, are
+  refused (a class beside a variable, function or enumerator of its name is
+  answered; two functions are compared by parameter-type-list only when both
+  are *stable*, a memoized check that denies by default: a declaration before
+  the first edit, or a function or typedef whose every written name passes a
+  closed table matched exhaustively by role, lookup kind and entity kind, with
+  identity and class content kept apart (a class used as a qualifier needs its
+  definition and member before the edit, or a direct nested class or
+  enumeration of a plain class), elaborated-type-specifiers that could declare
+  refused, default template arguments that must be identity-only (every
+  declaration of the template before the edit), and friends only in base-less,
+  non-templated classes (their own injected-class-name accepted); anything
+  else, such as a variable, constant, alias template, a `decltype` operand or
+  a value in a parameter type, is unverified and conflicts; a refusal is meant
+  to be retried through an exact path). A namespace re-homed or created where
+  its name is already declared, or an unnamed namespace re-homed or created,
+  is refused (the view does not merge namespaces). An `extern "C"` or `export`
+  block in the view is an error (its members are moved instead). An added
+  using-directive's, using-declaration's or namespace alias's written name is
+  looked up again from its new place, and an alias whose target the view may
+  change is not followed. Under a view the answer is exact or refused: a set
+  kiln cannot recompute is flagged, a lookup through a using-directive whose
+  written name the view may change is refused, so is an entity reached both
+  through a moved using-declaration or using-directive and another route
+  (where the text is pasted decides which is reported), a using-declaration
+  left naming nothing is reported as ill-formed, and an inconsistent view is a
+  typed `NsViewError`, never a panic. The contract (spec/ast.md §4.3.1): when
+  the program the view stands for (each added declaration pasted anywhere in
+  its destination, each removed one deleted) is accepted by kiln, an answered
+  lookup equals kiln's plain lookup on that program, ambiguous and empty
+  results included; the tests check it differentially on every view test, a
+  fixed-seed generator of gadgets and carriers (300 units; 2,500 for each of
+  six seeds with `KILN_NSQ_GEN_FULL=1`, `KILN_NSQ_SEED` to pick one; every
+  accept arm of the stability table must be hit with a matched answer, counted
+  by a test-only tally that also names each refusal's rule), a negative twin
+  per refusing rule and a completeness corpus, pasting at the start of the
+  destination's first opening and at the end of its last. A lookup under a
+  view costs time linear in the view's size plus the declarations of the
+  looked-up name and the namespaces it walks (each namespace's adds indexed by
+  the names a lookup must read them for) (overloads moved together, and a
+  using-declaration's set, are keyed by parameter-type-list, each walked
+  namespace reads only its own adds, the names moved using-directives'
+  namespaces find are checked once per name, and each namespace's directives
+  are indexed by target, so a lookup through n directives is linear). The
+  query answers ordinary lookup (`N::name` in an expression or declarator),
+  not the type-only lookup of `struct N::S` or a nested-name-specifier.
+  `LookupTables::keys` iterates the lookup table's keys. `resolve_ns_path`
+  names a namespace under the view and `ns_closure` lists the namespaces a
+  lookup walks (under a view, refused where a moved using-directive adds a
+  second route to a namespace). Requested by a refactoring tool. The closure
+  walk (`ns_lookup::walk_closure`) is now shared with sema's qualified lookup,
+  whose behaviour is unchanged. Nothing is stored.
+
 ## [1.4.0] - 2026-11-30
 
 A feature release with the work made since 1.3.0. Most of it is an
@@ -1343,7 +1498,7 @@ profile-guided build (WP-1862), and the tooling work found and fixed a
 long list of correctness bugs (the Fixed sections). Some API changes
 break tooling clients (the Changed section); the crates have no stable
 API ([docs/STABILITY.md](docs/STABILITY.md)), and nothing in this
-release changes what that page promises. The gate results will be in
+release changes what that page promises. The gate results are in
 `docs/status/release-1.4.0.md`.
 
 ### Fixed (WP-3844)
@@ -1369,6 +1524,25 @@ release changes what that page promises. The gate results will be in
   through keep `p` a register and evaluate: they failed with "the address
   of a register value was taken", which rejected libstdc++'s
   `std::ranges::unique_copy` in constant evaluation (25 stdexec TUs).
+
+### Fixed (WP-3860)
+
+- A lambda-expression in an alias template's template argument, used
+  with dependent arguments (`AT<T>` in a template definition), gets a
+  dependent closure type, as in clang 19 and 22: its call is
+  value-dependent and is evaluated when the template is instantiated
+  ([temp.dep.type]/9, [temp.dep.constexpr]/2). kiln rejected
+  `using AT = A<[]{ return sizeof(T) != sizeof(T*); }(), T>;` used as
+  `AT<T>` in a function template ("non-type template argument is not a
+  constant expression"; GCC's lambda-targ10, accepted by clang 19 and 22
+  and GCC), a regression of WP-3845. As in clang 19 and 22, an
+  out-of-line redeclaration that spells such an alias with dependent
+  arguments (`template<class T> using A = D<T, []{ return 1; }()>;` and
+  `template<class T> A<T> H<T>::get()` declared in `H` as `A<T> get();`)
+  no longer matches its declaration, since each use is a new closure
+  type; GCC and kiln before this change accepted it. A lambda in a
+  default template argument is unchanged (clang parity: GCC's
+  lambda-uneval16 is still rejected, as by clang 19 and 22).
 
 ### Fixed (WP-3846)
 

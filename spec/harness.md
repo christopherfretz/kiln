@@ -1072,7 +1072,10 @@ whose consumer replayed FAILs unless a line of
 `tests/pch-snapshot-replay-allow.txt` allows it: `<pattern> ::
 <justification>`, both non-empty, `#` comments; the pattern is a
 substring of the reason after `replay: `. A malformed or missing file is
-an infrastructure error.
+an infrastructure error. The entries are the replays by design: a module
+unit under the synthetic prefix, a producer under `-fkiln-bmi-image`
+(`Preprocessor.name_gate: not at rest`, spec/pch.md "Refusals") and a
+consumer with `-imacros` (spec/driver.md `-imacros`; WP-3870).
 
 **A consumer with another search path** (`--pch-diff-extra-dir`,
 WP-1403). Every other test's consumer (the hash of its name is even) gets
@@ -1114,9 +1117,13 @@ addresses and `BuildId` reduced (they differ between any two runs). An
 `ir` test needs no oracle here. Its reason is the mode (`replay` or `snapshot`, with the producer's
 shape and, for a refused snapshot, why). A
 plain build that fails is a SKIP ("kiln fails without a PCH"), and so is a
-PCH that does not build when the plain build fails too; a PCH that does
-not build when the test compiles, a crash, or any difference is a
-**FAIL** showing it.
+PCH that does not build when the plain build fails too, or when the
+producer's only error is a driver refusal to write any PCH for a flag of
+the test's own (`pch_diff::PRODUCER_REFUSALS`: `-fkiln-host-call-test-handler
+cannot be used when writing a precompiled header`, spec/host-calls.md §6;
+"the leading #includes do not build a PCH with the test's flags", as the
+synthetic prefix's skip; WP-3870); a PCH that does not build when the
+test compiles, a crash, or any difference is a **FAIL** showing it.
 
 `ci` runs `replay` and `snapshot --pch-diff-require-restore
 --pch-diff-extra-dir`

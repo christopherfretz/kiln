@@ -1253,6 +1253,8 @@ struct Owner {\n\
   friend struct Qual::Tag;\n\
   friend Qual::Pack<int>;\n\
   friend Pack<int>;\n\
+  friend struct Qual::Pack<char>;\n\
+  friend struct Pack<long>;\n\
 };\n";
     let (parsed, rows) = parse_with(src, false, |ast, _| {
         ast.decls
@@ -1273,8 +1275,34 @@ struct Owner {\n\
         (Qualified, "Source::Tag", "Qual::Tag"),
         (Qualified, "Source::Pack", "Qual::Pack"),
         (Ordinary, "Source::Pack", "Pack"),
+        (Qualified, "Source::Pack", "Qual::Pack"),
+        (Ordinary, "Source::Pack", "Pack"),
     ];
     assert_eq!(rows, want.map(|(rule, target, via)| (rule, target.to_owned(), via.to_owned())));
+}
+
+#[test]
+fn elaborated_friend_template_ids_keep_the_using_declaration_after_substitution() {
+    let src = "\
+namespace Source { template<class T> struct Pack; }\n\
+using Source::Pack;\n\
+template<class T> struct Owner { friend struct Pack<T>; };\n\
+template struct Owner<int>;\n";
+    let (parsed, rows) = parse_with(src, false, |ast, _| {
+        ast.decls
+            .ids()
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .map(|d| {
+                let b = ast.friend_binding(d);
+                let u = b.via.expect("friend selected through a using-declaration");
+                assert_eq!(ast.decls.get(u).kind(), DeclKind::Using);
+                assert_eq!(b.rule, kiln_ast::FriendBindingRule::Ordinary);
+                name(ast, u)
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert_eq!(rows, ["Pack", "Pack"]);
 }
 
 #[test]

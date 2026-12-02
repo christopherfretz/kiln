@@ -616,10 +616,12 @@ storage duration; an init-capture alone is allowed (tests
 `expr.prim.lambda.capture/capture-default-*.cpp`).
 
 **Enclosing locals in deferred requires-clauses** (WP-3953, WP-3975,
-WP-3981). When `Substituter::record_member_constraints` records deferred
-constraints for a local entity inside an enclosing function
-(`constraint_has_enclosing_fn`), it also captures and composes the active
-`Substituter::locals` mappings into the transient
+WP-3981, WP-4010). When `Substituter::record_member_constraints` records
+deferred constraints for a local entity inside an enclosing function
+(`constraint_has_enclosing_fn`, which unwraps transparent `RequiresExprBody`
+contexts so lambdas written directly inside `requires { ... }` expressions
+also match their enclosing function), it also captures and composes the
+active `Substituter::locals` mappings into the transient
 `FnState::member_constraint_locals` table on the outermost open function
 (propagated to lambda
 conversion thunks in `share_call_constraints` and implicit `operator==` in
@@ -628,17 +630,20 @@ table before substituting an atom, so `template for` expansion variables
 (`I`) and iteration locals (`K`) resolve directly in both template and
 non-template functions (even while the enclosing non-template function's
 body is still being parsed and across nested `template for` / generic
-lambdas). When `member_constraint_locals` is absent (for example after
+lambdas / inline lambdas inside `requires { ... }`). When
+`member_constraint_locals` is absent (for example after
 loading a completed inline function from a PCH),
-`Substituter::seed_enclosing_params` records enclosing
-`(pattern_fn, inst_fn, target_child)` triples lazily and
+`Substituter::seed_enclosing_params` (also unwrapping `RequiresExprBody`)
+records enclosing `(pattern_fn, inst_fn, target_child)` triples lazily and
 `map_enclosing_locals` expands them on demand by `(kind, name, loc)` with
 ambiguity rejection, reading `InstFrame::subst_locals` while instantiating
 and walking the attached body along the lexical scope path to
-`target_child` (`collect_locals_for_target`) once complete (tests
+`target_child` (`collect_locals_for_target`, including `RequiresExpr`
+requirements) once complete (tests
 `expr.prim.lambda/requires-enclosing-local{,-fail}.cpp`,
 `stmt.expand/requires-enclosing-local{,-fail}.cpp`,
-`stmt.expand/requires-expansion-var-{run,fail}.cpp`).
+`stmt.expand/requires-expansion-var-{run,fail}.cpp`,
+`stmt.expand/requires-inline-lambda-expansion-var-run.cpp`).
 
 `act_on_explicit_captures` checks each capture as written, in order,
 with clang's diagnostics: duplicates (`'x' can appear only once`),
@@ -760,11 +765,21 @@ result of a variable usable in constant expressions. So
 `rr`. When no lambda can capture it, the use is diagnosed at once if the
 full-expression is not dependent or the variable can never be a
 constant expression (`never_constant`); otherwise the instantiation
-decides. When a lambda nested in a generic lambda is formed again for a
+decides. In `act_on_return`, when a dependent non-reference return type
+(such as a generic lambda's deduced `auto` or `decltype(auto)`) defers
+return-value conversion, `act_on_full_expr_in` collects the non-array,
+non-function glvalue `l2r_potential_results` of the return operand as
+`deferred_l2r` so `resolve_potential_capture_list` defers them to
+instantiation rather than diagnosing bogus implicit-capture errors for
+non-odr-used `constexpr` variables (such as `template for (constexpr int I :
+{5}) [](auto) { return I; }(0)`, WP-4011; actual odr-uses such as `&I`,
+reference bindings, reference returns, and non-`constexpr` locals are
+still diagnosed). When a lambda nested in a generic lambda is formed again for a
 specialization of the outer call operator, the names in the shared
 (non-dependent) expressions of its body capture as fresh names would
 (`Substituter::note_shared_captures`, with `this`). Tests:
-`tests/conformance/expr.prim.lambda/*generic-captured-reference*`.
+`tests/conformance/expr.prim.lambda/*generic-captured-reference*`,
+`tests/conformance/stmt.expand/generic-lambda-constexpr-expansion-var-{run,neg}.cpp`.
 
 `this` is captured implicitly by a use of `this` (explicit or through a
 member access) under either capture-default; under `=` clang 19 warns
@@ -1145,6 +1160,37 @@ clang 19 and 22 mangle them
 (tests/conformance/temp.param/lambda-default-arg-member-nttp-mangling-run.cpp)
 (tests/conformance/temp.arg.nontype/lambda-default-argument-member.cpp,
 lambda-default-argument-siblings.cpp; WP-1497).
+
+**Always-dependent closures (WP-3860).** A lambda substituted directly
+under an alias template frame (`Sema::alias_template_type`) whose
+innermost arguments are dependent or instantiation-dependent, or whose
+template name is dependent, gets a dependent closure type, whatever its
+evaluation context (`Sema::substituted_lambda_always_dependent`, which
+also makes it not never-dependent): `act_on_lambda_start_in` raises
+`templates.dependent_depth` by one for the lambda (restored at its end,
+as the never-dependent case's), so `closure_record` makes the type
+dependent and its call is type- and value-dependent
+([temp.dep.type]/9, [temp.dep.constexpr]/2, [expr.prim.lambda.closure]/2).
+`AT<T>` in a template definition is still a pattern; the template
+argument is kept as an expression and the lambda is substituted again,
+and evaluated, at the instantiation. The frame is
+`TemplState::dependent_subst_frame` (the stack depth of that frame, so
+a frame pushed inside it, such as a nested class instantiation, does not
+see it). This is clang 19 and 22's
+`TemplateInstantiator::ComputeLambdaDependency` (`LDK_AlwaysDependent`
+in a `TypeAliasTemplateInstantiation` with a dependent innermost
+argument; GCC's g++.dg/cpp2a/lambda-targ10.C). As in clang, each such
+use is a new closure type, so an out-of-line redeclaration spelling a
+lambda-bearing alias with dependent arguments does not match its
+declaration. A lambda in a default template argument keeps the
+never-dependent rule above (clang 19 and 22; GCC defers it, PR
+c++/101181, g++.dg/cpp2a/lambda-uneval16.C, which kiln rejects as clang
+does): `D<T>` written in a template definition must keep naming one type
+for redeclarations to match
+(tests/conformance/temp.dep.constexpr/lambda-in-alias-template-dependent-args.cpp,
+lambda-in-alias-template-dependent-args-neg.cpp,
+lambda-default-template-arg-redeclaration.cpp,
+never-dependent-lambda-default-arg.cpp).
 
 ## 10. Tests
 

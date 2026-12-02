@@ -1464,12 +1464,22 @@ impl Sema<'_, '_> {
         }
         for (i, (&h, &w)) in hs.iter().zip(ws).enumerate() {
             if !t.same_unqualified(h, w) {
+                let mut expected = self.ty_arg(w);
+                let mut actual = self.ty_arg(h);
+                if expected == actual {
+                    let expected_canonical = self.ty_canonical_str(w);
+                    let actual_canonical = self.ty_canonical_str(h);
+                    if expected_canonical != actual_canonical {
+                        expected = format!("'{}' (aka '{expected_canonical}')", self.ty_str(w));
+                        actual = format!("'{}' (aka '{actual_canonical}')", self.ty_str(h));
+                    }
+                }
                 return self
                     .diag(DiagId::note_ovl_candidate_fn_param, loc)
                     .arg(kind)
                     .arg(crate::expr::ordinal(i + 1))
-                    .arg(self.ty_arg(w))
-                    .arg(self.ty_arg(h));
+                    .arg(expected)
+                    .arg(actual);
             }
         }
         if !t.same_type(hp.ret(), wp.ret()) {
