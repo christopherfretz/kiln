@@ -7,10 +7,10 @@ use kiln_abi::emission::{EmissionOpts, Emit};
 use kiln_abi::irtype::{IrType, IrTypes, record_kind_prefix};
 use kiln_abi::mangle;
 use kiln_abi::{Arch, Target};
-use kiln_ast::decl::FriendTarget;
 use kiln_ast::decl::{
     ConstexprKind, DeclFlags, DeclKind, DefinitionBits, TemplLinkKind, VarStorage,
 };
+use kiln_ast::decl::{FriendKind, FriendTarget};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{BuiltinType, CallConv, ParamAbi, PrintOptions, TypeView, print_type};
 use kiln_ast::{Ast, DeclId, QualType};
