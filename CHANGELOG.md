@@ -14,7 +14,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   namespace already finds the same name as a namespace. The differential
   harness now checks views that create and populate namespaces.
 - Refuse affected tag lookups when an early paste can introduce an
-  extra declaration in a new namespace.
+  extra declaration in an existing or new namespace.
 
 ### Fixed (WP-4018)
 

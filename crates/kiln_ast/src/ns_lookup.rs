@@ -141,8 +141,8 @@ mod arm {
 mod rule {
     /// A new namespace could merge with one found from an inline ancestor.
     pub const INLINE_ANCESTOR: &str = "-L1:inline-ancestor";
-    /// An early paste can introduce a tag in a new namespace.
-    pub const NEW_ELABORATED_TAG: &str = "-layout:elaborated-tag";
+    /// An early paste can introduce a namespace tag.
+    pub const ELABORATED_TAG: &str = "-layout:elaborated-tag";
     /// No written-reference table or extent.
     pub const NO_TABLE: &str = "-no-table";
     /// Too deep, or a question met while answering it.
@@ -204,7 +204,7 @@ pub const STABLE_ARMS: &[&str] = &[
 #[doc(hidden)]
 pub const STABLE_RULES: &[&str] = &[
     rule::INLINE_ANCESTOR,
-    rule::NEW_ELABORATED_TAG,
+    rule::ELABORATED_TAG,
     rule::NO_TABLE,
     rule::DEPTH,
     rule::NOT_SIGNATURE,
@@ -2265,9 +2265,11 @@ impl<'a, 'c> View<'a, 'c> {
     /// True when a declaration pasted into `t` can introduce a namespace
     /// tag named `name` through an unqualified reference outside a function
     /// body ([basic.lookup.elab], [dcl.type.elab]/3). In an existing
-    /// namespace, this covers a tag that neither moves there nor belongs
-    /// to a namespace searched from `t`. A new namespace may open before
-    /// even a searched namespace's tag is declared (`-layout:elaborated-tag`).
+    /// namespace, the tag may travel with the moved declaration. Otherwise
+    /// its first declaration must stay before the first opening of `t`,
+    /// and lookup from `t` must search its namespace. A new namespace may
+    /// open before even a searched namespace's tag is declared
+    /// (`-layout:elaborated-tag`).
     /// The written-reference table also represents plain type names this
     /// way, so they count conservatively. Without the table or a valid
     /// extent, any namespace tag with the name suffices. O(log n) in the
@@ -2289,17 +2291,24 @@ impl<'a, 'c> View<'a, 'c> {
                 }
                 let r = refs.get(id);
                 let Some(e) = r.entity else { return true };
-                let outside_body = || !r.enclosing.is_some_and(|enc| self.in_function_body(enc, l));
-                if matches!(t, NsRef::New(_)) {
-                    if outside_body() {
-                        tally(rule::NEW_ELABORATED_TAG);
-                        return true;
-                    }
+                if r.enclosing.is_some_and(|enc| self.in_function_body(enc, l)) {
                     return false;
                 }
-                !self.added_to(t, e)
-                    && !self.sees_from(NsRef::Real(semantic_namespace(ast, e)), t)
-                    && outside_body()
+                let may_precede_tag = match t {
+                    NsRef::Real(ns) => {
+                        if self.added_to(t, e) {
+                            return false;
+                        }
+                        let tag = ast.first(e);
+                        tag >= ast.first(ns) || self.in_remove(tag)
+                    }
+                    NsRef::New(_) => true,
+                };
+                if may_precede_tag {
+                    tally(rule::ELABORATED_TAG);
+                    return true;
+                }
+                !self.sees_from(NsRef::Real(semantic_namespace(ast, e)), t)
             })
         })
     }
