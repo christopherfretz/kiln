@@ -17,6 +17,7 @@ use kiln_ast::types::{ArgView, TagKeyword, TemplateArg, TypeFlags};
 use kiln_ast::{DeclHead, DeclId, QualType};
 use kiln_diag::DiagId;
 use kiln_diag::FixIt;
+use kiln_source::fx::FxHashSet;
 use kiln_source::{Loc, Span};
 
 use crate::Sema;
@@ -1662,6 +1663,7 @@ impl Sema<'_, '_> {
             return;
         }
         let members: Vec<DeclId> = self.ast.decls.members(def).collect();
+        let mut member_classes = FxHashSet::default();
         for m in members {
             if self.inst.fatal {
                 return;
@@ -1725,7 +1727,10 @@ impl Sema<'_, '_> {
                         self.instantiate_static_member_def(m, loc);
                     }
                 }
-                DeclKind::CXXRecord => {
+                // The lexical list includes forward declarations and later
+                // definitions. Instantiate each member class entity once per
+                // enclosing instantiation ([temp.explicit]/9, WP-4034).
+                DeclKind::CXXRecord if member_classes.insert(first) => {
                     self.instantiate_member_class_of(m, first, loc, declaration, depth);
                 }
                 _ => {}
