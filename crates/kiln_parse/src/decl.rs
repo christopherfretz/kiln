@@ -1542,7 +1542,10 @@ impl Parser<'_, '_> {
                 // [dcl.stc]: only static and extern can accompany
                 // thread_local. Clang keeps register for later checks.
                 let prev = if k == Kw::Register {
-                    thread_spelling.as_deref().unwrap_or("thread_local")
+                    match thread_spelling.as_deref() {
+                        Some("thread_local") if self.s.is_c() => "_Thread_local",
+                        spelling => spelling.unwrap_or("thread_local"),
+                    }
                 } else {
                     "register"
                 };

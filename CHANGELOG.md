@@ -13,11 +13,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Diagnose conflicting `thread_local` and `register` declaration specifiers
   in either order.
 - Keep block-scope `extern` initializer checks after a conflicting `auto`
-  type specifier, including C23's missing initializer diagnostic.
+  type specifier, including C23's missing initializer diagnostic. Mark a
+  variable with a rejected initializer invalid before checking later uses.
 - Check the initializer of a static data member declared `consteval` as
   `constexpr` after diagnosing the invalid specifier.
 - Preserve the deleted state when `= delete` redefines a function with a
-  body, so later unqualified and qualified calls diagnose the deleted function.
+  body, so unqualified and qualified calls diagnose the deleted function.
+  Deduction from a rejected function template reports a substitution failure.
 - Identify a previous class member definition in redeclaration notes,
   including when its body is pending delayed parsing.
 - Suppress repeated C-linkage diagnostics for templates inside an enclosing

@@ -8843,12 +8843,14 @@ impl Sema<'_, '_> {
 
     /// Diagnoses initializing `extern` variable `v` (clang
     /// `AddInitializerToDecl`): an error at block scope (false: the
-    /// initializer is dropped); otherwise a warning, but not for a const
+    /// variable becomes invalid and the initializer is dropped); otherwise
+    /// a warning, but not for a const
     /// object or an `extern "C"` variable in C++, nor an instantiation.
     fn check_extern_init(&mut self, v: DeclId, loc: Loc) -> bool {
         use kiln_ast::templates::SpecKind;
         if self.in_local_scope() {
             self.error(DiagId::sema_block_extern_init, loc);
+            self.invalidate(v);
             return false;
         }
         let t = self.base_element(self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR));
