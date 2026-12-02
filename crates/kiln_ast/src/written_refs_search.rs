@@ -472,6 +472,7 @@ mod tests {
             qualifier: RefQualifier::NONE,
             role: RefRole::Operator,
             flags: 0,
+            extra_flags: 0,
             how: RefLookup::None,
         }
     }
