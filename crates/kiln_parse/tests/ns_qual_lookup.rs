@@ -26,6 +26,9 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
+#[path = "ns_qual_lookup/tag_layout.rs"]
+mod tag_layout;
+
 /// A parsed unit: the `Ast` (sema dropped), its interner and sources.
 struct Unit {
     ast: Ast,
@@ -54,6 +57,14 @@ fn parse_with(src: &str, written: bool) -> Unit {
 
 /// [`parse_with`], the errors returned instead.
 fn parse_checked(src: &str, written: bool) -> Result<Unit, Vec<String>> {
+    parse_checked_with_headers(src, written, &[])
+}
+
+fn parse_checked_with_headers(
+    src: &str,
+    written: bool,
+    headers: &[(&str, &str)],
+) -> Result<Unit, Vec<String>> {
     let i = Arc::new(Interner::new());
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
@@ -61,7 +72,28 @@ fn parse_checked(src: &str, written: bool) -> Result<Unit, Vec<String>> {
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
     let target = Target::for_arch(Arch::X86_64);
     let opts = ParseOptions { written_refs: written, decl_extents: written, ..Default::default() };
-    let ast = parse_file(&sm, &i, file, &engine, target, &opts);
+    let ast = if headers.is_empty() {
+        parse_file(&sm, &i, file, &engine, target, &opts)
+    } else {
+        let mut options = kiln_pp::PpOptions::new(opts.std);
+        options.parser_pragmas = true;
+        let resolver = headers
+            .iter()
+            .fold(kiln_pp::MemoryResolver::new(), |r, &(n, text)| r.with_header(n, text));
+        let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &i, options);
+        pp.set_include_resolver(Box::new(resolver));
+        pp.enter_main_file(file);
+        kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&i),
+            &engine,
+            target,
+            &opts,
+            kiln_parse::ConstexprLimits::default(),
+        )
+        .0
+        .ast
+    };
     let errors: Vec<String> =
         sink.take().iter().filter(|d| d.level == Level::Error).map(|d| d.message.clone()).collect();
     drop(engine);
@@ -237,11 +269,12 @@ impl Unit {
     /// The text of declaration `d`'s whole extent (spec/ast.md §19),
     /// whitespace collapsed; its name and kind when it has none.
     fn decl_text(&self, d: DeclId) -> String {
-        let text = self
-            .ast
-            .decl_extent(d)
-            .filter(|e| e.full.is_valid())
-            .and_then(|e| self.sm.span_text(e.full));
+        let text = self.ast.decl_extent(d).and_then(|e| {
+            let lo = self.sm.file_loc_at_macro_start(e.full.lo)?;
+            let hi = self.sm.file_loc_at_macro_end(e.full.hi)?;
+            self.sm.same_entry_distance(lo, hi)?;
+            self.sm.span_text(kiln_source::Span::new(lo, hi))
+        });
         match text {
             Some(t) => t.split_whitespace().collect::<Vec<_>>().join(" "),
             None => format!("{}#{:?}", self.name(d), self.ast.decls.get(d).kind()),
@@ -263,13 +296,31 @@ impl Unit {
         parts.join("::")
     }
 
-    /// `r`'s namespace path ([`Unit::ns_path`]); `None` for one the view
-    /// creates.
-    fn ns_ref_path(&self, r: NsRef) -> Option<String> {
-        match r {
-            NsRef::Real(d) => Some(self.ns_path(d)),
-            NsRef::New(_) => None,
+    /// `r`'s namespace path ([`Unit::ns_path`]), including any namespaces
+    /// the view creates. The new namespaces have no declaration IDs
+    /// shared with the independently parsed program.
+    fn ns_ref_path(&self, mut r: NsRef, cf: &NsCounterfactual<'_>) -> Option<String> {
+        let mut parts = Vec::new();
+        for _ in 0..=cf.new_ns.len() {
+            match r {
+                NsRef::Real(d) => {
+                    let real = self.ast.resolve_alias(d);
+                    let mut path = self.ns_path(real);
+                    if real != self.ast.tu && !parts.is_empty() {
+                        path.push_str("::");
+                    }
+                    parts.reverse();
+                    path.push_str(&parts.join("::"));
+                    return Some(path);
+                }
+                NsRef::New(i) => {
+                    let n = cf.new_ns.get(i as usize)?;
+                    parts.push(self.i.as_str(n.name));
+                    r = n.parent;
+                }
+            }
         }
+        None
     }
 
     /// The scope `x` is a member of under `cf`, spelled: a namespace by
@@ -290,8 +341,7 @@ impl Unit {
                 continue;
             }
             if let Some(&(at, _)) = cf.add.iter().find(|&&(_, a)| a == cur) {
-                let NsRef::Real(n) = at else { return None };
-                parts.push(self.ns_path(n));
+                parts.push(self.ns_ref_path(at, cf)?);
             } else if cf.remove.iter().any(|&(_, r)| r == cur) {
                 return None;
             } else {
@@ -310,11 +360,11 @@ impl Unit {
     /// keep theirs), how it became visible by namespace paths and the
     /// text and namespace of the using-declaration or directive taken
     /// (not lines or identities), sorted. `None` when a
-    /// using-declaration's set was not recomputed (no claim) or the view
-    /// creates a namespace.
+    /// using-declaration's set was not recomputed (no claim).
     fn canonical(&self, r: &NsLookup, cf: &NsCounterfactual<'_>) -> Option<Vec<String>> {
         let ast = &self.ast;
         let home = |x: DeclId| self.place(x, cf);
+        let ns_path = |n| self.ns_ref_path(n, cf);
         // A declaration written at namespace scope (not a friend or a
         // block-scope one, which no move pastes).
         let at_ns = |x: DeclId| {
@@ -328,9 +378,12 @@ impl Unit {
                 )
             })
         };
-        let entity = |d: DeclId| -> Option<String> {
+        let entity = |r: NsRef| -> Option<String> {
+            let NsRef::Real(d) = r else {
+                return Some(format!("namespace {}", ns_path(r)?));
+            };
             if ast.decls.get(d).kind() == DeclKind::Namespace {
-                return Some(format!("namespace {}", self.ns_ref_path(NsRef::Real(d))?));
+                return Some(format!("namespace {}", ns_path(r)?));
             }
             let h = home(d);
             let mut decls: Vec<DeclId> =
@@ -388,29 +441,27 @@ impl Unit {
         let held = |h: &NsHeld| -> Option<String> {
             Some(match h {
                 NsHeld::Own => "own".to_owned(),
-                NsHeld::Inline { via } => format!("inline({})", self.ns_ref_path(*via)?),
+                NsHeld::Inline { via } => format!("inline({})", ns_path(*via)?),
                 NsHeld::UsingDecl(u) => {
                     if u.set == NsUsingSet::NotRecomputed {
                         return None;
                     }
-                    format!("using({}, {})", self.ns_ref_path(u.at)?, taken(u.using_decl, true))
+                    format!("using({}, {})", ns_path(u.at)?, taken(u.using_decl, true))
                 }
             })
         };
         let mut out = Vec::new();
         for f in &r.found {
-            let NsRef::Real(d) = f.decl else { return None };
             let how = match &f.how {
                 NsHow::Own => "own".to_owned(),
-                NsHow::Inline { via } => format!("inline({})", self.ns_ref_path(*via)?),
+                NsHow::Inline { via } => format!("inline({})", ns_path(*via)?),
                 NsHow::UsingDecl(u) => held(&NsHeld::UsingDecl(*u))?,
                 NsHow::Directive { path, directive, held: h } => {
-                    let p: Option<Vec<String>> =
-                        path.iter().map(|&n| self.ns_ref_path(n)).collect();
+                    let p: Option<Vec<String>> = path.iter().map(|&n| ns_path(n)).collect();
                     format!("dir[{}] {}/{}", p?.join(","), taken(*directive, false), held(h)?)
                 }
             };
-            out.push(format!("{} :: {how}", entity(d)?));
+            out.push(format!("{} :: {how}", entity(f.decl)?));
         }
         out.sort();
         Some(out)
@@ -445,19 +496,27 @@ impl Unit {
 struct HarnessCounts {
     /// Moved programs whose plain answer the view's matched.
     matched: u32,
+    /// Matches under any view that creates a namespace.
+    matched_new_ns: u32,
+    /// Matches whose query or answer names a created namespace.
+    matched_new_ns_names: u32,
     /// Lookups the view refused (or answered with a set it did not
     /// recompute), at either placement.
     refused: u32,
     /// Moved programs kiln rejects (outside the contract).
     ill_formed: u32,
-    /// Views the harness cannot spell as a moved program (a created or
-    /// re-homed namespace, a member of a linkage block).
+    /// Views the harness cannot spell as a moved program (for example,
+    /// a re-homed namespace or a member of a linkage block).
     unspellable: u32,
 }
 
 thread_local! {
-    static HARNESS: std::cell::Cell<HarnessCounts> =
-        const { std::cell::Cell::new(HarnessCounts { matched: 0, refused: 0, ill_formed: 0, unspellable: 0 }) };
+    static HARNESS: std::cell::Cell<HarnessCounts> = const {
+        std::cell::Cell::new(HarnessCounts {
+            matched: 0, matched_new_ns: 0, matched_new_ns_names: 0,
+            refused: 0, ill_formed: 0, unspellable: 0,
+        })
+    };
 }
 
 /// Adds to this thread's [`HarnessCounts`].
@@ -509,8 +568,8 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// `src` parsed, `None` when kiln rejects it; the last few are kept, as
-/// one moved program answers every lookup of a view.
+/// `src` parsed, `None` when kiln rejects it. A view's independently
+/// placed destination openings are reused by each query of that view.
 fn parse_moved(src: &str) -> Option<std::rc::Rc<Unit>> {
     if let Some(u) =
         MOVED.with(|m| m.borrow().iter().find(|(s, _)| s == src).map(|(_, u)| u.clone()))
@@ -520,7 +579,7 @@ fn parse_moved(src: &str) -> Option<std::rc::Rc<Unit>> {
     let u = parse_checked(src, true).ok().map(std::rc::Rc::new);
     MOVED.with(|m| {
         let mut m = m.borrow_mut();
-        if m.len() >= 4 {
+        if m.len() >= 64 {
             m.remove(0);
         }
         m.push((src.to_owned(), u.clone()));
@@ -546,88 +605,163 @@ fn spelled(u: &Unit, d: DeclId) -> Result<Option<DeclId>, ()> {
     }
 }
 
-/// The program `cf` stands for, written out twice: each removed
-/// declaration's extent cut, each added one's text pasted at the start of
-/// its namespace's first opening, then at the end of its last opening.
-/// `None` when the harness cannot spell the view (a created or re-homed
-/// namespace, a member of a linkage or `export` block, overlapping
-/// extents).
-fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<[String; 2]> {
+/// The declarations to paste in `at`, followed by its new child
+/// namespaces in view order, with their own declarations nested inside.
+fn nested_paste(
+    u: &Unit,
+    at: NsRef,
+    pastes: &mut HashMap<NsRef, String>,
+    children: &mut HashMap<NsRef, Vec<(NsRef, NewNs)>>,
+) -> String {
+    let mut text = pastes.remove(&at).unwrap_or_default();
+    for (r, n) in children.remove(&at).unwrap_or_default() {
+        let inline = if n.inline { "inline " } else { "" };
+        let body = nested_paste(u, r, pastes, children);
+        writeln!(text, "\n{inline}namespace {} {{\n{body}}}", u.i.as_str(n.name)).unwrap();
+    }
+    text
+}
+
+/// The outermost text of each added declaration, with created
+/// namespaces spelled inside the nearest existing opening.
+fn source_pastes(
+    u: &Unit,
+    cf: &NsCounterfactual<'_>,
+    extent: &impl Fn(DeclId) -> Option<(usize, usize)>,
+) -> Option<Vec<(DeclId, String)>> {
     let ast = &u.ast;
-    if !cf.new_ns.is_empty() || !cf.rehome_ns.is_empty() {
-        return None;
-    }
-    let off = |l: kiln_source::Loc| u.sm.offset_of(l).map(|(_, o)| o as usize);
-    // Cuts: the removed declarations' extents.
-    let mut cuts: Vec<(usize, usize)> = Vec::new();
-    for &(_, r) in cf.remove {
-        let Some(r) = spelled(u, r).ok()? else { continue };
-        let e = ast.decl_extent(r).filter(|e| e.full.is_valid())?;
-        let cut = (off(e.full.lo)?, off(e.full.hi)?);
-        if !cuts.contains(&cut) {
-            cuts.push(cut);
-        }
-    }
-    cuts.sort_unstable();
-    if cuts.windows(2).any(|w| w[1].0 < w[0].1) {
-        return None;
-    }
-    // Pastes: by destination, in `add` order.
-    // In declaration order: moved declarations keep their order.
-    let mut adds: Vec<(NsRef, DeclId)> = Vec::new();
+    let normalize = |r| match r {
+        NsRef::Real(d) => NsRef::Real(ast.first(ast.resolve_alias(d))),
+        NsRef::New(_) => r,
+    };
+    let mut adds = Vec::new();
     for &(at, a) in cf.add {
         let Some(a) = spelled(u, a).ok()? else { continue };
-        adds.push((at, a));
+        let (lo, hi) = extent(a)?;
+        adds.push((lo, hi, normalize(at)));
     }
-    adds.sort_by_key(|&(_, a)| a.index());
-    let mut pastes: Vec<(DeclId, String)> = Vec::new();
-    let mut seen: Vec<DeclId> = Vec::new();
-    for (at, a) in adds {
-        if seen.contains(&a) {
-            continue;
-        }
-        seen.push(a);
-        let text = ast
-            .decl_extent(a)
-            .filter(|e| e.full.is_valid())
-            .and_then(|e| u.sm.span_text(e.full))?;
-        let NsRef::Real(at) = at else { return None };
-        let at = ast.first(at);
-        match pastes.iter_mut().find(|(n, _)| *n == at) {
-            Some((_, t)) => {
-                t.push_str(text);
-                t.push_str("\n;\n");
+    adds.sort_unstable_by_key(|&(lo, hi, _)| (lo, std::cmp::Reverse(hi)));
+    let mut pastes: HashMap<NsRef, String> = HashMap::new();
+    let mut previous = None;
+    for (lo, hi, at) in adds {
+        if let Some((end, parent)) = previous
+            && lo < end
+        {
+            if hi <= end && at == parent {
+                continue;
             }
-            None => pastes.push((at, format!("\n{text}\n;\n"))),
+            return None;
         }
+        writeln!(pastes.entry(at).or_default(), "\n{}\n;", &u.src[lo..hi]).unwrap();
+        previous = Some((hi, at));
     }
-    let mut out = [String::new(), String::new()];
-    for (at_end, moved) in [false, true].into_iter().zip(&mut out) {
-        // (offset, text inserted) and the cuts, applied from the end.
-        let mut edits: Vec<(usize, usize, &str)> =
-            cuts.iter().map(|&(lo, hi)| (lo, hi, "")).collect();
-        for (n, text) in &pastes {
-            let pos = if *n == ast.tu {
-                if at_end { u.src.len() } else { 0 }
-            } else {
-                let openings = ast.redecls_of(*n);
-                let pick = if at_end { openings.max() } else { openings.min() };
-                let body = pick.and_then(|o| ast.decl_extent(o)).map(|e| e.body)?;
-                if !body.is_valid() {
-                    return None;
-                }
-                if at_end { off(body.hi)? - 1 } else { off(body.lo)? + 1 }
-            };
+    let mut children: HashMap<_, Vec<_>> = HashMap::new();
+    for (i, &n) in cf.new_ns.iter().enumerate() {
+        let parent = normalize(n.parent);
+        pastes.entry(parent).or_default();
+        children.entry(parent).or_default().push((NsRef::New(u32::try_from(i).ok()?), n));
+    }
+    let mut roots: Vec<_> = pastes
+        .keys()
+        .filter_map(|&at| match at {
+            NsRef::Real(n) => Some(n),
+            NsRef::New(_) => None,
+        })
+        .collect();
+    roots.sort_unstable();
+    let texts: Vec<_> = roots
+        .into_iter()
+        .map(|n| (n, nested_paste(u, NsRef::Real(n), &mut pastes, &mut children)))
+        .collect();
+    if !pastes.is_empty() || !children.is_empty() {
+        return None;
+    }
+    Some(texts)
+}
+
+/// The written program at both ends of every admissible opening, with
+/// independent choices for different destinations. Created namespaces
+/// are opened inside the nearest existing namespace. A tag whose
+/// extent is inside another edit moves with that carrier's text.
+fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<Vec<String>> {
+    let ast = &u.ast;
+    if !cf.rehome_ns.is_empty() {
+        return None;
+    }
+    let main = u.sm.file_ids().next()?;
+    let off = |l: kiln_source::Loc| {
+        u.sm.offset_of(l).and_then(|(file, o)| (file == main).then_some(o as usize))
+    };
+    let extent = |d: DeclId| {
+        let full = ast.decl_extent(d)?.full;
+        let lo = off(u.sm.file_loc_at_macro_start(full.lo)?)?;
+        let hi = off(u.sm.file_loc_at_macro_end(full.hi)?)?;
+        (lo < hi).then_some((lo, hi))
+    };
+    let mut cuts = Vec::new();
+    for &(_, r) in cf.remove {
+        let Some(r) = spelled(u, r).ok()? else { continue };
+        cuts.push(extent(r)?);
+    }
+    cuts.sort_unstable_by_key(|&(lo, hi)| (lo, std::cmp::Reverse(hi)));
+    let mut outer: Vec<(usize, usize)> = Vec::new();
+    for (lo, hi) in cuts {
+        if let Some(&(_, end)) = outer.last()
+            && lo < end
+        {
+            if hi <= end {
+                continue;
+            }
+            return None;
+        }
+        outer.push((lo, hi));
+    }
+    let cuts = outer;
+
+    let texts = source_pastes(u, cf, &extent)?;
+    let mut positions = Vec::new();
+    for (n, _) in &texts {
+        let mut openings = Vec::new();
+        if *n == ast.tu {
+            openings.extend([0, u.src.len()]);
+        } else {
+            for o in ast.redecls_of(*n) {
+                let body = ast.decl_extent(o)?.body;
+                openings.extend([off(body.lo)? + 1, off(body.hi)?.checked_sub(1)?]);
+            }
+        }
+        openings.sort_unstable();
+        positions.push(openings);
+    }
+    let write = |indices: &[usize]| {
+        let mut edits: Vec<_> = cuts.iter().map(|&(lo, hi)| (lo, hi, "")).collect();
+        for ((_, text), (choices, &index)) in texts.iter().zip(positions.iter().zip(indices)) {
+            let pos = choices[index];
             if cuts.iter().any(|&(lo, hi)| lo < pos && pos < hi) {
                 return None;
             }
             edits.push((pos, pos, text.as_str()));
         }
-        // Later edits first; at one offset, an insertion after a cut.
-        edits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        moved.clone_from(&u.src);
+        // Later edits first, with cuts before pastes sharing an offset.
+        edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+        let mut moved = u.src.clone();
         for (lo, hi, t) in edits {
             moved.replace_range(lo..hi, t);
+        }
+        Some(moved)
+    };
+
+    // Keep the two original extremes first for the placement-sensitive
+    // twins, then enumerate every remaining combination.
+    let first = vec![0; positions.len()];
+    let last: Vec<_> = positions.iter().map(|p| p.len() - 1).collect();
+    let mut out = vec![write(&first)?, write(&last)?];
+    let mut next = first;
+    while let Some(i) = (0..next.len()).rfind(|&i| next[i] < last[i]) {
+        next[i] += 1;
+        next[i + 1..].fill(0);
+        if next != last {
+            out.push(write(&next)?);
         }
     }
     Some(out)
@@ -637,7 +771,7 @@ fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<[String; 2]> {
 type SameText = HashMap<(Option<String>, String), Vec<u32>>;
 
 /// The differential check of spec/ast.md §4.3.1: the program `cf` stands
-/// for, written out by [`moved_sources`] at both placements, parsed by
+/// for, written out by [`moved_sources`] at every opening, parsed by
 /// kiln and asked the plain lookup of `name` in `ns`, must give what the
 /// view gives, unless the view refuses (or flags a set it did not
 /// recompute) or kiln rejects the moved program. Counted in
@@ -649,6 +783,8 @@ fn assert_view_matches_move(u: &Unit, cf: &NsCounterfactual<'_>, ns: NsRef, name
     kiln_ast::ns_lookup::view_tally();
     let viewed = lookup_in_namespace(&u.ast, ns, name, cf);
     let used = kiln_ast::ns_lookup::view_tally();
+    let names_new_ns = matches!(ns, NsRef::New(_))
+        || viewed.as_ref().is_ok_and(|r| r.found.iter().any(|f| matches!(f.decl, NsRef::New(_))));
     let Ok(Some(viewed)) = viewed.as_ref().map(|r| u.canonical(r, cf)) else {
         harness_count(|c| c.refused += 1);
         // Each refusal by the rules the stability test met (a structural
@@ -672,12 +808,12 @@ fn assert_view_matches_move(u: &Unit, cf: &NsCounterfactual<'_>, ns: NsRef, name
         _ => None,
     };
     let (Some(qpath), Some(name_s), Some(sources)) =
-        (u.ns_ref_path(ns), spelled_name, moved_sources(u, cf))
+        (u.ns_ref_path(ns, cf), spelled_name, moved_sources(u, cf))
     else {
         harness_count(|c| c.unspellable += 1);
         return;
     };
-    for (at_end, moved) in [false, true].into_iter().zip(sources) {
+    for (placement, moved) in sources.into_iter().enumerate() {
         let Some(m) = parse_moved(&moved) else {
             harness_count(|c| c.ill_formed += 1);
             continue;
@@ -691,13 +827,15 @@ fn assert_view_matches_move(u: &Unit, cf: &NsCounterfactual<'_>, ns: NsRef, name
                 .expect("a plain lookup");
         let expect = m.canonical(&plain, &NsCounterfactual::NONE).expect("a plain answer");
         assert_eq!(
-            viewed,
-            expect,
-            "the view differs from the moved program ({}) for {qpath}::{name_s}:\n{}\n--- moved:\n{moved}",
-            if at_end { "pasted at the end" } else { "pasted at the start" },
+            viewed, expect,
+            "the view differs at placement {placement} for {qpath}::{name_s}:\n{}\n--- moved:\n{moved}",
             u.src
         );
-        harness_count(|c| c.matched += 1);
+        harness_count(|c| {
+            c.matched += 1;
+            c.matched_new_ns += u32::from(!cf.new_ns.is_empty());
+            c.matched_new_ns_names += u32::from(names_new_ns);
+        });
         matched = true;
     }
     if matched {
@@ -1502,13 +1640,11 @@ fn counterfactual_written_names() {
     let unrelated =
         [NewNs { parent: NsRef::Real(bare.ns("acme")), name: bare.sym("other"), inline: false }];
     let cf = NsCounterfactual { new_ns: &unrelated, ..Default::default() };
-    let bare_dir = bare.member("acme", DeclKind::UsingDirective);
-    assert_eq!(bare.qe("acme", "f", &cf), NsViewError::Unanswerable(bare_dir));
-    assert_eq!(bare.qc("acme2", "f", &cf), "f@1 using@3:acme2+");
-    // A change no nested-name-specifier sees (a function moved): answered
-    // with the table; without it, the moved function's parameter types
-    // are not known to read the same in `detail`, so it may conflict with
-    // `detail::f`.
+    let no_evidence = NsViewError::NotPlainText(bare.ns("acme"));
+    assert_eq!(bare.qe("acme", "f", &cf), no_evidence);
+    assert_eq!(bare.qe("acme2", "f", &cf), no_evidence);
+    // A change no nested-name-specifier sees is answerable with source
+    // evidence. The same move without the tables refuses before lookup.
     let cf_of = |u: &Unit| {
         let g = u.decl("", "f");
         ([(NsRef::Real(u.ns("detail")), g)], [(NsRef::Real(u.ast.tu), g)])
@@ -1518,7 +1654,7 @@ fn counterfactual_written_names() {
     assert_eq!(u.qc("acme", "f", &cf), "f@1 dir[detail]@2/own; f@4 dir[detail]@2/own");
     let (add, remove) = cf_of(&bare);
     let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-    assert_eq!(bare.qe("acme", "f", &cf), NsViewError::Unanswerable(add[0].1));
+    assert_eq!(bare.qe("acme", "f", &cf), NsViewError::NotPlainText(add[0].1));
 }
 
 /// A re-homing changes an unqualified written name only when the
@@ -2775,6 +2911,701 @@ fn counterfactual_namespace_into_same_name() {
     assert_eq!(u.qc("A", "X", &cf), "");
 }
 
+/// A namespace definition in `Ap` can extend a namespace first declared
+/// in its inline `A`. The view may not treat those as distinct namespaces
+/// just because the new one was requested under `A` ([namespace.def.general]/2).
+#[test]
+fn counterfactual_new_namespace_overlaps_inline_ancestor() {
+    let src = "namespace Ap { inline namespace A { void g(); } }\n\
+               namespace Ap { namespace N { void h(int); void h(long); } }";
+    for inline in [true, false] {
+        let source =
+            if inline { src.to_owned() } else { src.replace("inline namespace", "namespace") };
+        let unit = parse(&source);
+        let ancestor = unit.ns("Ap");
+        let inline_parent = unit.ns("Ap::A");
+        let existing = unit.ns("Ap::N");
+        let moved_fn = unit.decl("Ap::A", "g");
+        let new_ns =
+            [NewNs { parent: NsRef::Real(inline_parent), name: unit.sym("N"), inline: false }];
+        let cf = NsCounterfactual {
+            new_ns: &new_ns,
+            add: &[(NsRef::New(0), moved_fn)],
+            remove: &[(NsRef::Real(inline_parent), moved_fn)],
+            ..Default::default()
+        };
+        assert_eq!(unit.qi("Ap", "N"), "N@2 own");
+        for rewrite in moved_sources(&unit, &cf).expect("both extreme placements") {
+            let pasted = parse(&rewrite);
+            let direct = pasted.ns("Ap::N");
+            let nested = pasted.ns("Ap::A::N");
+            let count = |scope, name| {
+                lookup_in_namespace(
+                    &pasted.ast,
+                    NsRef::Real(scope),
+                    pasted.id(name),
+                    &NsCounterfactual::NONE,
+                )
+                .unwrap()
+                .found
+                .len()
+            };
+            assert_eq!(direct == nested, inline, "{rewrite}");
+            assert_eq!(count(pasted.ns("Ap"), "N"), 1);
+            assert_eq!(count(nested, "g"), 1);
+            assert_eq!(count(direct, "h"), 2);
+            assert_eq!(count(nested, "h"), if inline { 2 } else { 0 });
+        }
+        if inline {
+            kiln_ast::ns_lookup::view_tally();
+            let answer = lookup_in_namespace(&unit.ast, NsRef::Real(ancestor), unit.id("N"), &cf);
+            let used = kiln_ast::ns_lookup::view_tally();
+            assert_eq!(answer, Err(NsViewError::Unanswerable(existing)));
+            assert!(used.iter().any(|&(rule, _)| rule == "-L1:inline-ancestor"), "{used:?}");
+        } else {
+            assert_eq!(unit.qc("Ap", "N", &cf), "N@2 own");
+            assert_eq!(unit.qr(NsRef::New(0), "g", &cf), "g@1 own");
+        }
+    }
+}
+
+#[test]
+fn moved_sources_open_nested_new_namespaces_at_both_extremes() {
+    let u = parse(
+        "namespace A { void /*first*/ f(); void /*second*/ f(); }\n\
+         namespace B { int begin; }\n\
+         namespace B { int end; }",
+    );
+    let (a, b) = (u.ns("A"), u.ns("B"));
+    let mut fs: Vec<_> = u.ast.redecls_of(u.decl("A", "f")).collect();
+    fs.sort_unstable();
+    let [first, second] = fs[..] else { panic!("two declarations") };
+    let new_ns = [
+        NewNs { parent: NsRef::New(1), name: u.sym("Child"), inline: true },
+        NewNs { parent: NsRef::Real(b), name: u.sym("Outer"), inline: false },
+    ];
+    let cf = NsCounterfactual {
+        new_ns: &new_ns,
+        add: &[(NsRef::New(0), second), (NsRef::New(0), first)],
+        remove: &[(NsRef::Real(a), first), (NsRef::Real(a), second)],
+        ..Default::default()
+    };
+    let placements = moved_sources(&u, &cf).expect("all openings");
+    assert_eq!(placements.len(), 4);
+    let (early, late) = (&placements[0], &placements[1]);
+    assert!(early.find("namespace Outer").unwrap() < early.find("int begin").unwrap());
+    assert!(late.find("int end").unwrap() < late.find("namespace Outer").unwrap());
+    for moved in placements {
+        assert!(moved.find("/*first*/").unwrap() < moved.find("/*second*/").unwrap());
+        let m = parse(&moved);
+        let ns = m.ns("B::Outer::Child");
+        assert!(m.ast.decls.namespace(ns).unwrap().is_inline());
+        let found = m.decl("B::Outer::Child", "f");
+        assert!(m.decl_text(found).contains("/*second*/"));
+        assert_eq!(m.qi("A", "f"), "");
+    }
+    assert_eq!(u.qc("B", "Outer", &cf), "new:Outer own");
+    assert_eq!(u.qr(NsRef::New(1), "Child", &cf), "new:Child own");
+    assert_eq!(u.qr(NsRef::New(1), "f", &cf), "f@1 inline(new:Child)");
+    assert_eq!(u.qr(NsRef::New(0), "f", &cf), "f@1 own");
+}
+
+#[test]
+fn moved_sources_keep_the_paste_when_it_starts_at_the_cut() {
+    let u = parse("namespace A{void g();}");
+    let a = NsRef::Real(u.ns("A"));
+    let g = u.decl("A", "g");
+    let new_ns = [NewNs { parent: a, name: u.sym("Fresh"), inline: false }];
+    let cf = NsCounterfactual {
+        new_ns: &new_ns,
+        add: &[(NsRef::New(0), g)],
+        remove: &[(a, g)],
+        ..Default::default()
+    };
+    for moved in moved_sources(&u, &cf).expect("both extreme placements") {
+        let m = parse(&moved);
+        assert_eq!(m.qi("A", "g"), "");
+        assert!(m.qi("A::Fresh", "g").ends_with(" own"), "{moved}");
+    }
+    harness_take();
+    assert_eq!(u.qr(NsRef::New(0), "g", &cf), "g@1 own");
+    let counts = harness_take();
+    assert_eq!(counts.matched_new_ns, 2, "{counts:?}");
+}
+
+/// [dcl.type.elab]: before the global `Plain`, the moved parameter
+/// introduces a declaration of `Fresh::Plain` that the moved class then
+/// redeclares. After the global `Plain`, only the moved class declares
+/// `Fresh::Plain`. The answer must account for every allowed paste.
+#[test]
+fn counterfactual_elaborated_tag_can_change_a_moved_class_declaration_set() {
+    for (src, counts, refuses) in [
+        (
+            "struct Plain {}; namespace A { void f(struct Plain*); struct Plain { int x; }; }",
+            [2, 1],
+            true,
+        ),
+        (
+            "struct Different {}; namespace A { void f(struct Different*); struct Plain { int x; }; }",
+            [1, 1],
+            false,
+        ),
+    ] {
+        let unit = parse(src);
+        let origin = NsRef::Real(unit.ns("A"));
+        let function = unit.decl("A", "f");
+        let plain = unit.decl("A", "Plain");
+        let fresh = NsRef::New(0);
+        let new_ns =
+            [NewNs { parent: NsRef::Real(unit.ast.tu), name: unit.sym("Fresh"), inline: false }];
+        let cf = NsCounterfactual {
+            new_ns: &new_ns,
+            add: &[(fresh, function), (fresh, plain)],
+            remove: &[(origin, function), (origin, plain)],
+            ..Default::default()
+        };
+        for (moved, count) in
+            moved_sources(&unit, &cf).expect("both placements").into_iter().zip(counts)
+        {
+            let pasted = parse(&moved);
+            let lookup = lookup_in_namespace(
+                &pasted.ast,
+                NsRef::Real(pasted.ns("Fresh")),
+                pasted.id("Plain"),
+                &NsCounterfactual::NONE,
+            )
+            .unwrap();
+            let [NsFound { decl: NsRef::Real(decl), how: NsHow::Own }] = lookup.found.as_slice()
+            else {
+                panic!("expected the moved Plain, got {lookup:?}");
+            };
+            assert_eq!(pasted.ast.redecls_of(*decl).count(), count, "{moved}");
+        }
+        if refuses {
+            kiln_ast::ns_lookup::view_tally();
+            let answer = lookup_in_namespace(&unit.ast, fresh, unit.id("Plain"), &cf);
+            let used = kiln_ast::ns_lookup::view_tally();
+            assert!(matches!(answer, Err(NsViewError::Unanswerable(_))), "{answer:?}");
+            assert!(used.iter().any(|&(rule, _)| rule == "-layout:elaborated-tag"), "{used:?}");
+        } else {
+            harness_take();
+            assert_eq!(unit.qr(fresh, "Plain", &cf), "Plain@1 own");
+            let comparisons = harness_take();
+            assert_eq!(comparisons.matched_new_ns, 2, "{comparisons:?}");
+        }
+    }
+}
+
+/// [dcl.type.elab]/3: an early paste can introduce a tag in an
+/// existing namespace before the tag reference can find its original
+/// declaration. An inline destination also contributes the tag to
+/// qualified lookup in its parent.
+#[test]
+fn counterfactual_early_paste_can_introduce_a_tag_in_an_existing_namespace() {
+    for (src, destination, queries, counts) in [
+        (
+            "namespace T { void k(); } struct Plain {}; \
+             namespace S { void f(struct Plain*); } namespace T {}",
+            "T",
+            &["T"][..],
+            [1, 0],
+        ),
+        (
+            "namespace P { inline namespace T { void k(); } } struct Plain {}; \
+             namespace S { void f(struct Plain*); }",
+            "P::T",
+            &["P", "P::T"][..],
+            [1, 1],
+        ),
+        (
+            "struct Plain; namespace T { void k(); } struct Plain {}; \
+             namespace S { void f(struct Plain*); } namespace T {}",
+            "T",
+            &["T"][..],
+            [0, 0],
+        ),
+    ] {
+        let unit = parse(src);
+        let source = NsRef::Real(unit.ns("S"));
+        let target = NsRef::Real(unit.ns(destination));
+        let function = unit.decl("S", "f");
+        let cf = NsCounterfactual {
+            add: &[(target, function)],
+            remove: &[(source, function)],
+            ..Default::default()
+        };
+        for (rewrite, count) in
+            moved_sources(&unit, &cf).expect("both placements").into_iter().zip(counts)
+        {
+            let pasted = parse(&rewrite);
+            for scope in queries {
+                let found = lookup_in_namespace(
+                    &pasted.ast,
+                    NsRef::Real(pasted.ns(scope)),
+                    pasted.id("Plain"),
+                    &NsCounterfactual::NONE,
+                )
+                .unwrap();
+                assert_eq!(found.found.len(), count, "{scope} in {rewrite}");
+            }
+        }
+        for scope in queries {
+            if counts[0] != 0 {
+                kiln_ast::ns_lookup::view_tally();
+                let at = NsRef::Real(unit.ns(scope));
+                let answer = lookup_in_namespace(&unit.ast, at, unit.id("Plain"), &cf);
+                let used = kiln_ast::ns_lookup::view_tally();
+                assert!(matches!(answer, Err(NsViewError::Unanswerable(_))), "{scope}: {answer:?}");
+                assert!(used.iter().any(|&(rule, _)| rule == "-layout:elaborated-tag"), "{used:?}");
+            } else {
+                assert_eq!(unit.qc(scope, "Plain", &cf), "");
+            }
+        }
+    }
+}
+
+/// A destination or query in the tag-placement cases.
+#[derive(Clone, Copy)]
+enum TagProbeScope {
+    R(&'static str),
+    N(u32),
+}
+
+impl TagProbeScope {
+    fn resolve(self, unit: &Unit) -> NsRef {
+        match self {
+            Self::R(path) => NsRef::Real(unit.ns(path)),
+            Self::N(index) => NsRef::New(index),
+        }
+    }
+}
+
+/// Check the refusal at the queried name and compare any answer with
+/// both pasted programs. Earlier ordinary declarations provide controls.
+fn tag_visibility_probe(
+    label: &str,
+    src: &str,
+    namespaces: &[(TagProbeScope, &str, bool)],
+    moves: &[(&str, &str, TagProbeScope)],
+    queries: &[(TagProbeScope, &str)],
+) {
+    let unit = parse(src);
+    let new_ns: Vec<_> = namespaces
+        .iter()
+        .map(|&(parent, name, inline)| NewNs {
+            parent: parent.resolve(&unit),
+            name: unit.sym(name),
+            inline,
+        })
+        .collect();
+    let mut add = Vec::new();
+    let mut remove = Vec::new();
+    for &(from, name, to) in moves {
+        let decl = unit.decl(from, name);
+        remove.push((NsRef::Real(unit.ns(from)), decl));
+        add.push((to.resolve(&unit), decl));
+    }
+    let cf = NsCounterfactual { new_ns: &new_ns, add: &add, remove: &remove, ..Default::default() };
+    let live = matches!(
+        label,
+        "D1_dir_in_T"
+            | "D2_dir_global"
+            | "D4_dir_inline_child"
+            | "D5_dir_transitive_later"
+            | "E2_encl_dir_later"
+            | "F1_friend_first"
+            | "F3_friend_inline_child"
+            | "M1_macro"
+            | "M2_macro_newns"
+            | "M3_macro_arg"
+    );
+    if live {
+        let path = match moves[0].2 {
+            TagProbeScope::R(path) => path.to_owned(),
+            TagProbeScope::N(index) => {
+                let (TagProbeScope::R(parent), name, _) = namespaces[index as usize] else {
+                    panic!("{label}: this case needs one real parent");
+                };
+                format!("{parent}::{name}")
+            }
+        };
+        let sources = moved_sources(&unit, &cf).expect("spellable probe");
+        let early = &sources[0];
+        let pasted = parse(early);
+        let at = NsRef::Real(pasted.ns(&path));
+        let found =
+            lookup_in_namespace(&pasted.ast, at, pasted.id("Plain"), &NsCounterfactual::NONE)
+                .expect("plain lookup");
+        assert!(found.found.iter().any(|entry| entry.how == NsHow::Own), "{label}: {early}");
+    }
+    for &(scope, name) in queries {
+        let namespace = scope.resolve(&unit);
+        let id = unit.id(name);
+        let require_refusal = live || label.starts_with('D') || label.starts_with('M');
+        kiln_ast::ns_lookup::view_tally();
+        let result = lookup_in_namespace(&unit.ast, namespace, id, &cf);
+        let used = kiln_ast::ns_lookup::view_tally();
+        if require_refusal {
+            assert!(matches!(result, Err(NsViewError::Unanswerable(_))), "{label}: {result:?}");
+            assert!(
+                used.iter().any(|&(rule, _)| rule == "-layout:elaborated-tag"),
+                "{label}: {used:?}"
+            );
+        }
+        if matches!(
+            label,
+            "F2_friend_then_fwd_ctrl"
+                | "I2_inline_parent_ctrl"
+                | "N1_nested_ctrl"
+                | "E1_encl_ctrl"
+                | "L1_linkage_ctrl"
+        ) {
+            assert!(result.is_ok(), "{label}: {result:?}");
+        }
+        assert_view_matches_move(&unit, &cf, namespace, id);
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // The review cases form one table.
+fn counterfactual_tag_visibility_placement_probes() {
+    use TagProbeScope::*;
+    let mv = |f: &'static str, t: &'static str| [(f, "f", R(t))];
+    let tq = |t: &'static str| [(R(t), "Plain")];
+    // Round-1 repros (should refuse now).
+    tag_visibility_probe(
+        "R1_plain",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "R1_inline",
+        "namespace P { inline namespace T { void k(); } }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "P::T"),
+        &[(R("P"), "Plain"), (R("P::T"), "Plain")],
+    );
+    // 1. using-directive in a later opening of T makes U::Plain visible only at the end.
+    tag_visibility_probe(
+        "D1_dir_in_T",
+        "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nnamespace T { using namespace U; }\nnamespace S { using namespace U; void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 2. using-directive at global scope after T's first opening.
+    tag_visibility_probe(
+        "D2_dir_global",
+        "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nusing namespace U;\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 3. tag first declared as a hidden friend before T.
+    tag_visibility_probe(
+        "F1_friend_first",
+        "struct Host { friend struct Plain; };\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 4. elaborated tag behind a macro.
+    tag_visibility_probe(
+        "M1_macro",
+        "#define PL struct Plain\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(PL*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 5. default argument.
+    tag_visibility_probe(
+        "A1_default_arg",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(int = sizeof(struct Plain*)); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 6. return type.
+    tag_visibility_probe(
+        "A2_return",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct Plain* f(); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 6b. trailing return type.
+    tag_visibility_probe(
+        "A2b_trailing",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { auto f() -> struct Plain*; }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 7. template parameter default.
+    tag_visibility_probe(
+        "A3_tparam_default",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template<class X = struct Plain> void f(); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 8. NTTP type.
+    tag_visibility_probe(
+        "A4_nttp",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template<struct Plain* P> void f(); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 8b. noexcept / requires clause.
+    tag_visibility_probe(
+        "A5_requires",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { template<class X> requires (sizeof(struct Plain*) > 0) void f(); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "A6_noexcept",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f() noexcept(sizeof(struct Plain*) > 0); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 9. inline parent destination: tag declared after P's first opening.
+    tag_visibility_probe(
+        "I1_inline_parent",
+        "namespace P { void k(); inline namespace T { } }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "P"),
+        &[(R("P"), "Plain"), (R("P::T"), "Plain")],
+    );
+    // 9b. inline parent, tag before P (control: should answer, no hazard).
+    tag_visibility_probe(
+        "I2_inline_parent_ctrl",
+        "struct Plain {};\nnamespace P { void k(); inline namespace T { } }\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "P"),
+        &[(R("P"), "Plain"), (R("P::T"), "Plain")],
+    );
+    // 9c. inline child of P appears in a later opening and declares Plain.
+    tag_visibility_probe(
+        "I3_inline_later_tag",
+        "struct Plain {};\nnamespace P { void k(); }\nnamespace P { inline namespace T { struct Plain; } }\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "P"),
+        &[(R("P"), "Plain")],
+    );
+    // 10. nested destination A::B, tag in A before B (control) and after B.
+    tag_visibility_probe(
+        "N1_nested_ctrl",
+        "namespace A { void k0(); }\nnamespace A { struct Plain {}; namespace B { void k(); } namespace S { void f(struct Plain*); } }\n",
+        &[],
+        &mv("A::S", "A::B"),
+        &tq("A::B"),
+    );
+    tag_visibility_probe(
+        "N2_nested_after",
+        "namespace A { namespace B { void k(); } struct Plain {}; namespace S { void f(struct Plain*); } namespace B { } }\n",
+        &[],
+        &mv("A::S", "A::B"),
+        &[(R("A::B"), "Plain"), (R("A"), "Plain")],
+    );
+    // 11. enclosing namespace tag before T (control).
+    tag_visibility_probe(
+        "E1_encl_ctrl",
+        "namespace E { struct Plain {}; namespace T { void k(); } namespace S { void f(struct Plain*); } }\n",
+        &[],
+        &mv("E::S", "E::T"),
+        &tq("E::T"),
+    );
+    // 11b. enclosing tag before T, but E's using-directive to tag namespace is later
+    tag_visibility_probe(
+        "E2_encl_dir_later",
+        "namespace U { struct Plain {}; }\nnamespace E { namespace T { void k(); } using namespace U; namespace S { void f(struct Plain*); } namespace T { } }\n",
+        &[],
+        &mv("E::S", "E::T"),
+        &tq("E::T"),
+    );
+    // 12. carrier: Plain first introduced by a member of a class before T (control).
+    tag_visibility_probe(
+        "C1_carrier_ctrl",
+        "struct Host { struct Plain* p; };\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 12b. carrier is a friend function parameter.
+    tag_visibility_probe(
+        "C2_friend_fn_param",
+        "struct Host { friend void h(struct Plain*); };\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 12c. first declared by elaborated in a retained template param default before T.
+    tag_visibility_probe(
+        "C3_tparam_first",
+        "template<class X = struct Plain> void g();\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 13. using-declaration brought in after T's first opening (refuse expected).
+    tag_visibility_probe(
+        "U1_usingdecl_later",
+        "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nusing U::Plain;\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 13b. using-declaration of Plain inside T, later opening.
+    tag_visibility_probe(
+        "U2_usingdecl_in_T",
+        "namespace U { struct Plain {}; }\nnamespace T { void k(); }\nnamespace T { using U::Plain; }\nnamespace S { using U::Plain; void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 14. tag first declared before T, but only inside a linkage block (control).
+    tag_visibility_probe(
+        "L1_linkage_ctrl",
+        "extern \"C++\" { struct Plain {}; }\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 15. TU destination.
+    tag_visibility_probe(
+        "TU1",
+        "struct Plain {};\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &[("S", "f", R(""))],
+        &tq(""),
+    );
+    // 16. destination via nested-namespace-definition opening.
+    tag_visibility_probe(
+        "ND1",
+        "namespace A::T { void k(); }\nnamespace A { struct Plain {}; namespace S { void f(struct Plain*); } }\n",
+        &[],
+        &mv("A::S", "A::T"),
+        &[(R("A::T"), "Plain"), (R("A"), "Plain")],
+    );
+    // 17. inline-child destination with tag in parent declared after child's first opening but before... (P2)
+    tag_visibility_probe(
+        "I4_inline_child_parent_tag",
+        "namespace P { inline namespace T { void k(); } struct Plain {}; namespace S { void f(struct Plain*); } }\n",
+        &[],
+        &mv("P::S", "P::T"),
+        &[(R("P"), "Plain"), (R("P::T"), "Plain")],
+    );
+    // 18. moved class with member using elaborated tag, existing dest.
+    tag_visibility_probe(
+        "K1_class_member",
+        "namespace T { void k(); }\nstruct Plain {};\nnamespace S { struct C { struct Plain* p; }; }\nnamespace T { }\n",
+        &[],
+        &[("S", "C", R("T"))],
+        &tq("T"),
+    );
+    // 19. Two tags: Plain is reached through an unnamed namespace declared after T.
+    tag_visibility_probe(
+        "Q1_unnamed_later",
+        "namespace T { void k(); }\nnamespace { struct Plain {}; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "Q2_unnamed_before",
+        "namespace { struct Plain {}; }\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 20. inline namespace of TU holding Plain, opened before T, extended after
+    tag_visibility_probe(
+        "Q3_inline_tu_before",
+        "inline namespace V { struct Plain; }\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    // 21. Plain first declared in a namespace V that becomes reachable via a directive declared BEFORE T, but the namespace V opening that holds Plain comes after T.
+    tag_visibility_probe(
+        "Q4_dir_before_tag_after",
+        "namespace V { }\nusing namespace V;\nnamespace T { void k(); }\nnamespace V { struct Plain {}; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // The review cases form one table.
+fn counterfactual_tag_visibility_macro_and_friend_probes() {
+    use TagProbeScope::*;
+    let mv = |f: &'static str, t: &'static str| [(f, "f", R(t))];
+    let tq = |t: &'static str| [(R(t), "Plain")];
+    tag_visibility_probe(
+        "M2_macro_newns",
+        "#define PL struct Plain\nnamespace B { void k(); }\nstruct Plain {};\nnamespace S { void f(PL*); }\n",
+        &[(R("B"), "Fresh", false)],
+        &[("S", "f", N(0))],
+        &[(N(0), "Plain")],
+    );
+    tag_visibility_probe(
+        "M3_macro_arg",
+        "#define ID(x) x\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(ID(struct Plain)*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "M4_macro_whole",
+        "#define DECL void f(struct Plain*)\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { DECL; }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "F2_friend_then_fwd_ctrl",
+        "struct Host { friend struct Plain; };\nstruct Plain;\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "F3_friend_inline_child",
+        "struct Host { friend struct Plain; };\nnamespace P { inline namespace T { void k(); } }\nstruct Plain {};\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "P::T"),
+        &[(R("P"), "Plain"), (R("P::T"), "Plain")],
+    );
+    tag_visibility_probe(
+        "D3_dir_before_ctrl",
+        "namespace U { struct Plain {}; }\nusing namespace U;\nnamespace T { void k(); }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+    tag_visibility_probe(
+        "D4_dir_inline_child",
+        "namespace U { struct Plain {}; }\nnamespace P { inline namespace T { void k(); } }\nusing namespace U;\nnamespace S { void f(struct Plain*); }\n",
+        &[],
+        &mv("S", "P::T"),
+        &[(R("P"), "Plain"), (R("P::T"), "Plain")],
+    );
+    tag_visibility_probe(
+        "D5_dir_transitive_later",
+        "namespace U { struct Plain {}; }\nnamespace W { }\nusing namespace W;\nnamespace T { void k(); }\nnamespace W { using namespace U; }\nnamespace S { void f(struct Plain*); }\nnamespace T { }\n",
+        &[],
+        &mv("S", "T"),
+        &tq("T"),
+    );
+}
+
 /// [namespace.unnamed]/1: an unnamed namespace's implicit using-directive
 /// is its parent's, so re-homing it would move the directive too, which
 /// the view does not model: refused (clang 19 on the moved source: `A`
@@ -2850,18 +3681,19 @@ fn counterfactual_move_carries_elaborated_names() {
         let both = move_names(src, &[carrier, tag], &[tag]);
         assert_eq!(both, [String::new(), format!("{tag}@1 own")], "{src}");
     }
-    // Declared before: named again from `B`, where nothing is found.
+    // The name is unstable for the whole view because the paste can
+    // introduce B::Impl. Both namespace queries refuse it.
     let before = "namespace A { struct Impl; struct C { struct Impl* p; }; } namespace B {}";
-    assert_eq!(move_names(before, &["C"], &["Impl", "C"]), ["Impl@1 own", "", "!", "C@1 own"]);
+    assert_eq!(move_names(before, &["C"], &["Impl", "C"]), ["!", "", "!", "C@1 own"]);
     // Inside a function body: a local class if anything, not `B`'s.
     let body = "namespace A { struct Impl; void f() { struct Impl* p; } } namespace B {}";
     assert_eq!(move_names(body, &["f"], &["Impl"]), ["Impl@1 own", ""]);
     // A class of an enclosing namespace is found from `B` too.
     let global = "struct G; namespace A { struct C { G* g; }; } namespace B {}";
     assert_eq!(move_names(global, &["C"], &["G"]), ["", ""]);
-    // A declaration of its own stays where it is.
+    // A keyword-free name cannot add a tag to B.
     let own = "namespace A { struct T; void f(T*); } namespace B {}";
-    assert_eq!(move_names(own, &["f"], &["T", "f"]), ["T@1 own", "", "!", "f@1 own"]);
+    assert_eq!(move_names(own, &["f"], &["T", "f"]), ["T@1 own", "", "", "f@1 own"]);
 }
 
 /// [temp.expl.spec]/2, [temp.explicit]/3, [temp.deduct.guide]/3: an
@@ -3585,7 +4417,8 @@ impl Gen {
 /// well-formed by construction, and moves of `A`'s members into `B` (or
 /// `probe` and `S0` into `Nk`): every lookup of the vocabulary in `A`, `B`, `Nk`
 /// and the translation unit goes through the differential harness
-/// ([`assert_view_matches_move`]), at both placements. Prints the
+/// ([`assert_view_matches_move`]), at both placements. Some units also
+/// move the same declarations to a new namespace. Prints the
 /// rejection rate, the accept arms each matched answer used and the rule
 /// of each refusal ([`kiln_ast::ns_lookup::view_tally`]). The arm
 /// coverage gate: every gated refusal rule ([`GATED_RULES`]) at least
@@ -3656,17 +4489,195 @@ const GATED_RULES: &[&str] = &[
     "-A:kind",
     "-A:typedef",
     "-C:T",
+    "-L1:inline-ancestor",
+    "-layout:elaborated-tag",
 ];
+
+/// Extra namespaces in every fourth generated source. Moving the marker
+/// gives a stable lookup in a fresh destination even when the other
+/// moved declarations need a type unavailable at the first placement.
+const GEN_NEW_NS: &str = "
+namespace Layout {
+    inline namespace V1 { void moved_marker(int); }
+    namespace Taken {}
+    inline namespace V2 { namespace Sibling {} }
+}
+";
+
+/// Cycle through both kinds of new child of A, B and the TU, a fresh
+/// child of an inline namespace, nested new destinations, and overlaps
+/// with an ancestor or another member of its inline namespace set.
+fn generated_new_namespaces(u: &Unit, cf: &NsCounterfactual<'_>, case: u32) {
+    let layout = NsRef::Real(u.ns("Layout"));
+    let v1 = NsRef::Real(u.ns("Layout::V1"));
+    let fresh = u.sym("Fresh");
+    let mode = case % 10;
+    let (parent, name, inline) = match mode {
+        0..=5 => {
+            let real = [u.ns("A"), u.ns("B"), u.ast.tu][(mode / 2) as usize];
+            (NsRef::Real(real), fresh, mode % 2 == 1)
+        }
+        6 => (v1, fresh, false),
+        7 => (v1, fresh, true),
+        8 => (v1, u.sym("Taken"), false),
+        _ => (v1, u.sym("Sibling"), false),
+    };
+    let mut new_ns = vec![NewNs { parent, name, inline }];
+    let destination = if mode == 7 {
+        new_ns.push(NewNs { parent: NsRef::New(0), name: u.sym("Nested"), inline: true });
+        NsRef::New(1)
+    } else {
+        NsRef::New(0)
+    };
+    let b = NsRef::Real(u.ns("B"));
+    let mut add: Vec<_> =
+        cf.add.iter().map(|&(to, d)| (if to == b { destination } else { to }, d)).collect();
+    let mut remove = cf.remove.to_vec();
+    let marker = u.decl("Layout::V1", "moved_marker");
+    remove.push((v1, marker));
+    add.push((destination, marker));
+    let view =
+        NsCounterfactual { new_ns: &new_ns, add: &add, remove: &remove, ..Default::default() };
+    for (i, n) in new_ns.iter().enumerate() {
+        let ns = NsRef::New(u32::try_from(i).unwrap());
+        let _ = u.view(n.parent, DeclName::ident(n.name), &view);
+        for name in ["moved_marker", "f", "g", "S0", "Plain", "Arr", "Base", "W"] {
+            let _ = u.view(ns, u.id(name), &view);
+        }
+    }
+    if parent == v1 {
+        let _ = u.view(layout, DeclName::ident(name), &view);
+    }
+    if inline {
+        let _ = u.view(parent, u.id("moved_marker"), &view);
+    }
+}
+
+/// Late directive, hidden-friend-first tag, and a macro-expanded tag
+/// carrier. The generator interleaves them with the ordinary moves.
+const GEN_TAG_HAZARDS: [&str; 8] = [
+    "namespace GenTag {
+        namespace U { struct Tag {}; }
+        namespace T { void k(); }
+        using namespace U;
+        namespace S { void f(struct Tag*); }
+        namespace T {}
+    }",
+    "namespace GenTag {
+        struct Host { friend struct Tag; };
+        namespace T { void k(); }
+        struct Tag {};
+        namespace S { void f(struct Tag*); }
+        namespace T {}
+    }",
+    "
+#define KILN_NSQ_TAG struct Tag
+    namespace GenTag {
+        namespace T { void k(); }
+        struct Tag {};
+        namespace S { void f(KILN_NSQ_TAG*); }
+        namespace T {}
+    }
+",
+    "namespace GenTag {
+        void carrier(struct Tag*);
+        namespace T { void k(); }
+        namespace S { void f(struct Tag*); }
+        namespace W {}
+    }",
+    "namespace GenTag {
+        namespace T { void k(); }
+        namespace S { void f(struct Tag*); }
+        struct Tag {};
+        namespace T {}
+    }",
+    "namespace GenTag {
+        namespace S { struct Tag; }
+        namespace T { using namespace S; void f(struct Tag*); }
+        namespace W {}
+    }",
+    "namespace GenTag {
+        namespace T {}
+        namespace S { struct Tag; }
+        namespace T { namespace N { void f(struct Tag*); } }
+    }",
+    "
+#define KILN_NSQ_CHECK(x) static_assert(x)
+    namespace GenTag {
+        struct Tag {};
+        namespace S { void f() { KILN_NSQ_CHECK(true); } }
+        namespace T {}
+    }",
+];
+
+fn generated_tag_hazard(unit: &Unit, shape: usize) {
+    let s = NsRef::Real(unit.ns("GenTag::S"));
+    let t = NsRef::Real(unit.ns("GenTag::T"));
+    let mut add = Vec::new();
+    let mut remove = Vec::new();
+    let mut move_one = |from, to, d| {
+        add.push((to, d));
+        remove.push((from, d));
+    };
+    let at = match shape {
+        5 => {
+            let w = NsRef::Real(unit.ns("GenTag::W"));
+            move_one(s, w, unit.decl("GenTag::S", "Tag"));
+            t
+        }
+        6 => {
+            move_one(s, t, unit.decl("GenTag::S", "Tag"));
+            NsRef::Real(unit.ns("GenTag::T::N"))
+        }
+        _ => {
+            move_one(s, t, unit.decl("GenTag::S", "f"));
+            if shape == 3 {
+                move_one(
+                    NsRef::Real(unit.ns("GenTag")),
+                    NsRef::Real(unit.ns("GenTag::W")),
+                    unit.decl("GenTag", "carrier"),
+                );
+            } else if shape == 4 {
+                move_one(s, t, unit.decl("GenTag::S", "Tag"));
+            }
+            t
+        }
+    };
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    let answer = unit.view(at, unit.id("Tag"), &cf);
+    if shape == 7 {
+        assert!(answer.is_ok_and(|r| r.found.is_empty()), "unrelated tag");
+    } else {
+        assert!(
+            matches!(answer, Err(NsViewError::Unanswerable(_))),
+            "tag gadget {shape}: {answer:?}"
+        );
+    }
+}
 
 /// [`counterfactual_generated_moves_match_the_moved_program`] for one
 /// seed: the accept arms of matched answers and the refusal rules.
 fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
     let mut g = Gen { r: GenRng(seed), k: 0 };
     let (mut cases, mut rejected) = (0u32, 0u32);
+    let mut tag_hazards = [0; GEN_TAG_HAZARDS.len()];
     harness_take();
     tally_take();
     while cases < target {
-        let src = g.source();
+        let mut src = g.source();
+        let new_layout = cases.is_multiple_of(4);
+        if new_layout {
+            src.push_str(GEN_NEW_NS);
+        }
+        let tag_shape = match cases % 8 {
+            0 => Some((cases as usize / 8) % 3),
+            1 => Some(3 + (cases as usize / 8) % 5),
+            _ => None,
+        };
+        if let Some(shape) = tag_shape {
+            src.push('\n');
+            src.push_str(GEN_TAG_HAZARDS[shape]);
+        }
         let Ok(u) = parse_checked(&src, true) else {
             rejected += 1;
             if std::env::var_os("KILN_NSQ_SHOW_REJECTED").is_some() {
@@ -3714,6 +4725,13 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
             }
             let _ = u.view(NsRef::Real(ns), eq, &cf);
         }
+        if new_layout {
+            generated_new_namespaces(&u, &cf, (cases - 1) / 4);
+        }
+        if let Some(shape) = tag_shape {
+            generated_tag_hazard(&u, shape);
+            tag_hazards[shape] += 1;
+        }
     }
     let counts = harness_take();
     let (arms, rules) = tally_take();
@@ -3723,8 +4741,16 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
     );
     println!("  accept arms (matched): {}", show_tally(&arms));
     println!("  refusal rules: {}", show_tally(&rules));
+    println!(
+        "  tag cases (directive, friend, macro, carrier, outer, kept find, kept declare, unrelated macro): {tag_hazards:?}"
+    );
     assert!(rate < 30.0, "rejection rate {rate:.1}% (seed {seed:#x})");
     assert!(counts.matched >= cases * 4, "too few answers compared: {counts:?}");
+    assert!(tag_hazards.into_iter().all(|count| count >= cases / 40), "{tag_hazards:?}");
+    assert!(
+        counts.matched_new_ns_names >= cases / 4,
+        "too few answers naming new namespaces compared: {counts:?}"
+    );
     (arms, rules)
 }
 
