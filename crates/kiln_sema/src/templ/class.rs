@@ -9,7 +9,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, SubstFailedKind, TagKi
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, TemplateNameId};
 use kiln_ast::names::{DeclName, DeclNameView};
-use kiln_ast::templates::{SpecInfo, SpecKind};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ArgView, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeView};
 use kiln_ast::{AnnId, DeclId, NnsId, QualType};
 use kiln_diag::DiagId;
