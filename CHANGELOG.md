@@ -24,6 +24,28 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   class consistently with unqualified friend declarations (spec/ast.md
   §18.3).
 
+### Fixed (WP-4010, WP-4011)
+
+- **WP-4010:** Constrained lambdas written directly inside a `requires { ... }`
+  expression in a `template for` body (in both non-template and template
+  functions, with trailing or template-head `requires`-clauses,
+  `requires`-expression parameters, nested `template for`, local iteration
+  `constexpr` variables, compound requirements, and nested `requires`
+  expressions) now resolve enclosing expansion variables `I` and iteration
+  locals `K` instead of evaluating to `false`. `constraint_has_enclosing_fn`
+  and `Substituter::seed_enclosing_params` now unwrap transparent
+  `RequiresExprBody` contexts, and `expr_has_target` descends into
+  `RequiresExpr` requirements (zero PCH/BMI schema change).
+- **WP-4011:** Returning a `constexpr` expansion variable `I` (or local
+  `constexpr` variable `K`) by value from a generic lambda with a deduced or
+  dependent non-reference return type (`[](auto) { return I; }(0)`,
+  `[]<class T>(T) { return I; }(0)`, `-> decltype(auto) { return I; }`) no
+  longer emits a bogus `"variable 'I' cannot be implicitly captured"` error
+  before return-type deduction inserts `LValueToRValue` (`[basic.def.odr]/5`).
+  Actual odr-uses (address-of `&I`, reference bindings, reference return
+  types, parenthesized `decltype(auto)` return `(I)`, array decay, and
+  non-`constexpr` variables) continue to diagnose implicit-capture errors.
+
 ### Fixed (WP-3996)
 
 - Function template specializations begin their redeclaration chains at
