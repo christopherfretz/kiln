@@ -352,6 +352,9 @@ impl Preprocessor<'_, '_> {
         let sol = t.has(TokFlags::START_OF_LINE);
         let ls = t.has(TokFlags::LEADING_SPACE);
         if def.body.is_empty() {
+            if self.record.is_some() {
+                self.sm.record_empty_macro(range);
+            }
             self.free_args(args);
             self.propagate(sol, ls);
             return None;

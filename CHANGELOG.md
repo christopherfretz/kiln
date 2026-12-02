@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4046)
+
+- `kiln_driver::placement_admissible` checks whether a source offset is
+  a namespace member boundary suitable for a paste. It returns the
+  opening and neighbouring members, or a closed refusal reason.
+
 ### Fixed (WP-3861)
 
 - An in-class explicit specialization of a constructor or `operator=`

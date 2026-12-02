@@ -114,6 +114,11 @@ pub struct Ast {
     /// The declaration-extent table (§19): opt-in, off by default;
     /// written into snapshots.
     pub decl_extents: crate::decl_extents::DeclExtents,
+    /// The parser's lexical options for source queries. Never carried.
+    #[doc(hidden)]
+    pub placement_lex_options: Option<kiln_lex::LexOptions>,
+    /// The finished unit's lazy placement index. Never carried.
+    pub(crate) placement_index: std::sync::OnceLock<Box<crate::ns_placement::PlacementIndex>>,
     /// The clause-extent table (§27, WP-3703): opt-in, off by default;
     /// written into snapshots and module images.
     pub clause_extents: crate::clause_extents::ClauseExtents,
@@ -573,6 +578,8 @@ impl Ast {
             contract_sites: crate::slot::ColdMap::new("contract_sites"),
             written_refs: crate::written_refs::WrittenRefs::default(),
             decl_extents: crate::decl_extents::DeclExtents::default(),
+            placement_lex_options: None,
+            placement_index: std::sync::OnceLock::new(),
             clause_extents: crate::clause_extents::ClauseExtents::default(),
             fn_names: crate::fn_names::FnNames::default(),
             split_greaters: kiln_source::fx::FxHashSet::default(),

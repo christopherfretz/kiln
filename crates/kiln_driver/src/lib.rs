@@ -41,6 +41,8 @@ mod pch_snapshot;
 /// The `KILN_SNAP_TIMING` process phase timer (WP-1401): `main` marks its
 /// start and prints the report before it exits.
 pub use pch_snapshot::{phase_report, process_started};
+mod placement;
+pub use placement::{Placement, PlacementReason, placement_admissible};
 pub mod pp_cmd;
 pub mod rsp;
 pub mod sanitize;

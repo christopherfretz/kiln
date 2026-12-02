@@ -45,6 +45,8 @@ pub mod multiversion;
 pub mod names;
 mod neon_builtins;
 pub mod ns_lookup;
+#[doc(hidden)]
+pub mod ns_placement;
 pub mod oper_lookup;
 pub mod reach;
 pub mod redecl;
