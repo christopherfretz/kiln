@@ -19,23 +19,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     `DefSource::CommandLine`. Added a 1-byte `Provenance` bitflag
     (`EMPTY`, `CMDLINE`, `PREDEFINE`, `ALL`) propagated transitively across
     conditionals (`PpRecord::cond_provenance`, `#if`/`#ifdef`/`#ifndef`/
-    `#elif*`/`#else` chains and nested groups), definitions
-    (`Definition::provenance`), `#undef`s (`Undef::provenance`, sorted
-    `undef_prov`, `skipped_macro_prov` for skipped `#define`/`#undef` inside
-    provenanced conditionals without mutating `Interner`, and `push_prov`
-    preserving `-U`/skipped provenance across `push_macro`/`pop_macro`), and
-    inclusions (`Inclusion::provenance`, including `SkippedGuard` guard
-    provenance and `SkippedOnce` `once_prov` from `#pragma once`), with zero
-    size growth on `Definition` (32 B), `Undef` (24 B), `Conditional` (20 B),
-    and `Inclusion` (72 B).
+    `#elif*`/`#else` chains and nested groups), across `#include` boundaries
+    via `FileFrame::base_prov`, definitions (`Definition::provenance`),
+    `#undef`s (`Undef::provenance`, sorted `undef_prov`, `skipped_macro_prov`
+    for skipped `#define`/`#undef` inside provenanced conditionals without
+    mutating `Interner`, and `push_prov` preserving `-U`/skipped provenance
+    across `push_macro`/`pop_macro`), and inclusions (`Inclusion::provenance`,
+    including `SkippedGuard` guard provenance and `SkippedOnce` `once_prov`
+    from `#pragma once`), with zero size growth on `Definition` (32 B),
+    `Undef` (24 B), `Conditional` (20 B), and `Inclusion` (72 B).
   - **WP-3970:** `#define` and `#undef` directives inside skipped conditional
     groups (including nested dead groups and skipped `#else`/`#elif`
     branches) are now recorded in `PpRecord::skipped_macros()`
     (`SkippedMacro`, `SkippedMacroIx`, `SkippedMacroKind::{Define, Undef}`,
     `Full` scope only), kept strictly separate from `defs()`, `undefs()`, and
-    `MacroTable`. Uses a read-only raw byte scanner with full UTF-8
-    `XID_Start`/`XID_Continue` and UCN (`\uXXXX`, `\UXXXXXXXX`, `\u{...}`,
-    `\N{...}`) decoding (never truncating malformed/non-XID UCNs), zero
+    `MacroTable`. Uses read-only `Lexer::peek_macro_name_readonly` (linear
+    in macro-name length, matching live `kiln_lex` identifier rules for UTF-8
+    tables, UCNs, line splices, comments, and encoding prefixes), with zero
     `Interner` / `Lexer` perturbation, zero diagnostics on malformed skipped
     directives, and zero cost when recording is off or in `Structure` scope.
   - **WP-3971:** `#define`, `#undef`, inclusion, and conditional directives
