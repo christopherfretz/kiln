@@ -10,18 +10,15 @@
 //! ones it reaches through an imported body, in every import mode.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use scratch::scratch;
+
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-bmi-attrs-all-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 /// Runs kiln++ in `dir`: exit code and stderr.

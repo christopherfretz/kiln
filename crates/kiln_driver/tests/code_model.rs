@@ -8,6 +8,8 @@
 //! on either host. They skip without the clangs.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -23,9 +25,7 @@ fn have(tool: &str) -> bool {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let d =
-        std::env::temp_dir().join(format!("kiln-code-model-test-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
+    let d = scratch::scratch(name);
     std::fs::write(d.join("m.cpp"), "int g;\nint f() { return g; }\n").unwrap();
     std::fs::write(d.join("n.cpp"), "int h() { return 1; }\n").unwrap();
     d

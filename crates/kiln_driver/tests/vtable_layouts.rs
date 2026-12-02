@@ -10,6 +10,8 @@
 //! only kiln's side runs.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -78,8 +80,7 @@ fn vtable_layouts_match_clang() {
     if !clang {
         eprintln!("{CLANG} not found: checking kiln's side only");
     }
-    let dir = std::env::temp_dir().join(format!("kiln-vtable-dump-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch::scratch("vtable-dump");
     let mut failures = Vec::new();
     let mut checked = 0usize;
     for (i, prog) in PROGRAMS.iter().enumerate() {
@@ -125,8 +126,7 @@ fn vtable_layouts_match_clang() {
 /// A non-dynamic class dumps nothing; a codegen job dumps too (WP-1745).
 #[test]
 fn flag_action() {
-    let dir = std::env::temp_dir().join(format!("kiln-vtable-flag-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch::scratch("vtable-flag");
     let src = dir.join("s.cpp");
     std::fs::write(&src, "struct S { int i; };\nstruct P { virtual void f(); };\n").unwrap();
     let o = Command::new(kilnpp())

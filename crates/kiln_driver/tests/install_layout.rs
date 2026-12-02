@@ -7,6 +7,8 @@
 #![forbid(unsafe_code)]
 #![cfg(unix)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,8 +17,7 @@ use std::process::Command;
 /// and an empty resource directory with `predefines/` and `include/`.
 /// Returns the prefix, canonicalized.
 fn install(name: &str) -> PathBuf {
-    let prefix = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = std::fs::remove_dir_all(&prefix);
+    let prefix = scratch::scratch(name).join("prefix");
     let bin = prefix.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let exe = Path::new(env!("CARGO_BIN_EXE_kiln"));
@@ -56,7 +57,6 @@ fn installed_binary_finds_its_resource_directory() {
     // Directly, through the kiln++ symlink, and through a symlink to that
     // symlink outside the tree.
     let elsewhere = prefix.parent().unwrap().join("install-layout-link");
-    let _ = std::fs::remove_file(&elsewhere);
     std::os::unix::fs::symlink(bin.join("kiln++"), &elsewhere).unwrap();
     for prog in [bin.join("kiln"), bin.join("kiln++"), elsewhere.clone()] {
         assert_eq!(print_resource_dir(&prog, &prefix, &[]), want, "{}", prog.display());

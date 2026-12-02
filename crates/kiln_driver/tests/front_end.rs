@@ -4,6 +4,8 @@
 //! files to its own temporary directory and names them by absolute path.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
@@ -39,14 +41,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("kiln-front-end-{name}-{}-{n}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).unwrap();
-        }
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch::scratch(name);
         Scratch(dir)
     }
 

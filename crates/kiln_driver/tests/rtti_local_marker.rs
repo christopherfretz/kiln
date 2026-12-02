@@ -10,6 +10,8 @@
 //! clang). No header and no pinned target: the source is target-neutral.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -97,8 +99,7 @@ const FORMS: &[(&str, bool)] = &[
 ];
 
 fn ir(name: &str, src: &str, file: &str, args: &[&str]) -> String {
-    let d = std::env::temp_dir().join(format!("kiln-rtti-marker-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
+    let d = scratch::scratch(name);
     std::fs::write(d.join(file), src).unwrap();
     let o = Command::new(kilnpp())
         .args(["-w", "-S", "-emit-llvm", "-o", "-"])

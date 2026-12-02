@@ -5,6 +5,8 @@
 //! counters of class construction.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use kiln_diag::SharedBuffer;
 use kiln_driver::{Io, SharedWriter, run};
 
@@ -138,8 +140,7 @@ fn constant_destruction() {
 /// allocations; their storage is reclaimed by `delete`.
 #[test]
 fn class_counters() {
-    let dir = std::env::temp_dir().join(format!("kiln-oven-classes-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch::scratch("oven-classes");
     let report = dir.join("report.json");
     let arg = format!("-fconstexpr-report={}", report.display());
     let o = kiln(

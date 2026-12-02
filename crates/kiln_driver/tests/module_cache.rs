@@ -14,6 +14,8 @@
 //! WP-1050 the pruning of unused entries.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
@@ -61,12 +63,7 @@ fn scratch_base() -> &'static Path {
 
 /// A fresh directory under [`scratch_base`].
 fn scratch(name: &str) -> PathBuf {
-    let d = scratch_base().join(format!("kiln-module-cache-{}-{name}", std::process::id()));
-    if d.exists() {
-        std::fs::remove_dir_all(&d).unwrap();
-    }
-    std::fs::create_dir_all(&d).unwrap();
-    d
+    scratch::scratch_in(scratch_base(), name)
 }
 
 /// Removes a test's directory when it is not under the target directory.

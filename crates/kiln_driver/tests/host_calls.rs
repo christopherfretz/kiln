@@ -4,6 +4,8 @@
 //! precompiled header or module file is written with a handler.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -20,8 +22,7 @@ fn kilnpp() -> PathBuf {
 
 /// A fresh directory holding `name` with `src`.
 fn scratch(test: &str, name: &str, src: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-host-calls-{}-{test}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
+    let d = scratch::scratch(test);
     std::fs::write(d.join(name), src).unwrap();
     d
 }

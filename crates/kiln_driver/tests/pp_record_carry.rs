@@ -7,6 +7,8 @@
 //! by the record ([cpp.include], [cpp.import], [module.import]).
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -16,10 +18,7 @@ fn kilnpp() -> PathBuf {
 
 /// A fresh scratch directory with `files`.
 fn tree(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("kiln-pp-record-carry-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+    let d = scratch::scratch(name);
     for (f, t) in files {
         std::fs::write(d.join(f), t).unwrap();
     }

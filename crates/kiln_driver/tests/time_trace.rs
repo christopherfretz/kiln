@@ -7,6 +7,8 @@
 //! installed. Tests that run `llc` skip without `llc-19` / `clang++-19`.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -40,8 +42,7 @@ const MAIN: &str = "#include \"h.h\"\n\
                     int main() { Box<int> b{k}; return b.get(); }\n";
 
 fn setup(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-time-trace-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = scratch::scratch(name);
     std::fs::create_dir_all(d.join("out")).unwrap();
     std::fs::create_dir_all(d.join("tr")).unwrap();
     std::fs::write(d.join("h.h"), HEADER).unwrap();

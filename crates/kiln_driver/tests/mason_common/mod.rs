@@ -4,18 +4,16 @@
 //! reader for the section (MT-1, MT-2, MT-6).
 #![allow(dead_code, reason = "each test file uses a subset")]
 
+#[path = "../scratch/mod.rs"]
+mod scratch;
+
+pub use scratch::scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 pub fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
-}
-
-pub fn scratch(name: &str) -> PathBuf {
-    let d =
-        std::env::temp_dir().join(format!("kiln-mason-meta-test-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 pub fn run(dir: &Path, args: &[&str]) -> Output {

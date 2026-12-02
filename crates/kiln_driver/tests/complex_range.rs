@@ -9,6 +9,8 @@
 //! nothing, so the tests run on either host. They skip without the clangs.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -21,8 +23,7 @@ fn have(tool: &str) -> bool {
 }
 
 fn scratch() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-complex-range-test-{}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
+    let d = scratch::scratch("complex-range-test");
     std::fs::write(
         d.join("c.cpp"),
         "_Complex double q(_Complex double a, _Complex double b) { return a / b; }\n\

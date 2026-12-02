@@ -8,6 +8,8 @@
 //! pinned target: the source is target-neutral.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -95,8 +97,7 @@ const SYMBOLS: [&str; 18] = [
 ];
 
 fn ir_of(name: &str, src: &str) -> String {
-    let d = std::env::temp_dir().join(format!("kiln-one-global-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
+    let d = scratch::scratch(name);
     std::fs::write(d.join("t.cpp"), src).unwrap();
     let o = Command::new(kilnpp())
         .args(["-std=c++26", "-w", "-fexceptions", "-S", "-emit-llvm", "-o", "-", "t.cpp"])

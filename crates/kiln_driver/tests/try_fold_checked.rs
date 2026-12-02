@@ -11,6 +11,8 @@
 //! (`FoldPolicy::Strict`) while existing silent entry points keep their exact
 //! behaviour.
 
+mod scratch;
+
 use std::sync::Arc;
 
 use kiln_ast::Ast;
@@ -1529,10 +1531,7 @@ fn check_bmi_imported_folds(fe: &kiln_driver::front_end::FrontEnd<'_, '_>) -> bo
 fn round2_item3_module_image_carries_eval_rejected() {
     use std::process::Command;
 
-    let tmp = std::env::temp_dir().join(format!("kiln-wp3772-bmi-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
-
+    let tmp = scratch::scratch("wp3772-bmi");
     let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
     let mod_path = tmp.join("m.cppm");
     let pcm_path = tmp.join("m.pcm");
@@ -2009,10 +2008,7 @@ fn check_carried_lookup_folds(fe: &kiln_driver::front_end::FrontEnd<'_, '_>) -> 
 fn round4_item_c_carried_lookup_clears_stale_last_rejected() {
     use std::process::Command;
 
-    let tmp = std::env::temp_dir().join(format!("kiln-wp3772-carried-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
-
+    let tmp = scratch::scratch("wp3772-carried");
     let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
     let mod_path = tmp.join("mc.cppm");
     let pcm_path = tmp.join("mc.pcm");

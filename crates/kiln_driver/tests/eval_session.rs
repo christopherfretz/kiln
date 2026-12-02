@@ -4,6 +4,8 @@
 //! is visible, and a translation unit with errors is refused.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -49,7 +51,7 @@ fn kilnpp() -> String {
 
 /// A fresh directory holding `files`.
 fn scratch(test: &str, files: &[(&str, &str)]) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-eval-session-{}-{test}", std::process::id()));
+    let d = scratch::scratch(test);
     for (name, src) in files {
         let p = d.join(name);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();

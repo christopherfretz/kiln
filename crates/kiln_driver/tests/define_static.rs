@@ -6,6 +6,8 @@
 //! clang, which has no reflection), so the IR is read here.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -34,8 +36,7 @@ const int* c() { return g; }
 "#;
 
 fn emit(name: &str) -> String {
-    let d = std::env::temp_dir().join(format!("kiln-define-static-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
+    let d = scratch::scratch(name);
     std::fs::write(d.join("t.cpp"), SRC).unwrap();
     let o = Command::new(kilnpp())
         .args(["-std=c++26", "-freflection", "-S", "-emit-llvm", "-o", "t.ll", "t.cpp"])

@@ -7,6 +7,8 @@
 //! without `llc-19` / `clang++-19`.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -34,8 +36,7 @@ fn kiln() -> PathBuf {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-asm-test-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
+    let d = scratch::scratch(name);
     std::fs::write(d.join("plain.s"), PLAIN).unwrap();
     std::fs::write(d.join("cpp.S"), CPP).unwrap();
     std::fs::write(d.join("val.h"), "#define EXTRA 1\n").unwrap();

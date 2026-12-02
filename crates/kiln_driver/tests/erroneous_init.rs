@@ -7,6 +7,8 @@
 //! C++26 default) also fills `[[indeterminate]]` variables.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -16,8 +18,7 @@ fn kilnpp() -> PathBuf {
 
 /// Compiles `src` with `-S -emit-llvm -o -` plus `args`; (exit code, IR, stderr).
 fn emit(name: &str, src: &str, args: &[&str]) -> (Option<i32>, String, String) {
-    let d = std::env::temp_dir().join(format!("kiln-erroneous-init-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
+    let d = scratch::scratch(name);
     std::fs::write(d.join("t.cpp"), src).unwrap();
     let o: Output = Command::new(kilnpp())
         .args(["-S", "-emit-llvm", "-O0", "-o", "-"])

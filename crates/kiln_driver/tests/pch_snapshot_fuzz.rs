@@ -48,6 +48,8 @@
     reason = "d(ir), o(utput), e(rr), b(ytes), n, x, y: short-lived locals"
 )]
 
+mod scratch;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader};
 use std::os::unix::process::ExitStatusExt as _;
@@ -57,16 +59,11 @@ use std::sync::Mutex;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use scratch::scratch;
+
 fn kiln_bin(cxx: bool) -> PathBuf {
     let k = PathBuf::from(env!("CARGO_BIN_EXE_kiln"));
     if cxx { k.with_file_name("kiln++") } else { k }
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-pchfuzz-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 fn env_num(name: &str) -> Option<u64> {

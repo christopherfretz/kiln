@@ -12,6 +12,8 @@
 //! `clang++-19`; the others use a stub LLVM installation.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -140,9 +142,7 @@ const CORO: &str = "namespace std {\n\
     task run() { co_return; }\n";
 
 fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-hook-test-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+    let d = scratch::scratch(name);
     std::fs::write(d.join("plain.cpp"), PLAIN).unwrap();
     std::fs::write(d.join("inline.cpp"), INLINE).unwrap();
     std::fs::write(d.join("call_site.cpp"), CALL_SITE).unwrap();
