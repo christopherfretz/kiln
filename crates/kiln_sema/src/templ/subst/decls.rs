@@ -2353,7 +2353,7 @@ impl Substituter<'_, '_, '_> {
             Some(TagKind::Union) => TagKeyword::Union,
             _ => TagKeyword::Struct,
         };
-        let x = self.sema.act_on_local_friend_tag(kw, name, loc, n.loc()).ok_or(SubstFail)?;
+        let x = self.sema.act_on_local_friend_tag(kw, name, loc, n.loc(), true).ok_or(SubstFail)?;
         self.locals.insert(t, DeclOrPack::Decl(x));
         let ty = self.sema.tag_type(x);
         let mut ds = DeclSpec::new(loc);

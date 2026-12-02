@@ -1316,7 +1316,12 @@ impl Sema<'_, '_> {
     /// `lookupInBases` skips such a base). The names it declares are
     /// found by a qualified name (`this->m`, `A::m`) only
     /// (spec/sema-templates.md §3.1.1, WP-1084).
-    fn lookup_in_class_unqual(&self, c: DeclId, name: DeclName, kind: LookupKind) -> Found {
+    pub(crate) fn lookup_in_class_unqual(
+        &self,
+        c: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> Found {
         self.lookup_in_class_with(c, name, kind, self.inst.stack.is_empty())
     }
 

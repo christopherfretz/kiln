@@ -1,7 +1,6 @@
 //@ std: c++20
 //@ expect: run
 //@ exit: 11
-//@ xfail: WP-4024 local class-key friend lookup misses enclosing class bases and using-declarations
 struct B {
   struct X {
     static constexpr int peek(auto t) { return requires { t.p; } ? 1 : 3; }
