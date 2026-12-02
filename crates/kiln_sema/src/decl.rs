@@ -40,6 +40,7 @@ use crate::type_diff::DiffArgs as _;
 use crate::vector::VectorAttrPos;
 use crate::{Sema, target};
 use kiln_ast::templates::is_template_kind;
+use kiln_ast::written_refs::{ElaboratedOutcome, ElaboratedUse, RefUdirPath};
 use kiln_oven::{EvalContext, EvalKind};
 
 /// The rule a class or enumeration definition breaks
@@ -11144,7 +11145,27 @@ impl Sema<'_, '_> {
             // [basic.lookup.general]/1): clang's `err_ambiguous_reference`,
             // recovering with the last tag found.
             (None, TagUse::Reference) if !opaque_enum => {
-                let found = self.lookup_name(n, LookupKind::Tag);
+                let found = if self.records_elaborated_use() {
+                    let name = DeclName::ident(n);
+                    let (result, walk) = self.lookup_name_provenance(name, LookupKind::Tag);
+                    if let (Some(&entity), Some(&found)) =
+                        (result.decls.last(), result.found.last())
+                    {
+                        let route = if walk.udirs.is_empty() {
+                            RefUdirPath::Absent
+                        } else {
+                            self.written_udir_from_walk(entity, found, name, &walk).path
+                        };
+                        self.note_elaborated_use(
+                            n,
+                            nloc,
+                            ElaboratedOutcome::Found { found, route },
+                        );
+                    }
+                    result
+                } else {
+                    self.lookup_name(n, LookupKind::Tag)
+                };
                 if self.is_ambiguous_lookup(&found) {
                     self.diagnose_ambiguous_reference(DeclName::ident(n), &found.decls, true, nloc);
                 }
@@ -11155,6 +11176,29 @@ impl Sema<'_, '_> {
                 .into_iter()
                 .filter(|&d| is_tag_kind(self.ast.decls.get(d).kind()))
                 .collect(),
+        }
+    }
+
+    fn records_elaborated_use(&self) -> bool {
+        self.ast.written_refs.records_ns_layout() && self.inst.stack.is_empty() && !self.is_c()
+    }
+
+    /// Records lookup's decision, even when it has no written-reference
+    /// entry (e.g. a tag declared in a parameter type).
+    fn note_elaborated_use(&mut self, n: Symbol, token: Loc, outcome: ElaboratedOutcome) {
+        let ctx = self.tag_home(self.tag_decl_context(TagUse::Reference, true));
+        let ns = self.ast.redecl_context(ctx);
+        if matches!(self.kind_of(ns), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            let row = ElaboratedUse {
+                token,
+                site: self.diags.sm().expansion_loc(token),
+                name: DeclName::ident(n),
+                context: self.ctx,
+                namespace: self.ast.first(ns),
+                before: self.ast.decls.len() as u32,
+                outcome,
+            };
+            self.ast.written_refs.note_elaborated_use(row);
         }
     }
 
@@ -11833,6 +11877,14 @@ impl Sema<'_, '_> {
             self.check_forward_ref_enum(prev, nloc);
         }
         let d = self.new_tag_decl(h, keyword, (scoped, fixed), prev, plain_ref);
+        if plain_ref
+            && !conflict
+            && fixed.is_none()
+            && self.records_elaborated_use()
+            && let Some((n, at)) = name
+        {
+            self.note_elaborated_use(n, at, ElaboratedOutcome::Declared(d));
+        }
         if use_ == TagUse::Definition
             && !is_enum
             && !self.is_c()

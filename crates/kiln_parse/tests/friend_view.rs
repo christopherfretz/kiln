@@ -22,7 +22,7 @@ use kiln_ast::friend_view::{
     AsIf, BeforeFriend, FRIEND_ARMS_1A, FriendAnswer, FriendRefusal, FriendView,
 };
 use kiln_ast::names::DeclName;
-use kiln_ast::ns_lookup::{NewNs, NsCounterfactual, NsRef, view_steps, view_tally};
+use kiln_ast::ns_lookup::{NewNs, NsCounterfactual, NsRef, NsViewError, view_steps, view_tally};
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
 use kiln_lex::Std;
@@ -1132,7 +1132,7 @@ fn stage1a_gadgets_and_negative_twins() {
         let fv_layout = FriendView::new(&u.ast, &cf_layout).unwrap();
         assert_eq!(fv_layout.binding(frs[3], None).unwrap_err().why, "-F:layout");
 
-        // Missing written_refs/extents -> -F:image.
+        // A text edit needs PP1 evidence before any friend lookup.
         let u_no_refs =
             parse_raw("namespace A { struct C { friend void f(int); }; } namespace B { }", false);
         let c = u_no_refs.decl("A", "C");
@@ -1141,8 +1141,10 @@ fn stage1a_gadgets_and_negative_twins() {
             remove: &[(NsRef::Real(u_no_refs.ns("A")), c)],
             ..Default::default()
         };
-        let fv_no = FriendView::new(&u_no_refs.ast, &cf_no).unwrap();
-        assert_eq!(fv_no.binding(u_no_refs.friends()[0], None).unwrap_err().why, "-F:image");
+        assert_eq!(
+            FriendView::new(&u_no_refs.ast, &cf_no).unwrap_err(),
+            NsViewError::NotPlainText(c)
+        );
     }
 
     // 13. Non-global `as_if` shadowed by a member of the friend's class -> `-F:qualifier`.

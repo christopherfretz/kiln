@@ -8,6 +8,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4032 stage 0)
+
+- Namespace lookup views refuse a new namespace when an inline enclosing
+  namespace already finds the same name as a namespace. The differential
+  harness now checks views that create and populate namespaces.
+- Check moved and kept elaborated type specifiers before answering
+  lookups that depend on namespace tags. The differential harness checks
+  both ends of every opening, including moves of a tag with its carrier.
+- Report `NotPlainText` when a declaration's text crosses a file or macro
+  boundary or contains a preprocessing directive.
+
 ### Fixed (WP-4049)
 
 - Class-scope explicit specializations of member templates inside a class

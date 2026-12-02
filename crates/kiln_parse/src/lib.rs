@@ -664,6 +664,10 @@ fn parse_to_end<'a, 'sm>(
         s.record_carried_constants();
     }
     let mut pp = pp;
+    if s.ast.written_refs.is_on() && s.ast.decl_extents.is_on() {
+        s.ast.written_refs.begin_ns_layout();
+        pp.record_directive_sites();
+    }
     if let Some(c) = pp.take_main_carried() {
         s.install_carried_constants(&c.path, &c.bytes, Loc::INVALID);
     }
@@ -714,6 +718,9 @@ fn finish_tu<'a, 'sm>(
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
     let (mut ast, oven) = s.into_parts();
+    if let Some(sites) = src.preprocessor().take_directive_sites() {
+        ast.written_refs.finish_ns_layout(src.source_manager(), &ast.decl_extents, sites);
+    }
     // Copy data member descriptions from the Oven onto the finished AST so
     // post-parse AST queries (`Ast::linkage`, `Ast::is_tu_local`) and mangling
     // can inspect `Reflectee::DataMemberSpec` without needing codegen first.
