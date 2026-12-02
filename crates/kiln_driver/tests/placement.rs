@@ -201,7 +201,7 @@ int after; }
 
 #[test]
 fn macro_invocations_and_macro_made_openings() {
-    let src = r#"#define DECLARE(x) int x;
+    let src = r"#define DECLARE(x) int x;
 #define WRAP(x) x
 #define EMPTY()
 #define BEGIN namespace N {
@@ -211,7 +211,7 @@ DECLARE(a)
 WRAP(int b; int c;)
 EMPTY()
 END
-"#;
+";
     with_structure(src, &[], |u| {
         for t in ["(a)", "int c;", "EMPTY()\nEND"] {
             assert_eq!(u.at(before(src, t) + 1), Err(R::InsideMacroInvocation));
@@ -304,7 +304,7 @@ fn certify_pastes_into_skipped_and_live_groups() {
 
 #[test]
 fn every_accepted_offset_in_a_small_unit_can_receive_one_member() {
-    let src = r#"#define EMPTY
+    let src = r"#define EMPTY
 #define NESTED EMPTY
 #define MEMBER int m;
 namespace A {
@@ -316,7 +316,7 @@ int dead;
 /* between */ int n;
 // done
 }
-"#;
+";
     with_structure(src, &[], |u| {
         assert!(u.at(before(src, "NESTED\n#if")).is_ok());
         assert!(u.at(after(src, "NESTED\n#if 0\nint dead;\n#endif\n")).is_ok());
