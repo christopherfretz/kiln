@@ -225,7 +225,7 @@ int (*q)(long) = &tf;
 fn first_path_capture_scales_with_namespace_overload_candidates() {
     // Count search work for one overload set at N and 4N. Qualifying
     // the directives keeps their own lookup out of the provenance walk.
-    let cost = |n: usize| {
+    let cost = |n: usize, qualified: bool| {
         let mut src = String::from("template<int> struct Tag;\n");
         for i in 0..n {
             writeln!(src, "namespace N{i} {{ int pick(::Tag<{i}>*); }}").unwrap();
@@ -234,24 +234,37 @@ fn first_path_capture_scales_with_namespace_overload_candidates() {
         for i in 0..n {
             writeln!(src, "using namespace ::N{i};").unwrap();
         }
-        src.push_str("}\nint (*result)(::Tag<0>*) = ::Overloads::pick;\n");
+        src.push_str("}\n");
+        let mut want = Vec::new();
+        if !qualified {
+            want.push((u32::try_from(src.lines().count() + 1).unwrap(), 1));
+            src.push_str("using namespace ::Overloads;\n");
+        }
+        want.push((u32::try_from(n + 3).unwrap(), 1));
+        let spelling = if qualified { "::Overloads::pick" } else { "pick" };
+        let result = format!("int (*result)(::Tag<0>*) = {spelling};");
+        let row = u32::try_from(src.lines().count() + 1).unwrap();
+        let col = u32::try_from(result.find("pick").unwrap() + 1).unwrap();
+        writeln!(src, "{result}").unwrap();
         let before = kiln_ast::expr::search_steps();
         with_ast(&src, |ast, sm| {
-            let refs = &ast.written_refs;
-            let id = entry_at(refs, sm, (u32::try_from(2 * n + 4).unwrap(), 41));
-            let dirs = complete_path(ast, id);
-            assert_eq!(path_locations(ast, sm, dirs), [(u32::try_from(n + 3).unwrap(), 1)]);
+            let id = entry_at(&ast.written_refs, sm, (row, col));
+            assert_eq!(path_locations(ast, sm, complete_path(ast, id)), want);
         });
         let after = kiln_ast::expr::search_steps();
         before.zip(after).map(|(before, after)| after - before)
     };
-    if let (Some(small), Some(large)) = (cost(64), cost(256)) {
-        eprintln!("directive path search steps for 64 and 256 candidates: {small}, {large}");
-        assert!(small > 0, "search steps are counted in debug builds");
-        assert!(
-            large <= 5 * small,
-            "first-path capture for 4x the candidates grew from {small} to {large} search steps"
-        );
+    for (lookup, qualified) in [("qualified", true), ("unqualified", false)] {
+        if let (Some(small), Some(large)) = (cost(64, qualified), cost(256, qualified)) {
+            eprintln!(
+                "{lookup} directive path search steps for 64 and 256 candidates: {small}, {large}"
+            );
+            assert!(small > 0, "search steps are counted in debug builds");
+            assert!(
+                large <= 5 * small,
+                "{lookup} path capture for 4x the candidates grew from {small} to {large} search steps"
+            );
+        }
     }
 }
 
