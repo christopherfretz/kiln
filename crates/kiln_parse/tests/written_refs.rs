@@ -5578,6 +5578,102 @@ int extc_x = cf(A::T{});
     assert!(matches!(cf_rt.kind, RouteKind::AdlNamespace { ns } if qname(ns) == "A"));
 }
 
+/// WP-3962: every unqualified non-member function reference has a route
+/// set. A non-call's route follows its target-type-selected overload.
+#[test]
+fn noncall_function_references_share_ordinary_lookup_routes() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{QualLink, REF_MEMBER, RouteKind, RouteState};
+
+    let src = include_str!("../../../tests/conformance/written_refs/noncall-function-routes.cpp");
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let expr_on = |line: u32, name: &str| {
+            refs.iter()
+                .find(|(_, r)| {
+                    r.role == RefRole::Expr
+                        && line_col(sm, r.range.lo).0 == line
+                        && sm.span_text(r.range) == Some(name)
+                })
+                .map_or_else(|| panic!("missing expression {name:?} on line {line}"), |(id, _)| id)
+        };
+
+        let int_call = expr_on(19, "pickf");
+        let double_call = expr_on(20, "pickf");
+        assert_ne!(refs.get(int_call).entity, refs.get(double_call).entity);
+        assert_ne!(refs.route_set_id(int_call), refs.route_set_id(double_call));
+        for (line, call) in [
+            (21, double_call), // address
+            (22, int_call),    // function-to-pointer conversion
+            (24, double_call), // default member initializer
+            (25, double_call), // member function return
+            (29, double_call), // argument
+            (30, double_call), // static_cast
+            (32, double_call), // function template definition
+            (36, double_call), // lambda init-capture
+        ] {
+            let id = expr_on(line, "pickf");
+            assert_eq!(refs.get(id).entity, refs.get(call).entity, "line {line}");
+            assert_eq!(refs.route_state(id), RouteState::Complete, "line {line}");
+            assert_eq!(refs.route_set_id(id), refs.route_set_id(call), "line {line}");
+            let [route] = refs.routes(id) else { panic!("expected one route on line {line}") };
+            assert_eq!(ast.decls.get(route.found).kind(), DeclKind::UsingShadow);
+            assert!(matches!(route.kind, RouteKind::Ordinary { udir: None, .. }));
+            assert!(refs.adl_set(id).is_none(), "line {line}");
+        }
+
+        for line in [53, 74] {
+            let id = expr_on(line, "pickf");
+            assert_eq!(refs.route_state(id), RouteState::Complete, "line {line}");
+            let [route] = refs.routes(id) else { panic!("expected one route on line {line}") };
+            assert!(matches!(route.kind, RouteKind::Ordinary { udir: Some(_), .. }));
+        }
+        let chain = expr_on(58, "pickf");
+        assert_eq!(refs.route_state(chain), RouteState::Incomplete);
+        assert!(refs.routes(chain).is_empty());
+
+        let block_extern = expr_on(79, "local");
+        let [route] = refs.routes(block_extern) else { panic!("expected one block extern route") };
+        assert_eq!(refs.route_state(block_extern), RouteState::Complete);
+        assert_eq!(line_col(sm, ast.decls.get(route.found).loc()).0, 78);
+        assert!(matches!(route.kind, RouteKind::Ordinary { udir: None, .. }));
+
+        let no_adl = expr_on(88, "convert");
+        let entity = refs.get(no_adl).entity.expect("ordinary overload selected");
+        assert_eq!(line_col(sm, ast.decls.get(entity).loc()).0, 86);
+        assert_eq!(refs.route_state(no_adl), RouteState::Complete);
+        assert!(refs.adl_set(no_adl).is_none());
+
+        for line in [41, 42] {
+            let id = expr_on(line, "pickf");
+            assert_eq!(refs.route_state(id), RouteState::NotInScope, "line {line}");
+        }
+
+        let mut checked = 0;
+        for (id, r) in refs.iter() {
+            if r.role != RefRole::Expr
+                || r.qualifier.link() != QualLink::None
+                || r.flags & REF_MEMBER != 0
+            {
+                continue;
+            }
+            if r.entity.is_some_and(|e| {
+                matches!(ast.decls.get(e).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+            }) {
+                assert_ne!(
+                    refs.route_state(id),
+                    RouteState::NotInScope,
+                    "missing route set for {:?} at {:?}",
+                    sm.span_text(r.range),
+                    line_col(sm, r.range.lo),
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 19, "too few function reference rows checked ({checked})");
+    });
+}
+
 /// WP-3885 MED 1: transitive `using namespace` chains and deduplicated
 /// multi-path using-directives must fail closed (`!routes_complete`, empty
 /// routes), while single-hop direct using-directives (including via an inline
