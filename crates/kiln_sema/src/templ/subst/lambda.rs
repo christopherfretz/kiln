@@ -124,12 +124,14 @@ impl Substituter<'_, '_, '_> {
         let new = self.sema.ast.exprs.lambdas.get(lambda);
         let (closure, new_op) = (new.closure, new.call_op);
         self.locals.insert(data.closure, DeclOrPack::Decl(closure));
+        self.sema.note_written_tl_pattern(closure, data.closure);
         let Some(new_op) = new_op else {
             self.sema.act_on_lambda_error(lambda);
             self.forget_pattern_params(call_op);
             return Err(SubstFail);
         };
         self.locals.insert(call_op, DeclOrPack::Decl(new_op));
+        self.sema.note_written_tl_pattern(new_op, call_op);
         // The pattern call operator's attributes (`always_inline`,
         // `noinline`, `flatten`, `cold`, ...), as for any instantiated
         // function (clang `TransformLambdaExpr` → `InstantiateAttrs`): the
@@ -544,18 +546,182 @@ impl Substituter<'_, '_, '_> {
         let (Some(mut p), Some(mut n)) = (function_of(self, pat), function_of(self, entity)) else {
             return;
         };
+        if p == n {
+            return;
+        }
         loop {
+            let child_n = n;
             let (Some(pc), Some(nc)) =
                 (self.sema.ast.decls.get(p).ctx(), self.sema.ast.decls.get(n).ctx())
             else {
                 return;
             };
             (p, n) = (pc, nc);
-            if p == n || self.sema.kind_of(p) != self.sema.kind_of(n) {
+            if self.sema.kind_of(p) != self.sema.kind_of(n) {
                 return;
             }
             if self.sema.kind_of(p).is_function() {
-                self.map_enclosing_params(p, n);
+                if p != n {
+                    self.map_enclosing_params(p, n);
+                }
+                self.enclosing_fns.push((p, n, child_n));
+            }
+            if p == n {
+                return;
+            }
+        }
+    }
+
+    /// Lazily maps enclosing function-body locals if `d` is declared inside
+    /// one of the enclosing pattern functions recorded by
+    /// [`Self::seed_enclosing_params`]. Avoids walking enclosing bodies when
+    /// a constraint names no enclosing locals (WP-3953).
+    pub(crate) fn maybe_seed_enclosing_locals(&mut self, d: kiln_ast::DeclId) {
+        if self.enclosing_locals_seeded || self.enclosing_fns.is_empty() {
+            return;
+        }
+        let Some(mut ctx) = self.sema.ast.decls.get(d).ctx() else {
+            return;
+        };
+        if self.sema.kind_of(d) == DeclKind::EnumConstant
+            && self.sema.kind_of(ctx) == DeclKind::Enum
+        {
+            let Some(ec) = self.sema.ast.decls.get(ctx).ctx() else {
+                return;
+            };
+            ctx = ec;
+        }
+        let ctx_first = self.sema.ast.first(ctx);
+        if !self.enclosing_fns.iter().any(|&(p, _, _)| self.sema.ast.first(p) == ctx_first) {
+            return;
+        }
+        self.seed_all_enclosing_locals();
+    }
+
+    /// Expands all recorded [`Self::enclosing_fns`] into [`Self::locals`]
+    /// at most once per substitution.
+    pub(crate) fn seed_all_enclosing_locals(&mut self) {
+        if self.enclosing_locals_seeded || self.enclosing_fns.is_empty() {
+            return;
+        }
+        self.enclosing_locals_seeded = true;
+        let fns = self.enclosing_fns.clone();
+        for (p, n, child_n) in fns {
+            self.map_enclosing_locals(p, n, child_n);
+        }
+    }
+
+    /// Maps pattern function `p`'s local declarations (`Var`, `Binding`,
+    /// `Enum` and its `EnumConstant`s, local `CXXRecord`, `Typedef`,
+    /// `TypeAlias`, `Function`, `NamespaceAlias`) to those instantiated in
+    /// `n` along the lexical scope path to `child_n`, matched by
+    /// `(kind, name, loc)` with ambiguity rejection (duplicate keys in the
+    /// same candidate set stay unmapped rather than letting a later
+    /// expansion iteration win). Allows deferred constraints on lambdas or
+    /// local class members to resolve enclosing `constexpr` /
+    /// `static constexpr` locals, local enums, and local types across
+    /// arbitrary nesting, `template for` expansions, and after the enclosing
+    /// function finishes (WP-3953).
+    fn map_enclosing_locals(
+        &mut self,
+        p: kiln_ast::DeclId,
+        n: kiln_ast::DeclId,
+        child_n: kiln_ast::DeclId,
+    ) {
+        let is_local = |k: DeclKind| {
+            matches!(
+                k,
+                DeclKind::Var
+                    | DeclKind::Binding
+                    | DeclKind::Enum
+                    | DeclKind::CXXRecord
+                    | DeclKind::Typedef
+                    | DeclKind::TypeAlias
+                    | DeclKind::Function
+                    | DeclKind::NamespaceAlias
+            )
+        };
+        let n_def = self.sema.ast.definition(n).unwrap_or(n);
+        let mut n_decls = Vec::new();
+        if let Some(frame) =
+            self.sema.inst.stack.frames.iter().rev().find(|f| f.entity == n || f.entity == n_def)
+        {
+            n_decls.extend_from_slice(&frame.subst_locals);
+        } else if let Some(body) = self.sema.ast.decls.function(n_def).and_then(|f| f.body) {
+            let target_decl = self.sema.ast.definition(child_n).unwrap_or(child_n);
+            if !collect_locals_for_target(&self.sema.ast, body, target_decl, &mut n_decls) {
+                n_decls.clear();
+                collect_body_locals(&self.sema.ast, body, false, &mut n_decls);
+            }
+        }
+        if n_decls.is_empty() {
+            return;
+        }
+        let p_def = self.sema.ast.definition(p).unwrap_or(p);
+        let Some(p_body) = self.sema.ast.decls.function(p_def).and_then(|f| f.body) else {
+            return;
+        };
+        let mut p_decls = Vec::new();
+        collect_body_locals(&self.sema.ast, p_body, true, &mut p_decls);
+        let mut target: kiln_source::fx::FxHashMap<_, Option<kiln_ast::DeclId>> =
+            kiln_source::fx::FxHashMap::default();
+        for d in n_decls {
+            let node = self.sema.ast.decls.get(d);
+            let kind = node.kind();
+            if is_local(kind) {
+                let key = (kind, node.name(), node.loc());
+                target
+                    .entry(key)
+                    .and_modify(|slot| {
+                        if *slot != Some(d) {
+                            *slot = None;
+                        }
+                    })
+                    .or_insert(Some(d));
+            }
+        }
+        if target.is_empty() {
+            return;
+        }
+        let mut enum_pairs = Vec::new();
+        for d in p_decls {
+            let node = self.sema.ast.decls.get(d);
+            let kind = node.kind();
+            if !is_local(kind) || self.sema.init_capture_owner(d).is_some() {
+                continue;
+            }
+            if let Some(&Some(x)) = target.get(&(kind, node.name(), node.loc())) {
+                if x != d {
+                    self.locals.entry(d).or_insert(DeclOrPack::Decl(x));
+                }
+                if kind == DeclKind::Enum && x != d {
+                    enum_pairs.push((d, x));
+                }
+            }
+        }
+        for (pe, ne) in enum_pairs {
+            let mut n_consts: kiln_source::fx::FxHashMap<_, Option<kiln_ast::DeclId>> =
+                kiln_source::fx::FxHashMap::default();
+            for nc in self.sema.ast.decls.members(ne) {
+                let node = self.sema.ast.decls.get(nc);
+                if node.kind() == DeclKind::EnumConstant {
+                    n_consts
+                        .entry((node.name(), node.loc()))
+                        .and_modify(|slot| {
+                            if *slot != Some(nc) {
+                                *slot = None;
+                            }
+                        })
+                        .or_insert(Some(nc));
+                }
+            }
+            for pc in self.sema.ast.decls.members(pe) {
+                let node = self.sema.ast.decls.get(pc);
+                if node.kind() == DeclKind::EnumConstant
+                    && let Some(&Some(nc)) = n_consts.get(&(node.name(), node.loc()))
+                {
+                    self.locals.entry(pc).or_insert(DeclOrPack::Decl(nc));
+                }
             }
         }
     }
@@ -794,6 +960,351 @@ impl Substituter<'_, '_, '_> {
                 | ExprKind::RequiresExpr => {}
                 _ => self.sema.ast.exprs.children_into(x, &self.sema.ast.lists, &mut stack),
             }
+        }
+    }
+}
+
+/// Pushes `d` and any structured bindings of a decomposition declaration to
+/// `out`.
+fn push_local_decl(ast: &kiln_ast::Ast, d: kiln_ast::DeclId, out: &mut Vec<kiln_ast::DeclId>) {
+    out.push(d);
+    if let Some(bs) = ast.decls.decomp_bindings(d) {
+        out.extend(ast.lists.iter::<kiln_ast::DeclId>(bs));
+    }
+}
+
+/// Whether expression `root` contains a `LambdaExpr` whose closure record is
+/// `target` (including inside init-capture initializers or GNU statement
+/// expressions, whose declared locals are appended to `out` if `target` is
+/// found inside them).
+fn expr_has_target(
+    ast: &kiln_ast::Ast,
+    root: ExprId,
+    target: kiln_ast::DeclId,
+    out: &mut Vec<kiln_ast::DeclId>,
+) -> bool {
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        match ast.exprs.get(e).kind() {
+            ExprKind::LambdaExpr => {
+                let data = ast.exprs.lambdas.get(ast.exprs.lambda_id(e));
+                if data.closure == target {
+                    return true;
+                }
+                for cap in &data.captures {
+                    if cap.init
+                        && let Some(v) = cap.var
+                        && let Some(init) = ast.decls.var(v).and_then(|x| x.init)
+                    {
+                        stack.push(init);
+                    }
+                }
+            }
+            ExprKind::StmtExpr => {
+                let mark = out.len();
+                if collect_locals_for_target(ast, ast.exprs.stmt_expr_body(e), target, out) {
+                    return true;
+                }
+                out.truncate(mark);
+            }
+            _ => ast.exprs.children_into(e, &ast.lists, &mut stack),
+        }
+    }
+    false
+}
+
+/// Checks whether `v` is `target` or its initializer contains `target`,
+/// otherwise appends `v` (and any decomposition bindings) to `out`.
+fn visit_var_for_target(
+    ast: &kiln_ast::Ast,
+    v: kiln_ast::DeclId,
+    target: kiln_ast::DeclId,
+    out: &mut Vec<kiln_ast::DeclId>,
+) -> bool {
+    if v == target {
+        return true;
+    }
+    if let Some(init) = ast.decls.var(v).and_then(|x| x.init)
+        && expr_has_target(ast, init, target, out)
+    {
+        return true;
+    }
+    push_local_decl(ast, v, out);
+    false
+}
+
+/// Walks statement `s` tracking lexical scopes to locate `target` (a closure
+/// `CXXRecord` or local `CXXRecord` declared in the enclosing function). On
+/// `true`, `out` contains only the local declarations in lexical scope along
+/// the path to `target` (isolating individual `template for` expansion
+/// iterations and sibling blocks).
+#[allow(clippy::too_many_lines, reason = "exhaustive dispatch over scoped statement kinds")]
+fn collect_locals_for_target(
+    ast: &kiln_ast::Ast,
+    s: kiln_ast::StmtId,
+    target: kiln_ast::DeclId,
+    out: &mut Vec<kiln_ast::DeclId>,
+) -> bool {
+    use kiln_ast::stmt::StmtKind;
+    let (stmts, lists) = (&ast.stmts, &ast.lists);
+    match stmts.get(s).kind() {
+        StmtKind::CompoundStmt => {
+            let mark = out.len();
+            for c in lists.iter::<kiln_ast::StmtId>(stmts.compound_body(s)) {
+                if collect_locals_for_target(ast, c, target, out) {
+                    return true;
+                }
+            }
+            out.truncate(mark);
+            false
+        }
+        StmtKind::DeclStmt => {
+            for d in lists.iter::<kiln_ast::DeclId>(stmts.decl_stmt_decls(s)) {
+                if visit_var_for_target(ast, d, target, out) {
+                    return true;
+                }
+            }
+            false
+        }
+        StmtKind::ExprStmt => expr_has_target(ast, stmts.expr_stmt_expr(s), target, out),
+        StmtKind::ReturnStmt => {
+            stmts.return_value(s).is_some_and(|e| expr_has_target(ast, e, target, out))
+        }
+        StmtKind::CoreturnStmt => {
+            stmts.coreturn_operand(s).is_some_and(|e| expr_has_target(ast, e, target, out))
+        }
+        StmtKind::CoroutineBodyStmt => {
+            collect_locals_for_target(ast, stmts.coroutine_body(s).body, target, out)
+        }
+        StmtKind::IfStmt => {
+            let mark = out.len();
+            let i = *stmts.if_data(s);
+            if i.init.is_some_and(|x| collect_locals_for_target(ast, x, target, out))
+                || i.cond_var.is_some_and(|v| visit_var_for_target(ast, v, target, out))
+                || i.cond.is_some_and(|e| expr_has_target(ast, e, target, out))
+            {
+                return true;
+            }
+            let branch_mark = out.len();
+            if i.then.is_some_and(|x| collect_locals_for_target(ast, x, target, out)) {
+                return true;
+            }
+            out.truncate(branch_mark);
+            if i.els.is_some_and(|x| collect_locals_for_target(ast, x, target, out)) {
+                return true;
+            }
+            out.truncate(mark);
+            false
+        }
+        StmtKind::SwitchStmt => {
+            let mark = out.len();
+            let w = *stmts.switch_data(s);
+            if w.init.is_some_and(|x| collect_locals_for_target(ast, x, target, out))
+                || w.cond_var.is_some_and(|v| visit_var_for_target(ast, v, target, out))
+                || expr_has_target(ast, w.cond, target, out)
+                || collect_locals_for_target(ast, w.body, target, out)
+            {
+                return true;
+            }
+            out.truncate(mark);
+            false
+        }
+        StmtKind::CaseStmt => {
+            let c = *stmts.case_data(s);
+            expr_has_target(ast, c.lhs, target, out)
+                || c.rhs.is_some_and(|e| expr_has_target(ast, e, target, out))
+                || collect_locals_for_target(ast, c.sub, target, out)
+        }
+        StmtKind::DefaultStmt => collect_locals_for_target(ast, stmts.default_sub(s), target, out),
+        StmtKind::LabelStmt | StmtKind::AttributedStmt => {
+            collect_locals_for_target(ast, stmts.sub_stmt(s), target, out)
+        }
+        StmtKind::WhileStmt | StmtKind::ForStmt => {
+            let mark = out.len();
+            let l = *stmts.loop_data(s);
+            if l.init.is_some_and(|x| collect_locals_for_target(ast, x, target, out))
+                || l.cond_var.is_some_and(|v| visit_var_for_target(ast, v, target, out))
+                || l.cond.is_some_and(|e| expr_has_target(ast, e, target, out))
+                || l.inc.is_some_and(|e| expr_has_target(ast, e, target, out))
+                || l.body.is_some_and(|x| collect_locals_for_target(ast, x, target, out))
+            {
+                return true;
+            }
+            out.truncate(mark);
+            false
+        }
+        StmtKind::DoStmt => {
+            let mark = out.len();
+            let l = *stmts.loop_data(s);
+            if l.body.is_some_and(|x| collect_locals_for_target(ast, x, target, out))
+                || l.cond.is_some_and(|e| expr_has_target(ast, e, target, out))
+            {
+                return true;
+            }
+            out.truncate(mark);
+            false
+        }
+        StmtKind::CXXForRangeStmt => {
+            let mark = out.len();
+            let r = *stmts.range_for_data(s);
+            if r.init.is_some_and(|x| collect_locals_for_target(ast, x, target, out))
+                || visit_var_for_target(ast, r.range, target, out)
+                || visit_var_for_target(ast, r.loop_var, target, out)
+                || collect_locals_for_target(ast, r.body, target, out)
+            {
+                return true;
+            }
+            out.truncate(mark);
+            false
+        }
+        StmtKind::CXXExpansionStmt => {
+            let mark = out.len();
+            let x = *stmts.expansion_data(s);
+            if x.init.is_some_and(|st| collect_locals_for_target(ast, st, target, out)) {
+                return true;
+            }
+            if stmts.expansion_expanded(s) {
+                for p in lists.iter::<kiln_ast::StmtId>(x.prelude) {
+                    if collect_locals_for_target(ast, p, target, out) {
+                        return true;
+                    }
+                }
+                let exp_mark = out.len();
+                for exp in lists.iter::<kiln_ast::StmtId>(x.expansions) {
+                    if collect_locals_for_target(ast, exp, target, out) {
+                        return true;
+                    }
+                    out.truncate(exp_mark);
+                }
+            } else if x.range_init.is_some_and(|e| expr_has_target(ast, e, target, out))
+                || lists.iter::<ExprId>(x.exprs).any(|e| expr_has_target(ast, e, target, out))
+                || visit_var_for_target(ast, x.decl, target, out)
+                || collect_locals_for_target(ast, x.body, target, out)
+            {
+                return true;
+            }
+            out.truncate(mark);
+            false
+        }
+        StmtKind::CXXTryStmt => {
+            let mark = out.len();
+            if collect_locals_for_target(ast, stmts.try_block(s), target, out) {
+                return true;
+            }
+            out.truncate(mark);
+            for h in lists.iter::<kiln_ast::StmtId>(stmts.try_handlers(s)) {
+                if collect_locals_for_target(ast, h, target, out) {
+                    return true;
+                }
+            }
+            out.truncate(mark);
+            false
+        }
+        StmtKind::CXXCatchStmt => {
+            let mark = out.len();
+            if let Some(v) = stmts.catch_var(s) {
+                if v == target {
+                    return true;
+                }
+                push_local_decl(ast, v, out);
+            }
+            if collect_locals_for_target(ast, stmts.catch_block(s), target, out) {
+                return true;
+            }
+            out.truncate(mark);
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Collects every local declaration (`DeclStmt`s, condition variables, catch
+/// variables, range-for variables, expansion-statement variables, plus any
+/// decomposition bindings) within statement `root`, in statement order.
+/// When `include_expansion_patterns` is true, also walks the pattern `decl`
+/// and `body` of expanded `CXXExpansionStmt`s (needed when the enclosing
+/// function is a non-template function whose `template for` expanded in place).
+fn collect_body_locals(
+    ast: &kiln_ast::Ast,
+    root: kiln_ast::StmtId,
+    include_expansion_patterns: bool,
+    out: &mut Vec<kiln_ast::DeclId>,
+) {
+    use kiln_ast::stmt::StmtKind;
+    let mut stack = vec![root];
+    let (stmts, lists) = (&ast.stmts, &ast.lists);
+    while let Some(s) = stack.pop() {
+        match stmts.get(s).kind() {
+            StmtKind::CompoundStmt => {
+                let kids: Vec<_> = lists.iter::<kiln_ast::StmtId>(stmts.compound_body(s)).collect();
+                stack.extend(kids.into_iter().rev());
+            }
+            StmtKind::CoroutineBodyStmt => stack.push(stmts.coroutine_body(s).body),
+            StmtKind::DeclStmt => {
+                for d in lists.iter::<kiln_ast::DeclId>(stmts.decl_stmt_decls(s)) {
+                    push_local_decl(ast, d, out);
+                }
+            }
+            StmtKind::IfStmt => {
+                let i = *stmts.if_data(s);
+                if let Some(v) = i.cond_var {
+                    push_local_decl(ast, v, out);
+                }
+                stack.extend([i.els, i.then, i.init].into_iter().flatten());
+            }
+            StmtKind::SwitchStmt => {
+                let w = *stmts.switch_data(s);
+                if let Some(v) = w.cond_var {
+                    push_local_decl(ast, v, out);
+                }
+                stack.extend([Some(w.body), w.init].into_iter().flatten());
+            }
+            StmtKind::CaseStmt => stack.push(stmts.case_data(s).sub),
+            StmtKind::DefaultStmt => stack.push(stmts.default_sub(s)),
+            StmtKind::LabelStmt | StmtKind::AttributedStmt => stack.push(stmts.sub_stmt(s)),
+            StmtKind::WhileStmt | StmtKind::ForStmt => {
+                let l = *stmts.loop_data(s);
+                if let Some(v) = l.cond_var {
+                    push_local_decl(ast, v, out);
+                }
+                stack.extend([l.body, l.init].into_iter().flatten());
+            }
+            StmtKind::DoStmt => stack.extend(stmts.loop_data(s).body),
+            StmtKind::CXXForRangeStmt => {
+                let r = *stmts.range_for_data(s);
+                push_local_decl(ast, r.loop_var, out);
+                stack.extend([Some(r.body), r.init].into_iter().flatten());
+            }
+            StmtKind::CXXExpansionStmt => {
+                let x = *stmts.expansion_data(s);
+                if stmts.expansion_expanded(s) {
+                    let kids: Vec<_> = lists
+                        .iter::<kiln_ast::StmtId>(x.prelude)
+                        .chain(lists.iter::<kiln_ast::StmtId>(x.expansions))
+                        .collect();
+                    stack.extend(kids.into_iter().rev());
+                    if include_expansion_patterns {
+                        push_local_decl(ast, x.decl, out);
+                        stack.push(x.body);
+                    }
+                } else {
+                    push_local_decl(ast, x.decl, out);
+                    stack.push(x.body);
+                }
+                stack.extend(x.init);
+            }
+            StmtKind::CXXTryStmt => {
+                let hs: Vec<_> = lists.iter::<kiln_ast::StmtId>(stmts.try_handlers(s)).collect();
+                stack.extend(hs.into_iter().rev());
+                stack.push(stmts.try_block(s));
+            }
+            StmtKind::CXXCatchStmt => {
+                if let Some(v) = stmts.catch_var(s) {
+                    push_local_decl(ast, v, out);
+                }
+                stack.push(stmts.catch_block(s));
+            }
+            _ => {}
         }
     }
 }

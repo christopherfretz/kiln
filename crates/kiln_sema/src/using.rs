@@ -19,7 +19,7 @@ use kiln_source::symbol::Symbol;
 
 use crate::Sema;
 use crate::decl::{NameClass, sym_str};
-use crate::lookup::{LookupKind, is_tag_kind, is_type_kind};
+use crate::lookup::{Found, LookupKind, is_tag_kind, is_type_kind};
 use crate::scope::ScopeKind;
 
 /// A nested-name-specifier as the parser resolved it.
@@ -1566,33 +1566,28 @@ impl Sema<'_, '_> {
     /// `using namespace clang;` with `::index` from <strings.h> nominates
     /// `clang::index`.
     pub fn lookup_namespace_name(&self, qual: Option<DeclId>, name: Symbol) -> Option<DeclId> {
-        let found = match qual {
-            Some(q) => self.lookup_qualified(q, name, LookupKind::Namespace),
-            None => self.lookup_name(name, LookupKind::Namespace),
-        };
-        found
-            .decls
-            .iter()
-            .copied()
-            .find(|&d| matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias))
+        self.lookup_namespace_candidates(qual, name).decls.first().copied()
     }
 
-    /// A namespace-name `name` (in `qual`, or unqualified) at `loc` whose
-    /// lookup finds two namespaces ([basic.lookup.general]/1: `::N` and
-    /// `::I::N` with `I` inline, [namespace.def.general]/7): clang's
-    /// "reference to 'N' is ambiguous" with a note per candidate. True
-    /// when diagnosed (WP-3856).
+    /// Namespace-only lookup for a directive or namespace alias. The
+    /// caller can use the same lookup for ambiguity and the written name.
+    pub fn lookup_namespace_candidates(&self, qual: Option<DeclId>, name: Symbol) -> Found {
+        match qual {
+            Some(q) => self.lookup_qualified(q, name, LookupKind::Namespace),
+            None => self.lookup_name(name, LookupKind::Namespace),
+        }
+    }
+
+    /// Diagnoses an ambiguous namespace-only lookup ([basic.lookup.general]/1,
+    /// WP-3856), and returns whether it diagnosed an ambiguity.
     pub fn diagnose_ambiguous_namespace_name(
         &mut self,
         qual: Option<DeclId>,
         name: Symbol,
         loc: Loc,
+        found: &Found,
     ) -> bool {
-        let found = match qual {
-            Some(q) => self.lookup_qualified(q, name, LookupKind::Namespace),
-            None => self.lookup_name(name, LookupKind::Namespace),
-        };
-        if !self.is_ambiguous_namespace_scope_lookup(&found) {
+        if !self.is_ambiguous_namespace_scope_lookup(found) {
             return false;
         }
         self.diagnose_ambiguous_reference(DeclName::ident(name), &found.decls, qual.is_none(), loc);
@@ -1608,10 +1603,12 @@ impl Sema<'_, '_> {
         target: Symbol,
         target_loc: Loc,
     ) -> Option<DeclId> {
-        if self.diagnose_ambiguous_namespace_name(qual.map(|q| q.ctx), target, target_loc) {
+        let qual = qual.map(|q| q.ctx);
+        let found = self.lookup_namespace_candidates(qual, target);
+        if self.diagnose_ambiguous_namespace_name(qual, target, target_loc, &found) {
             return None;
         }
-        let Some(t) = self.lookup_namespace_name(qual.map(|q| q.ctx), target) else {
+        let Some(t) = found.decls.first().copied() else {
             self.error(DiagId::parse_expected_namespace_name, target_loc);
             return None;
         };

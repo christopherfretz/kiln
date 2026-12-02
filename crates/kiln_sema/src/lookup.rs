@@ -12,6 +12,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 /// lookup ([namespace.memdef]/3) but seen by redeclaration lookup and ADL.
 pub use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
+use kiln_ast::written_refs::RouteSetId;
 use kiln_ast::{DeclId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -42,6 +43,15 @@ pub enum LookupKind {
     /// aliases only, so a type or function of the same name in an inner
     /// scope does not stop the lookup.
     Namespace,
+}
+
+/// Named namespace declarations and aliases by spelling. A name with
+/// distinct declarations has no unique candidate, even if only one is
+/// visible. This is derived from the append-only declaration arena.
+#[derive(Debug, Default)]
+pub(crate) struct NamespaceNameIndex {
+    scanned: usize,
+    candidates: FxHashMap<Symbol, Option<DeclId>>,
 }
 
 /// The result of a lookup.
@@ -159,9 +169,11 @@ pub(crate) type OperWalkEntry = (DeclName, Vec<(DeclId, DeclId)>, WalkProvenance
 #[derive(Debug, Default)]
 pub(crate) struct WrittenWalkScratch {
     /// Unqualified function/overload expressions (`DeclRefExpr` /
-    /// `UnresolvedLookupExpr`) awaiting `note_pattern_udirs`,
-    /// `note_written_call_lookup`, or `note_written_direct_call`.
+    /// `UnresolvedLookupExpr`) awaiting written-name or direct-call recording.
     pub exprs: FxHashMap<kiln_ast::ExprId, WalkProvenance>,
+    /// Complete ordinary routes for each candidate of a pending non-dependent
+    /// name, captured at lookup and consumed when overload resolution binds it.
+    pub name_routes: FxHashMap<kiln_ast::ExprId, Vec<(DeclId, RouteSetId)>>,
     /// Most recent UDL lookup (`literal_op_forms` -> `udl_call` /
     /// `udl_template_call`), keyed by the built UDL expression and consumed
     /// by `note_written_udl`.
@@ -416,6 +428,7 @@ impl Sema<'_, '_> {
     /// [`Sema::lookup_in`] for any declaration name (operator-function-ids,
     /// WP-068b).
     pub(crate) fn lookup_in_dn(&self, ctx: DeclId, name: DeclName, kind: LookupKind) -> Found {
+        self.note_lookup_mark();
         let r = self.ast.lookup_local(ctx, name);
         self.filter(r.iter_ordinary(), kind)
     }
@@ -450,6 +463,9 @@ impl Sema<'_, '_> {
         if self.is_dependent_ctx(ctx) {
             // [temp.dep.type]/6: nothing is known about a dependent scope.
             return (Found::default(), p);
+        }
+        if !prov {
+            self.note_lookup_mark();
         }
         if self.kind_of(ctx) == DeclKind::CXXRecord {
             if prov {
@@ -511,18 +527,23 @@ impl Sema<'_, '_> {
     }
 
     /// [`Sema::lookup_name_dn`] with the provenance of its scope walk
-    /// (spec/ast.md §18.7.1).
+    /// (spec/ast.md §18.7.1). Like it, the lookup of a name notes its
+    /// lookup-time mark (§18.17.1); the table's re-walk
+    /// ([`Sema::written_walk`]) does not.
     pub(crate) fn lookup_name_provenance(
         &self,
         dname: DeclName,
         kind: LookupKind,
     ) -> (Found, WalkProvenance) {
+        self.note_lookup_mark();
         self.lookup_name_walk(dname, kind, false, true)
     }
 
     /// The unqualified lookup of an operator function name for an operator
     /// expression ([over.match.oper]/3.2): class scopes are skipped.
     pub(crate) fn lookup_operator_name(&self, dname: DeclName) -> Found {
+        // An operator's lookup notes its own mark, under its token
+        // (spec/ast.md §18.17.1), not the parser's window.
         self.lookup_operator_name_walk(dname, false).0
     }
 
@@ -701,7 +722,50 @@ impl Sema<'_, '_> {
     }
 
     fn lookup_name_scoped(&self, dname: DeclName, kind: LookupKind, skip_records: bool) -> Found {
+        self.note_lookup_mark();
         self.lookup_name_walk(dname, kind, skip_records, false).0
+    }
+
+    /// Finds a namespace name declared directly in an open namespace
+    /// scope, when its spelling has only one candidate in the TU.
+    fn direct_namespace_name(&self, name: Symbol) -> Option<(DeclId, Found)> {
+        let candidate = {
+            let mut memo = self.classify_memo.borrow_mut();
+            let index = &mut memo.namespaces;
+            let end = self.ast.decls.len();
+            // Start at the first new ID. Advancing the mapped DeclArena
+            // iterator with skip would still construct the earlier IDs.
+            for raw in index.scanned + 1..=end {
+                kiln_ast::expr::note_search_steps(1);
+                let d = DeclId::new(raw as u32);
+                let decl = self.ast.decls.get(d);
+                if matches!(decl.kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+                    && let Some(name) = decl.name().as_ident()
+                {
+                    let first = self.ast.first(d);
+                    let entry = index.candidates.entry(name).or_insert(Some(first));
+                    if *entry != Some(first) {
+                        *entry = None;
+                    }
+                }
+            }
+            index.scanned = end;
+            index.candidates.get(&name).copied().flatten()?
+        };
+        let owner = self.ast.decls.get(candidate).ctx()?;
+        let owner = self.ast.primary_context(self.ast.redecl_context(owner));
+        let scope = self
+            .scopes
+            .walk()
+            .map(|(_, s)| s)
+            .filter(|s| matches!(s.kind, ScopeKind::Namespace | ScopeKind::TranslationUnit))
+            .filter_map(|s| s.entity)
+            .find(|&e| self.ast.primary_context(e) == owner)?;
+        let found = self.lookup_in(scope, name, LookupKind::Namespace);
+        match found.decls.as_slice() {
+            [d] if self.ast.first(*d) == candidate => Some((scope, found)),
+            _ => None,
+        }
     }
 
     /// The scope walk of [`Sema::lookup_name_scoped`], with its provenance
@@ -880,6 +944,20 @@ impl Sema<'_, '_> {
                 }
                 continue;
             }
+            // A directive can make the unique candidate appear in its
+            // declaring namespace or an enclosing namespace. The open
+            // declaring scope already finds it directly. At that scope,
+            // written references record the direct declaration's provenance.
+            if kind == LookupKind::Namespace
+                && udirs.is_none()
+                && self.any_using_directive()
+                && let Some((scope, found)) = self.direct_namespace_name(name)
+            {
+                if prov {
+                    p.scope = Some(scope);
+                }
+                return (found, p);
+            }
             // The nominated namespaces' results, after the namespace's own.
             let mut nominated: Vec<DeclId> = Vec::new();
             // [namespace.udir]/2: the members of a nominated namespace
@@ -1022,6 +1100,9 @@ impl Sema<'_, '_> {
                 work.extend(dirs.iter().rev().map(|&n| (n, e, UdirVia::Namespace(holder), false)));
             }
             while let Some((n, eff, via, transitive)) = work.pop() {
+                // The parse_scaling regression counts these steps to catch
+                // namespace-name lookups that walk using-directives again.
+                kiln_ast::expr::note_search_steps(1);
                 let n = self.ast.first(n);
                 if let Some(g) = graph.as_deref_mut() {
                     let from = match via {
@@ -1207,6 +1288,7 @@ impl Sema<'_, '_> {
 
     /// [`Sema::lookup_in_class`] for any declaration name.
     pub(crate) fn lookup_in_class_dn(&self, c: DeclId, name: DeclName, kind: LookupKind) -> Found {
+        self.note_lookup_mark();
         self.lookup_in_class_with(c, name, kind, false)
     }
 

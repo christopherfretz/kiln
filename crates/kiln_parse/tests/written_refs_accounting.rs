@@ -2103,12 +2103,12 @@ fn pattern_nodes_join_definition_sets() {
 }
 
 /// What [`verify_routes_and_bringers_in`] checked in one TU: the ADL sets,
-/// the complete route sets, the rows of unqualified calls and operators
+/// the complete route sets, the rows of unqualified function names and operators
 /// selecting a non-member function (P), and the violations.
 struct RouteCheck {
     adl: usize,
     routes: usize,
-    calls: usize,
+    presence: usize,
     bad: Vec<String>,
 }
 
@@ -2121,11 +2121,10 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
 /// Verifies WP-3885 invariants A1, A2, C1, C3, and C4 on every `WrittenRef`,
 /// `SpecRef`, `SubstRef`, and `TokenLessSelection` row of one TU, and the
 /// presence invariant P (spec/ast.md §18.16.1, WP-3959): every row of an
-/// unqualified call (a `CallExpr` whose callee, through parentheses and
-/// implicit conversions, is an unqualified `DeclRefExpr`), an operator or
-/// a literal operator that selects a non-member function (not an
-/// allocation or deallocation function) has a route set. `host`: parse with the host's
-/// libstdc++ (`-std=c++26`).
+/// unqualified function name, operator, or literal operator that selects
+/// a non-member function has a route set (WP-3962). Allocation and
+/// deallocation lookups in `[expr.new]` and `[expr.delete]` are outside
+/// P. `host`: parse with the host's libstdc++ (`-std=c++26`).
 #[allow(
     clippy::too_many_lines,
     reason = "checks all six route invariants across all four row tables"
@@ -2136,7 +2135,6 @@ fn verify_routes_and_bringers_in(
     host: Option<&Host>,
 ) -> Option<RouteCheck> {
     use kiln_ast::decl::DeclKind;
-    use kiln_ast::expr::ExprKind;
     use kiln_ast::written_refs::{
         AdlSet, QualLink, REF_MEMBER, RefLookup, RefRole, Route, RouteKind, SUBST_DEPENDENT,
     };
@@ -2255,7 +2253,7 @@ fn verify_routes_and_bringers_in(
             return false;
         }
         let k = ast.decls.get(e).kind();
-        if !k.is_function()
+        if !(k.is_function() || k == DeclKind::FunctionTemplate)
             || matches!(
                 k,
                 DeclKind::CXXMethod
@@ -2276,33 +2274,7 @@ fn verify_routes_and_bringers_in(
         })
     };
 
-    // P: the callee names of the unqualified calls selecting a non-member
-    // function, by location and first declaration.
-    let mut call_sites: HashSet<(Loc, kiln_ast::DeclId)> = HashSet::new();
-    for i in 1..=ast.exprs.len() {
-        let e = kiln_ast::ExprId::new(i as u32);
-        if ast.exprs.get(e).kind() != ExprKind::CallExpr || ast.is_udl_call(e) {
-            continue;
-        }
-        let mut c = ast.exprs.callee(e);
-        for _ in 0..16 {
-            if matches!(ast.exprs.get(c).kind(), ExprKind::ImplicitCastExpr | ExprKind::ParenExpr) {
-                c = ast.exprs.operand(c);
-            } else {
-                break;
-            }
-        }
-        if ast.exprs.get(c).kind() != ExprKind::DeclRefExpr
-            || ast.exprs.decl_ref_extra(c).is_some_and(|x| x.qualifier.is_some())
-        {
-            continue;
-        }
-        let d = ast.exprs.decl(c);
-        if is_nonmember_fn(Some(d)) {
-            call_sites.insert((ast.exprs.get(c).loc(), ast.first(d)));
-        }
-    }
-    let mut calls_checked = 0usize;
+    let mut presence_checked = 0usize;
     let mut check_presence = |label: &str,
                               w: kiln_ast::written_refs::WrittenRefId,
                               entity: Option<kiln_ast::DeclId>,
@@ -2320,16 +2292,16 @@ fn verify_routes_and_bringers_in(
         let oper = matches!(r.role, RefRole::Operator | RefRole::UdSuffix)
             && !alloc
             && is_nonmember_fn(entity);
-        let call = r.role == RefRole::Expr
+        let name = r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
-            && call_sites.contains(&(refs.name_lo(w), ast.first(e)));
-        if !oper && !call {
+            && is_nonmember_fn(entity);
+        if !oper && !name {
             return;
         }
-        calls_checked += 1;
+        presence_checked += 1;
         if !present {
-            let what = if call { "unqualified call" } else { "operator" };
+            let what = if name { "unqualified reference" } else { "operator" };
             let at = sm
                 .line_col(r.range.lo)
                 .map(|x| format!("{}:{}", x.line, x.col))
@@ -2578,7 +2550,7 @@ fn verify_routes_and_bringers_in(
         );
     }
 
-    Some(RouteCheck { adl: adl_checked, routes: route_checked, calls: calls_checked, bad })
+    Some(RouteCheck { adl: adl_checked, routes: route_checked, presence: presence_checked, bad })
 }
 
 /// WP-3885 invariant check (A1, A2, C1, C3, C4) over the written-reference
@@ -2590,16 +2562,16 @@ fn routes_and_bringers_satisfy_invariants() {
     let mut total_tus = 0usize;
     let mut total_adl = 0usize;
     let mut total_routes = 0usize;
-    let mut total_calls = 0usize;
+    let mut total_presence = 0usize;
     let mut bad = Vec::new();
     for d in dirs {
         let dir = conformance().join(d);
         let files = cpp_files(&dir);
         let base = dir.clone();
-        let (tus, adl, rts, calls, b) = std::thread::Builder::new()
+        let (tus, adl, rts, presence, b) = std::thread::Builder::new()
             .stack_size(1 << 30)
             .spawn(move || {
-                let (mut tus, mut adl, mut rts, mut calls) = (0, 0, 0, 0);
+                let (mut tus, mut adl, mut rts, mut presence) = (0, 0, 0, 0);
                 let mut b = Vec::new();
                 for f in &files {
                     let Ok(src) = std::fs::read_to_string(f) else { continue };
@@ -2614,12 +2586,12 @@ fn routes_and_bringers_satisfy_invariants() {
                     tus += 1;
                     adl += c.adl;
                     rts += c.routes;
-                    calls += c.calls;
+                    presence += c.presence;
                     for e in c.bad {
                         b.push(format!("{shown}: {e}"));
                     }
                 }
-                (tus, adl, rts, calls, b)
+                (tus, adl, rts, presence, b)
             })
             .expect("spawn")
             .join()
@@ -2627,18 +2599,18 @@ fn routes_and_bringers_satisfy_invariants() {
         total_tus += tus;
         total_adl += adl;
         total_routes += rts;
-        total_calls += calls;
+        total_presence += presence;
         for e in b {
             bad.push(format!("{d}/{e}"));
         }
     }
     eprintln!(
-        "WP-3885 invariants: {total_tus} TUs | {total_adl} ADL sets | {total_routes} complete route sets | {total_calls} call and operator rows | {} violations",
+        "WP-3885 invariants: {total_tus} TUs | {total_adl} ADL sets | {total_routes} complete route sets | {total_presence} function name and operator rows | {} violations",
         bad.len()
     );
     assert!(
-        total_adl > 500 && total_routes > 1000 && total_calls > 1000,
-        "too few rows checked ({total_adl}, {total_routes}, {total_calls})"
+        total_adl > 500 && total_routes > 1000 && total_presence > 1000,
+        "too few rows checked ({total_adl}, {total_routes}, {total_presence})"
     );
     assert!(bad.is_empty(), "{} WP-3885 invariant violations:\n{}", bad.len(), bad.join("\n"));
 }
@@ -2656,10 +2628,10 @@ fn routes_and_bringers_satisfy_invariants_in_the_standard_library() {
         .spawn(move || verify_routes_and_bringers_in(Path::new("stdcxx.cpp"), &src, Some(&host)));
     let c = worker.expect("a thread").join().expect("no panic").expect("the TU has no errors");
     eprintln!(
-        "route invariants: {} ADL sets | {} complete route sets | {} call and operator rows | {} violations",
+        "route invariants: {} ADL sets | {} complete route sets | {} function name and operator rows | {} violations",
         c.adl,
         c.routes,
-        c.calls,
+        c.presence,
         c.bad.len()
     );
     assert!(c.bad.is_empty(), "{} violations:\n{}", c.bad.len(), c.bad.join("\n"));
@@ -2693,7 +2665,7 @@ fn routes_survive_a_nested_constexpr_instantiation() {
     let c = worker.expect("a thread").join().expect("no panic").expect("compiles without errors");
     // begin_impl (trailing and body, three specializations), Holder,
     // the generic lambda, last and adl_only.
-    assert!(c.calls >= 10, "too few call rows checked ({})", c.calls);
+    assert!(c.presence >= 10, "too few function rows checked ({})", c.presence);
     assert!(c.bad.is_empty(), "invariant violations:\n{}", c.bad.join("\n"));
 }
 

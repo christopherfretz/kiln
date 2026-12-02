@@ -300,6 +300,262 @@ impl<'a> Lexer<'a> {
         self.pos as u32
     }
 
+    /// Read-only scan of the macro name (and whether `(` immediately follows
+    /// for `#define`) right after a skipped `#define` or `#undef` directive
+    /// keyword at `self.pos`, without mutating `Lexer` state, interning
+    /// symbols in `Interner`, or recording diagnostics (WP-3970, HIGH-A,
+    /// MED-A, LOW-2).
+    ///
+    /// Matches `Lexer`'s exact identifier-extent rules for the active language
+    /// mode (`id_tables()`, `dollar_in_identifiers`, `no_ucns()`, trigraphs,
+    /// line splices, comments, UTF-8 / UCN recovery, loose-matched `\N{...}`,
+    /// invalid UCN spelling, and string/char literal encoding prefixes) in
+    /// strictly O(directive-name) time.
+    pub fn peek_macro_name_readonly(
+        &self,
+        dir_hi: Loc,
+        is_define: bool,
+    ) -> (Option<String>, Span, bool) {
+        let Some(raw_lo) = self.skip_dir_ws_readonly(self.pos) else {
+            return (None, Span::empty(dir_hi), false);
+        };
+        let lo = self.src.skip_splices(raw_lo);
+        let (Some(first_raw), s0) = self.src.decode(lo) else {
+            return (None, Span::empty(dir_hi), false);
+        };
+        let p1 = lo + s0;
+        let (first, mut cur, mut has_ucn) = match first_raw {
+            'a'..='z' | 'A'..='Z' | '_' => (first_raw, p1, false),
+            '$' if self.opts.dollar_in_identifiers => (first_raw, p1, false),
+            '\\' => match self.scan_ucn(lo) {
+                Ucn::Valid { ch, end, .. } => {
+                    let dollar = ch == '$' && self.opts.dollar_in_identifiers;
+                    if dollar || (!ch.is_ascii() && self.id_tables().allowed_initially(ch)) {
+                        (ch, end, true)
+                    } else {
+                        return (None, self.span(lo, end), false);
+                    }
+                }
+                Ucn::Invalid { end, .. } => return (None, self.span(lo, end), false),
+                Ucn::NotOne | Ucn::Malformed(_) => return (None, self.span(lo, p1), false),
+            },
+            c if !c.is_ascii() => {
+                if c == '\u{FFFD}' && self.is_replacement(lo) {
+                    return (None, self.span(lo, p1), false);
+                }
+                if self.id_tables().allowed_initially(c) {
+                    (c, p1, false)
+                } else {
+                    return (None, self.span(lo, p1), false);
+                }
+            }
+            _ => return (None, self.span(lo, p1), false),
+        };
+
+        let mut name = String::new();
+        let simple_first = first.is_ascii() && first != '$' && !has_ucn && cur == lo + 1;
+        let slow = if simple_first {
+            cur = ascii_ident_end(self.src.bytes, cur);
+            name.push_str(&self.src.text[lo..cur]);
+            match self.src.bytes.get(cur) {
+                Some(b'\\' | b'$' | 0x80..) => true,
+                Some(b'?') => self.opts.trigraphs,
+                _ => false,
+            }
+        } else {
+            name.push(first);
+            true
+        };
+
+        if slow {
+            cur = self.ident_tail_readonly(cur, &mut name, &mut has_ucn);
+        }
+
+        if matches!(first, 'u' | 'U' | 'L' | 'R')
+            && !has_ucn
+            && self.is_literal_prefix_at(&name, cur)
+        {
+            return (None, self.span(lo, cur), false);
+        }
+
+        let fn_like = is_define && matches!(self.src.decode(cur).0, Some('('));
+        (Some(name), self.span(lo, cur), fn_like)
+    }
+
+    /// Read-only mirror of [`Self::ident_tail`]: consumes identifier
+    /// continuation characters from `cur` into `name` without diagnostics.
+    fn ident_tail_readonly(&self, mut cur: usize, name: &mut String, has_ucn: &mut bool) -> usize {
+        loop {
+            let (c, s) = self.src.decode(cur);
+            let Some(c) = c else { return cur };
+            if c.is_ascii() {
+                if is_ascii_ident_continue(c as u8) || (c == '$' && self.opts.dollar_in_identifiers)
+                {
+                    name.push(c);
+                    cur += s;
+                } else if c == '\\' {
+                    match self.scan_ucn(cur) {
+                        Ucn::Valid { ch, end, .. } => {
+                            let dollar = ch == '$' && self.opts.dollar_in_identifiers;
+                            if dollar || (!ch.is_ascii() && self.id_tables().allowed(ch)) {
+                                name.push(ch);
+                            } else if ch.is_ascii() || is_unicode_whitespace(ch) {
+                                return cur;
+                            } else {
+                                // Kept in the identifier for recovery
+                                // (matches `Lexer::ident_tail`).
+                                name.push(ch);
+                            }
+                            *has_ucn = true;
+                            cur = end;
+                        }
+                        Ucn::Invalid { end, .. } => {
+                            push_decoded(self.src, name, cur, end);
+                            *has_ucn = true;
+                            cur = end;
+                        }
+                        Ucn::NotOne | Ucn::Malformed(_) => return cur,
+                    }
+                } else {
+                    return cur;
+                }
+            } else if self.id_tables().allowed(c) {
+                name.push(c);
+                cur += s;
+            } else if is_unicode_whitespace(c)
+                || (c == '\u{FFFD}' && self.is_replacement(self.src.skip_splices(cur)))
+            {
+                return cur;
+            } else {
+                // Kept for recovery (matches `Lexer::ident_tail`).
+                name.push(c);
+                cur += s;
+            }
+        }
+    }
+
+    /// Skips horizontal whitespace, comments, line splices, and Unicode
+    /// whitespace on the current directive line without mutating lexer state.
+    /// Returns `None` if the logical directive line ends before any token.
+    fn skip_dir_ws_readonly(&self, mut p: usize) -> Option<usize> {
+        loop {
+            let b = self.src.byte(p)?;
+            match b {
+                b' ' | b'\t' | 0x0B | 0x0C | 0 => p += 1,
+                b'\n' | b'\r' => return None,
+                b'/' => {
+                    let (c2, s1) = self.src.decode(p + 1);
+                    match c2 {
+                        Some('/') if !self.c89_line_comment_at(p) => return Some(p),
+                        Some('/') => return None,
+                        Some('*') => {
+                            let body = p + 1 + s1;
+                            let bytes = self.src.bytes;
+                            let mut i = body;
+                            p = loop {
+                                let k = bytes[i..].iter().position(|&c| c == b'/')?;
+                                let slash = i + k;
+                                let mut j = slash;
+                                while j > body && matches!(bytes[j - 1], b'\n' | b'\r') {
+                                    let mut m = j - 1;
+                                    if m > body
+                                        && ((bytes[m] == b'\n' && bytes[m - 1] == b'\r')
+                                            || (bytes[m] == b'\r' && bytes[m - 1] == b'\n'))
+                                    {
+                                        m -= 1;
+                                    }
+                                    while m > body && is_hws(bytes[m - 1]) {
+                                        m -= 1;
+                                    }
+                                    if m > body && bytes[m - 1] == b'\\' {
+                                        j = m - 1;
+                                    } else if self.opts.trigraphs
+                                        && m >= body + 3
+                                        && &bytes[m - 3..m] == b"??/"
+                                    {
+                                        j = m - 3;
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                if j > body && bytes[j - 1] == b'*' {
+                                    break slash + 1;
+                                }
+                                i = slash + 1;
+                            };
+                        }
+                        _ => return Some(p),
+                    }
+                }
+                b'\\' | b'?' => {
+                    if b == b'?' && !self.opts.trigraphs {
+                        return Some(p);
+                    }
+                    let q = self.src.skip_splices(p);
+                    if q == p {
+                        if b == b'\\'
+                            && !self.opts.preprocessed_output
+                            && let Ucn::Valid { ch, end, .. } = self.scan_ucn(p)
+                            && is_unicode_whitespace(ch)
+                        {
+                            p = end;
+                            continue;
+                        }
+                        return Some(p);
+                    }
+                    let (c, s) = self.src.decode(q);
+                    let skip = match c {
+                        None | Some(' ' | '\t' | '\u{0B}' | '\u{0C}' | '\n' | '\r' | '\0') => true,
+                        Some('/') => matches!(self.src.decode(q + s).0, Some('/' | '*')),
+                        Some(c) => is_unicode_whitespace(c),
+                    };
+                    if !skip {
+                        return Some(p);
+                    }
+                    p = q;
+                }
+                0x80.. => {
+                    let (c, s) = self.src.decode(p);
+                    if c.is_some_and(is_unicode_whitespace) && !self.opts.preprocessed_output {
+                        p += s;
+                    } else {
+                        return Some(p);
+                    }
+                }
+                _ => return Some(p),
+            }
+        }
+    }
+
+    /// Whether `name` at `p` would be lexed as a string/character literal
+    /// encoding prefix rather than an identifier (matches `lex_ident_or_literal`).
+    fn is_literal_prefix_at(&self, name: &str, p: usize) -> bool {
+        let (enc, raw) = match name {
+            "L" => (Encoding::Wide, false),
+            "u8" => (Encoding::Utf8, false),
+            "u" => (Encoding::Utf16, false),
+            "U" => (Encoding::Utf32, false),
+            "R" => (Encoding::Ordinary, true),
+            "LR" => (Encoding::Wide, true),
+            "u8R" => (Encoding::Utf8, true),
+            "uR" => (Encoding::Utf16, true),
+            "UR" => (Encoding::Utf32, true),
+            _ => return false,
+        };
+        let cxx11 = self.std_at_least(Std::Cxx11);
+        let raw_ok = if self.cxx() { cxx11 } else { self.opts.gnu && self.c_at_least(CStd::C99) };
+        match self.src.decode(p).0 {
+            Some('"') if raw && raw_ok => true,
+            Some('"') if !raw && (cxx11 || enc == Encoding::Wide) => true,
+            Some('\'') if !raw => match enc {
+                Encoding::Wide => true,
+                Encoding::Utf8 => self.std_at_least(Std::Cxx17),
+                _ => cxx11,
+            },
+            _ => false,
+        }
+    }
+
     /// Fast path for skipped groups ([cpp.cond]/13): moves to the end of
     /// the current logical line without forming its tokens, if that end is
     /// the next line terminator, and returns true; otherwise does nothing
@@ -786,11 +1042,15 @@ impl<'a> Lexer<'a> {
     /// `a / b`), and every `//` is one after the buffer's first line
     /// comment (spec/lex.md "C mode").
     fn c89_line_comment(&self) -> bool {
+        self.c89_line_comment_at(self.pos)
+    }
+
+    fn c89_line_comment_at(&self, pos: usize) -> bool {
         if self.opts.c != Some(CStd::C89) || self.opts.gnu || self.c89_line_comments {
             return true;
         }
-        let (_, s1) = self.src.decode(self.pos + 1);
-        !self.opts.preprocessed_output && self.src.decode(self.pos + 1 + s1).0 != Some('*')
+        let (_, s1) = self.src.decode(pos + 1);
+        !self.opts.preprocessed_output && self.src.decode(pos + 1 + s1).0 != Some('*')
     }
 
     /// Lexes a `//` comment starting at `self.pos` ([lex.comment]). The

@@ -9,4 +9,4 @@
 17:3-17:8  expr  'later' -> later<lib::A>@9:25 found=later@9:25 in=use@15:6 adl-ns=lib@11:11 adl-cls=lib::A@12:8 adl-bring=lib@11:11<-lib::A@12:8 routes=ord(::->later@9:25)
 17:9-17:12  nns  'lib' -> lib@11:11 in=use@15:6
 17:14-17:15  type  'A' -> lib::A@12:8 q=17:9 in=use@15:6
-token-less  9:40  builtin-conversion -> (builtin) spec=later<int>@9:25 how=builtin
+token-less  9:40  builtin-conversion -> (builtin) in=later@9:25 spec=later<int>@9:25 how=builtin

@@ -373,8 +373,13 @@ impl Preprocessor<'_, '_> {
         self.shadow_once(file);
         if self.record.is_some() {
             let at = self.sm.expansion_loc(start);
+            let (base_prov, enclosing_cond, rec_inc) = self
+                .cur_file_ref()
+                .map_or((crate::record::Provenance::EMPTY, u32::MAX, u32::MAX), |f| {
+                    (f.base_prov, f.conds.last().map_or(u32::MAX, |c| c.rec), f.rec_inc)
+                });
             if let Some(r) = self.record.as_deref_mut() {
-                r.once(at);
+                r.once(at, file, base_prov, enclosing_cond, rec_inc);
             }
         }
     }
@@ -467,10 +472,16 @@ impl Preprocessor<'_, '_> {
                 // Allow the pushed definition to be redefined later.
                 d.allow_redef.set(true);
             }
-            if let Some(r) = self.record.as_deref_mut()
-                && r.is_full()
-            {
-                r.stack_event(start, name, StackKind::Push, cur.as_ref(), None, exp);
+            if self.rec_full() {
+                let (base_prov, enclosing_cond) =
+                    self.cur_file_ref().map_or((crate::record::Provenance::EMPTY, u32::MAX), |f| {
+                        (f.base_prov, f.conds.last().map_or(u32::MAX, |c| c.rec))
+                    });
+                let interner = self.interner;
+                if let Some(r) = self.record.as_deref_mut() {
+                    r.stack_event(start, name, StackKind::Push, cur.as_ref(), None, exp);
+                    r.push_macro_prov(name, interner, base_prov, enclosing_cond);
+                }
             }
             self.pushed.entry(name).or_default().push(cur);
             return;
@@ -491,9 +502,14 @@ impl Preprocessor<'_, '_> {
         self.note_macro_change(name, def.as_deref(), t.tok.span.lo);
         if self.rec_full() {
             let cur = self.macros.get_rc(name).cloned();
+            let (base_prov, enclosing_cond) =
+                self.cur_file_ref().map_or((crate::record::Provenance::EMPTY, u32::MAX), |f| {
+                    (f.base_prov, f.conds.last().map_or(u32::MAX, |c| c.rec))
+                });
+            let interner = self.interner;
             if let Some(r) = self.record.as_deref_mut() {
                 r.stack_event(start, name, StackKind::Pop, def.as_ref(), cur.as_ref(), exp);
-                r.pop(start, def.as_ref(), cur.as_ref());
+                r.pop(start, name, def.as_ref(), cur.as_ref(), base_prov, enclosing_cond, interner);
             }
         }
         match def {

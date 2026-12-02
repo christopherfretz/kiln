@@ -9,7 +9,7 @@ use kiln_ast::{DeclHead, DeclId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
-use super::CmpUsage;
+use super::{CmpOrdRoutes, CmpUsage};
 use crate::Sema;
 use crate::overload::oper::rewritten_of;
 use crate::type_diff::DiffArgs as _;
@@ -145,15 +145,68 @@ impl Sema<'_, '_> {
             ops.extend([OO::ExclaimEqual, OO::Less, OO::EqualEqual]);
         }
         let mut out: Vec<(DeclId, DeclId)> = Vec::new();
+        let rec = self.records_written_refs();
+        let mut routes: Vec<CmpOrdRoutes> = Vec::new();
         for o in ops {
-            let found = self.lookup_operator_name(DeclName::operator(o));
+            let dn = DeclName::operator(o);
+            let (found, p) = if rec {
+                let (found, p) = self.lookup_operator_name_provenance(dn);
+                (found, Some(p))
+            } else {
+                (self.lookup_operator_name(dn), None)
+            };
             for (d, fd) in found.decls.iter().copied().zip(found.found.iter().copied()) {
                 if !out.iter().any(|&(x, _)| x == d) {
                     out.push((d, fd));
                 }
             }
+            if let Some(p) = p {
+                self.cmp_ord_routes(dn, &found.decls, &p, &mut routes);
+            }
         }
         let _ = self.special.cmp.lookups.insert(first, out);
+        if rec {
+            let _ = self.special.cmp.ord_routes.insert(first, routes);
+        }
+    }
+
+    /// The ordinary-lookup routes of each non-member function among
+    /// `decls`, which the operator lookup of `dn` with walk provenance `p`
+    /// found at a defaulted comparison's `= default` (spec/ast.md
+    /// §18.16.4, WP-3957): the routes an operator expression written there
+    /// would get, so a subobject row's routes do not depend on where the
+    /// body is analyzed.
+    fn cmp_ord_routes(
+        &mut self,
+        dn: DeclName,
+        decls: &[DeclId],
+        p: &crate::lookup::WalkProvenance,
+        out: &mut Vec<CmpOrdRoutes>,
+    ) {
+        let mut own: Option<Vec<DeclId>> = None;
+        for &d in decls {
+            let target = self.ast.strip_shadow(d);
+            let key = self.ast.first(target);
+            if out.iter().any(|r| r.key == key) || self.is_member_or_builtin_fn(target) {
+                continue;
+            }
+            if own.is_none() {
+                own = Some(
+                    (!p.in_block)
+                        .then(|| p.scope.map(|scope| self.namespace_scope_raws(scope, dn)))
+                        .flatten()
+                        .unwrap_or_else(|| p.block_raws.clone()),
+                );
+            }
+            let raws = own.as_deref().unwrap_or_default();
+            let (routes, complete) = self.collect_ordinary_routes_with_raws(key, p, raws);
+            let udir = if !p.udirs.is_empty() && self.in_namespace_scope(target) {
+                self.written_udir_of(key, dn, p)
+            } else {
+                None
+            };
+            out.push(CmpOrdRoutes { key, udir, complete, routes });
+        }
     }
 
     /// The return type `f` was declared with (a deduced `auto` keeps its
@@ -631,6 +684,9 @@ impl Sema<'_, '_> {
         }
         if let Some(l) = self.special.cmp.lookups.get(&sfirst).cloned() {
             let _ = self.special.cmp.lookups.insert(f, l);
+        }
+        if let Some(r) = self.special.cmp.ord_routes.get(&sfirst).cloned() {
+            let _ = self.special.cmp.ord_routes.insert(f, r);
         }
         // [class.compare.default]/4: "the same ... trailing
         // requires-clause" as the `<=>`; it is checked with the

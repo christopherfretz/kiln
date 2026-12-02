@@ -8,6 +8,8 @@
 //! or the linker skip without `llc-19` / `clang++-19`.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -39,9 +41,8 @@ const TWO: &str = "#include \"two.h\"\nint two() { return TWO; }\n";
 
 /// A scratch directory with the sources (relative names keep the rules
 /// short of the 75-column wrap).
-fn setup(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-depfiles-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+fn setup(name: &str) -> scratch::ScratchDir {
+    let d = scratch::scratch(name);
     std::fs::create_dir_all(d.join("x")).unwrap();
     std::fs::write(d.join("main.cpp"), MAIN).unwrap();
     std::fs::write(d.join("local.h"), LOCAL).unwrap();
@@ -213,8 +214,7 @@ fn errors_after_preprocessing_keep_the_file_missing_headers_do_not() {
 #[cfg(unix)]
 #[test]
 fn every_path_a_header_is_reached_by_is_a_dependency() {
-    let dir = std::env::temp_dir().join(format!("kiln-depfiles-{}-paths", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = scratch::scratch("depfiles-paths");
     for sub in ["real", "sub", "a", "b", "c"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
@@ -277,8 +277,7 @@ fn every_path_a_header_is_reached_by_is_a_dependency() {
 /// directory.
 #[test]
 fn module_imports_list_module_files_as_clang_does() {
-    let root = std::env::temp_dir().join(format!("kiln-depfiles-{}-modules", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = scratch::scratch("depfiles-modules");
     let (kd, cd) = (root.join("kl"), root.join("cl"));
     let files = [
         ("b.cppm", "export module b;\nexport int bval() { return 1; }\n"),

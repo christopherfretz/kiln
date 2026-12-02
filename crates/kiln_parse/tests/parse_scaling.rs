@@ -110,6 +110,40 @@ fn assert_linear(what: &str, n: usize, nodes: bool, generate: impl Fn(usize) -> 
     }
 }
 
+/// [namespace.udir], [basic.lookup.unqual]: each directive names a
+/// namespace declared in the translation unit. In the dense case, twice
+/// as many namespaces write four times as many directives.
+#[test]
+fn namespace_directive_names() {
+    assert_linear("unqualified namespace directives", 16, false, |n| {
+        let mut src = String::new();
+        for i in 0..n {
+            let _ = writeln!(src, "namespace N{i} {{}}");
+        }
+        for i in 0..n {
+            let _ = writeln!(src, "using namespace N{i};");
+        }
+        src
+    });
+    assert_linear("dense namespace directives", 64, false, |count| {
+        let n = count.isqrt();
+        let mut src = String::new();
+        for i in 0..n {
+            let _ = writeln!(src, "namespace N{i} {{}}");
+        }
+        for i in 0..n {
+            let _ = writeln!(src, "namespace N{i} {{");
+            for j in 0..n {
+                if i != j {
+                    let _ = writeln!(src, "using namespace N{j};");
+                }
+            }
+            src.push_str("}\n");
+        }
+        src
+    });
+}
+
 /// [stmt.label], [stmt.goto]: a run of N labels, each the target of a
 /// `goto` (a label search per label and per `goto`).
 #[test]
