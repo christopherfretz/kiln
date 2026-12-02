@@ -1664,15 +1664,18 @@ impl Sema<'_, '_> {
     }
 
     /// Carry the primary template's inheritable parameter attributes and
-    /// the match's defaults, including any materialized by earlier
-    /// unevaluated calls, to the first written specialization.
+    /// the match's annotations and defaults to the first written
+    /// specialization. A default may already be materialized by an
+    /// earlier unevaluated call.
     pub(crate) fn carry_function_spec_params(&mut self, f: DeclId, matched_params: ListId) {
         if matched_params == ListId::EMPTY {
             return;
         }
         let written = self.param_decls(f);
         self.inherit_function_spec_param_attrs(f, &written);
-        for (old, new) in self.ast.lists.iter::<DeclId>(matched_params).zip(written) {
+        for (i, new) in written.into_iter().enumerate() {
+            let Some(old) = self.ast.lists.at::<DeclId>(matched_params, i) else { break };
+            self.carry_matched_param_annotations(old, new);
             let pending = self.inst.lazy_defaults.remove(&old);
             if self.param_has_default(new) {
                 continue;
