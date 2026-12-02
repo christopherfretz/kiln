@@ -2164,17 +2164,22 @@ impl Sema<'_, '_> {
     /// operand of unary `&` (clang's `isAddressOfOperand`). A qualified
     /// name there that names a non-static member forms no implicit member
     /// access in a lambda, so `&C::m` does not capture `this`
-    /// ([expr.prim.id.general]/3, [expr.prim.lambda.capture]/8).
+    /// ([expr.prim.id.general]/3, [expr.prim.lambda.capture]/8). The parser
+    /// also identifies a qualified callee classified while scanning for
+    /// a declaration.
     pub fn act_on_id_expression_in(
         &mut self,
         name: Symbol,
         loc: Loc,
         qualifier: Option<crate::using::Qualifier>,
         address_operand: bool,
+        classified_call: bool,
     ) -> ExprId {
         let addr = address_operand && qualifier.is_some();
         let saved = std::mem::replace(&mut self.address_operand, addr);
+        let saved_classified = std::mem::replace(&mut self.classified_call_ref, classified_call);
         let e = self.act_on_id_expression(name, loc, qualifier);
+        self.classified_call_ref = saved_classified;
         self.address_operand = saved;
         e
     }
@@ -2282,6 +2287,18 @@ impl Sema<'_, '_> {
             && let Some(b) = self.lookup_builtin(sym, loc)
         {
             return self.build_decl_ref(b, loc);
+        }
+        // ClassifyName diagnoses a qualified singleton's deleted use
+        // even when its latest declaration failed the redefinition check.
+        if classified
+            && qualifier.is_some()
+            && let [d] = found.decls[..]
+        {
+            let d = self.ast.strip_shadow(d);
+            if self.kind_of(d) == DeclKind::Function && self.is_recovered_deleted_redeclaration(d) {
+                self.diagnose_deleted_use(d, loc);
+                return self.recover_err(&[], loc);
+            }
         }
         // clang's `CheckDeclInExpr` (`BuildDeclarationNameExpr`): a name
         // whose lookup found only invalid functions (its `resolveKind`

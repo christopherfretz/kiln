@@ -505,6 +505,14 @@ impl Sema<'_, '_> {
                 .arg(self.name_for_diagnostic(first));
             let m = self.note_prev(m, def, true);
             self.emit(m);
+            // clang retains the rejected redeclaration in lookup and
+            // records the deletion on the first declaration.
+            self.ast.decls.mark_function(first, FnSpec::new().with_deleted(true));
+            // Deduction through a rejected template definition fails
+            // substitution, as with other invalid template bodies.
+            if self.ast.described_template(first).is_some() {
+                self.templ.body_invalid.insert(first);
+            }
             self.invalidate(f);
             return;
         }
