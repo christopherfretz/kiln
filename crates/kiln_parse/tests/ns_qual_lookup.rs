@@ -5299,9 +5299,15 @@ fn kept_position_expansions_can_change_after_a_paste() {
         let (add, remove) = move_view(&unit, "S", "T", &["moved"]);
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
         let moved = moved_sources(&unit, &cf).unwrap();
-        assert!(unit.qi("T", name).ends_with("own"), "{src}");
-        assert_eq!(parse(&moved[0]).qi("T", name), "", "{src}");
-        assert!(parse(moved.last().unwrap()).qi("T", name).ends_with("own"), "{src}");
+        let found = |u: &Unit| {
+            lookup_in_namespace(&u.ast, NsRef::Real(u.ns("T")), u.id(name), &NsCounterfactual::NONE)
+                .unwrap()
+                .found
+                .len()
+        };
+        assert_eq!(found(&unit), 1, "{src}");
+        assert_eq!(found(&parse(&moved[0])), 0, "{src}");
+        assert_eq!(found(&parse(moved.last().unwrap())), 1, "{src}");
         assert_eq!(unit.qe("T", name, &cf), NsViewError::PositionBuiltin, "{src}");
     }
     let control = parse(
