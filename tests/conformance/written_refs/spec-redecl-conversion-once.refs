@@ -18,4 +18,4 @@
 16:40-16:41  expr  'y' -> y@16:27 in=use@16:6
 16:45-16:46  type  'B' -> B@10:8 in=use@16:6
 16:43-16:44  expr  'z' -> z<B>@14:25 found=z@14:25 in=use@16:6 adl-ns= routes=ord(::->z@14:25)
-token-less  16:31  conversion-function -> C<A>::operator Y@15:26 how=member
+token-less  16:31  conversion-function -> C<A>::operator Y@15:26 in=y@16:27 how=member

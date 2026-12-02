@@ -68,7 +68,7 @@
 25:31-25:33  expr  'e2' -> e2<S>@22:25 found=e2@22:25 in=u@25:6 adl-ns= routes=ord(::->e2@22:25)
 25:49-25:50  type  'S' -> S@12:8 in=u@25:6
 25:46-25:48  expr  'e1' -> e1<S>@23:25 found=e1@23:25 in=u@25:6 adl-ns= routes=ord(::->e1@23:25)
-token-less  20:110  builtin-conversion -> (builtin) spec=g6<S>@20:24 how=builtin
-token-less  24:32  builtin-conversion -> (builtin) how=builtin
-token-less  24:82  builtin-conversion -> (builtin) how=builtin
-token-less  24:86  builtin-conversion -> (builtin) how=builtin
+token-less  20:110  builtin-conversion -> (builtin) in=f@20:90 spec=g6<S>@20:24 how=builtin
+token-less  24:32  builtin-conversion -> (builtin) in=a@24:5 how=builtin
+token-less  24:82  builtin-conversion -> (builtin) in=a@24:5 how=builtin
+token-less  24:86  builtin-conversion -> (builtin) in=a@24:5 how=builtin

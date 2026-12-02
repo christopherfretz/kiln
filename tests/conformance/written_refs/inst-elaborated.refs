@@ -15,5 +15,5 @@
 13:1-13:3  template  'F2' -> F2@11:27 in=f2@13:8
 14:9-14:10  expr  'g' -> g<HY>@10:24 found=g@10:24 in=a@14:5 how=both adl-ns=:: adl-cls=HY@9:8 adl-bring=::<-HY@9:8 routes=ord(::->g@10:24),adl-ns(::->g@10:24)
 14:11-14:13  type  'HY' -> HY@9:8 in=a@14:5
-token-less  10:48  builtin-conversion -> (builtin) spec=g<HY>@10:24 how=builtin
-token-less  10:64  builtin-conversion -> (builtin) spec=g<HY>@10:24 how=builtin
+token-less  10:48  builtin-conversion -> (builtin) in=p@10:44 spec=g<HY>@10:24 how=builtin
+token-less  10:64  builtin-conversion -> (builtin) in=g@10:24 spec=g<HY>@10:24 how=builtin

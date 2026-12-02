@@ -17,4 +17,4 @@ conv_sugar_mod.cppm:8:26-8:48  redecl  'operator typename T::Y' -> cn::C::operat
 12:37-12:38  type  'Y' -> cn::A::Y@conv_sugar_mod.cppm:3:19 q=12:34 in=y@12:39
 12:43-12:44  expr  'c' -> c@12:27 in=y@12:39
 12:52-12:53  expr  'y' -> y@12:39 in=use@12:6
-token-less  12:43  conversion-function -> cn::C<cn::A>::operator Y@conv_sugar_mod.cppm:8:26 how=member
+token-less  12:43  conversion-function -> cn::C<cn::A>::operator Y@conv_sugar_mod.cppm:8:26 in=y@12:39 how=member

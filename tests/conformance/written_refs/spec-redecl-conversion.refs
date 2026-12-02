@@ -96,8 +96,8 @@
 28:10-28:11  expr  'b' -> b@25:11 in=use@22:6
 29:9-29:10  expr  'p' -> p@26:15 in=use@22:6
 30:9-30:10  expr  'z' -> z@27:13 in=use@22:6
-token-less  19:74  builtin-conversion -> (builtin) spec=C<A>::operator const Y *@19:26 how=builtin
-token-less  24:12  conversion-function -> C<A>::operator Y@17:26 how=member
-token-less  25:15  conversion-function -> C<A>::operator Y@18:26 how=member
-token-less  26:19  conversion-function -> C<A>::operator const Y *@19:26 how=member
-token-less  27:17  conversion-function -> C<A>::operator Z<int><int>@20:45 found=C<A>::operator Z<type-parameter-0-0>@14:22 how=member
+token-less  19:74  builtin-conversion -> (builtin) in=C::operator const typename type-parameter-0-0::Y *@13:3 spec=C<A>::operator const Y *@19:26 how=builtin
+token-less  24:12  conversion-function -> C<A>::operator Y@17:26 in=y@24:8 how=member
+token-less  25:15  conversion-function -> C<A>::operator Y@18:26 in=b@25:11 how=member
+token-less  26:19  conversion-function -> C<A>::operator const Y *@19:26 in=p@26:15 how=member
+token-less  27:17  conversion-function -> C<A>::operator Z<int><int>@20:45 found=C<A>::operator Z<type-parameter-0-0>@14:22 in=z@27:13 how=member
