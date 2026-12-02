@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4050)
+
+- Lambdas in instantiated default arguments of inline function templates
+  use the enclosing specialization's Itanium closure numbering. The
+  numbered callbacks can be shared across translation units.
+
 ### Fixed (WP-4034)
 
 - An explicit instantiation definition of a class template no longer

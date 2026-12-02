@@ -302,7 +302,8 @@ a lambda in the body of an inline function or of a templated function
 template pattern or a generic lambda's body; clang
 `getCurrentMangleNumberContext`'s `inTemplateInstantiation() ||
 isDependentContext()`, WP-182), in a default argument in a
-class definition, in a default member initializer, or in the
+class definition or instantiated in an inline function, in a default member
+initializer, or in the
 initializer of an inline variable or of a variable template pattern or
 non-explicit specialization (instantiation sets the numbering variable
 around the initializer, `subst::var_init`) gets a
@@ -329,11 +330,11 @@ instantiated default argument of a member function template's
 specialization is numbered per parameter only if the specialization was
 formed from the in-class declaration: clang forms it from the template's
 latest declaration, whose lexical context an out-of-line one keeps, so a
-`DA::f<int>()` after `template<class T> int DA::f(int x) {…}` gets
+non-inline `DA::f<int>()` after `template<class T> int DA::f(int x) {…}` gets
 `$_0` (`spec_formed_out_of_line`, declarations being numbered in
-creation order). An explicit specialization (of a member function
-template, or of a member of a class template specialization) declared or
-defined outside its class is its own latest declaration, so its default
+creation order). A non-inline explicit specialization (of a member function template, or
+of a member of a class template specialization) declared or defined
+outside its class is its own latest declaration, so its default
 argument's closure is `$_0` and internal (`_ZZN1G1fIiEEiiENK3$_0clEv`,
 `_ZZN1CIiE1fEiENK3$_0clEv`), never a `linkonce_odr` `d_` closure.
 WP-3942, `tests/codegen/lambda_linkage_templated_contexts.cpp`,
@@ -345,9 +346,14 @@ cases IR-exact. An instantiated default argument (`templ/default_args.rs`)
 is substituted in the function's own context with
 `ManglingState.default_arg` set to the parameter (clang
 `SubstDefaultArgument`'s `ContextRAII(FD)`): a closure created there is
-numbered per parameter (`d_` in the local name) when the function is a
-member defined in its class, and otherwise has no number and mangles as
-the function's local `$_N` (`_ZZ4dfltIiEiPFivEEN3$_0clEv`; WP-203,
+numbered per parameter (`d_` in the local name) when the function's
+lexical parent is its class. Outside that case an inline function,
+including a constexpr function, uses its ordinary local numbering
+context. Its defaults and body share one counter per lambda signature
+and the default names carry no `d_` prefix (`_ZZ1hIiEiT_iENKUlvE_clEv`,
+WP-4050). The closure and its members take the function's linkage.
+Outside the class case, a non-inline function's closure mangles as its
+unnumbered local `$_N` (`_ZZ4dfltIiEiPFivEEN3$_0clEv`; WP-203,
 `tests/codegen/lambda_default_arg_template.cpp`). A default argument
 substituted when its function is (a lambda's call operator, whose
 parameters the enclosing lambda's substitution rebuilds; a local class's

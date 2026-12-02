@@ -1024,10 +1024,12 @@ points, thunks and method indices are clang's.
   take their names at first reference. The Clang 19 comparison
   `tests/codegen/lambda_internal_emission_number.cpp` covers both target
   triples (WP-3954).
-  A closure created
-  in a default argument of a function's parameter mangles in that
-  function's local scope with `d [<number>] _` (the parameter counted
-  from the last, clang `mangleLocalName`); one created in the initializer
+  A closure created in a default argument in a class definition
+  mangles in that function's local scope with `d [<number>] _` (the
+  parameter counted from the last, clang `mangleLocalName`). In other
+  instantiated defaults of inline functions, including constexpr
+  functions, closures use the function's ordinary local numbering
+  without `d_` (WP-4050). One created in the initializer
   of a variable or data member has `<closure-prefix> ::= [ <prefix> ]
   <unqualified-name> M` (a substitution candidate), or `<template-prefix>
   <template-args> M` for a variable template specialization (clang

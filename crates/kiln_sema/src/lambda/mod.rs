@@ -939,8 +939,9 @@ impl Sema<'_, '_> {
     /// its mangling number and context (clang `handleLambdaNumbering`):
     /// lambdas in the body of an inline or templated function (one in a
     /// template definition or being instantiated), in a default argument
-    /// in a class definition, in a default member initializer or in the
-    /// initializer of an inline variable are numbered per context and
+    /// in a class definition or instantiated in an inline function, in a
+    /// default member initializer or in the initializer of an inline
+    /// variable are numbered per context and
     /// <lambda-sig>; any other has internal linkage and
     /// no number.
     fn number_lambda(&mut self, id: LambdaId, closure: DeclId, f: DeclId) {
@@ -990,15 +991,20 @@ impl Sema<'_, '_> {
         {
             // An instantiated default argument of `ctx`'s parameter `p`
             // (clang `getCurrentMangleNumberContext`, `DefaultArgument`):
-            // numbered per parameter only for a member function defined
-            // in its class; otherwise it has no number.
+            // The in-class case uses a separate stream per parameter.
             let in_class = self
                 .ast
                 .decls
                 .lexical_ctx(ctx)
                 .is_some_and(|l| self.kind_of(l) == DeclKind::CXXRecord)
                 && !self.spec_formed_out_of_line(ctx);
-            return in_class.then_some((p, Some(p)));
+            if in_class {
+                return Some((p, Some(p)));
+            }
+            // Clang's Normal case suppresses numbering based solely on
+            // instantiation for a ParmVarDecl context. Inline functions
+            // (including constexpr functions) still use their own stream.
+            return self.in_inline_function(ctx).then_some((ctx, None));
         }
         if is_function(kind) {
             // clang `getCurrentMangleNumberContext`: `inTemplateInstantiation()

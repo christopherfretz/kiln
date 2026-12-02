@@ -86,8 +86,9 @@ impl Sema<'_, '_> {
         }
         // The default argument is instantiated in `f`'s context (clang
         // `SubstDefaultArgument`'s `ContextRAII(FD)`): a closure type
-        // created in it is a local class of `f`, numbered per the
-        // parameter (or not at all) rather than in `f`'s body.
+        // created in it is a local class of `f`. Numbering uses the
+        // parameter for an in-class default or the function for another
+        // default of an inline function.
         self.in_inst_context(f, |s| {
             let saved = s.lambda_mangle.default_arg.replace(p);
             let mut sub = Substituter::new(s, &args);
