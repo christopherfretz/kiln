@@ -84,12 +84,16 @@ impl Parser<'_, '_> {
             no_proto: false,
         });
         self.s.act_on_lambda_declarator(id, d, &specs);
+        let saved_heads = self.s.hide_template_decl_markers();
+        let saved_tmpl_kind = self.template_decl_kind.take();
         let saved_stmt_expr = std::mem::replace(&mut self.in_stmt_expr, false);
         let typos = self.s.suspend_delayed_typos();
         let (body, rbrace) =
             self.fn_body_fp(|p| p.with_greater_op(true, |p| p.parse_compound(false)));
         self.s.resume_delayed_typos(typos);
         self.in_stmt_expr = saved_stmt_expr;
+        self.template_decl_kind = saved_tmpl_kind;
+        self.s.restore_template_decl_state(&saved_heads);
         self.sync_attr_macros();
         let lambda = self.s.act_on_lambda_end(id, body, rbrace);
         self.s.act_on_call(lambda, &[], rbrace, rbrace)

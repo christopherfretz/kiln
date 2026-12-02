@@ -1106,8 +1106,7 @@ impl<'a> AstNames<'a> {
                 (s != 0).then_some(u64::from(s))
             }
             TypeView::BitInt { width, .. } => {
-                let bytes = u64::from(width).div_ceil(8);
-                Some(bytes.next_power_of_two().max(1))
+                Some(types.target().bit_int_size_align_bits(width).0 / 8)
             }
             TypeView::Pointer(_)
             | TypeView::LValueRef(_)
@@ -1119,22 +1118,17 @@ impl<'a> AstNames<'a> {
             TypeView::ConstantArray(a) => self.size_of(a.elem)?.checked_mul(a.size),
             TypeView::Complex(e) => self.size_of(e)?.checked_mul(2),
             TypeView::Vector { elem, count, kind, .. } => {
-                // Match `kiln_abi::layout` (`getTypeInfo`): an `ext_vector_type`
-                // of `bool` packs one bit per lane; every other vector packs
-                // `count` elements of `elem`, and non-power-of-two bit widths
-                // round up to the next power of two (at least 8 bits = 1 byte).
-                let bool_ext = kind == crate::types::VectorKind::Ext
-                    && matches!(
-                        types.canonical_view(elem),
-                        TypeView::Builtin(crate::types::BuiltinType::Bool)
-                    );
-                let elem_bits = if bool_ext { 1 } else { self.size_of(elem)?.checked_mul(8)? };
-                let raw_bits = elem_bits.saturating_mul(u64::from(count)).max(8);
-                let bits = if raw_bits.is_power_of_two() {
-                    raw_bits
-                } else {
-                    raw_bits.checked_next_power_of_two()?
-                };
+                let elem_is_bool = matches!(
+                    types.canonical_view(elem),
+                    TypeView::Builtin(crate::types::BuiltinType::Bool)
+                );
+                let elem_bits = self.size_of(elem)?.checked_mul(8)?;
+                let (bits, _) = crate::types::TargetTypes::vector_width_align_bits(
+                    kind,
+                    elem_is_bool,
+                    elem_bits,
+                    count,
+                )?;
                 Some(bits / 8)
             }
             TypeView::Record(d) => self.ast.layouts.get(self.ast.first(d)).map(|l| l.size),
@@ -2516,9 +2510,11 @@ impl PrintEnv for AstNames<'_> {
     }
 
     fn same_unqualified(&self, a: QualType, b: QualType) -> bool {
-        // Array element cv too: `&obj.arr` of a const `obj` points to a
-        // `const int[2]` while the member is an `int[2]`.
-        self.ast.types.same_unqualified(a, b)
+        // Similar types ([conv.qual]/2; WP-3914): array element cv, nested
+        // pointer cv, and unknown-bound arrays all designate the same object
+        // (e.g. `&obj.arr` of a const `obj` points to `const int[2]`, and
+        // `const int (&)[]` binds to `int[3]`).
+        self.ast.types.similar(a, b)
     }
 
     fn type_name(&self, ty: QualType, out: &mut String) {

@@ -56,8 +56,21 @@ impl Parser<'_, '_> {
     }
 
     /// lambda-expression ([expr.prim.lambda.general]/1). At the `[`.
-    #[allow(clippy::too_many_lines, reason = "the lambda-declarator parts in grammar order")]
     pub(crate) fn parse_lambda_expr(&mut self) -> PExpr {
+        // A lambda inside an explicit specialization, explicit instantiation,
+        // or template declaration (e.g. `template<> struct X<decltype([] {
+        // int k = 0; return k; }())> {}`) must not inherit the enclosing
+        // declaration's template header state (WP-3939).
+        let saved_heads = self.s.hide_template_decl_markers();
+        let saved_tmpl_kind = self.template_decl_kind.take();
+        let r = self.parse_lambda_expr_inner();
+        self.template_decl_kind = saved_tmpl_kind;
+        self.s.restore_template_decl_state(&saved_heads);
+        r
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the lambda-declarator parts in grammar order")]
+    fn parse_lambda_expr_inner(&mut self) -> PExpr {
         let Some(intro) = self.parse_lambda_introducer() else {
             // clang: each skip consumes its stop token, so the last one
             // stops at the body's first `;`.
