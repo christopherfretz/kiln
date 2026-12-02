@@ -1346,6 +1346,12 @@ pub struct WrittenRefs {
     /// WP-3849): interned records and the rows that have one. Empty when
     /// off.
     search: search::SearchTable,
+    /// The using-directive and namespace-alias entries a namespace-lookup
+    /// view reads written names from (spec/ast.md §4.3.1), built on the
+    /// first view's first use and shared by every later query; a view
+    /// checks each entry it takes from it, and builds its own when the
+    /// table has grown since. Never carried.
+    pub(crate) ns_index: std::sync::OnceLock<crate::ns_lookup::RefIndex>,
     /// The lookup-time marks and the directive index (§18.17, WP-3918):
     /// empty, and never allocated, unless `-fkiln-written-ref-marks` is on.
     marks: marks::MarkTable,
