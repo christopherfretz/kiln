@@ -1120,3 +1120,30 @@ fn explicit_function_specialization_first_decl_is_written() {
         assert_eq!(first_lines, [7, 8, 9, 11, 12, 13]);
     }
 }
+
+#[test]
+fn file_scope_asm_has_its_own_extent() {
+    let src = "asm(\"root\");\nnamespace legacy { asm(\"inner\"); struct S { int x; }; }\n\
+               extern \"C++\" { asm(\"braced\"); }\nextern \"C++\" asm(\"single\");";
+    let (sm, _, tu) = parse_src(src, true);
+    let ast = &tu.ast;
+    let asms: Vec<_> = ast
+        .decls
+        .ids()
+        .filter(|&d| ast.decls.get(d).kind() == DeclKind::FileScopeAsm)
+        .map(|d| {
+            let extent = ast.decl_extent(d).expect("file-scope asm extent");
+            assert_eq!(extent.end, DeclEnd::Semi);
+            text(&sm, extent.full)
+        })
+        .collect();
+    assert_eq!(
+        asms,
+        [
+            "asm(\"root\");",
+            "asm(\"inner\");",
+            "asm(\"braced\");",
+            "extern \"C++\" asm(\"single\");"
+        ]
+    );
+}
