@@ -9,7 +9,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, SubstFailedKind, TagKi
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, TemplateNameId};
 use kiln_ast::names::{DeclName, DeclNameView};
-use kiln_ast::templates::SpecKind;
+use kiln_ast::templates::{SpecInfo, SpecKind};
 use kiln_ast::types::{ArgView, TagKeyword, TemplateArg, TemplateName, TypeFlags, TypeView};
 use kiln_ast::{AnnId, DeclId, NnsId, QualType};
 use kiln_diag::DiagId;
@@ -1079,7 +1079,12 @@ impl Sema<'_, '_> {
             self.partial_levels(tmpl, p.partial, a)
         } else {
             let mut args = self.base_levels(tmpl);
-            args.push(info.args, tmpl, LevelMode::Substitute);
+            // The template-id of a class-scope explicit specialization
+            // selects the class. Its definition introduces no template
+            // parameters, so its own members follow the enclosing levels.
+            if !self.is_instantiated_explicit_class(spec, info) {
+                args.push(info.args, tmpl, LevelMode::Substitute);
+            }
             args
         };
         Some((tmpl, args))
@@ -2418,15 +2423,25 @@ impl Sema<'_, '_> {
         self.pop_inst_frame();
     }
 
-    /// The class definition specialization `spec` of `tmpl` was
-    /// instantiated from: the matched partial specialization's
-    /// ([temp.spec.partial.match]) or the primary template's.
+    /// The definition supplying the members of `spec`: the written
+    /// class-scope explicit specialization (CWG 727), the matched partial
+    /// specialization ([temp.spec.partial.match]), or the primary template.
     pub(crate) fn spec_pattern_class(&self, spec: DeclId, tmpl: DeclId) -> Option<DeclId> {
-        let from = self.ast.spec_info(spec).map(|(_, s)| s.from);
-        if let Some(from) = from.filter(|&f| self.ast.partial_spec_info(f).is_some()) {
-            return self.ast.definition(from);
+        if let Some((_, info)) = self.ast.spec_info(spec)
+            && (self.ast.partial_spec_info(info.from).is_some()
+                || self.is_instantiated_explicit_class(spec, info))
+        {
+            return self.ast.definition(info.from);
         }
         self.ast.definition(self.pattern_of(self.inst_template(tmpl)).unwrap_or(spec))
+    }
+
+    /// Whether this class is an explicit specialization instantiated
+    /// with its enclosing class.
+    fn is_instantiated_explicit_class(&self, spec: DeclId, info: &SpecInfo) -> bool {
+        info.kind == SpecKind::ExplicitSpecialization
+            && self.kind_of(spec) == DeclKind::CXXRecord
+            && info.from != self.ast.first(spec)
     }
 
     /// The declaration of `f` instantiated from a pattern:
@@ -3399,6 +3414,15 @@ impl Substituter<'_, '_, '_> {
             DeclKind::CXXRecord if self.sema.ast.partial_spec_info(m).is_some() => {
                 self.member_partial_spec(m)?;
                 return Ok(None);
+            }
+            DeclKind::CXXRecord
+                if self
+                    .sema
+                    .ast
+                    .spec_info(m)
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization) =>
+            {
+                self.member_explicit_class_spec(m)?
             }
             DeclKind::CXXRecord => self.member_class_decl(m)?,
             DeclKind::ClassTemplate

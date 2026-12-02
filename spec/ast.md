@@ -2301,7 +2301,16 @@ has no row; clang's `VisitCXXMethodDecl`), so a non-type argument no
 parameter deduces (`h<8>()`) still selects it; its `SpecInfo.from` is
 the pattern class's declaration, whose definition it is instantiated
 from (clang's member specialization info), the one exception to "an
-explicit specialization is never instantiated" ([temp.expl.spec]/7).
+explicit specialization is never instantiated" ([temp.expl.spec]/7)
+for functions. A class-scope explicit specialization of a member class
+template is likewise entered in each enclosing instantiation's member
+template. Its `SpecInfo.from` points to the written class specialization.
+`spec_pattern_class` returns that specialization's definition when
+mapping members, just as it selects the matched partial's definition
+or the primary's for other instantiations. A class-scope explicit
+specialization contributes no parameter level of its own. A template
+declared inside it substitutes its own arguments after those of the
+enclosing class (WP-3965).
 
 ### 8.4 Deduction results, substitution, instantiation stack
 - Deduction produces a `DeducedArgs` scratch (a `Vec<TemplateArg>` with

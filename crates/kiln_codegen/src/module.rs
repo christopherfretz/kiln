@@ -1342,7 +1342,11 @@ impl<'a> Cg<'a> {
             // An explicitly specialized member is an ordinary definition,
             // emitted where it appears (clang `InstantiateClassMembers`
             // skips `TSK_ExplicitSpecialization`).
-            if explicit && self.is_member_explicit_spec(m) {
+            // Friends appear in the lexical member list, but class
+            // instantiation does not emit the functions they declare.
+            if explicit
+                && (self.is_member_explicit_spec(m) || n.misc().friend() != FriendKind::None)
+            {
                 continue;
             }
             match n.kind() {
