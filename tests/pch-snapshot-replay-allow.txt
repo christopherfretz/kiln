@@ -11,3 +11,5 @@
 # the snapshot does not cover.
 
 is a module unit, which a replay compiles with the header before its module declaration :: a prefix in front of a module declaration is not a module unit's global module fragment; the snapshot of a non-module prefix cannot stand in for it (`--pch-diff-synthetic` only: module.private.frag/private-without-module.cpp)
+producer: Preprocessor.name_gate: not at rest :: -fkiln-bmi-image turns on the preprocessor's name gate, which a snapshot does not carry (spec/pch.md "Refusals"): the PCH has no snapshot (`*-module-image.cpp`)
+comes before the precompiled header, which a replay reads after it :: a consumer's -imacros come before its PCH, so it replays the header after them; a restore would start after the PCH (spec/driver.md `-imacros`; cpp.include/imacros-discards-text.cpp)

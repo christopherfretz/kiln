@@ -4608,7 +4608,7 @@ edit of this name changes": the unit to check again. The cases
 |---|---|
 | a declarator of a simple declaration or a member declaration (a variable, a function declaration, a field, a `typedef` name) | its declarator and initializer, bit-field width or `= 0`; the decl-specifier-seq when it is the group's first (§18.3.1) |
 | a function definition | its decl-specifiers, declarator and body (outside the declarations nested in it); for a lambda, its call operator holds its template-head (template parameter types, type-constraints, defaults, template-head requires-clause), exception-specification, trailing return type, trailing requires-clause and body (captures stay with the enclosing declaration per §18.4, and parameters hold their own types and default arguments; WP-3718) |
-| a function parameter | its type and default argument (also late-parsed): so in `typedef void F(S);` the unnamed parameter holds `S`, as in a function declaration |
+| a function parameter | its type and default argument (also late-parsed): so in `typedef void F(S);` the unnamed parameter holds `S`, as in a function declaration. For a friend declaration whose declarator creates no function declaration of its own (a friend function template specialization, deduced member template specialization, special member friend, or `[temp.friend]/5` member friend) and for any nested prototype parameter of a qualified friend declarator, sema adopts the prototype `ParmVar` onto the `Friend` declaration (or the befriending class on error recovery) rather than leaving it owned by a non-enclosing qualifier scope (WP-4018) |
 | a field with a default member initializer | the initializer, also late-parsed |
 | a concept definition | its constraint-expression |
 | an alias-declaration (an alias template's pattern) | its type-id |
@@ -9285,6 +9285,48 @@ table holds `found`. The rules:
   `ord(<scope>,udir=<ns1>@<l:c>><ns2>@<l:c>->found)` (§18.7.5). A client
   of the API tells them apart by the `UdirPath` variant or by the length
   of `route_udirs`.
+
+**A written reference's first path (WP-4004).** `Ast::udir_path(id) ->
+&[DeclId]` gives one verified path even for an entry outside the scope
+of route sets. This includes type, variable and namespace names, as well
+as a qualified lookup that follows directives in the scope named by its
+qualifier ([namespace.qual]/2). Its first directive is active at the
+unqualified lookup site or in the namespace named by the qualifier.
+Later directives and the last nominated namespace follow `UdirPath`'s
+ordering above. Inline visibility alone adds no directive.
+
+The row uses the first eligible directive chain in lookup discovery
+order to the declaration returned by lookup. The final nominated
+namespace's table holds `found`, including its using-shadow, or a
+redeclaration of `found` when module visibility selected an earlier
+one. A directly found declaration needs no directive. If provenance
+has no exact declaration match, the search uses the canonical entity.
+When the lookup table coalesces duplicate directives to one nominee,
+the path uses the earliest matching directive of that step's holder.
+Overload resolution selects the path recorded for the winner at the
+written name.
+`WrittenRefs::pattern_udir_path(id, candidate)` looks up a dependent
+pattern's candidate by its canonical declaration, and
+`Ast::spec_udir_path` and `Ast::subst_udir_path` expose the corresponding
+path for a selected specialization or substitution row.
+
+`Ast::udir_path_status` returns `Absent`, `Complete(UdirPath)`, or
+`FailClosed`. `Complete` requires every directive to be verified. Both
+`Absent` and `FailClosed` give the empty slice. The specialization and
+substitution queries have corresponding status methods. An exhaustive
+route set can be incomplete because it reached its cap while the first
+path is complete. First arrivals are selected before enumerating all
+routes. A missing step in the first path makes that row fail closed even
+if the final directive is known. The original terminal directive and
+`WrittenRefs::udir_path(&UdirPath)` remain available as before.
+
+Entry paths and per-candidate paths use cold provenance storage and share
+the interned chain table with route sets. PCH and declaration images carry
+the path status and remap every directive ID. The `udir_paths` parser
+tests cover discovery order, qualified and block lookup, overload and
+dependent selection, first paths with and without the exhaustive cap,
+and a failed verification. The driver written-reference carriage suite
+compares the paths across declaration-image import and replay.
 
 `found` is the visible declaration as lookup returned it, **before
 shadows are stripped** and without collapsing redeclarations across
