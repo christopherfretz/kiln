@@ -14,22 +14,27 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   classification in `kiln_ast::lookup` (`LookupEdgeProvider`,
   `Ast::walk_ns_qualified`, `Ast::filter_lookup`, `Ast::designated_type`,
   `Ast::is_ambiguous_ordinary_lookup`,
-  `Ast::is_ambiguous_namespace_scope_lookup`, and C++20 module visibility via
+  `Ast::is_ambiguous_namespace_scope_lookup`, `Ast::classify_ns_lookup`,
+  `Ast::lookup_ns_qualified*`, and C++20 module visibility via
   `Ast::module_visibility` / `Ast::module_visible_redecl`, shared directly
   with `Sema::lookup_qualified_walk`), exact-path edited re-run
-  (`kiln_driver::exact_path::run_exact_path`, `run_exact_path_with_config`,
+  (`kiln_driver::exact_path::run_exact_path` with mandatory
   `ExactPathConfig`), total 1-to-1 old-to-new declaration map
-  (`kiln_ast::exact_map::DeclMap` with closed `UnmappedReason`, inclusion-order
-  disambiguation for twice-included unedited headers, and owner-mapped implicit
-  special members, deduction guides, lambda closures, and unique TU-scope
-  builtins), and annotated plain namespace-qualified lookup on `P'`. Re-parses
-  `P'` under the TU's exact configuration through `kiln_source::Overlay`,
-  verifies configuration equivalence (`ExactPathError::ConfigMismatch`),
-  strictly validates moved declarations (`ExactPathError::InvalidMove`),
-  refuses PCH flags via structured `DiagId` checks
-  (`ExactPathError::PchRefused`), is parallel-safe, bounded, deterministic, and
-  introduces zero PCH/BMI schema changes (spec/ast.md §4.3.2–§4.3.3,
-  spec/driver.md "Exact-path edited re-run").
+  (`kiln_ast::exact_map::DeclMap` with closed `UnmappedReason`, strict
+  cross-pass injectivity, moved-declaration verbatim/signature compatibility
+  checks, inclusion-order disambiguation for twice-included unedited headers,
+  and owner-mapped implicit special members, deduction guides, lambda
+  closures, and unique TU-scope builtins), and annotated plain
+  namespace-qualified lookup on `P'`. Re-parses `P'` under the TU's exact
+  configuration through `kiln_source::Overlay`, unconditionally verifies full
+  configuration equivalence (expanded `argv`, working directory, resolved
+  header-search list, sysroot, `-fmodule-file` map, environment variables,
+  predefines, language/target, and semantic parser options;
+  `ExactPathError::ConfigMismatch`), strictly validates moved declarations
+  (`ExactPathError::InvalidMove`), refuses PCH flags via structured `DiagId`
+  checks (`ExactPathError::PchRefused`), is parallel-safe, bounded,
+  deterministic, and introduces zero PCH/BMI schema changes (spec/ast.md
+  §4.3.2–§4.3.3, spec/driver.md "Exact-path edited re-run").
 
 ### Fixed (WP-3919, WP-3920)
 

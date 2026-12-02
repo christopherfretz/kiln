@@ -15,6 +15,7 @@
 #![warn(missing_docs)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,22 +35,67 @@ use kiln_ast::names::DeclName;
 use kiln_diag::DiagId;
 use kiln_parse::ParseOptions;
 use kiln_sema::target::Target;
-use kiln_source::{DirCache, Overlay, Resolved, SourceManager};
+use kiln_source::{DirCache, Overlay, Resolved, SourceManager, SourcePathStyle};
 
+use crate::args::DriverMode;
+use crate::constexpr_opts::ConstexprOpts;
 use crate::front_end::{
     FrontEnd, FrontEndError, FrontEndOptions, FrontEndReport, entry_args, run_front_end,
 };
-use crate::toolchain::LangStd;
+use crate::toolchain::{LangStd, StdLib};
 
-/// Thread-safe snapshot of a translation unit's language, target, and semantic
-/// parser options, extracted from a parsed [`FrontEnd`] via
-/// [`ExactPathConfig::from_front_end`] for full configuration-equivalence
-/// verification in [`run_exact_path_with_config`].
+/// Environment variables captured in [`ExactPathConfig`] to enforce complete
+/// TU configuration equivalence: C/C++ include-path / SDK variables plus every
+/// environment variable read by the driver during preprocessing, toolchain
+/// discovery, and parsing.
+const CONFIG_ENV_VARS: &[&str] = &[
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "CPLUS_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH",
+    "OBJCPLUS_INCLUDE_PATH",
+    "SDKROOT",
+    "KILN_RESOURCE_DIR",
+    "KILN_REPRODUCIBLE_TIME",
+    "SOURCE_DATE_EPOCH",
+    "TZ",
+    "XDG_CACHE_HOME",
+    "HOME",
+    "KILN_LLVM_DIR",
+    "PATH",
+];
+
+/// Thread-safe snapshot of the complete translation-unit configuration of `P`,
+/// extracted from a parsed [`FrontEnd`] via [`ExactPathConfig::from_front_end`]
+/// and verified unconditionally by [`run_exact_path`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExactPathConfig {
+    driver_mode: DriverMode,
+    expanded_argv: Vec<String>,
+    work_dir: PathBuf,
+    search_identity: String,
+    embed_dirs: Vec<String>,
+    sysroot: Option<PathBuf>,
+    isysroot: Option<PathBuf>,
+    resource_dir: Option<PathBuf>,
+    gcc_toolchain: Option<PathBuf>,
+    gcc_install_dir: Option<PathBuf>,
+    stdlib: Option<StdLib>,
+    module_files: Vec<(String, PathBuf)>,
+    nameless_module_files: Vec<PathBuf>,
+    prebuilt_module_paths: Vec<PathBuf>,
+    modules_cache_path: Option<PathBuf>,
+    module_cache: Option<bool>,
+    env_vars: BTreeMap<&'static str, Option<OsString>>,
     lang: LangStd,
     target: Target,
     parse: SemanticParseOptions,
+    trigraphs: Option<bool>,
+    dollars: Option<bool>,
+    reproducible_time: bool,
+    macro_prefix_map: Vec<(String, String)>,
+    source_path_style: SourcePathStyle,
+    constexpr: ConstexprOpts,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +129,12 @@ struct SemanticParseOptions {
     sve_vector_bits: Option<u32>,
     target_features: Vec<String>,
     x86_features: Vec<String>,
+    permissive: bool,
+    range_for_ext_temps: Option<bool>,
+    contract_semantic: kiln_ast::stmt::ContractSemantic,
+    contract_checks: kiln_ast::stmt::ContractChecks,
+    contracts: Option<bool>,
+    header_unit: bool,
 }
 
 impl SemanticParseOptions {
@@ -116,18 +168,54 @@ impl SemanticParseOptions {
             sve_vector_bits: o.sve_vector_bits,
             target_features: o.target_features.clone(),
             x86_features: o.x86_features.clone(),
+            permissive: o.permissive,
+            range_for_ext_temps: o.range_for_ext_temps,
+            contract_semantic: o.contract_semantic,
+            contract_checks: o.contract_checks,
+            contracts: o.contracts,
+            header_unit: o.header_unit,
         }
     }
 }
 
 impl ExactPathConfig {
-    /// Captures the language standard, target, and semantic parser options of
-    /// a parsed front-end unit `fe` (`Send + Sync`, shareable across threads).
+    /// Captures the complete translation-unit configuration of a parsed
+    /// front-end unit `fe` (`Send + Sync`, shareable across threads): expanded
+    /// `argv`, driver mode, working directory, resolved header-search list,
+    /// sysroot/toolchain paths, `-fmodule-file` map, environment variables,
+    /// language standard, target, semantic parser options, and preprocessor
+    /// options.
     pub fn from_front_end(fe: &FrontEnd<'_, '_>) -> Self {
+        let a = fe.args;
+        let resolve = |p: &str| a.fs_path(p).into_owned();
+        let env_vars = CONFIG_ENV_VARS.iter().map(|&name| (name, a.env.var_os(name))).collect();
         Self {
+            driver_mode: a.mode,
+            expanded_argv: a.argv.clone(),
+            work_dir: a.work_dir.current().unwrap_or_default(),
+            search_identity: fe.search_identity.to_owned(),
+            embed_dirs: a.embed_dirs.clone(),
+            sysroot: a.sysroot.as_deref().map(resolve),
+            isysroot: a.isysroot.as_deref().map(resolve),
+            resource_dir: a.resource_dir.as_deref().map(resolve),
+            gcc_toolchain: a.gcc_toolchain.as_deref().map(resolve),
+            gcc_install_dir: a.gcc_install_dir.as_deref().map(resolve),
+            stdlib: a.stdlib,
+            module_files: a.module_files.iter().map(|(n, p)| (n.clone(), resolve(p))).collect(),
+            nameless_module_files: a.nameless_module_files.iter().map(|p| resolve(p)).collect(),
+            prebuilt_module_paths: a.prebuilt_module_paths.iter().map(|p| resolve(p)).collect(),
+            modules_cache_path: a.modules_cache_path.as_deref().map(resolve),
+            module_cache: a.module_cache,
+            env_vars,
             lang: *fe.lang,
             target: fe.target.clone(),
             parse: SemanticParseOptions::from_parse_options(fe.parse_options),
+            trigraphs: a.trigraphs,
+            dollars: a.dollars,
+            reproducible_time: a.reproducible_time,
+            macro_prefix_map: a.macro_prefix_map.clone(),
+            source_path_style: a.source_path_style,
+            constexpr: a.constexpr.clone(),
         }
     }
 }
@@ -337,71 +425,45 @@ pub struct ExactPathReport<R> {
 }
 
 /// Re-parses the edited program `P'` under the exact same TU configuration as
-/// `P` using [`Overlay`], builds the total 1-to-1 [`DeclMap`] from `P` to `P'`,
-/// and invokes `f` with [`ExactPathUnit`].
+/// `P` using [`Overlay`], unconditionally verifies full configuration
+/// equivalence against `p_config` (captured from `P`'s [`FrontEnd`] via
+/// [`ExactPathConfig::from_front_end`]), builds the total 1-to-1 [`DeclMap`]
+/// from `P` to `P'`, and invokes `f` with [`ExactPathUnit`].
 ///
 /// # Configuration and PCH equivalence
 ///
 /// `P'` runs with the exact `argv0`, `command_line`, `options.environment`,
 /// `options.working_directory`, and `options.pch_probe` passed here (with
 /// `decl_extents` enabled so `P'` records §19 extents without altering C++
-/// language semantics). Any PCH flag (`-include-pch`, `-Xclang -include-pch`,
-/// `-emit-pch`, or a probed `<h>.pch`/`.gch`) is refused with
-/// [`ExactPathError::PchRefused`] because PCH equivalence cannot be established
-/// without snapshot-prefix support.
+/// language semantics). Before building [`DeclMap`] or invoking `f`,
+/// `run_exact_path` verifies that `P'` matches `p_config` in every
+/// configuration dimension: expanded `argv` (after `@response` file
+/// expansion), driver mode, working directory, realized header-search list,
+/// sysroot/toolchain paths, `-fmodule-file` map, environment variables,
+/// `<built-in>` predefines, `<command line>` buffer, language standard,
+/// target, semantic parser options, and preprocessor options. Any difference
+/// returns [`ExactPathError::ConfigMismatch`].
+///
+/// Any PCH flag (`-include-pch`, `-Xclang -include-pch`, `-emit-pch`, or a
+/// probed `<h>.pch`/`.gch`) is refused with [`ExactPathError::PchRefused`]
+/// because PCH equivalence cannot be established without snapshot-prefix
+/// support.
 ///
 /// # Errors
 ///
 /// Returns [`ExactPathError`] when `P` lacks declaration extents, a PCH flag
-/// is refused, any text replacement or moved declaration is invalid, reading
-/// or overlaying an edited file fails, or [`run_front_end`] fails.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "matches run_front_end: options own the caller's base overlay and environment"
-)]
-pub fn run_exact_path<R: Send>(
-    p_ast: &Ast,
-    p_sm: &SourceManager,
-    argv0: &str,
-    command_line: &[String],
-    options: FrontEndOptions,
-    edit: &ExactPathEdit,
-    f: impl FnOnce(&ExactPathUnit<'_, '_>) -> R + Send,
-) -> Result<ExactPathReport<R>, ExactPathError> {
-    run_exact_path_inner(p_ast, p_sm, None, argv0, command_line, options, edit, f)
-}
-
-/// Like [`run_exact_path`], additionally verifying full language, target, and
-/// semantic [`ParseOptions`] equivalence against `p_config` (captured from
-/// `P`'s [`FrontEnd`] via [`ExactPathConfig::from_front_end`]).
-///
-/// # Errors
-///
-/// Same as [`run_exact_path`], plus [`ExactPathError::ConfigMismatch`] when
-/// any option captured in `p_config` differs between `P` and `P'`.
+/// is refused, any configuration dimension differs between `P` and `P'`, any
+/// text replacement or moved declaration is invalid, reading or overlaying an
+/// edited file fails, or [`run_front_end`] fails.
 #[allow(
     clippy::needless_pass_by_value,
     clippy::too_many_arguments,
     reason = "matches run_front_end: options own the caller's base overlay and environment"
 )]
-pub fn run_exact_path_with_config<R: Send>(
+pub fn run_exact_path<R: Send>(
     p_ast: &Ast,
     p_sm: &SourceManager,
     p_config: &ExactPathConfig,
-    argv0: &str,
-    command_line: &[String],
-    options: FrontEndOptions,
-    edit: &ExactPathEdit,
-    f: impl FnOnce(&ExactPathUnit<'_, '_>) -> R + Send,
-) -> Result<ExactPathReport<R>, ExactPathError> {
-    run_exact_path_inner(p_ast, p_sm, Some(p_config), argv0, command_line, options, edit, f)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_exact_path_inner<R: Send>(
-    p_ast: &Ast,
-    p_sm: &SourceManager,
-    p_config: Option<&ExactPathConfig>,
     argv0: &str,
     command_line: &[String],
     options: FrontEndOptions,
@@ -786,94 +848,144 @@ fn predef_and_cmdline_buffers(sm: &SourceManager) -> (Option<&str>, Option<&str>
     (predef, cmdline_section, extra_cmdline)
 }
 
+fn config_mismatch(detail: impl Into<String>) -> ExactPathError {
+    ExactPathError::ConfigMismatch { detail: detail.into() }
+}
+
+fn check_exact_path_config(
+    expected: &ExactPathConfig,
+    actual: &ExactPathConfig,
+) -> Result<(), ExactPathError> {
+    if expected.driver_mode != actual.driver_mode {
+        return Err(config_mismatch(format!(
+            "driver mode differs (P={:?}, P'={:?})",
+            expected.driver_mode, actual.driver_mode
+        )));
+    }
+    if expected.lang != actual.lang {
+        return Err(config_mismatch(format!(
+            "language standard differs (P={:?}, P'={:?})",
+            expected.lang, actual.lang
+        )));
+    }
+    if expected.target != actual.target {
+        return Err(config_mismatch(format!(
+            "target differs (P={:?}, P'={:?})",
+            expected.target.triple, actual.target.triple
+        )));
+    }
+    if expected.work_dir != actual.work_dir {
+        return Err(config_mismatch(format!(
+            "working directory differs (P='{}', P'='{}')",
+            expected.work_dir.display(),
+            actual.work_dir.display()
+        )));
+    }
+    if expected.sysroot != actual.sysroot
+        || expected.isysroot != actual.isysroot
+        || expected.resource_dir != actual.resource_dir
+        || expected.gcc_toolchain != actual.gcc_toolchain
+        || expected.gcc_install_dir != actual.gcc_install_dir
+        || expected.stdlib != actual.stdlib
+    {
+        return Err(config_mismatch(
+            "sysroot, resource-dir, toolchain, or stdlib differs between P and P'",
+        ));
+    }
+    if expected.search_identity != actual.search_identity
+        || expected.embed_dirs != actual.embed_dirs
+    {
+        return Err(config_mismatch("resolved header/embed search list differs between P and P'"));
+    }
+    if expected.module_files != actual.module_files
+        || expected.nameless_module_files != actual.nameless_module_files
+        || expected.prebuilt_module_paths != actual.prebuilt_module_paths
+        || expected.modules_cache_path != actual.modules_cache_path
+        || expected.module_cache != actual.module_cache
+    {
+        return Err(config_mismatch(
+            "module-file map or module-path configuration differs between P and P'",
+        ));
+    }
+    for &name in CONFIG_ENV_VARS {
+        if expected.env_vars.get(name) != actual.env_vars.get(name) {
+            return Err(config_mismatch(format!(
+                "environment variable '{name}' differs between P and P'"
+            )));
+        }
+    }
+    if expected.parse != actual.parse {
+        return Err(config_mismatch("semantic parser options differ between P and P'"));
+    }
+    if expected.trigraphs != actual.trigraphs
+        || expected.dollars != actual.dollars
+        || expected.reproducible_time != actual.reproducible_time
+        || expected.macro_prefix_map != actual.macro_prefix_map
+        || expected.source_path_style != actual.source_path_style
+        || expected.constexpr != actual.constexpr
+    {
+        return Err(config_mismatch(
+            "preprocessor or constexpr configuration options differ between P and P'",
+        ));
+    }
+    if expected.expanded_argv != actual.expanded_argv {
+        return Err(config_mismatch("expanded command-line argv differs between P and P'"));
+    }
+    debug_assert_eq!(expected, actual, "all ExactPathConfig fields must be checked");
+    Ok(())
+}
+
 fn check_config_equivalence(
     old_ast: &Ast,
     old_sm: &SourceManager,
-    p_config: Option<&ExactPathConfig>,
+    p_config: &ExactPathConfig,
     fe_prime: &FrontEnd<'_, '_>,
 ) -> Result<(), ExactPathError> {
     let new_ast = fe_prime.ast;
     let new_sm = fe_prime.sm;
 
     if old_ast.lang_c != new_ast.lang_c {
-        return Err(ExactPathError::ConfigMismatch {
-            detail: format!(
-                "language mode differs (P lang_c={}, P' lang_c={})",
-                old_ast.lang_c, new_ast.lang_c
-            ),
-        });
+        return Err(config_mismatch(format!(
+            "language mode differs (P lang_c={}, P' lang_c={})",
+            old_ast.lang_c, new_ast.lang_c
+        )));
     }
     if old_ast.freestanding != new_ast.freestanding {
-        return Err(ExactPathError::ConfigMismatch {
-            detail: format!(
-                "freestanding mode differs (P={}, P'={})",
-                old_ast.freestanding, new_ast.freestanding
-            ),
-        });
+        return Err(config_mismatch(format!(
+            "freestanding mode differs (P={}, P'={})",
+            old_ast.freestanding, new_ast.freestanding
+        )));
     }
     if old_ast.contract_semantic != new_ast.contract_semantic {
-        return Err(ExactPathError::ConfigMismatch {
-            detail: format!(
-                "contract evaluation semantic differs (P={:?}, P'={:?})",
-                old_ast.contract_semantic, new_ast.contract_semantic
-            ),
-        });
+        return Err(config_mismatch(format!(
+            "contract evaluation semantic differs (P={:?}, P'={:?})",
+            old_ast.contract_semantic, new_ast.contract_semantic
+        )));
     }
     if old_ast.types.target() != new_ast.types.target() {
-        return Err(ExactPathError::ConfigMismatch {
-            detail: "target builtin type layout differs between P and P'".to_owned(),
-        });
+        return Err(config_mismatch("target builtin type layout differs between P and P'"));
     }
     if old_ast.types.options().noexcept_in_type != new_ast.types.options().noexcept_in_type {
-        return Err(ExactPathError::ConfigMismatch {
-            detail: format!(
-                "type options (noexcept_in_type) differ (P={}, P'={})",
-                old_ast.types.options().noexcept_in_type,
-                new_ast.types.options().noexcept_in_type
-            ),
-        });
+        return Err(config_mismatch(format!(
+            "type options (noexcept_in_type) differ (P={}, P'={})",
+            old_ast.types.options().noexcept_in_type,
+            new_ast.types.options().noexcept_in_type
+        )));
     }
 
     let (old_predef, old_cmd, old_extra_cmd) = predef_and_cmdline_buffers(old_sm);
     let (new_predef, new_cmd, new_extra_cmd) = predef_and_cmdline_buffers(new_sm);
     if old_predef != new_predef {
-        return Err(ExactPathError::ConfigMismatch {
-            detail: "<built-in> predefines buffer differs between P and P'".to_owned(),
-        });
+        return Err(config_mismatch("<built-in> predefines buffer differs between P and P'"));
     }
     if old_cmd != new_cmd || old_extra_cmd != new_extra_cmd {
-        return Err(ExactPathError::ConfigMismatch {
-            detail: "<command line> buffer (-D/-U/-include/-imacros) differs between P and P'"
-                .to_owned(),
-        });
+        return Err(config_mismatch(
+            "<command line> buffer (-D/-U/-include/-imacros) differs between P and P'",
+        ));
     }
 
-    if let Some(expected) = p_config {
-        let actual = ExactPathConfig::from_front_end(fe_prime);
-        if expected.lang != actual.lang {
-            return Err(ExactPathError::ConfigMismatch {
-                detail: format!(
-                    "language standard differs (P={:?}, P'={:?})",
-                    expected.lang, actual.lang
-                ),
-            });
-        }
-        if expected.target != actual.target {
-            return Err(ExactPathError::ConfigMismatch {
-                detail: format!(
-                    "target differs (P={:?}, P'={:?})",
-                    expected.target.triple, actual.target.triple
-                ),
-            });
-        }
-        if expected.parse != actual.parse {
-            return Err(ExactPathError::ConfigMismatch {
-                detail: "semantic parser options differ between P and P'".to_owned(),
-            });
-        }
-    }
-
-    Ok(())
+    let actual = ExactPathConfig::from_front_end(fe_prime);
+    check_exact_path_config(p_config, &actual)
 }
 
 /// Reads the original decoded bytes of `abs_path` against which `P`'s §19

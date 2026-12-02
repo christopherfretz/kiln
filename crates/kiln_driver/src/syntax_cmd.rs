@@ -536,6 +536,8 @@ impl SyntaxJob<'_> {
             return;
         };
         let Some(target) = self.target(engine) else { return };
+        let search_identity = hooks.is_some().then(|| inputs.list.identity_text());
+        let search_identity = search_identity.as_deref().unwrap_or("");
         if let Some(restore) = restore {
             // WP-1383: the prefix's state restored.
             let Some(parts) =
@@ -564,7 +566,7 @@ impl SyntaxJob<'_> {
             restore.timer.mark("continue");
             restore.timer.report();
             crate::pch_snapshot::phase("restore and main file with end of unit");
-            let fin = Finish { interner, popts: &popts, verify, dump_opts, hooks };
+            let fin = Finish { interner, popts: &popts, verify, dump_opts, hooks, search_identity };
             self.after_parse(sm, engine, tu, pp, deps, main_id, &target, result, fin);
             return;
         }
@@ -594,7 +596,7 @@ impl SyntaxJob<'_> {
             limits,
             crate::host_test::handler(a),
         );
-        let fin = Finish { interner, popts: &popts, verify, dump_opts, hooks };
+        let fin = Finish { interner, popts: &popts, verify, dump_opts, hooks, search_identity };
         self.after_parse(sm, engine, tu, pp, deps, main_id, &target, result, fin);
     }
 
@@ -674,7 +676,7 @@ impl SyntaxJob<'_> {
         // From the run's environment, not the process's (spec/driver.md
         // "Front-end library entry").
         tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
-        let Finish { interner, popts, verify, dump_opts, hooks } = fin;
+        let Finish { interner, popts, verify, dump_opts, hooks, search_identity } = fin;
         let entry = hooks.is_some() || a.no_side_outputs;
         job.note_image_imports(&pp);
         if engine.error_count() == 0 && !entry {
@@ -698,6 +700,8 @@ impl SyntaxJob<'_> {
                 lang: &job.std,
                 popts,
                 main: main_id,
+                args: job.args,
+                search_identity,
             };
             h.see(&unit, &mut pp);
         }
@@ -799,6 +803,7 @@ struct Finish<'f, 'h, 'sm> {
     verify: Option<&'f Rc<RefCell<Verifier<'sm>>>>,
     dump_opts: Option<DumpOptions<'sm>>,
     hooks: Option<&'f mut Hooks<'h>>,
+    search_identity: &'f str,
 }
 
 impl SyntaxJob<'_> {

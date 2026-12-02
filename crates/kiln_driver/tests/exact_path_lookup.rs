@@ -14,10 +14,10 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{DeclId, ExprId};
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::Nns;
+use kiln_driver::env::Environment;
 use kiln_driver::exact_path::{
     DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError, FileEdit, MappedNsLookupResult,
     MovedDecl, NsLookupKind, TextReplacement, UnmappedReason, run_exact_path,
-    run_exact_path_with_config,
 };
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
@@ -311,6 +311,7 @@ namespace Dst {
     let report = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
         let p_ast = fe_p.ast;
         let p_sm = fe_p.sm;
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let dst_openings = find_ns_openings(p_ast, "Dst");
         assert_eq!(dst_openings.len(), 2, "Dst must have two openings");
         let src_ns = find_ns_openings(p_ast, "Src")[0];
@@ -371,7 +372,15 @@ namespace Dst {
                 let edit = build_move_edit(p_ast, p_sm, &main_path, moved_decl, paste_at);
 
                 let run_once = || {
-                    run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                    run_exact_path(
+                        p_ast,
+                        p_sm,
+                        &p_cfg,
+                        "kiln++",
+                        &cl,
+                        opts_with_extents(),
+                        &edit,
+                        |u| {
                         assert_map_consistency(
                             p_ast,
                             u.front_end.ast,
@@ -564,6 +573,7 @@ namespace App {
     ]);
 
     let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let target = find_decl_in_ns(fe_p.ast, "App", "target", DeclKind::Var);
         let fr = fe_p.ast.decl_extents.decl_file_range(target, fe_p.sm).unwrap();
         let edit = ExactPathEdit {
@@ -574,8 +584,15 @@ namespace App {
             moves: vec![],
         };
 
-        let out =
-            run_exact_path(fe_p.ast, fe_p.sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+        let out = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &edit,
+            |u| {
                 u.decl_map.verify_invariants(fe_p.ast, u.front_end.ast).unwrap();
                 let mut hdr_checked = 0usize;
                 for d in fe_p.ast.decls.ids() {
@@ -612,8 +629,9 @@ namespace App {
                     u.decl_map.unmapped_reason(target),
                     Some(UnmappedReason::ExtentChangedByEdit)
                 );
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
     })
     .unwrap();
@@ -645,6 +663,7 @@ namespace N {
     let cl = argv(&["-fsyntax-only", "-std=c++20", main_path.to_str().unwrap()]);
 
     let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let normal = find_decl_in_ns(fe_p.ast, "N", "normal_with_macro_init", DeclKind::Var);
         let from_var = find_decl_in_ns(fe_p.ast, "N", "from_obj_macro", DeclKind::Var);
         let from_fn = find_decl_in_ns(fe_p.ast, "N", "fn_from_macro", DeclKind::Function);
@@ -652,8 +671,15 @@ namespace N {
         let kept_after = find_decl_in_ns(fe_p.ast, "N", "kept_after", DeclKind::Var);
 
         let edit = ExactPathEdit::default();
-        let out =
-            run_exact_path(fe_p.ast, fe_p.sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+        let out = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &edit,
+            |u| {
                 u.decl_map.verify_invariants(fe_p.ast, u.front_end.ast).unwrap();
                 assert!(
                     u.decl_map.get(normal).is_some(),
@@ -672,8 +698,9 @@ namespace N {
                     u.decl_map.unmapped_reason(gen_named),
                     Some(UnmappedReason::MacroExpansion)
                 );
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
     })
     .unwrap();
@@ -712,6 +739,7 @@ namespace N {
     let cl = argv(&["-fsyntax-only", "-std=c++20", main_path.to_str().unwrap()]);
 
     let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let kept_cls = find_decl_in_ns(fe_p.ast, "N", "Kept", DeclKind::CXXRecord);
         let edited_cls = find_decl_in_ns(fe_p.ast, "N", "Edited", DeclKind::CXXRecord);
         let edited_fr = fe_p.ast.decl_extents.decl_file_range(edited_cls, fe_p.sm).unwrap();
@@ -730,8 +758,15 @@ namespace N {
             moves: vec![],
         };
 
-        let out =
-            run_exact_path(fe_p.ast, fe_p.sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+        let out = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &edit,
+            |u| {
                 u.decl_map.verify_invariants(fe_p.ast, u.front_end.ast).unwrap();
 
                 let kept_prime = u.decl_map.get(kept_cls).expect("Kept class should map");
@@ -777,8 +812,9 @@ namespace N {
                     }
                 }
                 assert!(edited_implicits >= 2);
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
     })
     .unwrap();
@@ -809,9 +845,11 @@ namespace E {
 
     // 5a. DeclExtentsDisabled refusal when P was parsed without decl_extents.
     run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe_no_ext| {
+        let p_cfg = ExactPathConfig::from_front_end(fe_no_ext);
         let err = run_exact_path(
             fe_no_ext.ast,
             fe_no_ext.sm,
+            &p_cfg,
             "kiln++",
             &cl,
             opts_with_extents(),
@@ -828,6 +866,7 @@ namespace E {
     let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
         let p_ast = fe_p.ast;
         let p_sm = fe_p.sm;
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let before = find_decl_in_ns(p_ast, "E", "before_edit", DeclKind::Var);
         let modified = find_decl_in_ns(p_ast, "E", "modified_decl", DeclKind::Var);
         let deleted = find_decl_in_ns(p_ast, "E", "deleted_decl", DeclKind::Var);
@@ -844,6 +883,7 @@ namespace E {
         let oob = run_exact_path(
             p_ast,
             p_sm,
+            &p_cfg,
             "kiln++",
             &cl,
             opts_with_extents(),
@@ -862,6 +902,7 @@ namespace E {
         let overlap = run_exact_path(
             p_ast,
             p_sm,
+            &p_cfg,
             "kiln++",
             &cl,
             opts_with_extents(),
@@ -883,6 +924,7 @@ namespace E {
         let dup_file = run_exact_path(
             p_ast,
             p_sm,
+            &p_cfg,
             "kiln++",
             &cl,
             opts_with_extents(),
@@ -901,6 +943,7 @@ namespace E {
         let bad_move = run_exact_path(
             p_ast,
             p_sm,
+            &p_cfg,
             "kiln++",
             &cl,
             opts_with_extents(),
@@ -951,39 +994,48 @@ namespace E {
             }],
         };
 
-        let out = run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
-            u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
-            assert!(u.decl_map.get(before).is_some());
-            assert_eq!(
-                u.decl_map.unmapped_reason(modified),
-                Some(UnmappedReason::ExtentChangedByEdit)
-            );
-            assert_eq!(u.decl_map.unmapped_reason(deleted), Some(UnmappedReason::DeletedByEdit));
-            let after_prime = u.decl_map.get(after).expect("after_edit should shift and map");
-            let after_prime_fr =
-                u.front_end.ast.decl_extents.decl_file_range(after_prime, u.front_end.sm).unwrap();
-            assert_eq!(
-                (after_prime_fr.start, after_prime_fr.end),
-                (expected_after_start, expected_after_end)
-            );
-            assert_eq!(u.decl_map.unmapped_reason(orphan), Some(UnmappedReason::NoCounterpart));
-            assert!(u.decl_map.get(compete_a).is_some());
-            assert!(u.decl_map.get(compete_b).is_some());
-        })
-        .unwrap();
+        let out =
+            run_exact_path(p_ast, p_sm, &p_cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+                assert!(u.decl_map.get(before).is_some());
+                assert_eq!(
+                    u.decl_map.unmapped_reason(modified),
+                    Some(UnmappedReason::ExtentChangedByEdit)
+                );
+                assert_eq!(
+                    u.decl_map.unmapped_reason(deleted),
+                    Some(UnmappedReason::DeletedByEdit)
+                );
+                let after_prime = u.decl_map.get(after).expect("after_edit should shift and map");
+                let after_prime_fr = u
+                    .front_end
+                    .ast
+                    .decl_extents
+                    .decl_file_range(after_prime, u.front_end.sm)
+                    .unwrap();
+                assert_eq!(
+                    (after_prime_fr.start, after_prime_fr.end),
+                    (expected_after_start, expected_after_end)
+                );
+                assert_eq!(u.decl_map.unmapped_reason(orphan), Some(UnmappedReason::NoCounterpart));
+                assert!(u.decl_map.get(compete_a).is_some());
+                assert!(u.decl_map.get(compete_b).is_some());
+            })
+            .unwrap();
         assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
     })
     .unwrap();
     assert_eq!(r.errors, 0, "{:?}", r.first_error);
 
-    // 5c. Ambiguity test: two `P` decls with the same kind & name are both
-    //     deleted and both claim the SAME pasted range in `P'` -> BOTH unmapped
-    //     as `Ambiguous` (1-to-1 invariant preserved, never guessed!).
+    // 5c. Ambiguity test: two `P` decls with the same kind, name, and signature
+    //     are both deleted and both claim the SAME pasted range in `P'` -> BOTH
+    //     unmapped as `Ambiguous` (1-to-1 invariant preserved, never guessed!).
     let ambig_code =
-        "namespace A { void dup(int) {} }\nnamespace B { void dup(double) {} }\nnamespace C {}\n";
+        "namespace A { void dup(int) {} }\nnamespace B { void dup(int) {} }\nnamespace C {}\n";
     let ambig_path = scratch.write("ambig.cpp", ambig_code.as_bytes());
     let ambig_cl = argv(&["-fsyntax-only", "-std=c++20", ambig_path.to_str().unwrap()]);
     run_front_end("kiln++", &ambig_cl, opts_with_extents(), |fe_p| {
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let a_dup = find_decl_in_ns(fe_p.ast, "A", "dup", DeclKind::Function);
         let b_dup = find_decl_in_ns(fe_p.ast, "B", "dup", DeclKind::Function);
         let a_fr = fe_p.ast.decl_extents.decl_file_range(a_dup, fe_p.sm).unwrap();
@@ -1023,6 +1075,7 @@ namespace E {
         let out = run_exact_path(
             fe_p.ast,
             fe_p.sm,
+            &p_cfg,
             "kiln++",
             &ambig_cl,
             opts_with_extents(),
@@ -1055,11 +1108,13 @@ fn pch_flags_are_refused_with_structured_error() {
 
     let base_cl = argv(&["-fsyntax-only", "-std=c++20", main_str]);
     run_front_end("kiln++", &base_cl, opts_with_extents(), |fe_p| {
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         // Explicit -include-pch
         let cl1 = argv(&["-fsyntax-only", "-std=c++20", "-include-pch", &pch_str, main_str]);
         let err1 = run_exact_path(
             fe_p.ast,
             fe_p.sm,
+            &p_cfg,
             "kiln++",
             &cl1,
             opts_with_extents(),
@@ -1082,6 +1137,7 @@ fn pch_flags_are_refused_with_structured_error() {
         let err2 = run_exact_path(
             fe_p.ast,
             fe_p.sm,
+            &p_cfg,
             "kiln++",
             &cl2,
             opts_with_extents(),
@@ -1099,6 +1155,7 @@ fn pch_flags_are_refused_with_structured_error() {
         let err3 = run_exact_path(
             fe_p.ast,
             fe_p.sm,
+            &p_cfg,
             "kiln++",
             &cl3,
             opts_with_extents(),
@@ -1115,6 +1172,7 @@ fn pch_flags_are_refused_with_structured_error() {
         let mismatch = run_exact_path(
             fe_p.ast,
             fe_p.sm,
+            &p_cfg,
             "kiln++",
             &cl3,
             no_probe.clone(),
@@ -1127,9 +1185,11 @@ fn pch_flags_are_refused_with_structured_error() {
         // When P itself was also parsed with -include pre.h and pch_probe = false,
         // exact-path re-run matches configuration and succeeds!
         run_front_end("kiln++", &cl3, no_probe.clone(), |fe_with_inc| {
+            let inc_cfg = ExactPathConfig::from_front_end(fe_with_inc);
             let ok = run_exact_path(
                 fe_with_inc.ast,
                 fe_with_inc.sm,
+                &inc_cfg,
                 "kiln++",
                 &cl3,
                 no_probe,
@@ -1178,6 +1238,7 @@ namespace Dst {
     let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
         let p_ast = fe_p.ast;
         let p_sm = fe_p.sm;
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let dst_openings = find_ns_openings(p_ast, "Dst");
         let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst_openings, false);
         let dst_ns = dst_openings[0];
@@ -1196,22 +1257,31 @@ namespace Dst {
         let baseline: Vec<(String, MappedNsLookupResult)> = edits
             .iter()
             .map(|&(d, name, ref edit)| {
-                let out =
-                    run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), edit, |u| {
+                let out = run_exact_path(
+                    p_ast,
+                    p_sm,
+                    &p_cfg,
+                    "kiln++",
+                    &cl,
+                    opts_with_extents(),
+                    edit,
+                    |u| {
                         u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
                         let res = u
                             .lookup_ns_qualified_from_p(dst_ns, name, NsLookupKind::Ordinary)
                             .unwrap();
                         assert_eq!(res.single().unwrap().pre_image, Some(d));
                         res
-                    })
-                    .unwrap();
+                    },
+                )
+                .unwrap();
                 (out.decl_map.unwrap().to_canonical_string(), out.report.value.unwrap())
             })
             .collect();
 
         // Run 8 concurrent worker threads (2 workers per edit), each sharing
-        // `&p_ast` and `&p_sm` read-only with zero global mutable state.
+        // `&p_ast`, `&p_sm`, and `&p_cfg` read-only with zero global mutable state.
+        let p_cfg_ref = &p_cfg;
         let parallel_results: Vec<(usize, String, MappedNsLookupResult)> =
             std::thread::scope(|s| {
                 let mut handles = Vec::new();
@@ -1223,6 +1293,7 @@ namespace Dst {
                         let out = run_exact_path(
                             p_ast,
                             p_sm,
+                            p_cfg_ref,
                             "kiln++",
                             cl_ref,
                             opts_with_extents(),
@@ -1305,6 +1376,7 @@ int main_var = 0;
     let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
         let p_ast = fe_p.ast;
         let p_sm = fe_p.sm;
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let src_ovl = find_decl_in_ns(p_ast, "Src", "overloaded", DeclKind::Function);
         let dst_ovl = find_decl_in_ns(p_ast, "Dst", "overloaded", DeclKind::Function);
         let inline_kept = find_decl_in_ns(p_ast, "V1", "inline_kept", DeclKind::Var);
@@ -1346,31 +1418,35 @@ int main_var = 0;
             }],
         };
 
-        let out = run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
-            u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+        let out =
+            run_exact_path(p_ast, p_sm, &p_cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
 
-            // Inline namespace member is found via enclosing Src in P'.
-            let inl = u
-                .lookup_ns_qualified_from_p(src_ns, "inline_kept", NsLookupKind::Ordinary)
-                .unwrap();
-            assert_eq!(inl.single().unwrap().pre_image, Some(inline_kept));
+                // Inline namespace member is found via enclosing Src in P'.
+                let inl = u
+                    .lookup_ns_qualified_from_p(src_ns, "inline_kept", NsLookupKind::Ordinary)
+                    .unwrap();
+                assert_eq!(inl.single().unwrap().pre_image, Some(inline_kept));
 
-            // Looking up `overloaded` through `DstAlias` returns Found (overload set of 2)
-            // with BOTH pre-images (`dst_ovl` and `src_ovl`)!
-            let dst_alias_prime = u.decl_map.get(dst_alias).expect("DstAlias mapped");
-            let ovl =
-                u.lookup_ns_qualified_name(dst_alias_prime, "overloaded", NsLookupKind::Ordinary);
-            assert!(ovl.is_found(), "expected Found overload set, got {ovl:?}");
-            assert_eq!(ovl.entries().len(), 2);
-            let pre: Vec<Option<DeclId>> = ovl.entries().iter().map(|e| e.pre_image).collect();
-            assert!(pre.contains(&Some(dst_ovl)));
-            assert!(pre.contains(&Some(src_ovl)));
+                // Looking up `overloaded` through `DstAlias` returns Found (overload set of 2)
+                // with BOTH pre-images (`dst_ovl` and `src_ovl`)!
+                let dst_alias_prime = u.decl_map.get(dst_alias).expect("DstAlias mapped");
+                let ovl = u.lookup_ns_qualified_name(
+                    dst_alias_prime,
+                    "overloaded",
+                    NsLookupKind::Ordinary,
+                );
+                assert!(ovl.is_found(), "expected Found overload set, got {ovl:?}");
+                assert_eq!(ovl.entries().len(), 2);
+                let pre: Vec<Option<DeclId>> = ovl.entries().iter().map(|e| e.pre_image).collect();
+                assert!(pre.contains(&Some(dst_ovl)));
+                assert!(pre.contains(&Some(src_ovl)));
 
-            // And main.cpp was unedited -> main_var mapped by identity!
-            let main_var = find_decl_in_ns(p_ast, "", "main_var", DeclKind::Var);
-            assert!(u.decl_map.get(main_var).is_some());
-        })
-        .unwrap();
+                // And main.cpp was unedited -> main_var mapped by identity!
+                let main_var = find_decl_in_ns(p_ast, "", "main_var", DeclKind::Var);
+                assert!(u.decl_map.get(main_var).is_some());
+            })
+            .unwrap();
         assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
     })
     .unwrap();
@@ -1632,6 +1708,7 @@ int use() { return ModNs::exported_val + ModNs::exported_fn(Local::kept); }
     let cl = argv(&["-fsyntax-only", "-std=c++20", &mod_arg, main_cpp.to_str().unwrap()]);
 
     let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let edited = find_decl_in_ns(fe_p.ast, "Local", "edited", DeclKind::Var);
         let fr = fe_p.ast.decl_extents.decl_file_range(edited, fe_p.sm).unwrap();
         let edit = ExactPathEdit {
@@ -1641,8 +1718,15 @@ int use() { return ModNs::exported_val + ModNs::exported_fn(Local::kept); }
             }],
             moves: vec![],
         };
-        let res =
-            run_exact_path(fe_p.ast, fe_p.sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+        let res = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &edit,
+            |u| {
                 u.decl_map.verify_invariants(fe_p.ast, u.front_end.ast).unwrap();
                 let exp_v = u.lookup_ns_path(&["ModNs"], "exported_val", NsLookupKind::Ordinary);
                 assert!(exp_v.is_found(), "exported_val must be visible, got {exp_v:?}");
@@ -1658,8 +1742,9 @@ int use() { return ModNs::exported_val + ModNs::exported_fn(Local::kept); }
                     hid_f.is_not_found(),
                     "non-exported hidden_fn must be NotFound, got {hid_f:?}"
                 );
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert_eq!(res.report.errors, 0, "{:?}", res.report.first_error);
     })
     .unwrap();
@@ -1671,6 +1756,7 @@ int use() { return ModNs::exported_val + ModNs::exported_fn(Local::kept); }
 // ---------------------------------------------------------------------------
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn config_mismatch_refuses_differing_tu_configurations() {
     let scratch = Scratch::new("cfg-mismatch");
     let main_path = scratch.write("main.cpp", b"namespace N { int x = FOO; }\n");
@@ -1680,20 +1766,8 @@ fn config_mismatch_refuses_differing_tu_configurations() {
     let r = run_front_end("kiln++", &base_cl, opts_with_extents(), |fe_p| {
         let p_cfg = ExactPathConfig::from_front_end(fe_p);
 
-        // Identical config passes both run_exact_path and run_exact_path_with_config.
-        let ok1 = run_exact_path(
-            fe_p.ast,
-            fe_p.sm,
-            "kiln++",
-            &base_cl,
-            opts_with_extents(),
-            &ExactPathEdit::default(),
-            |u| u.lookup_ns_path(&["N"], "x", NsLookupKind::Ordinary).is_found(),
-        )
-        .unwrap();
-        assert_eq!(ok1.report.value, Some(true));
-
-        let ok2 = run_exact_path_with_config(
+        // Identical config passes mandatory run_exact_path.
+        let ok = run_exact_path(
             fe_p.ast,
             fe_p.sm,
             &p_cfg,
@@ -1704,13 +1778,14 @@ fn config_mismatch_refuses_differing_tu_configurations() {
             |u| u.lookup_ns_path(&["N"], "x", NsLookupKind::Ordinary).is_found(),
         )
         .unwrap();
-        assert_eq!(ok2.report.value, Some(true));
+        assert_eq!(ok.report.value, Some(true));
 
         // Differing -D value -> ConfigMismatch
         let diff_def = argv(&["-fsyntax-only", "-std=c++20", "-DFOO=2", main_str]);
         let err_def = run_exact_path(
             fe_p.ast,
             fe_p.sm,
+            &p_cfg,
             "kiln++",
             &diff_def,
             opts_with_extents(),
@@ -1725,6 +1800,7 @@ fn config_mismatch_refuses_differing_tu_configurations() {
         let err_extra = run_exact_path(
             fe_p.ast,
             fe_p.sm,
+            &p_cfg,
             "kiln++",
             &extra_def,
             opts_with_extents(),
@@ -1739,6 +1815,7 @@ fn config_mismatch_refuses_differing_tu_configurations() {
         let err_std = run_exact_path(
             fe_p.ast,
             fe_p.sm,
+            &p_cfg,
             "kiln++",
             &diff_std,
             opts_with_extents(),
@@ -1754,6 +1831,7 @@ fn config_mismatch_refuses_differing_tu_configurations() {
         let err_exc = run_exact_path(
             fe_p.ast,
             fe_p.sm,
+            &p_cfg,
             "kiln++",
             &diff_exc,
             opts_with_extents(),
@@ -1763,10 +1841,10 @@ fn config_mismatch_refuses_differing_tu_configurations() {
         .unwrap_err();
         assert!(matches!(err_exc, ExactPathError::ConfigMismatch { .. }), "{err_exc:?}");
 
-        // Non-macro parse option (-fno-access-control) caught by run_exact_path_with_config
+        // MED-2 Repro 2: plain run_exact_path MUST reject P' adding -fno-access-control!
         let diff_parse =
             argv(&["-fsyntax-only", "-std=c++20", "-DFOO=1", "-fno-access-control", main_str]);
-        let err_parse = run_exact_path_with_config(
+        let err_parse = run_exact_path(
             fe_p.ast,
             fe_p.sm,
             &p_cfg,
@@ -1778,9 +1856,183 @@ fn config_mismatch_refuses_differing_tu_configurations() {
         )
         .unwrap_err();
         assert!(matches!(err_parse, ExactPathError::ConfigMismatch { .. }), "{err_parse:?}");
+
+        // Differing -isysroot -> ConfigMismatch
+        let fake_sysroot = scratch.0.join("sysroot_b");
+        std::fs::create_dir_all(&fake_sysroot).unwrap();
+        let diff_sysroot = argv(&[
+            "-fsyntax-only",
+            "-std=c++20",
+            "-DFOO=1",
+            "-isysroot",
+            fake_sysroot.to_str().unwrap(),
+            main_str,
+        ]);
+        let err_sysroot = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &diff_sysroot,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err_sysroot, ExactPathError::ConfigMismatch { .. }), "{err_sysroot:?}");
+
+        // Differing working directory -> ConfigMismatch
+        let other_wd = scratch.0.join("other_wd");
+        std::fs::create_dir_all(&other_wd).unwrap();
+        let mut diff_wd_opts = opts_with_extents();
+        diff_wd_opts.working_directory = Some(other_wd);
+        let err_wd = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &base_cl,
+            diff_wd_opts,
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err_wd, ExactPathError::ConfigMismatch { .. }), "{err_wd:?}");
     })
     .unwrap();
     assert_eq!(r.errors, 0, "{:?}", r.first_error);
+
+    // MED-2 Repro 1: P built with -Ia and P' built with -Ib (resolving a
+    // different h.h) MUST be refused with ExactPathError::ConfigMismatch!
+    let _hdr_a = scratch.write("inc_a/h.h", b"namespace H { int from_h = 1; }\n");
+    let _hdr_b = scratch.write("inc_b/h.h", b"namespace H { int from_h = 2; }\n");
+    let inc_main = scratch.write("inc_main.cpp", b"#include \"h.h\"\nint use_h = H::from_h;\n");
+    let inc_a_flag = format!("-I{}", scratch.0.join("inc_a").display());
+    let inc_b_flag = format!("-I{}", scratch.0.join("inc_b").display());
+    let cl_a = argv(&["-fsyntax-only", "-std=c++20", &inc_a_flag, inc_main.to_str().unwrap()]);
+    let cl_b = argv(&["-fsyntax-only", "-std=c++20", &inc_b_flag, inc_main.to_str().unwrap()]);
+    let r_inc = run_front_end("kiln++", &cl_a, opts_with_extents(), |fe_p| {
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
+        let err = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &cl_b,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ExactPathError::ConfigMismatch { .. }), "{err:?}");
+    })
+    .unwrap();
+    assert_eq!(r_inc.errors, 0, "{:?}", r_inc.first_error);
+
+    // MED-2: Differing CPATH environment variable -> ConfigMismatch
+    let path_env = std::env::var("PATH").unwrap_or_default();
+    let mut env_a = opts_with_extents();
+    env_a.environment = Environment::fixed([("PATH", path_env.as_str()), ("CPATH", "/inc_a")]);
+    let mut env_b = opts_with_extents();
+    env_b.environment = Environment::fixed([("PATH", path_env.as_str()), ("CPATH", "/inc_b")]);
+    let r_env = run_front_end("kiln++", &base_cl, env_a, |fe_p| {
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
+        let err = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &base_cl,
+            env_b,
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ExactPathError::ConfigMismatch { ref detail } if detail.contains("CPATH")),
+            "{err:?}"
+        );
+    })
+    .unwrap();
+    assert_eq!(r_env.errors, 0, "{:?}", r_env.first_error);
+
+    // MED-2: Modified @response file between P and P' -> ConfigMismatch
+    let rsp_path = scratch.write("flags.rsp", format!("{inc_a_flag}\n").as_bytes());
+    let rsp_arg = format!("@{}", rsp_path.display());
+    let cl_rsp = argv(&["-fsyntax-only", "-std=c++20", &rsp_arg, inc_main.to_str().unwrap()]);
+    let r_rsp = run_front_end("kiln++", &cl_rsp, opts_with_extents(), |fe_p| {
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
+        std::fs::write(&rsp_path, format!("{inc_b_flag}\n")).unwrap();
+        let err = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &cl_rsp,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ExactPathError::ConfigMismatch { .. }), "{err:?}");
+    })
+    .unwrap();
+    assert_eq!(r_rsp.errors, 0, "{:?}", r_rsp.first_error);
+
+    // MED-2: Differing -fmodule-file= map -> ConfigMismatch
+    let m1_cppm = scratch.write("m1.cppm", b"export module M;\nexport int mv = 1;\n");
+    let m2_cppm = scratch.write("m2.cppm", b"export module M;\nexport int mv = 2;\n");
+    let m1_pcm = scratch.0.join("m1.pcm");
+    let m2_pcm = scratch.0.join("m2.pcm");
+    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    for (src, pcm) in [(&m1_cppm, &m1_pcm), (&m2_cppm, &m2_pcm)] {
+        let out = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "--precompile",
+                src.to_str().unwrap(),
+                "-o",
+                pcm.to_str().unwrap(),
+            ])
+            .current_dir(&scratch.0)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "precompile failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let mod_main = scratch.write("mod_main.cpp", b"import M;\nint use_m() { return mv; }\n");
+    let cl_m1 = argv(&[
+        "-fsyntax-only",
+        "-std=c++20",
+        &format!("-fmodule-file=M={}", m1_pcm.display()),
+        mod_main.to_str().unwrap(),
+    ]);
+    let cl_m2 = argv(&[
+        "-fsyntax-only",
+        "-std=c++20",
+        &format!("-fmodule-file=M={}", m2_pcm.display()),
+        mod_main.to_str().unwrap(),
+    ]);
+    let r_mod = run_front_end("kiln++", &cl_m1, opts_with_extents(), |fe_p| {
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
+        let err = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &cl_m2,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ExactPathError::ConfigMismatch { .. }), "{err:?}");
+    })
+    .unwrap();
+    assert_eq!(r_mod.errors, 0, "{:?}", r_mod.first_error);
 }
 
 // ---------------------------------------------------------------------------
@@ -1804,6 +2056,7 @@ namespace Dst {
     let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
         let p_ast = fe_p.ast;
         let p_sm = fe_p.sm;
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let moved = find_decl_in_ns(p_ast, "Src", "move_me", DeclKind::Function);
         let dst_openings = find_ns_openings(p_ast, "Dst");
         let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst_openings, false);
@@ -1813,9 +2066,17 @@ namespace Dst {
         let mut off_by_3_both = valid_edit.clone();
         off_by_3_both.moves[0].target_start += 3;
         off_by_3_both.moves[0].target_end += 3;
-        let err_shift_both =
-            run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), &off_by_3_both, |_| ())
-                .unwrap_err();
+        let err_shift_both = run_exact_path(
+            p_ast,
+            p_sm,
+            &p_cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &off_by_3_both,
+            |_| (),
+        )
+        .unwrap_err();
         assert!(matches!(err_shift_both, ExactPathError::InvalidMove { .. }), "{err_shift_both:?}");
 
         // Shape 1b: target_start shifted off by +3 bytes only (starts on whitespace/mid-token)
@@ -1824,6 +2085,7 @@ namespace Dst {
         let err_shift_start = run_exact_path(
             p_ast,
             p_sm,
+            &p_cfg,
             "kiln++",
             &cl,
             opts_with_extents(),
@@ -1840,9 +2102,17 @@ namespace Dst {
         let mut past_eof = valid_edit.clone();
         past_eof.moves[0].target_start = 10_000;
         past_eof.moves[0].target_end = 10_020;
-        let err2 =
-            run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), &past_eof, |_| ())
-                .unwrap_err();
+        let err2 = run_exact_path(
+            p_ast,
+            p_sm,
+            &p_cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &past_eof,
+            |_| (),
+        )
+        .unwrap_err();
         assert!(matches!(err2, ExactPathError::InvalidMove { .. }), "{err2:?}");
 
         // Shape 3: nonexistent target file
@@ -1851,6 +2121,7 @@ namespace Dst {
         let err3 = run_exact_path(
             p_ast,
             p_sm,
+            &p_cfg,
             "kiln++",
             &cl,
             opts_with_extents(),
@@ -1878,13 +2149,349 @@ namespace Dst {
                 target_end,
             }],
         };
-        let err4 =
-            run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), &not_removed, |_| ())
-                .unwrap_err();
+        let err4 = run_exact_path(
+            p_ast,
+            p_sm,
+            &p_cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &not_removed,
+            |_| (),
+        )
+        .unwrap_err();
         assert!(matches!(err4, ExactPathError::InvalidMove { .. }), "{err4:?}");
     })
     .unwrap();
     assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 12b. Round-2 MED-1: Mis-specified MovedDecl swapping overloads is rejected
+// ---------------------------------------------------------------------------
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn swapped_overloads_and_moved_decl_signature_checks() {
+    let scratch = Scratch::new("swapped-overloads");
+
+    // Exact MED-1 repro:
+    //   namespace A { void f(int) {} void f(double) {} }
+    //   namespace B {}
+    // Delete both from A, paste `void f(double) {}\nvoid f(int) {}` into B,
+    // and claim f(int) -> the f(double) text and f(double) -> the f(int) text.
+    // Neither overload may silently map to the wrong counterpart!
+    let code = "namespace A { void f(int) {} void f(double) {} }\nnamespace B {}\n";
+    let main_path = scratch.write("repro.cpp", code.as_bytes());
+    let cl = argv(&["-fsyntax-only", "-std=c++20", main_path.to_str().unwrap()]);
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let p_ast = fe_p.ast;
+        let p_sm = fe_p.sm;
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
+
+        let f_decls: Vec<DeclId> = p_ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                p_ast.decls.get(d).kind() == DeclKind::Function && decl_ident(p_ast, d) == "f"
+            })
+            .collect();
+        assert_eq!(f_decls.len(), 2, "expected f(int) and f(double)");
+        let (f_int, f_double) = (f_decls[0], f_decls[1]);
+        let int_fr = p_ast.decl_extents.decl_file_range(f_int, p_sm).unwrap();
+        let dbl_fr = p_ast.decl_extents.decl_file_range(f_double, p_sm).unwrap();
+        assert!(int_fr.text(p_sm).unwrap().contains("int"));
+        assert!(dbl_fr.text(p_sm).unwrap().contains("double"));
+
+        let b_openings = find_ns_openings(p_ast, "B");
+        let paste_at = paste_offset_for_dst(p_ast, p_sm, &b_openings, true);
+        let pasted_dbl = "void f(double) {}";
+        let pasted_int = "void f(int) {}";
+        let ins = format!("\n{pasted_dbl}\n{pasted_int}\n");
+        let del_total = (int_fr.end - int_fr.start) + (dbl_fr.end - dbl_fr.start);
+        let ins_base = paste_at - del_total;
+        let dbl_start = ins_base + 1;
+        let dbl_end = dbl_start + pasted_dbl.len() as u32;
+        let int_start = dbl_end + 1;
+        let int_end = int_start + pasted_int.len() as u32;
+
+        // Swapped moves: f_int claims pasted_dbl, f_double claims pasted_int.
+        let swapped_edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main_path.clone(),
+                replacements: vec![
+                    TextReplacement::delete(int_fr.start, int_fr.end),
+                    TextReplacement::delete(dbl_fr.start, dbl_fr.end),
+                    TextReplacement::insert(paste_at, ins.clone()),
+                ],
+            }],
+            moves: vec![
+                MovedDecl {
+                    decl: f_int,
+                    target_file: main_path.clone(),
+                    target_start: dbl_start,
+                    target_end: dbl_end,
+                },
+                MovedDecl {
+                    decl: f_double,
+                    target_file: main_path.clone(),
+                    target_start: int_start,
+                    target_end: int_end,
+                },
+            ],
+        };
+        let out = run_exact_path(
+            p_ast,
+            p_sm,
+            &p_cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &swapped_edit,
+            |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+                assert_eq!(u.decl_map.get(f_int), None, "f(int) must NOT map to f(double)");
+                assert_eq!(u.decl_map.get(f_double), None, "f(double) must NOT map to f(int)");
+                assert_eq!(u.decl_map.unmapped_reason(f_int), Some(UnmappedReason::NoCounterpart));
+                assert_eq!(
+                    u.decl_map.unmapped_reason(f_double),
+                    Some(UnmappedReason::NoCounterpart)
+                );
+            },
+        )
+        .unwrap();
+        assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
+
+        // Correctly matched moves map both overloads accurately!
+        let valid_edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main_path.clone(),
+                replacements: vec![
+                    TextReplacement::delete(int_fr.start, int_fr.end),
+                    TextReplacement::delete(dbl_fr.start, dbl_fr.end),
+                    TextReplacement::insert(paste_at, ins),
+                ],
+            }],
+            moves: vec![
+                MovedDecl {
+                    decl: f_int,
+                    target_file: main_path.clone(),
+                    target_start: int_start,
+                    target_end: int_end,
+                },
+                MovedDecl {
+                    decl: f_double,
+                    target_file: main_path.clone(),
+                    target_start: dbl_start,
+                    target_end: dbl_end,
+                },
+            ],
+        };
+        let ok = run_exact_path(
+            p_ast,
+            p_sm,
+            &p_cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &valid_edit,
+            |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+                let int_p = u.decl_map.get(f_int).expect("f(int) should map");
+                let dbl_p = u.decl_map.get(f_double).expect("f(double) should map");
+                assert!(
+                    u.front_end
+                        .ast
+                        .decl_extents
+                        .decl_file_range(int_p, u.front_end.sm)
+                        .unwrap()
+                        .text(u.front_end.sm)
+                        .unwrap()
+                        .contains("int")
+                );
+                assert!(
+                    u.front_end
+                        .ast
+                        .decl_extents
+                        .decl_file_range(dbl_p, u.front_end.sm)
+                        .unwrap()
+                        .text(u.front_end.sm)
+                        .unwrap()
+                        .contains("double")
+                );
+            },
+        )
+        .unwrap();
+        assert_eq!(ok.report.errors, 0, "{:?}", ok.report.first_error);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+
+    // Also verify:
+    // 1. Swapped function templates are rejected (NoCounterpart).
+    // 2. Verbatim move of `struct S { S* self() { return this; } };` maps both
+    //    `S` and `S::self` (even though S's enclosing namespace changed A -> B).
+    // 3. Qualifier-adjusted move `void h(Tag) {}` -> `void h(A::Tag) {}` maps
+    //    because the canonical printed signature `void (A::Tag)` matches!
+    let extra_code = r"
+namespace A {
+    struct Tag {};
+    template <class T> void g(T) {}
+    template <class T> void g(T*) {}
+    struct S { S* self() { return this; } };
+    void h(Tag) {}
+}
+namespace B {}
+";
+    let extra_path = scratch.write("extra_moves.cpp", extra_code.as_bytes());
+    let extra_cl = argv(&["-fsyntax-only", "-std=c++20", extra_path.to_str().unwrap()]);
+    let r2 = run_front_end("kiln++", &extra_cl, opts_with_extents(), |fe_p| {
+        let p_ast = fe_p.ast;
+        let p_sm = fe_p.sm;
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
+        let b_openings = find_ns_openings(p_ast, "B");
+        let paste_at = paste_offset_for_dst(p_ast, p_sm, &b_openings, true);
+
+        // 1. Swapped function templates -> NoCounterpart
+        let g_tmpls: Vec<DeclId> = p_ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                p_ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                    && decl_ident(p_ast, d) == "g"
+            })
+            .collect();
+        assert_eq!(g_tmpls.len(), 2);
+        let g0_fr = p_ast.decl_extents.decl_file_range(g_tmpls[0], p_sm).unwrap();
+        let g1_fr = p_ast.decl_extents.decl_file_range(g_tmpls[1], p_sm).unwrap();
+        let g0_text = g0_fr.text(p_sm).unwrap().to_owned();
+        let g1_text = g1_fr.text(p_sm).unwrap().to_owned();
+        let ins = format!("\n{g1_text}\n{g0_text}\n");
+        let del = (g0_fr.end - g0_fr.start) + (g1_fr.end - g1_fr.start);
+        let s1 = paste_at - del + 1;
+        let e1 = s1 + g1_text.len() as u32;
+        let s0 = e1 + 1;
+        let e0 = s0 + g0_text.len() as u32;
+        let swap_tmpl_edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: extra_path.clone(),
+                replacements: vec![
+                    TextReplacement::delete(g0_fr.start, g0_fr.end),
+                    TextReplacement::delete(g1_fr.start, g1_fr.end),
+                    TextReplacement::insert(paste_at, ins),
+                ],
+            }],
+            moves: vec![
+                MovedDecl {
+                    decl: g_tmpls[0],
+                    target_file: extra_path.clone(),
+                    target_start: s1,
+                    target_end: e1,
+                },
+                MovedDecl {
+                    decl: g_tmpls[1],
+                    target_file: extra_path.clone(),
+                    target_start: s0,
+                    target_end: e0,
+                },
+            ],
+        };
+        let out_tmpl = run_exact_path(
+            p_ast,
+            p_sm,
+            &p_cfg,
+            "kiln++",
+            &extra_cl,
+            opts_with_extents(),
+            &swap_tmpl_edit,
+            |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+                assert_eq!(
+                    u.decl_map.unmapped_reason(g_tmpls[0]),
+                    Some(UnmappedReason::NoCounterpart)
+                );
+                assert_eq!(
+                    u.decl_map.unmapped_reason(g_tmpls[1]),
+                    Some(UnmappedReason::NoCounterpart)
+                );
+            },
+        )
+        .unwrap();
+        assert_eq!(out_tmpl.report.errors, 0, "{:?}", out_tmpl.report.first_error);
+
+        // 2. Verbatim move of `struct S { S* self() { return this; } };`
+        let s_decl = find_decl_in_ns(p_ast, "A", "S", DeclKind::CXXRecord);
+        let self_method = p_ast
+            .members(s_decl)
+            .find(|&m| p_ast.decls.get(m).kind() == DeclKind::CXXMethod)
+            .unwrap();
+        let s_edit = build_move_edit(p_ast, p_sm, &extra_path, s_decl, paste_at);
+        let out_s = run_exact_path(
+            p_ast,
+            p_sm,
+            &p_cfg,
+            "kiln++",
+            &extra_cl,
+            opts_with_extents(),
+            &s_edit,
+            |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+                assert!(u.decl_map.get(s_decl).is_some(), "struct S should map");
+                assert!(
+                    u.decl_map.get(self_method).is_some(),
+                    "S::self() inside verbatim-moved S should map, unmapped={:?}",
+                    u.decl_map.unmapped_reason(self_method)
+                );
+            },
+        )
+        .unwrap();
+        assert_eq!(out_s.report.errors, 0, "{:?}", out_s.report.first_error);
+
+        // 3. Qualifier-adjusted move: `void h(Tag) {}` -> `void h(A::Tag) {}`
+        let h_decl = find_decl_in_ns(p_ast, "A", "h", DeclKind::Function);
+        let h_fr = p_ast.decl_extents.decl_file_range(h_decl, p_sm).unwrap();
+        let pasted_h = "void h(A::Tag) {}";
+        let h_ins = format!("\n{pasted_h}\n");
+        let h_start = paste_at - (h_fr.end - h_fr.start) + 1;
+        let h_end = h_start + pasted_h.len() as u32;
+        let h_edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: extra_path.clone(),
+                replacements: vec![
+                    TextReplacement::delete(h_fr.start, h_fr.end),
+                    TextReplacement::insert(paste_at, h_ins),
+                ],
+            }],
+            moves: vec![MovedDecl {
+                decl: h_decl,
+                target_file: extra_path.clone(),
+                target_start: h_start,
+                target_end: h_end,
+            }],
+        };
+        let out_h = run_exact_path(
+            p_ast,
+            p_sm,
+            &p_cfg,
+            "kiln++",
+            &extra_cl,
+            opts_with_extents(),
+            &h_edit,
+            |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+                assert!(
+                    u.decl_map.get(h_decl).is_some(),
+                    "qualifier-adjusted h(A::Tag) should map, unmapped={:?}",
+                    u.decl_map.unmapped_reason(h_decl)
+                );
+            },
+        )
+        .unwrap();
+        assert_eq!(out_h.report.errors, 0, "{:?}", out_h.report.first_error);
+    })
+    .unwrap();
+    assert_eq!(r2.errors, 0, "{:?}", r2.first_error);
 }
 
 // ---------------------------------------------------------------------------
@@ -1914,6 +2521,7 @@ namespace App {
 
     let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
         let p_ast = fe_p.ast;
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let hdr_vars: Vec<DeclId> = p_ast
             .decls
             .ids()
@@ -1941,18 +2549,27 @@ namespace App {
             moves: vec![],
         };
 
-        let out = run_exact_path(p_ast, fe_p.sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
-            u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
-            let v0 = u.decl_map.get(hdr_vars[0]).expect("first hdr_twice should map");
-            let v1 = u.decl_map.get(hdr_vars[1]).expect("second hdr_twice should map");
-            assert_ne!(v0, v1, "both hdr_twice decls must map 1-to-1 to distinct P' decls");
-            assert!(v0.index() < v1.index(), "inclusion order must be preserved");
+        let out = run_exact_path(
+            p_ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &edit,
+            |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+                let v0 = u.decl_map.get(hdr_vars[0]).expect("first hdr_twice should map");
+                let v1 = u.decl_map.get(hdr_vars[1]).expect("second hdr_twice should map");
+                assert_ne!(v0, v1, "both hdr_twice decls must map 1-to-1 to distinct P' decls");
+                assert!(v0.index() < v1.index(), "inclusion order must be preserved");
 
-            let f0 = u.decl_map.get(hdr_fns[0]).expect("first hdr_fn should map");
-            let f1 = u.decl_map.get(hdr_fns[1]).expect("second hdr_fn should map");
-            assert_ne!(f0, f1, "both hdr_fn decls must map 1-to-1 to distinct P' decls");
-            assert!(f0.index() < f1.index(), "inclusion order must be preserved");
-        })
+                let f0 = u.decl_map.get(hdr_fns[0]).expect("first hdr_fn should map");
+                let f1 = u.decl_map.get(hdr_fns[1]).expect("second hdr_fn should map");
+                assert_ne!(f0, f1, "both hdr_fn decls must map 1-to-1 to distinct P' decls");
+                assert!(f0.index() < f1.index(), "inclusion order must be preserved");
+            },
+        )
         .unwrap();
         assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
     })
@@ -1993,6 +2610,7 @@ namespace Impl {
 
     let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
         let p_ast = fe_p.ast;
+        let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let box_tmpl = find_decl_in_ns(p_ast, "Impl", "Box", DeclKind::ClassTemplate);
         let edit_target = find_decl_in_ns(p_ast, "Impl", "edit_target", DeclKind::Var);
         let fr = p_ast.decl_extents.decl_file_range(edit_target, fe_p.sm).unwrap();
@@ -2038,8 +2656,15 @@ namespace Impl {
             moves: vec![],
         };
 
-        let out =
-            run_exact_path(p_ast, fe_p.sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+        let out = run_exact_path(
+            p_ast,
+            fe_p.sm,
+            &p_cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &edit,
+            |u| {
                 u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
 
                 // 1. Implicit deduction guides (and their wrapping FunctionTemplates) map!
@@ -2249,6 +2874,7 @@ namespace BenchDst {
         let r = run_front_end("kiln++", &cl_vec, opts_with_extents(), |fe_p| {
             let p_ast = fe_p.ast;
             let p_sm = fe_p.sm;
+            let p_cfg = ExactPathConfig::from_front_end(fe_p);
             let moved = find_decl_in_ns(p_ast, c.src_ns, c.fn_name, DeclKind::Function);
             let dst_openings = find_ns_openings(p_ast, c.dst_ns);
             let dst_ns = dst_openings[0];
@@ -2260,6 +2886,7 @@ namespace BenchDst {
             let out = run_exact_path(
                 p_ast,
                 p_sm,
+                &p_cfg,
                 "kiln++",
                 &cl_vec,
                 opts_with_extents(),

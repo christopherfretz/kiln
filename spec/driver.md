@@ -1971,11 +1971,10 @@ as the parser options take it.
 
 #### Exact-path edited re-run (WP-3994)
 
-`kiln_driver::exact_path::run_exact_path(p_ast, p_sm, argv0, command_line, options, edit, f)`
-(and `run_exact_path_with_config(..., p_config, ...)`) supports tooling
-clients that fall back from an incremental view query by applying the edit
-for real and running Kiln's unified namespace-qualified lookup on the edited
-program `P'`:
+`kiln_driver::exact_path::run_exact_path(p_ast, p_sm, p_config, argv0, command_line, options, edit, f)`
+supports tooling clients that fall back from an incremental view query by
+applying the edit for real and running Kiln's unified namespace-qualified
+lookup on the edited program `P'`:
 
 - **Overlay application and strict edit/move validation:** `ExactPathEdit`
   carries per-file byte-range replacements (`FileEdit` / `TextReplacement`)
@@ -1993,24 +1992,37 @@ program `P'`:
   target file must exist and be loaded in `P'`, and `[target_start,
   target_end)` must be non-empty, within the target file's length, contained
   within an inserted replacement span of that file's edit, and aligned on
-  valid UTF-8, non-whitespace, non-mid-identifier boundaries.
-- **Configuration equivalence and PCH refusal:** `P'` runs through
+  valid UTF-8, non-whitespace, non-mid-identifier boundaries. Inside
+  `DeclMap::build`, moved declarations additionally require verbatim §19
+  extent byte equality or matching canonical printed signature (`DiagNames`
+  type text / template parameter signature) so swapped overloads yield
+  `UnmappedReason::NoCounterpart` instead of mapping to the wrong overload.
+- **Mandatory configuration equivalence and PCH refusal:** `P'` runs through
   `run_front_end` with the exact `argv0`, expanded `command_line`,
   `options.environment`, `options.working_directory`, and `options.pch_probe`
   of the TU, enabling `FrontEndOptions::decl_extents = true` on `P'` without
   altering C++ language semantics. `P` must have been parsed with
-  `decl_extents` enabled (`ExactPathError::DeclExtentsDisabled` otherwise).
-  Before building `DeclMap` or invoking `f`, `run_exact_path` compares `P`'s
-  and `P'`'s `<built-in>` predefines buffer, `<command line>` buffer
-  (`-D`/`-U`/`-include`/`-imacros`), and `Ast` language/target options
-  (`lang_c`, `freestanding`, `contract_semantic`, target builtin layout, type
-  options), and `run_exact_path_with_config` additionally checks
-  `ExactPathConfig::from_front_end` (full `LangStd`, `Target`, and semantic
-  `ParseOptions`), refusing any difference with
-  `ExactPathError::ConfigMismatch`. Any PCH flag (`-include-pch`,
-  `-Xclang -include-pch`, `-emit-pch`, or a probed `<h>.pch`/`.gch` detected
-  via structured `DiagId::drv_front_end_unsupported` + arg `"-include-pch"`
-  when `options.pch_probe` is true) is refused with
+  `decl_extents` enabled (`ExactPathError::DeclExtentsDisabled` otherwise),
+  and the caller must supply `p_config: &ExactPathConfig` captured from `P`'s
+  `FrontEnd` via `ExactPathConfig::from_front_end` (there is no unchecked
+  variant). Before building `DeclMap` or invoking `f`, `run_exact_path`
+  unconditionally compares `P` and `P'` across every configuration dimension:
+  full expanded `argv` (including `@response` file expansion), driver mode,
+  effective working directory, realized header-search list
+  (`SearchList::identity_text`) and `--embed-dir=`, sysroot / `-isysroot` /
+  `-resource-dir` / GCC toolchain / `-stdlib=`, `-fmodule-file=` /
+  `-fprebuilt-module-path=` / module-cache configuration, relevant environment
+  variables (`CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`,
+  `OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`, `SDKROOT`, plus driver,
+  toolchain, time, and cache variables), `<built-in>` predefines buffer,
+  `<command line>` buffer (`-D`/`-U`/`-include`/`-imacros`), `LangStd`,
+  `Target`, complete semantic `ParseOptions` (including
+  `-f[no-]access-control`, `-f[no-]exceptions`, `-f[no-]rtti`, contracts,
+  permissive mode, and target features), and preprocessor/constexpr options,
+  refusing any difference with `ExactPathError::ConfigMismatch`. Any PCH flag
+  (`-include-pch`, `-Xclang -include-pch`, `-emit-pch`, or a probed
+  `<h>.pch`/`.gch` detected via structured `DiagId::drv_front_end_unsupported`
+  + arg `"-include-pch"` when `options.pch_probe` is true) is refused with
   `ExactPathError::PchRefused`.
 - **Total declaration map, module visibility, and lookup helper:** inside
   `f(&ExactPathUnit)`, the caller sees `unit.front_end` (`&FrontEnd` for `P'`)

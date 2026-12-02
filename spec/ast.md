@@ -911,14 +911,17 @@ and read-only tooling queries on a finished `Ast`:
   `Sema::lookup_qualified_walk` delegates its namespace branch directly to
   `Ast::walk_ns_qualified`, retaining only the dependent-context check, class
   member lookup, and lookup-mark recording.
-- **Unified ambiguity classification:** `Ast::tag_type`,
-  `Ast::designated_type`, `Ast::is_ambiguous_ordinary_lookup`, and
-  `Ast::is_ambiguous_namespace_scope_lookup` own the canonical type-identity,
-  namespace-alias canonicalization (`resolve_alias`), overload-set, invalid
-  declaration, and unresolved-using rules; both `Sema::is_ambiguous_lookup` /
+- **Unified ambiguity classification and read-only entry points (`kiln_ast::lookup`):**
+  `Ast::tag_type`, `Ast::designated_type`, `Ast::is_ambiguous_ordinary_lookup`,
+  `Ast::is_ambiguous_namespace_scope_lookup`, and `Ast::classify_ns_lookup`
+  own the canonical type-identity, namespace-alias canonicalization
+  (`resolve_alias`), overload-set, invalid declaration, unresolved-using, and
+  per-`LookupKind` dispatch rules (including the `LookupKind::All` same-scope
+  tag + non-tag rule); both `Sema::is_ambiguous_lookup` /
   `Sema::is_ambiguous_namespace_scope_lookup` and `Ast::lookup_ns_qualified`
-  delegate to them.
-- **Read-only entry points (`kiln_ast::exact_map`):**
+  delegate to them (`kiln_ast::exact_map` contains no lookup-classification
+  logic of its own and re-exports `NsLookupKind`, `NsLookupEntry`, and
+  `NsLookupResult`).
   - `NsLookupEntry { decl: DeclId, found: DeclId }`: `decl` is the resolved
     latest declaration (with any `UsingShadow` stripped), `found` is the
     declaration lookup actually hit (`UsingShadow` when found through a
@@ -944,10 +947,12 @@ to `P'`'s `Ast`:
   (`P DeclId -> P' DeclId`) **or** `unmapped` (`P DeclId -> UnmappedReason`),
   never both and never neither. `inverse` (`P' DeclId -> P DeclId`) is the
   exact inverse of `forward`. Whenever two `P` declarations compete for the
-  same `P'` declaration—or multiple `P'` declarations match one `P`
-  declaration—none is guessed; every competing declaration is marked
-  `UnmappedReason::Ambiguous`. `DeclMap::verify_invariants` checks both
-  invariants.
+  same `P'` declaration—within one pass or across passes (for example, a
+  pass-2 proposer colliding with a pass-1 mapping)—or multiple `P'`
+  declarations match one `P` declaration, none is guessed: any existing
+  mapping to that `P'` declaration is evicted and every competing `P`
+  declaration is marked `UnmappedReason::Ambiguous`. `DeclMap::verify_invariants`
+  checks both invariants.
 - **Closed `UnmappedReason` enum (no `Other` catch-all):**
   - `NoExtent`: no §19 extent row recorded in `P` (non-implicit).
   - `MacroExpansion`: §19 full bounds, declared name, or namespace header
@@ -977,11 +982,19 @@ to `P'`'s `Ast`:
   1. `TranslationUnit`: `p_ast.tu -> pp_ast.tu`.
   2. **Moved declarations** (`MovedDecl`): matched by `(target_file,
      target_start, target_end, DeclKind, portable_name)` in `P'` (narrowed
-     by shifted `own`/`name` spans when the moved text length is unchanged).
-     Declarations strictly inside a moved compound declaration (such as
-     members of a moved class or parameters/locals of a moved function) shift
-     rigidly by `target_start - orig_start` into `target_file` when length is
-     preserved, or become `ExtentChangedByEdit` otherwise.
+     by shifted `own`/`name` spans when the moved text length is unchanged),
+     and filtered for compatibility: either the pasted §19 source bytes equal
+     the original §19 extent bytes in `P` (covering verbatim moves even when
+     enclosing namespace qualification changes) or, for typed and templated
+     declarations, the canonical printed signature (`DiagNames` canonical
+     type text and template parameter signature) matches—rejecting swapped
+     overloads (such as `void f(int)` vs `void f(double)`) with
+     `UnmappedReason::NoCounterpart`. Declarations strictly inside a moved
+     compound declaration (such as members of a moved class or
+     parameters/locals of a moved function) shift rigidly by
+     `target_start - orig_start` into `target_file` when length is preserved
+     and undergo the same compatibility check, or become
+     `ExtentChangedByEdit` otherwise.
   3. **Kept declarations in unedited files** (untouched headers included):
      matched by physical file identity (`(dev, ino)` on Unix, normalized path
      elsewhere), exact §19 byte range, `DeclKind`, portable name, and

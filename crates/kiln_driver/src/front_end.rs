@@ -265,6 +265,11 @@ pub struct FrontEnd<'r, 'sm> {
     pub consulted: &'r [Consulted],
     /// The lookup log, when `record_lookups` was set.
     pub lookups: Option<&'r LookupLog>,
+    /// The parsed driver arguments of this run (expanded `argv`, working
+    /// directory, sysroot, `-fmodule-file` map, environment, etc.).
+    pub(crate) args: &'r Args,
+    /// Realized header search list identity ([`kiln_pp::SearchList::identity_text`]).
+    pub(crate) search_identity: &'r str,
 }
 
 impl std::fmt::Debug for FrontEnd<'_, '_> {
@@ -569,6 +574,8 @@ pub(crate) struct Unit<'u, 'sm> {
     pub(crate) lang: &'u LangStd,
     pub(crate) popts: &'u ParseOptions,
     pub(crate) main: Option<FileId>,
+    pub(crate) args: &'u Args,
+    pub(crate) search_identity: &'u str,
 }
 
 /// The entry's hooks in the job: the preprocessor's, the parser's
@@ -601,6 +608,8 @@ impl Hooks<'_> {
             token_table: unit.tu.token_table.as_ref(),
             consulted: &consulted,
             lookups: lookups.as_ref(),
+            args: unit.args,
+            search_identity: unit.search_identity,
         };
         (self.see)(&fe);
     }

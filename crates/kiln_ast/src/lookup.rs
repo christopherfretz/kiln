@@ -549,6 +549,75 @@ impl FilteredLookup {
     }
 }
 
+/// One declaration found by plain namespace-qualified lookup on an [`Ast`]
+/// (`[namespace.qual]`, spec/ast.md §4.3.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NsLookupEntry {
+    /// The resolved declaration (latest declaration of the entity, with any
+    /// `UsingShadow` stripped).
+    pub decl: DeclId,
+    /// The declaration lookup actually found (the `UsingShadow` when found
+    /// through a using-declaration, else equal to `decl`).
+    pub found: DeclId,
+}
+
+/// The structured answer of plain namespace-qualified lookup
+/// ([`Ast::lookup_ns_qualified`], spec/ast.md §4.3.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NsLookupResult {
+    /// No matching declaration was found.
+    NotFound,
+    /// Unambiguous result: a single entity, a valid overload set, equivalent
+    /// type/namespace aliases designating one entity, or (for
+    /// [`LookupKind::All`]) a same-scope tag + non-tag pair.
+    Found(Vec<NsLookupEntry>),
+    /// Ambiguous lookup result: multiple conflicting entities were found.
+    Ambiguous(Vec<NsLookupEntry>),
+}
+
+impl NsLookupResult {
+    /// True if nothing was found.
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::NotFound)
+    }
+
+    /// True if lookup succeeded unambiguously.
+    pub fn is_found(&self) -> bool {
+        matches!(self, Self::Found(_))
+    }
+
+    /// True if lookup was ambiguous.
+    pub fn is_ambiguous(&self) -> bool {
+        matches!(self, Self::Ambiguous(_))
+    }
+
+    /// The returned entries (empty for [`Self::NotFound`]).
+    pub fn entries(&self) -> &[NsLookupEntry] {
+        match self {
+            Self::NotFound => &[],
+            Self::Found(v) | Self::Ambiguous(v) => v,
+        }
+    }
+
+    /// The single resolved declaration, if lookup found exactly one entry
+    /// unambiguously.
+    pub fn single(&self) -> Option<DeclId> {
+        match self {
+            Self::Found(v) if v.len() == 1 => Some(v[0].decl),
+            _ => None,
+        }
+    }
+}
+
+fn all_namespaces(ast: &Ast, decls: &[DeclId]) -> bool {
+    decls.iter().all(|&d| {
+        matches!(
+            ast.decls.get(ast.strip_shadow(d)).kind(),
+            DeclKind::Namespace | DeclKind::NamespaceAlias
+        )
+    })
+}
+
 impl Ast {
     /// True if declaration `d` is accepted by a lookup of `kind` under
     /// language mode `is_c`.
@@ -851,6 +920,160 @@ impl Ast {
         }
         keys.len() > 1
     }
+
+    /// Classifies a filtered namespace-qualified lookup result into
+    /// [`NsLookupResult::NotFound`], [`NsLookupResult::Found`], or
+    /// [`NsLookupResult::Ambiguous`] according to `kind` (spec/ast.md §4.3.2).
+    ///
+    /// Owns the dispatch from [`LookupKind`] to the unified ambiguity
+    /// predicates ([`Ast::is_ambiguous_ordinary_lookup`],
+    /// [`Ast::is_ambiguous_namespace_scope_lookup`], and the
+    /// [`LookupKind::All`] same-scope tag + non-tag rule).
+    pub fn classify_ns_lookup(
+        &self,
+        filtered: &FilteredLookup,
+        kind: LookupKind,
+    ) -> NsLookupResult {
+        let entries: Vec<NsLookupEntry> = filtered
+            .decls
+            .iter()
+            .copied()
+            .zip(filtered.found.iter().copied())
+            .map(|(decl, found)| NsLookupEntry { decl, found })
+            .collect();
+        match entries.len() {
+            0 => NsLookupResult::NotFound,
+            1 => NsLookupResult::Found(entries),
+            _ => {
+                let ambiguous = match kind {
+                    LookupKind::Namespace
+                    | LookupKind::Nested
+                    | LookupKind::Type
+                    | LookupKind::Tag => self.is_ambiguous_namespace_scope_lookup(&filtered.decls),
+                    LookupKind::Ordinary => {
+                        if all_namespaces(self, &filtered.decls) {
+                            self.is_ambiguous_namespace_scope_lookup(&filtered.decls)
+                        } else {
+                            self.is_ambiguous_ordinary_lookup(&filtered.decls)
+                        }
+                    }
+                    LookupKind::All => {
+                        if all_namespaces(self, &filtered.decls) {
+                            self.is_ambiguous_namespace_scope_lookup(&filtered.decls)
+                        } else if !self.is_ambiguous_ordinary_lookup(&filtered.decls) {
+                            false
+                        } else {
+                            let first_scope = scope_for_hiding(self, filtered.found[0]);
+                            let same_scope = filtered
+                                .found
+                                .iter()
+                                .all(|&f| scope_for_hiding(self, f) == first_scope);
+                            let tags: Vec<DeclId> = filtered
+                                .decls
+                                .iter()
+                                .copied()
+                                .filter(|&d| is_tag_kind(self.decls.get(d).kind()))
+                                .collect();
+                            let non_tags: Vec<DeclId> = filtered
+                                .decls
+                                .iter()
+                                .copied()
+                                .filter(|&d| !is_tag_kind(self.decls.get(d).kind()))
+                                .collect();
+                            let tags_ok = !self.is_ambiguous_ordinary_lookup(&tags);
+                            let non_tags_ok = !self.is_ambiguous_ordinary_lookup(&non_tags);
+                            !(same_scope && tags_ok && non_tags_ok)
+                        }
+                    }
+                };
+                if ambiguous {
+                    NsLookupResult::Ambiguous(entries)
+                } else {
+                    NsLookupResult::Found(entries)
+                }
+            }
+        }
+    }
+
+    /// Plain namespace-qualified lookup of `name` in namespace (or translation
+    /// unit) `ns` (`[namespace.qual]`, spec/ast.md §4.3.2), delegating to the
+    /// unified [`Ast::walk_ns_qualified`] core, module-visibility rules, and
+    /// [`Ast::classify_ns_lookup`].
+    ///
+    /// Resolves `NamespaceAlias`es, searches `ns`'s own table (including its
+    /// inline namespaces, skipping `ADL_ONLY` hidden friends and non-visible
+    /// module declarations), and if nothing acceptable is found searches
+    /// namespaces nominated by `ns`'s using-directives transitively (each
+    /// visited at most once, stopping along any branch that yields a match).
+    /// Deterministic and read-only.
+    pub fn lookup_ns_qualified(
+        &self,
+        ns: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> NsLookupResult {
+        self.lookup_ns_qualified_with_edges(self, ns, name, kind)
+    }
+
+    /// Plain namespace-qualified lookup over an arbitrary
+    /// [`LookupEdgeProvider`] (for overlaid or counterfactual lookup views
+    /// sharing the same core walk, module visibility, and ambiguity rules).
+    pub fn lookup_ns_qualified_with_edges<E: LookupEdgeProvider>(
+        &self,
+        edges: &E,
+        ns: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> NsLookupResult {
+        let resolved = self.resolve_alias(ns);
+        let k = self.decls.get(resolved).kind();
+        if !matches!(k, DeclKind::TranslationUnit | DeclKind::Namespace) {
+            return NsLookupResult::NotFound;
+        }
+        let holder = self.primary_context(self.redecl_context(resolved));
+        let vis = self.module_visibility();
+        let filtered = self.walk_ns_qualified(
+            edges,
+            holder,
+            name,
+            kind,
+            &mut |d| self.accept_lookup(d, kind, self.lang_c),
+            &mut |raw| self.module_visible_redecl(raw, &vis),
+            &mut |_, _, _| {},
+        );
+        self.classify_ns_lookup(&filtered, kind)
+    }
+
+    /// Plain namespace-qualified lookup of identifier `name` in namespace (or
+    /// translation unit) `ns`. Returns [`NsLookupResult::NotFound`] without
+    /// mutating the interner if `name` was never interned.
+    pub fn lookup_ns_qualified_name(
+        &self,
+        ns: DeclId,
+        name: &str,
+        kind: LookupKind,
+    ) -> NsLookupResult {
+        let Some(sym) = self.symbols().get(name) else {
+            return NsLookupResult::NotFound;
+        };
+        self.lookup_ns_qualified(ns, DeclName::ident(sym), kind)
+    }
+
+    /// Resolves a namespace path `ns_path` starting from `::` (`self.tu`) and
+    /// performs plain namespace-qualified lookup of identifier `name` in it.
+    pub fn lookup_ns_path(&self, ns_path: &[&str], name: &str, kind: LookupKind) -> NsLookupResult {
+        let mut cur = self.tu;
+        for &seg in ns_path {
+            match self.lookup_ns_qualified_name(cur, seg, LookupKind::Namespace) {
+                NsLookupResult::Found(v) if !v.is_empty() => {
+                    cur = self.resolve_alias(v[0].decl);
+                }
+                NsLookupResult::Ambiguous(v) => return NsLookupResult::Ambiguous(v),
+                _ => return NsLookupResult::NotFound,
+            }
+        }
+        self.lookup_ns_qualified_name(cur, name, kind)
+    }
 }
 
 #[cfg(test)]
@@ -941,6 +1164,53 @@ mod tests {
             Some(var_b)
         );
         assert_eq!(ast.decls.get(var_b).kind(), DeclKind::Var);
+    }
+
+    #[test]
+    fn classify_ns_lookup_dispatches_all_kinds() {
+        use super::FilteredLookup;
+        let mut ast =
+            Ast::new(std::sync::Arc::new(Interner::new()), crate::types::TypeContext::default());
+        let sym_a = ast.symbols().intern("A");
+        let sym_b = ast.symbols().intern("B");
+        let sym_t = ast.symbols().intern("Thing");
+        let (ns_a, ns_b, tag_a, var_a, var_b);
+        {
+            let mut b = AstBuilder::new(&mut ast);
+            let tu = b.ast().tu;
+            ns_a =
+                b.namespace(DeclHead::new(tu, DeclName::ident(sym_a), Loc::INVALID), false, None);
+            ns_b =
+                b.namespace(DeclHead::new(tu, DeclName::ident(sym_b), Loc::INVALID), false, None);
+            let int_ty = crate::ids::QualType::unqual(crate::ids::TypeId::INT);
+            tag_a = b.record(
+                DeclHead::new(ns_a, DeclName::ident(sym_t), Loc::INVALID),
+                crate::decl::TagKind::Struct,
+                None,
+            );
+            var_a = b.var(
+                DeclHead::new(ns_a, DeclName::ident(sym_t), Loc::INVALID),
+                int_ty,
+                crate::decl::VarSpec::default(),
+                None,
+            );
+            var_b = b.var(
+                DeclHead::new(ns_b, DeclName::ident(sym_t), Loc::INVALID),
+                int_ty,
+                crate::decl::VarSpec::default(),
+                None,
+            );
+        }
+        // Same-scope tag + non-tag is Found under LookupKind::All.
+        let same_scope = FilteredLookup { decls: vec![tag_a, var_a], found: vec![tag_a, var_a] };
+        assert!(ast.classify_ns_lookup(&same_scope, LookupKind::All).is_found());
+        // Cross-scope tag + non-tag is Ambiguous under LookupKind::All.
+        let cross_scope = FilteredLookup { decls: vec![tag_a, var_b], found: vec![tag_a, var_b] };
+        assert!(ast.classify_ns_lookup(&cross_scope, LookupKind::All).is_ambiguous());
+        // Empty filtered set is NotFound.
+        assert!(
+            ast.classify_ns_lookup(&FilteredLookup::default(), LookupKind::Ordinary).is_not_found()
+        );
     }
 
     /// The kept sums (WP-313) equal the sums over the sets after

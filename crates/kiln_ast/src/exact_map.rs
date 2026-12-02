@@ -1,6 +1,11 @@
-//! Plain namespace-qualified lookup on a finished [`Ast`] (spec/ast.md §4.3.2)
-//! and the total old-to-new declaration map [`DeclMap`] for exact-path
-//! re-parsing of edited translation units (spec/ast.md §4.3.3, WP-3994).
+//! Total old-to-new declaration map [`DeclMap`] and pre-image lookup
+//! annotation for exact-path re-parsing of edited translation units
+//! (spec/ast.md §4.3.3, WP-3994).
+//!
+//! Plain namespace-qualified lookup and its ambiguity classification live in
+//! [`crate::lookup`] (spec/ast.md §4.3.2); this module re-exports
+//! [`NsLookupKind`], [`NsLookupEntry`], and [`NsLookupResult`] and owns only
+//! `DeclMap` construction and pre-image annotation.
 //!
 //! Zero global mutable state; every output collection uses deterministic
 //! `DeclId` ordering (`BTreeMap` / sorted `Vec`).
@@ -17,236 +22,9 @@ use crate::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use crate::decl_extents::{DeclExtent, FileRangeError};
 use crate::diag_names::DiagNames;
 use crate::ids::DeclId;
-use crate::lookup::{
-    FilteredLookup, LookupEdgeProvider, LookupKind, is_tag_kind, scope_for_hiding,
-};
+pub use crate::lookup::{LookupKind as NsLookupKind, NsLookupEntry, NsLookupResult};
 use crate::names::{DeclName, DeclNameView, OverloadedOperator};
-use crate::types::{TypeNames, TypeView};
-
-// ---------------------------------------------------------------------------
-// §4.3.2 Plain namespace-qualified lookup on a finished Ast
-// ---------------------------------------------------------------------------
-
-/// Which declarations plain namespace-qualified lookup may find
-/// (`[namespace.qual]`, spec/ast.md §4.3.2). Alias for the unified
-/// [`LookupKind`] shared with `Sema`.
-pub type NsLookupKind = LookupKind;
-
-/// One declaration found by plain namespace-qualified lookup on an [`Ast`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct NsLookupEntry {
-    /// The resolved declaration (latest declaration of the entity, with any
-    /// `UsingShadow` stripped).
-    pub decl: DeclId,
-    /// The declaration lookup actually found (the `UsingShadow` when found
-    /// through a using-declaration, else equal to `decl`).
-    pub found: DeclId,
-}
-
-/// The structured answer of plain namespace-qualified lookup
-/// ([`Ast::lookup_ns_qualified`], spec/ast.md §4.3.2).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NsLookupResult {
-    /// No matching declaration was found.
-    NotFound,
-    /// Unambiguous result: a single entity, a valid overload set, equivalent
-    /// type/namespace aliases designating one entity, or (for
-    /// [`NsLookupKind::All`]) a same-scope tag + non-tag pair.
-    Found(Vec<NsLookupEntry>),
-    /// Ambiguous lookup result: multiple conflicting entities were found.
-    Ambiguous(Vec<NsLookupEntry>),
-}
-
-impl NsLookupResult {
-    /// True if nothing was found.
-    pub fn is_not_found(&self) -> bool {
-        matches!(self, Self::NotFound)
-    }
-
-    /// True if lookup succeeded unambiguously.
-    pub fn is_found(&self) -> bool {
-        matches!(self, Self::Found(_))
-    }
-
-    /// True if lookup was ambiguous.
-    pub fn is_ambiguous(&self) -> bool {
-        matches!(self, Self::Ambiguous(_))
-    }
-
-    /// The returned entries (empty for [`Self::NotFound`]).
-    pub fn entries(&self) -> &[NsLookupEntry] {
-        match self {
-            Self::NotFound => &[],
-            Self::Found(v) | Self::Ambiguous(v) => v,
-        }
-    }
-
-    /// The single resolved declaration, if lookup found exactly one entry
-    /// unambiguously.
-    pub fn single(&self) -> Option<DeclId> {
-        match self {
-            Self::Found(v) if v.len() == 1 => Some(v[0].decl),
-            _ => None,
-        }
-    }
-}
-
-fn all_namespaces(ast: &Ast, decls: &[DeclId]) -> bool {
-    decls.iter().all(|&d| {
-        matches!(
-            ast.decls.get(ast.strip_shadow(d)).kind(),
-            DeclKind::Namespace | DeclKind::NamespaceAlias
-        )
-    })
-}
-
-fn classify_filtered(ast: &Ast, filtered: &FilteredLookup, kind: NsLookupKind) -> NsLookupResult {
-    let entries: Vec<NsLookupEntry> = filtered
-        .decls
-        .iter()
-        .copied()
-        .zip(filtered.found.iter().copied())
-        .map(|(decl, found)| NsLookupEntry { decl, found })
-        .collect();
-    match entries.len() {
-        0 => NsLookupResult::NotFound,
-        1 => NsLookupResult::Found(entries),
-        _ => {
-            let ambiguous = match kind {
-                LookupKind::Namespace | LookupKind::Nested | LookupKind::Type | LookupKind::Tag => {
-                    ast.is_ambiguous_namespace_scope_lookup(&filtered.decls)
-                }
-                LookupKind::Ordinary => {
-                    if all_namespaces(ast, &filtered.decls) {
-                        ast.is_ambiguous_namespace_scope_lookup(&filtered.decls)
-                    } else {
-                        ast.is_ambiguous_ordinary_lookup(&filtered.decls)
-                    }
-                }
-                LookupKind::All => {
-                    if all_namespaces(ast, &filtered.decls) {
-                        ast.is_ambiguous_namespace_scope_lookup(&filtered.decls)
-                    } else if !ast.is_ambiguous_ordinary_lookup(&filtered.decls) {
-                        false
-                    } else {
-                        let first_scope = scope_for_hiding(ast, filtered.found[0]);
-                        let same_scope =
-                            filtered.found.iter().all(|&f| scope_for_hiding(ast, f) == first_scope);
-                        let tags: Vec<DeclId> = filtered
-                            .decls
-                            .iter()
-                            .copied()
-                            .filter(|&d| is_tag_kind(ast.decls.get(d).kind()))
-                            .collect();
-                        let non_tags: Vec<DeclId> = filtered
-                            .decls
-                            .iter()
-                            .copied()
-                            .filter(|&d| !is_tag_kind(ast.decls.get(d).kind()))
-                            .collect();
-                        let tags_ok = !ast.is_ambiguous_ordinary_lookup(&tags);
-                        let non_tags_ok = !ast.is_ambiguous_ordinary_lookup(&non_tags);
-                        !(same_scope && tags_ok && non_tags_ok)
-                    }
-                }
-            };
-            if ambiguous {
-                NsLookupResult::Ambiguous(entries)
-            } else {
-                NsLookupResult::Found(entries)
-            }
-        }
-    }
-}
-
-impl Ast {
-    /// Plain namespace-qualified lookup of `name` in namespace (or translation
-    /// unit) `ns` (`[namespace.qual]`, spec/ast.md §4.3.2), delegating to the
-    /// unified [`Ast::walk_ns_qualified`] core and module-visibility rules.
-    ///
-    /// Resolves `NamespaceAlias`es, searches `ns`'s own table (including its
-    /// inline namespaces, skipping `ADL_ONLY` hidden friends and non-visible
-    /// module declarations), and if nothing acceptable is found searches
-    /// namespaces nominated by `ns`'s using-directives transitively (each
-    /// visited at most once, stopping along any branch that yields a match).
-    /// Ambiguity classification delegates to
-    /// [`Ast::is_ambiguous_ordinary_lookup`] and
-    /// [`Ast::is_ambiguous_namespace_scope_lookup`]. Deterministic and
-    /// read-only.
-    pub fn lookup_ns_qualified(
-        &self,
-        ns: DeclId,
-        name: DeclName,
-        kind: NsLookupKind,
-    ) -> NsLookupResult {
-        self.lookup_ns_qualified_with_edges(self, ns, name, kind)
-    }
-
-    /// Plain namespace-qualified lookup over an arbitrary
-    /// [`LookupEdgeProvider`] (for overlaid or counterfactual lookup views
-    /// sharing the same core walk, module visibility, and ambiguity rules).
-    pub fn lookup_ns_qualified_with_edges<E: LookupEdgeProvider>(
-        &self,
-        edges: &E,
-        ns: DeclId,
-        name: DeclName,
-        kind: NsLookupKind,
-    ) -> NsLookupResult {
-        let resolved = self.resolve_alias(ns);
-        let k = self.decls.get(resolved).kind();
-        if !matches!(k, DeclKind::TranslationUnit | DeclKind::Namespace) {
-            return NsLookupResult::NotFound;
-        }
-        let holder = self.primary_context(self.redecl_context(resolved));
-        let vis = self.module_visibility();
-        let filtered = self.walk_ns_qualified(
-            edges,
-            holder,
-            name,
-            kind,
-            &mut |d| self.accept_lookup(d, kind, self.lang_c),
-            &mut |raw| self.module_visible_redecl(raw, &vis),
-            &mut |_, _, _| {},
-        );
-        classify_filtered(self, &filtered, kind)
-    }
-
-    /// Plain namespace-qualified lookup of identifier `name` in namespace (or
-    /// translation unit) `ns`. Returns [`NsLookupResult::NotFound`] without
-    /// mutating the interner if `name` was never interned.
-    pub fn lookup_ns_qualified_name(
-        &self,
-        ns: DeclId,
-        name: &str,
-        kind: NsLookupKind,
-    ) -> NsLookupResult {
-        let Some(sym) = self.symbols().get(name) else {
-            return NsLookupResult::NotFound;
-        };
-        self.lookup_ns_qualified(ns, DeclName::ident(sym), kind)
-    }
-
-    /// Resolves a namespace path `ns_path` starting from `::` (`self.tu`) and
-    /// performs plain namespace-qualified lookup of identifier `name` in it.
-    pub fn lookup_ns_path(
-        &self,
-        ns_path: &[&str],
-        name: &str,
-        kind: NsLookupKind,
-    ) -> NsLookupResult {
-        let mut cur = self.tu;
-        for &seg in ns_path {
-            match self.lookup_ns_qualified_name(cur, seg, NsLookupKind::Namespace) {
-                NsLookupResult::Found(v) if !v.is_empty() => {
-                    cur = self.resolve_alias(v[0].decl);
-                }
-                NsLookupResult::Ambiguous(v) => return NsLookupResult::Ambiguous(v),
-                _ => return NsLookupResult::NotFound,
-            }
-        }
-        self.lookup_ns_qualified_name(cur, name, kind)
-    }
-}
+use crate::types::{PrintOptions, TypeNames, TypeView, print_type};
 
 // ---------------------------------------------------------------------------
 // §4.3.3 Exact-path edits, closed UnmappedReason, DeclMap, and mapped lookup
@@ -793,6 +571,7 @@ impl DeclMap {
         let mut forward: BTreeMap<DeclId, DeclId> = BTreeMap::new();
         let mut inverse: BTreeMap<DeclId, DeclId> = BTreeMap::new();
         let mut unmapped: BTreeMap<DeclId, UnmappedReason> = BTreeMap::new();
+        let mut conflicted: BTreeSet<DeclId> = BTreeSet::new();
 
         // Pass 0: TranslationUnit root.
         forward.insert(old_ast.tu, new_ast.tu);
@@ -804,6 +583,8 @@ impl DeclMap {
             old_sm,
             old_files: &old_files,
             old_inc_ranks: &old_inc_ranks,
+            new_ast,
+            new_sm,
             new_index: &new_index,
             edit_map: &edit_map,
             move_map: &move_map,
@@ -823,7 +604,7 @@ impl DeclMap {
                 Pass1Decision::DeferImplicit => deferred_implicit.push(d),
             }
         }
-        commit_proposals(proposals, &mut forward, &mut inverse, &mut unmapped);
+        commit_proposals(proposals, &mut forward, &mut inverse, &mut unmapped, &mut conflicted);
 
         // Pass 2: Owner-mapped implicit/synthesized declarations and unique
         // TU-scope builtins (fixed-point, up to 5 iterations: class implicits,
@@ -839,7 +620,14 @@ impl DeclMap {
             edit_map: &edit_map,
             moved_blocks: &moved_blocks,
         };
-        run_pass2_implicits(&p2_ctx, deferred_implicit, &mut forward, &mut inverse, &mut unmapped);
+        run_pass2_implicits(
+            &p2_ctx,
+            deferred_implicit,
+            &mut forward,
+            &mut inverse,
+            &mut unmapped,
+            &mut conflicted,
+        );
 
         DeclMap { forward, inverse, unmapped }
     }
@@ -850,6 +638,8 @@ struct Pass1Ctx<'a> {
     old_sm: &'a SourceManager,
     old_files: &'a BTreeMap<FileId, FileIdentity>,
     old_inc_ranks: &'a BTreeMap<(FileIdentity, u32), u32>,
+    new_ast: &'a Ast,
+    new_sm: &'a SourceManager,
     new_index: &'a NewIndex,
     edit_map: &'a BTreeMap<&'a FileIdentity, &'a [TextReplacement]>,
     move_map: &'a BTreeMap<DeclId, &'a ResolvedMove>,
@@ -884,7 +674,10 @@ impl Pass1Ctx<'_> {
                 name,
             };
             let subs = shifted_subranges_for_explicit_move(self.old_ast, self.old_sm, d, m);
-            return Self::from_match(self.new_index.resolve(&key, subs, None, None));
+            let outcome = self.new_index.resolve_with_filter(&key, subs, None, None, |cand| {
+                moved_decl_compatible(self.old_ast, self.old_sm, d, self.new_ast, self.new_sm, cand)
+            });
+            return Self::from_match(outcome);
         }
 
         let Some(ext) = self.old_ast.decl_extents.get(d) else {
@@ -928,14 +721,16 @@ impl Pass1Ctx<'_> {
                 && b.orig_start <= fr.start
                 && fr.end <= b.orig_end
         }) {
-            return self.match_in_moved_block(ext, fr.start, fr.end, kind, name, blk);
+            return self.match_in_moved_block(d, ext, fr.start, fr.end, kind, name, blk);
         }
 
         self.match_kept_decl(d, ext, orig_file, fr.start, fr.end, kind, name)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn match_in_moved_block(
         &self,
+        d: DeclId,
         ext: &DeclExtent,
         start: u32,
         end: u32,
@@ -962,7 +757,10 @@ impl Pass1Ctx<'_> {
             kind: kind as u8,
             name,
         };
-        Self::from_match(self.new_index.resolve(&key, subs, None, None))
+        let outcome = self.new_index.resolve_with_filter(&key, subs, None, None, |cand| {
+            moved_decl_compatible(self.old_ast, self.old_sm, d, self.new_ast, self.new_sm, cand)
+        });
+        Self::from_match(outcome)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1222,6 +1020,7 @@ fn run_pass2_implicits(
     forward: &mut BTreeMap<DeclId, DeclId>,
     inverse: &mut BTreeMap<DeclId, DeclId>,
     unmapped: &mut BTreeMap<DeclId, UnmappedReason>,
+    conflicted: &mut BTreeSet<DeclId>,
 ) {
     let idx = build_pass2_index(ctx.old_ast, ctx.new_ast);
     let mut ambiguous_deferred: BTreeSet<DeclId> = BTreeSet::new();
@@ -1245,7 +1044,7 @@ fn run_pass2_implicits(
             }
         }
         let progressed = !pass_proposals.is_empty();
-        commit_proposals(pass_proposals, forward, inverse, unmapped);
+        commit_proposals(pass_proposals, forward, inverse, unmapped, conflicted);
         remaining = next_remaining;
         if !progressed {
             break;
@@ -1476,11 +1275,24 @@ impl NewIndex {
         want_owner: Option<&OwnerPath>,
         want_inclusion: Option<u32>,
     ) -> MatchOutcome {
+        self.resolve_with_filter(key, want, want_owner, want_inclusion, |_| true)
+    }
+
+    fn resolve_with_filter(
+        &self,
+        key: &PrimaryKey,
+        want: SubRanges,
+        want_owner: Option<&OwnerPath>,
+        want_inclusion: Option<u32>,
+        mut allow: impl FnMut(DeclId) -> bool,
+    ) -> MatchOutcome {
         let Some(entries) = self.by_key.get(key) else {
             return MatchOutcome::None;
         };
-        let mut cands: Vec<&NewEntry> =
-            entries.iter().filter(|e| want_owner.is_none_or(|o| &e.owner == o)).collect();
+        let mut cands: Vec<&NewEntry> = entries
+            .iter()
+            .filter(|e| want_owner.is_none_or(|o| &e.owner == o) && allow(e.decl))
+            .collect();
         if cands.len() > 1
             && let Some(inc) = want_inclusion
         {
@@ -1513,6 +1325,121 @@ impl NewIndex {
             [one] => MatchOutcome::Unique(one.decl),
             _ => MatchOutcome::Ambiguous,
         }
+    }
+}
+
+fn extent_bytes<'a>(ast: &Ast, sm: &'a SourceManager, d: DeclId) -> Option<&'a [u8]> {
+    let fr = ast.decl_extents.decl_file_range(d, sm).ok()?;
+    fr.text(sm).map(str::as_bytes)
+}
+
+fn write_template_param_list_sig(
+    ast: &Ast,
+    params: crate::ids::TemplateParamListId,
+    names: &DiagNames<'_>,
+    out: &mut String,
+) {
+    out.push_str("template<");
+    let raw_params = ast.lists.get(ast.templates.param_list(params).params);
+    for (i, &raw) in raw_params.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let pd = DeclId::new(raw);
+        let pn = ast.decls.get(pd);
+        match pn.kind() {
+            DeclKind::TemplateTypeParm => out.push_str("type"),
+            DeclKind::NonTypeTemplateParm => {
+                out.push_str("nttp:");
+                if let Some(ty) = pn.ty() {
+                    let s = print_type(&ast.types, names, ty, PrintOptions::CANONICAL);
+                    out.push_str(&s);
+                }
+            }
+            DeclKind::TemplateTemplateParm => {
+                out.push_str("tmpl");
+                if let Some(tp) = ast.template_parm(pd)
+                    && let Some(sub) = tp.params
+                {
+                    write_template_param_list_sig(ast, sub, names, out);
+                }
+            }
+            other => {
+                let _ = write!(out, "{other:?}");
+            }
+        }
+        if ast.template_parm(pd).is_some_and(|tp| tp.pack) {
+            out.push_str("...");
+        }
+    }
+    out.push('>');
+}
+
+/// Canonical printed signature (`DiagNames` type text) for typed and templated
+/// declarations, used to reject mis-specified [`MovedDecl`] mappings (such as
+/// swapping `void f(int)` and `void f(double)`).
+fn decl_signature(ast: &Ast, d: DeclId) -> Option<String> {
+    let n = ast.decls.get(d);
+    let names = DiagNames::of_ast(ast).canonical_args();
+    match n.kind() {
+        DeclKind::Function
+        | DeclKind::CXXMethod
+        | DeclKind::CXXConstructor
+        | DeclKind::CXXDestructor
+        | DeclKind::CXXConversion
+        | DeclKind::CXXDeductionGuide
+        | DeclKind::Var
+        | DeclKind::Field
+        | DeclKind::ParmVar
+        | DeclKind::Typedef
+        | DeclKind::TypeAlias
+        | DeclKind::NonTypeTemplateParm => {
+            let ty = n.ty()?;
+            Some(print_type(&ast.types, &names, ty, PrintOptions::CANONICAL))
+        }
+        DeclKind::FunctionTemplate
+        | DeclKind::VarTemplate
+        | DeclKind::TypeAliasTemplate
+        | DeclKind::ClassTemplate => {
+            let ti = ast.template_info(d)?;
+            let mut out = String::new();
+            write_template_param_list_sig(ast, ti.params, &names, &mut out);
+            if let Some(pat) = ti.pattern
+                && let Some(pat_sig) = decl_signature(ast, pat)
+            {
+                out.push(' ');
+                out.push_str(&pat_sig);
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+/// True when a moved declaration `old_d` in `P` is compatible with candidate
+/// `new_d` in `P'`: either its pasted source bytes equal its original §19
+/// extent bytes (handling verbatim moves even when an enclosing namespace
+/// qualification changes, such as `struct S { S* self(); };`), or its
+/// canonical printed signature (`DiagNames` type text) matches (handling
+/// re-indentation or qualifier adjustments while rejecting swapped overloads).
+fn moved_decl_compatible(
+    old_ast: &Ast,
+    old_sm: &SourceManager,
+    old_d: DeclId,
+    new_ast: &Ast,
+    new_sm: &SourceManager,
+    new_d: DeclId,
+) -> bool {
+    if let (Some(a), Some(b)) =
+        (extent_bytes(old_ast, old_sm, old_d), extent_bytes(new_ast, new_sm, new_d))
+        && a == b
+    {
+        return true;
+    }
+    match (decl_signature(old_ast, old_d), decl_signature(new_ast, new_d)) {
+        (Some(old_sig), Some(new_sig)) => old_sig == new_sig,
+        (None, None) => true,
+        _ => false,
     }
 }
 
@@ -1704,9 +1631,20 @@ fn commit_proposals(
     forward: &mut BTreeMap<DeclId, DeclId>,
     inverse: &mut BTreeMap<DeclId, DeclId>,
     unmapped: &mut BTreeMap<DeclId, UnmappedReason>,
+    conflicted: &mut BTreeSet<DeclId>,
 ) {
     for (d_prime, proposers) in proposals {
-        if inverse.contains_key(&d_prime) || proposers.len() > 1 {
+        if proposers.is_empty() {
+            continue;
+        }
+        let already_mapped = inverse.remove(&d_prime);
+        let already_conflicted = conflicted.contains(&d_prime);
+        if already_mapped.is_some() || already_conflicted || proposers.len() > 1 {
+            conflicted.insert(d_prime);
+            if let Some(existing_p) = already_mapped {
+                forward.remove(&existing_p);
+                unmapped.insert(existing_p, UnmappedReason::Ambiguous);
+            }
             for p_decl in proposers {
                 unmapped.insert(p_decl, UnmappedReason::Ambiguous);
             }
@@ -2135,5 +2073,49 @@ mod tests {
     fn normalize_path_collapses_dots() {
         assert_eq!(normalize_path(Path::new("/a/b/../c/./d.h")), PathBuf::from("/a/c/d.h"));
         assert_eq!(normalize_path(Path::new("a/b/../c")), PathBuf::from("a/c"));
+    }
+
+    #[test]
+    fn commit_proposals_evicts_cross_pass_collisions() {
+        let mut forward = BTreeMap::new();
+        let mut inverse = BTreeMap::new();
+        let mut unmapped = BTreeMap::new();
+        let mut conflicted = BTreeSet::new();
+
+        let p1 = DeclId::new(10);
+        let p2 = DeclId::new(20);
+        let p3 = DeclId::new(30);
+        let p_ok = DeclId::new(40);
+        let target = DeclId::new(100);
+        let target_ok = DeclId::new(200);
+
+        // Pass 1 maps p1 -> target and p_ok -> target_ok.
+        let mut pass1 = BTreeMap::new();
+        pass1.insert(target, vec![p1]);
+        pass1.insert(target_ok, vec![p_ok]);
+        commit_proposals(pass1, &mut forward, &mut inverse, &mut unmapped, &mut conflicted);
+        assert_eq!(forward.get(&p1), Some(&target));
+        assert_eq!(inverse.get(&target), Some(&p1));
+
+        // Pass 2 proposes p2 -> target: BOTH p1 (from pass 1) and p2 must be
+        // unmapped as Ambiguous, leaving target unmapped in inverse!
+        let mut pass2 = BTreeMap::new();
+        pass2.insert(target, vec![p2]);
+        commit_proposals(pass2, &mut forward, &mut inverse, &mut unmapped, &mut conflicted);
+        assert!(!forward.contains_key(&p1));
+        assert!(!forward.contains_key(&p2));
+        assert!(!inverse.contains_key(&target));
+        assert_eq!(unmapped.get(&p1), Some(&UnmappedReason::Ambiguous));
+        assert_eq!(unmapped.get(&p2), Some(&UnmappedReason::Ambiguous));
+        assert_eq!(forward.get(&p_ok), Some(&target_ok));
+
+        // A later Pass 3 proposing p3 -> target also sees target as conflicted
+        // and cannot silently steal it!
+        let mut pass3 = BTreeMap::new();
+        pass3.insert(target, vec![p3]);
+        commit_proposals(pass3, &mut forward, &mut inverse, &mut unmapped, &mut conflicted);
+        assert!(!forward.contains_key(&p3));
+        assert!(!inverse.contains_key(&target));
+        assert_eq!(unmapped.get(&p3), Some(&UnmappedReason::Ambiguous));
     }
 }
