@@ -12,6 +12,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Function template specializations begin their redeclaration chains at
   the first written explicit declaration, in that declaration's file.
+- Declaration images use version 126 for the written specialization
+  records and their carried default-argument references.
 
 ### Added (WP-3997)
 
