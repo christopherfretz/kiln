@@ -8450,11 +8450,15 @@ Later directives and the last nominated namespace follow `UdirPath`'s
 ordering above. Inline visibility alone adds no directive.
 
 The row uses the first eligible directive chain in lookup discovery
-order. When several declarations or using-shadows name the same selected
-entity, a direct visible declaration takes priority. When the lookup
-table coalesces duplicate directives to one nominee, the path uses the
-earliest matching directive of that step's holder. Overload resolution
-selects the path recorded for the winner at the written name.
+order to the declaration returned by lookup. The final nominated
+namespace's table holds `found`, including its using-shadow, or a
+redeclaration of `found` when module visibility selected an earlier
+one. A directly found declaration needs no directive. If provenance
+has no exact declaration match, the search uses the canonical entity.
+When the lookup table coalesces duplicate directives to one nominee,
+the path uses the earliest matching directive of that step's holder.
+Overload resolution selects the path recorded for the winner at the
+written name.
 `WrittenRefs::pattern_udir_path(id, candidate)` looks up a dependent
 pattern's candidate by its canonical declaration, and
 `Ast::spec_udir_path` and `Ast::subst_udir_path` expose the corresponding

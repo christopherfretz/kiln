@@ -2237,6 +2237,7 @@ impl Sema<'_, '_> {
     ) -> (Found, Option<WalkProvenance>) {
         if self.records_written_refs()
             && self.inst.stack.is_empty()
+            && !self.ast.lookup.has_no_using_directives()
             && matches!(self.kind_of(qualifier), DeclKind::Namespace | DeclKind::TranslationUnit)
         {
             let (found, walk) =

@@ -246,6 +246,7 @@ fn first_path_capture_scales_with_namespace_overload_candidates() {
         before.zip(after).map(|(before, after)| after - before)
     };
     if let (Some(small), Some(large)) = (cost(64), cost(256)) {
+        eprintln!("directive path search steps for 64 and 256 candidates: {small}, {large}");
         assert!(small > 0, "search steps are counted in debug builds");
         assert!(
             large <= 5 * small,

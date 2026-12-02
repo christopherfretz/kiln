@@ -168,6 +168,13 @@ pub(crate) type OperWalkEntry = (DeclName, Vec<(DeclId, DeclId)>, WalkProvenance
 pub(crate) struct WrittenNameCandidate {
     pub decl: DeclId,
     pub routes: Option<RouteSetId>,
+    pub udir: WrittenUdir,
+}
+
+/// The recorded terminal directive and independently verified path.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WrittenUdir {
+    pub terminal: Option<DeclId>,
     pub path: RefUdirPath,
 }
 
