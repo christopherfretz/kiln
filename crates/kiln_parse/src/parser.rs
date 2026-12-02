@@ -124,6 +124,9 @@ pub struct Parser<'a, 'sm> {
     /// The deprecation delay level of the member-declaration being
     /// parsed, closed by its first declarator ([`Sema::begin_delayed_deprecation`]).
     pub(crate) member_depr: Option<usize>,
+    /// Active `#pragma` state transitions recorded when §19 declaration
+    /// extents are enabled (WP-3994; transient, never snapshotted).
+    pub(crate) pragma_state_log: Vec<kiln_sema::PragmaStateEvent>,
     /// The `act_on_*` calls the class parser made, in order (for the
     /// sequence tests of spec/sema-class.md §2.1).
     #[cfg(test)]
@@ -523,12 +526,29 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             loop_hints: Vec::new(),
             fp_pragmas: Vec::new(),
             fp_intrin: false,
+            pragma_state_log: Vec::new(),
         };
         if p.src.get_mut().module_lines() {
             p.module_activate();
         }
         p.handle_events(0);
         p
+    }
+
+    /// Records the current declaration-affecting pragma state from [`Sema`]
+    /// at `loc` when §19 declaration extents are enabled (zero overhead when off).
+    pub(crate) fn record_pragma_state(&mut self, loc: Loc) {
+        if !self.s.ast.decl_extents.is_on() {
+            return;
+        }
+        if let Some(ev) = self.s.snapshot_pragma_state(loc) {
+            self.pragma_state_log.push(ev);
+        }
+    }
+
+    /// Consumes and returns the recorded pragma-state transition log.
+    pub(crate) fn take_pragma_state_log(&mut self) -> Vec<kiln_sema::PragmaStateEvent> {
+        std::mem::take(&mut self.pragma_state_log)
     }
 
     /// The builtin-macro literal table (spec/ast.md §22, WP-2821): enters
@@ -612,6 +632,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             late,
             late_fn,
             member_depr,
+            pragma_state_log: _,
             #[cfg(test)]
                 trace: _,
             in_stmt_expr,

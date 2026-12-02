@@ -114,7 +114,6 @@ impl Sema<'_, '_> {
         let slot = kind as usize;
         if name.is_empty() {
             self.clang_sections.0[slot] = None;
-            self.record_pragma_state(loc);
             return;
         }
         let flags = match kind {
@@ -146,7 +145,6 @@ impl Sema<'_, '_> {
         }
         let lit = self.ast.strings.intern(kiln_ast::strings::StringEncoding::Ordinary, name);
         self.clang_sections.0[slot] = Some((lit, loc));
-        self.record_pragma_state(loc);
     }
 
     /// clang `FinalizeDeclaration`: variable `v`, just declared, takes

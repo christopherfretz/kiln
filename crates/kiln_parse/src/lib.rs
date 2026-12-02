@@ -690,10 +690,11 @@ fn parse_to_end<'a, 'sm>(
 /// The end of [`parse_preprocessed`] and [`continue_preprocessed`]: the
 /// parser's last events, then the parts of a [`ParsedTu`].
 fn finish_tu<'a, 'sm>(
-    p: Parser<'a, 'sm>,
+    mut p: Parser<'a, 'sm>,
     main: &str,
     opts: &ParseOptions,
 ) -> (ParsedTu, Preprocessor<'sm, 'a>) {
+    let pragma_state_log = p.take_pragma_state_log();
     let (mut s, mut src) = p.finish();
     // The directive index of the lookup-time marks (spec/ast.md §18.17.3).
     s.ast.build_ref_directives();
@@ -716,7 +717,6 @@ fn finish_tu<'a, 'sm>(
     let image = s.take_module_image();
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
-    let pragma_state_log = s.take_pragma_state_log();
     let (mut ast, oven) = s.into_parts();
     // Copy data member descriptions from the Oven onto the finished AST so
     // post-parse AST queries (`Ast::linkage`, `Ast::is_tu_local`) and mangling

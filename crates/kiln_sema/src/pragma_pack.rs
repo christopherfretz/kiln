@@ -186,17 +186,15 @@ fn fnv1a_128(bytes: &[u8]) -> u128 {
 }
 
 impl Sema<'_, '_> {
-    /// Records the current declaration-affecting pragma state at `loc` when
-    /// §19 declaration extents are enabled (zero overhead when off).
-    pub(crate) fn record_pragma_state(&mut self, loc: Loc) {
-        if !self.ast.decl_extents.is_on() {
-            return;
-        }
+    /// Captures a portable snapshot of the current declaration-affecting
+    /// pragma state at `loc` (pure read-only query; zero fields on `Sema` so
+    /// PCH/BMI snapshot schemas stay unchanged).
+    pub fn snapshot_pragma_state(&self, loc: Loc) -> Option<PragmaStateEvent> {
         let sm = self.diags.sm();
         let exp = sm.expansion_loc(loc);
         let at = if exp.is_file() { exp } else { loc };
         if !at.is_file() {
-            return;
+            return None;
         }
         let clang_sections = std::array::from_fn(|i| {
             self.clang_sections.0[i].map(|(lit, _)| self.ast.strings.bytes(lit).to_vec())
@@ -222,13 +220,7 @@ impl Sema<'_, '_> {
             clang_attrs,
             clang_sections,
         };
-        self.pragma_state_log.push(PragmaStateEvent { loc: at, state });
-    }
-
-    /// Consumes and returns the pragma-state transition log recorded during
-    /// parsing (empty unless §19 declaration extents were enabled).
-    pub fn take_pragma_state_log(&mut self) -> Vec<PragmaStateEvent> {
-        std::mem::take(&mut self.pragma_state_log)
+        Some(PragmaStateEvent { loc: at, state })
     }
 
     /// `#pragma pack(...)` at `loc` (its `pack` token), parsed by the
@@ -277,7 +269,6 @@ impl Sema<'_, '_> {
             }
         }
         self.pack.act(loc, action, label, PackValue { mode, pack_attr: true, n });
-        self.record_pragma_state(loc);
     }
 
     /// `#pragma options align=k` / `#pragma align=k` at `loc` (the
@@ -310,7 +301,6 @@ impl Sema<'_, '_> {
             }
         };
         self.pack.act(loc, action, None, PackValue { mode, pack_attr: false, n: 0 });
-        self.record_pragma_state(loc);
     }
 
     /// The end of the translation unit: every push without its pop

@@ -23,9 +23,8 @@ use crate::Sema;
 
 impl Sema<'_, '_> {
     /// `#pragma ms_struct on|off|reset`.
-    pub fn act_on_pragma_ms_struct(&mut self, loc: Loc, on: bool) {
+    pub fn act_on_pragma_ms_struct(&mut self, on: bool) {
         self.ms_struct_pragma = on;
-        self.record_pragma_state(loc);
     }
 
     /// `{` of class `r`'s definition: the implicit `ms_struct` of an

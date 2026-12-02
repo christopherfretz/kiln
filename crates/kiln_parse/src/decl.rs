@@ -497,6 +497,9 @@ impl Parser<'_, '_> {
             opened.push(self.s.act_on_start_namespace(Some((n, l)), inl.is_some(), ns_loc, open));
         }
         self.apply_namespace_attrs(&opened, &attrs, nested_attrs, ns_amark);
+        if !attrs.is_empty() {
+            self.record_pragma_state(open);
+        }
         if self.ext_on() {
             let kws = std::iter::once(inline_loc).filter(|_| names.is_empty());
             let kws = kws.chain(names.iter().map(|x| x.2));
@@ -512,6 +515,9 @@ impl Parser<'_, '_> {
         let end = self.loc();
         for &ns in opened.iter().rev() {
             self.s.pop_namespace_visibility(ns, end);
+        }
+        if !attrs.is_empty() {
+            self.record_pragma_state(end);
         }
         let rbrace = if self.at(Punct::RBrace) { end } else { Loc::INVALID };
         self.expect_closing(Punct::RBrace, Punct::LBrace, open);

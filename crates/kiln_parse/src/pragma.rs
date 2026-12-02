@@ -593,11 +593,16 @@ impl Parser<'_, '_> {
             Event::ModuleDirective(_) | Event::UnitBegin { .. } | Event::UnitEnd { .. } => {}
             Event::PragmaPack { loc, action, label, align } => {
                 self.s.act_on_pragma_pack(loc, action, label.as_deref(), align);
+                self.record_pragma_state(loc);
             }
             Event::PragmaOptionsAlign { loc, kind } => {
                 self.s.act_on_pragma_options_align(kind, loc);
+                self.record_pragma_state(loc);
             }
-            Event::PragmaMsStruct { loc, on } => self.s.act_on_pragma_ms_struct(loc, on),
+            Event::PragmaMsStruct { loc, on } => {
+                self.s.act_on_pragma_ms_struct(on);
+                self.record_pragma_state(loc);
+            }
             Event::LoopHints { before, hints } => {
                 // Applied when the statement at `before` is parsed.
                 if let Some((_, v)) = self.loop_hints.iter_mut().find(|(l, _)| *l == before) {
@@ -610,6 +615,7 @@ impl Parser<'_, '_> {
             Event::PragmaClangSection(entries) => {
                 for (kind, loc, name) in entries {
                     self.s.act_on_pragma_clang_section(kind, loc, &name);
+                    self.record_pragma_state(loc);
                 }
             }
             // clang's `ActOnPragmaVisibility`; sema applies the pushed
@@ -617,18 +623,26 @@ impl Parser<'_, '_> {
             Event::Visibility { loc, push: Some(v) } => {
                 if VISIBILITIES.contains(&v.as_str()) {
                     self.s.act_on_pragma_visibility(Some(&v), loc);
+                    self.record_pragma_state(loc);
                 } else {
                     let d = self.s.diag(DiagId::sema_unknown_visibility, loc).arg(v);
                     self.emit(d);
                 }
             }
-            Event::Visibility { loc, push: None } => self.s.act_on_pragma_visibility(None, loc),
+            Event::Visibility { loc, push: None } => {
+                self.s.act_on_pragma_visibility(None, loc);
+                self.record_pragma_state(loc);
+            }
             Event::PragmaWeak { name, loc, target: None } => self.s.act_on_pragma_weak(name, loc),
             Event::PragmaWeak { name, loc, target: Some(t) } => {
                 self.s.act_on_pragma_weak_alias((name, loc), t);
             }
             Event::RedefineExtname { old, new } => self.s.act_on_pragma_redefine_extname(old, new),
-            Event::PragmaAttribute(p) => self.act_on_attr_pragma(p),
+            Event::PragmaAttribute(p) => {
+                let loc = p.loc;
+                self.act_on_attr_pragma(p);
+                self.record_pragma_state(loc);
+            }
         }
     }
 }
