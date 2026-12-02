@@ -2264,7 +2264,7 @@ impl Substituter<'_, '_, '_> {
                     return Err(SubstFail);
                 };
                 self.sema
-                    .act_on_nested_name_template_id(Some(pn), tmpl, t, template_kw, loc)
+                    .act_on_nested_name_template_id(Some(pn), tmpl, t, template_kw, loc, true)
                     .ok_or(SubstFail)
             }
             // Ruled out by `relook_member_root`.

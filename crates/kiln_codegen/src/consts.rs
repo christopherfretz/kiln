@@ -1167,31 +1167,14 @@ impl Cg<'_> {
                 ile.and_then(|l| crate::fold::flexible_elements_init(self.ast, l)) == Some(x)
             })
             .and_then(|x| self.folds.get(x).map(|c| (x, c)));
-        let (c, fs) = if let Some((x, v)) = fam {
+        let c = if let Some((x, v)) = fam {
             let xt = self.ast.exprs.get(x).ty();
-            let c = self.const_value(v, xt, Some(x), false)?;
-            let xit = self.tys.convert(xt);
-            (c, self.tys.size_align(&xit).0)
+            self.const_value(v, xt, Some(x), false)?
         } else {
             let fit = self.tys.convert(fq);
-            (self.image_const(img, off, &fit, sub)?, self.tys.size_align(&fit).0)
+            self.image_const(img, off, &fit, sub)?
         };
-        let mut elems = vec![c];
-        if size > fs {
-            let pt = self.m.types.array(LTy::I8, size - fs);
-            elems.push(if self.zero_init_padding() {
-                self.m.const_zero(pt)
-            } else {
-                self.m.const_undef(pt)
-            });
-        }
-        let want = self.m.types.struct_fields(t).map(<[LTy]>::to_vec).unwrap_or_default();
-        let got: Vec<LTy> = elems.iter().map(|&v| self.m.const_type(v)).collect();
-        if want == got {
-            self.m.const_struct(t, &elems).map_err(|e| ir_err(&e))
-        } else {
-            self.m.const_anon_struct(&elems, false).map_err(|e| ir_err(&e))
-        }
+        self.build_struct_const(t, size, &[(0, c)])
     }
 
     /// clang `EmitArrayConstant` over fully expanded elements, the first
