@@ -206,6 +206,8 @@ impl Sema<'_, '_> {
         let cache_ok = if hard_err {
             self.clang_compat >= 22 && self.diags.error_count() > printed
         } else {
+            // A non-hard satisfaction that printed an error is cached on
+            // purpose, since the program already fails.
             levels.levels.len() == 1 || self.sfinae_errors() == sfinae_before
         };
         if cacheable && cache_ok {
