@@ -48,7 +48,7 @@
 69:13-69:18  nns  'Outer' -> n1::Outer@14:8 q=69:9 in=calls@61:6
 69:20-69:22  expr  'i0' -> n1::Outer::i0@15:13 q=69:13 in=calls@61:6
 72:3-72:8  expr  'apply' -> n2::apply@21:6 in=calls@61:6 how=adl adl-ns=n2@19:11 adl-cls=n2::P@20:8 adl-bring=n2@19:11<-n2::P@20:8 routes=adl-ns(n2@19:11->n2::apply@21:6)
-72:10-72:17  expr  'handler' -> handler@23:6 in=calls@61:6
+72:10-72:17  expr  'handler' -> handler@23:6 in=calls@61:6 routes=ord(::->handler@23:6)
 75:3-75:7  expr  'peek' -> n4::peek<Q>@29:25 found=n4::peek@29:25 in=calls@61:6 how=adl adl-ns=n3@24:11,n4@27:11 adl-cls=n3::Box@25:27,n4::Q@28:8 adl-bring=n3@24:11<-n3::Box@25:27;n4@27:11<-n4::Q@28:8 routes=adl-ns(n4@27:11->n4::peek@29:25)
 75:8-75:10  expr  'bx' -> bx@61:36 in=calls@61:6
 78:3-78:7  expr  'poke' -> n5::poke@33:15 in=calls@61:6 how=adl adl-ns=n5@31:11 adl-cls=n5::H@32:8 adl-bring=n5@31:11<-n5::H@32:8 routes=adl-friend(n5::H@32:8->n5::poke@33:15)

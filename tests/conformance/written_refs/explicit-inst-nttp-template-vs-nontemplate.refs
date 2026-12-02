@@ -2,16 +2,16 @@
 7:27-7:28  type  'U' -> U@7:17 in=(anonymous)@7:28
 8:38-8:39  type  'U' -> U@8:28 in=(anonymous)@8:39
 10:17-10:18  nns  'C' -> C@8:8 in=em@10:34
-12:17-12:18  expr  'f' -> f@6:6 in=(tu)
+12:17-12:18  expr  'f' -> f@6:6 in=(tu) routes=ord(::->f@6:6)
 12:14-12:16  spec-target  'ei' -> ei@9:31 in=(tu)
-13:17-13:18  expr  't' -> t<int>@7:25 found=t@7:25 in=(tu)
+13:17-13:18  expr  't' -> t<int>@7:25 found=t@7:25 in=(tu) routes=ord(::->t@7:25)
 13:14-13:16  spec-target  'ei' -> ei@9:31 in=(tu)
 14:18-14:19  nns  'C' -> C@8:8 in=(tu)
 14:21-14:22  expr  'm' -> C::m@8:49 q=14:18 in=(tu)
 14:14-14:16  spec-target  'em' -> em@10:34 in=(tu)
-15:12-15:13  expr  'f' -> f@6:6 in=a@15:5
+15:12-15:13  expr  'f' -> f@6:6 in=a@15:5 routes=ord(::->f@6:6)
 15:9-15:11  expr  'ei' -> ei<&f>@9:31 found=ei@9:31 in=a@15:5 adl-ns= routes=ord(::->ei@9:31)
-16:13-16:14  expr  't' -> t<int>@7:25 found=t@7:25 in=b@16:5
+16:13-16:14  expr  't' -> t<int>@7:25 found=t@7:25 in=b@16:5 routes=ord(::->t@7:25)
 16:9-16:11  expr  'ei' -> ei<&t>@9:31 found=ei@9:31 in=b@16:5 adl-ns= routes=ord(::->ei@9:31)
-17:3-17:4  expr  'f' -> f@6:6 in=s@17:6
+17:3-17:4  expr  'f' -> f@6:6 in=s@17:6 routes=ord(::->f@6:6)
 17:1-17:2  template  'S' -> S@11:34 in=s@17:6

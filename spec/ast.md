@@ -7757,8 +7757,10 @@ function. Non-call names do not perform argument-dependent lookup.
 Overload sets preserve ordinary routes by candidate at the point of
 lookup. A function template specialization uses its primary template's
 lookup key, including the using-shadow when applicable. When the
-definition-time routes are unavailable or a template-id is retargeted
-to a different template without route evidence, the set is incomplete.
+definition-time routes are unavailable, the set is incomplete. This
+includes template-ids resolved before the written name was recorded,
+such as `&f<int>` when the parser resolves it directly, and template-ids
+retargeted to a different template without route evidence.
 
 **Presence (WP-3959).** A route set is present on **every** row of the
 kinds above (once its lookup selected a function, or failed as a

@@ -64,13 +64,13 @@
 55:24-55:25  type  'T' -> T@54:17 in=discard@54:24
 56:12-56:13  expr  't' -> t@54:34 in=discard@54:24
 56:13-56:14  operator  '(' -> (dependent) close=56:15 in=discard@54:24 search=operator():per-instantiation(member,conversions)
-63:20-63:25  expr  'plain' -> plain@38:5 in=fp@63:9
+63:20-63:25  expr  'plain' -> plain@38:5 in=fp@63:9 routes=ord(::->plain@38:5)
 64:10-64:14  expr  'call' -> call<F>@40:24 found=call@40:24 in=run@61:5 how=both adl-ns=:: adl-cls=F@16:8 adl-bring=::<-F@16:8 routes=ord(::->call@40:24),adl-ns(::->call@40:24)
 64:15-64:16  type  'F' -> F@16:8 in=run@61:5
 64:22-64:26  expr  'call' -> call<Fp>@40:24 found=call@40:24 in=run@61:5 how=both adl-ns=:: adl-cls=Fp@30:8 adl-bring=::<-Fp@30:8 routes=ord(::->call@40:24),adl-ns(::->call@40:24)
 64:27-64:29  type  'Fp' -> Fp@30:8 in=run@61:5
 64:35-64:39  expr  'call' -> call<int (*)(int)>@40:24 found=call@40:24 in=run@61:5 adl-ns= routes=ord(::->call@40:24)
-64:40-64:45  expr  'plain' -> plain@38:5 in=run@61:5
+64:40-64:45  expr  'plain' -> plain@38:5 in=run@61:5 routes=ord(::->plain@38:5)
 64:49-64:51  expr  'lt' -> lt<int>@41:25 found=lt@41:25 in=run@61:5 adl-ns= routes=ord(::->lt@41:25)
 64:60-64:63  expr  'lt2' -> lt2<int>@45:25 found=lt2@45:25 in=run@61:5 adl-ns= routes=ord(::->lt2@45:25)
 65:10-65:15  expr  'deref' -> deref<int (*)(int)>@46:24 found=deref@46:24 in=run@61:5 adl-ns= routes=ord(::->deref@46:24)

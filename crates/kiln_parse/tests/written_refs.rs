@@ -5650,7 +5650,8 @@ fn noncall_function_references_share_ordinary_lookup_routes() {
         }
 
         let explicit = expr_on(91, "identity");
-        assert_eq!(refs.route_state(explicit), RouteState::Complete);
+        assert_eq!(refs.route_state(explicit), RouteState::Incomplete);
+        assert!(refs.routes(explicit).is_empty());
         let (entry, _) = refs
             .iter()
             .find(|(_, r)| r.role == RefRole::Expr && line_col(sm, r.range.lo).0 == 93)
@@ -5659,7 +5660,9 @@ fn noncall_function_references_share_ordinary_lookup_routes() {
             refs.specs().find(|(_, r)| r.entry == entry).expect("the instantiated template-id");
         assert_eq!(selected.entity, refs.get(explicit).entity);
         assert_eq!(refs.spec_route_state(selected), RouteState::Complete);
-        assert_eq!(selected.routes, refs.route_set_id(explicit));
+        let [route] = refs.spec_routes(selected) else { panic!("expected one template route") };
+        assert_eq!(Some(route.found), selected.found);
+        assert!(matches!(route.kind, RouteKind::Ordinary { udir: None, .. }));
 
         let mut checked = 0;
         for (id, r) in refs.iter() {

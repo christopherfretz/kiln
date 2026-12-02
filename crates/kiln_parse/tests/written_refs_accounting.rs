@@ -2645,7 +2645,7 @@ fn routes_survive_a_nested_constexpr_instantiation() {
     let c = worker.expect("a thread").join().expect("no panic").expect("compiles without errors");
     // begin_impl (trailing and body, three specializations), Holder,
     // the generic lambda, last and adl_only.
-    assert!(c.calls >= 10, "too few call rows checked ({})", c.calls);
+    assert!(c.presence >= 10, "too few function rows checked ({})", c.presence);
     assert!(c.bad.is_empty(), "invariant violations:\n{}", c.bad.join("\n"));
 }
 
