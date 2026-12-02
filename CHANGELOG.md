@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4032 stage 0)
+
+- Namespace lookup views refuse a new namespace when an inline enclosing
+  namespace already finds the same name as a namespace. The differential
+  harness now checks views that create and populate namespaces.
+
 ### Fixed (WP-3996)
 
 - Function template specializations begin their redeclaration chains at

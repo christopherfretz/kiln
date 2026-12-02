@@ -1044,7 +1044,11 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     using-directive, [namespace.unnamed]/1, stays with the old parent)
     and creating one are refused too. The blame is the declaration met,
     else the namespace (for a new one, its nearest real enclosing
-    namespace).
+    namespace). Rule L1 also refuses creation of a namespace when its
+    parent is inline and an ancestor reached through inline parents has
+    a namespace of the same name in its lookup table. That ancestor's
+    namespace opening could extend the new namespace. The refusal names
+    the colliding declaration.
   - `add (ns, d)` makes `d` a member of `ns`: a declaration counts under
     its own name (an unscoped enumeration's enumerators and a
     namespace-scope anonymous union's members are added and removed as
@@ -1682,7 +1686,11 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   generated sources kiln rejects, under 30%; separately, about 25% of
   the moved programs the harness writes are ill-formed or unspellable
   and skipped); members moved, removed only or left; every name looked
-  up in the source, the destination and the unit. A test-only tally
+  up in the source, the destination and the unit. WP-4032 stage 0 writes new namespace openings
+  at both extremes and checks their moved declarations by namespace path.
+  Gadgets cover inline parents, collisions with later openings, and nested
+  new parents. A negative regression for L1 checks that a real later
+  opening extends the namespace created under its inline child. A test-only tally
   (`view_tally`) names the accept arm of each stable answer and the
   rule of each refusal; the harness prints both. The default run (in
   CI: one seed, 1,000 units) must hit every accept arm at least 10

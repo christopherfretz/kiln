@@ -97,7 +97,7 @@ fn tally(name: &'static str) {
 }
 
 /// The accept arms ([`STABLE_ARMS`]) and refusal rules
-/// ([`STABLE_RULES`]) of the stability test (spec/ast.md §4.3.1) used on
+/// ([`STABLE_RULES`]) of the view (spec/ast.md §4.3.1) used on
 /// this thread since the last call, which resets them: an arm for each
 /// written reference it accepted (and R0 for each declaration), a rule
 /// for each declaration it refused. For the differential harness.
@@ -137,8 +137,10 @@ mod arm {
     pub const BUILTIN: &str = "+skip:builtin";
 }
 
-/// The refusal rules of the stability test, by [`view_tally`] name.
+/// The named refusal rules, by [`view_tally`] name.
 mod rule {
+    /// A new namespace could merge with one found from an inline ancestor.
+    pub const INLINE_ANCESTOR: &str = "-L1:inline-ancestor";
     /// No written-reference table or extent.
     pub const NO_TABLE: &str = "-no-table";
     /// Too deep, or a question met while answering it.
@@ -199,6 +201,7 @@ pub const STABLE_ARMS: &[&str] = &[
 /// The refusal rules of [`view_tally`].
 #[doc(hidden)]
 pub const STABLE_RULES: &[&str] = &[
+    rule::INLINE_ANCESTOR,
     rule::NO_TABLE,
     rule::DEPTH,
     rule::NOT_SIGNATURE,
@@ -1372,8 +1375,9 @@ impl<'a, 'c> View<'a, 'c> {
     /// parent (or a namespace of the parent's inline set in the view)
     /// declares its name (a namespace, which it would extend; anything
     /// else, an error), the view adds a declaration of that name there,
-    /// or another namespace re-homed or created there shares it. The view
-    /// does not merge namespaces. Refused too: re-homing an unnamed
+    /// or another namespace re-homed or created there shares it. For a
+    /// new namespace, rule L1 also checks the parent's inline ancestors.
+    /// The view does not merge namespaces. Refused too: re-homing an unnamed
     /// namespace, whose implicit using-directive ([namespace.unnamed]/1)
     /// belongs to its old parent, and creating one. Blames the declaration
     /// met, else the namespace (for a new one, its nearest real
@@ -1417,6 +1421,12 @@ impl<'a, 'c> View<'a, 'c> {
             by_key.insert((p, name), me);
         }
         for &(me, p, name) in &placed {
+            if matches!(me, NsRef::New(_))
+                && let Some(collision) = self.inline_ancestor_namespace_collision(p, name)
+            {
+                tally(rule::INLINE_ANCESTOR);
+                return Err(NsViewError::Unanswerable(collision));
+            }
             for h in std::iter::once(p).chain(self.inline_set(p)) {
                 if h != p && by_key.contains_key(&(h, name)) {
                     return Err(NsViewError::Unanswerable(blame(me)));
@@ -1436,6 +1446,27 @@ impl<'a, 'c> View<'a, 'c> {
             }
         }
         Ok(())
+    }
+
+    /// Rule L1: a namespace opening in an inline ancestor of `parent`
+    /// can extend the new namespace. The view cannot merge those entities
+    /// ([namespace.def.general]/2 and /10, WP-4032).
+    fn inline_ancestor_namespace_collision(
+        &self,
+        mut parent: NsRef,
+        name: DeclName,
+    ) -> Option<DeclId> {
+        while self.is_inline(parent) {
+            parent = self.parent(parent)?;
+            if let NsRef::Real(ancestor) = parent
+                && let Some(same) = self.ast.lookup.lookup_local(ancestor, name).iter().find(|&d| {
+                    self.ast.decls.get(d).kind() == DeclKind::Namespace && !self.removed(d)
+                })
+            {
+                return Some(same);
+            }
+        }
+        None
     }
 
     /// The nearest real namespace enclosing `r` in the view (itself when
