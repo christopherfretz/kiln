@@ -6,7 +6,7 @@
 
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, FnSpec};
 use kiln_ast::names::{DeclName, OverloadedOperator};
-use kiln_ast::types::{ExcSpec, FuncInfo, RefQual};
+use kiln_ast::types::{ExcSpec, FuncInfo, RefQual, TypeView};
 use kiln_ast::{DeclHead, DeclId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -613,6 +613,13 @@ impl Sema<'_, '_> {
                             (sloc, &fname, fix_at),
                         )
                         .0;
+                    // The declared target may be the earlier declaration's:
+                    // its written occurrences are this one's (§5.8).
+                    if let Shape::Conv(t) = shape
+                        && let TypeView::Function(f) = self.ast.types.view(ty.ty())
+                    {
+                        self.alias_written_type(t, f.ret(), d.conv_type_loc, rparen);
+                    }
                 }
                 // A declarator with an invalid parameter (a type defined in
                 // the parameter clause, [dcl.fct]/17) was diagnosed already

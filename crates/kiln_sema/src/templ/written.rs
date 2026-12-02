@@ -85,6 +85,42 @@ pub(crate) enum WrittenKey {
 }
 
 impl Sema<'_, '_> {
+    /// An out-of-line conversion function's declared target `r`, taken
+    /// from its earlier declaration, was written as `t` in `[lo, hi]` (its
+    /// conversion-type-id): those occurrences of `t` are occurrences of
+    /// `r` too, standing for the same written-reference entries, so an
+    /// instantiation substituting the declaration's type finds them
+    /// (spec/sema-templates.md §5.8, spec/ast.md §18.9.1). Nothing while
+    /// instantiating.
+    pub(crate) fn alias_written_type(&mut self, t: QualType, r: QualType, lo: Loc, hi: Loc) {
+        use kiln_ast::types::TypeView;
+        use kiln_ast::written_refs::PatternNode;
+        let (mut t, mut r) = (t, r);
+        // Through the same declarator layers (`operator typename T::Y *`).
+        while t != r {
+            match (self.ast.types.view(t.ty()), self.ast.types.view(r.ty())) {
+                (TypeView::Pointer(a), TypeView::Pointer(b))
+                | (TypeView::LValueRef(a), TypeView::LValueRef(b))
+                | (TypeView::RValueRef(a), TypeView::RValueRef(b)) => (t, r) = (a, b),
+                _ => break,
+            }
+        }
+        if t.without_quals() == r.without_quals() || !lo.is_valid() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let Some(v) = self.templ.written_locs.get(&WrittenKey::Type(t.without_quals())) else {
+            return;
+        };
+        let occ: Vec<Loc> = v.iter().copied().filter(|&l| l >= lo && l <= hi).collect();
+        for l in occ {
+            self.note_written_loc(WrittenKey::Type(r.without_quals()), l);
+            let refs = &mut self.ast.written_refs;
+            if let Some(w) = refs.pattern_entry(PatternNode::Type(t.without_quals(), l)) {
+                refs.note_pattern_node(PatternNode::Type(r.without_quals(), l), w);
+            }
+        }
+    }
+
     /// Records that `key` was written at `loc` (kept sorted, so the
     /// lookup is a binary search). Nothing while instantiating: only the
     /// pattern as written is recorded.

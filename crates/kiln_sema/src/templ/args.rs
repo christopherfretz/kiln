@@ -188,6 +188,25 @@ impl Sema<'_, '_> {
         self.ast.types.arg_list(&out)
     }
 
+    /// Where the default of template parameter `p` of `tmpl` was written
+    /// when `p` inherits it from an earlier declaration (the `=` of the
+    /// parameter at `p`'s position there), for the occurrence scope of
+    /// the per-specialization table only (`None` with it off).
+    fn inherited_default_loc(&self, tmpl: DeclId, p: DeclId) -> Option<Loc> {
+        if self.templ.default_locs.contains_key(&p) || !self.ast.written_refs.has_pattern_nodes() {
+            return None;
+        }
+        let pat = self.pattern_of(tmpl)?;
+        let lists: Vec<Vec<DeclId>> = self
+            .ast
+            .redecls_of(pat)
+            .filter_map(|x| self.ast.described_template(x))
+            .map(|x| self.template_params(x))
+            .collect();
+        let i = lists.iter().find_map(|l| l.iter().position(|&x| x == p))?;
+        lists.iter().find_map(|l| l.get(i).and_then(|o| self.templ.default_locs.get(o).copied()))
+    }
+
     /// The parameters of template `tmpl`, in order.
     pub(crate) fn template_params(&self, tmpl: DeclId) -> Vec<DeclId> {
         #[cfg(feature = "op-stats")]
@@ -2349,6 +2368,11 @@ impl Sema<'_, '_> {
             .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
         // Errors point into the default argument, as clang's do.
         let at = self.templ.default_locs.get(&p).copied().unwrap_or(loc);
+        // Its occurrences are after the `=` of the declaration that wrote
+        // it, also when `p` inherits it (the occurrence scope only;
+        // diagnostics keep `at`).
+        let written_at =
+            dependent.then(|| self.inherited_default_loc(tmpl, p)).flatten().unwrap_or(at);
         let a = if dependent {
             if !self.push_inst_frame(FrameKind::DefaultTemplateArg, p, tmpl, loc) {
                 return Err(());
@@ -2387,9 +2411,8 @@ impl Sema<'_, '_> {
                     sub.chunk_loc = chunk;
                     // Written after the parameter's name, from its `=`
                     // when that was recorded (spec/sema-templates.md §5.8).
-                    let r = sub.with_written_scope(WrittenScope::after(at), |sub| {
-                        sub.template_arg(def, at)
-                    });
+                    let scope = WrittenScope { anchor: at, ..WrittenScope::after(written_at) };
+                    let r = sub.with_written_scope(scope, |sub| sub.template_arg(def, at));
                     if let Some(c) = outer {
                         s.ctx = c;
                     }

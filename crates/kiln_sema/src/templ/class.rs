@@ -576,6 +576,24 @@ impl Sema<'_, '_> {
         // locations: diagnostics on types point at the alias
         // declaration's `using` (spec/sema-templates.md §4.10).
         let at = self.templ.alias_using_loc.get(&pattern).copied().unwrap_or(loc);
+        // A member alias template of a class specialization: its aliased
+        // type is written after the `using` of the pattern it was
+        // instantiated from (the occurrence scope only; diagnostics keep
+        // the use).
+        let written_at = {
+            let mut t = tmpl;
+            let mut found = None;
+            // Bounded: one step per enclosing class specialization.
+            for _ in 0..64 {
+                let p = self.ast.template_info(t).and_then(|i| i.pattern);
+                found = p.and_then(|p| self.templ.alias_using_loc.get(&p).copied());
+                match self.ast.instantiated_from(t) {
+                    Some(f) if found.is_none() && f != t => t = f,
+                    _ => break,
+                }
+            }
+            found.unwrap_or(loc)
+        };
         let checks = self.access_checks;
         let trapped = self.sfinae_errors();
         let r = self.in_inst_context(ctx, |s| {
@@ -586,7 +604,9 @@ impl Sema<'_, '_> {
             // The aliased type is written after the `using`: each of its
             // dependent names is its own occurrence there (spec/ast.md
             // §18.9.4), though diagnostics point at the `using`.
-            sub.with_written_scope(written::WrittenScope::after(at), |sub| sub.ty(u, at))
+            let scope =
+                written::WrittenScope { anchor: at, ..written::WrittenScope::after(written_at) };
+            sub.with_written_scope(scope, |sub| sub.ty(u, at))
         });
         self.pop_inst_frame();
         let Ok(u) = r else {

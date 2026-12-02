@@ -5691,7 +5691,10 @@ formed it:
     (`function_spec_signature`).
   - An alias-declaration uses *after* its name; an alias template's
     aliased type, substituted for a use, *after* its `using`
-    (`templ/class.rs`; its diagnostics still point at the `using`).
+    (`templ/class.rs`; its diagnostics still point at the `using`). A
+    member alias template of a class specialization uses the `using` of
+    the template it was instantiated from (`alias_using_loc` of the
+    original pattern; its diagnostics keep the use's location).
   - A base-specifier's type uses *after* the base-specifier's start.
   - A concept-id's arguments checked for satisfaction use *after* the
     concept's name, each argument after the occurrences the previous
@@ -5701,7 +5704,9 @@ formed it:
     no `=` was recorded): when a member template's head is substituted
     (`templ/member.rs`), when an argument's NTTP type is checked
     (`nttp_type`) and when a default is used (`default_template_arg_in`,
-    `templ/args.rs`).
+    `templ/args.rs`). A default inherited from an earlier declaration
+    uses the `=` of the declaration that wrote it
+    (`inherited_default_loc`; its diagnostics keep their location).
   - A trailing return type uses *after* its `->`
     (`TemplState.trailing_arrow`, recorded when the trailing type is
     dependent; WP-220), so `auto f(int (*p)(T::type)) -> T::type` finds
@@ -5712,7 +5717,10 @@ formed it:
   - An enumeration's base uses *after* the enumeration's name, a
     friend's type (`friend struct T::Y;`) *after* the friend
     declaration's start, and a variable template's declared type the
-    variable's rule.
+    variable's rule. So does a member variable template's type, when
+    its class's instantiation substitutes the in-class declaration
+    (`member_var_template_pattern`) and an in-class partial
+    specialization of it (`templ/member.rs`, `decl_written_scope`).
   - When a call with explicit template arguments substitutes a function
     template's parameter and return types before the specialization
     exists (`subst_explicit_param_types`), and when a deduction
@@ -5721,13 +5729,24 @@ formed it:
     the pattern's own declarator: the leading return type, each
     parameter's type and the trailing return type
     (`Substituter::signature_scope`).
-  - A redeclaration's types: when an out-of-line member function, a
-    function template's definition that is not its first declaration,
-    or a static data member's out-of-line definition is instantiated,
-    its own return and parameter types (or its type) are substituted
-    once more under these rules, quietly, for the per-specialization
-    table only (`Substituter::redecl_written_types`; the instantiation
-    itself keeps the first declaration's types, spec/ast.md §18.9.1).
+  - A redeclaration's types: when a member function, function
+    template or static data member is instantiated, each of its
+    declarations other than the first (`Substituter::other_redecls`:
+    same semantic context, a friend declaration excluded) has its own
+    return and parameter types (or its type) substituted once more
+    under these rules, quietly, for the per-specialization table only
+    (`Substituter::redecl_written_types`, `written_types_of`; the
+    instantiation itself keeps the first declaration's types,
+    spec/ast.md §18.9.1). A variable template's specialization does the
+    same for the template's other declarations, and a member variable
+    template's for its out-of-line definition (`templ/var.rs`). An
+    out-of-line conversion function definition, whose declared type is
+    the in-class declaration's, aliases the occurrences of the type
+    written after its `operator` to that type
+    (`Sema::alias_written_type`, `class/special/declare.rs`), so the
+    *after*-`operator` rule finds its own occurrence. A redeclaration's trailing
+    requires-clause and noexcept-specifier are not substituted again
+    (spec/ast.md §18.9.1).
 - Order. A leading return type is substituted before the parameters, so
   the first error reported is the first one written, as in clang's
   `TransformFunctionProtoType`. A trailing return type is substituted

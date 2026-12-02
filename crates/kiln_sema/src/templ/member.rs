@@ -171,7 +171,10 @@ impl Substituter<'_, '_, '_> {
                 // its type substituted too; the original stays the
                 // pattern of the type and initializer of a specialization
                 // instantiated from it.
-                let ty = self.ty(n.ty().unwrap_or(kiln_ast::QualType::ERROR), n.loc())?;
+                let scope = self.decl_written_scope(m, n.loc());
+                let ty = self.with_written_scope(scope, |s| {
+                    s.ty(n.ty().unwrap_or(kiln_ast::QualType::ERROR), n.loc())
+                })?;
                 match prev {
                     Some((pd, pi)) => self
                         .sema
@@ -582,7 +585,9 @@ impl Substituter<'_, '_, '_> {
     fn member_var_template_pattern(&mut self, p: DeclId) -> SubstResult<DeclId> {
         let loc = self.sema.ast.decls.get(p).loc();
         let t = self.decl_ty(p);
-        let ty = self.ty(t, loc)?;
+        // At its own written occurrence (§5.8).
+        let scope = self.decl_written_scope(p, loc);
+        let ty = self.with_written_scope(scope, |s| s.ty(t, loc))?;
         let mut ds = self.pattern_declspec(p, ty);
         ds.inline = None;
         let dr = self.pattern_declarator(p, DeclaratorContext::Member)?;

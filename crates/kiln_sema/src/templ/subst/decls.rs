@@ -1312,19 +1312,80 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
-    /// The types written in `pdef`, the definition an instantiation of
-    /// `key` is made from, when it is a redeclaration (an out-of-line
-    /// member definition, a function template declared and then defined):
-    /// the instantiation declared `key` from the first declaration, so
-    /// these occurrences are substituted here, quietly, only for their
-    /// per-specialization rows (spec/ast.md §18.9.1 "Completeness"). A
-    /// function's return and parameter types (its parameters already
-    /// mapped, for a trailing return type that names them); a variable's
-    /// type. A substitution that fails records a miss at `pdef` instead.
-    pub(crate) fn redecl_written_types(&mut self, key: DeclId, pdef: DeclId) {
-        if !self.sema.ast.written_refs.has_pattern_nodes() || self.sema.ast.first(pdef) == pdef {
+    /// The written types of variable template specialization `spec`,
+    /// substituted from pattern `pattern` (declared type `pty` at
+    /// `ploc`): its written declared type when it has expressions, then
+    /// the types written in the pattern's other declarations (spec/ast.md
+    /// §18.9.1): all but `pattern` itself, or all but the first for a
+    /// member (`member`), whose first one its class's instantiation
+    /// substituted.
+    pub(crate) fn var_written_types(
+        &mut self,
+        spec: DeclId,
+        pattern: DeclId,
+        (pty, ploc): (QualType, Loc),
+        member: bool,
+    ) {
+        let scope = self.decl_written_scope(pattern, ploc);
+        if !self.sema.contains_placeholder(pty)
+            && !self.sema.is_ctad_placeholder(pty)
+            && let Some(pw) = self.sema.ast.decls.written_decl_type(pattern)
+            && let Ok(sw) = self.with_written_scope(scope, |sub| sub.ty(pw, ploc))
+            && self.sema.ast.types.has_written_exprs(sw)
+        {
+            self.sema.builder().set_written_decl_type(spec, sw);
+        }
+        if !self.sema.ast.written_refs.has_pattern_nodes() {
             return;
         }
+        let skip = [if member { self.sema.ast.first(pattern) } else { pattern }];
+        for r in self.other_redecls(pattern, &skip) {
+            self.written_types_of(spec, r);
+        }
+    }
+
+    /// The types written in the redeclarations of `pdef`, the
+    /// definition an instantiation of `key` is made from, other than the
+    /// first declaration (an out-of-line member definition, a function
+    /// template declared and then defined, a declaration between them):
+    /// the instantiation declared `key` from the first declaration, so
+    /// these occurrences are substituted here, quietly, only for their
+    /// per-specialization rows (spec/ast.md §18.9.1 "Completeness").
+    pub(crate) fn redecl_written_types(&mut self, key: DeclId, pdef: DeclId) {
+        if !self.sema.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        let first = self.sema.ast.first(pdef);
+        for r in self.other_redecls(pdef, &[first]) {
+            self.written_types_of(key, r);
+        }
+    }
+
+    /// The declarations of `d`'s entity but those of `skip`, in the
+    /// same scope as `d` (a friend declaration, written in another
+    /// template, is not one of them).
+    pub(crate) fn other_redecls(&self, d: DeclId, skip: &[DeclId]) -> Vec<DeclId> {
+        let ast = &self.sema.ast;
+        let ctx = ast.decls.get(d).ctx();
+        ast.redecls_of(d)
+            .filter(|&r| {
+                let rc = ast.decls.get(r).ctx();
+                let lex = ast.decls.lexical_ctx(r);
+                !skip.contains(&r)
+                    && rc == ctx
+                    && (lex == rc
+                        || !lex
+                            .is_some_and(|l| kiln_ast::assoc::is_class_kind(self.sema.kind_of(l))))
+            })
+            .collect()
+    }
+
+    /// The types written in declaration `pdef` of `key`'s pattern: a
+    /// function's return and parameter types (the definition's parameters
+    /// already mapped, for a trailing return type that names them); a
+    /// variable's type. A substitution that fails drops what it recorded
+    /// and notes a miss at `pdef` instead.
+    pub(crate) fn written_types_of(&mut self, key: DeclId, pdef: DeclId) {
         let Some(mark) = self.sema.written_spec_mark() else { return };
         let frame = self.sema.inst.stack.frames.last_mut().map(|f| f.sfinae.replace(true));
         self.sema.push_sfinae_state();

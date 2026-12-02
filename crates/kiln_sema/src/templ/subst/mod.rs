@@ -398,7 +398,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         if self.sema.ast.written_refs.has_pattern_nodes()
             && self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n))
         {
-            let node = PatternNode::Template(n, self.template_name_loc(n, loc));
+            let at = self.template_name_loc(n, loc);
+            // Chosen by distance: a miss, never a row there.
+            if self.guessed(at) {
+                self.sema.note_written_spec_miss(at);
+                return;
+            }
+            let node = PatternNode::Template(n, at);
             self.sema.note_written_spec_node(node, Some(d), found, Some(nns), Some(naming));
         }
     }
@@ -418,6 +424,11 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let i = v.partition_point(|&l| l < at);
         if v.get(i) != Some(&at) {
             v.insert(i, at);
+        }
+        // A guessed occurrence stands for no entry: the instantiation that
+        // resolves it then finds no node, a miss.
+        if self.guessed(at) {
+            return;
         }
         let refs = &mut self.sema.ast.written_refs;
         if let Some(w) = refs.pattern_entry(PatternNode::Template(n, at)) {
@@ -470,6 +481,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             return;
         }
         let at = self.pattern_loc(q, self.written_peek(WrittenKey::Type(q), loc));
+        // A guessed occurrence stands for no entry (as a template name's).
+        if self.guessed(at) {
+            return;
+        }
         let old = PatternNode::Type(q.without_quals(), at);
         let Some(w) = self.sema.ast.written_refs.pattern_entry(old) else {
             return;
@@ -485,19 +500,23 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     }
 
     /// Remembers occurrence `r` of `key`, found for anchor `loc`, when it
-    /// was chosen by distance among several: no written scope applied to
-    /// `loc`, or the scope's side of its bound has none, so
-    /// `written_loc_in` fell back to the nearest one.
+    /// was chosen by distance: among several with no written scope
+    /// applied to `loc`, or, whatever their number, outside the scope
+    /// that applied (its side of its bound has none, so `written_loc_in`
+    /// fell back to the nearest one, which another declaration wrote).
     fn note_guess(&self, key: WrittenKey, loc: Loc, r: Loc) {
         use crate::templ::written::WrittenSide;
-        let scoped = self.written_scope.filter(|sc| sc.anchor == loc).is_some_and(|sc| {
-            r == loc
-                || match sc.side {
-                    WrittenSide::Before => r <= sc.bound,
-                    WrittenSide::After => r >= sc.bound,
-                }
-        });
-        if !scoped && self.sema.templ.written_locs.get(&key).is_some_and(|v| v.len() > 1) {
+        let guess = match self.written_scope.filter(|sc| sc.anchor == loc) {
+            Some(sc) => {
+                r != loc
+                    && match sc.side {
+                        WrittenSide::Before => r > sc.bound,
+                        WrittenSide::After => r < sc.bound,
+                    }
+            }
+            None => self.sema.templ.written_locs.get(&key).is_some_and(|v| v.len() > 1),
+        };
+        if guess {
             self.written_guessed.borrow_mut().insert(r);
         } else {
             self.unguess(r);
@@ -578,7 +597,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             sc.side == WrittenSide::After && sc.anchor == loc && matches!(key, WrittenKey::Type(_))
         }) else {
             let r = self.sema.written_loc_in(key, loc, self.written_scope);
-            if matches!(key, WrittenKey::Type(_)) && self.sema.ast.written_refs.has_pattern_nodes()
+            if matches!(key, WrittenKey::Type(_) | WrittenKey::Template(_))
+                && self.sema.ast.written_refs.has_pattern_nodes()
             {
                 self.note_guess(key, loc, r);
             }

@@ -4740,14 +4740,31 @@ a separate table: the main table keeps one entry per written name.
   declaration's head, whose entries get the rows. A client maps such an
   entry to the first declaration's head by parameter position. The
   types the redeclaration writes outside its template-head do get rows
-  (WP-3919, `written_refs/spec-redecl-types.cpp`): when the definition
-  is instantiated, an out-of-line member function's or a function
-  template's definition that is not its first declaration, and a static
-  data member's out-of-line definition, substitute their own return and
-  parameter types (or the member's type) at their own occurrences
-  (`Substituter::redecl_written_types`, a SFINAE-quiet pass: a failure
-  drops what it recorded and notes a miss), keyed by the member, the
-  function template specialization or the static data member. A
+  (WP-3919, `written_refs/spec-redecl-types.cpp`,
+  `spec-redecl-conversion.cpp`, `spec-redecl-conversion-once.cpp`,
+  `spec-redecl-member-var.cpp`, `spec-redecl-default-arg.cpp`): when the definition is instantiated,
+  every declaration of a member function, function template or static
+  data member other than its first (a friend declaration excluded: it
+  declares in another scope) substitutes its own return and parameter
+  types (or the member's type) at its own occurrences
+  (`Substituter::redecl_written_types` over `other_redecls`, each a
+  SFINAE-quiet pass: a failure drops what it recorded and notes a
+  miss), keyed by the member, the function template specialization or
+  the static data member. A variable template's specialization does the
+  same for the template's other declarations (`template <class T>
+  extern typename T::Y vt;` and its definition each get a row), and a
+  member variable template's out-of-line definition for its type and
+  array bound (keyed by the member's specialization; the in-class
+  declaration's rows are keyed by the class). An out-of-line conversion
+  function definition takes its declared type from the in-class
+  declaration ([class.conv.fct]); the type written after its
+  `operator` is aliased to that type (`Sema::alias_written_type`), so
+  it gets its own row there too. A default template argument inherited
+  by a later declaration gets its row at the occurrence after the `=`
+  that wrote it. A redeclaration's trailing
+  requires-clause gets no rows by design: it is equivalent to the
+  first declaration's ([temp.over.link]/7), whose check records the
+  rows, and a client maps it by position, as for the template-head. A
   covered recording site that substitutes a dependent name and cannot
   find the pattern entry it stands for does not drop the row silently: it notes a miss (§18.9.4
   "Misses"). A client that relies on "no rows, never substituted"
@@ -4758,8 +4775,12 @@ a separate table: the main table keeps one entry per written name.
   **Not covered yet** (no rows is not proof): dependent expressions
   (role `expr`/`member`, `PatternNode::Expr`; misses are WP-3933),
   dependent operators (`PatternNode::Oper`), dependent calls' overload
-  sets, and every other role. For those, no rows means only that none
-  was recorded.
+  sets, and every other role; and the noexcept-specifier of a
+  redeclaration that is not the first declaration (an out-of-line
+  member function's, a function template declared and then defined):
+  the instantiation substitutes the first declaration's, so the types
+  written in the redeclaration's get no rows and no miss. For those, no
+  rows means only that none was recorded.
 - **Off.** Recording sites test one map, empty when off
   (`has_pattern_nodes`, §18.9.4): nothing is allocated and nothing is
   recorded; §18.9.6 measures it.
@@ -4926,7 +4947,11 @@ instantiation stack (§8.4) from the innermost frame:
   declaration for the atoms of its own requires-clause or
   type-constraint, a function or class template's templated declaration
   (`len2`), a member of a class template specialization as itself
-  (`Box<V>::get`). The satisfying arguments are not in the key:
+  (`Box<V>::get`). The check of a function template's trailing
+  requires-clause substitutes the function's parameters, so it records
+  rows for the types written in the parameter declarations too, keyed
+  by the template (`len2`), beside the specialization's own rows for
+  them. The satisfying arguments are not in the key:
   satisfaction is a check, not a specialization ([temp.constr.decl]),
   and the rows are one per distinct resolution, as an alias template's.
   The key does not depend on which check reached the atom, so a hit of
@@ -5271,10 +5296,17 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   gets a row at each place. The choice is checked, not trusted: an
   expression's scope with no occurrence of the type in its range gives
   no pattern node, a miss at the anchor; and an occurrence chosen by
-  distance alone among several of the same dependent type (no scope
-  applied, or none on the scope's side) is a guess: it notes a miss at
-  that occurrence and records **no** row (a row there may belong to
-  another occurrence, and the table never holds a wrong row). The
+  distance alone is a guess: it notes a miss at that occurrence and
+  records **no** row (a row there may belong to another occurrence,
+  and the table never holds a wrong row). With no scope applied, the
+  choice is a guess when the dependent type or template name has more
+  than one occurrence; with a scope applied, it is a guess when the
+  occurrence lies outside the scope (on the wrong side of its bound),
+  however many there are: the one occurrence of an out-of-line
+  definition's type may be another declaration's. Dependent template
+  names (`PatternNode::Template`, the `WrittenKey::Template` occurrences
+  of `T::template Z`) are guessed and noted the same way as types
+  (`written_refs/spec-redecl-template-names.cpp`). The
   guesses are a set of occurrences (`Substituter::written_guessed`,
   hashed): a guess adds its occurrence, a scoped choice of the same
   occurrence removes it, and the recording site takes it out as it

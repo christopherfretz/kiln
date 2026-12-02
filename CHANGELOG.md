@@ -57,12 +57,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   §18.9.4). A conversion function's type, an enumeration's base, a
   friend's type, a variable template's declared type and the parameter
   and return types a call with explicit template arguments substitutes
-  each resolve at their own occurrence, also through a PCH.
-- The types written in an out-of-line member function's definition, a
-  static data member's out-of-line definition and a function template
-  defined after its declaration get their own per-specialization rows,
-  keyed by the member or specialization; before, they got none, or a
-  row on the first declaration's occurrence (spec/ast.md §18.9.1).
+  each resolve at their own occurrence, also through a PCH. An
+  occurrence outside the scope that applies is a guess too, however
+  many there are, and so is a dependent template name's.
+- The types written in an out-of-line member function's definition
+  (a conversion function's type after `operator` included), a static
+  data member's out-of-line definition, a function template defined
+  after its declaration, every other declaration of a variable template
+  (`template <class T> extern typename T::Y vt;`) and a member variable
+  template's out-of-line definition (its type and array bound) get their
+  own per-specialization rows, keyed by the member or specialization;
+  before, they got none, or a row on the first declaration's
+  occurrence. A member variable template's in-class declaration, its
+  in-class partial specialization, a member alias template of a class
+  specialization and a default template argument inherited from a
+  forward declaration find their own occurrence (spec/ast.md §18.9.1,
+  spec/sema-templates.md §5.8). A redeclaration's noexcept-specifier is
+  not covered yet.
 - `std::meta::substitute` keeps the rows of the template-id it forms
   (an alias template's aliased type, a default template argument, a
   concept's requirements), keyed by the template; before, they were
