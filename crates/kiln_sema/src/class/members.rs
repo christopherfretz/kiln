@@ -938,7 +938,8 @@ impl Sema<'_, '_> {
         let first = self.ast.first(f);
         let explicit_spec = |k: SpecKind| k == SpecKind::ExplicitSpecialization;
         if self.ast.member_spec_info(first).is_some_and(|(_, x)| explicit_spec(x.kind))
-            || self.ast.spec_info(first).is_some_and(|(_, x)| explicit_spec(x.kind))
+            || (self.ast.spec_info(first).is_some_and(|(_, x)| explicit_spec(x.kind))
+                && !self.ast.is_instantiated_explicit_spec(first))
         {
             return None;
         }

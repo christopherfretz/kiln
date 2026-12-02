@@ -8,6 +8,27 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4056)
+
+- Named-module linkage for class-scope explicit specializations (CWG 727) and
+  non-template class-scope member function explicit specializations:
+  - Members of an instantiated class-scope explicit specialization inside a
+    class template (`O<char>::I<int>::k()`, nested `J<double>::nested_k()`,
+    `O<char>::mt<int>()`, and dynamic `V<char>::I<int>` vtables) are now
+    classified as implicit instantiations (`linkonce_odr` / weak `W`) rather
+    than strong `external` definitions, fixing duplicate-symbol link failures
+    when multiple translation units import the module (and undefined-symbol
+    failures when the enclosing class was already instantiated in the
+    interface unit). Under an explicit instantiation definition
+    (`template struct O<char>;`), members of `O<char>::I<int>` now emit
+    `weak_odr` in the defining unit and `declare` in importers, matching
+    clang 19 and 22.
+  - Non-inline class-scope explicit specializations of member function
+    templates inside a non-template class attached to a named module
+    (`export struct A { template<class U> int mt(); template<> int mt<int>() { ... } };`)
+    are now emitted strongly (`external`) by the owning module interface unit
+    whether or not the interface unit calls them, matching clang 19 and 22.
+
 ### Fixed (WP-4034)
 
 - An explicit instantiation definition of a class template no longer

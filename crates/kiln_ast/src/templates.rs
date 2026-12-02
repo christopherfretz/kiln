@@ -1426,6 +1426,24 @@ impl Ast {
         self.governing_explicit_inst(d).map(|(_, k)| k)
     }
 
+    /// Whether `d` is an explicit specialization instantiated from a
+    /// class-scope explicit specialization pattern inside a class template
+    /// ([temp.expl.spec]/2, CWG 727), e.g. `O<char>::I<int>` or
+    /// `O<char>::mt<int>()` instantiated from `O<T>`: its `SpecInfo` has
+    /// `SpecKind::ExplicitSpecialization`, while its `from` records the
+    /// pattern declaration inside the enclosing template (`from != first`,
+    /// and not a template declaration). A user-written explicit
+    /// specialization has `from == first` (for a class or variable) or
+    /// `from == template` (for a function).
+    pub fn is_instantiated_explicit_spec(&self, d: DeclId) -> bool {
+        let first = self.first(d);
+        self.spec_info(first).is_some_and(|(_, s)| {
+            s.kind == SpecKind::ExplicitSpecialization
+                && s.from != first
+                && !is_template_kind(self.decls.get(s.from).kind())
+        })
+    }
+
     /// [`Self::governing_explicit_inst_kind`] with the declaration whose
     /// kind it is: `d`'s first declaration, or the enclosing class
     /// specialization (or member class) whose explicit instantiation
@@ -1439,6 +1457,41 @@ impl Ast {
             _ => None,
         };
         let with = |x: DeclId, k: Option<SpecKind>| k.map(|k| (x, k));
+        let enclosing = |mut ctx: Option<DeclId>| {
+            while let Some(c) = ctx {
+                if !matches!(
+                    self.decls.get(c).kind(),
+                    DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+                ) {
+                    break;
+                }
+                if self.member_spec_info(c).is_some()
+                    && self.excluded_from_explicit_instantiation(c)
+                {
+                    return None;
+                }
+                // A class template specialization governs its members
+                // whatever its kind: an implicit specialization of a
+                // member template of an explicitly instantiated class
+                // is not instantiated by it ([temp.explicit]/10; WP-812).
+                // An instantiated class-scope explicit specialization
+                // (CWG 727, e.g. `O<char>::I<int>`) is instantiated with
+                // its enclosing class, so its governing explicit
+                // instantiation is the enclosing class's.
+                if let Some((_, s)) = self.spec_info(c) {
+                    if self.is_instantiated_explicit_spec(c) {
+                        ctx = self.decls.get(c).ctx();
+                        continue;
+                    }
+                    return with(self.first(c), explicit(s.kind).flatten());
+                }
+                if let Some(k) = self.member_spec_info(c).and_then(|(_, m)| explicit(m.kind)) {
+                    return with(self.first(c), k);
+                }
+                ctx = self.decls.get(c).ctx();
+            }
+            None
+        };
         match self.templ_link(first).get() {
             Some((TemplLinkKind::MemberOfSpecialization, i)) => {
                 if let Some(k) = self.templates.member_spec(i).and_then(|m| explicit(m.kind)) {
@@ -1454,35 +1507,16 @@ impl Ast {
                 {
                     return None;
                 }
-                let mut ctx = self.decls.get(first).ctx();
-                while let Some(c) = ctx {
-                    if !matches!(
-                        self.decls.get(c).kind(),
-                        DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
-                    ) {
-                        break;
-                    }
-                    if self.member_spec_info(c).is_some()
-                        && self.excluded_from_explicit_instantiation(c)
-                    {
-                        return None;
-                    }
-                    // A class template specialization governs its members
-                    // whatever its kind: an implicit specialization of a
-                    // member template of an explicitly instantiated class
-                    // is not instantiated by it ([temp.explicit]/10; WP-812).
-                    if let Some((_, s)) = self.spec_info(c) {
-                        return with(self.first(c), explicit(s.kind).flatten());
-                    }
-                    if let Some(k) = self.member_spec_info(c).and_then(|(_, m)| explicit(m.kind)) {
-                        return with(self.first(c), k);
-                    }
-                    ctx = self.decls.get(c).ctx();
-                }
-                None
+                enclosing(self.decls.get(first).ctx())
             }
             Some((TemplLinkKind::Specialization, _)) => {
-                with(first, self.spec_info(first).and_then(|(_, s)| explicit(s.kind)).flatten())
+                if self.is_instantiated_explicit_spec(first)
+                    && !self.excluded_from_explicit_instantiation(first)
+                {
+                    enclosing(self.decls.get(first).ctx())
+                } else {
+                    with(first, self.spec_info(first).and_then(|(_, s)| explicit(s.kind)).flatten())
+                }
             }
             _ => None,
         }

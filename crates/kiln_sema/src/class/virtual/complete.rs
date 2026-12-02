@@ -393,6 +393,7 @@ impl Sema<'_, '_> {
             Some((TemplLinkKind::Pattern | TemplLinkKind::PartialSpecialization, _)) => false,
             Some((TemplLinkKind::Specialization, _)) => {
                 ast.spec_info(r).is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+                    && !ast.is_instantiated_explicit_spec(r)
             }
             Some((TemplLinkKind::MemberOfSpecialization, _)) => ast
                 .member_spec_info(r)

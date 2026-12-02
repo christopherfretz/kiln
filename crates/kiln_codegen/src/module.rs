@@ -1438,7 +1438,8 @@ impl<'a> Cg<'a> {
             Some((TemplLinkKind::Specialization, _))
                 if ast
                     .spec_info(d)
-                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization) => {}
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+                    && !ast.is_instantiated_explicit_spec(d) => {}
             Some(_) => return Ok(()),
         }
         let members: Vec<DeclId> = ast.decls.members(d).collect();
@@ -1494,12 +1495,19 @@ impl<'a> Cg<'a> {
             Some((TemplLinkKind::Specialization, _))
                 if ast
                     .spec_info(d)
-                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization) => {}
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+                    && !ast.is_instantiated_explicit_spec(d) => {}
             Some(_) => return Ok(()),
         }
         let eligible = |s: &Self, f: DeclId| {
-            ast.decls.function(f).is_some_and(|x| x.body.is_some() && x.templ.get().is_none())
-                && !ast.decls.get(f).has(DeclFlags::INVALID)
+            ast.decls.function(f).is_some_and(|x| {
+                x.body.is_some()
+                    && (x.templ.get().is_none()
+                        || (ast
+                            .spec_info(f)
+                            .is_some_and(|(_, si)| si.kind == SpecKind::ExplicitSpecialization)
+                            && !ast.is_instantiated_explicit_spec(f)))
+            }) && !ast.decls.get(f).has(DeclFlags::INVALID)
                 && !s.module_non_inline_def(f)
         };
         let members: Vec<DeclId> = ast.decls.members(d).collect();
@@ -1551,8 +1559,15 @@ impl<'a> Cg<'a> {
     /// because its class is attached to a named module ([class.mfct]/1).
     fn module_non_inline_def(&self, m: DeclId) -> bool {
         let ast = self.ast;
+        let non_instantiated = |f: &kiln_ast::decl::FunctionData| {
+            f.templ.get().is_none()
+                || (ast
+                    .spec_info(m)
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+                    && !ast.is_instantiated_explicit_spec(m))
+        };
         ast.modules.active
-            && ast.decls.function(m).is_some_and(|f| f.body.is_some() && f.templ.get().is_none())
+            && ast.decls.function(m).is_some_and(|f| f.body.is_some() && non_instantiated(f))
             && !ast.decls.get(m).has(DeclFlags::IMPLICIT)
             && ast.module_attachment(m).is_some()
             && !self.discardable_fn(m)
@@ -1843,8 +1858,10 @@ impl<'a> Cg<'a> {
                 // is redeclared with each instantiated class, which the
                 // walk does not reach either.
                 let in_instantiated = || {
-                    ctx.and_then(|c| ast.spec_info(c))
-                        .is_some_and(|(_, s)| s.kind != SpecKind::ExplicitSpecialization)
+                    ctx.and_then(|c| ast.spec_info(c)).is_some_and(|(_, s)| {
+                        s.kind != SpecKind::ExplicitSpecialization
+                            || ctx.is_some_and(|c| ast.is_instantiated_explicit_spec(c))
+                    })
                 };
                 in_class
                     && ast.spec_info(first).is_some_and(|(_, s)| {
@@ -2103,8 +2120,9 @@ impl<'a> Cg<'a> {
             ast.redecls_of(f).any(|r| ast.decls.function(r).is_some_and(|x| x.spec.is_inline()))
         };
         let first = ast.first(d);
-        let explicit_spec = ast.spec_info(first).map(|(_, s)| s.kind)
+        let explicit_spec = (ast.spec_info(first).map(|(_, s)| s.kind)
             == Some(SpecKind::ExplicitSpecialization)
+            && !ast.is_instantiated_explicit_spec(first))
             || self.is_member_explicit_spec(first);
         spec(d) || (!explicit_spec && ast.instantiated_from(first).is_some_and(spec))
     }
