@@ -4724,7 +4724,7 @@ fn generated_pp_hazard(shape: usize) {
     match result {
         "ok" => assert_eq!(answer.unwrap().found.len(), 1, "PP gadget {shape}"),
         "plain" => {
-            assert_eq!(answer, Err(NsViewError::NotPlainText(add[0].1)), "PP gadget {shape}")
+            assert_eq!(answer, Err(NsViewError::NotPlainText(add[0].1)), "PP gadget {shape}");
         }
         "macro" => assert_eq!(
             answer,
