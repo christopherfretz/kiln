@@ -530,7 +530,10 @@ impl Sema<'_, '_> {
                 return false;
             }
         }
-        let key: Option<AtomKey> = (!self.levels_dependent(levels)).then(|| {
+        let cacheable = !self.levels_dependent(levels)
+            && !self.constraint_has_enclosing_fn(entity)
+            && self.inst.concepts.nested_locals.last().is_none_or(|&(b, _)| b != entity);
+        let key: Option<AtomKey> = cacheable.then(|| {
             let args =
                 levels.levels.iter().map(|l| self.ast.types.canonical_args(l.args)).collect();
             (e, args)
@@ -636,6 +639,43 @@ impl Sema<'_, '_> {
         let (p, n) = (function_of(pattern)?, function_of(entity)?);
         let l = self.lambda_of_call_op(p)?;
         self.ast.exprs.lambdas.get(l).captures.iter().any(|c| c.init).then_some((p, n))
+    }
+
+    /// Whether `entity` is a constrained local entity (a lambda call operator
+    /// or member of a local class) substituted inside an enclosing function
+    /// whose parameters or locals (e.g. `template for` iteration variables or
+    /// local `constexpr` variables) its constraints may name. When true, the
+    /// pattern atom and template arguments alone do not determine the atom's
+    /// value, so [`Self::sat_atom`] bypasses `atom_cache` (WP-3953).
+    fn constraint_has_enclosing_fn(&self, entity: DeclId) -> bool {
+        let Some(&(pat, _)) = self.inst.concepts.member_constraints.get(&entity) else {
+            return false;
+        };
+        let function_of = |d: DeclId| match self.kind_of(d) {
+            kiln_ast::decl::DeclKind::FunctionTemplate => self.templated_function(d),
+            k if k.is_function() => Some(d),
+            _ => None,
+        };
+        let (Some(mut p), Some(mut n)) = (function_of(pat), function_of(entity)) else {
+            return false;
+        };
+        if p == n {
+            return false;
+        }
+        while let (Some(pc), Some(nc)) = (self.ast.decls.get(p).ctx(), self.ast.decls.get(n).ctx())
+        {
+            (p, n) = (pc, nc);
+            if self.kind_of(p) != self.kind_of(n) {
+                return false;
+            }
+            if self.kind_of(p).is_function() {
+                return true;
+            }
+            if p == n {
+                return false;
+            }
+        }
+        false
     }
 
     /// Errors emitted or captured by the enclosing SFINAE trap so far.

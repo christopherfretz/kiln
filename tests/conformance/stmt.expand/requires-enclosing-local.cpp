@@ -86,6 +86,21 @@ auto h_nontemplate() {
   }
 }
 
+template <class T>
+int h_both_iters_ok() {
+  int total = 0;
+  template for (constexpr int I : {1, 2}) {
+    static constexpr int K = I * 10;
+    total += [](auto) requires (K == 10 || K == 20) { return K; }(0);
+    struct LC {
+      int f(int) requires (K == 10 || K == 20) { return K; }
+      int g(int) requires (I == 1 || I == 2) { return I; }
+    };
+    total += LC{}.f(0) + LC{}.g(0);
+  }
+  return total;
+}
+
 int a = h_first<int>()(1);
 int b = h_second<int>()(2);
 int c = h_iter_var<int>()(3);
@@ -94,3 +109,4 @@ int e = h_nested_expand<int>()(4);
 int f = h_nested_lambda<int>()()(5);
 int g = h_local_class<int>().m(6);
 int k = h_nontemplate()(7);
+int m = h_both_iters_ok<int>();
