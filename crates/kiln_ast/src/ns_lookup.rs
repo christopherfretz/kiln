@@ -1453,7 +1453,7 @@ impl<'a, 'c> View<'a, 'c> {
 
     /// Rule L1: a namespace opening in an inline ancestor of `parent`
     /// can extend the new namespace. The view cannot merge those entities
-    /// ([namespace.def.general]/2 and /10, WP-4032).
+    /// ([namespace.def.general]/2, WP-4032).
     fn inline_ancestor_namespace_collision(
         &self,
         mut parent: NsRef,

@@ -2824,41 +2824,50 @@ fn counterfactual_new_namespace_overlaps_inline_ancestor() {
     for inline in [true, false] {
         let source =
             if inline { src.to_owned() } else { src.replace("inline namespace", "namespace") };
-        let u = parse(&source);
-        let (ap, a, n, g) = (u.ns("Ap"), u.ns("Ap::A"), u.ns("Ap::N"), u.decl("Ap::A", "g"));
-        let new_ns = [NewNs { parent: NsRef::Real(a), name: u.sym("N"), inline: false }];
+        let unit = parse(&source);
+        let ancestor = unit.ns("Ap");
+        let inline_parent = unit.ns("Ap::A");
+        let existing = unit.ns("Ap::N");
+        let moved_fn = unit.decl("Ap::A", "g");
+        let new_ns =
+            [NewNs { parent: NsRef::Real(inline_parent), name: unit.sym("N"), inline: false }];
         let cf = NsCounterfactual {
             new_ns: &new_ns,
-            add: &[(NsRef::New(0), g)],
-            remove: &[(NsRef::Real(a), g)],
+            add: &[(NsRef::New(0), moved_fn)],
+            remove: &[(NsRef::Real(inline_parent), moved_fn)],
             ..Default::default()
         };
-        assert_eq!(u.qi("Ap", "N"), "N@2 own");
-        for moved in moved_sources(&u, &cf).expect("both extreme placements") {
-            let m = parse(&moved);
-            let direct = m.ns("Ap::N");
-            let nested = m.ns("Ap::A::N");
+        assert_eq!(unit.qi("Ap", "N"), "N@2 own");
+        for rewrite in moved_sources(&unit, &cf).expect("both extreme placements") {
+            let pasted = parse(&rewrite);
+            let direct = pasted.ns("Ap::N");
+            let nested = pasted.ns("Ap::A::N");
             let count = |scope, name| {
-                lookup_in_namespace(&m.ast, NsRef::Real(scope), m.id(name), &NsCounterfactual::NONE)
-                    .unwrap()
-                    .found
-                    .len()
+                lookup_in_namespace(
+                    &pasted.ast,
+                    NsRef::Real(scope),
+                    pasted.id(name),
+                    &NsCounterfactual::NONE,
+                )
+                .unwrap()
+                .found
+                .len()
             };
-            assert_eq!(direct == nested, inline, "{moved}");
-            assert_eq!(count(m.ns("Ap"), "N"), 1);
+            assert_eq!(direct == nested, inline, "{rewrite}");
+            assert_eq!(count(pasted.ns("Ap"), "N"), 1);
             assert_eq!(count(nested, "g"), 1);
             assert_eq!(count(direct, "h"), 2);
             assert_eq!(count(nested, "h"), if inline { 2 } else { 0 });
         }
         if inline {
             kiln_ast::ns_lookup::view_tally();
-            let answer = lookup_in_namespace(&u.ast, NsRef::Real(ap), u.id("N"), &cf);
+            let answer = lookup_in_namespace(&unit.ast, NsRef::Real(ancestor), unit.id("N"), &cf);
             let used = kiln_ast::ns_lookup::view_tally();
-            assert_eq!(answer, Err(NsViewError::Unanswerable(n)));
+            assert_eq!(answer, Err(NsViewError::Unanswerable(existing)));
             assert!(used.iter().any(|&(rule, _)| rule == "-L1:inline-ancestor"), "{used:?}");
         } else {
-            assert_eq!(u.qc("Ap", "N", &cf), "N@2 own");
-            assert_eq!(u.qr(NsRef::New(0), "g", &cf), "g@1 own");
+            assert_eq!(unit.qc("Ap", "N", &cf), "N@2 own");
+            assert_eq!(unit.qr(NsRef::New(0), "g", &cf), "g@1 own");
         }
     }
 }
@@ -2943,44 +2952,45 @@ fn counterfactual_elaborated_tag_can_change_a_moved_class_declaration_set() {
             false,
         ),
     ] {
-        let u = parse(src);
-        let a = NsRef::Real(u.ns("A"));
-        let f = u.decl("A", "f");
-        let plain = u.decl("A", "Plain");
+        let unit = parse(src);
+        let origin = NsRef::Real(unit.ns("A"));
+        let function = unit.decl("A", "f");
+        let plain = unit.decl("A", "Plain");
         let fresh = NsRef::New(0);
-        let new_ns = [NewNs { parent: NsRef::Real(u.ast.tu), name: u.sym("Fresh"), inline: false }];
+        let new_ns =
+            [NewNs { parent: NsRef::Real(unit.ast.tu), name: unit.sym("Fresh"), inline: false }];
         let cf = NsCounterfactual {
             new_ns: &new_ns,
-            add: &[(fresh, f), (fresh, plain)],
-            remove: &[(a, f), (a, plain)],
+            add: &[(fresh, function), (fresh, plain)],
+            remove: &[(origin, function), (origin, plain)],
             ..Default::default()
         };
         for (moved, count) in
-            moved_sources(&u, &cf).expect("both placements").into_iter().zip(counts)
+            moved_sources(&unit, &cf).expect("both placements").into_iter().zip(counts)
         {
-            let m = parse(&moved);
+            let pasted = parse(&moved);
             let lookup = lookup_in_namespace(
-                &m.ast,
-                NsRef::Real(m.ns("Fresh")),
-                m.id("Plain"),
+                &pasted.ast,
+                NsRef::Real(pasted.ns("Fresh")),
+                pasted.id("Plain"),
                 &NsCounterfactual::NONE,
             )
             .unwrap();
-            let [NsFound { decl: NsRef::Real(d), how: NsHow::Own }] = lookup.found.as_slice()
+            let [NsFound { decl: NsRef::Real(decl), how: NsHow::Own }] = lookup.found.as_slice()
             else {
                 panic!("expected the moved Plain, got {lookup:?}");
             };
-            assert_eq!(m.ast.redecls_of(*d).count(), count, "{moved}");
+            assert_eq!(pasted.ast.redecls_of(*decl).count(), count, "{moved}");
         }
         if refuses {
             kiln_ast::ns_lookup::view_tally();
-            let answer = lookup_in_namespace(&u.ast, fresh, u.id("Plain"), &cf);
+            let answer = lookup_in_namespace(&unit.ast, fresh, unit.id("Plain"), &cf);
             let used = kiln_ast::ns_lookup::view_tally();
             assert!(matches!(answer, Err(NsViewError::Unanswerable(_))), "{answer:?}");
             assert!(used.iter().any(|&(rule, _)| rule == "-layout:elaborated-tag"), "{used:?}");
         } else {
             harness_take();
-            assert_eq!(u.qr(fresh, "Plain", &cf), "Plain@1 own");
+            assert_eq!(unit.qr(fresh, "Plain", &cf), "Plain@1 own");
             let comparisons = harness_take();
             assert_eq!(comparisons.matched_new_ns, 2, "{comparisons:?}");
         }
@@ -3909,20 +3919,20 @@ fn generated_new_namespaces(u: &Unit, cf: &NsCounterfactual<'_>, case: u32) {
     let marker = u.decl("Layout::V1", "moved_marker");
     remove.push((v1, marker));
     add.push((destination, marker));
-    let made =
+    let view =
         NsCounterfactual { new_ns: &new_ns, add: &add, remove: &remove, ..Default::default() };
     for (i, n) in new_ns.iter().enumerate() {
         let ns = NsRef::New(u32::try_from(i).unwrap());
-        let _ = u.view(n.parent, DeclName::ident(n.name), &made);
+        let _ = u.view(n.parent, DeclName::ident(n.name), &view);
         for name in ["moved_marker", "f", "g", "S0", "Plain", "Arr", "Base", "W"] {
-            let _ = u.view(ns, u.id(name), &made);
+            let _ = u.view(ns, u.id(name), &view);
         }
     }
     if parent == v1 {
-        let _ = u.view(layout, DeclName::ident(name), &made);
+        let _ = u.view(layout, DeclName::ident(name), &view);
     }
     if inline {
-        let _ = u.view(parent, u.id("moved_marker"), &made);
+        let _ = u.view(parent, u.id("moved_marker"), &view);
     }
 }
 
