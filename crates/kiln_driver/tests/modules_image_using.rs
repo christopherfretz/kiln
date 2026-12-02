@@ -13,6 +13,8 @@ use std::process::{Command, Stdio};
 
 use scratch::scratch;
 
+const TARGET: &str = "--target=aarch64-unknown-linux-gnu";
+
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
 }
@@ -20,7 +22,7 @@ fn kilnpp() -> PathBuf {
 /// Runs kiln++ in `dir`; asserts success; returns stderr.
 fn ok(dir: &Path, args: &[&str]) -> String {
     let o = Command::new(kilnpp())
-        .args(["-std=c++20", "--target=aarch64-unknown-linux-gnu"])
+        .args(["-std=c++20", TARGET])
         .args(args)
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -204,6 +206,7 @@ fn namespace_view_refuses_edits_after_a_declaration_image_import() {
         let image_flag = if image { "-fkiln-bmi-image" } else { "-fno-kiln-bmi-image" };
         let args = [
             "-std=c++20",
+            TARGET,
             image_flag,
             "-fmodule-file=evidence=evidence.pcm",
             "-fsyntax-only",
@@ -211,6 +214,10 @@ fn namespace_view_refuses_edits_after_a_declaration_image_import() {
         ]
         .map(str::to_owned);
         let result = run_front_end("kiln++", &args, opts, |fe| {
+            // Let the report show import diagnostics before inspecting the AST.
+            if fe.diags.error_count() != 0 {
+                return;
+            }
             let ast = fe.ast;
             assert_eq!(!fe.pp.record().unwrap().images().is_empty(), image);
             let name = |s: &str| DeclName::ident(fe.interner.intern(s));
@@ -235,5 +242,6 @@ fn namespace_view_refuses_edits_after_a_declaration_image_import() {
         })
         .unwrap();
         assert_eq!(result.errors, 0, "{:?}", result.first_error);
+        assert!(result.value.is_some(), "the consumer did not parse");
     }
 }
