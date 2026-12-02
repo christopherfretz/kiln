@@ -2667,7 +2667,7 @@ impl Sema<'_, '_> {
     pub(crate) fn overload_name_ref(
         &mut self,
         name: DeclName,
-        found: &crate::lookup::Found,
+        found: &Found,
         valid: &[DeclId],
         unqualified: bool,
         nns: Option<kiln_ast::NnsId>,
@@ -2701,7 +2701,7 @@ impl Sema<'_, '_> {
     fn implicit_member_overload(
         &mut self,
         name: DeclName,
-        found: &crate::lookup::Found,
+        found: &Found,
         valid: &[DeclId],
         nns: Option<kiln_ast::NnsId>,
         loc: Loc,

@@ -434,9 +434,9 @@ impl Sema<'_, '_> {
         Some((found, class))
     }
 
-    /// Stores the ordinary-lookup walk provenance of unqualified function or
-    /// overload expression `e` for written-name or direct-call recording,
-    /// reusing the original lookup with no re-walk.
+    /// Keeps expression `e`'s original lookup for its written row. It
+    /// supplies ordinary routes of unqualified functions and directive
+    /// paths of qualified names, including the winner of an overload set.
     #[inline]
     pub(crate) fn note_expr_walk_prov(&mut self, e: ExprId, p: Option<WalkProvenance>) {
         if let Some(p) = p
@@ -1623,7 +1623,7 @@ impl Sema<'_, '_> {
         &mut self,
         n: DeclId,
         stop: DeclId,
-        graph: &[crate::lookup::UdirArrival],
+        graph: &[UdirArrival],
         by_to: &FxHashMap<DeclId, Vec<usize>>,
     ) -> Option<Vec<(DeclId, Vec<DeclId>)>> {
         use crate::lookup::{UdirFrom, UdirVia};
