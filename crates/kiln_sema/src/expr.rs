@@ -842,6 +842,22 @@ impl Sema<'_, '_> {
     /// implicit-conversion warnings (clang's `CheckCompletedExpr`
     /// location: the declared variable, `return`).
     pub(crate) fn act_on_full_expr_at(&mut self, e: ExprId, cc: Loc) -> ExprId {
+        self.act_on_full_expr_in(e, cc, false)
+    }
+
+    /// [`Sema::act_on_full_expr_at`]; when `deferred_ret_l2r` is true, `e`
+    /// is the operand of a `return` whose dependent non-reference return
+    /// type deferred return-value conversion, so potential results of `e`
+    /// that can undergo lvalue-to-rvalue conversion at instantiation are
+    /// deferred rather than diagnosed as odr-uses in the template pattern
+    /// (WP-4011).
+    pub(crate) fn act_on_full_expr_in(
+        &mut self,
+        e: ExprId,
+        cc: Loc,
+        deferred_ret_l2r: bool,
+    ) -> ExprId {
+        let orig_e = e;
         // The names a call reads through ([`Sema::closure_copy_reads_variable`]),
         // walked for once a name of a by-copy capture is met.
         let mut by_call = CallOperands::new(self.pending_var_init());
@@ -896,7 +912,21 @@ impl Sema<'_, '_> {
         }
         let constant = ConstantCandidates::new(constant);
         if !self.potential_caps.is_empty() && self.in_template() {
-            self.resolve_potential_captures(e, &constant, &mut by_call);
+            let deferred_l2r = if deferred_ret_l2r {
+                let mut v = Vec::new();
+                let n = *self.ast.exprs.get(orig_e);
+                let ct = n.ty();
+                if n.value_category().is_glvalue()
+                    && !self.ast.types.is_array(ct)
+                    && !self.ast.types.is_function(ct)
+                {
+                    self.l2r_potential_results(orig_e, &mut v);
+                }
+                Some(ConstantCandidates::new(v))
+            } else {
+                None
+            };
+            self.resolve_potential_captures(e, &constant, deferred_l2r.as_ref(), &mut by_call);
         }
         let pending = std::mem::take(&mut self.pending_odr);
         for r in pending {

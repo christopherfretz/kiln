@@ -549,11 +549,16 @@ impl Substituter<'_, '_, '_> {
         if p == n {
             return;
         }
+        let parent_skip_req = |s: &Self, d: kiln_ast::DeclId| -> Option<kiln_ast::DeclId> {
+            let mut c = s.sema.ast.decls.get(d).ctx()?;
+            while s.sema.kind_of(c) == DeclKind::RequiresExprBody {
+                c = s.sema.ast.decls.get(c).ctx()?;
+            }
+            Some(c)
+        };
         loop {
             let child_n = n;
-            let (Some(pc), Some(nc)) =
-                (self.sema.ast.decls.get(p).ctx(), self.sema.ast.decls.get(n).ctx())
-            else {
+            let (Some(pc), Some(nc)) = (parent_skip_req(self, p), parent_skip_req(self, n)) else {
                 return;
             };
             (p, n) = (pc, nc);
@@ -1055,6 +1060,20 @@ fn expr_has_target(
                         && let Some(init) = ast.decls.var(v).and_then(|x| x.init)
                     {
                         stack.push(init);
+                    }
+                }
+            }
+            ExprKind::RequiresExpr => {
+                if let Some(rq) = ast.requires_of(e) {
+                    for &r in ast.templates.requirements(rq) {
+                        match r {
+                            kiln_ast::templates::Requirement::Simple(x)
+                            | kiln_ast::templates::Requirement::Nested(x) => stack.push(x),
+                            kiln_ast::templates::Requirement::Compound { expr, .. } => {
+                                stack.push(expr);
+                            }
+                            kiln_ast::templates::Requirement::Type(..) => {}
+                        }
                     }
                 }
             }
