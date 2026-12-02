@@ -1,0 +1,87 @@
+PROBE P1 nested-macro _Pragma in moved ns: [P errors=0] Err InvalidMove { decl: DeclId(75), detail: "moved declaration contains a preprocessing directive or _Pragma in P (D6)" }
+PROBE P2 _Pragma in unexpanded macro arg: [P errors=0] Ok(errors=0 first=None) S=MAPPED sz=MAPPED
+PROBE P3 struct moved across kept #pragma pack(1): [P errors=0] Err InvalidMove { decl: DeclId(77), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, true, 1), ms_struct: false, visibility: None, clang_attrs: [], clang_sections: [None, None, None, No
+PROBE P3b struct moved across #include of a pack(1) header: [P errors=0] Err InvalidMove { decl: DeclId(77), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, true, 1), ms_struct: false, visibility: None, clang_attrs: [], clang_sections: [None, None, None, No
+PROBE P4 header included twice, splice in edited header: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #2 in edited file '/tmp/kiln-rev-s2r2-p4-1768967-4/h.h' (D6)" }
+PROBE P5 dead #if 0 directive text change: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "edit removes or modifies a Define directive/_Pragma in '/tmp/kiln-rev-s2r2-p5-1768967-5/t.cpp' at [16, 17) (D6)" }
+PROBE P5b splice in dead group swallows #endif: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #1 in edited file '/tmp/kiln-rev-s2r2-p5b-1768967-6/t.cpp' (D6)" }
+PROBE P6 #pragma inside moved ns: [P errors=0] Err InvalidMove { decl: DeclId(75), detail: "moved declaration contains a preprocessing directive or _Pragma in P (D6)" }
+PROBE P7 splice joins #define A and #define B: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "edit inserts or modifies a Define directive/_Pragma in '/tmp/kiln-rev-s2r2-p7-1768967-8/t.cpp' at P' [11, 12) (D6)" }
+PROBE P8 trigraph ??/ splice swallows %:define (-trigraphs): [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #1 in edited file '/tmp/kiln-rev-s2r2-p8-1768967-9/t.cpp' (D6)" }
+PROBE P8b same without -trigraphs (should be no-op): [P errors=0] Ok(errors=0 first=None) v=MAPPED
+PROBE P9 kept int arr[__LINE__] after line-adding move: [P errors=0] Ok(errors=0 first=None) arr=Some(SignatureChanged) moved=MAPPED
+PROBE P9b #line then kept int arr[__LINE__] after line-adding move: [P errors=0] Ok(errors=0 first=None) arr=Some(SignatureChanged) fn=MAPPED
+PROBE P10 kept #pragma pack(__LINE__) after line-adding move: [P errors=0] Ok(errors=0 first=None) S=MAPPED sz=MAPPED
+PROBE P10b control: kept _Pragma via macro after move (no change): [P errors=0] Err InvalidMove { decl: DeclId(81), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, true, 4), ms_struct: false, visibility: None, clang_attrs: [], clang_sections: [None, None, None, No
+PROBE P11 splice swallows #pragma clang diagnostic: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #0 in edited file '/tmp/kiln-rev-s2r2-p11-1768967-15/t.cpp' (D6)" }
+PROBE P11 splice swallows #pragma STDC: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #0 in edited file '/tmp/kiln-rev-s2r2-p11-1768967-16/t.cpp' (D6)" }
+PROBE P11 splice swallows #pragma omp: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #0 in edited file '/tmp/kiln-rev-s2r2-p11-1768967-17/t.cpp' (D6)" }
+PROBE P11 splice swallows #pragma GCC visibility: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #0 in edited file '/tmp/kiln-rev-s2r2-p11-1768967-18/t.cpp' (D6)" }
+PROBE P12 macro-made decl+_Pragma moved (moving pk_dummy's ns): [P errors=0] Err InvalidMove { decl: DeclId(76), detail: "moved declaration contains a preprocessing directive or _Pragma in P (D6)" }
+PROBE P13 __pragma in moved ns (-fms-extensions): [P errors=1] 
+PROBE P14 edited header: splice above #pragma pack: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #1 in edited file '/tmp/kiln-rev-s2r2-p14-1768967-21/h.h' (D6)" }
+PROBE P15 #include_next target edited: splice above #define: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #3 in edited file '/tmp/kiln-rev-s2r2-p15-1768967-22/b/h.h' (D6)" }
+PROBE P10v kept #pragma pack(__LINE__) + static_assert(sizeof==6): [P errors=1] Ok(errors=1 first=Some("Some(sema_static_assert_requirement_failed)")) S=MAPPED
+PROBE P10c kept _Pragma payload with __LINE__: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #2 in edited file '/tmp/kiln-rev-s2r2-p10c-1768967-25/t.cpp' (D6)" }
+PROBE P10d kept #if __LINE__ == 2 flips: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #0 in edited file '/tmp/kiln-rev-s2r2-p10d-1768967-26/t.cpp' (D6)" }
+PROBE P16 fn moved out of #pragma clang attribute push(abi_tag): [P errors=0] Err InvalidMove { decl: DeclId(78), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, false, 0), ms_struct: false, visibility: None, clang_attrs: [(None, \"abi_tag\", [4], 93120055052823
+PROBE P17 fn moved out of #pragma GCC visibility push(hidden): [P errors=0] Err InvalidMove { decl: DeclId(78), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, false, 0), ms_struct: false, visibility: Some(1), clang_attrs: [], clang_sections: [None, None, None
+PROBE P18 struct moved out of pack; kept fn sig uses sizeof(S): [P errors=0] Err InvalidMove { decl: DeclId(77), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, true, 1), ms_struct: false, visibility: None, clang_attrs: [], clang_sections: [None, None, None, No
+PROBE R2 IGN( ... ) wraps kept _Pragma: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #1 in edited file '/tmp/kiln-rev-s2r2-r2-1768967-31/t.cpp' (D6)" }
+PROBE R3 raw string swallows kept #define: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #1 in edited file '/tmp/kiln-rev-s2r2-r3-1768967-32/t.cpp' (D6)" }
+PROBE R4 control: move with kept #define after it: [P errors=0] Ok(errors=0 first=None) v=MAPPED moved=MAPPED
+PROBE L1b comment+splice `//c\` right before floor line: [P errors=0] Err FloorViolation(FloorUnlocated { floor: DeclId(77) })
+PROBE L1c `//c\` before floor swallows kept `int b;`: [P errors=0] Ok(errors=0 first=None) floor_decl=MAPPED b=Some(NoCounterpart) T=MAPPED
+PROBE L2 token inserted in header included before floor: [P errors=0] Err FloorViolation(PastedTokenBeforeFloor { floor: DeclId(76), file: "/tmp/kiln-rev-s2r2-l2-1768967-37/h.h", offset: 8 })
+PROBE L3 macro-made floor: [P errors=0] Err FloorViolation(InvalidFloor { floor: DeclId(75), detail: "macro-expanded declaration cannot be a paste floor" })
+PROBE L4 floor deleted + identical floor appended: [P errors=0] Err FloorViolation(FloorModified { floor: DeclId(77), file: "/tmp/kiln-rev-s2r2-l4-1768967-39/t.cpp", offset: 14 })
+PROBE L5 legal move with floor = `struct F {..} floor_v;` (control): [P errors=0] Ok(errors=0 first=None) floor_v=MAPPED a=MAPPED
+PROBE F2 a.h rewritten by rename, identical bytes: [P errors=0] Err InputDrift { path: "/tmp/kiln-rev-s2r2-f2-1768967-42/a.h", detail: "path resolved to a different physical FileIdentity between P and P' (D2)" }
+PROBE F3 a.h<->b.h swapped by rename: [P errors=0] Err InputDrift { path: "/tmp/kiln-rev-s2r2-f3-1768967-43/a.h", detail: "path resolved to a different physical FileIdentity between P and P' (D2)" }
+PROBE F4 hardlink broken (#pragma once now admits b.h): [P errors=0] Err InputDrift { path: "/tmp/kiln-rev-s2r2-f4-1768967-44/b.h", detail: "source file loaded in P' was not loaded in P (D2)" }
+PROBE F5a -include content change: [P errors=0] Err InputDrift { path: "/tmp/kiln-rev-s2r2-f5-1768967-45/fi.h", detail: "unedited file contents changed between P and P' (D2)" }
+PROBE F5b -imacros content change: [P errors=0] Err InputDrift { path: "/tmp/kiln-rev-s2r2-f5-1768967-45/im.h", detail: "unedited file contents changed between P and P' (D2)" }
+PROBE F6 __has_include miss->hit: [P errors=0] Err InputDrift { path: "<lookups>", detail: "lookup \"opt.h\" (includer='/tmp/kiln-rev-s2r2-f6-1768967-46') changed result: P={Missing}, P'={Includer}" }
+PROBE F7 -include h.h with h.h.gch present: [P errors=0] Ok(errors=0 first=None) hv=MAPPED
+PROBE P10L line2 ==8: [P errors=0] Ok(errors=0 first=None) S=MAPPED
+PROBE P10L macro P2 ==6: [P errors=1] Ok(errors=1 first=Some("Some(sema_static_assert_requirement_failed)")) S=MAPPED
+PROBE P10L literal 2 ==6: [P errors=0] Err InvalidMove { decl: DeclId(81), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, true, 2), ms_struct: false, visibility: None, clang_attrs: [], clang_sections: [None, None, None, No
+PROBE E1 IGN( ... ) wraps kept #pragma pack: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #1 in edited file '/tmp/kiln-rev-s2r3-e1-1769132-0/t.cpp' (D6)" }
+PROBE E2 -Werror new warning in P': [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "P' introduced new error diagnostic not present in P: 'old' is deprecated" }
+PROBE E2b -Werror P error removed in P': [P errors=1] Ok(errors=0 first=None) user=MAPPED
+PROBE E2c move into diagnostic-error region: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "P' introduced new error diagnostic not present in P: 'old' is deprecated" }
+PROBE E3 swap error site (same id+msg): [P errors=1] Ok(errors=1 first=Some("Some(sema_deprecated)")) u1=MAPPED u2=MAPPED
+PROBE E4 -ferror-limit=1 new error: [P errors=1] Err InvalidMove { decl: DeclId(1), detail: "P' introduced new error diagnostic not present in P: too many errors emitted, stopping now" }
+PROBE E4b -Wfatal-errors new error: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "P' introduced new error diagnostic not present in P: use of undeclared identifier 'old'" }
+PROBE E4c -Wfatal-errors P error + new error: P failed: Panicked("index out of bounds: the len is 0 but the index is 0")
+PROBE D1 clang attribute aligned(__LINE__) shifted: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #0 in edited file '/tmp/kiln-rev-s2r3-s-1769132-8/t.cpp' (D6)" }
+PROBE D2 clang loop unroll_count(__LINE__) shifted: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #0 in edited file '/tmp/kiln-rev-s2r3-s-1769132-9/t.cpp' (D6)" }
+PROBE D3 _Pragma GCC unroll __LINE__ shifted: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "preprocessed directive/_Pragma sequence diverged at event #1 in edited file '/tmp/kiln-rev-s2r3-s-1769132-10/t.cpp' (D6)" }
+PROBE D4 omp __COUNTER__ (fopenmp): [P errors=1] 
+PROBE D4b __COUNTER__ in moved var only (no pragma): [P errors=0] Ok(errors=0 first=None) k=MAPPED m=MAPPED
+PROBE D5 control: no-macro clang loop, line shift: [P errors=0] Ok(errors=0 first=None) g=MAPPED
+PROBE S20b member I moved above f within O (actual same): [P errors=0] Err InvalidMove { decl: DeclId(78), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, true, 2), ms_struct: false, visibility: None, clang_attrs: [], clang_sections: [None, None, None, No
+PROBE S0b fn out of GCC visibility push(hidden): [P errors=0] Err InvalidMove { decl: DeclId(77), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, false, 0), ms_struct: false, visibility: Some(1), clang_attrs: [], clang_sections: [None, None, None
+PROBE S1 constexpr double out of STDC FENV_ROUND FE_UPWARD: [P errors=0] Ok(errors=0 first=None) x=MAPPED
+PROBE S1b fn out of STDC FENV_ROUND FE_UPWARD: [P errors=0] Ok(errors=0 first=None) f=MAPPED
+PROBE S2 fn out of clang fp contract(fast): [P errors=0] Ok(errors=0 first=None) f=MAPPED
+PROBE S2b fn out of STDC FP_CONTRACT OFF: [P errors=0] Ok(errors=0 first=None) f=MAPPED
+PROBE S2c fn out of float_control(precise, off): [P errors=0] Ok(errors=0 first=None) f=MAPPED
+PROBE S3 var out of STDC FENV_ACCESS ON: [P errors=0] Ok(errors=0 first=None) g=MAPPED
+PROBE S6 fn from ns vis(hidden) block to plain reopening: [P errors=0] Ok(errors=0 first=None) f=MAPPED
+PROBE S7 same pack top, different stack (push,1) vs (1): [P errors=0] Ok(errors=0 first=None) S=MAPPED
+PROBE S9 struct across kept macro _Pragma(pack(1)): [P errors=0] Err InvalidMove { decl: DeclId(77), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, true, 1), ms_struct: false, visibility: None, clang_attrs: [], clang_sections: [None, None, None, No
+PROBE S12 two identical clang attribute pushes: [P errors=0] Ok(errors=0 first=None) f=MAPPED
+PROBE S13 var out of clang section data: [P errors=0] Err InvalidMove { decl: DeclId(77), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, false, 0), ms_struct: false, visibility: None, clang_attrs: [], clang_sections: [None, Some([46, 109
+PROBE S14 struct out of ms_struct on: [P errors=0] Err InvalidMove { decl: DeclId(77), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, false, 0), ms_struct: true, visibility: None, clang_attrs: [], clang_sections: [None, None, None, No
+PROBE S15 extern C fn moved before redefine_extname: [P errors=0] Ok(errors=0 first=None) foo=MAPPED
+PROBE S16 struct in header moved above #pragma GCC system_header: [P errors=0] Ok(errors=0 first=None) S=MAPPED
+PROBE S17b struct across header leaving pack(1): [P errors=0] Err InvalidMove { decl: DeclId(77), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, true, 1), ms_struct: false, visibility: None, clang_attrs: [], clang_sections: [None, None, None, No
+PROBE S18 struct moved into header included under pack(1): [P errors=0] Err InvalidMove { decl: DeclId(77), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, false, 0), ms_struct: false, visibility: None, clang_attrs: [], clang_sections: [None, None, None, N
+PROBE M1 constexpr V moved across push_macro/redefine: [P errors=0] Ok(errors=0 first=None) x=MAPPED
+PROBE S1w FENV_ROUND witness: [P errors=0] Err InvalidMove { decl: DeclId(1), detail: "P' introduced new error diagnostic not present in P: static assertion failed due to requirement 'N::x != 1. / 3.'" }
+PROBE S21 var between two clang attribute aligned(AL) regions: [P errors=4] Ok(errors=4 first=Some("Some(parse_pragma_attribute_unsupported_attribute)")) v=MAPPED
+PROBE S21w same + kept alignof witness: [P errors=5] Ok(errors=5 first=Some("Some(parse_pragma_attribute_unsupported_attribute)")) v=MAPPED
+PROBE S21c control: literal aligned(4) vs aligned(64): [P errors=4] Ok(errors=4 first=Some("Some(parse_pragma_attribute_unsupported_attribute)")) v=MAPPED
+PROBE S6w ns vis(hidden) witness (none possible at -fsyntax-only): [P errors=0] Ok(errors=0 first=None) f=MAPPED
+PROBE S19 member class moved above in-class pack(1): [P errors=0] Err InvalidMove { decl: DeclId(77), detail: "active pragma state differs between moved declaration's source and destination (source=PragmaStateSnapshot { pack: (0, true, 1), ms_struct: false, visibility: None, clang_attrs: [], clang_sections: [None, None, None, No
