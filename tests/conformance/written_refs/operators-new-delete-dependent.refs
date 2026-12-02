@@ -83,6 +83,19 @@
 58:7-58:8  type  'C' -> C@19:8 in=bc@58:10
 58:3-58:6  template  'Box' -> Box@42:27 in=bc@58:10
 59:3-59:6  template  'Box' -> Box@42:27 in=bi@59:12
+70:29-70:35  type  'size_t' -> size_t@16:7 in=(anonymous)@70:35
+72:20-72:21  type  'X' -> X@66:8 in=a@72:23
+72:34-72:35  type  'T' -> T@72:17 in=t@72:36
+72:53-72:54  expr  'b' -> b@72:31 in=a@72:23
+72:56-72:57  type  'X' -> X@66:8 in=a@72:23
+72:58-72:59  expr  't' -> t@72:36 in=a@72:23
+72:48-72:51  operator  'new' -> operator new@17:7 in=a@72:23 how=qualified
+73:18-73:24  type  'Placed' -> Placed@69:8 in=v@73:26
+73:44-73:45  expr  'N' -> N@73:15 in=v@73:26
+73:47-73:53  type  'Placed' -> Placed@69:8 in=v@73:26
+73:39-73:42  operator  'new' -> Placed::operator new@70:16 in=v@73:26 how=qualified
+75:3-75:4  expr  'a' -> a<int>@72:23 found=a@72:23 in=use_resolved_at_def@74:6 adl-ns= routes=ord(::->a@72:23)
+76:3-76:4  expr  'v' -> v<1>@73:26 found=v@73:26 in=use_resolved_at_def@74:6 adl-ns= routes=ord(::->v@73:26)
 token-less  29:39  operator-new -> C::operator new@20:16 spec=make<C>@29:23 how=member
 token-less  29:39  operator-new -> operator new@? spec=make<int>@29:23 how=qualified
 token-less  29:39  operator-delete -> C::operator delete@22:15 spec=make<C>@29:23 how=member
@@ -122,3 +135,6 @@ token-less  52:22  builtin-conversion -> (builtin) how=builtin
 token-less  56:3  operator-delete -> operator delete[]@? how=qualified
 token-less  56:3  destructor -> (builtin) how=builtin
 token-less  57:16  builtin-conversion -> (builtin) how=builtin
+token-less  72:48  operator-new -> operator new@17:7 how=qualified
+token-less  73:39  operator-new -> Placed::operator new@70:16 how=member
+token-less  75:13  builtin-conversion -> (builtin) how=builtin

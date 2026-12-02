@@ -6622,8 +6622,12 @@ destructor's own lookup have no token of their own: no entry. Not yet
 using-declaration (`using B::operator new;`) has `found` empty, not
 the using-shadow (the new-expression keeps the function only).
 
-A new-expression whose allocated type or an operand is dependent, and
-a delete-expression whose operand is type-dependent ([temp.dep.expr]/3),
+A new-expression whose allocated type (including a placeholder `auto`
+deduced from a dependent initializer), array bound, or placement
+argument is dependent — specifically, a dependent allocated type, a
+dependent array bound, or a type-dependent or unexpanded-pack placement
+argument (WP-3902, matching clang `BuildCXXNew`) — and a
+delete-expression whose operand is type-dependent ([temp.dep.expr]/3),
 select nothing at the definition: a `DEPENDENT` entry with no found set
 (nothing is looked up at the definition) and the pattern node
 `PatternNode::Oper(e, 0)` of the expression. Each specialization that
@@ -6631,9 +6635,13 @@ reaches it has a row naming the function selected, `how=qualified`
 (`spec=make<C>` names `C::operator new`, `spec=make<int>` the global
 one). A specialization of a dependent one that selected no function
 would get a `SPEC_BUILTIN` row; every valid specialization selects one
-(the global functions count), so none is expected in practice. A
-non-dependent new- or delete-expression in a template (`new int`) is
-resolved at the definition and has no rows.
+(the global functions count), so none is expected in practice. Any other
+new- or delete-expression in a template — including `new int` and a
+new-expression whose allocated type and array bound are non-dependent
+and whose placement arguments have no type-dependent or unexpanded-pack
+operands (even if the initializer is dependent or a placement argument
+is value-dependent) — is resolved at the definition and has no
+per-specialization rows.
 
 **Await-expressions (stage 6c, WP-2911, WP-3790, WP-3791).** The
 `co_await` keyword of `co_await e` names the `operator co_await` applied

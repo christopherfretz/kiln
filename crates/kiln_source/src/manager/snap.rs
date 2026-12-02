@@ -471,17 +471,7 @@ impl SourceManager {
         let wd = self.work_dir();
         for i in 0..self.files.len() {
             let Some(f) = self.files.get(i) else { continue };
-            let path = match f.origin() {
-                Some(Origin::Lazy { path, .. } | Origin::ExpectedDisk { path, .. }) => {
-                    path.as_path()
-                }
-                Some(Origin::Disk) => std::path::Path::new(f.name()),
-                None => match f.identified_path.as_deref() {
-                    Some(p) => p,
-                    None => continue,
-                },
-                Some(Origin::Virtual | Origin::RecordedCopy | Origin::Overlay) => continue,
-            };
+            let Some(path) = f.disk_path() else { continue };
             let disk = wd.join(path);
             let Ok(meta) = fs::metadata(&disk) else { continue };
             if let Ok(key) = file_key(&disk, &meta) {

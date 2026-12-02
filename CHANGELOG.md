@@ -20,12 +20,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `InitListExpr`, `CXXParenListInitExpr`, scalar initializer) and diagnose
   ill-formed non-dependent initializers or incomplete allocated types in the
   pattern, matching clang; dropped the three `tests/extents/kinds.txt` quirks.
+  - Written-refs contract (`spec/ast.md` §18.13.6): `operator new` now resolves
+    at the template definition with no per-specialization rows whenever the
+    allocated type, array bound, and placement arguments have no dependent
+    allocated type, dependent array bound, or type-dependent/unexpanded-pack
+    placement operands (even when the initializer is dependent or a placement
+    argument is value-dependent).
 - **WP-3941:** Hardened PCH lazy disk path resolution and BMI `disk_path`
   validation with zero schema change:
   - Restored PCH `Origin::Lazy` buffers with relative paths now open against
     `SourceManager::work_dir` (matching `same_disk_file`) instead of the
     process's current directory, and `SourceManager::set_work_dir` rebuilds
-    `by_path` against `work_dir` when applied to a restored manager.
+    `by_path` against `work_dir` when a fixed directory is applied to a
+    manager containing relative disk paths.
   - `kiln_pp::bmi::read` now rejects any non-empty relative
     `CapsuleFile::disk_path` as `BmiError::Corrupt("relative disk path")`
     while continuing to accept empty `disk_path` for virtual/in-memory buffers.

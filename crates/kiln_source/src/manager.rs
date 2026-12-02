@@ -466,6 +466,18 @@ impl FileEntry {
         self.loaded.get().map(|l| &l.origin)
     }
 
+    /// On-disk path used to index this entry in `by_path`, if any.
+    fn disk_path(&self) -> Option<&Path> {
+        match self.origin() {
+            Some(Origin::Lazy { path, .. } | Origin::ExpectedDisk { path, .. }) => {
+                Some(path.as_path())
+            }
+            Some(Origin::Disk) => Some(Path::new(self.name())),
+            None => self.identified_path.as_deref(),
+            Some(Origin::Virtual | Origin::RecordedCopy | Origin::Overlay) => None,
+        }
+    }
+
     /// True if this is a loaded buffer usable as a disk load (false for an
     /// identify-only entry or a lazy buffer whose file on disk changed).
     fn available_as_disk(&self, work_dir: &WorkDir) -> bool {
@@ -933,10 +945,28 @@ impl SourceManager {
     /// Sets the working directory every relative path this manager opens
     /// resolves against (default [`WorkDir::process`]); only the first
     /// call has an effect. A buffer is still named by the path as given.
+    ///
+    /// When the first call installs a fixed directory on a manager that
+    /// already holds any relative on-disk or identify-only path (e.g. a
+    /// restored snapshot), `by_path` is rebuilt against the new `work_dir`;
+    /// otherwise (`WorkDir::process()` or no relative paths) the rebuild is
+    /// skipped.
     pub fn set_work_dir(&self, dir: WorkDir) {
-        if self.work_dir.set(dir).is_ok() && self.files.len() > 0 {
+        let has_fixed_dir = dir.dir().is_some();
+        if self.work_dir.set(dir).is_ok() && has_fixed_dir && self.has_relative_disk_path() {
             self.rebuild_by_path();
         }
+    }
+
+    /// True if any existing file entry has a non-empty relative disk path
+    /// whose resolved location changes under a fixed [`WorkDir`].
+    fn has_relative_disk_path(&self) -> bool {
+        (0..self.files.len()).any(|i| {
+            self.files
+                .get(i)
+                .and_then(FileEntry::disk_path)
+                .is_some_and(|p| p.is_relative() && !p.as_os_str().is_empty())
+        })
     }
 
     /// Sets the run's [`Overlay`] (spec/source.md "Overlay"): from then on
@@ -3141,6 +3171,88 @@ mod tests {
             assert!(sm_cwd_a.file_matches_disk(cid), "resolves against work_dir a");
             assert_eq!(sm_cwd_a.text(cid).as_bytes(), cwd_bytes.as_slice());
         }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// WP-3941: `set_work_dir` skips the `by_path` rebuild when it is a no-op
+    /// (`WorkDir::process()` or a manager with no relative disk paths), and
+    /// still rebuilds when installing a fixed directory on a manager holding
+    /// a relative disk path.
+    #[test]
+    fn set_work_dir_skips_noop_by_path_rebuild() {
+        let root = std::env::temp_dir().join(format!("kiln-sm-wd-noop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir_a = root.join("a");
+        let dir_b = root.join("b");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+
+        let sentinel = FileKey::Canonical(PathBuf::from("__kiln_sentinel__"));
+        let sentinel_id = FileId(u32::MAX);
+
+        // 1. Restored manager with only an absolute disk path + virtual buffer:
+        //    both `WorkDir::process()` and a fixed `WorkDir::at(&dir_b)` are
+        //    no-ops for `by_path`.
+        let abs_path = dir_a.join("abs.h");
+        fs::write(&abs_path, "int abs_v = 1;\n").unwrap();
+        let sm_abs_build = SourceManager::new();
+        let abs_id = sm_abs_build.load_regular_file(&abs_path).unwrap();
+        let _ = sm_abs_build.add_virtual("<built-in>", "int v = 0;\n".to_owned()).unwrap();
+        let abs_bytes = kiln_snap::to_bytes(&sm_abs_build);
+
+        let sm_proc: SourceManager = kiln_snap::from_bytes(&abs_bytes).unwrap();
+        lock(&sm_proc.by_path).insert(sentinel.clone(), sentinel_id);
+        sm_proc.set_work_dir(WorkDir::process());
+        assert!(
+            lock(&sm_proc.by_path).contains_key(&sentinel),
+            "WorkDir::process() must not rebuild by_path"
+        );
+        assert_eq!(sm_proc.loaded_file(&abs_path), Some(abs_id));
+
+        let sm_fixed_abs: SourceManager = kiln_snap::from_bytes(&abs_bytes).unwrap();
+        lock(&sm_fixed_abs.by_path).insert(sentinel.clone(), sentinel_id);
+        sm_fixed_abs.set_work_dir(WorkDir::at(&dir_b).unwrap());
+        assert!(
+            lock(&sm_fixed_abs.by_path).contains_key(&sentinel),
+            "fixed WorkDir with only absolute/virtual entries must not rebuild by_path"
+        );
+        assert_eq!(sm_fixed_abs.loaded_file(&abs_path), Some(abs_id));
+
+        // 2. Restored manager with a relative disk path:
+        //    - `WorkDir::process()` is a no-op and still locks `work_dir` so a
+        //      subsequent `set_work_dir` has no effect.
+        //    - `WorkDir::at(&dir_a)` rebuilds `by_path` against `dir_a`.
+        let rel = Path::new("rel.h");
+        fs::write(dir_a.join(rel), "int rel_v = 2;\n").unwrap();
+        let sm_rel_build = SourceManager::new();
+        sm_rel_build.set_work_dir(WorkDir::at(&dir_a).unwrap());
+        let rel_id = sm_rel_build.load_regular_file(rel).unwrap();
+        let rel_bytes = kiln_snap::to_bytes(&sm_rel_build);
+
+        let sm_rel_proc: SourceManager = kiln_snap::from_bytes(&rel_bytes).unwrap();
+        lock(&sm_rel_proc.by_path).insert(sentinel.clone(), sentinel_id);
+        sm_rel_proc.set_work_dir(WorkDir::process());
+        assert!(
+            lock(&sm_rel_proc.by_path).contains_key(&sentinel),
+            "WorkDir::process() must not rebuild by_path even with relative paths"
+        );
+        // Second call must have no effect (first call locked `work_dir`).
+        sm_rel_proc.set_work_dir(WorkDir::at(&dir_a).unwrap());
+        assert!(
+            lock(&sm_rel_proc.by_path).contains_key(&sentinel),
+            "second set_work_dir call must be ignored"
+        );
+        assert_eq!(sm_rel_proc.work_dir(), &WorkDir::process());
+
+        let sm_rel_fixed: SourceManager = kiln_snap::from_bytes(&rel_bytes).unwrap();
+        lock(&sm_rel_fixed.by_path).insert(sentinel.clone(), sentinel_id);
+        sm_rel_fixed.set_work_dir(WorkDir::at(&dir_a).unwrap());
+        assert!(
+            !lock(&sm_rel_fixed.by_path).contains_key(&sentinel),
+            "fixed WorkDir with a relative path must rebuild by_path"
+        );
+        assert_eq!(sm_rel_fixed.loaded_file(rel), Some(rel_id));
 
         let _ = fs::remove_dir_all(&root);
     }
