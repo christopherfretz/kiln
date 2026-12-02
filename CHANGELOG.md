@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4023, WP-4024)
+
+- Elaborated friend template-ids record the using-declaration that
+  supplied the template name, including on instantiated friends.
+- A friend declared in a nested local class can bind a tag from the
+  enclosing local class's members, bases or using-declarations.
+
 ### Fixed (WP-3996)
 
 - Function template specializations begin their redeclaration chains at

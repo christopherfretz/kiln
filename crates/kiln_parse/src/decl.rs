@@ -3050,6 +3050,9 @@ impl Parser<'_, '_> {
             && let NameClass::TypeTemplate(t) = self.s.classify_name(n, qualifier)
             && self.s.ast.decls.get(t).kind() == kiln_ast::decl::DeclKind::ClassTemplate
         {
+            if ds.friend.is_some() {
+                ds.friend_type_via = self.s.friend_type_name_via(n, qualifier, t);
+            }
             self.ext_tag_qual = ext_qual;
             self.tag_link = link;
             self.tag_mark = qmark;
