@@ -590,6 +590,11 @@ impl Sema<'_, '_> {
             self.act_on_var_partial_spec(ty, vspec, d, sid, head)
         } else {
             self.templ.explicit_spec = None;
+            if self.templ.explicit_spec_c_linkage {
+                self.templ.cur = None;
+                self.discard_resolved_nttp_exprs(&sid.args);
+                return None;
+            }
             // [temp.expl.spec]/2 (C++20 wording removed in C++23):
             // clang accepts a storage class as an extension.
             if let Some((s, l)) = ds.storage {

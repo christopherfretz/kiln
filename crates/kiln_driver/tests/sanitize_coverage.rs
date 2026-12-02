@@ -9,6 +9,8 @@
 //! skip without the clangs.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -30,10 +32,8 @@ extern \"C\" __attribute__((no_sanitize(\"coverage\"))) int nf(int x) { return x
 extern \"C\" int keep(int x) { return x ? g(x) : 2; }\n\
 extern \"C\" int drop(int x) { return x ? g(x) : 3; }\n";
 
-fn scratch() -> PathBuf {
-    let d =
-        std::env::temp_dir().join(format!("kiln-sanitize-coverage-test-{}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
+fn scratch() -> scratch::ScratchDir {
+    let d = scratch::scratch("sanitize-coverage-test");
     std::fs::write(d.join("c.cpp"), SRC).unwrap();
     // An allowlist must name the source file too; a list that leaves the
     // whole file out gives kiln's IR unused callback declarations that

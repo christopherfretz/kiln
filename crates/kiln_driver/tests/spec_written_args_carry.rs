@@ -3,8 +3,12 @@
 //! declaration images.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use scratch::scratch;
 
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
@@ -16,14 +20,6 @@ use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("kiln-spec-written-args-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 fn kiln(dir: &Path, args: &[&str]) -> (i32, String) {

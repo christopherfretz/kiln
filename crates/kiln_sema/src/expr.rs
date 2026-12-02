@@ -2295,8 +2295,7 @@ impl Sema<'_, '_> {
             && !found.decls.is_empty()
             && found.decls.iter().all(|&d| {
                 let d = self.ast.strip_shadow(d);
-                self.kind_of(d) == DeclKind::Function
-                    && self.ast.decls.get(d).flags().contains(DeclFlags::INVALID)
+                self.kind_of(d) == DeclKind::Function && self.is_invalid_candidate(d)
             })
         {
             return self.recover_err(&[], loc);
@@ -2479,12 +2478,8 @@ impl Sema<'_, '_> {
         // `resolveKind` ignores an invalid declaration unless it is the
         // only one left (redeclarations of an invalid function are
         // invalid and off its chain, WP-288).
-        let mut valid: Vec<DeclId> = found
-            .decls
-            .iter()
-            .copied()
-            .filter(|&x| !self.ast.decls.get(x).has(DeclFlags::INVALID))
-            .collect();
+        let mut valid: Vec<DeclId> =
+            found.decls.iter().copied().filter(|&x| !self.is_invalid_candidate(x)).collect();
         if fns && valid.is_empty() {
             valid.extend(found.decls.last().copied());
         }

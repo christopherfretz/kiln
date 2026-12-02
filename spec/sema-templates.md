@@ -416,13 +416,18 @@ its keyword (`check_explicit_spec_c_linkage`). Not for an explicit
 instantiation, a concept, a lambda's template parameter list, a
 template template parameter's head, or during instantiation. The
 declaration stays valid (clang drops it, so its later uses cascade
-there); the heads inside a reported declaration (a class template's
-member templates) are not reported again (`HeadBuild::c_linkage`), as
-clang skips the invalid class's body. `extern "C++"` inside `extern "C"`
-restores C++ linkage, so libstdc++'s wrapped headers compile there.
+there); templates inside a reported class template, partial
+specialization, or explicitly specialized member class in the same
+`extern "C"` block are not reported again (`in_extern_c_class_template`,
+WP-3986a), as clang skips the invalid class's body, and explicit/partial
+class specializations in `extern "C"` skip their bodies (`explicit_spec_c_linkage`).
+`extern "C++"` inside `extern "C"` restores C++ linkage, so libstdc++'s
+wrapped headers compile there.
 Tests: `temp.pre/p6-template-c-linkage.cpp`,
 `temp.pre/p6-template-c-linkage-abbreviated.cpp`,
-`temp.pre/p6-template-cxx-linkage-ok.cpp`.
+`temp.pre/p6-template-c-linkage-nested.cpp`,
+`temp.pre/p6-template-cxx-linkage-ok.cpp`,
+`dcl.link/extern-c-template-specializations.cpp`.
 
 #### 2.1.1 Concept and variable template template parameters (P2841R7)
 
@@ -2748,7 +2753,21 @@ instantiated class declares, which is still dependent (WP-812). A
 member class that is not yet defined at that point gets the member
 specialization kind `ExplicitInstantiationDefinition` (so its vtable and
 RTTI are emitted `weak_odr`); one already defined keeps its implicit
-kind (clang `InstantiateClassMembers`; `instantiate_members_of`). The
+kind (clang `InstantiateClassMembers`; `instantiate_members_of`). For
+defined non-template member functions (including `= default` and
+`= delete`), defined static data members (`inline`, C++17+ `constexpr`,
+or out-of-line definition; not a non-inline `static const` in-class
+initializer), and member classes (skipping
+friend declarations, `[class.friend]/6`, explicit specializations, and
+`exclude_from_explicit_instantiation` members), `instantiate_members_of`
+propagates `ExplicitInstantiationDefinition` /
+`ExplicitInstantiationDeclaration` and the point of instantiation (keeping
+any earlier implicit-use POI recorded by `queue_instantiation` or
+`instantiate_static_member_{def,init}`) and diagnoses duplicate explicit
+instantiation definitions (`[temp.spec.general]/5`) and `extern template`
+after definition (`[temp.explicit]/11`) in both member-after-class and
+class-after-member orders with unqualified member names (WP-3954; tests
+`temp.explicit/{duplicate-member-after-class-inst,member-after-class-inst-ok}.cpp`). The
 definition marks the class's vtable used, and that of each member class
 it gives the definition kind, so their virtual members are odr-used and
 an implicit virtual destructor is defined with it (clang
@@ -11016,10 +11035,21 @@ explicit specialization errors remain. The blockers are:
   Vec<canonical ArgListId>) → (bool, records)`; `sat_atom` wraps
   `sat_atom_uncached`. An atom's `ExprId` belongs to one entity's
   constraint, so the key is that entity's levels; this replaces
-  `NormId` in §8.3's key. Not cached when a level is dependent or the
-  evaluation emitted or trapped an error. Single-level checks are
-  already served by `sat_cache`, so hits come from multi-level
-  constraints (member templates of class template specializations).
+  `NormId` in §8.3's key. Not cached when a level is dependent, when the
+  evaluation emitted or trapped an error, when `nested_locals` is active
+  for the entity, or when the entity is a constrained local entity
+  inside an enclosing function (`constraint_has_enclosing_fn`, WP-3953:
+  distinct `template for` iterations share the pattern atom `ExprId` and
+  template arguments while binding different iteration locals). Single-level
+  checks are already served by `sat_cache`; multi-level checks for
+  non-local member templates of class template specializations hit
+  `atom_cache`, while instantiated local entities (`member_constraints`
+  with `constraint_has_enclosing_fn`, non-dependent levels, and no
+  `partial_access`) are cached in `sat_cache` keyed by
+  `(tmpl, canonical_args)` (skipping cache insertion on a hard error) so
+  repeated calls to the same local lambda or local-class member reuse
+  their satisfaction result without colliding across `template for`
+  iterations.
   `SatCounters` gains `atoms`/`atom_hits`; the instantiation report's
   JSON totals row gains `"sat"`, `"sat_cached"`, `"atoms"`,
   `"atoms_cached"`, and the text format a `satisfaction: N (M cached)
