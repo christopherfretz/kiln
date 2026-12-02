@@ -11433,9 +11433,16 @@ nothing or several; `Found(list)` means the friend binds a member of the list
 or nothing (for a `DEPENDENT` row: lookup finds a subset of the list), the
 choice left to template partial ordering and constraints, which the view does
 not decide. Entities are compared as redeclaration chains, not by
-`FriendBinding::bound`. A refusal is retried on the exact path (§4.3.3). Accept
-arms are closed and deny by default; each has a tally name, a generator carrier
-and a live negative twin.
+`FriendBinding::bound`. For a namespace-qualified friend (as written or under
+`as_if`), Kiln enters the qualifier's declarator scope after the declarator-id
+([dcl.meaning]), pushing `Q′` and its enclosing namespaces up to the first
+namespace enclosing the friend's own namespace `N′` above the befriending class;
+every unqualified name after the declarator-id is therefore also verified
+against those pushed scopes (including their inline namespaces and transitive
+using-directives) and refused (`-F:q-name`) whenever a different entity of that
+name may shadow or rebind it. A refusal is retried on the exact path (§4.3.3).
+Accept arms are closed and deny by default; each has a tally name, a generator
+carrier and a live negative twin.
 
 ## 24. Function-name spans (WP-3280)
 

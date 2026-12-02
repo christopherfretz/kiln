@@ -32,8 +32,8 @@ use crate::friend_form::{FriendBindingRule, FriendFormAnswer, FriendFormFlags, F
 use crate::ids::DeclId;
 use crate::names::DeclName;
 use crate::ns_lookup::{
-    ConflictClass, Friends, NsCounterfactual, NsHow, NsRef, NsViewError, StableOpts, View,
-    is_friend_decl, rule as ns_rule, semantic_namespace, step, tally,
+    Friends, NsCounterfactual, NsHow, NsRef, NsViewError, StableOpts, View, is_friend_decl,
+    rule as ns_rule, semantic_namespace, step, tally,
 };
 use crate::types::Nns;
 
@@ -99,6 +99,9 @@ pub(crate) mod why {
     pub const INLINE_AMBIGUOUS: &str = "-F:inline-ambiguous";
     /// Matching candidate has a different canonical return type.
     pub const RETURN_TYPE: &str = "-F:return-type";
+    /// Unqualified name after a qualified declarator-id may be shadowed or
+    /// rebound in the qualifier's declarator scope (`[dcl.meaning]`).
+    pub const Q_NAME: &str = "-F:q-name";
 }
 
 /// The stage 1a accept arms of [`FriendView::binding`] counted in
@@ -414,19 +417,22 @@ impl<'a, 'c> FriendView<'a, 'c> {
             return Err(refuse(why::UNREAD, c));
         }
         self.check_block_extern(n_prime, name)?;
-        self.check_no_usings(n_prime, name)?;
-        if let Some(bad) = self.view.has_non_fn_non_tag(n_prime, name) {
+        let idx = self.view.standing_index(n_prime, name, Friends::Detached);
+        if let Some(u) = idx.first_using {
+            return Err(refuse(why::USING, u));
+        }
+        if let Some(bad) = idx.non_fn_non_tag {
             return Err(refuse(why::NON_FUNCTION, bad));
         }
-        let standing = self.view.standing(n_prime, name, Friends::Detached);
-        for &(r, ref cc) in standing.iter() {
-            if r == fd {
-                continue;
-            }
-            if matches!(cc, ConflictClass::Template)
-                || ast.decls.get(r).kind() == DeclKind::FunctionTemplate
-            {
-                return Err(refuse(why::TEMPLATE_CANDIDATE, r));
+        if let Some(&t) = idx.templates.iter().chain(&idx.qual_templates).find(|&&r| r != fd) {
+            return Err(refuse(why::TEMPLATE_CANDIDATE, t));
+        }
+        if let Some(qs) = self.view.friends().moved_qual_by_name.get(&name) {
+            for &qfr in qs {
+                step(1);
+                if qfr != fd && ast.decls.get(qfr).kind() == DeclKind::FunctionTemplate {
+                    return Err(refuse(why::TEMPLATE_CANDIDATE, qfr));
+                }
             }
         }
         tally(arm::UT0);
@@ -441,8 +447,11 @@ impl<'a, 'c> FriendView<'a, 'c> {
             return Err(refuse(why::UNREAD, c));
         }
         self.check_block_extern(n_prime, name)?;
-        self.check_no_usings(n_prime, name)?;
-        if let Some(bad) = self.view.has_non_fn_non_tag(n_prime, name) {
+        let idx = self.view.standing_index(n_prime, name, Friends::Detached);
+        if let Some(u) = idx.first_using {
+            return Err(refuse(why::USING, u));
+        }
+        if let Some(bad) = idx.non_fn_non_tag {
             return Err(refuse(why::NON_FUNCTION, bad));
         }
         let opts = StableOpts {
@@ -450,34 +459,57 @@ impl<'a, 'c> FriendView<'a, 'c> {
             include_return: true,
             must_find: true,
             skip_span: None,
+            force_recheck: false,
         };
         self.check_stable(fd, n_prime, opts)?;
         let Some(fd_key) = self.view.fn_key(fd) else {
             return Err(refuse(ns_rule::NOT_SIGNATURE, fd));
         };
-        let standing = self.view.standing(n_prime, name, Friends::Detached);
-        let mut matches: Vec<DeclId> = Vec::new();
-        for &(r, ref cc) in standing.iter() {
-            if r == fd {
-                continue;
+        if let Some(&r) = idx.others.iter().find(|&&r| r != fd) {
+            if is_extern_c_fn(ast, r) {
+                return Err(refuse(why::LINKAGE, r));
             }
-            match cc {
-                ConflictClass::Template => {}
-                ConflictClass::Plain(v, params) => {
-                    if (*v, params.as_slice()) == (fd_key.0, fd_key.1.as_slice()) {
-                        self.check_same_return(fd, r)?;
-                        matches.push(r);
-                    }
+            return Err(refuse(why::CANDIDATE, r));
+        }
+        let mut matches: Vec<DeclId> = Vec::new();
+        if let Some(bucket) = idx.by_key.get(&fd_key) {
+            for &r in bucket {
+                step(1);
+                if r == fd {
+                    continue;
                 }
-                ConflictClass::Other => {
-                    if is_extern_c_fn(ast, r) {
-                        return Err(refuse(why::LINKAGE, r));
-                    }
-                    return Err(refuse(why::CANDIDATE, r));
-                }
+                self.check_same_return(fd, r)?;
+                matches.push(r);
             }
         }
         if matches.is_empty() {
+            // A kept or moved qualified friend targeting `n_prime` under
+            // `name` can redeclare the entity `fd` introduces (so `fd` is not
+            // its entity's sole declaration). Refuse if one may match `fd`.
+            if let Some(&qfr) = idx.qual_others.iter().find(|&&r| r != fd) {
+                return Err(refuse(why::CANDIDATE, qfr));
+            }
+            if let Some(bucket) = idx.qual_by_key.get(&fd_key)
+                && let Some(&qfr) = bucket.iter().find(|&&r| {
+                    step(1);
+                    r != fd
+                })
+            {
+                return Err(refuse(why::CANDIDATE, qfr));
+            }
+            if let Some(qs) = self.view.friends().moved_qual_by_name.get(&name) {
+                for &qfr in qs {
+                    step(1);
+                    if qfr == fd || ast.decls.get(qfr).kind() != DeclKind::Function {
+                        continue;
+                    }
+                    if NsRef::Real(semantic_namespace(ast, qfr)) == n_prime
+                        || !self.view.stable_function_with(qfr, Friends::Detached)
+                    {
+                        return Err(refuse(why::CANDIDATE, qfr));
+                    }
+                }
+            }
             tally(arm::U_INTRODUCES);
             return Ok(FriendAnswer::Introduces {
                 rule: FriendBindingRule::InnermostNamespace,
@@ -486,8 +518,10 @@ impl<'a, 'c> FriendView<'a, 'c> {
         }
         let entity = pick_entity(ast, &matches);
         let declared_before = if !self.view.is_moved(fd)
-            && matches.iter().any(|&r| !self.view.is_moved(r) && r.index() < fd.index())
-        {
+            && matches.iter().any(|&r| {
+                step(1);
+                !self.view.is_moved(r) && r.index() < fd.index()
+            }) {
             BeforeFriend::Yes
         } else {
             BeforeFriend::Depends
@@ -504,6 +538,7 @@ impl<'a, 'c> FriendView<'a, 'c> {
 
     /// Arm QF: namespace-qualified non-template function friend, either as
     /// written (`as_if == None`) or under a hypothetical qualifier (`as_if`).
+    #[allow(clippy::too_many_lines)]
     fn arm_qf(
         &self,
         friend: DeclId,
@@ -520,6 +555,12 @@ impl<'a, 'c> FriendView<'a, 'c> {
             Some(spec) => self.resolve_as_if(friend, fd, n_prime, spec)?,
             None => self.resolve_written_qual(friend, written_qual)?,
         };
+
+        // Namespaces pushed above the befriending class by Kiln's
+        // `act_on_enter_declarator_scope(q_prime)` (`[dcl.meaning]`).
+        let pushed = self.declarator_scope_chain(q_prime, n_prime);
+        let qual_changed = as_if.is_some() && self.written_qual_ns(written_qual) != Some(q_prime);
+        let force_recheck = qual_changed && (!pushed.is_empty() || written_qual.is_some());
 
         // When `as_if` replaces an existing written declarator-id qualifier,
         // skip the replaced qualifier's written-ref rows while still checking
@@ -541,8 +582,29 @@ impl<'a, 'c> FriendView<'a, 'c> {
             include_return: true,
             must_find: true,
             skip_span,
+            force_recheck,
         };
         self.check_stable(fd, n_prime, opts)?;
+
+        // Check every unqualified name after the declarator-id against the
+        // pushed declarator-scope namespaces (and against `n_prime` when
+        // `as_if` replaced a different written qualifier).
+        let frozen_same_qual =
+            !self.view.is_moved(fd) && !qual_changed && fd.index() < self.view.edit_front();
+        let require_n_prime_chain = qual_changed && written_qual.is_some();
+        if !frozen_same_qual && (!pushed.is_empty() || require_n_prime_chain) {
+            self.view
+                .check_declarator_scope(
+                    fd,
+                    skip_span,
+                    n_prime,
+                    &pushed,
+                    require_n_prime_chain,
+                    Friends::Detached,
+                )
+                .map_err(|blame| refuse(why::Q_NAME, blame))?;
+        }
+
         let Some(fd_key) = self.view.fn_key(fd) else {
             return Err(refuse(ns_rule::NOT_SIGNATURE, fd));
         };
@@ -553,38 +615,38 @@ impl<'a, 'c> FriendView<'a, 'c> {
         let mut matched_ns: Option<NsRef> = None;
         let mut matches: Vec<DeclId> = Vec::new();
         for h in std::iter::once(q_prime).chain(self.view.inline_set(q_prime)) {
+            step(1);
             if let Some(&c) = self.view.friends().unread.get(&h) {
                 return Err(refuse(why::UNREAD, c));
             }
             self.check_block_extern(h, name)?;
-            self.check_no_usings(h, name)?;
-            let standing = self.view.standing(h, name, Friends::Detached);
-            for &(r, ref cc) in standing.iter() {
-                if r == fd {
-                    continue;
+            let idx = self.view.standing_index(h, name, Friends::Detached);
+            if let Some(u) = idx.first_using {
+                return Err(refuse(why::USING, u));
+            }
+            if let Some(&t) = idx.templates.iter().find(|&&r| r != fd) {
+                return Err(refuse(why::TEMPLATE_CANDIDATE, t));
+            }
+            if let Some(&r) = idx.others.iter().find(|&&r| r != fd) {
+                if is_extern_c_fn(ast, r) {
+                    return Err(refuse(why::LINKAGE, r));
                 }
-                match cc {
-                    ConflictClass::Template => {
-                        return Err(refuse(why::TEMPLATE_CANDIDATE, r));
+                return Err(refuse(why::CANDIDATE, r));
+            }
+            if let Some(bucket) = idx.by_key.get(&fd_key) {
+                for &r in bucket {
+                    step(1);
+                    if r == fd {
+                        continue;
                     }
-                    ConflictClass::Plain(v, params) => {
-                        if (*v, params.as_slice()) == (fd_key.0, fd_key.1.as_slice()) {
-                            self.check_same_return(fd, r)?;
-                            match matched_ns {
-                                None => {
-                                    matched_ns = Some(h);
-                                    matches.push(r);
-                                }
-                                Some(prev) if prev == h => matches.push(r),
-                                Some(_) => return Err(refuse(why::INLINE_AMBIGUOUS, r)),
-                            }
+                    self.check_same_return(fd, r)?;
+                    match matched_ns {
+                        None => {
+                            matched_ns = Some(h);
+                            matches.push(r);
                         }
-                    }
-                    ConflictClass::Other => {
-                        if is_extern_c_fn(ast, r) {
-                            return Err(refuse(why::LINKAGE, r));
-                        }
-                        return Err(refuse(why::CANDIDATE, r));
+                        Some(prev) if prev == h => matches.push(r),
+                        Some(_) => return Err(refuse(why::INLINE_AMBIGUOUS, r)),
                     }
                 }
             }
@@ -599,15 +661,22 @@ impl<'a, 'c> FriendView<'a, 'c> {
         let fd_moved = self.view.is_moved(fd);
         let declared_before = if fd_moved {
             let front = self.view.edit_front();
-            let in_frozen_prefix =
-                matches.iter().any(|&r| !self.view.is_moved(r) && r.index() < front);
+            let in_frozen_prefix = matches.iter().any(|&r| {
+                step(1);
+                !self.view.is_moved(r) && r.index() < front
+            });
             if in_frozen_prefix { BeforeFriend::Yes } else { BeforeFriend::Depends }
         } else {
-            let any_kept_before =
-                matches.iter().any(|&r| !self.view.is_moved(r) && r.index() < fd.index());
+            let any_kept_before = matches.iter().any(|&r| {
+                step(1);
+                !self.view.is_moved(r) && r.index() < fd.index()
+            });
             if any_kept_before {
                 BeforeFriend::Yes
-            } else if matches.iter().all(|&r| !self.view.is_moved(r)) {
+            } else if matches.iter().all(|&r| {
+                step(1);
+                !self.view.is_moved(r)
+            }) {
                 // Every declaration of the entity is kept and declared after a
                 // kept friend: never visible at the friend's point of lookup.
                 tally(arm::QF_NOTFOUND);
@@ -625,6 +694,62 @@ impl<'a, 'c> FriendView<'a, 'c> {
             declared_before,
             ns: holder_ns,
         })
+    }
+
+    /// Namespaces pushed above the befriending class by Kiln's
+    /// `act_on_enter_declarator_scope(q_prime)` (`push_scopes_between`):
+    /// `q_prime` and its enclosing namespaces up to (excluding) the first
+    /// namespace enclosing `n_prime`. Empty when `q_prime` is the global TU
+    /// or encloses `n_prime`.
+    fn declarator_scope_chain(&self, q_prime: NsRef, n_prime: NsRef) -> Vec<NsRef> {
+        let tu = NsRef::Real(self.view.ast.tu);
+        if q_prime == tu {
+            return Vec::new();
+        }
+        let mut n_ancestors: HashSet<NsRef> = HashSet::new();
+        let mut cur = Some(n_prime);
+        for _ in 0..4096 {
+            step(1);
+            let Some(x) = cur else { break };
+            n_ancestors.insert(x);
+            cur = self.view.parent(x);
+        }
+        let mut pushed = Vec::new();
+        let mut cur = Some(q_prime);
+        for _ in 0..4096 {
+            step(1);
+            let Some(x) = cur else { break };
+            if n_ancestors.contains(&x) {
+                break;
+            }
+            pushed.push(x);
+            cur = self.view.parent(x);
+        }
+        pushed
+    }
+
+    /// Pure lookup of an as-written namespace qualifier's primary namespace
+    /// without recording a refusal tally.
+    fn written_qual_ns(&self, written_qual: Option<crate::ids::NnsId>) -> Option<NsRef> {
+        let ast = self.view.ast;
+        let nns = written_qual?;
+        if !self.view.namespace_nns(Some(nns)) {
+            return None;
+        }
+        match ast.types.nns_view(nns) {
+            Nns::Global => Some(NsRef::Real(ast.tu)),
+            Nns::Namespace { ns, .. } => Some(NsRef::Real(self.view.ns_primary(ns))),
+            Nns::NamespaceAlias { alias, .. } => {
+                if self.view.is_moved(alias)
+                    || !self.view.add_namespaces_of(alias).is_empty()
+                    || self.view.alias_unsafe(alias)
+                {
+                    return None;
+                }
+                Some(NsRef::Real(self.view.ns_primary(alias)))
+            }
+            _ => None,
+        }
     }
 
     /// Resolves an as-written namespace qualifier (§3.1). Class qualifiers
@@ -810,22 +935,15 @@ impl<'a, 'c> FriendView<'a, 'c> {
     /// Refuses if `ns` has a kept or moved-in block-scope `extern` of `name`.
     fn check_block_extern(&self, ns: NsRef, name: DeclName) -> Result<(), FriendRefusal> {
         if let Some(xs) = self.view.local_externs().get(&(ns, name))
-            && let Some(&x) = xs.iter().find(|&&x| !self.view.in_remove(self.view.anchor(x)))
+            && let Some(&x) = xs.iter().find(|&&x| {
+                step(1);
+                !self.view.in_remove(self.view.anchor(x))
+            })
         {
             return Err(refuse(why::BLOCK_EXTERN, x));
         }
         if let Some(c) = self.view.moved_block_extern_in(ns, name) {
             return Err(refuse(why::BLOCK_EXTERN, c));
-        }
-        Ok(())
-    }
-
-    /// Refuses if exact namespace `ns` has any kept or added using-declaration
-    /// of `name`.
-    fn check_no_usings(&self, ns: NsRef, name: DeclName) -> Result<(), FriendRefusal> {
-        let sum = self.view.summary(ns, name);
-        if let Some(&u) = sum.table_usings.first().or_else(|| sum.added_usings.first()) {
-            return Err(refuse(why::USING, u));
         }
         Ok(())
     }
@@ -861,6 +979,7 @@ fn pick_entity(ast: &Ast, matches: &[DeclId]) -> DeclId {
     let mut latest_ord: Option<DeclId> = None;
     let mut earliest_friend: Option<DeclId> = None;
     for &r in matches {
+        step(1);
         if is_friend_decl(ast, r) {
             earliest_friend = Some(earliest_friend.map_or(r, |cur| cur.min(r)));
         } else {

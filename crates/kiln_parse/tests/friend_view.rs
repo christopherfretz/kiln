@@ -1233,6 +1233,295 @@ fn stage1a_gadgets_and_negative_twins() {
     assert!(stats.matched > 0);
 }
 
+#[test]
+#[allow(clippy::too_many_lines)]
+fn friend_view_qf_declarator_scope_twins() {
+    let mut stats = FriendHarnessStats::default();
+    let (mut arms, mut refusals) = (Tally::new(), Tally::new());
+
+    // R1 (`as_if ::A`): `A` shadows `S0` with `typedef char S0;`, so `P'`
+    // binds `A::f(char)` rather than `A::f(::S0)`. Must refuse `-F:q-name`.
+    {
+        let u = parse(
+            "namespace Z { int z; }
+             struct S0 {};
+             namespace A { void f(S0); void f(char); typedef char S0; }
+             namespace B { struct C { friend /*f1*/ void f(S0); }; }",
+        );
+        let z = u.decl("Z", "z");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), z)],
+            remove: &[(NsRef::Real(u.ns("Z")), z)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let fr = u.friends()[0];
+        let (g, p) = u.as_if_syms(true, &["A"]);
+        let as_if = Some(AsIf { global: g, path: &p });
+        assert_eq!(fv.binding(fr, as_if).unwrap_err().why, "-F:q-name");
+        assert_friend_view_matches_move(&u, &cf, fr, as_if, &mut stats, &mut arms, &mut refusals);
+    }
+
+    // R1b (`NotFound` variant of R1): `A` lacks `f(::S0)` and has `f(char)` +
+    // `typedef char S0;`. Must refuse `-F:q-name` rather than return `NotFound`.
+    {
+        let u = parse(
+            "namespace Z { int z; }
+             struct S0 {};
+             namespace A { void f(char); typedef char S0; }
+             namespace B { struct C { friend /*f1*/ void f(S0); }; }",
+        );
+        let z = u.decl("Z", "z");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), z)],
+            remove: &[(NsRef::Real(u.ns("Z")), z)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let fr = u.friends()[0];
+        let (g, p) = u.as_if_syms(true, &["A"]);
+        let as_if = Some(AsIf { global: g, path: &p });
+        assert_eq!(fv.binding(fr, as_if).unwrap_err().why, "-F:q-name");
+        assert_friend_view_matches_move(&u, &cf, fr, as_if, &mut stats, &mut arms, &mut refusals);
+    }
+
+    // R1-none (`NsCounterfactual::NONE`, frozen prefix, `as_if ::A`): even
+    // before `edit_front`, `as_if` changes declarator scope and must refuse.
+    {
+        let u = parse(
+            "struct S0 {};
+             namespace A { void f(S0); void f(char); typedef char S0; }
+             namespace B { struct C { friend /*f1*/ void f(S0); }; }",
+        );
+        let fv = FriendView::new(&u.ast, &NsCounterfactual::NONE).unwrap();
+        let fr = u.friends()[0];
+        let (g, p) = u.as_if_syms(true, &["A"]);
+        let as_if = Some(AsIf { global: g, path: &p });
+        assert_eq!(fv.binding(fr, as_if).unwrap_err().why, "-F:q-name");
+        assert_friend_view_matches_move(
+            &u,
+            &NsCounterfactual::NONE,
+            fr,
+            as_if,
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
+    }
+
+    // R2d (as written): `C` moves `B -> B2` and `typedef char T` moves `Z -> A`.
+    // Must refuse `-F:q-name`.
+    {
+        let u = parse(
+            "struct T {}; typedef T U;
+             namespace A { void f(U); void f(char); }
+             namespace Z { typedef char T; }
+             namespace B { struct C { friend /*f1*/ void A::f(T); }; }
+             namespace B2 { }",
+        );
+        let t = u.decl("Z", "T");
+        let c = u.decl("B", "C");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("A")), t), (NsRef::Real(u.ns("B2")), c)],
+            remove: &[(NsRef::Real(u.ns("Z")), t), (NsRef::Real(u.ns("B")), c)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let fr = u.friends()[0];
+        assert_eq!(fv.binding(fr, None).unwrap_err().why, "-F:q-name");
+        assert_friend_view_matches_move(&u, &cf, fr, None, &mut stats, &mut arms, &mut refusals);
+    }
+
+    // Nested `Q'` (`Outer::A`): `Outer` encloses `A` (not `B`), so Kiln pushes
+    // `[Outer::A, Outer]` and `Outer::S0` intercepts `S0`. Must refuse `-F:q-name`.
+    {
+        let u = parse(
+            "struct S0 {};
+             namespace Outer {
+                 typedef char S0;
+                 namespace A { void f(::S0); void f(char); }
+             }
+             namespace B { struct C { friend /*f1*/ void f(S0); }; }",
+        );
+        let fv = FriendView::new(&u.ast, &NsCounterfactual::NONE).unwrap();
+        let fr = u.friends()[0];
+        let (g, p) = u.as_if_syms(true, &["Outer", "A"]);
+        let as_if = Some(AsIf { global: g, path: &p });
+        assert_eq!(fv.binding(fr, as_if).unwrap_err().why, "-F:q-name");
+        assert_friend_view_matches_move(
+            &u,
+            &NsCounterfactual::NONE,
+            fr,
+            as_if,
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
+    }
+
+    // Inline namespace and using-directive inside `Q'` shadowing `S0`.
+    for src in [
+        "struct S0 {};
+         namespace A { inline namespace I { typedef char S0; } void f(::S0); void f(char); }
+         namespace B { struct C { friend /*f1*/ void f(S0); }; }",
+        "struct S0 {};
+         namespace M { typedef char S0; }
+         namespace A { using namespace M; void f(::S0); void f(char); }
+         namespace B { struct C { friend /*f1*/ void f(S0); }; }",
+    ] {
+        let u = parse(src);
+        let fv = FriendView::new(&u.ast, &NsCounterfactual::NONE).unwrap();
+        let fr = u.friends()[0];
+        let (g, p) = u.as_if_syms(true, &["A"]);
+        let as_if = Some(AsIf { global: g, path: &p });
+        assert_eq!(fv.binding(fr, as_if).unwrap_err().why, "-F:q-name", "{src}");
+        assert_friend_view_matches_move(
+            &u,
+            &NsCounterfactual::NONE,
+            fr,
+            as_if,
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
+    }
+
+    // Replacing `OldQ::f(S0)` (where `S0` resolved in `OldQ`) with `as_if ::NewQ`
+    // drops `OldQ` from declarator scope -> must refuse `-F:q-name`.
+    {
+        let u = parse(
+            "struct S0 {};
+             namespace OldQ { typedef char S0; void f(char); }
+             namespace NewQ { void f(char); void f(S0); }
+             namespace B { struct C { friend /*f1*/ void OldQ::f(S0); }; }",
+        );
+        let fv = FriendView::new(&u.ast, &NsCounterfactual::NONE).unwrap();
+        let fr = u.friends()[0];
+        let (g, p) = u.as_if_syms(true, &["NewQ"]);
+        let as_if = Some(AsIf { global: g, path: &p });
+        assert_eq!(fv.binding(fr, as_if).unwrap_err().why, "-F:q-name");
+        assert_friend_view_matches_move(
+            &u,
+            &NsCounterfactual::NONE,
+            fr,
+            as_if,
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
+    }
+
+    // Injected-class-name `C*` shadowed by `A::C` pushed above class scope.
+    {
+        let u = parse(
+            "namespace A { struct C {}; void f(C*); }
+             namespace B { struct C { friend /*f1*/ void f(C*); }; }",
+        );
+        let fv = FriendView::new(&u.ast, &NsCounterfactual::NONE).unwrap();
+        let fr = u.friends()[0];
+        let (g, p) = u.as_if_syms(true, &["A"]);
+        let as_if = Some(AsIf { global: g, path: &p });
+        assert_eq!(fv.binding(fr, as_if).unwrap_err().why, "-F:q-name");
+        assert_friend_view_matches_move(
+            &u,
+            &NsCounterfactual::NONE,
+            fr,
+            as_if,
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
+    }
+
+    // Leading unqualified component `X` of `X::S0` shadowed by `A::X`.
+    {
+        let u = parse(
+            "namespace X { struct S0 {}; }
+             namespace A { namespace X { typedef char S0; } void f(::X::S0); void f(char); }
+             namespace B { struct C { friend /*f1*/ void f(X::S0); }; }",
+        );
+        let fv = FriendView::new(&u.ast, &NsCounterfactual::NONE).unwrap();
+        let fr = u.friends()[0];
+        let (g, p) = u.as_if_syms(true, &["A"]);
+        let as_if = Some(AsIf { global: g, path: &p });
+        assert_eq!(fv.binding(fr, as_if).unwrap_err().why, "-F:q-name");
+        assert_friend_view_matches_move(
+            &u,
+            &NsCounterfactual::NONE,
+            fr,
+            as_if,
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
+    }
+
+    // Positive twins:
+    // 1. Globally qualified `::S0` is NOT intercepted by `A::S0`.
+    // 2. `using ::S0;` in `A` names the exact same entity `::S0`.
+    // 3. Leading return type `S0*` BEFORE the declarator-id is NOT in `A`'s declarator scope.
+    for src in [
+        "struct S0 {};
+         namespace A { void f(::S0); void f(char); typedef char S0; }
+         namespace B { struct C { friend /*f1*/ void f(::S0); }; }",
+        "struct S0 {};
+         namespace A { using ::S0; void f(S0); void f(char); }
+         namespace B { struct C { friend /*f1*/ void f(S0); }; }",
+        "struct S0 {};
+         namespace A { ::S0* f(int); typedef char S0; }
+         namespace B { struct C { friend /*f1*/ S0* f(int); }; }",
+    ] {
+        let u = parse(src);
+        let fv = FriendView::new(&u.ast, &NsCounterfactual::NONE).unwrap();
+        let fr = u.friends()[0];
+        let (g, p) = u.as_if_syms(true, &["A"]);
+        let as_if = Some(AsIf { global: g, path: &p });
+        assert!(
+            matches!(fv.binding(fr, as_if), Ok(FriendAnswer::Bound { .. })),
+            "expected Bound for positive twin:\n{src}\ngot: {:?}",
+            fv.binding(fr, as_if)
+        );
+        assert_friend_view_matches_move(
+            &u,
+            &NsCounterfactual::NONE,
+            fr,
+            as_if,
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
+    }
+
+    // Qualified friend in `B::Db` targeting `A::f(T0)` rebinds to `A::f(char)`
+    // after `Z::T0 -> A` and redeclares `A::Ca`'s unqualified `friend void f(char);`.
+    // Must NOT answer `Introduces` for `A::Ca`'s friend; refuses `-F:candidate`.
+    {
+        let u = parse(
+            "struct T0 {}; typedef T0 U0;
+             namespace Z { typedef char T0; }
+             namespace A { void f(U0); struct Ca { friend /*f1*/ void f(char); }; }
+             namespace B { struct Db { friend /*f2*/ void A::f(T0); }; }",
+        );
+        let t0 = u.decl("Z", "T0");
+        let af = u
+            .ast
+            .members(u.ns("A"))
+            .find(|&d| u.ast.decls.get(d).kind() == DeclKind::Function)
+            .unwrap();
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("A")), t0)],
+            remove: &[(NsRef::Real(u.ns("Z")), t0), (NsRef::Real(u.ns("A")), af)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let f1 = u.friends()[0];
+        assert_eq!(fv.binding(f1, None).unwrap_err().why, "-F:candidate");
+        assert_friend_view_matches_move(&u, &cf, f1, None, &mut stats, &mut arms, &mut refusals);
+    }
+
+    assert!(stats.matched >= 6);
+}
+
 // =========================================================================
 // Generated differential test + stage 1a coverage gate & refusal histogram
 // =========================================================================
@@ -1277,6 +1566,7 @@ impl FriendGen {
         self.k = 0;
         let mut s = String::from(
             "struct S0 {}; struct Base { typedef int Inner; }; struct Tag {};\n\
+             struct T0 {}; typedef T0 U0;\n\
              namespace Pre {\n\
                void f(int);\n\
                void g(S0);\n\
@@ -1289,15 +1579,62 @@ impl FriendGen {
         let mut a_items: Vec<String> = Vec::new();
         let mut b_items: Vec<String> = Vec::new();
 
-        // Functions in A (some matching friends, some different keys).
+        // Nested namespaces `Outer::Inner` with optional `Q'` name carriers
+        // (`typedef char S0;` in `Outer` or `Inner`) and `void f(U0); void f(char);`
+        // for R1 / R2d / multi-segment `as_if` coverage.
+        {
+            let mut inner = String::new();
+            let p_in = *self.r.pick(&param_pool);
+            let dt1 = self.dtok();
+            let _ = write!(inner, "void {dt1} f({p_in}); void f(U0); void f(char); ");
+            let p_m = *self.r.pick(&["int", "S0", "char"]);
+            let dt2 = self.dtok();
+            let _ = write!(inner, "void {dt2} m({p_m}); ");
+            if self.r.below(4) == 0 {
+                let dt3 = self.dtok();
+                let _ = write!(inner, "typedef {dt3} char S0; ");
+            }
+            let mut outer_pre = String::new();
+            if self.r.below(4) == 0 {
+                let dt4 = self.dtok();
+                let _ = write!(outer_pre, "typedef {dt4} char Tag; ");
+            }
+            let mut outer_post = String::new();
+            if self.r.below(4) == 0 {
+                let dt5 = self.dtok();
+                let _ = write!(outer_post, "typedef {dt5} char S0; ");
+            }
+            let _ = writeln!(
+                s,
+                "namespace Outer {{ {outer_pre}namespace Inner {{ {inner}}} {outer_post}}}"
+            );
+        }
+
+        // Source namespace `Z` holding `typedef char T0;` that may move into `A`
+        // or `Outer::Inner` (R2d carrier).
+        if self.r.below(3) == 0 {
+            let dt = self.dtok();
+            let _ = writeln!(s, "namespace Z {{ typedef {dt} char T0; }}");
+        } else {
+            let dt = self.dtok();
+            let _ = writeln!(s, "namespace Z {{ int {dt} z0; }}");
+        }
+
+        // Functions in A (some matching friends, some different keys, plus `f(U0)`/`f(char)`).
         for _ in 0..=self.r.below(3) {
             let p = *self.r.pick(&param_pool);
             let name = *self.r.pick(&["f", "g", "k"]);
             let dt = self.dtok();
             a_items.push(format!("void {dt} {name}({p});"));
         }
+        let a_has_u0 = self.r.below(2) == 0;
+        if a_has_u0 {
+            let dt = self.dtok();
+            a_items.push(format!("void {dt} f(U0);"));
+        }
 
-        // Plain class in A with unqualified, qualified, and template friends.
+        // Plain class in A with unqualified, qualified (including nested `Outer::Inner`),
+        // `m` (matching B's inline namespace member for P2), and template friends.
         {
             let mut body = String::new();
             let p1 = *self.r.pick(&param_pool);
@@ -1312,9 +1649,18 @@ impl FriendGen {
                 let ft3 = self.ftok();
                 let _ = write!(body, "friend {ft3} void Pre::f(int); ");
             }
-            if self.r.below(2) == 0 {
+            if self.r.below(3) == 0 {
                 let ft4 = self.ftok();
-                let _ = write!(body, "template <class U> friend {ft4} void ht(U); ");
+                let p_m = *self.r.pick(&["int", "S0", "char"]);
+                let _ = write!(body, "friend {ft4} void m({p_m}); ");
+            }
+            if self.r.below(3) == 0 {
+                let ft5 = self.ftok();
+                let _ = write!(body, "friend {ft5} void Outer::Inner::f(T0); ");
+            }
+            if self.r.below(2) == 0 {
+                let ft6 = self.ftok();
+                let _ = write!(body, "template <class U> friend {ft6} void ht(U); ");
             }
             let dt = self.dtok();
             a_items.push(format!("struct {dt} Ca {{ {body} }};"));
@@ -1343,19 +1689,27 @@ impl FriendGen {
             _ => {}
         }
 
-        // Optional typedef shadow in A.
-        if self.r.below(4) == 0 {
+        // Optional typedef shadow in A (placed after A's functions/classes so P parses cleanly
+        // while `A::S0` triggers R1/R1b under `as_if ::A`).
+        if self.r.below(3) == 0 {
             let dt = self.dtok();
             a_items.push(format!("typedef {dt} char S0;"));
         }
 
-        // B's items: functions, classes with friends, optional inline namespace,
-        // optional using-declaration, optional function template (P4).
+        // B's items: functions, classes with friends (including `A::f(T0)` and `m`),
+        // optional inline namespace (with `m` and optional `typedef char S0` for Q' inline
+        // shadowing + P2 ambiguity when B also declares `m`), optional nested `Outer`
+        // for qualifier rebinding, optional using-declaration, optional function template (P4).
         for _ in 0..=self.r.below(3) {
             let p = *self.r.pick(&param_pool);
             let name = *self.r.pick(&["f", "g", "k"]);
             let dt = self.dtok();
             b_items.push(format!("void {dt} {name}({p});"));
+        }
+        let b_m_param = *self.r.pick(&["int", "S0", "char"]);
+        if self.r.below(3) == 0 {
+            let dt = self.dtok();
+            b_items.push(format!("void {dt} m({b_m_param});"));
         }
         {
             let p = *self.r.pick(&param_pool);
@@ -1363,16 +1717,25 @@ impl FriendGen {
             let ft2 = self.ftok();
             let dt = self.dtok();
             let mut body = format!("friend {ft1} void f({p}); friend {ft2} void Pre::f(int); ");
-            if self.r.below(2) == 0 {
+            if a_has_u0 && self.r.below(2) == 0 {
                 let ft3 = self.ftok();
-                let _ = write!(body, "template <class U> friend {ft3} void ht(U); ");
+                let _ = write!(body, "friend {ft3} void A::f(T0); ");
+            }
+            if self.r.below(2) == 0 {
+                let ft4 = self.ftok();
+                let _ = write!(body, "template <class U> friend {ft4} void ht(U); ");
             }
             b_items.push(format!("struct {dt} Db {{ {body} }};"));
         }
-        if self.r.below(4) == 0 {
+        if self.r.below(3) == 0 {
             let dt = self.dtok();
-            let p = *self.r.pick(&param_pool);
-            b_items.push(format!("inline namespace {dt} Inl {{ void m({p}); }}"));
+            let p_inl = if self.r.below(2) == 0 { b_m_param } else { *self.r.pick(&param_pool) };
+            let extra = if self.r.below(4) == 0 { " typedef char S0;" } else { "" };
+            b_items.push(format!("inline namespace {dt} Inl {{ void m({p_inl});{extra} }}"));
+        }
+        if self.r.below(5) == 0 {
+            let dt = self.dtok();
+            b_items.push(format!("namespace {dt} Outer {{ namespace Inner {{ void f(int); }} }}"));
         }
         if self.r.below(5) == 0 {
             let dt = self.dtok();
@@ -1396,13 +1759,12 @@ impl FriendGen {
     }
 }
 
-#[test]
-fn friend_view_generated_moves_match_moved_program() {
-    let full = std::env::var_os("KILN_NSQ_GEN_FULL").is_some_and(|v| v == "1");
-    let target = if full { 400u32 } else { 100u32 };
-    let need = if full { 50u64 } else { 10u64 };
-
-    let mut g = FriendGen { r: Rng(0x4001_1A01), k: 0 };
+fn run_generated_friend_differential(
+    seed: u64,
+    target: u32,
+    as_if_per_unit: usize,
+) -> (u32, u32, FriendHarnessStats, Tally, Tally) {
+    let mut g = FriendGen { r: Rng(seed), k: 0 };
     let mut stats = FriendHarnessStats::default();
     let (mut arms, mut refusals) = (Tally::new(), Tally::new());
     let (mut cases, mut rejected) = (0u32, 0u32);
@@ -1417,9 +1779,16 @@ fn friend_view_generated_moves_match_moved_program() {
         cases += 1;
         let ns_a = u.ns("A");
         let ns_b = u.ns("B");
+        let ns_z = u.ns("Z");
+        let ns_oi = u.ns("Outer::Inner");
         let a_members: Vec<DeclId> = u
             .ast
             .members(ns_a)
+            .filter(|&m| u.ast.decls.get(m).kind() != DeclKind::Namespace)
+            .collect();
+        let z_members: Vec<DeclId> = u
+            .ast
+            .members(ns_z)
             .filter(|&m| u.ast.decls.get(m).kind() != DeclKind::Namespace)
             .collect();
         if a_members.is_empty() {
@@ -1439,6 +1808,21 @@ fn friend_view_generated_moves_match_moved_program() {
                 _ => {}
             }
         }
+        // Optionally move `Z::T0` (or `Z::z0`) into `A` or `Outer::Inner` to
+        // exercise R2d-style `Q'` additions alongside `A -> B` moves.
+        for &zm in &z_members {
+            match g.r.below(4) {
+                0 => {
+                    add.push((NsRef::Real(ns_a), zm));
+                    remove.push((NsRef::Real(ns_z), zm));
+                }
+                1 => {
+                    add.push((NsRef::Real(ns_oi), zm));
+                    remove.push((NsRef::Real(ns_z), zm));
+                }
+                _ => {}
+            }
+        }
         if add.is_empty() && remove.is_empty() {
             let m = a_members[g.r.below(a_members.len())];
             add.push((NsRef::Real(ns_b), m));
@@ -1446,12 +1830,16 @@ fn friend_view_generated_moves_match_moved_program() {
         }
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
 
-        let as_if_specs: Vec<(bool, Vec<kiln_source::symbol::Symbol>)> = vec![
+        let all_as_if: Vec<(bool, Vec<kiln_source::symbol::Symbol>)> = vec![
             u.as_if_syms(true, &["A"]),
             u.as_if_syms(true, &["B"]),
             u.as_if_syms(false, &["B"]),
             u.as_if_syms(true, &["Pre"]),
+            u.as_if_syms(true, &["Outer", "Inner"]),
+            u.as_if_syms(false, &["Outer", "Inner"]),
         ];
+        let start = (cases as usize) % all_as_if.len();
+        let take = as_if_per_unit.min(all_as_if.len());
 
         for fr in u.friends() {
             assert_friend_view_matches_move(
@@ -1463,7 +1851,8 @@ fn friend_view_generated_moves_match_moved_program() {
                 &mut arms,
                 &mut refusals,
             );
-            for (glob, path) in &as_if_specs {
+            for k in 0..take {
+                let (glob, path) = &all_as_if[(start + k) % all_as_if.len()];
                 assert_friend_view_matches_move(
                     &u,
                     &cf,
@@ -1477,6 +1866,16 @@ fn friend_view_generated_moves_match_moved_program() {
         }
     }
 
+    (cases, rejected, stats, arms, refusals)
+}
+
+#[test]
+fn friend_view_generated_moves_match_moved_program() {
+    let target = 1_000u32;
+    let need = 50u64;
+    let (cases, rejected, stats, arms, refusals) =
+        run_generated_friend_differential(0x4001_1A01, target, 2);
+
     println!("friend_view generated: {cases} units ({rejected} rejected); stats: {stats:?}");
     println!("  accept arms (matched): {}", show_tally(&arms));
     println!("  refusal histogram: {}", show_tally(&refusals));
@@ -1486,13 +1885,49 @@ fn friend_view_generated_moves_match_moved_program() {
         let hits = arms.get(arm).copied().unwrap_or(0);
         assert!(hits >= need, "stage 1a accept arm {arm} hit {hits} times (need {need})");
     }
-    for &rule in &["-C:K-bases", "-F:using", "-F:template-candidate", "-F:templated"] {
+    for &rule in &[
+        "-C:K-bases",
+        "-F:using",
+        "-F:template-candidate",
+        "-F:templated",
+        "-F:q-name",
+        "-F:inline-ambiguous",
+    ] {
         assert!(refusals.contains_key(rule), "gated refusal {rule} never hit: {refusals:?}");
     }
     assert!(
         stats.qf_depends_bound > 0 && stats.qf_depends_unbound > 0,
         "QF Depends must observe both bound and unbound pastes: {stats:?}"
     );
+}
+
+#[test]
+#[ignore = "multi-seed soak (>= 2,000 units per seed); run with --ignored --nocapture"]
+fn friend_view_generated_soak_multi_seed() {
+    let seeds = [0x4001_1A01u64, 0xBEEF_4001, 0x5EED_0042];
+    let target = 2_000u32;
+    let mut total_cases = 0u32;
+    let mut total_matched = 0u64;
+    for seed in seeds {
+        let (cases, rejected, stats, arms, refusals) =
+            run_generated_friend_differential(seed, target, 3);
+        println!(
+            "soak seed=0x{seed:08X}: {cases} units ({rejected} rejected); stats: {stats:?}\n  arms: {}\n  refusals: {}",
+            show_tally(&arms),
+            show_tally(&refusals)
+        );
+        assert!(rejected * 4 < cases + rejected, "seed 0x{seed:08X}: too many rejected");
+        for &arm in FRIEND_ARMS_1A {
+            assert!(
+                arms.get(arm).copied().unwrap_or(0) >= 100,
+                "seed 0x{seed:08X}: arm {arm} under-covered"
+            );
+        }
+        assert!(refusals.contains_key("-F:q-name"), "seed 0x{seed:08X}: -F:q-name missing");
+        total_cases += cases;
+        total_matched += u64::from(stats.matched);
+    }
+    println!("soak TOTAL: {total_cases} units, {total_matched} matched pastes, 0 mismatches");
 }
 
 // =========================================================================
@@ -1727,5 +2162,55 @@ fn friend_view_cost_is_linear() {
     assert!(
         s2000 * 10 <= s500.max(1) * 55,
         "friend_view scaling appears superlinear: 500={s500}, 2000={s2000}"
+    );
+}
+
+fn measure_hidden_op_eq(n: usize) -> (u128, u64) {
+    let mut src = String::from("namespace A { void f(int); ");
+    for i in 0..n {
+        let _ =
+            write!(src, "struct C{i} {{ friend bool operator==(const C{i}&, const C{i}&); }}; ");
+    }
+    src.push_str("}\nnamespace B { void f(int); }\n");
+    let u = parse(&src);
+    let c0 = u.decl("A", "C0");
+    let cf = NsCounterfactual {
+        add: &[(NsRef::Real(u.ns("B")), c0)],
+        remove: &[(NsRef::Real(u.ns("A")), c0)],
+        ..Default::default()
+    };
+    let fv = FriendView::new(&u.ast, &cf).unwrap();
+    let friends = u.friends();
+    assert_eq!(friends.len(), n);
+
+    let _ = view_steps();
+    let t = std::time::Instant::now();
+    for &fr in &friends {
+        let ans = fv.binding(fr, None).unwrap();
+        assert!(matches!(ans, FriendAnswer::Introduces { .. }));
+    }
+    (t.elapsed().as_micros(), view_steps())
+}
+
+#[test]
+fn friend_view_hidden_operator_eq_scaling() {
+    let (w2000, s2000) = measure_hidden_op_eq(2000);
+    let (w8000, s8000) = measure_hidden_op_eq(8000);
+    let step_ratio_x100 = s8000 * 100 / s2000.max(1);
+    let wall_ratio_x100 = w8000 * 100 / w2000.max(1);
+    println!(
+        "hidden operator== scaling: 2000 -> {w2000}us / {s2000} steps, 8000 -> {w8000}us / {s8000} steps (wall {}.{:02}x, steps {}.{:02}x)",
+        wall_ratio_x100 / 100,
+        wall_ratio_x100 % 100,
+        step_ratio_x100 / 100,
+        step_ratio_x100 % 100,
+    );
+    assert!(
+        s8000 * 10 <= s2000.max(1) * 55,
+        "hidden operator== view_steps scaling appears superlinear: 2000={s2000}, 8000={s8000}"
+    );
+    assert!(
+        w8000 <= w2000.max(1) * 8,
+        "hidden operator== wall-clock scaling appears quadratic: 2000={w2000}us, 8000={w8000}us"
     );
 }

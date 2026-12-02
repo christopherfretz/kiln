@@ -873,6 +873,10 @@ pub(crate) struct StableOpts {
     /// Written-reference range `[lo, hi)` to skip (a replaced declarator-id
     /// qualifier under `as_if`).
     pub(crate) skip_span: Option<(u32, u32)>,
+    /// Treat the declaration as re-parsed even if kept before `edit_front`
+    /// (used for `as_if` rewriting the declarator-id qualifier, which
+    /// changes declarator-scope lookup even in the frozen prefix).
+    pub(crate) force_recheck: bool,
 }
 
 impl StableOpts {
@@ -882,6 +886,7 @@ impl StableOpts {
         include_return: false,
         must_find: false,
         skip_span: None,
+        force_recheck: false,
     };
 }
 
@@ -975,6 +980,9 @@ pub(crate) struct View<'a, 'c> {
     /// unit, by `(innermost enclosing namespace, name)` (one scan of the
     /// declarations, on first use: [`View::local_externs`]).
     local_externs: OnceCell<HashMap<(NsRef, DeclName), Vec<DeclId>>>,
+    /// Moved declarations enclosing a block-scope `extern`, indexed by
+    /// `(destination namespace, extern name)` ([`View::moved_block_extern_in`]).
+    moved_block_externs: OnceCell<HashMap<(NsRef, DeclName), DeclId>>,
     /// [`View::tags_named`]'s answers, by `(namespace, name)`.
     tag_names: TagNames,
     /// [`View::unit_has_tag`]'s answers, by name.
@@ -1044,6 +1052,10 @@ pub(crate) struct FriendIndex {
     /// The friends each added class carries, by `(namespace normalized,
     /// name)`.
     by_name: HashMap<(NsRef, DeclName), Vec<MovedFriend>>,
+    /// Qualified function or function-template friends carried by added
+    /// classes, indexed by function name (WP-4001): a moved qualified friend
+    /// may redeclare an unqualified friend in its target namespace.
+    pub(crate) moved_qual_by_name: HashMap<DeclName, Vec<DeclId>>,
     /// The destinations (normalized) of an added class the walk could not
     /// read whole: nested deeper than [`NEST_BOUND`], or befriending a
     /// class it cannot name. Every lookup there is refused.
@@ -1169,11 +1181,44 @@ struct HolderAdds {
     dirs: Vec<u32>,
 }
 
+/// Canonical parameter-type-list key `(variadic, canonical_params)` for
+/// indexing plain functions standing in a namespace (WP-4001).
+pub(crate) type FnParamKey = (bool, Vec<crate::ids::QualType>);
+
+/// Indexed summary of every function or function-template declaration
+/// standing in exact namespace `t` under `name` in the view (WP-4001).
+/// Built once per `(t, name, friends)` and memoized on [`View`].
+#[derive(Default)]
+pub(crate) struct StandingIndex {
+    /// Plain ordinary functions and unqualified friends grouped by canonical
+    /// parameter-type-list key.
+    pub(crate) by_key: HashMap<FnParamKey, Vec<DeclId>>,
+    /// Up to two function templates standing in `t` under `name` (enough to
+    /// find a template other than the queried friend itself).
+    pub(crate) templates: Vec<DeclId>,
+    /// Up to two `ConflictClass::Other` function candidates in `t` under
+    /// `name`, in table/add order.
+    pub(crate) others: Vec<DeclId>,
+    /// Kept qualified function friends targeting `t` with stable signature,
+    /// grouped by canonical parameter-type-list key (cannot introduce in `t`,
+    /// but can redeclare an unqualified friend that introduces the same entity).
+    pub(crate) qual_by_key: HashMap<FnParamKey, Vec<DeclId>>,
+    /// Up to two kept/moved qualified function friends targeting `t` whose
+    /// signature is unstable or non-plain.
+    pub(crate) qual_others: Vec<DeclId>,
+    /// Up to two kept/moved qualified function-template friends targeting `t`.
+    pub(crate) qual_templates: Vec<DeclId>,
+    /// First non-function, non-template, non-plain-tag entity standing in
+    /// exact `t` under `name`, if any.
+    pub(crate) non_fn_non_tag: Option<DeclId>,
+    /// First kept or added using-declaration of `name` in exact `t`, if any.
+    pub(crate) first_using: Option<DeclId>,
+}
+
 /// [`View::scope_names`]'s type.
 type ScopeNames = RefCell<HashMap<(NsRef, DeclName, Friends), Option<std::rc::Rc<Vec<NsRef>>>>>;
 /// [`View::standing_memo`]'s type.
-type StandingMemo =
-    RefCell<HashMap<(NsRef, DeclName, Friends), std::rc::Rc<Vec<(DeclId, ConflictClass)>>>>;
+type StandingMemo = RefCell<HashMap<(NsRef, DeclName, Friends), std::rc::Rc<StandingIndex>>>;
 /// [`View::stable_memo`]'s type.
 type StableMemo = RefCell<HashMap<(DeclId, NsRef, StableOpts), Result<(), &'static str>>>;
 /// [`View::tag_names`]'s type.
@@ -1352,6 +1397,7 @@ impl<'a, 'c> View<'a, 'c> {
             dir_index: RefCell::default(),
             tag_spans: RefCell::default(),
             local_externs: OnceCell::new(),
+            moved_block_externs: OnceCell::new(),
             tag_names: RefCell::default(),
             stable_memo: RefCell::default(),
             stable_busy: RefCell::default(),
@@ -2621,9 +2667,15 @@ impl<'a, 'c> View<'a, 'c> {
     /// True when function `x` is compared by its parameter-type-list in
     /// the conflict test: it is [`View::stable`] where it stands in the
     /// view, with explicit [`Friends`] mode.
-    fn stable_function_with(&self, x: DeclId, friends: Friends) -> bool {
+    pub(crate) fn stable_function_with(&self, x: DeclId, friends: Friends) -> bool {
         let x = self.ast.strip_shadow(x);
-        let opts = StableOpts { friends, include_return: false, must_find: false, skip_span: None };
+        let opts = StableOpts {
+            friends,
+            include_return: false,
+            must_find: false,
+            skip_span: None,
+            force_recheck: false,
+        };
         self.place_of(x).is_some_and(|p| self.stable_result(x, p, opts).is_ok())
     }
 
@@ -2769,7 +2821,7 @@ impl<'a, 'c> View<'a, 'c> {
         let ast = self.ast;
         step(1);
         let moved = self.is_moved(d);
-        if !moved && d.index() < self.edit_front() {
+        if !moved && !opts.force_recheck && d.index() < self.edit_front() {
             tally(arm::R0);
             return Ok(());
         }
@@ -3057,6 +3109,7 @@ impl<'a, 'c> View<'a, 'c> {
                     include_return: false,
                     must_find: false,
                     skip_span: None,
+                    force_recheck: false,
                 };
                 if self.place_of(e).is_none_or(|p| self.stable_result(e, p, opts).is_err()) {
                     return Err(rule::TYPEDEF);
@@ -4050,54 +4103,82 @@ impl<'a, 'c> View<'a, 'c> {
         sum
     }
 
-    /// Every function or function-template declaration standing in exact
-    /// namespace `t` (not its inline namespace set) under `name` in the
-    /// view, each with its [`ConflictClass`]: kept redeclarations
-    /// semantically in `t` (hidden friends included, qualified friends and
-    /// template-id specializations excluded), `add`s to `t`, and
-    /// unqualified friends carried into `t` by added classes (WP-4001).
-    /// Memoized per `(t, name, friends)`.
-    pub(crate) fn standing(
+    /// Indexed summary of every function or function-template declaration
+    /// standing in exact namespace `t` (not its inline namespace set) under
+    /// `name` in the view, together with `non_fn_non_tag` and `first_using`
+    /// computed in the same pass (WP-4001). Memoized per `(t, name, friends)`.
+    pub(crate) fn standing_index(
         &self,
         t: NsRef,
         name: DeclName,
         friends: Friends,
-    ) -> std::rc::Rc<Vec<(DeclId, ConflictClass)>> {
+    ) -> std::rc::Rc<StandingIndex> {
         if let Some(x) = self.standing_memo.borrow().get(&(t, name, friends)) {
             return std::rc::Rc::clone(x);
         }
-        let mut out: Vec<(DeclId, ConflictClass)> = Vec::new();
+        let mut idx = StandingIndex::default();
         let mut seen: HashSet<DeclId> = HashSet::new();
         if let NsRef::Real(td) = t {
-            self.standing_table(td, name, friends, &mut seen, &mut out);
+            self.standing_table(td, name, friends, &mut seen, &mut idx);
         }
-        self.standing_added(t, name, friends, &mut seen, &mut out);
-        let out = std::rc::Rc::new(out);
-        self.standing_memo.borrow_mut().insert((t, name, friends), std::rc::Rc::clone(&out));
-        out
+        self.standing_added(t, name, friends, &mut seen, &mut idx);
+        let idx = std::rc::Rc::new(idx);
+        self.standing_memo.borrow_mut().insert((t, name, friends), std::rc::Rc::clone(&idx));
+        idx
+    }
+
+    /// Inserts declaration `r` with its [`ConflictClass`] into `idx`.
+    fn standing_push(idx: &mut StandingIndex, r: DeclId, cc: ConflictClass) {
+        match cc {
+            ConflictClass::Plain(v, params) => {
+                idx.by_key.entry((v, params)).or_default().push(r);
+            }
+            ConflictClass::Template => {
+                if idx.templates.len() < 2 {
+                    idx.templates.push(r);
+                }
+            }
+            ConflictClass::Other => {
+                if idx.others.len() < 2 {
+                    idx.others.push(r);
+                }
+            }
+        }
     }
 
     /// Kept redeclarations of functions and function templates standing in
-    /// real namespace `td` under `name` (exact scope, hidden included).
+    /// real namespace `td` under `name` (exact scope, hidden included), plus
+    /// exact-scope using-declarations and non-function non-tag conflicts.
     fn standing_table(
         &self,
         td: DeclId,
         name: DeclName,
         friends: Friends,
         seen: &mut HashSet<DeclId>,
-        out: &mut Vec<(DeclId, ConflictClass)>,
+        idx: &mut StandingIndex,
     ) {
         let ast = self.ast;
         for (x, flags) in ast.lookup.lookup_local(td, name).iter_with_flags() {
             step(1);
-            if flags.contains(LookupFlags::VIA_INLINE)
-                || self.using_of(x).is_some()
-                || self.is_holding(x)
-                || !matches!(
-                    ast.decls.get(x).kind(),
-                    DeclKind::Function | DeclKind::FunctionTemplate
-                )
-            {
+            if flags.contains(LookupFlags::VIA_INLINE) || self.is_holding(x) {
+                continue;
+            }
+            if let Some(u) = self.using_of(x) {
+                if idx.first_using.is_none() {
+                    if !self.removed(x) {
+                        idx.first_using = Some(u);
+                    } else if let Some(ks) = self.kept_shadow(x)
+                        && let Some(ku) = self.using_of(ks)
+                    {
+                        idx.first_using = Some(ku);
+                    }
+                }
+                continue;
+            }
+            if !matches!(ast.decls.get(x).kind(), DeclKind::Function | DeclKind::FunctionTemplate) {
+                if idx.non_fn_non_tag.is_none() && !self.removed(x) && !self.plain_tag(x) {
+                    idx.non_fn_non_tag = Some(x);
+                }
                 continue;
             }
             for r in ast.redecls_of(x) {
@@ -4110,7 +4191,41 @@ impl<'a, 'c> View<'a, 'c> {
                 }
                 let cc = if is_friend_decl(ast, r) {
                     let anc = self.anchor(r);
-                    if ast.decl_qualifier(r).is_some() || self.in_remove(anc) || !seen.insert(r) {
+                    if ast.decl_qualifier(r).is_some() {
+                        if self.place_of(r).is_none() || !seen.insert(r) {
+                            continue;
+                        }
+                        if ast.decls.get(r).kind() == DeclKind::FunctionTemplate {
+                            if idx.qual_templates.len() < 2 {
+                                idx.qual_templates.push(r);
+                            }
+                        } else if self.is_moved(r)
+                            || self.in_templated(r)
+                            || self.in_specialization(anc)
+                        {
+                            if idx.qual_others.len() < 2 {
+                                idx.qual_others.push(r);
+                            }
+                        } else {
+                            match self.conflict_class_with(r, false, false, friends) {
+                                ConflictClass::Plain(v, params) => {
+                                    idx.qual_by_key.entry((v, params)).or_default().push(r);
+                                }
+                                ConflictClass::Template => {
+                                    if idx.qual_templates.len() < 2 {
+                                        idx.qual_templates.push(r);
+                                    }
+                                }
+                                ConflictClass::Other => {
+                                    if idx.qual_others.len() < 2 {
+                                        idx.qual_others.push(r);
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    if self.in_remove(anc) || !seen.insert(r) {
                         continue;
                     }
                     if ast.decls.get(r).kind() == DeclKind::FunctionTemplate {
@@ -4126,12 +4241,13 @@ impl<'a, 'c> View<'a, 'c> {
                     }
                     self.conflict_class_with(r, false, false, friends)
                 };
-                out.push((r, cc));
+                Self::standing_push(idx, r, cc);
             }
         }
     }
 
-    /// Added functions/templates and carried unqualified friends standing in
+    /// Added functions/templates, carried unqualified friends, added
+    /// using-declarations, and added non-function non-tag entities standing in
     /// namespace `t` under `name`.
     fn standing_added(
         &self,
@@ -4139,20 +4255,30 @@ impl<'a, 'c> View<'a, 'c> {
         name: DeclName,
         friends: Friends,
         seen: &mut HashSet<DeclId>,
-        out: &mut Vec<(DeclId, ConflictClass)>,
+        idx: &mut StandingIndex,
     ) {
         let ast = self.ast;
         for &a in self.add_names().get(&(t, name)).map_or(&[][..], Vec::as_slice) {
             step(1);
-            if self.using_of(a).is_some()
-                || self.is_holding(a)
-                || self.specialized_template(a).is_some()
-                || !matches!(
-                    ast.decls.get(a).kind(),
-                    DeclKind::Function | DeclKind::FunctionTemplate
-                )
-                || !seen.insert(a)
-            {
+            if self.is_holding(a) {
+                continue;
+            }
+            if let Some(u) = self.using_of(a) {
+                if idx.first_using.is_none() {
+                    idx.first_using = Some(u);
+                }
+                continue;
+            }
+            if self.specialized_template(a).is_some() {
+                continue;
+            }
+            if !matches!(ast.decls.get(a).kind(), DeclKind::Function | DeclKind::FunctionTemplate) {
+                if idx.non_fn_non_tag.is_none() && !self.plain_tag(a) {
+                    idx.non_fn_non_tag = Some(a);
+                }
+                continue;
+            }
+            if !seen.insert(a) {
                 continue;
             }
             let cc = if ast.decls.get(a).kind() == DeclKind::FunctionTemplate {
@@ -4162,7 +4288,7 @@ impl<'a, 'c> View<'a, 'c> {
             } else {
                 self.conflict_class_with(a, false, false, friends)
             };
-            out.push((a, cc));
+            Self::standing_push(idx, a, cc);
         }
         for fr in self.moved_friends(t, name) {
             step(1);
@@ -4184,78 +4310,146 @@ impl<'a, 'c> View<'a, 'c> {
             } else {
                 self.conflict_class_with(r, false, false, friends)
             };
-            out.push((r, cc));
+            Self::standing_push(idx, r, cc);
         }
     }
 
-    /// True when exact namespace `t` declares a non-function, non-template,
-    /// non-plain-tag entity (or a namespace) under `name`, which would
-    /// conflict with an unqualified function or function-template friend.
-    pub(crate) fn has_non_fn_non_tag(&self, t: NsRef, name: DeclName) -> Option<DeclId> {
+    /// Checks every unqualified written reference appearing after the
+    /// declarator-id of qualified friend `fd` against the declarator-scope
+    /// namespaces `pushed` (`[dcl.meaning]`, WP-4001).
+    ///
+    /// Kiln enters `act_on_enter_declarator_scope(q_prime)` after a qualified
+    /// declarator-id, pushing `pushed` above the befriending class's scope.
+    /// Every unqualified name after `after_lo` (including injected-class-names
+    /// and leading unqualified components of qualified names) is looked up in
+    /// `pushed` first. Refuses if any namespace in `pushed` (or its inline set
+    /// / transitive using-directives) holds an entity of that name other than
+    /// the resolved entity `target`, or cannot be answered. When
+    /// `require_n_prime_chain` is true (`as_if` replaced a different written
+    /// qualifier), also verifies `target` is still found without the replaced
+    /// qualifier (in an enclosing class or as the sole entity on `n_prime`'s
+    /// chain).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn check_declarator_scope(
+        &self,
+        fd: DeclId,
+        skip_span: Option<(u32, u32)>,
+        n_prime: NsRef,
+        pushed: &[NsRef],
+        require_n_prime_chain: bool,
+        friends: Friends,
+    ) -> Result<(), DeclId> {
         let ast = self.ast;
-        let bad = |d: DeclId| {
-            !matches!(ast.decls.get(d).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
-                && !self.plain_tag(d)
+        let ext = match ast.decl_extent(fd) {
+            Some(ext) if ast.written_refs.is_on() && ext.full.is_valid() => ext,
+            _ => return Err(fd),
         };
-        if let NsRef::Real(td) = t {
-            for (x, flags) in ast.lookup.lookup_local(td, name).iter_with_flags() {
-                if flags.contains(LookupFlags::VIA_INLINE)
-                    || self.using_of(x).is_some()
-                    || self.is_holding(x)
-                    || self.removed(x)
-                {
-                    continue;
-                }
-                if bad(x) {
-                    return Some(x);
-                }
+        let (lo, hi) = (ext.full.lo.to_raw(), ext.full.hi.to_raw());
+        let start_lo = if ext.name.is_valid() {
+            let nlo = ext.name.lo.to_raw();
+            if nlo >= lo && nlo <= hi { nlo } else { lo }
+        } else {
+            lo
+        };
+        let refs = &ast.written_refs;
+        let rows: Vec<(u32, WrittenRefId)> = self.with_ref_index(|index| {
+            let first = index.all.partition_point(|&(at, _)| at < start_lo);
+            index.all[first..].iter().take_while(|&&(at, _)| at <= hi).copied().collect()
+        });
+        let me = ast.first(fd);
+        for (pos, id) in rows {
+            step(1);
+            if skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi) {
+                continue;
             }
-        }
-        for &a in self.add_names().get(&(t, name)).map_or(&[][..], Vec::as_slice) {
-            if self.using_of(a).is_some()
-                || self.is_holding(a)
-                || self.specialized_template(a).is_some()
+            if id.index() >= refs.len() {
+                return Err(fd);
+            }
+            let wref = refs.get(id);
+            if wref
+                .enclosing
+                .is_some_and(|enc| self.in_function_body(enc, pos) || self.in_default_arg(enc, pos))
             {
                 continue;
             }
-            if bad(a) {
-                return Some(a);
+            let Some(entity) = wref.entity else {
+                if wref.flags & crate::written_refs::REF_BUILTIN != 0 {
+                    continue;
+                }
+                return Err(fd);
+            };
+            if ast.first(entity) == me || self.local_to(entity, fd) {
+                continue;
+            }
+            // Only unqualified names (including injected-class-names and the
+            // leading unqualified component of `X::Y`) are searched in the
+            // pushed declarator-scope namespaces.
+            if wref.qualifier.link() != QualLink::None {
+                continue;
+            }
+            if require_n_prime_chain && wref.how != crate::written_refs::RefLookup::Injected {
+                let Some(parent) = ast.semantic_parent(entity) else { return Err(fd) };
+                let pk = ast.decls.get(parent).kind();
+                if !matches!(pk, DeclKind::Namespace | DeclKind::TranslationUnit)
+                    && !ast.is_transparent(parent)
+                {
+                    if !wref
+                        .enclosing
+                        .is_some_and(|enc| self.declared_within(enc, parent) || enc == parent)
+                    {
+                        return Err(fd);
+                    }
+                } else if !self.sole_on_chain_with(entity, n_prime, true, friends) {
+                    return Err(fd);
+                }
+            }
+            let ref_name = ast.decls.get(wref.found.unwrap_or(entity)).name();
+            let target = self.entity_of(NsRef::Real(entity));
+            for &p in pushed {
+                step(1);
+                let Some(found) = self.scope_entities_with(p, ref_name, friends) else {
+                    return Err(fd);
+                };
+                if found.iter().any(|&e| e != target) {
+                    return Err(fd);
+                }
             }
         }
-        None
+        Ok(())
     }
 
     /// The first declaration enclosing a moved block-scope extern of `name`
-    /// that moves into `ns`, if any.
+    /// that moves into `ns`, if any. Built once per view.
     pub(crate) fn moved_block_extern_in(&self, ns: NsRef, name: DeclName) -> Option<DeclId> {
         let ast = self.ast;
         if self.cf.add.is_empty() {
             return None;
         }
-        for (&(_, n), xs) in self.local_externs() {
-            step(1);
-            if n != name {
-                continue;
-            }
-            for &x in xs {
-                let mut cur = ast.decls.lexical_ctx(x);
-                for _ in 0..CHAIN_BOUND {
-                    step(1);
-                    let Some(c) = cur else { break };
-                    if matches!(
-                        ast.decls.get(c).kind(),
-                        DeclKind::Namespace | DeclKind::TranslationUnit
-                    ) {
-                        break;
+        let map = self.moved_block_externs.get_or_init(|| {
+            let mut out: HashMap<(NsRef, DeclName), DeclId> = HashMap::new();
+            for (&(_, n), xs) in self.local_externs() {
+                step(1);
+                for &x in xs {
+                    let mut cur = ast.decls.lexical_ctx(x);
+                    for _ in 0..CHAIN_BOUND {
+                        step(1);
+                        let Some(c) = cur else { break };
+                        if matches!(
+                            ast.decls.get(c).kind(),
+                            DeclKind::Namespace | DeclKind::TranslationUnit
+                        ) {
+                            break;
+                        }
+                        for &dest in self.add_namespaces_of(c) {
+                            out.entry((dest, n)).or_insert(c);
+                        }
+                        cur = ast.decls.lexical_ctx(c);
                     }
-                    if self.add_namespaces_of(c).contains(&ns) {
-                        return Some(c);
-                    }
-                    cur = ast.decls.lexical_ctx(c);
                 }
             }
-        }
-        None
+            out
+        });
+        map.get(&(ns, name)).copied()
     }
 
     /// Refuses when a declaration the view adds contains a block-scope
@@ -4535,6 +4729,14 @@ impl<'a, 'c> View<'a, 'c> {
                 };
                 if spec {
                     push(fd, Side::Specialization);
+                } else if ast.decl_qualifier(fd).is_some()
+                    && matches!(
+                        ast.decls.get(fd).kind(),
+                        DeclKind::Function | DeclKind::FunctionTemplate
+                    )
+                {
+                    let name = ast.decls.get(fd).name();
+                    x.moved_qual_by_name.entry(name).or_default().push(fd);
                 } else if semantic_namespace(ast, fd) == semantic_namespace(ast, a) {
                     push(fd, if templated { Side::Templated } else { Side::Decl });
                 }
