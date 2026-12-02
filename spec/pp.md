@@ -1150,8 +1150,7 @@ things happened:
     provenance, `def.provenance | skipped_macro_prov[name]` for every
     macro expanded in its operand or `#embed` parameters, and—when
     skipped—the guard definition's provenance (`SkippedGuard`) or the
-    `once_prov[file]` recorded when `#pragma once` or `#import` (including
-    `#import` skipping a previously-`#include`d file, WP-3990) marked the
+    `once_prov[file]` recorded when `#pragma once` or `#import` marked the
     file once (`SkippedOnce`). Exposed via `Definition::provenance`,
     `Undef::provenance`, `Inclusion::provenance`,
     `PpRecord::cond_provenance(c)`, `skipped_inclusion_provenance(i)`, and

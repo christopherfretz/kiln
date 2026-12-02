@@ -2127,7 +2127,7 @@ impl Preprocessor<'_, '_> {
     }
 
     /// Marks `file` as imported-once and records its provenance when full
-    /// recording is active (MED-4, WP-3990).
+    /// recording is active (MED-4).
     fn mark_import_once(&mut self, file: FileId, ri: u32, from_prior_enter: bool) {
         self.once_files.insert(file);
         if self.rec_full()

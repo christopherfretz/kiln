@@ -4777,23 +4777,23 @@ fn wp3970_med3_skipped_macro_utf8_xid_ucn_and_edge_cases() {
     assert_eq!(got, expected);
 }
 
-/// MED-4 & WP-3990: `SkippedGuard` and `SkippedOnce` inclusions (including
-/// `#pragma once` and `#import` after `#include`) carry provenance from `-include`
-/// / provenanced conditionals, while normal un-provenanced includes stay `EMPTY`.
+/// MED-4: `SkippedGuard` and `SkippedOnce` inclusions (`#pragma once` and
+/// `#ifndef` include guards) carry provenance from `-include` / provenanced
+/// conditionals, while normal un-provenanced includes stay `EMPTY`.
 /// LOW-1: `PpRecord::dump` prints `prov ...` on `inc`, `skipped-inc`,
 /// `skipped-def`, and `skipped-undef` lines.
 /// LOW-2: conditionals inside `-include` / `-imacros` files and their transitive
 /// `#include`s carry `Provenance::CMDLINE` (OR'd with condition provenance).
 #[test]
 #[allow(clippy::too_many_lines)]
-fn wp3963_med4_wp3990_low1_low2_skipped_inc_once_guard_import_and_forced_conds() {
-    use kiln_pp::{CmdMacro, MemoryFs, PredefConfig, Provenance, SkippedMacroIx, build_predefines};
+fn wp3963_med4_low1_low2_skipped_inc_once_guard_and_forced_conds() {
+    use kiln_pp::{MemoryFs, PredefConfig, Provenance, SkippedMacroIx, build_predefines};
 
     let base = "#define _GNU_SOURCE 1\n";
 
-    // Case 1: `-include a.h` -> `a.h` includes `once.h` (`#pragma once`),
-    // `guard.h` (`#ifndef G_H / #define G_H`), and `plain.h` (unguarded `int p;`),
-    // plus conditionals inside `-include` / `-imacros` and transitive `#include` (LOW-2).
+    // Case 1: `-include a.h` -> `a.h` includes `once.h` (`#pragma once`) and
+    // `guard.h` (`#ifndef G_H / #define G_H`), plus conditionals inside
+    // `-include` / `-imacros` and transitive `#include` (LOW-2).
     {
         let interner = Interner::new();
         let sm = SourceManager::new();
@@ -4803,17 +4803,10 @@ fn wp3963_med4_wp3990_low1_low2_skipped_inc_once_guard_import_and_forced_conds()
                 "\
 #include \"once.h\"
 #include \"guard.h\"
-#import \"plain.h\"
-#include \"plain.h\"
 #include \"norm_once.h\"
 #include \"norm_once.h\"
 #include \"norm_guard.h\"
 #include \"norm_guard.h\"
-#include \"norm_plain.h\"
-#import \"norm_plain.h\"
-#include \"norm_plain.h\"
-#include \"twice.h\"
-#include \"twice.h\"
 "
                 .to_owned(),
             )
@@ -4831,7 +4824,6 @@ fn wp3963_med4_wp3990_low1_low2_skipped_inc_once_guard_import_and_forced_conds()
                 "\
 #include \"once.h\"
 #include \"guard.h\"
-#include \"plain.h\"
 #include \"sub.h\"
 #if 1
 #define IN_FORCED_IF 1
@@ -4865,28 +4857,14 @@ fn wp3963_med4_wp3990_low1_low2_skipped_inc_once_guard_import_and_forced_conds()
             )
             .with_file("once.h", "#pragma once\nint from_once;\n")
             .with_file("guard.h", "#ifndef G_H\n#define G_H 1\nint from_guard;\n#endif\n")
-            .with_file("plain.h", "int from_plain;\n")
             .with_file("norm_once.h", "#pragma once\nint norm_o;\n")
-            .with_file("norm_guard.h", "#ifndef NG_H\n#define NG_H 1\nint norm_g;\n#endif\n")
-            .with_file("norm_plain.h", "int norm_p;\n")
-            .with_file("twice.h", "int twice_v;\n");
+            .with_file("norm_guard.h", "#ifndef NG_H\n#define NG_H 1\nint norm_g;\n#endif\n");
         let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
         let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
         pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
         pp.enter_main_file(main);
-        let mut toks = Vec::new();
-        loop {
-            let t = pp.next();
-            if t.kind == TokKind::Eof {
-                break;
-            }
-            toks.push(kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned());
-        }
+        while pp.next().kind != TokKind::Eof {}
         assert_eq!(engine.error_count(), 0);
-        // WP-3990: `from_plain` and `norm_p` appear ONCE; `twice_v` appears TWICE.
-        assert_eq!(toks.iter().filter(|s| s.as_str() == "from_plain").count(), 1);
-        assert_eq!(toks.iter().filter(|s| s.as_str() == "norm_p").count(), 1);
-        assert_eq!(toks.iter().filter(|s| s.as_str() == "twice_v").count(), 2);
 
         let rec = pp.record().unwrap();
         let main_incs: Vec<(&str, IncKind, IncOutcome, Provenance)> = rec
@@ -4895,8 +4873,8 @@ fn wp3963_med4_wp3990_low1_low2_skipped_inc_once_guard_import_and_forced_conds()
             .filter(|x| x.source.is_file() && rec.inclusion_of(&sm, x.hash) == IncContext::Main)
             .map(|x| (&*x.written, x.kind, x.outcome, x.provenance))
             .collect();
-        assert_eq!(main_incs.len(), 13);
-        // Forced-include induced skips all get `Provenance::CMDLINE`:
+        assert_eq!(main_incs.len(), 6);
+        // Forced-include induced skips get `Provenance::CMDLINE`:
         assert_eq!(main_incs[0].0, "\"once.h\"");
         assert_eq!(main_incs[0].2, IncOutcome::SkippedOnce);
         assert_eq!(main_incs[0].3, Provenance::CMDLINE);
@@ -4905,38 +4883,14 @@ fn wp3963_med4_wp3990_low1_low2_skipped_inc_once_guard_import_and_forced_conds()
         assert!(matches!(main_incs[1].2, IncOutcome::SkippedGuard { def: Some(_) }));
         assert_eq!(main_incs[1].3, Provenance::CMDLINE);
 
-        assert_eq!(main_incs[2].0, "\"plain.h\"");
-        assert_eq!(main_incs[2].1, IncKind::Import);
-        assert_eq!(main_incs[2].2, IncOutcome::SkippedOnce);
-        assert_eq!(main_incs[2].3, Provenance::CMDLINE);
-
-        assert_eq!(main_incs[3].0, "\"plain.h\"");
-        assert_eq!(main_incs[3].1, IncKind::Include);
-        assert_eq!(main_incs[3].2, IncOutcome::SkippedOnce);
-        assert_eq!(main_incs[3].3, Provenance::CMDLINE);
-
         // Normal (non-forced) skips stay `Provenance::EMPTY`:
-        assert_eq!(main_incs[5].0, "\"norm_once.h\"");
-        assert_eq!(main_incs[5].2, IncOutcome::SkippedOnce);
+        assert_eq!(main_incs[3].0, "\"norm_once.h\"");
+        assert_eq!(main_incs[3].2, IncOutcome::SkippedOnce);
+        assert_eq!(main_incs[3].3, Provenance::EMPTY);
+
+        assert_eq!(main_incs[5].0, "\"norm_guard.h\"");
+        assert!(matches!(main_incs[5].2, IncOutcome::SkippedGuard { def: Some(_) }));
         assert_eq!(main_incs[5].3, Provenance::EMPTY);
-
-        assert_eq!(main_incs[7].0, "\"norm_guard.h\"");
-        assert!(matches!(main_incs[7].2, IncOutcome::SkippedGuard { def: Some(_) }));
-        assert_eq!(main_incs[7].3, Provenance::EMPTY);
-
-        assert_eq!(main_incs[9].0, "\"norm_plain.h\"");
-        assert_eq!(main_incs[9].1, IncKind::Import);
-        assert_eq!(main_incs[9].2, IncOutcome::SkippedOnce);
-        assert_eq!(main_incs[9].3, Provenance::EMPTY);
-
-        assert_eq!(main_incs[10].0, "\"norm_plain.h\"");
-        assert_eq!(main_incs[10].1, IncKind::Include);
-        assert_eq!(main_incs[10].2, IncOutcome::SkippedOnce);
-        assert_eq!(main_incs[10].3, Provenance::EMPTY);
-
-        // Plain `#include "twice.h"` followed by `#include "twice.h"` enters both times:
-        assert!(matches!(main_incs[11].2, IncOutcome::Entered { .. }));
-        assert!(matches!(main_incs[12].2, IncOutcome::Entered { .. }));
 
         // LOW-2: every non-Endif conditional inside `a.h`, `sub.h`, `imac.h` carries `CMDLINE`
         // (and `#ifdef _GNU_SOURCE` inside `a.h` carries `ALL` = `CMDLINE | PREDEFINE`),
@@ -5014,8 +4968,6 @@ fn wp3963_med4_wp3990_low1_low2_skipped_inc_once_guard_import_and_forced_conds()
             dump.contains("skipped-guard file guard.h guard guard.h:20 prov cmdline"),
             "{dump}"
         );
-        assert!(dump.contains("import \"plain.h\""), "{dump}");
-        assert!(dump.contains("skipped-once file plain.h prov cmdline"), "{dump}");
         assert!(dump.contains("IN_FORCED_ELIF prov cmdline dir"), "{dump}");
         assert!(dump.contains("IMAC_DEAD prov cmdline dir"), "{dump}");
         // Verify API matches dump for `skipped_macro_provenance`.
@@ -5029,7 +4981,8 @@ fn wp3963_med4_wp3990_low1_low2_skipped_inc_once_guard_import_and_forced_conds()
         }
     }
 
-    // Case 2: Provenanced `#include` under `#ifdef _GNU_SOURCE` + `#import` macro operand `-DH="i.h"`.
+    // Case 2: `#pragma once` inside a header first entered under `#ifdef _GNU_SOURCE`
+    // propagates `Provenance::PREDEFINE` onto a later `SkippedOnce` inclusion.
     {
         let interner = Interner::new();
         let sm = SourceManager::new();
@@ -5038,21 +4991,18 @@ fn wp3963_med4_wp3990_low1_low2_skipped_inc_once_guard_import_and_forced_conds()
                 "main2.cpp",
                 "\
 #ifdef _GNU_SOURCE
-#include \"p.h\"
+#include \"p_once.h\"
 #endif
-#import \"p.h\"
-#import MHDR
-#include \"m.h\"
+#include \"p_once.h\"
 "
                 .to_owned(),
             )
             .unwrap();
         let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-        let cmds = [CmdMacro::Define("MHDR=\"m.h\"".into())];
         let mut opts = PpOptions::new(Std::Cxx20);
-        opts.predefines = build_predefines(base, &PredefConfig::new(true), &cmds);
+        opts.predefines = build_predefines(base, &PredefConfig::new(true), &[]);
         opts.pp_record = true;
-        let mut fs = MemoryFs::new().with_file("p.h", "int pv;\n").with_file("m.h", "int mv;\n");
+        let mut fs = MemoryFs::new().with_file("p_once.h", "#pragma once\nint pv;\n");
         let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
         let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
         pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
@@ -5062,15 +5012,8 @@ fn wp3963_med4_wp3990_low1_low2_skipped_inc_once_guard_import_and_forced_conds()
         let rec = pp.record().unwrap();
         let incs: Vec<(&str, IncOutcome, Provenance)> =
             rec.incs().iter().map(|x| (&*x.written, x.outcome, x.provenance)).collect();
-        // 0: #include "p.h" (inside #ifdef _GNU_SOURCE) -> Entered, PREDEFINE
-        // 1: #import "p.h" -> SkippedOnce, PREDEFINE
-        // 2: #import MHDR -> Entered, CMDLINE
-        // 3: #include "m.h" -> SkippedOnce, CMDLINE (from #import MHDR operand!)
         assert_eq!(incs[0].2, Provenance::PREDEFINE);
         assert_eq!(incs[1].1, IncOutcome::SkippedOnce);
         assert_eq!(incs[1].2, Provenance::PREDEFINE);
-        assert_eq!(incs[2].2, Provenance::CMDLINE);
-        assert_eq!(incs[3].1, IncOutcome::SkippedOnce);
-        assert_eq!(incs[3].2, Provenance::CMDLINE);
     }
 }

@@ -8,7 +8,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
-### Added (WP-3963, WP-3970, WP-3971, WP-3977, WP-3990)
+### Added (WP-3963, WP-3970, WP-3971, WP-3977)
 
 - Preprocessor provenance and skipped-macro recording in the opt-in
   preprocessing record (`-fkiln-pp-record`) plus builtin-macro inspection,
@@ -48,11 +48,6 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     tooling clients can identify `__COUNTER__`, `__LINE__`, `__FILE__`,
     `__FILE_NAME__`, `__INCLUDE_LEVEL__`, and all other builtin macros
     directly from `MacroTable` or `PpRecord::def(id).def`.
-  - **WP-3990:** `#import` skipping a previously `#include`d file (and
-    subsequent `#include`s skipped because of `#import`) records and
-    propagates `once_prov` onto `IncOutcome::SkippedOnce` (including across
-    PCH snapshots and computed `#import` operands), keeping plain
-    un-provenanced skips at `Provenance::EMPTY`.
   - `-fkiln-dump-pp-record` prints `forced-include`, `prov <flags>` (on `def`,
     `undef`, `cond`, `inc`, `skipped-inc`, `skipped-def`, and `skipped-undef`
     lines), and `skipped-def` / `skipped-undef` lines. Carried through PCH
