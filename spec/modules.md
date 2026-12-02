@@ -6011,7 +6011,8 @@ An ordinary carried `CXXDefaultArgExpr` names the parameter and the
 context of the use. Import instantiates the default from the template
 pattern and assigns the inline function's closure numbers (WP-4050,
 spec/abi.md §8.9). A carried call in an older image also instantiates
-its default with the current numbering. WP-4050 adds no image fields.
+its default with the current numbering. WP-4050 leaves the image
+format unchanged.
 
 The carried kinds (`EXPR_KINDS`, `STMT_KINDS`; append-only tables, the
 record's kind byte is the index):
