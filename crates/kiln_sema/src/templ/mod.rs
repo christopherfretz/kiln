@@ -1859,10 +1859,7 @@ impl Sema<'_, '_> {
         // templates must have C++ linkage. Checked before the local-class check
         // so a member template of a local class inside `extern "C"` gets the
         // linkage error, matching clang.
-        if let Some(ls) = self.enclosing_extern_c_spec(self.ctx) {
-            let note = self.diag(DiagId::note_extern_c_begins_here, self.ast.decls.get(ls).loc());
-            let msg = self.diag(DiagId::sema_template_linkage, loc).with_note(note);
-            self.emit(msg);
+        if self.check_template_extern_c_linkage(loc) {
             if self.kind_of(self.ctx) == DeclKind::CXXRecord
                 && self.is_local_class(self.ast.definition(self.ctx).unwrap_or(self.ctx))
             {

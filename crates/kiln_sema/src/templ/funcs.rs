@@ -594,6 +594,15 @@ impl Sema<'_, '_> {
         let head = self.at_explicit_head();
         let spec_head = if head { self.templ.explicit_spec.take() } else { None };
         let inst = if head { self.templ.explicit_inst.take() } else { None };
+        if let Some(spec_loc) = spec_head
+            && self.check_template_extern_c_linkage(spec_loc)
+        {
+            self.templ.cur = None;
+            self.templ.spec_own_header = None;
+            if !self.templ.fn_def_next {
+                return Ok(None);
+            }
+        }
         // [temp.expl.spec]/17: the `template<>` headers the qualifier's
         // implicit specializations took leave the declaration its own
         // (a function template specialization) or none (a member that
@@ -777,6 +786,13 @@ impl Sema<'_, '_> {
         ty: QualType,
         loc: Loc,
     ) -> Option<DeclId> {
+        let head = self.at_explicit_head();
+        if head
+            && let Some(spec_loc) = self.templ.explicit_spec.take()
+            && self.check_template_extern_c_linkage(spec_loc)
+        {
+            return None;
+        }
         self.templ.explicit_spec = None;
         self.templ.cur = None;
         let notes = !matches!(name.kind(), DeclNameKind::Conversion);
@@ -1798,6 +1814,12 @@ impl Sema<'_, '_> {
     /// (clang `CheckMemberSpecialization`). False after a diagnostic
     /// ([temp.expl.spec]/7).
     pub(crate) fn act_on_explicit_member_var_spec(&mut self, m: DeclId, name_loc: Loc) -> bool {
+        if self.at_explicit_head()
+            && let Some(spec_loc) = self.templ.explicit_spec
+            && self.check_template_extern_c_linkage(spec_loc)
+        {
+            return false;
+        }
         let first = self.ast.first(m);
         let Some((i, info)) = self.ast.member_spec_info(first).map(|(i, x)| (i, *x)) else {
             return true;
@@ -1839,7 +1861,9 @@ impl Sema<'_, '_> {
         if self.templ.explicit_spec.is_none() || !self.at_explicit_head() {
             return;
         }
-        self.templ.explicit_spec = None;
+        if let Some(spec_loc) = self.templ.explicit_spec.take() {
+            let _ = self.check_template_extern_c_linkage(spec_loc);
+        }
         let Some((i, info)) = self.ast.member_spec_info(self.ast.first(p)).map(|(i, x)| (i, *x))
         else {
             return;

@@ -85,7 +85,10 @@ impl Sema<'_, '_> {
     /// extraneous ([`Sema::check_extra_spec_headers`]).
     pub fn act_explicit_spec_headers(&mut self, heads: &[Loc]) {
         self.templ.spec_headers.clear();
-        if matches!(self.kind_of(self.ctx), DeclKind::Namespace | DeclKind::TranslationUnit) {
+        if matches!(
+            self.kind_of(self.ctx),
+            DeclKind::Namespace | DeclKind::TranslationUnit | DeclKind::LinkageSpec
+        ) {
             self.templ.spec_headers.extend_from_slice(heads);
             self.templ.explicit_depth = self.inst.stack.len();
         }
@@ -262,13 +265,22 @@ impl Sema<'_, '_> {
                     inst_loc: ext.unwrap_or(template_loc),
                 }
             }
-        } else if self.templ.explicit_spec.take().is_some() {
+        } else if let Some(spec_loc) = self.templ.explicit_spec.take() {
+            if self.check_template_extern_c_linkage(spec_loc) {
+                self.templ.spec_headers.clear();
+                return Err(());
+            }
             if self.spec_of_member_of_unspecialized(name_loc) {
                 return Err(());
             }
             let _ = self.check_extra_spec_headers(qualifier, 0);
             TagForm::ExplicitSpec
-        } else if self.take_template_head(qualifier).is_some() {
+        } else if let Some(head) = self.take_template_head(qualifier) {
+            let template_loc = self.ast.templates.param_list(head).template_loc;
+            if self.check_template_extern_c_linkage(template_loc) {
+                self.templ.cur = None;
+                return Err(());
+            }
             TagForm::Partial
         } else if self.templ.head_mismatch {
             return Err(());

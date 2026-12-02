@@ -396,7 +396,14 @@ impl Sema<'_, '_> {
         // for an ADL lookup: unsatisfied, it is a non-viable candidate
         // ([over.match.viable]/3), not an invalid reference.
         let adl_constrained = adl && self.ast.templates.trailing_requires.get(cands[0].0).is_some();
-        if plain == 1 && !templates && !adl_constrained && !only_invalid {
+        // An invalid candidate (e.g. a duplicate definition of a valid
+        // function, kept by `is_invalid_candidate`) still goes through
+        // overload resolution rather than the one-candidate shortcut,
+        // because `build_decl_ref_extra` turns an invalid function into a
+        // silent recovery expr and would swallow deleted-function or
+        // argument-conversion diagnostics.
+        let single_invalid = self.ast.decls.get(cands[0].0).has(DeclFlags::INVALID);
+        if plain == 1 && !templates && !adl_constrained && !only_invalid && !single_invalid {
             // One candidate: the direct path's conversions and
             // diagnostics are clang's for a one-candidate set.
             let (d, f) = cands[0];

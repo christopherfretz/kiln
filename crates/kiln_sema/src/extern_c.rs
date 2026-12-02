@@ -324,6 +324,44 @@ impl Sema<'_, '_> {
         None
     }
 
+    /// [temp.pre]/4 (clang `CheckTemplateDeclScope`, `err_template_linkage`):
+    /// templates (including explicit and partial specializations) must have
+    /// C++ linkage. Diagnoses at `loc` with `note_extern_c_begins_here` and
+    /// returns `true` when lexically inside an `extern "C"` linkage
+    /// specification.
+    pub(crate) fn check_template_extern_c_linkage(&mut self, loc: Loc) -> bool {
+        let Some(ls) = self.enclosing_extern_c_spec(self.ctx) else {
+            return false;
+        };
+        let note = self.diag(DiagId::note_extern_c_begins_here, self.ast.decls.get(ls).loc());
+        let msg = self.diag(DiagId::sema_template_linkage, loc).with_note(note);
+        self.emit(msg);
+        true
+    }
+
+    /// Whether record `r` is eligible for `-Wextern-c-compat`: a non-lambda
+    /// `struct` or `union` without bases inside an `extern "C"` context,
+    /// neither dependent, templated, a specialization, nor instantiated.
+    fn is_extern_c_compat_candidate(&self, r: DeclId, rec: &kiln_ast::decl::RecordData) -> bool {
+        let first = self.ast.first(r);
+        matches!(rec.tag, kiln_ast::decl::TagKind::Struct | kiln_ast::decl::TagKind::Union)
+            && rec.lambda.is_none()
+            && rec.bases == kiln_ast::ListId::EMPTY
+            && !matches!(
+                self.kind_of(r),
+                DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplatePartialSpecialization
+            )
+            && self.ast.spec_info(r).is_none()
+            && self.ast.member_spec_info(first).is_none()
+            && !self.in_template()
+            && self.inst.stack.is_empty()
+            && !self.ast.decls.get(r).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+            && self.ast.instantiated_from(r).is_none()
+            && self.ast.described_template(first).is_none()
+            && self.enclosing_extern_c_spec(r).is_some()
+    }
+
     /// clang `-Wextern-c-compat` (`Sema::CheckCompletedCXXClass`,
     /// `warn_extern_c_compat`): a C-like struct or union inside an
     /// `extern "C"` context that has size 0 in C (empty, or containing only
@@ -334,14 +372,7 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(rec) = self.ast.decls.record(r).copied() else { return };
-        if !matches!(rec.tag, kiln_ast::decl::TagKind::Struct | kiln_ast::decl::TagKind::Union)
-            || rec.lambda.is_some()
-            || rec.bases != kiln_ast::ListId::EMPTY
-            || self.ast.spec_info(r).is_some()
-            || self.is_dependent_ctx(r)
-            || self.ast.described_template(self.ast.first(r)).is_some()
-            || self.enclosing_extern_c_spec(r).is_none()
-        {
+        if !self.is_extern_c_compat_candidate(r, &rec) {
             return;
         }
         let mut has_any_field = false;
@@ -395,6 +426,19 @@ impl Sema<'_, '_> {
                 | DeclKind::VarTemplate
                 | DeclKind::ClassTemplate
                 | DeclKind::TypeAliasTemplate => {}
+                // Friend class templates are dropped by clang in `extern "C"`
+                // before being added to the record (leaving an otherwise empty
+                // struct C-like), whereas friend function templates and
+                // non-template friends still disqualify it.
+                DeclKind::Friend => {
+                    if !matches!(
+                        self.ast.decls.friend_target(m),
+                        kiln_ast::decl::FriendTarget::Decl(t)
+                            if self.kind_of(t) == DeclKind::ClassTemplate
+                    ) {
+                        return;
+                    }
+                }
                 DeclKind::CXXRecord => {
                     if self
                         .ast

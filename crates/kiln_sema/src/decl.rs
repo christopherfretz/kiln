@@ -11089,8 +11089,8 @@ impl Sema<'_, '_> {
             && matches!(use_, TagUse::Definition | TagUse::Declaration)
             && self.templ.explicit_spec.is_some()
             && self.at_explicit_head();
-        if spec {
-            self.templ.explicit_spec = None;
+        if spec && let Some(spec_loc) = self.templ.explicit_spec.take() {
+            let _ = self.check_template_extern_c_linkage(spec_loc);
         }
         spec
     }
