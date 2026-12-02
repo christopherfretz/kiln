@@ -5649,6 +5649,18 @@ fn noncall_function_references_share_ordinary_lookup_routes() {
             assert_eq!(refs.route_state(id), RouteState::NotInScope, "line {line}");
         }
 
+        let explicit = expr_on(91, "identity");
+        assert_eq!(refs.route_state(explicit), RouteState::Complete);
+        let (entry, _) = refs
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Expr && line_col(sm, r.range.lo).0 == 93)
+            .expect("the dependent template-id");
+        let (_, selected) =
+            refs.specs().find(|(_, r)| r.entry == entry).expect("the instantiated template-id");
+        assert_eq!(selected.entity, refs.get(explicit).entity);
+        assert_eq!(refs.spec_route_state(selected), RouteState::Complete);
+        assert_eq!(selected.routes, refs.route_set_id(explicit));
+
         let mut checked = 0;
         for (id, r) in refs.iter() {
             if r.role != RefRole::Expr

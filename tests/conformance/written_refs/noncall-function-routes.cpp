@@ -87,5 +87,8 @@ int convert(model::Value);
 // The target type's parameter does not add model::convert via ADL.
 int (*no_adl)(model::Value) = &convert;
 
-template<class T> T identity(T value) { return value; }
+template<class T> constexpr T identity(T value) { return value; }
 IntFn explicit_id = &identity<int>;
+
+template<class T> constexpr auto* dependent_id() { return &identity<T>; }
+static_assert(dependent_id<int>()(2) == 2);
