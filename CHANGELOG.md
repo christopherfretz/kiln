@@ -574,7 +574,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   class carries: friend functions, templated classes' friends, friend
   classes, friend template-ids; a block-scope `extern` there counts) may
   conflict with or redeclare, are refused (a class beside a variable,
-  function or enumerator of its name is answered). A namespace re-homed
+  function or enumerator of its name is answered; a moved function's
+  parameter types are compared only when the names its declaration writes
+  read the same from its new namespace). A namespace re-homed
   or created where its name is already declared, or an unnamed namespace
   re-homed or created, is refused (the view does not merge namespaces).
   An `extern "C"` or `export` block in the view is an
@@ -587,12 +589,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   ill-formed, and an inconsistent view is a typed `NsViewError`, never a
   panic. A lookup under a view costs time linear in the view's size plus
   the declarations of the looked-up name and the namespaces it walks
+  (each namespace's adds indexed by the names a lookup must read them for)
   (overloads moved together are keyed by parameter-type-list, each
   walked namespace reads only its own adds, the names moved
   using-directives' namespaces find are checked once per name, and each
   namespace's directives are indexed by target, so a lookup through n
   directives is linear).
-  `LookupTables::keys` iterates the lookup table's keys.
+  The query answers ordinary lookup (`N::name` in an expression or
+  declarator), not the type-only lookup of `struct N::S` or a
+  nested-name-specifier. `LookupTables::keys` iterates the lookup table's
+  keys.
   `resolve_ns_path` names a namespace under the view and `ns_closure` lists
   the namespaces a lookup walks. Requested by a refactoring tool. The closure
   walk (`ns_lookup::walk_closure`) is now shared with sema's qualified lookup,

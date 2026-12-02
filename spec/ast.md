@@ -908,6 +908,17 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
 - **Rule.** `ns` is a namespace (any declaration of it, or an alias,
   followed), the translation unit (`::name`), or a view namespace; `name`
   is any `DeclName` the tables key (identifiers, operator-function-ids).
+  It answers *ordinary* qualified lookup ([namespace.qual]/2: `N::name`
+  in an expression or a declarator), which considers every kind of
+  declaration. It does not answer the type-only lookups, which ignore
+  what is not a type (or namespace) and so may search the closure past
+  an own set that holds only non-types: the name after a class-key or
+  `enum` (`struct N::S`, [basic.lookup.elab]) and a nested-name-specifier
+  component (`N::S::m`, [basic.lookup.qual.general]/1). With
+  `namespace D { struct S {}; } namespace N { int S; using namespace D; }`,
+  `N::S` is the variable alone, while `struct N::S` names `D::S`, which
+  this query does not report. `resolve_ns_path` does the
+  nested-name-specifier lookup for namespaces.
   The *own set* of a namespace `X` is what `X` declares under `name`
   (all reopenings) plus what its inline namespace set declares
   ([namespace.def.general]/7), without `ADL_ONLY` hidden friends
@@ -925,8 +936,10 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   variant is WP-3696 package 5a); a using-declaration's own point does
   (below).
 - **Sets, never verdicts.** Every member of an overload set is returned;
-  ambiguity (two namespaces of the closure) is not resolved, a tag is not
-  hidden by a non-tag. Each entity is reported once (by first
+  ambiguity (two namespaces of the closure) is not resolved. A class or
+  enumeration and a variable, function or enumerator of its name in one
+  own set are both reported: the client applies [basic.scope.hiding]/2
+  (in an ordinary lookup the type is hidden). Each entity is reported once (by first
   declaration). `decl` is `Real(d)`, `d` the latest declaration of its
   entity or what a using-declaration brings in, or `New(i)` for a view
   namespace found by its name (`NsFound::decl_id` gives the `DeclId` when
@@ -1096,7 +1109,25 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     or enumeration (not a template or specialization) and the other a
     variable, function, function template or enumerator (the type is
     hidden, [basic.scope.hiding]/2); a typedef of the same type, a class
-    template and the rest are refused. A block-scope `extern`
+    template and the rest are refused. A moved function's
+    parameter-type-list is the one it has in its new namespace: its
+    declaration is read again there ([basic.lookup.unqual]), so the view
+    compares it by its parameter types only when every unqualified name
+    the declaration writes outside its body (types, templates, constants,
+    a qualifier's first component; for a friend a moved class carries,
+    also the base-specifiers of the classes around it) reads the same
+    from the new namespace: the name denotes a declaration inside the
+    function (a parameter), a member of a class around the name, or a
+    namespace member that is the only entity of its name that the new
+    namespace and each namespace enclosing it in the view hold (their
+    own sets in the view, the namespaces their using-directives nominate
+    included); from anywhere in the new namespace the name then finds
+    that entity or nothing (the moved declaration ill-formed, which the
+    view does not check). Otherwise the moved function may conflict with
+    any other entity of its name (`void f(S)` moved next to another `S`
+    and an `f(S)` there is one function, refused). Without the
+    written-reference table (or an extent) only a function without
+    parameters is compared. A block-scope `extern`
     declaration of the name whose innermost enclosing namespace is the
     new one counts as a declaration there (one in a templated entity
     may have dependent types and conflicts with any other entity). A
@@ -1235,7 +1266,17 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     name, the friends added classes carry by namespace and name, in one
     walk of their declarations, and the names they declare for the
     written-name checks), so each walked namespace reads only its own
-    adds. The conflict test keys
+    adds, and of those only the ones a lookup of the name must read:
+    each namespace's adds are indexed once per query by their own names
+    (a using-declaration's shadows' too) and the names they may carry
+    or declare (an unscoped enumeration's enumerators, the classes their
+    elaborated-type-specifiers declare, the classes they name; an add
+    whose carried names are not known, such as an unnamed variable or
+    one without an extent, is read for every name). A moved function's
+    parameter-type check reads the written names in its declaration
+    (from a positional index of the written-reference table's
+    unqualified entries) and, per name and namespace, the namespaces
+    from its destination out, each answer cached per query. The conflict test keys
     what a namespace declares under the name by parameter-type-list
     (functions without C language linkage), function template or other,
     once per query and name, so n overloads moved together cost O(n)
@@ -1254,7 +1295,10 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     namespace's parent and first directive in hash maps, and the
     directive naming a target is found from a per-namespace index of its
     directives by target, built once per query, so n directives cost
-    O(n), not O(n^2). The elaborated-class checks read each lexical
+    O(n), not O(n^2). The scaling tests count work units
+    (`ns_lookup::view_steps`: each own set read, each add read there,
+    each declaration the conflict test puts or compares, each written
+    name checked) rather than wall time. The elaborated-class checks read each lexical
     context's member extents sorted once per query, a class's carriers
     by binary search, and the unqualified class names written in an
     added declaration from an index of the written-reference table by
@@ -1407,9 +1451,17 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   binding declaration moved
   without its bindings, a binding without it (refused at both ends) and
   all together, tuple-like too (answered); 1,000, 2,000 and 4,000
-  using-directives moved together (linear cost); 2,000 overloads moved together against 500
-  (linear cost); a lookup walking 1,000 using-directives with 4,000 adds
-  against 1,000 (each namespace reads its own adds); an `extern "C"`
+  using-directives moved together (linear cost); 2,000 overloads moved
+  together against 500 (four times the work units); a lookup walking
+  1,000 using-directives with 4,000 adds against 1,000 (the same work
+  units: each namespace reads its own adds); a function moved next to an
+  overload whose parameter types it shares only after the move (a class
+  or typedef of the same name nearer the destination, a qualifier's
+  namespace there, a constant in an array bound, a type through a
+  using-directive, the other overload moved too, a moved class's
+  friend: refused) and with names that read the same (a type of an
+  enclosing namespace, a parameter in `decltype`, `::`-qualified,
+  answered); an `extern "C"`
   block in `add` and `remove` (an error) and its member moved
   (answered); a `using enum` flagged
   and the flag propagated through another using-declaration; an emptied

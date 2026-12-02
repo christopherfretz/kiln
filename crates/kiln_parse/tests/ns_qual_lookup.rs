@@ -1028,14 +1028,20 @@ fn counterfactual_written_names() {
     let bare_dir = bare.member("acme", DeclKind::UsingDirective);
     assert_eq!(bare.qe("acme", "f", &cf), NsViewError::Unanswerable(bare_dir));
     assert_eq!(bare.qc("acme2", "f", &cf), "f@1 using@3:acme2+");
-    // A change no nested-name-specifier sees (a function moved): answered.
-    let g = bare.decl("", "f");
-    let cf = NsCounterfactual {
-        add: &[(NsRef::Real(bare.ns("detail")), g)],
-        remove: &[(NsRef::Real(bare.ast.tu), g)],
-        ..Default::default()
+    // A change no nested-name-specifier sees (a function moved): answered
+    // with the table; without it, the moved function's parameter types
+    // are not known to read the same in `detail`, so it may conflict with
+    // `detail::f`.
+    let cf_of = |u: &Unit| {
+        let g = u.decl("", "f");
+        ([(NsRef::Real(u.ns("detail")), g)], [(NsRef::Real(u.ast.tu), g)])
     };
-    assert_eq!(bare.qc("acme", "f", &cf), "f@1 dir[detail]@2/own; f@4 dir[detail]@2/own");
+    let (add, remove) = cf_of(&u);
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    assert_eq!(u.qc("acme", "f", &cf), "f@1 dir[detail]@2/own; f@4 dir[detail]@2/own");
+    let (add, remove) = cf_of(&bare);
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    assert_eq!(bare.qe("acme", "f", &cf), NsViewError::Unanswerable(add[0].1));
 }
 
 /// A re-homing changes an unqualified written name only when the
@@ -2066,12 +2072,16 @@ fn counterfactual_directive_move_cost_is_linear() {
 }
 
 /// Moving n overloads of one name together costs a lookup of that name
-/// time linear in n: the conflict test keys the declarations by
+/// work linear in n: the conflict test keys the declarations by
 /// parameter-type-list instead of comparing them pairwise (which took
-/// 0.7 s for 1,000 and 11 s for 4,000 in a debug build).
+/// 0.7 s for 1,000 and 11 s for 4,000 in a debug build), and each moved
+/// function's parameter types are checked against the names its own
+/// declaration writes (the destination's adds indexed by name, not read
+/// again for each). Counted in work units
+/// (`kiln_ast::ns_lookup::view_steps`); wall time is printed only.
 #[test]
 fn counterfactual_overload_move_cost_is_linear() {
-    let time = |n: usize| {
+    let measure = |n: usize| {
         let mut s = String::new();
         for k in 0..n {
             let _ = writeln!(s, "struct S{k} {{}};");
@@ -2087,23 +2097,21 @@ fn counterfactual_overload_move_cost_is_linear() {
         let add: Vec<_> = fs.iter().map(|&m| (dst, m)).collect();
         let remove: Vec<_> = fs.iter().map(|&m| (src, m)).collect();
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-        (0..3)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                let r = lookup_in_namespace(&u.ast, dst, u.id("f"), &cf).expect("answered");
-                let e = start.elapsed();
-                assert_eq!(r.found.len(), n);
-                e
-            })
-            .min()
-            .unwrap()
+        kiln_ast::ns_lookup::view_steps();
+        let start = std::time::Instant::now();
+        let r = lookup_in_namespace(&u.ast, dst, u.id("f"), &cf).expect("answered");
+        let e = start.elapsed();
+        assert_eq!(r.found.len(), n);
+        (kiln_ast::ns_lookup::view_steps(), e)
     };
-    let small = time(500);
-    let large = time(2000);
-    println!("overloads moved: 500 in {small:?}; 2000 in {large:?}");
+    let (small, ts) = measure(500);
+    let (large, tl) = measure(2000);
+    println!("overloads moved: 500 in {small} steps ({ts:?}); 2000 in {large} steps ({tl:?})");
+    // Linear: four times the work for four times the overloads (pairwise
+    // comparison, or reading every add again per function, is sixteen).
     assert!(
-        large <= small * 8 + std::time::Duration::from_millis(5),
-        "moving overloads made the lookup superlinear: {large:?} for 2000 against {small:?} for 500"
+        large <= small * 5,
+        "moving overloads made the lookup superlinear: {large} steps for 2000 against {small} for 500"
     );
 }
 
@@ -2127,7 +2135,8 @@ fn counterfactual_linkage_block_in_add_remove() {
 /// A lookup walking many nominated namespaces reads only each one's own
 /// `add`s: its cost does not grow with the adds to other namespaces
 /// (before the adds were indexed by namespace, 4,000 adds and 1,000
-/// using-directives took 1 s in a debug build).
+/// using-directives took 1 s in a debug build). Counted in work units
+/// (`kiln_ast::ns_lookup::view_steps`); wall time is printed only.
 #[test]
 fn counterfactual_closure_walk_cost_ignores_other_adds() {
     let mut s = String::new();
@@ -2146,31 +2155,25 @@ fn counterfactual_closure_walk_cost_ignores_other_adds() {
     let u = parse(&s);
     let (src, dst) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
     let gs: Vec<DeclId> = u.ast.members(u.ns("A")).collect();
-    let time = |n: usize| {
+    let measure = |n: usize| {
         let add: Vec<_> = gs[..n].iter().map(|&m| (dst, m)).collect();
         let remove: Vec<_> = gs[..n].iter().map(|&m| (src, m)).collect();
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-        (0..3)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ns("N")), u.id("zzz"), &cf);
-                let e = start.elapsed();
-                assert!(r.expect("answered").found.is_empty());
-                e
-            })
-            .min()
-            .unwrap()
+        kiln_ast::ns_lookup::view_steps();
+        let start = std::time::Instant::now();
+        let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ns("N")), u.id("zzz"), &cf);
+        let e = start.elapsed();
+        assert!(r.expect("answered").found.is_empty());
+        (kiln_ast::ns_lookup::view_steps(), e)
     };
-    let small = time(1000);
-    let large = time(4000);
-    println!("closure walk: 1000 adds in {small:?}; 4000 in {large:?}");
-    // The view's checks and its indexes of `add` and `remove` read each
-    // add once (linear, about half of the time at 4,000); reading the
-    // adds at every namespace walked costs four times as much.
-    assert!(
-        large <= small * 3 + std::time::Duration::from_millis(5),
-        "the closure walk read every add: {large:?} for 4000 against {small:?} for 1000"
-    );
+    let (small, ts) = measure(1000);
+    let (large, tl) = measure(4000);
+    println!("closure walk: 1000 adds: {small} steps ({ts:?}); 4000: {large} steps ({tl:?})");
+    // The walk reads each namespace it visits and that namespace's own
+    // adds (none here): the adds to `B` cost it nothing. (The view's
+    // indexes read each add once, outside the walk.)
+    assert_eq!(large, small, "the closure walk read the adds to another namespace");
+    assert!(small >= 1001, "the walk visits `N` and its 1,000 namespaces: {small}");
 }
 
 /// [namespace.def.general]/2: a namespace re-homed or created where its
@@ -2484,4 +2487,76 @@ fn directive_lookup_cost_is_linear() {
     let (k1, k2, k4) = (chain(1000, true), chain(2000, true), chain(4000, true));
     println!("ns_closure on a chain: 1000 in {k1:?}; 2000 in {k2:?}; 4000 in {k4:?}");
     assert!(k4 <= k1 * 32 + ms, "ns_closure on a chain is above quadratic: {k4:?} against {k1:?}");
+}
+
+/// [basic.lookup.unqual]: a moved function's declaration is read again at
+/// its new place, so the unqualified names in its parameter types may
+/// name other types there, and two functions of different
+/// parameter-type-lists in the unit may be one function after the move
+/// (clang 19 on the moved source: one `B::f`, or an ambiguous or
+/// unknown name, in each refused case). The
+/// conflict test compares the parameter types only when every name
+/// written reads the same from the destination; otherwise the moved
+/// function may conflict with any other entity of its name.
+#[test]
+fn counterfactual_move_rereads_parameter_types() {
+    let b_f = |src: &str| move_names(src, &["f"], &["f"]).remove(1);
+    for src in [
+        "namespace A { struct S {}; void f(S); } namespace B { struct S {}; void f(S); }",
+        "struct S {}; namespace A { void f(S); } namespace B { struct S {}; void f(S); }",
+        "namespace A { using T = int; void f(T); } namespace B { using T = long; void f(long); }",
+        "using T = int; namespace A { void f(T); } namespace B { using T = long; void f(long); }",
+        "namespace A { struct S {}; void f(A::S); }
+         namespace B { namespace A { struct S {}; } void f(A::S); }",
+        "struct S {}; namespace D { struct S {}; } namespace A { void f(S); }
+         namespace B { using namespace D; void f(long); }",
+        "constexpr int N = 1; namespace A { void f(int (&)[N]); }
+         namespace B { constexpr int N = 2; void f(int (&)[2]); }",
+        // `S` stays in `A`, out of reach from `B` (a lookup of `S` there
+        // is refused, so the conflict test is too).
+        "namespace A { struct S {}; void f(S); } namespace B { void f(int); }",
+    ] {
+        assert_eq!(b_f(src), "!", "{src}");
+    }
+    for src in [
+        "struct S {}; namespace A { void f(S); } namespace B { void f(long); }",
+        "struct S {}; namespace A { void f(S s, decltype(s) t); } namespace B { void f(int); }",
+        "namespace A { struct S {}; void f(::A::S); } namespace B { struct S {}; void f(S); }",
+        "namespace A { struct S {}; void f(A::S); } namespace B { void f(int); }",
+        "using T = int; namespace A { void f(T); } namespace B { void f(long); }",
+    ] {
+        let found = b_f(src);
+        assert_eq!(found.split("; ").count(), 2, "{src}: {found}");
+    }
+    // The other declaration moved too: both read again.
+    let both = "struct S {}; namespace A { struct S {}; void f(S); void f(::S); } namespace B {}";
+    let u = parse(both);
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let fs: Vec<DeclId> = u.ast.lookup_local(u.ns("A"), u.id("f")).iter().collect();
+    let add: Vec<_> = fs.iter().map(|&d| (b, d)).collect();
+    let remove: Vec<_> = fs.iter().map(|&d| (a, d)).collect();
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    assert!(matches!(
+        lookup_in_namespace(&u.ast, b, u.id("f"), &cf),
+        Err(NsViewError::Unanswerable(_))
+    ));
+    // A friend a moved class carries reads its parameter types from the
+    // class's new namespace too.
+    let fr = "struct S {}; namespace A { struct C { friend void g(S); }; }
+              namespace B { struct S {}; void g(S); }";
+    assert_eq!(move_names(fr, &["C"], &["g"]), ["", "!"]);
+    let fr_ok = "struct S {}; namespace A { struct C { friend void g(S); }; }
+                 namespace B { void g(long); }";
+    assert_eq!(move_names(fr_ok, &["C"], &["g"]), ["", "g@2 own"]);
+}
+
+/// [namespace.qual]/2 is ordinary lookup: `N`'s own variable `S` ends it
+/// before the closure, so `N::S` is the variable alone (clang 19: `N::S`
+/// in an expression is the `int`). The type-only lookup of
+/// `struct N::S` ([basic.lookup.elab]), which would find `D::S`, is not
+/// what this query answers.
+#[test]
+fn ordinary_lookup_stops_at_a_non_type() {
+    let u = parse("namespace D { struct S {}; }\nnamespace N { int S; using namespace D; }");
+    assert_eq!(u.qi("N", "S"), "S@2 own");
 }
