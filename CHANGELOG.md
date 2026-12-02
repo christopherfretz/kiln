@@ -20,6 +20,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - `kiln_driver::visibility_options` and `kiln_codegen::visibility_options`
   expose AST visibility inputs from parsed arguments and code generation
   options, respectively.
+
 ### Fixed (WP-3902, WP-3941)
 
 - **WP-3902:** In a template pattern, a `new`-expression whose allocated type
@@ -48,6 +49,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   - `kiln_pp::bmi::read` now rejects any non-empty relative
     `CapsuleFile::disk_path` as `BmiError::Corrupt("relative disk path")`
     while continuing to accept empty `disk_path` for virtual/in-memory buffers.
+
 ### Fixed (WP-3972, WP-3975, WP-3981)
 
 - **WP-3972:** Explicit instantiation of in-class `= default` special members
