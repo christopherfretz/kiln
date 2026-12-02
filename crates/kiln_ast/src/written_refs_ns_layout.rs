@@ -1,11 +1,15 @@
 //! Transient source evidence for namespace views (spec/ast.md §4.3.1).
 
 use super::{RefUdirPath, WrittenRefs};
+use crate::decl::DeclArena;
 use crate::decl_extents::DeclExtents;
 use crate::ids::DeclId;
 use crate::names::DeclName;
 use kiln_source::fx::FxHashMap;
+use kiln_source::macro_history::{MacroHistory, MacroState, PositionUse};
+use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager, Span};
+use std::sync::{Arc, Mutex};
 
 /// The decision at an unqualified elaborated-type-specifier whose new
 /// tag, if any, would be injected into a namespace.
@@ -41,6 +45,9 @@ pub struct ElaboratedUse {
     pub outcome: ElaboratedOutcome,
 }
 
+pub(crate) type MacroIntervals = Arc<[(u32, u32)]>;
+type MacroNames = Arc<[Symbol]>;
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct NsLayout {
     /// Sorted by invocation or spelling site after parsing.
@@ -57,6 +64,14 @@ pub(crate) struct NsLayout {
     pub ready: bool,
     /// Every outermost expansion has a usable file range.
     runs_known: bool,
+    /// Uncarried preprocessing evidence for the current translation.
+    pub macros: Option<MacroHistory>,
+    /// Merged file ranges of function bodies with verified braces.
+    bodies: Vec<Span>,
+    /// Distinct relevant identifiers, computed once per spelled extent.
+    macro_names: Arc<Mutex<FxHashMap<Span, MacroNames>>>,
+    /// Eligible original macro epochs, computed once per real namespace.
+    macro_destinations: Arc<Mutex<FxHashMap<DeclId, Option<MacroIntervals>>>>,
 }
 
 impl NsLayout {
@@ -71,6 +86,67 @@ impl NsLayout {
             return None;
         }
         self.runs.get(&extent).copied().unwrap_or(Some(extent))
+    }
+
+    pub fn macro_names(&self, extent: Span, history: &MacroHistory) -> Arc<[Symbol]> {
+        let mut cache = self.macro_names.lock().expect("macro dependencies cache");
+        Arc::clone(cache.entry(extent).or_insert_with(|| {
+            let lo = history.names.partition_point(|&(at, _)| at < extent.lo);
+            let hi = history.names.partition_point(|&(at, _)| at < extent.hi);
+            let mut names: Vec<_> = history.names[lo..hi].iter().map(|&(_, name)| name).collect();
+            let lo = history.expansions.partition_point(|&(at, _)| at < extent.lo);
+            let hi = history.expansions.partition_point(|&(at, _)| at < extent.hi);
+            for &(_, definition) in &history.expansions[lo..hi] {
+                names.extend_from_slice(&history.definition_names[definition as usize - 1]);
+            }
+            names.sort_unstable();
+            names.dedup();
+            names.into()
+        }))
+    }
+
+    pub fn macro_intervals(
+        &self,
+        scope: DeclId,
+        compute: impl FnOnce() -> Option<MacroIntervals>,
+    ) -> Option<MacroIntervals> {
+        self.macro_destinations
+            .lock()
+            .expect("macro placement cache")
+            .entry(scope)
+            .or_insert_with(compute)
+            .clone()
+    }
+
+    pub fn check_position_builtins(
+        &self,
+        extent: Span,
+        editing: bool,
+        history: &MacroHistory,
+    ) -> bool {
+        let lo = history.positions.partition_point(|u| u.at < extent.lo);
+        let hi = history.positions.partition_point(|u| u.at < extent.hi);
+        history.positions[lo..hi].iter().all(|&PositionUse { at, always_refuse, counter }| {
+            if !editing {
+                return !counter;
+            }
+            if always_refuse {
+                return false;
+            }
+            let i = self.bodies.partition_point(|body| body.lo < at);
+            i != 0 && at < self.bodies[i - 1].hi
+        })
+    }
+}
+
+impl crate::Ast {
+    /// Macro state at a live file-instance position in the original
+    /// translation (spec/ast.md §4.3.1). A defined state's identity can
+    /// compare equal across repeated equivalent definitions. `None`
+    /// means the position or its history is unavailable.
+    pub fn macro_state_at(&self, name: Symbol, at: Loc) -> Option<MacroState> {
+        let history = self.written_refs.ns_layout.as_deref()?.macros.as_ref()?;
+        Some(history.state_at(name, history.epoch_at(at)?))
     }
 }
 
@@ -107,39 +183,59 @@ impl WrittenRefs {
     pub fn finish_ns_layout(
         &mut self,
         sm: &SourceManager,
+        decls: &DeclArena,
         extents: &DeclExtents,
         mut directives: Vec<Loc>,
+        macros: Option<MacroHistory>,
     ) {
         let Some(table) = &mut self.ns_layout else { return };
         directives.sort_unstable();
-        let mut macros: Vec<_> = sm
+        let mut expansions: Vec<_> = sm
             .expansion_entries(0)
             .filter(|entry| entry.parent.is_none())
             .map(|entry| sm.expansion_span(entry.info.base))
             .collect();
-        table.runs_known = macros.iter().all(|s| s.lo.is_file() && s.hi.is_file() && s.lo <= s.hi);
+        table.runs_known =
+            expansions.iter().all(|s| s.lo.is_file() && s.hi.is_file() && s.lo <= s.hi);
         if table.runs_known {
-            macros.sort_unstable_by_key(|span| span.lo);
+            expansions.sort_unstable_by_key(|span| span.lo);
             let mut hi = Loc::INVALID;
-            for span in &mut macros {
+            for span in &mut expansions {
                 hi = hi.max(span.hi);
                 span.hi = hi;
             }
             for (_, row) in extents.iter() {
-                let file = plain_run(sm, row.full, &directives, &macros);
+                let file = plain_run(sm, row.full, &directives, &expansions);
                 if file != Some(row.full) {
                     table.runs.insert(row.full, file);
                 }
             }
         }
-        for (_, row) in extents.iter() {
-            for span in [row.own, row.full] {
+        let mut bodies = Vec::new();
+        for (d, row) in extents.iter() {
+            for span in [row.own, row.full, row.body].into_iter().filter(|s| s.is_valid()) {
                 let file = containing_file_range(sm, span);
                 if file != Some(span) {
                     table.file_ranges.insert(span, file);
                 }
             }
+            if decls.function(d).is_some_and(|f| f.body.is_some())
+                && sm.span_text(row.body).is_some_and(|s| s.starts_with('{'))
+            {
+                bodies.push(row.body);
+            }
         }
+        bodies.sort_unstable_by_key(|s| s.lo);
+        for span in bodies {
+            if let Some(last) = table.bodies.last_mut()
+                && span.lo <= last.hi
+            {
+                last.hi = last.hi.max(span.hi);
+            } else {
+                table.bodies.push(span);
+            }
+        }
+        table.macros = macros;
         table.uses.sort_unstable_by_key(|row| (row.site, row.token));
         for (i, row) in table.uses.iter().enumerate() {
             table.by_name.entry(row.name).or_default().push(i as u32);

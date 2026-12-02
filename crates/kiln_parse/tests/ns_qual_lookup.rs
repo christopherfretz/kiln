@@ -1654,7 +1654,7 @@ fn counterfactual_written_names() {
     assert_eq!(u.qc("acme", "f", &cf), "f@1 dir[detail]@2/own; f@4 dir[detail]@2/own");
     let (add, remove) = cf_of(&bare);
     let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-    assert_eq!(bare.qe("acme", "f", &cf), NsViewError::NotPlainText(add[0].1));
+    assert_eq!(bare.qe("acme", "f", &cf), NsViewError::MacroStateUnknown);
 }
 
 /// A re-homing changes an unqualified written name only when the
@@ -5090,6 +5090,103 @@ fn counterfactual_route_through_added_edge() {
 
 /// A view's `add` or `remove` list.
 type Edits = Vec<(NsRef, DeclId)>;
+
+fn pp_move(u: &Unit, name: &str) -> Result<NsLookup, NsViewError> {
+    let (add, remove) = move_view(u, "S", "T", &[name]);
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    lookup_in_namespace(&u.ast, NsRef::Real(u.ns("T")), u.id(name), &cf)
+}
+
+#[test]
+fn moved_declaration_macro_state_checks_all_points_in_an_opening() {
+    let u = parse(
+        "#define NAME f\n\
+         namespace S { void NAME(); }\n\
+         namespace T {\n\
+         #pragma push_macro(\"NAME\")\n\
+         #undef NAME\n\
+         #define NAME g\n\
+         int anchor;\n\
+         #pragma pop_macro(\"NAME\")\n\
+         }\n",
+    );
+    let moved =
+        u.src.replace("void NAME();", "").replace("int anchor;", "void NAME(); int anchor;");
+    let m = parse(&moved);
+    assert_eq!(m.qi("T", "f"), "");
+    assert!(m.qi("T", "g").ends_with(" own"));
+    assert!(
+        format!("{:?}", pp_move(&u, "f")).starts_with("Err(MacroStateDiffers("),
+        "{:?}",
+        pp_move(&u, "f")
+    );
+}
+
+#[test]
+fn moved_declaration_macro_state_uses_definition_identity_and_include_order() {
+    let src = "#define NAME f
+namespace S { void NAME(); }
+namespace T {
+#include \"change.h\"
+int after;
+}
+";
+    for (header, expected) in [
+        ("#define NAME f\n", true),
+        ("#undef NAME\n#define NAME g\n", false),
+        (
+            "#pragma push_macro(\"NAME\")\n#undef NAME\n#define NAME g\n#pragma pop_macro(\"NAME\")\n",
+            true,
+        ),
+    ] {
+        let u = parse_checked_with_headers(src, true, &[("change.h", header)]).unwrap();
+        let answer = pp_move(&u, "f");
+        if expected {
+            assert_eq!(answer.unwrap().found.len(), 1, "{header}");
+        } else {
+            assert!(format!("{answer:?}").starts_with("Err(MacroStateDiffers("), "{answer:?}");
+        }
+    }
+}
+
+#[test]
+fn moved_declaration_macro_state_includes_nested_expansions_and_pastes() {
+    for (src, macro_name) in [
+        (
+            "#define OUTER INNER\n#define INNER f\nnamespace S { void OUTER(); }\n\
+             #define f g\nnamespace T {}\n",
+            "f",
+        ),
+        (
+            "#define CAT(a,b) a##b\nnamespace S { void CAT(f,oo)(); }\n\
+             #define foo g\nnamespace T {}\n",
+            "foo",
+        ),
+    ] {
+        let u = parse(src);
+        let answer = pp_move(&u, macro_name);
+        assert!(format!("{answer:?}").starts_with("Err(MacroStateDiffers("), "{answer:?}");
+    }
+}
+
+#[test]
+fn moved_declaration_position_builtins_require_literal_uses_in_bodies() {
+    for src in [
+        "namespace S { int f(int = __LINE__); } namespace T {}",
+        "namespace S { void f(const char* = __FILE__); } namespace T {}",
+        "namespace S { int f() { return __COUNTER__; } } namespace T {}",
+        "#define CAT0(a,b) a##b
+#define CAT(a,b) CAT0(a,b)
+int item4;
+namespace S { int f() { return CAT(item,__LINE__); } }
+namespace T {}",
+    ] {
+        let answer = pp_move(&parse(src), "f");
+        assert_eq!(format!("{answer:?}"), "Err(PositionBuiltin)", "{src}");
+    }
+    let u = parse("namespace S { int f() { return __LINE__; } } namespace T {}");
+    assert_eq!(pp_move(&u, "f").unwrap().found.len(), 1);
+}
 
 /// `moved` (members of namespace `from` by name; `#i` is its `i`-th
 /// member across its openings) moved to `to`, as a view.

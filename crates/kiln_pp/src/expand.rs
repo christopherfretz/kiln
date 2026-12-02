@@ -316,6 +316,7 @@ impl Preprocessor<'_, '_> {
     fn expand_macro_inner(&mut self, t: PpTok, def: &Def, full: bool) -> Option<PpTok> {
         let parent = if full { self.rec_parent() } else { u32::MAX };
         if let Some(b) = def.builtin {
+            self.macro_history_expansion(t.tok.span.lo, def);
             self.callbacks.macro_expands(&t.tok, def, t.tok.span);
             if full {
                 self.rec_builtin = Some((Rc::clone(def), parent));
@@ -349,6 +350,7 @@ impl Preprocessor<'_, '_> {
         };
         let range = Span::new(t.tok.span.lo, end);
         self.callbacks.macro_expands(&t.tok, def, range);
+        self.macro_history_expansion(t.tok.span.lo, def);
         let sol = t.has(TokFlags::START_OF_LINE);
         let ls = t.has(TokFlags::LEADING_SPACE);
         if def.body.is_empty() {
@@ -1136,6 +1138,9 @@ impl Preprocessor<'_, '_> {
             self.inherit_builtin_literal(l, &[m]);
         }
         lhs.tok.span = Span::new(l, l.with_offset(len));
+        if let Some(name) = lhs.ident() {
+            self.macro_history_name(l, name);
+        }
         lhs
     }
 

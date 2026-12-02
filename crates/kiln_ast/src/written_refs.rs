@@ -38,8 +38,8 @@ pub use marks::{
     LookupMark, MARK_BLOCK_DIRECTIVE_VISIBLE, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT,
     RefDirective,
 };
-pub(crate) use ns_layout::NsLayout;
 pub use ns_layout::{ElaboratedOutcome, ElaboratedUse};
+pub(crate) use ns_layout::{MacroIntervals, NsLayout};
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
