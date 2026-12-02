@@ -501,14 +501,6 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         interner: &'a Interner,
         opts: PpOptions,
     ) -> Self {
-        let syms = Syms {
-            defined: interner.intern("defined"),
-            va_args: interner.intern("__VA_ARGS__"),
-            va_opt: interner.intern("__VA_OPT__"),
-            module: interner.intern("module"),
-            import: interner.intern("import"),
-            export: interner.intern("export"),
-        };
         let lex_opts = opts.lex_options();
         let mut pp = Preprocessor {
             sm,
@@ -529,7 +521,14 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             scratch: FxHashMap::default(),
             pool: Vec::new(),
             arg_pool: Vec::new(),
-            syms,
+            syms: Syms {
+                defined: interner.intern("defined"),
+                va_args: interner.intern("__VA_ARGS__"),
+                va_opt: interner.intern("__VA_OPT__"),
+                module: interner.intern("module"),
+                import: interner.intern("import"),
+                export: interner.intern("export"),
+            },
             dirs: crate::directive::DirTable::new(interner),
             counter: 0,
             fp_eval_pragma: None,

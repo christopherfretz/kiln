@@ -9,6 +9,7 @@ use kiln_source::{Loc, Span};
 use crate::builtin::Builtin;
 use crate::macros::{MacroDef, SymMap};
 use crate::preprocessor::{Frame, Preprocessor};
+use crate::tok::PpTok;
 
 /// [cpp.replace]/2 uses the parameter spelling, the replacement tokens,
 /// and the presence of whitespace between them, as in `identical`.
@@ -72,7 +73,7 @@ impl Recorder {
         };
         let next = self.definitions.len() as u32 + 1;
         let identity = *self.definitions.entry(definition).or_insert_with(|| {
-            let mut names: Vec<_> = def.body.iter().filter_map(|t| t.ident()).collect();
+            let mut names: Vec<_> = def.body.iter().filter_map(PpTok::ident).collect();
             names.sort_unstable();
             names.dedup();
             self.history.definition_names.push(names);
@@ -207,6 +208,11 @@ impl Preprocessor<'_, '_> {
         if let Some(r) = &mut self.macro_history {
             r.kept_hazards.push(self.sm.expansion_loc(at));
         }
+    }
+
+    pub(crate) fn note_position_paste(&mut self, at: Loc) {
+        self.note_position_literal(at);
+        self.macro_history_position_use(at);
     }
 
     pub(crate) fn note_position_literal(&mut self, at: Loc) {

@@ -1140,8 +1140,7 @@ impl Preprocessor<'_, '_> {
             self.inherit_builtin_literal(l, &[m]);
         }
         if shifted {
-            self.note_position_literal(l);
-            self.macro_history_position_use(l);
+            self.note_position_paste(l);
         }
         lhs.tok.span = Span::new(l, l.with_offset(len));
         if let Some(name) = lhs.ident() {
