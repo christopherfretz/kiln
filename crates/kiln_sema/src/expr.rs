@@ -6564,7 +6564,7 @@ impl Sema<'_, '_> {
                     return None;
                 }
                 if self.inst.lazy_defaults.contains_key(&p)
-                    && !self.instantiate_lazy_default(c.decl, p, poi)
+                    && !self.instantiate_lazy_default(c.decl, p, poi, loc)
                 {
                     return None;
                 }

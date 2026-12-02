@@ -1459,7 +1459,8 @@ impl Sema<'_, '_> {
             .unwrap_or_default();
         let mut out = Vec::new();
         for &p in pdecls.iter().skip(from) {
-            if self.inst.lazy_defaults.contains_key(&p) && !self.instantiate_lazy_default(f, p, loc)
+            if self.inst.lazy_defaults.contains_key(&p)
+                && !self.instantiate_lazy_default(f, p, loc, loc)
             {
                 return None;
             }

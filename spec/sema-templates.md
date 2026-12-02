@@ -2785,6 +2785,16 @@ Out-of-class partial specializations of a member template (WP-150):
 | ExplInstDecl | error | ok | ok |
 | ExplInstDef | error | ignored | error: "duplicate explicit instantiation of 'X<int>'" |
 
+**Defaults of class-scope function specializations** (WP-4059). Matching
+a member function template within its class can precede replay of the
+template's default arguments ([class.mem.general]/7). The match records
+its pending defaults against the original parameters. Promotion to the
+written specialization transfers the links. A call after replay
+instantiates the default in the specialization's context with its
+template arguments. A use while the template default is still unparsed
+reports clang's "recursive evaluation of default argument" at the
+specialization's parameter with a note at the call.
+
 **An explicit instantiation definition** of a class ([temp.explicit]/10)
 instantiates the definitions of every member that is defined in the
 pattern and not yet explicitly specialized, including the out-of-line

@@ -1395,7 +1395,11 @@ in a `decltype` (`types/profile_expr.rs`), as clang profiles a
 clang pushes `FunctionTypeDepth`:
 - once around the encoded function's name (`Mangler::encoding`), so its
   template arguments, template-head requires-clause and a closure named
-  in it see depth 1, and once more by the bare function type;
+  in it see one additional level. The bare function type separately
+  pushes the current depth (WP-4060). The function's own name encodes
+  `-> decltype(v + 1)` as `DTplfp_Li1EE`. A local closure named in a
+  function prototype includes its enclosing function's encoding at the
+  additional level, where that result is `DTplfL0p_Li1EE`;
 - once around a closure's `Ul <lambda-sig> E` parameters (a generic
   lambda's `decltype(x)` in an `operator()` name is `fL1p_`);
 - for a trailing requires-clause, one level in its result (its

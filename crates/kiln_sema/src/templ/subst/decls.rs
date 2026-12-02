@@ -1709,6 +1709,7 @@ impl Substituter<'_, '_, '_> {
     /// `setUninstantiatedDefaultArg`): `f`'s parameter is marked
     /// `DEFAULT_ARG_PENDING` and mapped to the pattern's parameter
     /// (the original pattern's, when `pat`'s default is itself pending).
+    /// The source can still await parsing in its complete-class context.
     /// A function in a local scope (a local class's member) gets them now,
     /// as clang (`isInLocalScopeForInstantiation`).
     /// `f`'s parameter list is set first, so its recorded minimum argument
@@ -1759,6 +1760,10 @@ impl Substituter<'_, '_, '_> {
         for (a, b) in pairs {
             let src = if let Some(&src) = self.sema.inst.lazy_defaults.get(&a) {
                 src
+            } else if self.sema.unparsed_default_args.contains_key(&a) {
+                // A member template can be matched against its explicit
+                // specialization before class completion replays its default.
+                (pat, a)
             } else {
                 match self.sema.ast.decls.param(a).and_then(|x| x.default_arg) {
                     Some(def)

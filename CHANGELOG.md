@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4059, WP-4060)
+
+- In-class explicit specializations of member function templates inherit
+  defaults whose parsing waits for class completion.
+- Itanium local names preserve enclosing prototype depth when mangling a
+  function's signature. Parameter references inside that encoding now use
+  the corresponding `fL` level.
+
 ### Fixed (WP-4049)
 
 - Class-scope explicit specializations of member templates inside a class

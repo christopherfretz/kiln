@@ -2227,7 +2227,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let Some(ty) = ast.decls.get(src).ty() else { return };
         let ty = ast.types.canonical(ty);
         let Some(p) = ast.types.proto(ty).copied() else { return };
-        let saved = std::mem::replace(&mut self.fn_depth, (1, true));
+        let saved = self.fn_depth;
+        // A local name can encode its containing function while another
+        // function prototype is open. Keep that outer depth as clang does.
+        self.fn_depth = (saved.0 + 1, true);
         if with_ret {
             self.ty(p.ret());
         }

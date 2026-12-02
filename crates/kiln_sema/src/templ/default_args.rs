@@ -9,6 +9,7 @@
 
 use kiln_ast::DeclId;
 use kiln_ast::expr::ExprKind;
+use kiln_diag::DiagId;
 use kiln_source::Loc;
 
 use crate::Sema;
@@ -33,11 +34,26 @@ impl Sema<'_, '_> {
     /// Instantiates the default argument of parameter `p` of `f` if it
     /// was deferred, for a use at `poi`. Returns `false` when the
     /// instantiation failed with an error (the caller then reports
-    /// nothing more, as clang drops the call).
-    pub(crate) fn instantiate_lazy_default(&mut self, f: DeclId, p: DeclId, poi: Loc) -> bool {
+    /// nothing more, as clang drops the call). A use before class replay
+    /// reports the call's `use_loc` and keeps the default pending.
+    pub(crate) fn instantiate_lazy_default(
+        &mut self,
+        f: DeclId,
+        p: DeclId,
+        poi: Loc,
+        use_loc: Loc,
+    ) -> bool {
         let Some((pat, a)) = self.inst.lazy_defaults.remove(&p) else { return true };
         if self.ast.decls.param(p).is_some_and(|x| x.default_arg.is_some()) {
             return true;
+        }
+        if self.unparsed_default_args.contains_key(&a) {
+            let at = self.ast.decls.get(p).loc();
+            let note = self.diag(DiagId::note_default_arg_used_here, use_loc);
+            let msg = self.diag(DiagId::sema_default_arg_recursive, at);
+            self.emit(msg.with_note(note));
+            self.inst.lazy_defaults.insert(p, (pat, a));
+            return false;
         }
         let _ = self.instantiate_lazy_default_inner(f, p, pat, a, poi);
         let ok = self.ast.decls.param(p).and_then(|x| x.default_arg).is_some_and(|e| {

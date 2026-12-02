@@ -1535,7 +1535,7 @@ impl Sema<'_, '_> {
             for &p in &params[args.len()..] {
                 // [temp.inst]/12: instantiated at this use.
                 if self.inst.lazy_defaults.contains_key(&p)
-                    && !self.instantiate_lazy_default(m, p, loc)
+                    && !self.instantiate_lazy_default(m, p, loc, loc)
                 {
                     return None;
                 }
