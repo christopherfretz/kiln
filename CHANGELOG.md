@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4004)
+
+- `Ast::udir_path` reports the first verified using-directive path of a
+  written reference, including type, variable, namespace and qualified
+  names. Its status is independent of exhaustive lookup routes.
+
 ### Fixed (WP-3919, WP-3920)
 
 - The written-reference table records the per-specialization rows of

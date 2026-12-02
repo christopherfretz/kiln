@@ -233,13 +233,17 @@ impl Sema<'_, '_> {
                 Some((_, p)) => self.collect_ordinary_routes_from_walk(winner_key, name, p),
                 None => (Vec::new(), false),
             };
-            Some(self.intern_nonmember_routes(
+            let routes = self.intern_nonmember_routes(
                 RefLookup::Unqualified,
                 &[name],
                 ord_routes,
                 ord_ok,
                 Vec::new(),
-            ))
+            );
+            let path = last_udl
+                .as_ref()
+                .map(|(_, p)| self.written_udir_path_from_walk(winner_key, name, p));
+            Some((routes, path))
         });
         for &range in suffixes {
             let r = self.push_written_ref(
@@ -250,8 +254,11 @@ impl Sema<'_, '_> {
                 RefQualifier::NONE,
                 flags,
             );
-            if let (Some(id), Some(rs)) = (r, routes) {
+            if let (Some(id), Some((rs, path))) = (r, routes) {
                 self.ast.written_refs.set_routes(id, rs);
+                if let Some(path) = path {
+                    self.ast.written_refs.set_ref_udir_path(id, path);
+                }
             }
             debug_assert!(r.is_some(), "recording is on");
         }
@@ -617,12 +624,7 @@ impl Sema<'_, '_> {
             let Some((_, p)) = provs.iter().find(|(n, _)| *n == name) else {
                 continue;
             };
-            if !p.udirs.is_empty()
-                && self.in_namespace_scope(target)
-                && let Some(u) = self.written_udir_of(key, name, p)
-            {
-                self.ast.written_refs.note_pattern_udir(id, key, u);
-            }
+            self.written_candidate_udir_path(id, key, name, p, true);
             if !self.is_member_or_builtin_fn(target) {
                 let own_idx = if let Some(i) = own_cache.iter().position(|(n, _)| *n == name) {
                     i
@@ -1518,6 +1520,8 @@ impl Sema<'_, '_> {
         let winner_key = self.winner_lookup_key(target.0);
         let (ord_routes, ord_ok) = if matches!(eff_how, RefLookup::Unqualified | RefLookup::Both) {
             if let Some(p) = prov_walk.as_ref() {
+                let path = self.written_udir_path_from_walk(winner_key, dn, p);
+                self.ast.written_refs.set_ref_udir_path(id, path);
                 self.collect_ordinary_routes_from_walk(winner_key, dn, p)
             } else {
                 (Vec::new(), false)

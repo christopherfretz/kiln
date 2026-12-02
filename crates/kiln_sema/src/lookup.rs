@@ -12,7 +12,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 /// lookup ([namespace.memdef]/3) but seen by redeclaration lookup and ADL.
 pub use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
-use kiln_ast::written_refs::RouteSetId;
+use kiln_ast::written_refs::{RefUdirPath, RouteSetId};
 use kiln_ast::{DeclId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -140,9 +140,9 @@ pub(crate) struct WalkProvenance {
     /// where the lookup stopped.
     pub udirs: Vec<UdirHit>,
     /// Every edge of the using-directive graph the walk explored, in
-    /// discovery order, when `udirs` is not empty and the walk was an
-    /// unqualified one (spec/ast.md §18.16.4, WP-3961): the routes read
-    /// every directive path to a hit's namespace from it.
+    /// discovery order, when `udirs` is not empty (spec/ast.md §18.16.4).
+    /// The unqualified walk includes duplicate arrivals for route sets
+    /// (WP-3961). Both walks keep first arrivals for the row path (WP-4004).
     pub udir_graph: Vec<UdirArrival>,
     /// For a block-scope lookup that found a function or function template:
     /// the raw visible declarations directly in that block scope (before
@@ -163,6 +163,14 @@ pub(crate) struct WalkProvenance {
 /// Cached ordinary-lookup candidates and walk provenance for one operator name.
 pub(crate) type OperWalkEntry = (DeclName, Vec<(DeclId, DeclId)>, WalkProvenance);
 
+/// The recorded lookup for a candidate of a pending overload set.
+#[derive(Debug)]
+pub(crate) struct WrittenNameCandidate {
+    pub decl: DeclId,
+    pub routes: Option<RouteSetId>,
+    pub path: RefUdirPath,
+}
+
 /// Transient ordinary-lookup provenance carried from the original lookup to
 /// written-reference route recording (WP-3885), populated only when
 /// `Sema::records_written_refs()` is on and never serialized.
@@ -171,9 +179,9 @@ pub(crate) struct WrittenWalkScratch {
     /// Unqualified function/overload expressions (`DeclRefExpr` /
     /// `UnresolvedLookupExpr`) awaiting written-name or direct-call recording.
     pub exprs: FxHashMap<kiln_ast::ExprId, WalkProvenance>,
-    /// Complete ordinary routes for each candidate of a pending non-dependent
-    /// name, captured at lookup and consumed when overload resolution binds it.
-    pub name_routes: FxHashMap<kiln_ast::ExprId, Vec<(DeclId, RouteSetId)>>,
+    /// Candidate provenance captured before a pending non-dependent name's
+    /// scope can change and consumed when overload resolution binds it.
+    pub name_candidates: FxHashMap<kiln_ast::ExprId, Vec<WrittenNameCandidate>>,
     /// Most recent UDL lookup (`literal_op_forms` -> `udl_call` /
     /// `udl_template_call`), keyed by the built UDL expression and consumed
     /// by `note_written_udl`.
@@ -495,6 +503,14 @@ impl Sema<'_, '_> {
                 continue;
             }
             seen.push(n);
+            if prov {
+                let from = if via == holder {
+                    UdirFrom::Root { via: UdirVia::Namespace(holder), eff: holder }
+                } else {
+                    UdirFrom::Ns(self.ast.first(via))
+                };
+                p.udir_graph.push(UdirArrival { to: self.ast.first(n), from });
+            }
             let here: Vec<DeclId> = self.ast.lookup_local(n, name).iter_ordinary().collect();
             if self.filter(here.clone(), kind).is_empty() {
                 let dirs = self.ast.lookup.using_directives(n);
@@ -509,6 +525,9 @@ impl Sema<'_, '_> {
                 }
                 v.extend(here);
             }
+        }
+        if p.udirs.is_empty() {
+            p.udir_graph.clear();
         }
         (self.filter(v, kind), p)
     }

@@ -8440,6 +8440,44 @@ table holds `found`. The rules:
   of the API tells them apart by the `UdirPath` variant or by the length
   of `route_udirs`.
 
+**A written reference's first path (WP-4004).** `Ast::udir_path(id) ->
+&[DeclId]` gives one verified path even for an entry outside the scope
+of route sets. This includes type, variable and namespace names, as well
+as a qualified lookup that follows directives in the scope named by its
+qualifier ([namespace.qual]/2). Its first directive is active at the
+unqualified lookup site or in the namespace named by the qualifier.
+Later directives and the last nominated namespace follow `UdirPath`'s
+ordering above. Inline visibility alone adds no directive.
+
+The row uses the first eligible directive chain in lookup discovery
+order. When several declarations or using-shadows name the same selected
+entity, a direct visible declaration takes priority. When the lookup
+table coalesces duplicate directives to one nominee, the path uses the
+earliest matching directive of that step's holder. Overload resolution
+selects the path recorded for the winner at the written name.
+`WrittenRefs::pattern_udir_path(id, candidate)` looks up a dependent
+pattern's candidate by its canonical declaration, and
+`Ast::spec_udir_path` and `Ast::subst_udir_path` expose the corresponding
+path for a selected specialization or substitution row.
+
+`Ast::udir_path_status` returns `Absent`, `Complete(UdirPath)`, or
+`FailClosed`. `Complete` requires every directive to be verified. Both
+`Absent` and `FailClosed` give the empty slice. The specialization and
+substitution queries have corresponding status methods. An exhaustive
+route set can be incomplete because it reached its cap while the first
+path is complete. First arrivals are selected before enumerating all
+routes. A missing step in the first path makes that row fail closed even
+if the final directive is known. The original terminal directive and
+`WrittenRefs::udir_path(&UdirPath)` remain available as before.
+
+Entry paths and per-candidate paths use cold provenance storage and share
+the interned chain table with route sets. PCH and declaration images carry
+the path status and remap every directive ID. The `udir_paths` parser
+tests cover discovery order, qualified and block lookup, overload and
+dependent selection, first paths with and without the exhaustive cap,
+and a failed verification. The driver written-reference carriage suite
+compares the paths across declaration-image import and replay.
+
 `found` is the visible declaration as lookup returned it, **before
 shadows are stripped** and without collapsing redeclarations across
 scopes via `first`: the `UsingShadow` when there is one (including when

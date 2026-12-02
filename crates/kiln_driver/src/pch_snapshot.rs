@@ -263,7 +263,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `Definition`/`Undef`/`Inclusion` and `Stage3::{cond_prov, undef_prov,
 /// skipped_macro_prov, push_prov, once_prov}`, and `PpRecord::skipped_macros`
 /// (`SkippedMacro`).
-pub(crate) const FORMAT_VERSION: u32 = 231;
+/// version 232 (WP-4004) first using-directive paths of written entries and
+/// definition-time candidates in `WrittenRefsSection`.
+pub(crate) const FORMAT_VERSION: u32 = 232;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
