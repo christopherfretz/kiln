@@ -20,4 +20,4 @@ keys  key=partial:R@15:31<int, B, A> root[1]=B, A
 keys  key=partial:R@15:31<int> rows=0
 keys  key=partial:R@15:31<int> root[0]=int
 keys  key=partial:R@15:31<int> root[1]=<empty>
-token-less  16:24  builtin-conversion -> (builtin) how=builtin
+token-less  16:24  builtin-conversion -> (builtin) in=R::v@16:20 how=builtin

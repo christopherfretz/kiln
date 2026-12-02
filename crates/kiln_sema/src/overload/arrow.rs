@@ -191,6 +191,16 @@ impl Sema<'_, '_> {
     /// `base.operator->()` (clang `BuildOverloadedArrowExpr`): the member
     /// candidates only ([over.ref]/1, [over.match.oper]/3.1).
     fn overloaded_arrow(&mut self, base: ExprId, loc: Loc) -> Step {
+        // The first `operator->` of a chain is the `->` token's lookup
+        // (spec/ast.md §18.17.1), marked once it ran.
+        self.lmarks.suspend(true);
+        let step = self.overloaded_arrow_set(base, loc);
+        self.lmarks.suspend(false);
+        self.note_lookup_mark_at(loc, false);
+        step
+    }
+
+    fn overloaded_arrow_set(&mut self, base: ExprId, loc: Loc) -> Step {
         let mut set = self.begin_set(SetKind::Normal, loc);
         self.defer_templates(&mut set);
         set.oper = true;

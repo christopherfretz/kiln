@@ -482,6 +482,8 @@ impl Sema<'_, '_> {
             sub.entity = Some(f);
             sub.map_contexts(&pairs);
             sub.map_params(&pp, &fp);
+            // A definition after the declaration: its own written types.
+            sub.redecl_written_types(f, pdef);
             // The specialization was declared from an earlier declaration
             // whose parameters may be named differently: the body sees
             // the definition's names (clang instantiates the parameters

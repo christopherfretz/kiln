@@ -27,6 +27,9 @@ pub(crate) struct AdlFacts {
     pub also: Vec<DeclId>,
     /// The functions (first declarations) only this lookup found.
     pub only: Vec<DeclId>,
+    /// The number of declarations when the lookup ran (its mark,
+    /// spec/ast.md §18.17.1 case (b)).
+    pub decls: usize,
 }
 
 /// Bound on re-instantiating associated classes
@@ -196,8 +199,9 @@ impl Sema<'_, '_> {
         explain: bool,
     ) -> Option<AdlFacts> {
         let assoc = self.adl_associated_set_with(args, loc, explain);
+        let decls = self.ast.decls.len();
         let (also, only) = self.adl_lookup_in(name, &assoc, out, explain, None);
-        explain.then_some(AdlFacts { assoc, also, only })
+        explain.then_some(AdlFacts { assoc, also, only, decls })
     }
 
     /// The search of argument-dependent lookup for `name` in the associated

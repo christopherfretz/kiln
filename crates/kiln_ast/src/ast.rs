@@ -2457,6 +2457,7 @@ impl Ast {
     pub fn begin_instantiation(&mut self) {
         if self.inst.depth == 0 {
             self.inst.start = self.node_live_bytes();
+            self.written_refs.begin_inst_decls(self.decls.len());
         }
         self.inst.depth += 1;
     }
@@ -2471,6 +2472,7 @@ impl Ast {
         self.inst.depth -= 1;
         if self.inst.depth == 0 {
             self.inst.retained += self.node_live_bytes().saturating_sub(self.inst.start);
+            self.written_refs.end_inst_decls(self.decls.len());
         }
         self.inst.count += 1;
     }
@@ -2587,6 +2589,9 @@ impl Ast {
             r.push(row);
         }
         if let Some(row) = self.written_refs.subst_mem_row() {
+            r.push(row);
+        }
+        if let Some(row) = self.written_refs.marks_mem_row() {
             r.push(row);
         }
         for row in self.written_refs.roots_mem_rows().into_iter().flatten() {

@@ -469,6 +469,7 @@ impl CodegenJob<'_> {
             cfg_dump: a.dump_cfg,
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
+            written_ref_marks: a.written_ref_marks,
             static_init_facts: a.static_init_facts || crate::env::static_init_facts(&a.env),
             fn_names: a.fn_names,
             fn_names_verify: crate::env::fn_names_verify(&a.env),
