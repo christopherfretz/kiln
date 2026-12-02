@@ -489,6 +489,7 @@ impl Sema<'_, '_> {
 
     /// `template<class T> friend void A<T>::f();` in class `record`:
     /// `None` when the declaration is not of that form.
+    #[allow(clippy::too_many_lines, reason = "keep binding beside friend matching")]
     pub(crate) fn declare_member_friend_fn(
         &mut self,
         ds: &DeclSpec,

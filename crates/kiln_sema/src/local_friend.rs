@@ -479,6 +479,8 @@ impl Sema<'_, '_> {
         loc: Loc,
         nloc: Loc,
     ) -> Option<DeclId> {
+        use kiln_ast::friend_form::FriendBindingRule::InnermostNamespace;
+
         let c = self.current_class()?.record;
         if !self.is_local_class(c) {
             return None;
@@ -508,7 +510,6 @@ impl Sema<'_, '_> {
             }
         }
         let block = block?;
-        use kiln_ast::friend_form::FriendBindingRule::InnermostNamespace;
         if let Some(p) = prev {
             if self.tag_matches(p, keyword) {
                 self.mark_type_referenced(p);
