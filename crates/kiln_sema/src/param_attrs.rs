@@ -27,14 +27,14 @@ impl Sema<'_, '_> {
     /// a plain attribute in clang 19). `pass_object_size` is one too, but
     /// a declaration whose parameter differs in it declares another
     /// overload in clang, so it never has one to inherit.
-    pub(crate) fn inherits_param_attr(&self, k: AttrKind) -> bool {
+    fn inherits_param_attr(k: AttrKind, clang_compat: u32) -> bool {
         matches!(
             k,
             AttrKind::NONNULL
                 | AttrKind::ANNOTATE
                 | AttrKind::CARRIES_DEPENDENCY
                 | AttrKind::SWIFT_PARAM_ABI
-        ) || (k == AttrKind::LIFETIMEBOUND && self.clang_compat >= 22)
+        ) || (k == AttrKind::LIFETIMEBOUND && clang_compat >= 22)
     }
 
     /// clang `DeclHasAttr`: parameter `p` already has an attribute of
@@ -101,6 +101,7 @@ impl Sema<'_, '_> {
         }
         let ctx = self.ast.decls.get(f).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(self.spec_pairs_ctx(f, tmpl));
+        let clang_compat = self.clang_compat;
         self.in_inst_context(ctx, |s| {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(f);
@@ -116,7 +117,9 @@ impl Sema<'_, '_> {
                     None => continue,
                 };
                 for np in written {
-                    let attrs = sub.param_attrs_matching(np, p, |s, k| s.inherits_param_attr(k));
+                    let attrs = sub.param_attrs_matching(np, p, |k| {
+                        Self::inherits_param_attr(k, clang_compat)
+                    });
                     let nodes = attrs.into_iter().map(|a| *sub.sema.ast.attrs.get(a)).collect();
                     sub.sema.inherit_param_attrs(np, nodes, AttrNode::FROM_SPEC_MATCH);
                 }
@@ -127,7 +130,9 @@ impl Sema<'_, '_> {
     fn inherit_param_attrs(&mut self, np: DeclId, olds: Vec<AttrNode>, flags: u8) {
         let mut extra = Vec::new();
         for n in olds {
-            if !self.inherits_param_attr(n.kind) || self.param_has_attr_like(np, &n) {
+            if !Self::inherits_param_attr(n.kind, self.clang_compat)
+                || self.param_has_attr_like(np, &n)
+            {
                 continue;
             }
             if extra.iter().any(|&a: &AttrId| self.same_param_attr(self.ast.attrs.get(a), &n)) {
