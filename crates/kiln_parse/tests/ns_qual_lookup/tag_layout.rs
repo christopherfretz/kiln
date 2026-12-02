@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "review.rs"]
+mod review;
+
 type Edit<'a> = (&'a str, &'a str, TagProbeScope);
 
 fn probe_view<'a>(
@@ -194,6 +197,7 @@ fn plain_run_checks_real_directives_and_macro_boundaries() {
 enum TagAnswer {
     Compare,
     Refuse,
+    NotPlainText,
     Either,
 }
 
@@ -222,6 +226,9 @@ fn check_probe(
                     matches!(answer, Err(NsViewError::Unanswerable(_))),
                     "{label}: {name}: {answer:?}"
                 );
+            }
+            TagAnswer::NotPlainText => {
+                assert_eq!(answer, Err(NsViewError::NotPlainText(add[0].1)), "{label}: {name}");
             }
             TagAnswer::Either => {}
         }
