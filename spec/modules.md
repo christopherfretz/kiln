@@ -1297,7 +1297,10 @@ which is a version mismatch before any section is read).
 A string is a `u32` byte length and UTF-8; a list is a `u32` count and its
 elements; an optional value is a `u8` tag (0 absent, 1 present) and the
 value; a file index is a `u32` (`0xFFFF_FFFF` is `<built-in>`, `0xFFFF_FFFE`
-no includer).
+no includer). Each `CapsuleFile` entry carries `path`, `disk_path`, and
+`text`: a non-empty `disk_path` must be absolute (empty is allowed for
+virtual/in-memory buffers), and a relative one is rejected as
+`BmiError::Corrupt` (WP-3941).
 
 - **Deterministic.** The same inputs give the same bytes: lists are in
   first-occurrence order (no hash-map iteration), there is no timestamp,
@@ -1307,7 +1310,9 @@ no includer).
   Rust) checks the magic and format version, then decodes the body as it
   streams in, every length and count checked against the bytes that
   remain (known from the file's size) before anything is allocated,
-  validates UTF-8 and every file index, rejects trailing bytes, and
+  validates UTF-8, every file index, and that every non-empty
+  `CapsuleFile::disk_path` is absolute (rejecting relative ones as
+  `BmiError::Corrupt`), rejects trailing bytes, and
   finally checks the checksum of everything read. A body that fails to
   decode is reported as "checksum mismatch" when the checksum is wrong
   too (damage), and by the decoding failure otherwise. Any failure is a
