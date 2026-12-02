@@ -992,7 +992,7 @@ impl Sema<'_, '_> {
     /// `template<> class X<args>` ([temp.expl.spec]): the specialization,
     /// checked against its previous state (clang's
     /// `CheckSpecializationInstantiationRedecl`).
-    fn act_on_explicit_class_spec(
+    pub(super) fn act_on_explicit_class_spec(
         &mut self,
         keyword: TagKeyword,
         tmpl: DeclId,
@@ -1022,13 +1022,28 @@ impl Sema<'_, '_> {
                 let note = self
                     .diag(DiagId::note_instantiation_required_here, info.point_of_instantiation)
                     .arg(explicit);
-                // clang: `Context.getTypeDeclType(PrevDecl)`, fully scoped
-                // (`N::X<short>::M<int>`).
-                let t = self.tag_type(spec);
+                // Clang prints the template-id alone while instantiating
+                // a class-scope specialization with its enclosing class.
+                let name = if self.kind_of(self.ctx) == DeclKind::CXXRecord
+                    && self.inst_template(info.template) != info.template
+                {
+                    let mut name = self.unqualified_decl_name(tmpl);
+                    let names = crate::names::sema_names(self);
+                    let args = self.ast.types.canonical_args(info.args);
+                    kiln_ast::types::write_arg_list_scoped(
+                        &self.ast.types,
+                        &names,
+                        args,
+                        &mut name,
+                    );
+                    name
+                } else {
+                    self.decl_ty_str(self.tag_type(spec))
+                };
                 let d = self
                     .diag(DiagId::sema_spec_after_instantiation, name_loc)
                     .range(range)
-                    .arg(self.decl_ty_str(t))
+                    .arg(name)
                     .with_note(note);
                 self.emit(d);
                 return Err(());

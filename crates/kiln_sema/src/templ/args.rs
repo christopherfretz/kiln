@@ -821,6 +821,10 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> bool {
         if self.kind_of(concept) == DeclKind::Concept {
+            if self.concept_definition_pending(concept) {
+                self.diagnose_concept_self_reference(concept, loc);
+                return false;
+            }
             // [basic.link]/14: a type-constraint's concept-name names its
             // concept (a TU-local one in a module interface, WP-1855).
             self.module_note_use(self.ast.first(concept), loc);

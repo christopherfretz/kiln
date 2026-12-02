@@ -3361,6 +3361,17 @@ instantiation unless stated.
     position on a function definition`. Test:
     `tests/conformance/ext.gnu.alias/alias-diagnostics.cpp`,
     `tests/conformance/ext.gnu.weak/weakref-diagnostics.cpp`.
+  - `internal_linkage` (GNU syntax or `clang::`; WP-807,
+    `internal_linkage.rs`): subjects are exactly a variable, a function
+    or a class; on a variable template's explicit or partial
+    specialization (clang's `VarTemplateSpecializationDecl` and
+    `VarTemplatePartialSpecializationDecl` are not plain `VarDecl`s) it
+    is `'internal_linkage' attribute only applies to variables,
+    functions and classes` (-Wignored-attributes) and dropped, so a
+    partial specialization's instantiations keep their usual linkage
+    (`template<class T> [[clang::internal_linkage]] int v<T*>`:
+    `_Z1vIPiE` is `linkonce_odr`, clang 19 and 22; WP-3942). Tests:
+    `tests/conformance/ext.gnu.internal_linkage/`.
   - `may_alias` (GNU syntax or `gnu::`; WP-423, clang `MayAliasAttr`):
     kept on any declaration without a diagnostic (no subject list); with
     arguments `'may_alias' attribute takes no arguments`. A GNU
@@ -7369,11 +7380,13 @@ Names there are not odr-used.
   the function or variable has no definition yet (a defaulted or deleted
   function counts as defined).
 - A default argument is potentially evaluated only where a call uses it
-  ([dcl.fct.default]/5; clang's `PotentiallyEvaluatedIfUsed`): the uses
-  recorded while one is parsed (in place or replayed,
-  `begin_default_arg_uses` / `end_default_arg_uses`) move to the stored
-  argument and are recorded again at each call that uses it
-  (`queue_default_arg_uses`).
+  ([dcl.fct.default]/5, clang's `PotentiallyEvaluatedIfUsed`). Parsing and
+  conversion record the argument's uses of undefined entities and
+  deferred function instantiations on the stored expression. A call
+  replays these uses immediately, including a call written in another
+  default argument (clang's `CheckCXXDefaultArgExpr`,
+  `queue_default_arg_uses`). This keeps the order of deferred definitions
+  in `tests/codegen/lambda_nested_default_arg_emission.cpp` (WP-3954).
 - At the end of the translation unit (`act_on_end_of_translation_unit`,
   after the pending instantiations and the delegating-constructor
   cycles, before the unused-file-scope warnings), and only when no
@@ -7382,8 +7395,9 @@ Names there are not odr-used.
   at the use. Skipped: deduction guides, invalid declarations, `weakref`
   and `alias` entities, variables with an initializer on any
   redeclaration (an in-class static member initializer), builtins,
-  pure virtual functions (kiln does not tell a virtual call from a
-  qualified one), and anything in namespace `std` or nested in it (the
+  pure virtual functions (only a qualified call that does not form a
+  pointer to member, or a destructor call, marks one used:
+  spec/landed/abi/WP-3867.md "USED"), and anything in namespace `std` or nested in it (the
   evaluator supplies the `std::meta` metafunctions and a `constexpr`
   `std::uncaught_exceptions` without a definition).
 - The classification, in order:

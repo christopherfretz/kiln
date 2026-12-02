@@ -24,6 +24,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     constants with an active member whose IR alignment does not divide the
     union size (or 1-byte tail padding) emit packed literal structs.
 
+### Fixed (WP-3969, WP-3976)
+
+- **WP-3969:** Overloaded assignment and compound-assignment operators (`=`,
+  `+=`, `-=`, `*=`, `/=`, `%=`, `^=`, `&=`, `|=`, `<<=`, `>>=`) invoked in
+  operator notation (`CXXOperatorCallExpr`) now evaluate their right-hand
+  operand before their left-hand operand in both constant evaluation (Oven)
+  and runtime codegen across member, non-member, explicit-object-parameter
+  (`deducing this`), virtual, trivial, by-value, reference, and `sret` forms
+  (`[over.match.oper]/2`, P0145R3), while `<<`, `>>`, `[]`, `->*`, `,`, `&&`,
+  `||` and explicit `.operator=(...)` / `operator+=(...)` calls keep
+  left-to-right order (matching clang 19 and 22 on aarch64 and x86_64).
+- **WP-3976:** Gated union active-member activation by assignment during
+  constant evaluation on C++20+ (`P1330R0`), rejecting active-member changes
+  in C++17 and earlier with clang's exact `assignment to member ...` /
+  `member call on member ...` notes while keeping assignments to the already
+  active member and whole-union trivial copy/move assignments valid; restored
+  C++14 RHS-first evaluation for inline trivial `operator=` in Oven.
+
 ### Fixed (WP-3947, WP-3948, WP-3940)
 
 - **WP-3947:** Constexpr union active-member activation (`Op::SetActive`) and
@@ -95,6 +113,132 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   parent's tree is gone, or whose parent is not done for this commit and
   `kiln++`, fails before building and names the `--step <parent>,<row>
   --redo` command to run (spec/harness.md "Release gate").
+
+### Fixed (WP-3950)
+
+- A constant union whose active member is a bit-field (`union { int i : 3;
+  long l; }` initialized with `.i = 1`) is emitted as clang emits it: one
+  `i8` per byte the bit-field covers, with the bits outside the field zero,
+  then the padding (`{ i8 1, [7 x i8] undef }`), instead of the bit-field's
+  storage unit type (`{ i32 1, [4 x i8] undef }`). The same holds for arrays
+  of unions, unions in classes, a local's `__const` copy, template parameter
+  objects and C. A one-byte union tail is `i8` padding, not `[1 x i8]`, as
+  in clang (spec/codegen.md "Constants").
+
+### Fixed (WP-3866)
+
+- The written-reference table's ranges are half-open and ordered in one
+  location space (spec/ast.md §18.2.1). A name re-measured from the
+  source text in an included header (a specialization or instantiation
+  target, a deduction guide's or constructor's declarator-id) no longer
+  gets an end before its start. A name with non-ASCII characters is
+  measured whole, and a name followed by Unicode whitespace ends at the
+  name. An operator-function-id or conversion-function-id whose
+  `operator` a macro spells while the next token is written in the file
+  (`R{}.OP==(r)` with `#define OP operator`) is recorded as the file
+  characters from the invocation through that token
+  (`SourceManager::one_space_range`). A name with a universal-character-name
+  (`caf\u00e9`, `\U...`, `\N{...}`) or a line splice is measured whole, not
+  up to its first backslash.
+- A name that is not one run of source text in one location space
+  (`operator` before an `#include` whose header spells `==`; a macro
+  invocation that spells more than the name, `W(R{}.OP) == r`; a name
+  built by `__VA_OPT__` with text after it in the body) is recorded with
+  its first token as the range and flagged inexact (`REF_INEXACT`, dumped
+  `inexact`). The first case crashed a debug build; the others recorded
+  text that is not the name. The check fails closed: a name of more than
+  one token that is longer than the parser's 32-token window, an
+  `#include` or directive between two of its tokens, tokens from two
+  arguments of one macro invocation (`P(operator, ==)`, also through a
+  nested macro, `#define P(a, b) I(a) b`, or with a body token between
+  them, `PK(operator, int)` with `#define PK(a, b) a const b`), an empty
+  macro expansion between a token and the edge of its argument
+  (`W(operator EF(junk)) ==`, `W(EF(junk) operator) ==`, also behind a
+  `//` comment), an argument whose invocation spells other arguments
+  that the body drops (`W(SEL(junk, operator)) ==` with
+  `#define SEL(a, b) b`), a function-like macro whose body spells a
+  token of the name while its arguments are not blank
+  (`OPN(junk) ==` with `#define OPN(z) operator`, `operator EQF(junk)`,
+  a directive between its parentheses), and a range of a macro body that
+  would cover a parameter (`M2(R{}, ==)` with
+  `#define M2(o, x) o.operator x`) also make it inexact.
+- A constructor's or destructor's ref-qualifier error in a header
+  entered twice is reported once per entry, as clang 19 does; it was
+  reported once.
+
+### Added (WP-3866)
+
+- `KILN_VERIFY_WRITTEN_REFS=1` records the written-reference table and
+  checks every entry against the range contract at the end of the unit
+  (error `drv_verify_written_refs`), as `-fkiln-dump-written-refs` also
+  does. `SourceManager::loc_in_range_of` and
+  `SourceManager::one_space_range`, `SourceManager::gap_range`, and
+  `kiln_lex::is_unicode_whitespace`.
+
+### Added (WP-3961)
+
+- Written-reference lookup routes (spec/ast.md §18.16.4): an unqualified
+  call or operator found through using-directives gets one complete
+  `Ordinary` route per directive path instead of `routes=incomplete`:
+  several directives nominating the same namespace (in one scope, as a
+  source file and a file it includes both write, or in a block scope, an
+  enclosing namespace and an inline namespace) give one route each, and a
+  chain of directives (`b` nominates `c`, `c` nominates `a`) gives one
+  route naming the whole path, a diamond one route per path, a cycle no
+  extra route. `scope` follows [namespace.udir]/2 (the nearest namespace
+  enclosing the nominated namespace and the first directive's scope).
+  Routes through directives are ordered by their directives in
+  declaration order.
+- `RouteKind::Ordinary::udir` is now an `Option<UdirPath>`:
+  `UdirPath::One(DeclId)` for one directive, `UdirPath::Chain(UdirChainId)`
+  for two or more (interned; `WrittenRefs::udir_chain`), with
+  `WrittenRefs::udir_path` and `WrittenRefs::route_udirs` returning the
+  directives as a slice either way. The dump keeps `udir=X` for one
+  directive and prints a chain as `udir=X>Y`. Carried by precompiled
+  headers (snapshot format 225) and module images (image version 123).
+- Unqualified lookup with many using-directives in scope: the walk's
+  directive set is indexed by hash and the directives consumed at a scope
+  are taken in one pass (each was a linear scan per directive).
+
+### Added (WP-3959)
+
+- Written references: `route_state(id) -> RouteState { NotInScope,
+  Complete, Incomplete }` (with `spec_route_state`, `subst_route_state`,
+  `token_less_route_state`, `route_state_of`, and the
+  `Ast::token_less_route_state` forwarder), a three-valued read of a
+  row's lookup routes. spec/ast.md §18.16.1 now states that a route set
+  is present on every row it puts in scope and absent otherwise, so
+  `NotInScope` means "not a lookup of this kind", never "unknown"; the
+  route invariant test checks it (presence invariant P) over the
+  written-reference corpus, and an ignored variant over
+  `<bits/stdc++.h>` or any `KILN_REFS_TU`. The dump is unchanged.
+
+### Fixed (WP-3959)
+
+- Written references: the per-specialization row of an instantiated
+  unqualified call kept only its selected function, without `how`, the
+  ADL set or the lookup routes, when building the call instantiated a
+  constexpr winner's definition whose own overload resolutions (an
+  overloaded member call such as `c.begin()`) overwrote the
+  last-resolution slot before the call's lookup was described. The
+  call's rows are now kept until it is described (spec/ast.md §18.9.4,
+  §18.16).
+
+### Fixed (WP-3954, WP-3938)
+
+- Queue template calls in default arguments at the point where a call uses
+  the default, preserving Clang's deferred lambda emission order.
+- Assign internal anonymous class names when their inline members are first
+  mangled, before later uses consume the same counter.
+- Diagnose a concept that refers to itself at the reference, with a note at
+  the concept declaration, in Clang 22 compatibility mode.
+
+### Fixed (WP-3965, WP-3968)
+
+- Instantiate class-scope explicit specializations of member class
+  templates with the enclosing class's arguments (CWG 727).
+- Emit namespace-scope friend function definitions once when their
+  friend declarations appear in an explicitly instantiated class template.
 
 ### Added (WP-3885)
 
