@@ -45,71 +45,39 @@ fn public_visibility_options_match_codegen() {
             .unwrap()
     };
     let (normal, inlined, widget) = (decl("normal"), decl("inlined"), decl("Widget"));
-    for (value, ty, inlines_hidden, expected) in [
-        (
-            Visibility::Hidden,
-            Visibility::Hidden,
-            false,
-            VisibilityOptions {
-                value: AstVisibility::Hidden,
-                ty: AstVisibility::Hidden,
-                inlines_hidden: false,
-                clang_compat: 19,
-            },
-        ),
-        (
-            Visibility::Default,
-            Visibility::Default,
-            true,
-            VisibilityOptions {
-                value: AstVisibility::Default,
-                ty: AstVisibility::Default,
-                inlines_hidden: true,
-                clang_compat: 19,
-            },
-        ),
-        (
-            Visibility::Hidden,
-            Visibility::Default,
-            false,
-            VisibilityOptions {
-                value: AstVisibility::Hidden,
-                ty: AstVisibility::Default,
-                inlines_hidden: false,
-                clang_compat: 19,
-            },
-        ),
-        (
-            Visibility::Protected,
-            Visibility::Protected,
-            false,
-            VisibilityOptions {
-                value: AstVisibility::Protected,
-                ty: AstVisibility::Protected,
-                inlines_hidden: false,
-                clang_compat: 19,
-            },
-        ),
+    let llvm_visibility = |v| match v {
+        AstVisibility::Default => Visibility::Default,
+        AstVisibility::Hidden => Visibility::Hidden,
+        AstVisibility::Protected => Visibility::Protected,
+    };
+    for (value, ty, inlines_hidden, clang_compat) in [
+        (AstVisibility::Hidden, AstVisibility::Hidden, false, 19),
+        (AstVisibility::Default, AstVisibility::Default, true, 22),
+        (AstVisibility::Hidden, AstVisibility::Default, false, 19),
+        (AstVisibility::Protected, AstVisibility::Protected, false, 19),
     ] {
         let opts = CodegenOptions {
-            visibility: value,
-            type_visibility: ty,
+            visibility: llvm_visibility(value),
+            type_visibility: llvm_visibility(ty),
             inlines_hidden,
-            clang_compat: 19,
+            clang_compat,
             ..CodegenOptions::default()
         };
-        assert_eq!(visibility_options(&opts), expected);
+        assert_eq!(
+            visibility_options(&opts),
+            VisibilityOptions { value, ty, inlines_hidden, clang_compat },
+        );
         let module = emit(&mut tu.ast, &mut tu.oven, &target, &opts).expect("lowering");
         let query = VisibilityQuery::new(&tu.ast, visibility_options(&opts));
         for (id, name) in [(normal, "_Z6normalv"), (inlined, "_Z7inlinedv")] {
             let (_, func) = module.functions().find(|(_, f)| f.name() == name).unwrap();
-            assert_eq!(format!("{:?}", query.value_lv(id).vis), format!("{:?}", func.visibility));
+            assert_eq!(llvm_visibility(query.value_lv(id).vis), func.visibility);
         }
         let vtable = module
             .global_ids()
             .map(|id| module.global(id))
             .find(|g| g.name() == "_ZTV6Widget")
             .unwrap();
-        assert_eq!(format!("{:?}", query.class_lv(widget).vis), format!("{:?}", vtable.visibility));
+        assert_eq!(llvm_visibility(query.class_lv(widget).vis), vtable.visibility);
     }
 }
