@@ -34,6 +34,8 @@
 //! (`--precompile`, same flags, with the earlier lines' modules) into a
 //! scratch BMI and gets `-fmodule-file=<name>=<bmi>`. List the lines in
 //! dependency order (spec/codegen.md §6, "IR-diff corpus").
+//! A `//@ pch: <path>` line makes both compilers precompile that header
+//! and use its PCH. Kiln must restore the snapshot.
 //!
 //! Debug-information cases (`debug_*.cpp`, `//@ args: -g`; WP-814) are
 //! compared the same way. Under oracle 19 that is byte-exact, metadata
@@ -48,6 +50,8 @@
 //! (the case follows a newer clang where the older one differs).
 
 mod ir_norm;
+#[path = "../../kiln_driver/tests/scratch/mod.rs"]
+mod scratch;
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -267,6 +271,13 @@ fn module_inputs(file: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
+/// The case's optional precompiled header, relative to its source file.
+fn pch_input(file: &Path) -> Option<PathBuf> {
+    let src = std::fs::read_to_string(file).ok()?;
+    let pch = src.lines().find_map(|l| l.strip_prefix("//@ pch:"))?.trim();
+    Some(file.with_file_name(pch))
+}
+
 /// The case's `//@ min-oracle: <N>` release, if any.
 fn min_oracle(file: &Path) -> Option<u32> {
     let src = std::fs::read_to_string(file).unwrap_or_default();
@@ -280,10 +291,8 @@ fn min_oracle(file: &Path) -> Option<u32> {
 /// discovery picks.
 const KILN_LLVM_DIR: &str = "/usr/lib/llvm-19";
 
-/// Compiles `file` for `triple` with the in-process driver, at the
-/// oracle's compat level (`kiln++` defaults to 22 since WP-394), driving
-/// [`KILN_LLVM_DIR`].
-fn kiln_ir(file: &Path, triple: &str) -> Result<String, String> {
+/// Runs the in-process driver and returns both output streams.
+fn kiln_run(args: &[String]) -> Result<(String, String), String> {
     let out = SharedBuffer::new();
     let err = SharedBuffer::new();
     let io = Io {
@@ -291,10 +300,19 @@ fn kiln_ir(file: &Path, triple: &str) -> Result<String, String> {
         stderr: SharedWriter::new(err.clone()),
         stdin: Box::new(std::io::empty()),
     };
+    let code = run(args, io);
+    if code != 0 {
+        return Err(format!("kiln exited {code}:\n{}", err.contents()));
+    }
+    Ok((out.contents(), err.contents()))
+}
+
+/// Compiles `file` for `triple` with the in-process driver, at the
+/// oracle's compat level (`kiln++` defaults to 22 since WP-394), driving
+/// [`KILN_LLVM_DIR`].
+fn kiln_ir(file: &Path, triple: &str) -> Result<String, String> {
     let compat = format!("-fclang-compat={}", oracle_version());
-    let args: Vec<String> = [
-        "-S",
-        "-emit-llvm",
+    let mut args: Vec<String> = [
         "-O0",
         "-std=c++26",
         &format!("--target={triple}"),
@@ -304,8 +322,6 @@ fn kiln_ir(file: &Path, triple: &str) -> Result<String, String> {
         // `std::bad_array_new_length` first ([expr.new]/8, spec/codegen.md
         // "Array new"), which the run tests check.
         "-fno-kiln-new-bound-check",
-        "-o",
-        "-",
     ]
     .iter()
     .chain(pinned_flags(triple))
@@ -315,23 +331,34 @@ fn kiln_ir(file: &Path, triple: &str) -> Result<String, String> {
         module_inputs(file).into_iter().map(|(n, p)| format!("-fmodule-file={n}={}", p.display())),
     )
     .chain(Path::new(KILN_LLVM_DIR).is_dir().then(|| format!("--llvm-dir={KILN_LLVM_DIR}")))
-    .chain(std::iter::once(file.display().to_string()))
     .collect();
-    let code = run(&args, io);
-    if code != 0 {
-        return Err(format!("kiln exited {code}:\n{}", err.contents()));
+    let pch = pch_input(file).map(|header| (header, scratch::scratch("ir-kiln-pch")));
+    if let Some((header, dir)) = &pch {
+        let pch_file = dir.join("prefix.pch").display().to_string();
+        args.push("-v".to_owned());
+        let mut producer = args.clone();
+        producer.extend(["-x", "c++-header", "-o"].map(str::to_owned));
+        producer.extend([pch_file.clone(), header.display().to_string()]);
+        kiln_run(&producer)?;
+        args.extend(["-include-pch".to_owned(), pch_file]);
+    }
+    args.extend(["-S", "-emit-llvm", "-o", "-"].map(str::to_owned));
+    args.push(file.display().to_string());
+    let (ir, stderr) = kiln_run(&args)?;
+    if pch.is_some() && !stderr.contains("snapshot matches; restoring it") {
+        return Err(format!("kiln did not restore the PCH snapshot:\n{stderr}"));
     }
     // kiln writes its backend's lifetime-marker (WP-783) and unlowered
     // `llvm.coro.end` (WP-941) forms; compare in the oracle's.
     if oracle_version() == "22" {
-        return Ok(ir_norm::coro_end_llvm22(&ir_norm::lifetime_markers_llvm22(&out.contents())));
+        return Ok(ir_norm::coro_end_llvm22(&ir_norm::lifetime_markers_llvm22(&ir)));
     }
     // WP-1374: kiln keeps a coroutine's parameter allocas out of the
     // frame at every compat level (clang 22's marking); clang 19 does not.
     if oracle_version() == "19" {
-        return Ok(ir_norm::coro_params_clang19(&out.contents()));
+        return Ok(ir_norm::coro_params_clang19(&ir));
     }
-    Ok(out.contents())
+    Ok(ir)
 }
 
 /// Runs `prog args` with `input` on stdin; `None` when `prog` is missing.
@@ -402,37 +429,38 @@ fn clang_ir(file: &Path, triple: &str) -> Option<Result<String, String>> {
         base.extend(["-mllvm", "-enable-name-compression=false"]);
     }
     let modules = module_inputs(file);
-    let scratch = std::env::temp_dir().join(format!(
-        "kiln-ir-vs-clang-{}-{}-{triple}",
-        std::process::id(),
-        file.file_stem().and_then(|s| s.to_str()).unwrap_or("case")
-    ));
+    let pch = pch_input(file);
+    let scratch = (!modules.is_empty() || pch.is_some()).then(|| scratch::scratch("ir-clang"));
     let mut mflags: Vec<String> = Vec::new();
-    let r = (|| {
-        if !modules.is_empty() && std::fs::create_dir_all(&scratch).is_err() {
-            return Some(Err(format!("cannot create {}", scratch.display())));
-        }
-        for (name, src) in &modules {
-            let bmi = scratch.join(format!("{name}.pcm")).display().to_string();
-            let src = src.display().to_string();
-            let mut args = base.clone();
-            args.extend(mflags.iter().map(String::as_str));
-            args.extend(["--precompile", "-x", "c++-module", src.as_str(), "-o", bmi.as_str()]);
-            match pipe(&clang_tool(), &args, "")? {
-                Ok(_) => mflags.push(format!("-fmodule-file={name}={bmi}")),
-                Err(e) => return Some(Err(format!("precompiling {src}: {e}"))),
-            }
-        }
-        let mut args = vec!["-S", "-emit-llvm", "-o", "-"];
-        args.extend(base.iter().copied());
+    for (name, src) in &modules {
+        let dir = scratch.as_ref().expect("scratch for modules");
+        let bmi = dir.join(format!("{name}.pcm")).display().to_string();
+        let src = src.display().to_string();
+        let mut args = base.clone();
         args.extend(mflags.iter().map(String::as_str));
-        args.push(path.as_str());
-        pipe(&clang_tool(), &args, "")
-    })();
-    if !modules.is_empty() {
-        let _ = std::fs::remove_dir_all(&scratch);
+        args.extend(["--precompile", "-x", "c++-module", src.as_str(), "-o", bmi.as_str()]);
+        match pipe(&clang_tool(), &args, "")? {
+            Ok(_) => mflags.push(format!("-fmodule-file={name}={bmi}")),
+            Err(e) => return Some(Err(format!("precompiling {src}: {e}"))),
+        }
     }
-    r
+    if let Some(header) = pch {
+        let dir = scratch.as_ref().expect("scratch for PCH");
+        let pch_file = dir.join("prefix.pch").display().to_string();
+        let header = header.display().to_string();
+        let mut args = base.clone();
+        args.extend(mflags.iter().map(String::as_str));
+        args.extend(["-x", "c++-header", &header, "-o", &pch_file]);
+        if let Err(e) = pipe(&clang_tool(), &args, "")? {
+            return Some(Err(format!("precompiling {header}: {e}")));
+        }
+        mflags.extend(["-include-pch".to_owned(), pch_file]);
+    }
+    let mut args = vec!["-S", "-emit-llvm", "-o", "-"];
+    args.extend(base.iter().copied());
+    args.extend(mflags.iter().map(String::as_str));
+    args.push(path.as_str());
+    pipe(&clang_tool(), &args, "")
 }
 
 /// How a pair is compared under an oracle (spec/codegen.md §6).
