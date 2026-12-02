@@ -3108,6 +3108,15 @@ impl DeclArena {
         self.function_mut(f).spec = spec;
     }
 
+    /// A deduction-only specialization has become a written declaration.
+    /// Its parameters are rebuilt from that declaration.
+    pub(crate) fn reset_spec_params(&mut self, f: DeclId) {
+        let n = &mut self.nodes[f.index() as usize];
+        n.flags = n.flags.without(DeclFlags::IMPLICIT);
+        self.min_args[n.data as usize] = MIN_ARGS_UNKNOWN;
+        self.function_mut(f).params = ListId::EMPTY;
+    }
+
     /// Sets the parameter list of function `f` (once a non-empty list is
     /// set it is frozen; parameters are created after their function
     /// because they name it as their semantic context). `ids` are the

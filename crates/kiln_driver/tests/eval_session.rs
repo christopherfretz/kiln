@@ -1055,25 +1055,36 @@ fn seen(session: &mut EvalSession<'_, '_>, name: &str) -> Seen {
     (r.result, r.steps, diags.collect())
 }
 
-/// Opens a session on [`RUN_BUILT`] and runs `f` on it.
-fn run_built<R>(
+/// Opens a session on [`RUN_BUILT`] and runs `f` on it, on a guarded
+/// 16 MiB thread as the driver does: parsing `<string_view>` with
+/// reflection on the test harness's default 2 MiB thread left too little
+/// headroom (debug builds on some hosts overflowed).
+fn run_built<R: Send>(
     test: &str,
-    f: impl FnOnce(&mut EvalSession<'_, '_>) -> R,
+    f: impl FnOnce(&mut EvalSession<'_, '_>) -> R + Send,
 ) -> (scratch::ScratchDir, R) {
+    const SIZE: usize = 16 << 20;
     let d = scratch(test, &[("t.cpp", RUN_BUILT)]);
     let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/support");
-    let err = Captured::default();
     let cl = [
         "-std=c++26".to_owned(),
         "-freflection".to_owned(),
         format!("-I{}", support.display()),
         d.join("t.cpp").to_string_lossy().into_owned(),
     ];
-    let r = with_eval_session(&kilnpp(), &cl, io(&err), |fe| {
-        let mut fe = fe.unwrap_or_else(|e| panic!("{e:?}: {}", err.text()));
-        f(&mut fe.session)
+    let (r, rendered) = std::thread::scope(|sc| {
+        let h = std::thread::Builder::new().stack_size(SIZE).spawn_scoped(sc, || {
+            kiln_sema::stack_guard::StackGuard::install(SIZE);
+            let err = Captured::default();
+            let r = with_eval_session(&kilnpp(), &cl, io(&err), |fe| {
+                let mut fe = fe.unwrap_or_else(|e| panic!("{e:?}: {}", err.text()));
+                f(&mut fe.session)
+            });
+            (r, err.text())
+        });
+        h.expect("spawn").join().unwrap_or_else(|p| std::panic::resume_unwind(p))
     });
-    assert_eq!(err.text(), "");
+    assert_eq!(rendered, "");
     (d, r)
 }
 
