@@ -71,6 +71,7 @@ mod try_catch;
 mod ubsan;
 mod va_arg;
 mod visibility;
+pub use visibility::visibility_options;
 mod vla;
 mod vtable;
 mod x86;

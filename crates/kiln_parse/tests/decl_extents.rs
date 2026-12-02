@@ -1075,3 +1075,48 @@ template <> struct S<1.0000000000000002> { static constexpr int k = 3; };
         "expected S<1.0000000000000002e0>::k in dump:\n{dump}"
     );
 }
+
+/// [temp.expl.spec]/7 (WP-3996): the written specialization begins the
+/// redeclaration chain even when its template lives in a shared header.
+#[test]
+fn explicit_function_specialization_first_decl_is_written() {
+    const HEADER: &str =
+        include_str!("../../../tests/codegen/Inputs/explicit-specialization-first.hpp");
+    const SOURCE: &str =
+        include_str!("../../../tests/codegen/explicit_specialization_first_decl.cpp");
+    for main_name in ["a.cpp", "b.cpp"] {
+        let (sm, main, tu) = parse_with_headers(
+            main_name,
+            SOURCE,
+            &[("Inputs/explicit-specialization-first.hpp", HEADER)],
+            true,
+        );
+        let ast = &tu.ast;
+        let mut first_lines = Vec::new();
+        for d in ast.decls.ids() {
+            if !ast.spec_info(d).is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization) {
+                continue;
+            }
+            let first = ast.first(d);
+            let node = ast.decls.get(first);
+            assert!(!node.has(DeclFlags::IMPLICIT));
+            assert!(ast.prev(first).is_none(), "{main_name}: first declaration has a predecessor");
+            let lc = sm.line_col(node.loc()).expect("written specialization location");
+            assert_eq!(sm.file_name(lc.file), main_name, "{main_name}: first declaration file");
+            assert_eq!(lc.file, main);
+            if d != first {
+                continue;
+            }
+            first_lines.push(lc.line);
+            if lc.line == 9 {
+                let def = ast.definition(first).expect("forward specialization defined");
+                assert_eq!(ast.prev(def), Some(first));
+                assert_eq!(sm.line_col(ast.decls.get(def).loc()).unwrap().line, 10);
+            } else if lc.line == 11 {
+                assert!(ast.definition(first).is_none(), "the declaration-only specialization");
+            }
+        }
+        first_lines.sort_unstable();
+        assert_eq!(first_lines, [7, 8, 9, 11, 12, 13]);
+    }
+}

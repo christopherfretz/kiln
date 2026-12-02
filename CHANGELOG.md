@@ -16,6 +16,88 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   innermost enclosing namespace, even when it has inline namespaces.
 - Resolve the enclosing class's members and `this` when checking a lambda
   constraint inside a class template.
+### Fixed (WP-3996)
+
+- Function template specializations begin their redeclaration chains at
+  the first written explicit declaration, in that declaration's file.
+- Declaration images use version 126 for the written specialization
+  records and their carried default-argument references.
+
+### Added (WP-3997)
+
+- `kiln_driver::visibility_options` and `kiln_codegen::visibility_options`
+  expose AST visibility inputs from parsed arguments and code generation
+  options, respectively.
+
+### Fixed (WP-3902, WP-3941)
+
+- **WP-3902:** In a template pattern, a `new`-expression whose allocated type
+  is non-dependent now analyzes each non-type-dependent, pack-free part in the
+  pattern instead of deferring the whole expression to `dependent_new`:
+  non-dependent and value-dependent-only initializers (`new (buf) X(4)`,
+  `new (buf) H2(4)`, `new (H2)(N)`, `new (H2){N}`, `new (buf) X{4}`,
+  `new (buf) int(4)`, `new (buf) auto(4)`, `new (buf) X[2]{...}`,
+  `new (buf) X[]{...}`) build their semantic initializer (`CXXConstructExpr`,
+  `InitListExpr`, `CXXParenListInitExpr`, scalar initializer) and diagnose
+  ill-formed non-dependent initializers or incomplete allocated types in the
+  pattern, matching clang; dropped the three `tests/extents/kinds.txt` quirks.
+  - Written-refs contract (`spec/ast.md` §18.13.6): `operator new` now resolves
+    at the template definition with no per-specialization rows whenever the
+    allocated type, array bound, and placement arguments have no dependent
+    allocated type, dependent array bound, or type-dependent/unexpanded-pack
+    placement operands (even when the initializer is dependent or a placement
+    argument is value-dependent).
+- **WP-3941:** Hardened PCH lazy disk path resolution and BMI `disk_path`
+  validation with zero schema change:
+  - Restored PCH `Origin::Lazy` buffers with relative paths now open against
+    `SourceManager::work_dir` (matching `same_disk_file`) instead of the
+    process's current directory, and `SourceManager::set_work_dir` rebuilds
+    `by_path` against `work_dir` when a fixed directory is applied to a
+    manager containing relative disk paths.
+  - `kiln_pp::bmi::read` now rejects any non-empty relative
+    `CapsuleFile::disk_path` as `BmiError::Corrupt("relative disk path")`
+    while continuing to accept empty `disk_path` for virtual/in-memory buffers.
+
+### Fixed (WP-3972, WP-3975, WP-3981)
+
+- **WP-3972:** Explicit instantiation of in-class `= default` special members
+  (default/copy/move constructor, copy/move assignment, destructor),
+  in-class and out-of-line defaulted comparisons (`operator==`,
+  `operator<=>`), and defaulted members of nested class templates
+  (`Outer<int>::Inner`, `Outer<int>::InnerT<long>`) now succeeds without
+  requiring a prior enclosing class explicit instantiation and without
+  falsely reporting them as undefined member functions. Special-member
+  explicit instantiations also allow omitting `noexcept` per
+  `[except.spec]/4` while diagnosing mismatched exception specifications,
+  and match `clang++-19`/`clang++-22` IR linkage (`linkonce_odr` on use for
+  in-class `= default`, `weak_odr` eagerly for out-of-line `= default`) on
+  both `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`.
+- **WP-3975, WP-3981:** `Substituter::record_member_constraints` now captures
+  and composes enclosing local-declaration mappings into a transient
+  `FnState::member_constraint_locals` table on the outermost open function (seeded
+  during `constraint_subst` and propagated to lambda function-pointer
+  conversion thunks and implicit `operator==`). Deferred lambda and
+  local-class requires-clauses inside `template for` now resolve expansion
+  variables (`I`) and iteration locals (`K`) cleanly in both template and
+  non-template functions (including before the enclosing non-template
+  function's body finishes parsing, inside `requires { g(0); }` checks on a
+  local lambda variable, and across nested `template for` and nested generic
+  lambdas), with zero PCH/BMI schema changes.
+- **Constraint hard-error diagnostics:** `act_on_requires_clause` now drops
+  parse-time invalid requires-clauses (e.g. non-`bool` non-dependent atomic
+  constraints or unexpanded parameter packs) instead of attaching an error
+  expression that caused a redundant follow-on `"no matching function"`
+  diagnostic at call sites; `sema_non_bool_atomic_constraint` and
+  `sema_non_constant_constraint` are now treated as `NoSFINAE`
+  (`is_sfinae_report`) so hard constraint errors inside SFINAE /
+  `requires`-expressions are reported immediately (never silently cached in
+  `sat_cache` or `atom_cache`, cached on printed hard error only under
+  `-fclang-compat=22` and re-checked per use under `-fclang-compat=19`);
+  `ensure_template_constraints` returns early on `sat_hard_error_diagnosed`
+  (suppressing redundant `"constraints not satisfied for class/variable/alias
+  template"` diagnostics without ever accepting invalid code silently); and
+  `sema_non_constant_constraint` attaches Oven constant-evaluation failure
+  notes (`with_failure_notes`), matching `clang++-19` and `clang++-22`.
 
 ### Fixed (WP-3919, WP-3920)
 

@@ -109,11 +109,18 @@ impl Sema<'_, '_> {
         let depth = self.template_param_depth(c);
         let a: Vec<TemplateArg> = self.ast.types.args(args).to_vec();
         let levels = self.prior_levels(c, depth, &a);
+        let printed = self.diags.error_count();
         self.inst.concepts.checking.push(key);
         let s = self.satisfy(c, &[e], &levels, args, loc, Some(key));
         self.inst.concepts.checking.pop();
+        let hard_err = !s.ok && s.records.is_empty();
         let id = self.inst.concepts.push(s);
-        self.inst.concepts.sat_cache.insert(key, id);
+        // Clang 22 caches hard-error satisfaction once a diagnostic was
+        // printed; clang 19 re-checks on each use. Never cache a hard error
+        // that emitted no diagnostic (e.g. held in a speculative capture).
+        if !hard_err || (self.clang_compat >= 22 && self.diags.error_count() > printed) {
+            self.inst.concepts.sat_cache.insert(key, id);
+        }
         id
     }
 
@@ -185,13 +192,25 @@ impl Sema<'_, '_> {
         if cacheable {
             self.inst.concepts.checking.push(key);
         }
-        let errors = self.errors_so_far();
+        let printed = self.diags.error_count();
+        let sfinae_before = self.sfinae_errors();
         let s = self.satisfy(tmpl, exprs, levels, shown, loc, cacheable.then_some(key));
         if cacheable {
             self.inst.concepts.checking.pop();
         }
+        let hard_err = !s.ok && s.records.is_empty();
         let id = self.inst.concepts.push(s);
-        if cacheable && (levels.levels.len() == 1 || self.errors_so_far() == errors) {
+        // Clang 22 caches hard-error satisfaction once a diagnostic was
+        // printed; clang 19 re-checks on each use. Never cache a hard error
+        // that emitted no diagnostic (e.g. held in a speculative capture).
+        let cache_ok = if hard_err {
+            self.clang_compat >= 22 && self.diags.error_count() > printed
+        } else {
+            // A non-hard satisfaction that printed an error is cached on
+            // purpose, since the program already fails.
+            levels.levels.len() == 1 || self.sfinae_errors() == sfinae_before
+        };
+        if cacheable && cache_ok {
             self.inst.concepts.sat_cache.insert(key, id);
         }
         id
@@ -272,7 +291,7 @@ impl Sema<'_, '_> {
         // The check itself was ill-formed (a hard error, already
         // diagnosed): clang's `CheckFunctionConstraints` fails and the
         // use is not diagnosed again (WP-1448).
-        if self.sat_hard_error(sat) {
+        if self.sat_hard_error_diagnosed(sat) {
             return true;
         }
         let d =
@@ -304,6 +323,9 @@ impl Sema<'_, '_> {
         let sat = self.check_constraints(tmpl, &constraints, &levels, args, loc);
         if self.sat_ok(sat) {
             return Ok(());
+        }
+        if self.sat_hard_error_diagnosed(sat) {
+            return Err(());
         }
         let d = self
             .diag(DiagId::sema_template_constraints_not_satisfied, loc)
@@ -374,6 +396,15 @@ impl Sema<'_, '_> {
     pub(crate) fn sat_hard_error(&self, id: SatId) -> bool {
         let s = self.inst.concepts.sat(id);
         !s.ok && s.records.is_empty()
+    }
+
+    /// Whether [`Self::sat_hard_error`] holds and a diagnostic has actually
+    /// been emitted (or held in an active capture), so suppressing a
+    /// follow-on "constraints not satisfied" diagnostic cannot silently
+    /// accept invalid code or leave codegen with an undiagnosed error.
+    pub(crate) fn sat_hard_error_diagnosed(&self, id: SatId) -> bool {
+        self.sat_hard_error(id)
+            && (self.diags.error_count() > 0 || self.diag_capture.borrow().is_some())
     }
 
     /// Whether satisfaction `id` holds.
@@ -582,6 +613,7 @@ impl Sema<'_, '_> {
         }
         if let Some(k) = key
             && self.errors_so_far() == errors
+            && (ok || !mine.is_empty())
         {
             self.inst.concepts.atom_cache.insert(k, (ok, mine.clone()));
         }
@@ -675,13 +707,43 @@ impl Sema<'_, '_> {
         self.ast.exprs.lambdas.get(l).captures.iter().any(|c| c.init).then_some((p, n))
     }
 
+    /// Returns the captured enclosing-local mappings for constrained local
+    /// entity `entity` stored on the outermost open function (`FnState`), if
+    /// any (WP-3975, WP-3981).
+    pub(crate) fn open_fn_constraint_locals(
+        &self,
+        entity: DeclId,
+    ) -> Option<Vec<(DeclId, crate::templ::subst::DeclOrPack)>> {
+        self.fn_saved
+            .iter()
+            .find_map(|s| s.func.as_ref())
+            .or(self.func.as_ref())
+            .and_then(|f| f.member_constraint_locals.get(&entity).cloned())
+    }
+
+    /// Records captured enclosing-local mappings for constrained local entity
+    /// `entity` on the outermost open function (`FnState`), so they remain
+    /// live across nested lambdas until the enclosing function completes
+    /// (WP-3975, WP-3981).
+    pub(crate) fn insert_open_fn_constraint_locals(
+        &mut self,
+        entity: DeclId,
+        locals: Vec<(DeclId, crate::templ::subst::DeclOrPack)>,
+    ) {
+        if let Some(f) =
+            self.fn_saved.iter_mut().find_map(|s| s.func.as_mut()).or(self.func.as_mut())
+        {
+            f.member_constraint_locals.insert(entity, locals);
+        }
+    }
+
     /// Whether `entity` is a constrained local entity (a lambda call operator
     /// or member of a local class) substituted inside an enclosing function
     /// whose parameters or locals (e.g. `template for` iteration variables or
     /// local `constexpr` variables) its constraints may name. When true, the
     /// pattern atom and template arguments alone do not determine the atom's
     /// value, so [`Self::sat_atom`] bypasses `atom_cache` (WP-3953).
-    fn constraint_has_enclosing_fn(&self, entity: DeclId) -> bool {
+    pub(crate) fn constraint_has_enclosing_fn(&self, entity: DeclId) -> bool {
         let Some(&(pat, _)) = self.inst.concepts.member_constraints.get(&entity) else {
             return false;
         };
@@ -807,11 +869,19 @@ impl Sema<'_, '_> {
                 recs.extend(r);
                 false
             }
-            Err(_) => {
-                self.error(DiagId::sema_non_constant_constraint, loc);
+            Err(f) => {
+                self.emit_non_constant_constraint(loc, f);
                 false
             }
         }
+    }
+
+    /// Reports a non-constant atomic constraint at `loc`, attaching the Oven
+    /// failure notes (`with_failure_notes`, matching clang 19 and 22).
+    pub(crate) fn emit_non_constant_constraint(&mut self, loc: Loc, f: kiln_oven::EvalFailure) {
+        let d = self.diag(DiagId::sema_non_constant_constraint, loc);
+        let d = Self::with_failure_notes(d, f);
+        self.emit(d);
     }
 
     /// Whether the constraint-expression `e` of a nested requirement
@@ -1154,8 +1224,12 @@ impl Sema<'_, '_> {
             let saved = s.access_ctx;
             s.access_ctx = access.or(saved);
             let r = s.in_sfinae(FrameKind::ConstraintSubstitution, entity, None, loc, |s| {
+                let captured = s.open_fn_constraint_locals(entity);
                 let mut sub = Substituter::new(s, levels);
                 sub.map_contexts(&pairs);
+                if let Some(captured) = captured {
+                    sub.locals.extend(captured);
+                }
                 if let Some(f) = params_of {
                     sub.seed_function_params(f).ok()?;
                 }

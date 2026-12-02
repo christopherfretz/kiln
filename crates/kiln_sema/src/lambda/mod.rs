@@ -1597,14 +1597,20 @@ impl Sema<'_, '_> {
             let _ = self.ast.templates.trailing_requires.insert(thunk, r);
         }
         if let Some(tt) = thunk_tmpl {
-            if let Some(ct) = self.ast.described_template(call_op)
-                && let Some(m) = self.inst.concepts.member_constraints.get(&ct).cloned()
-            {
-                self.inst.concepts.member_constraints.insert(tt, m);
+            if let Some(ct) = self.ast.described_template(call_op) {
+                if let Some(m) = self.inst.concepts.member_constraints.get(&ct).cloned() {
+                    self.inst.concepts.member_constraints.insert(tt, m);
+                }
+                if let Some(ls) = self.open_fn_constraint_locals(ct) {
+                    self.insert_open_fn_constraint_locals(tt, ls);
+                }
             }
         } else {
             if let Some(m) = self.inst.concepts.member_constraints.get(&call_op).cloned() {
                 self.inst.concepts.member_constraints.insert(thunk, m);
+            }
+            if let Some(ls) = self.open_fn_constraint_locals(call_op) {
+                self.insert_open_fn_constraint_locals(thunk, ls);
             }
             if self.inst.concepts.untemplated_requires.contains(&call_op) {
                 let _ = self.inst.concepts.untemplated_requires.insert(thunk);
