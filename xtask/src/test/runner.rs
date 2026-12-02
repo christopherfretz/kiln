@@ -207,6 +207,45 @@ impl Problem {
 
 type Check = Result<(), Problem>;
 
+fn limited_test_command(cmd: &Command, cap: Option<MemLimit>, _kiln_compiler: bool) -> Command {
+    process::limited(cmd, cap)
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod command_tests {
+    use std::ffi::OsStr;
+
+    use super::*;
+
+    fn arena_max(cmd: &Command) -> Option<Option<&OsStr>> {
+        cmd.get_envs().find(|(key, _)| *key == "MALLOC_ARENA_MAX").map(|(_, value)| value)
+    }
+
+    #[test]
+    fn only_a_capped_kiln_compiler_defaults_to_one_arena() {
+        let cmd = Command::new("kiln++");
+        let cap = MemLimit::from_mib(1280);
+        let limited = limited_test_command(&cmd, cap, true);
+        let inherited = std::env::var_os("MALLOC_ARENA_MAX");
+        let default = inherited.is_none().then_some(Some(OsStr::new("1")));
+        assert_eq!(arena_max(&limited), default);
+        assert_eq!(limited.get_args().nth(3), Some(OsStr::new("1310720")));
+        assert_eq!(limited.get_args().nth(4), Some(OsStr::new("kiln++")));
+        assert_eq!(arena_max(&limited_test_command(&cmd, None, true)), None);
+        assert_eq!(arena_max(&limited_test_command(&cmd, cap, false)), None);
+    }
+
+    #[test]
+    fn a_capped_kiln_compiler_preserves_explicit_allocator_settings() {
+        let mut cmd = Command::new("kiln++");
+        let cap = MemLimit::from_mib(1280);
+        cmd.env("MALLOC_ARENA_MAX", "4");
+        assert_eq!(arena_max(&limited_test_command(&cmd, cap, true)), Some(Some("4".as_ref())));
+        cmd.env_remove("MALLOC_ARENA_MAX");
+        assert_eq!(arena_max(&limited_test_command(&cmd, cap, true)), Some(None));
+    }
+}
+
 /// Runs one test. `index` names its scratch subdirectory.
 pub fn run_test(cfg: &Config, case: &TestCase, index: usize) -> TestResult {
     let start = Instant::now();
@@ -1251,7 +1290,9 @@ impl Test<'_> {
         cap: Option<MemLimit>,
         timeout: Duration,
     ) -> std::io::Result<Output> {
-        let mut capped = process::limited(cmd, cap);
+        let kiln_compiler = self.cfg.compiler_kind == CompilerKind::Kiln
+            && cmd.get_program() == self.cfg.compiler.as_os_str();
+        let mut capped = limited_test_command(cmd, cap, kiln_compiler);
         let r = process::run_with_input(&mut capped, stdin, timeout);
         let limit = cap.map_or_else(String::new, |c| format!(" [mem<={} MiB]", c.mib));
         match &r {
