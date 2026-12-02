@@ -11,6 +11,7 @@ use kiln_ast::names::DeclName;
 use kiln_ast::types::{Nns, TypeFlags};
 use kiln_ast::{DeclId, NnsId, QualType};
 use kiln_source::Loc;
+use kiln_source::symbol::Symbol;
 
 use crate::Sema;
 use crate::declspec::{DeclSpec, Declarator};
@@ -167,8 +168,9 @@ impl Sema<'_, '_> {
         self.ast.decls.friend_spec_locs(fd)
     }
 
-    /// The candidate a qualified friend function matched per
-    /// specialization names (spec/ast.md §23.3): the function (a
+    /// The candidate and definition lookup set of a qualified friend
+    /// function matched per specialization (spec/ast.md §23.3). The
+    /// candidate is the function (a
     /// function template when `head.is_some()`) named `name` in the class or
     /// namespace its non-dependent qualifier names, or in the primary
     /// pattern of the class template a dependent qualifier names a
@@ -182,20 +184,37 @@ impl Sema<'_, '_> {
         name: DeclName,
         ty: QualType,
         head: Option<TemplateParamListId>,
-    ) -> Option<DeclId> {
+    ) -> (Option<DeclId>, ListId) {
         let template = head.is_some();
         let dependent = d
             .qualifier_nns
             .is_some_and(|n| self.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT));
-        let found: Vec<DeclId> = if dependent {
+        let Some(raw) = self.friend_fn_lookup(d, name, dependent) else {
+            return (None, ListId::EMPTY);
+        };
+        let found = self.friend_function_found(&raw);
+        let cands: Vec<DeclId> = raw
+            .into_iter()
+            .filter(|&x| dependent || self.kind_of(x) != DeclKind::UsingShadow)
+            .map(|x| self.ast.strip_shadow(x))
+            .filter(|&x| {
+                let k = self.kind_of(x);
+                if template { k == DeclKind::FunctionTemplate } else { k.is_function() }
+            })
+            .collect();
+        let candidate = self.pick_friend_fn_candidate(f, d, ty, head, dependent, &cands);
+        (candidate, found)
+    }
+
+    fn friend_fn_lookup(
+        &self,
+        d: &Declarator,
+        name: DeclName,
+        dependent: bool,
+    ) -> Option<Vec<DeclId>> {
+        Some(if dependent {
             let (tmpl, _, path) = self.member_friend_shape(d.qualifier_nns?)?;
-            let mut class = self.ast.definition(self.pattern_of(tmpl)?)?;
-            for sym in path {
-                let found = self.lookup_in(class, sym, crate::lookup::LookupKind::All).decls;
-                let inner = found.into_iter().find(|&x| self.kind_of(x) == DeclKind::CXXRecord)?;
-                class = self.ast.definition(inner)?;
-            }
-            self.ast.lookup_local(class, name).iter().collect()
+            self.friend_primary_pattern_lookup(tmpl, &path, name)?
         } else {
             let q = d.qualifier?;
             let ctx = if self.kind_of(q) == DeclKind::CXXRecord {
@@ -203,21 +222,38 @@ impl Sema<'_, '_> {
             } else {
                 q
             };
-            self.lookup_in_dn(ctx, name, crate::lookup::LookupKind::Ordinary)
-                .found
-                .into_iter()
-                .filter(|&x| self.kind_of(x) != DeclKind::UsingShadow)
-                .collect()
-        };
-        let cands: Vec<DeclId> = found
-            .into_iter()
-            .map(|x| self.ast.strip_shadow(x))
-            .filter(|&x| {
-                let k = self.kind_of(x);
-                if template { k == DeclKind::FunctionTemplate } else { k.is_function() }
-            })
-            .collect();
-        let pick = match cands.as_slice() {
+            self.lookup_in_dn(ctx, name, crate::lookup::LookupKind::Ordinary).found
+        })
+    }
+
+    /// Declarations a friend name finds in the qualifier template's
+    /// primary pattern, when that pattern and any nested class are known.
+    pub(crate) fn friend_primary_pattern_lookup(
+        &self,
+        template: DeclId,
+        path: &[Symbol],
+        name: DeclName,
+    ) -> Option<Vec<DeclId>> {
+        let mut class = self.ast.definition(self.pattern_of(template)?)?;
+        for &sym in path {
+            let found = self.lookup_in(class, sym, crate::lookup::LookupKind::All).decls;
+            let inner = found.into_iter().find(|&x| self.kind_of(x) == DeclKind::CXXRecord)?;
+            class = self.ast.definition(inner)?;
+        }
+        Some(self.ast.lookup_local(class, name).iter().collect())
+    }
+
+    fn pick_friend_fn_candidate(
+        &mut self,
+        f: DeclId,
+        d: &Declarator,
+        ty: QualType,
+        head: Option<TemplateParamListId>,
+        dependent: bool,
+        cands: &[DeclId],
+    ) -> Option<DeclId> {
+        let template = head.is_some();
+        let pick = match cands {
             [] => return None,
             [one] => *one,
             _ => {
@@ -243,7 +279,7 @@ impl Sema<'_, '_> {
                     });
                 let mut shifted_cache: Option<(u16, Option<NewFn>)> = None;
                 let mut matched = Vec::new();
-                for &x in &cands {
+                for &x in cands {
                     let (xp, old_head) = if template {
                         let p = self.pattern_of(x).unwrap_or(x);
                         let h = self.ast.template_info(x).map(|i| i.params);
@@ -277,6 +313,50 @@ impl Sema<'_, '_> {
             }
         };
         Some(self.ast.first(pick))
+    }
+
+    /// The function entities found before signature matching, in stable
+    /// first-declaration order, including templates and shadow targets.
+    pub(crate) fn friend_function_found(&mut self, raw: &[DeclId]) -> ListId {
+        let mut found = raw
+            .iter()
+            .map(|&d| self.ast.strip_shadow(d))
+            .filter(|&d| {
+                let kind = self.kind_of(d);
+                (kind.is_function() || kind == DeclKind::FunctionTemplate)
+                    && !self.is_dependent_friend_fn(d)
+            })
+            .map(|d| self.ast.first(d))
+            .collect::<Vec<_>>();
+        found.sort_unstable();
+        found.dedup();
+        self.ast.lists.push(&found)
+    }
+
+    /// Unqualified friend lookup is restricted to the innermost scope
+    /// eligible to declare the friend.
+    pub(crate) fn unqualified_friend_function_found(
+        &mut self,
+        f: DeclId,
+        name: DeclName,
+        local: bool,
+    ) -> ListId {
+        let raw = if local {
+            let (raw, innermost) = self.local_friend_lookup(name);
+            if !innermost {
+                return ListId::EMPTY;
+            }
+            raw
+        } else {
+            let Some(scope) = self.ast.decls.get(f).ctx() else { return ListId::EMPTY };
+            self.ast
+                .lookup_local(scope, name)
+                .iter_with_inline()
+                .filter(|&(d, inline)| !inline && self.ast.decls.hidden_shadow(d).is_none())
+                .filter_map(|(d, _)| self.module_visible_redecl(d))
+                .collect()
+        };
+        self.friend_function_found(&raw)
     }
 
     /// True if `list` carries any head requires-clause, parameter constraint,

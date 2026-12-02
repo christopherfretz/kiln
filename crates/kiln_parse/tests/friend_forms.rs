@@ -93,7 +93,7 @@ fn design_reproducers_golden() {
     let want = "5:41 FriendForm function qualifier 'Bq<sizeof (sizeof (f(T())))>::' name 'g'@5:41\n\
                 7:13 FriendForm specialization name 'h'@7:13 args <sizeof (sizeof (f(T())))> entity h@3:23 found [h@3:23]\n\
                 8:20 FriendForm specialization qualifier 'Bq<8>::' name 't'@8:20 args <sizeof (sizeof (f(T())))> entity Bq<8>::t@1:75 found [Bq<8>::t@1:75]\n\
-                9:28 FriendForm function qualifier 'Bq<sizeof(T)>::' name 'g'@9:28 entity Bq::g@1:35 dependent\n";
+                9:28 FriendForm function qualifier 'Bq<sizeof(T)>::' name 'g'@9:28 entity Bq::g@1:35 found [Bq::g@1:35] dependent\n";
     assert_eq!(got, want);
 }
 
@@ -166,7 +166,7 @@ fn special_members_and_every_spec_friends() {
                 10:14 FriendForm destructor qualifier 'Z<T>::' name '~Z<T>'@10:14 entity Z::~Z<T>@2:36 dependent\n\
                 11:14 FriendForm conversion qualifier 'Z<T>::' name 'operator int'@11:14 entity Z::operator int@2:42 dependent\n\
                 12:18 FriendForm function qualifier '::N::' name 'k'@12:18 global\n\
-                13:38 FriendForm function qualifier 'A<U>::' name 'f'@13:38 heads 1 entity A::f@5:36 every-spec dependent unsupported\n\
+                13:38 FriendForm function qualifier 'A<U>::' name 'f'@13:38 heads 1 entity A::f@5:36 found [A::f@5:36] every-spec dependent unsupported\n\
                 14:27 FriendForm class qualifier 'A<U>::' name 'In'@14:39 heads 1 every-spec dependent unsupported\n\
                 18:27 FriendForm function qualifier 'N::' name 'k'@18:27\n\
                 18:47 FriendForm function qualifier 'P::' name 'g'@18:47\n\
@@ -1409,6 +1409,104 @@ namespace n {
     });
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     assert_eq!(rows, [Some(4), None, Some(4), Some(5)]);
+}
+
+#[test]
+fn dependent_function_friends_report_definition_lookup_sets() {
+    let src = "namespace acme {\n\
+  int h(long);\n\
+  int h(double);\n\
+  int h(long);\n\
+  template<class U> int g(U, long);\n\
+  template<class U> int g(U, double);\n\
+  int g(int, int);\n\
+}\n\
+namespace other { int h(long); int h(double); }\n\
+template<class T> struct S { friend int ::acme::h(T); };\n\
+template<class T> struct G { template<class U> friend int ::acme::g(U, T); };\n\
+namespace local {\n\
+  int h(long);\n\
+  int h(double);\n\
+  inline namespace v1 { int h(int); }\n\
+  using namespace other;\n\
+  template<class T> struct U { friend int h(T); };\n\
+}\n";
+    let (parsed, lines) = parse_with(src, false, |ast, sm| {
+        let line_of = |d: DeclId| sm.line_col(ast.decls.get(d).loc()).unwrap().line;
+        let mut lines = Vec::new();
+        for fd in ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend) {
+            let FriendFormAnswer::Row(row) = ast.friend_form(fd) else {
+                panic!("expected a dependent function row on line {}", line_of(fd));
+            };
+            assert_eq!(row.kind(), FriendFormKind::Function);
+            assert!(row.has(FriendFormFlags::DEPENDENT));
+            assert_eq!(row.entity(), None);
+            assert_eq!(ast.friend_binding(fd).bound, None);
+            let found = row
+                .found()
+                .map(|d| {
+                    assert_eq!(d, ast.first(d), "the set stores first declarations");
+                    line_of(d)
+                })
+                .collect::<Vec<_>>();
+            lines.push((line_of(fd), found));
+        }
+        lines
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert_eq!(lines, [(10, vec![2, 3]), (11, vec![5, 6, 7]), (17, vec![13, 14])]);
+}
+
+#[test]
+fn dependent_local_friend_uses_only_the_innermost_block() {
+    let src = "void g(double);
+template<class T> void outer() {
+  void g(T);
+  void g(long);
+  struct Inner { friend void g(T); };
+}
+";
+    let (parsed, ()) = parse_with(src, false, |ast, sm| {
+        let fd = ast.decls.ids().find(|&d| ast.decls.get(d).kind() == DeclKind::Friend).unwrap();
+        let FriendFormAnswer::Row(row) = ast.friend_form(fd) else {
+            panic!("expected a dependent function row");
+        };
+        assert!(row.has(FriendFormFlags::DEPENDENT));
+        let line_of = |d: DeclId| sm.line_col(ast.decls.get(d).loc()).unwrap().line;
+        assert_eq!(row.found().map(line_of).collect::<Vec<_>>(), [3, 4]);
+        assert_eq!(ast.friend_binding(fd).bound.map(line_of), Some(3));
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+}
+
+#[test]
+fn dependent_function_friend_lookup_stays_at_definition_when_binding_changes() {
+    let src = "namespace acme { inline namespace v1 { int h(int); } }\n\
+template<class T> struct S { friend int ::acme::h(T); };\n\
+namespace acme { int h(long); }\n\
+template struct S<long>;\n";
+    let (parsed, ()) = parse_with(src, false, |ast, sm| {
+        let line_of = |d: DeclId| sm.line_col(ast.decls.get(d).loc()).unwrap().line;
+        let friends = ast
+            .decls
+            .ids()
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .collect::<Vec<_>>();
+        let [pattern, resolved] = friends[..] else { panic!("expected two friends: {friends:?}") };
+        let FriendFormAnswer::Row(row) = ast.friend_form(pattern) else {
+            panic!("expected a dependent function row");
+        };
+        assert_eq!(row.kind(), FriendFormKind::Function);
+        assert!(row.has(FriendFormFlags::DEPENDENT));
+        let candidate = row.entity().expect("the definition-time candidate");
+        assert_eq!(line_of(candidate), 1);
+        assert_eq!(row.found().collect::<Vec<_>>(), [candidate]);
+        assert_eq!(ast.friend_binding(pattern).bound, Some(candidate));
+        let bound = ast.friend_binding(resolved).bound.expect("the resolved function");
+        assert_eq!(line_of(bound), 3);
+        assert_ne!(bound, candidate);
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
 }
 
 #[test]

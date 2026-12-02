@@ -17,15 +17,15 @@
 //!   consult, spec/sema-class.md §2.4), written at `}`, as record
 //!   indices in the class's definition.
 //!
-//! Friends of class templates, friend templates and member functions
-//! befriended by a qualified name still fall back.
+//! Dependent special members and friends befriended by a dependent
+//! qualified name still fall back.
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
 use kiln_ast::friend_form::{
     FriendBindingRule, FriendDeclSpecBits, FriendDeclSpecLocs, FriendFormFlags, FriendFormKind,
 };
 use kiln_source::Loc;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 use kiln_ast::{DeclHead, DeclId, TemplateParamListId};
@@ -185,8 +185,15 @@ impl Writer<'_, '_, '_> {
         // A friend still matched per specialization (its row, spec/ast.md
         // §23): a specialization kept with its type, a dependent special
         // member, or a [temp.friend]/5 member.
-        let per_spec = ast.decls.friend_form_row(d).is_some_and(|r| {
-            r.flags.contains(FriendFormFlags::DEPENDENT)
+        let row = ast.decls.friend_form_row(d).copied();
+        let dep_fn = row.filter(|r| {
+            r.kind == FriendFormKind::Function
+                && r.flags.contains(FriendFormFlags::DEPENDENT)
+                && r.qualifier.is_none()
+                && r.args.is_none()
+        });
+        let per_spec = row.is_some_and(|r| {
+            (r.flags.contains(FriendFormFlags::DEPENDENT) && dep_fn.is_none())
                 || (r.kind == FriendFormKind::Specialization && self.s.friend_fn_ty(d).is_some())
         });
         if per_spec || self.s.member_friends.by_friend.contains_key(&d) {
@@ -215,7 +222,6 @@ impl Writer<'_, '_, '_> {
                 ) {
                     return Err("a friend member function");
                 }
-                let row = ast.decls.friend_form_row(d).copied();
                 if let Some(r) = row
                     && r.kind == FriendFormKind::Class
                 {
@@ -236,26 +242,15 @@ impl Writer<'_, '_, '_> {
                     return Err("a friend targeting a declaration outside the class");
                 }
                 let target = self.recs.get(&t).copied().ok_or("a friend outside the image")?;
-                let spec_locs = if specs != 0 {
-                    let locs = ast.decls.friend_spec_locs(d).unwrap_or(FriendDeclSpecLocs::NONE);
-                    let enc = |bit: FriendDeclSpecBits, l: Loc| -> W<u32> {
-                        if specs & bit.bits() != 0 && l.is_valid() { self.loc(l) } else { Ok(NONE) }
-                    };
-                    [
-                        enc(FriendDeclSpecBits::CONSTEXPR, locs.constexpr_loc)?,
-                        enc(FriendDeclSpecBits::CONSTEVAL, locs.consteval_loc)?,
-                        enc(FriendDeclSpecBits::INLINE, locs.inline_loc)?,
-                    ]
-                } else {
-                    [NONE; 3]
-                };
+                let fn_found = dep_fn.map(|r| self.friend_found(r.found)).transpose()?;
                 Payload::Friend {
                     target,
                     ty: None,
                     owned: NONE,
                     specs,
-                    spec_locs,
+                    spec_locs: self.friend_spec_locations(d, specs)?,
                     class_row: None,
+                    fn_found,
                     binding,
                 }
             }
@@ -271,10 +266,36 @@ impl Writer<'_, '_, '_> {
                     specs: 0,
                     spec_locs: [NONE; 3],
                     class_row: None,
+                    fn_found: None,
                     binding,
                 }
             }
         })
+    }
+
+    fn friend_spec_locations(&mut self, d: DeclId, specs: u8) -> W<[u32; 3]> {
+        if specs == 0 {
+            return Ok([NONE; 3]);
+        }
+        let locs = self.s.ast.decls.friend_spec_locs(d).unwrap_or(FriendDeclSpecLocs::NONE);
+        let enc = |bit: FriendDeclSpecBits, l: Loc| -> W<u32> {
+            if specs & bit.bits() != 0 && l.is_valid() { self.loc(l) } else { Ok(NONE) }
+        };
+        Ok([
+            enc(FriendDeclSpecBits::CONSTEXPR, locs.constexpr_loc)?,
+            enc(FriendDeclSpecBits::CONSTEVAL, locs.consteval_loc)?,
+            enc(FriendDeclSpecBits::INLINE, locs.inline_loc)?,
+        ])
+    }
+
+    /// Earlier image records for the entities found at the definition.
+    fn friend_found(&self, found: kiln_ast::ids::ListId) -> W<Vec<u32>> {
+        self.s
+            .ast
+            .lists
+            .iter::<DeclId>(found)
+            .map(|d| self.recs.get(&d).copied().ok_or("a friend lookup outside the image"))
+            .collect()
     }
 
     /// Encodes a `FriendFormKind::Class` friend targeting class template `t`
@@ -328,6 +349,7 @@ impl Writer<'_, '_, '_> {
             specs: 0,
             spec_locs: [NONE; 3],
             class_row: Some(Box::new(FriendClassRec { name_loc, qual, qual_loc, head })),
+            fn_found: None,
             binding,
         })
     }
@@ -375,7 +397,8 @@ pub(super) fn validate_friend(
     cowners: &FxHashMap<u32, u32>,
     claimed: &mut [bool],
 ) -> Res<()> {
-    let Payload::Friend { target, ty, owned, specs, spec_locs, class_row, binding } = &d.payload
+    let Payload::Friend { target, ty, owned, specs, spec_locs, class_row, fn_found, binding } =
+        &d.payload
     else {
         return Ok(());
     };
@@ -439,6 +462,11 @@ pub(super) fn validate_friend(
         }
         return Ok(());
     }
+    if let Some(found) = fn_found
+        && (!dep_class || ty.is_some() || !friend_found_ok(img, i, target, *binding, found))
+    {
+        return bad("bad friend lookup set");
+    }
     let declared_here = |x: u32, fn_ok: bool| {
         (x as usize) < i
             && img.decls.get(x as usize).is_some_and(|r| {
@@ -469,6 +497,28 @@ pub(super) fn validate_friend(
         return bad("bad friend declaration");
     }
     Ok(())
+}
+
+fn friend_found_ok(img: &Image, i: usize, target: u32, b: FriendBindingRec, found: &[u32]) -> bool {
+    let function = |r: &DeclRec| {
+        matches!(r.payload, Payload::Function { .. } | Payload::Template { kind: 0, .. })
+    };
+    let Some(target_name) = img.decls.get(target as usize).filter(|r| function(r)).map(|r| r.name)
+    else {
+        return false;
+    };
+    let mut seen = FxHashSet::default();
+    b.rule() == Some(FriendBindingRule::InnermostNamespace)
+        && !b.introduces()
+        && found.iter().all(|&f| {
+            (f as usize) < i
+                && f != target
+                && seen.insert(f)
+                && img
+                    .decls
+                    .get(f as usize)
+                    .is_some_and(|r| r.prev == NONE && r.name == target_name && function(r))
+        })
 }
 
 /// Whether `Friend` record `d` names a friend template (it is then

@@ -131,8 +131,8 @@ impl Ast {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum FriendFormKind {
-    /// A function or function template named by a qualified name
-    /// (`friend void Bq<N>::g();`, `friend void N::f(T);`).
+    /// A function or function template with a qualified name, written
+    /// decl-specifiers, or a dependent function lookup.
     Function,
     /// A function template specialization ([temp.friend]/1.3:
     /// `friend void h<int>();`, `friend void f<>(T);`).
@@ -337,8 +337,9 @@ pub struct FriendForm {
     /// target is a declaration that is the entity, or when nothing is
     /// known; with [`FriendFormFlags::DEPENDENT`] a candidate.
     pub entity: Option<DeclId>,
-    /// The function templates lookup of a template-id's name found
-    /// ([temp.friend]/1.3), first declarations; `ListId::EMPTY` otherwise.
+    /// The first declarations from lookup of the written name: function
+    /// templates for a specialization, functions and function templates
+    /// for a dependent function friend (§23.3). Empty otherwise.
     pub found: ListId,
     /// The friend's own template-heads, outermost first
     /// (`TemplateParamListId`s; the inner one of `template <class T>
@@ -605,6 +606,16 @@ impl DeclArena {
             && r.entity.is_none()
         {
             r.entity = e;
+        }
+    }
+
+    /// Restores a carried function row's trailing requires-clause once its
+    /// declaration image has rebuilt the expressions (spec/ast.md §23.5).
+    pub fn set_friend_form_requires(&mut self, fd: DeclId, requires: ExprId) {
+        if let Some(i) = self.friend_form_index(fd).filter(|&i| i != NOT_CARRIED)
+            && let Some(row) = self.friend_forms.get_mut(i as usize)
+        {
+            row.requires = Some(requires);
         }
     }
 

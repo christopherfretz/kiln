@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4058)
+
+- Dependent function and function-template friend rows expose the
+  definition-time name lookup set through `FriendFormView::found`.
+  The set records first declarations before signature matching and
+  survives PCH and module imports (spec/ast.md §23).
+
 ### Fixed (WP-4049)
 
 - Class-scope explicit specializations of member templates inside a class
