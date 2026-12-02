@@ -198,18 +198,17 @@ impl crate::Sema<'_, '_> {
     /// lambda-expression contain an unexpanded pack, expanded by a pack
     /// expansion around it ([temp.variadic]/5; clang's
     /// `DiagnoseUnexpandedParameterPacks` with the lambda's `LocalPacks`).
-    pub fn act_on_requires_clause(&mut self, e: ExprId) -> ExprId {
+    pub fn act_on_requires_clause(&mut self, e: ExprId) -> Option<ExprId> {
         let in_declarator = self.lambdas.last().is_some_and(|top| !top.body_open);
         let unexpanded = if in_declarator {
             self.diagnose_unexpanded_lambda_declarator(e, "requires clause")
         } else {
             self.diagnose_unexpanded_written(e, "requires clause", None)
         };
-        if unexpanded {
-            let at = self.begin_loc(e);
-            return self.act_on_error_expr(&[e], at);
+        if unexpanded || self.has_errors_in(e) {
+            return None;
         }
-        e
+        Some(e)
     }
 
     /// Checks a constraint-expression where it is written (a concept's

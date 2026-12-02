@@ -705,6 +705,9 @@ impl Sema<'_, '_> {
             let _ =
                 self.inst.concepts.member_constraints.insert(f, (pattern_eq.unwrap_or(f), args));
         }
+        if let Some(ls) = self.open_fn_constraint_locals(s) {
+            self.insert_open_fn_constraint_locals(f, ls);
+        }
         // A specialization's implicit `==` is instantiated from its
         // pattern's (clang `InstantiateClass` instantiates the pattern's
         // implicit declaration; spec/sema-class.md §4.12).

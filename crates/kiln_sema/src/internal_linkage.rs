@@ -121,7 +121,8 @@ impl Sema<'_, '_> {
                 continue;
             }
             if (kind.is_function() || kind == DeclKind::Var)
-                && let Some(prev) = self.attr_merge_prev(d)
+                && let Some(prev) =
+                    self.attr_merge_prev(d).or_else(|| self.first_function_spec_attr_match(d))
                 && !self.ast.has_internal_linkage_attr(prev)
             {
                 self.internal_linkage_on_redecl(d, prev, node, name, &mut dropped_redecl);

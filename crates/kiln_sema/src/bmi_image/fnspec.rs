@@ -2,29 +2,28 @@
 //! image (WP-1352, spec/modules.md §11.11 "Forms carried by WP-1352").
 //!
 //! `template <> double strtod_<double>(const char *, char **);`
-//! ([temp.expl.spec]) is two declarations in sema: the specialization the
-//! declaration matched (made by deduction, `SpecKind::Undeclared`, then
-//! marked explicit) and the written declaration, a redeclaration of it
-//! (`function_spec_redecl`) with its own parameters, specifiers and body,
-//! listed in its lexical context but in no lookup table. The writer makes
-//! no record for the first: the written declaration is a `Function`
-//! record with no previous declaration, listed in the specialization
+//! ([temp.expl.spec]) adopts the specialization matched by deduction as
+//! the written declaration, with its own parameters, specifiers and body.
+//! The writer makes a `Function` record with no previous declaration,
+//! listed in the specialization
 //! section (`cspecs`, as an explicit class or variable specialization)
 //! with its function template's record and the converted arguments. A
 //! body naming the specialization names that record. The reader finds or
 //! makes the specialization through `get_function_spec`, marks it
-//! explicit as `act_on_explicit_function_spec` does, and builds the
-//! record as its redeclaration.
+//! explicit as `act_on_explicit_function_spec` does, and adopts it
+//! as the written declaration.
 //!
 //! What the unit's uses set on the first declaration (`USED`,
 //! `REFERENCED`) is the `fsuses` section, (record, bits) pairs: the reader
 //! marks the specialization so once the bodies are built, as replay's
 //! uses did.
 
+use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{DeclKind, FnSpec, TemplLinkKind};
+use kiln_ast::ids::ListId;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::ArgView;
-use kiln_ast::{DeclHead, DeclId, QualType};
+use kiln_ast::{AttrId, DeclHead, DeclId, QualType};
 use kiln_source::Loc;
 
 use super::classtempl::{CArg, ClassSpec};
@@ -91,26 +90,6 @@ pub(super) fn validate_fn_spec_uses(img: &Image) -> Res<()> {
 }
 
 impl Writer<'_, '_, '_> {
-    /// Whether `d` is the first declaration of an explicit specialization
-    /// of a carried function template at namespace scope: it has no
-    /// record (its written declaration stands for it).
-    pub(super) fn fn_spec_first(&self, d: DeclId) -> bool {
-        let ast = &self.s.ast;
-        ast.decls.function(d).is_some()
-            && ast.first(d) == d
-            && ast.redecls_of(d).nth(1).is_some()
-            && ast.spec_info(d).is_some_and(|(_, si)| {
-                si.kind == SpecKind::ExplicitSpecialization
-                    && self.recs.contains_key(&ast.first(si.template))
-            })
-    }
-
-    /// Whether `d`'s previous declaration `p` is such a first
-    /// declaration (`d` then has no previous record).
-    pub(super) fn fn_spec_prev(&self, d: DeclId, p: DeclId) -> bool {
-        self.s.ast.first(d) == p && self.fn_spec_first(p)
-    }
-
     /// Lists record `i`, written declaration `d` of an explicit
     /// specialization of a function template, in the specialization
     /// section; `false` when `d` is no such declaration.
@@ -122,10 +101,10 @@ impl Writer<'_, '_, '_> {
         let s = ast.first(d);
         let Some((_, si)) = ast.spec_info(s) else { return Ok(false) };
         let si = *si;
-        if s == d || si.kind != SpecKind::ExplicitSpecialization {
+        if si.kind != SpecKind::ExplicitSpecialization {
             return Ok(false);
         }
-        if ast.redecls_of(s).count() != 2 {
+        if s != d || ast.redecls_of(s).nth(1).is_some() {
             return Err(REDECLARED);
         }
         let ns = |c: Option<DeclId>| {
@@ -158,8 +137,6 @@ impl Writer<'_, '_, '_> {
         if bits != 0 {
             self.img.fsuses.uses.push((i, bits));
         }
-        // A body naming the specialization names the written declaration.
-        self.recs.insert(s, i);
         Ok(true)
     }
 }
@@ -180,7 +157,7 @@ impl Sema<'_, '_> {
         h: &DeclHead,
         ty: QualType,
         fspec: FnSpec,
-    ) -> Option<DeclId> {
+    ) -> Option<(DeclId, ListId)> {
         let c = img.cspecs.get_fn(i)?;
         let tmpl = self.ast.first(ids[c.template_rec() as usize]);
         let args = self.image_spec_args(img, tys, ids, c);
@@ -193,16 +170,44 @@ impl Sema<'_, '_> {
             x.from = info.template;
             x.point_of_instantiation = Loc::INVALID;
         });
-        if info.kind != SpecKind::ExplicitSpecialization {
-            self.ast.decls.respecify_function(s, fspec);
-            if self.ast.annots.has_list(s) {
-                self.ast.annots.clear(s);
-            }
-        }
         let lexical = h.lexical.unwrap_or(h.ctx);
-        let f = self.builder().function_spec_redecl(s, lexical, h.loc, ty, fspec);
+        let (f, matched_params) = if info.kind == SpecKind::ExplicitSpecialization {
+            (self.builder().function_spec_redecl(s, lexical, h.loc, ty, fspec), ListId::EMPTY)
+        } else {
+            (s, self.declare_first_function_spec(s, lexical, h.loc, ty, fspec))
+        };
         self.image_set_written(img, tys, ids, c, sugared, f);
-        Some(f)
+        Some((f, matched_params))
+    }
+
+    /// Reattaches the primary's message expressions after `image_attr_exprs`.
+    /// The specialization adopted the attribute copies before their operand
+    /// expressions were available. Written attributes keep their own operands.
+    pub(super) fn image_fn_spec_messages(&mut self, f: DeclId, pat: DeclId) {
+        let ast = &self.ast;
+        let attrs: Vec<_> = ast
+            .lists
+            .iter::<AttrId>(ast.attrs.of_decl(f))
+            .filter_map(|a| {
+                let n = ast.attrs.get(a);
+                if n.flags & AttrNode::FROM_SPEC_MATCH == 0
+                    || !matches!(n.kind, AttrKind::DEPRECATED | AttrKind::NODISCARD)
+                {
+                    return None;
+                }
+                // The clone keeps the source token location, including
+                // when it came from a redeclaration of the primary.
+                let source = ast
+                    .redecls_of(pat)
+                    .flat_map(|r| ast.lists.iter::<AttrId>(ast.attrs.of_decl(r)))
+                    .map(|o| ast.attrs.get(o))
+                    .find(|o| o.kind == n.kind && o.loc == n.loc)?;
+                Some((a, source.a, source.b))
+            })
+            .collect();
+        for (a, x, y) in attrs {
+            self.ast.attrs.set_args(a, x, y);
+        }
     }
 
     /// Marks the explicit specializations the unit used, once the bodies
