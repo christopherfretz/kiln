@@ -540,6 +540,23 @@ impl DeclMap {
         Ok(())
     }
 
+    /// Test-only helper: swaps the `P'` images of two mapped `P` declarations
+    /// while keeping `forward` and `inverse` mutually consistent.
+    #[doc(hidden)]
+    pub fn swap_mapped_for_test(&mut self, a: DeclId, b: DeclId) -> bool {
+        if a == b {
+            return false;
+        }
+        let (Some(&a_prime), Some(&b_prime)) = (self.forward.get(&a), self.forward.get(&b)) else {
+            return false;
+        };
+        self.forward.insert(a, b_prime);
+        self.forward.insert(b, a_prime);
+        self.inverse.insert(b_prime, a);
+        self.inverse.insert(a_prime, b);
+        true
+    }
+
     /// Deterministic canonical text representation of this map (for
     /// byte-identical determinism checks).
     pub fn to_canonical_string(&self) -> String {
