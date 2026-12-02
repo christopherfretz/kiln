@@ -3456,7 +3456,7 @@ impls and their classification tables; every other table derives `Snap`.
   restoring compilation's own option decides whether that section is
   read or skipped (§18.10.1). Within the table, the scratch of one
   declaration or instantiation (`inst_target`, `spec_pending`,
-  `spec_last`, `spec_key`, empty at rest) is transient, its two
+  `spec_last`, `spec_watch`, `spec_key`, empty at rest) is transient, its two
   indexes (`adl_index`, `spec_seen`) are rebuilt, and its `on` bit is
   the restoring compilation's.
 - **Validated** on read (an `Invalid` error, never a panic): arena
@@ -5464,7 +5464,7 @@ names to be carried.
   **Rebuilt** on read: the set index, the found-set index and the row
   de-duplication index, from the sets and the live rows. **Transient**: the scratch of one
   declaration or one instantiation (`inst_target`, `spec_pending`,
-  `spec_last`, `spec_key`), empty at the end of a prefix.
+  `spec_last`, `spec_watch`, `spec_key`), empty at the end of a prefix.
 - **Validated** on read (an `Invalid` error, never a panic): every
   entry, row and set id in range, every qualifier before the entry it
   qualifies, the leads sorted and each `::` on a globally qualified
@@ -7904,6 +7904,36 @@ no re-walk), and ADL routes re-scan the associated namespaces for the
 selected winner only; the resulting route sets are interned in
 `WrittenRefs`.
 
+**Presence (WP-3959).** A route set is present on **every** row of the
+kinds above (once its lookup selected a function, or failed as a
+resolved row records) and **absent** on every other row. Absence is
+therefore information, never a hole: `route_state(id) -> RouteState`
+(with `spec_route_state`, `subst_route_state`, `token_less_route_state`
+and the `Ast::token_less_route_state` forwarder) answers
+
+- `NotInScope`: no route set; the row's lookup is not one of the kinds
+  above (a qualified name, a member access, a use of a name that is not
+  the callee of a call, ...). It never means "unknown";
+- `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
+  of them (empty for a member or built-in winner, C1);
+- `Incomplete`: the set is present but fail-closed (C5); a client treats
+  its routes as unknown and refuses.
+
+`route_set_id`/`routes_complete` stay as they were (`routes_complete` is
+`route_state == Complete`). The check is part of the invariant test
+(§18.16.5, **P**): every row of an unqualified call — a `CallExpr` whose
+callee, through parentheses and implicit conversions, is an unqualified
+`DeclRefExpr` — of an operator or of a literal operator that selects a
+non-member function has a route set (allocation and deallocation
+functions, `[expr.new]`/`[expr.delete]`, are not operator lookups and
+have none). In
+particular the per-specialization row of a dependent call keeps its
+route set (and `how`, and its ADL set) when building the call
+instantiates a constexpr winner's definition whose own overload
+resolutions run before the call's lookup is described (§18.9.4; the
+resolution's rows are kept per overload set, not in a single
+last-resolution slot).
+
 #### 18.16.2 Bringers (A1–A2)
 
 `AdlSet` carries, for each namespace in `adl_set.namespaces()`, the
@@ -8060,6 +8090,12 @@ function declaration).
   an ordinary lookup that stopped in a class scope, a directive path step
   that maps to no directive declaration, and directive paths past
   `MAX_UDIR_PATH_STEPS` ("Directive paths" above).
+  `route_state` (and its `spec_`/`subst_`/`token_less_` variants) reads
+  this three-valued (WP-3959): `Complete` when the flag is set,
+  `Incomplete` when a set is present without it, and `NotInScope` when
+  the row has no set, which by §18.16.1 is never a hole. Because every
+  in-scope row has a set, C1–C4 apply to every complete in-scope row
+  rather than to whichever rows happened to get one.
 - **C6:** a rewritten or reversed comparison carries the routes of the
   rewritten name's lookup (`operator==` or `operator<=>`), and the row
   carries `REF_REWRITTEN` (and `REF_REVERSED` when reversed).
@@ -8075,7 +8111,8 @@ function declaration).
   cached in `WrittenRefs::spec_ord_routes` so template instantiations can
   combine them with live ADL routes without re-walking the wrong scope.
 - **Public API.** On `WrittenRefs`: `lookup_names`, `routes`,
-  `route_flags`, `routes_complete`, plus `spec_*`, `subst_*`, and
+  `route_flags`, `routes_complete`, `route_state` (WP-3959, §18.16.1),
+  plus `spec_*`, `subst_*`, and
   `token_less_*` variants (and `Ast::token_less_*` forwarders); on
   `AdlSet`: `namespace_bringers`, `bringers`, `namespaces_with_bringers`.
 - **PCH & BMI carriage.** `WrittenRefsSection` carries `AdlSet` bringer
@@ -8122,12 +8159,24 @@ function declaration).
   `crates/kiln_parse/tests/written_refs_accounting.rs`
   (`routes_and_bringers_satisfy_invariants` verifying A1, A2, C1, C3, C4
   including `Ordinary` scopes with 0 violations across 941 TUs / 2,140
-  ADL sets / 3,639 complete route sets, and
+  ADL sets / 3,639 complete route sets, plus the presence invariant P of
+  §18.16.1 (WP-3959: 0 violations across 951 TUs / 1,882 call and
+  operator rows; before the fix 4 rows of unqualified calls in the corpus,
+  in `temp.inst/constexpr-mutual-recursion.cpp` and
+  `temp.friend/friend-template-body-names-own-specialization.cpp`, and
+  16 in `<bits/stdc++.h>`);
+  `routes_and_bringers_satisfy_invariants_in_the_standard_library`,
+  ignored, the same over `<bits/stdc++.h>` or `KILN_REFS_TU` with the
+  host's libstdc++; and
   `routes_and_bringers_block_scope_and_extern_c_invariants`),
+  `crates/kiln_ast/src/written_refs.rs` (`route_state_is_three_valued`,
+  `a_watched_set_keeps_its_rows_across_nested_resolutions`),
   `crates/kiln_driver/tests/written_refs_carry.rs`
   (`adl_routes_and_bringers_round_trip_through_pch`,
-  `adl_routes_and_bringers_round_trip_through_module_image`), and
-  `tests/conformance/written_refs/adl-routes.cpp`. Directive paths
+  `adl_routes_and_bringers_round_trip_through_module_image`),
+  `tests/conformance/written_refs/adl-routes.cpp`, and
+  `tests/conformance/written_refs/kd1-routes*.cpp` (WP-3959: one golden
+  at C++17 and C++20, through `#include`, `-include` and a PCH). Directive paths
   (WP-3961): `crates/kiln_ast/src/written_refs_carry.rs`
   (`udir_chains_round_trip_and_validate`),
   `crates/kiln_parse/tests/written_refs.rs`

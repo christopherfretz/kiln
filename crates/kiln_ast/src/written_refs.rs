@@ -616,6 +616,36 @@ pub(crate) struct UdirChainRec {
     pub(crate) len: u32,
 }
 
+/// Whether a row carries a lookup-route record (spec/ast.md §18.16.1,
+/// WP-3959). A route set is present on every row §18.16.1 puts in scope
+/// and absent on every other row, so `NotInScope` means "not a lookup of
+/// this kind" and never "unknown".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RouteState {
+    /// No route set: the row's lookup is not one §18.16.1 covers (a
+    /// qualified name, a member access, a non-call use of a name, ...).
+    NotInScope,
+    /// The route set lists every route of the selected function
+    /// ([`ROUTES_COMPLETE`]; empty for a member or built-in winner).
+    Complete,
+    /// The route set is present but a route could not be computed exactly
+    /// (fail-closed, §18.16.4 C5): treat the routes as unknown.
+    Incomplete,
+}
+
+impl RouteState {
+    /// The state of a row whose route-set id is `set`, with `flags` its
+    /// record's flags.
+    #[inline]
+    fn of(set: Option<RouteSetId>, flags: impl FnOnce(RouteSetId) -> u8) -> Self {
+        match set {
+            None => RouteState::NotInScope,
+            Some(s) if flags(s) & ROUTES_COMPLETE != 0 => RouteState::Complete,
+            Some(_) => RouteState::Incomplete,
+        }
+    }
+}
+
 /// The id of an interned lookup-route record (index + 1): equal ids hold
 /// identical looked-up names, routes, and flags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
@@ -1070,6 +1100,15 @@ pub struct TokenLessSelection {
     pub flags: u8,
 }
 
+/// A rebuilt overload set whose resolution's rows are collected after
+/// nested work ([`WrittenRefs::watch_spec_last`], WP-3959).
+#[derive(Clone, Copy, Debug)]
+struct SpecWatch {
+    set: ExprId,
+    spec: Option<SpecRefId>,
+    key: Option<(ScopeRef, u32)>,
+}
+
 /// The table (spec/ast.md §18). Transient in snapshots (§17).
 #[derive(Clone, Debug, Default)]
 pub struct WrittenRefs {
@@ -1148,6 +1187,13 @@ pub struct WrittenRefs {
     /// The per-specialization entry the last overload-resolution patch
     /// made, with the overload set it resolved.
     spec_last: Option<(ExprId, SpecRefId)>,
+    /// The rebuilt overload sets of instantiated calls whose rows are
+    /// collected only after the call is built (innermost last), each with
+    /// the per-specialization and keyed rows its resolution made: building
+    /// the winner's reference can instantiate a constexpr definition whose
+    /// own resolutions overwrite `spec_last` and the keyed `last` (§18.9.4,
+    /// WP-3959). Transient, as `spec_last`.
+    spec_watch: Vec<SpecWatch>,
     /// The specialization the frames below depth `.0` stand for while a
     /// function template specialization's signature is substituted
     /// (§18.9.2): its declaration exists before its frame's entity says.
@@ -2396,6 +2442,18 @@ impl WrittenRefs {
         self.route_flags(id) & ROUTES_COMPLETE != 0
     }
 
+    /// Whether entry `id` has a route set, and whether it is complete
+    /// (§18.16.1, WP-3959).
+    pub fn route_state(&self, id: WrittenRefId) -> RouteState {
+        self.route_state_of(self.route_set_id(id))
+    }
+
+    /// The [`RouteState`] of a row whose route-set id is `set`.
+    #[inline]
+    pub fn route_state_of(&self, set: Option<RouteSetId>) -> RouteState {
+        RouteState::of(set, |s| self.route_flags_of(s))
+    }
+
     /// Remembers the definition-time ordinary lookup routes of dependent
     /// pattern entry `id` for candidate `decl` (first declaration; §18.16).
     pub fn note_pattern_ord_routes(&mut self, id: WrittenRefId, decl: DeclId, set: RouteSetId) {
@@ -2707,13 +2765,22 @@ impl WrittenRefs {
     /// `index` of scope `scope`.
     pub fn set_subst_last(&mut self, x: ExprId, scope: ScopeRef, index: u32) {
         self.subst.last = Some((x, scope, index));
+        if let Some(w) = self.watch_of(x) {
+            w.key = Some((scope, index));
+        }
     }
 
-    /// The keyed row resolving the overload set `x` made, once.
+    /// The keyed row resolving the overload set `x` made, once (kept by
+    /// [`watch_spec_last`](Self::watch_spec_last) as for
+    /// [`take_spec_last`](Self::take_spec_last)).
     pub fn take_subst_last(&mut self, x: ExprId) -> Option<(ScopeRef, u32)> {
+        let watched = self.watch_of(x).and_then(|w| w.key.take());
         match self.subst.last.take() {
             Some((e, s, i)) if e == x => Some((s, i)),
-            _ => None,
+            other => {
+                self.subst.last = other;
+                watched
+            }
         }
     }
 
@@ -2733,14 +2800,48 @@ impl WrittenRefs {
     /// Remembers that resolving the overload set `x` made entry `id`.
     pub fn set_spec_last(&mut self, x: ExprId, id: SpecRefId) {
         self.spec_last = Some((x, id));
+        if let Some(w) = self.watch_of(x) {
+            w.spec = Some(id);
+        }
     }
 
-    /// The entry resolving the overload set `x` made, once.
+    /// The entry resolving the overload set `x` made, once: from the
+    /// last-resolution slot, or kept by [`watch_spec_last`](Self::watch_spec_last)
+    /// when a nested resolution overwrote the slot meanwhile.
     pub fn take_spec_last(&mut self, x: ExprId) -> Option<SpecRefId> {
+        let watched = self.watch_of(x).and_then(|w| w.spec.take());
         match self.spec_last.take() {
             Some((e, id)) if e == x => Some(id),
-            _ => None,
+            other => {
+                self.spec_last = other;
+                watched
+            }
         }
+    }
+
+    /// The rows resolving the rebuilt overload set `x` makes are kept for
+    /// [`take_spec_last`](Self::take_spec_last) and
+    /// [`take_subst_last`](Self::take_subst_last) until
+    /// [`unwatch_spec_last`](Self::unwatch_spec_last), whatever nested
+    /// resolutions happen in between (§18.9.4, WP-3959).
+    pub fn watch_spec_last(&mut self, x: ExprId) {
+        self.spec_watch.push(SpecWatch { set: x, spec: None, key: None });
+    }
+
+    /// Ends [`watch_spec_last`](Self::watch_spec_last) for `x`.
+    pub fn unwatch_spec_last(&mut self, x: ExprId) {
+        if let Some(i) = self.spec_watch.iter().rposition(|w| w.set == x) {
+            self.spec_watch.remove(i);
+        }
+    }
+
+    /// The innermost watch of the overload set `x`.
+    #[inline]
+    fn watch_of(&mut self, x: ExprId) -> Option<&mut SpecWatch> {
+        if self.spec_watch.is_empty() {
+            return None;
+        }
+        self.spec_watch.iter_mut().rev().find(|w| w.set == x)
     }
 
     /// Sets (or clears, returning the previous one) the specialization
@@ -2884,6 +2985,11 @@ impl WrittenRefs {
     /// True when per-specialization entry `r` has [`ROUTES_COMPLETE`] set.
     pub fn spec_routes_complete(&self, r: &SpecRef) -> bool {
         r.routes.is_some_and(|s| self.route_flags_of(s) & ROUTES_COMPLETE != 0)
+    }
+
+    /// [`route_state`](Self::route_state) of per-specialization entry `r`.
+    pub fn spec_route_state(&self, r: &SpecRef) -> RouteState {
+        self.route_state_of(r.routes)
     }
 
     /// The using-directive entry `id` was found through (§18.7.3).
@@ -3198,6 +3304,11 @@ impl WrittenRefs {
     /// True when token-less selection `r` has [`ROUTES_COMPLETE`] set.
     pub fn token_less_routes_complete(&self, r: &TokenLessSelection) -> bool {
         r.routes.is_some_and(|s| self.route_flags_of(s) & ROUTES_COMPLETE != 0)
+    }
+
+    /// [`route_state`](Self::route_state) of token-less selection `r`.
+    pub fn token_less_route_state(&self, r: &TokenLessSelection) -> RouteState {
+        self.route_state_of(r.routes)
     }
 
     /// The bytes (live, reserved) of the token-less table (§18.15.5).
@@ -4159,6 +4270,12 @@ impl crate::Ast {
         self.written_refs.token_less_routes_complete(row)
     }
 
+    /// Whether token-less selection `row` has a route set, and whether it
+    /// is complete (§18.16.1, WP-3959).
+    pub fn token_less_route_state(&self, row: &TokenLessSelection) -> RouteState {
+        self.written_refs.token_less_route_state(row)
+    }
+
     /// The declaration of a dependent entry's found set that the
     /// per-specialization row `r` selected (spec/ast.md §18.12, the join
     /// of the two): the first declaration of what lookup found (`found`,
@@ -4677,6 +4794,76 @@ mod tests {
             flags: 0,
             how: RefLookup::Member,
         }
+    }
+
+    /// `route_state` and its row variants tell a row without a route set
+    /// (`NotInScope`) from a complete and an incomplete one (spec/ast.md
+    /// §18.16.1, WP-3959).
+    #[test]
+    fn route_state_is_three_valued() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let w = t.push(entry(None)).unwrap();
+        let name = [DeclName::EMPTY];
+        let route =
+            Route { found: DeclId::new(7), kind: RouteKind::AdlNamespace { ns: DeclId::new(3) } };
+        let complete = t.intern_routes(&name, &[route], ROUTES_COMPLETE);
+        let incomplete = t.intern_routes(&name, &[], 0);
+        assert_eq!(t.route_state(w), RouteState::NotInScope);
+        assert!(!t.routes_complete(w));
+        t.set_routes(w, incomplete);
+        assert_eq!(t.route_state(w), RouteState::Incomplete);
+        assert!(!t.routes_complete(w));
+        t.set_routes(w, complete);
+        assert_eq!(t.route_state(w), RouteState::Complete);
+        assert!(t.routes_complete(w));
+        // An empty complete set (a member or built-in winner) is in scope.
+        let member = t.intern_routes(&name, &[], ROUTES_COMPLETE);
+        assert_eq!(t.route_state_of(Some(member)), RouteState::Complete);
+        for (set, want) in [
+            (None, RouteState::NotInScope),
+            (Some(incomplete), RouteState::Incomplete),
+            (Some(complete), RouteState::Complete),
+        ] {
+            let spec = SpecRef { routes: set, ..spec_row(w, 10, 20) };
+            assert_eq!(t.spec_route_state(&spec), want);
+            assert_eq!(t.spec_routes_complete(&spec), want == RouteState::Complete);
+            let subst = SubstRef::of_spec(&spec);
+            assert_eq!(t.subst_route_state(&subst), want);
+            assert_eq!(t.subst_routes_complete(&subst), want == RouteState::Complete);
+        }
+    }
+
+    /// A watched overload set keeps the rows its resolution made while a
+    /// nested resolution overwrites the last-resolution slots (§18.9.4,
+    /// WP-3959); an unwatched one still reads only the slot.
+    #[test]
+    fn a_watched_set_keeps_its_rows_across_nested_resolutions() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let w = t.push(entry(None)).unwrap();
+        let (outer, inner) = (ExprId::new(5), ExprId::new(9));
+        let a = t.push_spec(spec_row(w, 10, 20));
+        let b = t.push_spec(spec_row(w, 11, 21));
+        let scope = ScopeRef { index: 0, serial: 1, flags: 0 };
+        t.watch_spec_last(outer);
+        t.set_spec_last(outer, a);
+        t.set_subst_last(outer, scope, 3);
+        // The winner's constexpr definition resolves its own call.
+        t.set_spec_last(inner, b);
+        t.set_subst_last(inner, scope, 4);
+        assert_eq!(t.take_spec_last(outer), Some(a));
+        assert_eq!(t.take_subst_last(outer), Some((scope, 3)));
+        assert_eq!(t.take_spec_last(outer), None, "taken once");
+        // The slot still holds the inner set's rows.
+        assert_eq!(t.take_spec_last(inner), Some(b));
+        assert_eq!(t.take_subst_last(inner), Some((scope, 4)));
+        t.unwatch_spec_last(outer);
+        assert!(t.spec_watch.is_empty());
+        // Unwatched: a nested resolution overwrites the slot.
+        t.set_spec_last(outer, a);
+        t.set_spec_last(inner, b);
+        assert_eq!(t.take_spec_last(outer), None);
     }
 
     #[test]

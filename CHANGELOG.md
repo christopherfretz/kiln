@@ -182,6 +182,30 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   directive set is indexed by hash and the directives consumed at a scope
   are taken in one pass (each was a linear scan per directive).
 
+### Added (WP-3959)
+
+- Written references: `route_state(id) -> RouteState { NotInScope,
+  Complete, Incomplete }` (with `spec_route_state`, `subst_route_state`,
+  `token_less_route_state`, `route_state_of`, and the
+  `Ast::token_less_route_state` forwarder), a three-valued read of a
+  row's lookup routes. spec/ast.md §18.16.1 now states that a route set
+  is present on every row it puts in scope and absent otherwise, so
+  `NotInScope` means "not a lookup of this kind", never "unknown"; the
+  route invariant test checks it (presence invariant P) over the
+  written-reference corpus, and an ignored variant over
+  `<bits/stdc++.h>` or any `KILN_REFS_TU`. The dump is unchanged.
+
+### Fixed (WP-3959)
+
+- Written references: the per-specialization row of an instantiated
+  unqualified call kept only its selected function, without `how`, the
+  ADL set or the lookup routes, when building the call instantiated a
+  constexpr winner's definition whose own overload resolutions (an
+  overloaded member call such as `c.begin()`) overwrote the
+  last-resolution slot before the call's lookup was described. The
+  call's rows are now kept until it is described (spec/ast.md §18.9.4,
+  §18.16).
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by
