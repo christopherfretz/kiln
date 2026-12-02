@@ -1130,6 +1130,7 @@ impl Sema<'_, '_> {
         name_loc: Loc,
     ) -> Option<DeclId> {
         let s = m.spec;
+        self.warn_explicit_spec_storage(ds);
         let (i, info) = self.ast.spec_info(s).map(|(i, x)| (i, *x))?;
         // [temp.expl.spec]/3: in a scope where the template may be
         // defined (clang's `CheckTemplateSpecializationScope`; WP-235).
@@ -1722,6 +1723,7 @@ impl Sema<'_, '_> {
         m: DeclId,
         name_loc: Loc,
     ) -> Option<DeclId> {
+        self.warn_explicit_spec_storage(ds);
         let (i, info) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x))?;
         let used = self.ast.decls.get(m).has(DeclFlags::USED) || self.ast.definition(m).is_some();
         let after_inst = match info.kind {

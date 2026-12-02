@@ -746,9 +746,17 @@ impl Parser<'_, '_> {
         };
         let name_loc = self.bump().span.lo;
         let name_span = kiln_source::Span::new(name_loc, self.prev_end());
-        if self.s.ast.templates.param_list(head).requires.is_some() {
-            // [temp.concept]/4: a requires-clause in the template head,
-            // diagnosed at the name.
+        let params = self.s.ast.templates.param_list(head);
+        if params.requires.is_some()
+            || self
+                .s
+                .ast
+                .lists
+                .iter::<DeclId>(params.params)
+                .any(|p| self.s.ast.template_parm(p).is_some_and(|p| p.constraint.is_some()))
+        {
+            // [temp.concept]/4: either source of associated constraints
+            // in the template head is diagnosed at the concept's name.
             let d = self.s.diag(DiagId::parse_concept_has_constraints, name_loc);
             self.emit(d);
         }

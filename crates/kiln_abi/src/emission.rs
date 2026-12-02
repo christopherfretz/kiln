@@ -851,7 +851,8 @@ impl<'a> Emit<'a> {
     /// The explicit instantiation kind of class `first`, itself or as a
     /// member class of an explicitly instantiated class (the innermost
     /// non-implicit kind decides; `None` when implicit or explicitly
-    /// specialized).
+    /// specialized). An instantiated class-scope specialization reads
+    /// its enclosing class's kind.
     pub fn class_explicit_inst_kind(&self, first: DeclId) -> Option<SpecKind> {
         let ast = self.ast;
         let mut c = Some(first);
@@ -872,6 +873,9 @@ impl<'a> Emit<'a> {
                     | SpecKind::ExplicitInstantiationDefinition),
                 ) => return Some(k),
                 Some(SpecKind::ImplicitInstantiation | SpecKind::Undeclared) => {}
+                Some(SpecKind::ExplicitSpecialization)
+                    if ast.class_scope_specialization_pattern(d).is_some()
+                        && !ast.excluded_from_explicit_instantiation(d) => {}
                 _ => return None,
             }
             c = ast.decls.get(d).ctx();

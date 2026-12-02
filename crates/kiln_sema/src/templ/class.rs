@@ -1082,7 +1082,7 @@ impl Sema<'_, '_> {
             // The template-id of a class-scope explicit specialization
             // selects the class. Its definition introduces no template
             // parameters, so its own members follow the enclosing levels.
-            if !self.is_instantiated_explicit_class(spec, info) {
+            if self.ast.class_scope_specialization_pattern(spec).is_none() {
                 args.push(info.args, tmpl, LevelMode::Substitute);
             }
             args
@@ -2429,19 +2429,11 @@ impl Sema<'_, '_> {
     pub(crate) fn spec_pattern_class(&self, spec: DeclId, tmpl: DeclId) -> Option<DeclId> {
         if let Some((_, info)) = self.ast.spec_info(spec)
             && (self.ast.partial_spec_info(info.from).is_some()
-                || self.is_instantiated_explicit_class(spec, info))
+                || self.ast.class_scope_specialization_pattern(spec).is_some())
         {
             return self.ast.definition(info.from);
         }
         self.ast.definition(self.pattern_of(self.inst_template(tmpl)).unwrap_or(spec))
-    }
-
-    /// Whether this class is an explicit specialization instantiated
-    /// with its enclosing class.
-    fn is_instantiated_explicit_class(&self, spec: DeclId, info: &SpecInfo) -> bool {
-        info.kind == SpecKind::ExplicitSpecialization
-            && self.kind_of(spec) == DeclKind::CXXRecord
-            && info.from != self.ast.first(spec)
     }
 
     /// The declaration of `f` instantiated from a pattern:
@@ -2606,7 +2598,13 @@ impl Sema<'_, '_> {
 
     /// A call uses parameter `p`'s default argument at `loc`: the
     /// instantiations deferred while building it are queued now.
-    pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId, loc: Loc) {
+    pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId) {
+        // Even a resolved call in a dependent context does not yet
+        // instantiate definitions referenced by the omitted argument.
+        // Substitution visits the use again when it builds the call.
+        if self.in_template() {
+            return;
+        }
         let Some(d) = self.ast.decls.param(p).and_then(|x| x.default_arg) else { return };
         let Some(uses) = self.inst.deferred_default_uses.get(&d) else { return };
         // Clang marks these references at the call even when the call
@@ -2614,7 +2612,7 @@ impl Sema<'_, '_> {
         // transferring the inner argument's uses to the outer one.
         let saved = self.inst.default_arg_uses.take();
         for (f, at) in uses.clone() {
-            self.note_used_for_instantiation(f, loc);
+            self.note_used_for_instantiation(f, at);
             self.note_undefined_use(f, at);
         }
         self.inst.default_arg_uses = saved;

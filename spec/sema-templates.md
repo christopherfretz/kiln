@@ -1227,8 +1227,9 @@ concept-definition   := 'template' template-head 'concept' identifier attribute*
 
 **Concept definitions.**
 - A concept cannot be constrained.
-- The parser rejects a requires-clause after the template-head of a
-  concept: "concept cannot have associated constraints".
+- The parser diagnoses associated constraints at the concept's name
+  when a template parameter is constrained or the head has a
+  requires-clause ([temp.concept]/4, WP-3984).
 - `concept bool` is rejected.
 
 **Abbreviated function templates** ([dcl.fct]/22). Each parameter whose
@@ -2753,8 +2754,10 @@ definition marks the class's vtable used, and that of each member class
 it gives the definition kind, so their virtual members are odr-used and
 an implicit virtual destructor is defined with it (clang
 `MarkVTableUsed(..., true)`; WP-730,
-`temp.explicit/vtable-implicit-virtual-destructor-run.cpp`). A
-member explicit instantiation of a constructor or destructor
+`temp.explicit/vtable-implicit-virtual-destructor-run.cpp`). A class-scope
+explicit specialization redeclared with the enclosing class inherits the
+enclosing explicit instantiation kind for its members (CWG 727, WP-3987).
+A member explicit instantiation of a constructor or destructor
 (`template X<int>::X();`) reaches sema through the special-member
 declarator path and names the existing member (WP-170). An explicit
 instantiation may not be `inline` ("explicit instantiation cannot be

@@ -3,6 +3,7 @@
 // internal mangling ID at the definition, before later global emissions.
 template<class T> constexpr int g(T t) { return t(); }
 constexpr int f(int x = g([] { return 1; })) { return x; }
+constexpr int unused(int x = g([] { return 0; })) { return x; }
 template<class T> int k(T t) { return t(); }
 int a() { return k([] { return 2; }); }
 int b() { return f(); }
@@ -13,3 +14,4 @@ struct DA {
 int before() { return DA::templ<char>(); }
 template<class T> int DA::templ(int x) { return x; }
 int after() { return DA::templ<int>(); }
+int global = k([] { return 4; });

@@ -21,7 +21,7 @@ use kiln_source::{Loc, Span};
 
 use crate::Sema;
 use crate::decl::TagUse;
-use crate::declspec::Declarator;
+use crate::declspec::{DeclSpec, Declarator};
 use crate::templ::deduce::{DeducedArgs, Tdk};
 
 /// A declarator-id `v<args>` naming variable template `template` after a
@@ -310,6 +310,11 @@ impl Sema<'_, '_> {
                 Ok((Some(p), self.ast.types.elaborated(keyword, None, t)))
             }
             TagForm::ExplicitSpec => {
+                if let Some(q) = qualifier
+                    && let Some(name) = self.ast.decls.get(tmpl).name().as_ident()
+                {
+                    self.check_qualified_member_tag(q, name, name_loc);
+                }
                 let spec =
                     self.act_on_explicit_class_spec(keyword, tmpl, args, &locs, use_, range)?;
                 if let Some(nns) = qual_nns {
@@ -484,6 +489,18 @@ impl Sema<'_, '_> {
             self.diag(id, loc).arg(self.decl_name(tmpl)).arg(self.decl_name(tctx)).with_note(note);
         self.emit(d);
         true
+    }
+
+    /// A storage class on an explicit specialization is a Clang
+    /// extension, with a warning at the specifier.
+    pub(crate) fn warn_explicit_spec_storage(&self, ds: &DeclSpec) {
+        if let Some((storage, at)) = ds.storage {
+            let len = u32::try_from(storage.spelling().len()).unwrap_or(0);
+            let warning = self
+                .diag(DiagId::sema_explicit_spec_storage_class, at)
+                .range(Span::new(at, at.with_offset(len)));
+            self.emit(warning);
+        }
     }
 
     /// [temp.expl.spec]/3, [temp.spec.partial.general]/4 for a member of
