@@ -514,8 +514,8 @@ impl Substituter<'_, '_, '_> {
                         recs.extend(r);
                         None
                     }
-                    Err(_) => {
-                        self.sema.error(DiagId::sema_non_constant_constraint, loc);
+                    Err(f) => {
+                        self.sema.emit_non_constant_constraint(loc, f);
                         None
                     }
                 }

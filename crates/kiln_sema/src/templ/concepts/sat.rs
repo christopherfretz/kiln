@@ -821,11 +821,19 @@ impl Sema<'_, '_> {
                 recs.extend(r);
                 false
             }
-            Err(_) => {
-                self.error(DiagId::sema_non_constant_constraint, loc);
+            Err(f) => {
+                self.emit_non_constant_constraint(loc, f);
                 false
             }
         }
+    }
+
+    /// Reports a non-constant atomic constraint at `loc`, attaching the Oven
+    /// failure notes (`with_failure_notes`, matching clang 19 and 22).
+    pub(crate) fn emit_non_constant_constraint(&mut self, loc: Loc, f: kiln_oven::EvalFailure) {
+        let d = self.diag(DiagId::sema_non_constant_constraint, loc);
+        let d = Self::with_failure_notes(d, f);
+        self.emit(d);
     }
 
     /// Whether the constraint-expression `e` of a nested requirement

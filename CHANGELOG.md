@@ -37,10 +37,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   parse-time invalid requires-clauses (e.g. non-`bool` non-dependent atomic
   constraints or unexpanded parameter packs) instead of attaching an error
   expression that caused a redundant follow-on `"no matching function"`
-  diagnostic at call sites, and `ensure_template_constraints` returns early
+  diagnostic at call sites, `ensure_template_constraints` returns early
   on `sat_hard_error` (suppressing redundant `"constraints not satisfied for
-  class/variable/alias template"` diagnostics), matching `clang++-19` and
-  `clang++-22`.
+  class/variable/alias template"` diagnostics), and
+  `sema_non_constant_constraint` attaches Oven constant-evaluation failure
+  notes (`with_failure_notes`), matching `clang++-19` and `clang++-22`.
 
 ### Fixed (WP-3953, WP-3954)
 
