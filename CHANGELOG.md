@@ -15,6 +15,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   and instantiations.
   `-fkiln-dump-friend-bindings` prints those decisions.
 
+### Fixed (WP-4009)
+
+- Unqualified class-key friend declarations can name classes reached through
+  active using-directives within the innermost namespace subtree. Lookup
+  records the selected class and preserves a using-declaration along that
+  path.
+
 ### Fixed (WP-4000)
 
 - File-scope `asm` declarations now record their own declaration extent,

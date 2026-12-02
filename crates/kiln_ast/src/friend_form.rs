@@ -37,7 +37,7 @@ pub enum FriendBindingRule {
     EnclosingClass,
     /// The compiler supplied the friend without a written name to look up.
     Implicit,
-    /// Unqualified class-template friend found in an enclosed namespace.
+    /// Unqualified class-key friend found in an enclosed namespace.
     InnermostNamespaceSubtree,
 }
 

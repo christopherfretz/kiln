@@ -1276,3 +1276,47 @@ struct Owner {\n\
     ];
     assert_eq!(rows, want.map(|(rule, target, via)| (rule, target.to_owned(), via.to_owned())));
 }
+
+#[test]
+fn friend_bindings_report_class_key_namespace_nominations() {
+    use kiln_ast::FriendBindingRule::{InnermostNamespace, InnermostNamespaceSubtree};
+
+    let direct = include_str!("../../../tests/conformance/class.friend/class-key-nominee-run.cpp");
+    let controls =
+        include_str!("../../../tests/conformance/class.friend/class-key-nominee-scope-run.cpp");
+    let direct_expected = [(InnermostNamespaceSubtree, "legacy::impl::X", None, false)];
+    let controls_expected = [
+        (InnermostNamespaceSubtree, "Inline::In::X", None, false),
+        (InnermostNamespaceSubtree, "Chain::In::Deep::X", None, false),
+        (InnermostNamespace, "Outside::X", Some("Decl::X"), false),
+        (InnermostNamespaceSubtree, "Outside::X", Some("DescendantDecl::In::X"), false),
+        (InnermostNamespace, "IgnoreOutside::X", None, true),
+        (InnermostNamespace, "IgnoreLate::X", None, true),
+        (InnermostNamespace, "Outside::IgnoreOuter::X", None, true),
+        (InnermostNamespaceSubtree, "Outside::X", Some("Global::In::X"), false),
+    ];
+    for (src, expected) in [(direct, &direct_expected[..]), (controls, &controls_expected[..])] {
+        let (parsed, rows) = parse_with(src, false, |ast, _| {
+            let names = AstNames::for_debug_info(ast);
+            let write_name = |d| {
+                let mut out = String::new();
+                names.write_decl_name(d, true, &mut out);
+                out
+            };
+            ast.decls
+                .ids()
+                .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+                .map(|d| {
+                    let b = ast.friend_binding(d);
+                    let t = b.bound.expect("a selected or introduced tag");
+                    assert_eq!(t, ast.first(t));
+                    assert!(b.via.is_none_or(|u| ast.decls.get(u).kind() == DeclKind::Using));
+                    (b.rule, write_name(t), b.via.map(write_name), b.introduces)
+                })
+                .collect::<Vec<_>>()
+        });
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        let observed = rows.iter().map(|(r, t, v, i)| (*r, t.as_str(), v.as_deref(), *i));
+        assert!(observed.eq(expected.iter().copied()), "{rows:?}");
+    }
+}

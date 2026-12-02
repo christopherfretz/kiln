@@ -76,23 +76,32 @@ impl Sema<'_, '_> {
         self.builder().set_friend_binding(fd, binding);
     }
 
-    /// Distinguishes a declaration found in a descendant namespace from
-    /// a hit in the exact namespace. A using-declaration in that exact
-    /// scope can also name a template outside its subtree during replay.
+    /// Classifies the scope where a class-key friend found a declaration.
+    /// A using-shadow is classified by the scope that introduced it.
+    pub(crate) fn friend_namespace_binding_rule(
+        &self,
+        scope: DeclId,
+        found: DeclId,
+    ) -> Option<FriendBindingRule> {
+        let namespace = self.ast.enclosing_namespace(scope);
+        let found = self.ast.enclosing_namespace(found);
+        if found == namespace {
+            Some(FriendBindingRule::InnermostNamespace)
+        } else {
+            self.encloses(namespace, found).then_some(FriendBindingRule::InnermostNamespaceSubtree)
+        }
+    }
+
+    /// A class-template friend's replay can also discover a using-declaration
+    /// in the exact namespace that names a template outside its subtree.
     pub(crate) fn class_template_friend_namespace_rule(
         &self,
         scope: DeclId,
         candidate: Option<DeclId>,
     ) -> FriendBindingRule {
-        let namespace = self.ast.enclosing_namespace(scope);
-        if candidate.is_some_and(|d| {
-            let found = self.ast.enclosing_namespace(d);
-            found != namespace && self.encloses(namespace, found)
-        }) {
-            FriendBindingRule::InnermostNamespaceSubtree
-        } else {
-            FriendBindingRule::InnermostNamespace
-        }
+        candidate
+            .and_then(|d| self.friend_namespace_binding_rule(scope, d))
+            .unwrap_or(FriendBindingRule::InnermostNamespace)
     }
 
     /// Saves a class-key lookup decision until the parser declares the friend.

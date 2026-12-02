@@ -1539,6 +1539,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-2002 | host calls: an integer-only fast builtin, only if a tooling client needs more than ~7M calls/s | WP-1990 | open |
 | WP-1930 | written-reference table stage 1 (tooling clients): opt-in AST side table of written names, dump, expression/member names and qualifier components | - | done: `kiln_ast::written_refs` (28-byte entries, transient in snapshots), `-fkiln-dump-written-refs`, harness `written-refs:`, spec/ast.md §18 |
 | WP-4003 | Expose the lookup rule and bound entity of friend declarations | WP-3848 | done |
+| WP-4009 | Find unqualified class-key friend declarations in the innermost namespace subtree | WP-4003 | done: restrict nominated and inline tag candidates by where lookup found them |
 | WP-4000 | Record declaration extents for file-scope asm | WP-3848 | done |
 | WP-3927 | block-scope function declarations (including overloaded operators, literal operators, hidden friends, and `extern` storage) inside template instantiations: chain onto their enclosing namespace-scope entity in either order and remap pattern local operators in `oper_lookups` (found by a tooling client) | WP-1930 | done |
 | WP-3968 | avoid duplicate emission of namespace functions declared as friends of explicitly instantiated classes | WP-3927 | done |

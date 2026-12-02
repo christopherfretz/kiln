@@ -10471,11 +10471,14 @@ when the friend was formed, independently of the written-form table:
   instantiates, a using-declaration in the exact scope can name a template
   outside it.
 - `InnermostNamespaceSubtree` is ordinary lookup of an unqualified
-  class-template friend from the class scope, restricted to the innermost
-  enclosing namespace and its descendants. An inline namespace, a
-  using-declaration or a using-directive can lead to a match in a descendant.
-  Moving the using-declaration or using-directive can change the binding.
-  An exact-scope match or an introduction uses `InnermostNamespace`.
+  class-key friend from the class scope, restricted to the innermost
+  enclosing namespace and its descendants (WP-4009 for non-template friends).
+  An inline namespace, a using-declaration or a using-directive can lead to
+  a match in a descendant. For non-template friends, the declaration scope
+  of a selected using-shadow controls eligibility. Its target may be
+  outside that subtree. Moving the using-declaration or using-directive
+  can change the binding. An exact-scope match or an introduction uses
+  `InnermostNamespace`.
 - `Ordinary` covers ordinary lookup of an unqualified template-id or an
   unqualified tagless friend type.
 - `Qualified` covers a qualified name, including constructors, destructors,
