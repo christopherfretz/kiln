@@ -1011,7 +1011,8 @@ points, thunks and method indices are clang's.
   as `T_`-style template parameters at the lambda's level). An unnumbered
   one mangles as an unnamed class, `$_N`, from the module's
   `AnonIds` table (clang `getAnonymousStructId`: per function for a
-  class in a function, else one module-wide counter), numbered in
+  class in a function, shared by its redeclarations, else one
+  module-wide counter), numbered in
   first-mangled order: codegen names an internal-linkage definition when
   it is deferred, as clang `EmitGlobal` does, so a closure in a later
   template argument of an earlier internal function takes its `$_N`
@@ -1034,7 +1035,10 @@ points, thunks and method indices are clang's.
   the class. In other instantiated defaults of inline functions,
   including constexpr functions, closures use the same numbering stream
   as the function body, including across redeclarations, and mangle
-  without `d_` (WP-4050). One created in the initializer
+  without `d_` (WP-4050). If an explicit specialization's out-of-class
+  default is first instantiated before its definition, the closure keeps
+  an internal name so it cannot collide with the body closure from a
+  translation unit that sees the definition first. One created in the initializer
   of a variable or data member has `<closure-prefix> ::= [ <prefix> ]
   <unqualified-name> M` (a substitution candidate), or `<template-prefix>
   <template-args> M` for a variable template specialization (clang

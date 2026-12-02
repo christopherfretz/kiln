@@ -359,6 +359,10 @@ the function's linkage.
 An implicit specialization also takes `inline` from the template
 redeclarations visible when it was formed. An explicit specialization
 takes its inline status from its own declaration ([temp.expl.spec]/12).
+An out-of-class default first substituted before the explicit
+specialization's definition gets an internal name. Its body still
+starts its ordinary numbering stream at the first closure. A use in
+the definition itself can share that stream as the body is parsed.
 Outside the class case, a non-inline function's closure mangles as its
 unnumbered local `$_N` (`_ZZ4dfltIiEiPFivEEN3$_0clEv`; WP-203,
 `tests/codegen/lambda_default_arg_template.cpp`). A default argument

@@ -992,15 +992,36 @@ impl Sema<'_, '_> {
             // An instantiated default argument of `ctx`'s parameter `p`
             // (clang `getCurrentMangleNumberContext`, `DefaultArgument`):
             // The in-class case uses a separate stream per parameter.
-            if self.default_arg_formed_in_class(ctx) {
+            let (formation, explicit) = self.default_arg_formation(ctx);
+            if self
+                .ast
+                .decls
+                .lexical_ctx(formation)
+                .is_some_and(|l| self.kind_of(l) == DeclKind::CXXRecord)
+            {
                 return Some((p, Some(p)));
+            }
+            // An early use of an explicit specialization cannot reserve
+            // names for its yet-unparsed body. Keep its default local so it
+            // cannot replace the body closure emitted by a definition-first
+            // translation unit.
+            let first = self.ast.first(ctx);
+            if explicit
+                && self.ast.definition(first).is_none()
+                && !self
+                    .func
+                    .iter()
+                    .chain(self.fn_saved.iter().filter_map(|f| f.func.as_ref()))
+                    .any(|f| self.ast.first(f.decl) == first)
+            {
+                return None;
             }
             // Clang's Normal case suppresses numbering based solely on
             // instantiation for a ParmVarDecl context. Inline functions
             // (including constexpr functions) share a stream with the body,
             // even if a different redeclaration provides the definition.
             return (self.in_inline_function(ctx) || self.spec_formed_inline(ctx))
-                .then(|| (self.ast.first(ctx), None));
+                .then_some((first, None));
         }
         if is_function(kind) {
             // clang `getCurrentMangleNumberContext`: `inTemplateInstantiation()
@@ -1094,8 +1115,9 @@ impl Sema<'_, '_> {
         (inline || templated).then_some((v, Some(v)))
     }
 
-    /// Whether the default arguments of `f` are in a class definition.
-    /// Clang classifies the function by the declaration it was formed from:
+    /// The declaration used to classify the default arguments of `f`,
+    /// and whether `f` is an explicit specialization.
+    /// Clang uses the declaration the function was formed from:
     /// - an explicit specialization (of a function template, or of a
     ///   member of a class template specialization) is its own latest
     ///   declaration (`template<> int G::f<int>(int);` gives
@@ -1111,22 +1133,17 @@ impl Sema<'_, '_> {
     ///
     /// Declarations are numbered in creation order, so the latest one
     /// before `f` is the one it was formed from. clang 19 and 22; WP-3942.
-    fn default_arg_formed_in_class(&self, f: DeclId) -> bool {
-        use kiln_ast::decl::TemplLinkKind;
+    fn default_arg_formation(&self, f: DeclId) -> (DeclId, bool) {
         use kiln_ast::templates::SpecKind;
         let first = self.ast.first(f);
-        let explicit = match self.ast.templ_link(first).get() {
-            Some((TemplLinkKind::MemberOfSpecialization, i)) => self
-                .ast
-                .templates
-                .member_spec(i)
-                .is_some_and(|m| m.kind == SpecKind::ExplicitSpecialization),
-            Some((TemplLinkKind::Specialization, _)) => self
+        let explicit = self
+            .ast
+            .member_spec_info(first)
+            .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+            || self
                 .ast
                 .spec_info(first)
-                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization),
-            _ => false,
-        };
+                .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization);
         let formed_from = if explicit {
             self.ast.redecls_of(first).max()
         } else {
@@ -1134,10 +1151,7 @@ impl Sema<'_, '_> {
                 self.ast.redecls_of(info.template).filter(|&r| r < first).max()
             })
         };
-        self.ast
-            .decls
-            .lexical_ctx(formed_from.unwrap_or(f))
-            .is_some_and(|l| self.kind_of(l) == DeclKind::CXXRecord)
+        (formed_from.unwrap_or(f), explicit)
     }
 
     /// The function-template redeclarations present when `f` was formed

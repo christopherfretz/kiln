@@ -443,7 +443,7 @@ pub(crate) const WORKING_DIRECTORY: &str = "working directory";
 
 /// The producer's policy for the closure numbers already stored in the AST.
 const CLOSURE_NUMBERING: &str = "Itanium closure numbering";
-const CLOSURE_NUMBERING_POLICY: &str = "3";
+const CLOSURE_NUMBERING_POLICY: &str = "4";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

@@ -317,7 +317,7 @@ mod product {
     fn old_closure_numbering_replays() {
         let d = built("old-closure-numbering", &[]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
-        let old_versions = [None, Some("2")].map(|policy| {
+        let old_versions = [None, Some("2"), Some("3")].map(|policy| {
             with_section(&pch, |bytes| {
                 let (header, body) = bytes.split_at(12); // magic and format version
                 let mut reader = kiln_snap::Reader::new(body);
