@@ -2845,8 +2845,8 @@ impl Sema<'_, '_> {
 
     /// The candidate note of a function template whose deduction failed
     /// (spec/sema-overload.md §10.4, clang `DiagnoseBadDeduction`).
-    pub(crate) fn deduction_note(&self, ft: DeclId, f: &DeductionFailure, loc: Loc) -> Diag {
-        let ft = self.ast.first(ft);
+    pub(crate) fn deduction_note(&self, candidate: DeclId, f: &DeductionFailure, loc: Loc) -> Diag {
+        let ft = self.ast.first(candidate);
         if let Some(n) = self.deduction_failure_note(ft, f.tdk, &f.deduced, loc) {
             return n;
         }
@@ -2867,7 +2867,18 @@ impl Sema<'_, '_> {
                 }
             }
             Tdk::SubstitutionFailure => {
-                let with = f.args.map(|l| format!(" {}", self.deduced_args_desc(ft, l)));
+                let bindings = if candidate != ft
+                    && self
+                        .templated_function(candidate)
+                        .is_some_and(|d| self.is_recovered_deleted_redeclaration(d))
+                {
+                    // The note points at the rejected definition, whose
+                    // template parameters can have different names.
+                    candidate
+                } else {
+                    ft
+                };
+                let with = f.args.map(|l| format!(" {}", self.deduced_args_desc(bindings, l)));
                 // clang names a failed `enable_if` instead of quoting the
                 // error (spec/sema-templates.md §5.7.1): at the condition
                 // when only the `enable_if` is known, at the template when

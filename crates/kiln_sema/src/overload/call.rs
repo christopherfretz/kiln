@@ -838,6 +838,11 @@ impl Sema<'_, '_> {
             OvlOutcome::Success(b) => return Some(b),
             OvlOutcome::Deleted(b) => {
                 let d = set.cand(b).func();
+                // A dependent call resolving to the rejected declaration
+                // remains erroneous without repeating its deletion error.
+                if !self.inst.stack.is_empty() && self.is_recovered_deleted_redeclaration(d) {
+                    return None;
+                }
                 // clang names the lookup name (`ULE->getName()`), not the
                 // selected specialization: 'show', not 'show<int>'.
                 let (id, name) = if member {
