@@ -16,7 +16,6 @@ use kiln_source::symbol::Symbol;
 
 use crate::Sema;
 use crate::decl::sym_str;
-use crate::lookup::LookupKind;
 use crate::overload::redecl::NewFn;
 use crate::scope::{Ns, ScopeKind};
 
@@ -483,6 +482,7 @@ impl Sema<'_, '_> {
         nloc: Loc,
         reintroducing_block_tag: bool,
     ) -> Option<DeclId> {
+        use crate::lookup::LookupKind;
         use kiln_ast::friend_form::FriendBindingRule::{EnclosingClass, InnermostNamespace};
 
         let c = self.current_class()?.record;
