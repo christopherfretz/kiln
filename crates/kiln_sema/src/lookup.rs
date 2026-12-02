@@ -715,8 +715,12 @@ impl Sema<'_, '_> {
         let candidate = {
             let mut memo = self.classify_memo.borrow_mut();
             let index = &mut memo.namespaces;
-            for d in self.ast.decls.ids().skip(index.scanned) {
+            let end = self.ast.decls.len();
+            // Start at the first new ID. Advancing the mapped DeclArena
+            // iterator with skip would still construct the earlier IDs.
+            for raw in index.scanned + 1..=end {
                 kiln_ast::expr::note_search_steps(1);
+                let d = DeclId::new(raw as u32);
                 let decl = self.ast.decls.get(d);
                 if matches!(decl.kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
                     && let Some(name) = decl.name().as_ident()
@@ -728,7 +732,7 @@ impl Sema<'_, '_> {
                     }
                 }
             }
-            index.scanned = self.ast.decls.len();
+            index.scanned = end;
             index.candidates.get(&name).copied().flatten()?
         };
         let owner = self.ast.decls.get(candidate).ctx()?;
