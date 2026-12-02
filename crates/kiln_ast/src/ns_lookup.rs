@@ -739,6 +739,10 @@ struct View<'a, 'c> {
     summaries: RefCell<HashMap<(NsRef, DeclName), std::rc::Rc<NameSummary>>>,
     /// `remove`, indexed. Built on first use ([`View::rm`]).
     remove_index: OnceCell<RemoveIndex>,
+    /// The shadows of the namespaces a removed using-declaration was a
+    /// member of, by `(namespace, first declaration named)`, in
+    /// declaration order ([`View::kept_shadow`]).
+    shadow_index: OnceCell<HashMap<(DeclId, DeclId), Vec<DeclId>>>,
     /// The first directive of `x` nominating each namespace, by `(x,
     /// limit)` ([`View::directive_for`]).
     dir_index: DirIndex,
@@ -1116,6 +1120,7 @@ impl<'a, 'c> View<'a, 'c> {
             friend_index: OnceCell::new(),
             summaries: RefCell::default(),
             remove_index: OnceCell::new(),
+            shadow_index: OnceCell::new(),
             dir_index: RefCell::default(),
             tag_spans: RefCell::default(),
             local_externs: OnceCell::new(),
@@ -1697,6 +1702,61 @@ impl<'a, 'c> View<'a, 'c> {
             && self.ast.decls.is_holding_var(x)
     }
 
+    /// For table entry `d`, a shadow the view removes: the latest shadow
+    /// of another using-declaration of `d`'s namespace naming the same
+    /// entity that the view leaves, which the unit's table replaced with
+    /// `d`. `None` for others. The index is built once per view, linear
+    /// in the members of the namespaces a removed using-declaration (or
+    /// shadow) was a member of.
+    fn kept_shadow(&self, d: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        ast.shadow_using(d)?;
+        let index = self.shadow_index.get_or_init(|| {
+            let mut spaces: Vec<DeclId> = Vec::new();
+            for &(_, r) in self.cf.remove {
+                if ast.decls.get(r).kind() == DeclKind::Using || ast.shadow_using(r).is_some() {
+                    let n = semantic_namespace(ast, r);
+                    if !spaces.contains(&n) {
+                        spaces.push(n);
+                    }
+                }
+            }
+            let mut index: HashMap<(DeclId, DeclId), Vec<DeclId>> = HashMap::new();
+            for n in spaces {
+                let mut ctxs: Vec<DeclId> = if ast.decls.get(n).kind() == DeclKind::Namespace {
+                    ast.redecls_of(n).collect()
+                } else {
+                    vec![n]
+                };
+                while let Some(c) = ctxs.pop() {
+                    if ast.decls.member_list(c).is_none() {
+                        continue;
+                    }
+                    for m in ast.members(c) {
+                        match ast.decls.get(m).kind() {
+                            DeclKind::UsingShadow => index
+                                .entry((n, ast.first(ast.strip_shadow(m))))
+                                .or_default()
+                                .push(m),
+                            DeclKind::LinkageSpec | DeclKind::Export => ctxs.push(m),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            for v in index.values_mut() {
+                v.sort_unstable_by_key(|s| s.index());
+            }
+            index
+        });
+        let n = semantic_namespace(ast, d);
+        let v = index.get(&(n, ast.first(ast.strip_shadow(d))))?;
+        v.iter().rev().copied().find(|&s| {
+            step(1);
+            s != d && !self.removed(s)
+        })
+    }
+
     /// True when the view removes declaration `d` itself.
     fn in_remove(&self, d: DeclId) -> bool {
         !self.cf.remove.is_empty() && self.rm().decls.contains(&d)
@@ -2199,6 +2259,9 @@ impl<'a, 'c> View<'a, 'c> {
                 let mut out = HashSet::new();
                 let adds = self.cf.add.iter().map(|&(at, d)| (Carry::AddedTo(self.norm(at)), d));
                 let removes = self.cf.remove.iter().map(|&(_, d)| (Carry::Removed, d));
+                // Each using-declaration's names once (an add or removal
+                // lists each shadow).
+                let mut usings_seen: HashSet<DeclId> = HashSet::new();
                 for (carry, d) in adds.chain(removes) {
                     step(1);
                     if matches!(
@@ -2209,6 +2272,7 @@ impl<'a, 'c> View<'a, 'c> {
                     }
                     let mut names = Vec::new();
                     match self.using_of(d) {
+                        Some(u) if !usings_seen.insert(u) => {}
                         Some(u) => {
                             names.push(ast.decls.get(u).name());
                             names.extend(ast.using_shadows(u).map(|sh| ast.decls.get(sh).name()));
@@ -2220,6 +2284,13 @@ impl<'a, 'c> View<'a, 'c> {
                         }
                     }
                     step(names.len());
+                    // A deduction guide changes what its template's name
+                    // deduces ([over.match.class.deduct]).
+                    for &n in &names {
+                        if let crate::names::DeclNameView::DeductionGuide(t) = ast.names.view(n) {
+                            out.insert(ast.decls.get(t).name());
+                        }
+                    }
                     out.extend(names);
                 }
                 Some(out)
@@ -2390,9 +2461,31 @@ impl<'a, 'c> View<'a, 'c> {
         Some(classes)
     }
 
+    /// The types `d`'s signature writes, as written (sugared): a
+    /// function's parameter types, a typedef's aliased type. `None` for
+    /// any other declaration, or one missing its types.
+    fn written_types(&self, d: DeclId) -> Option<Vec<crate::ids::QualType>> {
+        let ast = self.ast;
+        let mut written = Vec::new();
+        match ast.decls.get(d).kind() {
+            DeclKind::Typedef | DeclKind::TypeAlias => {
+                written.push(ast.decls.typedef(d)?.underlying);
+            }
+            DeclKind::Function => {
+                let f = ast.decls.function(d)?;
+                for p in ast.lists.iter::<DeclId>(f.params) {
+                    step(1);
+                    let ty = ast.decls.param(p).and_then(|x| x.original_ty);
+                    written.push(ty.or_else(|| ast.decls.get(p).ty())?);
+                }
+            }
+            _ => return None,
+        }
+        Some(written)
+    }
+
     fn stable_uncached(&self, d: DeclId, place: NsRef) -> bool {
         let ast = self.ast;
-        let types = &ast.types;
         step(1);
         let moved = self.is_moved(d);
         if !moved && d.index() < self.edit_front() {
@@ -2402,17 +2495,17 @@ impl<'a, 'c> View<'a, 'c> {
             Some(ext) if ast.written_refs.is_on() && ext.full.is_valid() => ext.full,
             _ => return false,
         };
-        // A parameter type holding a value.
-        let value = match ast.decls.get(d).kind() {
-            DeclKind::Typedef | DeclKind::TypeAlias => false,
-            DeclKind::Function => {
-                let Some(proto) = ast.decls.get(d).ty().and_then(|q| types.proto(q)) else {
-                    return false;
-                };
-                types.params(proto).iter().any(|&p| self.carries_value(p, 0))
-            }
-            _ => return false,
-        };
+        let Some(written) = self.written_types(d) else { return false };
+        // An operand (`decltype`, `typeof`, a splice), a placeholder or a
+        // dependent form: what it reads (a deduction guide, an overload)
+        // has no written reference to check.
+        if written.iter().any(|&q| self.written_unverified(q, 0)) {
+            return false;
+        }
+        // A value (an array bound, a non-type template argument, a
+        // `noexcept(expr)`; `sizeof`, `alignof` and `noexcept` operands
+        // live there): every name the signature writes is unverified.
+        let value = written.iter().any(|&q| self.carries_value(q, 0));
         let Some(classes) = self.classes_around(d) else { return false };
         let refs = &ast.written_refs;
         // `(position, entry, qualified)`.
@@ -2453,11 +2546,11 @@ impl<'a, 'c> View<'a, 'c> {
                 }
                 return false;
             };
-            if value && matches!(wref.role, RefRole::Type | RefRole::Template) {
-                return false;
-            }
             if ast.first(entity) == me || self.declared_within(entity, d) {
                 continue;
+            }
+            if value {
+                return false;
             }
             let name = ast.decls.get(wref.found.unwrap_or(entity)).name();
             if !moved || qualified {
@@ -2551,6 +2644,88 @@ impl<'a, 'c> View<'a, 'c> {
         })
     }
 
+    /// True when written type `q` (its sugar read, not its canonical
+    /// type) holds an operand whose lookups have no written reference
+    /// (`decltype`, `typeof(expr)`, a splice, a pack index), a placeholder
+    /// (`auto`, a deduced class template), a dependent form, or a node
+    /// this walk does not know. Typedef sugar stops the walk (the typedef
+    /// is checked as a name the signature writes).
+    fn written_unverified(&self, q: crate::ids::QualType, depth: u32) -> bool {
+        use crate::types::{ArgView, TypeOfOperand, TypeView};
+        let types = &self.ast.types;
+        step(1);
+        if depth >= STABLE_DEPTH {
+            return true;
+        }
+        let next = depth + 1;
+        let nns_unverified = |n: Option<crate::ids::NnsId>| {
+            let mut cur = n;
+            for _ in 0..STABLE_DEPTH {
+                step(1);
+                let Some(id) = cur else { return false };
+                cur = match types.nns_view(id) {
+                    Nns::Global => None,
+                    Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => prefix,
+                    Nns::Type { prefix, ty, .. } => {
+                        if self.written_unverified(ty, next) {
+                            return true;
+                        }
+                        prefix
+                    }
+                    Nns::Identifier { .. } | Nns::Splice(_) => return true,
+                };
+            }
+            true
+        };
+        match types.view(q.ty()) {
+            TypeView::Builtin(_)
+            | TypeView::BitInt { .. }
+            | TypeView::Record(_)
+            | TypeView::Enum(_)
+            | TypeView::Typedef { .. }
+            | TypeView::TemplateTypeParm(_)
+            | TypeView::InjectedClassName { .. } => false,
+            TypeView::Pointer(p)
+            | TypeView::LValueRef(p)
+            | TypeView::RValueRef(p)
+            | TypeView::IncompleteArray(p)
+            | TypeView::Paren(p)
+            | TypeView::Complex(p)
+            | TypeView::Atomic(p)
+            | TypeView::Vector { elem: p, .. }
+            | TypeView::ExtQual { base: p, .. }
+            | TypeView::Using { underlying: p, .. }
+            | TypeView::Attributed { modified: p, .. }
+            | TypeView::Decayed { original: p, .. }
+            | TypeView::SubstTemplateTypeParm { replacement: p, .. }
+            | TypeView::UnaryTransform { base: p, .. }
+            | TypeView::TypeOf { operand: TypeOfOperand::Type(p), .. } => {
+                self.written_unverified(p, next)
+            }
+            TypeView::ConstantArray(a) => self.written_unverified(a.elem, next),
+            TypeView::QualifiedArray { base, .. } => {
+                self.written_unverified(crate::ids::QualType::new(base, 0), next)
+            }
+            TypeView::MemberPointer { pointee, .. } => self.written_unverified(pointee, next),
+            TypeView::Function(p) => {
+                self.written_unverified(p.ret, next)
+                    || types.params(&p).iter().any(|&x| self.written_unverified(x, next))
+            }
+            TypeView::Elaborated { nns, named, .. } => {
+                nns_unverified(nns) || self.written_unverified(named, next)
+            }
+            TypeView::TemplateSpecialization { args, .. } => types.args(args).iter().any(|a| {
+                step(1);
+                match a.view() {
+                    ArgView::Type(t) => self.written_unverified(t, next),
+                    ArgView::Pack(_) | ArgView::Profile(_) => true,
+                    _ => false,
+                }
+            }),
+            _ => true,
+        }
+    }
+
     /// True when canonical type `q` holds a value (an array bound, a
     /// non-type template argument, a `noexcept(expr)`, a bit-precise or
     /// vector width), or a node this walk does not know.
@@ -2632,12 +2807,14 @@ impl<'a, 'c> View<'a, 'c> {
         let saved_unplaced = self.unplaced.replace(false);
         let saved_max = self.seen_max.get();
         let mut out: Vec<NsRef> = Vec::new();
+        let mut entities: HashSet<NsRef> = HashSet::new();
         let mut seen: HashSet<NsRef> = HashSet::from([n]);
         let mut queue = vec![n];
         while let Some(x) = queue.pop() {
+            step(1);
             self.own_set(x, name, None, &|_| true, &mut |decl, _| {
                 let e = self.entity_of(decl);
-                if !out.contains(&e) {
+                if entities.insert(e) {
                     out.push(e);
                 }
             });
@@ -2808,7 +2985,11 @@ impl<'a, 'c> View<'a, 'c> {
         }
         let ast = self.ast;
         let mut h = HolderAdds::default();
+        // A using-declaration is read once, through its first add (an add
+        // lists each shadow; [`View::added_entries`] reads the set).
+        let mut usings_seen: HashSet<DeclId> = HashSet::new();
         for &pos in self.adds_in(y) {
+            step(1);
             let (_, d) = self.cf.add[pos as usize];
             if ast.decls.get(d).kind() == DeclKind::UsingDirective {
                 h.dirs.push(pos);
@@ -2816,9 +2997,11 @@ impl<'a, 'c> View<'a, 'c> {
             }
             let mut names = Vec::new();
             match self.using_of(d) {
+                Some(u) if !usings_seen.insert(u) => continue,
                 Some(u) => {
                     names.push(ast.decls.get(u).name());
                     names.extend(ast.using_shadows(u).map(|sh| ast.decls.get(sh).name()));
+                    step(names.len());
                 }
                 None if self.specialized_template(d).is_some() || self.is_holding(d) => {
                     names.push(ast.decls.get(d).name());
@@ -3209,10 +3392,14 @@ impl<'a, 'c> View<'a, 'c> {
         let ast = self.ast;
         self.add_names.get_or_init(|| {
             let mut index: HashMap<(NsRef, DeclName), Vec<DeclId>> = HashMap::new();
+            // A using-declaration under its first add per namespace (an
+            // add lists each shadow).
+            let mut usings_seen: HashSet<(NsRef, DeclId)> = HashSet::new();
             for &(at, a) in self.cf.add {
                 let at = self.norm(at);
                 let mut names = Vec::new();
                 match self.using_of(a) {
+                    Some(u) if !usings_seen.insert((at, u)) => {}
                     Some(u) => {
                         names.push(ast.decls.get(u).name());
                         names.extend(ast.using_shadows(u).map(|sh| ast.decls.get(sh).name()));
@@ -3469,6 +3656,9 @@ impl<'a, 'c> View<'a, 'c> {
         step(1);
         let usings: RefCell<Vec<DeclId>> = RefCell::default();
         if let NsRef::Real(xd) = x {
+            if !self.cf.is_empty() {
+                self.check_regrouping(xd, name);
+            }
             for (d, flags) in ast.lookup.lookup_local(xd, name).iter_with_flags() {
                 if flags.contains(LookupFlags::ADL_ONLY) {
                     continue;
@@ -3477,9 +3667,17 @@ impl<'a, 'c> View<'a, 'c> {
                     self.refuse(NsViewError::Unanswerable(d));
                     continue;
                 }
-                if !self.cf.is_empty() && self.removed(d) {
-                    continue;
-                }
+                let d = if !self.cf.is_empty() && self.removed(d) {
+                    // The table keeps one shadow per entity: another
+                    // using-declaration's (`using ::g; using ::g;`) is
+                    // left.
+                    match self.kept_shadow(d) {
+                        Some(s) => s,
+                        None => continue,
+                    }
+                } else {
+                    d
+                };
                 let home = NsRef::Real(semantic_namespace(ast, d));
                 let held = if flags.contains(LookupFlags::VIA_INLINE) {
                     if self.layout && self.holds(home, x).is_none() {
@@ -3500,6 +3698,44 @@ impl<'a, 'c> View<'a, 'c> {
             self.layout_entries(x, name, limit, &usings, accept, f);
         }
         self.added_entries(x, name, limit, &usings, accept, f);
+    }
+
+    /// Refuses when the view may regroup the functions `xd`'s table holds
+    /// under `name` into entities: with two or more declarations of them
+    /// left in the view (redeclarations included; not with C language
+    /// linkage), each must be [`View::stable`] where it stands, else a
+    /// changed name in one signature (`void f(W<int>); void f(decltype(W(0)));`
+    /// with a `W` added before them) can split an entity or merge two.
+    /// What is added is checked against them by [`View::dest_conflict`].
+    fn check_regrouping(&self, xd: DeclId, name: DeclName) {
+        let ast = self.ast;
+        let mut decls: Vec<DeclId> = Vec::new();
+        for (d, flags) in ast.lookup.lookup_local(xd, name).iter_with_flags() {
+            step(1);
+            if flags.contains(LookupFlags::ADL_ONLY)
+                || !matches!(
+                    ast.decls.get(d).kind(),
+                    DeclKind::Function | DeclKind::FunctionTemplate
+                )
+                || ast.is_extern_c(d)
+            {
+                continue;
+            }
+            let home = semantic_namespace(ast, d);
+            decls.extend(ast.redecls_of(d).filter(|&r| {
+                step(1);
+                self.ordinary_in(r, home)
+            }));
+        }
+        if decls.len() < 2 {
+            return;
+        }
+        for r in decls {
+            if !self.place_of(r).is_some_and(|p| self.stable(r, p)) {
+                self.refuse(NsViewError::Unanswerable(r));
+                return;
+            }
+        }
     }
 
     /// Reports table entry (or added declaration) `d` of namespace
@@ -3646,6 +3882,8 @@ impl<'a, 'c> View<'a, 'c> {
         positions.sort_unstable();
         positions.dedup();
         step(positions.len());
+        // The using-declarations already read (an add lists each shadow).
+        let mut uds: HashSet<DeclId> = HashSet::new();
         for pos in positions {
             let (t, d) = self.cf.add[pos as usize];
             let t = self.norm(t);
@@ -3666,9 +3904,13 @@ impl<'a, 'c> View<'a, 'c> {
                         self.refuse(NsViewError::Unanswerable(d));
                     }
                 }
+                (_, Some(ud)) if !uds.insert(ud) => {}
                 (_, Some(ud)) => {
                     let named = ast.decls.get(ud).name() == name
-                        || ast.using_shadows(ud).any(|s| ast.decls.get(s).name() == name);
+                        || ast.using_shadows(ud).any(|s| {
+                            step(1);
+                            ast.decls.get(s).name() == name
+                        });
                     if named && (limit.is_some() || self.unplaced.get()) {
                         self.refuse(NsViewError::Unanswerable(ud));
                     } else if named && !usings.borrow().contains(&ud) {
@@ -3709,23 +3951,50 @@ impl<'a, 'c> View<'a, 'c> {
         let ast = self.ast;
         // An added using-declaration's set is exact only when it is the
         // same at every place in `at`, all after `at`'s first declaration.
-        let bound = match at {
-            NsRef::Real(t) if self.added_at(u, at) => ast.first(t),
-            _ => u,
+        // Added, it is pasted anywhere in an opening of `at`: the
+        // declaration of an entity it names is the latest before `at`'s
+        // first opening, and one redeclared between `at`'s first and last
+        // openings has no single answer.
+        let (bound, last_opening) = match at {
+            NsRef::Real(t) if self.added_at(u, at) => {
+                let last = ast.redecls_of(t).map(DeclId::index).max().unwrap_or(0);
+                (ast.first(t), Some(last))
+            }
+            _ => (u, None),
         };
         match self.using_outcome(u, name, at) {
             UsingOutcome::Exact(found) => {
+                // The unit's shadows by the entity they name (the first
+                // one, as `find` would), built once per set.
+                let mut shadows: HashMap<DeclId, DeclId> = HashMap::new();
+                for s in ast.using_shadows(u) {
+                    step(1);
+                    shadows.entry(ast.first(ast.strip_shadow(s))).or_insert(s);
+                }
                 for t in found {
+                    step(1);
                     // The declaration the unit's shadow names, else the
                     // latest one before the using-declaration.
-                    let e = ast.first(t);
-                    let shadow =
-                        ast.using_shadows(u).find(|&s| ast.first(ast.strip_shadow(s)) == e);
+                    let shadow = shadows.get(&ast.first(t)).copied();
+                    if let Some(last) = last_opening
+                        && let Some(r) = ast.redecls_of(t).find(|&r| {
+                            step(1);
+                            (bound.index()..last).contains(&r.index()) && !self.in_remove(r)
+                        })
+                    {
+                        self.refuse(NsViewError::Unanswerable(r));
+                        return;
+                    }
                     let decl = match shadow {
-                        Some(s) if !self.in_remove(ast.strip_shadow(s)) => ast.strip_shadow(s),
+                        Some(s)
+                            if last_opening.is_none() && !self.in_remove(ast.strip_shadow(s)) =>
+                        {
+                            ast.strip_shadow(s)
+                        }
                         _ => ast
                             .redecls_of(t)
                             .find(|&r| {
+                                step(1);
                                 let m = ast.decls.get(r).misc();
                                 r.index() < bound.index()
                                     && m.friend() == FriendKind::None
@@ -4079,6 +4348,11 @@ impl<'a, 'c> View<'a, 'c> {
             let mut moved_names = HashSet::new();
             let mut targets = Vec::new();
             let mut seen = HashSet::new();
+            // Each using-declaration's shadows once (its shadows are
+            // listed one by one).
+            let mut usings_seen = HashSet::new();
+            // A per-query index: linear in the view, not counted (like the
+            // other indexes of the adds).
             for &(_, d) in cf.add.iter().chain(cf.remove) {
                 moved_names.insert(ast.decls.get(d).name());
                 let using = match ast.decls.get(d).kind() {
@@ -4095,7 +4369,9 @@ impl<'a, 'c> View<'a, 'c> {
                     }
                     _ => None,
                 };
-                if let Some(u) = using {
+                if let Some(u) = using
+                    && usings_seen.insert(u)
+                {
                     moved_names.insert(ast.decls.get(u).name());
                     moved_names.extend(ast.using_shadows(u).map(|sh| ast.decls.get(sh).name()));
                 }
@@ -4483,20 +4759,44 @@ impl<'a, 'c> View<'a, 'c> {
     ) -> NsLookup {
         let ast = self.ast;
         let mut out = NsLookup::default();
-        // The entities reported (a set: an overload set can be large).
-        let mut entities: HashSet<NsRef> = HashSet::new();
+        // The entities reported, by their index in `out.found` (a map: an
+        // overload set can be large).
+        let mut entities: HashMap<NsRef, usize> = HashMap::new();
         let entity = |r: NsRef| match r {
             NsRef::Real(d) => NsRef::Real(ast.first(d)),
             NsRef::New(_) => r,
         };
+        // A later declaration of an entity already reported the same way
+        // (an added redeclaration) replaces it: the latest is reported. An
+        // entity both declared in the namespace and named by one of its
+        // using-declarations (`using ::f;` in `::`) is reported as declared,
+        // as the unit's table order gives it: a recomputed set is reported
+        // whole at its first shadow, ahead of its place in the table.
+        let later = |found: &mut NsFound, decl: NsRef, how: &NsHow| {
+            if matches!(found.how, NsHow::UsingDecl(_)) && *how == NsHow::Own {
+                found.decl = decl;
+                found.how = how.clone();
+            } else if let (NsRef::Real(old), NsRef::Real(new)) = (found.decl, decl)
+                && new.index() > old.index()
+                && found.how == *how
+            {
+                found.decl = decl;
+            }
+        };
         self.own_set(n, name, limit, accept, &mut |decl, held| {
-            if entities.insert(entity(decl)) {
-                let how = match held {
-                    NsHeld::Own => NsHow::Own,
-                    NsHeld::Inline { via } => NsHow::Inline { via },
-                    NsHeld::UsingDecl(u) => NsHow::UsingDecl(u),
-                };
-                out.found.push(NsFound { decl, how });
+            let how = match held {
+                NsHeld::Own => NsHow::Own,
+                NsHeld::Inline { via } => NsHow::Inline { via },
+                NsHeld::UsingDecl(u) => NsHow::UsingDecl(u),
+            };
+            match entities.entry(entity(decl)) {
+                std::collections::hash_map::Entry::Occupied(e) => {
+                    later(&mut out.found[*e.get()], decl, &how);
+                }
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(out.found.len());
+                    out.found.push(NsFound { decl, how });
+                }
             }
         });
         if !out.found.is_empty() || (self.cf.is_empty() && ast.lookup.has_no_using_directives()) {
@@ -4517,16 +4817,21 @@ impl<'a, 'c> View<'a, 'c> {
                 let mut hit = false;
                 self.own_set(m, name, limit, accept, &mut |decl, held| {
                     hit = true;
-                    if !entities.insert(entity(decl)) {
-                        return;
-                    }
                     let path = path.get_or_insert_with(|| chain(&parents, n, m)).clone();
                     let head = path[0];
                     let directive = *first_dir
                         .entry(head)
                         .or_insert_with(|| self.directive_for(n, head, limit));
-                    out.found
-                        .push(NsFound { decl, how: NsHow::Directive { path, directive, held } });
+                    let how = NsHow::Directive { path, directive, held };
+                    match entities.entry(entity(decl)) {
+                        std::collections::hash_map::Entry::Occupied(e) => {
+                            later(&mut out.found[*e.get()], decl, &how);
+                        }
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            e.insert(out.found.len());
+                            out.found.push(NsFound { decl, how });
+                        }
+                    }
                 });
                 hit
             },

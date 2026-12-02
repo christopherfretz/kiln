@@ -954,8 +954,11 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   enumeration and a variable, function or enumerator of its name in one
   own set are both reported: the client applies [basic.scope.hiding]/2
   (in an ordinary lookup the type is hidden). Each entity is reported once (by first
-  declaration). `decl` is `Real(d)`, `d` the latest declaration of its
-  entity or what a using-declaration brings in, or `New(i)` for a view
+  declaration); one both declared in a namespace and named by that
+  namespace's own using-declaration (`using ::f;` in `::`) is reported
+  `Own`. `decl` is `Real(d)`, `d` the latest declaration of its
+  entity (under a view, in declaration order: of declarations added
+  together, the last) or what a using-declaration brings in, or `New(i)` for a view
   namespace found by its name (`NsFound::decl_id` gives the `DeclId` when
   there is one).
 - **How** (`NsHow`). `Own`: declared in `N`. `Inline { via }`: declared
@@ -1011,9 +1014,12 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   a program with the added declarations pasted at the start of their
   destination's first opening and, separately, at the end of its last
   opening, parsed by kiln and asked the plain query, a rejected program
-  skipped; each entity is compared by the texts of its declarations
-  (which one is reported, the latest, depends on the placement) and a
-  namespace by its path.
+  skipped. The added declarations are pasted in declaration order
+  (moved redeclarations keep their order). Each found entity is
+  compared by its namespace's path and the texts of its declarations
+  there, the reported declaration by its text and its ordinal among
+  them, a namespace by its path, and `how` by namespace paths and the
+  text and namespace of the using-declaration or directive taken.
 - **Counterfactual view.** `NsCounterfactual::NONE` (or `default()`) is
   the plain answer, on the plain path (the unit's tables and shadows,
   `NsUsingSet::Unit`; no extra work or allocation). Otherwise:
@@ -1159,7 +1165,9 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     declare anew in its new namespace), or every name when the view
     creates or re-homes a namespace, adds or removes a using-directive or
     namespace alias, or moves a declaration whose carried names are not
-    known. A declaration's signature is its declaration outside a
+    known. A deduction guide added or removed puts its template's name
+    in ΔNames (it changes what the name deduces). A declaration's
+    signature is its declaration outside a
     function body and default arguments ([dcl.fct]/5), with the
     base-specifiers of the classes around it.
     - R0, frozen prefix: a declaration the view does not move that
@@ -1186,11 +1194,28 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
       builtin type. Nothing else is: variables, constants, enumerators,
       alias templates, functions and operators, dependent names, a name
       without an entity, a missing written-reference table or extent, a
-      nesting deeper than 64. A parameter type holding a value (a nested
-      array bound, a non-type template argument, `noexcept(expr)`, a
-      bit-precise or vector width) makes a function unstable when its
-      signature names any type or template (`sizeof(S)` reads `S`'s
-      definition).
+      nesting deeper than 64. The signature's written types (a
+      function's parameter types as written, a typedef's aliased type;
+      their sugar, not the canonical type) are walked: an operand
+      (`decltype`, `typeof(expr)`, a splice, a pack index), a
+      placeholder (`auto`, a deduced class template), a dependent form
+      or a node the walk does not know makes it unstable, since what
+      the operand reads (a deduction guide, an overload) has no written
+      reference to check. A written type holding a value (an array
+      bound, a non-type template argument, `noexcept(expr)`, a
+      bit-precise or vector width; `sizeof`, `alignof` and `noexcept`
+      operands live there) makes it unstable when its signature writes
+      any name with an entity (`sizeof(S)` reads `S`'s definition).
+
+    The functions (and function templates) a namespace's table holds
+    under the name are grouped into entities as in the unit only when
+    they stay put: with two or more of their declarations left in the
+    view (redeclarations included, C language linkage aside), each must
+    be stable where it stands, else the lookup reaching that namespace
+    is `Unanswerable(the first one that is not)`. `void f(W<int>); void
+    f(decltype(W(0)));` redeclare one entity while `W` is `::W`; with a
+    class template `W` and a guide moved in before them, they declare
+    two.
 
     Completeness grows only by adding an R3 arm with its own proof (a
     constant whose initializer is a literal, say), never by removing a
@@ -1261,7 +1286,13 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     declarations above); otherwise `NotRecomputed`. Each
     declaration brought in is reported as the declaration the unit's
     shadow names (unless the view removes that declaration), else its
-    latest declaration before the using-declaration that the view keeps. A using-declaration whose set becomes empty makes
+    latest declaration before the using-declaration that the view keeps;
+    for an added using-declaration, its latest declaration before `t`'s
+    first declaration, and an entity redeclared between `t`'s first and
+    last openings is `Unanswerable(that declaration)`. The unit's lookup
+    table keeps one shadow per entity: when the view removes it with its
+    using-declaration, another using-declaration of the same namespace
+    naming that entity (`using ::g; using ::g;`) still brings it in. A using-declaration whose set becomes empty makes
     the program ill-formed ([namespace.udecl]/1): the lookup that reaches
     it is `NsViewError::UsingNamesNothing(using-declaration)`, also
     through other using-declarations. When the set cannot be recomputed
@@ -1536,15 +1567,26 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   friend, a destination function `f(S)` once `S` and `f(T)` move in, a
   moved typedef, alias chain, constant, reference variable, function
   typedef or alias template whose own names read differently, a
-  typedef reached by a qualified name: refused, or one function) and
+  typedef reached by a qualified name, a parameter written with
+  `decltype` (a removed deduction guide making it the moved function's
+  type, a parameter's type): refused, or one function) and
   with names that read the same (a type of an enclosing namespace, a
-  parameter in `decltype`, `::`-qualified, a class through a
+  `::`-qualified, a class through a
   using-directive of the unit, a default argument calling a function:
-  answered); a block-scope `extern` moved with its function, or in the
+  answered); two functions of the destination that redeclare one
+  entity until a class template and its guide move in before them
+  (refused); a namespace's own `using ::f;` beside `f`'s declaration
+  (`Own`); two using-declarations of one entity, either moved out (the
+  other still brings it in); a moved using-declaration naming an
+  entity redeclared before the destination (its latest declaration) or
+  between its openings (refused or flagged); a block-scope `extern` moved with its function, or in the
   destination (refused); the differential harness on every view test
-  above, on a fixed-seed generator of 2,500 units (typedefs, constants,
-  classes, overloads, using-directives, a reopened destination; every
-  name looked up in the source, the destination and the unit), and on a
+  above, on a fixed-seed generator (300 units, 2,500 with
+  `KILN_NSQ_GEN_FULL=1`: typedefs, constants, classes, class templates
+  and deduction guides, `decltype` parameters, overloads, operators, an
+  inline namespace, using-declarations and using-directives, a reopened
+  destination; members moved, removed only or left; every name looked up
+  in the source, the destination and the unit), and on a
   completeness corpus that must answer (library-style parameters
   declared before the edit, `std::string` and `std::vector<int>`
   shaped; a class moved with its functions; a class through the unit's

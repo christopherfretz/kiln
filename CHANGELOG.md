@@ -922,8 +922,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   removes, or a moved one whose names bind to the only entity of their
   name on its new scope chain, each name finding a class, enumeration,
   namespace, builtin type or a stable typedef; anything else, such as a
-  variable, constant, alias template or a value in a parameter type, is
-  unverified and conflicts). A namespace re-homed
+  variable, constant, alias template, a `decltype` operand or a value in
+  a parameter type, is unverified and conflicts). A namespace re-homed
   or created where its name is already declared, or an unnamed namespace
   re-homed or created, is refused (the view does not merge namespaces).
   An `extern "C"` or `export` block in the view is an
@@ -939,7 +939,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   each removed one deleted) is accepted by kiln, an answered lookup equals
   kiln's plain lookup on that program, ambiguous and empty results
   included; the tests check it differentially on every view test, a
-  fixed-seed generator of 2,500 units and a completeness corpus, pasting
+  fixed-seed generator (300 units, 2,500 with `KILN_NSQ_GEN_FULL=1`) and
+  a completeness corpus, pasting
   at the start of the destination's first opening and at the end of its
   last. A lookup under a view costs time linear in the view's size plus
   the declarations of the looked-up name and the namespaces it walks
