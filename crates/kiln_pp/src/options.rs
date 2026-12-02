@@ -333,6 +333,11 @@ pub struct PpOptions {
     /// [`PpRecordScope::Full`]. Default: off. Changes no token,
     /// diagnostic or location.
     pub shadow: Option<Shadow>,
+    /// Record every `#` directive (active and inside skipped conditional
+    /// groups) and every `_Pragma(...)` operator in execution order
+    /// ([`crate::Preprocessor::observed_directives`], WP-3994). Default: off.
+    /// Changes no token, diagnostic, or location.
+    pub record_directives: bool,
 }
 
 impl PpOptions {
@@ -371,6 +376,7 @@ impl PpOptions {
             pp_record_resolve_skipped: false,
             builtin_literals: false,
             shadow: None,
+            record_directives: false,
         }
     }
 

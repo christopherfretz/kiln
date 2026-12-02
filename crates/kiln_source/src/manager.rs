@@ -854,6 +854,19 @@ pub(crate) enum FileKey {
     Created(Box<FileKey>, PathBuf),
 }
 
+/// Load-time physical or overlay identity of a loaded buffer in
+/// [`SourceManager`] (captured when the file was opened, never derived by
+/// lexically collapsing `..` across symlinks).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LoadedFileKey {
+    /// Device and inode number of a regular file on disk (Unix).
+    Disk(u64, u64),
+    /// Canonical filesystem path (non-Unix).
+    Canonical(PathBuf),
+    /// Overlay-created file anchored at its symlink-resolved ancestor directory.
+    OverlayCreated(String),
+}
+
 impl FileKey {
     /// The key of the path `rel` below the existing directory `anchor`.
     pub(crate) fn created<S: AsRef<Path>>(anchor: &FileKey, rel: &[S]) -> FileKey {
@@ -867,6 +880,14 @@ impl FileKey {
             FileKey::Unique(dev, ino) => format!("{dev}:{ino}"),
             FileKey::Canonical(p) => p.to_string_lossy().into_owned(),
             FileKey::Created(anchor, rel) => format!("{}/{}", anchor.identity(), rel.display()),
+        }
+    }
+
+    pub(crate) fn to_loaded_key(&self) -> LoadedFileKey {
+        match self {
+            FileKey::Unique(dev, ino) => LoadedFileKey::Disk(*dev, *ino),
+            FileKey::Canonical(p) => LoadedFileKey::Canonical(p.clone()),
+            FileKey::Created(_, _) => LoadedFileKey::OverlayCreated(self.identity()),
         }
     }
 }
@@ -1587,6 +1608,28 @@ impl SourceManager {
     /// been promoted by a load).
     pub fn is_loaded(&self, file: FileId) -> bool {
         self.file(file).is_loaded()
+    }
+
+    /// Load-time physical or overlay keys of every loaded disk/overlay buffer,
+    /// read directly from the manager's load-time identity map without
+    /// re-statting disk or collapsing `..` lexically.
+    pub fn loaded_file_keys(&self) -> Vec<(FileId, LoadedFileKey)> {
+        let by_path = lock(&self.by_path);
+        by_path
+            .iter()
+            .filter(|(_, id)| self.file(**id).is_loaded())
+            .map(|(k, &id)| (id, k.to_loaded_key()))
+            .collect()
+    }
+
+    /// Load-time physical or overlay key of a single loaded buffer `file`, if
+    /// it was loaded from disk or an overlay.
+    pub fn loaded_file_key(&self, file: FileId) -> Option<LoadedFileKey> {
+        if !self.file(file).is_loaded() {
+            return None;
+        }
+        let by_path = lock(&self.by_path);
+        by_path.iter().find_map(|(k, &id)| (id == file).then(|| k.to_loaded_key()))
     }
 
     /// Total file location-space positions allocated so far (out of 2^31 - 1).

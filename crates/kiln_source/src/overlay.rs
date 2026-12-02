@@ -193,6 +193,15 @@ impl LoadFailures {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CreatedKey(pub(crate) FileKey);
 
+impl CreatedKey {
+    /// Stable string representation anchored at the deepest existing on-disk
+    /// directory's physical identity (after symlink resolution).
+    #[must_use]
+    pub fn identity(&self) -> String {
+        self.0.identity()
+    }
+}
+
 /// What a path names under an overlay ([`Overlay::resolve`]).
 pub enum Resolved<'o> {
     /// It exists on disk (any kind: a directory, a regular file, a device)

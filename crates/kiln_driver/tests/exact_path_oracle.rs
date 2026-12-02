@@ -3808,24 +3808,35 @@ fn stage1_attack_order_independence_sweep_and_proposer_hooks() {
 
         run_front_end("kiln++", &cl, o2, |fe_prime| {
             let (n_ast, n_sm) = (fe_prime.ast, fe_prime.sm);
-            let hooks_list = [
+            let mut hooks_list = vec![
                 kiln_ast::exact_map::BuildTestHooks {
                     reverse_sweep: false,
                     permute_proposers: false,
+                    proposer_seed: None,
                 },
                 kiln_ast::exact_map::BuildTestHooks {
                     reverse_sweep: true,
                     permute_proposers: false,
+                    proposer_seed: None,
                 },
                 kiln_ast::exact_map::BuildTestHooks {
                     reverse_sweep: false,
                     permute_proposers: true,
+                    proposer_seed: None,
                 },
                 kiln_ast::exact_map::BuildTestHooks {
                     reverse_sweep: true,
                     permute_proposers: true,
+                    proposer_seed: None,
                 },
             ];
+            for seed in 0..12u64 {
+                hooks_list.push(kiln_ast::exact_map::BuildTestHooks {
+                    reverse_sweep: seed % 2 == 1,
+                    permute_proposers: false,
+                    proposer_seed: Some(seed),
+                });
+            }
             let (base_map, base_stats) = DeclMap::build_with_hooks_and_stats(
                 p_ast,
                 p_sm,
@@ -4891,11 +4902,36 @@ fn stage1_review_order_independence_transient_split() {
             let fs = named(p_ast, DeclKind::Function, "f");
             assert_eq!(fs.len(), 2);
 
-            for (rev, perm) in [(false, false), (true, false), (false, true), (true, true)] {
-                let hooks = kiln_ast::exact_map::BuildTestHooks {
-                    reverse_sweep: rev,
-                    permute_proposers: perm,
-                };
+            let mut all_hooks = vec![
+                kiln_ast::exact_map::BuildTestHooks {
+                    reverse_sweep: false,
+                    permute_proposers: false,
+                    proposer_seed: None,
+                },
+                kiln_ast::exact_map::BuildTestHooks {
+                    reverse_sweep: true,
+                    permute_proposers: false,
+                    proposer_seed: None,
+                },
+                kiln_ast::exact_map::BuildTestHooks {
+                    reverse_sweep: false,
+                    permute_proposers: true,
+                    proposer_seed: None,
+                },
+                kiln_ast::exact_map::BuildTestHooks {
+                    reverse_sweep: true,
+                    permute_proposers: true,
+                    proposer_seed: None,
+                },
+            ];
+            for seed in 0..12u64 {
+                all_hooks.push(kiln_ast::exact_map::BuildTestHooks {
+                    reverse_sweep: seed % 2 == 1,
+                    permute_proposers: false,
+                    proposer_seed: Some(seed),
+                });
+            }
+            for hooks in all_hooks {
                 let (m, _stats) = DeclMap::build_with_hooks_and_stats(
                     p_ast,
                     p_sm,
@@ -4908,23 +4944,23 @@ fn stage1_review_order_independence_transient_split() {
                 m.verify_invariants(p_ast, n_ast).expect("invariants");
                 assert!(
                     check_decl_map_oracle(p_ast, n_ast, n_sm, &m, &moves_set).is_empty(),
-                    "0 oracle findings required under rev={rev} perm={perm}"
+                    "0 oracle findings required under {hooks:?}"
                 );
                 // r1 = f(::T) and h = H<&N::f> MUST stay mapped in EVERY sweep order,
                 // while r2 = f(T) (now f(N::T)) MUST be rejected as SignatureChanged!
-                assert!(m.get(fs[0]).is_some(), "f(::T) must map (rev={rev} perm={perm})");
+                assert!(m.get(fs[0]).is_some(), "f(::T) must map ({hooks:?})");
                 assert_eq!(
                     m.unmapped_reason(fs[1]),
                     Some(UnmappedReason::SignatureChanged),
-                    "rebound f(T) must be SignatureChanged (rev={rev} perm={perm})"
+                    "rebound f(T) must be SignatureChanged ({hooks:?})"
                 );
-                assert!(m.get(h_var).is_some(), "H<&N::f> h must map (rev={rev} perm={perm})");
+                assert!(m.get(h_var).is_some(), "H<&N::f> h must map ({hooks:?})");
 
                 let c = m.to_canonical_string();
                 if let Some(prev) = &base_canon {
                     assert_eq!(
                         &c, prev,
-                        "DeclMap MUST be byte-identical across sweep/proposer orders (rev={rev} perm={perm})"
+                        "DeclMap MUST be byte-identical across sweep/proposer orders ({hooks:?})"
                     );
                 } else {
                     base_canon = Some(c);
@@ -5063,6 +5099,412 @@ fn stage1_review_extern_c_macro_wrapper_and_pseudo_destructor() {
             })
             .unwrap();
         assert_eq!(ok.report.errors, 0);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+// ===========================================================================
+// Stage-2 Review Root-Fix Attack Tests (HIGH-1a/1b/1c, HIGH-2, HIGH-3a/3b)
+// ===========================================================================
+
+/// Stage-2 review HIGH-1a: adding a trailing `\` to comment lines above a kept
+/// `#pragma pack(1)` and `#define V 2` swallows both directives via line
+/// splicing. Preprocessor-observed directive sequence comparison MUST refuse
+/// with `ExactPathError::InvalidMove`.
+#[test]
+fn stage2_review_high1a_line_splice_swallows_pragma_and_define() {
+    let dir = Scratch::new("s2-rev-high1a-splice");
+    let code = concat!(
+        "#define V 1\n",
+        "// keep pack\n",
+        "#pragma pack(1)\n",
+        "struct S { char c; int i; };\n",
+        "constexpr unsigned sz = sizeof(S);\n",
+        "// keep val\n",
+        "#define V 2\n",
+        "constexpr int val = V;\n",
+    );
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+
+        // Insert trailing `\` right before `\n` on both `// keep pack` and `// keep val`.
+        let p1 = u32_of(code.find("// keep pack\n").unwrap() + "// keep pack".len());
+        let p2 = u32_of(code.find("// keep val\n").unwrap() + "// keep val".len());
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![
+                    TextReplacement::insert(p1, "\\"),
+                    TextReplacement::insert(p2, "\\"),
+                ],
+            }],
+            moves: vec![],
+            paste_floor: None,
+        };
+        let err =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |_| ())
+                .expect_err("line-spliced comment swallowing #pragma/#define MUST be refused");
+        assert!(
+            matches!(err, ExactPathError::InvalidMove { .. }),
+            "expected InvalidMove for line-spliced directives, got {err:?}"
+        );
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+/// Stage-2 review HIGH-1b: inserting ` /*` after `int q;` and `*/ ` before
+/// `int pad;` hides a kept `#define V 2` inside a block comment.
+/// Preprocessor-observed directive sequence comparison MUST refuse with
+/// `ExactPathError::InvalidMove`.
+#[test]
+fn stage2_review_high1b_block_comment_hides_define() {
+    let dir = Scratch::new("s2-rev-high1b-comment");
+    let code = concat!(
+        "#define V 1\n",
+        "int q;\n",
+        "#define V 2\n",
+        "int pad;\n",
+        "constexpr int val = V;\n",
+    );
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+
+        let after_q = u32_of(code.find("int q;").unwrap() + "int q;".len());
+        let before_pad = u32_of(code.find("int pad;").unwrap());
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![
+                    TextReplacement::insert(after_q, " /*"),
+                    TextReplacement::insert(before_pad, "*/ "),
+                ],
+            }],
+            moves: vec![],
+            paste_floor: None,
+        };
+        let err =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |_| ())
+                .expect_err("block comment hiding #define MUST be refused");
+        assert!(
+            matches!(err, ExactPathError::InvalidMove { .. }),
+            "expected InvalidMove for block-comment-hidden #define, got {err:?}"
+        );
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+/// Stage-2 review HIGH-1c: moving `namespace Src` containing `_Pragma("pack(1)")`
+/// (both direct `_Pragma("pack(1)")` and macro-expanded `PACK1`) past a kept
+/// `struct S` changes `sizeof(S)` from 5 to 8. Preprocessor-observed `_Pragma`
+/// tracking MUST refuse with `ExactPathError::InvalidMove`.
+#[test]
+fn stage2_review_high1c_moved_namespace_with_pragma_op() {
+    for (label, code) in [
+        (
+            "direct-_Pragma",
+            concat!(
+                "namespace Src {\n",
+                "_Pragma(\"pack(1)\")\n",
+                "int a;\n",
+                "}\n",
+                "struct S { char c; int i; };\n",
+                "constexpr unsigned sz = sizeof(S);\n",
+                "namespace Dst {\n",
+                "}\n",
+            ),
+        ),
+        (
+            "macro-expanded-_Pragma",
+            concat!(
+                "#define PACK1 _Pragma(\"pack(1)\")\n",
+                "namespace Src {\n",
+                "PACK1\n",
+                "int a;\n",
+                "}\n",
+                "struct S { char c; int i; };\n",
+                "constexpr unsigned sz = sizeof(S);\n",
+                "namespace Dst {\n",
+                "}\n",
+            ),
+        ),
+    ] {
+        let dir = Scratch::new(&format!("s2-rev-high1c-{label}"));
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let src_ns = find_ns_openings(p_ast, "Src")[0];
+            let dst_open = find_ns_openings(p_ast, "Dst");
+            let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst_open, true);
+            let edit = build_move_edit(p_ast, p_sm, &main, src_ns, paste_at);
+
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("moving namespace containing _Pragma MUST be refused");
+            assert!(
+                matches!(err, ExactPathError::InvalidMove { decl, .. } if decl == src_ns),
+                "[{label}] expected InvalidMove naming moved Src, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+/// Stage-2 review HIGH-2: `"h.h"` and `"inc/../h.h"` where `inc` is a symlink
+/// to `other/sub` resolve to TWO DIFFERENT physical files (`h.h` vs `other/h.h`).
+/// Keying D2 loaded files and D3 consulted resources strictly by `FileIdentity`
+/// (NEVER by lexically collapsed `..` path!) MUST refuse when `other/h.h`,
+/// `other/res.bin`, or the symlink target changes between `P` and `P'`.
+#[cfg(unix)]
+#[test]
+fn stage2_review_high2_symlink_parent_dir_file_identity() {
+    use std::os::unix::fs::symlink;
+
+    let dir = Scratch::new("s2-rev-high2-symlink");
+    let _h_local = dir.write("h.h", "#define LOCAL_V 10\n");
+    let other_h = dir.write("other/h.h", "#define K 1\n");
+    let _other_sub_marker = dir.write("other/sub/.keep", "");
+    let _third_h = dir.write("third/h.h", "#define K 1\n");
+    let _third_sub_marker = dir.write("third/sub/.keep", "");
+    let _res_local = dir.write("res.bin", "AAAA");
+    let other_res = dir.write("other/res.bin", "BBBB");
+    let inc_link = dir.0.join("inc");
+    symlink(dir.0.join("other/sub"), &inc_link).unwrap();
+
+    let code = concat!(
+        "#include \"h.h\"\n",
+        "#include \"inc/../h.h\"\n",
+        "constexpr unsigned char local_b[] = {\n",
+        "#embed \"res.bin\"\n",
+        "};\n",
+        "constexpr unsigned char other_b[] = {\n",
+        "#embed \"inc/../res.bin\"\n",
+        "};\n",
+        "constexpr int local_v = LOCAL_V;\n",
+        "constexpr int other_v = K;\n",
+        "namespace M {}\n",
+    );
+    let main = dir.write("main.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++26", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let at = u32_of(code.find("namespace M").unwrap());
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![TextReplacement::insert(at, "// noop\n")],
+            }],
+            moves: vec![],
+            paste_floor: None,
+        };
+
+        // 1. Modify `other/h.h` (included via `"inc/../h.h"`): D2 MUST refuse with InputDrift!
+        std::fs::write(&other_h, "#define K 2\n").unwrap();
+        let err1 =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |_| ())
+                .expect_err("modifying symlink-aliased other/h.h MUST be refused");
+        assert!(
+            matches!(err1, ExactPathError::InputDrift { .. }),
+            "expected InputDrift for other/h.h change, got {err1:?}"
+        );
+        std::fs::write(&other_h, "#define K 1\n").unwrap();
+
+        // 2. Modify `other/res.bin` (#embed via `"inc/../res.bin"`): D3 MUST refuse with InputDrift!
+        std::fs::write(&other_res, "CCCC").unwrap();
+        let err2 =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |_| ())
+                .expect_err("modifying symlink-aliased other/res.bin MUST be refused");
+        assert!(
+            matches!(err2, ExactPathError::InputDrift { .. }),
+            "expected InputDrift for other/res.bin change, got {err2:?}"
+        );
+        std::fs::write(&other_res, "BBBB").unwrap();
+
+        // 3. Repoint `inc` symlink to `third/sub` (identical file text, different FileIdentity!):
+        //    D2/D3 FileIdentity check MUST refuse with InputDrift!
+        std::fs::remove_file(&inc_link).unwrap();
+        symlink(dir.0.join("third/sub"), &inc_link).unwrap();
+        let _third_res = dir.write("third/res.bin", "BBBB");
+        let err3 =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |_| ())
+                .expect_err(
+                    "repointing symlink to different physical FileIdentity MUST be refused",
+                );
+        assert!(
+            matches!(err3, ExactPathError::InputDrift { .. }),
+            "expected InputDrift for symlink target switch, got {err3:?}"
+        );
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+/// Stage-2 review HIGH-3: paste-floor validation must NEVER fail open at its
+/// boundary:
+/// (a) Inserting `int extra_tok;` at the exact first byte (`floor_start`) of
+///     `floor_decl` MUST refuse with `FloorViolation`.
+/// (b) Replacing `floor_decl` with `namespace NEWNS { struct T {}; }` holding
+///     moved `T` MUST refuse with `FloorViolation` (both pre-parse and in
+///     direct `validate_paste_floor_in_p_prime`).
+#[test]
+fn stage2_review_high3_floor_boundary_and_floor_replaced() {
+    let dir = Scratch::new("s2-rev-high3-floor-boundary");
+    let code = concat!(
+        "int floor_decl;\n",
+        "namespace Src {\n",
+        "struct T {};\n",
+        "}\n",
+        "namespace Dst {\n",
+        "}\n",
+    );
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let floor_decl = named(p_ast, DeclKind::Var, "floor_decl")[0];
+        let floor_fr = p_ast.decl_extents.decl_file_range(floor_decl, p_sm).unwrap();
+        let t_decl = named(p_ast, DeclKind::CXXRecord, "T")[0];
+        let t_fr = p_ast.decl_extents.decl_file_range(t_decl, p_sm).unwrap();
+
+        // (a) Insert `int extra_tok;` at the EXACT first byte (`floor_start`) of `floor_decl`.
+        let insert_at_floor_start = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![TextReplacement::insert(floor_fr.start, "int extra_tok;\n")],
+            }],
+            moves: vec![],
+            paste_floor: Some(floor_decl),
+        };
+        let err_a = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &insert_at_floor_start,
+            |_| (),
+        )
+        .expect_err("inserting token at exact floor_start MUST be refused");
+        assert!(
+            matches!(
+                err_a,
+                ExactPathError::FloorViolation(FloorViolation::PastedTokenBeforeFloor { floor, .. })
+                    if floor == floor_decl
+            ),
+            "expected PastedTokenBeforeFloor at floor_start, got {err_a:?}"
+        );
+
+        // (b) Replace `floor_decl` with `namespace NEWNS { struct T {}; }` holding moved `T`.
+        let repl_text = "namespace NEWNS { struct T {}; }";
+        let t_offset_in_repl = u32_of(repl_text.find("struct T {};").unwrap());
+        let t_len = u32_of("struct T {};".len());
+        let target_start = floor_fr.start + t_offset_in_repl;
+        let target_end = target_start + t_len;
+        let replace_floor_edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![
+                    TextReplacement::new(floor_fr.start, floor_fr.end, repl_text),
+                    TextReplacement::delete(t_fr.start, t_fr.end),
+                ],
+            }],
+            moves: vec![MovedDecl {
+                decl: t_decl,
+                target_file: main.clone(),
+                target_start,
+                target_end,
+            }],
+            paste_floor: Some(floor_decl),
+        };
+        let err_b = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &replace_floor_edit,
+            |_| (),
+        )
+        .expect_err("replacing floor_decl MUST be refused with FloorViolation");
+        assert!(
+            matches!(
+                err_b,
+                ExactPathError::FloorViolation(FloorViolation::FloorModified { floor, .. })
+                    if floor == floor_decl
+            ),
+            "expected FloorModified when floor_decl is replaced, got {err_b:?}"
+        );
+
+        // Also verify `validate_paste_floor_in_p_prime` directly refuses even if
+        // called with empty `edits` after `floor_decl` was replaced (no raw-offset fallback!).
+        let no_floor_edit = ExactPathEdit { paste_floor: None, ..replace_floor_edit };
+        run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &no_floor_edit,
+            |u| {
+                let post_err = kiln_ast::exact_map::validate_paste_floor_in_p_prime(
+                    p_ast,
+                    p_sm,
+                    u.front_end.ast,
+                    u.front_end.sm,
+                    u.decl_map,
+                    &[],
+                    &[],
+                    floor_decl,
+                )
+                .expect_err("validate_paste_floor_in_p_prime MUST refuse replaced floor");
+                assert_eq!(post_err, FloorViolation::FloorUnlocated { floor: floor_decl });
+            },
+        )
+        .unwrap();
     })
     .unwrap();
     assert_eq!(r.errors, 0);

@@ -154,15 +154,54 @@ pub(crate) fn decl_abi_tags<'a>(ast: &'a Ast, d: DeclId) -> Vec<&'a str> {
     tags
 }
 
-/// True if `d` is a compiler-predeclared implicit ABI record with no source
-/// location (such as aarch64 `std::__va_list` underlying `__builtin_va_list`),
-/// fixed by the verified target configuration.
+/// True if `d` is a compiler-predeclared non-TU implicit ABI record with no
+/// source location (such as aarch64 `std::__va_list` underlying
+/// `__builtin_va_list`), fixed by the verified target configuration.
+///
+/// Restricted to non-TU contexts (`redecl_context(ctx) != tu`) because
+/// TU-scoped implicit builtins can enter `C` via Pass 2 and MUST therefore be
+/// certified strictly through `R` (`same_entity_in_r`).
 fn is_predeclared_abi_record(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(d);
     if n.kind() != DeclKind::CXXRecord || !n.has(DeclFlags::IMPLICIT) || n.loc().is_valid() {
         return false;
     }
+    if n.ctx().is_none_or(|c| ast.redecl_context(c) == ast.tu) {
+        return false;
+    }
     n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s).starts_with("__"))
+}
+
+/// True iff `d` is a genuinely synthesized-only template specialization that
+/// can NEVER enter the candidate relation `C` (neither `d` nor any
+/// redeclaration in its entity group is an explicit specialization or explicit
+/// instantiation, and `is_synthesized_decl(ast, d)` holds).
+fn is_synthesized_only_spec(ast: &Ast, d: DeclId) -> bool {
+    let Some((_, sp)) = ast.spec_info(d) else {
+        return false;
+    };
+    if !matches!(sp.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation) {
+        return false;
+    }
+    if !crate::exact_map::is_synthesized_decl(ast, d) {
+        return false;
+    }
+    !ast.redecls_of(d).any(|r| {
+        ast.spec_info(r).is_some_and(|(_, i)| {
+            !matches!(i.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+        }) || !crate::exact_map::is_synthesized_decl(ast, r)
+    })
+}
+
+/// True iff `d` is a genuinely synthesized-only member of an implicit template
+/// specialization that can NEVER enter `C`.
+fn is_synthesized_only_member_spec(ast: &Ast, d: DeclId) -> bool {
+    let Some((_, ms)) = ast.member_spec_info(d) else {
+        return false;
+    };
+    matches!(ms.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+        && crate::exact_map::is_synthesized_decl(ast, d)
+        && !ast.redecls_of(d).any(|r| !crate::exact_map::is_synthesized_decl(ast, r))
 }
 
 struct SemEquiv<'a> {
@@ -914,7 +953,27 @@ impl SemEquiv<'_> {
             return SigCheck::from_bool(matched);
         }
 
-        // Compiler-predeclared implicit ABI record (e.g. aarch64 `std::__va_list`).
+        // `same_entity_in_r == None` is FINAL (`ReferentUnmapped`) for every
+        // declaration that CAN be a candidate in `C` (including user-written
+        // declarations, template patterns, explicit specializations/instantiations,
+        // and TU-scoped Pass-2 builtins).
+        //
+        // The structural fallbacks below trigger ONLY for genuinely
+        // synthesized-only / never-in-`C` declarations:
+        //   1. Non-TU predeclared ABI records (e.g. aarch64 `std::__va_list`) —
+        //      fixed constants determined solely by the verified target config.
+        //   2. Implicit/undeclared template specializations (no explicit
+        //      redeclaration anywhere in `redecls_of`, and `is_synthesized_decl`).
+        //   3. Members of implicit template specializations (`is_synthesized_decl`).
+        //
+        // Monotonicity in `R`: because no declaration entering these fallbacks
+        // can ever appear in `C` (or `R`), shrinking `R` can never cause a
+        // previously `Some(false)` check to newly enter a fallback; and every
+        // recursive check inside (2) and (3) queries `R` only positively via
+        // `same_entity` / `same_arg_list`. Hence `same_entity` is strictly
+        // monotone in `R`.
+
+        // 1. Compiler-predeclared non-TU implicit ABI record (e.g. `std::__va_list`).
         if is_predeclared_abi_record(self.old_ast, old_d)
             && is_predeclared_abi_record(self.new_ast, new_d)
         {
@@ -944,36 +1003,14 @@ impl SemEquiv<'_> {
             return acc;
         }
 
-        // Template pattern whose enclosing template is in `R` (e.g.
-        // InjectedClassName referencing its template's CXXRecord pattern).
-        if let (Some(ot), Some(nt)) =
-            (self.old_ast.described_template(old_d), self.new_ast.described_template(new_d))
-        {
-            return self.same_entity(ot, nt, depth + 1);
-        }
-
-        // Implicit or undeclared template specialization (never in `R`):
-        // compare structurally by primary template entity + canonical template
-        // arguments. Explicit specializations/instantiations MUST be matched
-        // through `R`, never bypassed structurally if unmapped!
+        // 2. Synthesized-only implicit/undeclared template specialization:
+        //    compare by primary template entity + canonical template arguments.
         if let (Some((_, osp)), Some((_, nsp))) =
             (self.old_ast.spec_info(old_d), self.new_ast.spec_info(new_d))
         {
-            let o_implicit =
-                matches!(osp.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
-                    && !self.old_ast.redecls_of(old_d).any(|r| {
-                        self.old_ast
-                            .spec_info(r)
-                            .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
-                    });
-            let n_implicit =
-                matches!(nsp.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
-                    && !self.new_ast.redecls_of(new_d).any(|r| {
-                        self.new_ast
-                            .spec_info(r)
-                            .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
-                    });
-            if o_implicit && n_implicit {
+            let o_synth = is_synthesized_only_spec(self.old_ast, old_d);
+            let n_synth = is_synthesized_only_spec(self.new_ast, new_d);
+            if o_synth && n_synth {
                 let mut acc = self.same_entity(osp.template, nsp.template, depth + 1);
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
@@ -988,24 +1025,22 @@ impl SemEquiv<'_> {
                 );
                 return acc;
             }
-            if o_implicit != n_implicit {
+            if o_synth != n_synth {
                 return SigCheck::SignatureChanged;
             }
             return SigCheck::ReferentUnmapped;
         }
 
-        // Member of an implicit template specialization: compare by enclosing
-        // specialization + pattern member it was instantiated from.
+        // 3. Synthesized-only member of an implicit template specialization:
+        //    compare by enclosing specialization + pattern member.
         if let (Some((_, oms)), Some((_, nms))) =
             (self.old_ast.member_spec_info(old_d), self.new_ast.member_spec_info(new_d))
             && let (Some(oc), Some(nc)) =
                 (self.old_ast.decls.get(old_d).ctx(), self.new_ast.decls.get(new_d).ctx())
         {
-            let o_implicit =
-                matches!(oms.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation);
-            let n_implicit =
-                matches!(nms.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation);
-            if o_implicit && n_implicit {
+            let o_synth = is_synthesized_only_member_spec(self.old_ast, old_d);
+            let n_synth = is_synthesized_only_member_spec(self.new_ast, new_d);
+            if o_synth && n_synth {
                 let mut acc = self.same_entity(oc, nc, depth + 1);
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
@@ -1016,7 +1051,7 @@ impl SemEquiv<'_> {
                 );
                 return acc;
             }
-            if o_implicit != n_implicit {
+            if o_synth != n_synth {
                 return SigCheck::SignatureChanged;
             }
             return SigCheck::ReferentUnmapped;

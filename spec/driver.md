@@ -1993,20 +1993,30 @@ lookup on the edited program `P'`:
   target file must exist and be loaded in `P'`, and `[target_start,
   target_end)` must be non-empty, within the target file's length, contained
   within an inserted replacement span of that file's edit, and aligned on
-  valid UTF-8, non-whitespace, non-mid-identifier boundaries. **D6 (directives
-  in edits):** every replacement's removed and inserted text and every moved
-  declaration's text is scanned with a C++ lexer-accurate directive scanner
-  (handling comments, strings, raw strings, char literals, C++14 digit
-  separators, line splices, and `%:` digraphs); any edit or moved declaration
-  that removes, inserts, or modifies a preprocessing directive is refused with
-  `ExactPathError::InvalidMove`. When `paste_floor: Some(floor)` is supplied,
+  valid UTF-8, non-whitespace, non-mid-identifier boundaries. **D6 (preprocessor-
+  observed directives and `_Pragma`):** when `record_lookups` is on, `kiln_pp`
+  records every `#` directive actually lexed by the preprocessor (both active
+  directives and directives inside skipped `#if`/`#ifdef`/`#elif`/`#else`
+  groups) AND every `_Pragma(...)` operator (both direct and macro-expanded) in
+  execution order with physical `FileIdentity`, file-local byte span, kind,
+  active/taken state, and 128-bit payload digest (`Preprocessor::observed_directives`).
+  `run_exact_path` refuses with `ExactPathError::InvalidMove` if any directive
+  or `_Pragma` in `P` overlaps a replacement's removed span, edit split
+  boundary, or moved declaration's original extent, or if any directive or
+  `_Pragma` in `P'` overlaps a replacement's inserted span or moved target
+  extent, or if `P`'s shifted directive+`_Pragma` sequence differs from `P'`'s
+  in any edited file (catching line-spliced or block-comment-swallowed
+  directives, flipped conditions, or moved `_Pragma`); any unedited-file
+  divergence refuses with `ExactPathError::InputDrift`. When `paste_floor: Some(floor)` is supplied,
   `run_exact_path` enforces WP-4032 condition (d) both pre-parse (via
   `validate_paste_floor_in_p`) and post-parse on the real `P'` (via
-  `validate_paste_floor_in_p_prime`), refusing invalid or unlocated floors
-  (`FloorViolation::FloorUnlocated`, failing closed) or any non-comment pasted
-  token, moved declaration target, or genuinely new namespace opening preceding
-  `floor`'s first token in TU translation order with
-  `ExactPathError::FloorViolation(FloorViolation)`. Inside `DeclMap::build`,
+  `validate_paste_floor_in_p_prime`), refusing invalid, modified/touched
+  (`FloorViolation::FloorModified`, including any edit touching `floor`'s
+  extent or inserting at its first byte), or unlocated floors
+  (`FloorViolation::FloorUnlocated`, failing closed with no raw-offset fallback)
+  or any non-comment pasted token, moved declaration target, or genuinely new
+  namespace opening at or before `floor`'s first token in TU translation order
+  with `ExactPathError::FloorViolation(FloorViolation)`. Inside `DeclMap::build`,
   purely structural proposers feed a single monotone fixed-point certifier
   enforcing full Invariant I (`I-anchor`, `I-owner`, `I-sig`, stratified
   `I-entity`; spec/ast.md §4.3.3) on EVERY kept, moved, interior, and implicit
@@ -2043,25 +2053,33 @@ lookup on the edited program `P'`:
        `#include`/`#include_next`/`#import`/`__has_include[_next]`/`#embed`/
        `__has_embed`/absolute/module probes, search list, `--embed-dir`, and
        dropped directories.
-     - **D2 (loaded files, symmetric):** the sets of loaded non-synthetic source
-       files in `P` and `P'` must be equal by both normalized resolved path and
-       physical `FileIdentity` (captured at `P` time to prevent TOCTOU);
-       unedited files must have identical identity and bytes (and a base
-       `options.overlay` removing any unedited file loaded in `P` is refused
-       pre-flight); edited files must match `P + edit` byte-for-byte (and base
-       `options.overlay` may not alter an edited file differently from `P`).
-     - **D3 (consulted resources, symmetric):** the sets of consulted resources
-       (`#embed`, `__has_embed`, non-entered `__has_include` probes) must match
-       symmetrically in path, identity, kind, and full-resource `Content`
-       (size + 128-bit FNV-1a digest, covering `limit`/`offset` and empty vs
-       non-empty resources).
-     - **D4 (module files, load-time digests):** the sets of loaded `.pcm`
-       module files and their `(size, 128-bit FNV-1a)` digests—computed directly
-       from the bytes actually streamed by `kiln_pp::bmi` at load time in
-       `ModState::loaded_bmis` with zero second disk read—must match
+     - **D2 (loaded files, symmetric, `FileIdentity`-keyed):** the sets of loaded
+       non-synthetic source files in `P` and `P'` are keyed strictly by load-time
+       physical/overlay `FileIdentity` from `SourceManager` (NEVER by lexically
+       collapsed `..` paths, so symlinked paths like `"h.h"` and `"inc/../h.h"`
+       to distinct files never collide); the `FileIdentity` sets must match
+       symmetrically, no raw loaded path may switch `FileIdentity` between `P`
+       and `P'`, unedited files must have identical content digest and bytes (and
+       a base `options.overlay` removing any unedited file loaded in `P` is
+       refused pre-flight), and edited files must match `P + edit` byte-for-byte
+       (and base `options.overlay` may not alter an edited file differently from
+       `P`).
+     - **D3 (consulted resources, symmetric, `FileIdentity`-keyed):** the sets of
+       consulted resources (`#embed`, `__has_embed`, non-entered `__has_include`
+       probes) are keyed strictly by physical/overlay `FileIdentity` (resolved
+       without lexically collapsing `..` across symlinks) and must match
+       symmetrically in `FileIdentity` set, raw-path identity stability, kind,
+       and full-resource `Content` (size + 128-bit FNV-1a digest, covering
+       `limit`/`offset` and empty vs non-empty resources).
+     - **D4 (module files, load-time digests, `FileIdentity`-keyed):** the sets
+       of loaded `.pcm` module files (keyed by physical `FileIdentity` with
+       raw-path identity stability) and their `(size, 128-bit FNV-1a)` digests—
+       computed directly from the bytes actually streamed by `kiln_pp::bmi` at
+       load time in `ModState::loaded_bmis` with zero second disk read—must match
        symmetrically between `P` and `P'`.
      - **D5 (clock):** `P'` receives `P`'s captured `(__DATE__, __TIME__)`
-       instant from `ExactPathConfig` so wall-clock ticks never cause drift; if
+       instant from `ExactPathConfig` so wall-clock ticks never cause drift;
+       `__TIMESTAMP__` expansions are keyed by physical `FileIdentity`, and if
        either `P` or `P'` expanded `__TIMESTAMP__` in an edited file (or an
        unedited file's `__TIMESTAMP__` expansion drifted), `run_exact_path`
        refuses with `ExactPathError::InputDrift`.

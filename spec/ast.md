@@ -1935,16 +1935,20 @@ architecture enforcing **Invariant I**:
 - **Paste-floor validation (WP-4032 condition (d)):**
   `validate_paste_floor_in_p` and `validate_paste_floor_in_p_prime` certify an
   optional namespace-scope floor declaration `F` in `P` against `ExactPathEdit`
-  and the real `P'`: no non-whitespace/non-comment pasted token, no moved
-  declaration target, and no genuinely new namespace opening in `P'` (absent
-  from `P` at the corresponding unedited/shifted expansion location — existing
-  unmapped header namespaces such as macro-made `_GLIBCXX_BEGIN_NAMESPACE_CXX11`
-  are not treated as new) may precede `F`'s first token in TU translation order
-  (including across `#include` boundaries via `SourceManager::include_loc`). If
-  `F` cannot be uniquely located in `P'`, validation fails closed. Violations
+  and the real `P'`: no edit in `F`'s file may touch, replace, or modify `F`'s
+  §19 extent (including an insertion at `F`'s first byte `floor_start`), no
+  non-whitespace/non-comment pasted token, no moved declaration target, and no
+  genuinely new namespace opening in `P'` (absent from `P` at the corresponding
+  unedited/shifted expansion location — existing unmapped header namespaces such
+  as macro-made `_GLIBCXX_BEGIN_NAMESPACE_CXX11` are not treated as new) may
+  land at or before `F`'s first token in TU translation order (including across
+  `#include` boundaries via `SourceManager::include_loc`). In `P'`, `F` MUST
+  exist intact at its exact shifted extent with matching kind and name (never
+  falling back to a raw shifted byte offset); if `F` was removed, replaced, or
+  cannot be uniquely located intact in `P'`, validation fails closed. Violations
   return a closed `FloorViolation` enum (`InvalidFloor`,
   `PastedTokenBeforeFloor`, `MovedDeclBeforeFloor`, `NewNamespaceBeforeFloor`,
-  `FloorUnlocated`).
+  `FloorUnlocated`, `FloorModified`).
 - **Annotated lookup on `P'`:** `DeclMap::lookup_ns_qualified`,
   `DeclMap::lookup_ns_qualified_name`, and `DeclMap::annotate_lookup` return
   `MappedNsLookupResult` (`NotFound` / `Found(Vec<MappedNsLookupEntry>)` /

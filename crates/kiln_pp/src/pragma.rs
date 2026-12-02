@@ -129,6 +129,7 @@ impl Preprocessor<'_, '_> {
             return Some(t);
         }
         let text = destringize(&self.spelling(&s.tok));
+        self.record_observed_pragma_op(at, rp.tok.span, &text);
         let old = self.rec_cur;
         let mut exp = u32::MAX;
         if let Some((def, parent)) = rec {

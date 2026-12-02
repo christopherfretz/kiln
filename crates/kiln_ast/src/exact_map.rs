@@ -213,8 +213,20 @@ pub fn normalize_path(path: &Path) -> PathBuf {
     out
 }
 
+/// Converts a load-time [`kiln_source::LoadedFileKey`] captured by
+/// [`SourceManager`] into a [`FileIdentity`].
+pub fn file_identity_from_loaded_key(key: kiln_source::LoadedFileKey) -> FileIdentity {
+    match key {
+        kiln_source::LoadedFileKey::Disk(dev, ino) => FileIdentity::Disk(dev, ino),
+        kiln_source::LoadedFileKey::Canonical(p) => FileIdentity::Path(p),
+        kiln_source::LoadedFileKey::OverlayCreated(s) => {
+            FileIdentity::Virtual(format!("overlay:{s}"))
+        }
+    }
+}
+
 /// Computes the [`FileIdentity`] of an absolute (or working-directory-resolved)
-/// filesystem path.
+/// filesystem path without collapsing `..` across symlinks prior to `stat`.
 pub fn file_identity_of_path(path: &Path) -> FileIdentity {
     #[cfg(unix)]
     {
@@ -232,7 +244,12 @@ pub fn file_identity_of_path(path: &Path) -> FileIdentity {
 
 /// Computes the [`FileIdentity`] of a loaded buffer `file` in `sm`, or `None`
 /// for synthetic buffers (`<built-in>`, `<command line>`, `<scratch space>`).
+/// Prefers `sm`'s load-time [`kiln_source::LoadedFileKey`] so symlink targets
+/// and overlay-created files are never collapsed lexically.
 pub fn file_identity_in_sm(sm: &SourceManager, file: FileId) -> Option<FileIdentity> {
+    if let Some(key) = sm.loaded_file_key(file) {
+        return Some(file_identity_from_loaded_key(key));
+    }
     if let Some(p) = sm.disk_path(file) {
         return Some(file_identity_of_path(&p));
     }
@@ -285,12 +302,22 @@ pub enum FloorViolation {
         /// The offending new namespace opening in `P'`.
         namespace: DeclId,
     },
-    /// The floor declaration `floor` could not be uniquely located in `P'`
-    /// (for example, its header or inclusion instance was dropped or shifted
-    /// ambiguously), so WP-4032 condition (d) fails closed.
+    /// The floor declaration `floor` could not be uniquely located intact in
+    /// `P'` (for example, its header or inclusion instance was dropped, or it
+    /// was removed or replaced), so WP-4032 condition (d) fails closed.
     FloorUnlocated {
         /// The floor declaration id in `P`.
         floor: DeclId,
+    },
+    /// An edit touched, replaced, or modified `floor`'s §19 extent (including
+    /// an insertion at `floor`'s first byte), violating WP-4032 condition (d).
+    FloorModified {
+        /// The floor declaration id in `P`.
+        floor: DeclId,
+        /// File containing the offending edit.
+        file: PathBuf,
+        /// Byte offset of the offending edit in that file.
+        offset: u32,
     },
 }
 
@@ -317,6 +344,14 @@ impl fmt::Display for FloorViolation {
             }
             Self::FloorUnlocated { floor } => {
                 write!(f, "paste floor {floor:?} could not be uniquely located in P'")
+            }
+            Self::FloorModified { floor, file, offset } => {
+                write!(
+                    f,
+                    "edit at '{}':{} touches or modifies paste floor {floor:?}",
+                    file.display(),
+                    offset
+                )
             }
         }
     }
@@ -502,6 +537,9 @@ pub struct BuildTestHooks {
     pub reverse_sweep: bool,
     /// Permute proposer phase order and reverse per-pass candidate order.
     pub permute_proposers: bool,
+    /// Optional deterministic seed for Fisher-Yates shuffling of proposer
+    /// phases, per-pass candidate order, and certification sweep order.
+    pub proposer_seed: Option<u64>,
 }
 
 /// Diagnostic certification statistics returned by
@@ -1170,8 +1208,12 @@ impl DeclMap {
             }
         }
 
-        let phase_order: [u8; 5] =
+        let mut rng_state = hooks.proposer_seed.unwrap_or(0);
+        let mut phase_order: [u8; 5] =
             if hooks.permute_proposers { [3, 4, 2, 1, 0] } else { [0, 1, 2, 3, 4] };
+        if hooks.proposer_seed.is_some() {
+            shuffle_with_seed(&mut phase_order, &mut rng_state);
+        }
 
         let mut phase1_proposals: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
         for phase in phase_order {
@@ -1196,11 +1238,14 @@ impl DeclMap {
                 }
                 2 => {
                     // Unique TU-scope implicit builtins.
-                    let iter_builtins: Vec<DeclId> = if hooks.permute_proposers {
+                    let mut iter_builtins: Vec<DeclId> = if hooks.permute_proposers {
                         tu_builtins.iter().rev().copied().collect()
                     } else {
                         tu_builtins.clone()
                     };
+                    if hooks.proposer_seed.is_some() {
+                        shuffle_with_seed(&mut iter_builtins, &mut rng_state);
+                    }
                     for d in iter_builtins {
                         if let Some(bk) = is_tu_builtin_decl(old_ast, d)
                             && let (Some(old_b), Some(new_b)) =
@@ -1216,11 +1261,14 @@ impl DeclMap {
                 }
                 3 => {
                     // Pass 1B: Explicit moves (purely positional/kind/name, NO equivalence).
-                    let iter_moves: Vec<DeclId> = if hooks.permute_proposers {
+                    let mut iter_moves: Vec<DeclId> = if hooks.permute_proposers {
                         explicit_moved.iter().rev().copied().collect()
                     } else {
                         explicit_moved.clone()
                     };
+                    if hooks.proposer_seed.is_some() {
+                        shuffle_with_seed(&mut iter_moves, &mut rng_state);
+                    }
                     for d in iter_moves {
                         let m = move_map[&d];
                         let Some(file_idx) = file_intern.get(&m.target_file) else {
@@ -1256,11 +1304,14 @@ impl DeclMap {
                 }
                 4 => {
                     // Pass 1C: Moved interiors (rigid shift only, NO equivalence).
-                    let iter_int: Vec<&MovedInteriorItem> = if hooks.permute_proposers {
+                    let mut iter_int: Vec<&MovedInteriorItem> = if hooks.permute_proposers {
                         moved_interior.iter().rev().collect()
                     } else {
                         moved_interior.iter().collect()
                     };
+                    if hooks.proposer_seed.is_some() {
+                        shuffle_with_seed(&mut iter_int, &mut rng_state);
+                    }
                     for item in iter_int {
                         let blk = moved_blocks.block(item.blk_idx);
                         let Some(delta) = blk.rigid_delta else {
@@ -1318,6 +1369,11 @@ impl DeclMap {
                 _ => unreachable!(),
             }
         }
+        if hooks.proposer_seed.is_some() {
+            for bucket in phase1_proposals.values_mut() {
+                shuffle_with_seed(bucket, &mut rng_state);
+            }
+        }
         commit_proposals_dense(
             phase1_proposals,
             &mut c_fwd,
@@ -1330,6 +1386,9 @@ impl DeclMap {
         // purely structural owner/role/index matching, zero equivalence calls).
         if hooks.permute_proposers {
             remaining_implicit.reverse();
+        }
+        if hooks.proposer_seed.is_some() {
+            shuffle_with_seed(&mut remaining_implicit, &mut rng_state);
         }
         let p2_ctx = Pass2Ctx {
             old_ast,
@@ -1378,8 +1437,19 @@ impl DeclMap {
                 }
                 let mut deleted_any = false;
                 let total = old_len as u32;
+                let mut sweep_order: Vec<u32> = Vec::new();
+                if hooks.proposer_seed.is_some() {
+                    sweep_order = (1..=total).collect();
+                    shuffle_with_seed(&mut sweep_order, &mut rng_state);
+                }
                 for step in 0..total {
-                    let idx = if hooks.reverse_sweep { total - step } else { step + 1 };
+                    let idx = if hooks.proposer_seed.is_some() {
+                        sweep_order[step as usize]
+                    } else if hooks.reverse_sweep {
+                        total - step
+                    } else {
+                        step + 1
+                    };
                     let new_raw = r_fwd[idx as usize];
                     if new_raw == 0 {
                         continue;
@@ -1672,6 +1742,7 @@ fn all_file_range_bases(
 /// Validates a caller-supplied WP-4032 paste floor `floor` against `P` and the
 /// requested `file_edits` (pre-parse). Returns `floor`'s first-token `Loc` in
 /// `old_sm`.
+#[allow(clippy::too_many_lines)]
 pub fn validate_paste_floor_in_p(
     old_ast: &Ast,
     old_sm: &SourceManager,
@@ -1734,12 +1805,15 @@ pub fn validate_paste_floor_in_p(
             detail: "macro-expanded declaration cannot be a paste floor".to_owned(),
         });
     }
-    if let Err(e) = old_ast.decl_extents.decl_file_range(floor, old_sm) {
-        return Err(FloorViolation::InvalidFloor {
-            floor,
-            detail: format!("paste floor lacks a contiguous file extent ({e:?})"),
-        });
-    }
+    let floor_fr = match old_ast.decl_extents.decl_file_range(floor, old_sm) {
+        Ok(fr) => fr,
+        Err(e) => {
+            return Err(FloorViolation::InvalidFloor {
+                floor,
+                detail: format!("paste floor lacks a contiguous file extent ({e:?})"),
+            });
+        }
+    };
     let floor_loc_p = old_sm.expansion_loc(ext.full.lo);
     if !floor_loc_p.is_file() {
         return Err(FloorViolation::InvalidFloor {
@@ -1748,10 +1822,46 @@ pub fn validate_paste_floor_in_p(
         });
     }
 
-    // Condition (d) pre-check on P: no pasted token may precede F's first token.
+    // Condition (d) pre-check on P:
+    // 1. No replacement in `floor`'s file may touch `floor`'s extent at all —
+    //    including a pure insertion at `floor_start` or any replacement
+    //    overlapping/modifying `[floor_start, floor_end)`.
+    // 2. No pasted non-whitespace/non-comment token may precede `floor`'s
+    //    first token in translation-unit source order.
     let old_files = build_file_id_map(old_sm);
     let old_bases = all_file_range_bases(old_sm, &old_files);
+    let floor_ident = old_files.get(&floor_fr.file);
+    let (floor_start, floor_end) = (floor_fr.start, floor_fr.end);
     for (ident, path, reps) in edits {
+        if floor_ident == Some(ident) {
+            for r in *reps {
+                let inserts_at_floor_start = r.start == floor_start && r.end == floor_start;
+                let overlaps_floor = r.start < floor_end && r.end > floor_start;
+                let inserts_inside_floor =
+                    r.start == r.end && r.start > floor_start && r.start < floor_end;
+                if inserts_at_floor_start {
+                    if contains_cpp_token(&r.text) {
+                        return Err(FloorViolation::PastedTokenBeforeFloor {
+                            floor,
+                            file: path.clone(),
+                            offset: r.start,
+                        });
+                    }
+                    return Err(FloorViolation::FloorModified {
+                        floor,
+                        file: path.clone(),
+                        offset: r.start,
+                    });
+                }
+                if overlaps_floor || inserts_inside_floor {
+                    return Err(FloorViolation::FloorModified {
+                        floor,
+                        file: path.clone(),
+                        offset: r.start,
+                    });
+                }
+            }
+        }
         let Some(bases) = old_bases.get(ident) else {
             continue;
         };
@@ -1761,7 +1871,7 @@ pub fn validate_paste_floor_in_p(
             }
             for &base in bases {
                 if let Some(ins_loc) = old_sm.loc_in_range_of(base, r.start)
-                    && is_before_in_tu(old_sm, ins_loc, floor_loc_p)
+                    && (is_before_in_tu(old_sm, ins_loc, floor_loc_p) || ins_loc == floor_loc_p)
                 {
                     return Err(FloorViolation::PastedTokenBeforeFloor {
                         floor,
@@ -1777,8 +1887,10 @@ pub fn validate_paste_floor_in_p(
 }
 
 /// Validates WP-4032 condition (d) on the real `P'` after parsing and building
-/// [`DeclMap`]: no moved declaration target and no opening of a new namespace
-/// in `P'` may precede `floor`'s first token in `P'`.
+/// [`DeclMap`]: `floor` must exist intact in `P'` at its exact shifted extent
+/// (untouched by edits, matching kind and name), and no moved declaration
+/// target or new namespace opening in `P'` may land at or before `floor`'s
+/// first token in `P'`.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn validate_paste_floor_in_p_prime(
     old_ast: &Ast,
@@ -1795,44 +1907,117 @@ pub fn validate_paste_floor_in_p_prime(
     let old_bases = all_file_range_bases(old_sm, &old_files);
     let new_bases = all_file_range_bases(new_sm, &new_files);
 
-    // Determine F's first-token Loc in P': prefer mapped F's actual extent;
-    // else fall back to F's exact inclusion instance + shifted offset in P'.
-    // Never fall back blindly to `v.first()` and NEVER fail open (`Ok(())`)
-    // when the floor cannot be uniquely located in P' (fail closed: FloorUnlocated).
+    // Verify `floor` still has a valid contiguous extent in P and was NOT
+    // touched by any edit in `edits`.
+    let Ok(old_fr) = old_ast.decl_extents.decl_file_range(floor, old_sm) else {
+        return Err(FloorViolation::FloorUnlocated { floor });
+    };
+    let Some(orig_file) = old_files.get(&old_fr.file) else {
+        return Err(FloorViolation::FloorUnlocated { floor });
+    };
+    let Some(old_ext) = old_ast.decl_extents.get(floor) else {
+        return Err(FloorViolation::FloorUnlocated { floor });
+    };
+    let floor_reps =
+        edits.iter().find(|e| &e.file == orig_file).map_or(&[][..], |e| &e.replacements);
+    for r in floor_reps {
+        let touches = (r.start == old_fr.start && r.end == old_fr.start)
+            || (r.start < old_fr.end && r.end > old_fr.start)
+            || (r.start == r.end && r.start > old_fr.start && r.start < old_fr.end);
+        if touches {
+            return Err(FloorViolation::FloorModified {
+                floor,
+                file: PathBuf::from(old_sm.file_name(old_fr.file)),
+                offset: r.start,
+            });
+        }
+    }
+    let shifted_start = shift_point_before(old_fr.start, floor_reps);
+    let shifted_end = shifted_start.saturating_add(old_fr.end.saturating_sub(old_fr.start));
+    let old_base = inclusion_range_base(old_sm, old_ext, old_fr.start);
+    let Some(old_ord) =
+        old_bases.get(orig_file).and_then(|v| v.iter().position(|&b| b.to_raw() == old_base))
+    else {
+        return Err(FloorViolation::FloorUnlocated { floor });
+    };
+    let floor_kind = old_ast.decls.get(floor).kind();
+    let floor_name = portable_name(old_ast, floor);
+
+    // Helper: verifies that `cand` in P' is the intact `floor` declaration
+    // at `(orig_file, old_ord, shifted_start, shifted_end)` with matching
+    // kind & name, returning its first-token `Loc` in `new_sm`.
+    let verify_floor_candidate = |cand: DeclId| -> Option<Loc> {
+        let cn = new_ast.decls.get(cand);
+        if cn.kind() != floor_kind || cn.has(DeclFlags::IMPLICIT) || cn.has(DeclFlags::INJECTED) {
+            return None;
+        }
+        if portable_name(new_ast, cand) != floor_name {
+            return None;
+        }
+        let ext = new_ast.decl_extents.get(cand)?;
+        if is_macro_made(new_ast, cand, ext) {
+            return None;
+        }
+        let fr = new_ast.decl_extents.decl_file_range(cand, new_sm).ok()?;
+        if new_files.get(&fr.file) != Some(orig_file)
+            || fr.start != shifted_start
+            || fr.end != shifted_end
+        {
+            return None;
+        }
+        let cand_base = inclusion_range_base(new_sm, ext, fr.start);
+        let cand_ord = new_bases.get(orig_file)?.iter().position(|&b| b.to_raw() == cand_base)?;
+        if cand_ord != old_ord {
+            return None;
+        }
+        let loc = new_sm.expansion_loc(ext.full.lo);
+        loc.is_file().then_some(loc)
+    };
+
+    // Locate intact `floor` in P':
+    // - If `floor` is mapped in `decl_map`, `DeclMap` has already certified
+    //   that `f_prime` is the untouched counterpart of `floor` (matching file,
+    //   shifted extent, kind, name, and Invariant I).
+    // - Otherwise, require a UNIQUE intact declaration in `new_ast` at `floor`'s
+    //   exact `(orig_file, old_ord, shifted_start, shifted_end)` with matching
+    //   kind and name. NEVER fall back to a raw byte offset without an intact
+    //   matching declaration!
     let floor_loc_pp = if let Some(f_prime) = decl_map.get(floor)
         && let Some(ext) = new_ast.decl_extents.get(f_prime)
+        && !is_macro_made(new_ast, f_prime, ext)
+        && new_ast.decls.get(f_prime).kind() == floor_kind
+        && portable_name(new_ast, f_prime) == floor_name
+        && let Ok(fr) = new_ast.decl_extents.decl_file_range(f_prime, new_sm)
+        && new_files.get(&fr.file) == Some(orig_file)
     {
         let loc = new_sm.expansion_loc(ext.full.lo);
         loc.is_file().then_some(loc)
-    } else if let Ok(old_fr) = old_ast.decl_extents.decl_file_range(floor, old_sm)
-        && let Some(orig_file) = old_files.get(&old_fr.file)
-        && let Some(ext) = old_ast.decl_extents.get(floor)
-    {
-        let shifted_start = edits
-            .iter()
-            .find(|e| &e.file == orig_file)
-            .map_or(old_fr.start, |e| shift_point_before(old_fr.start, &e.replacements));
-        let old_base = inclusion_range_base(old_sm, ext, old_fr.start);
-        let old_ord =
-            old_bases.get(orig_file).and_then(|v| v.iter().position(|&b| b.to_raw() == old_base));
-        old_ord
-            .and_then(|ord| new_bases.get(orig_file).and_then(|v| v.get(ord)))
-            .and_then(|&base| new_sm.loc_in_range_of(base, shifted_start))
-            .filter(|l| l.is_file())
     } else {
-        None
+        let mut found: Option<Loc> = None;
+        let mut ambiguous = false;
+        for cand in new_ast.decls.ids() {
+            if let Some(loc) = verify_floor_candidate(cand) {
+                if found.is_some() {
+                    ambiguous = true;
+                    break;
+                }
+                found = Some(loc);
+            }
+        }
+        if ambiguous { None } else { found }
     };
 
     let Some(floor_loc_pp) = floor_loc_pp else {
         return Err(FloorViolation::FloorUnlocated { floor });
     };
 
-    // 1. Check every explicit MovedDecl target in P'.
+    // 1. Check every explicit MovedDecl target in P' (must be strictly after floor).
     for m in moves {
         if let Some(bases) = new_bases.get(&m.target_file) {
             for &base in bases {
                 if let Some(target_loc) = new_sm.loc_in_range_of(base, m.target_start)
-                    && is_before_in_tu(new_sm, target_loc, floor_loc_pp)
+                    && (is_before_in_tu(new_sm, target_loc, floor_loc_pp)
+                        || target_loc == floor_loc_pp)
                 {
                     return Err(FloorViolation::MovedDeclBeforeFloor { floor, decl: m.decl });
                 }
@@ -1904,7 +2089,9 @@ pub fn validate_paste_floor_in_p_prime(
             continue;
         };
         let ns_loc = new_sm.expansion_loc(ext.full.lo);
-        if !ns_loc.is_file() || !is_before_in_tu(new_sm, ns_loc, floor_loc_pp) {
+        if !ns_loc.is_file()
+            || !(is_before_in_tu(new_sm, ns_loc, floor_loc_pp) || ns_loc == floor_loc_pp)
+        {
             continue;
         }
         let is_existing = new_sm.offset_of(ns_loc).is_some_and(|(fid, off)| {
@@ -3178,10 +3365,34 @@ fn portable_name(ast: &Ast, d: DeclId) -> PortableName {
     }
 }
 
-fn build_file_id_map(sm: &SourceManager) -> BTreeMap<FileId, FileIdentity> {
+/// Deterministic `SplitMix64` + Fisher-Yates shuffle used only by
+/// [`BuildTestHooks::proposer_seed`] to verify order-independence.
+fn shuffle_with_seed<T>(slice: &mut [T], state: &mut u64) {
+    let mut i = slice.len();
+    while i > 1 {
+        i -= 1;
+        *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        let j = usize::try_from(z % ((i as u64) + 1)).unwrap_or(0);
+        slice.swap(i, j);
+    }
+}
+
+/// Maps every non-synthetic buffer in `sm` to its physical or overlay
+/// [`FileIdentity`], using `sm`'s load-time [`kiln_source::LoadedFileKey`]
+/// table in one pass (zero extra `stat` syscalls, zero lexical `..` collapse).
+pub fn build_file_id_map(sm: &SourceManager) -> BTreeMap<FileId, FileIdentity> {
     let mut map = BTreeMap::new();
+    for (fid, key) in sm.loaded_file_keys() {
+        map.insert(fid, file_identity_from_loaded_key(key));
+    }
     for fid in sm.file_ids() {
-        if let Some(ident) = file_identity_in_sm(sm, fid) {
+        if !map.contains_key(&fid)
+            && let Some(ident) = file_identity_in_sm(sm, fid)
+        {
             map.insert(fid, ident);
         }
     }
@@ -3208,7 +3419,7 @@ fn is_macro_made(ast: &Ast, d: DeclId, ext: &DeclExtent) -> bool {
     false
 }
 
-fn is_synthesized_decl(ast: &Ast, d: DeclId) -> bool {
+pub(crate) fn is_synthesized_decl(ast: &Ast, d: DeclId) -> bool {
     let mut cur = Some(d);
     for _ in 0..64 {
         let Some(id) = cur else { break };

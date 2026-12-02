@@ -305,7 +305,7 @@ pub struct Consulted {
 /// The bytes of a [`Consulted`] path as the front end read them, by size
 /// and digest, so a caller need not read the file again to know what the
 /// unit saw.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Content {
     /// The size in bytes.
     pub size: u64,
@@ -332,7 +332,7 @@ pub fn content_digest(bytes: &[u8]) -> u128 {
 }
 
 /// How a [`Consulted`] path was consulted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ConsultedKind {
     /// Found by `__has_include` or `__has_embed` and not otherwise read.
     Probe,

@@ -13,7 +13,7 @@ use crate::callbacks::FileChange;
 use crate::cond::{IfContext, IfEvaluator};
 use crate::include::{EmbedRequest, IncludeKind, IncludeRequest, ResolvedInclude};
 use crate::macros::MacroDef;
-use crate::preprocessor::{Cond, Frame, Marker, Preprocessor};
+use crate::preprocessor::{Cond, Frame, Marker, ObservedDirectiveKind, Preprocessor};
 use crate::record::{
     CondKind, CondOutcome, DefSource, IncKind, IncOutcome, SkippedIncOperandKind,
     SkippedIncResolution, SkippedMacroKind,
@@ -120,6 +120,7 @@ impl<'a> Preprocessor<'a, '_> {
 
     /// `#` at the start of a line was lexed from the top file frame
     /// (clang `HandleDirective`).
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn handle_directive(&mut self, hash: Token) {
         crate::profile::time!(t_directive_ns);
         crate::profile::count!(directives);
@@ -134,6 +135,10 @@ impl<'a> Preprocessor<'a, '_> {
         // directive table, which every unit interns.
         let imacros = dir.is_none()
             && name.ident().is_some_and(|s| self.interner.as_str(s) == "__include_macros");
+        if self.opts.record_directives {
+            let kind = ObservedDirectiveKind::from_dir_token(&name, dir, imacros);
+            self.pending_dir_obs = Some((hash.span.lo, kind, true));
+        }
         if self.modules.is_some() && self.include_depth == 0 {
             let exempt = matches!(name.kind(), TokKind::Eod | TokKind::PpNumber);
             self.note_unit_directive(hash.span.lo, dir, exempt);
@@ -168,6 +173,7 @@ impl<'a> Preprocessor<'a, '_> {
             self.emit(Diag::new(DiagId::pp_embedded_directive_ext, name.tok.span));
         }
         if self.opts.asm && !imacros && self.asm_passthrough(&name, dir) {
+            self.pending_dir_obs = None;
             self.asm_reinject(hash, name);
             return;
         }
@@ -1374,6 +1380,12 @@ impl Preprocessor<'_, '_> {
     /// `#if` ([cpp.cond]).
     fn do_if(&mut self, name: PpTok, read_before: bool) {
         let v = self.eval_if();
+        if self.opts.record_directives
+            && let Some(ev) = self.observed_directives.last_mut()
+            && ev.kind == ObservedDirectiveKind::If
+        {
+            ev.taken = v;
+        }
         let ndef = self.if_ndef.take();
         let outcome = if v { CondOutcome::Taken } else { CondOutcome::NotTaken };
         let rec = self.rec_cond(CondKind::If, outcome, self.dir_hash, &name, u32::MAX);
@@ -1394,7 +1406,15 @@ impl Preprocessor<'_, '_> {
     /// `#ifdef` / `#ifndef`.
     fn do_ifdef(&mut self, name: PpTok, ndef: bool, read_before: bool) {
         let kind = if ndef { CondKind::Ifndef } else { CondKind::Ifdef };
+        let obs_kind =
+            if ndef { ObservedDirectiveKind::Ifndef } else { ObservedDirectiveKind::Ifdef };
         let Some((s, st)) = self.read_macro_name(false) else {
+            if self.opts.record_directives
+                && let Some(ev) = self.observed_directives.last_mut()
+                && ev.kind == obs_kind
+            {
+                ev.taken = false;
+            }
             self.rec_tested(None);
             let rec = self.rec_cond(kind, CondOutcome::NotTaken, self.dir_hash, &name, u32::MAX);
             self.mi_enter(None, rec);
@@ -1410,6 +1430,12 @@ impl Preprocessor<'_, '_> {
             }
             None => false,
         };
+        if self.opts.record_directives
+            && let Some(ev) = self.observed_directives.last_mut()
+            && ev.kind == obs_kind
+        {
+            ev.taken = defined != ndef;
+        }
         let outcome = if defined == ndef { CondOutcome::NotTaken } else { CondOutcome::Taken };
         let rec = self.rec_cond(kind, outcome, self.dir_hash, &name, u32::MAX);
         self.mi_enter((ndef && !defined && !read_before).then_some(s), rec);
@@ -1444,6 +1470,17 @@ impl Preprocessor<'_, '_> {
         };
         self.elifdef_ext(&name, d);
         self.finish_directive();
+        if self.opts.record_directives
+            && let Some(ev) = self.observed_directives.last_mut()
+            && matches!(
+                ev.kind,
+                ObservedDirectiveKind::Elif
+                    | ObservedDirectiveKind::Elifdef
+                    | ObservedDirectiveKind::Elifndef
+            )
+        {
+            ev.taken = false;
+        }
         let c = self.pop_cond();
         let prev = c.map_or(u32::MAX, |c| c.rec);
         let rec =
@@ -1466,6 +1503,12 @@ impl Preprocessor<'_, '_> {
     /// `#else` after an included group.
     fn do_else(&mut self, name: PpTok) {
         self.check_eod("else", false);
+        if self.opts.record_directives
+            && let Some(ev) = self.observed_directives.last_mut()
+            && ev.kind == ObservedDirectiveKind::Else
+        {
+            ev.taken = false;
+        }
         let c = self.pop_cond();
         let prev = c.map_or(u32::MAX, |c| c.rec);
         let rec = self.rec_cond(CondKind::Else, CondOutcome::NotTaken, self.dir_hash, &name, prev);
@@ -1534,6 +1577,7 @@ impl Preprocessor<'_, '_> {
     /// select a group.
     /// `rec` is the preprocessing record's row of the directive that
     /// starts skipping.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn skip_excluded(
         &mut self,
         if_span: Span,
@@ -1580,7 +1624,12 @@ impl Preprocessor<'_, '_> {
             }
             self.start_directive();
             let name = PpTok::new(self.lex_raw_from(top));
-            let Some(d) = self.dir_of(&name) else {
+            let dir = self.dir_of(&name);
+            if self.opts.record_directives {
+                let kind = ObservedDirectiveKind::from_dir_token(&name, dir, false);
+                self.pending_dir_obs = Some((t.span.lo, kind, false));
+            }
+            let Some(d) = dir else {
                 self.finish_directive();
                 continue;
             };
@@ -1602,6 +1651,9 @@ impl Preprocessor<'_, '_> {
                     let c = self.pop_cond();
                     let prev = c.map_or(u32::MAX, |c| c.rec);
                     if c.is_some_and(|c| !c.was_skipping) {
+                        if let Some((_, _, active)) = &mut self.pending_dir_obs {
+                            *active = true;
+                        }
                         self.quiet_lex = false;
                         self.check_eod("endif", false);
                         self.rec_cond(CondKind::Endif, CondOutcome::Closes, hash, &name, prev);
@@ -1614,10 +1666,31 @@ impl Preprocessor<'_, '_> {
                 }
                 Dir::Else => {
                     let Some(enter) = self.skipped_else(&name, hash) else { break };
+                    if enter
+                        && self.opts.record_directives
+                        && let Some(ev) = self.observed_directives.last_mut()
+                        && ev.kind == ObservedDirectiveKind::Else
+                    {
+                        ev.active = true;
+                        ev.taken = true;
+                    }
                     enter
                 }
                 Dir::Elif | Dir::Elifdef | Dir::Elifndef => {
                     let enter = self.skipped_elif(&name, d, hash);
+                    if enter
+                        && self.opts.record_directives
+                        && let Some(ev) = self.observed_directives.last_mut()
+                        && matches!(
+                            ev.kind,
+                            ObservedDirectiveKind::Elif
+                                | ObservedDirectiveKind::Elifdef
+                                | ObservedDirectiveKind::Elifndef
+                        )
+                    {
+                        ev.active = true;
+                        ev.taken = true;
+                    }
                     if !enter {
                         self.shadow_skip();
                     }
