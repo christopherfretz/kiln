@@ -85,7 +85,6 @@ fn decl_at(ast: &Ast, sm: &SourceManager, line: u32, kind: DeclKind) -> DeclId {
 }
 
 #[test]
-#[ignore = "WP-4026: the prototype parameter incorrectly belongs to the qualifier"]
 fn rejected_block_qualified_function_keeps_its_parameter_in_the_lexical_scope() {
     let (ast, sm, errors) = parse_any(
         "namespace n { using T = short; int f(T); }\n\
@@ -103,6 +102,8 @@ fn rejected_block_qualified_function_keeps_its_parameter_in_the_lexical_scope() 
     assert_eq!(ast.types.canonical(param.ty().expect("parameter type")), kiln_ast::QualType::INT);
     assert!(ast.lookup_local(n, param.name()).is_empty());
     assert!(!ast.members(n).any(|d| d == bx));
+    let f = kiln_ast::names::DeclName::ident(ast.symbols().intern("f"));
+    assert_eq!(ast.lookup_local(n, f).iter_ordinary().count(), 1);
 }
 
 const ALL_SHAPES: &str = "\

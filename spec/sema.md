@@ -2713,12 +2713,16 @@ argument deduction not allowed in function prototype"); the ids
     `template<class T> friend int ::acme::g(T, struct MB *);`,
     `friend int ::acme::h(struct MB *);`,
     `friend int ::X::f<>(struct MB *);`) and non-friend out-of-line
-    declarations — `act_on_enter_declarator_scope` enters both class and
+    declarations — `act_on_enter_declarator_suffix_scope` enters class and
     namespace qualifier scopes for unqualified name lookup after the
-    declarator-id per C++23 [basic.lookup.unqual]/1, /6 (standard-over-clang,
-    matching GCC 16; entered after `parse_specialization_declarator_id` so
+    declarator-id per C++23 [basic.lookup.unqual]/1, /6
+    (entered after `parse_specialization_declarator_id` so
     template arguments in a qualified declarator-id bind in the lexical
-    scope). Thus an elaborated-type-specifier `struct MB` first searches
+    scope). A qualified friend enters the named namespace without adding
+    its parents to the lexical lookup (WP-4025). An ill-formed qualified
+    block declaration recovers in its lexical scope, retaining that
+    context for parameters when the function is dropped (WP-4026).
+    An elaborated-type-specifier `struct MB` first searches
     the qualifier scope (binding to `acme::MB` if visible there) and then
     enclosing lexical scopes; when lookup finds no visible tag,
     `tag_decl_context` resolves the injection context via the pre-declarator
