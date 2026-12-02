@@ -2689,7 +2689,12 @@ impl WrittenRefs {
     /// Sets [`REF_WOULD_BE_DEPENDENT`] on entry `id` (spec/ast.md §18.9.1,
     /// WP-3933).
     pub fn set_would_be_dependent(&mut self, id: WrittenRefId) {
-        self.entries[id.index()].extra_flags |= REF_WOULD_BE_DEPENDENT;
+        let e = &mut self.entries[id.index()];
+        debug_assert!(
+            e.flags & REF_DEPENDENT == 0 && e.entity.is_some(),
+            "REF_WOULD_BE_DEPENDENT requires a resolved non-dependent entry",
+        );
+        e.extra_flags |= REF_WOULD_BE_DEPENDENT;
     }
 
     /// Stops (`false`) or resumes remembering pattern nodes and their

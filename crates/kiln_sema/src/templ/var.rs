@@ -411,10 +411,10 @@ impl Sema<'_, '_> {
         self.ast.redecls_of(info.from).find(|&r| self.ast.is_var_definition(r))
     }
 
-    /// The pending instantiation of variable template specialization `v`,
-    /// explicitly instantiated before its template's definition: the
-    /// initializer is instantiated from the definition seen since
-    /// ([temp.explicit]/10, clang `InstantiateVariableDefinition`).
+    /// Instantiates the initializer of a variable template specialization
+    /// whose declaration was formed before the pattern's definition. Uses
+    /// the definition available now ([temp.inst]/7 and [temp.explicit]/10,
+    /// clang `InstantiateVariableDefinition`).
     pub(crate) fn instantiate_late_var_spec(&mut self, v: DeclId, poi: Loc) {
         let Some(def) = self.var_pattern_def(v) else { return };
         let Some((i, info)) = self.ast.spec_info(v).map(|(i, s)| (i, *s)) else { return };

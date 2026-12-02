@@ -52,7 +52,7 @@ spec-miss  73:39 spec=v<1>@73:26
 40:12-40:13  expr  'p' -> p@38:36 in=discard@38:25
 40:5-40:11  operator  'delete' -> (dependent) in=discard@38:25
 43:3-43:4  type  'T' -> T@42:17 in=Box::p@43:6
-44:11-44:12  mem-init  'p' -> Box::p@43:6 in=Box::Box<T>@44:3
+44:11-44:12  mem-init  'p' -> Box::p@43:6 in=Box::Box<T>@44:3 would-be-dep
 44:17-44:18  type  'T' -> T@42:17 in=Box::Box<T>@44:3
 44:13-44:16  operator  'new' -> (dependent) in=Box::Box<T>@44:3
 44:13-44:16  operator  'new' -> C::operator new@20:16 spec=Box<C>::Box@44:3 how=qualified

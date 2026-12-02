@@ -6463,6 +6463,127 @@ template <class T> int f(T t) { return t.val + (t + t); }
     assert_eq!(restored_locs, miss_locs, "expression spec_misses must survive snapshot round-trip");
 }
 
+/// spec/ast.md §18.9.1 (WP-3933 r2): constructor member initializers (`mem-init`)
+/// of the current instantiation carry `would-be-dep` (matching `this->m`), while
+/// base-class initializers and plain-class member initializers do not; a member
+/// template's own template parameter `K` is not marked `would-be-dep` (while an
+/// enclosing member `s` in its default argument is); and members of a local
+/// class defined inside a templated member function carry `would-be-dep` as
+/// members of a templated class / current instantiation (`[temp.pre]/8`,
+/// `[temp.dep.type]/1`).
+#[test]
+fn would_be_dependent_mem_init_member_tmpl_and_local_class() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RefRole};
+    let src = "\
+struct Base { int bm = 1; Base() {} };
+struct Plain : Base {
+  int m;
+  Plain() : Base(), m(1) {}
+  template <class U> Plain(U u) : Base(), m(u) {}
+};
+template <class T> struct A : Base {
+  int m;
+  static constexpr int s = 2;
+  A() : Base(), m(s) {}
+  template <int K = s> int dt() { return K; }
+  int local_user() {
+    struct Local {
+      int lx;
+      Local() : lx(1) {}
+      int g() { return lx; }
+    };
+    Local l;
+    return l.g() + l.lx;
+  }
+};
+int run() {
+  Plain p1; Plain p2(3);
+  A<int> a;
+  return p1.m + p2.m + a.m + a.dt() + a.dt<9>() + a.local_user();
+}
+";
+    with_ast(src, |ast, sm| {
+        let t = &ast.written_refs;
+        assert!(t.spec_misses().is_empty(), "zero misses expected: {:?}", t.spec_misses());
+        let mut marked: Vec<(u32, RefRole, String)> = Vec::new();
+        for (_, r) in t.iter() {
+            if r.would_be_dependent() {
+                assert_eq!(r.flags & REF_DEPENDENT, 0);
+                assert!(r.entity.is_some());
+                let (line, _) = line_col(sm, r.range.lo);
+                let text = sm.span_text(r.range).unwrap_or("?").to_owned();
+                marked.push((line, r.role, text));
+            }
+        }
+        let on_line = |line: u32| -> Vec<(RefRole, &str)> {
+            marked.iter().filter(|(l, _, _)| *l == line).map(|(_, r, s)| (*r, s.as_str())).collect()
+        };
+        // Plain constructors (lines 4, 5) have no would-be-dep entries.
+        assert!(on_line(4).is_empty(), "Plain() mem-init must not be marked: {:?}", on_line(4));
+        assert!(on_line(5).is_empty(), "Plain(U) mem-init must not be marked: {:?}", on_line(5));
+        // A() : Base(), m(s) {} (line 10): m (MemInit) and s (Expr), NOT Base.
+        assert_eq!(on_line(10), vec![(RefRole::MemInit, "m"), (RefRole::Expr, "s")]);
+        // template<int K = s> int dt() { return K; } (line 11): s only, NOT K!
+        assert_eq!(on_line(11), vec![(RefRole::Expr, "s")]);
+        // Local() : lx(1) {} (line 15): lx (MemInit).
+        assert_eq!(on_line(15), vec![(RefRole::MemInit, "lx")]);
+        // int g() { return lx; } (line 16): lx (Expr).
+        assert_eq!(on_line(16), vec![(RefRole::Expr, "lx")]);
+        // return l.g() + l.lx; (line 19): g and lx (Member), NOT l.
+        assert_eq!(on_line(19), vec![(RefRole::Member, "g"), (RefRole::Member, "lx")]);
+    });
+}
+
+/// WP-3933 perf guard: substituting a deep chain of non-dependent binary
+/// operators (`template<int N> int f(){ return N+N+...; }`, 8,000 terms, 4
+/// instantiations) with written-ref recording on must stay linear (not
+/// quadratic from calling `contains_errors` before `should_have_oper` in
+/// `maybe_note_oper_spec_miss`) and record zero `SpecMiss`es.
+#[test]
+#[ignore = "8000-term perf guard; run explicitly with --ignored --nocapture"]
+fn deep_non_dependent_operator_chain_linear_with_written_refs() {
+    std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(|| {
+            use std::fmt::Write as _;
+
+            let terms = 8000usize;
+            let mut src = String::with_capacity(terms * 2 + 256);
+            src.push_str("template<int N> int f() { return N");
+            for _ in 1..terms {
+                src.push_str("+N");
+            }
+            src.push_str("; }\nint g() { return ");
+            let _ = writeln!(src, "f<1>() + f<2>() + f<3>() + f<4>(); }}");
+
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("wp3933_deep_chain.cpp", src).expect("file");
+            let interner = Arc::new(Interner::new());
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let opts = ParseOptions { written_refs: true, ..ParseOptions::default() };
+            let target = Target::for_arch(Arch::X86_64);
+            let t0 = std::time::Instant::now();
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            let elapsed = t0.elapsed();
+            eprintln!(
+                "WP-3933 8000-term x4 instantiations (written_refs=on): {:.3}s, refs={}, misses={}",
+                elapsed.as_secs_f64(),
+                tu.ast.written_refs.len(),
+                tu.ast.written_refs.spec_misses().len(),
+            );
+            assert_eq!(engine.error_count(), 0, "expected zero diagnostics");
+            assert!(
+                tu.ast.written_refs.spec_misses().is_empty(),
+                "expected zero spec misses, got {:?}",
+                tu.ast.written_refs.spec_misses(),
+            );
+        })
+        .expect("spawn perf guard worker")
+        .join()
+        .expect("perf guard worker panicked");
+}
+
 /// Walks `ast.decls.lexical_ctx` from `d`, returning the first enclosing
 /// class declaration (`CXXRecord` / `ClassTemplateSpecialization` /
 /// `ClassTemplatePartialSpecialization`), if any.

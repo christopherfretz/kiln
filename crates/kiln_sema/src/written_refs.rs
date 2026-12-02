@@ -343,15 +343,8 @@ impl Sema<'_, '_> {
         }
         // 3. Unqualified member of the current instantiation or one of its
         //    non-dependent bases (`s`, `E`, `mw<T>`, `g(1)`).
-        if q == RefQualifier::NONE {
-            for d in [Some(entity), found].into_iter().flatten() {
-                if let Some(cls) = self.decl_class_owner(d)
-                    && (self.ast.decls.get(cls).has(DeclFlags::DEPENDENT_CTX)
-                        || self.class_is_base_of_enclosing_dependent(cls))
-                {
-                    return true;
-                }
-            }
+        if q == RefQualifier::NONE && self.is_current_inst_member(entity, found) {
+            return true;
         }
         // 4. Inside a nested template (member template of a templated class
         //    or generic lambda inside a template): an outer non-type template
@@ -432,7 +425,32 @@ impl Sema<'_, '_> {
         false
     }
 
+    fn is_current_inst_member(&self, entity: DeclId, found: Option<DeclId>) -> bool {
+        for d in [Some(entity), found].into_iter().flatten() {
+            if let Some(cls) = self.decl_class_owner(d)
+                && (self.ast.decls.get(cls).has(DeclFlags::DEPENDENT_CTX)
+                    || self.class_is_base_of_enclosing_dependent(cls))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     fn decl_class_owner(&self, mut d: DeclId) -> Option<DeclId> {
+        if matches!(
+            self.kind_of(d),
+            DeclKind::TemplateTypeParm
+                | DeclKind::NonTypeTemplateParm
+                | DeclKind::TemplateTemplateParm
+                | DeclKind::ParmVar
+                | DeclKind::ImplicitParam
+                | DeclKind::Binding
+                | DeclKind::Label
+                | DeclKind::ContractResultName
+        ) {
+            return None;
+        }
         for _ in 0..16 {
             let p = self.ast.semantic_parent(d)?;
             match self.kind_of(p) {
@@ -946,6 +964,14 @@ impl Sema<'_, '_> {
             }
         };
         self.ast.written_refs.set_target(w, entity, found, flags);
+        if flags & REF_DEPENDENT == 0
+            && self.in_template()
+            && let Some(d) = entity
+            && matches!(self.kind_of(d), DeclKind::Field | DeclKind::IndirectField)
+            && self.is_current_inst_member(d, found)
+        {
+            self.ast.written_refs.set_would_be_dependent(w);
+        }
         self.fill_written_provenance(w);
     }
 

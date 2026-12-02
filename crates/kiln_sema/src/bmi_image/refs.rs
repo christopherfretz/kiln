@@ -35,11 +35,12 @@ use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, FoundDecl, FoundSetId, OperSearch, PatternNode, QualLink, REF_DEPENDENT,
-    REF_EXTRA_MASK, REF_GROUP, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath,
-    RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
-    SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstKind,
-    SubstOutcome, SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId,
-    UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
+    REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier,
+    RefRole, RefUdirPath, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL,
+    SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
+    SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstKind, SubstOutcome, SubstRef,
+    TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded,
+    WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
@@ -1605,6 +1606,8 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && (qual == NONE || qual == Q_GLOBAL || qual == Q_SPEC || (qual as usize) < i)
             && RefRole::from_u8(e.role).is_some()
             && (e.extra_flags & !REF_EXTRA_MASK == 0)
+            && (e.extra_flags & REF_WOULD_BE_DEPENDENT == 0
+                || (e.flags & REF_DEPENDENT == 0 && entity != NONE))
             && RefLookup::from_u8(e.how).is_some()
     });
     let ne = t.entries.len() as u32;
@@ -3078,14 +3081,27 @@ mod tests {
 
     #[test]
     fn extra_flags_round_trip_and_validation() {
-        use kiln_ast::written_refs::REF_WOULD_BE_DEPENDENT;
         let mut img = with_table();
         table(&mut img).entries[0].extra_flags = REF_WOULD_BE_DEPENDENT;
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
-        let mut bad = img.clone();
-        table(&mut bad).entries[0].extra_flags = 0x80;
-        assert!(decode(&encode(&bad)).is_err());
-        assert!(decode_with(&encode(&bad), false).is_ok());
+
+        let mut unknown = img.clone();
+        table(&mut unknown).entries[0].extra_flags = 0x80;
+        assert!(decode(&encode(&unknown)).is_err(), "unknown extra_flags bit");
+        assert!(decode_with(&encode(&unknown), false).is_ok());
+
+        let mut dep_combo = img.clone();
+        table(&mut dep_combo).entries[0].flags |= REF_DEPENDENT;
+        assert!(
+            decode(&encode(&dep_combo)).is_err(),
+            "would-be-dependent combined with REF_DEPENDENT",
+        );
+        assert!(decode_with(&encode(&dep_combo), false).is_ok());
+
+        let mut no_entity = img.clone();
+        table(&mut no_entity).entries[0].words[2] = NONE;
+        assert!(decode(&encode(&no_entity)).is_err(), "would-be-dependent without an entity");
+        assert!(decode_with(&encode(&no_entity), false).is_ok());
     }
 
     #[test]

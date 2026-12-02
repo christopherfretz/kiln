@@ -4391,7 +4391,7 @@ field `Ast::written_refs`. Built in stages:
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
 | `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
-| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression entry that resolved at definition time (`DEPENDENT` is not set) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters. Uses the remaining alignment byte so the entry stays 28 bytes |
+| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). Uses the remaining alignment byte so the entry stays 28 bytes |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
 `DEPENDENT` never both hold, and an entry with an entity is never
@@ -5834,19 +5834,25 @@ a separate table: the main table keeps one entry per written name.
   overloaded `MemberExpr`, via `PatternNode::Expr`) and dependent
   operator / fold sites (`PatternNode::Oper`) are covered by the same
   `spec_misses()` fail-closed backstop (§18.9.4). In addition, a
-  template-pattern expression entry that resolves at definition time
-  (`REF_DEPENDENT` is clear, so it carries no `PatternNode::Expr` and
-  records no `SpecRef` rows) carries `REF_WOULD_BE_DEPENDENT`
+  template-pattern expression or constructor member-initializer
+  (`mem-init`) entry that resolves at definition time (`REF_DEPENDENT`
+  is clear and `entity` is present, so it carries no `PatternNode::Expr`
+  and records no `SpecRef` rows) carries `REF_WOULD_BE_DEPENDENT`
   (`WrittenRef::would_be_dependent()`, dumped `would-be-dep`) whenever
   it names a member of the current instantiation ([temp.dep.type]/1,
   [temp.dep.expr]/5: `this->m`, implicit `m`, `R::m`, `C<T>::m`,
   `other.m` where `other` has the current instantiation type, a member
-  of a non-dependent base accessed via the current instantiation, or a
-  member variable template of the current instantiation) or a name
-  inside a member template or generic lambda inside a template that
-  would be dependent if the enclosing template's arguments were unknown.
-  Non-template code, concrete/global references inside a template
-  (`::g()`, `Concrete::s`, `Concrete c; c.m`, `C<int>::s`, `Base::bs`),
+  initializer `A() : m(...)`, a member of a non-dependent base accessed
+  via the current instantiation, a member variable template of the
+  current instantiation, or a member of a local class defined inside a
+  templated entity, which is itself a templated class / current
+  instantiation under [temp.pre]/8 and [temp.dep.type]/1 and is
+  instantiated distinctly per specialization) or a name inside a member
+  template or generic lambda inside a template that would be dependent
+  if the enclosing template's arguments were unknown. Non-template code,
+  concrete/global references inside a template (`::g()`, `Concrete::s`,
+  `Concrete c; c.m`, `C<int>::s`, `Base::bs`), a member template's own
+  parameters (`K` in `template<int K = s> int dt() { return K; }`),
   member templates of non-template classes, generic lambdas outside
   templates, and truly dependent (`REF_DEPENDENT`) entries do **not**
   set `REF_WOULD_BE_DEPENDENT`. A fail-closed tooling client can
@@ -6645,7 +6651,9 @@ names to be carried.
   and the misses (`spec_misses`, §18.9.4, WP-3919, PCH
   `FORMAT_VERSION` 229); and `WrittenRef::extra_flags`
   (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, PCH
-  `FORMAT_VERSION` 235, validated against `REF_EXTRA_MASK` on restore). Maps are
+  `FORMAT_VERSION` 236, validated against `REF_EXTRA_MASK` and rejecting
+  entries that combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or
+  lack an entity on restore). Maps are
   written as their entries sorted by key, so the bytes do not depend on
   hashing.
   **Rebuilt** on read: the set index, the found-set index and the row
@@ -6696,7 +6704,9 @@ names to be carried.
   the misses of its carried specializations (§18.9.4, WP-3919,
   `IMAGE_VERSION` 125), plus `WrittenRef::extra_flags`
   (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, `IMAGE_VERSION`
-  129, validated against `REF_EXTRA_MASK` on import). The
+  130, validated against `REF_EXTRA_MASK` and rejecting entries that
+  combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or lack an
+  entity on import). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the

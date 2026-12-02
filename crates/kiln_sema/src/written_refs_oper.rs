@@ -790,7 +790,7 @@ impl Sema<'_, '_> {
     /// operator expression that should carry a `PatternNode::Oper` has none,
     /// notes a `SpecMiss` instead of silently dropping the row.
     fn maybe_note_oper_spec_miss(&mut self, pattern: ExprId, rebuilt: Option<ExprId>) {
-        if !self.ast.written_refs.records_pattern_nodes() || self.contains_errors(pattern) {
+        if !self.ast.written_refs.records_pattern_nodes() {
             return;
         }
         if self.inst.stack.is_sfinae() && rebuilt.is_some_and(|r| self.is_err_expr(r)) {
@@ -822,7 +822,7 @@ impl Sema<'_, '_> {
                 }
                 _ => false,
             };
-        if should_have_oper {
+        if should_have_oper && !self.contains_errors(pattern) {
             self.note_written_spec_miss(n.loc());
         }
     }

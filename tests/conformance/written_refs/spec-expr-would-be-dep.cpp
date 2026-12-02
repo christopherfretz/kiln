@@ -27,9 +27,10 @@ struct Base {
   static constexpr int bs = 5;
 };
 
-struct Plain {
+struct Plain : Base {
   int m = 6;
   static constexpr int s = 7;
+  Plain() : Base(), m(6) {}
   int f() { return this->m + m + Plain::m + Plain::s; }
   template <class U>
   int mt(U u) { return this->m + Plain::m + Plain::s + u; }
@@ -43,6 +44,20 @@ struct DepBase {
 
 template <class T>
 struct Derived : Base {
+  int dm_own;
+  static constexpr int ds_own = 12;
+  Derived() : Base(), dm_own(ds_own) {}
+  template <int K = ds_own>
+  int dt() { return K; }
+  int local_user() {
+    struct Local {
+      int lx;
+      Local() : lx(1) {}
+      int g() { return lx; }
+    };
+    Local l;
+    return l.g() + l.lx;
+  }
   int f() {
     return this->bm + bm + Derived::bm + Derived<T>::bm
          + this->bs + Derived::bs + Derived<T>::bs
@@ -95,6 +110,7 @@ int run() {
   Derived<int> d{};
   Box<Item> b{};
   NttpOuter<5> no{};
-  return pl.f() + pl.mt(1) + d.f() + b.f(Item{}, b) + b.mt(1) + b.gl(Item{})
+  return pl.f() + pl.mt(1) + d.f() + d.dt() + d.local_user()
+       + b.f(Item{}, b) + b.mt(1) + b.gl(Item{})
        + no.mt(1) + plain_gl(1);
 }
