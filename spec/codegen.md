@@ -552,13 +552,19 @@ them, the aggregate path included (a reversed `<=>` with a class result).
     `AggExprEmitter::VisitBinAssign` and
     `VisitPointerToDataMemberBinaryOperator`; WP-1739);
   - an assignment operator call (`CXXOperatorCallExpr` with `=`, `+=`,
-    ... and a member callee) evaluates its right operand before the
-    object (clang `EvaluationOrder::ForceRightToLeft`): a trivial
-    copy/move assignment emits the source lvalue, then the object, then
-    the `memcpy` (nothing for an empty class); any other assignment
-    operator emits its argument, then the object, then names the callee.
-    `a.operator=(b)` keeps object-first order (WP-172;
-    `tests/codegen/assign_rhs_first.cpp`).
+    ..., `>>=`) evaluates its right operand before its left operand
+    (clang `EvaluationOrder::ForceRightToLeft`): for a member callee
+    (`emit_method_call`), a trivial copy/move assignment emits the source
+    lvalue, then the object, then the `memcpy` (nothing for an empty
+    class), and any other member assignment operator emits its argument,
+    then the object, then names the callee; for a non-member compound
+    assignment or a C++23 explicit-object-parameter (`deducing this`)
+    assignment operator (`emit_call_inner` / `emit_call_args_rtl`),
+    arguments are emitted right-to-left while keeping parameter order in
+    the call. Explicit `a.operator=(b)` and `operator+=(a, b)` calls keep
+    left-to-right order (WP-172, WP-3969;
+    `tests/codegen/assign_rhs_first.cpp`,
+    `tests/codegen/overloaded_operator_eval_order.cpp`).
   - a call of a builtin (callee a `BuiltinFnToFnPtr` cast of a
     `kiln_ast::decl::builtin` function) is never a call of the builtin
     (`builtins.rs`, clang `EmitBuiltinExpr`; landed in WP-088):

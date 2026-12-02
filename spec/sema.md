@@ -7380,11 +7380,13 @@ Names there are not odr-used.
   the function or variable has no definition yet (a defaulted or deleted
   function counts as defined).
 - A default argument is potentially evaluated only where a call uses it
-  ([dcl.fct.default]/5; clang's `PotentiallyEvaluatedIfUsed`): the uses
-  recorded while one is parsed (in place or replayed,
-  `begin_default_arg_uses` / `end_default_arg_uses`) move to the stored
-  argument and are recorded again at each call that uses it
-  (`queue_default_arg_uses`).
+  ([dcl.fct.default]/5, clang's `PotentiallyEvaluatedIfUsed`). Parsing and
+  conversion record the argument's uses of undefined entities and
+  deferred function instantiations on the stored expression. A call
+  replays these uses immediately, including a call written in another
+  default argument (clang's `CheckCXXDefaultArgExpr`,
+  `queue_default_arg_uses`). This keeps the order of deferred definitions
+  in `tests/codegen/lambda_nested_default_arg_emission.cpp` (WP-3954).
 - At the end of the translation unit (`act_on_end_of_translation_unit`,
   after the pending instantiations and the delegating-constructor
   cycles, before the unused-file-scope warnings), and only when no

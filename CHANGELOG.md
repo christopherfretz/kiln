@@ -31,6 +31,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     constants with an active member whose IR alignment does not divide the
     union size (or 1-byte tail padding) emit packed literal structs.
 
+### Fixed (WP-3969, WP-3976)
+
+- **WP-3969:** Overloaded assignment and compound-assignment operators (`=`,
+  `+=`, `-=`, `*=`, `/=`, `%=`, `^=`, `&=`, `|=`, `<<=`, `>>=`) invoked in
+  operator notation (`CXXOperatorCallExpr`) now evaluate their right-hand
+  operand before their left-hand operand in both constant evaluation (Oven)
+  and runtime codegen across member, non-member, explicit-object-parameter
+  (`deducing this`), virtual, trivial, by-value, reference, and `sret` forms
+  (`[over.match.oper]/2`, P0145R3), while `<<`, `>>`, `[]`, `->*`, `,`, `&&`,
+  `||` and explicit `.operator=(...)` / `operator+=(...)` calls keep
+  left-to-right order (matching clang 19 and 22 on aarch64 and x86_64).
+- **WP-3976:** Gated union active-member activation by assignment during
+  constant evaluation on C++20+ (`P1330R0`), rejecting active-member changes
+  in C++17 and earlier with clang's exact `assignment to member ...` /
+  `member call on member ...` notes while keeping assignments to the already
+  active member and whole-union trivial copy/move assignments valid; restored
+  C++14 RHS-first evaluation for inline trivial `operator=` in Oven.
+
 ### Fixed (WP-3947, WP-3948, WP-3940)
 
 - **WP-3947:** Constexpr union active-member activation (`Op::SetActive`) and
@@ -212,6 +230,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   last-resolution slot before the call's lookup was described. The
   call's rows are now kept until it is described (spec/ast.md §18.9.4,
   §18.16).
+
+### Fixed (WP-3954, WP-3938)
+
+- Queue template calls in default arguments at the point where a call uses
+  the default, preserving Clang's deferred lambda emission order.
+- Assign internal anonymous class names when their inline members are first
+  mangled, before later uses consume the same counter.
+- Diagnose a concept that refers to itself at the reference, with a note at
+  the concept declaration, in Clang 22 compatibility mode.
+
+### Fixed (WP-3965, WP-3968)
+
+- Instantiate class-scope explicit specializations of member class
+  templates with the enclosing class's arguments (CWG 727).
+- Emit namespace-scope friend function definitions once when their
+  friend declarations appear in an explicitly instantiated class template.
 
 ### Added (WP-3885)
 
