@@ -1365,4 +1365,31 @@ mod tests {
         assert_eq!(sve_type(B::SvBoolx4), sv(IrType::Int(1), 64));
         assert_eq!(sve_type(B::SvFloat64x3), sv(IrType::Double, 6));
     }
+
+    #[test]
+    fn vector_size_align_matches_llvm_datalayout() {
+        use kiln_ast::types::TypeContext;
+        use kiln_source::symbol::Interner;
+        use std::sync::Arc;
+
+        for arch in [Arch::AArch64, Arch::X86_64] {
+            let tgt = Target::for_arch(arch);
+            let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(tgt.types.clone()));
+            let mut tys = IrTypes::new(&ast, &tgt);
+            let vec = |e: IrType, n| IrType::Vector(Box::new(e), n);
+            assert_eq!(tys.size_align(&vec(IrType::Int(1), 3)), (1, 1));
+            assert_eq!(tys.size_align(&vec(IrType::Float, 3)), (16, 16));
+            assert_eq!(tys.size_align(&vec(IrType::Int(32), 3)), (16, 16));
+            assert_eq!(tys.size_align(&vec(IrType::Double, 3)), (32, 32));
+            assert_eq!(tys.size_align(&vec(IrType::Double, 4)), (32, 32));
+            assert_eq!(tys.size_align(&vec(IrType::Double, 16)), (128, 128));
+            assert_eq!(tys.size_align(&vec(IrType::Fp128, 2)), (32, 32));
+            assert_eq!(tys.size_align(&vec(IrType::Fp128, 3)), (64, 64));
+            assert_eq!(tys.size_align(&vec(IrType::X86Fp80, 1)), (16, 16));
+            assert_eq!(tys.size_align(&vec(IrType::X86Fp80, 2)), (32, 32));
+            assert_eq!(tys.size_align(&vec(IrType::X86Fp80, 3)), (32, 32));
+            assert_eq!(tys.size_align(&vec(IrType::X86Fp80, 4)), (64, 64));
+            assert_eq!(tys.size_align(&vec(IrType::X86Fp80, 5)), (64, 64));
+        }
+    }
 }

@@ -8,6 +8,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3946)
+
+- Aggregate and union constants containing vectors whose LLVM IR ABI
+  alignment exceeds C++ record alignment (such as `<3 x double>`,
+  `<4 x double>`, `<2 x fp128>`, and `<3 x fp128>` on AArch64, where C++
+  vector alignment caps at 16 bytes) now emit packed IR struct constants
+  `<{ ... }>` with explicit padding matching `sizeof(T)`, fixing wrong
+  array element strides (e.g. `ga[1].tail` reading padding `0` instead of
+  the element value).
+  - Removed the erroneous 16-byte ABI alignment cap on `D::Vector` in
+    `Cg::ir_layout`, matching LLVM's uncapped `DataLayout` vector alignment
+    on both AArch64 and x86-64.
+  - Routed `Cg::union_const` through `build_struct_const` so union
+    constants with an active member whose IR alignment does not divide the
+    union size (or 1-byte tail padding) emit packed literal structs.
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by
