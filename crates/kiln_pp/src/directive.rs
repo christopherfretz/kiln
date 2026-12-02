@@ -16,7 +16,7 @@ use crate::macros::MacroDef;
 use crate::preprocessor::{Cond, Frame, Marker, Preprocessor};
 use crate::record::{
     CondKind, CondOutcome, DefSource, IncKind, IncOutcome, SkippedIncOperandKind,
-    SkippedIncResolution,
+    SkippedIncResolution, SkippedMacroKind,
 };
 use crate::tok::{PpFlags, PpTok};
 
@@ -276,13 +276,21 @@ impl<'a> Preprocessor<'a, '_> {
             return u32::MAX;
         }
         let source = self.rec_source(hash);
-        let kind = if source != DefSource::File && kind == IncKind::Include {
-            IncKind::CommandLine
-        } else {
-            kind
-        };
+        let kind =
+            if !source.is_file() && kind == IncKind::Include { IncKind::CommandLine } else { kind };
+        let enclosing_cond =
+            self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
         let Some(r) = self.record.as_deref_mut() else { return u32::MAX };
-        let i = r.inclusion(kind, source, hash, name, written.unwrap_or(""), name_exp, parent);
+        let i = r.inclusion(
+            kind,
+            source,
+            hash,
+            name,
+            written.unwrap_or(""),
+            name_exp,
+            parent,
+            enclosing_cond,
+        );
         if kind == IncKind::HeaderImport {
             self.rec_hu = i;
         } else {
@@ -555,7 +563,11 @@ impl<'a> Preprocessor<'a, '_> {
     fn rec_source(&self, loc: Loc) -> DefSource {
         let Some((f, off)) = self.sm.offset_of(loc) else { return DefSource::File };
         if self.sm.file_name(f) != "<built-in>" || !self.sm.is_virtual(f) {
-            return DefSource::File;
+            return if self.cur_file_ref().is_some_and(|cf| cf.forced_include) {
+                DefSource::ForcedInclude
+            } else {
+                DefSource::File
+            };
         }
         let tail = self.record.as_deref().and_then(|r| r.predef_tail);
         if tail.is_some_and(|(b, t)| b == f && off >= t)
@@ -569,12 +581,25 @@ impl<'a> Preprocessor<'a, '_> {
 
     /// Records the definition `def` that the `#define` being read makes.
     fn rec_define(&mut self, def: &Rc<MacroDef>) {
-        let source = self.rec_source(def.name_span.lo);
+        let mut source = self.rec_source(def.name_span.lo);
         let hash = self.dir_hash;
         let old = self.macros.get_rc(def.name).cloned();
+        // WP-3963: an identical `-D` redefinition of an active predefined
+        // macro preserves `DefSource::Predefined` provenance.
+        if source == DefSource::CommandLine
+            && let Some(prev) = old.as_ref()
+            && self.record.as_deref().is_some_and(|r| {
+                r.def_of(prev).is_some_and(|d| r.def(d).source == DefSource::Predefined)
+            })
+            && self.identical(prev, def)
+        {
+            source = DefSource::Predefined;
+        }
+        let enclosing_cond =
+            self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
         if let Some(r) = self.record.as_deref_mut() {
             let end = std::mem::take(&mut r.pending_end);
-            r.define(def, old.as_ref(), source, hash, end);
+            r.define(def, old.as_ref(), source, hash, end, enclosing_cond);
         }
     }
 
@@ -632,8 +657,10 @@ impl<'a> Preprocessor<'a, '_> {
         if self.rec_full() {
             let source = self.rec_source(ntok.tok.span.lo);
             let hash = self.dir_hash;
+            let enclosing_cond =
+                self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
             if let Some(r) = self.record.as_deref_mut() {
-                r.undef(name, hash, ntok.tok.span.lo, source, old.as_ref());
+                r.undef(name, hash, ntok.tok.span.lo, source, old.as_ref(), enclosing_cond);
             }
         }
         self.callbacks.macro_undefined(name, ntok.tok.span, old.as_deref());
@@ -1547,6 +1574,10 @@ impl Preprocessor<'_, '_> {
                     self.record_skipped_inclusion(d, hash, &name, top);
                     false
                 }
+                Dir::Define | Dir::Undef if self.rec_full() => {
+                    self.record_skipped_macro(d, hash, &name, top);
+                    false
+                }
                 _ => {
                     self.finish_directive();
                     false
@@ -1654,6 +1685,34 @@ impl Preprocessor<'_, '_> {
                 cond,
                 parent,
             );
+        }
+    }
+
+    /// Records a `#define` or `#undef` directive met inside a skipped
+    /// conditional group while full preprocessing-record capture is enabled
+    /// (spec/pp.md "Preprocessing record", WP-3970). Reads directly from the
+    /// underlying source text without mutating the lexer or interning symbols
+    /// into `Interner`, so skipped groups never perturb token streams, symbol
+    /// numbering, or diagnostics when recording is enabled.
+    fn record_skipped_macro(&mut self, d: Dir, hash: Loc, dir_name: &PpTok, top: usize) {
+        let (name, name_span, function_like) = match &self.frames[top] {
+            Frame::File(f) => {
+                let text = self.sm.text(f.file).as_bytes();
+                let start = (f.lx.offset() as usize).min(text.len());
+                scan_skipped_macro_name(text, start, f.base, dir_name.tok.span.hi, d == Dir::Define)
+            }
+            Frame::Macro(_) => (None, Span::empty(dir_name.tok.span.hi), false),
+        };
+        self.finish_directive();
+        let kind = match d {
+            Dir::Undef => SkippedMacroKind::Undef,
+            _ => SkippedMacroKind::Define,
+        };
+        let end = self.dir_end;
+        let cond = self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
+        let parent = self.cur_file_ref().map_or(u32::MAX, |f| f.rec_inc);
+        if let Some(r) = self.record.as_deref_mut() {
+            r.push_skipped_macro(kind, hash, end, name_span, name, function_like, cond, parent);
         }
     }
 
@@ -2010,6 +2069,8 @@ impl Preprocessor<'_, '_> {
         if d == Dir::Import {
             self.once_files.insert(r.file);
         }
+        let forced_include =
+            self.in_predefines() || self.cur_file_ref().is_some_and(|f| f.forced_include);
         self.include_depth += 1;
         self.push_file(
             r.file,
@@ -2019,6 +2080,9 @@ impl Preprocessor<'_, '_> {
             system,
             extern_c,
         );
+        if forced_include && let Some(Frame::File(f)) = self.frames.last_mut() {
+            f.forced_include = true;
+        }
         if ri != u32::MAX {
             self.rec_entered(ri, r.file, r.lookup_index);
         }
@@ -2908,6 +2972,141 @@ impl DirTable {
         let slot = *self.slots.get(s.index().checked_sub(self.base)? as usize)?;
         Dir::ALL.get(usize::from(slot).checked_sub(1)?).copied()
     }
+}
+
+/// Advances past a `\` line splice (`\<newline>` or `\<hws><newline>`) at
+/// `bytes[i]`, returning the new index if one was present.
+fn skip_line_splice(bytes: &[u8], i: usize) -> Option<usize> {
+    if bytes.get(i) != Some(&b'\\') {
+        return None;
+    }
+    let mut j = i + 1;
+    while matches!(bytes.get(j), Some(b' ' | b'\t' | 0x0b | 0x0c)) {
+        j += 1;
+    }
+    match bytes.get(j) {
+        Some(b'\n') => Some(j + 1),
+        Some(b'\r') => Some(if bytes.get(j + 1) == Some(&b'\n') { j + 2 } else { j + 1 }),
+        _ => None,
+    }
+}
+
+/// Skips horizontal whitespace, line splices, and `/* ... */` comments on a
+/// directive's logical line, returning `None` if the logical line ends (newline,
+/// EOF, or `//` comment) before any token.
+fn skip_dir_hws(bytes: &[u8], mut i: usize) -> Option<usize> {
+    loop {
+        match bytes.get(i) {
+            None | Some(b'\n' | b'\r') => return None,
+            Some(b' ' | b'\t' | 0x0b | 0x0c) => i += 1,
+            Some(b'\\') => {
+                if let Some(next) = skip_line_splice(bytes, i) {
+                    i = next;
+                } else {
+                    return Some(i);
+                }
+            }
+            Some(b'/') => {
+                let mut after = i + 1;
+                while let Some(next) = skip_line_splice(bytes, after) {
+                    after = next;
+                }
+                match bytes.get(after) {
+                    Some(b'/') => return None,
+                    Some(b'*') => {
+                        i = after + 1;
+                        while i < bytes.len() {
+                            if bytes[i] == b'*' {
+                                let mut s = i + 1;
+                                while let Some(next) = skip_line_splice(bytes, s) {
+                                    s = next;
+                                }
+                                if bytes.get(s) == Some(&b'/') {
+                                    i = s + 1;
+                                    break;
+                                }
+                            }
+                            i += 1;
+                        }
+                    }
+                    _ => return Some(i),
+                }
+            }
+            Some(_) => return Some(i),
+        }
+    }
+}
+
+/// Scans the macro name (and whether `(` immediately follows for `#define`)
+/// from raw source bytes right after a skipped `#define` or `#undef` keyword,
+/// without touching `Interner` or `Lexer` state (WP-3970).
+fn scan_skipped_macro_name(
+    bytes: &[u8],
+    start: usize,
+    base: Loc,
+    dir_hi: Loc,
+    is_define: bool,
+) -> (Option<String>, Span, bool) {
+    let Some(mut i) = skip_dir_hws(bytes, start) else {
+        return (None, Span::empty(dir_hi), false);
+    };
+    let lo = i;
+    let is_ident_start = |b: u8| b.is_ascii_alphabetic() || b == b'_' || b == b'$' || b >= 0x80;
+    let is_ident_cont = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80;
+    let Some(&first) = bytes.get(i) else {
+        return (None, Span::empty(dir_hi), false);
+    };
+    if !is_ident_start(first) {
+        let mut hi = i + 1;
+        while let Some(&b) = bytes.get(hi) {
+            if b.is_ascii_whitespace() || b == b'\\' || b == b'/' {
+                break;
+            }
+            hi += 1;
+        }
+        return (None, Span::new(base.with_offset(lo as u32), base.with_offset(hi as u32)), false);
+    }
+    let mut name = String::new();
+    let mut hi = lo;
+    while i < bytes.len() {
+        if let Some(next) = skip_line_splice(bytes, i) {
+            i = next;
+            continue;
+        }
+        let b = bytes[i];
+        if !is_ident_cont(b) {
+            break;
+        }
+        if b < 0x80 {
+            name.push(b as char);
+            i += 1;
+            hi = i;
+        } else {
+            let rest = &bytes[i..];
+            let valid = match std::str::from_utf8(rest) {
+                Ok(s) => s,
+                Err(e) if e.valid_up_to() > 0 => {
+                    std::str::from_utf8(&rest[..e.valid_up_to()]).unwrap_or("")
+                }
+                Err(_) => break,
+            };
+            let Some(ch) = valid.chars().next() else { break };
+            name.push(ch);
+            i += ch.len_utf8();
+            hi = i;
+        }
+    }
+    let fn_like = if is_define {
+        let mut p = i;
+        while let Some(next) = skip_line_splice(bytes, p) {
+            p = next;
+        }
+        bytes.get(p) == Some(&b'(')
+    } else {
+        false
+    };
+    let span = Span::new(base.with_offset(lo as u32), base.with_offset(hi as u32));
+    (Some(name), span, fn_like)
 }
 
 #[cfg(test)]

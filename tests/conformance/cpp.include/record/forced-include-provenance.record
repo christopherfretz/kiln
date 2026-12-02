@@ -1,0 +1,28 @@
+tok 1 forced-include-provenance.cpp:555:b0
+tok 2 forced-include-provenance.cpp:568:b0
+tok 3 forced-include-provenance.cpp:581:b0
+tok 1 forced-include-provenance.cpp:595:b0
+def predefined:_GNU_SOURCE _GNU_SOURCE predefined prov predefine = 1 ended undef forced_imacros.h:50
+def forced_imacros.h:36 IMACROS_MAC forced-include prov cmdline dir forced_imacros.h:28..forced_imacros.h:49 = 3 in i1
+def forced_pre.h:8 FORCED_TOP forced-include prov cmdline dir forced_pre.h:0..forced_pre.h:20 = 1 in i2
+def forced_sub.h:8 FORCED_SUB forced-include prov cmdline dir forced_sub.h:0..forced_sub.h:20 = 2 in i3
+def forced-include-provenance.cpp:506 DERIVED_SUB file prov cmdline dir forced-include-provenance.cpp:498..forced-include-provenance.cpp:519 = 1
+undef forced_imacros.h:50 _GNU_SOURCE forced-include prov cmdline ends predefined:_GNU_SOURCE in i1
+exp forced-include-provenance.cpp:555 FORCED_TOP def forced_pre.h:8 end forced-include-provenance.cpp:555
+exp forced-include-provenance.cpp:568 FORCED_SUB def forced_sub.h:8 end forced-include-provenance.cpp:568
+exp forced-include-provenance.cpp:581 IMACROS_MAC def forced_imacros.h:36 end forced-include-provenance.cpp:581
+exp forced-include-provenance.cpp:595 DERIVED_SUB def forced-include-provenance.cpp:506 end forced-include-provenance.cpp:595
+inc command-line:1 -include "forced_imacros.h" entered file forced_imacros.h ctx i1
+inc command-line:2 -include "forced_pre.h" entered file forced_pre.h ctx i2
+inc forced_pre.h:21 include "forced_sub.h" name forced_pre.h:30..forced_pre.h:44 entered file forced_sub.h ctx i3 in i2
+skipped-inc forced-include-provenance.cpp:456 include "own.h" header-name operand forced-include-provenance.cpp:465..forced-include-provenance.cpp:472 cond forced-include-provenance.cpp:437
+cond forced-include-provenance.cpp:437 ifdef not-taken prov cmdline cond forced-include-provenance.cpp:443..forced-include-provenance.cpp:455 group forced-include-provenance.cpp:455..forced-include-provenance.cpp:473
+read forced-include-provenance.cpp:437 tested _GNU_SOURCE undefined at forced-include-provenance.cpp:444
+cond forced-include-provenance.cpp:473 endif closes open forced-include-provenance.cpp:437 cond forced-include-provenance.cpp:479..forced-include-provenance.cpp:479
+cond forced-include-provenance.cpp:480 ifdef taken prov cmdline cond forced-include-provenance.cpp:486..forced-include-provenance.cpp:497 group forced-include-provenance.cpp:497..forced-include-provenance.cpp:520
+read forced-include-provenance.cpp:480 tested FORCED_SUB forced_sub.h:8 at forced-include-provenance.cpp:487
+cond forced-include-provenance.cpp:520 endif closes open forced-include-provenance.cpp:480 cond forced-include-provenance.cpp:526..forced-include-provenance.cpp:526
+cond forced-include-provenance.cpp:527 ifdef taken prov cmdline cond forced-include-provenance.cpp:533..forced-include-provenance.cpp:545 group forced-include-provenance.cpp:545..forced-include-provenance.cpp:608
+read forced-include-provenance.cpp:527 tested IMACROS_MAC forced_imacros.h:36 at forced-include-provenance.cpp:534
+cond forced-include-provenance.cpp:608 endif closes open forced-include-provenance.cpp:527 cond forced-include-provenance.cpp:614..forced-include-provenance.cpp:614
+record complete

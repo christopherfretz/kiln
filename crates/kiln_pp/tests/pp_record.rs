@@ -3913,3 +3913,525 @@ fn wp3865_probe_skipped_eacces_parity() {
         SkippedIncResolution::NotFound
     );
 }
+
+/// WP-3963: identical `-D` redefinition of an active predefined macro keeps
+/// `DefSource::Predefined`, and `Provenance` (`CMDLINE` / `PREDEFINE`) flows
+/// transitively through conditionals, definitions, and `#undef`s.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3963_identical_cmdline_redef_and_transitive_predefine() {
+    use kiln_pp::{CmdMacro, PredefConfig, Provenance, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n#define __STDC_HOSTED__ 1\n";
+    let repro = "\
+#ifdef _GNU_SOURCE
+#define DEP_G 1
+#endif
+#ifndef DEP_G
+#include \"own.h\"
+#endif
+#if __STDC_HOSTED__
+#define DEP_H 1
+#endif
+#ifndef DEP_H
+#include \"own2.h\"
+#endif
+int ok = DEP_G + DEP_H;
+";
+
+    let run_repro = |cmds: &[CmdMacro]| {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("t.cpp", repro.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &PredefConfig::new(true), cmds);
+        opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        let rec = pp.record().unwrap();
+        let dump = rec.dump(&sm, &interner, &[]);
+        let gnu_dep_sym = interner.intern("DEP_G");
+        let hosted_dep_sym = interner.intern("DEP_H");
+        let gnu_dep = rec.defs().iter().find(|d| d.def.name() == gnu_dep_sym).unwrap();
+        let hosted_dep = rec.defs().iter().find(|d| d.def.name() == hosted_dep_sym).unwrap();
+        let conds_prov: Vec<(CondKind, CondOutcome, Provenance)> = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| rec.inclusion_of(&sm, c.hash) == IncContext::Main)
+            .map(|(i, c)| (c.kind(), c.outcome(), rec.cond_provenance(CondIx::from_index(i))))
+            .collect();
+        (
+            gnu_dep.source,
+            gnu_dep.provenance,
+            hosted_dep.source,
+            hosted_dep.provenance,
+            conds_prov,
+            dump,
+        )
+    };
+
+    let base_res = run_repro(&[]);
+    let gnu_flag = run_repro(&[CmdMacro::Define("_GNU_SOURCE".into())]);
+    let hosted_flag = run_repro(&[CmdMacro::Define("__STDC_HOSTED__=1".into())]);
+    let both_flags = run_repro(&[
+        CmdMacro::Define("_GNU_SOURCE=1".into()),
+        CmdMacro::Define("__STDC_HOSTED__=1".into()),
+    ]);
+
+    assert_eq!(base_res.0, DefSource::File);
+    assert_eq!(base_res.1, Provenance::PREDEFINE);
+    assert_eq!(base_res.2, DefSource::File);
+    assert_eq!(base_res.3, Provenance::PREDEFINE);
+    // All four conditional openers (#ifdef _GNU_SOURCE, #ifndef DEP_G,
+    // #if __STDC_HOSTED__, #ifndef DEP_H) carry PREDEFINE and NOT CMDLINE.
+    let openers: Vec<_> = base_res.4.iter().filter(|(k, _, _)| k.is_opener()).collect();
+    assert_eq!(openers.len(), 4);
+    for &(_, _, p) in &openers {
+        assert_eq!(*p, Provenance::PREDEFINE);
+    }
+    // Identical `-D_GNU_SOURCE` and `-D__STDC_HOSTED__=1` give IDENTICAL provenance and dump!
+    assert_eq!(gnu_flag, base_res);
+    assert_eq!(hosted_flag, base_res);
+    assert_eq!(both_flags, base_res);
+
+    // Negative control 1: non-identical `-D_GNU_SOURCE=2` gets CMDLINE (not PREDEFINE).
+    let diff_val = run_repro(&[CmdMacro::Define("_GNU_SOURCE=2".into())]);
+    assert_eq!(diff_val.1, Provenance::CMDLINE);
+    assert_eq!(diff_val.4[0].2, Provenance::CMDLINE); // #ifdef _GNU_SOURCE
+    assert_eq!(diff_val.4[2].2, Provenance::CMDLINE); // #ifndef DEP_G
+
+    // Negative control 2: `-U_GNU_SOURCE -D_GNU_SOURCE=1` gets CMDLINE (not PREDEFINE).
+    let undef_redef = run_repro(&[
+        CmdMacro::Undef("_GNU_SOURCE".into()),
+        CmdMacro::Define("_GNU_SOURCE=1".into()),
+    ]);
+    assert_eq!(undef_redef.1, Provenance::CMDLINE);
+    assert_eq!(undef_redef.4[0].2, Provenance::CMDLINE);
+
+    // Negative control 3: `-U_GNU_SOURCE` alone gives CMDLINE to `#undef` and `#ifdef _GNU_SOURCE`.
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("u.cpp", "#ifdef _GNU_SOURCE\nint x;\n#endif\n".into()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(
+            base,
+            &PredefConfig::new(true),
+            &[CmdMacro::Undef("_GNU_SOURCE".into())],
+        );
+        opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        let rec = pp.record().unwrap();
+        let gnu_sym = interner.intern("_GNU_SOURCE");
+        let u = rec.undefs().iter().find(|u| u.name == gnu_sym).unwrap();
+        assert_eq!(u.source, DefSource::CommandLine);
+        assert_eq!(u.provenance, Provenance::CMDLINE);
+        let c_ix = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                rec.inclusion_of(&sm, c.hash) == IncContext::Main && c.kind().is_opener()
+            })
+            .map(|(i, _)| CondIx::from_index(i))
+            .unwrap();
+        assert_eq!(rec.cond_provenance(c_ix), Provenance::CMDLINE);
+    }
+
+    // Negative control 4: `#ifdef USER_FLAG` (CMDLINE only), combined `#ifdef _GNU_SOURCE`
+    // + `#ifdef USER_FLAG` (BOTH PREDEFINE and CMDLINE), and `#else`/`#elif` propagation.
+    {
+        let src = "\
+#ifdef USER_FLAG
+#define ONLY_CMD 1
+#endif
+#if defined(_GNU_SOURCE) && defined(USER_FLAG)
+#define BOTH_EXPR 1
+#endif
+#ifdef _GNU_SOURCE
+#ifdef USER_FLAG
+#define BOTH_NESTED 1
+#endif
+#else
+#define ELSE_BRANCH 1
+#endif
+#ifdef NO_SUCH_MACRO
+#define PURE_SKIP 1
+#else
+#define PURE_FILE 1
+#endif
+";
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("neg.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(
+            base,
+            &PredefConfig::new(true),
+            &[CmdMacro::Define("USER_FLAG".into())],
+        );
+        opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        let rec = pp.record().unwrap();
+        let prov_of = |name: &str| {
+            let sym = interner.intern(name);
+            rec.defs().iter().find(|d| d.def.name() == sym).unwrap().provenance
+        };
+        assert_eq!(prov_of("ONLY_CMD"), Provenance::CMDLINE);
+        assert_eq!(prov_of("BOTH_EXPR"), Provenance::PREDEFINE | Provenance::CMDLINE);
+        assert_eq!(prov_of("BOTH_NESTED"), Provenance::PREDEFINE | Provenance::CMDLINE);
+        assert_eq!(prov_of("PURE_FILE"), Provenance::EMPTY);
+        // `#else` after `#ifdef _GNU_SOURCE` carries PREDEFINE even though it has no reads.
+        let else_c = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                rec.inclusion_of(&sm, c.hash) == IncContext::Main
+                    && c.kind() == CondKind::Else
+                    && c.outcome() == CondOutcome::NotTaken
+            })
+            .map(|(i, _)| CondIx::from_index(i))
+            .unwrap();
+        assert_eq!(rec.cond_provenance(else_c), Provenance::PREDEFINE);
+    }
+}
+
+/// WP-3970: `#define` and `#undef` inside skipped conditional groups are
+/// recorded in `PpRecord::skipped_macros()` without polluting `defs()`,
+/// `undefs()`, `MacroTable`, or emitting diagnostics on malformed lines.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3970_skipped_defines_and_undefs() {
+    use kiln_pp::{SkippedMacroIx, SkippedMacroKind};
+
+    let src = "\
+#define LIVE 1
+#if 0
+#define SKIP_OBJ 1
+#define SKIP_FN(x, y) ((x) + (y))
+#define SKIP_SPACE_OBJ (x)
+#undef LIVE
+#ifdef NESTED_DEAD
+#define INNER_DEF 42
+#undef INNER_DEF
+#endif
+#define
+#define 123 bad
+#define BAD_STR \"unterminated
+#undef
+#undef 99
+#endif
+#ifdef LIVE
+int keep = LIVE;
+#else
+#define ELSE_SKIP 2
+#undef ELSE_SKIP
+#endif
+";
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("skip_mac.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx20);
+    PREDEFINES.clone_into(&mut opts.predefines);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.enter_main_file(main);
+    while pp.next().kind != TokKind::Eof {}
+    assert_eq!(engine.error_count(), 0, "skipped #define/#undef must emit zero errors");
+    assert_eq!(engine.warning_count(), 0, "skipped #define/#undef must emit zero warnings");
+
+    // Live macro table must NOT see any skipped #define or #undef!
+    assert!(pp.macros().is_defined(interner.intern("LIVE")));
+    assert!(!pp.macros().is_defined(interner.intern("SKIP_OBJ")));
+    assert!(!pp.macros().is_defined(interner.intern("SKIP_FN")));
+    assert!(!pp.macros().is_defined(interner.intern("INNER_DEF")));
+    assert!(!pp.macros().is_defined(interner.intern("ELSE_SKIP")));
+
+    let rec = pp.record().unwrap();
+    // Live defs/undefs must NOT contain any skipped #define/#undef!
+    let live_file_defs: Vec<_> =
+        rec.defs().iter().filter(|d| d.source == DefSource::File).map(|d| d.def.name()).collect();
+    assert_eq!(live_file_defs, vec![interner.intern("LIVE")]);
+    assert!(rec.undefs().iter().all(|u| u.source != DefSource::File));
+
+    // Check all 13 skipped macro directives in order.
+    let smacs = rec.skipped_macros();
+    assert_eq!(smacs.len(), 13, "got: {smacs:?}");
+    let summary: Vec<(SkippedMacroKind, Option<&str>, bool)> =
+        smacs.iter().map(|m| (m.kind, m.name(), m.is_function_like())).collect();
+    assert_eq!(
+        summary,
+        vec![
+            (SkippedMacroKind::Define, Some("SKIP_OBJ"), false),
+            (SkippedMacroKind::Define, Some("SKIP_FN"), true),
+            (SkippedMacroKind::Define, Some("SKIP_SPACE_OBJ"), false),
+            (SkippedMacroKind::Undef, Some("LIVE"), false),
+            (SkippedMacroKind::Define, Some("INNER_DEF"), false),
+            (SkippedMacroKind::Undef, Some("INNER_DEF"), false),
+            (SkippedMacroKind::Define, None, false),
+            (SkippedMacroKind::Define, None, false),
+            (SkippedMacroKind::Define, Some("BAD_STR"), false),
+            (SkippedMacroKind::Undef, None, false),
+            (SkippedMacroKind::Undef, None, false),
+            (SkippedMacroKind::Define, Some("ELSE_SKIP"), false),
+            (SkippedMacroKind::Undef, Some("ELSE_SKIP"), false),
+        ]
+    );
+    // Enclosing conditionals: INNER_DEF sits inside the nested Dead `#ifdef NESTED_DEAD`.
+    let outer_if = smacs[0].cond().unwrap();
+    let nested_ifdef = smacs[4].cond().unwrap();
+    assert_ne!(outer_if, nested_ifdef);
+    assert_eq!(rec.cond(nested_ifdef).outcome(), CondOutcome::Dead);
+    assert_eq!(smacs[5].cond(), Some(nested_ifdef));
+    let else_cond = smacs[11].cond().unwrap();
+    assert_eq!(rec.cond(else_cond).kind(), CondKind::Else);
+    assert_eq!(rec.cond(else_cond).outcome(), CondOutcome::NotTaken);
+    // Indexed and span lookup helpers.
+    assert_eq!(rec.skipped_macro(SkippedMacroIx::from_index(1)).name(), Some("SKIP_FN"));
+    let all_in: Vec<_> = rec
+        .skipped_macros_in(kiln_source::Span::new(sm.loc(main, 0), sm.loc(main, src.len() as u32)))
+        .collect();
+    assert_eq!(all_in.len(), 13);
+
+    // Dump contains `skipped-def` and `skipped-undef` lines.
+    let dump = rec.dump(&sm, &interner, &[]);
+    assert!(dump.contains("skipped-def skip_mac.cpp:"), "{dump}");
+    assert!(dump.contains(" SKIP_FN fn dir "), "{dump}");
+    assert!(dump.contains("skipped-undef skip_mac.cpp:"), "{dump}");
+
+    // Structure scope does not record skipped macros.
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("skip_mac.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        PREDEFINES.clone_into(&mut opts.predefines);
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Structure;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert!(pp.record().unwrap().skipped_macros().is_empty());
+    }
+}
+
+/// WP-3971: `#define` and `#undef` in `-include` and `-imacros` files — and
+/// transitively in files `#include`d from them — get `DefSource::ForcedInclude`
+/// and `Provenance::CMDLINE` (flowing transitively into conditionals).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3971_forced_include_and_imacros_provenance() {
+    use kiln_pp::{MemoryFs, PredefConfig, Provenance, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n";
+
+    // Case 1: `-include dep/pre.h` defining `_GNU_SOURCE 1` and `#include`ing `sub.h`.
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual(
+                "main.cpp",
+                "#include \"dep/dep.h\"\n#include \"normal.h\"\nint v = SUB_MAC + NORM_MAC;\n"
+                    .into(),
+            )
+            .unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut cfg = PredefConfig::new(true);
+        cfg.implicit_includes.push("dep/pre.h".into());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &cfg, &[]);
+        opts.pp_record = true;
+        let mut fs = MemoryFs::new()
+            .with_file("dep/pre.h", "#define _GNU_SOURCE 1\n#include \"sub.h\"\n")
+            .with_file("dep/sub.h", "#define SUB_MAC 7\n")
+            .with_file("dep/dep.h", "#ifndef _GNU_SOURCE\n#include \"own.h\"\n#endif\n#ifdef SUB_MAC\n#define FROM_SUB 1\n#endif\n")
+            .with_file("normal.h", "#define NORM_MAC 3\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+
+        let gnu_sym = interner.intern("_GNU_SOURCE");
+        let sub_sym = interner.intern("SUB_MAC");
+        let from_sub_sym = interner.intern("FROM_SUB");
+        let norm_sym = interner.intern("NORM_MAC");
+
+        let gnu_forced = rec.defs().iter().rfind(|d| d.def.name() == gnu_sym).unwrap();
+        assert_eq!(gnu_forced.source, DefSource::ForcedInclude);
+        assert_eq!(gnu_forced.provenance, Provenance::CMDLINE);
+
+        let sub_def = rec.defs().iter().find(|d| d.def.name() == sub_sym).unwrap();
+        assert_eq!(sub_def.source, DefSource::ForcedInclude);
+        assert_eq!(sub_def.provenance, Provenance::CMDLINE);
+
+        let from_sub_def = rec.defs().iter().find(|d| d.def.name() == from_sub_sym).unwrap();
+        assert_eq!(from_sub_def.source, DefSource::File);
+        assert_eq!(from_sub_def.provenance, Provenance::CMDLINE);
+
+        let norm_def = rec.defs().iter().find(|d| d.def.name() == norm_sym).unwrap();
+        assert_eq!(norm_def.source, DefSource::File);
+        assert_eq!(norm_def.provenance, Provenance::EMPTY);
+
+        // `#ifndef _GNU_SOURCE` in `dep/dep.h` gets CMDLINE!
+        let ifndef_c = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                c.kind() == CondKind::Ifndef && rec.inclusion_of(&sm, c.hash) != IncContext::Builtin
+            })
+            .map(|(i, _)| CondIx::from_index(i))
+            .unwrap();
+        assert_eq!(rec.cond_provenance(ifndef_c), Provenance::CMDLINE);
+    }
+
+    // Case 2 (mirror): `-include dep/pre.h` with `#undef _GNU_SOURCE`, then `#ifdef _GNU_SOURCE`.
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("main.cpp", "#include \"dep/dep.h\"\nint x;\n".into()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut cfg = PredefConfig::new(true);
+        cfg.implicit_includes.push("dep/pre.h".into());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &cfg, &[]);
+        opts.pp_record = true;
+        let mut fs = MemoryFs::new()
+            .with_file("dep/pre.h", "#undef _GNU_SOURCE\n")
+            .with_file("dep/dep.h", "#ifdef _GNU_SOURCE\n#include \"own.h\"\n#endif\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+
+        let gnu_sym = interner.intern("_GNU_SOURCE");
+        let u = rec.undefs().iter().find(|u| u.name == gnu_sym).unwrap();
+        assert_eq!(u.source, DefSource::ForcedInclude);
+        assert_eq!(u.provenance, Provenance::CMDLINE);
+
+        let ifdef_c = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                c.kind() == CondKind::Ifdef && rec.inclusion_of(&sm, c.hash) != IncContext::Builtin
+            })
+            .map(|(i, _)| CondIx::from_index(i))
+            .unwrap();
+        assert_eq!(rec.cond_provenance(ifdef_c), Provenance::CMDLINE);
+    }
+
+    // Case 3: `-imacros dep/macs.h` (including transitive `#include "sub.h"`).
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual("main.cpp", "#ifdef IMAC_SUB\nint x = IMAC_SUB;\n#endif\n".into())
+            .unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut cfg = PredefConfig::new(true);
+        cfg.implicit_macro_includes.push("dep/macs.h".into());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &cfg, &[]);
+        opts.pp_record = true;
+        let mut fs = MemoryFs::new()
+            .with_file(
+                "dep/macs.h",
+                "int discarded_token;\n#include \"sub.h\"\n#undef _GNU_SOURCE\n",
+            )
+            .with_file("dep/sub.h", "#define IMAC_SUB 99\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+
+        let sym = interner.intern("IMAC_SUB");
+        let d = rec.defs().iter().find(|d| d.def.name() == sym).unwrap();
+        assert_eq!(d.source, DefSource::ForcedInclude);
+        assert_eq!(d.provenance, Provenance::CMDLINE);
+        let u = rec.undefs().iter().find(|u| u.name == interner.intern("_GNU_SOURCE")).unwrap();
+        assert_eq!(u.source, DefSource::ForcedInclude);
+        assert_eq!(u.provenance, Provenance::CMDLINE);
+        let ifdef_c = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                c.kind() == CondKind::Ifdef && rec.inclusion_of(&sm, c.hash) == IncContext::Main
+            })
+            .map(|(i, _)| CondIx::from_index(i))
+            .unwrap();
+        assert_eq!(rec.cond_provenance(ifdef_c), Provenance::CMDLINE);
+    }
+}
+
+/// WP-3977: `MacroDef::builtin()` exposes the `Builtin` enum variant for every
+/// builtin macro (`__COUNTER__`, `__LINE__`, `__FILE__`, `__FILE_NAME__`,
+/// `__INCLUDE_LEVEL__`, etc.) and returns `None` for non-builtin macros.
+#[test]
+fn wp3977_macro_def_builtin_accessor() {
+    use kiln_pp::Builtin;
+
+    let src = "\
+#define USER_MAC 42
+int a = __COUNTER__;
+int b = __LINE__;
+const char* c = __FILE__;
+const char* d = __FILE_NAME__;
+int e = __INCLUDE_LEVEL__;
+int f = USER_MAC;
+";
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("b.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx20);
+    PREDEFINES.clone_into(&mut opts.predefines);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.enter_main_file(main);
+    while pp.next().kind != TokKind::Eof {}
+    assert_eq!(engine.error_count(), 0);
+
+    let expected = [
+        ("__COUNTER__", Some(Builtin::Counter)),
+        ("__LINE__", Some(Builtin::Line)),
+        ("__FILE__", Some(Builtin::File)),
+        ("__FILE_NAME__", Some(Builtin::FileName)),
+        ("__INCLUDE_LEVEL__", Some(Builtin::IncludeLevel)),
+        ("USER_MAC", None),
+    ];
+    let rec = pp.record().unwrap();
+    for (name, want) in expected {
+        let sym = interner.intern(name);
+        assert_eq!(pp.macros().get(sym).unwrap().builtin(), want, "MacroTable: {name}");
+        let exp = rec
+            .exps()
+            .iter()
+            .find(|e| rec.def(e.def).def.name() == sym)
+            .unwrap_or_else(|| panic!("expected expansion of {name}"));
+        assert_eq!(rec.def(exp.def).def.builtin(), want, "PpRecord: {name}");
+    }
+}

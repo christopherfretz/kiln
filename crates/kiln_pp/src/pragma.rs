@@ -487,9 +487,11 @@ impl Preprocessor<'_, '_> {
         self.note_macro_change(name, def.as_deref(), t.tok.span.lo);
         if self.rec_full() {
             let cur = self.macros.get_rc(name).cloned();
+            let enclosing_cond =
+                self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
             if let Some(r) = self.record.as_deref_mut() {
                 r.stack_event(start, name, StackKind::Pop, def.as_ref(), cur.as_ref(), exp);
-                r.pop(start, def.as_ref(), cur.as_ref());
+                r.pop(start, name, def.as_ref(), cur.as_ref(), enclosing_cond);
             }
         }
         match def {

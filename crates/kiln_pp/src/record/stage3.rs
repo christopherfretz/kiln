@@ -12,8 +12,8 @@ use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use super::{
-    CondIx, CondKind, CondOutcome, DefIx, DefSource, Dumper, EntryKind, ExpIx, IX_MASK, IncIx,
-    MadeKind, NONE, Origin, PpRecord, RecordFlags,
+    CondIx, CondKind, CondOutcome, DefIx, Dumper, EntryKind, ExpIx, IX_MASK, IncIx, MadeKind, NONE,
+    Origin, PpRecord, Provenance, RecordFlags,
 };
 use crate::macros::MacroDef;
 
@@ -371,6 +371,17 @@ pub(super) struct Stage3 {
     /// Per conditional row: the `CondIx` of the directive whose group
     /// holds its conditional (`NONE`: none in its instance).
     enclosing: Vec<u32>,
+    /// Per conditional row in [`crate::PpRecordScope::Full`] scope: its
+    /// transitive [`Provenance`] (`CMDLINE` / `PREDEFINE`, WP-3963, WP-3971).
+    /// Empty in [`crate::PpRecordScope::Structure`] scope.
+    pub(super) cond_prov: Vec<Provenance>,
+    /// Sorted by `Symbol`: for each currently-undefined macro symbol whose
+    /// undefined state carries non-empty [`Provenance`] (from `-U`, `#undef`
+    /// inside a `-include` / `-imacros`, `#undef` inside a governed
+    /// conditional, or a governed `pop_macro` to undefined), its provenance
+    /// (WP-3963, WP-3971). Kept sorted so snapshot encoding is deterministic.
+    /// Empty in [`crate::PpRecordScope::Structure`] scope.
+    undef_prov: Vec<(Symbol, Provenance)>,
     /// `(group start, CondIx)` sorted by start, built on demand for
     /// `conds.len()` rows.
     #[snap(skip)]
@@ -569,6 +580,16 @@ impl Stage3 {
         if self.enclosing.len() > nc || !self.enclosing.iter().all(|&c| def_or(c, nc)) {
             return Err("the conditional nesting out of range");
         }
+        if (!self.cond_prov.is_empty() && self.cond_prov.len() != nc)
+            || !self.cond_prov.iter().all(|p| p.is_valid())
+        {
+            return Err("the conditional provenance table is invalid");
+        }
+        if !self.undef_prov.windows(2).all(|w| w[0].0 < w[1].0)
+            || !self.undef_prov.iter().all(|&(s, p)| sym(s) && !p.is_empty() && p.is_valid())
+        {
+            return Err("the undef provenance map is invalid");
+        }
         Ok(())
     }
 
@@ -589,6 +610,8 @@ impl Stage3 {
             && self.stack.is_empty()
             && self.stack_reads_pool.is_empty()
             && self.stack_read_ranges.is_empty()
+            && self.cond_prov.is_empty()
+            && self.undef_prov.is_empty()
     }
 
     pub(super) fn narrow_to_structure(&mut self) {
@@ -616,6 +639,8 @@ impl Stage3 {
         self.scratch_span = None;
         self.scratch_left = Vec::new();
         self.scratch_overflow = false;
+        self.cond_prov = Vec::new();
+        self.undef_prov = Vec::new();
     }
 
     pub(super) fn bytes(&self) -> usize {
@@ -636,6 +661,8 @@ impl Stage3 {
             + self.push_stacks.values().map(|v| v.capacity() * size_of::<u32>()).sum::<usize>()
             + self.scratch_left.capacity() * size_of::<(u32, Read)>()
             + self.enclosing.capacity() * size_of::<u32>()
+            + self.cond_prov.capacity() * size_of::<Provenance>()
+            + self.undef_prov.capacity() * size_of::<(Symbol, Provenance)>()
             + self.cond_index.borrow().1.capacity() * size_of::<(Loc, u32)>()
     }
 }
@@ -808,10 +835,54 @@ impl PpRecord {
         r.partial = partial;
     }
 
+    pub(super) fn cond_prov_of_raw(&self, c: u32) -> Provenance {
+        if c == NONE {
+            Provenance::EMPTY
+        } else {
+            self.s3.cond_prov.get(c as usize).copied().unwrap_or(Provenance::EMPTY)
+        }
+    }
+
+    pub(super) fn clear_undef_prov(&mut self, name: Symbol) {
+        if let Ok(i) = self.s3.undef_prov.binary_search_by_key(&name, |&(s, _)| s) {
+            self.s3.undef_prov.remove(i);
+        }
+    }
+
+    pub(super) fn set_undef_prov(&mut self, name: Symbol, prov: Provenance) {
+        match self.s3.undef_prov.binary_search_by_key(&name, |&(s, _)| s) {
+            Ok(i) if prov.is_empty() => {
+                self.s3.undef_prov.remove(i);
+            }
+            Ok(i) => {
+                self.s3.undef_prov[i].1 = prov;
+            }
+            Err(i) if !prov.is_empty() => {
+                self.s3.undef_prov.insert(i, (name, prov));
+            }
+            Err(_) => {}
+        }
+    }
+
+    fn undef_prov_of(&self, name: Symbol) -> Provenance {
+        match self.s3.undef_prov.binary_search_by_key(&name, |&(s, _)| s) {
+            Ok(i) => self.s3.undef_prov[i].1,
+            Err(_) => Provenance::EMPTY,
+        }
+    }
+
     /// Conditional row `c` was pushed with `outcome`: it takes the pending
-    /// reads if it was evaluated; `outer` is the row whose group holds an
-    /// opener (`NONE`).
-    pub(super) fn attach_cond(&mut self, c: u32, kind: CondKind, outcome: CondOutcome, outer: u32) {
+    /// reads if it was evaluated; `prev` is the previous row of the same
+    /// conditional (`NONE` for openers / stray directives); `outer` is the row
+    /// whose group holds an opener (`NONE`).
+    pub(super) fn attach_cond(
+        &mut self,
+        c: u32,
+        kind: CondKind,
+        outcome: CondOutcome,
+        prev: u32,
+        outer: u32,
+    ) {
         let enc = if kind.is_opener() {
             outer
         } else {
@@ -826,36 +897,65 @@ impl PpRecord {
         if !self.is_full() {
             return;
         }
-        let s = &mut self.s3;
-        let r = s.read;
-        if !(r.pending || r.active) {
-            return;
-        }
-        let evaluated = matches!(outcome, CondOutcome::Taken | CondOutcome::NotTaken)
-            && !matches!(kind, CondKind::Else | CondKind::Endif);
-        let n = u32::try_from(s.reads.len()).unwrap_or(u32::MAX);
-        if c != NONE && evaluated && n < TOP && (n > r.done || r.partial) {
-            s.dir_reads.push((c, r.done | if r.partial { TOP } else { 0 }));
-            s.read.done = n;
-        } else {
-            if c != NONE && evaluated && n >= TOP {
-                self.set_flag(RecordFlags::TRUNCATED);
+        let mut reads_prov = Provenance::EMPTY;
+        let r = self.s3.read;
+        if r.pending || r.active {
+            let evaluated = matches!(outcome, CondOutcome::Taken | CondOutcome::NotTaken)
+                && !matches!(kind, CondKind::Else | CondKind::Endif);
+            let n = u32::try_from(self.s3.reads.len()).unwrap_or(u32::MAX);
+            if evaluated {
+                for rd in &self.s3.reads[r.done as usize..] {
+                    if let Some(d) = rd.def() {
+                        reads_prov |= self.defs[d.index()].provenance;
+                    } else {
+                        reads_prov |= self.undef_prov_of(rd.name);
+                    }
+                }
             }
-            let s = &mut self.s3;
-            s.reads.truncate(r.done as usize);
+            if c != NONE && evaluated && n < TOP && (n > r.done || r.partial) {
+                self.s3.dir_reads.push((c, r.done | if r.partial { TOP } else { 0 }));
+                self.s3.read.done = n;
+            } else {
+                if c != NONE && evaluated && n >= TOP {
+                    self.set_flag(RecordFlags::TRUNCATED);
+                }
+                self.s3.reads.truncate(r.done as usize);
+            }
+            self.s3.read.pending = false;
+            self.s3.read.active = false;
+            self.s3.read.partial = false;
         }
-        let s = &mut self.s3;
-        s.read.pending = false;
-        s.read.active = false;
-        s.read.partial = false;
+        if c != NONE {
+            let cond_prov = if kind == CondKind::Endif {
+                Provenance::EMPTY
+            } else {
+                let enc_prov = self.cond_prov_of_raw(enc);
+                let prev_prov =
+                    if kind.is_opener() { Provenance::EMPTY } else { self.cond_prov_of_raw(prev) };
+                enc_prov | prev_prov | reads_prov
+            };
+            self.s3.cond_prov.push(cond_prov);
+        }
     }
 
     /// Inclusion row `i` finished: records an `Expanded` read for every
     /// expansion entered since `exp0` (its operand and any `#embed`
-    /// parameters, in entry order). Zero cost when recording is in
+    /// parameters, in entry order), and merges expanded macros' provenance
+    /// into `incs[i].provenance`. Zero cost when recording is in
     /// [`crate::PpRecordScope::Structure`] or no expansion was entered.
     pub(crate) fn attach_inc_reads(&mut self, i: u32, exp0: u32) {
         if i != NONE {
+            if self.is_full() && exp0 != NONE {
+                let n_exp = self.exp_count();
+                let mut exp_prov = Provenance::EMPTY;
+                for e in exp0..n_exp {
+                    let def_ix = self.exps[e as usize].def;
+                    exp_prov |= self.defs[def_ix.index()].provenance;
+                }
+                if let Some(inc) = self.incs.get_mut(i as usize) {
+                    inc.provenance |= exp_prov;
+                }
+            }
             self.attach_exp_reads(OWNER_INC | i, exp0);
         }
     }
@@ -1404,6 +1504,14 @@ impl PpRecord {
         (e != NONE).then_some(CondIx(e))
     }
 
+    /// Transitive [`Provenance`] (`CMDLINE` / `PREDEFINE`) of conditional row
+    /// `c` (spec/pp.md "Preprocessing record", WP-3963, WP-3971). Always
+    /// [`Provenance::EMPTY`] for `#endif` rows and on a
+    /// [`crate::PpRecordScope::Structure`] record.
+    pub fn cond_provenance(&self, c: CondIx) -> Provenance {
+        self.s3.cond_prov.get(c.index()).copied().unwrap_or(Provenance::EMPTY)
+    }
+
     /// The innermost conditional directive whose group holds `loc`, live or
     /// skipped; each instance of a header has its own rows. A macro location
     /// is resolved through its expansion location. `None` outside every
@@ -1680,7 +1788,7 @@ impl Dumper<'_, '_> {
         }
         let x = r.inc(ix);
         let key = self.inc_key(i);
-        let ctx_loc = (x.source == DefSource::File).then_some(x.hash);
+        let ctx_loc = x.source.is_file().then_some(x.hash);
         self.write_read_list(out, &key, ctx_loc, list);
     }
 

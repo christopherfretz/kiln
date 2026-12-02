@@ -215,6 +215,7 @@ impl MiOpt {
 }
 
 /// A buffer being lexed.
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct FileFrame<'a> {
     pub(crate) lx: Lexer<'a>,
     pub(crate) file: FileId,
@@ -252,6 +253,9 @@ pub(crate) struct FileFrame<'a> {
     /// While recording: this inclusion's row in the preprocessing record
     /// (`u32::MAX`: the main file, the predefines, not recording).
     pub(crate) rec_inc: u32,
+    /// Entered via `-include` or `-imacros`, or transitively `#include`d
+    /// from one (WP-3971).
+    pub(crate) forced_include: bool,
 }
 
 /// A macro expansion or a token stream being read.
@@ -879,6 +883,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             image_stop: None,
             image_done: None,
             rec_inc: u32::MAX,
+            forced_include: false,
         })));
         self.file_change(FileChange::Enter { file, from, system, extern_c });
     }

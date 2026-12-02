@@ -8,6 +8,46 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3963, WP-3970, WP-3971, WP-3977)
+
+- Preprocessor provenance and skipped-macro recording in the opt-in
+  preprocessing record (`-fkiln-pp-record`) plus builtin-macro inspection,
+  requested by a tooling client (`spec/pp.md` "Preprocessing record"):
+  - **WP-3963:** An identical `-D` redefinition of an active predefined macro
+    (e.g. `-D_GNU_SOURCE` on `linux-gnu` C++ or `-D__STDC_HOSTED__=1`)
+    preserves `DefSource::Predefined` instead of switching to
+    `DefSource::CommandLine`. Added a 1-byte `Provenance` bitflag
+    (`EMPTY`, `CMDLINE`, `PREDEFINE`, `ALL`) propagated transitively across
+    conditionals (`PpRecord::cond_provenance`, `#if`/`#ifdef`/`#ifndef`/
+    `#elif*`/`#else` chains and nested groups), definitions
+    (`Definition::provenance`), `#undef`s (`Undef::provenance` and sorted
+    `undef_prov` tracking for live `#undef`/`pop_macro` to undefined), and
+    inclusions (`Inclusion::provenance`), with zero size growth on
+    `Definition` (32 B), `Undef` (24 B), `Conditional` (20 B), and
+    `Inclusion` (72 B).
+  - **WP-3970:** `#define` and `#undef` directives inside skipped conditional
+    groups (including nested dead groups and skipped `#else`/`#elif`
+    branches) are now recorded in `PpRecord::skipped_macros()`
+    (`SkippedMacro`, `SkippedMacroIx`, `SkippedMacroKind::{Define, Undef}`,
+    `Full` scope only), kept strictly separate from `defs()`, `undefs()`, and
+    `MacroTable`. Uses a read-only raw byte scanner with zero `Interner` /
+    `Lexer` perturbation, zero diagnostics on malformed skipped directives,
+    and zero cost when recording is off or in `Structure` scope.
+  - **WP-3971:** `#define`, `#undef`, and inclusion directives inside files
+    entered via `-include` or `-imacros` (and transitively any files
+    `#include`d from them at any depth) carry `DefSource::ForcedInclude` and
+    `Provenance::CMDLINE`, preserving their physical file keys and include
+    contexts while propagating command-line provenance into downstream
+    conditionals.
+  - **WP-3977:** Exposed `MacroDef::builtin(&self) -> Option<Builtin>` so
+    tooling clients can identify `__COUNTER__`, `__LINE__`, `__FILE__`,
+    `__FILE_NAME__`, `__INCLUDE_LEVEL__`, and all other builtin macros
+    directly from `MacroTable` or `PpRecord::def(id).def`.
+  - `-fkiln-dump-pp-record` prints `forced-include`, `prov <flags>`, and
+    `skipped-def` / `skipped-undef` lines. Carried through PCH snapshots
+    (`FORMAT_VERSION` 221; BMI capsules and module declaration images do not
+    carry `PpRecord` and are unchanged).
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by

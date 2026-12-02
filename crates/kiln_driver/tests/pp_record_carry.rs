@@ -930,3 +930,152 @@ fn wp3863_import_after_include_pch_and_modules() {
         ],
     );
 }
+
+/// WP-3963 + WP-3970 + WP-3971: identical `-D_GNU_SOURCE` / `-D__STDC_HOSTED__=1`
+/// provenance parity, skipped `#define`/`#undef` carriage across PCH snapshots,
+/// and forced-include (`-include` / `-imacros` + transitive `#include`) provenance.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pch_snapshot_carries_provenance_and_skipped_macros() {
+    let d = tree(
+        "wp3963-prov",
+        &[
+            (
+                "pre.h",
+                "\
+#ifndef PRE_H
+#define PRE_H
+#ifdef _GNU_SOURCE
+#define DEP_G 1
+#endif
+#if 0
+#define SKIP_IN_PCH 1
+#define SKIP_FN_PCH(x) (x)
+#undef DEP_G
+#endif
+#include \"sub.h\"
+#endif
+",
+            ),
+            ("sub.h", "#define FROM_SUB 7\n"),
+            (
+                "main.cpp",
+                "\
+#ifndef DEP_G
+#include \"own.h\"
+#endif
+#ifdef FROM_SUB
+int ok = DEP_G + FROM_SUB;
+#endif
+",
+            ),
+            (
+                "repro.cpp",
+                "\
+#ifdef _GNU_SOURCE
+#define DEP_G 1
+#endif
+#ifndef DEP_G
+#include \"own.h\"
+#endif
+#if __STDC_HOSTED__
+#define DEP_H 1
+#endif
+#ifndef DEP_H
+#include \"own2.h\"
+#endif
+int ok = DEP_G + DEP_H;
+",
+            ),
+            ("imac.h", "int dropped_by_imacros;\n#define IMAC_M 5\n#undef _GNU_SOURCE\n"),
+            (
+                "use_imac.cpp",
+                "\
+#ifdef _GNU_SOURCE
+#include \"own.h\"
+#endif
+#ifdef IMAC_M
+int x = IMAC_M;
+#endif
+",
+            ),
+        ],
+    );
+
+    // 1. PCH carry of forced-include provenance + skipped `#define`/`#undef`.
+    let p = ok(
+        &d,
+        &[
+            "-fkiln-pp-record",
+            "-fkiln-pch-snapshot=write",
+            "-v",
+            "-x",
+            "c++-header",
+            "pre.h",
+            "-o",
+            "pre.pch",
+        ],
+    );
+    assert!(p.stderr.contains("snapshot written"), "{}", p.stderr);
+    let snap = ok(
+        &d,
+        &[
+            "-include-pch",
+            "pre.pch",
+            "-fkiln-pch-snapshot=load",
+            "-v",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "main.cpp",
+        ],
+    );
+    assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
+    let plain =
+        ok(&d, &["-include", "pre.h", "-fkiln-dump-pp-record", "-fsyntax-only", "main.cpp"]);
+    assert_eq!(snap.stdout, plain.stdout);
+    assert!(snap.stdout.contains("DEP_G forced-include prov cmdline,predefine"), "{}", snap.stdout);
+    assert!(snap.stdout.contains("FROM_SUB forced-include prov cmdline"), "{}", snap.stdout);
+    assert!(snap.stdout.contains("skipped-def pre.h:"), "{}", snap.stdout);
+    assert!(snap.stdout.contains(" SKIP_FN_PCH fn dir "), "{}", snap.stdout);
+    assert!(snap.stdout.contains("skipped-undef pre.h:"), "{}", snap.stdout);
+
+    // 2. WP-3963: identical `-D_GNU_SOURCE` and `-D__STDC_HOSTED__=1` give the
+    //    exact same pp-record dump as omitting them.
+    let base_dump = ok(&d, &["-fkiln-dump-pp-record", "-fsyntax-only", "repro.cpp"]).stdout;
+    let gnu_dump =
+        ok(&d, &["-D_GNU_SOURCE", "-fkiln-dump-pp-record", "-fsyntax-only", "repro.cpp"]).stdout;
+    let hosted_dump = ok(
+        &d,
+        &[
+            "-D__STDC_HOSTED__=1",
+            "-Wno-builtin-macro-redefined",
+            "-fkiln-dump-pp-record",
+            "-fsyntax-only",
+            "repro.cpp",
+        ],
+    )
+    .stdout;
+    assert_eq!(gnu_dump, base_dump);
+    assert_eq!(hosted_dump, base_dump);
+    assert!(base_dump.contains("DEP_G file prov predefine"), "{base_dump}");
+    assert!(base_dump.contains("ifndef not-taken prov predefine"), "{base_dump}");
+    assert!(!base_dump.contains("cmdline"), "{base_dump}");
+
+    // Non-identical `-D_GNU_SOURCE=2` switches DEP_G to cmdline provenance!
+    let diff_dump =
+        ok(&d, &["-D_GNU_SOURCE=2", "-fkiln-dump-pp-record", "-fsyntax-only", "repro.cpp"]).stdout;
+    assert!(diff_dump.contains("DEP_G file prov cmdline "), "{diff_dump}");
+
+    // 3. WP-3971: `-imacros` `#define` and `#undef` get `forced-include prov cmdline`
+    //    and propagate `cmdline` to `#ifdef _GNU_SOURCE` / `#ifdef IMAC_M`.
+    let imac_dump =
+        ok(&d, &["-imacros", "imac.h", "-fkiln-dump-pp-record", "-fsyntax-only", "use_imac.cpp"])
+            .stdout;
+    assert!(imac_dump.contains("IMAC_M forced-include prov cmdline"), "{imac_dump}");
+    assert!(
+        imac_dump.contains("_GNU_SOURCE forced-include prov cmdline ends predefined:_GNU_SOURCE"),
+        "{imac_dump}"
+    );
+    assert!(imac_dump.contains("ifdef not-taken prov cmdline"), "{imac_dump}");
+    assert!(imac_dump.contains("ifdef taken prov cmdline"), "{imac_dump}");
+}

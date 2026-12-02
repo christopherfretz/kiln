@@ -1041,9 +1041,13 @@ things happened:
   recording, including the ones later undefined, replaced or popped (the
   record keeps their `Rc<MacroDef>` alive). Per definition: the
   `MacroDef`; its `source` (`File`, `Builtin`, `Predefined`: the
-  predefines text; `CommandLine`: the `<command line>` part of the
+  predefines text, including an identical `-D` redefinition of an active
+  predefined macro (WP-3963); `CommandLine`: the `<command line>` part of the
   predefines buffer, that is the driver's `-D`/`-U` in command-line order,
-  and `PpOptions::defines`; `Restored`: not seen being defined, below);
+  and `PpOptions::defines`; `ForcedInclude`: a `#define`, `#undef`, or
+  inclusion inside a file entered via `-include` or `-imacros`, or
+  transitively `#include`d from one (WP-3971); `Restored`: not seen being
+  defined, below); `provenance` (`Provenance`, below);
   `hash` and `end`, the directive's `#` and the newline that ends its
   last line (invalid for builtins and restored ones); `ended`: `Live`,
   `Undef(at)` (the `#` of the `#undef`, or the `-U`'s line), `Replaced(d)`
@@ -1052,7 +1056,12 @@ things happened:
   event: a `pop_macro` that makes a definition current again sets it back
   to `Live`, and the definition it restores is the same `DefIx` that was
   pushed. `param_locs(d)` are the parameter names' locations (the `...`
-  for an unnamed variadic one).
+  for an unnamed variadic one). `DefSource::is_file()` is true for `File`
+  and `ForcedInclude`, `DefSource::is_command_line()` is true for
+  `CommandLine` and `ForcedInclude`, and `DefSource::direct_provenance()`
+  maps `Predefined` to `Provenance::PREDEFINE`, `CommandLine` /
+  `ForcedInclude` to `Provenance::CMDLINE`, and all others to
+  `Provenance::EMPTY`.
 - **Parameter uses** (`param_uses(d, p)`): each body token naming
   parameter `p`, as `Use { tok, kind, in_va_opt }` with kind `Plain`,
   `Stringized` (operand of `#`, or inside `#__VA_OPT__(...)`) or
@@ -1089,8 +1098,66 @@ things happened:
   omitted variadic argument (`F(1)` for `F(a, ...)`) has no entry and sets
   `VA_ELIDED`.
 - **Undefinitions** (`undefs()`): every `#undef` and `-U`: `hash`,
-  `name_loc`, `name`, `source` and the definition it ended (`None` if the
-  name was not defined).
+  `name_loc`, `name`, `source`, `provenance` (`Provenance`, below) and the
+  definition it ended (`None` if the name was not defined).
+- **Transitive provenance (`Provenance`, WP-3963, WP-3971):** `Provenance`
+  is a 1-byte bitflag (`EMPTY`, `CMDLINE`, `PREDEFINE`, `ALL`) tracking
+  whether a conditional, definition, `#undef`, or inclusion depends on
+  command-line inputs (`-D`, `-U`, `-include`, `-imacros`) and/or
+  predefined macros (`<built-in>`):
+  - *Identical `-D` redefinition of a predefined macro (WP-3963).* When a
+    `-D` line in `<command line>` (or `PpOptions::defines`, `DefSource::CommandLine`)
+    redefines a macro whose active definition has `DefSource::Predefined`
+    with an identical parameter list and replacement list (`[cpp.replace]/2`),
+    the new definition preserves `DefSource::Predefined` (and `Provenance::PREDEFINE`,
+    not `CMDLINE`), keeping provenance identical to omitting the flag (for
+    example `-D_GNU_SOURCE` on `linux-gnu` C++ or `-D__STDC_HOSTED__=1`).
+    A non-identical `-D` (`-D_GNU_SOURCE=2`), a `-U` followed by `-D`, or a
+    `#define` inside a `-include`/`-imacros` file (`DefSource::ForcedInclude`)
+    gets `Provenance::CMDLINE`.
+  - *Forced-include provenance (WP-3971).* Files entered through `-include`
+    or `-imacros` (including post-PCH `-include`s), and transitively any
+    files `#include`/`#include_next`/`#import`ed from within them at any
+    depth, carry `DefSource::ForcedInclude` on their `#define`, `#undef`,
+    and inclusion rows, giving them `Provenance::CMDLINE` while preserving
+    their physical file keys (`file:offset`), directive spans, and include
+    contexts.
+  - *Transitive propagation (`Full` scope).* A `Definition` or `Undef`
+    receives `source.direct_provenance() | enclosing_cond_prov`. A live
+    `#undef` (or `pop_macro` restoring undefined) with non-empty provenance
+    records that provenance for the symbol in a sorted `undef_prov` table
+    until the symbol is next `#define`d (or unconditionally `#undef`d /
+    popped to undefined). An evaluated conditional directive (`#if`,
+    `#ifdef`, `#ifndef`, `#elif`, `#elifdef`, `#elifndef`) unions
+    `def.provenance` for every bound read and `undef_prov[name]` for every
+    unbound read with its enclosing conditional's provenance and (for
+    `#elif*` / `#else`) the preceding branch's provenance; `Dead` and
+    `NotEvaluated` branches inherit enclosing and preceding-branch
+    provenance; `#endif` rows carry `Provenance::EMPTY`. An `Inclusion`
+    unions `source.direct_provenance()`, its enclosing conditional's
+    provenance, and `def.provenance` for every macro expanded in its
+    operand or `#embed` parameters. Exposed via `Definition::provenance`,
+    `Undef::provenance`, `Inclusion::provenance`,
+    `PpRecord::cond_provenance(c)`, `skipped_inclusion_provenance(i)`, and
+    `skipped_macro_provenance(i)` (all `Provenance::EMPTY` in `Structure`
+    scope).
+- **Skipped macro directives (`skipped_macros()`, `skipped_macro(i)`,
+  `skipped_macros_in(span)`, dense `SkippedMacroIx`; WP-3970):** one
+  `SkippedMacro` row per `#define` and `#undef` met inside a skipped
+  conditional group (including nested dead groups and skipped `#else` /
+  `#elif` branches), in the order met, kept separate from `defs()`,
+  `undefs()`, and `MacroTable` so no consumer can confuse a skipped
+  directive with an active definition. Each `SkippedMacro` carries `hash`,
+  `end` (`directive()`), `name_span`, `name: Option<Box<str>>` (`name()`),
+  `kind: SkippedMacroKind` (`Define` or `Undef`), `function_like`
+  (`is_function_like()`, true iff `(` immediately followed a valid `#define`
+  name with no intervening whitespace or comment, past line splices),
+  `cond()` (innermost enclosing skipped conditional), and `parent()`
+  (enclosing inclusion instance). Recorded in `Full` scope only by a
+  read-only scan of the file's raw bytes right after the directive keyword,
+  without mutating `Lexer` state, interning symbols in `Interner`, emitting
+  diagnostics on malformed lines, or expanding macros; zero cost when
+  recording is off or in `Structure` scope.
 - `expansions_of(d)` lists the expansions of a definition (a scan).
 
 **Origin.** `origin(sm, loc) -> Origin` (a binary search; nothing is
@@ -1157,7 +1224,9 @@ group, live and dead rows alike, and nested groups nest, so every
 skipped byte lies in one innermost group. `conds_in(span)` lists the
 rows whose `#` lies in a span (a scan). Inclusion directives
 (`#include`, `#include_next`, `#import`, `#embed`) in a skipped group
-are recorded in `skipped_inclusions()` (below); every other
+are recorded in `skipped_inclusions()` (below), and `#define`/`#undef`
+directives in a skipped group are recorded in `skipped_macros()` (in
+`Full` scope, WP-3970); every other
 non-conditional directive in a skipped group is not recorded. When the file ends inside a conditional
 (the error `unterminated conditional directive`), each open opener,
 dead ones included, is flagged `UNTERMINATED` and its chain has no
@@ -1622,15 +1691,18 @@ input give equal `CondIx` and `IncIx`, as they do `DefIx` and `ExpIx`.
 after the compile with `-fsyntax-only` (and code generation), or in place
 of the preprocessed text with `-E`, where one `tok <spelling> <origin>`
 line per output token at a macro location comes first (an `#embed`'s bytes too, origin `embed`: they are an expansion of the directive, WP-2544). Lines:
-`def <key> <name>[(<params>)] <source> [dir <#>..<end>] = <body>
+`def <key> <name>[(<params>)] <source> [prov <cmdline|predefine|cmdline,predefine>] [dir <#>..<end>] = <body>
 [ended ...]`, `param <def> <i> <name> <loc> uses <b3:plain|str|paste[/va-opt]>...`,
-`undef <key> <name> ends <def>|none`, `exp <key> <name> def <def>
+`undef <key> <name> [forced-include] [prov <flags>] ends <def>|none`,
+`skipped-def <key> <name>|- [fn] dir <#>..<end> [cond <cond-key>]`,
+`skipped-undef <key> <name>|- dir <#>..<end> [cond <cond-key>]`,
+`exp <key> <name> def <def>
 [parent <exp>] end <loc> [flags] [args <a0>...]`, then
 `inc <key> <kind> <written> [macro <exp>] [name <lo>..<hi>] <outcome>
 [file <name>] [dir <n>] [guard <def>] [ctx i<n>]`,
 `skipped-inc <key> <kind> <written>|- <header-name|macro|malformed>
 operand <lo>..<hi> [file <name>|not-found] [cond <cond-key>]`, `cond <key> <kind>
-<outcome> [guard] [unterminated] [open <key>|stray] cond <lo>..<hi>
+<outcome> [guard] [unterminated] [prov <flags>] [open <key>|stray] cond <lo>..<hi>
 [group <lo>..<hi>]`, `once <key>` and `image <key> <module> files
 <name>[ +<n>]` (an import built from its declaration image, its key the
 module name, then the unit's main file and how many more files the
@@ -1809,6 +1881,8 @@ nothing was recorded:
 | `param_uses(d, p)` | empty `Vec` |
 | `expansions_of(d)` | empty iterator |
 | `undefs()` | `&[]` |
+| `skipped_macros()`, `skipped_macros_in(span)` | `&[]` / empty iterator |
+| `cond_provenance(c)`, `skipped_inclusion_provenance(i)`, `skipped_macro_provenance(i)`, `Inclusion::provenance` | `Provenance::EMPTY` |
 | `origin(sm, loc)` | `Origin::File(loc)` for file locations; `Origin::Made { exp: None, kind: MadeKind::Embed, .. }` for `#embed` locations; `Origin::Imported { image }` for macro locations in a declaration-image module's files (from kept `images`); `Origin::Unknown` for every other macro location |
 | `made(sm, loc)` | `Some(Made { kind: MadeKind::Embed, .. })` for `#embed` locations; `None` for every macro and file location |
 | `mades()`, `mades_of(e)` | empty iterator |
@@ -1879,13 +1953,13 @@ recording peak RSS overhead by ~63% (-4.79 MiB on `-fsyntax-only`,
 measurement host to measure `SemaExpr.cpp`.)
 
 **Cost.** Per expansion 24 bytes, per argument 8, per argument token 4,
-per definition 32 plus the retained `MacroDef`, per parameter 4, per
-`#undef` 24, and 8 per source-manager macro entry; per conditional
-directive 20, per inclusion directive 72 plus its written name, per
+per definition 32 plus the retained `MacroDef` (with `Provenance` in existing padding), per parameter 4, per
+`#undef` 24 (with `Provenance` in existing padding), per skipped macro directive 48 plus its name text (in `Full` scope only), and 8 per source-manager macro entry; per conditional
+directive 20 (plus 1 byte in `Stage3::cond_prov` in `Full` scope), per inclusion directive 72 plus its written name (with `Provenance` in existing padding), per
 skipped inclusion 56 plus its written operand text, per live `#line` /
 GNU line marker 8, per
 instance 8 and per `#pragma once` 4 (checked by a unit test in
-`record.rs`). `bytes()` is the total, including the definitions
+`record.rs`). Carried through PCH snapshots (`FORMAT_VERSION` 221; BMI capsules and module declaration images do not carry `PpRecord`, so neither schema changes). `bytes()` is the total, including the definitions
 only the record keeps alive. Recording off allocates nothing.
 `-fkiln-memory-report` shows it as the `pp.record` row. Stage 3 adds,
 per made row 8 bytes plus 4 per operand, per stringize entry with at
@@ -2167,7 +2241,11 @@ goldens under `tests/conformance/cpp.replace/record`, `cpp.cond/record`,
   marker, as clang's `EnterFile` does for its include location. The flag-to-config
   mapping is the driver's (`spec/driver.md` "Predefines").
   The builtin macros are entries in the macro table with
-  `MacroDef::is_builtin` set, so `#ifdef __has_include` is true.
+  `MacroDef::is_builtin` set and `MacroDef::builtin() -> Option<Builtin>`
+  returning their `Builtin` variant (`Counter`, `Line`, `File`, `FileName`,
+  `IncludeLevel`, etc.; `None` for non-builtin macros, WP-3977), so
+  `#ifdef __has_include` is true and tooling clients can classify builtin
+  expansions directly.
   `__DATE__`, `__TIME__` and `__TIMESTAMP__` can be fixed through
   `reproducible_time` and `timestamp`.
 

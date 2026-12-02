@@ -1,0 +1,24 @@
+tok 1 predefine-provenance.cpp:567:b0
+tok 1 predefine-provenance.cpp:575:b0
+tok 1 predefine-provenance.cpp:583:b0
+def predefine-provenance.cpp:392 DEP_G file prov predefine dir predefine-provenance.cpp:384..predefine-provenance.cpp:399 = 1
+def predefine-provenance.cpp:470 DEP_U file prov cmdline dir predefine-provenance.cpp:462..predefine-provenance.cpp:477 = 1
+def predefine-provenance.cpp:540 DEP_BOTH file prov cmdline,predefine dir predefine-provenance.cpp:532..predefine-provenance.cpp:550 = 1
+exp predefine-provenance.cpp:567 DEP_G def predefine-provenance.cpp:392 end predefine-provenance.cpp:567
+exp predefine-provenance.cpp:575 DEP_U def predefine-provenance.cpp:470 end predefine-provenance.cpp:575
+exp predefine-provenance.cpp:583 DEP_BOTH def predefine-provenance.cpp:540 end predefine-provenance.cpp:583
+skipped-inc predefine-provenance.cpp:421 include "own.h" header-name operand predefine-provenance.cpp:430..predefine-provenance.cpp:437 cond predefine-provenance.cpp:407
+cond predefine-provenance.cpp:365 ifdef taken prov predefine cond predefine-provenance.cpp:371..predefine-provenance.cpp:383 group predefine-provenance.cpp:383..predefine-provenance.cpp:400
+read predefine-provenance.cpp:365 tested _GNU_SOURCE predefined:_GNU_SOURCE at predefine-provenance.cpp:372
+cond predefine-provenance.cpp:400 endif closes open predefine-provenance.cpp:365 cond predefine-provenance.cpp:406..predefine-provenance.cpp:406
+cond predefine-provenance.cpp:407 ifndef not-taken prov predefine cond predefine-provenance.cpp:414..predefine-provenance.cpp:420 group predefine-provenance.cpp:420..predefine-provenance.cpp:438
+read predefine-provenance.cpp:407 tested DEP_G predefine-provenance.cpp:392 at predefine-provenance.cpp:415
+cond predefine-provenance.cpp:438 endif closes open predefine-provenance.cpp:407 cond predefine-provenance.cpp:444..predefine-provenance.cpp:444
+cond predefine-provenance.cpp:445 ifdef taken prov cmdline cond predefine-provenance.cpp:451..predefine-provenance.cpp:461 group predefine-provenance.cpp:461..predefine-provenance.cpp:478
+read predefine-provenance.cpp:445 tested USER_FLAG command-line:USER_FLAG at predefine-provenance.cpp:452
+cond predefine-provenance.cpp:478 endif closes open predefine-provenance.cpp:445 cond predefine-provenance.cpp:484..predefine-provenance.cpp:484
+cond predefine-provenance.cpp:485 if taken prov cmdline,predefine cond predefine-provenance.cpp:488..predefine-provenance.cpp:531 group predefine-provenance.cpp:531..predefine-provenance.cpp:551
+read predefine-provenance.cpp:485 tested _GNU_SOURCE predefined:_GNU_SOURCE at predefine-provenance.cpp:497
+read predefine-provenance.cpp:485 tested USER_FLAG command-line:USER_FLAG at predefine-provenance.cpp:521
+cond predefine-provenance.cpp:551 endif closes open predefine-provenance.cpp:485 cond predefine-provenance.cpp:557..predefine-provenance.cpp:557
+record complete
