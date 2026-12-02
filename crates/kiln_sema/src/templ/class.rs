@@ -35,6 +35,7 @@ struct SavedState {
     ctx: Option<DeclId>,
     func: Option<crate::stmt::FnState>,
     unevaluated: u32,
+    decltype_calls: Vec<(u32, Vec<crate::deduce::DeferredCall>)>,
     immediate: u32,
     pending_odr: Vec<kiln_ast::ExprId>,
     potential_caps: Vec<kiln_ast::ExprId>,
@@ -115,6 +116,7 @@ impl Sema<'_, '_> {
             ctx: Some(self.ctx),
             func: None,
             unevaluated: std::mem::take(&mut self.unevaluated),
+            decltype_calls: std::mem::take(&mut self.decltype_calls),
             immediate: std::mem::take(&mut self.immediate),
             pending_odr: std::mem::take(&mut self.pending_odr),
             potential_caps: std::mem::take(&mut self.potential_caps),
@@ -181,6 +183,7 @@ impl Sema<'_, '_> {
         self.func =
             if saved_fn_pushed { self.fn_saved.pop().and_then(|s| s.func) } else { saved.func };
         self.unevaluated = saved.unevaluated;
+        self.decltype_calls = saved.decltype_calls;
         self.immediate = saved.immediate;
         self.pending_odr = saved.pending_odr;
         self.potential_caps = saved.potential_caps;
@@ -573,10 +576,18 @@ impl Sema<'_, '_> {
         // outside the class.
         let ctx = self.ast.decls.get(tmpl).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(ctx);
-        // Access in a namespace-scope alias is checked from the use, in a
-        // member alias from its class (clang's `CheckTemplateIdType`
-        // enters the alias's context only when that is not a file
-        // context).
+        // Access and lambda numbering in a namespace-scope alias use the
+        // current context at the use site, whereas a member alias enters
+        // its class (clang's `CheckTemplateIdType` enters the alias's
+        // context only when that is not a file context; WP-3956).
+        let is_file_ctx = matches!(
+            self.kind_of(ctx),
+            DeclKind::TranslationUnit
+                | DeclKind::Namespace
+                | DeclKind::LinkageSpec
+                | DeclKind::Export
+        );
+        let subst_ctx = if is_file_ctx { self.ctx } else { ctx };
         let use_ctx = self.access_start();
         let access_ctx = (!matches!(
             self.kind_of(ctx),
@@ -609,7 +620,8 @@ impl Sema<'_, '_> {
         };
         let checks = self.access_checks;
         let trapped = self.sfinae_errors();
-        let r = self.in_inst_context(ctx, |s| {
+        let lambdas = self.ast.exprs.lambdas.len();
+        let r = self.in_inst_context(subst_ctx, |s| {
             s.access_ctx = access_ctx;
             let mut sub = Substituter::new(s, &args);
             sub.written_locs = false;
@@ -630,8 +642,12 @@ impl Sema<'_, '_> {
         // was used from: redone at every use, as clang does. One whose
         // error a SFINAE context captured (a narrowing list element in a
         // `decltype`) is redone too, so every use fails
-        // ([temp.deduct.general]/8).
-        if self.access_checks == checks && self.sfinae_errors() == trapped {
+        // ([temp.deduct.general]/8). One that created a lambda produces a
+        // fresh closure type at each use ([expr.prim.lambda.closure]/1).
+        if self.access_checks == checks
+            && self.sfinae_errors() == trapped
+            && self.ast.exprs.lambdas.len() == lambdas
+        {
             let _ = self.inst.alias_cache.insert(key, u);
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))
@@ -2381,6 +2397,23 @@ impl Sema<'_, '_> {
         // clang `InstantiateAttrs`: a `#pragma clang section` of the
         // pattern's definition (WP-1744).
         self.clone_clang_sections(d, pdef);
+        // A `weak` attribute written on the pattern's out-of-line
+        // definition (`template<class T> __attribute__((weak)) int
+        // C<T>::s = 9;`) makes the instantiated definition weak too, as
+        // clang's `InstantiateVariableDefinition` gives it `weak` linkage
+        // (WP-3952).
+        if !self.ast.is_weak_decl(d) {
+            let ast = &self.ast;
+            let weak = ast
+                .lists
+                .iter::<kiln_ast::ids::AttrId>(ast.attrs.of_decl(pdef))
+                .map(|a| *ast.attrs.get(a))
+                .find(|n| n.kind == kiln_ast::attr::AttrKind::WEAK);
+            if let Some(n) = weak {
+                let a = self.ast.attrs.push(n);
+                self.builder().append_attrs(d, &[a]);
+            }
+        }
         // A redeclaration of a member keeps its access ([class.access]/1,
         // as an out-of-line definition does, `set_member_access`): as the
         // member's latest declaration it is what a later qualified lookup

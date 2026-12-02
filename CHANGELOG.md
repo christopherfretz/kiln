@@ -104,6 +104,46 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   Deduction from a rejected function template reports a substitution failure.
 - Identify a previous class member definition in redeclaration notes,
   including when its body is pending delayed parsing.
+### Fixed (WP-3951, WP-3952, WP-3955, WP-3956)
+
+- **WP-3951:** Out-of-class `inline` definitions of a class's key function
+  (including virtual destructors and explicit specializations) now emit both
+  the key function and the class's vtable, VTT (when virtual bases are
+  present), and RTTI (when enabled) as `linkonce_odr` with comdat even when
+  unused, matching clang 19 and 22 on AArch64 and x86-64 (while in-class
+  virtual functions and anonymous-namespace classes remain omitted when
+  unused).
+- **WP-3952:** `__attribute__((weak))` written only on an out-of-class
+  template member definition seen before `extern template` now propagates
+  onto the instantiated member declaration so calls emit `declare extern_weak`
+  (while reverse order stays `external`), out-of-class weak static data
+  member definitions emit `weak` with comdat, and defined `weak` inline
+  template members/functions under `extern template` emit `weak` definitions
+  without trivial comdats (keeping `C5`/`D5` structor comdats).
+- **WP-3955:** Classes carrying `__attribute__((weak))` (on a forward
+  declaration or definition) and classes transitively deriving from them now
+  emit `_ZTI` and `_ZTS` as `weak_odr` in a comdat while keeping normal
+  vtable linkage (`_ZTV`/`_ZTT`), matching clang 19 and 22 in both ordinary
+  translation units and C++20 module interface/importer units (and staying
+  `linkonce_odr` under `-fno-rtti`).
+- **WP-3956:** Lambdas inside `decltype(...)` or `noexcept(...)` in variable
+  initializers, default member initializers, or default arguments now clear
+  clang's `LambdaContextDecl` so they fall back to their enclosing
+  `DeclContext` (e.g. `template <class T> auto dv = decltype([]{ return 7; }){};`
+  emits `_ZNKUlvE_clEv` and `_Z2dvIiE` as `internal`, `inline auto di = ...`
+  emits `"_ZNK3$_0clEv"` and `@di` as `internal`, `S<int>::ds` emits
+  `_ZNK1SIiEUlvE_clEv` as `linkonce_odr`, and `ns::ndv<int>` emits
+  `_ZNK2nsUlvE_clEv` as `linkonce_odr`), while preserving direct lambdas,
+  `sizeof(...)`, function-template signatures, and default template arguments.
+  File- and namespace-scope alias templates and variable-template declared
+  types substitute in the use site's context (matching clang's
+  `CheckTemplateIdType` / `BuildVariableInstantiation`), and non-member
+  variable-template definition instantiation (`InstantiateVariableDefinition`)
+  re-substitutes the pattern's declared type in the variable's own context
+  (immediately for `constexpr`/reference/`const`-integral/placeholder variables
+  and at end of TU otherwise), keeping namespace lambda numbers aligned across
+  TUs and giving file-scope specializations (`gvt<int>`, `pv<int*>`,
+  `Box<decltype([]{})> counter<int>`) `internal` linkage.
 
 ### Fixed (WP-3919, WP-3920)
 
