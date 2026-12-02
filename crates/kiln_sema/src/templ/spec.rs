@@ -1757,17 +1757,22 @@ impl Sema<'_, '_> {
         declaration: bool,
         depth: u32,
     ) {
-        if let Some((_, &info)) = self.ast.member_spec_info(first)
-            && info.kind == SpecKind::ExplicitInstantiationDefinition
-            && !self.ast.templates.is_moved_class_inst(first)
-        {
-            self.diag_member_explicit_inst_conflict(
-                m,
-                declaration,
-                info.point_of_instantiation,
-                loc,
-            );
-            return;
+        if let Some((_, &info)) = self.ast.member_spec_info(first) {
+            match info.kind {
+                SpecKind::ExplicitInstantiationDeclaration if declaration => return,
+                SpecKind::ExplicitInstantiationDefinition
+                    if !self.ast.templates.is_moved_class_inst(first) =>
+                {
+                    self.diag_member_explicit_inst_conflict(
+                        m,
+                        declaration,
+                        info.point_of_instantiation,
+                        loc,
+                    );
+                    return;
+                }
+                _ => {}
+            }
         }
         // A member class the explicit instantiation defines is itself
         // explicitly instantiated (clang `InstantiateClassMembers` sets its
