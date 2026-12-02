@@ -522,6 +522,14 @@ fn staged_build_trees_are_kept_for_their_dependents() {
     // only the dependent runs; both trees go after it.
     let d = deletions(&["llvm_selfhost", "zlib"], &st);
     assert_eq!(after(&d, "llvm_selfhost"), v(&["llvm_selfhost", "llvm_clang"]));
+    // A refused dependent, or one this run does not select but which has
+    // no done record, is pending: the parent's tree stays.
+    assert_eq!(manifest::trees_to_delete("llvm_clang", &v(&["llvm_selfhost"]), &st), v(&[]));
+    // A dependent before its parent: the parent's tree is not deleted
+    // while the parent itself is still to run.
+    let d = deletions(&["llvm_selfhost", "llvm_clang"], &st);
+    assert_eq!(after(&d, "llvm_selfhost"), v(&["llvm_selfhost"]));
+    assert_eq!(after(&d, "llvm_clang"), v(&["llvm_clang"]));
     // Two rows staged on one: kept until the last of them.
     let two = [st[0].clone(), ("stage3".to_owned(), "llvm_clang".to_owned())];
     let d = deletions(&["llvm_clang", "llvm_selfhost", "fmt", "stage3"], &two);
@@ -530,37 +538,96 @@ fn staged_build_trees_are_kept_for_their_dependents() {
     assert_eq!(after(&d, "stage3"), v(&["stage3", "llvm_clang"]));
 }
 
-/// A staged row whose `stage_of` tree is gone fails at once and names the
-/// row to re-run (WP-3949); it never reaches oss-build.sh.
+/// The wiring in `run` (WP-3949): which rows start pending, what a
+/// started or refused row deletes, the closing list of kept trees, and the
+/// staged row's check of its parent's tree and record.
 #[test]
-fn staged_row_without_its_tree_names_the_row_to_rerun() {
+fn staged_rows_in_a_run() {
     let dir = scratch("staged");
+    let rows: Vec<String> = ["fmt", "llvm_clang", "llvm_selfhost"].map(str::to_owned).to_vec();
     let g = Gate {
         root: crate::util::repo_root(),
         state: dir.clone(),
         ctx: ctx(),
-        steps: manifest::steps(&projects(), &[]),
+        steps: manifest::steps(&rows, &[]),
         kiln: Some(PathBuf::from("/bin/true")),
         baseline: Vec::new(),
         pgo: true,
         stage_of: vec![("llvm_selfhost".to_owned(), "llvm_clang".to_owned())],
     };
+    let rec = |id: &str, commit: &str| {
+        let mut r = done(id, commit, true);
+        r.log_hash = record::fnv64(b"");
+        fs::write(dir.join(format!("{id}.rec")), r.to_text()).unwrap();
+    };
+    let tree = |p: &str| {
+        let t = super::oss_tree(&g, p);
+        fs::create_dir_all(&t).unwrap();
+        fs::write(t.join("report.json"), "{}").unwrap();
+        t
+    };
+    let step = |id: &str| g.steps.iter().find(|s| s.id == id).unwrap();
+    let cmd = "`cargo xtask release-gate run --step oss-llvm_clang,oss-llvm_selfhost --redo`";
+    // The parent's tree gone: the row fails before oss-build.sh.
     let log = dir.join("staged.log");
     let e = super::oss_local(&g, "llvm_selfhost", Path::new("/bin/true"), &log).unwrap_err();
-    assert!(
-        e.contains("oss-llvm_clang's build tree")
-            && e.contains("--step oss-llvm_clang,oss-llvm_selfhost --redo"),
-        "{e}"
-    );
+    assert!(e.contains("oss-llvm_clang's build tree") && e.contains("is gone") && e.contains(cmd));
     assert!(!dir.join("oss").exists(), "nothing was set up");
-    // A tree without a report.json is kept (a failed build to inspect); one
-    // with its report is deleted.
-    let tree = super::oss_tree(&g, "llvm_clang");
-    fs::create_dir_all(&tree).unwrap();
+    // The tree there, but not built by this commit's kiln++.
+    let clang = tree("llvm_clang");
+    let e = super::stage_check(&g, "llvm_selfhost").unwrap_err();
+    assert!(e.contains("has no record for this commit") && e.contains(cmd), "{e}");
+    rec("oss-llvm_clang", C2);
+    let e = super::stage_check(&g, "llvm_selfhost").unwrap_err();
+    assert!(e.contains("record is stale") && e.contains(cmd), "{e}");
+    rec("oss-llvm_clang", C1);
+    assert!(super::stage_check(&g, "llvm_selfhost").is_ok());
+    assert!(super::stage_check(&g, "fmt").is_ok());
+    // `--step oss-llvm_clang --redo`: the rows without a done record stay
+    // pending although this run does not select them.
+    let pending = super::pending_oss(&g, &[step("oss-llvm_clang")]);
+    assert_eq!(pending, rows);
+    let pending = std::sync::Mutex::new(pending);
+    super::finish_oss(&g, &pending, step("oss-llvm_clang"), true);
+    assert!(clang.is_dir(), "kept for oss-llvm_selfhost");
+    let kept = super::kept_trees(&g, &pending.lock().unwrap());
+    assert_eq!(kept, [(clang.clone(), vec!["oss-llvm_selfhost".to_owned()])]);
+    // A refused dependent stays pending and deletes nothing.
+    let selfhost = tree("llvm_selfhost");
+    super::finish_oss(&g, &pending, step("oss-llvm_selfhost"), false);
+    assert!(clang.is_dir() && selfhost.is_dir());
+    assert!(pending.lock().unwrap().contains(&"llvm_selfhost".to_owned()));
+    // Once it has run (pass or FAIL alike), both trees go.
+    super::finish_oss(&g, &pending, step("oss-llvm_selfhost"), true);
+    assert!(!clang.exists() && !selfhost.exists());
+    assert!(super::kept_trees(&g, &pending.lock().unwrap()).is_empty());
+    // The dependent done for this commit: `--step oss-llvm_clang` alone
+    // deletes the tree.
+    rec("oss-llvm_selfhost", C1);
+    rec("oss-fmt", C1);
+    let pending = std::sync::Mutex::new(super::pending_oss(&g, &[step("oss-llvm_clang")]));
+    assert_eq!(*pending.lock().unwrap(), ["llvm_clang"]);
+    let clang = tree("llvm_clang");
+    super::finish_oss(&g, &pending, step("oss-llvm_clang"), true);
+    assert!(!clang.exists());
+    // `run` itself: without a kiln++ the dependent is refused, so the
+    // parent's tree stays (a smoke gate: every release record is stale).
+    let clang = tree("llvm_clang");
+    let smoke = Gate { kiln: None, ctx: Ctx { smoke: true, ..ctx() }, ..g.clone() };
+    let o = Opts {
+        cmd: "run".into(),
+        smoke: true,
+        steps: vec!["oss-llvm_selfhost".into()],
+        ..Opts::default()
+    };
+    let before = fs::read_to_string(dir.join("oss-llvm_selfhost.rec")).unwrap();
+    assert!(!super::run(&smoke, &o).unwrap(), "a refused row fails the run");
+    assert!(clang.is_dir());
+    let after = fs::read_to_string(dir.join("oss-llvm_selfhost.rec")).unwrap();
+    assert_eq!(before, after, "a refused row writes no record");
+    // A tree without a report.json is kept (a failed build to inspect).
+    fs::remove_file(clang.join("report.json")).unwrap();
     super::remove_oss_tree(&g, "llvm_clang");
-    assert!(tree.is_dir());
-    fs::write(tree.join("report.json"), "{}").unwrap();
-    super::remove_oss_tree(&g, "llvm_clang");
-    assert!(!tree.exists());
+    assert!(clang.is_dir());
     let _ = fs::remove_dir_all(&dir);
 }

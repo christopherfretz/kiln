@@ -1848,16 +1848,21 @@ state directory (an OSS row's build tree once its report is copied).
 **OSS build trees** (WP-3949). `run` deletes an OSS row's build tree
 (`<state>/oss/build/<row>/kiln`) right after the row has run, once its
 `report.json` is copied (a tree without one is kept), except while a
-row still pending in the same `run` is a bootstrap stage of it
-(`stage_of` in `scripts/oss/projects.toml`, WP-815: `llvm_selfhost`
-builds with `llvm_clang`'s clang). That tree is deleted after its last
-pending dependent has run, passed or failed, and also when the dependent
-ran without its parent in the same run (a resume, or `--step <dependent>
---redo`), which uses the parent's tree when it is still there. A row
-that is done for this commit, or not selected by `--step`/`--from`, is
-not pending: `--step oss-llvm_clang` alone deletes the tree. A staged row
-whose parent's tree is gone fails at once, before `oss-build.sh`, and
-names the command to run: `cargo xtask release-gate run --step
+**pending** row is a bootstrap stage of it (`stage_of` in
+`scripts/oss/projects.toml`, WP-815: `llvm_selfhost` builds with
+`llvm_clang`'s clang). Pending are this run's rows that have not started
+(a row refused for lack of `kiln++` or disk stays pending) and every OSS
+row without a done record for this commit and `kiln++`, selected or not:
+`--step oss-llvm_clang` alone keeps the tree for a later `llvm_selfhost`
+run. The tree is deleted after its last pending dependent has run,
+passed or failed, never while its own row is still pending; a resume or
+`--step <dependent> --redo` uses it when it is still there and deletes it
+afterwards. A run that ends with such a tree kept prints one `kept` line
+per tree with its size and the rows it waits for, so an operator can
+delete it by hand. A staged row fails at once, before `oss-build.sh`,
+when its parent's tree is gone or the parent has no done record for this
+commit and `kiln++` (its compilers would come from another `kiln++`),
+and names the command to run: `cargo xtask release-gate run --step
 oss-<parent>,oss-<row> --redo`.
 
 **State records.** `<state>/<id>.rec`, `key: value` lines: `step`,

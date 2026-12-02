@@ -238,15 +238,13 @@ fn rec_path(g: &Gate, id: &str) -> PathBuf {
 }
 
 fn statuses(g: &Gate) -> Vec<Status> {
-    g.steps
-        .iter()
-        .map(|s| {
-            let rec = fs::read_to_string(rec_path(g, &s.id)).ok().map(|t| StepRecord::parse(&t));
-            let log_hash =
-                rec.as_ref().and_then(|r| fs::read(&r.log).ok()).map(|b| record::fnv64(&b));
-            record::status(s, rec, &g.ctx, log_hash.as_deref())
-        })
-        .collect()
+    g.steps.iter().map(|s| status_of(g, s)).collect()
+}
+
+fn status_of(g: &Gate, s: &Step) -> Status {
+    let rec = fs::read_to_string(rec_path(g, &s.id)).ok().map(|t| StepRecord::parse(&t));
+    let log_hash = rec.as_ref().and_then(|r| fs::read(&r.log).ok()).map(|b| record::fnv64(&b));
+    record::status(s, rec, &g.ctx, log_hash.as_deref())
 }
 
 fn plan(g: &Gate) -> bool {
@@ -332,13 +330,8 @@ fn run(g: &Gate, o: &Opts) -> Result<bool, String> {
         }
     }
     let ok = std::sync::atomic::AtomicBool::new(true);
-    // The OSS rows still to run: a row's build tree stays while one of
-    // them is staged on it (WP-3949).
-    let pending = std::sync::Mutex::new(
-        todo.iter().filter_map(|s| oss_project(s).map(str::to_owned)).collect::<Vec<_>>(),
-    );
     let go = |s: &Step| {
-        if !run_step(g, s) {
+        if run_step(g, s) != Some(true) {
             ok.store(false, std::sync::atomic::Ordering::Relaxed);
         }
     };
@@ -350,20 +343,16 @@ fn run(g: &Gate, o: &Opts) -> Result<bool, String> {
     }
     let g2 = if first.is_empty() { None } else { Some(load_again(g)) };
     let g = g2.as_ref().unwrap_or(g);
+    // The OSS rows still to run (after the archive: its kiln++ decides
+    // what is done): a row's build tree stays while one of them is staged
+    // on it (WP-3949).
+    let pending = std::sync::Mutex::new(pending_oss(g, &rest));
     let go = |s: &Step| {
-        if !run_step(g, s) {
+        let started = run_step(g, s);
+        if started != Some(true) {
             ok.store(false, std::sync::atomic::Ordering::Relaxed);
         }
-        if let Some(p) = oss_project(s) {
-            let gone = {
-                let mut q = pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                q.retain(|x| x != p);
-                manifest::trees_to_delete(p, &q, &g.stage_of)
-            };
-            for d in &gone {
-                remove_oss_tree(g, d);
-            }
-        }
+        finish_oss(g, &pending, s, started.is_some());
     };
     std::thread::scope(|sc| {
         for track in ['a', 'b'] {
@@ -371,7 +360,73 @@ fn run(g: &Gate, o: &Opts) -> Result<bool, String> {
             sc.spawn(move || steps.into_iter().for_each(|s| go(s)));
         }
     });
+    let pending = pending.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (tree, rows) in kept_trees(g, &pending) {
+        let size = Command::new("du")
+            .arg("-sh")
+            .arg(&tree)
+            .output()
+            .ok()
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stdout).split_whitespace().next().map(str::to_owned)
+            })
+            .unwrap_or_else(|| "?".to_owned());
+        println!(
+            "kept  {} ({size}) for {}, still to run: delete it by hand if they will not run",
+            tree.display(),
+            rows.join(", ")
+        );
+    }
     Ok(ok.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// The OSS rows a run starts with as pending (WP-3949): the local OSS
+/// steps in `todo`, and every local OSS row without a done record for this
+/// commit and `kiln++` (not selected by `--step`/`--from`), in manifest
+/// order.
+fn pending_oss(g: &Gate, todo: &[&Step]) -> Vec<String> {
+    g.steps
+        .iter()
+        .filter(|s| {
+            todo.iter().any(|t| t.id == s.id) || !matches!(status_of(g, s), Status::Done(_))
+        })
+        .filter_map(|s| oss_project(s).map(str::to_owned))
+        .collect()
+}
+
+/// After step `s`: a started OSS row is no longer pending, and the trees
+/// [`manifest::trees_to_delete`] names go. A refused row (`started` false)
+/// stays pending and deletes nothing.
+fn finish_oss(g: &Gate, pending: &std::sync::Mutex<Vec<String>>, s: &Step, started: bool) {
+    let Some(p) = oss_project(s) else { return };
+    if !started {
+        return;
+    }
+    let gone = {
+        let mut q = pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        q.retain(|x| x != p);
+        manifest::trees_to_delete(p, &q, &g.stage_of)
+    };
+    for d in &gone {
+        remove_oss_tree(g, d);
+    }
+}
+
+/// The build trees still on disk that a pending row is staged on, each
+/// with those rows.
+fn kept_trees(g: &Gate, pending: &[String]) -> Vec<(PathBuf, Vec<String>)> {
+    let mut out: Vec<(PathBuf, Vec<String>)> = Vec::new();
+    for (r, s) in &g.stage_of {
+        let tree = oss_tree(g, s);
+        if !pending.contains(r) || !tree.is_dir() {
+            continue;
+        }
+        match out.iter_mut().find(|(t, _)| *t == tree) {
+            Some((_, rows)) => rows.push(format!("oss-{r}")),
+            None => out.push((tree, vec![format!("oss-{r}")])),
+        }
+    }
+    out
 }
 
 /// The C++ driver a step gets: an absolute path whose file name is
@@ -427,12 +482,12 @@ fn free_gb(dir: &Path) -> Option<u64> {
     t.lines().nth(1)?.split_whitespace().nth(3)?.parse::<u64>().ok().map(|k| k / 1_048_576)
 }
 
-/// Runs one local step and writes its record. `false` when it did not
-/// pass (or could not start).
-fn run_step(g: &Gate, s: &Step) -> bool {
+/// Runs one local step and writes its record: whether it passed, or
+/// `None` when it was refused before it started (no record is written).
+fn run_step(g: &Gate, s: &Step) -> Option<bool> {
     if s.deps.iter().any(|d| d == "archive") && g.kiln.is_none() {
         println!("FAIL  {}: no kiln++ (the archive step has not passed)", s.id);
-        return false;
+        return None;
     }
     if let Some(free) = free_gb(&g.state)
         && u64::from(s.scratch_gb) + DISK_MARGIN_GB > free
@@ -441,7 +496,7 @@ fn run_step(g: &Gate, s: &Step) -> bool {
             "REFUSE {}: needs {} GB of scratch, {free} GB free leaves less than {DISK_MARGIN_GB} GB",
             s.id, s.scratch_gb
         );
-        return false;
+        return None;
     }
     let log = g.state.join("logs").join(format!("{}.log", s.id));
     let (start, load_start) = (now(), load1());
@@ -463,7 +518,7 @@ fn run_step(g: &Gate, s: &Step) -> bool {
     let tmp = path.with_extension("rec.tmp");
     if fs::write(&tmp, r.to_text()).and_then(|()| fs::rename(&tmp, &path)).is_err() {
         println!("FAIL  {}: cannot write {}", s.id, path.display());
-        return false;
+        return Some(false);
     }
     println!(
         "{} {} in {} s: {} units; {}",
@@ -473,7 +528,7 @@ fn run_step(g: &Gate, s: &Step) -> bool {
         m.units,
         m.detail
     );
-    m.pass
+    Some(m.pass)
 }
 
 /// Runs `c` with stdout and stderr appended to `log`; its exit status.
@@ -815,21 +870,32 @@ fn remove_oss_tree(g: &Gate, p: &str) {
     }
 }
 
+/// A bootstrap stage builds with compilers from its `stage_of` row's
+/// tree (WP-3949): that tree must be there and that row done for this
+/// commit and `kiln++`, or the row fails at once naming what to re-run.
+fn stage_check(g: &Gate, p: &str) -> Result<(), String> {
+    let Some((_, s)) = g.stage_of.iter().find(|(r, _)| r == p) else { return Ok(()) };
+    let tree = oss_tree(g, s);
+    let id = format!("oss-{s}");
+    let why = if tree.is_dir() {
+        match g.steps.iter().find(|x| x.id == id).map(|x| status_of(g, x)) {
+            Some(Status::Done(_)) => return Ok(()),
+            Some(Status::Stale(w)) => format!("but {id}'s record is stale ({w})"),
+            _ => format!("but {id} has no record for this commit and kiln++"),
+        }
+    } else {
+        "which is gone (the gate keeps it only while a row staged on it is still to run)".to_owned()
+    };
+    Err(format!(
+        "oss-{p} builds with compilers from {id}'s build tree {}, {why}: run `cargo xtask \
+         release-gate run --step {id},oss-{p} --redo`",
+        tree.display()
+    ))
+}
+
 fn oss_local(g: &Gate, p: &str, kiln: &Path, log: &Path) -> Result<Measured, String> {
     let root = g.state.join("oss");
-    // A bootstrap stage builds with compilers from its stage_of row's
-    // tree, which the gate deletes after that row's last dependent in the
-    // same run (WP-3949): say which row to re-run.
-    if let Some((_, s)) = g.stage_of.iter().find(|(r, _)| r == p)
-        && !oss_tree(g, s).is_dir()
-    {
-        return Err(format!(
-            "oss-{p} builds with compilers from oss-{s}'s build tree {}, which is gone (the gate \
-             keeps it only until the last row staged on it in the same run has run): run \
-             `cargo xtask release-gate run --step oss-{s},oss-{p} --redo`",
-            oss_tree(g, s).display()
-        ));
-    }
+    stage_check(g, p)?;
     let venv = root.join("venv");
     if !venv.join("bin/meson").is_file() {
         sh(Command::new("python3").arg("-m").arg("venv").arg(&venv), log)?;

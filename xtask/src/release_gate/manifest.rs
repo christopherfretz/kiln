@@ -376,10 +376,13 @@ pub fn stage_of_pairs(toml: &str) -> Vec<(String, String)> {
 }
 
 /// The OSS rows whose build trees go once row `done` has run, passed or
-/// failed (WP-3949). `pending` is the rows this run has still to run and
-/// `stage_of` is [`stage_of_pairs`]. A tree is kept while a pending row is
-/// staged on it: `done`'s own tree, unless a pending row builds with it,
-/// and the tree `done` built with, once no pending row builds with that.
+/// failed (WP-3949). `pending` is the rows still to run: this run's rows
+/// not yet started (a refused row stays pending) and every row without a
+/// done record for this commit and `kiln++`; `stage_of` is
+/// [`stage_of_pairs`]. A tree is kept while a pending row is staged on it:
+/// `done`'s own tree, unless a pending row builds with it, and the tree
+/// `done` built with, once no pending row builds with that and that row is
+/// not pending itself.
 pub fn trees_to_delete(
     done: &str,
     pending: &[String],
@@ -391,7 +394,7 @@ pub fn trees_to_delete(
         out.push(done.to_owned());
     }
     for (r, s) in stage_of {
-        if r == done && !needed(s) && !out.contains(s) {
+        if r == done && !needed(s) && !pending.contains(s) && !out.contains(s) {
             out.push(s.clone());
         }
     }

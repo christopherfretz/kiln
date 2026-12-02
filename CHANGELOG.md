@@ -13,11 +13,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - `cargo xtask release-gate run` deleted `oss-llvm_clang`'s build tree as
   soon as the row finished, so `oss-llvm_selfhost`, which builds with that
   tree's clang, failed at once with "which is not built". A row's build
-  tree is now kept while a row still pending in the same run is staged on
-  it (`stage_of`) and deleted after the last such row has run; a staged
-  row whose parent's tree is gone fails before building and names the
-  `--step <parent>,<row> --redo` command to run (spec/harness.md "Release
-  gate").
+  tree is now kept while a pending row (one this run has not started, or
+  any row without a done record for this commit and `kiln++`) is staged on
+  it (`stage_of`), and deleted after the last such row has run; a run that
+  ends with a kept tree prints its path and size. A staged row whose
+  parent's tree is gone, or whose parent is not done for this commit and
+  `kiln++`, fails before building and names the `--step <parent>,<row>
+  --redo` command to run (spec/harness.md "Release gate").
 
 ### Added (WP-3885)
 
