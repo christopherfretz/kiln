@@ -13,7 +13,7 @@
 use kiln_ast::annot::{AnnId, Annotation};
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
 use kiln_ast::decl::{DeclKind, DefinitionBits};
-use kiln_ast::ids::RawId;
+use kiln_ast::ids::{ListId, RawId};
 use kiln_ast::types::Quals;
 use kiln_ast::{AttrId, ConstValueId, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
@@ -167,6 +167,35 @@ impl Sema<'_, '_> {
     fn attach_annotations(&mut self, d: DeclId, anns: &[AnnId]) {
         let l = self.ast.lists.push(anns);
         self.ast.annots.attach(d, l, &mut self.ast.lists);
+    }
+
+    /// Inherited annotations precede those on the written parameter.
+    fn prepend_param_annotations(&mut self, p: DeclId, mut inherited: Vec<AnnId>) {
+        if inherited.is_empty() {
+            return;
+        }
+        let written = self.ast.annots.of_decl(p);
+        if written != ListId::EMPTY {
+            inherited.extend(self.ast.lists.iter::<AnnId>(written));
+            self.ast.annots.clear(p);
+        }
+        self.attach_annotations(p, &inherited);
+    }
+
+    /// Copies the match's already instantiated parameter annotations to
+    /// the first written parameter, which has a different declaration ID.
+    pub(crate) fn carry_matched_param_annotations(&mut self, old: DeclId, p: DeclId) {
+        let list = self.ast.annots.of_decl(old);
+        let inherited = self
+            .ast
+            .lists
+            .iter::<AnnId>(list)
+            .map(|a| {
+                let n = *self.ast.annots.get(a);
+                self.ast.annots.push(Annotation { decl: p, ..n })
+            })
+            .collect();
+        self.prepend_param_annotations(p, inherited);
     }
 
     /// Why `d` cannot carry an annotation ([dcl.attr.annotation]/1), as
@@ -501,8 +530,8 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(f);
             sub.map_contexts(&pairs);
-            let params = sub.annotated_param_pairs(f, pattern);
-            sub.subst_entity_annotations(f, &anns, &params);
+            let params = sub.annotated_param_pairs(f, pattern, explicit);
+            sub.subst_entity_annotations(f, &anns, &params, explicit);
         });
         self.pop_inst_frame();
     }
@@ -521,11 +550,13 @@ impl Substituter<'_, '_, '_> {
     /// each takes the length of its own expansion under the current
     /// arguments, as [`Self::map_params`] does for the body (WP-866). A
     /// pack that stays a pack (a member template's own, substituted with
-    /// its class) pairs one to one.
-    pub(crate) fn annotated_param_pairs(
+    /// its class) pairs one to one. A written explicit specialization
+    /// can inherit into parameters that carry their own annotations.
+    fn annotated_param_pairs(
         &mut self,
         spec: DeclId,
         def: DeclId,
+        include_annotated: bool,
     ) -> Vec<(DeclId, DeclId)> {
         if self.sema.ast.decls.function(def).is_none() {
             return Vec::new();
@@ -561,7 +592,7 @@ impl Substituter<'_, '_, '_> {
         }
         let ast = &self.sema.ast;
         let wanted = |&(p, q): &(DeclId, DeclId)| {
-            p != q && ast.annots.has_list(q) && !ast.annots.has_list(p)
+            p != q && ast.annots.has_list(q) && (include_annotated || !ast.annots.has_list(p))
         };
         let mut out = Vec::new();
         let mut it = ps.into_iter();
@@ -581,7 +612,7 @@ impl Substituter<'_, '_, '_> {
         if self.sema.ast.annots.is_empty() || spec == def {
             return;
         }
-        let params = self.annotated_param_pairs(spec, def);
+        let params = self.annotated_param_pairs(spec, def, false);
         let ast = &self.sema.ast;
         let anns =
             if ast.annots.has_list(spec) { Vec::new() } else { ast.annots.of_entity(ast, def) };
@@ -601,7 +632,7 @@ impl Substituter<'_, '_, '_> {
             self.sema.uninstantiated_annots.insert(first, def);
             return;
         }
-        self.subst_entity_annotations(spec, &anns, &params);
+        self.subst_entity_annotations(spec, &anns, &params, false);
     }
 
     /// `anns` substituted and attached to `spec`, then each pattern
@@ -611,6 +642,7 @@ impl Substituter<'_, '_, '_> {
         spec: DeclId,
         anns: &[AnnId],
         params: &[(DeclId, DeclId)],
+        prepend_params: bool,
     ) {
         if !anns.is_empty() {
             let out = self.subst_annotations(spec, anns);
@@ -620,7 +652,11 @@ impl Substituter<'_, '_, '_> {
             let ast = &self.sema.ast;
             let qa: Vec<AnnId> = ast.lists.iter::<AnnId>(ast.annots.of_decl(q)).collect();
             let out = self.subst_annotations(p, &qa);
-            self.sema.attach_annotations(p, &out);
+            if prepend_params {
+                self.sema.prepend_param_annotations(p, out);
+            } else {
+                self.sema.attach_annotations(p, &out);
+            }
         }
     }
 

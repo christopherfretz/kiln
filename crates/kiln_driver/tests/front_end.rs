@@ -79,6 +79,95 @@ fn captured() -> (FrontEndOptions, SharedBuffer) {
     (o, buf)
 }
 
+#[test]
+fn argv_visibility_options_match_emitted_visibility() {
+    use kiln_ast::visibility::{Visibility, VisibilityOptions, VisibilityQuery};
+    use kiln_driver::args::Args;
+    use kiln_driver::{Io, run, visibility_options};
+
+    let s = Scratch::new("visibility-options");
+    let main = s.write(
+        "visibility.cpp",
+        b"inline int inlined() { return 1; }
+          int normal() { return inlined(); }
+          struct Widget { virtual int value(); };
+          int Widget::value() { return normal(); }",
+    );
+    let visibility = |line: &str| {
+        line.split_whitespace()
+            .find_map(|word| match word {
+                "hidden" => Some(Visibility::Hidden),
+                "protected" => Some(Visibility::Protected),
+                _ => None,
+            })
+            .unwrap_or(Visibility::Default)
+    };
+    for target in ["--target=aarch64-unknown-linux-gnu", "--target=x86_64-unknown-linux-gnu"] {
+        for (flag, compat, expected) in [
+            (
+                "-fvisibility=hidden",
+                "-fclang-compat=19",
+                (Visibility::Hidden, Visibility::Hidden, false, 19),
+            ),
+            (
+                "-fvisibility-inlines-hidden",
+                "-fclang-compat=22",
+                (Visibility::Default, Visibility::Default, true, 22),
+            ),
+            (
+                "-fvisibility-ms-compat",
+                "-fclang-compat=19",
+                (Visibility::Hidden, Visibility::Default, false, 19),
+            ),
+            (
+                "-fvisibility=protected",
+                "-fclang-compat=22",
+                (Visibility::Protected, Visibility::Protected, false, 22),
+            ),
+        ] {
+            let common = [target, flag, compat, &main];
+            let parse_argv = argv(&[&["-fsyntax-only"], common.as_slice()].concat());
+            let args = Args::parse(&parse_argv);
+            assert!(args.errors.is_empty(), "{:?}", args.errors);
+            let opts = visibility_options(&args);
+            let (value, ty, inlines_hidden, clang_compat) = expected;
+            assert_eq!(opts, VisibilityOptions { value, ty, inlines_hidden, clang_compat });
+            let parsed = run_front_end("kiln++", &parse_argv, quiet(), |fe| {
+                let query = VisibilityQuery::new(fe.ast, opts);
+                let decl = |name| fe.ast.decls.ids().find(|&d| ident(fe.ast, d) == name).unwrap();
+                [
+                    query.value_lv(decl("normal")).vis,
+                    query.value_lv(decl("inlined")).vis,
+                    query.class_lv(decl("Widget")).vis,
+                ]
+            })
+            .unwrap();
+            assert_eq!(parsed.errors, 0, "{target} {flag}");
+
+            let emit_argv = argv(&[&["-S", "-emit-llvm", "-o", "-"], common.as_slice()].concat());
+            let out = SharedBuffer::new();
+            let err = SharedBuffer::new();
+            let io = Io {
+                stdout: Box::new(out.clone()),
+                stderr: SharedWriter::new(err.clone()),
+                stdin: Box::new(std::io::empty()),
+            };
+            assert_eq!(run(&emit_argv, io), 0, "{target} {flag}: {}", err.contents());
+            let ir = out.contents();
+            let definition = |name: &str| {
+                ir.lines().find(|line| line.starts_with("define ") && line.contains(name)).unwrap()
+            };
+            let vtable = ir.lines().find(|line| line.starts_with("@_ZTV6Widget =")).unwrap();
+            let emitted = [
+                visibility(definition("@_Z6normalv(")),
+                visibility(definition("@_Z7inlinedv(")),
+                visibility(vtable),
+            ];
+            assert_eq!(parsed.value, Some(emitted), "{target} {flag}");
+        }
+    }
+}
+
 /// What a test compares across runs: the declarations' names, the
 /// files and their origins, the tokens and the consulted paths.
 #[derive(Debug, PartialEq, Eq)]

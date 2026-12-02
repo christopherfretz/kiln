@@ -550,24 +550,22 @@ impl Sema<'_, '_> {
         self.check_ctor_dtor_attrs(d, attrs);
         self.check_cleanup_attrs(d, attrs);
         self.check_internal_linkage_attrs(d, attrs);
-        if self.kind_of(d).is_function()
-            && let Some(prev) = self.attr_merge_prev(d)
-        {
-            // The first declaration of an explicit specialization is the
-            // one formed from the template: clang gives it the location of
-            // the specialization's first declaration (WP-1236).
-            let formed = self.ast.prev(prev).is_none()
-                && (self
-                    .ast
-                    .spec_info(prev)
-                    .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
-                    || self
+        if self.kind_of(d).is_function() {
+            let at = self.ast.decls.get(d).loc();
+            if let Some(prev) = self.attr_merge_prev(d) {
+                // A non-template member specialization still follows its
+                // instantiated declaration. clang notes that match at the
+                // specialization's location (WP-1236).
+                let formed = self.ast.prev(prev).is_none()
+                    && self
                         .ast
                         .member_spec_info(prev)
-                        .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization));
-            let at =
-                if formed { self.ast.decls.get(d).loc() } else { self.ast.decls.get(prev).loc() };
-            self.check_noreturn_on_first_decl(prev, at, attrs);
+                        .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization);
+                let prev_at = if formed { at } else { self.ast.decls.get(prev).loc() };
+                self.check_noreturn_on_first_decl(prev, prev_at, attrs);
+            } else if let Some(matched) = self.first_function_spec_attr_match(d) {
+                self.check_noreturn_on_first_decl(matched, at, attrs);
+            }
         }
         self.check_tls_model_attrs(d, attrs);
         self.check_code_model_attrs(d, attrs);
