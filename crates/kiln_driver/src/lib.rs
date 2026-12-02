@@ -23,6 +23,7 @@ pub mod debug_flags;
 pub mod deps;
 pub mod entry;
 pub mod env;
+pub mod exact_path;
 pub mod features;
 pub mod fp_flags;
 pub mod front_end;

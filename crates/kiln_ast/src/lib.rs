@@ -27,6 +27,7 @@ pub mod decl_extents;
 pub mod decl_order;
 pub mod diag_names;
 pub mod dump;
+pub mod exact_map;
 pub mod expr;
 pub mod expr_extent;
 pub mod fn_names;

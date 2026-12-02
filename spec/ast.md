@@ -881,6 +881,107 @@ fields used by fewer than ~5% of decls of a kind go there.
   `has_no_using_directives()` read them. Adding one bumps the table
   generation. Block-scope directives are sema's scope stack.
 
+#### 4.3.1 Plain namespace-qualified lookup (WP-3994)
+`kiln_ast::exact_map` provides read-only, deterministic plain
+namespace-qualified lookup directly on a finished `Ast`, matching
+`[namespace.qual]` and `Sema::lookup_qualified` for namespace and
+translation-unit contexts without requiring a live `Sema`:
+
+- `NsLookupKind`: `Ordinary`, `Tag`, `Nested`, `All`, `Type`, `Namespace`.
+- `NsLookupEntry { decl: DeclId, found: DeclId }`: `decl` is the resolved
+  latest declaration (with any `UsingShadow` stripped), `found` is the
+  declaration lookup actually hit (`UsingShadow` when found through a
+  using-declaration, else `decl`).
+- `NsLookupResult`: `NotFound`, `Found(Vec<NsLookupEntry>)` (single entity,
+  valid overload set of `Function`/`FunctionTemplate`, or same-scope tag +
+  non-tag pair under `All`), or `Ambiguous(Vec<NsLookupEntry>)`.
+- `Ast::lookup_ns_qualified(ns, name, kind)`,
+  `Ast::lookup_ns_qualified_name(ns, name, kind)` (does not mutate the
+  interner when `name` is absent), and `Ast::lookup_ns_path(ns_path, name,
+  kind)`: resolves `NamespaceAlias`es, searches `ns`'s primary context
+  (inline namespaces included, `ADL_ONLY` hidden friends skipped), applies
+  `[basic.scope.hiding]/2` tag hiding and duplicate-entity collapsing by
+  `Ast::first`, and—when nothing acceptable is found locally—searches
+  namespaces nominated by `using_directives` transitively, visiting each
+  namespace at most once and stopping along any branch that yields a match.
+
+#### 4.3.2 Exact-path `DeclMap` and pre-image lookup annotation (WP-3994)
+When a tooling client applies a text edit for real and re-parses the edited
+program `P'` (spec/driver.md "Exact-path edited re-run"), `DeclMap`
+(`crates/kiln_ast/src/exact_map.rs`) maps every declaration in `P`'s `Ast`
+to `P'`'s `Ast`:
+
+- **Totality and 1-to-1 bijection:** every `DeclId` in `P` (`p_ast.decls.ids()`,
+  including `p_ast.tu -> pp_ast.tu`) appears in **either** `forward`
+  (`P DeclId -> P' DeclId`) **or** `unmapped` (`P DeclId -> UnmappedReason`),
+  never both and never neither. `inverse` (`P' DeclId -> P DeclId`) is the
+  exact inverse of `forward`. Whenever two `P` declarations compete for the
+  same `P'` declaration—or multiple `P'` declarations match one `P`
+  declaration—none is guessed; every competing declaration is marked
+  `UnmappedReason::Ambiguous`. `DeclMap::verify_invariants` checks both
+  invariants.
+- **Closed `UnmappedReason` enum (no `Other` catch-all):**
+  - `NoExtent`: no §19 extent row recorded in `P` (non-implicit).
+  - `MacroExpansion`: §19 full bounds, declared name, or namespace header
+    tokens come from a macro expansion, or a contributing macro invocation
+    spans files (a declaration written directly in a file that merely uses a
+    macro inside its initializer or body still maps).
+  - `Synthesized`: compiler-synthesized or implicit declaration (implicit
+    special member that could not be matched through a mapped owner,
+    compiler builtin, template instantiation, `TemplateParamObject`,
+    `LifetimeExtendedTemporary`, implicit `UsingShadow` whose owner or
+    target did not map, or `define_aggregate`-injected declaration).
+  - `NonContiguousExtent`: §19 extent could not be resolved to a single
+    contiguous file byte range (`SpansFiles`, `Synthetic`, `Imported`, or
+    `StaleFile`).
+  - `ExtentChangedByEdit`: a text replacement overlapped or modified the
+    declaration's extent (or a moved compound declaration changed byte
+    length so an interior declaration could not be shifted rigidly).
+  - `DeletedByEdit`: a text replacement with empty or whitespace-only
+    replacement text covered the declaration's entire extent and the
+    declaration was not listed as moved.
+  - `NoCounterpart`: expected `(file, byte_range, kind, name)` in `P'`
+    matched no declaration in `P'`.
+  - `Ambiguous`: multiple `P'` candidates matched or multiple `P`
+    declarations competed for the same `P'` declaration.
+- **Mapping rules:**
+  1. `TranslationUnit`: `p_ast.tu -> pp_ast.tu`.
+  2. **Moved declarations** (`MovedDecl`): matched by `(target_file,
+     target_start, target_end, DeclKind, portable_name)` in `P'` (narrowed
+     by shifted `own`/`name` spans when the moved text length is unchanged).
+     Declarations strictly inside a moved compound declaration (such as
+     members of a moved class or parameters/locals of a moved function) shift
+     rigidly by `target_start - orig_start` into `target_file` when length is
+     preserved, or become `ExtentChangedByEdit` otherwise.
+  3. **Kept declarations in unedited files** (untouched headers included):
+     matched by physical file identity (`(dev, ino)` on Unix, normalized path
+     elsewhere), exact §19 byte range, `DeclKind`, portable name, and
+     matching semantic owner path (narrowed by `own`/`name` spans).
+  4. **Kept declarations in edited files:** byte ranges are shifted through
+     that file's sorted, non-overlapping `TextReplacement`s; any replacement
+     overlapping a declaration's extent yields `DeletedByEdit` or
+     `ExtentChangedByEdit` (for braced `Namespace`, `LinkageSpec`, and
+     `Export` scopes, edits strictly inside `{ ... }` that leave the header
+     and closing `}` untouched shift the closing offset cleanly so enclosing
+     namespaces remain mapped across member moves).
+  5. **Owner-mapped implicits (fixed-point pass):** implicit class special
+     members (default/copy/move constructor, copy/move assignment, destructor)
+     of a mapped class map by unique role; implicit `UsingShadow` /
+     `ConstructorUsingShadow` declarations of a mapped `Using` declaration
+     map by mapped target entity (`Ast::first`); implicit `ParmVar`s of a
+     mapped function map by parameter index and name.
+- **Annotated lookup on `P'`:** `DeclMap::lookup_ns_qualified`,
+  `DeclMap::lookup_ns_qualified_name`, and `DeclMap::annotate_lookup` return
+  `MappedNsLookupResult` (`NotFound` / `Found(Vec<MappedNsLookupEntry>)` /
+  `Ambiguous(Vec<MappedNsLookupEntry>)`) where each `MappedNsLookupEntry`
+  carries `decl` (`P'` `DeclId`), `found` (`P'` `DeclId`),
+  `pre_image: Option<DeclId>` (`DeclMap::pre_image(decl)`), and
+  `found_pre_image: Option<DeclId>` (`DeclMap::pre_image(found)`).
+- **Determinism:** every map and index uses `BTreeMap` / `BTreeSet` in
+  `DeclId` order; `DeclMap::to_canonical_string` produces byte-identical
+  output across sequential and multi-threaded runs. Zero PCH/BMI schema
+  change.
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores

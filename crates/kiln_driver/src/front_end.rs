@@ -784,7 +784,7 @@ impl FrontEndOptions {
     /// `-working-directory`: [`FrontEndOptions::working_directory`]
     /// resolved and checked to be an existing directory, else the
     /// process's current directory, read now. Read once per run.
-    fn base_work_dir(&self) -> Result<WorkDir, FrontEndError> {
+    pub(crate) fn base_work_dir(&self) -> Result<WorkDir, FrontEndError> {
         let Some(d) = &self.working_directory else {
             return Ok(WorkDir::of_process());
         };

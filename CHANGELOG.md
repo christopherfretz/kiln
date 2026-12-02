@@ -8,6 +8,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3994)
+
+- Tooling clients: exact-path edited re-run (`kiln_driver::exact_path::run_exact_path`),
+  total 1-to-1 old-to-new declaration map (`kiln_ast::exact_map::DeclMap` with
+  closed `UnmappedReason` enum), and plain namespace-qualified lookup on a
+  finished `Ast` (`Ast::lookup_ns_qualified`, annotated with `P` pre-images
+  via `DeclMap::pre_image`). Re-parses `P'` under the TU's exact
+  configuration through `kiln_source::Overlay`, refuses PCH flags whose
+  equivalence cannot be established (`ExactPathError::PchRefused`), is
+  parallel-safe, bounded, deterministic, and introduces zero PCH/BMI schema
+  changes (spec/ast.md §4.3.1–§4.3.2, spec/driver.md "Exact-path edited
+  re-run").
+
 ### Fixed (WP-3919, WP-3920)
 
 - The written-reference table records the per-specialization rows of

@@ -1,0 +1,1528 @@
+//! Integration tests and benchmarks for WP-3994: exact-path front-end re-run
+//! on edited program `P'`, total 1-to-1 `DeclMap`, and plain
+//! namespace-qualified lookup annotated with `P` pre-images.
+#![forbid(unsafe_code)]
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Instant;
+
+use kiln_ast::Ast;
+use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::ids::DeclId;
+use kiln_ast::names::{DeclName, OverloadedOperator};
+use kiln_driver::exact_path::{
+    DeclMap, ExactPathEdit, ExactPathError, FileEdit, MappedNsLookupResult, MovedDecl,
+    NsLookupKind, TextReplacement, UnmappedReason, run_exact_path,
+};
+use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+/// A fresh temporary directory, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("kiln-exact-path-{name}-{}-{n}", std::process::id()));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let p = self.0.join(name);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn argv(args: &[&str]) -> Vec<String> {
+    args.iter().map(|&s| s.to_owned()).collect()
+}
+
+fn opts_with_extents() -> FrontEndOptions {
+    let mut o = FrontEndOptions::default();
+    o.decl_extents = true;
+    o
+}
+
+fn decl_ident(ast: &Ast, d: DeclId) -> &str {
+    ast.decls.get(d).name().as_ident().map_or("", |s| ast.symbols().as_str(s))
+}
+
+fn find_decl_in_ns(ast: &Ast, ns_name: &str, name: &str, kind: DeclKind) -> DeclId {
+    let mut found = Vec::new();
+    for d in ast.decls.ids() {
+        let n = ast.decls.get(d);
+        if n.kind() != kind || decl_ident(ast, d) != name {
+            continue;
+        }
+        let enc = ast.enclosing_namespace(d);
+        if decl_ident(ast, enc) == ns_name {
+            found.push(d);
+        }
+    }
+    assert_eq!(
+        found.len(),
+        1,
+        "expected unique {kind:?} '{name}' in namespace '{ns_name}', found {found:?}"
+    );
+    found[0]
+}
+
+fn find_ns_openings(ast: &Ast, ns_name: &str) -> Vec<DeclId> {
+    ast.decls
+        .ids()
+        .filter(|&d| {
+            ast.decls.get(d).kind() == DeclKind::Namespace && decl_ident(ast, d) == ns_name
+        })
+        .collect()
+}
+
+fn owner_chain_names(ast: &Ast, d: DeclId) -> Vec<(DeclKind, String)> {
+    let mut out = Vec::new();
+    let mut cur = ast.decls.get(d).ctx();
+    for _ in 0..64 {
+        let Some(c) = cur else { break };
+        let k = ast.decls.get(c).kind();
+        if k == DeclKind::TranslationUnit {
+            break;
+        }
+        out.push((k, decl_ident(ast, c).to_owned()));
+        cur = ast.decls.get(c).ctx();
+    }
+    out.reverse();
+    out
+}
+
+/// Computes the exact byte insertion offset for either:
+/// - `at_first_opening_start == true`: right after `{` of `dst_openings[0]`
+/// - `at_first_opening_start == false`: right before `}` of `dst_openings.last()`
+fn paste_offset_for_dst(
+    ast: &Ast,
+    sm: &kiln_source::SourceManager,
+    dst_openings: &[DeclId],
+    at_first_opening_start: bool,
+) -> u32 {
+    if at_first_opening_start {
+        let first = dst_openings[0];
+        let ext = ast.decl_extents.get(first).expect("first dst opening has extent");
+        let body_fr = kiln_ast::decl_extents::DeclExtents::span_file_range(ext.body, sm).unwrap();
+        body_fr.start + 1
+    } else {
+        let last = *dst_openings.last().expect("at least one dst opening");
+        let ext = ast.decl_extents.get(last).expect("last dst opening has extent");
+        let body_fr = kiln_ast::decl_extents::DeclExtents::span_file_range(ext.body, sm).unwrap();
+        body_fr.end - 1
+    }
+}
+
+/// Builds a single-file move edit removing `decl` from its original §19 range
+/// and pasting it at `paste_at` (with `\n` padding), returning both the
+/// `ExactPathEdit` and the pasted declaration's exact `[target_start, target_end)`
+/// in `P'`.
+fn build_move_edit(
+    ast: &Ast,
+    sm: &kiln_source::SourceManager,
+    file_path: &Path,
+    decl: DeclId,
+    paste_at: u32,
+) -> ExactPathEdit {
+    let fr = ast.decl_extents.decl_file_range(decl, sm).expect("moved decl has file range");
+    let text = fr.text(sm).expect("moved decl text").to_owned();
+    let pad_before = "\n";
+    let pad_after = "\n";
+    let insert_text = format!("{pad_before}{text}{pad_after}");
+
+    // Account for whether the deletion happens before or after `paste_at`.
+    let del_len = fr.end - fr.start;
+    let paste_base_in_p_prime = if fr.end <= paste_at { paste_at - del_len } else { paste_at };
+    let target_start = paste_base_in_p_prime + pad_before.len() as u32;
+    let target_end = target_start + text.len() as u32;
+
+    ExactPathEdit {
+        file_edits: vec![FileEdit {
+            path: file_path.to_path_buf(),
+            replacements: vec![
+                TextReplacement::delete(fr.start, fr.end),
+                TextReplacement::insert(paste_at, insert_text),
+            ],
+        }],
+        moves: vec![MovedDecl {
+            decl,
+            target_file: file_path.to_path_buf(),
+            target_start,
+            target_end,
+        }],
+    }
+}
+
+/// Verifies totality, 1-to-1 bijection, and consistency (kind, name, owner path
+/// for kept decls; kind, name, and destination namespace for moved decls).
+fn assert_map_consistency(
+    old_ast: &Ast,
+    new_ast: &Ast,
+    decl_map: &DeclMap,
+    moved_roots: &[DeclId],
+    dst_ns_name: &str,
+) {
+    decl_map
+        .verify_invariants(old_ast, new_ast)
+        .expect("DeclMap totality and bijection invariants");
+
+    for (&p_d, &pp_d) in decl_map.forward() {
+        let pn = old_ast.decls.get(p_d);
+        let ppn = new_ast.decls.get(pp_d);
+        assert_eq!(pn.kind(), ppn.kind(), "kind mismatch for mapped {p_d:?} -> {pp_d:?}");
+        assert_eq!(
+            decl_ident(old_ast, p_d),
+            decl_ident(new_ast, pp_d),
+            "name mismatch for mapped {p_d:?} -> {pp_d:?}"
+        );
+
+        let is_moved_or_descendant = moved_roots.iter().any(|&root| {
+            let mut cur = Some(p_d);
+            for _ in 0..32 {
+                let Some(c) = cur else { break };
+                if c == root {
+                    return true;
+                }
+                if let Some(u) = old_ast.shadow_using(c)
+                    && u == root
+                {
+                    return true;
+                }
+                cur = old_ast.decls.get(c).ctx();
+            }
+            false
+        });
+
+        if is_moved_or_descendant {
+            let enc_prime = new_ast.enclosing_namespace(pp_d);
+            assert_eq!(
+                decl_ident(new_ast, enc_prime),
+                dst_ns_name,
+                "moved decl {p_d:?} -> {pp_d:?} should live in '{dst_ns_name}'"
+            );
+        } else {
+            assert_eq!(
+                owner_chain_names(old_ast, p_d),
+                owner_chain_names(new_ast, pp_d),
+                "kept decl {p_d:?} -> {pp_d:?} owner path mismatch"
+            );
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum MoveCase {
+    Function,
+    ClassWithImplicits,
+    Typedef,
+    TypeAlias,
+    UsingDecl,
+    UsingDirective,
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn differential_moves_between_namespaces_both_paste_positions() {
+    let scratch = Scratch::new("diff-moves");
+    let src_code = r"
+namespace Helper {
+    int shared_val = 42;
+    void helper_fn(int) {}
+}
+
+namespace Extra {
+    int extra_sym = 99;
+    int ambig_sym = 1;
+}
+
+namespace Other {
+    int ambig_sym = 2;
+}
+
+namespace Src {
+    int kept_src = 10;
+    int moved_fn(int a, int b) {
+        int local = a + b;
+        return local;
+    }
+    struct MovedClass {
+        int field = 0;
+        int method() const { return field; }
+        static void exercise() {
+            MovedClass a;
+            MovedClass b(a);
+            MovedClass c(static_cast<MovedClass&&>(a));
+            b = c;
+            c = static_cast<MovedClass&&>(b);
+        }
+    };
+    typedef int MovedTypedef;
+    using MovedAlias = double;
+    using Helper::shared_val;
+    using namespace Extra;
+}
+
+namespace Dst {
+    int dst_first = 1;
+    using namespace Other;
+}
+
+namespace Dst {
+    int dst_last = 2;
+    void overloaded(double) {}
+}
+";
+    let main_path = scratch.write("main.cpp", src_code.as_bytes());
+    let main_str = main_path.to_str().unwrap();
+    let cl = argv(&["-fsyntax-only", "-std=c++20", main_str]);
+
+    let cases = [
+        MoveCase::Function,
+        MoveCase::ClassWithImplicits,
+        MoveCase::Typedef,
+        MoveCase::TypeAlias,
+        MoveCase::UsingDecl,
+        MoveCase::UsingDirective,
+    ];
+
+    // Parse P once, then exercise every move x both paste positions inside P's
+    // closure (and check sequential + multi-threaded determinism).
+    let report = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let p_ast = fe_p.ast;
+        let p_sm = fe_p.sm;
+        let dst_openings = find_ns_openings(p_ast, "Dst");
+        assert_eq!(dst_openings.len(), 2, "Dst must have two openings");
+        let src_ns = find_ns_openings(p_ast, "Src")[0];
+        let dst_ns = dst_openings[0];
+
+        let kept_src = find_decl_in_ns(p_ast, "Src", "kept_src", DeclKind::Var);
+        let dst_first = find_decl_in_ns(p_ast, "Dst", "dst_first", DeclKind::Var);
+        let dst_last = find_decl_in_ns(p_ast, "Dst", "dst_last", DeclKind::Var);
+
+        for case in cases {
+            let (moved_decl, query_name, lookup_kind): (DeclId, &str, NsLookupKind) = match case {
+                MoveCase::Function => (
+                    find_decl_in_ns(p_ast, "Src", "moved_fn", DeclKind::Function),
+                    "moved_fn",
+                    NsLookupKind::Ordinary,
+                ),
+                MoveCase::ClassWithImplicits => (
+                    find_decl_in_ns(p_ast, "Src", "MovedClass", DeclKind::CXXRecord),
+                    "MovedClass",
+                    NsLookupKind::Ordinary,
+                ),
+                MoveCase::Typedef => (
+                    find_decl_in_ns(p_ast, "Src", "MovedTypedef", DeclKind::Typedef),
+                    "MovedTypedef",
+                    NsLookupKind::Ordinary,
+                ),
+                MoveCase::TypeAlias => (
+                    find_decl_in_ns(p_ast, "Src", "MovedAlias", DeclKind::TypeAlias),
+                    "MovedAlias",
+                    NsLookupKind::Ordinary,
+                ),
+                MoveCase::UsingDecl => {
+                    let u = p_ast
+                        .decls
+                        .ids()
+                        .find(|&d| {
+                            p_ast.decls.get(d).kind() == DeclKind::Using
+                                && decl_ident(p_ast, p_ast.enclosing_namespace(d)) == "Src"
+                        })
+                        .expect("Src using-declaration");
+                    (u, "shared_val", NsLookupKind::Ordinary)
+                }
+                MoveCase::UsingDirective => {
+                    let ud = p_ast
+                        .decls
+                        .ids()
+                        .find(|&d| {
+                            p_ast.decls.get(d).kind() == DeclKind::UsingDirective
+                                && decl_ident(p_ast, p_ast.enclosing_namespace(d)) == "Src"
+                        })
+                        .expect("Src using-directive");
+                    (ud, "extra_sym", NsLookupKind::Ordinary)
+                }
+            };
+
+            for at_first_opening in [true, false] {
+                let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst_openings, at_first_opening);
+                let edit = build_move_edit(p_ast, p_sm, &main_path, moved_decl, paste_at);
+
+                let run_once = || {
+                    run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                        assert_map_consistency(
+                            p_ast,
+                            u.front_end.ast,
+                            u.decl_map,
+                            &[moved_decl],
+                            "Dst",
+                        );
+
+                        // Kept decls still map cleanly.
+                        assert!(u.decl_map.get(src_ns).is_some(), "Src ns should map");
+                        assert!(u.decl_map.get(dst_ns).is_some(), "Dst ns should map");
+                        assert!(u.decl_map.get(kept_src).is_some(), "kept_src should map");
+                        assert!(u.decl_map.get(dst_first).is_some(), "dst_first should map");
+                        assert!(u.decl_map.get(dst_last).is_some(), "dst_last should map");
+                        assert!(
+                            u.decl_map.get(moved_decl).is_some(),
+                            "moved decl {case:?} (first={at_first_opening}) should map"
+                        );
+
+                        // Plain ns-qualified lookup in Src and Dst on P'.
+                        let in_src = u
+                            .lookup_ns_qualified_from_p(src_ns, query_name, lookup_kind)
+                            .expect("Src ns mapped");
+                        let in_dst = u
+                            .lookup_ns_qualified_from_p(dst_ns, query_name, lookup_kind)
+                            .expect("Dst ns mapped");
+                        let not_found = u
+                            .lookup_ns_qualified_from_p(dst_ns, "does_not_exist_xyz", lookup_kind)
+                            .expect("Dst ns mapped");
+                        assert!(not_found.is_not_found());
+
+                        // Src no longer finds the moved entity; Dst now finds it!
+                        assert!(
+                            in_src.is_not_found(),
+                            "{case:?} (first={at_first_opening}): Src should not find '{query_name}', got {in_src:?}"
+                        );
+                        let entry = in_dst.single().unwrap_or_else(|| {
+                            panic!(
+                                "{case:?} (first={at_first_opening}): expected single hit for '{query_name}' in Dst, got {in_dst:?}"
+                            )
+                        });
+
+                        match case {
+                            MoveCase::Function
+                            | MoveCase::ClassWithImplicits
+                            | MoveCase::Typedef
+                            | MoveCase::TypeAlias => {
+                                assert_eq!(
+                                    entry.pre_image,
+                                    Some(moved_decl),
+                                    "{case:?}: pre_image should be moved_decl"
+                                );
+                                assert_eq!(entry.decl, u.decl_map.get(moved_decl).unwrap());
+                            }
+                            MoveCase::UsingDecl => {
+                                let helper_val = find_decl_in_ns(
+                                    p_ast,
+                                    "Helper",
+                                    "shared_val",
+                                    DeclKind::Var,
+                                );
+                                assert_eq!(entry.pre_image, Some(helper_val));
+                                // And the UsingShadow itself mapped through its moved Using owner!
+                                let p_shadow = p_ast.using_shadows(moved_decl).next().unwrap();
+                                assert_eq!(entry.found_pre_image, Some(p_shadow));
+                            }
+                            MoveCase::UsingDirective => {
+                                let extra_sym = find_decl_in_ns(
+                                    p_ast,
+                                    "Extra",
+                                    "extra_sym",
+                                    DeclKind::Var,
+                                );
+                                assert_eq!(entry.pre_image, Some(extra_sym));
+
+                                // Moving `using namespace Extra;` into `Dst` (which already
+                                // has `using namespace Other;`) makes `Dst::ambig_sym`
+                                // ambiguous, with both pre-images annotated!
+                                let ambig = u
+                                    .lookup_ns_qualified_from_p(
+                                        dst_ns,
+                                        "ambig_sym",
+                                        NsLookupKind::Ordinary,
+                                    )
+                                    .unwrap();
+                                assert!(
+                                    ambig.is_ambiguous(),
+                                    "Dst::ambig_sym should be ambiguous, got {ambig:?}"
+                                );
+                                let pre_images: Vec<Option<DeclId>> =
+                                    ambig.entries().iter().map(|e| e.pre_image).collect();
+                                let extra_ambig = find_decl_in_ns(
+                                    p_ast,
+                                    "Extra",
+                                    "ambig_sym",
+                                    DeclKind::Var,
+                                );
+                                let other_ambig = find_decl_in_ns(
+                                    p_ast,
+                                    "Other",
+                                    "ambig_sym",
+                                    DeclKind::Var,
+                                );
+                                assert!(pre_images.contains(&Some(extra_ambig)));
+                                assert!(pre_images.contains(&Some(other_ambig)));
+                            }
+                        }
+
+                        // For ClassWithImplicits, check nested field + methods +
+                        // all 6 implicit special members mapped cleanly too!
+                        if matches!(case, MoveCase::ClassWithImplicits) {
+                            let mut implicit_mapped = 0usize;
+                            for m in p_ast.members(moved_decl) {
+                                let mn = p_ast.decls.get(m);
+                                if mn.has(DeclFlags::IMPLICIT) {
+                                    assert!(
+                                        u.decl_map.get(m).is_some(),
+                                        "implicit special member {m:?} ({:?}) of moved class should map, unmapped={:?}",
+                                        mn.kind(),
+                                        u.decl_map.unmapped_reason(m)
+                                    );
+                                    implicit_mapped += 1;
+                                } else {
+                                    assert!(
+                                        u.decl_map.get(m).is_some(),
+                                        "written member {m:?} of moved class should map"
+                                    );
+                                }
+                            }
+                            assert!(
+                                implicit_mapped >= 6,
+                                "all 6 implicit special members (default/copy/move ctor, copy/move assign, dtor) should map on moved class (got {implicit_mapped})"
+                            );
+                        }
+
+                        (in_src, in_dst)
+                    })
+                    .unwrap()
+                };
+
+                // Sequential determinism: run twice in a row.
+                let r1 = run_once();
+                let r2 = run_once();
+                let m1 = r1.decl_map.as_ref().unwrap().to_canonical_string();
+                let m2 = r2.decl_map.as_ref().unwrap().to_canonical_string();
+                assert_eq!(m1, m2, "sequential DeclMap mismatch for {case:?}");
+                assert_eq!(r1.report.value, r2.report.value, "sequential lookup mismatch");
+            }
+        }
+    })
+    .unwrap();
+    assert_eq!(report.errors, 0, "{:?}", report.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 2. Unedited headers: all header declarations map by identity
+// ---------------------------------------------------------------------------
+
+#[test]
+fn unedited_headers_map_by_identity() {
+    let scratch = Scratch::new("unedited-hdr");
+    let hdr_code = r"
+#pragma once
+namespace Lib {
+    struct Point {
+        int x;
+        int y;
+    };
+    inline int add(Point p) { return p.x + p.y; }
+    typedef int Coord;
+}
+";
+    let hdr_path = scratch.write("inc/lib.h", hdr_code.as_bytes());
+    let main_code = r#"
+#include "lib.h"
+namespace App {
+    int before = 1;
+    int target = 2;
+    int after = 3;
+}
+"#;
+    let main_path = scratch.write("main.cpp", main_code.as_bytes());
+    let inc_dir = scratch.0.join("inc");
+    let cl = argv(&[
+        "-fsyntax-only",
+        "-std=c++20",
+        "-I",
+        inc_dir.to_str().unwrap(),
+        main_path.to_str().unwrap(),
+    ]);
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let target = find_decl_in_ns(fe_p.ast, "App", "target", DeclKind::Var);
+        let fr = fe_p.ast.decl_extents.decl_file_range(target, fe_p.sm).unwrap();
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main_path.clone(),
+                replacements: vec![TextReplacement::new(fr.start, fr.end, "int target = 999;")],
+            }],
+            moves: vec![],
+        };
+
+        let out =
+            run_exact_path(fe_p.ast, fe_p.sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                u.decl_map.verify_invariants(fe_p.ast, u.front_end.ast).unwrap();
+                let mut hdr_checked = 0usize;
+                for d in fe_p.ast.decls.ids() {
+                    let Ok(orig_fr) = fe_p.ast.decl_extents.decl_file_range(d, fe_p.sm) else {
+                        continue;
+                    };
+                    if fe_p.sm.disk_path(orig_fr.file).as_deref() == Some(hdr_path.as_path()) {
+                        let mapped_d = u.decl_map.get(d).unwrap_or_else(|| {
+                            panic!(
+                                "unedited header decl {d:?} ('{}') should map, unmapped={:?}",
+                                decl_ident(fe_p.ast, d),
+                                u.decl_map.unmapped_reason(d)
+                            )
+                        });
+                        let new_fr = u
+                            .front_end
+                            .ast
+                            .decl_extents
+                            .decl_file_range(mapped_d, u.front_end.sm)
+                            .unwrap();
+                        assert_eq!(orig_fr.start, new_fr.start);
+                        assert_eq!(orig_fr.end, new_fr.end);
+                        assert_eq!(
+                            fe_p.ast.decls.get(d).kind(),
+                            u.front_end.ast.decls.get(mapped_d).kind()
+                        );
+                        assert_eq!(decl_ident(fe_p.ast, d), decl_ident(u.front_end.ast, mapped_d));
+                        hdr_checked += 1;
+                    }
+                }
+                assert!(hdr_checked >= 6, "expected >= 6 header decls checked, got {hdr_checked}");
+                // And `target` in main.cpp was modified -> ExtentChangedByEdit.
+                assert_eq!(
+                    u.decl_map.unmapped_reason(target),
+                    Some(UnmappedReason::ExtentChangedByEdit)
+                );
+            })
+            .unwrap();
+        assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Macro-made declarations -> UnmappedReason::MacroExpansion
+// ---------------------------------------------------------------------------
+
+#[test]
+fn macro_made_declarations_are_unmapped_macro_expansion() {
+    let scratch = Scratch::new("macro-decls");
+    let code = r"
+#define CONST_VAL 7
+#define MAKE_VAR(name) int name = 1;
+#define MAKE_FN(name) int name() { return 2; }
+#define MK_IDENT(x) gen_##x
+
+namespace N {
+    int normal_with_macro_init = CONST_VAL;
+    MAKE_VAR(from_obj_macro)
+    MAKE_FN(fn_from_macro)
+    int MK_IDENT(named) = 3;
+    int kept_after = 4;
+}
+";
+    let main_path = scratch.write("main.cpp", code.as_bytes());
+    let cl = argv(&["-fsyntax-only", "-std=c++20", main_path.to_str().unwrap()]);
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let normal = find_decl_in_ns(fe_p.ast, "N", "normal_with_macro_init", DeclKind::Var);
+        let from_var = find_decl_in_ns(fe_p.ast, "N", "from_obj_macro", DeclKind::Var);
+        let from_fn = find_decl_in_ns(fe_p.ast, "N", "fn_from_macro", DeclKind::Function);
+        let gen_named = find_decl_in_ns(fe_p.ast, "N", "gen_named", DeclKind::Var);
+        let kept_after = find_decl_in_ns(fe_p.ast, "N", "kept_after", DeclKind::Var);
+
+        let edit = ExactPathEdit::default();
+        let out =
+            run_exact_path(fe_p.ast, fe_p.sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                u.decl_map.verify_invariants(fe_p.ast, u.front_end.ast).unwrap();
+                assert!(
+                    u.decl_map.get(normal).is_some(),
+                    "normal decl with macro initializer should still map"
+                );
+                assert!(u.decl_map.get(kept_after).is_some());
+                assert_eq!(
+                    u.decl_map.unmapped_reason(from_var),
+                    Some(UnmappedReason::MacroExpansion)
+                );
+                assert_eq!(
+                    u.decl_map.unmapped_reason(from_fn),
+                    Some(UnmappedReason::MacroExpansion)
+                );
+                assert_eq!(
+                    u.decl_map.unmapped_reason(gen_named),
+                    Some(UnmappedReason::MacroExpansion)
+                );
+            })
+            .unwrap();
+        assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 4. Implicit / synthesized members (kept class + edited class)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn implicit_special_members_map_through_owner_or_report_synthesized() {
+    let scratch = Scratch::new("implicits");
+    let code = r"
+namespace N {
+    struct Kept {
+        int v = 0;
+    };
+    struct Edited {
+        int v = 0;
+    };
+    void use() {
+        Kept a;
+        Kept b(a);
+        Kept c(static_cast<Kept&&>(a));
+        b = c;
+        c = static_cast<Kept&&>(b);
+
+        Edited x;
+        Edited y(x);
+        x = y;
+    }
+}
+";
+    let main_path = scratch.write("main.cpp", code.as_bytes());
+    let cl = argv(&["-fsyntax-only", "-std=c++20", main_path.to_str().unwrap()]);
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let kept_cls = find_decl_in_ns(fe_p.ast, "N", "Kept", DeclKind::CXXRecord);
+        let edited_cls = find_decl_in_ns(fe_p.ast, "N", "Edited", DeclKind::CXXRecord);
+        let edited_fr = fe_p.ast.decl_extents.decl_file_range(edited_cls, fe_p.sm).unwrap();
+
+        // Modify `Edited`'s body so `Edited` itself is ExtentChangedByEdit and
+        // its implicit members cannot map through a mapped owner -> Synthesized.
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main_path.clone(),
+                replacements: vec![TextReplacement::new(
+                    edited_fr.start,
+                    edited_fr.end,
+                    "struct Edited { int v = 1; int w = 2; };",
+                )],
+            }],
+            moves: vec![],
+        };
+
+        let out =
+            run_exact_path(fe_p.ast, fe_p.sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                u.decl_map.verify_invariants(fe_p.ast, u.front_end.ast).unwrap();
+
+                let kept_prime = u.decl_map.get(kept_cls).expect("Kept class should map");
+                let mut ctor_count = 0usize;
+                let mut assign_count = 0usize;
+                let mut dtor_count = 0usize;
+                for m in fe_p.ast.members(kept_cls) {
+                    let n = fe_p.ast.decls.get(m);
+                    if !n.has(DeclFlags::IMPLICIT) {
+                        continue;
+                    }
+                    let m_prime = u.decl_map.get(m).unwrap_or_else(|| {
+                        panic!("Kept implicit member {m:?} ({:?}) should map", n.kind())
+                    });
+                    assert_eq!(u.front_end.ast.decls.get(m_prime).ctx(), Some(kept_prime));
+                    match n.kind() {
+                        DeclKind::CXXConstructor => ctor_count += 1,
+                        DeclKind::CXXMethod
+                            if n.name() == DeclName::operator(OverloadedOperator::Equal) =>
+                        {
+                            assign_count += 1;
+                        }
+                        DeclKind::CXXDestructor => dtor_count += 1,
+                        _ => {}
+                    }
+                }
+                assert_eq!(ctor_count, 3, "default/copy/move ctors mapped (saw {ctor_count})");
+                assert_eq!(assign_count, 2, "copy/move assign mapped (saw {assign_count})");
+                assert_eq!(dtor_count, 1, "implicit dtor mapped");
+
+                assert_eq!(
+                    u.decl_map.unmapped_reason(edited_cls),
+                    Some(UnmappedReason::ExtentChangedByEdit)
+                );
+                let mut edited_implicits = 0usize;
+                for m in fe_p.ast.members(edited_cls) {
+                    if fe_p.ast.decls.get(m).has(DeclFlags::IMPLICIT) {
+                        assert_eq!(
+                            u.decl_map.unmapped_reason(m),
+                            Some(UnmappedReason::Synthesized)
+                        );
+                        edited_implicits += 1;
+                    }
+                }
+                assert!(edited_implicits >= 2);
+            })
+            .unwrap();
+        assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 5. Edited-file edge cases & structured error validation
+// ---------------------------------------------------------------------------
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn edited_file_edge_cases_and_validation_errors() {
+    let scratch = Scratch::new("edge-cases");
+    let code = r"
+namespace E {
+    int before_edit = 1;
+    int modified_decl = 2;
+    int deleted_decl = 3;
+    int after_edit = 4;
+    int orphan_move = 5;
+    int compete_a = 6;
+    int compete_b = 7;
+}
+";
+    let main_path = scratch.write("main.cpp", code.as_bytes());
+    let cl = argv(&["-fsyntax-only", "-std=c++20", main_path.to_str().unwrap()]);
+
+    // 5a. DeclExtentsDisabled refusal when P was parsed without decl_extents.
+    run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe_no_ext| {
+        let err = run_exact_path(
+            fe_no_ext.ast,
+            fe_no_ext.sm,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ExactPathError::DeclExtentsDisabled), "{err:?}");
+    })
+    .unwrap();
+
+    // 5b. Edited-file shifting, ExtentChangedByEdit, DeletedByEdit,
+    //     NoCounterpart, Ambiguous (competing moves), and validation errors.
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let p_ast = fe_p.ast;
+        let p_sm = fe_p.sm;
+        let before = find_decl_in_ns(p_ast, "E", "before_edit", DeclKind::Var);
+        let modified = find_decl_in_ns(p_ast, "E", "modified_decl", DeclKind::Var);
+        let deleted = find_decl_in_ns(p_ast, "E", "deleted_decl", DeclKind::Var);
+        let after = find_decl_in_ns(p_ast, "E", "after_edit", DeclKind::Var);
+        let orphan = find_decl_in_ns(p_ast, "E", "orphan_move", DeclKind::Var);
+        let compete_a = find_decl_in_ns(p_ast, "E", "compete_a", DeclKind::Var);
+        let compete_b = find_decl_in_ns(p_ast, "E", "compete_b", DeclKind::Var);
+
+        let mod_fr = p_ast.decl_extents.decl_file_range(modified, p_sm).unwrap();
+        let del_fr = p_ast.decl_extents.decl_file_range(deleted, p_sm).unwrap();
+        let after_fr = p_ast.decl_extents.decl_file_range(after, p_sm).unwrap();
+
+        // Validation errors (no panics!).
+        let oob = run_exact_path(
+            p_ast,
+            p_sm,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main_path.clone(),
+                    replacements: vec![TextReplacement::new(0, 999_999, "")],
+                }],
+                moves: vec![],
+            },
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(oob, ExactPathError::OutOfBoundsReplacement { .. }));
+
+        let overlap = run_exact_path(
+            p_ast,
+            p_sm,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &ExactPathEdit {
+                file_edits: vec![FileEdit {
+                    path: main_path.clone(),
+                    replacements: vec![
+                        TextReplacement::new(1, 5, "a"),
+                        TextReplacement::new(4, 8, "b"),
+                    ],
+                }],
+                moves: vec![],
+            },
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(overlap, ExactPathError::OverlappingReplacements { .. }));
+
+        let dup_file = run_exact_path(
+            p_ast,
+            p_sm,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &ExactPathEdit {
+                file_edits: vec![
+                    FileEdit { path: main_path.clone(), replacements: vec![] },
+                    FileEdit { path: main_path.clone(), replacements: vec![] },
+                ],
+                moves: vec![],
+            },
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(dup_file, ExactPathError::DuplicateFileEdit { .. }));
+
+        let bad_move = run_exact_path(
+            p_ast,
+            p_sm,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &ExactPathEdit {
+                file_edits: vec![],
+                moves: vec![MovedDecl {
+                    decl: DeclId::new(999_999),
+                    target_file: main_path.clone(),
+                    target_start: 0,
+                    target_end: 1,
+                }],
+            },
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(bad_move, ExactPathError::InvalidMove { .. }));
+
+        // Real edited run:
+        // - `modified_decl` changed in-place (length grows) -> ExtentChangedByEdit
+        // - `deleted_decl` deleted -> DeletedByEdit
+        // - `after_edit` shifts accurately -> Mapped
+        // - `orphan_move` points to a bogus target range -> NoCounterpart
+        // - `compete_a` and `compete_b` both claim `after_edit`'s shifted range?
+        //   Wait: `compete_a` and `compete_b` have different names than `after_edit`,
+        //   so instead let's test two `P` decls with the SAME name competing for one
+        //   `P'` decl in a separate mini-case below!
+        let new_mod_text = "int modified_decl = 200000;";
+        let delta_mod = new_mod_text.len() as i64 - i64::from(mod_fr.end - mod_fr.start);
+        let delta_del = -(i64::from(del_fr.end) - i64::from(del_fr.start));
+        let expected_after_start = (i64::from(after_fr.start) + delta_mod + delta_del) as u32;
+        let expected_after_end = (i64::from(after_fr.end) + delta_mod + delta_del) as u32;
+
+        let edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main_path.clone(),
+                replacements: vec![
+                    TextReplacement::new(mod_fr.start, mod_fr.end, new_mod_text),
+                    TextReplacement::delete(del_fr.start, del_fr.end),
+                ],
+            }],
+            moves: vec![MovedDecl {
+                decl: orphan,
+                target_file: main_path.clone(),
+                target_start: 0,
+                target_end: 5,
+            }],
+        };
+
+        let out = run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+            u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+            assert!(u.decl_map.get(before).is_some());
+            assert_eq!(
+                u.decl_map.unmapped_reason(modified),
+                Some(UnmappedReason::ExtentChangedByEdit)
+            );
+            assert_eq!(u.decl_map.unmapped_reason(deleted), Some(UnmappedReason::DeletedByEdit));
+            let after_prime = u.decl_map.get(after).expect("after_edit should shift and map");
+            let after_prime_fr =
+                u.front_end.ast.decl_extents.decl_file_range(after_prime, u.front_end.sm).unwrap();
+            assert_eq!(
+                (after_prime_fr.start, after_prime_fr.end),
+                (expected_after_start, expected_after_end)
+            );
+            assert_eq!(u.decl_map.unmapped_reason(orphan), Some(UnmappedReason::NoCounterpart));
+            assert!(u.decl_map.get(compete_a).is_some());
+            assert!(u.decl_map.get(compete_b).is_some());
+        })
+        .unwrap();
+        assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+
+    // 5c. Ambiguity test: two `P` decls with the same kind & name both claim
+    //     the SAME target range in `P'` -> BOTH unmapped as `Ambiguous` (1-to-1
+    //     invariant preserved, never guessed!).
+    let ambig_code = "namespace A { void dup(int) {} }\nnamespace B { void dup(double) {} }\n";
+    let ambig_path = scratch.write("ambig.cpp", ambig_code.as_bytes());
+    let ambig_cl = argv(&["-fsyntax-only", "-std=c++20", ambig_path.to_str().unwrap()]);
+    run_front_end("kiln++", &ambig_cl, opts_with_extents(), |fe_p| {
+        let a_dup = find_decl_in_ns(fe_p.ast, "A", "dup", DeclKind::Function);
+        let b_dup = find_decl_in_ns(fe_p.ast, "B", "dup", DeclKind::Function);
+        let a_fr = fe_p.ast.decl_extents.decl_file_range(a_dup, fe_p.sm).unwrap();
+
+        // Claim both a_dup and b_dup move to a_fr in P' (no edit needed!).
+        let edit = ExactPathEdit {
+            file_edits: vec![],
+            moves: vec![
+                MovedDecl {
+                    decl: a_dup,
+                    target_file: ambig_path.clone(),
+                    target_start: a_fr.start,
+                    target_end: a_fr.end,
+                },
+                MovedDecl {
+                    decl: b_dup,
+                    target_file: ambig_path.clone(),
+                    target_start: a_fr.start,
+                    target_end: a_fr.end,
+                },
+            ],
+        };
+        let out = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            "kiln++",
+            &ambig_cl,
+            opts_with_extents(),
+            &edit,
+            |u| {
+                u.decl_map.verify_invariants(fe_p.ast, u.front_end.ast).unwrap();
+                assert_eq!(u.decl_map.unmapped_reason(a_dup), Some(UnmappedReason::Ambiguous));
+                assert_eq!(u.decl_map.unmapped_reason(b_dup), Some(UnmappedReason::Ambiguous));
+            },
+        )
+        .unwrap();
+        assert_eq!(out.report.errors, 0);
+    })
+    .unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// 6. PCH refusal: -include-pch, -Xclang -include-pch, and probed PCH
+// ---------------------------------------------------------------------------
+
+#[test]
+fn pch_flags_are_refused_with_structured_error() {
+    let scratch = Scratch::new("pch-refusal");
+    let hdr = scratch.write("pre.h", b"int pre_val = 1;\n");
+    let _fake_pch = scratch.write("pre.h.pch", b"not-even-read");
+    let main_path = scratch.write("main.cpp", b"int main_val = 2;\n");
+    let main_str = main_path.to_str().unwrap();
+    let hdr_str = hdr.to_str().unwrap();
+    let pch_str = scratch.0.join("pre.h.pch").to_str().unwrap().to_owned();
+
+    let base_cl = argv(&["-fsyntax-only", "-std=c++20", main_str]);
+    run_front_end("kiln++", &base_cl, opts_with_extents(), |fe_p| {
+        // Explicit -include-pch
+        let cl1 = argv(&["-fsyntax-only", "-std=c++20", "-include-pch", &pch_str, main_str]);
+        let err1 = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            "kiln++",
+            &cl1,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err1, ExactPathError::PchRefused { ref flag } if flag == "-include-pch"), "{err1:?}");
+
+        // -Xclang -include-pch
+        let cl2 = argv(&[
+            "-fsyntax-only",
+            "-std=c++20",
+            "-Xclang",
+            "-include-pch",
+            "-Xclang",
+            &pch_str,
+            main_str,
+        ]);
+        let err2 = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            "kiln++",
+            &cl2,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err2, ExactPathError::PchRefused { ref flag } if flag == "-Xclang -include-pch"),
+            "{err2:?}"
+        );
+
+        // Probed -include pre.h with pre.h.pch beside it (pch_probe = true)
+        let cl3 = argv(&["-fsyntax-only", "-std=c++20", "-include", hdr_str, main_str]);
+        let err3 = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            "kiln++",
+            &cl3,
+            opts_with_extents(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+        .unwrap_err();
+        assert!(matches!(err3, ExactPathError::PchRefused { .. }), "{err3:?}");
+
+        // With pch_probe = false, -include pre.h parses the header directly
+        // without PCH and succeeds!
+        let mut no_probe = opts_with_extents();
+        no_probe.pch_probe = false;
+        let ok = run_exact_path(
+            fe_p.ast,
+            fe_p.sm,
+            "kiln++",
+            &cl3,
+            no_probe,
+            &ExactPathEdit::default(),
+            |u| u.front_end.ast.lookup_ns_qualified_name(u.front_end.ast.tu, "pre_val", NsLookupKind::Ordinary).is_found(),
+        )
+        .unwrap();
+        assert_eq!(ok.report.errors, 0, "{:?}", ok.report.first_error);
+        assert_eq!(ok.report.value, Some(true));
+    })
+    .unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// 7. Parallel-safety, cross-thread determinism, and memory reclamation
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parallel_workers_are_deterministic_and_isolated() {
+    let scratch = Scratch::new("parallel");
+    let code = r"
+namespace Src {
+    int f1(int x) { return x + 1; }
+    int f2(int x) { return x + 2; }
+    int f3(int x) { return x + 3; }
+    int f4(int x) { return x + 4; }
+}
+namespace Dst {
+    int base = 0;
+}
+";
+    let main_path = scratch.write("main.cpp", code.as_bytes());
+    let cl = argv(&["-fsyntax-only", "-std=c++20", main_path.to_str().unwrap()]);
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let p_ast = fe_p.ast;
+        let p_sm = fe_p.sm;
+        let dst_openings = find_ns_openings(p_ast, "Dst");
+        let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst_openings, false);
+        let dst_ns = dst_openings[0];
+
+        let fn_names = ["f1", "f2", "f3", "f4"];
+        let edits: Vec<(DeclId, &str, ExactPathEdit)> = fn_names
+            .iter()
+            .map(|&name| {
+                let d = find_decl_in_ns(p_ast, "Src", name, DeclKind::Function);
+                let e = build_move_edit(p_ast, p_sm, &main_path, d, paste_at);
+                (d, name, e)
+            })
+            .collect();
+
+        // Run baseline sequentially.
+        let baseline: Vec<(String, MappedNsLookupResult)> = edits
+            .iter()
+            .map(|&(d, name, ref edit)| {
+                let out =
+                    run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), edit, |u| {
+                        u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+                        let res = u
+                            .lookup_ns_qualified_from_p(dst_ns, name, NsLookupKind::Ordinary)
+                            .unwrap();
+                        assert_eq!(res.single().unwrap().pre_image, Some(d));
+                        res
+                    })
+                    .unwrap();
+                (out.decl_map.unwrap().to_canonical_string(), out.report.value.unwrap())
+            })
+            .collect();
+
+        // Run 8 concurrent worker threads (2 workers per edit), each sharing
+        // `&p_ast` and `&p_sm` read-only with zero global mutable state.
+        let parallel_results: Vec<(usize, String, MappedNsLookupResult)> =
+            std::thread::scope(|s| {
+                let mut handles = Vec::new();
+                for worker in 0..8usize {
+                    let idx = worker % edits.len();
+                    let (d, name, ref edit) = edits[idx];
+                    let cl_ref = &cl;
+                    handles.push(s.spawn(move || {
+                        let out = run_exact_path(
+                            p_ast,
+                            p_sm,
+                            "kiln++",
+                            cl_ref,
+                            opts_with_extents(),
+                            edit,
+                            |u| {
+                                u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+                                let res = u
+                                    .lookup_ns_qualified_from_p(
+                                        dst_ns,
+                                        name,
+                                        NsLookupKind::Ordinary,
+                                    )
+                                    .unwrap();
+                                assert_eq!(res.single().unwrap().pre_image, Some(d));
+                                res
+                            },
+                        )
+                        .unwrap();
+                        (
+                            idx,
+                            out.decl_map.unwrap().to_canonical_string(),
+                            out.report.value.unwrap(),
+                        )
+                    }));
+                }
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+
+        for (idx, map_str, lookup) in parallel_results {
+            assert_eq!(map_str, baseline[idx].0, "parallel DeclMap diverged for edit {idx}");
+            assert_eq!(lookup, baseline[idx].1, "parallel lookup diverged for edit {idx}");
+        }
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 7b. Overload set merge, inline namespaces, namespace aliases, & cross-file move
+// ---------------------------------------------------------------------------
+
+#[test]
+fn overload_set_inline_ns_alias_and_cross_file_move() {
+    let scratch = Scratch::new("cross-file-overload");
+    let a_h = scratch.write(
+        "a.h",
+        br"#pragma once
+namespace Src {
+    inline namespace V1 {
+        int inline_kept = 7;
+    }
+    void overloaded(int) {}
+}
+",
+    );
+    let b_h = scratch.write(
+        "b.h",
+        br"#pragma once
+namespace Dst {
+    void overloaded(double) {}
+}
+namespace DstAlias = Dst;
+",
+    );
+    let main_cpp = scratch.write(
+        "main.cpp",
+        br#"#include "a.h"
+#include "b.h"
+int main_var = 0;
+"#,
+    );
+    let cl = argv(&[
+        "-fsyntax-only",
+        "-std=c++20",
+        "-I",
+        scratch.0.to_str().unwrap(),
+        main_cpp.to_str().unwrap(),
+    ]);
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let p_ast = fe_p.ast;
+        let p_sm = fe_p.sm;
+        let src_ovl = find_decl_in_ns(p_ast, "Src", "overloaded", DeclKind::Function);
+        let dst_ovl = find_decl_in_ns(p_ast, "Dst", "overloaded", DeclKind::Function);
+        let inline_kept = find_decl_in_ns(p_ast, "V1", "inline_kept", DeclKind::Var);
+        let src_ns = find_ns_openings(p_ast, "Src")[0];
+        let dst_openings = find_ns_openings(p_ast, "Dst");
+        let dst_alias = p_ast
+            .decls
+            .ids()
+            .find(|&d| {
+                p_ast.decls.get(d).kind() == DeclKind::NamespaceAlias
+                    && decl_ident(p_ast, d) == "DstAlias"
+            })
+            .expect("DstAlias");
+
+        let src_fr = p_ast.decl_extents.decl_file_range(src_ovl, p_sm).unwrap();
+        let moved_text = src_fr.text(p_sm).unwrap().to_owned();
+        let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst_openings, false);
+        let pad_before = "\n";
+        let insert_text = format!("{pad_before}{moved_text}\n");
+        let target_start = paste_at + pad_before.len() as u32;
+        let target_end = target_start + moved_text.len() as u32;
+
+        let edit = ExactPathEdit {
+            file_edits: vec![
+                FileEdit {
+                    path: a_h.clone(),
+                    replacements: vec![TextReplacement::delete(src_fr.start, src_fr.end)],
+                },
+                FileEdit {
+                    path: b_h.clone(),
+                    replacements: vec![TextReplacement::insert(paste_at, insert_text)],
+                },
+            ],
+            moves: vec![MovedDecl {
+                decl: src_ovl,
+                target_file: b_h.clone(),
+                target_start,
+                target_end,
+            }],
+        };
+
+        let out = run_exact_path(p_ast, p_sm, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+            u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+
+            // Inline namespace member is found via enclosing Src in P'.
+            let inl = u
+                .lookup_ns_qualified_from_p(src_ns, "inline_kept", NsLookupKind::Ordinary)
+                .unwrap();
+            assert_eq!(inl.single().unwrap().pre_image, Some(inline_kept));
+
+            // Looking up `overloaded` through `DstAlias` returns Found (overload set of 2)
+            // with BOTH pre-images (`dst_ovl` and `src_ovl`)!
+            let dst_alias_prime = u.decl_map.get(dst_alias).expect("DstAlias mapped");
+            let ovl =
+                u.lookup_ns_qualified_name(dst_alias_prime, "overloaded", NsLookupKind::Ordinary);
+            assert!(ovl.is_found(), "expected Found overload set, got {ovl:?}");
+            assert_eq!(ovl.entries().len(), 2);
+            let pre: Vec<Option<DeclId>> = ovl.entries().iter().map(|e| e.pre_image).collect();
+            assert!(pre.contains(&Some(dst_ovl)));
+            assert!(pre.contains(&Some(src_ovl)));
+
+            // And main.cpp was unedited -> main_var mapped by identity!
+            let main_var = find_decl_in_ns(p_ast, "", "main_var", DeclKind::Var);
+            assert!(u.decl_map.get(main_var).is_some());
+        })
+        .unwrap();
+        assert_eq!(out.report.errors, 0, "{:?}", out.report.first_error);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+}
+
+// ---------------------------------------------------------------------------
+// 8. 3-size measurement benchmark (wall time + RSS delta + peak RSS)
+//    Run in release mode with:
+//    cargo test --release -j 1 -p kiln_driver --test exact_path_lookup \
+//        benchmark_three_sizes -- --ignored --nocapture
+// ---------------------------------------------------------------------------
+
+fn read_proc_status_kib(key: &str) -> u64 {
+    let Ok(text) = std::fs::read_to_string("/proc/self/status") else {
+        return 0;
+    };
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix(key) {
+            let val = rest.split_whitespace().next().unwrap_or("0");
+            return val.parse().unwrap_or(0);
+        }
+    }
+    0
+}
+
+struct BenchCase<'a> {
+    label: &'a str,
+    path: &'a Path,
+    src_ns: &'a str,
+    dst_ns: &'a str,
+    fn_name: &'a str,
+    extra_flags: &'a [&'a str],
+}
+
+#[test]
+#[ignore = "measurement benchmark for WP-3994; run with --ignored --nocapture"]
+#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
+fn benchmark_three_sizes() {
+    let scratch = Scratch::new("bench");
+
+    // 1. Small file (~250 bytes)
+    let small_code = r"
+namespace Src {
+    int helper(int x) { return x * 2; }
+    int stay = 1;
+}
+namespace Dst {
+    int existing = 2;
+}
+";
+    let small_path = scratch.write("small.cpp", small_code.as_bytes());
+
+    // 2. libstdc++-heavy file (<vector>, <string>, <map>)
+    let libstd_code = r#"
+#include <vector>
+#include <string>
+#include <map>
+
+namespace Src {
+    std::map<std::string, std::vector<int>> make_index(int n) {
+        std::map<std::string, std::vector<int>> out;
+        out["k"].push_back(n);
+        return out;
+    }
+    int stay = 1;
+}
+namespace Dst {
+    int existing = 2;
+}
+"#;
+    let libstd_path = scratch.write("libstd_heavy.cpp", libstd_code.as_bytes());
+
+    // 3a. Big corpus file: tests/conformance/meta.reflection.traits/traits-zoo.cpp (674 KB)
+    //     Copy it into scratch and append our Src/Dst namespaces so we perform a
+    //     real move on the full 674 KB corpus TU.
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let corpus_orig = repo_root.join("tests/conformance/meta.reflection.traits/traits-zoo.cpp");
+    let mut corpus_text = std::fs::read_to_string(&corpus_orig)
+        .expect("read tests/conformance/meta.reflection.traits/traits-zoo.cpp");
+    corpus_text.push_str(
+        "\nnamespace BenchSrc { int move_me(int x) { return x + 1; } }\n\
+         namespace BenchDst { int keep_me = 2; }\n",
+    );
+    let corpus_path = scratch.write("traits_zoo_bench.cpp", corpus_text.as_bytes());
+
+    // 3b. Big umbrella-header TU: <bits/stdc++.h> (all of libstdc++)
+    let stdc_code = r"
+#include <bits/stdc++.h>
+
+namespace BenchSrc {
+    int move_me(int x) { return x + 1; }
+}
+namespace BenchDst {
+    int keep_me = 2;
+}
+";
+    let stdc_path = scratch.write("bits_stdcxx.cpp", stdc_code.as_bytes());
+
+    let support_dir = repo_root.join("tests/support");
+    let support_dir_str = support_dir.to_str().unwrap().to_owned();
+
+    let cases = [
+        BenchCase {
+            label: "small.cpp (~150 B)",
+            path: &small_path,
+            src_ns: "Src",
+            dst_ns: "Dst",
+            fn_name: "helper",
+            extra_flags: &["-std=c++20"],
+        },
+        BenchCase {
+            label: "libstd_heavy.cpp (<vector>,<string>,<map>)",
+            path: &libstd_path,
+            src_ns: "Src",
+            dst_ns: "Dst",
+            fn_name: "make_index",
+            extra_flags: &["-std=c++20"],
+        },
+        BenchCase {
+            label: "traits-zoo.cpp (674 KB corpus file)",
+            path: &corpus_path,
+            src_ns: "BenchSrc",
+            dst_ns: "BenchDst",
+            fn_name: "move_me",
+            extra_flags: &["-std=c++26", "-freflection", "-I", &support_dir_str],
+        },
+        BenchCase {
+            label: "<bits/stdc++.h> (full libstdc++)",
+            path: &stdc_path,
+            src_ns: "BenchSrc",
+            dst_ns: "BenchDst",
+            fn_name: "move_me",
+            extra_flags: &["-std=c++20"],
+        },
+    ];
+
+    eprintln!(
+        "\n{:<44} | {:>9} | {:>10} | {:>10} | {:>9} | {:>9} | {:>9}",
+        "Case", "P decls", "Mapped", "Unmapped", "Wall ms", "RSS dKiB", "HWM MiB"
+    );
+    eprintln!("{}", "-".repeat(118));
+
+    for c in cases {
+        let mut cl_vec: Vec<String> = vec!["-fsyntax-only".to_owned()];
+        cl_vec.extend(c.extra_flags.iter().map(|s| (*s).to_owned()));
+        cl_vec.push(c.path.to_str().unwrap().to_owned());
+
+        let r = run_front_end("kiln++", &cl_vec, opts_with_extents(), |fe_p| {
+            let p_ast = fe_p.ast;
+            let p_sm = fe_p.sm;
+            let moved = find_decl_in_ns(p_ast, c.src_ns, c.fn_name, DeclKind::Function);
+            let dst_openings = find_ns_openings(p_ast, c.dst_ns);
+            let dst_ns = dst_openings[0];
+            let paste_at = paste_offset_for_dst(p_ast, p_sm, &dst_openings, false);
+            let edit = build_move_edit(p_ast, p_sm, c.path, moved, paste_at);
+
+            let rss_before = read_proc_status_kib("VmRSS:");
+            let t0 = Instant::now();
+            let out = run_exact_path(
+                p_ast,
+                p_sm,
+                "kiln++",
+                &cl_vec,
+                opts_with_extents(),
+                &edit,
+                |u| {
+                    u.decl_map.verify_invariants(p_ast, u.front_end.ast).unwrap();
+                    let res = u
+                        .lookup_ns_qualified_from_p(dst_ns, c.fn_name, NsLookupKind::Ordinary)
+                        .unwrap();
+                    assert_eq!(res.single().unwrap().pre_image, Some(moved));
+                    read_proc_status_kib("VmRSS:")
+                },
+            )
+            .unwrap();
+            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let rss_peak_inside = out.report.value.unwrap();
+            let dm = out.decl_map.unwrap();
+            let (total, mapped, unmapped) = (dm.total_len(), dm.mapped_len(), dm.unmapped_len());
+            drop(dm);
+            let rss_after_drop = read_proc_status_kib("VmRSS:");
+            let hwm_kib = read_proc_status_kib("VmHWM:");
+            let delta_kib = rss_peak_inside.saturating_sub(rss_before);
+            let post_drop_delta = rss_after_drop as i64 - rss_before as i64;
+            eprintln!(
+                "{:<44} | {:>9} | {:>10} | {:>10} | {:>9.2} | {:>9} | {:>9.1}  (post-drop dKiB: {:+})",
+                c.label,
+                total,
+                mapped,
+                unmapped,
+                elapsed_ms,
+                delta_kib,
+                hwm_kib as f64 / 1024.0,
+                post_drop_delta,
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "{}: {:?}", c.label, r.first_error);
+    }
+}
