@@ -222,9 +222,55 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     specifier`) no longer mark the `DeclSpec` invalid, keeping the preceding
     valid specifier so subsequent calls and uses (such as `extern mutable int
     bl(int); bl(1, 2);`) are still checked.
-  - PCH snapshot `FORMAT_VERSION` bumped 226 → 227 for `sema_extern_c_compat`
+  - PCH snapshot `FORMAT_VERSION` bumped to 231 (batch 8) for `sema_extern_c_compat`
     (`Group::ExternCCompat`) and removal of `HeadBuild::c_linkage`; no BMI
     capsule or BMI image schema changes.
+
+### Added (WP-3963, WP-3970, WP-3971, WP-3977)
+
+- Preprocessor provenance and skipped-macro recording in the opt-in
+  preprocessing record (`-fkiln-pp-record`) plus builtin-macro inspection,
+  requested by a tooling client (`spec/pp.md` "Preprocessing record"):
+  - **WP-3963:** An identical `-D` redefinition of an active predefined macro
+    (e.g. `-D_GNU_SOURCE` on `linux-gnu` C++ or `-D__STDC_HOSTED__=1`)
+    preserves `DefSource::Predefined` instead of switching to
+    `DefSource::CommandLine`. Added a 1-byte `Provenance` bitflag
+    (`EMPTY`, `CMDLINE`, `PREDEFINE`, `ALL`) propagated transitively across
+    conditionals (`PpRecord::cond_provenance`, `#if`/`#ifdef`/`#ifndef`/
+    `#elif*`/`#else` chains and nested groups), across `#include` boundaries
+    via `FileFrame::base_prov`, definitions (`Definition::provenance`),
+    `#undef`s (`Undef::provenance`, sorted `undef_prov`, `skipped_macro_prov`
+    for skipped `#define`/`#undef` inside provenanced conditionals without
+    mutating `Interner`, and `push_prov` preserving `-U`/skipped provenance
+    across `push_macro`/`pop_macro`), and inclusions (`Inclusion::provenance`,
+    including `SkippedGuard` guard provenance and `SkippedOnce` `once_prov`
+    from `#pragma once`), with zero size growth on `Definition` (32 B),
+    `Undef` (24 B), `Conditional` (20 B), and `Inclusion` (72 B).
+  - **WP-3970:** `#define` and `#undef` directives inside skipped conditional
+    groups (including nested dead groups and skipped `#else`/`#elif`
+    branches) are now recorded in `PpRecord::skipped_macros()`
+    (`SkippedMacro`, `SkippedMacroIx`, `SkippedMacroKind::{Define, Undef}`,
+    `Full` scope only), kept strictly separate from `defs()`, `undefs()`, and
+    `MacroTable`. Uses read-only `Lexer::peek_macro_name_readonly` (linear
+    in macro-name length, matching live `kiln_lex` identifier rules for UTF-8
+    tables, UCNs, line splices, comments, and encoding prefixes), with zero
+    `Interner` / `Lexer` perturbation, zero diagnostics on malformed skipped
+    directives, and zero cost when recording is off or in `Structure` scope.
+  - **WP-3971:** `#define`, `#undef`, inclusion, and conditional directives
+    inside files entered via `-include` or `-imacros` (and transitively any
+    files `#include`d from them at any depth) carry `DefSource::ForcedInclude`
+    and `Provenance::CMDLINE`, preserving their physical file keys and include
+    contexts while propagating command-line provenance into downstream
+    conditionals and skipped-once/guard inclusions.
+  - **WP-3977:** Exposed `MacroDef::builtin(&self) -> Option<Builtin>` so
+    tooling clients can identify `__COUNTER__`, `__LINE__`, `__FILE__`,
+    `__FILE_NAME__`, `__INCLUDE_LEVEL__`, and all other builtin macros
+    directly from `MacroTable` or `PpRecord::def(id).def`.
+  - `-fkiln-dump-pp-record` prints `forced-include`, `prov <flags>` (on `def`,
+    `undef`, `cond`, `inc`, `skipped-inc`, `skipped-def`, and `skipped-undef`
+    lines), and `skipped-def` / `skipped-undef` lines. Carried through PCH
+    snapshots (`FORMAT_VERSION` 231; BMI capsules and module declaration
+    images do not carry `PpRecord` and are unchanged).
 
 ### Fixed (WP-3946)
 

@@ -1,0 +1,24 @@
+tok 1 skipped-macros.cpp:574:b0
+def skipped-macros.cpp:347 LIVE file dir skipped-macros.cpp:339..skipped-macros.cpp:353 = 1
+skipped-def skipped-macros.cpp:360 SKIP_OBJ dir skipped-macros.cpp:360..skipped-macros.cpp:378 cond skipped-macros.cpp:354
+skipped-def skipped-macros.cpp:379 SKIP_FN fn dir skipped-macros.cpp:379..skipped-macros.cpp:407 cond skipped-macros.cpp:354
+skipped-def skipped-macros.cpp:408 SKIP_SPACE dir skipped-macros.cpp:408..skipped-macros.cpp:430 cond skipped-macros.cpp:354
+skipped-undef skipped-macros.cpp:431 LIVE dir skipped-macros.cpp:431..skipped-macros.cpp:442 cond skipped-macros.cpp:354
+skipped-def skipped-macros.cpp:462 INNER_DEF dir skipped-macros.cpp:462..skipped-macros.cpp:481 cond skipped-macros.cpp:443
+skipped-undef skipped-macros.cpp:482 INNER_DEF dir skipped-macros.cpp:482..skipped-macros.cpp:498 cond skipped-macros.cpp:443
+skipped-def skipped-macros.cpp:506 - dir skipped-macros.cpp:506..skipped-macros.cpp:513 cond skipped-macros.cpp:354
+skipped-def skipped-macros.cpp:514 - dir skipped-macros.cpp:514..skipped-macros.cpp:529 cond skipped-macros.cpp:354
+skipped-undef skipped-macros.cpp:530 - dir skipped-macros.cpp:530..skipped-macros.cpp:536 cond skipped-macros.cpp:354
+skipped-undef skipped-macros.cpp:537 - dir skipped-macros.cpp:537..skipped-macros.cpp:546 cond skipped-macros.cpp:354
+skipped-def skipped-macros.cpp:586 ELSE_SKIP dir skipped-macros.cpp:586..skipped-macros.cpp:605 cond skipped-macros.cpp:580
+skipped-undef skipped-macros.cpp:606 ELSE_SKIP dir skipped-macros.cpp:606..skipped-macros.cpp:622 cond skipped-macros.cpp:580
+exp skipped-macros.cpp:574 LIVE def skipped-macros.cpp:347 end skipped-macros.cpp:574
+cond skipped-macros.cpp:354 if not-taken cond skipped-macros.cpp:357..skipped-macros.cpp:359 group skipped-macros.cpp:359..skipped-macros.cpp:547
+cond skipped-macros.cpp:443 ifdef dead cond skipped-macros.cpp:449..skipped-macros.cpp:461 group skipped-macros.cpp:461..skipped-macros.cpp:499
+cond skipped-macros.cpp:499 endif dead open skipped-macros.cpp:443 cond skipped-macros.cpp:505..skipped-macros.cpp:505
+cond skipped-macros.cpp:547 endif closes open skipped-macros.cpp:354 cond skipped-macros.cpp:553..skipped-macros.cpp:553
+cond skipped-macros.cpp:554 ifdef taken cond skipped-macros.cpp:560..skipped-macros.cpp:565 group skipped-macros.cpp:565..skipped-macros.cpp:580
+read skipped-macros.cpp:554 tested LIVE skipped-macros.cpp:347 at skipped-macros.cpp:561
+cond skipped-macros.cpp:580 else not-taken open skipped-macros.cpp:554 cond skipped-macros.cpp:585..skipped-macros.cpp:585 group skipped-macros.cpp:585..skipped-macros.cpp:623
+cond skipped-macros.cpp:623 endif closes open skipped-macros.cpp:554 cond skipped-macros.cpp:629..skipped-macros.cpp:629
+record complete
