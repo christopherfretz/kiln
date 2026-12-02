@@ -60,6 +60,7 @@ fn argv(args: &[&str]) -> Vec<String> {
 fn opts_with_extents() -> FrontEndOptions {
     let mut o = FrontEndOptions::default();
     o.decl_extents = true;
+    o.record_lookups = true;
     o
 }
 
@@ -2886,40 +2887,50 @@ namespace BenchDst {
     ];
 
     eprintln!(
-        "\n{:<44} | {:>9} | {:>10} | {:>7} | {:>10} | {:>9} | {:>9} | {:>9}",
-        "Case", "P decls", "Mapped", "Map %", "Unmapped", "Wall ms", "RSS dKiB", "HWM MiB"
+        "\n{:<44} | {:>9} | {:>9} | {:>7} | {:>9} | {:>8} | {:>8} | {:>9} | {:>9}",
+        "Case",
+        "P decls",
+        "Mapped",
+        "All %",
+        "NonSyn %",
+        "Own/NS%",
+        "Mac/NS%",
+        "Wall ms",
+        "HWM MiB"
     );
-    eprintln!("{}", "-".repeat(128));
+    eprintln!("{}", "-".repeat(134));
 
     for c in cases {
         let mut cl_vec: Vec<String> = vec!["-fsyntax-only".to_owned()];
         cl_vec.extend(c.extra_flags.iter().map(|s| (*s).to_owned()));
         cl_vec.push(c.path.to_str().unwrap().to_owned());
 
-        // Measure `record_lookups` (false vs true) overhead on P first.
-        let mut opts_plain = opts_with_extents();
-        opts_plain.record_lookups = false;
-        let plain_rss_start = read_proc_status_kib("VmRSS:");
-        let plain_t0 = Instant::now();
-        let plain_rss_peak =
-            run_front_end("kiln++", &cl_vec, opts_plain, |_| read_proc_status_kib("VmRSS:"))
-                .unwrap()
-                .value
-                .unwrap();
-        let ms_plain = plain_t0.elapsed().as_secs_f64() * 1000.0;
+        // Measure 3-run median `record_lookups` (false vs true) overhead on P.
+        let mut plain_times = [0.0f64; 3];
+        let mut logged_times = [0.0f64; 3];
+        let mut log_entries = 0usize;
+        for run_idx in 0..3 {
+            let mut opts_plain = opts_with_extents();
+            opts_plain.record_lookups = false;
+            let plain_t0 = Instant::now();
+            run_front_end("kiln++", &cl_vec, opts_plain, |_| ()).unwrap();
+            plain_times[run_idx] = plain_t0.elapsed().as_secs_f64() * 1000.0;
 
-        let mut opts_logged = opts_with_extents();
-        opts_logged.record_lookups = true;
-        let logged_rss_start = read_proc_status_kib("VmRSS:");
-        let logged_t0 = Instant::now();
-        let (logged_rss_peak, log_entries) = run_front_end("kiln++", &cl_vec, opts_logged, |fe| {
-            let n = fe.lookups.map_or(0, |l| l.lookups.len());
-            (read_proc_status_kib("VmRSS:"), n)
-        })
-        .unwrap()
-        .value
-        .unwrap();
-        let ms_logged = logged_t0.elapsed().as_secs_f64() * 1000.0;
+            let mut opts_logged = opts_with_extents();
+            opts_logged.record_lookups = true;
+            let logged_t0 = Instant::now();
+            log_entries = run_front_end("kiln++", &cl_vec, opts_logged, |fe| {
+                fe.lookups.map_or(0, |l| l.lookups.len())
+            })
+            .unwrap()
+            .value
+            .unwrap();
+            logged_times[run_idx] = logged_t0.elapsed().as_secs_f64() * 1000.0;
+        }
+        plain_times.sort_by(f64::total_cmp);
+        logged_times.sort_by(f64::total_cmp);
+        let ms_plain = plain_times[1];
+        let ms_logged = logged_times[1];
 
         let r = run_front_end("kiln++", &cl_vec, opts_with_extents(), |fe_p| {
             let p_ast = fe_p.ast;
@@ -2947,7 +2958,7 @@ namespace BenchDst {
                         .lookup_ns_qualified_from_p(dst_ns, c.fn_name, NsLookupKind::Ordinary)
                         .unwrap();
                     if c.fn_name == "make_index" {
-                        // Stage 1 (R = forward): `make_index` returns `std::map<std::string, ...>`,
+                        // Stage 1/2 (R = forward): `make_index` returns `std::map<std::string, ...>`,
                         // where `std::string` references `std::__cxx11::basic_string` inside
                         // macro-opened `namespace __cxx11` (`MacroExpansion` -> `OwnerUnmapped` ->
                         // `ReferentUnmapped`). Stage 3 (R wider than forward) restores mapping.
@@ -2996,42 +3007,52 @@ namespace BenchDst {
             .unwrap();
             let (rss_peak_inside, elapsed_ms, stats, dm_ms) = out.report.value.unwrap();
             let dm = out.decl_map.unwrap();
-            let (total, mapped, unmapped) = (dm.total_len(), dm.mapped_len(), dm.unmapped_len());
+            let (total, mapped) = (dm.total_len(), dm.mapped_len());
             let mut hist: std::collections::BTreeMap<String, usize> =
                 std::collections::BTreeMap::new();
             for reason in dm.unmapped().values() {
                 *hist.entry(format!("{reason:?}")).or_default() += 1;
             }
+            assert_eq!(
+                hist.get("SignatureChanged").copied().unwrap_or(0),
+                0,
+                "[{}] expected 0 SignatureChanged on clean move, got hist={hist:?}",
+                c.label
+            );
+            let syn = hist.get("Synthesized").copied().unwrap_or(0);
+            let own = hist.get("OwnerUnmapped").copied().unwrap_or(0);
+            let mac = hist.get("MacroExpansion").copied().unwrap_or(0);
+            let non_syn = total.saturating_sub(syn).max(1) as f64;
             drop(dm);
             let rss_after_drop = read_proc_status_kib("VmRSS:");
             let hwm_kib = read_proc_status_kib("VmHWM:");
             let delta_kib = rss_peak_inside.saturating_sub(rss_before);
             let post_drop_delta = rss_after_drop as i64 - rss_before as i64;
-            let map_pct = if total == 0 { 0.0 } else { (mapped as f64 / total as f64) * 100.0 };
+            let all_pct = if total == 0 { 0.0 } else { (mapped as f64 / total as f64) * 100.0 };
+            let nonsyn_pct = (mapped as f64 / non_syn) * 100.0;
+            let own_ns_pct = (own as f64 / non_syn) * 100.0;
+            let mac_ns_pct = (mac as f64 / non_syn) * 100.0;
             eprintln!(
-                "{:<44} | {:>9} | {:>10} | {:>6.2}% | {:>10} | {:>9.2} | {:>9} | {:>9.1}  (post-drop dKiB: {:+})",
+                "{:<44} | {:>9} | {:>9} | {:>6.2}% | {:>8.2}% | {:>7.2}% | {:>7.2}% | {:>9.2} | {:>9.1}",
                 c.label,
                 total,
                 mapped,
-                map_pct,
-                unmapped,
+                all_pct,
+                nonsyn_pct,
+                own_ns_pct,
+                mac_ns_pct,
                 elapsed_ms,
-                delta_kib,
                 hwm_kib as f64 / 1024.0,
-                post_drop_delta,
             );
-            let hist_str: Vec<String> =
-                hist.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            let hist_str: Vec<String> = hist.iter().map(|(k, v)| format!("{k}={v}")).collect();
             eprintln!(
-                "    DeclMap::build={dm_ms:.2}ms (sweeps={}, entity_rounds={}) | unmapped: {}",
-                stats.sweeps,
-                stats.entity_rounds,
-                hist_str.join(", ")
+                "    move={}::{}->{} (refusals: InvalidMove=0, InputDrift=0, FloorViolation=0) | DeclMap::build={dm_ms:.2}ms (sweeps={}, entity_rounds={}) | dRSS={delta_kib}KiB (post-drop {:+})",
+                c.src_ns, c.fn_name, c.dst_ns, stats.sweeps, stats.entity_rounds, post_drop_delta,
             );
+            eprintln!("    unmapped: {}", hist_str.join(", "));
             eprintln!(
-                "    record_lookups: false={ms_plain:.2}ms (dRSS={}KiB), true={ms_logged:.2}ms (dRSS={}KiB, entries={log_entries})",
-                plain_rss_peak.saturating_sub(plain_rss_start),
-                logged_rss_peak.saturating_sub(logged_rss_start),
+                "    record_lookups 3-run median: false={ms_plain:.2}ms, true={ms_logged:.2}ms (delta={:+.2}%, entries={log_entries})",
+                ((ms_logged - ms_plain) / ms_plain.max(0.01)) * 100.0,
             );
         })
         .unwrap();

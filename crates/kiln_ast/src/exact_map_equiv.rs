@@ -215,6 +215,14 @@ impl SemEquiv<'_> {
         if old_n.kind() != new_n.kind() {
             return SigCheck::SignatureChanged;
         }
+        // `LinkageSpec` is transparent for semantic ownership (so macro-made
+        // `__BEGIN_DECLS` wrappers do not cascade `OwnerUnmapped`), so we
+        // certify effective language linkage directly in `I-sig`.
+        if old_n.kind() != DeclKind::LinkageSpec
+            && self.old_ast.in_extern_c_context(old_d) != self.new_ast.in_extern_c_context(new_d)
+        {
+            return SigCheck::SignatureChanged;
+        }
         match old_n.kind() {
             // ---- TranslationUnit ----
             DeclKind::TranslationUnit => {
@@ -677,7 +685,7 @@ impl SemEquiv<'_> {
                 _ => SigCheck::SignatureChanged,
             },
             DeclKind::BuiltinTemplate | DeclKind::Label => {
-                SigCheck::from_bool(self.same_decl_name_raw(Some(old_n.name()), Some(new_n.name())))
+                self.same_decl_name(Some(old_n.name()), Some(new_n.name()), depth + 1)
             }
             DeclKind::FileScopeAsm => self.same_opt_expr(
                 self.old_ast.file_scope_asm_string(old_d),
@@ -804,29 +812,36 @@ impl SemEquiv<'_> {
         DeclId::from_raw(raw)
     }
 
-    fn map_entity_first(&self, old_d: DeclId) -> EntityMapLookup {
-        let first = self.old_ast.first(old_d);
-        let mut found: Option<DeclId> = None;
-        for r in self.old_ast.redecls_of(first) {
+    /// Strictly existential entity-group check against `R`:
+    /// - `Some(true)` iff **some** mapped redeclaration in `old_d`'s group
+    ///   maps into `new_d`'s redeclaration group (monotone in `R`: shrinking
+    ///   `R` can never turn `false`/`None` into `true`!).
+    /// - `Some(false)` iff at least one redeclaration in `old_d`'s group is
+    ///   mapped in `R`, and none lands in `new_d`'s group.
+    /// - `None` iff no redeclaration in `old_d`'s group is mapped in `R`.
+    ///
+    /// Redeclaration-group splits/merges are left exclusively to the outer
+    /// stratified `I-entity` pass so the inner `I-sig` fixed point is strictly
+    /// monotone and sweep-order independent.
+    fn same_entity_in_r(&self, old_d: DeclId, new_d: DeclId) -> Option<bool> {
+        let old_first = self.old_ast.first(old_d);
+        let new_first = self.new_ast.first(new_d);
+        let mut any_mapped = false;
+        for r in self.old_ast.redecls_of(old_first) {
             if let Some(mapped) = self.r_get(r) {
-                let nf = self.new_ast.first(mapped);
-                if let Some(prev) = found
-                    && prev != nf
-                {
-                    return EntityMapLookup::Split;
+                any_mapped = true;
+                if self.new_ast.first(mapped) == new_first {
+                    return Some(true);
                 }
-                found = Some(nf);
             }
         }
-        if found.is_none()
-            && let Some(mapped) = self.r_get(old_d)
-        {
-            found = Some(self.new_ast.first(mapped));
+        if let Some(mapped) = self.r_get(old_d) {
+            any_mapped = true;
+            if self.new_ast.first(mapped) == new_first {
+                return Some(true);
+            }
         }
-        match found {
-            Some(nf) => EntityMapLookup::Mapped(nf),
-            None => EntityMapLookup::Unmapped,
-        }
+        if any_mapped { Some(false) } else { None }
     }
 
     /// Compares referenced entity `old_d` (in `P`) with `new_d` (in `P'`)
@@ -894,37 +909,39 @@ impl SemEquiv<'_> {
             }
         }
 
-        // Primary check: entity identity via `R`.
-        match self.map_entity_first(old_d) {
-            EntityMapLookup::Mapped(mapped_first) => {
-                return SigCheck::from_bool(mapped_first == self.new_ast.first(new_d));
-            }
-            EntityMapLookup::Split => {
-                return SigCheck::SignatureChanged;
-            }
-            EntityMapLookup::Unmapped => {}
+        // Primary check: strictly existential entity identity via `R`.
+        if let Some(matched) = self.same_entity_in_r(old_d, new_d) {
+            return SigCheck::from_bool(matched);
         }
 
         // Compiler-predeclared implicit ABI record (e.g. aarch64 `std::__va_list`).
         if is_predeclared_abi_record(self.old_ast, old_d)
             && is_predeclared_abi_record(self.new_ast, new_d)
         {
-            let same_name = self.same_decl_name_raw(
+            let mut acc = self.same_decl_name(
                 Some(self.old_ast.decls.get(old_d).name()),
                 Some(self.new_ast.decls.get(new_d).name()),
+                depth + 1,
             );
-            let same_ctx =
+            if acc == SigCheck::SignatureChanged {
+                return SigCheck::SignatureChanged;
+            }
+            let ctx_check =
                 match (self.old_ast.decls.get(old_d).ctx(), self.new_ast.decls.get(new_d).ctx()) {
                     (Some(oc), Some(nc)) => {
                         let on = self.old_ast.decls.get(oc);
                         let nn = self.new_ast.decls.get(nc);
-                        on.kind() == nn.kind()
-                            && self.same_decl_name_raw(Some(on.name()), Some(nn.name()))
+                        if on.kind() == nn.kind() {
+                            self.same_decl_name(Some(on.name()), Some(nn.name()), depth + 1)
+                        } else {
+                            SigCheck::SignatureChanged
+                        }
                     }
-                    (None, None) => true,
-                    _ => false,
+                    (None, None) => SigCheck::Equal,
+                    (Some(_), None) | (None, Some(_)) => SigCheck::SignatureChanged,
                 };
-            return SigCheck::from_bool(same_name && same_ctx);
+            seq_check!(acc, ctx_check);
+            return acc;
         }
 
         // Template pattern whose enclosing template is in `R` (e.g.
@@ -1687,7 +1704,23 @@ impl SemEquiv<'_> {
             (TemplateName::Splice { expr: ea, .. }, TemplateName::Splice { expr: eb, .. }) => {
                 self.same_expr(ea, eb, depth + 1)
             }
-            _ => SigCheck::SignatureChanged,
+            // Sugar forms that canonical_template_name strips (`Qualified`,
+            // `SubstTemplateTemplateParm`, `Using`) and mismatched variants.
+            (
+                TemplateName::Template(_)
+                | TemplateName::Qualified { .. }
+                | TemplateName::DependentIdentifier { .. }
+                | TemplateName::DependentOperator { .. }
+                | TemplateName::TemplateTemplateParm { .. }
+                | TemplateName::CanonTemplateTemplateParm { .. }
+                | TemplateName::SubstTemplateTemplateParm { .. }
+                | TemplateName::SubstTemplateTemplateParmPack { .. }
+                | TemplateName::Using { .. }
+                | TemplateName::Overloaded(_)
+                | TemplateName::Splice { .. }
+                | TemplateName::SpliceProfile(_),
+                _,
+            ) => SigCheck::SignatureChanged,
         }
     }
 
@@ -1879,7 +1912,16 @@ impl SemEquiv<'_> {
                     // or falsely reporting a signature change.
                     SigCheck::ReferentUnmapped
                 }
-                _ => SigCheck::SignatureChanged,
+                (
+                    Scalar::Int { .. }
+                    | Scalar::Bool { .. }
+                    | Scalar::Float { .. }
+                    | Scalar::Null { .. }
+                    | Scalar::Pointer { .. }
+                    | Scalar::MemberPtr { .. }
+                    | Scalar::Reflection { .. },
+                    _,
+                ) => SigCheck::SignatureChanged,
             },
             (ConstValue::Aggregate(ia), ConstValue::Aggregate(ib)) => {
                 if ia.bytes != ib.bytes
@@ -1907,7 +1949,8 @@ impl SemEquiv<'_> {
                 }
                 acc
             }
-            _ => SigCheck::SignatureChanged,
+            (ConstValue::Scalar(_), ConstValue::Aggregate(_))
+            | (ConstValue::Aggregate(_), ConstValue::Scalar(_)) => SigCheck::SignatureChanged,
         }
     }
 
@@ -1965,22 +2008,51 @@ impl SemEquiv<'_> {
         acc
     }
 
-    fn same_decl_name_raw(
-        &self,
+    fn same_decl_name(
+        &mut self,
         a: Option<crate::names::DeclName>,
         b: Option<crate::names::DeclName>,
-    ) -> bool {
+        depth: u32,
+    ) -> SigCheck {
+        if depth > MAX_DEPTH {
+            self.hit_depth_cap = true;
+            return SigCheck::ReferentUnmapped;
+        }
         let (Some(a), Some(b)) = (a, b) else {
-            return false;
+            return SigCheck::SignatureChanged;
         };
         match (self.old_ast.names.view(a), self.new_ast.names.view(b)) {
-            (DeclNameView::Empty, DeclNameView::Empty) => true,
+            (DeclNameView::Empty, DeclNameView::Empty) => SigCheck::Equal,
             (DeclNameView::Identifier(sa), DeclNameView::Identifier(sb))
             | (DeclNameView::LiteralOperator(sa), DeclNameView::LiteralOperator(sb)) => {
-                self.old_ast.symbols().as_str(sa) == self.new_ast.symbols().as_str(sb)
+                SigCheck::from_bool(
+                    self.old_ast.symbols().as_str(sa) == self.new_ast.symbols().as_str(sb),
+                )
             }
-            (DeclNameView::Operator(oa), DeclNameView::Operator(ob)) => oa == ob,
-            _ => false,
+            (DeclNameView::Operator(oa), DeclNameView::Operator(ob)) => {
+                SigCheck::from_bool(oa == ob)
+            }
+            (DeclNameView::Constructor(ta), DeclNameView::Constructor(tb))
+            | (DeclNameView::Destructor(ta), DeclNameView::Destructor(tb)) => {
+                self.same_type(QualType::unqual(ta), QualType::unqual(tb), depth + 1)
+            }
+            (DeclNameView::Conversion(ta), DeclNameView::Conversion(tb)) => {
+                self.same_type(ta, tb, depth + 1)
+            }
+            (DeclNameView::DeductionGuide(da), DeclNameView::DeductionGuide(db)) => {
+                self.same_entity(da, db, depth + 1)
+            }
+            (
+                DeclNameView::Empty
+                | DeclNameView::Identifier(_)
+                | DeclNameView::Constructor(_)
+                | DeclNameView::Destructor(_)
+                | DeclNameView::Conversion(_)
+                | DeclNameView::Operator(_)
+                | DeclNameView::LiteralOperator(_)
+                | DeclNameView::DeductionGuide(_),
+                _,
+            ) => SigCheck::SignatureChanged,
         }
     }
 
@@ -2064,17 +2136,18 @@ impl SemEquiv<'_> {
                 acc
             }
             EK::DependentScopeDeclRefExpr => {
-                if !self.same_decl_name_raw(
+                let mut acc = self.same_decl_name(
                     crate::names::DeclName::from_raw(on.b()),
                     crate::names::DeclName::from_raw(nn.b()),
-                ) {
-                    return SigCheck::SignatureChanged;
-                }
-                let mut acc =
-                    self.same_opt_nns(NnsId::from_raw(on.a()), NnsId::from_raw(nn.a()), depth + 1);
+                    depth + 1,
+                );
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
+                seq_check!(
+                    acc,
+                    self.same_opt_nns(NnsId::from_raw(on.a()), NnsId::from_raw(nn.a()), depth + 1)
+                );
                 seq_check!(
                     acc,
                     self.same_opt_arg_list(
@@ -2086,22 +2159,25 @@ impl SemEquiv<'_> {
                 acc
             }
             EK::UnresolvedLookupExpr => {
-                if (on.aux() & 1) != (nn.aux() & 1)
-                    || !self.same_decl_name_raw(
-                        crate::names::DeclName::from_raw(on.a()),
-                        crate::names::DeclName::from_raw(nn.a()),
-                    )
-                {
+                if (on.aux() & 1) != (nn.aux() & 1) {
                     return SigCheck::SignatureChanged;
                 }
-                let mut acc = self.same_opt_nns(
-                    self.old_ast.templates.expr_nns.get(oe).copied(),
-                    self.new_ast.templates.expr_nns.get(ne).copied(),
+                let mut acc = self.same_decl_name(
+                    crate::names::DeclName::from_raw(on.a()),
+                    crate::names::DeclName::from_raw(nn.a()),
                     depth + 1,
                 );
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
+                seq_check!(
+                    acc,
+                    self.same_opt_nns(
+                        self.old_ast.templates.expr_nns.get(oe).copied(),
+                        self.new_ast.templates.expr_nns.get(ne).copied(),
+                        depth + 1,
+                    )
+                );
                 seq_check!(
                     acc,
                     self.same_opt_arg_list(
@@ -2125,22 +2201,25 @@ impl SemEquiv<'_> {
                 let nb = ExprId::from_raw(nn.a());
                 let o_arrow = ob.is_some() && (on.aux() & 1) != 0;
                 let n_arrow = nb.is_some() && (nn.aux() & 1) != 0;
-                if o_arrow != n_arrow
-                    || !self.same_decl_name_raw(
-                        crate::names::DeclName::from_raw(on.b()),
-                        crate::names::DeclName::from_raw(nn.b()),
-                    )
-                {
+                if o_arrow != n_arrow {
                     return SigCheck::SignatureChanged;
                 }
-                let mut acc = self.same_opt_nns(
-                    self.old_ast.templates.expr_nns.get(oe).copied(),
-                    self.new_ast.templates.expr_nns.get(ne).copied(),
+                let mut acc = self.same_decl_name(
+                    crate::names::DeclName::from_raw(on.b()),
+                    crate::names::DeclName::from_raw(nn.b()),
                     depth + 1,
                 );
                 if acc == SigCheck::SignatureChanged {
                     return SigCheck::SignatureChanged;
                 }
+                seq_check!(
+                    acc,
+                    self.same_opt_nns(
+                        self.old_ast.templates.expr_nns.get(oe).copied(),
+                        self.new_ast.templates.expr_nns.get(ne).copied(),
+                        depth + 1,
+                    )
+                );
                 seq_check!(
                     acc,
                     self.same_opt_arg_list(
@@ -2494,15 +2573,72 @@ impl SemEquiv<'_> {
                 self.active_pairs.truncate(saved_len);
                 acc
             }
-            // Any other expression kind (lambdas, new/delete, coroutines,
-            // reflection splices, GNU extensions, etc.) is uncertifiable -> deny.
-            _ => SigCheck::ReferentUnmapped,
+            EK::CXXPseudoDestructorExpr => {
+                let (o_obj, o_arrow, o_ty) = ox.pseudo_destructor(oe);
+                let (n_obj, n_arrow, n_ty) = nx.pseudo_destructor(ne);
+                if o_arrow != n_arrow
+                    || ox.pseudo_destructor_qualified(oe) != nx.pseudo_destructor_qualified(ne)
+                {
+                    return SigCheck::SignatureChanged;
+                }
+                let mut acc = self.same_type(o_ty, n_ty, depth + 1);
+                if acc == SigCheck::SignatureChanged {
+                    return SigCheck::SignatureChanged;
+                }
+                seq_check!(acc, self.same_expr(o_obj, n_obj, depth + 1));
+                acc
+            }
+            // Exhaustive deny list of uncertifiable expression kinds (zero wildcard
+            // arms so any future ExprKind variant forces an explicit decision).
+            EK::UserDefinedLiteral
+            | EK::ImaginaryLiteral
+            | EK::EmbedExpr
+            | EK::PredefinedExpr
+            | EK::SourceLocExpr
+            | EK::UnresolvedMemberExpr
+            | EK::SubstNonTypeTemplateParmExpr
+            | EK::SubstNonTypeTemplateParmPackExpr
+            | EK::FunctionParmPackExpr
+            | EK::ImplicitCastExpr
+            | EK::DesignatedInitExpr
+            | EK::CXXInheritedCtorInitExpr
+            | EK::CXXDefaultArgExpr
+            | EK::CXXDefaultInitExpr
+            | EK::CXXParenListInitExpr
+            | EK::ArrayInitLoopExpr
+            | EK::ArrayInitIndexExpr
+            | EK::CXXStdInitializerListExpr
+            | EK::CompoundLiteralExpr
+            | EK::NoInitExpr
+            | EK::DesignatedInitUpdateExpr
+            | EK::MaterializeTemporaryExpr
+            | EK::CXXBindTemporaryExpr
+            | EK::ExprWithCleanups
+            | EK::OpaqueValueExpr
+            | EK::CXXNewExpr
+            | EK::CXXDeleteExpr
+            | EK::CXXThrowExpr
+            | EK::OffsetOfExpr
+            | EK::LambdaExpr
+            | EK::CoawaitExpr
+            | EK::DependentCoawaitExpr
+            | EK::CoyieldExpr
+            | EK::ConstantExpr
+            | EK::StmtExpr
+            | EK::AddrLabelExpr
+            | EK::ChooseExpr
+            | EK::VAArgExpr
+            | EK::AtomicExpr
+            | EK::ShuffleVectorExpr
+            | EK::ConvertVectorExpr
+            | EK::ExtVectorElementExpr
+            | EK::CXXReflectExpr
+            | EK::CXXSpliceExpr
+            | EK::RecoveryExpr
+            | EK::CXXExpansionSelectExpr
+            | EK::PseudoObjectExpr
+            | EK::GenericSelectionExpr
+            | EK::IntegerPackExpr => SigCheck::ReferentUnmapped,
         }
     }
-}
-
-enum EntityMapLookup {
-    Mapped(DeclId),
-    Split,
-    Unmapped,
 }

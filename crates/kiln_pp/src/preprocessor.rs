@@ -400,6 +400,9 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) date_time: Option<(String, String)>,
     /// The zone of `__TIMESTAMP__`, read at its first use.
     pub(crate) time_zone: Option<crate::localtime::TimeZone>,
+    /// Files in which `__TIMESTAMP__` was expanded during this run, along with
+    /// the unquoted spelling emitted (deduplicated).
+    pub(crate) timestamp_expansions: Vec<(FileId, String)>,
     /// Reused buffer for token pasting.
     pub(crate) paste_buf: String,
     /// A directive line is being read (the lexer yields `Eod`).
@@ -549,6 +552,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             va_scope: false,
             date_time: None,
             time_zone: None,
+            timestamp_expansions: Vec::new(),
             paste_buf: String::new(),
             in_directive: false,
             dir_eod: None,
@@ -731,6 +735,18 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     #[inline]
     pub(crate) fn rec_full(&self) -> bool {
         self.record.as_deref().is_some_and(crate::record::PpRecord::is_full)
+    }
+
+    /// The `(__DATE__, __TIME__)` spellings observed during this run, if either
+    /// builtin was expanded (or `None` if neither was expanded).
+    pub fn date_time(&self) -> Option<&(String, String)> {
+        self.date_time.as_ref()
+    }
+
+    /// Files in which `__TIMESTAMP__` was expanded during this run, paired with
+    /// the unquoted spelling emitted (deduplicated).
+    pub fn timestamp_expansions(&self) -> &[(FileId, String)] {
+        &self.timestamp_expansions
     }
 
     /// Whether the builtin-macro literal table is kept

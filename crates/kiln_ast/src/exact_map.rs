@@ -276,13 +276,21 @@ pub enum FloorViolation {
         /// The moved declaration id in `P`.
         decl: DeclId,
     },
-    /// An opening of a new namespace in `P'` (having no counterpart in `P`)
-    /// precedes `floor`'s first token in `P'`.
+    /// An opening of a new namespace in `P'` (absent from `P` at the
+    /// corresponding unedited/shifted location) precedes `floor`'s first token
+    /// in `P'`.
     NewNamespaceBeforeFloor {
         /// The floor declaration id in `P`.
         floor: DeclId,
         /// The offending new namespace opening in `P'`.
         namespace: DeclId,
+    },
+    /// The floor declaration `floor` could not be uniquely located in `P'`
+    /// (for example, its header or inclusion instance was dropped or shifted
+    /// ambiguously), so WP-4032 condition (d) fails closed.
+    FloorUnlocated {
+        /// The floor declaration id in `P`.
+        floor: DeclId,
     },
 }
 
@@ -306,6 +314,9 @@ impl fmt::Display for FloorViolation {
                     f,
                     "new namespace opening {namespace:?} in P' precedes paste floor {floor:?}"
                 )
+            }
+            Self::FloorUnlocated { floor } => {
+                write!(f, "paste floor {floor:?} could not be uniquely located in P'")
             }
         }
     }
@@ -1531,20 +1542,29 @@ fn classify_evicted_reason(
     if !is_explicit_move[idx] && !owner_corresponds(old_owners, new_owners, final_r_fwd, d, cand) {
         return UnmappedReason::OwnerUnmapped;
     }
+    if entity_poisoned[idx] {
+        return UnmappedReason::Ambiguous;
+    }
     match certify_decl_pair(old_ast, new_ast, final_r_fwd, type_memo, memo_gen, d, cand) {
         SigCheck::SignatureChanged => UnmappedReason::SignatureChanged,
         SigCheck::ReferentUnmapped => UnmappedReason::ReferentUnmapped,
         SigCheck::Equal => {
-            if entity_poisoned[idx] {
-                UnmappedReason::Ambiguous
-            } else if let Some(ti) = old_ast.template_info(d)
+            if let Some(ti) = old_ast.template_info(d)
                 && let Some(pat) = ti.pattern
-                && entity_poisoned[pat.index() as usize]
             {
-                UnmappedReason::Ambiguous
-            } else {
-                UnmappedReason::OwnerUnmapped
+                if entity_poisoned[pat.index() as usize] {
+                    return UnmappedReason::Ambiguous;
+                }
+                let pat_new_actual = new_ast.template_info(cand).and_then(|t| t.pattern);
+                let pat_new_mapped = DeclId::from_raw(final_r_fwd[pat.index() as usize]);
+                if pat_new_mapped.is_none() || pat_new_actual != pat_new_mapped {
+                    return UnmappedReason::ReferentUnmapped;
+                }
             }
+            // Under strictly monotone I-sig + I-owner, every evicted candidate
+            // fails I-owner, I-entity, I-sig, or template-pattern coherence;
+            // never mislabel a TU-owned/owner-mapped decl as OwnerUnmapped.
+            UnmappedReason::ReferentUnmapped
         }
     }
 }
@@ -1759,7 +1779,7 @@ pub fn validate_paste_floor_in_p(
 /// Validates WP-4032 condition (d) on the real `P'` after parsing and building
 /// [`DeclMap`]: no moved declaration target and no opening of a new namespace
 /// in `P'` may precede `floor`'s first token in `P'`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn validate_paste_floor_in_p_prime(
     old_ast: &Ast,
     old_sm: &SourceManager,
@@ -1772,37 +1792,39 @@ pub fn validate_paste_floor_in_p_prime(
 ) -> Result<(), FloorViolation> {
     let old_files = build_file_id_map(old_sm);
     let new_files = build_file_id_map(new_sm);
+    let old_bases = all_file_range_bases(old_sm, &old_files);
     let new_bases = all_file_range_bases(new_sm, &new_files);
 
-    // Determine F's first-token Loc in P': prefer mapped F's actual extent,
-    // else fall back to F's shifted offset in P' if F itself was edited/unmapped.
+    // Determine F's first-token Loc in P': prefer mapped F's actual extent;
+    // else fall back to F's exact inclusion instance + shifted offset in P'.
+    // Never fall back blindly to `v.first()` and NEVER fail open (`Ok(())`)
+    // when the floor cannot be uniquely located in P' (fail closed: FloorUnlocated).
     let floor_loc_pp = if let Some(f_prime) = decl_map.get(floor)
         && let Some(ext) = new_ast.decl_extents.get(f_prime)
     {
-        Some(new_sm.expansion_loc(ext.full.lo))
+        let loc = new_sm.expansion_loc(ext.full.lo);
+        loc.is_file().then_some(loc)
     } else if let Ok(old_fr) = old_ast.decl_extents.decl_file_range(floor, old_sm)
         && let Some(orig_file) = old_files.get(&old_fr.file)
+        && let Some(ext) = old_ast.decl_extents.get(floor)
     {
         let shifted_start = edits
             .iter()
             .find(|e| &e.file == orig_file)
             .map_or(old_fr.start, |e| shift_point_before(old_fr.start, &e.replacements));
-        let old_inc_ranks = build_inclusion_ranks(old_ast, old_sm, &old_files);
-        let old_inc = old_ast
-            .decl_extents
-            .get(floor)
-            .and_then(|ext| inclusion_ord_of(old_sm, ext, old_fr.start, orig_file, &old_inc_ranks))
-            .unwrap_or(0) as usize;
-        new_bases
-            .get(orig_file)
-            .and_then(|v| v.get(old_inc).or_else(|| v.first()))
+        let old_base = inclusion_range_base(old_sm, ext, old_fr.start);
+        let old_ord =
+            old_bases.get(orig_file).and_then(|v| v.iter().position(|&b| b.to_raw() == old_base));
+        old_ord
+            .and_then(|ord| new_bases.get(orig_file).and_then(|v| v.get(ord)))
             .and_then(|&base| new_sm.loc_in_range_of(base, shifted_start))
+            .filter(|l| l.is_file())
     } else {
         None
     };
 
-    let Some(floor_loc_pp) = floor_loc_pp.filter(|l| l.is_file()) else {
-        return Ok(());
+    let Some(floor_loc_pp) = floor_loc_pp else {
+        return Err(FloorViolation::FloorUnlocated { floor });
     };
 
     // 1. Check every explicit MovedDecl target in P'.
@@ -1818,7 +1840,56 @@ pub fn validate_paste_floor_in_p_prime(
         }
     }
 
-    // 2. Check every new namespace opening in P' (absent from P).
+    // 2. Check every genuinely NEW namespace opening in P' before `floor_loc_pp`.
+    //    An existing namespace opening from P that happens to be unmapped in
+    //    `DeclMap` (for example, macro-made `_GLIBCXX_BEGIN_NAMESPACE_CXX11`
+    //    in an unedited system header) is NOT a new namespace opening!
+    let edit_map: BTreeMap<&FileIdentity, &[TextReplacement]> =
+        edits.iter().map(|e| (&e.file, e.replacements.as_slice())).collect();
+    let mut existing_p_ns_openings: BTreeSet<(FileIdentity, u32, usize, PortableName)> =
+        BTreeSet::new();
+    for ns_old in old_ast.decls.ids() {
+        if old_ast.decls.get(ns_old).kind() != DeclKind::Namespace
+            || old_ast.decls.get(ns_old).has(DeclFlags::IMPLICIT)
+        {
+            continue;
+        }
+        let Some(ext) = old_ast.decl_extents.get(ns_old) else {
+            continue;
+        };
+        let exp = old_sm.expansion_loc(ext.full.lo);
+        if !exp.is_file() {
+            continue;
+        }
+        let Some((fid, off)) = old_sm.offset_of(exp) else {
+            continue;
+        };
+        let Some(file_id) = old_files.get(&fid) else {
+            continue;
+        };
+        let base_raw = exp.to_raw().saturating_sub(off);
+        let Some(ord) =
+            old_bases.get(file_id).and_then(|v| v.iter().position(|&b| b.to_raw() == base_raw))
+        else {
+            continue;
+        };
+        let shifted_off = if let Some(&reps) = edit_map.get(file_id) {
+            // If an edit overlaps the opening token itself, treat it as modified/new.
+            if reps.iter().any(|r| r.start <= off && off < r.end) {
+                continue;
+            }
+            shift_point_before(off, reps)
+        } else {
+            off
+        };
+        existing_p_ns_openings.insert((
+            file_id.clone(),
+            shifted_off,
+            ord,
+            portable_name(old_ast, ns_old),
+        ));
+    }
+
     for ns_prime in new_ast.decls.ids() {
         if new_ast.decls.get(ns_prime).kind() != DeclKind::Namespace {
             continue;
@@ -1833,7 +1904,26 @@ pub fn validate_paste_floor_in_p_prime(
             continue;
         };
         let ns_loc = new_sm.expansion_loc(ext.full.lo);
-        if ns_loc.is_file() && is_before_in_tu(new_sm, ns_loc, floor_loc_pp) {
+        if !ns_loc.is_file() || !is_before_in_tu(new_sm, ns_loc, floor_loc_pp) {
+            continue;
+        }
+        let is_existing = new_sm.offset_of(ns_loc).is_some_and(|(fid, off)| {
+            new_files.get(&fid).is_some_and(|file_id| {
+                let base_raw = ns_loc.to_raw().saturating_sub(off);
+                new_bases
+                    .get(file_id)
+                    .and_then(|v| v.iter().position(|&b| b.to_raw() == base_raw))
+                    .is_some_and(|ord| {
+                        existing_p_ns_openings.contains(&(
+                            file_id.clone(),
+                            off,
+                            ord,
+                            portable_name(new_ast, ns_prime),
+                        ))
+                    })
+            })
+        });
+        if !is_existing {
             return Err(FloorViolation::NewNamespaceBeforeFloor { floor, namespace: ns_prime });
         }
     }
@@ -2415,6 +2505,22 @@ fn build_decl_owners(ast: &Ast) -> Vec<Option<DeclId>> {
         let owner = n.ctx().or_else(|| ast.decls.lexical_ctx(d));
         if owner != Some(d) {
             owners[d.index() as usize] = owner;
+        }
+    }
+
+    // 3. `LinkageSpec` (`extern "C"` / `extern "C++"`) is a transparent context
+    //    ([dcl.link]/2, `Ast::redecl_context`), not a semantic owner; macro-made
+    //    `__BEGIN_DECLS` wrappers must not cascade `OwnerUnmapped` to C headers.
+    //    Language linkage itself is certified directly in `I-sig` via
+    //    `Ast::in_extern_c_context`.
+    for slot in &mut owners {
+        let mut hops = 0u32;
+        while let Some(o) = *slot
+            && ast.decls.get(o).kind() == DeclKind::LinkageSpec
+            && hops < 64
+        {
+            *slot = ast.decls.get(o).ctx();
+            hops += 1;
         }
     }
 

@@ -301,6 +301,7 @@ impl Preprocessor<'_, '_> {
             va_scope: _,
             date_time: _,
             time_zone: _,
+            timestamp_expansions: _,
             paste_buf: _,
             in_directive: _,
             dir_eod: _,

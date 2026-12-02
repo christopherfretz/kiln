@@ -1469,7 +1469,13 @@ impl Preprocessor<'_, '_> {
                 self.emit(Diag::new(DiagId::pp_date_time, t.tok.span));
                 kind = TokKind::StringLit(Encoding::Ordinary);
                 let ts = self.opts.timestamp.clone().or_else(|| self.file_timestamp());
-                let _ = write!(text, "\"{}\"", ts.as_deref().unwrap_or("??? ??? ?? ??:??:?? ????"));
+                let spelled = ts.as_deref().unwrap_or("??? ??? ?? ??:??:?? ????");
+                if let Some(file) = self.cur_file_ref().map(|fr| fr.file)
+                    && !self.timestamp_expansions.iter().any(|(f, s)| *f == file && s == spelled)
+                {
+                    self.timestamp_expansions.push((file, spelled.to_owned()));
+                }
+                let _ = write!(text, "\"{spelled}\"");
             }
             Builtin::IncludeLevel => {
                 let _ = write!(text, "{}", self.include_depth);

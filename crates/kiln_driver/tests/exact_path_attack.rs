@@ -46,6 +46,7 @@ impl Drop for Scratch {
 fn opts() -> FrontEndOptions {
     let mut o = FrontEndOptions::default();
     o.decl_extents = true;
+    o.record_lookups = true;
     o
 }
 

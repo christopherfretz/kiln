@@ -27,20 +27,22 @@ pub use kiln_ast::exact_map::{
     UnmappedReason,
 };
 use kiln_ast::exact_map::{
-    ResolvedFileEdit, ResolvedMove, file_identity_in_sm, file_identity_of_path,
+    ResolvedFileEdit, ResolvedMove, file_identity_in_sm, file_identity_of_path, normalize_path,
     validate_and_apply_replacements, validate_paste_floor_in_p, validate_paste_floor_in_p_prime,
 };
 use kiln_ast::ids::DeclId;
 use kiln_ast::names::DeclName;
 use kiln_diag::DiagId;
 use kiln_parse::ParseOptions;
+use kiln_pp::LookupLog;
 use kiln_sema::target::Target;
 use kiln_source::{DirCache, FileId, Overlay, Resolved, SourceManager, SourcePathStyle};
 
 use crate::args::DriverMode;
 use crate::constexpr_opts::ConstexprOpts;
 use crate::front_end::{
-    Content, FrontEnd, FrontEndError, FrontEndOptions, FrontEndReport, entry_args, run_front_end,
+    ConsultedKind, Content, FrontEnd, FrontEndError, FrontEndOptions, FrontEndReport, entry_args,
+    run_front_end_with_fixed_clock,
 };
 use crate::toolchain::{LangStd, StdLib};
 
@@ -96,13 +98,27 @@ pub struct ExactPathConfig {
     macro_prefix_map: Vec<(String, String)>,
     source_path_style: SourcePathStyle,
     constexpr: ConstexprOpts,
-    /// Content digests (`size`, 128-bit FNV-1a) of every BMI file configured or
-    /// loaded during `P`, keyed by normalized absolute path (checked as
-    /// [`ExactPathError::InputDrift`] rather than configuration mismatch).
-    bmi_contents: BTreeMap<PathBuf, Option<Content>>,
-    /// Content digests of consulted resources (`#embed`, probed files) with
-    /// known content in `P`, keyed by physical/logical [`FileIdentity`].
-    consulted_contents: BTreeMap<FileIdentity, Content>,
+    /// D1: complete lookup log recorded during `P` (`FrontEndOptions::record_lookups = true`).
+    /// `None` if `P` was run without lookup recording (refused with
+    /// [`ExactPathError::LookupLogDisabled`]).
+    lookup_log: Option<LookupLog>,
+    /// D2: non-synthetic source files loaded during `P`, keyed by normalized
+    /// absolute path -> physical [`FileIdentity`] captured when `P` finished.
+    loaded_files: BTreeMap<PathBuf, FileIdentity>,
+    /// D3: consulted resources (`#embed`, `__has_embed`, non-entered
+    /// `__has_include` probes) observed during `P`, keyed by normalized
+    /// absolute path.
+    consulted_resources: BTreeMap<PathBuf, (FileIdentity, ConsultedKind, Option<Content>)>,
+    /// D4: load-time `(size, fnv1a_128)` digests of every module file (`.pcm`)
+    /// actually loaded during `P`, computed directly from the loaded bytes
+    /// (zero second disk read / zero TOCTOU window).
+    loaded_bmis: BTreeMap<PathBuf, (u64, u128)>,
+    /// D5: `(__DATE__, __TIME__)` spellings captured from `P` (injected into
+    /// `P'` so clock ticks between `P` and `P'` never cause drift).
+    fixed_date_time: (String, String),
+    /// D5: files in which `__TIMESTAMP__` was expanded during `P`, mapped to
+    /// their sorted unquoted spellings.
+    timestamp_expansions: BTreeMap<PathBuf, Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,45 +239,109 @@ impl ExactPathConfig {
             macro_prefix_map: a.macro_prefix_map.clone(),
             source_path_style: a.source_path_style,
             constexpr: a.constexpr.clone(),
-            bmi_contents: collect_bmi_contents(fe),
-            consulted_contents: collect_consulted_contents(fe),
+            lookup_log: fe.lookups.cloned(),
+            loaded_files: collect_loaded_files(fe.sm, &a.work_dir),
+            consulted_resources: collect_consulted_resources(fe),
+            loaded_bmis: collect_loaded_bmis(fe),
+            fixed_date_time: fe.pp.date_time().cloned().unwrap_or_else(current_utc_date_time),
+            timestamp_expansions: collect_timestamp_expansions(fe),
         }
+    }
+
+    /// Whether this configuration captured a [`LookupLog`] from `P`
+    /// (`FrontEndOptions::record_lookups = true`).
+    #[must_use]
+    pub fn has_lookup_log(&self) -> bool {
+        self.lookup_log.is_some()
+    }
+
+    /// Test helper: overrides the captured `(__DATE__, __TIME__)` pair to
+    /// verify D5 clock injection into `P'` without sleeping across wall-clock
+    /// boundaries.
+    #[doc(hidden)]
+    pub fn override_date_time_for_test(
+        &mut self,
+        date: impl Into<String>,
+        time: impl Into<String>,
+    ) {
+        self.fixed_date_time = (date.into(), time.into());
     }
 }
 
-fn collect_bmi_contents(fe: &FrontEnd<'_, '_>) -> BTreeMap<PathBuf, Option<Content>> {
-    let a = fe.args;
-    let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
-    for p in fe.pp.loaded_bmi_files() {
-        let abs = a.work_dir.absolute(p).unwrap_or_else(|_| p.clone());
-        paths.insert(kiln_ast::exact_map::normalize_path(&abs));
+fn current_utc_date_time() -> (String, String) {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let (date, time, _) = crate::time::spellings(secs);
+    (date, time)
+}
+
+fn normalized_loaded_path(
+    sm: &SourceManager,
+    work_dir: &kiln_source::WorkDir,
+    fid: FileId,
+) -> Option<PathBuf> {
+    if sm.is_virtual(fid) {
+        return None;
     }
-    for (_, p) in &a.module_files {
-        let resolved = a.fs_path(p);
-        let abs = a.work_dir.absolute(&resolved).unwrap_or_else(|_| resolved.into_owned());
-        paths.insert(kiln_ast::exact_map::normalize_path(&abs));
-    }
-    for p in &a.nameless_module_files {
-        let resolved = a.fs_path(p);
-        let abs = a.work_dir.absolute(&resolved).unwrap_or_else(|_| resolved.into_owned());
-        paths.insert(kiln_ast::exact_map::normalize_path(&abs));
-    }
+    let abs = sm.disk_path(fid).or_else(|| work_dir.absolute(Path::new(sm.file_name(fid))).ok())?;
+    Some(normalize_path(&abs))
+}
+
+fn collect_loaded_files(
+    sm: &SourceManager,
+    work_dir: &kiln_source::WorkDir,
+) -> BTreeMap<PathBuf, FileIdentity> {
     let mut out = BTreeMap::new();
-    for p in paths {
-        let content = std::fs::read(&p).ok().map(|bytes| Content::of(&bytes));
-        out.insert(p, content);
+    for fid in sm.file_ids() {
+        if !sm.is_loaded(fid) {
+            continue;
+        }
+        let Some(path) = normalized_loaded_path(sm, work_dir, fid) else {
+            continue;
+        };
+        let Some(ident) = file_identity_in_sm(sm, fid) else {
+            continue;
+        };
+        out.entry(path).or_insert(ident);
     }
     out
 }
 
-fn collect_consulted_contents(fe: &FrontEnd<'_, '_>) -> BTreeMap<FileIdentity, Content> {
+fn collect_loaded_bmis(fe: &FrontEnd<'_, '_>) -> BTreeMap<PathBuf, (u64, u128)> {
+    let a = fe.args;
+    let mut out = BTreeMap::new();
+    for bmi in fe.pp.loaded_bmis() {
+        let abs = a.work_dir.absolute(&bmi.path).unwrap_or_else(|_| bmi.path.clone());
+        let norm = normalize_path(&abs);
+        out.insert(norm, (bmi.size, bmi.digest));
+    }
+    out
+}
+
+fn collect_consulted_resources(
+    fe: &FrontEnd<'_, '_>,
+) -> BTreeMap<PathBuf, (FileIdentity, ConsultedKind, Option<Content>)> {
     let mut out = BTreeMap::new();
     for c in fe.consulted {
-        if let Some(content) = c.content {
-            let path = Path::new(&c.path);
-            let abs = fe.args.work_dir.absolute(path).unwrap_or_else(|_| path.to_path_buf());
-            let ident = file_identity_of_path(&abs);
-            out.insert(ident, content);
+        let path = Path::new(&c.path);
+        let abs = fe.args.work_dir.absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let norm = normalize_path(&abs);
+        let ident = file_identity_of_path(&norm);
+        out.insert(norm, (ident, c.kind, c.content));
+    }
+    out
+}
+
+fn collect_timestamp_expansions(fe: &FrontEnd<'_, '_>) -> BTreeMap<PathBuf, Vec<String>> {
+    let mut out: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    for (fid, spelling) in fe.pp.timestamp_expansions() {
+        let path = normalized_loaded_path(fe.sm, &fe.args.work_dir, *fid)
+            .unwrap_or_else(|| PathBuf::from(fe.sm.file_name(*fid)));
+        let list = out.entry(path).or_default();
+        if !list.contains(spelling) {
+            list.push(spelling.clone());
+            list.sort();
         }
     }
     out
@@ -291,6 +371,10 @@ pub enum ExactPathError {
     /// `P`'s AST was not parsed with §19 declaration extents enabled
     /// (`FrontEndOptions::decl_extents` / `-fkiln-decl-extents`).
     DeclExtentsDisabled,
+    /// `P` was not run with header/embed/module lookup recording enabled
+    /// (`FrontEndOptions::record_lookups = true`), so D1 input-drift
+    /// verification cannot be performed.
+    LookupLogDisabled,
     /// A PCH flag (`-include-pch`, `-Xclang -include-pch`, `-emit-pch`, or a
     /// probed `<h>.pch`/`.gch`) was active and PCH equivalence with the edited
     /// overlay cannot be established (snapshot-prefix loading is a later work
@@ -371,6 +455,9 @@ impl fmt::Display for ExactPathError {
         match self {
             Self::DeclExtentsDisabled => f.write_str(
                 "exact-path re-run requires P to be parsed with declaration extents enabled",
+            ),
+            Self::LookupLogDisabled => f.write_str(
+                "exact-path re-run requires P to be parsed with FrontEndOptions::record_lookups enabled",
             ),
             Self::PchRefused { flag } => write!(
                 f,
@@ -543,6 +630,9 @@ pub fn run_exact_path<R: Send>(
     if !p_ast.decl_extents.is_on() {
         return Err(ExactPathError::DeclExtentsDisabled);
     }
+    if p_config.lookup_log.is_none() {
+        return Err(ExactPathError::LookupLogDisabled);
+    }
 
     let base = options.base_work_dir().map_err(ExactPathError::FrontEnd)?;
     let expanded_cl = if options.response_files {
@@ -564,22 +654,43 @@ pub fn run_exact_path<R: Send>(
         return Err(ExactPathError::PchRefused { flag: "-emit-pch".to_owned() });
     }
 
-    for (path, p_content) in &p_config.bmi_contents {
-        let cur = std::fs::read(path).ok().map(|bytes| Content::of(&bytes));
-        if &cur != p_content {
-            return Err(ExactPathError::InputDrift {
-                path: path.clone(),
-                detail: "BMI file contents changed between P and P'".to_owned(),
-            });
-        }
-    }
-
     let base_overlay = options.overlay.as_deref();
     let mut overlay = base_overlay.cloned().unwrap_or_default();
     let (resolved_edits, edited_meta) =
         apply_file_edits(p_sm, &args.work_dir, base_overlay, &mut overlay, &edit.file_edits)?;
+
+    // Pre-flight check: base overlay must not remove an unedited file that P loaded
+    // (catches removing even the main source file before front-end parsing).
+    if let Some(base_ov) = base_overlay
+        && !base_ov.is_empty()
+    {
+        let mut cache = DirCache::default();
+        for (p_path, p_ident) in &p_config.loaded_files {
+            if edited_meta.contains_key(p_ident) {
+                continue;
+            }
+            if matches!(base_ov.resolve(p_path, &mut cache), Resolved::Missing) {
+                return Err(ExactPathError::InputDrift {
+                    path: p_path.clone(),
+                    detail: "base overlay removes an unedited file that was loaded in P".to_owned(),
+                });
+            }
+        }
+    }
+
     let resolved_moves =
         resolve_moves(p_ast, p_sm, &args.work_dir, &resolved_edits, &edited_meta, &edit.moves)?;
+    // D6: refuse any edit or moved declaration whose removed or inserted text
+    // contains or modifies a preprocessing directive.
+    check_edit_directives(
+        p_ast,
+        p_sm,
+        &resolved_edits,
+        &edited_meta,
+        &resolved_moves,
+        &edit.file_edits,
+    )?;
+
     if let Some(floor) = edit.paste_floor {
         let floor_edits: Vec<(FileIdentity, PathBuf, &[TextReplacement])> = resolved_edits
             .iter()
@@ -593,37 +704,44 @@ pub fn run_exact_path<R: Send>(
     let mut p_prime_options = options;
     p_prime_options.response_files = false;
     p_prime_options.decl_extents = true;
+    p_prime_options.record_lookups = true;
     p_prime_options.overlay = if overlay.is_empty() { None } else { Some(Arc::new(overlay)) };
 
-    let raw = run_front_end(argv0, &expanded_cl, p_prime_options, |fe_prime| {
-        check_config_equivalence(p_ast, p_sm, p_config, fe_prime)?;
-        check_input_drift(p_sm, p_config, fe_prime, &edited_meta)?;
-        validate_moves_in_p_prime(fe_prime.sm, &resolved_moves)?;
-        let decl_map = DeclMap::build(
-            p_ast,
-            p_sm,
-            fe_prime.ast,
-            fe_prime.sm,
-            &resolved_edits,
-            &resolved_moves,
-        );
-        if let Some(floor) = edit.paste_floor {
-            validate_paste_floor_in_p_prime(
+    let raw = run_front_end_with_fixed_clock(
+        argv0,
+        &expanded_cl,
+        p_prime_options,
+        Some(p_config.fixed_date_time.clone()),
+        |fe_prime| {
+            check_config_equivalence(p_ast, p_sm, p_config, fe_prime)?;
+            check_input_drift(p_sm, p_config, fe_prime, &edited_meta)?;
+            validate_moves_in_p_prime(fe_prime.sm, &resolved_moves)?;
+            let decl_map = DeclMap::build(
                 p_ast,
                 p_sm,
                 fe_prime.ast,
                 fe_prime.sm,
-                &decl_map,
                 &resolved_edits,
                 &resolved_moves,
-                floor,
-            )
-            .map_err(ExactPathError::FloorViolation)?;
-        }
-        let unit = ExactPathUnit { front_end: fe_prime, decl_map: &decl_map };
-        let value = f(&unit);
-        Ok::<(R, DeclMap), ExactPathError>((value, decl_map))
-    })
+            );
+            if let Some(floor) = edit.paste_floor {
+                validate_paste_floor_in_p_prime(
+                    p_ast,
+                    p_sm,
+                    fe_prime.ast,
+                    fe_prime.sm,
+                    &decl_map,
+                    &resolved_edits,
+                    &resolved_moves,
+                    floor,
+                )
+                .map_err(ExactPathError::FloorViolation)?;
+            }
+            let unit = ExactPathUnit { front_end: fe_prime, decl_map: &decl_map };
+            let value = f(&unit);
+            Ok::<(R, DeclMap), ExactPathError>((value, decl_map))
+        },
+    )
     .map_err(ExactPathError::FrontEnd)?;
 
     if raw.value.is_none()
@@ -652,8 +770,382 @@ pub fn run_exact_path<R: Send>(
 }
 
 struct EditedFileMeta {
+    norm_path: PathBuf,
     edited_bytes: Arc<[u8]>,
     inserted_spans: Vec<(u32, u32)>,
+    orig_directives: Vec<(usize, usize)>,
+    edited_directives: Vec<(usize, usize)>,
+}
+
+/// Scans `bytes` once in `O(N)` and returns sorted half-open byte spans
+/// `[hash_pos, logical_eol)` of every C++ preprocessing directive (`#` or
+/// digraph `%:` at the start of a logical line), skipping comments (`//`,
+/// `/* ... */`), string/raw-string literals, character literals (without
+/// misreading C++14 digit separators), and line splices (`\\\n`, `\\\r\n`).
+#[allow(clippy::too_many_lines, reason = "lexer-accurate C++ preprocessing directive scanner")]
+fn find_pp_directive_spans(bytes: &[u8]) -> Vec<(usize, usize)> {
+    fn skip_splice(bytes: &[u8], i: &mut usize) -> bool {
+        if *i < bytes.len() && bytes[*i] == b'\\' {
+            if bytes.get(*i + 1) == Some(&b'\n') {
+                *i += 2;
+                return true;
+            }
+            if bytes.get(*i + 1) == Some(&b'\r') && bytes.get(*i + 2) == Some(&b'\n') {
+                *i += 3;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn is_raw_string_start(bytes: &[u8], i: usize) -> bool {
+        if bytes.get(i) != Some(&b'R') || bytes.get(i + 1) != Some(&b'"') {
+            return false;
+        }
+        if i == 0 {
+            return true;
+        }
+        let prev = bytes[i - 1];
+        if !is_ident_byte(prev) {
+            return true;
+        }
+        // Valid encoding prefixes: u8R", uR", UR", LR" (not preceded by ident).
+        if matches!(prev, b'u' | b'U' | b'L') {
+            return i == 1 || !is_ident_byte(bytes[i - 2]);
+        }
+        if prev == b'8' && i >= 2 && bytes[i - 2] == b'u' {
+            return i == 2 || !is_ident_byte(bytes[i - 3]);
+        }
+        false
+    }
+
+    let n = bytes.len();
+    let mut i = 0usize;
+    let mut at_line_start = true;
+    let mut in_number = false;
+    let mut spans = Vec::new();
+
+    while i < n {
+        if skip_splice(bytes, &mut i) {
+            continue;
+        }
+        let b = bytes[i];
+        if b == b'\n' {
+            i += 1;
+            at_line_start = true;
+            in_number = false;
+            continue;
+        }
+        if matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r') {
+            i += 1;
+            in_number = false;
+            continue;
+        }
+        // Line comment: `// ...` (honors line splicing).
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            i += 2;
+            in_number = false;
+            while i < n {
+                if skip_splice(bytes, &mut i) {
+                    continue;
+                }
+                if bytes[i] == b'\n' {
+                    i += 1;
+                    at_line_start = true;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        // Block comment: `/* ... */` (preserves `at_line_start`!).
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            in_number = false;
+            while i < n {
+                if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                    i += 2;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        // Preprocessing directive at start of logical line: `#` or digraph `%:`.
+        if at_line_start && (b == b'#' || (b == b'%' && bytes.get(i + 1) == Some(&b':'))) {
+            let dir_start = i;
+            i += if b == b'#' { 1 } else { 2 };
+            in_number = false;
+            while i < n {
+                if skip_splice(bytes, &mut i) {
+                    continue;
+                }
+                match bytes[i] {
+                    b'\n' => break,
+                    b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                        i += 2;
+                        while i < n {
+                            if skip_splice(bytes, &mut i) {
+                                continue;
+                            }
+                            if bytes[i] == b'\n' {
+                                break;
+                            }
+                            i += 1;
+                        }
+                    }
+                    b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                        i += 2;
+                        while i < n {
+                            if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                                i += 2;
+                                break;
+                            }
+                            i += 1;
+                        }
+                    }
+                    b'"' => {
+                        i += 1;
+                        while i < n {
+                            if skip_splice(bytes, &mut i) {
+                                continue;
+                            }
+                            if bytes[i] == b'\\' && i + 1 < n {
+                                i += 2;
+                                continue;
+                            }
+                            if bytes[i] == b'"' || bytes[i] == b'\n' {
+                                if bytes[i] == b'"' {
+                                    i += 1;
+                                }
+                                break;
+                            }
+                            i += 1;
+                        }
+                    }
+                    _ => i += 1,
+                }
+            }
+            spans.push((dir_start, i));
+            if i < n && bytes[i] == b'\n' {
+                i += 1;
+            }
+            at_line_start = true;
+            continue;
+        }
+        // Raw string literal `R"delim(...)delim"`.
+        if is_raw_string_start(bytes, i) {
+            at_line_start = false;
+            in_number = false;
+            let delim_start = i + 2;
+            let mut k = delim_start;
+            while k < n
+                && k - delim_start <= 16
+                && bytes[k] != b'('
+                && !bytes[k].is_ascii_whitespace()
+                && bytes[k] != b'\\'
+                && bytes[k] != b')'
+            {
+                k += 1;
+            }
+            if k < n && bytes[k] == b'(' {
+                let delim = &bytes[delim_start..k];
+                i = k + 1;
+                while i < n {
+                    if bytes[i] == b')'
+                        && bytes.get(i + 1..i + 1 + delim.len()) == Some(delim)
+                        && bytes.get(i + 1 + delim.len()) == Some(&b'"')
+                    {
+                        i += 2 + delim.len();
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        // Normal string literal `"..."`.
+        if b == b'"' {
+            at_line_start = false;
+            in_number = false;
+            i += 1;
+            while i < n {
+                if skip_splice(bytes, &mut i) {
+                    continue;
+                }
+                if bytes[i] == b'\\' && i + 1 < n {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                if bytes[i] == b'\n' {
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        // Character literal `'...'` (excluding C++14 digit separators inside numbers).
+        if b == b'\'' && !in_number {
+            at_line_start = false;
+            i += 1;
+            while i < n {
+                if skip_splice(bytes, &mut i) {
+                    continue;
+                }
+                if bytes[i] == b'\\' && i + 1 < n {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'\'' {
+                    i += 1;
+                    break;
+                }
+                if bytes[i] == b'\n' {
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+
+        if b.is_ascii_digit() && !is_ident_byte(bytes.get(i.wrapping_sub(1)).copied().unwrap_or(0))
+        {
+            in_number = true;
+        } else if in_number && !(b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'\'')
+        {
+            in_number = false;
+        }
+        at_line_start = false;
+        i += 1;
+    }
+
+    spans
+}
+
+/// True if half-open byte range `[start, end)` overlaps any sorted directive
+/// span in `dirs`.
+fn overlaps_any_directive(dirs: &[(usize, usize)], start: usize, end: usize) -> bool {
+    if dirs.is_empty() || start >= end {
+        return false;
+    }
+    let idx = dirs.partition_point(|&(_, de)| de <= start);
+    idx < dirs.len() && dirs[idx].0 < end
+}
+
+/// True if a pure insertion at `pos` lands strictly inside a directive span,
+/// or immediately before `#` with trailing non-whitespace text on the same line.
+fn insertion_breaks_directive(dirs: &[(usize, usize)], pos: usize, inserted: &str) -> bool {
+    if dirs.is_empty() {
+        return false;
+    }
+    let idx = dirs.partition_point(|&(_, de)| de <= pos);
+    if idx >= dirs.len() {
+        return false;
+    }
+    let (ds, de) = dirs[idx];
+    if ds < pos && pos < de {
+        return true;
+    }
+    if pos == ds {
+        let tail = inserted.rsplit_once('\n').map_or(inserted, |(_, t)| t);
+        if !tail.bytes().all(|b| matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r')) {
+            return true;
+        }
+    }
+    false
+}
+
+/// D6: verifies that no moved declaration and no removed or inserted text of
+/// any replacement contains or modifies a preprocessing directive.
+fn check_edit_directives(
+    p_ast: &Ast,
+    p_sm: &SourceManager,
+    resolved_edits: &[ResolvedFileEdit],
+    edited_meta: &BTreeMap<FileIdentity, EditedFileMeta>,
+    resolved_moves: &[ResolvedMove],
+    file_edits: &[FileEdit],
+) -> Result<(), ExactPathError> {
+    // 1. Check explicitly moved declarations first so errors name `m.decl`.
+    for m in resolved_moves {
+        if let Ok(orig_fr) = p_ast.decl_extents.decl_file_range(m.decl, p_sm)
+            && let Some(orig_file) = file_identity_in_sm(p_sm, orig_fr.file)
+            && let Some(meta) = edited_meta.get(&orig_file)
+            && overlaps_any_directive(
+                &meta.orig_directives,
+                orig_fr.start as usize,
+                orig_fr.end as usize,
+            )
+        {
+            return Err(ExactPathError::InvalidMove {
+                decl: m.decl,
+                detail: "moved declaration contains a preprocessing directive in P (D6)".to_owned(),
+            });
+        }
+        if let Some(meta) = edited_meta.get(&m.target_file)
+            && overlaps_any_directive(
+                &meta.edited_directives,
+                m.target_start as usize,
+                m.target_end as usize,
+            )
+        {
+            return Err(ExactPathError::InvalidMove {
+                decl: m.decl,
+                detail: "moved declaration contains a preprocessing directive in P' (D6)"
+                    .to_owned(),
+            });
+        }
+    }
+
+    // 2. Check every replacement's removed and inserted spans across all edited files.
+    for (re, fe) in resolved_edits.iter().zip(file_edits) {
+        let Some(meta) = edited_meta.get(&re.file) else {
+            continue;
+        };
+        let mut delta: i64 = 0;
+        for r in &re.replacements {
+            let rs = r.start as usize;
+            let re_end = r.end as usize;
+            if rs < re_end {
+                if overlaps_any_directive(&meta.orig_directives, rs, re_end) {
+                    return Err(ExactPathError::InvalidMove {
+                        decl: p_ast.tu,
+                        detail: format!(
+                            "edit removes or modifies a preprocessing directive in '{}' at [{rs}, {re_end}) (D6)",
+                            fe.path.display()
+                        ),
+                    });
+                }
+            } else if insertion_breaks_directive(&meta.orig_directives, rs, &r.text) {
+                return Err(ExactPathError::InvalidMove {
+                    decl: p_ast.tu,
+                    detail: format!(
+                        "edit modifies a preprocessing directive line in '{}' at byte {rs} (D6)",
+                        fe.path.display()
+                    ),
+                });
+            }
+            let new_start = usize::try_from(i64::from(r.start) + delta).unwrap_or(usize::MAX);
+            let new_end = new_start.saturating_add(r.text.len());
+            if new_start < new_end
+                && overlaps_any_directive(&meta.edited_directives, new_start, new_end)
+            {
+                return Err(ExactPathError::InvalidMove {
+                    decl: p_ast.tu,
+                    detail: format!(
+                        "edit inserts a preprocessing directive in '{}' at P' [{new_start}, {new_end}) (D6)",
+                        fe.path.display()
+                    ),
+                });
+            }
+            delta += (r.text.len() as i64) - i64::from(r.end - r.start);
+        }
+    }
+
+    Ok(())
 }
 
 fn compute_inserted_spans(sorted_reps: &[TextReplacement]) -> Vec<(u32, u32)> {
@@ -686,6 +1178,7 @@ fn apply_file_edits(
         let abs = work_dir
             .absolute(&fe.path)
             .map_err(|source| ExactPathError::OverlayIo { path: fe.path.clone(), source })?;
+        let norm_path = normalize_path(&abs);
         let ident = file_identity_of_path(&abs);
         if !seen_files.insert(ident.clone()) {
             return Err(ExactPathError::DuplicateFileEdit { path: fe.path.clone() });
@@ -715,12 +1208,23 @@ fn apply_file_edits(
                 ExactPathError::OverlappingReplacements { path: fe.path.clone(), first, second }
             }
         })?;
+        let orig_directives = find_pp_directive_spans(&original_bytes);
+        let edited_directives = find_pp_directive_spans(&edited_bytes);
         let inserted_spans = compute_inserted_spans(&sorted_reps);
         let shared: Arc<[u8]> = Arc::from(edited_bytes);
         overlay
             .write(&abs, Arc::clone(&shared))
             .map_err(|source| ExactPathError::OverlayIo { path: fe.path.clone(), source })?;
-        edited_meta.insert(ident.clone(), EditedFileMeta { edited_bytes: shared, inserted_spans });
+        edited_meta.insert(
+            ident.clone(),
+            EditedFileMeta {
+                norm_path,
+                edited_bytes: shared,
+                inserted_spans,
+                orig_directives,
+                edited_directives,
+            },
+        );
         resolved_edits.push(ResolvedFileEdit { file: ident, replacements: sorted_reps });
     }
     Ok((resolved_edits, edited_meta))
@@ -1047,8 +1551,9 @@ fn check_exact_path_config(
         return Err(config_mismatch("expanded command-line argv differs between P and P'"));
     }
     // Exhaustive field check: every non-drift field of ExactPathConfig is
-    // compared above; `bmi_contents` and `consulted_contents` are checked as
-    // `ExactPathError::InputDrift` in `check_input_drift`.
+    // compared above; D1-D5 fields (`lookup_log`, `loaded_files`,
+    // `consulted_resources`, `loaded_bmis`, `fixed_date_time`,
+    // `timestamp_expansions`) are enforced in `check_input_drift` / clock injection.
     let ExactPathConfig {
         driver_mode: _,
         expanded_argv: _,
@@ -1076,8 +1581,12 @@ fn check_exact_path_config(
         macro_prefix_map: _,
         source_path_style: _,
         constexpr: _,
-        bmi_contents: _,
-        consulted_contents: _,
+        lookup_log: _,
+        loaded_files: _,
+        consulted_resources: _,
+        loaded_bmis: _,
+        fixed_date_time: _,
+        timestamp_expansions: _,
     } = expected;
     Ok(())
 }
@@ -1123,85 +1632,201 @@ fn check_base_overlay_matches_p(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines, reason = "complete D1-D5 symmetric input-drift verification")]
 fn check_input_drift(
     p_sm: &SourceManager,
     p_config: &ExactPathConfig,
     fe_prime: &FrontEnd<'_, '_>,
     edited_meta: &BTreeMap<FileIdentity, EditedFileMeta>,
 ) -> Result<(), ExactPathError> {
-    // 1. Loaded / configured BMI file contents must not have drifted between P and P'.
-    let actual_bmis = collect_bmi_contents(fe_prime);
-    for (path, p_content) in &p_config.bmi_contents {
-        if let Some(a_content) = actual_bmis.get(path)
-            && a_content != p_content
-        {
-            return Err(ExactPathError::InputDrift {
-                path: path.clone(),
-                detail: "BMI file contents changed between P and P'".to_owned(),
-            });
-        }
+    let edited_paths: BTreeSet<&Path> =
+        edited_meta.values().map(|m| m.norm_path.as_path()).collect();
+
+    // D1: LookupLog(P) == LookupLog(P') as normalized sets of (key, result),
+    // including misses, `#include`/`#include_next`/`#import`/`__has_include[_next]`/
+    // `#embed`/`__has_embed`/absolute/module probes, search list, embed dirs,
+    // and dropped directories.
+    let Some(old_log) = &p_config.lookup_log else {
+        return Err(ExactPathError::LookupLogDisabled);
+    };
+    let Some(new_log) = fe_prime.lookups else {
+        return Err(ExactPathError::LookupLogDisabled);
+    };
+    if let Some(diff) = old_log.first_difference(new_log) {
+        return Err(ExactPathError::InputDrift { path: PathBuf::from("<lookups>"), detail: diff });
     }
 
-    // 2. Every non-synthetic source file loaded in P' must match P + edit
-    //    (edited files byte-for-byte against edited_bytes; unedited files
-    //    byte-for-byte against P's loaded text).
-    let mut p_loaded: BTreeMap<FileIdentity, FileId> = BTreeMap::new();
+    // D2: Loaded source files — symmetric equality by normalized resolved path
+    // AND physical identity (`FileIdentity`), plus byte-for-byte text equality
+    // (unedited == P; edited == P + edit).
+    let mut p_fids_by_path: BTreeMap<PathBuf, FileId> = BTreeMap::new();
     for fid in p_sm.file_ids() {
         if p_sm.is_loaded(fid)
-            && let Some(ident) = file_identity_in_sm(p_sm, fid)
+            && let Some(path) = normalized_loaded_path(p_sm, &fe_prime.args.work_dir, fid)
         {
-            p_loaded.entry(ident).or_insert(fid);
+            p_fids_by_path.entry(path).or_insert(fid);
         }
     }
     let n_sm = fe_prime.sm;
+    let mut pp_loaded: BTreeMap<PathBuf, (FileIdentity, FileId)> = BTreeMap::new();
     for n_fid in n_sm.file_ids() {
         if !n_sm.is_loaded(n_fid) {
             continue;
         }
+        let Some(path) = normalized_loaded_path(n_sm, &fe_prime.args.work_dir, n_fid) else {
+            continue;
+        };
         let Some(ident) = file_identity_in_sm(n_sm, n_fid) else {
             continue;
         };
-        let n_text = n_sm.text(n_fid);
-        let display_path =
-            n_sm.disk_path(n_fid).unwrap_or_else(|| PathBuf::from(n_sm.file_name(n_fid)));
-        if let Some(meta) = edited_meta.get(&ident) {
+        pp_loaded.entry(path).or_insert((ident, n_fid));
+    }
+
+    for (p_path, p_ident) in &p_config.loaded_files {
+        let Some((pp_ident, n_fid)) = pp_loaded.get(p_path) else {
+            return Err(ExactPathError::InputDrift {
+                path: p_path.clone(),
+                detail: "source file loaded in P was not loaded in P' (D2)".to_owned(),
+            });
+        };
+        let n_text = n_sm.text(*n_fid);
+        let edit_entry = edited_meta
+            .get(pp_ident)
+            .or_else(|| edited_meta.get(p_ident))
+            .or_else(|| edited_meta.values().find(|m| m.norm_path == *p_path));
+        if let Some(meta) = edit_entry {
             let matches_text = n_text.as_bytes() == meta.edited_bytes.as_ref();
             let matches_orig =
-                n_sm.original_bytes(n_fid).as_deref() == Some(meta.edited_bytes.as_ref());
+                n_sm.original_bytes(*n_fid).as_deref() == Some(meta.edited_bytes.as_ref());
             if !matches_text && !matches_orig {
                 return Err(ExactPathError::InputDrift {
-                    path: display_path,
-                    detail: "edited file contents in P' differ from P + edit".to_owned(),
+                    path: p_path.clone(),
+                    detail: "edited file contents in P' differ from P + edit (D2)".to_owned(),
                 });
             }
-        } else if let Some(&p_fid) = p_loaded.get(&ident)
-            && n_text != p_sm.text(p_fid)
-        {
+        } else {
+            if p_ident != pp_ident {
+                return Err(ExactPathError::InputDrift {
+                    path: p_path.clone(),
+                    detail:
+                        "unedited source file identity (device/inode) changed between P and P' (D2)"
+                            .to_owned(),
+                });
+            }
+            if let Some(&p_fid) = p_fids_by_path.get(p_path)
+                && n_text != p_sm.text(p_fid)
+            {
+                return Err(ExactPathError::InputDrift {
+                    path: p_path.clone(),
+                    detail: "unedited file contents changed between P and P' (D2)".to_owned(),
+                });
+            }
+        }
+    }
+    for pp_path in pp_loaded.keys() {
+        if !p_config.loaded_files.contains_key(pp_path) {
             return Err(ExactPathError::InputDrift {
-                path: display_path,
-                detail: "unedited file contents changed between P and P'".to_owned(),
+                path: pp_path.clone(),
+                detail: "source file loaded in P' was not loaded in P (D2)".to_owned(),
             });
         }
     }
 
-    // 3. Consulted resources (`#embed`, probed files) present in both P and P'
-    //    that are not in `file_edits` must have identical contents.
-    for c in fe_prime.consulted {
-        let Some(pp_content) = c.content else { continue };
-        let path = Path::new(&c.path);
-        let abs = fe_prime.args.work_dir.absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        let ident = file_identity_of_path(&abs);
-        if edited_meta.contains_key(&ident) {
-            continue;
-        }
-        if let Some(&p_content) = p_config.consulted_contents.get(&ident)
-            && p_content != pp_content
-        {
+    // D3: Consulted resources (`#embed`, `__has_embed`, non-entered
+    // `__has_include` probes) — symmetric equality of set, kind, identity, and
+    // content digest (size + 128-bit FNV-1a).
+    let pp_consulted = collect_consulted_resources(fe_prime);
+    for (p_path, (p_ident, p_kind, p_content)) in &p_config.consulted_resources {
+        let Some((pp_ident, pp_kind, pp_content)) = pp_consulted.get(p_path) else {
             return Err(ExactPathError::InputDrift {
-                path: PathBuf::from(&c.path),
-                detail: "consulted resource contents changed between P and P'".to_owned(),
+                path: p_path.clone(),
+                detail: "consulted resource observed in P was not observed in P' (D3)".to_owned(),
+            });
+        };
+        if let Some(meta) = edited_meta
+            .get(pp_ident)
+            .or_else(|| edited_meta.get(p_ident))
+            .or_else(|| edited_meta.values().find(|m| m.norm_path == *p_path))
+        {
+            let expected = Content::of(&meta.edited_bytes);
+            if *pp_content != Some(expected) {
+                return Err(ExactPathError::InputDrift {
+                    path: p_path.clone(),
+                    detail: "edited consulted resource in P' differs from P + edit (D3)".to_owned(),
+                });
+            }
+        } else if p_kind != pp_kind || p_ident != pp_ident || p_content != pp_content {
+            return Err(ExactPathError::InputDrift {
+                path: p_path.clone(),
+                detail: "consulted resource changed between P and P' (D3)".to_owned(),
             });
         }
+    }
+    for pp_path in pp_consulted.keys() {
+        if !p_config.consulted_resources.contains_key(pp_path) {
+            return Err(ExactPathError::InputDrift {
+                path: pp_path.clone(),
+                detail: "consulted resource observed in P' was not observed in P (D3)".to_owned(),
+            });
+        }
+    }
+
+    // D4: Module files (`.pcm`) — symmetric equality of loaded BMI set and
+    // load-time `(size, digest)` recorded directly from loaded bytes in both runs.
+    let pp_bmis = collect_loaded_bmis(fe_prime);
+    for (p_path, p_digest) in &p_config.loaded_bmis {
+        match pp_bmis.get(p_path) {
+            None => {
+                return Err(ExactPathError::InputDrift {
+                    path: p_path.clone(),
+                    detail: "module file loaded in P was not loaded in P' (D4)".to_owned(),
+                });
+            }
+            Some(pp_digest) if pp_digest != p_digest => {
+                return Err(ExactPathError::InputDrift {
+                    path: p_path.clone(),
+                    detail:
+                        "BMI file bytes changed between P and P' (load-time digest mismatch, D4)"
+                            .to_owned(),
+                });
+            }
+            Some(_) => {}
+        }
+    }
+    for pp_path in pp_bmis.keys() {
+        if !p_config.loaded_bmis.contains_key(pp_path) {
+            return Err(ExactPathError::InputDrift {
+                path: pp_path.clone(),
+                detail: "module file loaded in P' was not loaded in P (D4)".to_owned(),
+            });
+        }
+    }
+
+    // D5: Clock — refuse if either run expanded `__TIMESTAMP__` in an edited
+    // file, or if an unedited file's `__TIMESTAMP__` expansion drifted.
+    let pp_timestamps = collect_timestamp_expansions(fe_prime);
+    for path in p_config.timestamp_expansions.keys().chain(pp_timestamps.keys()) {
+        if edited_paths.contains(path.as_path()) {
+            return Err(ExactPathError::InputDrift {
+                path: path.clone(),
+                detail: "__TIMESTAMP__ was expanded in an edited file (D5)".to_owned(),
+            });
+        }
+    }
+    if p_config.timestamp_expansions != pp_timestamps {
+        let diff_path = p_config
+            .timestamp_expansions
+            .keys()
+            .find(|p| p_config.timestamp_expansions.get(*p) != pp_timestamps.get(*p))
+            .or_else(|| {
+                pp_timestamps.keys().find(|p| !p_config.timestamp_expansions.contains_key(*p))
+            })
+            .cloned()
+            .unwrap_or_else(|| PathBuf::from("<timestamp>"));
+        return Err(ExactPathError::InputDrift {
+            path: diff_path,
+            detail: "__TIMESTAMP__ expansion changed between P and P' (D5)".to_owned(),
+        });
     }
 
     Ok(())
@@ -1302,4 +1927,35 @@ fn read_original_bytes(
         }
     }
     std::fs::read(abs_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pp_directive_scanner_handles_comments_strings_raw_strings_splices_and_digraphs() {
+        // Real directives: `#include`, indented `#define`, comment-prefixed `#pragma`,
+        // line-spliced `#define`, and digraph `%:include`.
+        let src = concat!(
+            "#include <foo>\n",
+            "  /* lead */ #pragma once\n",
+            "%:define X 1\n",
+            "#define MULTI \\\n",
+            "    2\n",
+            "// #include <in-line-comment>\n",
+            "/*\n#include <in-block-comment>\n*/\n",
+            "const char* s1 = \"#include <in-str>\";\n",
+            "const char* s2 = R\"delim(\n#include <in-raw-str>\n)delim\";\n",
+            "int num = 1'000'000;\n",
+            "char c = '#';\n",
+            "int after = 1; /* mid */ #not_at_line_start\n",
+        );
+        let spans = find_pp_directive_spans(src.as_bytes());
+        let texts: Vec<&str> = spans.iter().map(|&(s, e)| &src[s..e]).collect();
+        assert_eq!(
+            texts,
+            vec!["#include <foo>", "#pragma once", "%:define X 1", "#define MULTI \\\n    2",]
+        );
+    }
 }

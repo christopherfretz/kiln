@@ -76,6 +76,7 @@ impl Drop for Scratch {
 fn opts_with_extents() -> FrontEndOptions {
     let mut o = FrontEndOptions::default();
     o.decl_extents = true;
+    o.record_lookups = true;
     o
 }
 
@@ -1076,6 +1077,15 @@ impl<'a> OraclePrinter<'a> {
                 self.write_canonical_type(n.ty(), out);
                 out.push(')');
             }
+            ExprKind::CXXPseudoDestructorExpr => {
+                let (obj, is_arrow, dty) = ast.exprs.pseudo_destructor(e);
+                let qual = ast.exprs.pseudo_destructor_qualified(e);
+                let _ = write!(out, "PSEUDO_DTOR(arrow={is_arrow},qual={qual},obj=");
+                self.write_expr_depth(obj, depth + 1, out);
+                out.push_str(",ty=");
+                self.write_canonical_type(dty, out);
+                out.push(')');
+            }
             // No silent fallback: any unhandled ExprKind emits a side-distinct
             // gap marker so it ALWAYS surfaces as an oracle finding!
             other => {
@@ -1093,9 +1103,12 @@ impl<'a> OraclePrinter<'a> {
         let kind = node.kind();
         let mut out = String::new();
 
-        // 1. Kind + portable declaration name.
+        // 1. Kind + portable declaration name + effective extern "C" linkage.
         let _ = write!(out, "kind={kind:?} name=");
         self.write_decl_own_name(d, &mut out);
+        if kind != DeclKind::LinkageSpec && ast.in_extern_c_context(d) {
+            out.push_str(" extern_c=true");
+        }
 
         // 2. Owner coherence (skipped only for explicit moves).
         if is_explicit_move {
@@ -1488,18 +1501,18 @@ fn semantic_owner(ast: &Ast, owners: &BTreeMap<DeclId, DeclId>, d: DeclId) -> Op
     if k == DeclKind::TranslationUnit {
         return None;
     }
-    if let Some(&owner) = owners.get(&d) {
-        return Some(owner);
-    }
-    if let Some((TemplLinkKind::Pattern, idx)) = ast.templ_link(d).get()
+    let mut ctx = if let Some(&owner) = owners.get(&d) {
+        Some(owner)
+    } else if let Some((TemplLinkKind::Pattern, idx)) = ast.templ_link(d).get()
         && let Some(info) = ast.templates.info(idx)
     {
-        return Some(info.decl);
-    }
-    let mut ctx = ast.decls.get(d).ctx();
+        Some(info.decl)
+    } else {
+        ast.decls.get(d).ctx()
+    };
     while let Some(c) = ctx {
         let cn = ast.decls.get(c);
-        if cn.kind() == DeclKind::LinkageSpec && cn.has(DeclFlags::IMPLICIT) {
+        if cn.kind() == DeclKind::LinkageSpec {
             ctx = cn.ctx();
             continue;
         }
@@ -1848,10 +1861,9 @@ fn r4_probe_h2_include_shadowing_on_disk() {
         std::fs::write(&shadow, "typedef long T;\n").unwrap();
         None
     });
-    // STAGE-2: flip to assert!(matches!(res, Err(ExactPathError::InputDrift { .. })));
     assert!(
-        res.is_ok(),
-        "Stage-1 expected failure (Stage 2 drift): shadowing header on disk not yet refused ({res:?})"
+        matches!(res, Err(ExactPathError::InputDrift { .. })),
+        "Stage 2 (D1/D2): shadowing header on disk must be refused with InputDrift, got {res:?}"
     );
 }
 
@@ -1871,10 +1883,9 @@ fn r4_probe_h2_include_shadowing_via_overlay() {
         ov.create(&shadow, Arc::from(&b"typedef long T;\n"[..])).unwrap();
         Some(Arc::new(ov))
     });
-    // STAGE-2: flip to assert!(matches!(res, Err(ExactPathError::InputDrift { .. })));
     assert!(
-        res.is_ok(),
-        "Stage-1 expected failure (Stage 2 drift): shadowing header via overlay not yet refused ({res:?})"
+        matches!(res, Err(ExactPathError::InputDrift { .. })),
+        "Stage 2 (D1/D2): shadowing header via overlay must be refused with InputDrift, got {res:?}"
     );
 }
 
@@ -1888,8 +1899,10 @@ fn r4_probe_h2_has_include_miss_to_hit() {
         std::fs::write(&opt, "\n").unwrap();
         None
     });
-    // STAGE-2: flip to assert!(matches!(res, Err(ExactPathError::InputDrift { .. })));
-    assert!(res.is_ok(), "Stage-1 expected failure (Stage 2 drift): {res:?}");
+    assert!(
+        matches!(res, Err(ExactPathError::InputDrift { .. })),
+        "Stage 2 (D1): __has_include miss->hit must be refused with InputDrift, got {res:?}"
+    );
 }
 
 #[test]
@@ -1902,8 +1915,10 @@ fn r4_probe_h2_has_include_hit_to_miss() {
         std::fs::remove_file(&opt).unwrap();
         None
     });
-    // STAGE-2: flip to assert!(matches!(res, Err(ExactPathError::InputDrift { .. })));
-    assert!(res.is_ok(), "Stage-1 expected failure (Stage 2 drift): {res:?}");
+    assert!(
+        matches!(res, Err(ExactPathError::InputDrift { .. })),
+        "Stage 2 (D1/D3): __has_include hit->miss must be refused with InputDrift, got {res:?}"
+    );
 }
 
 #[test]
@@ -1916,8 +1931,10 @@ fn r4_probe_h2_has_embed_miss_to_hit() {
         std::fs::write(&blob, "x").unwrap();
         None
     });
-    // STAGE-2: flip to assert!(matches!(res, Err(ExactPathError::InputDrift { .. })));
-    assert!(res.is_ok(), "Stage-1 expected failure (Stage 2 drift): {res:?}");
+    assert!(
+        matches!(res, Err(ExactPathError::InputDrift { .. })),
+        "Stage 2 (D1/D3): __has_embed miss->hit must be refused with InputDrift, got {res:?}"
+    );
 }
 
 #[test]
@@ -3928,4 +3945,1125 @@ fn run_many_moves_scaling(ks: &[usize]) {
         .unwrap();
         assert_eq!(r.errors, 0);
     }
+}
+
+// ===========================================================================
+// Part 7: Stage 2 Input Drift Attack List (§4, §6 Stage 2: D1-D6)
+// ===========================================================================
+
+#[test]
+fn stage2_attack_lookup_log_disabled_refused() {
+    let dir = Scratch::new("s2-no-log");
+    let code = "namespace A { int x = 1; }\nnamespace B {}\n";
+    let main = dir.write("m.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let mut no_log = FrontEndOptions::default();
+    no_log.decl_extents = true;
+    no_log.record_lookups = false;
+
+    let r = run_front_end("kiln++", &cl, no_log, |fe| {
+        let cfg = ExactPathConfig::from_front_end(fe);
+        assert!(!cfg.has_lookup_log());
+        let edit = ExactPathEdit::default();
+        let err =
+            run_exact_path(fe.ast, fe.sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |_| ())
+                .expect_err("P without record_lookups MUST be refused (never silent pass)");
+        assert!(
+            matches!(err, ExactPathError::LookupLogDisabled),
+            "expected LookupLogDisabled, got {err:?}"
+        );
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+#[test]
+fn stage2_attack_include_next_quoted_includer_and_forced_include_shadowing() {
+    // 1. Shadowing through `#include_next`.
+    {
+        let dir = Scratch::new("s2-inc-next");
+        let (d1, d2, d3) = (dir.0.join("d1"), dir.0.join("d2"), dir.0.join("d3"));
+        std::fs::create_dir_all(&d1).unwrap();
+        std::fs::create_dir_all(&d2).unwrap();
+        std::fs::create_dir_all(&d3).unwrap();
+        std::fs::write(d1.join("h.h"), "#include_next <h.h>\n").unwrap();
+        std::fs::write(d3.join("h.h"), "typedef int T;\n").unwrap();
+        let code = "#include <h.h>\nvoid f(T);\nnamespace A { int x; }\nnamespace B {}\n";
+        let main = dir.write("m.cpp", code);
+        let extra = vec![
+            format!("-I{}", d1.display()),
+            format!("-I{}", d2.display()),
+            format!("-I{}", d3.display()),
+        ];
+        let shadow = d2.join("h.h");
+        let res = run_drift_probe("inc-next", &main, code, &extra, || {
+            std::fs::write(&shadow, "typedef long T;\n").unwrap();
+            None
+        });
+        assert!(
+            matches!(res, Err(ExactPathError::InputDrift { .. })),
+            "#include_next shadowing must be refused with InputDrift, got {res:?}"
+        );
+    }
+
+    // 2. New file beside the includer shadowing a quoted `#include "h.h"` from `-I`.
+    {
+        let dir = Scratch::new("s2-includer-shadow");
+        let inc_dir = dir.0.join("inc");
+        std::fs::create_dir_all(&inc_dir).unwrap();
+        std::fs::write(inc_dir.join("h.h"), "typedef int T;\n").unwrap();
+        let code = "#include \"h.h\"\nvoid f(T);\nnamespace A { int x; }\nnamespace B {}\n";
+        let main = dir.write("m.cpp", code);
+        let extra = vec![format!("-I{}", inc_dir.display())];
+        let beside = dir.0.join("h.h");
+        let res = run_drift_probe("includer-shadow", &main, code, &extra, || {
+            std::fs::write(&beside, "typedef long T;\n").unwrap();
+            None
+        });
+        assert!(
+            matches!(res, Err(ExactPathError::InputDrift { .. })),
+            "new file beside includer must be refused with InputDrift, got {res:?}"
+        );
+    }
+
+    // 3. Forced include (`-include forced.h`) shadowed in an earlier `-I` dir.
+    {
+        let dir = Scratch::new("s2-forced-inc");
+        let (d1, d2) = (dir.0.join("d1"), dir.0.join("d2"));
+        std::fs::create_dir_all(&d1).unwrap();
+        std::fs::create_dir_all(&d2).unwrap();
+        std::fs::write(d2.join("forced.h"), "typedef int T;\n").unwrap();
+        let code = "void f(T);\nnamespace A { int x; }\nnamespace B {}\n";
+        let main = dir.write("m.cpp", code);
+        let extra = vec![
+            format!("-I{}", d1.display()),
+            format!("-I{}", d2.display()),
+            "-include".into(),
+            "forced.h".into(),
+        ];
+        let shadow = d1.join("forced.h");
+        let res = run_drift_probe("forced-inc", &main, code, &extra, || {
+            std::fs::write(&shadow, "typedef long T;\n").unwrap();
+            None
+        });
+        assert!(
+            matches!(res, Err(ExactPathError::InputDrift { .. })),
+            "forced -include shadowing must be refused with InputDrift, got {res:?}"
+        );
+    }
+}
+
+#[test]
+fn stage2_attack_hardlink_symlink_probed_file_and_case_collision() {
+    // 1. Hard link giving the SAME inode under a different path in an earlier `-I` dir.
+    {
+        let dir = Scratch::new("s2-hardlink");
+        let (d1, d2) = (dir.0.join("d1"), dir.0.join("d2"));
+        std::fs::create_dir_all(&d1).unwrap();
+        std::fs::create_dir_all(&d2).unwrap();
+        let orig = d2.join("h.h");
+        std::fs::write(&orig, "typedef int T;\n").unwrap();
+        let code = "#include <h.h>\nvoid f(T);\nnamespace A { int x; }\nnamespace B {}\n";
+        let main = dir.write("m.cpp", code);
+        let extra = vec![format!("-I{}", d1.display()), format!("-I{}", d2.display())];
+        let link = d1.join("h.h");
+        let res = run_drift_probe("hardlink-shadow", &main, code, &extra, || {
+            std::fs::hard_link(&orig, &link).unwrap();
+            None
+        });
+        assert!(
+            matches!(res, Err(ExactPathError::InputDrift { .. })),
+            "hard-link shadowing (same inode, new path) must be refused with InputDrift, got {res:?}"
+        );
+    }
+
+    // 2. Symlink retargeted to a different inode with IDENTICAL bytes -> caught by D2 identity!
+    #[cfg(unix)]
+    {
+        let dir = Scratch::new("s2-symlink");
+        let real1 = dir.write("real1.h", "typedef int T;\n");
+        let real2 = dir.write("real2.h", "typedef int T;\n");
+        let link = dir.0.join("link.h");
+        std::os::unix::fs::symlink(&real1, &link).unwrap();
+        let code = "#include \"link.h\"\nvoid f(T);\nnamespace A { int x; }\nnamespace B {}\n";
+        let main = dir.write("m.cpp", code);
+        let res = run_drift_probe("symlink-retarget", &main, code, &[], || {
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(&real2, &link).unwrap();
+            None
+        });
+        assert!(
+            matches!(res, Err(ExactPathError::InputDrift { .. })),
+            "symlink retargeted to new inode must be refused with InputDrift, got {res:?}"
+        );
+    }
+
+    // 3. File P only probed (`__has_include` without entering) that disappears!
+    {
+        let dir = Scratch::new("s2-probed-gone");
+        let probed = dir.write("probe_only.h", "int unused = 0;\n");
+        let code = concat!(
+            "#if __has_include(\"probe_only.h\")\n",
+            "int have_it = 1;\n",
+            "#else\n",
+            "int have_it = 0;\n",
+            "#endif\n",
+            "namespace A { int x; }\nnamespace B {}\n",
+        );
+        let main = dir.write("m.cpp", code);
+        let res = run_drift_probe("probed-gone", &main, code, &[], || {
+            std::fs::remove_file(&probed).unwrap();
+            None
+        });
+        assert!(
+            matches!(res, Err(ExactPathError::InputDrift { .. })),
+            "disappearing probe-only file must be refused with InputDrift, got {res:?}"
+        );
+    }
+
+    // 4. Case-insensitive name collision / miss-cache interaction:
+    //    Multiple misses populate the ASCII-lowercased directory listing cache.
+    //    Adding a different-case sibling `H.h` when `h.h` is missing does not
+    //    falsely drift on case-sensitive Linux, whereas adding `h.h` after
+    //    misses (even via overlay) defeats the miss cache and IS refused!
+    {
+        let dir = Scratch::new("s2-case-miss-cache");
+        let (d1, d2) = (dir.0.join("d1"), dir.0.join("d2"));
+        std::fs::create_dir_all(&d1).unwrap();
+        std::fs::create_dir_all(&d2).unwrap();
+        for name in ["m1.h", "m2.h", "m3.h", "m4.h", "m5.h", "target.h"] {
+            std::fs::write(d2.join(name), "\n").unwrap();
+        }
+        let code = concat!(
+            "#include <m1.h>\n#include <m2.h>\n#include <m3.h>\n#include <m4.h>\n#include <m5.h>\n",
+            "#include <target.h>\n",
+            "namespace A { int x; }\nnamespace B {}\n",
+        );
+        let main = dir.write("m.cpp", code);
+        let extra = vec![format!("-I{}", d1.display()), format!("-I{}", d2.display())];
+
+        // 4a. Adding `TARGET.h` in `d1` (case-sensitive Linux): `target.h` still
+        //     resolves in `d2`, no false drift!
+        let upper = d1.join("TARGET.h");
+        let ok_res = run_drift_probe("case-sibling-ok", &main, code, &extra, || {
+            std::fs::write(&upper, "typedef double Bad;\n").unwrap();
+            None
+        });
+        assert!(
+            ok_res.is_ok(),
+            "unrelated case sibling TARGET.h on case-sensitive FS should not drift: {ok_res:?}"
+        );
+
+        // 4b. Adding `target.h` via overlay in `d1` defeats the miss cache -> InputDrift!
+        let exact_shadow = d1.join("target.h");
+        let drift_res = run_drift_probe("miss-cache-defeated-overlay", &main, code, &extra, || {
+            let mut ov = kiln_source::Overlay::new();
+            ov.create(&exact_shadow, Arc::from(&b"typedef long Shadow;\n"[..])).unwrap();
+            Some(Arc::new(ov))
+        });
+        assert!(
+            matches!(drift_res, Err(ExactPathError::InputDrift { .. })),
+            "overlay entry defeating directory miss cache must be refused with InputDrift, got {drift_res:?}"
+        );
+    }
+}
+
+#[test]
+fn stage2_attack_overlay_removes_unedited_file() {
+    // 1. Base overlay removes an unedited header loaded by P -> InputDrift.
+    {
+        let dir = Scratch::new("s2-ov-rem-hdr");
+        let hdr = dir.write("keep.h", "typedef int T;\n");
+        let code = "#include \"keep.h\"\nvoid f(T);\nnamespace A { int x; }\nnamespace B {}\n";
+        let main = dir.write("m.cpp", code);
+        let res = run_drift_probe("ov-remove-hdr", &main, code, &[], || {
+            let mut ov = kiln_source::Overlay::new();
+            ov.remove(&hdr).unwrap();
+            Some(Arc::new(ov))
+        });
+        assert!(
+            matches!(res, Err(ExactPathError::InputDrift { .. })),
+            "overlay removing unedited header must be refused with InputDrift, got {res:?}"
+        );
+    }
+
+    // 2. Base overlay removes the unedited main file itself (zero file_edits) -> InputDrift.
+    {
+        let dir = Scratch::new("s2-ov-rem-main");
+        let code = "namespace A { int x; }\nnamespace B {}\n";
+        let main = dir.write("m.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let mut ov = kiln_source::Overlay::new();
+            ov.remove(&main).unwrap();
+            let mut o2 = opts_with_extents();
+            o2.overlay = Some(Arc::new(ov));
+            let err = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                o2,
+                &ExactPathEdit::default(),
+                |_| (),
+            )
+            .expect_err("overlay removing unedited main file must be refused");
+            assert!(
+                matches!(err, ExactPathError::InputDrift { .. }),
+                "expected InputDrift when overlay removes main file, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+#[test]
+fn stage2_attack_embed_limit_offset_and_empty_vs_nonempty() {
+    // 1. `#embed` with `limit`/`offset`: changing bytes in the embedded resource
+    //    (even outside the sliced window!) drifts `Content` -> InputDrift (D3).
+    {
+        let dir = Scratch::new("s2-embed-lim-off");
+        let blob = dir.write("data.bin", "ABCDEF");
+        let code = concat!(
+            "constexpr unsigned char k[] = {\n",
+            "#embed \"data.bin\" limit(2) clang::offset(1)\n",
+            "};\n",
+            "namespace A { int x; }\nnamespace B {}\n",
+        );
+        let main = dir.write("m.cpp", code);
+        let res =
+            run_drift_probe("embed-limit-offset", &main, code, &["-std=c++26".into()], || {
+                // Change byte 5 (outside offset=1, limit=2 window!): full resource digest still changes!
+                std::fs::write(&blob, "ABCDEZ").unwrap();
+                None
+            });
+        assert!(
+            matches!(res, Err(ExactPathError::InputDrift { .. })),
+            "#embed with limit/offset resource drift must be refused with InputDrift, got {res:?}"
+        );
+    }
+
+    // 2. `__has_embed` of an EMPTY vs NON-EMPTY resource -> InputDrift (D3)!
+    {
+        let dir = Scratch::new("s2-has-embed-empty");
+        let blob = dir.write("res.bin", "");
+        let code = concat!(
+            "#if __has_embed(\"res.bin\") == __STDC_EMBED_EMPTY__\n",
+            "typedef int T;\n",
+            "#else\n",
+            "typedef long T;\n",
+            "#endif\n",
+            "void f(T);\n",
+            "namespace A { int x; }\nnamespace B {}\n",
+        );
+        let main = dir.write("m.cpp", code);
+        let res = run_drift_probe("has-embed-empty-to-nonempty", &main, code, &[], || {
+            std::fs::write(&blob, "nonempty").unwrap();
+            None
+        });
+        assert!(
+            matches!(res, Err(ExactPathError::InputDrift { .. })),
+            "__has_embed empty -> non-empty must be refused with InputDrift, got {res:?}"
+        );
+    }
+}
+
+#[test]
+fn stage2_attack_module_prebuilt_appearing_and_load_time_swap() {
+    let kiln_bin = env!("CARGO_BIN_EXE_kiln");
+
+    // 1. Module file appearing in `-fprebuilt-module-path` between P and P':
+    //    P probes `<prebuilt>/PreMod.pcm` (miss) and falls back to `PreMod.cppm`;
+    //    P' sees newly created `PreMod.pcm` -> refused by D1 (LookupForm::Module) + D4!
+    {
+        let dir = Scratch::new("s2-prebuilt-appear");
+        let prebuilt = dir.0.join("prebuilt");
+        std::fs::create_dir_all(&prebuilt).unwrap();
+        let mod_src = prebuilt.join("PreMod.cppm");
+        std::fs::write(&mod_src, "export module PreMod;\nexport int pm(int x) { return x; }\n")
+            .unwrap();
+        let code = "import PreMod;\nnamespace A { int x = 1; }\nnamespace B {}\n";
+        let main = dir.write("m.cpp", code);
+        let pcm = prebuilt.join("PreMod.pcm");
+        let extra = vec![format!("-fprebuilt-module-path={}", prebuilt.display())];
+        let res = run_drift_probe("prebuilt-appear", &main, code, &extra, || {
+            let out = std::process::Command::new(kiln_bin)
+                .args([
+                    "-std=c++20",
+                    "--precompile",
+                    mod_src.to_str().unwrap(),
+                    "-o",
+                    pcm.to_str().unwrap(),
+                ])
+                .output()
+                .expect("precompile PreMod.pcm");
+            assert!(
+                out.status.success(),
+                "precompile failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            None
+        });
+        assert!(
+            matches!(res, Err(ExactPathError::InputDrift { .. })),
+            "module file appearing in prebuilt path must be refused with InputDrift, got {res:?}"
+        );
+    }
+
+    // 2. Module file swapped on disk between P and P' (verified via load-time
+    //    `(size, digest)` recorded directly in `ModState::loaded_bmis` with zero
+    //    second disk read!).
+    {
+        let dir = Scratch::new("s2-bmi-swap");
+        let mod_src = dir.0.join("SwapMod.cppm");
+        let pcm = dir.0.join("SwapMod.pcm");
+        std::fs::write(&mod_src, "export module SwapMod;\nexport int sm(int x) { return x; }\n")
+            .unwrap();
+        let out1 = std::process::Command::new(kiln_bin)
+            .args([
+                "-std=c++20",
+                "--precompile",
+                mod_src.to_str().unwrap(),
+                "-o",
+                pcm.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(out1.status.success());
+
+        let code = "import SwapMod;\nnamespace A { int x = 1; }\nnamespace B {}\n";
+        let main = dir.write("m.cpp", code);
+        let extra = vec![format!("-fmodule-file=SwapMod={}", pcm.display())];
+        let res = run_drift_probe("bmi-swap", &main, code, &extra, || {
+            std::fs::write(
+                &mod_src,
+                "export module SwapMod;\nexport long sm(long x) { return x; }\n",
+            )
+            .unwrap();
+            let out2 = std::process::Command::new(kiln_bin)
+                .args([
+                    "-std=c++20",
+                    "--precompile",
+                    mod_src.to_str().unwrap(),
+                    "-o",
+                    pcm.to_str().unwrap(),
+                ])
+                .output()
+                .unwrap();
+            assert!(out2.status.success());
+            None
+        });
+        assert!(
+            matches!(res, Err(ExactPathError::InputDrift { .. })),
+            "swapped BMI must be refused by load-time digest (D4), got {res:?}"
+        );
+    }
+}
+
+#[test]
+fn stage2_attack_response_file_and_env_var_drift() {
+    // 1. Changed `@response.rsp` between P and P' -> ConfigMismatch.
+    {
+        let dir = Scratch::new("s2-rsp-change");
+        let rsp = dir.write("flags.rsp", "-DVAL=1\n");
+        let code = "int v = VAL;\nnamespace A { int x = 1; }\nnamespace B {}\n";
+        let main = dir.write("m.cpp", code);
+        let cl = vec![
+            "-fsyntax-only".to_owned(),
+            "-std=c++20".to_owned(),
+            format!("@{}", rsp.display()),
+            main.to_str().unwrap().to_owned(),
+        ];
+        let mut o = opts_with_extents();
+        o.response_files = true;
+        let r = run_front_end("kiln++", &cl, o, |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            std::fs::write(&rsp, "-DVAL=2\n").unwrap();
+            let mut o2 = opts_with_extents();
+            o2.response_files = true;
+            let err = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                o2,
+                &ExactPathEdit::default(),
+                |_| (),
+            )
+            .expect_err("changed response file must be refused");
+            assert!(
+                matches!(err, ExactPathError::ConfigMismatch { .. }),
+                "expected ConfigMismatch for changed response file, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // 2. Changed environment variable (`CPLUS_INCLUDE_PATH`) -> ConfigMismatch.
+    {
+        let dir = Scratch::new("s2-env-change");
+        let extra_inc = dir.0.join("inc");
+        std::fs::create_dir_all(&extra_inc).unwrap();
+        let code = "namespace A { int x = 1; }\nnamespace B {}\n";
+        let main = dir.write("m.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let mut o2 = opts_with_extents();
+            o2.environment = kiln_driver::env::Environment::fixed([(
+                "CPLUS_INCLUDE_PATH",
+                extra_inc.as_os_str().to_os_string(),
+            )]);
+            let err = run_exact_path(
+                fe.ast,
+                fe.sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                o2,
+                &ExactPathEdit::default(),
+                |_| (),
+            )
+            .expect_err("changed environment variable must be refused");
+            assert!(
+                matches!(err, ExactPathError::ConfigMismatch { .. }),
+                "expected ConfigMismatch for changed env var, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+#[test]
+fn stage2_attack_clock_date_time_and_timestamp_d5() {
+    // 1. `__DATE__` and `__TIME__`: injecting P's captured instant into P' keeps
+    //    `__DATE__` / `__TIME__` identical in P' even when the wall clock differs.
+    {
+        let dir = Scratch::new("s2-date-time");
+        let code = concat!(
+            "constexpr const char* kDate = __DATE__;\n",
+            "constexpr const char* kTime = __TIME__;\n",
+            "namespace A { int x = 1; }\nnamespace B {}\n",
+        );
+        let main = dir.write("m.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let p_dt = fe.pp.date_time().expect("P expanded __DATE__/__TIME__").clone();
+            let mut cfg = ExactPathConfig::from_front_end(fe);
+            let x = named(p_ast, DeclKind::Var, "x")[0];
+            let b_open = find_ns_openings(p_ast, "B");
+            let paste_at = paste_offset_for_dst(p_ast, p_sm, &b_open, true);
+            let edit = build_move_edit(p_ast, p_sm, &main, x, paste_at);
+
+            // 1a. Normal run: P' receives P's exact captured (date, time).
+            let ok =
+                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                    assert_eq!(
+                        u.front_end.pp.date_time(),
+                        Some(&p_dt),
+                        "P' must receive P's exact __DATE__/__TIME__"
+                    );
+                })
+                .unwrap();
+            assert_eq!(ok.report.errors, 0);
+
+            // 1b. Deterministically prove clock injection by overriding the
+            //     captured instant on `cfg` to a distinct date/time: P' MUST
+            //     expand that exact injected instant!
+            cfg.override_date_time_for_test("Jan  1 2001", "01:02:03");
+            let injected =
+                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                    assert_eq!(
+                        u.front_end.pp.date_time(),
+                        Some(&("Jan  1 2001".to_owned(), "01:02:03".to_owned())),
+                        "P' must use injected fixed_date_time"
+                    );
+                })
+                .unwrap();
+            assert_eq!(injected.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // 2. `__TIMESTAMP__` expanded in an EDITED file -> refused with InputDrift (D5)!
+    {
+        let dir = Scratch::new("s2-timestamp-edited");
+        let code = concat!(
+            "constexpr const char* kTs = __TIMESTAMP__;\n",
+            "namespace A { int x = 1; }\nnamespace B {}\n",
+        );
+        let main = dir.write("m.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let x = named(p_ast, DeclKind::Var, "x")[0];
+            let b_open = find_ns_openings(p_ast, "B");
+            let paste_at = paste_offset_for_dst(p_ast, p_sm, &b_open, true);
+            let edit = build_move_edit(p_ast, p_sm, &main, x, paste_at);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err("__TIMESTAMP__ in edited file must be refused");
+            assert!(
+                matches!(err, ExactPathError::InputDrift { .. }),
+                "expected InputDrift for __TIMESTAMP__ in edited file, got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // 3. Control: `__TIMESTAMP__` only in an UNEDITED header (not in file_edits) -> succeeds!
+    {
+        let dir = Scratch::new("s2-timestamp-unedited");
+        let _hdr = dir.write("ts.h", "constexpr const char* kHdrTs = __TIMESTAMP__;\n");
+        let code = "#include \"ts.h\"\nnamespace A { int x = 1; }\nnamespace B {}\n";
+        let main = dir.write("m.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let x = named(p_ast, DeclKind::Var, "x")[0];
+            let b_open = find_ns_openings(p_ast, "B");
+            let paste_at = paste_offset_for_dst(p_ast, p_sm, &b_open, true);
+            let edit = build_move_edit(p_ast, p_sm, &main, x, paste_at);
+            let ok =
+                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                    assert!(u.decl_map.get(x).is_some());
+                })
+                .expect("__TIMESTAMP__ in unedited header must succeed");
+            assert_eq!(ok.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+}
+
+#[test]
+fn stage2_attack_directives_in_edits_and_moves_d6() {
+    let dir = Scratch::new("s2-d6-directives");
+    let _extra = dir.write("extra.h", "int from_extra = 1;\n");
+    let code = concat!(
+        "#define KEEP_MACRO 1\n",
+        "namespace A {\n",
+        "int has_dir() {\n",
+        "#ifdef KEEP_MACRO\n",
+        "  return 1;\n",
+        "#else\n",
+        "  return 2;\n",
+        "#endif\n",
+        "}\n",
+        "const char* has_hash_in_str() {\n",
+        "  // #include <not-a-directive>\n",
+        "  /*\n#define NOT_A_DIRECTIVE 1\n*/\n",
+        "  const char* a = \"#include <in-str>\";\n",
+        "  const char* b = R\"(\n#define IN_RAW 1\n)\";\n",
+        "  int n = 1'000;\n",
+        "  return n ? a : b;\n",
+        "}\n",
+        "}\n",
+        "namespace B {\n}\n",
+    );
+    let main = dir.write("m.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let b_open = find_ns_openings(p_ast, "B");
+        let paste_at = paste_offset_for_dst(p_ast, p_sm, &b_open, true);
+
+        // 1. Edit inserting `#include "extra.h"\n` -> refused with InvalidMove (D6).
+        let add_inc_edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![TextReplacement::insert(0, "#include \"extra.h\"\n")],
+            }],
+            moves: vec![],
+            paste_floor: None,
+        };
+        let err1 = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &add_inc_edit,
+            |_| (),
+        )
+        .expect_err("edit inserting #include must be refused");
+        assert!(
+            matches!(err1, ExactPathError::InvalidMove { .. }),
+            "expected InvalidMove for inserted #include, got {err1:?}"
+        );
+
+        // 2. Edit inserting digraph `%:define DIG 1\n` -> refused with InvalidMove (D6).
+        let add_digraph_edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![TextReplacement::insert(0, "%:define DIG 1\n")],
+            }],
+            moves: vec![],
+            paste_floor: None,
+        };
+        let err2 = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &add_digraph_edit,
+            |_| (),
+        )
+        .expect_err("edit inserting digraph directive must be refused");
+        assert!(
+            matches!(err2, ExactPathError::InvalidMove { .. }),
+            "expected InvalidMove for inserted digraph directive, got {err2:?}"
+        );
+
+        // 3. Edit removing `#define KEEP_MACRO 1\n` -> refused with InvalidMove (D6).
+        let del_def_edit = ExactPathEdit {
+            file_edits: vec![FileEdit {
+                path: main.clone(),
+                replacements: vec![TextReplacement::delete(
+                    0,
+                    u32_of("#define KEEP_MACRO 1\n".len()),
+                )],
+            }],
+            moves: vec![],
+            paste_floor: None,
+        };
+        let err3 = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &del_def_edit,
+            |_| (),
+        )
+        .expect_err("edit removing #define must be refused");
+        assert!(
+            matches!(err3, ExactPathError::InvalidMove { .. }),
+            "expected InvalidMove for removed #define, got {err3:?}"
+        );
+
+        // 4. Moved declaration containing `#ifdef` inside its body -> refused
+        //    with `InvalidMove { decl: has_dir, .. }` (D6)!
+        let has_dir = named(p_ast, DeclKind::Function, "has_dir")[0];
+        let move_dir_edit = build_move_edit(p_ast, p_sm, &main, has_dir, paste_at);
+        let err4 = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &move_dir_edit,
+            |_| (),
+        )
+        .expect_err("moved decl with #ifdef inside must be refused");
+        assert!(
+            matches!(err4, ExactPathError::InvalidMove { decl, .. } if decl == has_dir),
+            "expected InvalidMove naming has_dir ({has_dir:?}), got {err4:?}"
+        );
+
+        // 5. Negative control: moving a decl whose body contains `#` inside
+        //    strings, raw strings, comments, and C++14 digit separators MUST SUCCEED!
+        let has_str = named(p_ast, DeclKind::Function, "has_hash_in_str")[0];
+        let move_str_edit = build_move_edit(p_ast, p_sm, &main, has_str, paste_at);
+        let ok = run_exact_path(
+            p_ast,
+            p_sm,
+            &cfg,
+            "kiln++",
+            &cl,
+            opts_with_extents(),
+            &move_str_edit,
+            |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).expect("invariants");
+                assert!(
+                    u.decl_map.get(has_str).is_some(),
+                    "hash in string/raw-string/comment must NOT be rejected as directive"
+                );
+            },
+        )
+        .expect("hash in string/raw-string/comment must succeed");
+        assert_eq!(ok.report.errors, 0);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+// ===========================================================================
+// Part 8: Stage-1 Review Regression Tests (HIGH #1, M1, M2, M3, LOWs)
+// ===========================================================================
+
+/// Stage-1 review HIGH #1: an EXISTING macro-made header namespace (such as
+/// libstdc++'s `_GLIBCXX_BEGIN_NAMESPACE_CXX11`) before the paste floor is NOT
+/// a new namespace opening in P' and MUST NOT trigger `NewNamespaceBeforeFloor`!
+#[test]
+fn stage1_review_floor_unmapped_header_ns_is_not_new() {
+    let dir = Scratch::new("s1-rev-floor-macro-ns");
+    let _hdr = dir.write(
+        "h.h",
+        "#define BEGIN_NS namespace macro_ns {\n#define END_NS }\nBEGIN_NS\nint hx;\nEND_NS\n",
+    );
+    let code =
+        "#include \"h.h\"\nint floor_decl;\nnamespace N {\nstruct T {};\n}\nnamespace M {\n}\n";
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let t = named(p_ast, DeclKind::CXXRecord, "T")[0];
+        let floor = named(p_ast, DeclKind::Var, "floor_decl")[0];
+        let m_open = find_ns_openings(p_ast, "M");
+        let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+        let mut edit = build_move_edit(p_ast, p_sm, &main, t, paste_at);
+        edit.paste_floor = Some(floor);
+
+        let ok =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).expect("invariants");
+                assert!(u.decl_map.get(t).is_some(), "moved T must map");
+                assert!(u.decl_map.get(floor).is_some(), "floor_decl must map");
+            })
+            .expect(
+                "existing unmapped macro-made header namespace before floor must NOT be refused",
+            );
+        assert_eq!(ok.report.errors, 0);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+/// Stage-1 review M2: `validate_paste_floor_in_p_prime` MUST fail CLOSED with
+/// `FloorViolation::FloorUnlocated` when the floor declaration's file/inclusion
+/// instance is dropped or cannot be uniquely located in P' (never `Ok(())`!).
+#[test]
+fn stage1_review_floor_unlocated_fails_closed() {
+    let dir = Scratch::new("s1-rev-floor-dropped");
+    let _hdr = dir.write("h.h", "int floor_decl;\n");
+    let code_p = "#include \"h.h\"\nnamespace N {\nstruct T {};\n}\nnamespace M {\n}\n";
+    let code_pp = "namespace N {\n}\nnamespace M {\nstruct T {};\n}\n";
+    let main = dir.write("t.cpp", code_p);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe_p| {
+        let (p_ast, p_sm) = (fe_p.ast, fe_p.sm);
+        let floor = named(p_ast, DeclKind::Var, "floor_decl")[0];
+        let mut ov = kiln_source::Overlay::new();
+        ov.write(&main, Arc::from(code_pp.as_bytes())).unwrap();
+        let mut o2 = opts_with_extents();
+        o2.overlay = Some(Arc::new(ov));
+        run_front_end("kiln++", &cl, o2, |fe_pp| {
+            let dm = DeclMap::build(p_ast, p_sm, fe_pp.ast, fe_pp.sm, &[], &[]);
+            let err = kiln_ast::exact_map::validate_paste_floor_in_p_prime(
+                p_ast,
+                p_sm,
+                fe_pp.ast,
+                fe_pp.sm,
+                &dm,
+                &[],
+                &[],
+                floor,
+            )
+            .expect_err("dropped floor header MUST fail closed with FloorUnlocated");
+            assert_eq!(err, FloorViolation::FloorUnlocated { floor });
+        })
+        .unwrap();
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+/// Stage-1 review M1: strict existential monotonicity of `I-sig` guarantees
+/// exact byte-identical `DeclMap` across forward sweep, reverse sweep, and
+/// permuted proposers even under a transient redeclaration split!
+#[test]
+fn stage1_review_order_independence_transient_split() {
+    let dir = Scratch::new("s1-rev-order-split");
+    let code = concat!(
+        "struct T {};\n",
+        "namespace N {\n",
+        "void f(::T);\n",
+        "void f(T);\n",
+        "}\n",
+        "template<void (*)(::T)> struct H {};\n",
+        "H<&N::f> h;\n",
+        "namespace Src {\n",
+        "struct T {};\n",
+        "}\n",
+    );
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let src_ns = find_ns_openings(p_ast, "Src")[0];
+        let src_t = named(p_ast, DeclKind::CXXRecord, "T")
+            .into_iter()
+            .find(|&d| p_ast.enclosing_namespace(d) == src_ns)
+            .unwrap();
+        let n_open = find_ns_openings(p_ast, "N");
+        let paste_at = paste_offset_for_dst(p_ast, p_sm, &n_open, true);
+        let edit = build_move_edit(p_ast, p_sm, &main, src_t, paste_at);
+
+        let file_ident = kiln_ast::exact_map::file_identity_of_path(&main);
+        let orig_bytes = std::fs::read(&main).unwrap();
+        let (edited_bytes, sorted_reps) = kiln_ast::exact_map::validate_and_apply_replacements(
+            &orig_bytes,
+            &edit.file_edits[0].replacements,
+        )
+        .unwrap();
+        let resolved_edits = vec![kiln_ast::exact_map::ResolvedFileEdit {
+            file: file_ident.clone(),
+            replacements: sorted_reps,
+        }];
+        let resolved_moves: Vec<kiln_ast::exact_map::ResolvedMove> = edit
+            .moves
+            .iter()
+            .map(|m| kiln_ast::exact_map::ResolvedMove {
+                decl: m.decl,
+                target_file: file_ident.clone(),
+                target_start: m.target_start,
+                target_end: m.target_end,
+            })
+            .collect();
+        let moves_set: BTreeSet<DeclId> = [src_t].into_iter().collect();
+
+        let mut ov = kiln_source::Overlay::new();
+        ov.write(&main, Arc::from(edited_bytes)).unwrap();
+        let mut o2 = opts_with_extents();
+        o2.overlay = Some(Arc::new(ov));
+        run_front_end("kiln++", &cl, o2, |fe_prime| {
+            let (n_ast, n_sm) = (fe_prime.ast, fe_prime.sm);
+            let mut base_canon: Option<String> = None;
+            let h_var = named(p_ast, DeclKind::Var, "h")[0];
+            let fs = named(p_ast, DeclKind::Function, "f");
+            assert_eq!(fs.len(), 2);
+
+            for (rev, perm) in [(false, false), (true, false), (false, true), (true, true)] {
+                let hooks = kiln_ast::exact_map::BuildTestHooks {
+                    reverse_sweep: rev,
+                    permute_proposers: perm,
+                };
+                let (m, _stats) = DeclMap::build_with_hooks_and_stats(
+                    p_ast,
+                    p_sm,
+                    n_ast,
+                    n_sm,
+                    &resolved_edits,
+                    &resolved_moves,
+                    hooks,
+                );
+                m.verify_invariants(p_ast, n_ast).expect("invariants");
+                assert!(
+                    check_decl_map_oracle(p_ast, n_ast, n_sm, &m, &moves_set).is_empty(),
+                    "0 oracle findings required under rev={rev} perm={perm}"
+                );
+                // r1 = f(::T) and h = H<&N::f> MUST stay mapped in EVERY sweep order,
+                // while r2 = f(T) (now f(N::T)) MUST be rejected as SignatureChanged!
+                assert!(m.get(fs[0]).is_some(), "f(::T) must map (rev={rev} perm={perm})");
+                assert_eq!(
+                    m.unmapped_reason(fs[1]),
+                    Some(UnmappedReason::SignatureChanged),
+                    "rebound f(T) must be SignatureChanged (rev={rev} perm={perm})"
+                );
+                assert!(m.get(h_var).is_some(), "H<&N::f> h must map (rev={rev} perm={perm})");
+
+                let c = m.to_canonical_string();
+                if let Some(prev) = &base_canon {
+                    assert_eq!(
+                        &c, prev,
+                        "DeclMap MUST be byte-identical across sweep/proposer orders (rev={rev} perm={perm})"
+                    );
+                } else {
+                    base_canon = Some(c);
+                }
+            }
+        })
+        .unwrap();
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+}
+
+/// Stage-1 review M3 (client condition-3 harness case): moving `N::val` out
+/// rebinds a name inside BOTH a default argument (`void u(int x = val);`) AND
+/// an enumerator initializer (`enum E { k = val };`) of UNMOVED declarations.
+/// Under Stage 1/2 (Tier 3 rule), both stay mapped with 0 oracle findings.
+#[test]
+fn stage1_review_tier3_default_arg_and_enumerator_rebind_on_unmoved() {
+    let code = concat!(
+        "constexpr int val = 1;\n",
+        "namespace N {\n",
+        "constexpr int val = 2;\n",
+        "void u(int x = val);\n",
+        "enum E { k = val };\n",
+        "}\n",
+        "namespace M {\n",
+        "}\n",
+    );
+    run_stage1_case(
+        "tier3-defarg-enumerator-unmoved",
+        code,
+        |p_ast, p_sm, main| {
+            let n_ns = find_ns_openings(p_ast, "N")[0];
+            let n_val = named(p_ast, DeclKind::Var, "val")
+                .into_iter()
+                .find(|&d| p_ast.enclosing_namespace(d) == n_ns)
+                .unwrap();
+            let m_open = find_ns_openings(p_ast, "M");
+            let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+            build_move_edit(p_ast, p_sm, main, n_val, paste_at)
+        },
+        |p_ast, _, map| {
+            let u_fn = named(p_ast, DeclKind::Function, "u")[0];
+            let k_enum = named(p_ast, DeclKind::EnumConstant, "k")[0];
+            // STAGE-H: flip to assert stage-H verdict Changed for `val` written-ref
+            // inside `u`'s default argument and `k`'s enumerator initializer.
+            assert!(
+                map.get(u_fn).is_some(),
+                "Tier 3: unmoved decl with rebound default argument stays mapped in Stage 1/2"
+            );
+            assert!(
+                map.get(k_enum).is_some(),
+                "Tier 3: unmoved enumerator with rebound initializer stays mapped in Stage 1/2"
+            );
+        },
+    );
+}
+
+/// Stage-1 review LOWs:
+/// 1. Macro-made `extern "C"` `LinkageSpec` (`__BEGIN_DECLS`) does NOT cascade
+///    `OwnerUnmapped` to declarations inside it, while moving a function OUT of
+///    `extern "C"` into C++ linkage IS rejected as `SignatureChanged`.
+/// 2. `CXXPseudoDestructorExpr` (`noexcept(declval<T&>().~T())`) certifies!
+#[test]
+fn stage1_review_extern_c_macro_wrapper_and_pseudo_destructor() {
+    let dir = Scratch::new("s1-rev-extern-c-pseudo-dtor");
+    let _hdr = dir.write(
+        "c_hdr.h",
+        concat!(
+            "#define BEGIN_C extern \"C\" {\n",
+            "#define END_C }\n",
+            "BEGIN_C\n",
+            "int c_lib_fn(int);\n",
+            "END_C\n",
+        ),
+    );
+    let code = concat!(
+        "#include \"c_hdr.h\"\n",
+        "template<class T> T& declval_ref() noexcept;\n",
+        "template<class T> void destroy_at_like(T* p) noexcept(noexcept(declval_ref<T&>().~T()));\n",
+        "extern \"C\" {\n",
+        "void moved_out_of_c(int);\n",
+        "}\n",
+        "namespace M {\n",
+        "int stay = 1;\n",
+        "}\n",
+    );
+    let main = dir.write("t.cpp", code);
+    let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+        let (p_ast, p_sm) = (fe.ast, fe.sm);
+        let cfg = ExactPathConfig::from_front_end(fe);
+        let c_lib_fn = named(p_ast, DeclKind::Function, "c_lib_fn")[0];
+        let destroy_tmpl = named(p_ast, DeclKind::FunctionTemplate, "destroy_at_like")[0];
+        let moved_c = named(p_ast, DeclKind::Function, "moved_out_of_c")[0];
+        let m_open = find_ns_openings(p_ast, "M");
+        let paste_at = paste_offset_for_dst(p_ast, p_sm, &m_open, true);
+        let edit = build_move_edit(p_ast, p_sm, &main, moved_c, paste_at);
+        let moves_set: BTreeSet<DeclId> = [moved_c].into_iter().collect();
+
+        let ok =
+            run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                u.decl_map.verify_invariants(p_ast, u.front_end.ast).expect("invariants");
+                assert!(
+                    check_decl_map_oracle(
+                        p_ast,
+                        u.front_end.ast,
+                        u.front_end.sm,
+                        u.decl_map,
+                        &moves_set
+                    )
+                    .is_empty(),
+                    "0 oracle findings"
+                );
+                // Macro-wrapped `extern "C"` function in header MUST map!
+                assert!(
+                    u.decl_map.get(c_lib_fn).is_some(),
+                    "c_lib_fn inside macro-made extern \"C\" must map, got {:?}",
+                    u.decl_map.unmapped_reason(c_lib_fn)
+                );
+                // Template with `CXXPseudoDestructorExpr` in noexcept MUST map!
+                assert!(
+                    u.decl_map.get(destroy_tmpl).is_some(),
+                    "destroy_at_like with CXXPseudoDestructorExpr must map, got {:?}",
+                    u.decl_map.unmapped_reason(destroy_tmpl)
+                );
+                // Function moved OUT of `extern "C"` into C++ linkage MUST be SignatureChanged!
+                assert_eq!(
+                    u.decl_map.unmapped_reason(moved_c),
+                    Some(UnmappedReason::SignatureChanged),
+                    "moving extern \"C\" function into C++ linkage must be SignatureChanged"
+                );
+            })
+            .unwrap();
+        assert_eq!(ok.report.errors, 0);
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
 }

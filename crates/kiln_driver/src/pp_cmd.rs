@@ -776,6 +776,11 @@ impl Job<'_> {
                 opts.pp_record = true;
                 opts.pp_record_resolve_skipped = true;
             }
+            if opts.reproducible_time.is_none()
+                && let Some(dt) = &h.fixed_date_time
+            {
+                opts.reproducible_time = Some(dt.clone());
+            }
         }
         if let Some(sh) = hooks.and_then(|h| h.pp_shadow.clone()) {
             opts.shadow = Some(sh);

@@ -1047,6 +1047,60 @@ pub fn peek(bytes: &[u8]) -> Result<Header, BmiError> {
     header(&mut r)
 }
 
+/// Streaming 128-bit FNV-1a reader that records the exact byte count and
+/// content digest of the bytes actually read from the underlying stream.
+struct Fnv1a128Reader<R> {
+    inner: R,
+    size: u64,
+    digest: u128,
+}
+
+impl<R> Fnv1a128Reader<R> {
+    const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+
+    fn new(inner: R) -> Self {
+        Self { inner, size: 0, digest: Self::OFFSET }
+    }
+}
+
+impl<R: io::Read> io::Read for Fnv1a128Reader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.size = self.size.saturating_add(n as u64);
+        for &b in &buf[..n] {
+            self.digest = (self.digest ^ u128::from(b)).wrapping_mul(Self::PRIME);
+        }
+        Ok(n)
+    }
+}
+
+/// Reads a module file held in memory and returns `(capsule, size, fnv1a_128)`
+/// computed directly over `bytes`.
+///
+/// # Errors
+/// As [`read_from`].
+pub fn read_with_digest(bytes: &[u8]) -> Result<(Capsule, u64, u128), BmiError> {
+    let mut src = Fnv1a128Reader::new(bytes);
+    let cap = read_from(&mut src, bytes.len() as u64)?;
+    Ok((cap, src.size, src.digest))
+}
+
+/// Reads the module file at `path` as it streams in ([`read_from`]), returning
+/// `(capsule, size, fnv1a_128)` computed directly over the bytes actually read
+/// (zero second disk read / zero TOCTOU window).
+///
+/// # Errors
+/// As [`read_from`]; a file that cannot be opened is
+/// [`BmiError::Corrupt`] ("unreadable").
+pub fn read_file_with_digest(path: &Path) -> Result<(Capsule, u64, u128), BmiError> {
+    let Ok(f) = std::fs::File::open(path) else { return corrupt("unreadable") };
+    let Ok(len) = f.metadata().map(|m| m.len()) else { return corrupt("unreadable") };
+    let mut src = Fnv1a128Reader::new(io::BufReader::with_capacity(64 * 1024, f));
+    let cap = read_from(&mut src, len)?;
+    Ok((cap, src.size, src.digest))
+}
+
 /// Reads a module file held in memory. Total: every malformed input is
 /// an error.
 ///

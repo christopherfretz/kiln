@@ -626,6 +626,7 @@ impl SyntaxJob<'_> {
             events: crate::front_end::SearchEvents::default(),
             overlay: None,
             overlay_failures: Vec::new(),
+            fixed_date_time: None,
         };
         let (pp, _) =
             job.build_preprocessor_with(sm, engine, interner, inputs, true, Some(&hooks))?;

@@ -1805,29 +1805,35 @@ architecture enforcing **Invariant I**:
      `owner_P'(d') == forward(owner_P(d))` across all AST ownership edges
      (template -> pattern/tparams, partial-spec/TTP -> tparams, function ->
      params, using -> shadows, closure -> owner, binding -> decomp, implicit
-     guide -> class template, and `ctx`/lexical parent), and template/pattern
-     pairs are mutually coherent.
-  3. **I-sig (Tier-1 declared interface, strictly deny-by-default):**
-     `d` and `d'` have identical canonical declared interface under the final
-     `forward` relation across exhaustive matches with zero wildcard allow-alls
-     on `DeclKind`, `TypeView`, `ExprKind`, `ArgView`, `Nns`, and `ExcSpec`:
-     canonical types and qualifiers, function specifiers (`static`, `inline`,
-     `virtual`, pure, `deleted`, `defaulted`, `constexpr`/`consteval`,
-     `explicit`, exception specification, `abi_tag`, trailing `requires`),
-     variable specifiers (`static`, `thread_local`, `constexpr`, `constinit`,
-     `inline`, `abi_tag`), enum fixed underlying types and scoped bit, field
-     types/bit-width/mutable/unnamed bits, template parameter lists (depths,
-     indices, packs, NTTP types, nested TTP parameter lists, constraints,
-     template-head `requires`), concepts, partial and explicit specialization
-     primary templates and canonical arguments, `Using` target-set bijections
-     and qualifiers, `UsingDirective` / `NamespaceAlias` / `UsingEnum` targets,
-     `Friend` targets, `CXXDeductionGuide` and `CXXConversion` targets,
-     constant values (including pointer member/union paths), and dependent
-     signature expressions (`sizeof`, `alignof`, `decltype`, `noexcept`,
-     `UnresolvedLookupExpr` candidate-set bijections, etc.). Referenced
-     entities must correspond via `forward` (or canonical structure for
-     unmapped implicit/undeclared template specializations and target-fixed
-     compiler-predeclared ABI records such as `std::__va_list` on aarch64).
+     guide -> class template, and `ctx`/lexical parent, walking transparently
+     through `LinkageSpec` per `[dcl.link]/2` and `Ast::redecl_context`), and
+     template/pattern pairs are mutually coherent.
+  3. **I-sig (Tier-1 declared interface, strictly deny-by-default and strictly
+     monotone):** `d` and `d'` have identical canonical declared interface under
+     the final `forward` relation across exhaustive matches with zero wildcard
+     arms on `DeclKind`, `TypeView`, `ExprKind`, `ArgView`, `TemplateName`,
+     `Nns`, `ExcSpec`, `Scalar`, and `ConstValue`: effective `extern "C"`
+     language linkage (`Ast::in_extern_c_context`), canonical types and
+     qualifiers, function specifiers (`static`, `inline`, `virtual`, pure,
+     `deleted`, `defaulted`, `constexpr`/`consteval`, `explicit`, exception
+     specification, `abi_tag`, trailing `requires`), variable specifiers
+     (`static`, `thread_local`, `constexpr`, `constinit`, `inline`, `abi_tag`),
+     enum fixed underlying types and scoped bit, field types/bit-width/mutable/
+     unnamed bits, template parameter lists (depths, indices, packs, NTTP
+     types, nested TTP parameter lists, constraints, template-head `requires`),
+     concepts, partial and explicit specialization primary templates and
+     canonical arguments, `Using` target-set bijections and qualifiers,
+     `UsingDirective` / `NamespaceAlias` / `UsingEnum` targets, `Friend`
+     targets, `CXXDeductionGuide` and `CXXConversion` targets, constant values
+     (including pointer member/union paths), and dependent signature
+     expressions (`sizeof`, `alignof`, `decltype`, `noexcept`,
+     `CXXPseudoDestructorExpr`, `UnresolvedLookupExpr` candidate-set
+     bijections, etc.). Referenced entities use a strictly existential
+     correspondence check (some mapped redeclaration in `e`'s group maps into
+     `e'`'s group, or unmapped implicit/undeclared template specialization /
+     target-fixed compiler-predeclared ABI record such as `std::__va_list` on
+     aarch64), keeping `I-sig` strictly monotone in `R` and leaving entity
+     splits/merges exclusively to the stratified `I-entity` outer pass.
      Recursion past the depth cap is denied as `ReferentUnmapped`.
   4. **I-entity (redeclaration-group coherence):** for every `P` redeclaration
      group `G`, all mapped members of `G` land in a single `P'` redeclaration
@@ -1921,19 +1927,24 @@ architecture enforcing **Invariant I**:
        (deletes) EVERY pair of EVERY splitting or merging group and repeats
        the inner loop until a full inner+outer pass deletes nothing.
      - *Reason classification:* every pair in `C \ R` is classified against
-       the final `R` (`OwnerUnmapped` -> `SignatureChanged` for entity-poisoned
-       or differing signature -> `ReferentUnmapped` for uncorresponded
-       referent/depth cap), guaranteeing byte-identical `forward` AND
-       `unmapped` regardless of proposer order or sweep order.
+       the final `R` (`OwnerUnmapped` when `I-owner` failed, `Ambiguous` when
+       poisoned by `I-entity`, `SignatureChanged` when `I-sig` differs, and
+       `ReferentUnmapped` when `I-sig` depends on an uncorresponded referent,
+       unmapped template pattern, or depth cap), guaranteeing byte-identical
+       `forward` AND `unmapped` regardless of proposer order or sweep order.
 - **Paste-floor validation (WP-4032 condition (d)):**
   `validate_paste_floor_in_p` and `validate_paste_floor_in_p_prime` certify an
   optional namespace-scope floor declaration `F` in `P` against `ExactPathEdit`
   and the real `P'`: no non-whitespace/non-comment pasted token, no moved
-  declaration target, and no opening of a new namespace in `P'` may precede
-  `F`'s first token in TU translation order (including across `#include`
-  boundaries via `SourceManager::include_loc`). Violations return a closed
-  `FloorViolation` enum (`InvalidFloor`, `PastedTokenBeforeFloor`,
-  `MovedDeclBeforeFloor`, `NewNamespaceBeforeFloor`).
+  declaration target, and no genuinely new namespace opening in `P'` (absent
+  from `P` at the corresponding unedited/shifted expansion location — existing
+  unmapped header namespaces such as macro-made `_GLIBCXX_BEGIN_NAMESPACE_CXX11`
+  are not treated as new) may precede `F`'s first token in TU translation order
+  (including across `#include` boundaries via `SourceManager::include_loc`). If
+  `F` cannot be uniquely located in `P'`, validation fails closed. Violations
+  return a closed `FloorViolation` enum (`InvalidFloor`,
+  `PastedTokenBeforeFloor`, `MovedDeclBeforeFloor`, `NewNamespaceBeforeFloor`,
+  `FloorUnlocated`).
 - **Annotated lookup on `P'`:** `DeclMap::lookup_ns_qualified`,
   `DeclMap::lookup_ns_qualified_name`, and `DeclMap::annotate_lookup` return
   `MappedNsLookupResult` (`NotFound` / `Found(Vec<MappedNsLookupEntry>)` /

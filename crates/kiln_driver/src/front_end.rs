@@ -468,6 +468,20 @@ pub fn run_front_end<R: Send>(
     options: FrontEndOptions,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
+    run_front_end_with_fixed_clock(argv0, command_line, options, None, f)
+}
+
+/// Crate-internal variant of [`run_front_end`] that injects a fixed
+/// `(__DATE__, __TIME__)` pair into the preprocessor when the command line did
+/// not already fix reproducible time (used by [`crate::exact_path`] for D5).
+#[allow(clippy::needless_pass_by_value, reason = "matches run_front_end: options own the overlay")]
+pub(crate) fn run_front_end_with_fixed_clock<R: Send>(
+    argv0: &str,
+    command_line: &[String],
+    options: FrontEndOptions,
+    fixed_date_time: Option<(String, String)>,
+    f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
+) -> Result<FrontEndReport<R>, FrontEndError> {
     let base = options.base_work_dir()?;
     let command_line = if options.response_files {
         crate::rsp::expand_checked(command_line, &base).map_err(FrontEndError::ResponseFile)?.words
@@ -476,7 +490,7 @@ pub fn run_front_end<R: Send>(
     };
     if !options.own_thread {
         return panic::catch_unwind(AssertUnwindSafe(|| {
-            run_here(argv0, &command_line, &options, &base, f)
+            run_here(argv0, &command_line, &options, &base, fixed_date_time.as_ref(), f)
         }))
         .unwrap_or_else(|p| Err(FrontEndError::Panicked(payload_text(&*p))));
     }
@@ -487,7 +501,7 @@ pub fn run_front_end<R: Send>(
             .stack_size(size)
             .spawn_scoped(s, || {
                 StackGuard::install(size);
-                run_here(argv0, &command_line, &options, &base, f)
+                run_here(argv0, &command_line, &options, &base, fixed_date_time.as_ref(), f)
             })
             .map_err(FrontEndError::Thread)?;
         h.join().unwrap_or_else(|p| Err(FrontEndError::Panicked(payload_text(&*p))))
@@ -526,6 +540,8 @@ pub(crate) struct PpHooks {
     /// Set by the job: the overlay's entries whose loader failed when the
     /// run read them (`FrontEndReport::overlay_failures`).
     pub(crate) overlay_failures: Vec<(PathBuf, String)>,
+    /// Optional injected `(__DATE__, __TIME__)` spellings (exact-path D5).
+    pub(crate) fixed_date_time: Option<(String, String)>,
 }
 
 /// One of header search's events as the entry keeps it: the kind, the
@@ -840,6 +856,7 @@ fn run_here<R>(
     command_line: &[String],
     options: &FrontEndOptions,
     base: &WorkDir,
+    fixed_date_time: Option<&(String, String)>,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
     let mut args = entry_args(argv0, command_line, &options.environment, base);
@@ -883,6 +900,7 @@ fn run_here<R>(
             events,
             overlay: overlay.cloned(),
             overlay_failures: Vec::new(),
+            fixed_date_time: fixed_date_time.cloned(),
         };
         let mut hooks = Hooks { pp, token_table: options.token_table, see: &mut see };
         SyntaxJob(job).run_hooked(&host, &mut hooks);

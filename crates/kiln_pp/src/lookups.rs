@@ -20,7 +20,7 @@
 //! named that header search does not search (WP-3275,
 //! [`LookupLog::dropped`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use kiln_snap::Snap;
 
@@ -28,7 +28,7 @@ use crate::resolver::{LIST_AFTER_MISSES, Listing, listable};
 use crate::search::{Characteristic, DroppedDir, HeaderFs, SearchList, join_path};
 
 /// What kind of lookup a [`Lookup`] is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Snap)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Snap)]
 pub enum LookupForm {
     /// `#include`, `#import`, `__has_include`, and an `_next` form that
     /// starts from the beginning (in the main file, or in a header found
@@ -579,6 +579,109 @@ impl LookupLog {
         start.min(end)..end
     }
 
+    /// Compares two lookup logs for exact set equality (independent of
+    /// [`LookupLog::dirs`] numbering and lookup order), including the search
+    /// list, `--embed-dir` list, dropped-directory list, and every distinct
+    /// `(key, result)` lookup entry (misses included).
+    ///
+    /// Returns `None` if `self` and `other` observed identical lookups, or
+    /// `Some(detail)` describing the first deterministic difference.
+    #[must_use]
+    pub fn first_difference(&self, other: &LookupLog) -> Option<String> {
+        type NormKey<'a> = (LookupForm, bool, &'a str, Option<&'a str>, Option<&'a str>);
+
+        fn normalize(log: &LookupLog) -> BTreeMap<NormKey<'_>, BTreeSet<Res<'_>>> {
+            let mut map: BTreeMap<NormKey<'_>, BTreeSet<Res<'_>>> = BTreeMap::new();
+            for l in &log.lookups {
+                let key: NormKey<'_> = (
+                    l.form,
+                    l.angled,
+                    l.name.as_str(),
+                    l.includer.map(|i| log.dir(i)),
+                    l.after.map(|a| log.dir(a)),
+                );
+                map.entry(key).or_default().insert(log.result(&l.found));
+            }
+            map
+        }
+
+        let self_list: Vec<&str> = self.list.iter().map(|&d| self.dir(d)).collect();
+        let other_list: Vec<&str> = other.list.iter().map(|&d| other.dir(d)).collect();
+        if self_list != other_list || self.angled_start != other.angled_start {
+            return Some(format!(
+                "header search list differs (P has {} dirs with angled_start={}, P' has {} dirs with angled_start={})",
+                self_list.len(),
+                self.angled_start,
+                other_list.len(),
+                other.angled_start,
+            ));
+        }
+
+        let self_embed: Vec<&str> = self.embed_dirs.iter().map(|&d| self.dir(d)).collect();
+        let other_embed: Vec<&str> = other.embed_dirs.iter().map(|&d| other.dir(d)).collect();
+        if self_embed != other_embed {
+            return Some(format!(
+                "--embed-dir list differs (P={self_embed:?}, P'={other_embed:?})"
+            ));
+        }
+
+        if self.dropped != other.dropped {
+            return Some(format!(
+                "dropped search directories differ (P={} entries, P'={} entries)",
+                self.dropped.len(),
+                other.dropped.len(),
+            ));
+        }
+
+        let self_map = normalize(self);
+        let other_map = normalize(other);
+
+        let describe_key = |(form, angled, name, includer, after): NormKey<'_>| -> String {
+            let delim = if angled { format!("<{name}>") } else { format!("\"{name}\"") };
+            let head = match form {
+                LookupForm::Include => delim,
+                LookupForm::Next => format!("#include_next {delim}"),
+                LookupForm::Embed => format!("#embed {delim}"),
+                LookupForm::Module => format!("module file {delim}"),
+            };
+            match (includer, after) {
+                (Some(inc), Some(aft)) => format!("{head} (includer='{inc}', after='{aft}')"),
+                (Some(inc), None) => format!("{head} (includer='{inc}')"),
+                (None, Some(aft)) => format!("{head} (after='{aft}')"),
+                (None, None) => head,
+            }
+        };
+
+        for (&key, self_res) in &self_map {
+            match other_map.get(&key) {
+                None => {
+                    return Some(format!(
+                        "lookup {} recorded in P ({self_res:?}) was not performed in P'",
+                        describe_key(key)
+                    ));
+                }
+                Some(other_res) if other_res != self_res => {
+                    return Some(format!(
+                        "lookup {} changed result: P={self_res:?}, P'={other_res:?}",
+                        describe_key(key)
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+
+        for (&key, other_res) in &other_map {
+            if !self_map.contains_key(&key) {
+                return Some(format!(
+                    "lookup {} performed in P' ({other_res:?}) was not recorded in P",
+                    describe_key(key)
+                ));
+            }
+        }
+
+        None
+    }
+
     /// How the result `now` of `l` differs from the recorded `was`.
     fn difference(&self, l: &Lookup, was: &Res<'_>, now: &Res<'_>) -> String {
         let what = Self::spelling(l);
@@ -628,7 +731,7 @@ pub enum Trust {
 
 /// A result with its directory named (the recorded one, or the
 /// consumer's).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Res<'a> {
     Missing,
     Includer,
@@ -780,5 +883,84 @@ impl<'f> Prober<'f> {
             let dir = if parent.len() > 1 { &parent[..parent.len() - 1] } else { parent };
             listing.entries = Listing::read(self.fs, dir);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_difference_is_dir_index_and_order_independent() {
+        let log_a = LookupLog {
+            dirs: vec!["/d1".into(), "/d2".into()],
+            lookups: vec![
+                Lookup {
+                    name: "a.h".into(),
+                    form: LookupForm::Include,
+                    angled: true,
+                    includer: None,
+                    after: None,
+                    found: Found::Dir { dir: 0, characteristic: Characteristic::User },
+                },
+                Lookup {
+                    name: "miss.h".into(),
+                    form: LookupForm::Include,
+                    angled: true,
+                    includer: None,
+                    after: None,
+                    found: Found::Missing,
+                },
+            ],
+            list: vec![0, 1],
+            angled_start: 0,
+            embed_dirs: vec![1],
+            dropped: vec![],
+        };
+        let log_b = LookupLog {
+            dirs: vec!["/d2".into(), "/d1".into()],
+            lookups: vec![
+                Lookup {
+                    name: "miss.h".into(),
+                    form: LookupForm::Include,
+                    angled: true,
+                    includer: None,
+                    after: None,
+                    found: Found::Missing,
+                },
+                Lookup {
+                    name: "a.h".into(),
+                    form: LookupForm::Include,
+                    angled: true,
+                    includer: None,
+                    after: None,
+                    found: Found::Dir { dir: 1, characteristic: Characteristic::User },
+                },
+            ],
+            list: vec![1, 0],
+            angled_start: 0,
+            embed_dirs: vec![0],
+            dropped: vec![],
+        };
+        assert_eq!(log_a.first_difference(&log_b), None);
+
+        // Flipping miss.h -> Found reports a clear difference.
+        let mut log_c = log_b.clone();
+        log_c.lookups[0].found = Found::Dir { dir: 0, characteristic: Characteristic::User };
+        let diff = log_a.first_difference(&log_c).expect("must detect miss->hit");
+        assert!(diff.contains("miss.h"), "diff={diff}");
+
+        // Extra lookup in P' reports a clear difference.
+        let mut log_d = log_b;
+        log_d.lookups.push(Lookup {
+            name: "extra.h".into(),
+            form: LookupForm::Include,
+            angled: true,
+            includer: None,
+            after: None,
+            found: Found::Missing,
+        });
+        let diff2 = log_a.first_difference(&log_d).expect("must detect extra lookup");
+        assert!(diff2.contains("extra.h"), "diff2={diff2}");
     }
 }

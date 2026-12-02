@@ -248,6 +248,18 @@ pub(crate) struct UnitSave {
     from_module_file: bool,
 }
 
+/// A module file (`.pcm`) loaded during preprocessing, with its byte size and
+/// 128-bit FNV-1a digest computed directly from the bytes read at load time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedBmi {
+    /// Resolved path of the module file.
+    pub path: PathBuf,
+    /// Exact byte count read by the loader.
+    pub size: u64,
+    /// 128-bit FNV-1a digest of the bytes read by the loader.
+    pub digest: u128,
+}
+
 /// Per-invocation module state.
 #[derive(Debug, Default)]
 pub(crate) struct ModState {
@@ -289,6 +301,10 @@ pub(crate) struct ModState {
     /// Resolved paths of every module file (`.pcm`) successfully loaded during
     /// this run, in load order (deduplicated).
     loaded_bmi_files: Vec<PathBuf>,
+    /// Load-time `(path, size, digest)` records for every module file (`.pcm`)
+    /// successfully loaded during this run, computed directly from the bytes
+    /// read by the loader (zero second disk read).
+    loaded_bmis: Vec<LoadedBmi>,
 }
 
 impl ModState {
@@ -320,6 +336,7 @@ impl ModState {
             scanned,
             image_log,
             loaded_bmi_files,
+            loaded_bmis,
         } = self;
         let field = if !building.is_empty() || !unit_replay.is_empty() {
             "building: inside an imported unit"
@@ -337,6 +354,7 @@ impl ModState {
             || main_replay.is_some()
             || main_carried.is_some()
             || !loaded_bmi_files.is_empty()
+            || !loaded_bmis.is_empty()
         {
             "replays: a module file was replayed"
         } else if !scanned.is_empty() {
@@ -1017,7 +1035,7 @@ impl Preprocessor<'_, '_> {
                     module: key,
                     cache_inputs: cached.as_ref().map(|c| c.inputs.as_slice()),
                 });
-                let read = bmi::read_file(&self.sm.work_dir().join(&path));
+                let read = bmi::read_file_with_digest(&self.sm.work_dir().join(&path));
                 let Some(c) = self.load_capsule(&shown, read, Some(key), span) else { return };
                 self.begin_capsule_unit(key.to_owned(), shown, c, span);
             }
@@ -1070,12 +1088,12 @@ impl Preprocessor<'_, '_> {
     fn load_capsule(
         &mut self,
         path: &str,
-        read: Result<Capsule, BmiError>,
+        read: Result<(Capsule, u64, u128), BmiError>,
         expected: Option<&str>,
         span: Span,
     ) -> Option<Capsule> {
-        let c = match read {
-            Ok(c) => c,
+        let (c, bmi_size, bmi_digest) = match read {
+            Ok(v) => v,
             Err(BmiError::NotKiln { clang: true }) => {
                 self.emit(Diag::new(DiagId::pp_module_file_clang, span).arg(path));
                 return None;
@@ -1147,10 +1165,21 @@ impl Preprocessor<'_, '_> {
             }
         }
         let resolved_bmi = self.sm.work_dir().join_str(path).into_owned();
-        if let Some(m) = &mut self.modules
-            && !m.loaded_bmi_files.contains(&resolved_bmi)
-        {
-            m.loaded_bmi_files.push(resolved_bmi);
+        if let Some(m) = &mut self.modules {
+            if !m.loaded_bmi_files.contains(&resolved_bmi) {
+                m.loaded_bmi_files.push(resolved_bmi.clone());
+            }
+            if !m
+                .loaded_bmis
+                .iter()
+                .any(|b| b.path == resolved_bmi && b.size == bmi_size && b.digest == bmi_digest)
+            {
+                m.loaded_bmis.push(LoadedBmi {
+                    path: resolved_bmi,
+                    size: bmi_size,
+                    digest: bmi_digest,
+                });
+            }
         }
         Some(c)
     }
@@ -1455,6 +1484,13 @@ impl Preprocessor<'_, '_> {
         self.modules.as_ref().map_or(&[], |m| &m.loaded_bmi_files)
     }
 
+    /// Load-time `(path, size, digest)` records for every module file (`.pcm`)
+    /// successfully loaded during this preprocessing run, computed directly
+    /// from the bytes read by the loader.
+    pub fn loaded_bmis(&self) -> &[LoadedBmi] {
+        self.modules.as_ref().map_or(&[], |m| &m.loaded_bmis)
+    }
+
     /// Starts replaying unit `key` from the capsule `c` of module file
     /// `path` (§11.2).
     fn replay_capsule_unit(
@@ -1505,7 +1541,9 @@ impl Preprocessor<'_, '_> {
             self.emit(d);
             return false;
         }
-        let Some(mut c) = self.load_capsule(path, bmi::read(bytes), None, Span::INVALID) else {
+        let Some(mut c) =
+            self.load_capsule(path, bmi::read_with_digest(bytes), None, Span::INVALID)
+        else {
             return false;
         };
         let builtin = self.sm.add_virtual("<built-in>", c.predefines.clone()).ok();
@@ -1772,7 +1810,7 @@ impl Preprocessor<'_, '_> {
                 module: &unit,
                 cache_inputs: None,
             });
-            let read = bmi::read_file(&self.sm.work_dir().join_str(&path));
+            let read = bmi::read_file_with_digest(&self.sm.work_dir().join_str(&path));
             let Some(c) = self.load_capsule(&path, read, Some(&unit), span) else { return };
             if c.kind != UnitKind::HeaderUnit {
                 let d = Diag::new(DiagId::pp_module_file_wrong_module, span)

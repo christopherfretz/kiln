@@ -1993,31 +1993,40 @@ lookup on the edited program `P'`:
   target file must exist and be loaded in `P'`, and `[target_start,
   target_end)` must be non-empty, within the target file's length, contained
   within an inserted replacement span of that file's edit, and aligned on
-  valid UTF-8, non-whitespace, non-mid-identifier boundaries. When
-  `paste_floor: Some(floor)` is supplied, `run_exact_path` enforces WP-4032
-  condition (d) both pre-parse (via `validate_paste_floor_in_p`) and post-parse
-  on the real `P'` (via `validate_paste_floor_in_p_prime`), refusing invalid
-  floors or any non-comment pasted token, moved declaration target, or new
-  namespace opening preceding `floor`'s first token in TU translation order
-  with `ExactPathError::FloorViolation(FloorViolation)`. Inside
-  `DeclMap::build`, purely structural proposers feed a single monotone
-  fixed-point certifier enforcing full Invariant I (`I-anchor`, `I-owner`,
-  `I-sig`, stratified `I-entity`; spec/ast.md §4.3.3) on EVERY kept, moved,
-  interior, and implicit declaration—so rebound, swapped, or split/merged
-  declarations yield `UnmappedReason::SignatureChanged`, declarations whose
-  signatures depend on an uncorresponded entity yield
+  valid UTF-8, non-whitespace, non-mid-identifier boundaries. **D6 (directives
+  in edits):** every replacement's removed and inserted text and every moved
+  declaration's text is scanned with a C++ lexer-accurate directive scanner
+  (handling comments, strings, raw strings, char literals, C++14 digit
+  separators, line splices, and `%:` digraphs); any edit or moved declaration
+  that removes, inserts, or modifies a preprocessing directive is refused with
+  `ExactPathError::InvalidMove`. When `paste_floor: Some(floor)` is supplied,
+  `run_exact_path` enforces WP-4032 condition (d) both pre-parse (via
+  `validate_paste_floor_in_p`) and post-parse on the real `P'` (via
+  `validate_paste_floor_in_p_prime`), refusing invalid or unlocated floors
+  (`FloorViolation::FloorUnlocated`, failing closed) or any non-comment pasted
+  token, moved declaration target, or genuinely new namespace opening preceding
+  `floor`'s first token in TU translation order with
+  `ExactPathError::FloorViolation(FloorViolation)`. Inside `DeclMap::build`,
+  purely structural proposers feed a single monotone fixed-point certifier
+  enforcing full Invariant I (`I-anchor`, `I-owner`, `I-sig`, stratified
+  `I-entity`; spec/ast.md §4.3.3) on EVERY kept, moved, interior, and implicit
+  declaration—so rebound, swapped, or split/merged declarations yield
+  `UnmappedReason::SignatureChanged` / `UnmappedReason::Ambiguous`,
+  declarations whose signatures depend on an uncorresponded entity yield
   `UnmappedReason::ReferentUnmapped`, and declarations whose owner failed to
   map yield `UnmappedReason::OwnerUnmapped`.
-- **Mandatory configuration equivalence, input-drift detection, and PCH refusal:**
+- **Mandatory configuration equivalence, D1–D6 input-drift detection, and PCH refusal:**
   `P'` runs through `run_front_end` with the exact `argv0`, expanded
   `command_line`, `options.environment`, `options.working_directory`, and
-  `options.pch_probe` of the TU, enabling `FrontEndOptions::decl_extents = true`
-  on `P'` without altering C++ language semantics. `P` must have been parsed
-  with `decl_extents` enabled (`ExactPathError::DeclExtentsDisabled`
-  otherwise), and the caller must supply `p_config: &ExactPathConfig` captured
-  from `P`'s `FrontEnd` via `ExactPathConfig::from_front_end` (there is no
-  unchecked variant). Before building `DeclMap` or invoking `f`,
-  `run_exact_path` unconditionally checks:
+  `options.pch_probe` of the TU, forcing `FrontEndOptions::decl_extents = true`
+  and `FrontEndOptions::record_lookups = true` on `P'` without altering C++
+  language semantics. `P` must have been parsed with both `decl_extents = true`
+  (`ExactPathError::DeclExtentsDisabled` otherwise) and `record_lookups = true`
+  (`ExactPathError::LookupLogDisabled` otherwise; never a silent pass), and the
+  caller must supply `p_config: &ExactPathConfig` captured from `P`'s
+  `FrontEnd` via `ExactPathConfig::from_front_end` (there is no unchecked
+  variant). Before building `DeclMap` or invoking `f`, `run_exact_path`
+  unconditionally checks:
   1. **Configuration equivalence:** compares `P` and `P'` across every
      configuration dimension (full expanded `argv`, driver mode, effective
      working directory, realized header-search list and `--embed-dir=`,
@@ -2027,17 +2036,37 @@ lookup on the edited program `P'`:
      buffer, `<command line>` buffer, `LangStd`, `Target`, complete semantic
      `ParseOptions`, and preprocessor/constexpr options), refusing any
      difference with `ExactPathError::ConfigMismatch`.
-  2. **Input drift (`ExactPathError::InputDrift`):** verifies that `P' = P + edit`
-     with zero silent drift across all inputs: every unedited source file
-     loaded in both `P` and `P'` must match `P`'s text byte-for-byte; every
-     edited file in `edit.file_edits` must not be modified differently from `P`
-     by a caller-supplied base `options.overlay` and its loaded text in `P'`
-     must match `P + edit` byte-for-byte; every consulted resource (`#embed` /
-     probed file with content) present in both `P` and `P'` outside
-     `file_edits` must have identical content digest; and every configured or
-     loaded BMI file (`.pcm`) must have identical size and 128-bit FNV-1a
-     content digest (`Content::of`) between `P` and `P'`. Any drift returns
-     `ExactPathError::InputDrift`.
+  2. **Input drift (`ExactPathError::InputDrift`, D1–D5):** verifies that
+     `P' = P + edit` with zero silent drift across all observed inputs:
+     - **D1 (lookups):** `LookupLog(P) == LookupLog(P')` as normalized sets of
+       `(key, result)` entries (`LookupLog::first_difference`), including misses,
+       `#include`/`#include_next`/`#import`/`__has_include[_next]`/`#embed`/
+       `__has_embed`/absolute/module probes, search list, `--embed-dir`, and
+       dropped directories.
+     - **D2 (loaded files, symmetric):** the sets of loaded non-synthetic source
+       files in `P` and `P'` must be equal by both normalized resolved path and
+       physical `FileIdentity` (captured at `P` time to prevent TOCTOU);
+       unedited files must have identical identity and bytes (and a base
+       `options.overlay` removing any unedited file loaded in `P` is refused
+       pre-flight); edited files must match `P + edit` byte-for-byte (and base
+       `options.overlay` may not alter an edited file differently from `P`).
+     - **D3 (consulted resources, symmetric):** the sets of consulted resources
+       (`#embed`, `__has_embed`, non-entered `__has_include` probes) must match
+       symmetrically in path, identity, kind, and full-resource `Content`
+       (size + 128-bit FNV-1a digest, covering `limit`/`offset` and empty vs
+       non-empty resources).
+     - **D4 (module files, load-time digests):** the sets of loaded `.pcm`
+       module files and their `(size, 128-bit FNV-1a)` digests—computed directly
+       from the bytes actually streamed by `kiln_pp::bmi` at load time in
+       `ModState::loaded_bmis` with zero second disk read—must match
+       symmetrically between `P` and `P'`.
+     - **D5 (clock):** `P'` receives `P`'s captured `(__DATE__, __TIME__)`
+       instant from `ExactPathConfig` so wall-clock ticks never cause drift; if
+       either `P` or `P'` expanded `__TIMESTAMP__` in an edited file (or an
+       unedited file's `__TIMESTAMP__` expansion drifted), `run_exact_path`
+       refuses with `ExactPathError::InputDrift`.
+     Any drift returns `ExactPathError::InputDrift` with the first difference in
+     `detail`.
   3. **PCH refusal:** any PCH flag (`-include-pch`, `-Xclang -include-pch`,
      `-emit-pch`, or a probed `<h>.pch`/`.gch` detected via structured
      `DiagId::drv_front_end_unsupported` + arg `"-include-pch"` when
