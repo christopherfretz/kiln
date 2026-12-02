@@ -715,7 +715,7 @@ fn finish_tu<'a, 'sm>(
     let carried_hits = s.carried_hits();
     let (mut ast, oven) = s.into_parts();
     if ast.decl_extents.is_on() && ast.written_refs.is_on() {
-        ast.decl_extents.index_macro_invocations(src.source_manager());
+        ast.written_refs.index_macro_invocations(src.source_manager());
     }
     // Copy data member descriptions from the Oven onto the finished AST so
     // post-parse AST queries (`Ast::linkage`, `Ast::is_tu_local`) and mangling

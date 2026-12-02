@@ -659,7 +659,7 @@ impl Sema<'_, '_> {
             && matches!(self.ast.types.view(named.ty()), TypeView::Record(_) | TypeView::Enum(_))
         {
             self.ast
-                .decl_extents
+                .written_refs
                 .note_tag_name_spelling(range.lo, keyword == kiln_ast::types::TagKeyword::None);
         }
         // A dependent typename-specifier or template-id is rebuilt from

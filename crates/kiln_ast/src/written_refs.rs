@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
 
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::ids::{
@@ -1352,6 +1352,13 @@ pub struct WrittenRefs {
     /// checks each entry it takes from it, and builds its own when the
     /// table has grown since. Never carried.
     pub(crate) ns_index: std::sync::OnceLock<crate::ns_lookup::RefIndex>,
+    /// Top-level expansion starts, sorted, with the running maximum of
+    /// their ends. Derived from the finished unit's source manager.
+    /// A snapshot carries that manager's entries, not this index.
+    macro_invocations: Option<Vec<Span>>,
+    /// Written type names known to omit the tag keyword. A carried row
+    /// without this parse-time proof is treated as possibly elaborated.
+    plain_tag_names: FxHashSet<Loc>,
     /// The lookup-time marks and the directive index (§18.17, WP-3918):
     /// empty, and never allocated, unless `-fkiln-written-ref-marks` is on.
     marks: marks::MarkTable,
@@ -1904,6 +1911,52 @@ impl RootSlot {
 }
 
 impl WrittenRefs {
+    /// Index the completed source manager's macro invocations for
+    /// namespace views. Rebuilt after a fresh or resumed parse.
+    #[doc(hidden)]
+    pub fn index_macro_invocations(&mut self, sm: &SourceManager) {
+        let mut spans = Vec::new();
+        for entry in sm.expansion_entries(0).filter(|entry| entry.parent.is_none()) {
+            let span = sm.expansion_span(entry.info.base);
+            if !span.lo.is_file() || !span.hi.is_file() || span.hi < span.lo {
+                self.macro_invocations = None;
+                return;
+            }
+            spans.push(span);
+        }
+        spans.sort_unstable_by_key(|span| span.lo);
+        let mut end = Loc::INVALID;
+        for span in &mut spans {
+            end = end.max(span.hi);
+            span.hi = end;
+        }
+        self.macro_invocations = Some(spans);
+    }
+
+    /// Whether the extent is known to contain no expanded tokens.
+    pub(crate) fn is_macro_free(&self, full: Span) -> bool {
+        let Some(spans) = &self.macro_invocations else { return false };
+        if !full.lo.is_file() || !full.hi.is_file() || full.hi < full.lo {
+            return false;
+        }
+        let end = spans.partition_point(|span| span.lo < full.hi);
+        end == 0 || spans[end - 1].hi <= full.lo
+    }
+
+    /// Records a namespace tag's written spelling for layout checks.
+    #[doc(hidden)]
+    pub fn note_tag_name_spelling(&mut self, at: Loc, plain: bool) {
+        if plain {
+            self.plain_tag_names.insert(at);
+        } else {
+            self.plain_tag_names.remove(&at);
+        }
+    }
+
+    pub(crate) fn is_plain_tag_name(&self, at: Loc) -> bool {
+        self.plain_tag_names.contains(&at)
+    }
+
     /// True when names are recorded.
     #[inline]
     pub fn is_on(&self) -> bool {

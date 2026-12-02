@@ -2276,7 +2276,7 @@ impl<'a, 'c> View<'a, 'c> {
     fn names_tag_from(&self, d: DeclId, name: DeclName, t: NsRef) -> bool {
         let ast = self.ast;
         let full = match ast.decl_extent(d) {
-            Some(e) if ast.written_refs.is_on() && ast.decl_extents.is_macro_free(e.full) => e.full,
+            Some(e) if ast.written_refs.is_on() && ast.written_refs.is_macro_free(e.full) => e.full,
             _ => {
                 let may_name_tag = self.unit_has_tag(name);
                 if may_name_tag {
@@ -2302,7 +2302,7 @@ impl<'a, 'c> View<'a, 'c> {
                 let proved = match t {
                     // A proved plain name cannot declare a tag. Keep its
                     // existing placement check.
-                    NsRef::Real(ns) if ast.decl_extents.is_plain_tag_name(r.range.lo) => {
+                    NsRef::Real(ns) if ast.written_refs.is_plain_tag_name(r.range.lo) => {
                         let first = ast.first(e);
                         self.added_to(t, e)
                             || (first < ast.first(ns)
@@ -3672,7 +3672,7 @@ impl<'a, 'c> View<'a, 'c> {
                     names.push(ast.decls.get(d).name());
                 }
                 None => {
-                    if !ast.decl_extent(d).is_some_and(|e| ast.decl_extents.is_macro_free(e.full))
+                    if !ast.decl_extent(d).is_some_and(|e| ast.written_refs.is_macro_free(e.full))
                         || !self.carried_names(d, &mut names, Carry::Lookup)
                     {
                         h.every.push(pos);
