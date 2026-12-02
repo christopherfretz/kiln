@@ -824,16 +824,18 @@ fn prefix_continuation_has_no_plain_run_proof() {
     let i = Arc::new(Interner::new());
     let sink = MemorySink::new();
     let diags = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
-    let pfile = sm.add_virtual("prefix.h", "struct Unrelated;\n".to_owned()).unwrap();
-    let mut pp = Preprocessor::new(&sm, &diags, &i, pp_opts(true));
-    pp.enter_main_file(pfile);
-    let prefix =
-        parse_prefix(pp, Arc::clone(&i), &diags, target.clone(), &opts, Default::default());
-    let file = sm.add_virtual("t.cpp", main.to_owned()).unwrap();
-    let mut pp = Preprocessor::new(&sm, &diags, &i, pp_opts(false));
-    pp.set_include_resolver(Box::new(MemoryResolver::new().with_header("arg.inc", header)));
-    pp.enter_main_file(file);
-    let ast = continue_preprocessed(prefix.sema, pp, &target, &opts).0.ast;
+    let ast = {
+        let pfile = sm.add_virtual("prefix.h", "struct Unrelated;\n".to_owned()).unwrap();
+        let mut pp = Preprocessor::new(&sm, &diags, &i, pp_opts(true));
+        pp.enter_main_file(pfile);
+        let prefix =
+            parse_prefix(pp, Arc::clone(&i), &diags, target.clone(), &opts, Default::default());
+        let file = sm.add_virtual("t.cpp", main.to_owned()).unwrap();
+        let mut pp = Preprocessor::new(&sm, &diags, &i, pp_opts(false));
+        pp.set_include_resolver(Box::new(MemoryResolver::new().with_header("arg.inc", header)));
+        pp.enter_main_file(file);
+        continue_preprocessed(prefix.sema, pp, &target, &opts).0.ast
+    };
     let errors: Vec<_> = sink.take().into_iter().filter(|d| d.level == Level::Error).collect();
     assert!(errors.is_empty(), "{errors:?}");
     drop(diags);

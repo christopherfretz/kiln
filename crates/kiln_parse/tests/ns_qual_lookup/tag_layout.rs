@@ -228,7 +228,7 @@ fn check_probe(
                 );
             }
             TagAnswer::NotPlainText => {
-                assert_eq!(answer, Err(NsViewError::NotPlainText(add[0].1)), "{label}: {name}");
+                assert_eq!(answer, Err(NsViewError::NotPlainText(cf.add[0].1)), "{label}: {name}");
             }
             TagAnswer::Either => {}
         }
