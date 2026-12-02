@@ -199,6 +199,9 @@ hash)` (`tests/pch_snapshot.rs` `cross_version`).
 - A change of `SCHEMA_HASH` bumps `FORMAT_VERSION` by one and appends the
   new pair. A line is never edited or removed, versions increase, and no
   hash has two versions.
+- A pair made on a release branch is recorded only on that branch. Merging
+  the branch forward into main gives that change the next free version on
+  main and appends its pair there, so main's record never reuses a version.
 
 `src/pch_snapshot.rs` `tests::format_record` fails when they do not
 hold, and says what to do: for a schema hash that changed under the same
