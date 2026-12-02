@@ -4491,6 +4491,7 @@ fn generated_tag_hazard(unit: &Unit, shape: usize) {
 fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
     let mut g = Gen { r: GenRng(seed), k: 0 };
     let (mut cases, mut rejected) = (0u32, 0u32);
+    let mut tag_hazards = [0; GEN_TAG_HAZARDS.len()];
     harness_take();
     tally_take();
     while cases < target {
@@ -4556,6 +4557,7 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
         }
         if let Some(shape) = tag_shape {
             generated_tag_hazard(&u, shape);
+            tag_hazards[shape] += 1;
         }
     }
     let counts = harness_take();
@@ -4566,8 +4568,10 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
     );
     println!("  accept arms (matched): {}", show_tally(&arms));
     println!("  refusal rules: {}", show_tally(&rules));
+    println!("  tag carriers (directive, friend, macro): {tag_hazards:?}");
     assert!(rate < 30.0, "rejection rate {rate:.1}% (seed {seed:#x})");
     assert!(counts.matched >= cases * 4, "too few answers compared: {counts:?}");
+    assert!(tag_hazards.into_iter().all(|count| count >= cases / 25), "{tag_hazards:?}");
     assert!(
         counts.matched_new_ns_names >= cases / 4,
         "too few answers naming new namespaces compared: {counts:?}"
