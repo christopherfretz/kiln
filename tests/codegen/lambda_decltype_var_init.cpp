@@ -6,8 +6,9 @@
 // or an inline/templated function). Contrasted with direct lambdas, `sizeof`,
 // and function-template signature `decltype` lambdas (which keep their
 // signature mangling context).
+template <class T> auto ne_tu = noexcept([] { return 23; }());
 template <class T> auto dv = decltype([] { return 7; }){};
-int use_dv() { return dv<int>(); }
+int use_dv() { return ne_tu<int> + dv<int>(); }
 
 inline auto di = decltype([] { return 8; }){};
 int use_di() { return di(); }
@@ -25,10 +26,20 @@ struct NonTplS {
 int use_nontpl_s() { return NonTplS::ds() + NonTplS::ds_direct(); }
 
 namespace ns {
+template <class T> auto ne_ns = noexcept([] { return 26; }());
 template <class T> auto ndv = decltype([] { return 13; }){};
 inline auto ndi = decltype([] { return 14; }){};
+template <class T> using A = decltype([] { return 3; });
+template <class T> constexpr decltype([] { return 1; }) vt{};
+template <class T> decltype([] { return 2; }) *vtp = nullptr;
 } // namespace ns
-int use_ns() { return ns::ndv<int>() + ns::ndi(); }
+int use_ns() { return ns::ne_ns<int> + ns::ndv<int>() + ns::ndi(); }
+int use_alias_noninline() { return ns::A<int>{}(); }
+inline int use_alias_inline() { return ns::A<int>{}(); }
+int call_alias_inline() { return use_alias_inline(); }
+int use_vt_decltype() { return ns::vt<int>() + (*ns::vtp<int>)(); }
+inline int use_vt_decltype_inline() { return ns::vt<double>() + (*ns::vtp<double>)(); }
+int call_vt_decltype_inline() { return use_vt_decltype_inline(); }
 
 auto dn = decltype([] { return 15; }){};
 int use_dn() { return dn(); }

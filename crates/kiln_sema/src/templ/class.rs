@@ -562,10 +562,18 @@ impl Sema<'_, '_> {
         // outside the class.
         let ctx = self.ast.decls.get(tmpl).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(ctx);
-        // Access in a namespace-scope alias is checked from the use, in a
-        // member alias from its class (clang's `CheckTemplateIdType`
-        // enters the alias's context only when that is not a file
-        // context).
+        // Access and lambda numbering in a namespace-scope alias use the
+        // current context at the use site, whereas a member alias enters
+        // its class (clang's `CheckTemplateIdType` enters the alias's
+        // context only when that is not a file context; WP-3956).
+        let is_file_ctx = matches!(
+            self.kind_of(ctx),
+            DeclKind::TranslationUnit
+                | DeclKind::Namespace
+                | DeclKind::LinkageSpec
+                | DeclKind::Export
+        );
+        let subst_ctx = if is_file_ctx { self.ctx } else { ctx };
         let use_ctx = self.access_start();
         let access_ctx = (!matches!(
             self.kind_of(ctx),
@@ -580,7 +588,8 @@ impl Sema<'_, '_> {
         let at = self.templ.alias_using_loc.get(&pattern).copied().unwrap_or(loc);
         let checks = self.access_checks;
         let trapped = self.sfinae_errors();
-        let r = self.in_inst_context(ctx, |s| {
+        let lambdas = self.ast.exprs.lambdas.len();
+        let r = self.in_inst_context(subst_ctx, |s| {
             s.access_ctx = access_ctx;
             let mut sub = Substituter::new(s, &args);
             sub.written_locs = false;
@@ -596,8 +605,12 @@ impl Sema<'_, '_> {
         // was used from: redone at every use, as clang does. One whose
         // error a SFINAE context captured (a narrowing list element in a
         // `decltype`) is redone too, so every use fails
-        // ([temp.deduct.general]/8).
-        if self.access_checks == checks && self.sfinae_errors() == trapped {
+        // ([temp.deduct.general]/8). One that created a lambda produces a
+        // fresh closure type at each use ([expr.prim.lambda.closure]/1).
+        if self.access_checks == checks
+            && self.sfinae_errors() == trapped
+            && self.ast.exprs.lambdas.len() == lambdas
+        {
             let _ = self.inst.alias_cache.insert(key, u);
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))

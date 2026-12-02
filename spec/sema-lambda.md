@@ -370,15 +370,32 @@ Inside `decltype(...)` and `noexcept(...)`, clang clears `LambdaContextDecl`
 saved and cleared across lambda bodies; WP-3956): a lambda in a variable initializer, default member initializer or
 default argument does not inherit that declaration as its mangling context
 and falls back to its enclosing `DeclContext`, numbered with no context
-declaration only in a template instantiation or dependent context (or in an
-inline/templated function). Thus `template<class T> auto dv = decltype([]{
-return 7; }){};` mangles its closure as `_ZNKUlvE_clEv` (`internal`),
-`inline auto di = decltype([]{}){};` as `"_ZNK3$_0clEv"` (`internal`),
-`S<int>::ds` as `_ZNK1SIiEUlvE_clEv` (`linkonce_odr`), and `ns::ndv<int>` as
-`_ZNK2nsUlvE_clEv` (`linkonce_odr`), while `sizeof(...)`, `typeid(...)`,
-direct lambdas, function-template signatures and default template arguments
-keep their contexts (`tests/codegen/lambda_decltype_var_init.cpp`,
-`tests/mangle/lambda_decltype_var_init.cpp`).
+declaration only in a non-alias template instantiation or dependent context
+(or in an inline/templated function). Thus `template<class T> auto dv =
+decltype([]{ return 7; }){};` mangles its closure as `_ZNKUlvE_clEv`
+(`internal`), `inline auto di = decltype([]{}){};` as `"_ZNK3$_0clEv"`
+(`internal`), `S<int>::ds` as `_ZNK1SIiEUlvE_clEv` (`linkonce_odr`), and
+`ns::ndv<int>` as `_ZNK2nsUlvE_clEv` (`linkonce_odr`), while `sizeof(...)`,
+`typeid(...)`, direct lambdas, function-template signatures and default
+template arguments keep their contexts (`tests/codegen/lambda_decltype_var_init.cpp`,
+`tests/mangle/lambda_decltype_var_init.cpp`). A file-scope or namespace-scope
+alias template (`ns::A<int>`) and a variable template's declared type
+(`ns::vt<int>`) substitute in the use site's `DeclContext` (matching clang's
+`CheckTemplateIdType` and `BuildVariableInstantiation`), and an alias template
+substitution does not count as an active template instantiation for lambda
+numbering and is not cached when it creates a closure, so `ns::A<int>` in a
+non-inline function gets `internal "_ZZ3usevENK3$_0clEv"`, in an inline
+function `linkonce_odr _ZZ3usevENKUlvE_clEv`, and `ns::vt<int>` gets
+`linkonce_odr _ZZ3usevENKUlvE_clEv` without cross-TU ODR collisions
+(`tests/conformance/expr.prim.lambda/alias-decltype-two-tu-run.cpp`). An
+`auto` variable template whose pattern already deduced a non-dependent type
+(e.g. `template<class T> auto ne = noexcept([]{ return 23; }());`) still
+instantiates its initializer immediately in `get_var_spec`, matching clang's
+`CheckVarTemplateId` so any file- or namespace-scope lambda inside it claims
+its mangling number before later variable templates. Deviation
+(`kiln_ast/src/linkage.rs`): a numbered lambda in an anonymous namespace gets
+`internal` linkage in kiln while clang emits `linkonce_odr
+_ZNK12_GLOBAL__N_1UlvE_clEv`; keeping `internal` is intentional and safe.
 A default template argument ([temp.param]/10) is substituted at each use
 with `ManglingState.template_default` set (`templ/args.rs`
 `default_template_arg_in`; `templ/member.rs` when a class template

@@ -2,8 +2,9 @@
 // `noexcept(...)` in variable initializers, NSDMIs, and default arguments do
 // not take the variable/field/parameter as their mangling context, while
 // direct lambdas, `sizeof`, and function-template signature lambdas keep theirs.
+template <class T> auto ne_tu = noexcept([] { return 23; }());
 template <class T> auto dv = decltype([] { return 7; }){};
-int use_dv() { return dv<int>(); }
+int use_dv() { return ne_tu<int> + dv<int>(); }
 
 inline auto di = decltype([] { return 8; }){};
 int use_di() { return di(); }
@@ -15,9 +16,18 @@ template <class T> struct S {
 int use_ds() { return S<int>::ds() + S<int>::ds2(); }
 
 namespace ns {
+template <class T> auto ne_ns = noexcept([] { return 24; }());
 template <class T> auto ndv = decltype([] { return 11; }){};
+template <class T> using A = decltype([] { return 3; });
+template <class T> decltype([] { return 1; }) vt{};
 }
-int use_ndv() { return ns::ndv<int>(); }
+int use_ndv() { return ns::ne_ns<int> + ns::ndv<int>(); }
+int use_alias_noninline() { return ns::A<int>{}(); }
+inline int use_alias_inline() { return ns::A<int>{}(); }
+int call_alias_inline() { return use_alias_inline(); }
+int use_vt_decltype() { return ns::vt<int>(); }
+inline int use_vt_decltype_inline() { return ns::vt<double>(); }
+int call_vt_decltype_inline() { return use_vt_decltype_inline(); }
 
 template <class T> auto dv_direct = [] { return 12; };
 inline auto di_direct = [] { return 13; };

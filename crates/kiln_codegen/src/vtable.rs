@@ -2520,16 +2520,32 @@ impl Cg<'_> {
     /// Whether class `rd` or any of its transitive base classes carries
     /// `__attribute__((weak))` (clang `IsRecordTypeWeak`, WP-3955).
     fn record_is_weak_for_rtti(&self, rd: DeclId) -> bool {
+        let Some(cache) = &self.weak_rtti else {
+            return false;
+        };
         let ast = self.ast;
+        let first = ast.first(rd);
+        if let Some(&cached) = cache.borrow().get(&first) {
+            return cached;
+        }
         let mut visited = Vec::new();
-        let mut stack = vec![ast.first(rd)];
+        let mut stack = vec![first];
+        let mut weak = false;
         while let Some(c) = stack.pop() {
             if visited.contains(&c) {
                 continue;
             }
             visited.push(c);
+            if let Some(&cached) = cache.borrow().get(&c) {
+                if cached {
+                    weak = true;
+                    break;
+                }
+                continue;
+            }
             if ast.is_weak_decl(c) {
-                return true;
+                weak = true;
+                break;
             }
             if let Some(def) = self.class_def(c) {
                 for b in ast.decls.bases(def, &ast.lists) {
@@ -2539,7 +2555,8 @@ impl Cg<'_> {
                 }
             }
         }
-        false
+        cache.borrow_mut().insert(first, weak);
+        weak
     }
 
     /// clang `getTypeInfoLinkage` for class `rd`.

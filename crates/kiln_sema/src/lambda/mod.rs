@@ -899,8 +899,9 @@ impl Sema<'_, '_> {
             // default argument numbers it (`inline auto f = [](int x = []
             // { return 1; }()) {...};` is `$_0`): only an inline or templated
             // enclosing function does (clang 19 and 22).
-            let templated =
-                self.inst.stack.depth() > 0 || self.lambdas.last().is_some_and(|t| t.heads > 0);
+            let templated = self.inst.stack.in_non_alias_instantiation()
+                || self.is_dependent_decl_context(ctx)
+                || self.lambdas.last().is_some_and(|t| t.heads > 0);
             return (is_function(kind) && (templated || self.in_inline_function(ctx)))
                 .then_some((ctx, None));
         }
@@ -926,8 +927,9 @@ impl Sema<'_, '_> {
             // clang `getCurrentMangleNumberContext`: `inTemplateInstantiation()
             // || CurContext->isDependentContext()` numbers it too; a
             // template parameter list open at the introducer is the latter.
-            let templated =
-                self.inst.stack.depth() > 0 || self.lambdas.last().is_some_and(|t| t.heads > 0);
+            let templated = self.inst.stack.in_non_alias_instantiation()
+                || self.is_dependent_decl_context(ctx)
+                || self.lambdas.last().is_some_and(|t| t.heads > 0);
             return (templated || self.in_inline_function(ctx)).then_some((ctx, None));
         }
         if !no_context_decl && kind == DeclKind::CXXRecord {
@@ -943,7 +945,7 @@ impl Sema<'_, '_> {
                 // declaration, so `Normal` with `inTemplateInstantiation()`
                 // applies; clang 19 and 22: `_ZNK2TCIiEUlvE_clEv`, not
                 // `…TCIiE1mMUlvE_…`; WP-3942).
-                if self.inst.stack.depth() > 0 {
+                if self.inst.stack.in_non_alias_instantiation() {
                     return Some((ctx, None));
                 }
                 return Some((field, Some(field)));
@@ -973,7 +975,8 @@ impl Sema<'_, '_> {
             return (matches!(
                 kind,
                 DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord
-            ) && (self.inst.stack.depth() > 0 || self.is_dependent_decl_context(ctx)))
+            ) && (self.inst.stack.in_non_alias_instantiation()
+                || self.is_dependent_decl_context(ctx)))
             .then_some((ctx, None));
         }
         // A member's signature substituted while its class template is
@@ -984,7 +987,7 @@ impl Sema<'_, '_> {
         // data member of the class is.
         if kind == DeclKind::CXXRecord
             && self.lambda_mangle.var.is_none_or(|v| self.ast.decls.get(v).ctx() != Some(ctx))
-            && self.inst.stack.depth() > 0
+            && self.inst.stack.in_non_alias_instantiation()
         {
             return Some((ctx, None));
         }

@@ -164,6 +164,10 @@ pub(crate) struct Cg<'a> {
     /// The visibility query, memoised per (declaration, computation kind)
     /// (`kiln_ast::visibility`).
     pub vis: kiln_ast::visibility::VisibilityQuery<'a>,
+    /// Memoised [`Cg::record_is_weak_for_rtti`] results by first declaration,
+    /// or `None` when no class declaration in the TU carries
+    /// `__attribute__((weak))` (or `weakref`) so base walks are skipped.
+    pub weak_rtti: Option<std::cell::RefCell<FxHashMap<DeclId, bool>>>,
     /// The begins [`Cg::begin_loc`] found by long walks (WP-2201).
     pub begin_memo: std::cell::RefCell<FxHashMap<kiln_ast::ExprId, Loc>>,
     /// Discardable definitions not yet needed: first declaration → definition.
@@ -518,6 +522,22 @@ impl<'a> Cg<'a> {
                 &crate::visibility::visibility_options(opts),
             ),
             vis: crate::visibility::query(ast, opts),
+            weak_rtti: {
+                use kiln_ast::attr::AttrKind;
+                let has_weak_class = (ast.attrs.has_kind(AttrKind::WEAK)
+                    || ast.attrs.has_kind(AttrKind::WEAKREF))
+                    && ast.attrs.decl_attrs.iter().any(|(d, &list)| {
+                        matches!(
+                            ast.decls.get(d).kind(),
+                            DeclKind::CXXRecord
+                                | DeclKind::ClassTemplateSpecialization
+                                | DeclKind::ClassTemplatePartialSpecialization
+                        ) && ast.lists.iter::<kiln_ast::AttrId>(list).any(|a| {
+                            matches!(ast.attrs.get(a).kind, AttrKind::WEAK | AttrKind::WEAKREF)
+                        })
+                    });
+                has_weak_class.then(std::cell::RefCell::default)
+            },
             begin_memo: std::cell::RefCell::default(),
             di: None,
         }

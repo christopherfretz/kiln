@@ -775,16 +775,24 @@ impl<'a> Vis<'a> {
             // owner's linkage, its semantic context's; at file scope (a
             // default template argument there) it has none (clang
             // `getLVForClosureType`: the translation unit is not a
-            // `NamedDecl`; WP-1062).
-            if ast.exprs.lambdas.get(l).mangling.context.is_none()
-                && ast.decls.get(d).ctx().is_none_or(|c| {
-                    matches!(
-                        ast.decls.get(c).kind(),
-                        DeclKind::TranslationUnit | DeclKind::LinkageSpec | DeclKind::Export
-                    )
-                })
-            {
-                return false;
+            // `NamedDecl`; WP-1062). Inside a function, clang takes the
+            // function's own linkage directly (even when the function is
+            // not inline, e.g. a variable template's `decltype` declared
+            // type; WP-3956).
+            if ast.exprs.lambdas.get(l).mangling.context.is_none() {
+                let Some(c) = ast.decls.get(d).ctx() else { return false };
+                let ck = ast.decls.get(c).kind();
+                if matches!(
+                    ck,
+                    DeclKind::TranslationUnit | DeclKind::LinkageSpec | DeclKind::Export
+                ) {
+                    return false;
+                }
+                if is_function_kind(ck) {
+                    return !in_anon_ns(ast, d)
+                        && !ast.has_internal_linkage_attr(d)
+                        && !is_internal_symbol(ast, c);
+                }
             }
         } else if decl_name(ast, d).is_empty()
             && ast.decls.typedef_for_anon(d).is_none()
@@ -862,8 +870,9 @@ pub fn has_internal_linkage(ast: &Ast, d: DeclId) -> bool {
         if !tag_externally_visible(ast, ast.first(ctx)) {
             return true;
         }
-        // Its owner's linkage is the closure's own (above).
-        if closure_signature_fn(ast, ctx).is_some() || closure_param_ctx(ast, ctx).is_some() {
+        // Its owner's linkage is the closure's own (`tag_externally_visible`
+        // above already accounts for its enclosing function/class/namespace).
+        if ast.closure_lambda(ctx).is_some() {
             return false;
         }
         c = effective_ctx(ast, ctx);

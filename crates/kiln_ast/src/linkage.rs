@@ -633,7 +633,10 @@ impl Ast {
                 if var.spec.storage() == VarStorage::Static {
                     return true;
                 }
-                if vk != DeclKind::Var || templated {
+                if vk != DeclKind::Var
+                    || templated
+                    || matches!(var.templ.get(), Some((TemplLinkKind::Specialization, _)))
+                {
                     return false;
                 }
                 let ty = self.decls.get(p).ty().unwrap_or(QualType::ERROR);
@@ -986,12 +989,20 @@ impl<'a> LinkageWalk<'a> {
                 return self.entity_ref_linkage(c);
             }
             // Numbered closure without a context decl (e.g. default template
-            // arg at file scope, or inside a namespace/function/class).
+            // arg or `decltype`/`noexcept` lambda in a variable template
+            // initializer at file/namespace/class/function scope). An
+            // anonymous-namespace closure is intentionally kept `Internal`
+            // (spec/sema-lambda.md §3.5); inside a function, clang's
+            // `getLVForClosure` uses the function's own linkage directly
+            // (`entity_ref_linkage`, so a numbered closure in a non-inline
+            // external function — e.g. from a variable template's `decltype`
+            // declared type — is `linkonce_odr` while a `static` function's
+            // stays `Internal`).
             if ast.in_anonymous_namespace(d) {
                 return Linkage::Internal;
             }
             return match ast.semantic_parent(d) {
-                Some(f) if is_function_kind(ast.decls.get(f).kind()) => self.local_owner_linkage(f),
+                Some(f) if is_function_kind(ast.decls.get(f).kind()) => self.entity_ref_linkage(f),
                 Some(r) if is_record_kind(ast.decls.get(r).kind()) => self.tag_arg_linkage(r),
                 Some(ns) if ast.decls.get(ns).kind() == DeclKind::Namespace => Linkage::External,
                 _ => Linkage::Internal,

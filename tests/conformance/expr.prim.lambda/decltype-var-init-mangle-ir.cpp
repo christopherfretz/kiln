@@ -5,8 +5,9 @@
 // `ns::ndv<int>` -> `_ZNK2nsUlvE_clEv` linkonce_odr), while direct lambdas and
 // function-template signature `decltype` lambdas keep their mangling contexts.
 //@ expect: ir
+template <class T> auto ne_tu = noexcept([] { return 23; }());
 template <class T> auto dv = decltype([] { return 7; }){};
-int use_dv() { return dv<int>(); }
+int use_dv() { return ne_tu<int> + dv<int>(); }
 
 inline auto di = decltype([] { return 8; }){};
 int use_di() { return di(); }
@@ -19,8 +20,14 @@ int use_ds() { return S<int>::ds(); }
 namespace ns {
 template <class T> auto ndv = decltype([] { return 10; }){};
 inline auto ndi = decltype([] { return 11; }){};
+template <class T> using A = decltype([] { return 3; });
+template <class T> constexpr decltype([] { return 1; }) vt{};
 } // namespace ns
 int use_ns() { return ns::ndv<int>() + ns::ndi(); }
+int use_alias_noninline() { return ns::A<int>{}(); }
+inline int use_alias_inline() { return ns::A<int>{}(); }
+int call_alias_inline() { return use_alias_inline(); }
+int use_vt_decltype() { return ns::vt<int>(); }
 
 template <class T> auto dv_direct = [] { return 12; };
 inline auto di_direct = [] { return 13; };
