@@ -700,3 +700,108 @@ fn named_module_class_scope_and_explicit_spec_linkage() {
         );
     }
 }
+
+fn emit_cpp_ir_compat(src: &str, clang_compat: u32) -> String {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("compat.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine =
+        DiagEngine::new(&sm, &DiagOptions { clang_compat, ..DiagOptions::default() }, sink.clone());
+    let target = Target::for_arch(Arch::X86_64);
+    let opts = ParseOptions { std: Std::Cxx20, clang_compat, ..ParseOptions::default() };
+    let mut tu =
+        parse_tu(&sm, &interner, file, &engine, target.clone(), &opts, ConstexprLimits::default());
+    let errors: Vec<String> =
+        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
+    assert!(errors.is_empty(), "compat={clang_compat} parse errors: {errors:?}");
+    let cg_opts = CodegenOptions {
+        source_filename: "compat.cpp".to_owned(),
+        clang_compat,
+        ..CodegenOptions::default()
+    };
+    emit(&mut tu.ast, &mut tu.oven, &target, &cg_opts).expect("codegen").to_string()
+}
+
+/// WP-4056 r2: class-scope function/variable template explicit specializations
+/// under `extern template` / `template struct` across clang 22 and clang 19
+/// compat levels, plus precompleted nested dynamic class vtables.
+#[test]
+fn class_scope_explicit_inst_compat_levels() {
+    let extern_src = r"
+template <class T> struct O {
+  template <class U> int mt() { return 1; }
+  template <> int mt<int>() { return 2; }
+  template <class U> struct I {};
+  template <> struct I<int> {
+    int k() { return 5; }
+    struct N { virtual T f() { return T(1); } };
+  };
+};
+template <class T> struct Q {
+  template <class U> static inline int iv = 1;
+  template <> inline int iv<int> = 5;
+};
+static_assert(sizeof(O<short>::I<int>::N) > 0);
+extern template struct O<short>;
+extern template struct Q<short>;
+int use() {
+  O<short> o;
+  O<short>::I<int> i;
+  O<short>::I<int>::N n;
+  return o.mt<int>() + i.k() + n.f() + *&Q<short>::iv<int>;
+}
+";
+    let ir22 = emit_cpp_ir_compat(extern_src, 22);
+    let syms22 = parse_ir_sym_kinds(&ir22);
+    assert_eq!(syms22.get("_ZN1OIsE2mtIiEEiv").copied(), Some(IrSymKind::LinkOnceOdrDef));
+    assert_eq!(syms22.get("_ZN1OIsE1IIiE1kEv").copied(), Some(IrSymKind::Decl));
+    assert_eq!(syms22.get("_ZN1OIsE1IIiE1N1fEv").copied(), Some(IrSymKind::Decl));
+    assert!(
+        ir22.contains("@_ZTVN1OIsE1IIiE1NE = linkonce_odr"),
+        "expected linkonce_odr vtable at compat=22:\n{ir22}"
+    );
+    assert!(
+        ir22.contains("@_ZN1QIsE2ivIiEE = linkonce_odr"),
+        "expected linkonce_odr var spec at compat=22:\n{ir22}"
+    );
+
+    let ir19 = emit_cpp_ir_compat(extern_src, 19);
+    let syms19 = parse_ir_sym_kinds(&ir19);
+    assert_eq!(syms19.get("_ZN1OIsE2mtIiEEiv").copied(), Some(IrSymKind::Decl));
+    assert_eq!(syms19.get("_ZN1OIsE1IIiE1kEv").copied(), Some(IrSymKind::Decl));
+    assert!(
+        ir19.contains("@_ZTVN1OIsE1IIiE1NE = linkonce_odr"),
+        "expected linkonce_odr vtable at compat=19:\n{ir19}"
+    );
+    assert!(
+        ir19.contains("@_ZN1QIsE2ivIiEE = linkonce_odr"),
+        "expected linkonce_odr var spec at compat=19:\n{ir19}"
+    );
+
+    let def_only_src = r"
+template <class T> struct O {
+  template <class U> int mt() { return 1; }
+  template <> int mt<int>() { return 2; }
+  template <class U> struct I {};
+  template <> struct I<int> { int k() { return 5; } };
+};
+template <class T> struct Q {
+  template <class U> static inline int iv = 1;
+  template <> inline int iv<int> = 5;
+};
+template struct O<short>;
+template struct Q<short>;
+";
+    let def22 = emit_cpp_ir_compat(def_only_src, 22);
+    let dsyms22 = parse_ir_sym_kinds(&def22);
+    assert_eq!(dsyms22.get("_ZN1OIsE2mtIiEEiv").copied(), None);
+    assert_eq!(dsyms22.get("_ZN1OIsE1IIiE1kEv").copied(), Some(IrSymKind::WeakOdrDef));
+    assert!(!def22.contains("@_ZN1QIsE2ivIiEE"), "var spec must not emit unused at compat=22");
+
+    let def19 = emit_cpp_ir_compat(def_only_src, 19);
+    let dsyms19 = parse_ir_sym_kinds(&def19);
+    assert_eq!(dsyms19.get("_ZN1OIsE2mtIiEEiv").copied(), Some(IrSymKind::WeakOdrDef));
+    assert_eq!(dsyms19.get("_ZN1OIsE1IIiE1kEv").copied(), Some(IrSymKind::WeakOdrDef));
+    assert!(!def19.contains("@_ZN1QIsE2ivIiEE"), "var spec must not emit unused at compat=19");
+}

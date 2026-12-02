@@ -1908,7 +1908,7 @@ fn fn_shares_local_linkage(ast: &Ast, f: DeclId) -> bool {
                 SpecKind::ImplicitInstantiation
                     | SpecKind::ExplicitInstantiationDeclaration
                     | SpecKind::ExplicitInstantiationDefinition
-            ) || ast.is_instantiated_explicit_spec(first)
+            ) || ast.class_scope_specialization_pattern(first).is_some()
         }),
         _ => false,
     }

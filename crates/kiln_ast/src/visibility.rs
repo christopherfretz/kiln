@@ -744,7 +744,9 @@ impl<'a> VisibilityQuery<'a> {
                 )
             )
         };
-        if explicit_inst(own) || explicit_inst(ast.governing_explicit_inst_kind(first)) {
+        if explicit_inst(own)
+            || explicit_inst(ast.governing_explicit_inst_kind_compat(first, self.opts.clang_compat))
+        {
             return false;
         }
         self.fn_inlined(first)

@@ -711,12 +711,24 @@ impl<'a> Cg<'a> {
         }
         self.emit_ref_vars(ctx, true)?;
         let ends = if ctx == ast.tu { self.member_ends(&members) } else { Vec::new() };
+        // Completion epochs only increase. A PCH prefix ends before
+        // draining pending instantiations, and continuation adds its
+        // epochs after the prefix's. The TU drain shares the final epoch.
+        let mut fn_insts = ast.decls.fn_def_insts().iter().peekable();
+        let tu_end = u32::try_from(ast.decls.top_level_ends().len()).unwrap_or(u32::MAX);
         for (i, &d) in members.iter().enumerate() {
             if let Some(&e) = epochs.get(i) {
                 self.walk_epoch = e;
             }
             if let Some(&k) = ends.get(i) {
                 self.cov_defer_insts(k);
+                while let Some(&&(f, at)) = fn_insts.peek() {
+                    if at > k || at >= tu_end {
+                        break;
+                    }
+                    fn_insts.next();
+                    self.reserve_eager_function_name(f);
+                }
             }
             self.emit_ref_vars(d, false)?;
             if ctx == ast.tu
@@ -1214,7 +1226,7 @@ impl<'a> Cg<'a> {
                             self.emit_global_fn(m)?;
                         }
                     } else if anonymous_class(ast, d) && has_body {
-                        self.reserve_inline_member_name(m);
+                        self.reserve_internal_inline_name(m);
                     }
                 }
                 DeclKind::CXXConstructor | DeclKind::CXXDestructor => {
@@ -1439,7 +1451,7 @@ impl<'a> Cg<'a> {
                 if ast
                     .spec_info(d)
                     .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
-                    && !ast.is_instantiated_explicit_spec(d) => {}
+                    && ast.class_scope_specialization_pattern(d).is_none() => {}
             Some(_) => return Ok(()),
         }
         let members: Vec<DeclId> = ast.decls.members(d).collect();
@@ -1496,7 +1508,7 @@ impl<'a> Cg<'a> {
                 if ast
                     .spec_info(d)
                     .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
-                    && !ast.is_instantiated_explicit_spec(d) => {}
+                    && ast.class_scope_specialization_pattern(d).is_none() => {}
             Some(_) => return Ok(()),
         }
         let eligible = |s: &Self, f: DeclId| {
@@ -1506,7 +1518,7 @@ impl<'a> Cg<'a> {
                         || (ast
                             .spec_info(f)
                             .is_some_and(|(_, si)| si.kind == SpecKind::ExplicitSpecialization)
-                            && !ast.is_instantiated_explicit_spec(f)))
+                            && ast.class_scope_specialization_pattern(f).is_none()))
             }) && !ast.decls.get(f).has(DeclFlags::INVALID)
                 && !s.module_non_inline_def(f)
         };
@@ -1517,7 +1529,7 @@ impl<'a> Cg<'a> {
                     if self.has_fn_attr(m, kiln_ast::attr::AttrKind::USED) {
                         self.emit_global_fn(m)?;
                     } else if ast.closure_lambda(d).is_none() {
-                        self.reserve_inline_member_name(m);
+                        self.reserve_internal_inline_name(m);
                     }
                 }
                 DeclKind::CXXConstructor | DeclKind::CXXDestructor
@@ -1545,13 +1557,47 @@ impl<'a> Cg<'a> {
 
     /// Records the name of an internal inline definition as clang's
     /// `EmitGlobal` does when it defers that definition to first use.
-    fn reserve_inline_member_name(&mut self, m: DeclId) {
+    fn reserve_internal_inline_name(&mut self, m: DeclId) {
         let ast = self.ast;
         if !ast.decls.get(m).has(DeclFlags::IMPLICIT)
             && !ast.decls.function(m).is_some_and(|f| f.spec.is_immediate())
             && self.fn_internal(m)
         {
-            let _ = mangle::mangle_decl(ast, &mut self.anon, ast.first(m));
+            let first = ast.first(m);
+            let _ = if matches!(
+                ast.decls.get(m).kind(),
+                DeclKind::CXXConstructor | DeclKind::CXXDestructor
+            ) {
+                mangle::mangle_structor(ast, &mut self.anon, first, mangle::Structor::Base)
+            } else {
+                mangle::mangle_decl(ast, &mut self.anon, first)
+            };
+        }
+    }
+
+    /// Clang names a function definition when Sema hands it to
+    /// `EmitGlobal`, even when its body will be emitted at first use.
+    /// Preserve that point for eager constexpr instantiations and their
+    /// internal anonymous types ([temp.inst]/5, WP-3984).
+    fn reserve_eager_function_name(&mut self, f: DeclId) {
+        let ast = self.ast;
+        let n = ast.decls.get(f);
+        if matches!(
+            n.kind(),
+            DeclKind::Function
+                | DeclKind::CXXMethod
+                | DeclKind::CXXConversion
+                | DeclKind::CXXConstructor
+                | DeclKind::CXXDestructor
+        ) && !n.has(DeclFlags::INVALID)
+            && !n.has(DeclFlags::DEPENDENT_CTX)
+            && ast
+                .decls
+                .function(f)
+                .is_some_and(|x| x.spec.constexpr_kind() == ConstexprKind::Constexpr)
+            && !self.held.contains(&ast.first(f))
+        {
+            self.reserve_internal_inline_name(f);
         }
     }
 
@@ -1564,7 +1610,7 @@ impl<'a> Cg<'a> {
                 || (ast
                     .spec_info(m)
                     .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
-                    && !ast.is_instantiated_explicit_spec(m))
+                    && ast.class_scope_specialization_pattern(m).is_none())
         };
         ast.modules.active
             && ast.decls.function(m).is_some_and(|f| f.body.is_some() && non_instantiated(f))
@@ -1784,7 +1830,11 @@ impl<'a> Cg<'a> {
     pub(crate) fn em(&self) -> Emit<'a> {
         Emit::new(
             self.ast,
-            EmissionOpts { c: self.opts.c.is_some(), gnu89_inline: self.opts.gnu89_inline },
+            EmissionOpts {
+                c: self.opts.c.is_some(),
+                gnu89_inline: self.opts.gnu89_inline,
+                clang_compat: self.opts.clang_compat,
+            },
         )
     }
 
@@ -1857,16 +1907,10 @@ impl<'a> Cg<'a> {
                 // An explicit specialization declared in a class template
                 // is redeclared with each instantiated class, which the
                 // walk does not reach either.
-                let in_instantiated = || {
-                    ctx.and_then(|c| ast.spec_info(c)).is_some_and(|(_, s)| {
-                        s.kind != SpecKind::ExplicitSpecialization
-                            || ctx.is_some_and(|c| ast.is_instantiated_explicit_spec(c))
-                    })
-                };
                 in_class
                     && ast.spec_info(first).is_some_and(|(_, s)| {
                         s.kind == SpecKind::ImplicitInstantiation
-                            || (s.kind == SpecKind::ExplicitSpecialization && in_instantiated())
+                            || ast.class_scope_specialization_pattern(first).is_some()
                     })
             }
             _ => false,
@@ -2122,7 +2166,7 @@ impl<'a> Cg<'a> {
         let first = ast.first(d);
         let explicit_spec = (ast.spec_info(first).map(|(_, s)| s.kind)
             == Some(SpecKind::ExplicitSpecialization)
-            && !ast.is_instantiated_explicit_spec(first))
+            && ast.class_scope_specialization_pattern(first).is_none())
             || self.is_member_explicit_spec(first);
         spec(d) || (!explicit_spec && ast.instantiated_from(first).is_some_and(spec))
     }
@@ -2154,7 +2198,7 @@ impl<'a> Cg<'a> {
     /// class's kind to its members in `InstantiateClassMembers`).
     /// `None` when implicit or an explicit specialization.
     pub(crate) fn explicit_inst_kind(&self, first: DeclId) -> Option<SpecKind> {
-        self.ast.governing_explicit_inst_kind(first)
+        self.ast.governing_explicit_inst_kind_compat(first, self.opts.clang_compat)
     }
 
     // ---- types ---------------------------------------------------------
@@ -4340,6 +4384,11 @@ impl<'a> Cg<'a> {
                 }
             }
             Some((TemplLinkKind::Specialization, _)) => match ast.spec_info(first)?.1.kind {
+                SpecKind::ExplicitSpecialization
+                    if ast.class_scope_specialization_pattern(first).is_some() =>
+                {
+                    Some(Linkage::LinkOnceOdr)
+                }
                 SpecKind::ExplicitSpecialization => None,
                 k if explicit(k) => Some(Linkage::WeakOdr),
                 _ => Some(Linkage::LinkOnceOdr),

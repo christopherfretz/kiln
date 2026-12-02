@@ -131,6 +131,10 @@ impl Substituter<'_, '_, '_> {
         let Some(v) = self.sema.act_on_declarator(&ds, ty, &dr) else { return Err(SubstFail) };
         self.copy_begin_loc(m, v, ty);
         self.locals.insert(m, DeclOrPack::Decl(v));
+        let pattern = self.sema.ast.first(m);
+        if let Some((i, _)) = self.sema.ast.spec_info(v) {
+            self.sema.ast.templates.update_spec(i, |s| s.from = pattern);
+        }
         self.class_attrs(v, m);
         self.var_init(m, v)?;
         Ok(v)

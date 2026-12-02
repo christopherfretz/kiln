@@ -625,6 +625,9 @@ impl Sema<'_, '_> {
             return Ok(None);
         }
         let name_loc = d.name_loc();
+        if inst.is_none() {
+            self.warn_explicit_spec_storage(ds, d);
+        }
         // [temp.expl.spec]/2, [temp.dep.general]: a class-scope explicit
         // specialization in a dependent class with no member function
         // template of the name (clang's
@@ -797,6 +800,7 @@ impl Sema<'_, '_> {
             return None;
         }
         self.templ.cur = None;
+        self.warn_explicit_spec_storage(ds, d);
         let notes = !matches!(name.kind(), DeclNameKind::Conversion);
         let m = self.match_function_spec_noted(templates, None, name, ty, false, loc, notes)?;
         self.act_on_explicit_function_spec(ds, ty, d, m, loc)
@@ -2238,7 +2242,14 @@ impl Sema<'_, '_> {
             .types
             .arg_list_flags(targs)
             .intersects(kiln_ast::types::TypeFlags::DEPENDENT_INSTANTIATION);
-        if !dependent {
+        let dep_var = self.member_overload(e).is_some_and(|x| {
+            self.ovl.members.get(&x).is_some_and(|m| {
+                self.kind_of(m.decls[0]) == DeclKind::VarTemplate
+                    && (self.ast.decls.get(m.decls[0]).has(DeclFlags::DEPENDENT_CTX)
+                        || self.ast.types.is_dependent(m.obj_ty))
+            })
+        });
+        if !dependent && !dep_var {
             if let Some(x) = self.member_overload(e)
                 && self
                     .ovl

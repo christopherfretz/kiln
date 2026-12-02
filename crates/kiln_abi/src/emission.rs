@@ -28,12 +28,20 @@ use crate::mangle;
 
 /// The command-line inputs of the emission rules. Optimization does not
 /// count: an `available_externally` copy is still `Elsewhere`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EmissionOpts {
     /// The unit is C (C99 inline semantics), not C++.
     pub c: bool,
     /// `-fgnu89-inline` (or a C standard before C99): GNU `extern inline`.
     pub gnu89_inline: bool,
+    /// `-fclang-compat` major version (defaults to 22).
+    pub clang_compat: u32,
+}
+
+impl Default for EmissionOpts {
+    fn default() -> Self {
+        Self { c: false, gnu89_inline: false, clang_compat: 22 }
+    }
 }
 
 /// The answer of the emission query.
@@ -471,7 +479,7 @@ impl<'a> Emit<'a> {
             .function(first)
             .is_some_and(|f| f.spec.defaulted() == Defaulted::Explicit);
         if !defaulted
-            && self.ast.governing_explicit_inst_kind(first)
+            && self.ast.governing_explicit_inst_kind_compat(first, self.o.clang_compat)
                 == Some(SpecKind::ExplicitInstantiationDeclaration)
         {
             Some(Elsewhere::ExplicitInstDeclaration)
@@ -508,7 +516,7 @@ impl<'a> Emit<'a> {
             Some((TemplLinkKind::Specialization, _)) => {
                 ast.spec_info(first).is_none_or(|(_, s)| {
                     s.kind != SpecKind::ExplicitSpecialization
-                        || ast.is_instantiated_explicit_spec(first)
+                        || ast.class_scope_specialization_pattern(first).is_some()
                 })
             }
             _ => false,
@@ -593,12 +601,17 @@ impl<'a> Emit<'a> {
                     || self.enclosing_is_implicit_instantiation(ast.decls.get(first).ctx())
             }
             Some((TemplLinkKind::Specialization, _)) => {
-                if ast.is_instantiated_explicit_spec(first) {
+                if ast.class_scope_specialization_pattern(first).is_some() {
                     // A class-scope explicit specialization instantiated
                     // with its enclosing class template (CWG 727) has vague
-                    // linkage whenever its enclosing class is an implicit
-                    // instantiation.
-                    ast.excluded_from_explicit_instantiation(first)
+                    // linkage whenever it is not governed by an enclosing
+                    // explicit instantiation: always for variables and
+                    // (at clang-compat >= 22) for functions, or when the
+                    // enclosing class is an implicit instantiation.
+                    let governed_by_enclosing =
+                        self.o.clang_compat < 22 && ast.decls.function(first).is_some();
+                    !governed_by_enclosing
+                        || ast.excluded_from_explicit_instantiation(first)
                         || self.enclosing_is_implicit_instantiation(ast.decls.get(first).ctx())
                 } else {
                     ast.spec_info(first)
@@ -619,7 +632,10 @@ impl<'a> Emit<'a> {
         let ast = self.ast;
         while let Some(c) = ctx {
             if let Some((_, s)) = ast.spec_info(c) {
-                if ast.is_instantiated_explicit_spec(c) {
+                if ast.class_scope_specialization_pattern(c).is_some() {
+                    if ast.excluded_from_explicit_instantiation(c) {
+                        return true;
+                    }
                     ctx = ast.decls.get(c).ctx();
                     continue;
                 }
@@ -677,7 +693,7 @@ impl<'a> Emit<'a> {
     /// specialization ([temp.explicit]/10; clang `GVA_StrongODR`: the
     /// definition is emitted `weak_odr` in a comdat, even when unused).
     pub fn is_explicit_inst_definition(&self, first: DeclId) -> bool {
-        self.ast.governing_explicit_inst_kind(first)
+        self.ast.governing_explicit_inst_kind_compat(first, self.o.clang_compat)
             == Some(SpecKind::ExplicitInstantiationDefinition)
     }
 
@@ -697,7 +713,7 @@ impl<'a> Emit<'a> {
         if !m.active {
             return None;
         }
-        let (gov, kind) = self.ast.governing_explicit_inst(first)?;
+        let (gov, kind) = self.ast.governing_explicit_inst_compat(first, self.o.clang_compat)?;
         if kind != SpecKind::ExplicitInstantiationDefinition {
             return None;
         }
@@ -877,7 +893,8 @@ impl<'a> Emit<'a> {
         }
         let first = ast.first(def);
         ast.spec_info(first).is_some_and(|(_, s)| {
-            s.kind != SpecKind::ExplicitSpecialization || ast.is_instantiated_explicit_spec(first)
+            s.kind != SpecKind::ExplicitSpecialization
+                || ast.class_scope_specialization_pattern(first).is_some()
         }) || ast
             .member_spec_info(first)
             .is_some_and(|(_, m)| m.kind != SpecKind::ExplicitSpecialization)
@@ -888,16 +905,12 @@ impl<'a> Emit<'a> {
     /// instantiated by a definition keeps its implicit kind (Sema marks
     /// the member classes that instantiation defined; clang
     /// `InstantiateClassMembers`), so its vtable is emitted only if used.
-    /// An instantiated class-scope explicit specialization (CWG 727) is
-    /// likewise already defined with its enclosing class's body, so its
-    /// vtable stays vague (`linkonce_odr`) under both `template struct`
-    /// and `extern template struct`.
+    /// A class-scope explicit specialization is a boundary for vtable
+    /// and RTTI emission. A member class inside it that has its own
+    /// explicit instantiation kind still uses that kind.
     pub fn vtable_explicit_inst_kind(&self, first: DeclId) -> Option<SpecKind> {
         let ast = self.ast;
-        if ast.is_instantiated_explicit_spec(first) {
-            return None;
-        }
-        match self.class_explicit_inst_kind(first) {
+        match self.class_instantiation_kind(first, false) {
             Some(SpecKind::ExplicitInstantiationDefinition) => {
                 let own = ast
                     .spec_info(first)
@@ -913,8 +926,17 @@ impl<'a> Emit<'a> {
     /// The explicit instantiation kind of class `first`, itself or as a
     /// member class of an explicitly instantiated class (the innermost
     /// non-implicit kind decides; `None` when implicit or explicitly
-    /// specialized).
+    /// specialized). An instantiated class-scope specialization reads
+    /// its enclosing class's kind.
     pub fn class_explicit_inst_kind(&self, first: DeclId) -> Option<SpecKind> {
+        self.class_instantiation_kind(first, true)
+    }
+
+    fn class_instantiation_kind(
+        &self,
+        first: DeclId,
+        inherit_through_class_scope_specialization: bool,
+    ) -> Option<SpecKind> {
         let ast = self.ast;
         let mut c = Some(first);
         while let Some(d) = c {
@@ -934,7 +956,10 @@ impl<'a> Emit<'a> {
                     | SpecKind::ExplicitInstantiationDefinition),
                 ) => return Some(k),
                 Some(SpecKind::ImplicitInstantiation | SpecKind::Undeclared) => {}
-                Some(SpecKind::ExplicitSpecialization) if ast.is_instantiated_explicit_spec(d) => {}
+                Some(SpecKind::ExplicitSpecialization)
+                    if inherit_through_class_scope_specialization
+                        && ast.class_scope_specialization_pattern(d).is_some()
+                        && !ast.excluded_from_explicit_instantiation(d) => {}
                 _ => return None,
             }
             c = ast.decls.get(d).ctx();

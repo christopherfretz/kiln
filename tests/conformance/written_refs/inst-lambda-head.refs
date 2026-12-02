@@ -39,7 +39,7 @@
 31:15-31:16  operator  '(' -> (dependent) close=31:22 in=loc()::L::h@29:9 search=operator():per-instantiation(member,conversions)
 31:15-31:16  operator  '(' -> loc()::L::h()::(lambda)::operator()<m::T, void>@30:16 found=loc()::L::h()::(lambda)::operator()@30:16 spec=loc()::L::h@29:9 how=member routes=none search=operator():member+conversions
 34:10-34:11  type  'L' -> L@28:10 in=loc@27:24
-34:14-34:15  member  'h' -> loc()::L::h@29:9 in=loc@27:24
+34:14-34:15  member  'h' -> loc()::L::h@29:9 in=loc@27:24 would-be-dep
 38:50-38:51  nns  'T' -> T@38:23 in=nest()::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@38:14
 38:53-38:54  type  'X' -> (dependent) q=38:50 in=nest()::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@38:14
 38:53-38:54  type  'X' -> n::S::X@15:40 spec=nest()::(lambda)::operator()(int)::(lambda)::operator()<n::S, void>@38:14

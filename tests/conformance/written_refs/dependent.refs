@@ -1,5 +1,5 @@
 12:3-12:4  type  'T' -> T@11:17 in=Holder::value@12:5
-13:29-13:34  expr  'value' -> Holder::value@12:5 in=Holder::size@13:7
+13:29-13:34  expr  'value' -> Holder::value@12:5 in=Holder::size@13:7 would-be-dep
 13:35-13:39  member  'size' -> (dependent) in=Holder::size@13:7
 13:35-13:39  member  'size' -> user::U::size@27:7 spec=Holder<user::U>::size@13:7
 13:44-13:49  expr  'fixed' -> fixed@9:5 in=Holder::size@13:7

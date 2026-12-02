@@ -664,7 +664,17 @@ impl Sema<'_, '_> {
         } else {
             ty
         };
-        let vspec = self.var_spec(ds, d);
+        let mut vspec = self.var_spec(ds, d);
+        // [dcl.constexpr]/1 (C++17, P0386): an in-class constexpr static data
+        // member (including a class-scope specialization of a member variable
+        // template) is implicitly inline.
+        if vspec.is_constexpr()
+            && !vspec.is_inline()
+            && self.implies_inline_static()
+            && self.kind_of(self.ctx) == DeclKind::CXXRecord
+        {
+            vspec = vspec.with_inline(true).with_inline_implied(true);
+        }
         let r = if let Some(head) = head {
             self.act_on_var_partial_spec(ty, vspec, d, sid, head)
         } else {
@@ -676,13 +686,7 @@ impl Sema<'_, '_> {
             }
             // [temp.expl.spec]/2 (C++20 wording removed in C++23):
             // clang accepts a storage class as an extension.
-            if let Some((s, l)) = ds.storage {
-                let len = u32::try_from(s.spelling().len()).unwrap_or(0);
-                let w = self
-                    .diag(DiagId::sema_explicit_spec_storage_class, l)
-                    .range(kiln_source::Span::new(l, l.with_offset(len)));
-                self.emit(w);
-            }
+            self.warn_explicit_spec_storage(ds, d);
             self.act_on_explicit_var_spec(ty, vspec, d, sid)
         };
         self.templ.cur = None;
@@ -835,6 +839,13 @@ impl Sema<'_, '_> {
                 return Err(());
             }
             SpecKind::ExplicitSpecialization => {
+                if self.kind_of(self.ctx) == DeclKind::CXXRecord {
+                    let msg =
+                        self.diag(DiagId::sema_duplicate_member, loc).arg(self.decl_name(tmpl));
+                    let msg = self.note_prev(msg, self.ast.latest(spec), false);
+                    self.emit(msg);
+                    return Err(());
+                }
                 // [temp.expl.spec]/14: an explicit specialization of a static
                 // data member template without an initializer is a declaration,
                 // not a definition (WP-3892).
