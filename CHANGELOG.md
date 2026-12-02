@@ -8,6 +8,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4055)
+
+- Elaborated-type-specifiers introducing a new tag inside a non-friend
+  qualified out-of-line definition or declarator (e.g.
+  `struct N::C { struct Fresh* p; };`,
+  `void N::f(int = sizeof(struct Fresh*)) {}`,
+  `int N::C::x = sizeof(struct Fresh*);`, and template/nested-class
+  equivalents) now declare the tag in the qualifier's enclosing namespace
+  (`N`) rather than unwinding to the lexical namespace (`::`), matching
+  Clang 19 & 22 (`DeclaratorScope::friend` in `Sema::tag_decl_context`).
+  Qualified friend declarators (`friend int ::O::fs<>(struct MB *);`,
+  `friend int ::O::X::f<>(struct MB *);`, including inside out-of-line
+  classes) continue to unwind their friend qualifier back to the
+  befriending class's enclosing namespace or block scope (preserving
+  WP-3868). Namespace-view tag stability now answers unrelated moves past
+  out-of-line elaborated declarations while still refusing moves into a
+  qualified friend's qualifier namespace.
+
 ### Fixed (WP-4032 stage 0)
 
 - Namespace lookup views refuse a new namespace when an inline enclosing

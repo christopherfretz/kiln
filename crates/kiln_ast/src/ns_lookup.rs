@@ -2650,10 +2650,12 @@ impl<'a, 'c> View<'a, 'c> {
                 if added.is_none() && !edits.changes_routes && !edits.changes_types {
                     return true;
                 }
-                // A qualified out-of-line declarator can look up the
-                // name in a different namespace from the tag's home.
-                // WP-4055 fixes the recorded home. Until then, refuse
-                // when a change can affect lookup in the other scope.
+                // A qualified friend declarator looks up the name in the
+                // qualifier's namespace (`use_.context`) while declaring the
+                // tag in the enclosing lexical namespace (`use_.namespace`,
+                // WP-3868). Refuse when an edit can affect lookup in the
+                // qualifier scope. Non-friend out-of-line declarators record
+                // the same enclosing namespace on both (WP-4055).
                 if self.ast.enclosing_namespace(use_.context) != use_.namespace {
                     return false;
                 }
