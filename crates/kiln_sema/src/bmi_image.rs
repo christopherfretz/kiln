@@ -7817,6 +7817,28 @@ mod tests {
         assert!(decode(&encode(&img)).is_err());
     }
 
+    /// spec/ast.md §18.9.1 (WP-3919): the `conv_written` section's rows
+    /// are function records in ascending order, each once; anything else
+    /// is an error.
+    #[test]
+    fn rejects_corrupt_conv_written() {
+        let int = QRef { ty: BuiltinType::Int as u32, quals: 0 };
+        let mut img = sample();
+        img.conv_written = vec![(2, int), (7, int)];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        let corrupt: [(&str, Vec<(u32, QRef)>); 4] = [
+            ("out of order", vec![(7, int), (2, int)]),
+            ("twice", vec![(2, int), (2, int)]),
+            ("not a function", vec![(2, int), (6, int)]),
+            ("record out of range", vec![(2, int), (NONE, int)]),
+        ];
+        for (what, rows) in corrupt {
+            let mut img = sample();
+            img.conv_written = rows;
+            assert!(decode(&encode(&img)).is_err(), "{what}");
+        }
+    }
+
     /// spec/modules.md §11.11 "Part 2a" (stage S3): a class record that
     /// is malformed or inconsistent with its class is an error.
     #[test]

@@ -4945,7 +4945,11 @@ a separate table: the main table keeps one entry per written name.
   `spec-redecl-member-var.cpp`, `spec-redecl-default-arg.cpp`): when the definition is instantiated,
   every declaration of a member function, function template or static
   data member other than its first (written outside a class, or as a
-  friend of a class that is not templated) substitutes its own return
+  friend of a class that is not templated; a friend naming a member of
+  a class template, `template<class T> friend typename T::Y C<T>::m();`
+  in a plain class, is not a redeclaration, in clang
+  (`-Wunsupported-friend`) or kiln, and gets no row and no miss)
+  substitutes its own return
   and parameter
   types (or the member's type) at its own occurrences
   (`Substituter::redecl_written_types` over `other_redecls`, each a
