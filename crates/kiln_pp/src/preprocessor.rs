@@ -986,7 +986,8 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             return PpItem::Token(t);
         }
         let t = self.lex().tok;
-        if t.span.lo.is_macro()
+        if self.macro_history.is_some()
+            && t.span.lo.is_macro()
             && let TokKind::Identifier(name) = t.kind
         {
             self.macro_history_name(t.span.lo, name);
@@ -1098,7 +1099,8 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                     h(c);
                 }
             }
-            if !self.in_directive
+            if self.macro_history.is_some()
+                && !self.in_directive
                 && !self.quiet_lex
                 && let TokKind::Identifier(name) = t.kind
             {
