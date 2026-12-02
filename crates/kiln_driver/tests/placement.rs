@@ -48,11 +48,21 @@ fn with_unit(
     scope: PpRecordScope,
     inspect: impl FnOnce(Unit<'_>),
 ) {
-    let i = Arc::new(Interner::new());
     let sm = SourceManager::new();
+    with_source_unit(&sm, code, headers, scope, inspect);
+}
+
+fn with_source_unit(
+    sm: &SourceManager,
+    code: &str,
+    headers: &[(&str, &str)],
+    scope: PpRecordScope,
+    inspect: impl FnOnce(Unit<'_>),
+) {
+    let i = Arc::new(Interner::new());
     let main = sm.add_virtual("placements.cpp", code.to_owned()).unwrap();
     let sink = MemorySink::new();
-    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let engine = DiagEngine::new(sm, &DiagOptions::default(), sink.clone());
     let opts = ParseOptions { decl_extents: true, ..Default::default() };
     let mut po = PpOptions::new(Std::Cxx26);
     po.pp_record = true;
@@ -61,7 +71,7 @@ fn with_unit(
     po.modules = Some(kiln_pp::ModuleOptions::default());
     let resolver =
         headers.iter().fold(MemoryResolver::new(), |r, (name, text)| r.with_header(name, text));
-    let mut pp = Preprocessor::new(&sm, &engine, &i, po);
+    let mut pp = Preprocessor::new(sm, &engine, &i, po);
     pp.set_include_resolver(Box::new(resolver));
     pp.enter_main_file(main);
     let (tu, pp) = kiln_parse::parse_preprocessed(
@@ -73,7 +83,7 @@ fn with_unit(
         ConstexprLimits::default(),
     );
     assert_eq!(engine.error_count(), 0, "{code}: {:?}", sink.take());
-    inspect(Unit { ast: &tu.ast, sm: &sm, pp: pp.record().unwrap(), main });
+    inspect(Unit { ast: &tu.ast, sm, pp: pp.record().unwrap(), main });
 }
 
 fn with_structure(code: &str, headers: &[(&str, &str)], inspect: impl FnOnce(Unit<'_>)) {
@@ -145,6 +155,55 @@ fn members_and_linkage_blocks_close_their_interiors() {
     let src = "namespace N {} extern \"C++\" { namespace N { int value; } }";
     with_structure(src, &[], |u| {
         assert_eq!(u.at(before(src, "int value;")), Err(R::InsideLinkageOrExport));
+    });
+}
+
+#[test]
+fn every_namespace_opening_inside_a_wrapper_is_refused() {
+    for src in [
+        "extern \"C\" { namespace N { int first; } namespace N { int again; } }",
+        "extern \"C++\" { namespace N { namespace Deep { int first; } } }",
+        "export module m; export { namespace N { int first; } namespace N { int again; } }",
+        r#"extern "C" namespace N { int first; }"#,
+        "export module m; export namespace N { int first; }",
+    ] {
+        with_structure(src, &[], |u| {
+            for (at, _) in src.match_indices("int ") {
+                assert_eq!(u.at(at), Err(R::InsideLinkageOrExport), "{src}");
+            }
+        });
+    }
+}
+
+#[test]
+fn namespace_template_neighbours_are_the_template_declarations() {
+    let src = "namespace N {
+               int first;
+               template<class T> void fun(T);
+               template<class T> struct Class {};
+               template<class T> int var;
+               template<class T> using Alias = T;
+               int last;
+               }";
+    with_structure(src, &[], |u| {
+        let expected = [
+            ("fun", DeclKind::FunctionTemplate),
+            ("Class", DeclKind::ClassTemplate),
+            ("var", DeclKind::VarTemplate),
+            ("Alias", DeclKind::TypeAliasTemplate),
+        ];
+        let boundaries: Vec<_> = src
+            .match_indices("template<")
+            .map(|(at, _)| at)
+            .chain([before(src, "int last")])
+            .collect();
+        for ((name, kind), offsets) in expected.into_iter().zip(boundaries.windows(2)) {
+            let next = u.at(offsets[0]).unwrap().next.unwrap();
+            let prev = u.at(offsets[1]).unwrap().prev.unwrap();
+            assert_eq!(prev, next, "{name}");
+            assert_eq!(u.name(Some(next)), Some(name));
+            assert_eq!(u.ast.decls.get(next).kind(), kind, "{name}");
+        }
     });
 }
 
@@ -228,6 +287,87 @@ END
         assert_eq!(p.next, None);
         let p = u.at(after(src, "END\n")).unwrap();
         assert_eq!(p.opening, u.ast.tu);
+    });
+}
+
+#[test]
+fn macro_can_finish_one_member_and_begin_another() {
+    let src = "#define TWO int a; int b =\nnamespace N {\nTWO 3;\nint c;\n}";
+    with_structure(src, &[], |u| {
+        let p = u.at(before(src, "TWO 3;")).unwrap();
+        assert_eq!(p.prev, None);
+        assert_eq!(u.name(p.next), Some("a"));
+        assert!(u.at(before(src, "3;")).is_err());
+        let p = u.at(after(src, "TWO 3;")).unwrap();
+        assert_eq!(u.name(p.prev), Some("b"));
+        assert_eq!(u.name(p.next), Some("c"));
+    });
+    let src = "#define TWO 3; int b;\nnamespace N {\nint a = TWO\nint c;\n}";
+    with_structure(src, &[], |u| {
+        let p = u.at(before(src, "int a =")).unwrap();
+        assert_eq!(u.name(p.next), Some("a"));
+        let p = u.at(after(src, "a = TWO")).unwrap();
+        assert_eq!(u.name(p.prev), Some("b"));
+        assert_eq!(u.name(p.next), Some("c"));
+    });
+}
+
+#[test]
+fn header_members_supply_neighbours_in_the_includer() {
+    let src = r#"namespace N { int before;
+
+#include "one.h"
+
+#include "two.h"
+
+int after; }"#;
+    let headers = [
+        ("one.h", "int first, second;\n#include \"inner.h\"\n"),
+        ("two.h", "#include \"deep.h\"\nint last;\n"),
+        ("inner.h", "int third;\n"),
+        ("deep.h", "int fourth;\n"),
+    ];
+    with_structure(src, &headers, |u| {
+        for (text, left, right) in [
+            ("before;\n", "before", "first"),
+            ("#include \"one.h\"\n", "third", "fourth"),
+            ("#include \"two.h\"\n", "last", "after"),
+        ] {
+            let p = u.at(after(src, text)).unwrap();
+            assert_eq!(u.name(Some(p.opening)), Some("N"));
+            assert_eq!(u.name(p.prev), Some(left), "{text}");
+            assert_eq!(u.name(p.next), Some(right), "{text}");
+        }
+        for (at, _) in src.match_indices("#include") {
+            assert_eq!(u.at(at), Err(R::InsideDirective));
+        }
+    });
+    let top = "#include \"top.h\"\nint main_member;";
+    with_structure(top, &[("top.h", "int file_member;\n")], |u| {
+        let p = u.at(before(top, "int main_member")).unwrap();
+        assert_eq!(p.opening, u.ast.tu);
+        assert_eq!(u.name(p.prev), Some("file_member"));
+        assert_eq!(u.name(p.next), Some("main_member"));
+    });
+}
+
+#[test]
+fn header_members_can_share_an_include_with_a_split_declaration() {
+    let src = "namespace N {\n\n#include \"start.h\"\n3;\n}";
+    with_structure(src, &[("start.h", "int first;\nint split =\n")], |u| {
+        let p = u.at(after(src, "N {\n")).unwrap();
+        assert_eq!(u.name(p.next), Some("first"));
+        assert_eq!(u.at(before(src, "#include")), Err(R::InsideDirective));
+        assert_eq!(u.name(u.at(after(src, "3;")).unwrap().prev), Some("split"));
+    });
+
+    let src = "namespace N {\r\nint split =\r\n#include \"finish.h\"\r\nint after;\r\n}";
+    with_structure(src, &[("finish.h", "3;\nint last;\n")], |u| {
+        let p = u.at(before(src, "int after")).unwrap();
+        assert_eq!(u.name(p.prev), Some("last"));
+        assert_eq!(u.name(p.next), Some("after"));
+        let newline = after(src, "finish.h\"\r");
+        assert!(u.at(newline).is_err());
     });
 }
 
@@ -376,6 +516,20 @@ fn missing_unit_text_and_records_fail_closed() {
 }
 
 #[test]
+fn restored_snapshot_prefix_is_not_editable() {
+    let prefix = SourceManager::new();
+    let header = prefix.add_virtual("snapshot.h", "int in_prefix;".into()).unwrap();
+    let mut writer = kiln_snap::Writer::new();
+    writer.put(&prefix);
+    let restored: SourceManager = kiln_snap::Reader::new(writer.as_bytes()).get().unwrap();
+    assert!(restored.is_snapshot_prefix_loc(restored.loc(header, 0)));
+    with_source_unit(&restored, "int live;", &[], PpRecordScope::Structure, |u| {
+        assert_eq!(u.check(header, 0), Err(R::NotEditable));
+        assert_eq!(u.name(u.at(0).unwrap().next), Some("live"));
+    });
+}
+
+#[test]
 fn carried_tags_are_not_separate_neighbours() {
     let src = "namespace N { void f(struct Plain*); int a, b; int after; }";
     with_structure(src, &[], |u| {
@@ -387,5 +541,12 @@ fn carried_tags_are_not_separate_neighbours() {
         let p = u.at(after(src, "a, b;")).unwrap();
         assert_eq!(u.name(p.prev), Some("b"));
         assert_eq!(u.name(p.next), Some("after"));
+    });
+    let src = "#define MEMBER void f(struct MacroPlain*);\nnamespace N { MEMBER int after; }";
+    with_structure(src, &[], |u| {
+        let p = u.at(before(src, "MEMBER int after")).unwrap();
+        assert_eq!(u.name(p.next), Some("f"));
+        let p = u.at(before(src, "int after")).unwrap();
+        assert_eq!(u.name(p.prev), Some("f"));
     });
 }

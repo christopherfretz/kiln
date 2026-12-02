@@ -1756,9 +1756,11 @@ The position must satisfy each step in order.
    selects its innermost component. A top-level include recursively
    shares the translation-unit opening. An opening whose braces span
    instances, or text entered from inside a namespace or declaration,
-   gives `OpeningSpansFiles`. A more closely enclosing linkage or
-   export block, or reopening whose wrapper differs from another
-   opening's, gives `InsideLinkageOrExport`.
+   gives `OpeningSpansFiles`. A linkage or export block and every
+   namespace opening inside it give `InsideLinkageOrExport`, including
+   when all of that namespace's openings share one wrapper. A later
+   widening can admit positions with independently verified linkage
+   and export context.
 5. A position strictly inside the full extent of a lexical member of
    that opening gives `NotMemberBoundary`. Macro-made declarations
    use the invocation range, and the namespace's own header belongs
@@ -1770,16 +1772,25 @@ The position must satisfy each step in order.
    newline gives `InsideDirective`. The gap may contain whitespace,
    comments, directives, empty declarations, skipped text and macro
    invocations that expand to nothing. Unaccounted live tokens, unknown
-   text or invalid text boundaries give `UnknownText`. A missing or
-   unusable preprocessing record gives `NoRecord`.
+   text or invalid text boundaries give `UnknownText`. A gap that
+   contains a module declaration without a recorded member extent also
+   gives `UnknownText`. A missing or unusable preprocessing record,
+   including a truncated record or an exhausted location space, gives
+   `NoRecord`.
 
 `opening` is the actual opening's declaration or the translation unit.
-`prev` and `next` are the neighbouring members in that file instance.
+`prev` and `next` are the neighbouring lexical members, including members
+read through a header at its inclusion directive in the queried file.
+A template member is identified by its template declaration. Members
+that share a macro invocation or declarator group retain their order.
 The unit-level index builds lazily in O(n log n) for n namespace-scope
-member extents. Each member row takes 12 bytes. Within each opening and
-instance the rows are sorted by start. Lookup uses binary searches over
-member, scope and macro positions, an include-stack walk, and raw lexing
-of the gap. The index and its source-only evidence are transient.
+member extents; it also folds included members up the include stack once
+per opening and entry. Each physical member row takes 12 bytes. Within
+each opening and instance the rows are sorted by start. Lookup uses
+binary searches over member, inclusion, scope and macro positions, an
+include-stack walk, and raw lexing of the gap. The source manager tracks
+macro output and invocations with no expansion entry to identify empty
+invocations. This evidence and the index are transient.
 
 See `crates/kiln_driver/tests/placement.rs` for boundary, comment,
 directive, macro, guard, inclusion and inactive conditional cases. The

@@ -12,9 +12,9 @@ use kiln_source::{FileId, Loc, SourceManager, Span};
 pub struct Placement {
     /// The lexical namespace opening, or the translation unit.
     pub opening: DeclId,
-    /// The last member of the opening before the paste in this instance.
+    /// The last lexical member before the paste, including through a header.
     pub prev: Option<DeclId>,
-    /// The first member of the opening after the paste in this instance.
+    /// The first lexical member after the paste, including through a header.
     pub next: Option<DeclId>,
 }
 
@@ -66,10 +66,7 @@ pub fn placement_admissible(
     use PlacementReason as R;
     let len = sm.file_len(file).ok_or(R::NotInUnit)?;
     let origin = sm.loc(file, 0);
-    let gaps = pp.gaps();
-    if gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED) || gaps.contains(RecordFlags::TRUNCATED) {
-        return Err(R::NoRecord);
-    }
+    check_record_flags(pp.gaps())?;
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(R::NoRecord)?;
@@ -130,7 +127,16 @@ pub fn placement_admissible(
     }
     let gap = Span::new(prev.map_or(body.lo, |m| m.span.hi), next.map_or(body.hi, |m| m.span.lo));
     check_gap(ast, sm, pp, gap, at, index.empty_macros_in(gap, macro_split))?;
-    Ok(Placement { opening, prev: prev.map(|m| m.decl), next: next.map(|m| m.decl) })
+    let (prev, next) =
+        index.paste_neighbours(opening, base, at, prev, next).ok_or(R::InsideDirective)?;
+    Ok(Placement { opening, prev, next })
+}
+
+fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {
+    if gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED) || gaps.contains(RecordFlags::TRUNCATED) {
+        return Err(PlacementReason::NoRecord);
+    }
+    Ok(())
 }
 
 impl crate::front_end::FrontEnd<'_, '_> {
@@ -319,5 +325,23 @@ fn logical_newline(sm: &SourceManager, start: Loc) -> Option<Loc> {
         [b'\r', b'\n', ..] => Some(start.with_offset(1)),
         [b'\r' | b'\n', ..] => Some(start),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PlacementReason, RecordFlags, check_record_flags};
+
+    #[test]
+    fn truncated_records_have_no_usable_placement_evidence() {
+        assert_eq!(check_record_flags(RecordFlags::TRUNCATED), Err(PlacementReason::NoRecord));
+    }
+
+    #[test]
+    fn exhausted_location_space_has_no_usable_placement_evidence() {
+        assert_eq!(
+            check_record_flags(RecordFlags::LOC_SPACE_EXHAUSTED),
+            Err(PlacementReason::NoRecord)
+        );
     }
 }

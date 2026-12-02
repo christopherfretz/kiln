@@ -1,6 +1,7 @@
 //! Source and declaration indexes shared by the driver's placement queries.
 
-use std::collections::BTreeSet;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kiln_lex::LexOptions;
 use kiln_source::fx::FxHashMap;
@@ -47,11 +48,23 @@ const _: () = assert!(size_of::<PlacementMember>() == 12);
 pub enum PlacementScope {
     /// A namespace opening and the admissible extent of its body.
     Namespace(DeclId, Span),
-    /// A linkage-specification or export block, including an opening
-    /// that would put the paste under different linkage or export.
+    /// A linkage-specification or export block, or any opening inside it.
     LinkageOrExport,
     /// An opening whose braces are in different instances.
     SpansFiles,
+}
+
+#[derive(Clone, Copy)]
+struct MemberExtent {
+    member: PlacementMember,
+    raw: Span,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct IncludedMembers {
+    directive: Span,
+    first: DeclId,
+    last: DeclId,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -69,6 +82,9 @@ pub struct PlacementIndex {
     /// Opening and instance are keys, so a binary search never mixes
     /// declarations in distinct openings of the same namespace.
     members: FxHashMap<(DeclId, Loc), Vec<PlacementMember>>,
+    /// Members read through an inclusion contribute neighbours but no
+    /// declaration extent to the includer's source gap.
+    included: FxHashMap<(DeclId, Loc), Vec<IncludedMembers>>,
     /// Changes to the innermost containing scope in raw location order.
     scopes: Vec<(Loc, Option<PlacementScope>)>,
     macros: Vec<Macro>,
@@ -106,10 +122,14 @@ impl PlacementIndex {
         sources: PlacementSources,
         stamp: (usize, usize, usize, u32),
     ) -> Self {
-        let mut members: FxHashMap<_, Vec<PlacementMember>> = FxHashMap::default();
+        let mut extents: FxHashMap<_, Vec<MemberExtent>> = FxHashMap::default();
         let mut scopes = Vec::new();
         for (decl, extent) in ast.decl_extents.iter() {
             if let Some(parent) = ast.decls.lexical_ctx(decl)
+                && !ast.described_template(decl).is_some_and(|template| {
+                    ast.decls.lexical_ctx(template) == Some(parent)
+                        && ast.decl_extents.get(template).is_some()
+                })
                 && matches!(
                     ast.decls.get(parent).kind(),
                     DeclKind::TranslationUnit
@@ -124,10 +144,10 @@ impl PlacementIndex {
                     if span.lo < span.hi
                         && let Some((base, _)) = sm.entry_bounds(span.lo)
                     {
-                        members
-                            .entry((parent, base))
-                            .or_default()
-                            .push(PlacementMember { span, decl });
+                        extents.entry((parent, base)).or_default().push(MemberExtent {
+                            member: PlacementMember { span, decl },
+                            raw: extent.full,
+                        });
                     }
                 }
             }
@@ -144,29 +164,12 @@ impl PlacementIndex {
             }
         }
         namespace_bodies(ast, sm, opts, &sources, &mut scopes);
-        for list in members.values_mut() {
-            list.sort_unstable_by_key(|m| (m.span.lo, std::cmp::Reverse(m.span.hi), m.decl));
-            // An elaborated tag can have a namespace-scope row strictly
-            // inside the declaration that carries it. Only the carrier
-            // occupies the member boundary. Equal spans keep every member
-            // of a declarator group or a multi-member macro invocation.
-            let mut outer = Span::INVALID;
-            let mut kept = 0;
-            for i in 0..list.len() {
-                let member = list[i];
-                if member.span.hi <= outer.hi && member.span != outer {
-                    continue;
-                }
-                outer = member.span;
-                list[kept] = member;
-                kept += 1;
-            }
-            list.truncate(kept);
-        }
-
+        let members =
+            extents.into_iter().map(|(key, list)| (key, normalize_members(sm, list))).collect();
+        let included = included_members(ast, sm, &sources, &members);
         let scopes = scope_changes(ast, &scopes);
         let macros = macro_spans(sm, &sources);
-        Self { stamp, sources, members, scopes, macros }
+        Self { stamp, sources, members, included, scopes, macros }
     }
 
     /// Innermost scope at the file position.
@@ -186,6 +189,42 @@ impl PlacementIndex {
         let Some(list) = self.members.get(&(opening, base)) else { return (None, None) };
         let i = list.partition_point(|m| m.span.lo < at);
         (i.checked_sub(1).map(|j| list[j]), list.get(i).copied())
+    }
+
+    /// Merge into the physical neighbours any lexical members read from
+    /// headers. The caller verifies the source gap using the physical rows.
+    /// A declaration beginning or ending in a header can clip the raw
+    /// gap at the directive. Return `None` for a position on that directive.
+    pub fn paste_neighbours(
+        &self,
+        opening: DeclId,
+        base: Loc,
+        at: Loc,
+        prev: Option<PlacementMember>,
+        next: Option<PlacementMember>,
+    ) -> Option<(Option<DeclId>, Option<DeclId>)> {
+        let mut left = prev.map(|m| m.decl);
+        let mut right = next.map(|m| m.decl);
+        if let Some(groups) = self.included.get(&(opening, base)) {
+            let i = groups.partition_point(|g| g.directive.lo < at);
+            if let Some(g) = i.checked_sub(1).map(|j| &groups[j]) {
+                if at <= g.directive.hi {
+                    return None;
+                }
+                if prev.is_none_or(|m| g.directive.hi >= m.span.hi) {
+                    left = Some(g.last);
+                }
+            }
+            if let Some(g) = groups.get(i) {
+                if at == g.directive.lo {
+                    return None;
+                }
+                if next.is_none_or(|m| g.directive.lo <= m.span.lo) {
+                    right = Some(g.first);
+                }
+            }
+        }
+        Some((left, right))
     }
 
     /// The split point in the sorted invocation ranges and whether the
@@ -210,6 +249,161 @@ impl PlacementIndex {
     }
 }
 
+fn normalize_members(sm: &SourceManager, mut extents: Vec<MemberExtent>) -> Vec<PlacementMember> {
+    extents.sort_unstable_by(|a, b| {
+        let (a_span, b_span) = (a.member.span, b.member.span);
+        (a_span.lo, std::cmp::Reverse(a_span.hi))
+            .cmp(&(b_span.lo, std::cmp::Reverse(b_span.hi)))
+            .then_with(|| {
+                (sm.expansion_loc(a.raw.lo), a.raw.lo.is_macro())
+                    .cmp(&(sm.expansion_loc(b.raw.lo), b.raw.lo.is_macro()))
+            })
+            .then_with(|| macro_order(sm, a.raw.lo, b.raw.lo).unwrap_or(Ordering::Equal))
+            .then_with(|| a.member.decl.cmp(&b.member.decl))
+    });
+    // A tag introduced by another declaration can have an extent inside
+    // its carrier. A macro can also emit two consecutive members whose
+    // projected ranges overlap. Check raw positions to distinguish
+    // sequential members from a tag inside the wider member.
+    let mut outer = None::<MemberExtent>;
+    let mut list = Vec::with_capacity(extents.len());
+    for e in extents {
+        let member = e.member;
+        if let Some(o) = outer
+            && member.span.hi <= o.member.span.hi
+        {
+            let start = macro_order(sm, e.raw.lo, o.raw.lo);
+            if member.span == o.member.span {
+                // The carrier and its tag may project onto the same
+                // invocation. Equal raw extents, as for a declarator
+                // group, still keep all of their members.
+                if start.is_some_and(Ordering::is_gt)
+                    && macro_order(sm, e.raw.hi, o.raw.hi).is_some_and(Ordering::is_le)
+                {
+                    continue;
+                }
+                outer = Some(e);
+            } else {
+                let starts_earlier =
+                    member.span.lo == o.member.span.lo && start.is_some_and(Ordering::is_lt);
+                let follows_wide = member.span.hi == o.member.span.hi
+                    && macro_order(sm, e.raw.lo, o.raw.hi).is_some_and(Ordering::is_ge);
+                if !(starts_earlier || follows_wide) {
+                    continue;
+                }
+            }
+        } else {
+            outer = Some(e);
+        }
+        list.push(member);
+    }
+    for group in list.chunk_by_mut(|a, b| a.span.lo == b.span.lo) {
+        if group.len() > 1 {
+            // All these members share one physical boundary. Keep the
+            // first and last in declaration order and use the widest end.
+            let end = group[0].span.hi;
+            group.sort_unstable_by_key(|m| m.decl);
+            for m in group {
+                m.span.hi = end;
+            }
+        }
+    }
+    list
+}
+
+// Compare two tokens within an invocation by the path to the spelled
+// invocation. A substituted argument occupies its parameter's place in
+// that path regardless of when the preprocessor allocated its locations.
+fn macro_order(sm: &SourceManager, left: Loc, right: Loc) -> Option<Ordering> {
+    if !left.is_macro() || !right.is_macro() {
+        return None;
+    }
+    if sm.entry_bounds(left).is_some_and(|(base, end)| base <= right && right <= end) {
+        return Some(left.cmp(&right));
+    }
+    let path = |mut loc| {
+        let mut path = vec![loc];
+        while let Some(entry) = sm.expansion_info(loc) {
+            loc = entry.expansion.lo;
+            path.push(loc);
+        }
+        path
+    };
+    let left = path(left);
+    let right = path(right);
+    (left.last() == right.last()).then(|| left.iter().rev().cmp(right.iter().rev()))
+}
+
+type MemberEnds = (PlacementMember, PlacementMember);
+
+fn included_members(
+    ast: &Ast,
+    sm: &SourceManager,
+    sources: &PlacementSources,
+    members: &FxHashMap<(DeclId, Loc), Vec<PlacementMember>>,
+) -> FxHashMap<(DeclId, Loc), Vec<IncludedMembers>> {
+    if sources.entries.is_empty() {
+        return FxHashMap::default();
+    }
+    let owners: FxHashMap<_, _> = ast
+        .namespace_defs()
+        .filter_map(|opening| {
+            let loc = sm.expansion_loc(opening.lbrace);
+            sm.entry_bounds(loc).map(|(base, _)| (opening.decl, base))
+        })
+        .collect();
+    let mut pending = BTreeMap::<Loc, FxHashMap<DeclId, MemberEnds>>::new();
+    for (&(opening, base), list) in members {
+        if owners.get(&opening) != Some(&base)
+            && sources.entries.contains_key(&base)
+            && let (Some(&first), Some(&last)) = (list.first(), list.last())
+        {
+            pending.entry(base).or_default().insert(opening, (first, last));
+        }
+    }
+    // An entry's parent predates it. Fold each child into its directive
+    // once per opening, after any deeper members have been folded into it.
+    let mut out = FxHashMap::<_, Vec<IncludedMembers>>::default();
+    while let Some((base, openings)) = pending.pop_last() {
+        let mut directive = sources.entries[&base];
+        let line_end = Span::new(directive.hi, directive.hi.with_offset(2));
+        if sm.span_text(line_end) == Some("\r\n") {
+            directive.hi = directive.hi.with_offset(1);
+        }
+        let Some((parent, _)) = sm.entry_bounds(directive.lo).filter(|&(p, _)| p < base) else {
+            continue;
+        };
+        for (opening, (first, last)) in openings {
+            out.entry((opening, parent)).or_default().push(IncludedMembers {
+                directive,
+                first: first.decl,
+                last: last.decl,
+            });
+            if owners.get(&opening) != Some(&parent) && sources.entries.contains_key(&parent) {
+                let first = PlacementMember { span: directive, decl: first.decl };
+                let last = PlacementMember { span: directive, decl: last.decl };
+                pending
+                    .entry(parent)
+                    .or_default()
+                    .entry(opening)
+                    .and_modify(|(head, tail)| {
+                        if (first.span.lo, first.decl) < (head.span.lo, head.decl) {
+                            *head = first;
+                        }
+                        if (last.span.hi, last.decl) > (tail.span.hi, tail.decl) {
+                            *tail = last;
+                        }
+                    })
+                    .or_insert((first, last));
+            }
+        }
+    }
+    for groups in out.values_mut() {
+        groups.sort_unstable_by_key(|g| g.directive.lo);
+    }
+    out
+}
+
 type Body = (Span, DeclId, PlacementScope);
 
 fn namespace_bodies(
@@ -219,29 +413,20 @@ fn namespace_bodies(
     sources: &PlacementSources,
     scopes: &mut Vec<Body>,
 ) {
-    let mut wrappers = FxHashMap::default();
     let mut lexical = FxHashMap::default();
-    for opening in ast.namespace_defs() {
-        let w = wrapper(ast, &mut lexical, opening.decl);
-        wrappers
-            .entry(ast.first(opening.decl))
-            .and_modify(|entry: &mut (Option<DeclId>, bool)| entry.1 |= entry.0 != w)
-            .or_insert((w, false));
-    }
     for opening in ast.namespace_defs() {
         let lo = after_lbrace(ast, sm, opts, opening.lbrace);
         let hi = opening.rbrace.map(|r| opening_edge(sm, r, false));
         let spans_files = hi.is_none_or(|hi| sm.same_entry_distance(lo, hi).is_none());
-        let different_wrapper =
-            lexical[&opening.decl].is_some() && wrappers[&ast.first(opening.decl)].1;
+        let wrapped = wrapper(ast, &mut lexical, opening.decl).is_some();
         let Some(hi) = hi.or_else(|| sm.entry_bounds(lo).map(|(_, end)| end)) else {
             continue;
         };
         for span in project(sm, sources, lo, hi, false) {
-            let scope = if spans_files {
-                PlacementScope::SpansFiles
-            } else if different_wrapper {
+            let scope = if wrapped {
                 PlacementScope::LinkageOrExport
+            } else if spans_files {
+                PlacementScope::SpansFiles
             } else {
                 PlacementScope::Namespace(opening.decl, span)
             };
