@@ -3221,7 +3221,7 @@ struct UD : B1 { using B1::Inner; };
 template <class X> struct W { W(X); };
 void f(void*); void g(void*);
 namespace D { struct S {}; void f(S*); void g(S*); }
-namespace Nk { struct K {}; }
+namespace Nk { struct K {}; template <class X, class Y> struct Pr {}; }
 ";
 
 /// Carriers whose names the prelude declares: each reaches a gadget
@@ -3291,6 +3291,9 @@ const GEN_ANY: &[&str] = &[
 /// Carriers that name a class `B` declares before its functions (the
 /// second field): the content a move can change, after the front.
 const GEN_IN_B: &[(&str, &str)] = &[
+    ("Nk::Pr<int>", "Pr"),
+    ("Nk::Pr<int, ::S0>", "Pr"),
+    ("Nk::Pr<Base*>", "Pr"),
     ("Sz*", "Sz"),
     ("P2<Sz>", "Sz"),
     ("P2<Sz, char>", "Sz"),
@@ -3529,6 +3532,16 @@ impl Gen {
             let _ = writeln!(src, "{f}");
         }
         let mut classes = Vec::new();
+        if self.r.below(2) == 0 {
+            // A redeclaration after the front adds a default (rule T): a
+            // `S0` moved into `Nk` and pasted first binds it there.
+            let _ = writeln!(
+                src,
+                "namespace Nk {{ template <class X, class Y = S0> struct {} Pr; }}",
+                self.tok()
+            );
+            classes.push("Pr");
+        }
         let _ = writeln!(src, "namespace B {{ {} }}", self.block_b(&mut classes, true));
         if self.r.below(2) == 0 {
             let _ = writeln!(src, "namespace B {{ {} }}", self.block_b(&mut classes, false));
@@ -3540,20 +3553,24 @@ impl Gen {
 /// A fixed-seed generator of units built from gadgets and carriers
 /// ([`GEN_PRELUDE`], [`GEN_ANY`], [`GEN_IN_B`], [`GEN_PAIRS`]),
 /// well-formed by construction, and moves of `A`'s members into `B` (or
-/// `probe` into `Nk`): every lookup of the vocabulary in `A`, `B`, `Nk`
+/// `probe` and `S0` into `Nk`): every lookup of the vocabulary in `A`, `B`, `Nk`
 /// and the translation unit goes through the differential harness
 /// ([`assert_view_matches_move`]), at both placements. Prints the
 /// rejection rate, the accept arms each matched answer used and the rule
-/// of each refusal ([`kiln_ast::ns_lookup::view_tally`]); the full run
-/// requires every accept arm 50 times and every reachable refusal rule
-/// once (the arm coverage gate).
+/// of each refusal ([`kiln_ast::ns_lookup::view_tally`]). The arm
+/// coverage gate: every gated refusal rule ([`GATED_RULES`]) at least
+/// once, and every accept arm at least 10 times with a matched answer in
+/// the default run (one seed, 1,000 units: the CI run, about 20 s in a
+/// debug build), 50 times in the full run (`KILN_NSQ_GEN_FULL=1`, six
+/// seeds of 2,500 units), which is the check before landing a change to
+/// the stability test (spec/ast.md §4.3.1).
 #[test]
 fn counterfactual_generated_moves_match_the_moved_program() {
     // The full run (2,500 units for each of six seeds) behind
     // `KILN_NSQ_GEN_FULL=1`; `KILN_NSQ_SEED` (hexadecimal, `0x` optional)
     // runs that seed alone.
     let full = std::env::var_os("KILN_NSQ_GEN_FULL").is_some_and(|v| v == "1");
-    let target = if full { 2500 } else { 300 };
+    let target = if full { 2500 } else { 1000 };
     let seeds: Vec<u64> = match std::env::var("KILN_NSQ_SEED") {
         Ok(v) => {
             let v = v.trim().trim_start_matches("0x").replace('_', "");
@@ -3572,19 +3589,17 @@ fn counterfactual_generated_moves_match_the_moved_program() {
     }
     println!("accept arms over all seeds (matched answers): {}", show_tally(&arms));
     println!("refusal rules over all seeds: {}", show_tally(&rules));
-    let need = if full { 50 } else { 1 };
+    let need = if full { 50 } else { 10 };
     for &arm in kiln_ast::ns_lookup::STABLE_ARMS {
         let hits = arms.get(arm).copied().unwrap_or(0);
         assert!(hits >= need, "accept arm {arm} hit {hits} times with a match (need {need})");
     }
-    if full {
-        for &rule in GATED_RULES {
-            assert!(rules.contains_key(rule), "refusal rule {rule} never hit");
-        }
+    for &rule in GATED_RULES {
+        assert!(rules.contains_key(rule), "refusal rule {rule} never hit");
     }
 }
 
-/// The refusal rules the generator must reach in its full run. The
+/// The refusal rules the generator must reach in every run. The
 /// others are not gated here:
 /// - `-A:injected`: with rule K holding, an unqualified
 ///   injected-class-name in a signature is its own class's (accepted);
@@ -3638,18 +3653,16 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
         if members.is_empty() {
             continue;
         }
-        let probe = u.id("probe");
+        let (probe, s0) = (u.id("probe"), u.id("S0"));
         // Each member moved to B (`probe` sometimes to Nk), removed only
         // (a deduction guide, say), or left.
         let (mut add, mut remove) = (Vec::new(), Vec::new());
         for &m in &members {
             match g.r.below(6) {
                 0..=2 => {
-                    let to = if u.ast.decls.get(m).name() == probe && g.r.below(2) == 0 {
-                        nk
-                    } else {
-                        ns_b
-                    };
+                    let name = u.ast.decls.get(m).name();
+                    let to =
+                        if (name == probe || name == s0) && g.r.below(2) == 0 { nk } else { ns_b };
                     add.push((NsRef::Real(to), m));
                     remove.push((NsRef::Real(ns_a), m));
                 }
@@ -4238,6 +4251,24 @@ fn counterfactual_negative_twins() {
             src: const_format(W, "namespace A { typedef char T[8]; }
                   namespace B { struct S { T x; }; typedef W<sizeof(S)>::Inner I; void f(I); void f(char); }"),
             from: "A", to: "B", moved: &["T"], at: "B", q: "f", rule: "-A:typedef", live: true,
+        },
+        Twin {
+            // A redeclaration after the front adds a default naming `S`:
+            // with `S` moved into `M`'s inline namespace (pasted first),
+            // it names `M::I::S` (round 16).
+            tag: "T-redecl-default",
+            src: "struct S {}; typedef S GS;
+                  namespace M { template<class X, class Y> struct P {}; inline namespace I { } }
+                  namespace A { struct S { char c; }; }
+                  namespace M { template<class X, class Y = S> struct P; }
+                  namespace B { void f(M::P<int>); void f(M::P<int, GS>); }",
+            from: "A",
+            to: "M::I",
+            moved: &["S"],
+            at: "B",
+            q: "f",
+            rule: "-C:T",
+            live: true,
         },
         Twin {
             tag: "not-signature",

@@ -1206,7 +1206,7 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     | `Type`, `Template` | `Unqualified`, `Qualified` | Bind, then ID by entity: a class or enumeration not (in) a specialization or template; a typedef or alias declaration stable where it stands; a class template by rule T; a using-declaration's shadow by its target. Anything else (variables, enumerators, functions, alias templates, concepts) is unstable. |
     | `Nns` naming a namespace or alias | `Unqualified`, `Qualified` | Bind. |
     | `Nns` naming a class, a typedef of one, or a template-id | `Unqualified`, `Qualified` | Bind and ID, and CONTENT for the member the next component finds: (C1) the qualifier class's definition and the member found both precede the front and neither is moved; or (C2) the class is neither templated nor (in) a specialization, and the member found is a class or enumeration declared directly in its body (no using-declaration). A specialization instantiated after the front fails C1 by the member's index. |
-    | `Type`, `Nns`, `Elaborated` | `Injected` | The unqualified injected-class-name of a class around the name (rule K holds): found in class scope, before any namespace, wherever the class goes, and it names the class (ID). Any other injected-class-name (a base's, a qualified one) is unstable. |
+    | `Type`, `Nns`, `Elaborated` | `Injected` | Accept arm *injected-own* (tally `+A:injected-own`), with exactly these preconditions: the name is unqualified; it is written inside the definition of the class it names (a class around the declaration); that class is not (in) a specialization; rule K holds for the declaration. It is then found in class scope, before any namespace, wherever the class goes, and names the class (ID). Every other injected-class-name (a base's, a class template's, a qualified one) is refused by rule *injected* (`-A:injected`). |
     | `Elaborated`, or a `Type` written with a class-key or `enum` | `Unqualified` | (E1) It names an entity declared outside this declaration: Bind ("not found" is not well-formed here: the specifier would declare), and for a moved declaration the entity's first declaration precedes the front unmoved or goes to the same destination, so no paste position makes the specifier declare another class. Never skipped as "declared within". |
     | `Elaborated` | `Qualified` | As a qualified `Type`. |
     | `Expr`, `Member`, `Base`, `MemInit`, `Concept`, `Operator`, `UdSuffix`, `Designator`, `Label`, `UsingDecl`, `UsingDirective`, `NamespaceAlias`, `SpecTarget`, `Redecl` | `Unqualified`, `Qualified` | Unstable (an operand, a constraint, a base read through rule K, or not a signature). |
@@ -1242,7 +1242,7 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
 
     | input | carried by | rule |
     |---|---|---|
-    | T: default template arguments | a template-id of a class template | The template is unmoved and precedes the front, and each default argument is identity-only: built from the template's own parameters, builtins, cv, pointers, references and template-ids of class templates (rule T again), with namespace qualifiers only. No member after `::`, no value, no operand, no alias template (`allocator<T>`, `char_traits<C>`, `default_delete<T>` pass; `sizeof`, `typename X<T>::type`, `decltype(...)` do not). The specialization's identity is then a function of the written arguments' ID. |
+    | T: default template arguments | a template-id of a class template | Every declaration of the template precedes the front (none is moved: a later redeclaration may add a default whose names bind differently), and each default argument is identity-only: built from the template's own parameters, builtins, cv, pointers, references and template-ids of class templates (rule T again), with namespace qualifiers only. No member after `::`, no value, no operand, no alias template (`allocator<T>`, `char_traits<C>`, `default_delete<T>` pass; `sizeof`, `typename X<T>::type`, `decltype(...)` do not). The specialization's identity is then a function of the written arguments' ID. |
     | specialization content | a class qualifier | CONTENT C1 only. |
     | values, operands | table B | Unstable, as table B says. |
     | K: class-scope lookup | a declaration written inside a class (a friend a moved class carries) | Each class around it, out to its namespace (through `extern` and `export` blocks only), is not templated, not (in) a specialization, and defined with no base-specifier; else unstable. A name then binds to a direct member of such a class or goes to the namespace rules. |
@@ -1286,7 +1286,10 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     Completeness grows only by adding one accept arm per change, with
     its proof, its generator carrier and a live negative twin (a fixed
     case whose plain lookup really differs between P and P′, which the
-    view refuses), never by removing a hazard. A refusal is expected to
+    view refuses), never by removing a hazard. A widening of an
+    existing arm (the injected-class-name of a class template or of a
+    class with bases, a qualified use) stays a refusal until it is its
+    own arm with that evidence. A refusal is expected to
     be retried through an exact path that reparses the moved program
     (WP-3994; no API yet). A block-scope `extern` declaration of the name whose
     innermost enclosing namespace is the new one counts as a declaration
@@ -1655,7 +1658,7 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   entity redeclared before the destination (its latest declaration) or
   between its openings (refused or flagged); a block-scope `extern` moved with its function, or in the
   destination (refused); the differential harness on every view test
-  above, on a fixed-seed generator (300 units; 2,500 for each of six
+  above, on a fixed-seed generator (1,000 units; 2,500 for each of six
   seeds with `KILN_NSQ_GEN_FULL=1`; `KILN_NSQ_SEED` picks one; every
   generated declaration carries a unique comment token, and a
   using-declaration or directive taken is keyed by its ordinal among
@@ -1669,13 +1672,19 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   alias chains, bases, template arguments and defaults, member
   pointers, array bounds, `noexcept(expr)`, elaborated specifiers,
   nested classes and enumerations, friends in classes with and without
-  bases), well-formed by construction (under 30% of sources rejected);
-  members moved, removed only or left; every name looked up in the
-  source, the destination and the unit. A test-only tally
+  bases, a template redeclared after the front with a default),
+  well-formed by construction (the published rejection rate counts
+  generated sources kiln rejects, under 30%; separately, about 25% of
+  the moved programs the harness writes are ill-formed or unspellable
+  and skipped); members moved, removed only or left; every name looked
+  up in the source, the destination and the unit. A test-only tally
   (`view_tally`) names the accept arm of each stable answer and the
-  rule of each refusal; the harness prints both, and the full run must
-  hit every accept arm at least 50 times with a matched answer and
-  every gated refusal rule at least once. A negative twin per refusing
+  rule of each refusal; the harness prints both. The default run (in
+  CI: one seed, 1,000 units) must hit every accept arm at least 10
+  times with a matched answer and every gated refusal rule at least
+  once; the full run (`KILN_NSQ_GEN_FULL=1`, six seeds of 2,500 units,
+  at least 50 hits per accept arm) is the check before landing a
+  change to the stability test. A negative twin per refusing
   rule of tables A to C (a fixed case the view refuses by that rule,
   its gadget asserted live: the moved program's entity count differs
   from what the written types give), the earlier review repros, and a

@@ -2937,7 +2937,8 @@ impl<'a, 'c> View<'a, 'c> {
 
     /// Rule T (table C): a specialization of class template `e` named by
     /// a template-id is a function of the written arguments' identity
-    /// alone when the template is unmoved and precedes the front, and
+    /// alone when every declaration of the template precedes the front
+    /// (none is moved), and
     /// each default template argument of it is identity-only
     /// ([`View::identity_only`]): a default that reads a member, a value
     /// or an operand reads the arguments' content.
@@ -2948,7 +2949,10 @@ impl<'a, 'c> View<'a, 'c> {
         }
         for r in ast.redecls_of(e) {
             step(1);
-            if self.is_moved(r) {
+            // Every declaration precedes the front (a moved one does not):
+            // a later redeclaration may add a default whose names bind
+            // differently in the moved program.
+            if r.index() >= self.edit_front() {
                 return Err(rule::T);
             }
             let Some(info) = ast.template_info(r) else { return Err(rule::T) };
