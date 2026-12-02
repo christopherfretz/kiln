@@ -313,7 +313,9 @@ impl Sema<'_, '_> {
                 let levels = self.prior_levels(cc, d, &prior);
                 let name = ttp.then(|| self.template_name_for(c));
                 let mut s = Substituter::new(self, &levels);
-                let args = s.args(l, n.loc()).ok()?;
+                // Written after the concept's name (spec/sema-templates.md §5.8).
+                let scope = crate::templ::written::WrittenScope::after(n.loc());
+                let args = s.with_written_scope(scope, |s| s.args(l, n.loc())).ok()?;
                 // /1.4.2: the concept argument the mapping gives a
                 // concept template parameter is substituted; one that is
                 // itself a concept template parameter leaves the

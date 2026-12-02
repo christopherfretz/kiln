@@ -826,6 +826,11 @@ pub struct Args {
     /// Outside a precompiled header's identity, part of an implicit
     /// module's cache key.
     pub written_ref_keys: bool,
+    /// `-fkiln-written-ref-marks`: record the written-reference table's
+    /// lookup-time marks and directive index (spec/ast.md §18.17) too;
+    /// sets `written_refs`. Outside a precompiled header's identity and an
+    /// implicit module's cache key (a module image carries no marks).
+    pub written_ref_marks: bool,
     /// `-fkiln-static-init-facts`: record each static variable's
     /// static-initialization fact (spec/ast.md §25) for a tooling client;
     /// codegen then reads it. Outside a precompiled header's identity (a
@@ -2362,6 +2367,10 @@ impl Args {
             "-fkiln-written-ref-keys" => {
                 self.written_refs = true;
                 self.written_ref_keys = true;
+            }
+            "-fkiln-written-ref-marks" => {
+                self.written_refs = true;
+                self.written_ref_marks = true;
             }
             "-fkiln-static-init-facts" => self.static_init_facts = true,
             "-fkiln-fn-names" => self.fn_names = true,

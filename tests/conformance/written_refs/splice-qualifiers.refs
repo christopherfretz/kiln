@@ -8,4 +8,4 @@
 21:10-21:14  type  'type' -> S::type@13:9 q=specifier:21:1 in=b@21:15
 22:32-22:33  expr  'v' -> X<int>::v@16:14 q=specifier:22:9 in=c@22:5
 23:25-23:29  type  'type' -> X<long>::type@17:9 q=specifier:23:10 in=e@23:30
-token-less  23:34  builtin-conversion -> (builtin) how=builtin
+token-less  23:34  builtin-conversion -> (builtin) in=e@23:30 how=builtin

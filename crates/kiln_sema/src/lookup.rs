@@ -12,6 +12,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 /// lookup ([namespace.memdef]/3) but seen by redeclaration lookup and ADL.
 pub use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
+use kiln_ast::written_refs::RouteSetId;
 use kiln_ast::{DeclId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -159,9 +160,11 @@ pub(crate) type OperWalkEntry = (DeclName, Vec<(DeclId, DeclId)>, WalkProvenance
 #[derive(Debug, Default)]
 pub(crate) struct WrittenWalkScratch {
     /// Unqualified function/overload expressions (`DeclRefExpr` /
-    /// `UnresolvedLookupExpr`) awaiting `note_pattern_udirs`,
-    /// `note_written_call_lookup`, or `note_written_direct_call`.
+    /// `UnresolvedLookupExpr`) awaiting written-name or direct-call recording.
     pub exprs: FxHashMap<kiln_ast::ExprId, WalkProvenance>,
+    /// Complete ordinary routes for each candidate of a pending non-dependent
+    /// name, captured at lookup and consumed when overload resolution binds it.
+    pub name_routes: FxHashMap<kiln_ast::ExprId, Vec<(DeclId, RouteSetId)>>,
     /// Most recent UDL lookup (`literal_op_forms` -> `udl_call` /
     /// `udl_template_call`), keyed by the built UDL expression and consumed
     /// by `note_written_udl`.
@@ -416,6 +419,7 @@ impl Sema<'_, '_> {
     /// [`Sema::lookup_in`] for any declaration name (operator-function-ids,
     /// WP-068b).
     pub(crate) fn lookup_in_dn(&self, ctx: DeclId, name: DeclName, kind: LookupKind) -> Found {
+        self.note_lookup_mark();
         let r = self.ast.lookup_local(ctx, name);
         self.filter(r.iter_ordinary(), kind)
     }
@@ -450,6 +454,9 @@ impl Sema<'_, '_> {
         if self.is_dependent_ctx(ctx) {
             // [temp.dep.type]/6: nothing is known about a dependent scope.
             return (Found::default(), p);
+        }
+        if !prov {
+            self.note_lookup_mark();
         }
         if self.kind_of(ctx) == DeclKind::CXXRecord {
             if prov {
@@ -511,18 +518,23 @@ impl Sema<'_, '_> {
     }
 
     /// [`Sema::lookup_name_dn`] with the provenance of its scope walk
-    /// (spec/ast.md §18.7.1).
+    /// (spec/ast.md §18.7.1). Like it, the lookup of a name notes its
+    /// lookup-time mark (§18.17.1); the table's re-walk
+    /// ([`Sema::written_walk`]) does not.
     pub(crate) fn lookup_name_provenance(
         &self,
         dname: DeclName,
         kind: LookupKind,
     ) -> (Found, WalkProvenance) {
+        self.note_lookup_mark();
         self.lookup_name_walk(dname, kind, false, true)
     }
 
     /// The unqualified lookup of an operator function name for an operator
     /// expression ([over.match.oper]/3.2): class scopes are skipped.
     pub(crate) fn lookup_operator_name(&self, dname: DeclName) -> Found {
+        // An operator's lookup notes its own mark, under its token
+        // (spec/ast.md §18.17.1), not the parser's window.
         self.lookup_operator_name_walk(dname, false).0
     }
 
@@ -716,6 +728,7 @@ impl Sema<'_, '_> {
     }
 
     fn lookup_name_scoped(&self, dname: DeclName, kind: LookupKind, skip_records: bool) -> Found {
+        self.note_lookup_mark();
         self.lookup_name_walk(dname, kind, skip_records, false).0
     }
 
@@ -1222,6 +1235,7 @@ impl Sema<'_, '_> {
 
     /// [`Sema::lookup_in_class`] for any declaration name.
     pub(crate) fn lookup_in_class_dn(&self, c: DeclId, name: DeclName, kind: LookupKind) -> Found {
+        self.note_lookup_mark();
         self.lookup_in_class_with(c, name, kind, false)
     }
 

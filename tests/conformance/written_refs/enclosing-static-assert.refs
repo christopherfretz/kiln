@@ -17,5 +17,5 @@
 24:22-24:26  expr  'base' -> lib::base@9:15 q=24:17 in=static_assert@24:3
 25:10-25:13  nns  'lib' -> lib@7:11 in=local@23:5
 25:15-25:19  expr  'base' -> lib::base@9:15 q=25:10 in=local@23:5
-token-less  12:42  builtin-conversion -> (builtin) how=builtin
-token-less  16:47  builtin-conversion -> (builtin) how=builtin
+token-less  12:42  builtin-conversion -> (builtin) in=static_assert@12:1 how=builtin
+token-less  16:47  builtin-conversion -> (builtin) in=static_assert@16:3 how=builtin

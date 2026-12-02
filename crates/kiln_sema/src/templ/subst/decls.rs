@@ -124,7 +124,9 @@ impl Substituter<'_, '_, '_> {
                     TypeView::Function(p) => p.ret(),
                     _ => return Err(SubstFail),
                 };
-                let ret = self.ty(ret, loc)?;
+                // Written after `operator` (spec/sema-templates.md §5.8).
+                let (scope, _) = self.ret_written_scope(d, false, loc);
+                let ret = self.with_written_scope(scope, |s| s.ty(ret, loc))?;
                 dr.special = Some((SpecialName::Conversion(ret), loc));
             }
             DeclNameKind::LiteralOperator => {
@@ -218,6 +220,7 @@ impl Substituter<'_, '_, '_> {
         self.copy_begin_loc(d, v, ty);
         self.copy_deduced_written_type(d, v, t, loc);
         self.locals.insert(d, DeclOrPack::Decl(v));
+        self.sema.note_written_tl_pattern(v, d);
         if ctx == DeclaratorContext::Member {
             // A static data member's attributes, `[[deprecated]]` among
             // them ([dcl.attr.deprecated]/4 warns a use of
@@ -301,6 +304,7 @@ impl Substituter<'_, '_, '_> {
             self.locals.insert(b, DeclOrPack::Decl(nb));
         }
         self.locals.insert(d, DeclOrPack::Decl(v));
+        self.sema.note_written_tl_pattern(v, d);
         Ok((ds, v))
     }
 
@@ -461,17 +465,22 @@ impl Substituter<'_, '_, '_> {
         let outer = self.sema.note_var_init_subst(Some(v));
         let recovery = self.sema.call_recovery.take();
         let last = self.recovered_call.take();
+        let claimant = self.sema.enter_written_tl_claimant(v);
         let i = self.initializer(init, style);
+        self.sema.written_tl_claimant = claimant;
         let depth = self.sema.inst.stack.len();
         let recovered = std::mem::replace(&mut self.sema.call_recovery, recovery);
         let top = std::mem::replace(&mut self.recovered_call, last);
         self.sema.note_var_init_subst(outer);
         self.sema.lambda_mangle.var = saved;
         if let Ok(i) = i {
+            // The initialization's conversions are the initializer's too.
+            let claimant = self.sema.enter_written_tl_claimant(v);
             match i {
                 Some(i) => self.sema.act_on_init(v, i),
                 None => self.sema.act_on_uninit(v),
             }
+            self.sema.written_tl_claimant = claimant;
             Ok(())
         } else if let Some((d, ty)) = recovered
             && d == depth
@@ -578,8 +587,10 @@ impl Substituter<'_, '_, '_> {
             {
                 // A function parameter pack ([temp.variadic]/2): one
                 // parameter per element (§7.1).
-                let loc = n.loc();
-                let tys = match self.expand_pattern(|s| s.element_ty(pat, loc))? {
+                let (loc, scope) = (n.loc(), self.decl_written_scope(p, n.loc()));
+                let tys = match self
+                    .with_written_scope(scope, |s| s.expand_pattern(|s| s.element_ty(pat, loc)))?
+                {
                     crate::templ::pack::Expansion::Elements(v) => v,
                     crate::templ::pack::Expansion::Unexpanded(x) => {
                         // Still a pack: a parameter pack of a template
@@ -729,12 +740,20 @@ impl Substituter<'_, '_, '_> {
     /// start is known (a parameter, a field), so a declarator such as
     /// `int (*p)(T::type)` finds its own; else the last one before the
     /// declarator-id, or where it would be.
-    fn decl_written_scope(&self, d: DeclId, loc: Loc) -> WrittenScope {
+    pub(crate) fn decl_written_scope(&self, d: DeclId, loc: Loc) -> WrittenScope {
         match self.sema.ast.decls.cold.begin_loc.get(d) {
-            Some(&begin) if begin < loc => {
-                WrittenScope { anchor: loc, side: WrittenSide::After, bound: begin }
-            }
-            _ => WrittenScope { anchor: loc, side: WrittenSide::Before, bound: loc },
+            Some(&begin) if begin < loc => WrittenScope {
+                anchor: loc,
+                side: WrittenSide::After,
+                bound: begin,
+                limit: Loc::INVALID,
+            },
+            _ => WrittenScope {
+                anchor: loc,
+                side: WrittenSide::Before,
+                bound: loc,
+                limit: Loc::INVALID,
+            },
         }
     }
 
@@ -743,7 +762,7 @@ impl Substituter<'_, '_, '_> {
     /// return type is written before the declarator-id; a conversion
     /// function's type after `operator`; a trailing return type after the
     /// last parameter.
-    pub(super) fn ret_written_scope(
+    pub(crate) fn ret_written_scope(
         &self,
         d: DeclId,
         trailing: bool,
@@ -752,7 +771,15 @@ impl Substituter<'_, '_, '_> {
         let ast = &self.sema.ast;
         let conversion = ast.decls.get(d).name().kind() == DeclNameKind::Conversion;
         if !trailing && !conversion {
-            return (WrittenScope { anchor: loc, side: WrittenSide::Before, bound: loc }, true);
+            return (
+                WrittenScope {
+                    anchor: loc,
+                    side: WrittenSide::Before,
+                    bound: loc,
+                    limit: Loc::INVALID,
+                },
+                true,
+            );
         }
         // After the `->` when it was recorded: the last parameter's own
         // type may name the same entity after its name.
@@ -761,7 +788,36 @@ impl Substituter<'_, '_, '_> {
             Some(&arrow) if trailing => arrow,
             _ => last.map_or(loc, |p| ast.decls.get(p).loc().max(loc)),
         };
-        (WrittenScope { anchor: loc, side: WrittenSide::After, bound }, false)
+        (WrittenScope { anchor: loc, side: WrittenSide::After, bound, limit: Loc::INVALID }, false)
+    }
+
+    /// The occurrence rule (§5.8) of pattern function `d`'s return type
+    /// (`part` `None`) or of its parameter `part`'s type, for a
+    /// substitution of it at `anchor` (a call substituting explicit
+    /// template arguments, a deduction's whole function type).
+    pub(crate) fn signature_scope(
+        &self,
+        d: DeclId,
+        part: Option<usize>,
+        anchor: Loc,
+    ) -> WrittenScope {
+        let ast = &self.sema.ast;
+        let sc = match part {
+            None => {
+                let trailing = ast
+                    .decls
+                    .get(d)
+                    .ty()
+                    .and_then(|t| ast.types.proto_of(t.ty()))
+                    .is_some_and(|p| p.info().trailing_return());
+                self.ret_written_scope(d, trailing, ast.decls.get(d).loc()).0
+            }
+            Some(j) => match self.params_of(d).get(j) {
+                Some(&p) => self.decl_written_scope(p, ast.decls.get(p).loc()),
+                None => WrittenScope { anchor: Loc::INVALID, ..WrittenScope::after(anchor) },
+            },
+        };
+        WrittenScope { anchor, ..sc }
     }
 
     /// Return type `ret` of pattern function `d` substituted, with `d`'s
@@ -1265,6 +1321,128 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// The written types of variable template specialization `spec`,
+    /// substituted from pattern `pattern` (declared type `pty` at
+    /// `ploc`): its written declared type when it has expressions, then
+    /// the types written in the pattern's other declarations (spec/ast.md
+    /// §18.9.1): all but `pattern` itself, or all but the first for a
+    /// member (`member`), whose first one its class's instantiation
+    /// substituted.
+    pub(crate) fn var_written_types(
+        &mut self,
+        spec: DeclId,
+        pattern: DeclId,
+        (pty, ploc): (QualType, Loc),
+        member: bool,
+    ) {
+        let scope = self.decl_written_scope(pattern, ploc);
+        if !self.sema.contains_placeholder(pty)
+            && !self.sema.is_ctad_placeholder(pty)
+            && let Some(pw) = self.sema.ast.decls.written_decl_type(pattern)
+            && let Ok(sw) = self.with_written_scope(scope, |sub| sub.ty(pw, ploc))
+            && self.sema.ast.types.has_written_exprs(sw)
+        {
+            self.sema.builder().set_written_decl_type(spec, sw);
+        }
+        if !self.sema.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        let skip = [if member { self.sema.ast.first(pattern) } else { pattern }];
+        for r in self.other_redecls(pattern, &skip) {
+            self.written_types_of(spec, r);
+        }
+    }
+
+    /// The types written in the redeclarations of `pdef`, the
+    /// definition an instantiation of `key` is made from, other than the
+    /// first declaration (an out-of-line member definition, a function
+    /// template declared and then defined, a declaration between them):
+    /// the instantiation declared `key` from the first declaration, so
+    /// these occurrences are substituted here, quietly, only for their
+    /// per-specialization rows (spec/ast.md §18.9.1 "Completeness").
+    pub(crate) fn redecl_written_types(&mut self, key: DeclId, pdef: DeclId) {
+        if !self.sema.ast.written_refs.has_pattern_nodes() {
+            return;
+        }
+        let first = self.sema.ast.first(pdef);
+        for r in self.other_redecls(pdef, &[first]) {
+            self.written_types_of(key, r);
+        }
+    }
+
+    /// The declarations of `d`'s entity but those of `skip`, in the
+    /// same scope as `d`, written outside a class or as a friend of a
+    /// class that is not templated. A friend declared in a class template
+    /// (or a member class of one, or of a specialization) is substituted
+    /// with that class's arguments, which an instantiation of `d`'s
+    /// entity does not have: it is not one of them (spec/ast.md §18.9.1
+    /// "Not covered yet").
+    pub(crate) fn other_redecls(&self, d: DeclId, skip: &[DeclId]) -> Vec<DeclId> {
+        let ast = &self.sema.ast;
+        let ctx = ast.decls.get(d).ctx();
+        let plain_class = |l: DeclId| {
+            self.sema.kind_of(l) == DeclKind::CXXRecord
+                && ast.instantiated_from(l).is_none()
+                && !self.sema.in_templated_class(Some(l))
+        };
+        ast.redecls_of(d)
+            .filter(|&r| {
+                let rc = ast.decls.get(r).ctx();
+                let lex = ast.decls.lexical_ctx(r);
+                !skip.contains(&r)
+                    && rc == ctx
+                    && (lex == rc
+                        || lex.is_none_or(|l| {
+                            !kiln_ast::assoc::is_class_kind(self.sema.kind_of(l)) || plain_class(l)
+                        }))
+            })
+            .collect()
+    }
+
+    /// The types written in declaration `pdef` of `key`'s pattern: a
+    /// function's return and parameter types (the definition's parameters
+    /// already mapped, for a trailing return type that names them); a
+    /// variable's type. A substitution that fails drops what it recorded
+    /// and notes a miss at `pdef` instead.
+    pub(crate) fn written_types_of(&mut self, key: DeclId, pdef: DeclId) {
+        let Some(mark) = self.sema.written_spec_mark() else { return };
+        let frame = self.sema.inst.stack.frames.last_mut().map(|f| f.sfinae.replace(true));
+        self.sema.push_sfinae_state();
+        let loc = self.sema.ast.decls.get(pdef).loc();
+        let t = self.decl_ty(pdef);
+        let ok = if let TypeView::Function(p) = self.sema.ast.types.view(t.ty()) {
+            let (ret_scope, _) = self.ret_written_scope(pdef, p.info().trailing_return(), loc);
+            let r = self.sema.templ.conv_written_ret.get(&pdef).copied().unwrap_or(p.ret());
+            let ret = self.with_written_scope(ret_scope, |s| s.ty(r, loc)).is_ok();
+            ret && self.params_of(pdef).into_iter().all(|q| {
+                let at = self.sema.ast.decls.get(q).loc();
+                let pd = self.sema.ast.decls.param(q).copied();
+                let t = pd.and_then(|x| x.original_ty).unwrap_or_else(|| self.decl_ty(q));
+                let scope = self.decl_written_scope(q, at);
+                let pack = pd.is_some_and(|x| x.flags & ParamData::PACK != 0);
+                self.with_written_scope(scope, |s| {
+                    match crate::templ::pack::type_pattern(s.sema, t).filter(|_| pack) {
+                        Some(pat) => s.expand_pattern(|s| s.element_ty(pat, at)).is_ok(),
+                        None => s.ty(t, at).is_ok(),
+                    }
+                })
+            })
+        } else {
+            let scope = self.decl_written_scope(pdef, loc);
+            self.with_written_scope(scope, |s| s.ty(t, loc)).is_ok()
+        };
+        let st = self.sema.pop_sfinae_state();
+        if let (Some(old), Some(f)) = (frame, self.sema.inst.stack.frames.last_mut()) {
+            f.sfinae = old;
+        }
+        if !ok || st.errors > 0 {
+            let refs = &mut self.sema.ast.written_refs;
+            refs.drop_specs_since(mark.0, |k| k == key);
+            refs.drop_token_less_since(mark.1, |k| k == key);
+            self.sema.note_written_spec_miss(loc);
+        }
+    }
+
     /// The signature of function template specialization `spec` of
     /// pattern `pat` (§6.1 step 4, clang's `SubstFunctionType` under
     /// `FinishTemplateArgumentDeduction`): parameters, return type and
@@ -1283,7 +1461,11 @@ impl Substituter<'_, '_, '_> {
         // and stops at the first failure, so a leading return type is
         // substituted before the parameters and a trailing one after
         // (clang `TransformFunctionProtoType`).
-        let leading_ret = (!info.trailing_return()).then(|| self.ret_ty(pat, p.ret(), loc));
+        // Each return type's dependent names are its own occurrences
+        // (§5.8), as when the declaration is instantiated.
+        let (ret_scope, _) = self.ret_written_scope(pat, info.trailing_return(), loc);
+        let leading_ret = (!info.trailing_return())
+            .then(|| self.with_written_scope(ret_scope, |s| s.ret_ty(pat, p.ret(), loc)));
         let (params, leading_ret) = match leading_ret {
             Some(Err(e)) => (Err(e), None),
             Some(Ok(r)) => (self.param_infos(pat), Some(r)),
@@ -1304,7 +1486,7 @@ impl Substituter<'_, '_, '_> {
         let sig = params.and_then(|params| {
             let ret = match leading_ret {
                 Some(r) => r,
-                None => self.ret_ty(pat, p.ret(), loc)?,
+                None => self.with_written_scope(ret_scope, |s| s.ret_ty(pat, p.ret(), loc))?,
             };
             self.check_return_type(ret, loc)?;
             let ret_loc = self.sema.type_spec_locs.get(&pat).copied().unwrap_or(loc);
@@ -1810,7 +1992,7 @@ impl Substituter<'_, '_, '_> {
         // `typedef T x;` names its type from its decl-specifiers (or
         // before `x`), `using x = T;` after `x`.
         let scope = if n.kind() == DeclKind::TypeAlias {
-            WrittenScope { anchor: loc, side: WrittenSide::After, bound: loc }
+            WrittenScope { anchor: loc, side: WrittenSide::After, bound: loc, limit: Loc::INVALID }
         } else {
             self.decl_written_scope(d, loc)
         };
@@ -1962,11 +2144,14 @@ impl Substituter<'_, '_, '_> {
         // `int`, whose enumerators are still declared.
         let mut failed = false;
         let fixed = if data.is_fixed() {
+            // Written after the enumeration's name (§5.8).
             data.int_type.map(|t| {
-                self.ty(t, loc).unwrap_or_else(|_| {
-                    failed = true;
-                    QualType::INT
-                })
+                self.with_written_scope(WrittenScope::after(loc), |s| s.ty(t, loc)).unwrap_or_else(
+                    |_| {
+                        failed = true;
+                        QualType::INT
+                    },
+                )
             })
         } else {
             None
@@ -2192,11 +2377,14 @@ impl Substituter<'_, '_, '_> {
         }
         // `friend Ts...;` ([class.friend]/3, P2893): one friend
         // per element of the expansion.
-        let tys = if crate::templ::pack::type_pattern(self.sema, ty).is_some() {
-            self.expand_types(&[ty], loc)?
-        } else {
-            vec![self.ty(ty, loc)?]
-        };
+        // Written after `friend` (§5.8).
+        let tys = self.with_written_scope(WrittenScope::after(loc), |s| {
+            if crate::templ::pack::type_pattern(s.sema, ty).is_some() {
+                s.expand_types(&[ty], loc)
+            } else {
+                s.ty(ty, loc).map(|t| vec![t])
+            }
+        })?;
         let mut last = None;
         for ty in tys {
             let mut ds = DeclSpec::new(loc);

@@ -78,54 +78,54 @@
 83:37-83:38  type  'T' -> T@83:17 in=(anonymous)@83:38
 85:10-85:13  operator  'new' -> operator new@? in=in_template@83:25 how=qualified
 87:13-87:24  expr  'in_template' -> in_template<int>@83:25 found=in_template@83:25 in=inst@87:6 adl-ns= routes=ord(::->in_template@83:25)
-token-less  55:12  operator-new -> operator new@? how=qualified
-token-less  55:12  operator-delete -> operator delete@? how=qualified
-token-less  56:3  operator-delete -> operator delete@? how=qualified
-token-less  56:3  destructor -> (builtin) how=builtin
-token-less  57:13  operator-new -> operator new[]@? how=qualified
-token-less  57:13  operator-delete -> operator delete[]@? how=qualified
-token-less  57:21  builtin-conversion -> (builtin) how=builtin
-token-less  58:3  operator-delete -> operator delete[]@? how=qualified
-token-less  58:3  destructor -> (builtin) how=builtin
-token-less  59:10  operator-new -> C::operator new@29:16 how=member
-token-less  59:10  operator-delete -> C::operator delete@31:15 how=member
-token-less  60:3  operator-delete -> C::operator delete@31:15 how=member
-token-less  60:3  destructor -> C::~C@28:8 how=member
-token-less  61:11  operator-new -> C::operator new[]@30:16 how=member
-token-less  61:11  operator-delete -> C::operator delete[]@32:15 how=member
-token-less  61:17  builtin-conversion -> (builtin) how=builtin
-token-less  62:3  operator-delete -> C::operator delete[]@32:15 how=member
-token-less  62:3  destructor -> C::~C@28:8 how=member
-token-less  63:10  operator-new -> operator new@? how=qualified
-token-less  63:10  operator-delete -> operator delete@? how=qualified
-token-less  64:3  operator-delete -> operator delete@? how=qualified
-token-less  64:3  destructor -> C::~C@28:8 how=member
-token-less  65:11  operator-new -> operator new[]@? how=qualified
-token-less  65:11  operator-delete -> operator delete[]@? how=qualified
-token-less  65:19  builtin-conversion -> (builtin) how=builtin
-token-less  66:3  operator-delete -> operator delete[]@? how=qualified
-token-less  66:3  destructor -> C::~C@28:8 how=member
-token-less  67:12  operator-new -> operator new@24:7 how=qualified
-token-less  68:14  operator-new -> operator new@? how=qualified
-token-less  68:14  operator-delete -> Sized::operator delete@35:8 how=member
-token-less  69:3  operator-delete -> Sized::operator delete@35:8 how=member
-token-less  69:3  destructor -> Sized::~Sized@36:3 how=member
-token-less  70:13  operator-new -> Over::operator new@39:16 how=member
-token-less  70:13  operator-delete -> Over::operator delete@40:15 how=member
-token-less  71:3  operator-delete -> Over::operator delete@40:15 how=member
-token-less  71:3  destructor -> Over::~Over@38:20 how=member
-token-less  72:10  operator-new -> operator new@? how=qualified
-token-less  73:3  operator-delete -> D::operator delete@43:8 how=member
-token-less  73:3  destructor -> (builtin) how=builtin
-token-less  74:3  operator-delete -> Base::operator delete@47:8 how=member
-token-less  74:3  destructor -> Base::~Base@46:11 how=member
-token-less  75:17  operator-new -> operator new@? how=qualified
-token-less  75:17  operator-delete -> Derived::operator delete@51:8 how=member
-token-less  76:3  operator-delete -> Derived::operator delete@51:8 how=member
-token-less  76:3  destructor -> Derived::~Derived@50:3 how=member
-token-less  77:12  operator-new -> operator new<Arena>@26:26 found=operator new@26:26 how=qualified
-token-less  78:28  operator-new -> C::operator new@29:16 how=member
-token-less  78:28  operator-delete -> C::operator delete@31:15 how=member
-token-less  79:30  builtin-conversion -> (builtin) how=builtin
-token-less  85:10  operator-new -> operator new@? how=qualified
-token-less  85:10  operator-delete -> operator delete@? how=qualified
+token-less  55:12  operator-new -> operator new@? in=i@55:8 how=qualified
+token-less  55:12  operator-delete -> operator delete@? in=i@55:8 how=qualified
+token-less  56:3  operator-delete -> operator delete@? in=use@54:6 how=qualified
+token-less  56:3  destructor -> (builtin) in=use@54:6 how=builtin
+token-less  57:13  operator-new -> operator new[]@? in=ia@57:8 how=qualified
+token-less  57:13  operator-delete -> operator delete[]@? in=ia@57:8 how=qualified
+token-less  57:21  builtin-conversion -> (builtin) in=ia@57:8 how=builtin
+token-less  58:3  operator-delete -> operator delete[]@? in=use@54:6 how=qualified
+token-less  58:3  destructor -> (builtin) in=use@54:6 how=builtin
+token-less  59:10  operator-new -> C::operator new@29:16 in=c@59:6 how=member
+token-less  59:10  operator-delete -> C::operator delete@31:15 in=c@59:6 how=member
+token-less  60:3  operator-delete -> C::operator delete@31:15 in=use@54:6 how=member
+token-less  60:3  destructor -> C::~C@28:8 in=use@54:6 how=member
+token-less  61:11  operator-new -> C::operator new[]@30:16 in=ca@61:6 how=member
+token-less  61:11  operator-delete -> C::operator delete[]@32:15 in=ca@61:6 how=member
+token-less  61:17  builtin-conversion -> (builtin) in=ca@61:6 how=builtin
+token-less  62:3  operator-delete -> C::operator delete[]@32:15 in=use@54:6 how=member
+token-less  62:3  destructor -> C::~C@28:8 in=use@54:6 how=member
+token-less  63:10  operator-new -> operator new@? in=g@63:6 how=qualified
+token-less  63:10  operator-delete -> operator delete@? in=g@63:6 how=qualified
+token-less  64:3  operator-delete -> operator delete@? in=use@54:6 how=qualified
+token-less  64:3  destructor -> C::~C@28:8 in=use@54:6 how=member
+token-less  65:11  operator-new -> operator new[]@? in=ga@65:6 how=qualified
+token-less  65:11  operator-delete -> operator delete[]@? in=ga@65:6 how=qualified
+token-less  65:19  builtin-conversion -> (builtin) in=ga@65:6 how=builtin
+token-less  66:3  operator-delete -> operator delete[]@? in=use@54:6 how=qualified
+token-less  66:3  destructor -> C::~C@28:8 in=use@54:6 how=member
+token-less  67:12  operator-new -> operator new@24:7 in=p@67:8 how=qualified
+token-less  68:14  operator-new -> operator new@? in=s@68:10 how=qualified
+token-less  68:14  operator-delete -> Sized::operator delete@35:8 in=s@68:10 how=member
+token-less  69:3  operator-delete -> Sized::operator delete@35:8 in=use@54:6 how=member
+token-less  69:3  destructor -> Sized::~Sized@36:3 in=use@54:6 how=member
+token-less  70:13  operator-new -> Over::operator new@39:16 in=o@70:9 how=member
+token-less  70:13  operator-delete -> Over::operator delete@40:15 in=o@70:9 how=member
+token-less  71:3  operator-delete -> Over::operator delete@40:15 in=use@54:6 how=member
+token-less  71:3  destructor -> Over::~Over@38:20 in=use@54:6 how=member
+token-less  72:10  operator-new -> operator new@? in=d@72:6 how=qualified
+token-less  73:3  operator-delete -> D::operator delete@43:8 in=use@54:6 how=member
+token-less  73:3  destructor -> (builtin) in=use@54:6 how=builtin
+token-less  74:3  operator-delete -> Base::operator delete@47:8 in=use@54:6 how=member
+token-less  74:3  destructor -> Base::~Base@46:11 in=use@54:6 how=member
+token-less  75:17  operator-new -> operator new@? in=dp@75:12 how=qualified
+token-less  75:17  operator-delete -> Derived::operator delete@51:8 in=dp@75:12 how=member
+token-less  76:3  operator-delete -> Derived::operator delete@51:8 in=use@54:6 how=member
+token-less  76:3  destructor -> Derived::~Derived@50:3 in=use@54:6 how=member
+token-less  77:12  operator-new -> operator new<Arena>@26:26 found=operator new@26:26 in=t@77:8 how=qualified
+token-less  78:28  operator-new -> C::operator new@29:16 in=static_assert@78:3 how=member
+token-less  78:28  operator-delete -> C::operator delete@31:15 in=static_assert@78:3 how=member
+token-less  79:30  builtin-conversion -> (builtin) in=raw@79:9 how=builtin
+token-less  85:10  operator-new -> operator new@? in=in_template@83:25 how=qualified
+token-less  85:10  operator-delete -> operator delete@? in=in_template@83:25 how=qualified

@@ -1,173 +1,286 @@
-12:33-12:34  nns  'R' -> R@11:17 in=std::coroutine_traits::promise_type@12:9
-12:36-12:48  type  'promise_type' -> (dependent) q=12:33 in=std::coroutine_traits::promise_type@12:9
-12:36-12:48  type  'promise_type' -> Task::promise_type@42:10 spec=std::coroutine_traits<Task>@11:39
-12:36-12:48  type  'promise_type' -> TransTask::promise_type@56:10 spec=std::coroutine_traits<TransTask>@11:39
-12:36-12:48  type  'promise_type' -> VoidTask::promise_type@88:10 spec=std::coroutine_traits<VoidTask, MemAw>@11:39
-12:36-12:48  type  'promise_type' -> VoidTask::promise_type@88:10 spec=std::coroutine_traits<VoidTask, Ready>@11:39
-12:36-12:48  type  'promise_type' -> VoidTask::promise_type@88:10 spec=std::coroutine_traits<VoidTask, aw_ns::AdlAw>@11:39
-15:20-15:36  spec-target  'coroutine_handle' -> std::coroutine_handle@14:34 in=std::coroutine_handle@15:20
-16:10-16:26  type  'coroutine_handle' -> std::coroutine_handle@15:20 in=std::coroutine_handle<>::from_address@16:27 how=injected
-19:46-19:62  base  'coroutine_handle' -> std::coroutine_handle@14:34 in=std::coroutine_handle@19:27 how=injected
-20:10-20:26  type  'coroutine_handle' -> std::coroutine_handle@19:27 in=std::coroutine_handle::from_address@20:27 how=injected
-26:22-26:25  nns  'std' -> std@10:11 in=(anonymous)@26:45
-26:27-26:43  template  'coroutine_handle' -> std::coroutine_handle@14:34 q=26:22 in=(anonymous)@26:45
-30:3-30:8  type  'Ready' -> Ready@24:8 in=MemAw::operator co_await@30:9
-34:1-34:6  type  'Ready' -> Ready@24:8 in=aw_ns::operator co_await@34:7
-34:25-34:30  type  'AdlAw' -> aw_ns::AdlAw@33:8 in=(anonymous)@34:30
-38:1-38:6  type  'Ready' -> Ready@24:8 in=udir_aw::operator co_await@38:7
-38:25-38:28  type  'UAw' -> udir_aw::UAw@37:8 in=(anonymous)@38:28
-43:5-43:9  type  'Task' -> Task@41:8 in=Task::promise_type::get_return_object@43:10 how=injected
-44:12-44:16  type  'Task' -> Task@41:8 in=Task::promise_type::get_return_object_on_allocation_failure@44:17 how=injected
-45:5-45:10  type  'Ready' -> Ready@24:8 in=Task::promise_type::initial_suspend@45:11
-46:5-46:10  type  'Ready' -> Ready@24:8 in=Task::promise_type::final_suspend@46:11
-47:5-47:10  type  'Ready' -> Ready@24:8 in=Task::promise_type::yield_value@47:11
-50:31-50:37  type  'size_t' -> size_t@9:7 in=(anonymous)@50:37
-57:5-57:14  type  'TransTask' -> TransTask@55:8 in=TransTask::promise_type::get_return_object@57:15 how=injected
-58:5-58:10  type  'Ready' -> Ready@24:8 in=TransTask::promise_type::initial_suspend@58:11
-59:5-59:10  type  'Ready' -> Ready@24:8 in=TransTask::promise_type::final_suspend@59:11
-60:5-60:10  type  'MemAw' -> MemAw@29:8 in=TransTask::promise_type::await_transform@60:11
-66:1-66:5  type  'Task' -> Task@41:8 in=direct_coro@66:6
-67:12-67:17  type  'Ready' -> Ready@24:8 in=direct_coro@66:6
-67:3-67:11  operator  'co_await' -> (builtin) in=direct_coro@66:6 how=builtin adl-ns=:: adl-cls=Ready@24:8 adl-bring=::<-Ready@24:8 routes=none search=operator co_await:member+unqualified+adl()
-68:12-68:17  type  'MemAw' -> MemAw@29:8 in=direct_coro@66:6
-68:3-68:11  operator  'co_await' -> MemAw::operator co_await@30:9 in=direct_coro@66:6 how=member adl-ns=:: adl-cls=MemAw@29:8 adl-bring=::<-MemAw@29:8 routes=none search=operator co_await:member+unqualified+adl()
-69:12-69:17  nns  'aw_ns' -> aw_ns@32:11 in=direct_coro@66:6
-69:19-69:24  type  'AdlAw' -> aw_ns::AdlAw@33:8 q=69:12 in=direct_coro@66:6
-69:3-69:11  operator  'co_await' -> aw_ns::operator co_await@34:7 in=direct_coro@66:6 how=adl adl-ns=aw_ns@32:11 adl-cls=aw_ns::AdlAw@33:8 adl-bring=aw_ns@32:11<-aw_ns::AdlAw@33:8 routes=adl-ns(aw_ns@32:11->aw_ns::operator co_await@34:7) search=operator co_await:member+unqualified+adl(aw_ns::operator co_await@34:7)
-71:21-71:28  using-directive  'udir_aw' -> udir_aw@36:11 in=using-directive@71:5
-72:14-72:21  nns  'udir_aw' -> udir_aw@36:11 in=direct_coro@66:6
-72:23-72:26  type  'UAw' -> udir_aw::UAw@37:8 q=72:14 in=direct_coro@66:6
-72:5-72:13  operator  'co_await' -> udir_aw::operator co_await@38:7 in=direct_coro@66:6 how=both udir=udir_aw@71:5 adl-ns=udir_aw@36:11 adl-cls=udir_aw::UAw@37:8 adl-bring=udir_aw@36:11<-udir_aw::UAw@37:8 routes=ord(::,udir=udir_aw@71:5->udir_aw::operator co_await@38:7),adl-ns(udir_aw@36:11->udir_aw::operator co_await@38:7) search=operator co_await:member+unqualified+adl(udir_aw::operator co_await@38:7)
-78:1-78:10  type  'TransTask' -> TransTask@55:8 in=transform_coro@78:11
-79:3-79:11  operator  'co_await' -> MemAw::operator co_await@30:9 in=transform_coro@78:11 how=member adl-ns=:: adl-cls=MemAw@29:8 adl-bring=::<-MemAw@29:8 routes=none search=operator co_await:member+unqualified+adl()
-83:20-83:29  type  'TransTask' -> TransTask@55:8 in=dep_coro@83:30
-83:39-83:40  type  'A' -> A@83:17 in=a@83:41
-84:12-84:13  expr  'a' -> a@83:41 in=dep_coro@83:30
-84:3-84:11  operator  'co_await' -> (dependent) in=dep_coro@83:30 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
-89:5-89:13  type  'VoidTask' -> VoidTask@87:8 in=VoidTask::promise_type::get_return_object@89:14 how=injected
-90:5-90:10  type  'Ready' -> Ready@24:8 in=VoidTask::promise_type::initial_suspend@90:11
-91:5-91:10  type  'Ready' -> Ready@24:8 in=VoidTask::promise_type::final_suspend@91:11
-97:20-97:28  type  'VoidTask' -> VoidTask@87:8 in=dep_await@97:29
-97:39-97:40  type  'A' -> A@97:17 in=a@97:41
-98:12-98:13  expr  'a' -> a@97:41 in=dep_await@97:29
-98:3-98:11  operator  'co_await' -> (dependent) in=dep_await@97:29 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
-98:3-98:11  operator  'co_await' -> (builtin) spec=dep_await<Ready>@97:29 how=builtin adl-ns=:: adl-cls=Ready@24:8 adl-bring=::<-Ready@24:8 routes=none search=operator co_await:member+unqualified+adl()
-98:3-98:11  operator  'co_await' -> MemAw::operator co_await@30:9 spec=dep_await<MemAw>@97:29 how=member adl-ns=:: adl-cls=MemAw@29:8 adl-bring=::<-MemAw@29:8 routes=none search=operator co_await:member+unqualified+adl()
-98:3-98:11  operator  'co_await' -> aw_ns::operator co_await@34:7 spec=dep_await<aw_ns::AdlAw>@97:29 how=adl adl-ns=aw_ns@32:11 adl-cls=aw_ns::AdlAw@33:8 adl-bring=aw_ns@32:11<-aw_ns::AdlAw@33:8 routes=adl-ns(aw_ns@32:11->aw_ns::operator co_await@34:7) search=operator co_await:member+unqualified+adl(aw_ns::operator co_await@34:7)
-102:3-102:12  expr  'dep_await' -> dep_await<MemAw>@97:29 found=dep_await@97:29 in=use_dep@101:6 how=both adl-ns=:: adl-cls=MemAw@29:8 adl-bring=::<-MemAw@29:8 routes=ord(::->dep_await@97:29),adl-ns(::->dep_await@97:29)
-102:13-102:18  type  'MemAw' -> MemAw@29:8 in=use_dep@101:6
-103:3-103:12  expr  'dep_await' -> dep_await<aw_ns::AdlAw>@97:29 found=dep_await@97:29 in=use_dep@101:6 adl-ns=aw_ns@32:11 adl-cls=aw_ns::AdlAw@33:8 adl-bring=aw_ns@32:11<-aw_ns::AdlAw@33:8 routes=ord(::->dep_await@97:29)
-103:13-103:18  nns  'aw_ns' -> aw_ns@32:11 in=use_dep@101:6
-103:20-103:25  type  'AdlAw' -> aw_ns::AdlAw@33:8 q=103:13 in=use_dep@101:6
-104:3-104:12  expr  'dep_await' -> dep_await<Ready>@97:29 found=dep_await@97:29 in=use_dep@101:6 how=both adl-ns=:: adl-cls=Ready@24:8 adl-bring=::<-Ready@24:8 routes=ord(::->dep_await@97:29),adl-ns(::->dep_await@97:29)
-104:13-104:18  type  'Ready' -> Ready@24:8 in=use_dep@101:6
-token-less  17:43  builtin-conversion -> (builtin) how=builtin
-token-less  66:6  builtin-conversion -> (builtin) how=builtin
-token-less  66:6  operator-new -> Task::promise_type::operator new@50:18 how=member
-token-less  66:6  operator-delete -> Task::promise_type::operator delete@51:17 how=member
-token-less  66:6  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@24:8 adl-bring=::<-Ready@24:8 routes=none
-token-less  66:6  await-ready -> Ready::await_ready@25:8 how=member
-token-less  66:6  await-suspend -> Ready::await_suspend@26:8 how=member
-token-less  66:6  await-resume -> Ready::await_resume@27:7 how=member
-token-less  66:6  promise-get-return-object -> Task::promise_type::get_return_object@43:10 how=member
-token-less  66:6  promise-initial-suspend -> Task::promise_type::initial_suspend@45:11 how=member
-token-less  66:6  promise-final-suspend -> Task::promise_type::final_suspend@46:11 how=member
-token-less  66:6  promise-unhandled-exception -> Task::promise_type::unhandled_exception@49:10 how=member
-token-less  66:6  promise-get-return-object-on-alloc-failure -> Task::promise_type::get_return_object_on_allocation_failure@44:17 how=member
-token-less  67:3  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@24:8 adl-bring=::<-Ready@24:8 routes=none
-token-less  67:3  await-ready -> Ready::await_ready@25:8 how=member
-token-less  67:3  await-suspend -> Ready::await_suspend@26:8 how=member
-token-less  67:3  await-resume -> Ready::await_resume@27:7 how=member
-token-less  67:12  builtin-conversion -> (builtin) how=builtin
-token-less  68:3  builtin-conversion -> (builtin) how=builtin
-token-less  68:3  operator-co-await -> MemAw::operator co_await@30:9 how=member routes=none
-token-less  68:3  await-ready -> Ready::await_ready@25:8 how=member
-token-less  68:3  await-suspend -> Ready::await_suspend@26:8 how=member
-token-less  68:3  await-resume -> Ready::await_resume@27:7 how=member
-token-less  69:3  builtin-conversion -> (builtin) how=builtin
-token-less  69:3  operator-co-await -> aw_ns::operator co_await@34:7 how=adl adl-ns=aw_ns@32:11 adl-cls=aw_ns::AdlAw@33:8 adl-bring=aw_ns@32:11<-aw_ns::AdlAw@33:8 routes=adl-ns(aw_ns@32:11->aw_ns::operator co_await@34:7)
-token-less  69:3  await-ready -> Ready::await_ready@25:8 how=member
-token-less  69:3  await-suspend -> Ready::await_suspend@26:8 how=member
-token-less  69:3  await-resume -> Ready::await_resume@27:7 how=member
-token-less  72:5  builtin-conversion -> (builtin) how=builtin
-token-less  72:5  operator-co-await -> udir_aw::operator co_await@38:7 how=both udir=udir_aw@71:5 adl-ns=udir_aw@36:11 adl-cls=udir_aw::UAw@37:8 adl-bring=udir_aw@36:11<-udir_aw::UAw@37:8 routes=ord(::,udir=udir_aw@71:5->udir_aw::operator co_await@38:7),adl-ns(udir_aw@36:11->udir_aw::operator co_await@38:7)
-token-less  72:5  await-ready -> Ready::await_ready@25:8 how=member
-token-less  72:5  await-suspend -> Ready::await_suspend@26:8 how=member
-token-less  72:5  await-resume -> Ready::await_resume@27:7 how=member
-token-less  74:3  builtin-conversion -> (builtin) how=builtin
-token-less  74:3  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@24:8 adl-bring=::<-Ready@24:8 routes=none
-token-less  74:3  await-ready -> Ready::await_ready@25:8 how=member
-token-less  74:3  await-suspend -> Ready::await_suspend@26:8 how=member
-token-less  74:3  await-resume -> Ready::await_resume@27:7 how=member
-token-less  74:3  promise-yield-value -> Task::promise_type::yield_value@47:11 how=member
-token-less  75:3  promise-return-value -> Task::promise_type::return_value@48:10 how=member
-token-less  78:11  builtin-conversion -> (builtin) how=builtin
-token-less  78:11  operator-new -> operator new@? how=qualified
-token-less  78:11  operator-delete -> operator delete@? how=qualified
-token-less  78:11  operator-co-await -> (builtin) how=builtin adl-ns=:: adl-cls=Ready@24:8 adl-bring=::<-Ready@24:8 routes=none
-token-less  78:11  await-ready -> Ready::await_ready@25:8 how=member
-token-less  78:11  await-suspend -> Ready::await_suspend@26:8 how=member
-token-less  78:11  await-resume -> Ready::await_resume@27:7 how=member
-token-less  78:11  promise-get-return-object -> TransTask::promise_type::get_return_object@57:15 how=member
-token-less  78:11  promise-initial-suspend -> TransTask::promise_type::initial_suspend@58:11 how=member
-token-less  78:11  promise-final-suspend -> TransTask::promise_type::final_suspend@59:11 how=member
-token-less  78:11  promise-return-void -> TransTask::promise_type::return_void@61:10 how=member
-token-less  78:11  promise-unhandled-exception -> TransTask::promise_type::unhandled_exception@62:10 how=member
-token-less  79:3  builtin-conversion -> (builtin) how=builtin
-token-less  79:3  await-transform -> TransTask::promise_type::await_transform@60:11 how=member
-token-less  79:3  operator-co-await -> MemAw::operator co_await@30:9 how=member routes=none
-token-less  79:3  await-ready -> Ready::await_ready@25:8 how=member
-token-less  79:3  await-suspend -> Ready::await_suspend@26:8 how=member
-token-less  79:3  await-resume -> Ready::await_resume@27:7 how=member
-token-less  80:3  promise-return-void -> TransTask::promise_type::return_void@61:10 how=member
-token-less  97:29  builtin-conversion -> (builtin) spec=dep_await<MemAw>@97:29 how=builtin
-token-less  97:29  builtin-conversion -> (builtin) spec=dep_await<Ready>@97:29 how=builtin
-token-less  97:29  builtin-conversion -> (builtin) spec=dep_await<aw_ns::AdlAw>@97:29 how=builtin
-token-less  97:29  operator-new -> operator new@? spec=dep_await<MemAw>@97:29 how=qualified
-token-less  97:29  operator-new -> operator new@? spec=dep_await<Ready>@97:29 how=qualified
-token-less  97:29  operator-new -> operator new@? spec=dep_await<aw_ns::AdlAw>@97:29 how=qualified
-token-less  97:29  operator-delete -> operator delete@? spec=dep_await<MemAw>@97:29 how=qualified
-token-less  97:29  operator-delete -> operator delete@? spec=dep_await<Ready>@97:29 how=qualified
-token-less  97:29  operator-delete -> operator delete@? spec=dep_await<aw_ns::AdlAw>@97:29 how=qualified
-token-less  97:29  operator-co-await -> (builtin) spec=dep_await<MemAw>@97:29 how=builtin adl-ns=:: adl-cls=Ready@24:8 adl-bring=::<-Ready@24:8 routes=none
-token-less  97:29  operator-co-await -> (builtin) spec=dep_await<Ready>@97:29 how=builtin adl-ns=:: adl-cls=Ready@24:8 adl-bring=::<-Ready@24:8 routes=none
-token-less  97:29  operator-co-await -> (builtin) spec=dep_await<aw_ns::AdlAw>@97:29 how=builtin adl-ns=:: adl-cls=Ready@24:8 adl-bring=::<-Ready@24:8 routes=none
-token-less  97:29  await-ready -> Ready::await_ready@25:8 spec=dep_await<MemAw>@97:29 how=member
-token-less  97:29  await-ready -> Ready::await_ready@25:8 spec=dep_await<Ready>@97:29 how=member
-token-less  97:29  await-ready -> Ready::await_ready@25:8 spec=dep_await<aw_ns::AdlAw>@97:29 how=member
-token-less  97:29  await-suspend -> Ready::await_suspend@26:8 spec=dep_await<MemAw>@97:29 how=member
-token-less  97:29  await-suspend -> Ready::await_suspend@26:8 spec=dep_await<Ready>@97:29 how=member
-token-less  97:29  await-suspend -> Ready::await_suspend@26:8 spec=dep_await<aw_ns::AdlAw>@97:29 how=member
-token-less  97:29  await-resume -> Ready::await_resume@27:7 spec=dep_await<MemAw>@97:29 how=member
-token-less  97:29  await-resume -> Ready::await_resume@27:7 spec=dep_await<Ready>@97:29 how=member
-token-less  97:29  await-resume -> Ready::await_resume@27:7 spec=dep_await<aw_ns::AdlAw>@97:29 how=member
-token-less  97:29  promise-get-return-object -> VoidTask::promise_type::get_return_object@89:14 spec=dep_await<MemAw>@97:29 how=member
-token-less  97:29  promise-get-return-object -> VoidTask::promise_type::get_return_object@89:14 spec=dep_await<Ready>@97:29 how=member
-token-less  97:29  promise-get-return-object -> VoidTask::promise_type::get_return_object@89:14 spec=dep_await<aw_ns::AdlAw>@97:29 how=member
-token-less  97:29  promise-initial-suspend -> VoidTask::promise_type::initial_suspend@90:11 spec=dep_await<MemAw>@97:29 how=member
-token-less  97:29  promise-initial-suspend -> VoidTask::promise_type::initial_suspend@90:11 spec=dep_await<Ready>@97:29 how=member
-token-less  97:29  promise-initial-suspend -> VoidTask::promise_type::initial_suspend@90:11 spec=dep_await<aw_ns::AdlAw>@97:29 how=member
-token-less  97:29  promise-final-suspend -> VoidTask::promise_type::final_suspend@91:11 spec=dep_await<MemAw>@97:29 how=member
-token-less  97:29  promise-final-suspend -> VoidTask::promise_type::final_suspend@91:11 spec=dep_await<Ready>@97:29 how=member
-token-less  97:29  promise-final-suspend -> VoidTask::promise_type::final_suspend@91:11 spec=dep_await<aw_ns::AdlAw>@97:29 how=member
-token-less  97:29  promise-return-void -> VoidTask::promise_type::return_void@92:10 spec=dep_await<MemAw>@97:29 how=member
-token-less  97:29  promise-return-void -> VoidTask::promise_type::return_void@92:10 spec=dep_await<Ready>@97:29 how=member
-token-less  97:29  promise-return-void -> VoidTask::promise_type::return_void@92:10 spec=dep_await<aw_ns::AdlAw>@97:29 how=member
-token-less  97:29  promise-unhandled-exception -> VoidTask::promise_type::unhandled_exception@93:10 spec=dep_await<MemAw>@97:29 how=member
-token-less  97:29  promise-unhandled-exception -> VoidTask::promise_type::unhandled_exception@93:10 spec=dep_await<Ready>@97:29 how=member
-token-less  97:29  promise-unhandled-exception -> VoidTask::promise_type::unhandled_exception@93:10 spec=dep_await<aw_ns::AdlAw>@97:29 how=member
-token-less  98:3  builtin-conversion -> (builtin) spec=dep_await<MemAw>@97:29 how=builtin
-token-less  98:3  builtin-conversion -> (builtin) spec=dep_await<aw_ns::AdlAw>@97:29 how=builtin
-token-less  98:3  operator-co-await -> MemAw::operator co_await@30:9 spec=dep_await<MemAw>@97:29 how=member routes=none
-token-less  98:3  operator-co-await -> (builtin) spec=dep_await<Ready>@97:29 how=builtin adl-ns=:: adl-cls=Ready@24:8 adl-bring=::<-Ready@24:8 routes=none
-token-less  98:3  operator-co-await -> aw_ns::operator co_await@34:7 spec=dep_await<aw_ns::AdlAw>@97:29 how=adl adl-ns=aw_ns@32:11 adl-cls=aw_ns::AdlAw@33:8 adl-bring=aw_ns@32:11<-aw_ns::AdlAw@33:8 routes=adl-ns(aw_ns@32:11->aw_ns::operator co_await@34:7)
-token-less  98:3  await-ready -> Ready::await_ready@25:8 spec=dep_await<MemAw>@97:29 how=member
-token-less  98:3  await-ready -> Ready::await_ready@25:8 spec=dep_await<Ready>@97:29 how=member
-token-less  98:3  await-ready -> Ready::await_ready@25:8 spec=dep_await<aw_ns::AdlAw>@97:29 how=member
-token-less  98:3  await-suspend -> Ready::await_suspend@26:8 spec=dep_await<MemAw>@97:29 how=member
-token-less  98:3  await-suspend -> Ready::await_suspend@26:8 spec=dep_await<Ready>@97:29 how=member
-token-less  98:3  await-suspend -> Ready::await_suspend@26:8 spec=dep_await<aw_ns::AdlAw>@97:29 how=member
-token-less  98:3  await-resume -> Ready::await_resume@27:7 spec=dep_await<MemAw>@97:29 how=member
-token-less  98:3  await-resume -> Ready::await_resume@27:7 spec=dep_await<Ready>@97:29 how=member
-token-less  98:3  await-resume -> Ready::await_resume@27:7 spec=dep_await<aw_ns::AdlAw>@97:29 how=member
-token-less  98:12  builtin-conversion -> (builtin) spec=dep_await<Ready>@97:29 how=builtin
+15:33-15:34  nns  'R' -> R@14:17 in=std::coroutine_traits::promise_type@15:9
+15:36-15:48  type  'promise_type' -> (dependent) q=15:33 in=std::coroutine_traits::promise_type@15:9
+15:36-15:48  type  'promise_type' -> Task::promise_type@45:10 spec=std::coroutine_traits<Task, CM<int> &>@14:39
+15:36-15:48  type  'promise_type' -> Task::promise_type@45:10 spec=std::coroutine_traits<Task, const (lambda at token-less-coroutines.cpp:121:32) &>@14:39
+15:36-15:48  type  'promise_type' -> Task::promise_type@45:10 spec=std::coroutine_traits<Task>@14:39
+15:36-15:48  type  'promise_type' -> TransTask::promise_type@59:10 spec=std::coroutine_traits<TransTask>@14:39
+15:36-15:48  type  'promise_type' -> VoidTask::promise_type@93:10 spec=std::coroutine_traits<VoidTask, MemAw>@14:39
+15:36-15:48  type  'promise_type' -> VoidTask::promise_type@93:10 spec=std::coroutine_traits<VoidTask, Ready>@14:39
+15:36-15:48  type  'promise_type' -> VoidTask::promise_type@93:10 spec=std::coroutine_traits<VoidTask, aw_ns::AdlAw>@14:39
+18:20-18:36  spec-target  'coroutine_handle' -> std::coroutine_handle@17:34 in=std::coroutine_handle@18:20
+19:10-19:26  type  'coroutine_handle' -> std::coroutine_handle@18:20 in=std::coroutine_handle<>::from_address@19:27 how=injected
+22:46-22:62  base  'coroutine_handle' -> std::coroutine_handle@17:34 in=std::coroutine_handle@22:27 how=injected
+23:10-23:26  type  'coroutine_handle' -> std::coroutine_handle@22:27 in=std::coroutine_handle::from_address@23:27 how=injected
+29:22-29:25  nns  'std' -> std@13:11 in=(anonymous)@29:45
+29:27-29:43  template  'coroutine_handle' -> std::coroutine_handle@17:34 q=29:22 in=(anonymous)@29:45
+33:3-33:8  type  'Ready' -> Ready@27:8 in=MemAw::operator co_await@33:9
+37:1-37:6  type  'Ready' -> Ready@27:8 in=aw_ns::operator co_await@37:7
+37:25-37:30  type  'AdlAw' -> aw_ns::AdlAw@36:8 in=(anonymous)@37:30
+41:1-41:6  type  'Ready' -> Ready@27:8 in=udir_aw::operator co_await@41:7
+41:25-41:28  type  'UAw' -> udir_aw::UAw@40:8 in=(anonymous)@41:28
+46:5-46:9  type  'Task' -> Task@44:8 in=Task::promise_type::get_return_object@46:10 how=injected
+47:12-47:16  type  'Task' -> Task@44:8 in=Task::promise_type::get_return_object_on_allocation_failure@47:17 how=injected
+48:5-48:10  type  'Ready' -> Ready@27:8 in=Task::promise_type::initial_suspend@48:11
+49:5-49:10  type  'Ready' -> Ready@27:8 in=Task::promise_type::final_suspend@49:11
+50:5-50:10  type  'Ready' -> Ready@27:8 in=Task::promise_type::yield_value@50:11
+53:31-53:37  type  'size_t' -> size_t@12:7 in=(anonymous)@53:37
+60:5-60:14  type  'TransTask' -> TransTask@58:8 in=TransTask::promise_type::get_return_object@60:15 how=injected
+61:5-61:10  type  'Ready' -> Ready@27:8 in=TransTask::promise_type::initial_suspend@61:11
+62:5-62:10  type  'Ready' -> Ready@27:8 in=TransTask::promise_type::final_suspend@62:11
+63:5-63:10  type  'MemAw' -> MemAw@32:8 in=TransTask::promise_type::await_transform@63:11
+69:1-69:5  type  'Task' -> Task@44:8 in=direct_coro@69:6
+70:25-70:30  type  'Ready' -> Ready@27:8 in=first@70:8
+70:16-70:24  operator  'co_await' -> (builtin) in=first@70:8 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
+71:9-71:14  expr  'first' -> first@70:8 in=direct_coro@69:6
+72:12-72:17  type  'Ready' -> Ready@27:8 in=direct_coro@69:6
+72:3-72:11  operator  'co_await' -> (builtin) in=direct_coro@69:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
+73:12-73:17  type  'MemAw' -> MemAw@32:8 in=direct_coro@69:6
+73:3-73:11  operator  'co_await' -> MemAw::operator co_await@33:9 in=direct_coro@69:6 how=member adl-ns=:: adl-cls=MemAw@32:8 adl-bring=::<-MemAw@32:8 routes=none search=operator co_await:member+unqualified+adl()
+74:12-74:17  nns  'aw_ns' -> aw_ns@35:11 in=direct_coro@69:6
+74:19-74:24  type  'AdlAw' -> aw_ns::AdlAw@36:8 q=74:12 in=direct_coro@69:6
+74:3-74:11  operator  'co_await' -> aw_ns::operator co_await@37:7 in=direct_coro@69:6 how=adl adl-ns=aw_ns@35:11 adl-cls=aw_ns::AdlAw@36:8 adl-bring=aw_ns@35:11<-aw_ns::AdlAw@36:8 routes=adl-ns(aw_ns@35:11->aw_ns::operator co_await@37:7) search=operator co_await:member+unqualified+adl(aw_ns::operator co_await@37:7)
+76:21-76:28  using-directive  'udir_aw' -> udir_aw@39:11 in=using-directive@76:5
+77:14-77:21  nns  'udir_aw' -> udir_aw@39:11 in=direct_coro@69:6
+77:23-77:26  type  'UAw' -> udir_aw::UAw@40:8 q=77:14 in=direct_coro@69:6
+77:5-77:13  operator  'co_await' -> udir_aw::operator co_await@41:7 in=direct_coro@69:6 how=both udir=udir_aw@76:5 adl-ns=udir_aw@39:11 adl-cls=udir_aw::UAw@40:8 adl-bring=udir_aw@39:11<-udir_aw::UAw@40:8 routes=ord(::,udir=udir_aw@76:5->udir_aw::operator co_await@41:7),adl-ns(udir_aw@39:11->udir_aw::operator co_await@41:7) search=operator co_await:member+unqualified+adl(udir_aw::operator co_await@41:7)
+83:1-83:10  type  'TransTask' -> TransTask@58:8 in=transform_coro@83:11
+84:3-84:11  operator  'co_await' -> MemAw::operator co_await@33:9 in=transform_coro@83:11 how=member adl-ns=:: adl-cls=MemAw@32:8 adl-bring=::<-MemAw@32:8 routes=none search=operator co_await:member+unqualified+adl()
+88:20-88:29  type  'TransTask' -> TransTask@58:8 in=dep_coro@88:30
+88:39-88:40  type  'A' -> A@88:17 in=a@88:41
+89:12-89:13  expr  'a' -> a@88:41 in=dep_coro@88:30
+89:3-89:11  operator  'co_await' -> (dependent) in=dep_coro@88:30 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
+94:5-94:13  type  'VoidTask' -> VoidTask@92:8 in=VoidTask::promise_type::get_return_object@94:14 how=injected
+95:5-95:10  type  'Ready' -> Ready@27:8 in=VoidTask::promise_type::initial_suspend@95:11
+96:5-96:10  type  'Ready' -> Ready@27:8 in=VoidTask::promise_type::final_suspend@96:11
+102:20-102:28  type  'VoidTask' -> VoidTask@92:8 in=dep_await@102:29
+102:39-102:40  type  'A' -> A@102:17 in=a@102:41
+103:12-103:13  expr  'a' -> a@102:41 in=dep_await@102:29
+103:3-103:11  operator  'co_await' -> (dependent) in=dep_await@102:29 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
+103:3-103:11  operator  'co_await' -> (builtin) spec=dep_await<Ready>@102:29 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
+103:3-103:11  operator  'co_await' -> MemAw::operator co_await@33:9 spec=dep_await<MemAw>@102:29 how=member adl-ns=:: adl-cls=MemAw@32:8 adl-bring=::<-MemAw@32:8 routes=none search=operator co_await:member+unqualified+adl()
+103:3-103:11  operator  'co_await' -> aw_ns::operator co_await@37:7 spec=dep_await<aw_ns::AdlAw>@102:29 how=adl adl-ns=aw_ns@35:11 adl-cls=aw_ns::AdlAw@36:8 adl-bring=aw_ns@35:11<-aw_ns::AdlAw@36:8 routes=adl-ns(aw_ns@35:11->aw_ns::operator co_await@37:7) search=operator co_await:member+unqualified+adl(aw_ns::operator co_await@37:7)
+107:3-107:12  expr  'dep_await' -> dep_await<MemAw>@102:29 found=dep_await@102:29 in=use_dep@106:6 how=both adl-ns=:: adl-cls=MemAw@32:8 adl-bring=::<-MemAw@32:8 routes=ord(::->dep_await@102:29),adl-ns(::->dep_await@102:29)
+107:13-107:18  type  'MemAw' -> MemAw@32:8 in=use_dep@106:6
+108:3-108:12  expr  'dep_await' -> dep_await<aw_ns::AdlAw>@102:29 found=dep_await@102:29 in=use_dep@106:6 adl-ns=aw_ns@35:11 adl-cls=aw_ns::AdlAw@36:8 adl-bring=aw_ns@35:11<-aw_ns::AdlAw@36:8 routes=ord(::->dep_await@102:29)
+108:13-108:18  nns  'aw_ns' -> aw_ns@35:11 in=use_dep@106:6
+108:20-108:25  type  'AdlAw' -> aw_ns::AdlAw@36:8 q=108:13 in=use_dep@106:6
+109:3-109:12  expr  'dep_await' -> dep_await<Ready>@102:29 found=dep_await@102:29 in=use_dep@106:6 how=both adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=ord(::->dep_await@102:29),adl-ns(::->dep_await@102:29)
+109:13-109:18  type  'Ready' -> Ready@27:8 in=use_dep@106:6
+115:20-115:24  type  'Task' -> Task@44:8 in=ct@115:25
+115:32-115:33  type  'T' -> T@115:17 in=v@115:34
+115:47-115:52  type  'Ready' -> Ready@27:8 in=v@115:34
+115:38-115:46  operator  'co_await' -> (dependent) in=v@115:34 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
+115:38-115:46  operator  'co_await' -> (builtin) spec=ct<int>@115:25 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
+115:66-115:67  expr  'v' -> v@115:34 in=ct@115:25
+116:10-116:14  type  'Task' -> Task@44:8 in=(tu)
+116:15-116:17  spec-target  'ct' -> ct@115:25 in=(tu)
+117:20-117:24  type  'Task' -> Task@44:8 in=cy@117:25
+117:32-117:33  type  'T' -> T@117:17 in=v@117:34
+117:60-117:61  expr  'v' -> v@117:34 in=cy@117:25
+118:10-118:14  type  'Task' -> Task@44:8 in=(tu)
+118:15-118:17  spec-target  'cy' -> cy@117:25 in=(tu)
+119:32-119:36  type  'Task' -> Task@44:8 in=CM::m@119:37
+119:43-119:44  type  'T' -> T@119:17 in=CM::v@119:45
+119:58-119:63  type  'Ready' -> Ready@27:8 in=CM::v@119:45
+119:49-119:57  operator  'co_await' -> (dependent) in=CM::v@119:45 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
+119:49-119:57  operator  'co_await' -> (builtin) spec=CM<int>::m@119:37 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
+119:77-119:78  expr  'v' -> CM::v@119:45 in=CM::m@119:37
+120:17-120:19  spec-target  'CM' -> CM@119:27 in=CM@120:17
+121:40-121:44  type  'Task' -> Task@44:8 in=(lambda)::operator()@121:32
+121:47-121:48  type  'T' -> T@121:17 in=(lambda at token-less-coroutines.cpp:121:32)::v@121:49
+121:62-121:67  type  'Ready' -> Ready@27:8 in=(lambda at token-less-coroutines.cpp:121:32)::v@121:49
+121:53-121:61  operator  'co_await' -> (dependent) in=(lambda at token-less-coroutines.cpp:121:32)::v@121:49 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
+121:53-121:61  operator  'co_await' -> (builtin) spec=glam<int>@121:25 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
+121:81-121:82  expr  'v' -> (lambda at token-less-coroutines.cpp:121:32)::v@121:49 in=(lambda)::operator()@121:32
+122:1-122:5  type  'Task' -> Task@44:8 in=use_glam@122:6
+122:26-122:30  expr  'glam' -> glam@121:25 found=glam@121:25 in=use_glam@122:6
+122:35-122:36  operator  '(' -> (lambda)::operator()@121:32 close=122:36 in=use_glam@122:6 how=member routes=none search=operator():member+conversions
+token-less  20:43  builtin-conversion -> (builtin) in=std::coroutine_handle<>::address@20:9 how=builtin
+token-less  69:6  builtin-conversion -> (builtin) in=direct_coro@69:6 how=builtin
+token-less  69:6  operator-new -> Task::promise_type::operator new@53:18 in=direct_coro@69:6 how=member
+token-less  69:6  operator-delete -> Task::promise_type::operator delete@54:17 in=direct_coro@69:6 how=member
+token-less  69:6  operator-co-await -> (builtin) in=direct_coro@69:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  69:6  await-ready -> Ready::await_ready@28:8 in=direct_coro@69:6 how=member
+token-less  69:6  await-suspend -> Ready::await_suspend@29:8 in=direct_coro@69:6 how=member
+token-less  69:6  await-resume -> Ready::await_resume@30:7 in=direct_coro@69:6 how=member
+token-less  69:6  promise-get-return-object -> Task::promise_type::get_return_object@46:10 in=direct_coro@69:6 how=member
+token-less  69:6  promise-initial-suspend -> Task::promise_type::initial_suspend@48:11 in=direct_coro@69:6 how=member
+token-less  69:6  promise-final-suspend -> Task::promise_type::final_suspend@49:11 in=direct_coro@69:6 how=member
+token-less  69:6  promise-unhandled-exception -> Task::promise_type::unhandled_exception@52:10 in=direct_coro@69:6 how=member
+token-less  69:6  promise-get-return-object-on-alloc-failure -> Task::promise_type::get_return_object_on_allocation_failure@47:17 in=direct_coro@69:6 how=member
+token-less  70:16  operator-co-await -> (builtin) in=first@70:8 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  70:16  await-ready -> Ready::await_ready@28:8 in=first@70:8 how=member
+token-less  70:16  await-suspend -> Ready::await_suspend@29:8 in=first@70:8 how=member
+token-less  70:16  await-resume -> Ready::await_resume@30:7 in=first@70:8 how=member
+token-less  70:25  builtin-conversion -> (builtin) in=first@70:8 how=builtin
+token-less  72:3  operator-co-await -> (builtin) in=direct_coro@69:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  72:3  await-ready -> Ready::await_ready@28:8 in=direct_coro@69:6 how=member
+token-less  72:3  await-suspend -> Ready::await_suspend@29:8 in=direct_coro@69:6 how=member
+token-less  72:3  await-resume -> Ready::await_resume@30:7 in=direct_coro@69:6 how=member
+token-less  72:12  builtin-conversion -> (builtin) in=direct_coro@69:6 how=builtin
+token-less  73:3  builtin-conversion -> (builtin) in=direct_coro@69:6 how=builtin
+token-less  73:3  operator-co-await -> MemAw::operator co_await@33:9 in=direct_coro@69:6 how=member routes=none
+token-less  73:3  await-ready -> Ready::await_ready@28:8 in=direct_coro@69:6 how=member
+token-less  73:3  await-suspend -> Ready::await_suspend@29:8 in=direct_coro@69:6 how=member
+token-less  73:3  await-resume -> Ready::await_resume@30:7 in=direct_coro@69:6 how=member
+token-less  74:3  builtin-conversion -> (builtin) in=direct_coro@69:6 how=builtin
+token-less  74:3  operator-co-await -> aw_ns::operator co_await@37:7 in=direct_coro@69:6 how=adl adl-ns=aw_ns@35:11 adl-cls=aw_ns::AdlAw@36:8 adl-bring=aw_ns@35:11<-aw_ns::AdlAw@36:8 routes=adl-ns(aw_ns@35:11->aw_ns::operator co_await@37:7)
+token-less  74:3  await-ready -> Ready::await_ready@28:8 in=direct_coro@69:6 how=member
+token-less  74:3  await-suspend -> Ready::await_suspend@29:8 in=direct_coro@69:6 how=member
+token-less  74:3  await-resume -> Ready::await_resume@30:7 in=direct_coro@69:6 how=member
+token-less  77:5  builtin-conversion -> (builtin) in=direct_coro@69:6 how=builtin
+token-less  77:5  operator-co-await -> udir_aw::operator co_await@41:7 in=direct_coro@69:6 how=both udir=udir_aw@76:5 adl-ns=udir_aw@39:11 adl-cls=udir_aw::UAw@40:8 adl-bring=udir_aw@39:11<-udir_aw::UAw@40:8 routes=ord(::,udir=udir_aw@76:5->udir_aw::operator co_await@41:7),adl-ns(udir_aw@39:11->udir_aw::operator co_await@41:7)
+token-less  77:5  await-ready -> Ready::await_ready@28:8 in=direct_coro@69:6 how=member
+token-less  77:5  await-suspend -> Ready::await_suspend@29:8 in=direct_coro@69:6 how=member
+token-less  77:5  await-resume -> Ready::await_resume@30:7 in=direct_coro@69:6 how=member
+token-less  79:3  builtin-conversion -> (builtin) in=direct_coro@69:6 how=builtin
+token-less  79:3  operator-co-await -> (builtin) in=direct_coro@69:6 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  79:3  await-ready -> Ready::await_ready@28:8 in=direct_coro@69:6 how=member
+token-less  79:3  await-suspend -> Ready::await_suspend@29:8 in=direct_coro@69:6 how=member
+token-less  79:3  await-resume -> Ready::await_resume@30:7 in=direct_coro@69:6 how=member
+token-less  79:3  promise-yield-value -> Task::promise_type::yield_value@50:11 in=direct_coro@69:6 how=member
+token-less  80:3  promise-return-value -> Task::promise_type::return_value@51:10 in=direct_coro@69:6 how=member
+token-less  83:11  builtin-conversion -> (builtin) in=transform_coro@83:11 how=builtin
+token-less  83:11  operator-new -> operator new@? in=transform_coro@83:11 how=qualified
+token-less  83:11  operator-delete -> operator delete@? in=transform_coro@83:11 how=qualified
+token-less  83:11  operator-co-await -> (builtin) in=transform_coro@83:11 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  83:11  await-ready -> Ready::await_ready@28:8 in=transform_coro@83:11 how=member
+token-less  83:11  await-suspend -> Ready::await_suspend@29:8 in=transform_coro@83:11 how=member
+token-less  83:11  await-resume -> Ready::await_resume@30:7 in=transform_coro@83:11 how=member
+token-less  83:11  promise-get-return-object -> TransTask::promise_type::get_return_object@60:15 in=transform_coro@83:11 how=member
+token-less  83:11  promise-initial-suspend -> TransTask::promise_type::initial_suspend@61:11 in=transform_coro@83:11 how=member
+token-less  83:11  promise-final-suspend -> TransTask::promise_type::final_suspend@62:11 in=transform_coro@83:11 how=member
+token-less  83:11  promise-return-void -> TransTask::promise_type::return_void@64:10 in=transform_coro@83:11 how=member
+token-less  83:11  promise-unhandled-exception -> TransTask::promise_type::unhandled_exception@65:10 in=transform_coro@83:11 how=member
+token-less  84:3  builtin-conversion -> (builtin) in=transform_coro@83:11 how=builtin
+token-less  84:3  await-transform -> TransTask::promise_type::await_transform@63:11 in=transform_coro@83:11 how=member
+token-less  84:3  operator-co-await -> MemAw::operator co_await@33:9 in=transform_coro@83:11 how=member routes=none
+token-less  84:3  await-ready -> Ready::await_ready@28:8 in=transform_coro@83:11 how=member
+token-less  84:3  await-suspend -> Ready::await_suspend@29:8 in=transform_coro@83:11 how=member
+token-less  84:3  await-resume -> Ready::await_resume@30:7 in=transform_coro@83:11 how=member
+token-less  85:3  promise-return-void -> TransTask::promise_type::return_void@64:10 in=transform_coro@83:11 how=member
+token-less  102:29  builtin-conversion -> (builtin) in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=builtin
+token-less  102:29  builtin-conversion -> (builtin) in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=builtin
+token-less  102:29  builtin-conversion -> (builtin) in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=builtin
+token-less  102:29  operator-new -> operator new@? in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=qualified
+token-less  102:29  operator-new -> operator new@? in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=qualified
+token-less  102:29  operator-new -> operator new@? in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=qualified
+token-less  102:29  operator-delete -> operator delete@? in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=qualified
+token-less  102:29  operator-delete -> operator delete@? in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=qualified
+token-less  102:29  operator-delete -> operator delete@? in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=qualified
+token-less  102:29  operator-co-await -> (builtin) in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  102:29  operator-co-await -> (builtin) in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  102:29  operator-co-await -> (builtin) in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  102:29  await-ready -> Ready::await_ready@28:8 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member
+token-less  102:29  await-ready -> Ready::await_ready@28:8 in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=member
+token-less  102:29  await-ready -> Ready::await_ready@28:8 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=member
+token-less  102:29  await-suspend -> Ready::await_suspend@29:8 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member
+token-less  102:29  await-suspend -> Ready::await_suspend@29:8 in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=member
+token-less  102:29  await-suspend -> Ready::await_suspend@29:8 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=member
+token-less  102:29  await-resume -> Ready::await_resume@30:7 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member
+token-less  102:29  await-resume -> Ready::await_resume@30:7 in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=member
+token-less  102:29  await-resume -> Ready::await_resume@30:7 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=member
+token-less  102:29  promise-get-return-object -> VoidTask::promise_type::get_return_object@94:14 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member
+token-less  102:29  promise-get-return-object -> VoidTask::promise_type::get_return_object@94:14 in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=member
+token-less  102:29  promise-get-return-object -> VoidTask::promise_type::get_return_object@94:14 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=member
+token-less  102:29  promise-initial-suspend -> VoidTask::promise_type::initial_suspend@95:11 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member
+token-less  102:29  promise-initial-suspend -> VoidTask::promise_type::initial_suspend@95:11 in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=member
+token-less  102:29  promise-initial-suspend -> VoidTask::promise_type::initial_suspend@95:11 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=member
+token-less  102:29  promise-final-suspend -> VoidTask::promise_type::final_suspend@96:11 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member
+token-less  102:29  promise-final-suspend -> VoidTask::promise_type::final_suspend@96:11 in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=member
+token-less  102:29  promise-final-suspend -> VoidTask::promise_type::final_suspend@96:11 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=member
+token-less  102:29  promise-return-void -> VoidTask::promise_type::return_void@97:10 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member
+token-less  102:29  promise-return-void -> VoidTask::promise_type::return_void@97:10 in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=member
+token-less  102:29  promise-return-void -> VoidTask::promise_type::return_void@97:10 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=member
+token-less  102:29  promise-unhandled-exception -> VoidTask::promise_type::unhandled_exception@98:10 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member
+token-less  102:29  promise-unhandled-exception -> VoidTask::promise_type::unhandled_exception@98:10 in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=member
+token-less  102:29  promise-unhandled-exception -> VoidTask::promise_type::unhandled_exception@98:10 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=member
+token-less  103:3  builtin-conversion -> (builtin) in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=builtin
+token-less  103:3  builtin-conversion -> (builtin) in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=builtin
+token-less  103:3  operator-co-await -> MemAw::operator co_await@33:9 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member routes=none
+token-less  103:3  operator-co-await -> (builtin) in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  103:3  operator-co-await -> aw_ns::operator co_await@37:7 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=adl adl-ns=aw_ns@35:11 adl-cls=aw_ns::AdlAw@36:8 adl-bring=aw_ns@35:11<-aw_ns::AdlAw@36:8 routes=adl-ns(aw_ns@35:11->aw_ns::operator co_await@37:7)
+token-less  103:3  await-ready -> Ready::await_ready@28:8 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member
+token-less  103:3  await-ready -> Ready::await_ready@28:8 in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=member
+token-less  103:3  await-ready -> Ready::await_ready@28:8 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=member
+token-less  103:3  await-suspend -> Ready::await_suspend@29:8 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member
+token-less  103:3  await-suspend -> Ready::await_suspend@29:8 in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=member
+token-less  103:3  await-suspend -> Ready::await_suspend@29:8 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=member
+token-less  103:3  await-resume -> Ready::await_resume@30:7 in=dep_await@102:29 spec=dep_await<MemAw>@102:29 how=member
+token-less  103:3  await-resume -> Ready::await_resume@30:7 in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=member
+token-less  103:3  await-resume -> Ready::await_resume@30:7 in=dep_await@102:29 spec=dep_await<aw_ns::AdlAw>@102:29 how=member
+token-less  103:12  builtin-conversion -> (builtin) in=dep_await@102:29 spec=dep_await<Ready>@102:29 how=builtin
+token-less  115:25  builtin-conversion -> (builtin) in=ct@115:25 spec=ct<int>@115:25 how=builtin
+token-less  115:25  operator-new -> Task::promise_type::operator new@53:18 in=ct@115:25 spec=ct<int>@115:25 how=member
+token-less  115:25  operator-delete -> Task::promise_type::operator delete@54:17 in=ct@115:25 spec=ct<int>@115:25 how=member
+token-less  115:25  operator-co-await -> (builtin) in=ct@115:25 spec=ct<int>@115:25 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  115:25  await-ready -> Ready::await_ready@28:8 in=ct@115:25 spec=ct<int>@115:25 how=member
+token-less  115:25  await-suspend -> Ready::await_suspend@29:8 in=ct@115:25 spec=ct<int>@115:25 how=member
+token-less  115:25  await-resume -> Ready::await_resume@30:7 in=ct@115:25 spec=ct<int>@115:25 how=member
+token-less  115:25  promise-get-return-object -> Task::promise_type::get_return_object@46:10 in=ct@115:25 spec=ct<int>@115:25 how=member
+token-less  115:25  promise-initial-suspend -> Task::promise_type::initial_suspend@48:11 in=ct@115:25 spec=ct<int>@115:25 how=member
+token-less  115:25  promise-final-suspend -> Task::promise_type::final_suspend@49:11 in=ct@115:25 spec=ct<int>@115:25 how=member
+token-less  115:25  promise-unhandled-exception -> Task::promise_type::unhandled_exception@52:10 in=ct@115:25 spec=ct<int>@115:25 how=member
+token-less  115:25  promise-get-return-object-on-alloc-failure -> Task::promise_type::get_return_object_on_allocation_failure@47:17 in=ct@115:25 spec=ct<int>@115:25 how=member
+token-less  115:38  operator-co-await -> (builtin) in=v@115:34 spec=ct<int>@115:25 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  115:38  await-ready -> Ready::await_ready@28:8 in=v@115:34 spec=ct<int>@115:25 how=member
+token-less  115:38  await-suspend -> Ready::await_suspend@29:8 in=v@115:34 spec=ct<int>@115:25 how=member
+token-less  115:38  await-resume -> Ready::await_resume@30:7 in=v@115:34 spec=ct<int>@115:25 how=member
+token-less  115:47  builtin-conversion -> (builtin) in=v@115:34 spec=ct<int>@115:25 how=builtin
+token-less  115:56  promise-return-value -> Task::promise_type::return_value@51:10 in=ct@115:25 spec=ct<int>@115:25 how=member
+token-less  117:25  builtin-conversion -> (builtin) in=cy@117:25 spec=cy<long>@117:25 how=builtin
+token-less  117:25  operator-new -> Task::promise_type::operator new@53:18 in=cy@117:25 spec=cy<long>@117:25 how=member
+token-less  117:25  operator-delete -> Task::promise_type::operator delete@54:17 in=cy@117:25 spec=cy<long>@117:25 how=member
+token-less  117:25  operator-co-await -> (builtin) in=cy@117:25 spec=cy<long>@117:25 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  117:25  await-ready -> Ready::await_ready@28:8 in=cy@117:25 spec=cy<long>@117:25 how=member
+token-less  117:25  await-suspend -> Ready::await_suspend@29:8 in=cy@117:25 spec=cy<long>@117:25 how=member
+token-less  117:25  await-resume -> Ready::await_resume@30:7 in=cy@117:25 spec=cy<long>@117:25 how=member
+token-less  117:25  promise-get-return-object -> Task::promise_type::get_return_object@46:10 in=cy@117:25 spec=cy<long>@117:25 how=member
+token-less  117:25  promise-initial-suspend -> Task::promise_type::initial_suspend@48:11 in=cy@117:25 spec=cy<long>@117:25 how=member
+token-less  117:25  promise-final-suspend -> Task::promise_type::final_suspend@49:11 in=cy@117:25 spec=cy<long>@117:25 how=member
+token-less  117:25  promise-unhandled-exception -> Task::promise_type::unhandled_exception@52:10 in=cy@117:25 spec=cy<long>@117:25 how=member
+token-less  117:25  promise-get-return-object-on-alloc-failure -> Task::promise_type::get_return_object_on_allocation_failure@47:17 in=cy@117:25 spec=cy<long>@117:25 how=member
+token-less  117:38  builtin-conversion -> (builtin) in=v@117:34 spec=cy<long>@117:25 how=builtin
+token-less  117:38  operator-co-await -> (builtin) in=v@117:34 spec=cy<long>@117:25 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  117:38  await-ready -> Ready::await_ready@28:8 in=v@117:34 spec=cy<long>@117:25 how=member
+token-less  117:38  await-suspend -> Ready::await_suspend@29:8 in=v@117:34 spec=cy<long>@117:25 how=member
+token-less  117:38  await-resume -> Ready::await_resume@30:7 in=v@117:34 spec=cy<long>@117:25 how=member
+token-less  117:38  promise-yield-value -> Task::promise_type::yield_value@50:11 in=v@117:34 spec=cy<long>@117:25 how=member
+token-less  117:50  promise-return-value -> Task::promise_type::return_value@51:10 in=cy@117:25 spec=cy<long>@117:25 how=member
+token-less  117:60  builtin-conversion -> (builtin) in=cy@117:25 spec=cy<long>@117:25 how=builtin
+token-less  119:37  builtin-conversion -> (builtin) in=CM::m@119:37 spec=CM<int>::m@119:37 how=builtin
+token-less  119:37  operator-new -> Task::promise_type::operator new@53:18 in=CM::m@119:37 spec=CM<int>::m@119:37 how=member
+token-less  119:37  operator-delete -> Task::promise_type::operator delete@54:17 in=CM::m@119:37 spec=CM<int>::m@119:37 how=member
+token-less  119:37  operator-co-await -> (builtin) in=CM::m@119:37 spec=CM<int>::m@119:37 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  119:37  await-ready -> Ready::await_ready@28:8 in=CM::m@119:37 spec=CM<int>::m@119:37 how=member
+token-less  119:37  await-suspend -> Ready::await_suspend@29:8 in=CM::m@119:37 spec=CM<int>::m@119:37 how=member
+token-less  119:37  await-resume -> Ready::await_resume@30:7 in=CM::m@119:37 spec=CM<int>::m@119:37 how=member
+token-less  119:37  promise-get-return-object -> Task::promise_type::get_return_object@46:10 in=CM::m@119:37 spec=CM<int>::m@119:37 how=member
+token-less  119:37  promise-initial-suspend -> Task::promise_type::initial_suspend@48:11 in=CM::m@119:37 spec=CM<int>::m@119:37 how=member
+token-less  119:37  promise-final-suspend -> Task::promise_type::final_suspend@49:11 in=CM::m@119:37 spec=CM<int>::m@119:37 how=member
+token-less  119:37  promise-unhandled-exception -> Task::promise_type::unhandled_exception@52:10 in=CM::m@119:37 spec=CM<int>::m@119:37 how=member
+token-less  119:37  promise-get-return-object-on-alloc-failure -> Task::promise_type::get_return_object_on_allocation_failure@47:17 in=CM::m@119:37 spec=CM<int>::m@119:37 how=member
+token-less  119:49  operator-co-await -> (builtin) in=CM::v@119:45 spec=CM<int>::m@119:37 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  119:49  await-ready -> Ready::await_ready@28:8 in=CM::v@119:45 spec=CM<int>::m@119:37 how=member
+token-less  119:49  await-suspend -> Ready::await_suspend@29:8 in=CM::v@119:45 spec=CM<int>::m@119:37 how=member
+token-less  119:49  await-resume -> Ready::await_resume@30:7 in=CM::v@119:45 spec=CM<int>::m@119:37 how=member
+token-less  119:58  builtin-conversion -> (builtin) in=CM::v@119:45 spec=CM<int>::m@119:37 how=builtin
+token-less  119:67  promise-return-value -> Task::promise_type::return_value@51:10 in=CM::m@119:37 spec=CM<int>::m@119:37 how=member
+token-less  121:32  builtin-conversion -> (builtin) in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=builtin
+token-less  121:32  operator-new -> Task::promise_type::operator new@53:18 in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=member
+token-less  121:32  operator-delete -> Task::promise_type::operator delete@54:17 in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=member
+token-less  121:32  operator-co-await -> (builtin) in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  121:32  await-ready -> Ready::await_ready@28:8 in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=member
+token-less  121:32  await-suspend -> Ready::await_suspend@29:8 in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=member
+token-less  121:32  await-resume -> Ready::await_resume@30:7 in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=member
+token-less  121:32  promise-get-return-object -> Task::promise_type::get_return_object@46:10 in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=member
+token-less  121:32  promise-initial-suspend -> Task::promise_type::initial_suspend@48:11 in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=member
+token-less  121:32  promise-final-suspend -> Task::promise_type::final_suspend@49:11 in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=member
+token-less  121:32  promise-unhandled-exception -> Task::promise_type::unhandled_exception@52:10 in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=member
+token-less  121:32  promise-get-return-object-on-alloc-failure -> Task::promise_type::get_return_object_on_allocation_failure@47:17 in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=member
+token-less  121:53  operator-co-await -> (builtin) in=(lambda at token-less-coroutines.cpp:121:32)::v@121:49 spec=glam<int>@121:25 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none
+token-less  121:53  await-ready -> Ready::await_ready@28:8 in=(lambda at token-less-coroutines.cpp:121:32)::v@121:49 spec=glam<int>@121:25 how=member
+token-less  121:53  await-suspend -> Ready::await_suspend@29:8 in=(lambda at token-less-coroutines.cpp:121:32)::v@121:49 spec=glam<int>@121:25 how=member
+token-less  121:53  await-resume -> Ready::await_resume@30:7 in=(lambda at token-less-coroutines.cpp:121:32)::v@121:49 spec=glam<int>@121:25 how=member
+token-less  121:62  builtin-conversion -> (builtin) in=(lambda at token-less-coroutines.cpp:121:32)::v@121:49 spec=glam<int>@121:25 how=builtin
+token-less  121:71  promise-return-value -> Task::promise_type::return_value@51:10 in=(lambda)::operator()@121:32 spec=glam<int>@121:25 how=member

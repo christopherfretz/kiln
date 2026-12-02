@@ -23,7 +23,7 @@
 23:14-23:16  operator  '==' -> (builtin) in=pick@20:5 how=builtin adl-ns=:: adl-enum=Color@10:6 adl-bring=::<-Color@10:6 routes=none search=operator==:unqualified+adl(operator==@13:6) ne-search=:::()
 24:8-24:12  nns  'Mode' -> Mode@11:12 in=pick@20:5
 24:14-24:17  expr  'off' -> Mode::off@11:23 q=24:8 in=pick@20:5
-27:21-27:24  expr  'use' -> use@18:5 in=fp@27:9
+27:21-27:24  expr  'use' -> use@18:5 in=fp@27:9 routes=ord(::->use@18:5)
 28:11-28:18  expr  'counter' -> counter@17:5 in=n@28:7
 28:21-28:23  expr  'fp' -> fp@27:9 in=n@28:7
 28:24-28:29  expr  'green' -> green@10:19 in=n@28:7
@@ -47,11 +47,11 @@
 35:54-35:56  type  'Ts' -> Ts@35:20 in=ts@35:60
 35:83-35:85  expr  'Ts' -> Ts@35:20 in=count@35:48
 35:99-35:101  expr  'ts' -> ts@35:60 in=count@35:48
-token-less  14:68  builtin-conversion -> (builtin) how=builtin
-token-less  23:12  builtin-conversion -> (builtin) how=builtin
-token-less  23:17  builtin-conversion -> (builtin) how=builtin
-token-less  28:24  builtin-conversion -> (builtin) how=builtin
-token-less  29:46  builtin-conversion -> (builtin) how=builtin
-token-less  32:43  builtin-conversion -> (builtin) how=builtin
-token-less  32:66  builtin-conversion -> (builtin) how=builtin
-token-less  32:67  builtin-conversion -> (builtin) how=builtin
+token-less  14:68  builtin-conversion -> (builtin) in=operator""_k@14:20 how=builtin
+token-less  23:12  builtin-conversion -> (builtin) in=pick@20:5 how=builtin
+token-less  23:17  builtin-conversion -> (builtin) in=pick@20:5 how=builtin
+token-less  28:24  builtin-conversion -> (builtin) in=n@28:7 how=builtin
+token-less  29:46  builtin-conversion -> (builtin) in=pick(Mode, Color)::(lambda)::operator()@29:14 how=builtin
+token-less  32:43  builtin-conversion -> (builtin) in=pick@20:5 how=builtin
+token-less  32:66  builtin-conversion -> (builtin) in=pick@20:5 how=builtin
+token-less  32:67  builtin-conversion -> (builtin) in=pick@20:5 how=builtin

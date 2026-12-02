@@ -247,8 +247,18 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 225 (WP-3961) `RouteKind::Ordinary::udir` is an `Option<UdirPath>`
 /// and `WrittenRefsSection` carries `udir_chains` / `udir_chain_items`.
 /// version 226 (WP-3938) the diagnostic ID `sema_concept_self_reference`.
-/// version 227 (WP-4003) friend bindings and deferred using-declaration candidates.
-pub(crate) const FORMAT_VERSION: u32 = 227;
+/// version 227 (WP-3918) `WrittenRefsSection::marks_on`, `marks`, `spec_marks` and
+/// `inst_decls` (lookup-time marks), and the `Sema::lmarks` scratch field.
+/// version 228 (WP-3957) `TokenLessSelection::holder`, the defaulted
+/// comparisons' definition-context ordinary routes (`CompareState::ord_routes`)
+/// and `Sema::written_tl_patterns`, the pattern declarations of instantiated
+/// locals and closures (token-less holders).
+/// version 229 (WP-3919) `WrittenRefsSection::spec_misses`, the
+/// per-specialization rows no recording site could place, and
+/// `TemplState::conv_written_ret`.
+/// version 230 (batch 7) the combined schema of versions 227–229.
+/// version 231 (WP-4003) friend bindings and deferred using-declaration candidates.
+pub(crate) const FORMAT_VERSION: u32 = 231;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -290,6 +300,7 @@ fn excluded(args: &Args) -> Args {
         // §18.10.1): either side may differ.
         written_refs: d.written_refs,
         written_ref_keys: d.written_ref_keys,
+        written_ref_marks: d.written_ref_marks,
         // A prefix records no static-initialization facts; the consumer
         // records its own (spec/ast.md §25.5).
         static_init_facts: d.static_init_facts,

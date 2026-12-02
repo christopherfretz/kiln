@@ -1,0 +1,98 @@
+17:9-17:12  nns  'ext' -> ext@11:11 q=::17:7 in=legacy::pickf@17:14
+17:14-17:19  using-decl  'pickf' -> ext::pickf@12:15 q=17:9 in=legacy::pickf@17:14
+19:26-19:31  expr  'pickf' -> ext::pickf@12:15 found=legacy::pickf@17:14 in=legacy::int_call@19:15 adl-ns= routes=ord(legacy@16:11->legacy::pickf@17:14)
+20:29-20:34  expr  'pickf' -> ext::pickf@13:15 found=legacy::pickf@17:14 in=legacy::double_call@20:15 adl-ns= routes=ord(legacy@16:11->legacy::pickf@17:14)
+21:11-21:19  type  'DoubleFn' -> DoubleFn@8:7 in=legacy::address@21:20
+21:31-21:36  expr  'pickf' -> ext::pickf@13:15 found=legacy::pickf@17:14 in=legacy::address@21:20 routes=ord(legacy@16:11->legacy::pickf@17:14)
+22:11-22:16  type  'IntFn' -> IntFn@9:7 in=legacy::decay@22:17
+22:25-22:30  expr  'pickf' -> ext::pickf@12:15 found=legacy::pickf@17:14 in=legacy::decay@22:17 routes=ord(legacy@16:11->legacy::pickf@17:14)
+25:3-25:11  type  'DoubleFn' -> DoubleFn@8:7 in=legacy::Holder::get@25:12
+24:22-24:27  expr  'pickf' -> ext::pickf@13:15 found=legacy::pickf@17:14 in=legacy::Holder::p@24:9 routes=ord(legacy@16:11->legacy::pickf@17:14)
+25:33-25:38  expr  'pickf' -> ext::pickf@13:15 found=legacy::pickf@17:14 in=legacy::Holder::get@25:12 routes=ord(legacy@16:11->legacy::pickf@17:14)
+28:11-28:19  type  'DoubleFn' -> DoubleFn@8:7 in=legacy::accept@28:20
+28:27-28:35  type  'DoubleFn' -> DoubleFn@8:7 in=p@28:36
+28:48-28:49  expr  'p' -> p@28:36 in=legacy::accept@28:20
+29:11-29:19  type  'DoubleFn' -> DoubleFn@8:7 in=legacy::argument@29:20
+29:31-29:37  expr  'accept' -> legacy::accept@28:20 in=legacy::argument@29:20 adl-ns= routes=ord(legacy@16:11->legacy::accept@28:20)
+29:38-29:43  expr  'pickf' -> ext::pickf@13:15 found=legacy::pickf@17:14 in=legacy::argument@29:20 routes=ord(legacy@16:11->legacy::pickf@17:14)
+30:11-30:19  type  'DoubleFn' -> DoubleFn@8:7 in=legacy::cast@30:20
+30:39-30:47  type  'DoubleFn' -> DoubleFn@8:7 in=legacy::cast@30:20
+30:49-30:54  expr  'pickf' -> ext::pickf@13:15 found=legacy::pickf@17:14 in=legacy::cast@30:20 routes=ord(legacy@16:11->legacy::pickf@17:14)
+32:19-32:27  type  'DoubleFn' -> DoubleFn@8:7 in=legacy::from_template@32:28
+32:42-32:43  type  'T' -> T@32:16 in=(anonymous)@32:43
+32:54-32:59  expr  'pickf' -> ext::pickf@13:15 found=legacy::pickf@17:14 in=legacy::from_template@32:28 routes=ord(legacy@16:11->legacy::pickf@17:14)
+33:1-33:9  type  'DoubleFn' -> DoubleFn@8:7 in=legacy::instantiated@33:10
+33:25-33:38  expr  'from_template' -> legacy::from_template<int>@32:28 found=legacy::from_template@32:28 in=legacy::instantiated@33:10 adl-ns= routes=ord(legacy@16:11->legacy::from_template@32:28)
+35:1-35:9  type  'DoubleFn' -> DoubleFn@8:7 in=legacy::from_lambda@35:10
+36:35-36:43  type  'DoubleFn' -> DoubleFn@8:7 in=legacy::capture@36:8
+36:45-36:50  expr  'pickf' -> ext::pickf@13:15 found=legacy::pickf@17:14 in=legacy::capture@36:8 routes=ord(legacy@16:11->legacy::pickf@17:14)
+36:62-36:63  expr  'p' -> legacy::(lambda at noncall-function-routes.cpp:36:18)::p@36:19 in=legacy::from_lambda()::(lambda)::operator()@36:18
+37:10-37:17  expr  'capture' -> legacy::capture@36:8 in=legacy::from_lambda@35:10
+37:17-37:18  operator  '(' -> legacy::from_lambda()::(lambda)::operator()@36:18 close=37:18 in=legacy::from_lambda@35:10 how=member routes=none search=operator():member+conversions
+39:1-39:9  type  'DoubleFn' -> DoubleFn@8:7 in=legacy::shadowed@39:10
+41:3-41:11  type  'DoubleFn' -> DoubleFn@8:7 in=legacy::pickf@41:12
+41:21-41:24  nns  'ext' -> ext@11:11 in=legacy::pickf@41:12
+41:26-41:31  expr  'pickf' -> ext::pickf@13:15 q=41:21 in=legacy::pickf@41:12
+42:10-42:15  expr  'pickf' -> legacy::pickf@41:12 in=legacy::shadowed@39:10
+46:15-46:21  nns  'legacy' -> legacy@16:11 in=static_assert@46:1
+46:23-46:30  expr  'address' -> legacy::address@21:20 q=46:15 in=static_assert@46:1
+46:39-46:45  nns  'legacy' -> legacy@16:11 in=static_assert@46:1
+46:47-46:58  expr  'double_call' -> legacy::double_call@20:15 q=46:39 in=static_assert@46:1
+47:15-47:21  nns  'legacy' -> legacy@16:11 in=static_assert@47:1
+47:23-47:28  expr  'decay' -> legacy::decay@22:17 q=47:15 in=static_assert@47:1
+47:35-47:41  nns  'legacy' -> legacy@16:11 in=static_assert@47:1
+47:43-47:51  expr  'int_call' -> legacy::int_call@19:15 q=47:35 in=static_assert@47:1
+48:15-48:21  nns  'legacy' -> legacy@16:11 in=static_assert@48:1
+48:23-48:29  type  'Holder' -> legacy::Holder@23:8 q=48:15 in=static_assert@48:1
+48:32-48:33  member  'p' -> legacy::Holder::p@24:9 in=static_assert@48:1
+49:15-49:21  nns  'legacy' -> legacy@16:11 in=static_assert@49:1
+49:23-49:31  expr  'argument' -> legacy::argument@29:20 q=49:15 in=static_assert@49:1
+49:45-49:51  nns  'legacy' -> legacy@16:11 in=static_assert@49:1
+49:53-49:57  expr  'cast' -> legacy::cast@30:20 q=49:45 in=static_assert@49:1
+52:17-52:20  using-directive  'ext' -> ext@11:11 in=using-directive@52:1
+53:1-53:6  type  'IntFn' -> IntFn@9:7 in=direct::address@53:7
+53:18-53:23  expr  'pickf' -> ext::pickf@12:15 in=direct::address@53:7 udir=ext@52:1 routes=ord(::,udir=ext@52:1->ext::pickf@12:15)
+56:17-56:23  using-directive  'direct' -> direct@51:11 in=using-directive@56:1
+58:1-58:6  type  'IntFn' -> IntFn@9:7 in=chain::address@58:7
+58:18-58:23  expr  'pickf' -> ext::pickf@12:15 in=chain::address@58:7 udir=ext@52:1 routes=ord(::,udir=direct@56:1>ext@52:1->ext::pickf@12:15)
+65:1-65:9  type  'DoubleFn' -> DoubleFn@8:7 in=versioned::address@65:10
+65:21-65:28  expr  'version' -> versioned::version@63:5 in=versioned::address@65:10 routes=ord(versioned@61:11->versioned::version@63:5)
+68:1-68:9  type  'DoubleFn' -> DoubleFn@8:7 in=block_using@68:10
+69:9-69:12  nns  'ext' -> ext@11:11 in=pickf@69:14
+69:14-69:19  using-decl  'pickf' -> ext::pickf@12:15 q=69:9 in=pickf@69:14
+70:10-70:15  expr  'pickf' -> ext::pickf@13:15 found=pickf@69:14 in=block_using@68:10 routes=ord(block_using@68:10->pickf@69:14)
+72:1-72:6  type  'IntFn' -> IntFn@9:7 in=block_directive@72:7
+73:19-73:22  using-directive  'ext' -> ext@11:11 in=using-directive@73:3
+74:10-74:15  expr  'pickf' -> ext::pickf@12:15 in=block_directive@72:7 udir=ext@73:3 routes=ord(::,udir=ext@73:3->ext::pickf@12:15)
+77:1-77:9  type  'DoubleFn' -> DoubleFn@8:7 in=block_extern@77:10
+79:11-79:16  expr  'local' -> block_extern()::local@78:7 in=block_extern@77:10 routes=ord(block_extern@77:10->block_extern()::local@78:7)
+84:13-84:18  type  'Value' -> model::Value@83:8 in=(anonymous)@84:18
+86:13-86:18  nns  'model' -> model@82:11 in=(anonymous)@86:25
+86:20-86:25  type  'Value' -> model::Value@83:8 q=86:13 in=(anonymous)@86:25
+88:15-88:20  nns  'model' -> model@82:11 in=(anonymous)@88:27
+88:22-88:27  type  'Value' -> model::Value@83:8 q=88:15 in=(anonymous)@88:27
+88:32-88:39  expr  'convert' -> convert@86:5 in=no_adl@88:7 routes=ord(::->convert@86:5)
+90:29-90:30  type  'T' -> T@90:16 in=identity@90:31
+90:40-90:41  type  'T' -> T@90:16 in=value@90:42
+90:58-90:63  expr  'value' -> value@90:42 in=identity@90:31
+91:1-91:6  type  'IntFn' -> IntFn@9:7 in=explicit_id@91:7
+91:22-91:30  expr  'identity' -> identity<int>@90:31 found=identity@90:31 in=explicit_id@91:7 routes=incomplete
+93:69-93:70  type  'T' -> T@93:16 in=dependent_id@93:35
+93:60-93:68  expr  'identity' -> (dependent) in=dependent_id@93:35 def=1
+93:60-93:68  expr  'identity' def=identity@90:31
+93:60-93:68  expr  'identity' -> identity<int>@90:31 found=identity@90:31 spec=dependent_id<int>@93:35 routes=ord(::->identity@90:31)
+93:59-93:60  operator  '&' -> (dependent) in=dependent_id@93:35 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+93:59-93:60  operator  '&' -> (builtin) spec=dependent_id<int>@93:35 how=builtin routes=none
+94:15-94:27  expr  'dependent_id' -> dependent_id<int>@93:35 found=dependent_id@93:35 in=static_assert@94:1 adl-ns= routes=ord(::->dependent_id@93:35)
+97:29-97:30  type  'T' -> T@97:16 in=leaf::chained@97:31
+97:39-97:40  type  'T' -> T@97:16 in=value@97:41
+97:57-97:62  expr  'value' -> value@97:41 in=leaf::chained@97:31
+100:17-100:21  using-directive  'leaf' -> leaf@96:11 in=using-directive@100:1
+103:17-103:23  using-directive  'middle' -> middle@99:11 in=using-directive@103:1
+104:66-104:67  type  'T' -> T@104:16 in=dependent::from_chain@104:35
+104:58-104:65  expr  'chained' -> (dependent) in=dependent::from_chain@104:35 def=1
+104:58-104:65  expr  'chained' def=leaf::chained@97:31 udir=leaf@100:1
+104:58-104:65  expr  'chained' -> leaf::chained<int>@97:31 found=leaf::chained@97:31 spec=dependent::from_chain<int>@104:35 udir=leaf@100:1 routes=ord(::,udir=middle@103:1>leaf@100:1->leaf::chained@97:31)
+104:57-104:58  operator  '&' -> (dependent) in=dependent::from_chain@104:35 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+104:57-104:58  operator  '&' -> (builtin) spec=dependent::from_chain<int>@104:35 how=builtin routes=none
+105:15-105:25  expr  'from_chain' -> dependent::from_chain<int>@104:35 found=dependent::from_chain@104:35 in=static_assert@105:1 adl-ns= routes=ord(dependent@102:11->dependent::from_chain@104:35)
