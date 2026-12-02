@@ -76,7 +76,8 @@ impl Substituter<'_, '_, '_> {
             &mut cap_items,
         )?;
         let never_dependent = self.sema.substituted_lambda_never_dependent();
-        let lambda = self.sema.act_on_lambda_start_in(&intro, never_dependent);
+        let always_dependent = self.sema.substituted_lambda_always_dependent();
+        let lambda = self.sema.act_on_lambda_start_in(&intro, never_dependent, always_dependent);
         if let Some(pat) = pat_caps {
             self.sema.ast.clause_extents.record_lambda_captures(
                 lambda,
