@@ -3003,27 +3003,27 @@ fn counterfactual_elaborated_tag_can_change_a_moved_class_declaration_set() {
 /// qualified lookup in its parent.
 #[test]
 fn counterfactual_early_paste_can_introduce_a_tag_in_an_existing_namespace() {
-    for (src, destination, queries, late_tag) in [
+    for (src, destination, queries, counts) in [
         (
             "namespace T { void k(); } struct Plain {}; \
              namespace S { void f(struct Plain*); } namespace T {}",
             "T",
             &["T"][..],
-            true,
+            [1, 0],
         ),
         (
             "namespace P { inline namespace T { void k(); } } struct Plain {}; \
              namespace S { void f(struct Plain*); }",
             "P::T",
             &["P", "P::T"][..],
-            true,
+            [1, 1],
         ),
         (
             "struct Plain; namespace T { void k(); } struct Plain {}; \
              namespace S { void f(struct Plain*); } namespace T {}",
             "T",
             &["T"][..],
-            false,
+            [0, 0],
         ),
     ] {
         let unit = parse(src);
@@ -3035,7 +3035,6 @@ fn counterfactual_early_paste_can_introduce_a_tag_in_an_existing_namespace() {
             remove: &[(source, function)],
             ..Default::default()
         };
-        let counts = [usize::from(late_tag), 0];
         for (rewrite, count) in
             moved_sources(&unit, &cf).expect("both placements").into_iter().zip(counts)
         {
@@ -3052,7 +3051,7 @@ fn counterfactual_early_paste_can_introduce_a_tag_in_an_existing_namespace() {
             }
         }
         for scope in queries {
-            if late_tag {
+            if counts[0] != 0 {
                 kiln_ast::ns_lookup::view_tally();
                 let at = NsRef::Real(unit.ns(scope));
                 let answer = lookup_in_namespace(&unit.ast, at, unit.id("Plain"), &cf);
@@ -4550,7 +4549,8 @@ fn check_twin(t: &Twin) {
 /// refuses by that rule, and the gadget is live where it can be (a
 /// difference the written types do not show). `K` and `injected` refuse
 /// shapes whose difference the twin does not exhibit: only the refusal
-/// is asserted.
+/// is asserted. The E1 twin has an unrelated edit before the tag's first
+/// declaration, while the layout rule covers the placement-sensitive twin.
 #[test]
 #[allow(clippy::too_many_lines)] // One table of cases.
 fn counterfactual_negative_twins() {
@@ -4583,8 +4583,13 @@ fn counterfactual_negative_twins() {
         },
         Twin {
             tag: "E1",
+            src: "namespace A { void marker(); struct S; void f(struct S*); namespace B { void f(A::S*); } }",
+            from: "A", to: "A::B", moved: &["marker", "f"], at: "A::B", q: "f", rule: "-A:E1", live: false,
+        },
+        Twin {
+            tag: "early elaborated tag",
             src: "namespace A { namespace B {} struct S; void f(struct S*); namespace B { void f(A::S*); } }",
-            from: "A", to: "A::B", moved: &["f"], at: "A::B", q: "f", rule: "-A:E1", live: true,
+            from: "A", to: "A::B", moved: &["f"], at: "A::B", q: "f", rule: "-layout:elaborated-tag", live: true,
         },
         Twin {
             tag: "chain",
