@@ -902,7 +902,10 @@ fn regression_gate_written_refs_corpus_orphans() {
     // Baseline excludes Category-1 synthetic `template_param_arg` nodes
     // (synthesized at a NonTypeTemplateParm's own declaration location for
     // partial-spec/injected-class-name checks; never written as expressions).
-    const MAX_EXTENT_ORPHANS: usize = 49;
+    // WP-3957 adds 13 (`token-less-holders`: the unreachable synthesized
+    // range-for `begin`/`end` lookups and structured-binding `get`
+    // references of its range-fors and decompositions).
+    const MAX_EXTENT_ORPHANS: usize = 62;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs");
     let files = cpp_files(&root);
     let mut standalone = 0usize;
