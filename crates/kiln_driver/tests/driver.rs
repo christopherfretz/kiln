@@ -2,7 +2,11 @@
 //! `-v` against clang's search lists (`resource/include-paths`), `-M*`.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
+
+use scratch::scratch;
 
 use kiln_diag::SharedBuffer;
 use kiln_driver::{Io, SharedWriter, run, run_as};
@@ -36,12 +40,6 @@ fn kiln_named(argv0: Option<&str>, args: &[&str], stdin: &str) -> Out {
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-driver-test-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 /// WP-2826: an `@file` that exists but cannot be read stops the driver

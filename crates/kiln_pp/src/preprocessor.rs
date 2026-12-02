@@ -215,6 +215,7 @@ impl MiOpt {
 }
 
 /// A buffer being lexed.
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct FileFrame<'a> {
     pub(crate) lx: Lexer<'a>,
     pub(crate) file: FileId,
@@ -252,6 +253,16 @@ pub(crate) struct FileFrame<'a> {
     /// While recording: this inclusion's row in the preprocessing record
     /// (`u32::MAX`: the main file, the predefines, not recording).
     pub(crate) rec_inc: u32,
+    /// Entered via `-include` or `-imacros`, or transitively `#include`d
+    /// from one (WP-3971). Controls [`crate::DefSource::ForcedInclude`].
+    pub(crate) forced_include: bool,
+    /// Base provenance inherited by every directive, conditional, inclusion,
+    /// `#pragma once`, `push_macro`/`pop_macro`, and skipped macro inside this
+    /// file (HIGH-B, WP-3963/WP-3971): `CMDLINE` inside `-include`/`-imacros`
+    /// files, and the entering `#include`'s transitive provenance for any
+    /// included file (e.g. `#include "g.h"` inside `#ifdef CMD` propagates
+    /// `CMDLINE` into `g.h` and transitively into files `g.h` includes).
+    pub(crate) base_prov: crate::record::Provenance,
     /// Shadow preprocessing's instance bits (`crate::shadow::F_*`; 0
     /// when off).
     pub(crate) sh: u8,
@@ -888,6 +899,8 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             image_stop: None,
             image_done: None,
             rec_inc: u32::MAX,
+            forced_include: false,
+            base_prov: crate::record::Provenance::EMPTY,
             sh,
         })));
         self.file_change(FileChange::Enter { file, from, system, extern_c });

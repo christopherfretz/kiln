@@ -136,19 +136,33 @@ impl Sema<'_, '_> {
         // A redeclared member template: the pattern's constraints with
         // the specialization's levels outside the template's own.
         let remapped;
-        let levels = if let Some((_, outer)) = self.inst.concepts.member_constraints.get(&tmpl)
+        let (levels, remapped_member) = if let Some((_, outer)) =
+            self.inst.concepts.member_constraints.get(&tmpl)
             && self.ast.template_info(tmpl).is_some()
             && let Some(own) = levels.levels.last()
         {
             let mut m = outer.clone();
             m.levels.push(*own);
             remapped = m;
-            &remapped
+            (&remapped, true)
         } else {
-            levels
+            (levels, false)
         };
+        // A constrained local entity inside a function (`member_constraints`
+        // + `constraint_has_enclosing_fn`) bypasses the cross-entity
+        // `atom_cache` so distinct `template for` iterations cannot share
+        // iteration-local atoms, while fixing its outer levels on `tmpl`
+        // itself lets repeated calls to the same instantiated lambda or
+        // local-class member hit `sat_cache` (WP-3953).
+        let local_member_fixed = (remapped_member
+            || (self.ast.template_info(tmpl).is_none()
+                && self.inst.concepts.member_constraints.contains_key(&tmpl)))
+            && self.constraint_has_enclosing_fn(tmpl);
         let key = (tmpl, self.ast.types.canonical_args(shown));
-        let cacheable = levels.levels.len() == 1;
+        let cacheable = levels.levels.len() == 1
+            || (local_member_fixed
+                && !self.levels_dependent(levels)
+                && self.inst.concepts.partial_access.is_none());
         if cacheable && let Some(&id) = self.inst.concepts.sat_cache.get(&key) {
             self.inst.concepts.counters.cache_hits += 1;
             if self.eval_replay.is_some() {
@@ -171,12 +185,13 @@ impl Sema<'_, '_> {
         if cacheable {
             self.inst.concepts.checking.push(key);
         }
+        let errors = self.errors_so_far();
         let s = self.satisfy(tmpl, exprs, levels, shown, loc, cacheable.then_some(key));
         if cacheable {
             self.inst.concepts.checking.pop();
         }
         let id = self.inst.concepts.push(s);
-        if cacheable {
+        if cacheable && (levels.levels.len() == 1 || self.errors_so_far() == errors) {
             self.inst.concepts.sat_cache.insert(key, id);
         }
         id
@@ -530,7 +545,10 @@ impl Sema<'_, '_> {
                 return false;
             }
         }
-        let key: Option<AtomKey> = (!self.levels_dependent(levels)).then(|| {
+        let cacheable = !self.levels_dependent(levels)
+            && !self.constraint_has_enclosing_fn(entity)
+            && self.inst.concepts.nested_locals.last().is_none_or(|&(b, _)| b != entity);
+        let key: Option<AtomKey> = cacheable.then(|| {
             let args =
                 levels.levels.iter().map(|l| self.ast.types.canonical_args(l.args)).collect();
             (e, args)
@@ -655,6 +673,43 @@ impl Sema<'_, '_> {
         let (p, n) = (function_of(pattern)?, function_of(entity)?);
         let l = self.lambda_of_call_op(p)?;
         self.ast.exprs.lambdas.get(l).captures.iter().any(|c| c.init).then_some((p, n))
+    }
+
+    /// Whether `entity` is a constrained local entity (a lambda call operator
+    /// or member of a local class) substituted inside an enclosing function
+    /// whose parameters or locals (e.g. `template for` iteration variables or
+    /// local `constexpr` variables) its constraints may name. When true, the
+    /// pattern atom and template arguments alone do not determine the atom's
+    /// value, so [`Self::sat_atom`] bypasses `atom_cache` (WP-3953).
+    fn constraint_has_enclosing_fn(&self, entity: DeclId) -> bool {
+        let Some(&(pat, _)) = self.inst.concepts.member_constraints.get(&entity) else {
+            return false;
+        };
+        let function_of = |d: DeclId| match self.kind_of(d) {
+            kiln_ast::decl::DeclKind::FunctionTemplate => self.templated_function(d),
+            k if k.is_function() => Some(d),
+            _ => None,
+        };
+        let (Some(mut p), Some(mut n)) = (function_of(pat), function_of(entity)) else {
+            return false;
+        };
+        if p == n {
+            return false;
+        }
+        while let (Some(pc), Some(nc)) = (self.ast.decls.get(p).ctx(), self.ast.decls.get(n).ctx())
+        {
+            (p, n) = (pc, nc);
+            if self.kind_of(p) != self.kind_of(n) {
+                return false;
+            }
+            if self.kind_of(p).is_function() {
+                return true;
+            }
+            if p == n {
+                return false;
+            }
+        }
+        false
     }
 
     /// Errors emitted or captured by the enclosing SFINAE trap so far.
@@ -863,6 +918,8 @@ impl Sema<'_, '_> {
         let mut mask = 0u64;
         let mut first: Option<Diag> = None;
         let mut args = Vec::with_capacity(params.len());
+        // Each group's written names follow the previous group's (§5.8).
+        let mut after = at;
         for (i, &p) in params.iter().enumerate() {
             let group: &[TemplateArg] = if i < fixed {
                 written.get(i).map_or(&[], std::slice::from_ref)
@@ -889,7 +946,8 @@ impl Sema<'_, '_> {
                     args.push(TemplateArg::NULL);
                     continue;
                 }
-                let r = self.subst_concept_arg_group(entity, levels, at, group, i >= fixed);
+                let ctx = (at, &mut after);
+                let r = self.subst_concept_arg_group(entity, levels, ctx, group, i >= fixed);
                 match r {
                     Some((Some(a), Ok(()))) if self.kind_of(p) == DeclKind::NonTypeTemplateParm => {
                         self.convert_concept_arg(c, depth, p, a, at, &args, mask)
@@ -1007,17 +1065,33 @@ impl Sema<'_, '_> {
     /// The written arguments `group` of one parameter of a concept-id in
     /// [`Self::sat_concept_id_partial`], substituted with `levels`: one
     /// argument, or (`pack`) the trailing pack's group as one pack
-    /// argument (a group written as a single pack stays that pack).
+    /// argument (a group written as a single pack stays that pack). Its
+    /// dependent names are their occurrences from `after` on, which then
+    /// moves past the ones it used (spec/sema-templates.md §5.8).
     fn subst_concept_arg_group(
         &mut self,
         entity: DeclId,
         levels: &MultiLevelArgs,
-        at: Loc,
+        (at, after): (Loc, &mut Loc),
         group: &[TemplateArg],
         pack: bool,
     ) -> Option<SubstOutcome<TemplateArg>> {
         let list = self.ast.types.arg_list(group);
-        let r = self.constraint_subst(entity, levels, at, |sub| sub.args(list, at).ok());
+        let scope = crate::templ::written::WrittenScope {
+            bound: *after,
+            ..crate::templ::written::WrittenScope::after(at)
+        };
+        let mut mark = None;
+        let r = self.constraint_subst(entity, levels, at, |sub| {
+            sub.with_written_scope(scope, |s| {
+                let l = s.args(list, at).ok();
+                mark = s.written_mark();
+                l
+            })
+        });
+        if let Some(m) = mark {
+            *after = (*after).max(m.with_offset(1));
+        }
         r.map(|(l, st)| {
             let l = l.and_then(|l| {
                 let xs = self.ast.types.args(l);

@@ -247,6 +247,6 @@
 90:13-90:24  concept  'NS_req_body' -> NS_req_body@64:28 in=ok@89:8
 90:34-90:45  expr  'ns_ordinary' -> ns_ordinary<bool>@71:25 found=ns_ordinary@71:25 in=ok@89:8 adl-ns= routes=ord(::->ns_ordinary@71:25)
 91:10-91:12  expr  'ok' -> ok@89:8 in=run@73:5
-token-less  26:44  builtin-conversion -> (builtin) how=builtin
-token-less  69:30  builtin-conversion -> (builtin) spec=ns_eq@69:79 how=builtin
-token-less  69:68  builtin-conversion -> (builtin) spec=ns_eq@69:79 how=builtin
+token-less  26:44  builtin-conversion -> (builtin) in=A@26:28 how=builtin
+token-less  69:30  builtin-conversion -> (builtin) in=ns_eq@69:79 spec=ns_eq@69:79 how=builtin
+token-less  69:68  builtin-conversion -> (builtin) in=ns_eq@69:79 spec=ns_eq@69:79 how=builtin

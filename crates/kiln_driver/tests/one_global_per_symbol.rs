@@ -8,6 +8,8 @@
 //! pinned target: the source is target-neutral.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -94,16 +96,13 @@ const SYMBOLS: [&str; 18] = [
     "_ZdlPvm",
 ];
 
-fn ir_of(name: &str, src: &str) -> String {
-    let d = std::env::temp_dir().join(format!("kiln-one-global-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    std::fs::write(d.join("t.cpp"), src).unwrap();
+fn ir_of(dir: &Path, src: &str) -> String {
+    std::fs::write(dir.join("t.cpp"), src).unwrap();
     let o = Command::new(kilnpp())
         .args(["-std=c++26", "-w", "-fexceptions", "-S", "-emit-llvm", "-o", "-", "t.cpp"])
-        .current_dir(&d)
+        .current_dir(dir)
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&d);
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap()
 }
@@ -129,11 +128,13 @@ fn check(ir: &str) {
 /// the definitions.
 #[test]
 fn runtime_functions_defined_after_use() {
-    check(&ir_of("after", &format!("{PRELUDE}{USERS}{DEFS}")));
+    let dir = scratch::scratch("after");
+    check(&ir_of(&dir, &format!("{PRELUDE}{USERS}{DEFS}")));
 }
 
 /// The same definitions before the uses.
 #[test]
 fn runtime_functions_defined_before_use() {
-    check(&ir_of("before", &format!("{PRELUDE}{DEFS}{USERS}")));
+    let dir = scratch::scratch("before");
+    check(&ir_of(&dir, &format!("{PRELUDE}{DEFS}{USERS}")));
 }

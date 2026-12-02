@@ -17,9 +17,13 @@
 //!   by a compile that records, is listed as unrecorded (§18.10.3).
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use scratch::scratch;
 
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
@@ -27,14 +31,6 @@ fn kilnpp() -> PathBuf {
 
 fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs")
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("kiln-written-refs-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 struct Out {
@@ -60,8 +56,10 @@ fn kiln(dir: &Path, args: &[&str]) -> Out {
     }
 }
 
-/// The `-std=` and `args:` flags of a corpus file's directives.
+/// The `-std=` and `args:` flags of a corpus file's directives. A `-I`
+/// directory is relative to the repository root, as for the harness.
 fn flags(src: &str) -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut std = "c++26".to_owned();
     let mut out = Vec::new();
     for l in src.lines() {
@@ -70,8 +68,20 @@ fn flags(src: &str) -> Vec<String> {
         } else if let Some(a) = l.strip_prefix("//@ args:") {
             // `%{test_dir}` is the test's directory, as the harness
             // substitutes it (spec/harness.md).
-            let dir = corpus().display().to_string();
-            out.extend(a.split_whitespace().map(|w| w.replace("%{test_dir}", &dir)));
+            let test_dir = corpus().display().to_string();
+            let mut include = false;
+            for w in a.split_whitespace() {
+                let w = w.replace("%{test_dir}", &test_dir);
+                let dir = if include { Some(w.as_str()) } else { w.strip_prefix("-I") };
+                include = w == "-I";
+                out.push(match dir {
+                    Some(d) if !d.is_empty() && Path::new(d).is_relative() => {
+                        let abs = root.join(d).to_string_lossy().into_owned();
+                        if w == d { abs } else { format!("-I{abs}") }
+                    }
+                    _ => w.clone(),
+                });
+            }
         }
     }
     out.insert(0, format!("-std={std}"));

@@ -40,6 +40,8 @@ impl<'a> Lexer<'a> {
     pub fn diagnostics(&self) -> &[LexDiag]; pub fn take_diagnostics(&mut self) -> Vec<LexDiag>;
     pub fn offset(&self) -> u32; // + options(), file(), interner(), source_manager()
     pub fn skip_plain_line_rest(&mut self) -> bool; // skipped-group fast path (WP-056)
+    pub fn peek_macro_name_readonly(&self, dir_hi: Loc, is_define: bool)
+        -> (Option<String>, Span, bool); // read-only skipped #define/#undef name peek (WP-3970)
 }
 pub struct Token { pub kind: TokKind, pub span: Span, pub flags: TokFlags } // Copy, <= 20 bytes
 pub enum TokKind {
