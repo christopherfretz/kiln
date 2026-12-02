@@ -1606,7 +1606,7 @@ impl Parser<'_, '_> {
         keyword: Kw,
         error: &SpecError,
     ) -> bool {
-        ctx == DeclaratorContext::Block
+        matches!(ctx, DeclaratorContext::Block | DeclaratorContext::ForInit)
             && matches!(ds.storage, Some((StorageSpec::Extern, _)))
             && error.id == DiagId::parse_invalid_decl_spec_combination
             && (ds.base == TypeSpecKind::Auto
