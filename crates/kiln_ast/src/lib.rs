@@ -34,6 +34,7 @@ pub mod expr_extent;
 pub mod fn_names;
 pub mod fp;
 pub mod friend_form;
+pub mod friend_view;
 pub mod ids;
 pub mod journal;
 pub mod lambda;
@@ -72,6 +73,7 @@ mod x86_builtins;
 pub use ast::{Ast, UsingNamed};
 pub use builder::{AstBuilder, DeclHead};
 pub use friend_form::{FriendBinding, FriendBindingRule};
+pub use friend_view::{AsIf, BeforeFriend, FriendAnswer, FriendRefusal, FriendView};
 pub use ids::{
     AnnId, ArgListId, AttrId, BlobId, ConstValueId, DeclId, DmsId, ExprId, LambdaId, ListId, NnsId,
     ProfileId, QualType, RawId, RedeclGroupId, ReflectionId, StmtId, StringLitId, TemplateNameId,

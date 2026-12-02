@@ -687,7 +687,10 @@ impl Sema<'_, '_> {
             _ => return,
         };
         let ws = self.written_oper_entries(pattern);
-        let Some(w) = ws[0] else { return };
+        let Some(w) = ws[0] else {
+            self.maybe_note_oper_spec_miss(pattern, Some(rebuilt));
+            return;
+        };
         let Some(keys) = self.written_row_keys(w, Some(PatternNode::Oper(pattern, 0))) else {
             // Template-to-template transforms without a spec key (such as
             // deduction-guide synthesis, §18.9.2): preserve the pattern-node
@@ -729,7 +732,10 @@ impl Sema<'_, '_> {
         operands: Option<&[ExprId]>,
     ) {
         let ws = self.written_oper_entries(pattern);
-        let Some(w0) = ws[0] else { return };
+        let Some(w0) = ws[0] else {
+            self.maybe_note_oper_spec_miss(pattern, Some(r));
+            return;
+        };
         let Some(keys) = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0))) else {
             if self.ast.exprs.get(r).kind() == ExprKind::CXXFoldExpr {
                 for (slot, w) in (0u8..).zip(ws) {
@@ -758,7 +764,10 @@ impl Sema<'_, '_> {
     /// nothing, a `SPEC_BUILTIN` row.
     pub(crate) fn note_written_spec_fold_none(&mut self, pattern: ExprId) {
         let ws = self.written_oper_entries(pattern);
-        let Some(w0) = ws[0] else { return };
+        let Some(w0) = ws[0] else {
+            self.maybe_note_oper_spec_miss(pattern, None);
+            return;
+        };
         let Some(keys) = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0))) else {
             return;
         };
@@ -773,6 +782,48 @@ impl Sema<'_, '_> {
                     &[OperSel::Builtin(None, None, None)],
                 );
             }
+        }
+    }
+
+    /// Fail-closed backstop for dependent operator recording sites
+    /// (spec/ast.md §18.9.4 "Misses", WP-3933): when a substituted dependent
+    /// operator expression that should carry a `PatternNode::Oper` has none,
+    /// notes a `SpecMiss` instead of silently dropping the row.
+    fn maybe_note_oper_spec_miss(&mut self, pattern: ExprId, rebuilt: Option<ExprId>) {
+        if !self.ast.written_refs.records_pattern_nodes() {
+            return;
+        }
+        if self.inst.stack.is_sfinae() && rebuilt.is_some_and(|r| self.is_err_expr(r)) {
+            return;
+        }
+        let ex = &self.ast.exprs;
+        let n = *ex.get(pattern);
+        let should_have_oper = self.ast.dependent_oper_candidates(pattern).is_some()
+            || match n.kind() {
+                ExprKind::CXXDependentScopeMemberExpr => {
+                    n.aux() & 1 != 0
+                        && <ExprId as RawId>::from_raw(n.a())
+                            .is_some_and(|b| self.could_overload_operand(b))
+                }
+                ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr => {
+                    self.written_alloc_dependent(pattern)
+                }
+                ExprKind::ArraySubscriptExpr => {
+                    n.is_type_dependent() && self.could_overload_operand(ex.operands(pattern)[0])
+                }
+                ExprKind::BinaryOperator if ex.binary_op(pattern) == BinaryOp::Assign => {
+                    n.is_type_dependent() && self.could_overload_operand(ex.operands(pattern)[0])
+                }
+                ExprKind::CallExpr => {
+                    let callee = ex.callee(pattern);
+                    n.is_type_dependent()
+                        && !self.written_names_function(callee)
+                        && self.could_overload_operand(callee)
+                }
+                _ => false,
+            };
+        if should_have_oper && !self.contains_errors(pattern) {
+            self.note_written_spec_miss(n.loc());
         }
     }
 

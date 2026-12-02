@@ -852,9 +852,12 @@ impl<'a> Emit<'a> {
     /// instantiated by a definition keeps its implicit kind (Sema marks
     /// the member classes that instantiation defined; clang
     /// `InstantiateClassMembers`), so its vtable is emitted only if used.
+    /// A class-scope explicit specialization is a boundary for vtable
+    /// and RTTI emission. A member class inside it that has its own
+    /// explicit instantiation kind still uses that kind.
     pub fn vtable_explicit_inst_kind(&self, first: DeclId) -> Option<SpecKind> {
         let ast = self.ast;
-        match self.class_explicit_inst_kind(first) {
+        match self.class_instantiation_kind(first, false) {
             Some(SpecKind::ExplicitInstantiationDefinition) => {
                 let own = ast
                     .spec_info(first)
@@ -870,8 +873,17 @@ impl<'a> Emit<'a> {
     /// The explicit instantiation kind of class `first`, itself or as a
     /// member class of an explicitly instantiated class (the innermost
     /// non-implicit kind decides; `None` when implicit or explicitly
-    /// specialized).
+    /// specialized). An instantiated class-scope specialization reads
+    /// its enclosing class's kind.
     pub fn class_explicit_inst_kind(&self, first: DeclId) -> Option<SpecKind> {
+        self.class_instantiation_kind(first, true)
+    }
+
+    fn class_instantiation_kind(
+        &self,
+        first: DeclId,
+        inherit_through_class_scope_specialization: bool,
+    ) -> Option<SpecKind> {
         let ast = self.ast;
         let mut c = Some(first);
         while let Some(d) = c {
@@ -891,6 +903,10 @@ impl<'a> Emit<'a> {
                     | SpecKind::ExplicitInstantiationDefinition),
                 ) => return Some(k),
                 Some(SpecKind::ImplicitInstantiation | SpecKind::Undeclared) => {}
+                Some(SpecKind::ExplicitSpecialization)
+                    if inherit_through_class_scope_specialization
+                        && ast.class_scope_specialization_pattern(d).is_some()
+                        && !ast.excluded_from_explicit_instantiation(d) => {}
                 _ => return None,
             }
             c = ast.decls.get(d).ctx();

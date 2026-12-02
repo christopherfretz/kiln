@@ -33,9 +33,9 @@
 44:5-44:12  expr  'swap_ft' def=ns::swap_ft@25:25 found=Pair::swap_ft@43:15
 44:5-44:12  expr  'swap_ft' def=ns::swap_ft@30:42 found=Pair::swap_ft@43:15
 44:5-44:12  expr  'swap_ft' -> ns::swap_ft<int>@25:25 found=ns::swap_ft@25:25 spec=Pair<int>::swap_with@42:8 adl-ns= routes=ord(Pair::swap_with@42:8->Pair::swap_ft@43:15)
-44:13-44:18  expr  'first' -> Pair::first@41:5 in=Pair::swap_with@42:8
+44:13-44:18  expr  'first' -> Pair::first@41:5 in=Pair::swap_with@42:8 would-be-dep
 44:20-44:25  expr  'other' -> other@42:24 in=Pair::swap_with@42:8
-44:26-44:31  member  'first' -> Pair::first@41:5 in=Pair::swap_with@42:8
+44:26-44:31  member  'first' -> Pair::first@41:5 in=Pair::swap_with@42:8 would-be-dep
 49:38-49:39  type  'T' -> T@49:28 in=MemberTmpl::f@49:40
 49:42-49:43  type  'T' -> T@49:28 in=x@49:44
 50:42-50:43  expr  'f' -> (dependent) in=MemberTmpl::ok@50:28 def=1
@@ -89,9 +89,9 @@
 94:3-94:4  type  'T' -> T@93:17 in=GuardedBox::val@94:5
 97:10-97:11  type  'T' -> T@93:17 in=t@97:12
 95:35-95:41  expr  'helper' -> (dependent) in=GuardedBox::x@95:7
-95:42-95:45  expr  'val' -> GuardedBox::val@94:5 in=GuardedBox::x@95:7
-96:35-96:38  expr  'val' -> GuardedBox::val@94:5 in=GuardedBox::y@96:7
-96:41-96:44  expr  'val' -> GuardedBox::val@94:5 in=GuardedBox::y@96:7
+95:42-95:45  expr  'val' -> GuardedBox::val@94:5 in=GuardedBox::x@95:7 would-be-dep
+96:35-96:38  expr  'val' -> GuardedBox::val@94:5 in=GuardedBox::y@96:7 would-be-dep
+96:41-96:44  expr  'val' -> GuardedBox::val@94:5 in=GuardedBox::y@96:7 would-be-dep
 96:39-96:40  operator  '+' -> (dependent) in=GuardedBox::y@96:7 search=operator+:unqualified+per-instantiation(member,adl)
 99:7-99:13  expr  'helper' -> (dependent) in=GuardedBox::go@97:7 def=2+adl
 99:7-99:13  expr  'helper' def=helper@89:5

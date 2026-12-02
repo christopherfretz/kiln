@@ -33,7 +33,7 @@
 35:34-35:35  type  'T' -> T@33:17 in=Derived::Derived<T>@35:3
 35:29-35:33  mem-init  'Wrap' -> lib::Wrap@12:27 q=35:24 in=Derived::Derived<T>@35:3
 35:37-35:38  expr  'v' -> v@35:13 in=Derived::Derived<T>@35:3
-35:41-35:42  mem-init  't' -> Derived::t@34:5 in=Derived::Derived<T>@35:3
+35:41-35:42  mem-init  't' -> Derived::t@34:5 in=Derived::Derived<T>@35:3 would-be-dep
 35:43-35:44  expr  'v' -> v@35:13 in=Derived::Derived<T>@35:3
 38:39-38:40  nns  'T' -> T@38:17 in=Dependent@38:27
 38:42-38:51  base  'base_type' -> (dependent) q=38:39 in=Dependent@38:27

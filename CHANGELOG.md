@@ -37,6 +37,40 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   deterministic, and introduces zero PCH/BMI schema changes (spec/ast.md
   §4.3.2–§4.3.3, spec/driver.md "Exact-path edited re-run").
 
+### Added (WP-3933)
+
+- Written-reference table (`spec/ast.md` §18.9.1, §18.9.4):
+  - Added `WrittenRef::extra_flags` (`REF_WOULD_BE_DEPENDENT`, accessor
+    `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, preserving
+    the 28-byte entry size) marking definition-resolved template-pattern
+    expression and member-initializer (`mem-init`) entries that would have
+    been dependent had the enclosing template's arguments been unknown
+    (`[temp.dep.type]/1`, `[temp.dep.expr]/5`: current-instantiation members
+    `this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member
+    initializers `A() : m(...)`, members of current-instantiation bases,
+    current-instantiation member variable templates, members of templated
+    local classes, and enclosing template-dependent names in member
+    templates and generic lambdas).
+  - Extended the fail-closed `spec_misses()` backstop to expression and
+    dependent-operator recording sites (`note_written_spec_expr`,
+    `note_written_spec_failed`, `note_written_spec_oper`,
+    `note_written_spec_fold`, `note_written_spec_fold_none`) so missing
+    pattern nodes are reported as `SpecMiss` instead of dropped silently,
+    protecting fail-closed tooling clients beyond type sites.
+  - Carried `WrittenRef::extra_flags` through PCH snapshots (`FORMAT_VERSION`
+    236) and C++20 module declaration images (`IMAGE_VERSION` 130),
+    validating unknown bits and `REF_WOULD_BE_DEPENDENT` invariants
+    (clear on `REF_DEPENDENT` and entity-less entries) on restore/decode.
+
+### Fixed (WP-4034)
+
+- An explicit instantiation definition of a class template no longer
+  reports a spurious "duplicate explicit instantiation" error for a member
+  class that is declared and later defined (a forward declaration in the
+  class followed by its definition, in class or out of class): each member
+  class is instantiated once, as in clang. The regression never shipped
+  in a release.
+
 ### Fixed (WP-3861)
 
 - An in-class explicit specialization of a constructor or `operator=`
@@ -51,6 +85,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `-fkiln-bmi-image`. An out-of-class `template<> template<>
   W<int>::W(short) {}` redefines that specialization; with a single
   `template<>` the definition matches no declaration, as in clang.
+
+### Added (WP-4001, stage 1a)
+
+- `kiln_ast::FriendView` (`FriendView::new`, `FriendView::binding`, `AsIf`,
+  `BeforeFriend`, `FriendAnswer`, `FriendRefusal`, spec/ast.md §23.8) answers
+  view-aware friend binding under a counterfactual namespace view for tooling
+  clients (stage 1a: frozen prefix `F0`, unqualified function friends `U`,
+  unqualified friend function templates with no same-name template `UT∅`, and
+  namespace-qualified function friends `QF` both as written and under `as_if`,
+  with base-specifier rule-K refusals tallied separately under `-C:K-bases`
+  apart from `-C:K`).
 
 ### Fixed (WP-4018)
 
@@ -768,6 +813,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   templates with the enclosing class's arguments (CWG 727).
 - Emit namespace-scope friend function definitions once when their
   friend declarations appear in an explicitly instantiated class template.
+
+### Fixed (WP-3984, WP-3987)
+
+- Reserve internal closure names for eagerly instantiated constexpr
+  functions when their definitions reach codegen. Defer a non-dependent
+  call's default-argument instantiations until the enclosing template is
+  instantiated.
+- Diagnose constrained concepts, qualified specializations in the wrong
+  class, duplicate in-class variable template specializations, and storage
+  classes on explicit function specializations.
+- Emit members of class-scope explicit specializations when explicitly
+  instantiating their enclosing class. Suppress their definitions under
+  `extern template`.
 
 ### Added (WP-3885)
 
