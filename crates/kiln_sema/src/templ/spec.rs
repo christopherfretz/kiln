@@ -448,9 +448,11 @@ impl Sema<'_, '_> {
         {
             return true;
         }
-        if !matches!(self.kind_of(cur), DeclKind::Namespace | DeclKind::TranslationUnit)
-            || self.encloses(cur, tctx)
-        {
+        let file = matches!(self.kind_of(cur), DeclKind::Namespace | DeclKind::TranslationUnit);
+        let class_specialization = !partial
+            && self.kind_of(cur) == DeclKind::CXXRecord
+            && self.kind_of(tmpl) == DeclKind::ClassTemplate;
+        if !(file || class_specialization) || (file && self.encloses(cur, tctx)) {
             return true;
         }
         let var = self.kind_of(tmpl) == DeclKind::VarTemplate;
@@ -467,7 +469,7 @@ impl Sema<'_, '_> {
                 .arg(self.decl_name(tmpl))
                 .with_note(note);
             self.emit(d);
-            return true;
+            return file;
         }
         if func {
             let id = DiagId::sema_function_spec_not_in_enclosing_ns;
@@ -488,7 +490,7 @@ impl Sema<'_, '_> {
         let d =
             self.diag(id, loc).arg(self.decl_name(tmpl)).arg(self.decl_name(tctx)).with_note(note);
         self.emit(d);
-        true
+        file
     }
 
     /// A storage class on an explicit specialization is a Clang
