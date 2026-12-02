@@ -20,6 +20,7 @@ fn review_probe(
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "the review cases share setup")]
 fn round_four_upper_bound() {
     use TagProbeScope::*;
     let none: &[(&str, &str)] = &[];
@@ -207,6 +208,7 @@ fn round_four_upper_bound() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "the review cases share setup")]
 fn round_four_carriers() {
     use TagProbeScope::*;
     let none: &[(&str, &str)] = &[];
@@ -311,6 +313,7 @@ fn round_four_carriers() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "the review cases share setup")]
 fn round_four_kept() {
     use TagProbeScope::*;
     let none: &[(&str, &str)] = &[];
@@ -510,6 +513,7 @@ fn round_four_kept() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "the review cases share setup")]
 fn round_four_macros_pp() {
     use TagProbeScope::*;
     let none: &[(&str, &str)] = &[];

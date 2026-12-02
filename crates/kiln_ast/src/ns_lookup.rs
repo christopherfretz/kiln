@@ -727,8 +727,9 @@ impl NsLookup {
 /// existing tables, nothing is stored.
 ///
 /// # Errors
-/// An invalid view entry or query namespace, a refusal
-/// ([`NsViewError::Unanswerable`]) or a view making a using-declaration
+/// An invalid view entry or query namespace, an edit without a verified
+/// plain file-text run ([`NsViewError::NotPlainText`]), a refusal
+/// ([`NsViewError::Unanswerable`]), or a view making a using-declaration
 /// the lookup reaches name nothing ([`NsViewError::UsingNamesNothing`]).
 pub fn lookup_in_namespace(
     ast: &Ast,

@@ -607,8 +607,8 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.resolver = r;
     }
 
-    /// Collects actual preprocessing directive locations, including
-    /// directives in skipped groups, for namespace-view text checks.
+    /// Collects preprocessing directive sites for namespace-view text
+    /// checks, including skipped directives and executed pragma operators.
     #[doc(hidden)]
     pub fn record_directive_sites(&mut self) {
         self.directive_sites = Some(Vec::new());
