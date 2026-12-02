@@ -3421,6 +3421,9 @@ impl<'a, 'c> View<'a, 'c> {
                 QualLink::Specifier => return Err(rule::K_BASE_NAME),
             };
             let name = ast.decls.get(wref.found.unwrap_or(entity)).name();
+            if self.tag_name_stable(name).is_err() {
+                return Err(rule::ELABORATED_TAG);
+            }
             if !moved || qualified {
                 if delta.is_none_or(|d| d.contains(&name)) {
                     return Err(rule::K_BASE_NAME);
@@ -3706,19 +3709,19 @@ impl<'a, 'c> View<'a, 'c> {
         }
         let (classes, any_bases) = self.enclosing_classes_k(d)?;
         let (lo, hi) = (full.lo.to_raw(), full.hi.to_raw());
-        self.declares_no_tag(d, lo, hi)?;
         let refs = &ast.written_refs;
         let rows: Vec<(u32, WrittenRefId)> = self.with_ref_index(|index| {
             let first = index.all.partition_point(|&(at, _)| at < lo);
             index.all[first..].iter().take_while(|&&(at, _)| at <= hi).copied().collect()
         });
-        let delta = self.delta_names();
-        self.macro_elaborated_signature(d, place, moved, delta)?;
         let me = ast.first(d);
         if any_bases {
-            let checked_names = self.collect_checked_names(d, me, &rows, opts.skip_span)?;
+            let checked_names = self.collect_checked_names(d, me, &rows, &scan, opts.skip_span)?;
             self.check_classes_k_bases(&classes, &checked_names, opts.friends)?;
         }
+        self.declares_no_tag(d, lo, hi, opts.skip_span)?;
+        let delta = self.delta_names();
+        self.macro_elaborated_signature(d, place, moved, delta)?;
         for (pos, id) in rows {
             step(1);
             if opts.skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi) {
@@ -3767,19 +3770,27 @@ impl<'a, 'c> View<'a, 'c> {
         Ok(())
     }
 
-    /// Collects the unqualified written names in `rows` (outside bodies,
-    /// default arguments, `skip_span`, the declarator-id `me`, and parameters
-    /// local to `d`) that rule K′ must check against enclosing classes' bases.
+    /// Collects the unqualified written names in `rows` and unqualified
+    /// elaborated-type-specifiers of `d`'s signature (declaring ones included,
+    /// outside bodies, default arguments, `skip_span`, the declarator-id `me`,
+    /// and parameters local to `d`) that rule K′ must check against enclosing
+    /// classes' bases.
     fn collect_checked_names(
         &self,
         d: DeclId,
         me: DeclId,
         rows: &[(u32, WrittenRefId)],
+        scan: &Scan,
         skip_span: Option<(u32, u32)>,
     ) -> Result<Vec<DeclName>, &'static str> {
         let ast = self.ast;
         let refs = &ast.written_refs;
         let mut checked_names = Vec::new();
+        let mut push_name = |name: DeclName| {
+            if !checked_names.contains(&name) {
+                checked_names.push(name);
+            }
+        };
         for &(pos, id) in rows {
             if skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi) {
                 continue;
@@ -3801,13 +3812,46 @@ impl<'a, 'c> View<'a, 'c> {
             if wref.qualifier.link() == QualLink::None
                 && wref.flags & crate::written_refs::REF_MEMBER == 0
             {
-                let name = ast.decls.get(wref.found.unwrap_or(entity)).name();
-                if !checked_names.contains(&name) {
-                    checked_names.push(name);
-                }
+                push_name(ast.decls.get(wref.found.unwrap_or(entity)).name());
             }
         }
+        // Unqualified elaborated-type-specifiers (including declaring ones
+        // that have no written-reference row, and macro-expanded ones outside
+        // `rows`).
+        let elab_uses = self.layout_evidence().and_then(|table| self.elaborated_in(d, table));
+        if let Some((_, uses)) = elab_uses {
+            for &use_ in uses {
+                let pos = use_.site.to_raw();
+                if skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi)
+                    || self.in_function_body(d, pos)
+                    || self.in_decl_default_arg(d, pos)
+                {
+                    continue;
+                }
+                push_name(use_.name);
+            }
+        } else if scan.value {
+            // Without `elaborated_in` evidence (e.g. an image-loaded unit or a
+            // non-plain-run declaration), a value expression inside the
+            // signature may contain an elaborated-type-specifier with no row.
+            return Err(rule::K_BASE_FOUND);
+        }
+        // Also include every unqualified elaborated tag seen by `written_scan`
+        // (covers image-loaded units and non-plain-run declarations where
+        // `elaborated_in` is absent).
+        for &tag in &scan.elab {
+            push_name(ast.decls.get(tag).name());
+        }
         Ok(checked_names)
+    }
+
+    /// True when file position `pos` lies inside a default argument of
+    /// function declaration `d`.
+    fn in_decl_default_arg(&self, d: DeclId, pos: u32) -> bool {
+        let ast = self.ast;
+        ast.decls.function(d).is_some_and(|f| {
+            ast.lists.iter::<DeclId>(f.params).any(|p| self.in_default_arg(p, pos))
+        })
     }
 
     /// Expanded tokens can live outside the written-reference interval
@@ -3847,20 +3891,53 @@ impl<'a, 'c> View<'a, 'c> {
     /// class-specifier inside the declaration (`typedef struct S {} X;`)
     /// always declares. A class of its namespace with no extent may be
     /// one.
-    fn declares_no_tag(&self, d: DeclId, lo: u32, hi: u32) -> Result<(), &'static str> {
+    fn declares_no_tag(
+        &self,
+        d: DeclId,
+        lo: u32,
+        hi: u32,
+        skip_span: Option<(u32, u32)>,
+    ) -> Result<(), &'static str> {
         let ast = self.ast;
         let home = semantic_namespace(ast, d);
         if self.extentless_tags().iter().any(|&(h, _)| h == home) {
             return Err(rule::E2);
         }
-        let Some(c) = ast.decls.lexical_ctx(d) else { return Ok(()) };
-        let spans = self.ctx_spans(c);
-        let first = spans.rows.partition_point(|&(l, _, _)| l < lo);
-        for &(_, _, m) in spans.rows[first..].iter().take_while(|&&(l, _, _)| l <= hi) {
-            step(1);
-            if m != d && self.is_tag(m) && !ast.decls.get(m).misc().is_definition() {
+        if let Some(table) = self.layout_evidence()
+            && let Some((_, uses)) = self.elaborated_in(d, table)
+        {
+            for &use_ in uses {
+                if !matches!(use_.outcome, ElaboratedOutcome::Declared(_)) {
+                    continue;
+                }
+                let pos = use_.site.to_raw();
+                if skip_span.is_some_and(|(slo, shi)| pos >= slo && pos < shi)
+                    || self.in_function_body(d, pos)
+                    || self.in_decl_default_arg(d, pos)
+                {
+                    continue;
+                }
                 return Err(rule::E2);
             }
+        }
+        // Check `d`'s lexical context and any enclosing lexical context up to
+        // its namespace block (a friend inside a class declares an elaborated
+        // tag in the enclosing namespace block, not in the class).
+        let mut cur = ast.decls.lexical_ctx(d);
+        for _ in 0..CHAIN_BOUND {
+            let Some(c) = cur else { break };
+            let spans = self.ctx_spans(c);
+            let first = spans.rows.partition_point(|&(l, _, _)| l < lo);
+            for &(_, _, m) in spans.rows[first..].iter().take_while(|&&(l, _, _)| l <= hi) {
+                step(1);
+                if m != d && self.is_tag(m) && !ast.decls.get(m).misc().is_definition() {
+                    return Err(rule::E2);
+                }
+            }
+            if matches!(ast.decls.get(c).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                break;
+            }
+            cur = ast.decls.lexical_ctx(c);
         }
         Ok(())
     }

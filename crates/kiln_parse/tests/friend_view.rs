@@ -414,6 +414,7 @@ struct FriendHarnessStats {
     unspellable: u32,
     qf_depends_bound: u32,
     qf_depends_unbound: u32,
+    elab_base_gadget: u32,
 }
 
 type Tally = BTreeMap<&'static str, u64>;
@@ -1638,6 +1639,212 @@ fn friend_view_rule_k_prime_twins() {
 
 #[test]
 #[allow(clippy::too_many_lines)]
+fn friend_view_stage_1b_declaring_elaborated_twins() {
+    let mut stats = FriendHarnessStats::default();
+    let (mut arms, mut refusals) = (Tally::new(), Tally::new());
+
+    // P21k (arm U; D kept in A; Z::Arg moved into A; partial spec F<T*> holds Tag2):
+    // `struct Tag2*` declares `A::Tag2` in P (no written-ref row), but in P'
+    // `D` inherits `F<int*>` and `struct Tag2*` finds `F<int*>::Tag2`, binding `A::f(T2*)`.
+    {
+        let u = parse(
+            "typedef double Arg;
+             template<class T> struct F { int u; };
+             template<class T> struct F<T*> { struct Tag2 {}; };
+             typedef F<int*>::Tag2 T2;
+             namespace Z { typedef int* Arg; }
+             namespace A { void f(T2*); }
+             namespace A { struct D : F<Arg> { friend /*f1*/ void f(struct Tag2*); }; }",
+        );
+        let arg = u.decl("Z", "Arg");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("A")), arg)],
+            remove: &[(NsRef::Real(u.ns("Z")), arg)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let fr = u.friends()[0];
+        assert_eq!(fv.binding(fr, None).unwrap_err().why, "-C:K-base-found");
+        // Verify liveness: pasted at start of A, `Z::Arg` precedes `D`, so
+        // `f(struct Tag2*)` binds `A::f(T2*)` instead of introducing a new function.
+        let [at_start, _] = moved_sources_for_friend(&u, &cf, fr, None).unwrap();
+        let m = parse(&at_start);
+        let m_fr = m.friends()[0];
+        let bound = m.ast.friend_binding(m_fr).bound.expect("P21k must bind A::f(T2*) in P'");
+        let chain = m.chain_entries(bound, None);
+        assert!(
+            chain.iter().any(|(_, t)| t.contains("f(T2*)")),
+            "P21k expected live A::f(T2*): {chain:?}"
+        );
+    }
+
+    // P21l (arm U; D moved A -> B where B has `typedef int* Arg; void f(T2*);`):
+    // Must refuse `-C:K-base-found` (NOT return `Introduces`).
+    {
+        let u = parse(
+            "typedef double Arg;
+             template<class T> struct F { int u; };
+             template<class T> struct F<T*> { struct Tag2 {}; };
+             typedef F<int*>::Tag2 T2;
+             namespace A { struct D : F<Arg> { friend /*f1*/ void f(struct Tag2*); }; }
+             namespace B { typedef int* Arg; void f(T2*); }",
+        );
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let fr = u.friends()[0];
+        assert_eq!(fv.binding(fr, None).unwrap_err().why, "-C:K-base-found");
+        let [_, at_end] = moved_sources_for_friend(&u, &cf, fr, None).unwrap();
+        let m = parse(&at_end);
+        let m_fr = m.friends()[0];
+        let bound = m.ast.friend_binding(m_fr).bound.expect("P21l must bind B::f(T2*) in P'");
+        let chain = m.chain_entries(bound, None);
+        assert!(
+            chain.iter().any(|(_, t)| t.contains("f(T2*)")),
+            "P21l expected live B::f(T2*): {chain:?}"
+        );
+    }
+
+    // P21m (arm QF; `as_if ::B`; explicit spec F<int> holds Tag2; Z::Arg moved into A):
+    // Must refuse `-C:K-base-found` (NOT return `NotFound`).
+    {
+        let u = parse(
+            "typedef double Arg;
+             template<class T> struct F { int u; };
+             template<> struct F<int> { struct Tag2 {}; };
+             typedef F<int>::Tag2 T2;
+             namespace B { void f(T2*); }
+             namespace Z { typedef int Arg; }
+             namespace A { struct D : F<Arg> { friend /*f1*/ void f(struct Tag2*); }; }",
+        );
+        let arg = u.decl("Z", "Arg");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("A")), arg)],
+            remove: &[(NsRef::Real(u.ns("Z")), arg)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let fr = u.friends()[0];
+        let (g, p) = u.as_if_syms(true, &["B"]);
+        let as_if = Some(AsIf { global: g, path: &p });
+        assert_eq!(fv.binding(fr, as_if).unwrap_err().why, "-C:K-base-found");
+        let [at_start, _] = moved_sources_for_friend(&u, &cf, fr, as_if).unwrap();
+        let m = parse(&at_start);
+        let m_fr = m.friends()[0];
+        let bound = m.ast.friend_binding(m_fr).bound.expect("P21m must bind ::B::f(T2*) in P'");
+        let chain = m.chain_entries(bound, None);
+        assert!(
+            chain.iter().any(|(_, t)| t.contains("f(T2*)")),
+            "P21m expected live ::B::f(T2*): {chain:?}"
+        );
+    }
+
+    // P22a (no-base declaring elaborated-type-specifier; Z::Tag2 + Z::f moved into A):
+    // Must refuse `-A:E2` (live: in P' pasted at start of A, friend binds A::f(Tag2*)).
+    {
+        let u = parse(
+            "namespace Z { struct Tag2 {}; void f(Tag2*); }
+             namespace A { struct D { friend /*f1*/ void f(struct Tag2*); }; }",
+        );
+        let tag2 = u.decl("Z", "Tag2");
+        let zf = u.decl("Z", "f");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("A")), tag2), (NsRef::Real(u.ns("A")), zf)],
+            remove: &[(NsRef::Real(u.ns("Z")), tag2), (NsRef::Real(u.ns("Z")), zf)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let fr = u.friends()[0];
+        assert_eq!(fv.binding(fr, None).unwrap_err().why, "-A:E2");
+        let [at_start, _] = moved_sources_for_friend(&u, &cf, fr, None).unwrap();
+        let m = parse(&at_start);
+        let m_fr = m.friends()[0];
+        assert!(m.ast.friend_binding(m_fr).bound.is_some(), "P22a must bind in P'");
+    }
+
+    // P22b (direct base G1 already holds Tag2; empty counterfactual):
+    // Must match P cleanly.
+    {
+        let u = parse(
+            "struct G0 {}; struct G1 { struct Tag2 {}; };
+             typedef G1::Tag2 T2;
+             namespace A { void f(T2*); typedef G0 GB; }
+             namespace A { struct D : G1 { friend /*f1*/ void f(struct Tag2*); }; }",
+        );
+        let cf = NsCounterfactual::default();
+        assert_friend_view_matches_move(
+            &u,
+            &cf,
+            u.friends()[0],
+            None,
+            &mut stats,
+            &mut arms,
+            &mut refusals,
+        );
+    }
+
+    // P22c (no-base declaring elaborated-type-specifier; B precedes edit front with
+    // `struct Tag2 {}; void f(Tag2*);`, A::D moved to B): `declares_no_tag` must
+    // check the enclosing namespace block and refuse `-A:E2`.
+    {
+        let u = parse(
+            "namespace B { struct Tag2 {}; void f(Tag2*); }
+             namespace A { struct D { friend /*f1*/ void f(struct Tag2*); }; }",
+        );
+        let d = u.decl("A", "D");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("B")), d)],
+            remove: &[(NsRef::Real(u.ns("A")), d)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        let fr = u.friends()[0];
+        assert_eq!(fv.binding(fr, None).unwrap_err().why, "-A:E2");
+        let [_, at_end] = moved_sources_for_friend(&u, &cf, fr, None).unwrap();
+        let m = parse(&at_end);
+        let m_fr = m.friends()[0];
+        assert!(m.ast.friend_binding(m_fr).bound.is_some(), "P22c must bind B::f(Tag2*) in P'");
+    }
+
+    // Return-type, template-arg, and macro-expanded declaring elaborated-type-specifiers
+    // with a templated base whose specialization holds `Tag2`: all must refuse `-C:K-base-found`.
+    for src in [
+        "typedef double Arg;
+         template<class T> struct F { int u; };
+         template<class T> struct F<T*> { struct Tag2 {}; };
+         namespace Z { typedef int* Arg; }
+         namespace A { struct D : F<Arg> { friend /*f1*/ struct Tag2* f(); }; }",
+        "typedef double Arg;
+         template<class T> struct W {};
+         template<class T> struct F { int u; };
+         template<class T> struct F<T*> { struct Tag2 {}; };
+         namespace Z { typedef int* Arg; }
+         namespace A { struct D : F<Arg> { friend /*f1*/ void f(W<struct Tag2*>); }; }",
+        "#define KILN_ELAB_TAG struct Tag2
+         typedef double Arg;
+         template<class T> struct F { int u; };
+         template<class T> struct F<T*> { struct Tag2 {}; };
+         namespace Z { typedef int* Arg; }
+         namespace A { struct D : F<Arg> { friend /*f1*/ void f(KILN_ELAB_TAG*); }; }",
+    ] {
+        let u = parse(src);
+        let arg = u.decl("Z", "Arg");
+        let cf = NsCounterfactual {
+            add: &[(NsRef::Real(u.ns("A")), arg)],
+            remove: &[(NsRef::Real(u.ns("Z")), arg)],
+            ..Default::default()
+        };
+        let fv = FriendView::new(&u.ast, &cf).unwrap();
+        assert_eq!(fv.binding(u.friends()[0], None).unwrap_err().why, "-C:K-base-found");
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
 fn friend_view_qf_declarator_scope_twins() {
     let mut stats = FriendHarnessStats::default();
     let (mut arms, mut refusals) = (Tally::new(), Tally::new());
@@ -1970,10 +2177,14 @@ impl FriendGen {
         let mut s = String::from(
             "struct S0 {}; struct Base { typedef int Inner; }; struct Tag {};\n\
              struct T0 {}; typedef T0 U0; typedef Base AliasBase;\n\
+             typedef double ElabArg;\n\
              template <class D> struct Facade { int unrelated; };\n\
              template <class D> struct FacadeTag { using Tag = int; };\n\
              template <class T> struct FacadeSpec { int unrelated; };\n\
              template <> struct FacadeSpec<int> { using Tag = int; };\n\
+             template <class T> struct FacadeElab { int unrelated; };\n\
+             template <class T> struct FacadeElab<T*> { struct Tag2 {}; };\n\
+             typedef FacadeElab<int*>::Tag2 ElabT2;\n\
              template <class T> struct OpenBase : T {};\n\
              struct OuterB { struct InnerBase {}; };\n\
              namespace Pre {\n\
@@ -2019,14 +2230,21 @@ impl FriendGen {
             );
         }
 
-        // Source namespace `Z` holding `typedef char T0;` that may move into `A`
-        // or `Outer::Inner` (R2d carrier).
-        if self.r.below(3) == 0 {
-            let dt = self.dtok();
-            let _ = writeln!(s, "namespace Z {{ typedef {dt} char T0; }}");
-        } else {
-            let dt = self.dtok();
-            let _ = writeln!(s, "namespace Z {{ int {dt} z0; }}");
+        // Source namespace `Z` holding `typedef char T0;` (R2d carrier) or
+        // `typedef int* ElabArg;` (templated-base specialization rebind carrier).
+        match self.r.below(3) {
+            0 => {
+                let dt = self.dtok();
+                let _ = writeln!(s, "namespace Z {{ typedef {dt} char T0; }}");
+            }
+            1 => {
+                let dt = self.dtok();
+                let _ = writeln!(s, "namespace Z {{ typedef {dt} int* ElabArg; }}");
+            }
+            _ => {
+                let dt = self.dtok();
+                let _ = writeln!(s, "namespace Z {{ int {dt} z0; }}");
+            }
         }
 
         // Functions in A (some matching friends, some different keys, plus `f(U0)`/`f(char)`).
@@ -2076,10 +2294,12 @@ impl FriendGen {
         }
 
         // Optional second class in A carrying a hidden friend (P1), templated
-        // class (-C:K / -F:templated), or K′ base carriers (+C:K-bases and all
+        // class (-C:K / -F:templated), K′ base carriers (+C:K-bases and all
         // four K′ refusals: -C:K-base-name, -C:K-base-open, -C:K-base-found,
-        // -C:K-using).
-        match self.r.below(10) {
+        // -C:K-using), or a declaring elaborated-type-specifier with or without
+        // a templated base whose specialization declares `Tag2`.
+        let mut emit_elab_targets = false;
+        match self.r.below(12) {
             0 => {
                 let ft = self.ftok();
                 let dt = self.dtok();
@@ -2146,6 +2366,23 @@ impl FriendGen {
                     "struct {dt} Cbu : Base {{ using Base::Inner; friend {ft} void f(Inner); }};"
                 ));
             }
+            9 => {
+                emit_elab_targets = true;
+                if self.r.below(2) == 0 {
+                    let dt = self.dtok();
+                    a_items.push(format!("void {dt} f(ElabT2*);"));
+                }
+                let ft = self.ftok();
+                let dt = self.dtok();
+                a_items.push(format!(
+                    "struct {dt} Cbe : FacadeElab<ElabArg> {{ friend {ft} void f(struct Tag2*); }};"
+                ));
+            }
+            10 => {
+                let ft = self.ftok();
+                let dt = self.dtok();
+                a_items.push(format!("struct {dt} Cne {{ friend {ft} void f(struct Tag2*); }};"));
+            }
             _ => {
                 let ft = self.ftok();
                 let dt = self.dtok();
@@ -2211,6 +2448,20 @@ impl FriendGen {
             let dt = self.dtok();
             b_items.push(format!("template <class U> void {dt} g(U);"));
         }
+        if emit_elab_targets {
+            if self.r.below(2) == 0 {
+                let dt = self.dtok();
+                b_items.push(format!("typedef {dt} int* ElabArg;"));
+            }
+            if self.r.below(2) == 0 {
+                let dt = self.dtok();
+                b_items.push(format!("void {dt} f(ElabT2*);"));
+            }
+        } else if self.r.below(6) == 0 {
+            let dt1 = self.dtok();
+            let dt2 = self.dtok();
+            b_items.push(format!("struct {dt1} Tag2 {{}}; void {dt2} f(Tag2*);"));
+        }
 
         let _ = writeln!(s, "namespace A {{ {} }}", a_items.join(" "));
         let _ = writeln!(s, "namespace B {{ {} }}", b_items.join(" "));
@@ -2243,20 +2494,22 @@ fn run_generated_friend_differential(
             continue;
         }
         cases += 1;
+        if src.contains("FacadeElab<ElabArg>") {
+            stats.elab_base_gadget += 1;
+        }
         let ns_a = u.ns("A");
         let ns_b = u.ns("B");
         let ns_z = u.ns("Z");
         let ns_oi = u.ns("Outer::Inner");
-        let a_members: Vec<DeclId> = u
-            .ast
-            .members(ns_a)
-            .filter(|&m| u.ast.decls.get(m).kind() != DeclKind::Namespace)
-            .collect();
-        let z_members: Vec<DeclId> = u
-            .ast
-            .members(ns_z)
-            .filter(|&m| u.ast.decls.get(m).kind() != DeclKind::Namespace)
-            .collect();
+        let is_movable_top = |m: DeclId| {
+            u.ast.decls.get(m).kind() != DeclKind::Namespace
+                && u.ast
+                    .decl_extent(m)
+                    .and_then(|e| u.sm.span_text(e.full))
+                    .is_some_and(|t| t.contains("/*d"))
+        };
+        let a_members: Vec<DeclId> = u.ast.members(ns_a).filter(|&m| is_movable_top(m)).collect();
+        let z_members: Vec<DeclId> = u.ast.members(ns_z).filter(|&m| is_movable_top(m)).collect();
         if a_members.is_empty() {
             continue;
         }
@@ -2274,8 +2527,8 @@ fn run_generated_friend_differential(
                 _ => {}
             }
         }
-        // Optionally move `Z::T0` (or `Z::z0`) into `A` or `Outer::Inner` to
-        // exercise R2d-style `Q'` additions alongside `A -> B` moves.
+        // Optionally move `Z::T0`, `Z::ElabArg`, or `Z::z0` into `A` or `Outer::Inner` to
+        // exercise R2d-style `Q'` and templated-base specialization rebinds alongside `A -> B` moves.
         for &zm in &z_members {
             match g.r.below(4) {
                 0 => {
@@ -2347,6 +2600,11 @@ fn friend_view_generated_moves_match_moved_program() {
     println!("  refusal histogram: {}", show_tally(&refusals));
 
     assert!(rejected * 4 < cases + rejected, "too many rejected sources: {rejected}/{cases}");
+    assert!(
+        stats.elab_base_gadget >= 50,
+        "declaring-elaborated templated-base gadget under-covered: {}",
+        stats.elab_base_gadget
+    );
     for &arm in FRIEND_ARMS_1A {
         let hits = arms.get(arm).copied().unwrap_or(0);
         assert!(hits >= need, "stage 1a accept arm {arm} hit {hits} times (need {need})");
@@ -2357,6 +2615,7 @@ fn friend_view_generated_moves_match_moved_program() {
         "stage 1b accept arm +C:K-bases hit {k_bases_hits} times (need 10)"
     );
     for &rule in &[
+        "-A:E2",
         "-C:K-base-name",
         "-C:K-base-open",
         "-C:K-base-found",
@@ -2376,12 +2635,22 @@ fn friend_view_generated_moves_match_moved_program() {
 }
 
 #[test]
-#[ignore = "six-seed soak (>= 2,000 units per seed); run with --ignored --nocapture"]
+#[ignore = "eight-seed soak (>= 2,000 units per seed); run with --ignored --nocapture"]
 fn friend_view_generated_soak_multi_seed() {
-    let seeds = [0x4001_1A01u64, 0xBEEF_4001, 0x5EED_0042, 0x4001_1B01, 0xCAFE_4001, 0x7AB1_E401];
+    let seeds = [
+        0x4001_1A01u64,
+        0xBEEF_4001,
+        0x5EED_0042,
+        0x4001_1B01,
+        0xCAFE_4001,
+        0x7AB1_E401,
+        0x1095_A001,
+        0x0DD5_1095,
+    ];
     let target = 2_000u32;
     let mut total_cases = 0u32;
     let mut total_matched = 0u64;
+    let mut total_elab_gadget = 0u32;
     for seed in seeds {
         let (cases, rejected, stats, arms, refusals) =
             run_generated_friend_differential(seed, target, 3);
@@ -2391,6 +2660,11 @@ fn friend_view_generated_soak_multi_seed() {
             show_tally(&refusals)
         );
         assert!(rejected * 4 < cases + rejected, "seed 0x{seed:08X}: too many rejected");
+        assert!(
+            stats.elab_base_gadget >= 100,
+            "seed 0x{seed:08X}: elab_base_gadget under-covered: {}",
+            stats.elab_base_gadget
+        );
         for &arm in FRIEND_ARMS_1A {
             assert!(
                 arms.get(arm).copied().unwrap_or(0) >= 50,
@@ -2402,15 +2676,23 @@ fn friend_view_generated_soak_multi_seed() {
             "seed 0x{seed:08X}: arm +C:K-bases under-covered: {:?}",
             arms.get("+C:K-bases")
         );
-        for &rule in
-            &["-C:K-base-name", "-C:K-base-open", "-C:K-base-found", "-C:K-using", "-F:q-name"]
-        {
+        for &rule in &[
+            "-A:E2",
+            "-C:K-base-name",
+            "-C:K-base-open",
+            "-C:K-base-found",
+            "-C:K-using",
+            "-F:q-name",
+        ] {
             assert!(refusals.contains_key(rule), "seed 0x{seed:08X}: {rule} missing");
         }
         total_cases += cases;
         total_matched += u64::from(stats.matched);
+        total_elab_gadget += stats.elab_base_gadget;
     }
-    println!("soak TOTAL: {total_cases} units, {total_matched} matched pastes, 0 mismatches");
+    println!(
+        "soak TOTAL: {total_cases} units, {total_matched} matched pastes, {total_elab_gadget} elab_base_gadget units, 0 mismatches"
+    );
 }
 
 // =========================================================================
