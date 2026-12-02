@@ -8,7 +8,7 @@
 
 use kiln_ast::QualType;
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, SubstFailedKind};
-use kiln_ast::ids::{ArgListId, RawId};
+use kiln_ast::ids::{ArgListId, ListId, RawId};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ExcSpec, NoexceptValue, TypeView};
 use kiln_ast::{DeclId, ExprId};
@@ -1201,13 +1201,12 @@ impl Sema<'_, '_> {
             }
         });
         let lexical = self.ctx;
-        let f = if info.kind == SpecKind::ExplicitSpecialization {
-            self.builder().function_spec_redecl(s, lexical, name_loc, ty, fspec)
+        let (f, matched_params) = if info.kind == SpecKind::ExplicitSpecialization {
+            (self.builder().function_spec_redecl(s, lexical, name_loc, ty, fspec), ListId::EMPTY)
         } else {
-            self.declare_first_function_spec(s, lexical, name_loc, ty, fspec);
-            s
+            (s, self.declare_first_function_spec(s, lexical, name_loc, ty, fspec))
         };
-        Some(self.finish_explicit_spec_decl(f, ds, d))
+        Some(self.finish_explicit_spec_decl(f, ds, d, matched_params))
     }
 
     /// [dcl.fct.default]/4 with [temp.expl.spec]: a default argument
@@ -1654,20 +1653,47 @@ impl Sema<'_, '_> {
         loc: Loc,
         ty: QualType,
         fspec: kiln_ast::decl::FnSpec,
-    ) {
-        for p in self.param_decls(spec) {
-            self.inst.lazy_defaults.remove(&p);
-        }
+    ) -> ListId {
+        let params = self.ast.decls.function(spec).map_or(ListId::EMPTY, |f| f.params);
         self.uninstantiated_exc.remove(&spec);
         self.drop_pattern_annotations(spec);
         self.builder().declare_first_function_spec(spec, lexical, loc, ty, fspec);
+        params
+    }
+
+    /// The primary template's defaults remain available through the
+    /// first written specialization, including ones already materialized
+    /// by an earlier unevaluated call.
+    pub(crate) fn carry_function_spec_defaults(&mut self, f: DeclId, matched_params: ListId) {
+        if matched_params == ListId::EMPTY {
+            return;
+        }
+        let written = self.param_decls(f);
+        for (old, new) in self.ast.lists.iter::<DeclId>(matched_params).zip(written) {
+            let pending = self.inst.lazy_defaults.remove(&old);
+            if self.param_has_default(new) {
+                continue;
+            }
+            if let Some(e) = self.ast.decls.param(old).and_then(|p| p.default_arg) {
+                let _ = self.ast.decls.set_default_arg(new, e);
+            } else if let Some(source) = pending {
+                self.ast.decls.mark_default_arg_pending(new);
+                self.inst.lazy_defaults.insert(new, source);
+            }
+        }
     }
 
     /// The new declaration of an explicit specialization `s` (of a
     /// function template, or a member function of a class template
     /// specialization) with its parameters, its own annotations
     /// ([dcl.attr.annotation]/1) and its own attributes.
-    fn finish_explicit_spec_decl(&mut self, f: DeclId, ds: &DeclSpec, d: &Declarator) -> DeclId {
+    fn finish_explicit_spec_decl(
+        &mut self,
+        f: DeclId,
+        ds: &DeclSpec,
+        d: &Declarator,
+        matched_params: ListId,
+    ) -> DeclId {
         let lexical = self.ctx;
         // The template arguments as written on this declaration (an
         // instantiation-dependent `sizeof(sizeof(f(T())))` in a class
@@ -1701,6 +1727,7 @@ impl Sema<'_, '_> {
             d.function_params().map(<[crate::declspec::ParamInfo]>::to_vec).unwrap_or_default();
         let (defaults, _) = self.merge_default_args(None, false, &params, true);
         self.create_params(f, &params, &defaults);
+        self.carry_function_spec_defaults(f, matched_params);
         if self.kind_of(lexical) == DeclKind::CXXRecord {
             self.set_member_access(f);
         }
@@ -1804,7 +1831,7 @@ impl Sema<'_, '_> {
         }
         let lexical = self.ctx;
         let f = self.builder().function_spec_redecl(m, lexical, name_loc, ty, fspec);
-        Some(self.finish_explicit_spec_decl(f, ds, d))
+        Some(self.finish_explicit_spec_decl(f, ds, d, ListId::EMPTY))
     }
 
     /// `template<> T C<args>::s ...;` for static data member `m` of an

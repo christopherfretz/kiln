@@ -8,7 +8,6 @@
 
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
 use kiln_ast::decl::DeclKind;
-use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ListId, RawId};
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
@@ -380,7 +379,7 @@ impl Sema<'_, '_> {
             let ast = &self.ast;
             let mut pending = vec![cond];
             while let Some(e) = pending.pop() {
-                if ast.exprs.get(e).kind() == ExprKind::DeclRefExpr {
+                if ast.exprs.get(e).kind() == kiln_ast::expr::ExprKind::DeclRefExpr {
                     let p = ast.exprs.decl(e);
                     if let Some(param) = ast.decls.param(p)
                         && ast.decls.get(p).ctx() == Some(holder)

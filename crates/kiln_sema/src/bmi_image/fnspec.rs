@@ -19,6 +19,7 @@
 //! uses did.
 
 use kiln_ast::decl::{DeclKind, FnSpec, TemplLinkKind};
+use kiln_ast::ids::ListId;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::ArgView;
 use kiln_ast::{DeclHead, DeclId, QualType};
@@ -155,7 +156,7 @@ impl Sema<'_, '_> {
         h: &DeclHead,
         ty: QualType,
         fspec: FnSpec,
-    ) -> Option<DeclId> {
+    ) -> Option<(DeclId, ListId)> {
         let c = img.cspecs.get_fn(i)?;
         let tmpl = self.ast.first(ids[c.template_rec() as usize]);
         let args = self.image_spec_args(img, tys, ids, c);
@@ -169,14 +170,13 @@ impl Sema<'_, '_> {
             x.point_of_instantiation = Loc::INVALID;
         });
         let lexical = h.lexical.unwrap_or(h.ctx);
-        let f = if info.kind == SpecKind::ExplicitSpecialization {
-            self.builder().function_spec_redecl(s, lexical, h.loc, ty, fspec)
+        let (f, matched_params) = if info.kind == SpecKind::ExplicitSpecialization {
+            (self.builder().function_spec_redecl(s, lexical, h.loc, ty, fspec), ListId::EMPTY)
         } else {
-            self.declare_first_function_spec(s, lexical, h.loc, ty, fspec);
-            s
+            (s, self.declare_first_function_spec(s, lexical, h.loc, ty, fspec))
         };
         self.image_set_written(img, tys, ids, c, sugared, f);
-        Some(f)
+        Some((f, matched_params))
     }
 
     /// Marks the explicit specializations the unit used, once the bodies
