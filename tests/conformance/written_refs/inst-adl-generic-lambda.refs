@@ -40,4 +40,4 @@
 36:9-36:11  expr  'gd' -> gd<lib::X>@31:24 found=gd@31:24 in=d@36:5 adl-ns=lib@13:11 adl-cls=lib::X@14:8 adl-bring=lib@13:11<-lib::X@14:8 routes=ord(::->gd@31:24)
 36:12-36:15  nns  'lib' -> lib@13:11 in=d@36:5
 36:17-36:18  type  'X' -> lib::X@14:8 q=36:12 in=d@36:5
-token-less  20:45  builtin-conversion -> (builtin) how=builtin
+token-less  20:45  builtin-conversion -> (builtin) in=gl(type-parameter-0-0)::(lambda)::operator()@20:12 how=builtin

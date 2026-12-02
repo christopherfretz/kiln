@@ -23,11 +23,11 @@ pub(crate) use local::{LocalLate, LocalMethod};
 
 use kiln_ast::DeclId;
 use kiln_ast::decl::{DeclFlags, DeclKind, EnumData};
-use kiln_ast::ids::{ArgListId, ListId, NnsId, QualType};
+use kiln_ast::ids::{ArgListId, ListId, NnsId, QualType, TemplateNameId};
 use kiln_ast::types::{ArgView, Nns, TemplateArg, TemplateName, TypeFlags};
 use kiln_ast::written_refs::PatternNode;
 use kiln_source::Loc;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
@@ -159,6 +159,10 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// parameters are not checked again as a nested function type's
     /// (WP-1823). Taken by that function type.
     pub(crate) own_fn_type: bool,
+    /// The pattern function whose own type `own_fn_type` substitutes,
+    /// when its return and parameter types take their written
+    /// occurrences by its declaration's rules (§5.8).
+    pub(crate) own_fn_decl: Option<DeclId>,
     /// The Swift parameter ABIs of substituted function types are not
     /// checked (`checkExtParameterInfos`): clang 22 compares a
     /// declaration's or an address's deduced function type with the
@@ -186,6 +190,12 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// type: a type the declarator writes again (`T::type (*f)(T::type)`)
     /// resolves to its next occurrence (§5.8).
     written_used: std::cell::RefCell<FxHashMap<WrittenKey, Loc>>,
+    /// The occurrences whose latest choice was by distance alone among
+    /// several of the same dependent type (no written scope applied): a
+    /// pattern node resolved at one of them notes a miss instead of a
+    /// row, since it may stand for another occurrence (spec/ast.md
+    /// §18.9.4 "Misses"). A later choice by a written scope removes it.
+    written_guessed: std::cell::RefCell<FxHashSet<Loc>>,
     /// The elements of the enclosing expansion statements being expanded
     /// ([stmt.expand], P1306R5), innermost last: what their
     /// `CXXExpansionSelectExpr`s become.
@@ -274,12 +284,14 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             partial_pack: None,
             written_locs: true,
             own_fn_type: false,
+            own_fn_decl: None,
             skip_param_abis: false,
             as_callee: false,
             dtor_template_name: false,
             nns_template_id: false,
             written_scope: None,
             written_used: std::cell::RefCell::default(),
+            written_guessed: std::cell::RefCell::default(),
             expansions: Vec::new(),
             outer_used: std::cell::Cell::new(false),
             local_late: None,
@@ -322,28 +334,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         r
     }
 
-    /// Type operand `t` of the expression at `loc` (`sizeof(T::type)`,
-    /// `typeid(T::type)`): its dependent names are the occurrences after
-    /// the keyword (§5.8), not the nearest ones, which may belong to the
-    /// enclosing declaration's type.
-    pub(crate) fn ty_written_after(&mut self, t: QualType, loc: Loc) -> SubstResult<QualType> {
-        use crate::templ::written::{WrittenScope, WrittenSide};
-        let scope = WrittenScope { anchor: loc, side: WrittenSide::After, bound: loc };
-        self.with_written_scope(scope, |s| s.ty(t, loc))
-    }
-
-    /// Where the dependent entity `key` was written nearest to `loc`
-    /// ([`Substituter::written_locs`]). Under an *after* scope, each
-    /// substitution of the same dependent type takes the next occurrence
-    /// (types are substituted in written order: a leading return type,
-    /// then the parameters). Only types advance: a nested-name-specifier
-    /// is looked up more than once per occurrence.
     /// The written occurrence of the dependent type `q` that `loc` (its
     /// §5.8 location, or the anchor where those are off: an alias
     /// template's aliased type) stands for: the key of its pattern node
     /// in the written-reference table (spec/ast.md §18.9.4).
     fn pattern_loc(&self, q: QualType, loc: Loc) -> Loc {
-        if self.written_locs { loc } else { self.sema.written_loc(WrittenKey::Type(q), loc) }
+        if self.written_locs { loc } else { self.occurrence(WrittenKey::Type(q), loc, true) }
     }
 
     /// The dependent type `q`, written at `loc`, named `entity` (found
@@ -362,8 +358,115 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     ) {
         if self.sema.ast.written_refs.has_pattern_nodes() {
             let at = self.pattern_loc(q, loc);
-            self.sema.note_written_spec_type(q, at, entity, found, nns, naming);
+            // An occurrence chosen by distance may be another one than
+            // the one substituted: a miss, never a row there.
+            if self.guessed(at) {
+                if entity.is_some() || !self.sema.inst.stack.is_sfinae() {
+                    self.sema.note_written_spec_miss(at);
+                }
+                return;
+            }
+            let node = PatternNode::Type(q.without_quals(), at);
+            self.sema.note_written_spec_node(node, entity, found, nns, naming);
         }
+    }
+
+    /// The written occurrence of the dependent template name `n` that
+    /// anchor `loc` stands for ([`Self::pattern_loc`]'s for a template
+    /// name).
+    fn template_name_loc(&self, n: TemplateNameId, loc: Loc) -> Loc {
+        let key = WrittenKey::Template(n);
+        if self.written_locs { self.written(key, loc) } else { self.occurrence(key, loc, false) }
+    }
+
+    /// The dependent template name `n` (`nns::template name`, a template
+    /// template argument), substituted at anchor `loc`, names the member
+    /// template `d` (found as `found`) of the class `naming` after the
+    /// substituted qualifier `nns`: its per-specialization entry
+    /// (spec/ast.md §18.9.4, WP-3919). Only a name written as such (its
+    /// written locations recorded) has an entry: one the substituter made
+    /// up (a member template of the current instantiation) has none, and
+    /// is no miss.
+    pub(crate) fn note_spec_template_name(
+        &mut self,
+        n: TemplateNameId,
+        loc: Loc,
+        d: DeclId,
+        found: Option<DeclId>,
+        (nns, naming): (NnsId, DeclId),
+    ) {
+        if self.sema.ast.written_refs.has_pattern_nodes()
+            && self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n))
+        {
+            let at = self.template_name_loc(n, loc);
+            // Chosen by distance: a miss, never a row there.
+            if self.guessed(at) {
+                self.sema.note_written_spec_miss(at);
+                return;
+            }
+            let node = PatternNode::Template(n, at);
+            self.sema.note_written_spec_node(node, Some(d), found, Some(nns), Some(naming));
+        }
+    }
+
+    /// The dependent template name `n`, substituted at anchor `loc`, was
+    /// rebuilt as `r`, still dependent (a member template's template
+    /// template parameter default substituted with its class's
+    /// arguments): `r` is written where `n` was and its node stands for
+    /// `n`'s entry ([`Self::rebuilt_still_dependent`]'s for a template
+    /// name).
+    fn rebuilt_template_name(&mut self, n: TemplateNameId, loc: Loc, r: TemplateNameId) {
+        if r == n || !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
+            return;
+        }
+        let at = self.template_name_loc(n, loc);
+        let v = self.sema.templ.written_locs.entry(WrittenKey::Template(r)).or_default();
+        let i = v.partition_point(|&l| l < at);
+        if v.get(i) != Some(&at) {
+            v.insert(i, at);
+        }
+        // A guessed occurrence stands for no entry: the instantiation that
+        // resolves it then finds no node, a miss.
+        if self.guessed(at) {
+            return;
+        }
+        let refs = &mut self.sema.ast.written_refs;
+        if let Some(w) = refs.pattern_entry(PatternNode::Template(n, at)) {
+            refs.note_pattern_node(PatternNode::Template(r, at), w);
+        }
+    }
+
+    /// Whether the dependent type `q` substituted at anchor `loc` has a
+    /// pattern node (spec/ast.md §18.9.4).
+    pub(crate) fn has_spec_type_node(&self, q: QualType, loc: Loc) -> bool {
+        self.sema.ast.written_refs.has_pattern_nodes() && {
+            let at = self.pattern_loc(q, loc);
+            self.sema
+                .ast
+                .written_refs
+                .pattern_entry(PatternNode::Type(q.without_quals(), at))
+                .is_some()
+        }
+    }
+
+    /// The dependent type `q`, substituted at anchor `loc`, was rebuilt
+    /// as `r`, still dependent (a member template's declaration
+    /// substituted with its class's arguments, a generic lambda's body
+    /// rebuilt by the enclosing instantiation): `r` is written where `q`
+    /// was (§5.8; a rebuilt type has no occurrence of its own, and the
+    /// instantiation that resolves it substitutes it with an anchor of its
+    /// own, the use or the default argument), and stands for `q`'s
+    /// pattern node ([`Self::note_spec_still_dependent`]).
+    pub(crate) fn rebuilt_still_dependent(&mut self, q: QualType, loc: Loc, r: QualType) {
+        if r != q && self.sema.templ.written_locs.contains_key(&WrittenKey::Type(q)) {
+            let at = self.written_peek(WrittenKey::Type(q), loc);
+            let v = self.sema.templ.written_locs.entry(WrittenKey::Type(r)).or_default();
+            let i = v.partition_point(|&l| l < at);
+            if v.get(i) != Some(&at) {
+                v.insert(i, at);
+            }
+        }
+        self.note_spec_still_dependent(q, loc, r);
     }
 
     /// The dependent type `q`, substituted at anchor `loc`, was rebuilt
@@ -378,6 +481,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             return;
         }
         let at = self.pattern_loc(q, self.written_peek(WrittenKey::Type(q), loc));
+        // A guessed occurrence stands for no entry (as a template name's).
+        if self.guessed(at) {
+            return;
+        }
         let old = PatternNode::Type(q.without_quals(), at);
         let Some(w) = self.sema.ast.written_refs.pattern_entry(old) else {
             return;
@@ -392,34 +499,125 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
+    /// Remembers occurrence `r` of `key`, found for anchor `loc`, when it
+    /// was chosen by distance: among several with no written scope
+    /// applied to `loc`, or, whatever their number, outside the scope
+    /// that applied (its side of its bound has none, so `written_loc_in`
+    /// fell back to the nearest one, which another declaration wrote).
+    fn note_guess(&self, key: WrittenKey, loc: Loc, r: Loc) {
+        use crate::templ::written::WrittenSide;
+        let guess = match self.written_scope.filter(|sc| sc.anchor == loc) {
+            Some(sc) => {
+                r != loc
+                    && match sc.side {
+                        WrittenSide::Before => r > sc.bound,
+                        WrittenSide::After => r < sc.bound,
+                    }
+            }
+            None => self.sema.templ.written_locs.get(&key).is_some_and(|v| v.len() > 1),
+        };
+        if guess {
+            self.written_guessed.borrow_mut().insert(r);
+        } else {
+            self.unguess(r);
+        }
+    }
+
+    /// Occurrence `r` was chosen by a written scope: no longer a guess.
+    fn unguess(&self, r: Loc) {
+        let mut g = self.written_guessed.borrow_mut();
+        if !g.is_empty() {
+            g.remove(&r);
+        }
+    }
+
+    /// Whether occurrence `at` was chosen by distance among several
+    /// (`written_guessed`); the record is consumed.
+    fn guessed(&self, at: Loc) -> bool {
+        let g = &self.written_guessed;
+        !g.borrow().is_empty() && g.borrow_mut().remove(&at)
+    }
+
+    /// The occurrences the current *after* scope has used, when it has
+    /// used any: a pack expansion substitutes its pattern once per
+    /// element, and each element starts from the same occurrences
+    /// ([`Self::written_restore`]).
+    pub(crate) fn written_snapshot(&self) -> Option<FxHashMap<WrittenKey, Loc>> {
+        let used = self.written_used.borrow();
+        (!used.is_empty()).then(|| used.clone())
+    }
+
+    /// Restores the occurrences [`Self::written_snapshot`] saved.
+    pub(crate) fn written_restore(&self, saved: Option<&FxHashMap<WrittenKey, Loc>>) {
+        let mut used = self.written_used.borrow_mut();
+        match saved {
+            Some(s) => s.clone_into(&mut used),
+            None => used.clear(),
+        }
+    }
+
+    /// The last occurrence the current *after* scope has used, if any
+    /// ([`Self::written_used`]): where the next written construct's
+    /// occurrences begin.
+    pub(crate) fn written_mark(&self) -> Option<Loc> {
+        self.written_used.borrow().values().max().copied()
+    }
+
     /// [`Self::written`] without remembering the occurrence it returns.
     fn written_peek(&self, key: WrittenKey, loc: Loc) -> Loc {
         self.written_at(key, loc, false)
     }
 
+    /// Where the dependent entity `key` was written nearest to `loc`
+    /// ([`Substituter::written_locs`]). Under an *after* scope, each
+    /// substitution of the same dependent type takes the next occurrence
+    /// (types are substituted in written order: a leading return type,
+    /// then the parameters). Only types advance: a nested-name-specifier
+    /// is looked up more than once per occurrence.
     pub(crate) fn written(&self, key: WrittenKey, loc: Loc) -> Loc {
         self.written_at(key, loc, true)
     }
 
     fn written_at(&self, key: WrittenKey, loc: Loc, remember: bool) -> Loc {
-        use crate::templ::written::WrittenSide;
         if !self.written_locs {
             return loc;
         }
+        self.occurrence(key, loc, remember)
+    }
+
+    /// The written occurrence of `key` that a substitution at anchor
+    /// `loc` stands for: by the written scope when it applies (§5.8),
+    /// else the nearest one. Unlike [`Self::written`] it is found when
+    /// diagnostics do not use written locations (an alias template's
+    /// aliased type), for the per-specialization table (spec/ast.md
+    /// §18.9.4).
+    fn occurrence(&self, key: WrittenKey, loc: Loc, remember: bool) -> Loc {
+        use crate::templ::written::WrittenSide;
         let Some(sc) = self.written_scope.filter(|sc| {
             sc.side == WrittenSide::After && sc.anchor == loc && matches!(key, WrittenKey::Type(_))
         }) else {
-            return self.sema.written_loc_in(key, loc, self.written_scope);
+            let r = self.sema.written_loc_in(key, loc, self.written_scope);
+            if matches!(key, WrittenKey::Type(_) | WrittenKey::Template(_))
+                && self.sema.ast.written_refs.has_pattern_nodes()
+            {
+                self.note_guess(key, loc, r);
+            }
+            return r;
         };
         let prev = self.written_used.borrow().get(&key).copied();
-        let found = match prev {
-            Some(p) => {
-                let next = crate::templ::written::WrittenScope { bound: p.with_offset(1), ..sc };
-                let l = self.sema.written_loc_in(key, loc, Some(next));
-                // None after the previous one: it stays.
-                if l > p { l } else { p }
+        let found = if let Some(p) = prev {
+            let next = crate::templ::written::WrittenScope { bound: p.with_offset(1), ..sc };
+            let l = self.sema.written_loc_in(key, loc, Some(next));
+            // None after the previous one: it stays.
+            let l = if l > p { l } else { p };
+            self.unguess(l);
+            l
+        } else {
+            let r = self.sema.written_loc_in(key, loc, Some(sc));
+            if self.sema.ast.written_refs.has_pattern_nodes() {
+                self.note_guess(key, loc, r);
             }
-            None => self.sema.written_loc_in(key, loc, Some(sc)),
+            r
         };
         if remember {
             let _ = self.written_used.borrow_mut().insert(key, found);
@@ -731,11 +929,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// not written with `template` (`X<int>::apply` kept as first written
     /// on a specialization, clang 22): clang 22 prints the substituted
     /// template-id with it (`'X<int>::apply<int>'`).
-    pub(crate) fn ttp_arg_qualifier(
-        &mut self,
-        n: kiln_ast::ids::TemplateNameId,
-        loc: Loc,
-    ) -> Option<NnsId> {
+    pub(crate) fn ttp_arg_qualifier(&mut self, n: TemplateNameId, loc: Loc) -> Option<NnsId> {
         let TemplateName::TemplateTemplateParm { depth, index, .. } =
             self.sema.ast.types.template_name_view(n)
         else {
@@ -764,7 +958,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         depth: u16,
         index: u32,
         loc: Loc,
-    ) -> SubstResult<kiln_ast::ids::TemplateNameId> {
+    ) -> SubstResult<TemplateNameId> {
         let ArgView::Pack(l) = a.view() else { return Err(SubstFail) };
         let len = self.sema.ast.types.args(l).len();
         self.sweep_kept(len, |s| s.parm_pack_name(decl), loc)?;
@@ -781,10 +975,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// expansion is rebuilt.
     fn subst_ttp_pack_name(
         &mut self,
-        n: kiln_ast::ids::TemplateNameId,
+        n: TemplateNameId,
         args: ArgListId,
         loc: Loc,
-    ) -> SubstResult<kiln_ast::ids::TemplateNameId> {
+    ) -> SubstResult<TemplateNameId> {
         let len = self.sema.ast.types.args(args).len();
         if self.pack.keep && self.pack_index.is_none() {
             self.sweep_kept(len, |_| crate::templ::pack::PackName::outer(), loc)?;
@@ -809,10 +1003,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// new depth.
     fn retained_ttp_name(
         &mut self,
-        n: kiln_ast::ids::TemplateNameId,
+        n: TemplateNameId,
         nd: u16,
         loc: Loc,
-    ) -> SubstResult<kiln_ast::ids::TemplateNameId> {
+    ) -> SubstResult<TemplateNameId> {
         match self.sema.ast.types.template_name_view(n) {
             TemplateName::TemplateTemplateParm { decl, .. } => {
                 let mut np = self.find_instantiated_decl(decl, loc)?;
@@ -834,11 +1028,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
 
     /// Substitutes into a template name (a template template parameter
     /// becomes its argument's template).
-    pub fn template_name(
-        &mut self,
-        n: kiln_ast::ids::TemplateNameId,
-        loc: Loc,
-    ) -> SubstResult<kiln_ast::ids::TemplateNameId> {
+    pub fn template_name(&mut self, n: TemplateNameId, loc: Loc) -> SubstResult<TemplateNameId> {
         match self.sema.ast.types.template_name_view(n) {
             TemplateName::TemplateTemplateParm { depth, index, .. }
             | TemplateName::CanonTemplateTemplateParm { depth, index, .. } => {
@@ -903,13 +1093,22 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 // generic lambda of the template being instantiated, any
                 // dependent component, [temp.dep.type]/6): kept.
                 if self.nns_still_dependent(q) {
-                    return Ok(self
+                    let r = self
                         .sema
                         .ast
                         .types
-                        .template_name(TemplateName::DependentIdentifier { nns: q, name }));
+                        .template_name(TemplateName::DependentIdentifier { nns: q, name });
+                    self.rebuilt_template_name(n, loc, r);
+                    return Ok(r);
                 }
                 let d = self.member_template_named(q, name, loc)?;
+                // Its row (spec/ast.md §18.9.4, WP-3919).
+                if self.sema.ast.written_refs.has_pattern_nodes()
+                    && let Ok(ctx) = self.nns_context(q, loc)
+                {
+                    let shadow = self.sema.written_template_shadow(name, Some(ctx), d);
+                    self.note_spec_template_name(n, loc, d, shadow, (q, ctx));
+                }
                 let underlying = self.sema.template_name_for(d);
                 Ok(self.sema.ast.types.template_name(TemplateName::Qualified {
                     nns: q,

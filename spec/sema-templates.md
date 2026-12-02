@@ -5684,9 +5684,13 @@ formed it:
   an access check through it names the right member access.
 - An interned type written at several places resolves by occurrence,
   not by distance (WP-214). While a declaration's type is substituted,
-  `Substituter::written_scope` (a `WrittenScope`: anchor, side, bound)
-  says which occurrence it wrote, and `written_loc_in` picks it.
-  - *After* `bound`: the first occurrence at or after `bound`.
+  `Substituter::written_scope` (a `WrittenScope`: anchor, side, bound,
+  limit) says which occurrence it wrote, and `written_loc_in` picks it.
+  - *After* `bound`: the first occurrence at or after `bound`, and at or
+    before `limit` when one is set (an expression's end). A bounded
+    scope with no occurrence in its range gives the anchor itself, which
+    is no pattern node, so the per-specialization table notes a miss
+    rather than a row on another occurrence (spec/ast.md §18.9.4).
   - *Before* `bound`: the last occurrence at or before `bound`.
   - The scope applies only while the anchor matches. A type substituted
     at another anchor (a default argument, an initializer) falls back to
@@ -5696,7 +5700,11 @@ formed it:
     (*m)(T::type)` reports both access errors where clang does. Types are
     substituted in written order (a leading return type, then the
     parameters). Nested-name-specifiers do not advance: one occurrence
-    looks them up more than once.
+    looks them up more than once. Each element of a pack expansion
+    starts from the occurrences used before the expansion
+    (`written_snapshot`/`written_restore`, `templ/pack.rs`), so
+    `V<typename Ts::X..., typename Ts::X...>` resolves every element at
+    each of its two occurrences (WP-3919).
 - The rule each declaration uses (`subst/decls.rs`):
   - A parameter, field, variable, static data member or typedef whose
     decl-specifiers' start is recorded (`decls.cold.begin_loc`) uses
@@ -5706,14 +5714,72 @@ formed it:
     an instantiation keeps it while its type is still dependent.
     Otherwise the rule is *before* the declarator-id, or before where an
     unnamed parameter's name would be.
-  - A leading return type uses *before* the function's name.
-  - An alias-declaration uses *after* its name.
+  - A leading return type uses *before* the function's name, also when
+    a function template's signature is substituted for a deduction
+    (`function_spec_signature`).
+  - An alias-declaration uses *after* its name; an alias template's
+    aliased type, substituted for a use, *after* its `using`
+    (`templ/class.rs`; its diagnostics still point at the `using`). A
+    member alias template of a class specialization uses the `using` of
+    the template it was instantiated from (`alias_using_loc` of the
+    original pattern; its diagnostics keep the use's location).
+  - A base-specifier's type uses *after* the base-specifier's start.
+  - A concept-id's arguments checked for satisfaction use *after* the
+    concept's name, each argument after the occurrences the previous
+    one used (`subst_concept_arg_group`).
+  - A non-type template parameter's type uses *before* its name, and a
+    template parameter's default *after* its `=` (or after its name when
+    no `=` was recorded): when a member template's head is substituted
+    (`templ/member.rs`), when an argument's NTTP type is checked
+    (`nttp_type`) and when a default is used (`default_template_arg_in`,
+    `templ/args.rs`). A default inherited from an earlier declaration
+    uses the `=` of the declaration that wrote it
+    (`inherited_default_loc`), so its diagnostics point at that
+    occurrence, as clang's do (a member template of a class
+    specialization, a nested member template, a member of a partial
+    specialization: `temp.param/inherited-default-member-template-diag.cpp`).
   - A trailing return type uses *after* its `->`
     (`TemplState.trailing_arrow`, recorded when the trailing type is
     dependent; WP-220), so `auto f(int (*p)(T::type)) -> T::type` finds
     its own occurrence. A conversion function's type, and a trailing
     return type with no recorded `->`, use *after* the last parameter's
-    location.
+    location (for a conversion function, at least its `operator`; also
+    for its name's type when a class's instantiation substitutes it).
+  - An enumeration's base uses *after* the enumeration's name, a
+    friend's type (`friend struct T::Y;`) *after* the friend
+    declaration's start, and a variable template's declared type the
+    variable's rule. So does a member variable template's type, when
+    its class's instantiation substitutes the in-class declaration
+    (`member_var_template_pattern`) and an in-class partial
+    specialization of it (`templ/member.rs`, `decl_written_scope`).
+  - When a call with explicit template arguments substitutes a function
+    template's parameter and return types before the specialization
+    exists (`subst_explicit_param_types`), and when a deduction
+    substitutes the whole function type (`Substituter::own_fn_decl`,
+    the Function view of `subst/types.rs`), each part uses the rule of
+    the pattern's own declarator: the leading return type, each
+    parameter's type and the trailing return type
+    (`Substituter::signature_scope`).
+  - A redeclaration's types: when a member function, function
+    template or static data member is instantiated, each of its
+    declarations other than the first (`Substituter::other_redecls`:
+    same semantic context, outside a class or a friend of a class that
+    is not templated) has its own
+    return and parameter types (or its type) substituted once more
+    under these rules, quietly, for the per-specialization table only
+    (`Substituter::redecl_written_types`, `written_types_of`; the
+    instantiation itself keeps the first declaration's types,
+    spec/ast.md §18.9.1). A variable template's specialization does the
+    same for the template's other declarations, and a member variable
+    template's for its out-of-line definition (`templ/var.rs`). An
+    out-of-line conversion function definition, whose declared type is
+    the in-class declaration's when its exception specification is
+    inherited, keeps the target it wrote (`TemplState::conv_written_ret`,
+    `class/special/declare.rs`), which is substituted in its place, so
+    the *after*-`operator` rule finds its own occurrence whatever sugar
+    the in-class declaration spelled. A redeclaration's trailing
+    requires-clause and noexcept-specifier are not substituted again
+    (spec/ast.md §18.9.1).
 - Order. A leading return type is substituted before the parameters, so
   the first error reported is the first one written, as in clang's
   `TransformFunctionProtoType`. A trailing return type is substituted
@@ -5723,13 +5789,21 @@ formed it:
   and `h` fail at the first `T::type`, and clang reports it twice. Kiln
   does too: the member being substituted salts the dedup context
   (§10.2, `member_salt`).
-- Dependent names inside expressions (`T::x` in a default argument) are
-  not affected. The expression keeps its own location, so these are
-  exact without the table. A type operand of `sizeof`, `alignof` or
-  `typeid` is a type, though: it uses *after* the keyword
-  (`Substituter::ty_written_after`, WP-220), so `T::type f(int =
-  sizeof(T::type))` reports the default argument's own occurrence, not
-  the nearer return type's.
+- A type or qualifier written inside an expression uses *after* the
+  expression's start, limited to its end (`written_expr_scope`,
+  `subst/exprs.rs`; WP-220, WP-3919): the type operand of `sizeof`,
+  `alignof`, `typeid`, a type trait, `__builtin_bit_cast`, `va_arg`,
+  `offsetof`, `__builtin_convertvector` and `^^`; the type of every
+  cast, functional cast, compound literal, `T()`/`T{}` and
+  new-expression; and the qualifier of a qualified name (`T::x`,
+  `typename T::template B<int>::Y::v`, a dependent member template-id).
+  So `T::type f(int = sizeof(T::type))` reports the default argument's
+  own occurrence, not the nearer return type's, and `typename T::Y y =
+  typename T::Y{}` resolves each `T::Y` at its own place. A type an
+  expression has but does not write (a value-initialization's, an
+  `std::initializer_list`'s, a parenthesized aggregate
+  initialization's) takes no scope. A requires-expression's type
+  requirement uses *after* its `typename`.
 - `typename T::template Z<int>` checks the access of a member class or
   alias template when it is substituted ([class.access]/4; WP-220), as
   `typename T::type` does. A function template's access is checked by

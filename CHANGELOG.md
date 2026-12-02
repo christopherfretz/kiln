@@ -8,6 +8,132 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3919, WP-3920)
+
+- The written-reference table records the per-specialization rows of
+  the template-head of a member template of a class template (a
+  non-type parameter's dependent type such as `typename T::X *Q` or
+  `T::template Z<int> *Q`, and a default type argument such as
+  `class U = typename T::X`, in member function, class, alias and
+  variable templates, at any depth and in partial specializations):
+  the rebuilt type the class's instantiation makes is now written where
+  the pattern's was, so the member template specialization finds the
+  pattern's entry. Diagnostics in such a substitution now point at the
+  name as written, as clang's do (spec/ast.md §18.9.2, §18.9.4).
+- The dependent names of a deduced placeholder's type-constraint
+  (`C<typename T::X> auto` for a variable in a function template's
+  body, a function template's return type and a variable template) get
+  their per-specialization rows (spec/ast.md §18.9.4).
+- A dependent template name written as a template template argument
+  or default (`Def<T::template Z>`, `template <class> class Tm =
+  T::template Z`, also in a member template's, an alias template's, a
+  concept's or a generic lambda's head and as a pack expansion) gets its
+  per-specialization rows; before, it got none (spec/ast.md §18.9.4
+  "Template names"). Dependent types in a generic lambda's head in any
+  templated context get theirs too (spec/ast.md §18.9.1
+  "Completeness").
+- A recording site for a dependent type, template name, using-declarator
+  or dependent identifier-named friend specialization that cannot find
+  the pattern entry it substituted no longer drops the row silently: it
+  notes a
+  miss, which `WrittenRefs::spec_misses()` exposes, the dump prints as a
+  `spec-miss` line, and PCH snapshots and module images carry
+  (`FORMAT_VERSION` 229, `IMAGE_VERSION` 125). For those entries, with no
+  misses, no rows means never substituted; spec/ast.md §18.9.1
+  "Completeness" lists the entries covered, the ones not covered yet
+  (dependent expressions) and the exemption for a redeclaration's
+  template-head.
+- A dependent elaborated-type-specifier (`struct T::Y *p`, `friend
+  struct T::Y;`) gets its per-specialization rows; before, it got none.
+- A dependent type written more than once in a template (`typename
+  T::X a = typename T::X{};`, two functional casts, an alias template's
+  or base-specifier's `P<typename T::X, typename T::X>`, two type
+  requirements, a concept-id's arguments, a qualifier in an
+  expression's template arguments) gets its row at each occurrence;
+  before, the rows of all landed on the nearest one and the others got
+  none. An occurrence chosen by distance alone among several notes a
+  miss and records no row, and diagnostics for a type in an expression
+  point at its own occurrence (spec/sema-templates.md §5.8, spec/ast.md
+  §18.9.4). A conversion function's type, an enumeration's base, a
+  friend's type, a variable template's declared type and the parameter
+  and return types a call with explicit template arguments substitutes
+  each resolve at their own occurrence, also through a PCH. An
+  occurrence outside the scope that applies is a guess too, however
+  many there are, and so is a dependent template name's.
+- The types written in an out-of-line member function's definition
+  (a conversion function's type after `operator` included, also when
+  the in-class declaration spelled it through a typedef or an alias
+  template; carried by PCH snapshots and module images), a static
+  data member's out-of-line definition, a function template defined
+  after its declaration, every other declaration of a variable template
+  (`template <class T> extern typename T::Y vt;`) and a member variable
+  template's out-of-line definition (its type and array bound) get their
+  own per-specialization rows, keyed by the member or specialization;
+  before, they got none, or a row on the first declaration's
+  occurrence. A member variable template's in-class declaration, its
+  in-class partial specialization, a member alias template of a class
+  specialization and a default template argument inherited from a
+  forward declaration find their own occurrence (spec/ast.md §18.9.1,
+  spec/sema-templates.md §5.8). A redeclaration's noexcept-specifier is
+  not covered yet. A friend function template declared or defined in a
+  class that is not templated gets its rows too.
+- A default template argument inherited by a member template's
+  out-of-line definition (of a class template specialization, a nested
+  member template, a member of a partial specialization) is diagnosed
+  at its own occurrence after the `=`, as clang does; before, at another
+  occurrence of the same dependent type.
+- `std::meta::substitute` keeps the rows of the template-id it forms
+  (an alias template's aliased type, a default template argument, a
+  concept's requirements), keyed by the template; before, they were
+  dropped with its SFINAE frame (spec/ast.md §18.9.2).
+### Added (WP-3957)
+
+- Token-less selection rows name their holder, requested by a refactoring
+  client (spec/ast.md §18.15.1): `TokenLessSelection::holder` (48 bytes)
+  is the declaration whose definition holds the implicit use, by the rule
+  of a written name's `enclosing` (§18.3): the defaulted comparison, the
+  decomposition declaration of a structured binding, else the function,
+  lambda, variable or class holding the construct, narrowed by the same
+  claims; a per-specialization row is held by the pattern's holder (as
+  its expression rows are), `spec=` naming the specialization.
+  `-fkiln-dump-written-refs` prints it as `in=`. Carried through PCH
+  snapshots (`FORMAT_VERSION` 228, with `Sema::written_tl_patterns`,
+  the pattern declarations of instantiated locals and closures) and
+  module declaration images (`IMAGE_VERSION` 124). A coroutine's implicit
+  initial and final suspend rows are held by the coroutine even when its
+  first `co_await` is in a variable's initializer.
+
+### Fixed (WP-3957)
+
+- A defaulted comparison's subobject rows whose operator was found by
+  ordinary lookup printed `routes=incomplete` even in a non-template
+  class: the routes of the lookup captured at the `= default` are now
+  kept with it (`CompareState::ord_routes`), so they are complete where
+  the same operator expression written there would be (through a
+  using-declaration, a direct using-directive or a using-directive
+  chain, spec/ast.md §18.16.4).
+### Added (WP-3918)
+
+- `-fkiln-written-ref-marks` (with `-fkiln-written-refs` implied;
+  `FrontEndOptions::written_ref_marks`): the written-reference table
+  records, per row, how many declarations the unit held when the lookup
+  that made the row ran (a member body's and a default member
+  initializer's names at the outermost class's end), a bit for a
+  block-scope using-directive visible there, and per
+  per-specialization row the declaration count when its instantiation
+  ran argument-dependent lookup; plus the unit's using-directives in
+  declaration order with their scopes. Rows made without a lookup read
+  `NoContext`; rows from a module image read `Imported`. The dump prints
+  `mark=`, `adl-mark=`, `block-udir`, the directive lines and a summary;
+  PCH snapshots carry the marks (`FORMAT_VERSION` 227). Off, memory, the
+  snapshot and the dump are unchanged (spec/ast.md §18.17).
+### Added (WP-3962)
+
+- Written references to unqualified non-member functions now record
+  ordinary lookup routes in non-call expressions, including when a
+  target type selects an overload. Missing definition-time evidence is
+  reported as incomplete.
+
 ### Fixed (WP-3946)
 
 - Aggregate and union constants containing vectors whose LLVM IR ABI
