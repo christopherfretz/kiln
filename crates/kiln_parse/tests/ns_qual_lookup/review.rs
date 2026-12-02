@@ -818,7 +818,7 @@ fn macro_expansion_of_pragma_is_a_preprocessing_site() {
 
 #[test]
 fn prefix_continuation_has_no_plain_run_proof() {
-    use kiln_parse::{continue_preprocessed, parse_prefix};
+    use kiln_parse::{ConstexprLimits, continue_preprocessed, parse_prefix};
     use kiln_pp::{MemoryResolver, PpOptions, Preprocessor};
 
     let header = "#pragma once\nint\n";
@@ -840,8 +840,14 @@ fn prefix_continuation_has_no_plain_run_proof() {
         let pfile = sm.add_virtual("prefix.h", "struct Unrelated;\n".to_owned()).unwrap();
         let mut pp = Preprocessor::new(&sm, &diags, &i, pp_opts(true));
         pp.enter_main_file(pfile);
-        let prefix =
-            parse_prefix(pp, Arc::clone(&i), &diags, target.clone(), &opts, Default::default());
+        let prefix = parse_prefix(
+            pp,
+            Arc::clone(&i),
+            &diags,
+            target.clone(),
+            &opts,
+            ConstexprLimits::default(),
+        );
         let file = sm.add_virtual("t.cpp", main.to_owned()).unwrap();
         let mut pp = Preprocessor::new(&sm, &diags, &i, pp_opts(false));
         pp.set_include_resolver(Box::new(MemoryResolver::new().with_header("arg.inc", header)));
@@ -853,8 +859,8 @@ fn prefix_continuation_has_no_plain_run_proof() {
     drop(diags);
     let continued = Unit { ast, i, sm, src: main.to_owned() };
     let fresh = parse_checked_with_headers(main, true, &[("arg.inc", header)]).unwrap();
-    for unit in [continued, fresh] {
-        let (add, remove) = move_view(&unit, "S", "T", &["f"]);
+    for unit in [&continued, &fresh] {
+        let (add, remove) = move_view(unit, "S", "T", &["f"]);
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
         assert_eq!(unit.qe("", "g", &cf), NsViewError::NotPlainText(add[0].1));
     }
