@@ -364,13 +364,13 @@ fn round_three_macros_probes() {
     probe(
         "MP1_pragma_direct",
         "namespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(_Pragma(\"GCC diagnostic push\") struct Plain*); }\nnamespace T { }\n",
-        TagAnswer::Refuse,
+        TagAnswer::NotPlainText,
     );
     // _Pragma inside the macro with the tag.
     probe(
         "MP2_pragma_macro",
         "#define PP _Pragma(\"GCC diagnostic push\") struct Plain _Pragma(\"GCC diagnostic pop\")\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { void f(PP*); }\nnamespace T { }\n",
-        TagAnswer::Refuse,
+        TagAnswer::NotPlainText,
     );
     // Tag in a template argument through a macro.
     probe(
