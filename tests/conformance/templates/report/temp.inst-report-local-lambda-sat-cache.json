@@ -1,5 +1,5 @@
-{"template":"f<T>","kind":"function","loc":"temp.inst-report-local-lambda-sat-cache.cpp:9:5","count":1,"nodes":59,"bytes":1852,"self_us":0,"incl_us":0}
-{"template":"f()::(lambda)::operator()<v:auto>","kind":"default","loc":"temp.inst-report-local-lambda-sat-cache.cpp:11:14","count":5,"nodes":2,"bytes":116,"self_us":0,"incl_us":0}
-{"template":"f()::(lambda)::operator()<v:auto>","kind":"function","loc":"temp.inst-report-local-lambda-sat-cache.cpp:11:14","count":1,"nodes":5,"bytes":112,"self_us":0,"incl_us":0}
-{"template":"f<T>","kind":"default","loc":"temp.inst-report-local-lambda-sat-cache.cpp:9:5","count":3,"nodes":1,"bytes":64,"self_us":0,"incl_us":0}
+{"template":"f<T>","kind":"function","loc":"temp.inst-report-local-lambda-sat-cache.cpp:10:5","count":1,"nodes":59,"bytes":1852,"self_us":0,"incl_us":0}
+{"template":"f()::(lambda)::operator()<v:auto>","kind":"default","loc":"temp.inst-report-local-lambda-sat-cache.cpp:12:14","count":5,"nodes":2,"bytes":116,"self_us":0,"incl_us":0}
+{"template":"f()::(lambda)::operator()<v:auto>","kind":"function","loc":"temp.inst-report-local-lambda-sat-cache.cpp:12:14","count":1,"nodes":5,"bytes":112,"self_us":0,"incl_us":0}
+{"template":"f<T>","kind":"default","loc":"temp.inst-report-local-lambda-sat-cache.cpp:10:5","count":3,"nodes":1,"bytes":64,"self_us":0,"incl_us":0}
 {"total":true,"count":10,"nodes":67,"bytes":2144,"self_us":0,"sat":1,"sat_cached":4,"atoms":1,"atoms_cached":0}
