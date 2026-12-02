@@ -27,6 +27,8 @@ use crate::types::TypeNames;
 mod carry;
 #[path = "written_refs_marks.rs"]
 mod marks;
+#[path = "written_refs_ns_layout.rs"]
+mod ns_layout;
 #[path = "written_refs_search.rs"]
 mod search;
 #[path = "written_refs_subst.rs"]
@@ -36,6 +38,8 @@ pub use marks::{
     LookupMark, MARK_BLOCK_DIRECTIVE_VISIBLE, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT,
     RefDirective,
 };
+pub(crate) use ns_layout::NsLayout;
+pub use ns_layout::{ElaboratedOutcome, ElaboratedUse};
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
@@ -1376,6 +1380,8 @@ pub struct WrittenRefs {
     /// checks each entry it takes from it, and builds its own when the
     /// table has grown since. Never carried.
     pub(crate) ns_index: std::sync::OnceLock<crate::ns_lookup::RefIndex>,
+    /// Source evidence for namespace views. Never carried.
+    pub(crate) ns_layout: Option<Box<NsLayout>>,
     /// The lookup-time marks and the directive index (§18.17, WP-3918):
     /// empty, and never allocated, unless `-fkiln-written-ref-marks` is on.
     marks: marks::MarkTable,
