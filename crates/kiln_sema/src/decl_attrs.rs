@@ -563,14 +563,8 @@ impl Sema<'_, '_> {
                         .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization);
                 let prev_at = if formed { at } else { self.ast.decls.get(prev).loc() };
                 self.check_noreturn_on_first_decl(prev, prev_at, attrs);
-            } else if self
-                .ast
-                .spec_info(d)
-                .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
-            {
-                // The first written specialization already carries the
-                // match's attributes. The new ones are still in `attrs`.
-                self.check_noreturn_on_first_decl(d, at, attrs);
+            } else if let Some(matched) = self.first_function_spec_attr_match(d) {
+                self.check_noreturn_on_first_decl(matched, at, attrs);
             }
         }
         self.check_tls_model_attrs(d, attrs);
