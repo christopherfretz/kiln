@@ -24,6 +24,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     constants with an active member whose IR alignment does not divide the
     union size (or 1-byte tail padding) emit packed literal structs.
 
+### Fixed (WP-3965, WP-3968)
+
+- Instantiate class-scope explicit specializations of member class
+  templates with the enclosing class's arguments (CWG 727).
+- Emit namespace-scope friend function definitions once when their
+  friend declarations appear in an explicitly instantiated class template.
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by

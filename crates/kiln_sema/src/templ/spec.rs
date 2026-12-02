@@ -990,7 +990,7 @@ impl Sema<'_, '_> {
     /// `template<> class X<args>` ([temp.expl.spec]): the specialization,
     /// checked against its previous state (clang's
     /// `CheckSpecializationInstantiationRedecl`).
-    fn act_on_explicit_class_spec(
+    pub(super) fn act_on_explicit_class_spec(
         &mut self,
         keyword: TagKeyword,
         tmpl: DeclId,

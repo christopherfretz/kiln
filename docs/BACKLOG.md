@@ -1530,6 +1530,8 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-2001 | host calls: restore the host mode after a contained panic inside an evaluation | WP-1990 | open |
 | WP-2002 | host calls: an integer-only fast builtin, only if a tooling client needs more than ~7M calls/s | WP-1990 | open |
 | WP-1930 | written-reference table stage 1 (tooling clients): opt-in AST side table of written names, dump, expression/member names and qualifier components | - | done: `kiln_ast::written_refs` (28-byte entries, transient in snapshots), `-fkiln-dump-written-refs`, harness `written-refs:`, spec/ast.md §18 |
+| WP-3965 | class-scope explicit specializations of member class templates (CWG 727) | WP-3919 | done |
+| WP-3968 | avoid duplicate emission of namespace functions declared as friends of explicitly instantiated classes | WP-3927 | done |
 | WP-3921 | `extern "C"` with internal linkage (`__attribute__((internal_linkage))`, `static`, braced `const` variables): do not merge into or record in `Sema::extern_c` | WP-1930 | done |
 | WP-3922 | friend function declarations inside `extern "C"` blocks: chain with `Sema::extern_c` entities across namespaces in either order | WP-1930 | done |
 | WP-3923 | block-scope `extern` variables and block-scope function declarations inside `extern "C"`: chain with `Sema::extern_c` entities across namespaces in either order | WP-1930 | done |

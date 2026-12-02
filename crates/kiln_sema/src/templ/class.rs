@@ -3368,6 +3368,15 @@ impl Substituter<'_, '_, '_> {
                 self.member_partial_spec(m)?;
                 return Ok(None);
             }
+            DeclKind::CXXRecord
+                if self
+                    .sema
+                    .ast
+                    .spec_info(m)
+                    .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization) =>
+            {
+                self.member_explicit_class_spec(m)?
+            }
             DeclKind::CXXRecord => self.member_class_decl(m)?,
             DeclKind::ClassTemplate
             | DeclKind::FunctionTemplate
