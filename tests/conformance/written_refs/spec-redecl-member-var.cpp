@@ -24,8 +24,7 @@ template <class T> template <class U> typename T::X C<T>::ar2[2] = {};
 template <class T> extern typename T::Y vt;
 template <class T> typename T::Y vt{};
 int use() {
-  auto &r = C<A>::arr<A>;
-  (void)r;
+  (void)C<A>::arr<A>;
   (void)C<A>::ar2<A>;
   (void)vt<A>;
   (void)sizeof(C<A>::ps<int *>);
