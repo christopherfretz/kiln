@@ -3644,7 +3644,41 @@ aux `kbc::UNION_DESIG | idx << 4`, `[dst, p, union type]`. The
 decayed array member a subscript steps within is tagged before the step
 whatever the subscript's access (`Compiler::tag_array_base`; an address
 access tagged it already), so the element step of `u.b[0][1] = 7` stays
-in `b` and not a sibling array over the same bytes (WP-3869). A chain
+in `b` and not a sibling array over the same bytes (WP-3869). The
+subscript's access does not tell whether its element lvalue escapes: a
+member access, base class cast or `.*` reads its object for a read and a
+read-modify-write alike, so the subscript of `int &r = ++v.b[1].e` is
+compiled as a read. What decides is the root glvalue, marked in
+`Compiler::light_lv`: the operand of an lvalue-to-rvalue load, or the left
+operand (parentheses skipped) of an assignment, compound assignment or
+increment compiled as a discarded-value expression. The mark passes from
+a `.` member access, a base class cast or a `.*` to its object, and from
+a subscript to the array it steps within (the row `u.b[i]` of
+`u.b[i][j]`), and through nothing else (`Compiler::pass_light`). A
+subscript the mark reaches yields an element lvalue that only that load
+or discarded write uses; the member access already checks the active
+member and the tag only serves the element step, so a union level is
+tagged only where another member holds an array whose element type is
+alike one of the subscripted array's (its rows included) at overlapping
+bytes with another start or element count (`Compiler::tag_array_chain`;
+past 64 rows, 1024 pairs or 4096 visited subobjects the level is tagged).
+`union { int a[64]; int b[64]; }` has one extent, so `x += u.a[i]`,
+`u.a[i] += 3;` and `v.b[i].e += 1;` keep the untagged fast path
+(whole-array table, no `extent_picked` walk; WP-3904). Every other
+subscript, whatever its access, may yield an element lvalue that outlives
+the access (`int &r = ++u.b[1]`, `&(u.b[1] = 7)`, `int &r = ++v.b[1].e`,
+`(v.b[1].*pm += 1)`, `++w.b[1].k` through a base, `(v.b[1] = E{5})`), so
+every union level is tagged (`Compiler::tag_union_chain`) as for an
+address access: a later read or write through it after `a` becomes
+active, a subtraction from a pointer into `a`, and its template argument
+selector (`_0`) all see `b`.
+A `.*` / `->*` (`Op::MpAddr`) keeps the object pointer's tags and adds,
+for each union on the member pointer's access path (`MpEntry::unions`:
+its class when a union, the anonymous unions of [class.union.anon])
+that has another data member, the member the path takes
+(`Oven::mp_desig`): `u.*pm` designates the member `pm` names as `u.b`
+does, so `(u.*pm)[2]` and `(u.*pm) + 1` step within it and a constant
+formed from it keeps it in its union path (WP-3903). A chain
 stops at a variable, a call, a reference member, a virtual base and a
 pointer dereference other than `(&x)->m`; a pointer from there has the
 tags its value carries.
