@@ -4460,6 +4460,7 @@ field `Ast::written_refs`. Built in stages:
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
 | `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
+| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). Uses the remaining alignment byte so the entry stays 28 bytes |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
 `DEPENDENT` never both hold, and an entry with an entity is never
@@ -4499,7 +4500,8 @@ A `DEPENDENT` entry with a definition-context lookup also has a found
 set, the declarations that lookup found, in a side table (§18.12); the
 entry itself does not change.
 
-One padding byte remains. Deviation from a 4-byte `entity`-only design:
+No padding bytes remain (`extra_flags` takes the final byte, keeping
+28 bytes). Deviation from a 4-byte `entity`-only design:
 `found` and `qualifier` are stored, not derived, because deriving `found`
 needs the expression (not kept for nested-name-specifier components) and
 deriving the chain needs range arithmetic over tokens.
@@ -5220,7 +5222,7 @@ stage 1.
 prints, after diagnostics' end of the TU, one line per entry:
 
 ```
-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
+<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [would-be-dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
 ```
 
 Positions are the spelling locations of `lo` and `hi` (the end column
@@ -5240,7 +5242,8 @@ the first token of a `decltype(...)::` or splice specifier (WP-2828),
 and `tilde=` gives the `~` of a destructor name; `expr=` the
 expression's location of an entry whose range was mapped into one
 location space (where it is spelled, §18.2.1); `close=` the `]` or `)`
-of a subscript or call operator entry, and `rewritten` and `reversed`
+of a subscript or call operator entry, `would-be-dep` an entry carrying
+`REF_WOULD_BE_DEPENDENT` (§18.2, §18.9.1), and `rewritten` and `reversed`
 its flags (§18.13); `inexact` an entry whose range is only the name's
 first token (§18.2.1); `args=` the `<` and `>` of a friend function
 template specialization's template argument list (§18.11.2);
@@ -5893,10 +5896,41 @@ a separate table: the main table keeps one entry per written name.
   is not empty; a miss names the specialization whose rows are
   incomplete and where the name was substituted, so a client may narrow
   the refusal to the entries of that specialization's template.
-  **Not covered yet** (no rows is not proof): dependent expressions
-  (role `expr`/`member`, `PatternNode::Expr`; misses are WP-3933),
-  dependent operators (`PatternNode::Oper`), dependent calls' overload
-  sets, and every other role; and the noexcept-specifier of a
+  **Covered expression & operator sites and "would have been dependent"
+  entries (WP-3933):** dependent expression sites
+  (`DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`,
+  `UnresolvedMemberExpr`, non-synthetic `UnresolvedLookupExpr`, and
+  overloaded `MemberExpr`, via `PatternNode::Expr`) and dependent
+  operator / fold sites (`PatternNode::Oper`) are covered by the same
+  `spec_misses()` fail-closed backstop (§18.9.4). In addition, a
+  template-pattern expression or constructor member-initializer
+  (`mem-init`) entry that resolves at definition time (`REF_DEPENDENT`
+  is clear and `entity` is present, so it carries no `PatternNode::Expr`
+  and records no `SpecRef` rows) carries `REF_WOULD_BE_DEPENDENT`
+  (`WrittenRef::would_be_dependent()`, dumped `would-be-dep`) whenever
+  it names a member of the current instantiation ([temp.dep.type]/1,
+  [temp.dep.expr]/5: `this->m`, implicit `m`, `R::m`, `C<T>::m`,
+  `other.m` where `other` has the current instantiation type, a member
+  initializer `A() : m(...)`, a member of a non-dependent base accessed
+  via the current instantiation, a member variable template of the
+  current instantiation, or a member of a local class defined inside a
+  templated entity, which is templated under [temp.pre]/8 but is not the
+  current instantiation, is instantiated distinctly per specialization,
+  and is marked as a precaution) or a name inside a member
+  template or generic lambda inside a template that would be dependent
+  if the enclosing template's arguments were unknown. Non-template code,
+  concrete/global references inside a template (`::g()`, `Concrete::s`,
+  `Concrete c; c.m`, `C<int>::s`, `Base::bs`), a member template's own
+  parameters (`K` in `template<int K = s> int dt() { return K; }`),
+  member templates of non-template classes, generic lambdas outside
+  templates, and truly dependent (`REF_DEPENDENT`) entries do **not**
+  set `REF_WOULD_BE_DEPENDENT`. A fail-closed tooling client can
+  therefore tell apart definition-resolved template expressions whose
+  specialization target may differ (`would_be_dependent() == true`) from
+  ordinary non-dependent references.
+  **Not covered yet** (no rows is not proof): dependent calls' overload
+  sets beyond the covered expression/operator sites, every other role;
+  and the noexcept-specifier of a
   redeclaration that is not the first declaration (an out-of-line
   member function's, a function template declared and then defined):
   the instantiation substitutes the first declaration's, so the types
@@ -6405,11 +6439,29 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   its name. A failure inside a SFINAE context, which records nothing
   anyway (§18.9.3), is no miss, and neither is a `T::template X<U>`
   substituted as a qualifier component: its row is the qualifier
-  entry's (role `nns`), not a type node's. Expression sites
-  (`note_written_spec_expr`, operators, calls) note no miss yet
-  (WP-3933): a member of the current instantiation written `this->m` or
-  `R::m` is resolved at definition (its entry is not dependent and has
-  no node), so a missing node alone does not mean a dropped row there.
+  entry's (role `nns`), not a type node's. Expression and operator
+  recording sites (WP-3933) note misses by the same contract:
+  `note_written_spec_expr` and `note_written_spec_failed` note a miss at
+  the pattern expression's location when
+  `pattern_entry(PatternNode::Expr(pattern))` is `None` for a dependent
+  expression (`DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`,
+  `UnresolvedMemberExpr`, non-synthetic non-variable-template
+  `UnresolvedLookupExpr`, or overloaded `MemberExpr`; SFINAE failures,
+  UDL suffixes, synthetic multi-argument `operator[]` lookups, and
+  definition-resolved `DeclRefExpr` / non-overloaded `MemberExpr` nodes
+  are excluded), and `note_written_spec_oper`, `note_written_spec_fold`,
+  and `note_written_spec_fold_none` note a miss when
+  `written_oper_entries(pattern)[0]` is `None` for a dependent operator
+  candidate (`dependent_oper_candidates`), dependent `->` on an
+  overloadable base, dependent `new`/`delete`, or type-dependent `[]`,
+  `=`, `()` on overloadable operands/callees. Definition-resolved
+  current-instantiation expressions (`this->m`, `R::m`, `C<T>::m`) are
+  not `DEPENDENT` and do not note a miss; instead their main-table
+  entry carries `REF_WOULD_BE_DEPENDENT` (§18.2, §18.9.1). Variable
+  template and member variable template expressions also bind
+  `PatternNode::Expr` to their definition-resolved entry so
+  `note_written_spec_expr` recognizes them as resolved rather than
+  missing.
   A dependent type's row lands on the occurrence of its name that the
   substitution stands for (spec/sema-templates.md §5.8's written
   scopes: a declaration's type, a return type, each parameter's type, a
@@ -6445,8 +6497,12 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   lines, carried in a PCH snapshot as by an include).
   A miss is the fail-closed backstop of §18.9.1's completeness: a
   silent drop would let a client read "no rows" as "never substituted".
-  Apart from that macro case the corpus has none: no other
-  `written_refs` test's dump has a `spec-miss` line. A table restored from an unrecorded prefix
+  Apart from that macro case (and `written_refs/pch-off.cpp`, which
+  deliberately compiles a PCH with recording off and therefore notes
+  misses for the prefix's unrecorded templates alongside its
+  `unrecorded` line) the corpus has none: no other recorded
+  `written_refs` test's dump has a `spec-miss` line. A table restored
+  from an unrecorded prefix
   (§18.10.3) may note misses for the prefix's templates, which the
   `unrecorded` line already flags. Misses are carried with the rows
   (§18.10): in a PCH snapshot as `WrittenRefsSection::spec_misses`, in
@@ -6547,14 +6603,18 @@ and WP-3920;
 `explicit_bool_spec_refs_and_alias_guide_link` and
 `alias_guide_explicit_bool_inside_fn_template_spec` for WP-3794;
 `lambda_requires_and_enclosing_dependent_names` and
-`generic_lambda_conversion_checks_trailing_requires` for WP-3718),
+`generic_lambda_conversion_checks_trailing_requires` for WP-3718;
+`would_be_dependent_positive_and_negative_pairs` and
+`expression_spec_miss_backstop_catches_missing_pattern_nodes` for WP-3933),
 `crates/kiln_driver/tests/written_refs_carry.rs`
 (`template_head_and_guide_explicit_round_trip_through_pch`,
 `template_head_and_guide_explicit_round_trip_through_module_image`,
 `explicit_bool_guides_and_specs_round_trip_through_pch`,
 `explicit_bool_guides_and_specs_round_trip_through_module_image`,
 `lambda_requires_and_enclosing_round_trip_through_pch`,
-`lambda_requires_and_enclosing_round_trip_through_module_image`),
+`lambda_requires_and_enclosing_round_trip_through_module_image`,
+`would_be_dependent_and_expr_spec_misses_round_trip_through_pch`,
+`would_be_dependent_and_expr_spec_misses_round_trip_through_module_image`),
 and `tests/conformance/written_refs/inst-*.cpp`, one per family: a
 member call on a dependent object (`inst-member-call`), dependent
 qualified names and their qualifier components (`inst-qualified`),
@@ -6658,7 +6718,11 @@ names to be carried.
   records and their rows (`search_pool`, `search_rows`,
   `spec_search_rows`, §18.13.10, WP-3849, PCH `FORMAT_VERSION` 213);
   and the misses (`spec_misses`, §18.9.4, WP-3919, PCH
-  `FORMAT_VERSION` 229). Maps are
+  `FORMAT_VERSION` 229); and `WrittenRef::extra_flags`
+  (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, PCH
+  `FORMAT_VERSION` 236, validated against `REF_EXTRA_MASK` and rejecting
+  entries that combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or
+  lack an entity on restore). Maps are
   written as their entries sorted by key, so the bytes do not depend on
   hashing.
   **Rebuilt** on read: the set index, the found-set index and the row
@@ -6707,7 +6771,11 @@ names to be carried.
   `IMAGE_VERSION` 116), the operator search records with their
   entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117), and
   the misses of its carried specializations (§18.9.4, WP-3919,
-  `IMAGE_VERSION` 125). The
+  `IMAGE_VERSION` 125), plus `WrittenRef::extra_flags`
+  (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, `IMAGE_VERSION`
+  130, validated against `REF_EXTRA_MASK` and rejecting entries that
+  combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or lack an
+  entity on import). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the

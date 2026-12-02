@@ -723,7 +723,7 @@ impl Sema<'_, '_> {
     }
 
     /// Whether function `d` of a class template, being instantiated now
-    /// as a member or `friend`, keeps its dependent `noexcept(expr)`
+    /// as a member or `friend`, keeps its `noexcept(expr)`
     /// uninstantiated until needed ([temp.inst]/14; clang's
     /// `EST_Uninstantiated`, which `InitFunctionInstantiation` gives every
     /// instantiated declaration). A member template's (or a friend
@@ -736,12 +736,17 @@ impl Sema<'_, '_> {
     /// substituted at once.
     pub(crate) fn lazy_exc_spec(&self, d: DeclId, p: &FuncProto) -> bool {
         let tmpl = self.ast.described_template(d).is_some();
-        (matches!(
-            self.ast.types.exc_spec(p),
-            ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. }
-        ) || (self.deferred_dynamic_exc_spec(p) && !self.decl_in_local_scope(d)))
-            && self.ast.templates.dependent_depth <= u32::from(tmpl)
+        self.ast.templates.dependent_depth <= u32::from(tmpl)
             && !self.ast.decls.get(self.ctx).has(DeclFlags::DEPENDENT_CTX)
+            && match self.ast.types.exc_spec(p) {
+                ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. } => true,
+                // The value is already known, but the pattern has not
+                // replayed the references from an omitted argument.
+                ExcSpec::NoexceptExpr { expr, .. } => {
+                    !self.deferred_default_args_in(expr).is_empty()
+                }
+                _ => self.deferred_dynamic_exc_spec(p) && !self.decl_in_local_scope(d),
+            }
     }
 
     /// Whether `p`'s dynamic exception specification names a dependent
@@ -886,6 +891,10 @@ impl Sema<'_, '_> {
                 let what = ExcSource::Noexcept(expr, quals);
                 let resolved = self.substitute_exception_spec(f, pattern, what, poi);
                 resolved.unwrap_or(ExcSpec::None)
+            }
+            known @ ExcSpec::NoexceptExpr { expr, .. } => {
+                self.replay_shared_unevaluated_defaults(expr);
+                known
             }
             ExcSpec::Dynamic(l) if self.deferred_dynamic_exc_spec(&pp) => {
                 let quals = pp.info().this_quals();

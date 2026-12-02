@@ -315,6 +315,17 @@ pub const REF_BUILTIN: u8 = 64;
 /// token (spec/ast.md §18.2.1, WP-3866). Dumped `inexact`.
 pub const REF_INEXACT: u8 = 128;
 
+/// [`WrittenRef::extra_flags`]: a template-pattern expression entry resolved at
+/// definition time that would have been dependent had the enclosing template's
+/// arguments been unknown (a member of the current instantiation
+/// `[temp.dep.type]/1`, `[temp.dep.expr]/5` such as `this->m`, `R::m`,
+/// `C<T>::m`, or an expression in a member template or generic lambda
+/// referencing an enclosing template-dependent name; spec/ast.md §18.9.1,
+/// WP-3933). Dumped `would-be-dep`.
+pub const REF_WOULD_BE_DEPENDENT: u8 = 1;
+/// All valid bits of [`WrittenRef::extra_flags`].
+pub const REF_EXTRA_MASK: u8 = REF_WOULD_BE_DEPENDENT;
+
 /// A declarator group of two or more declarators (spec/ast.md §18.3.1):
 /// a run of [`WrittenRefs`]' group declarations, the first of which an
 /// entry with [`REF_GROUP`] has as its `enclosing`.
@@ -885,8 +896,12 @@ pub struct WrittenRef {
     /// The syntactic role.
     pub role: RefRole,
     /// [`REF_DEPENDENT`], [`REF_UNRESOLVED`], [`REF_MEMBER`],
-    /// [`REF_REWRITTEN`], [`REF_REVERSED`].
+    /// [`REF_REWRITTEN`], [`REF_REVERSED`], [`REF_GROUP`], [`REF_BUILTIN`],
+    /// [`REF_INEXACT`].
     pub flags: u8,
+    /// Extra entry flags ([`REF_WOULD_BE_DEPENDENT`]; spec/ast.md §18.9.1,
+    /// WP-3933). Uses the entry's padding byte so `WrittenRef` stays 28 bytes.
+    pub extra_flags: u8,
     /// How lookup found the name (§18.7.2).
     pub how: RefLookup,
 }
@@ -953,6 +968,15 @@ pub fn range_fault(sm: &SourceManager, range: Span) -> Option<RangeFault> {
 }
 
 impl WrittenRef {
+    /// True when this entry is a template-pattern expression resolved at
+    /// definition that would have been dependent had the enclosing template's
+    /// arguments been unknown (`[temp.dep.type]/1`, `[temp.dep.expr]/5`;
+    /// spec/ast.md §18.9.1, WP-3933).
+    #[inline]
+    pub const fn would_be_dependent(&self) -> bool {
+        self.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+    }
+
     /// The `how` the entry's other fields imply (spec/ast.md §18.7.5):
     /// `None` without an entity, `Member` after `.`/`->`, `Qualified`
     /// after a qualifier, else `Unqualified`.
@@ -2668,11 +2692,28 @@ impl WrittenRefs {
         }
     }
 
+    /// Sets [`REF_WOULD_BE_DEPENDENT`] on entry `id` (spec/ast.md §18.9.1,
+    /// WP-3933).
+    pub fn set_would_be_dependent(&mut self, id: WrittenRefId) {
+        let e = &mut self.entries[id.index()];
+        debug_assert!(
+            e.flags & REF_DEPENDENT == 0 && e.entity.is_some(),
+            "REF_WOULD_BE_DEPENDENT requires a resolved non-dependent entry",
+        );
+        e.extra_flags |= REF_WOULD_BE_DEPENDENT;
+    }
+
     /// Stops (`false`) or resumes remembering pattern nodes and their
     /// using-directives, for names parsed for the table alone that no
     /// instantiation rebuilds (§18.8); returns the previous setting.
     pub fn set_pattern_nodes(&mut self, on: bool) -> bool {
         !std::mem::replace(&mut self.no_nodes, !on)
+    }
+
+    /// True when recording is on and pattern nodes are not suspended (§18.8).
+    #[inline]
+    pub fn records_pattern_nodes(&self) -> bool {
+        self.on && !self.no_nodes
     }
 
     /// True when some dependent entry has a pattern node: the
@@ -4153,6 +4194,9 @@ impl WrittenRefs {
             if r.entity.is_some() && r.flags & REF_DEPENDENT != 0 {
                 out.push_str(" dep");
             }
+            if r.would_be_dependent() {
+                out.push_str(" would-be-dep");
+            }
             dump_rewrite_flags(r.flags, &mut out);
             if r.flags & REF_INEXACT != 0 {
                 out.push_str(" inexact");
@@ -4812,6 +4856,7 @@ mod tests {
             qualifier: RefQualifier::NONE,
             role: RefRole::Expr,
             flags: 0,
+            extra_flags: 0,
             how: RefLookup::None,
         }
     }

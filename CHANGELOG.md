@@ -19,6 +19,47 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Report `NotPlainText` when a declaration's text crosses a file or macro
   boundary or contains a preprocessing directive.
 
+### Fixed (WP-4049)
+
+- Class-scope explicit specializations of member templates inside a class
+  template (CWG 727, `[temp.expl.spec]/2-3`) now inherit `DeclFlags::DEPENDENT_CTX`
+  from their enclosing semantic context and give class specializations a
+  dependent `RecordType` (`record_type_dependent`), so member functions of a
+  class-scope explicit specialization (`O<T>::I<int>::use()` calling `tm(1)`,
+  `this->tm(1)`, `I::tm(1)`, static member templates, member variable
+  templates, nested class-scope specializations, or non-template members via
+  `this->`) no longer bind to the pattern's declarations or collide on one
+  pattern ODR symbol across `O<char>` and `O<long>`. Member variable template
+  accesses `this->tv<short>` in dependent classes now stay
+  `CXXDependentScopeMemberExpr` instead of prematurely specializing the pattern
+  variable template, and `Substituter::member` only redeclares explicit
+  variable template specializations (zero PCH/BMI schema change).
+
+### Added (WP-3933)
+
+- Written-reference table (`spec/ast.md` §18.9.1, §18.9.4):
+  - Added `WrittenRef::extra_flags` (`REF_WOULD_BE_DEPENDENT`, accessor
+    `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, preserving
+    the 28-byte entry size) marking definition-resolved template-pattern
+    expression and member-initializer (`mem-init`) entries that would have
+    been dependent had the enclosing template's arguments been unknown
+    (`[temp.dep.type]/1`, `[temp.dep.expr]/5`: current-instantiation members
+    `this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member
+    initializers `A() : m(...)`, members of current-instantiation bases,
+    current-instantiation member variable templates, members of templated
+    local classes, and enclosing template-dependent names in member
+    templates and generic lambdas).
+  - Extended the fail-closed `spec_misses()` backstop to expression and
+    dependent-operator recording sites (`note_written_spec_expr`,
+    `note_written_spec_failed`, `note_written_spec_oper`,
+    `note_written_spec_fold`, `note_written_spec_fold_none`) so missing
+    pattern nodes are reported as `SpecMiss` instead of dropped silently,
+    protecting fail-closed tooling clients beyond type sites.
+  - Carried `WrittenRef::extra_flags` through PCH snapshots (`FORMAT_VERSION`
+    236) and C++20 module declaration images (`IMAGE_VERSION` 130),
+    validating unknown bits and `REF_WOULD_BE_DEPENDENT` invariants
+    (clear on `REF_DEPENDENT` and entity-less entries) on restore/decode.
+
 ### Fixed (WP-4034)
 
 - An explicit instantiation definition of a class template no longer
@@ -770,6 +811,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   templates with the enclosing class's arguments (CWG 727).
 - Emit namespace-scope friend function definitions once when their
   friend declarations appear in an explicitly instantiated class template.
+
+### Fixed (WP-3984, WP-3987)
+
+- Reserve internal closure names for eagerly instantiated constexpr
+  functions when their definitions reach codegen. Defer a non-dependent
+  call's default-argument instantiations until the enclosing template is
+  instantiated.
+- Diagnose constrained concepts, qualified specializations in the wrong
+  class, duplicate in-class variable template specializations, and storage
+  classes on explicit function specializations.
+- Emit members of class-scope explicit specializations when explicitly
+  instantiating their enclosing class. Suppress their definitions under
+  `extern template`.
 
 ### Added (WP-3885)
 
