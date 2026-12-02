@@ -8,6 +8,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4021, WP-4025, WP-4026)
+
+- Array types from cached variable-template specializations complete from
+  a later definition when an expression needs the bound.
+- Qualified friend declarators search the named scope before looking up
+  parameter names from the friend's enclosing scopes.
+- Rejected block-scope qualified function declarations keep their
+  parameters in the lexical declaration's context.
+
 ### Fixed (WP-3996)
 
 - Function template specializations begin their redeclaration chains at
