@@ -22,7 +22,7 @@
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
 use kiln_ast::friend_form::{
-    FriendDeclSpecBits, FriendDeclSpecLocs, FriendFormFlags, FriendFormKind,
+    FriendBindingRule, FriendDeclSpecBits, FriendDeclSpecLocs, FriendFormFlags, FriendFormKind,
 };
 use kiln_source::Loc;
 use kiln_source::fx::FxHashMap;
@@ -31,8 +31,63 @@ use crate::Sema;
 use kiln_ast::{DeclHead, DeclId, TemplateParamListId};
 
 use super::{
-    DEP, DeclRec, FriendClassRec, FriendHeadRec, Image, NONE, Payload, Res, W, Writer, bad,
+    DEP, DeclRec, FriendBindingRec, FriendClassRec, FriendHeadRec, Image, NONE, Payload, Res, W,
+    Writer, bad,
 };
+
+impl FriendBindingRec {
+    const INTRODUCES: u8 = 0x80;
+
+    fn flags(rule: FriendBindingRule, introduces: bool) -> u8 {
+        use FriendBindingRule as R;
+        let tag = match rule {
+            R::InnermostNamespace => 0,
+            R::Ordinary => 1,
+            R::Qualified => 2,
+            R::EnclosingClass => 3,
+            R::Implicit => 4,
+            R::InnermostNamespaceSubtree => 5,
+        };
+        tag | if introduces { Self::INTRODUCES } else { 0 }
+    }
+
+    pub(super) fn rule(self) -> Option<FriendBindingRule> {
+        use FriendBindingRule as R;
+        match self.flags & !Self::INTRODUCES {
+            0 => Some(R::InnermostNamespace),
+            1 => Some(R::Ordinary),
+            2 => Some(R::Qualified),
+            3 => Some(R::EnclosingClass),
+            4 => Some(R::Implicit),
+            5 => Some(R::InnermostNamespaceSubtree),
+            _ => None,
+        }
+    }
+
+    pub(super) fn introduces(self) -> bool {
+        self.flags & Self::INTRODUCES != 0
+    }
+
+    fn validate(self, img: &Image, i: usize) -> Res<()> {
+        let Some(rule) = self.rule() else { return bad("bad friend binding rule") };
+        let valid_via = self.via == NONE
+            || ((self.via as usize) < i
+                && matches!(
+                    img.decls[self.via as usize].payload,
+                    Payload::Using { .. } | Payload::UsingEnum { .. }
+                ));
+        if (self.bound != NONE && self.bound as usize >= i)
+            || !valid_via
+            || (self.introduces()
+                && (rule != FriendBindingRule::InnermostNamespace
+                    || self.bound == NONE
+                    || self.via != NONE))
+        {
+            return bad("bad friend binding");
+        }
+        Ok(())
+    }
+}
 
 /// The friend kind of record `d` (bits 2–3 of its owner byte).
 pub(super) fn kind_bits(d: &DeclRec) -> u8 {
@@ -137,6 +192,21 @@ impl Writer<'_, '_, '_> {
         if per_spec || self.s.member_friends.by_friend.contains_key(&d) {
             return Err("a friend specialization or member of a class template");
         }
+        let b = ast.friend_binding(d);
+        let flags = FriendBindingRec::flags(b.rule, b.introduces);
+        let bound = match b.bound {
+            Some(d) => self.recs.get(&d).copied().ok_or("a friend binding outside the image")?,
+            None => NONE,
+        };
+        let via = match b.via {
+            Some(d) => self
+                .recs
+                .get(&d)
+                .copied()
+                .ok_or("a friend binding using-declaration outside the image")?,
+            None => NONE,
+        };
+        let binding = FriendBindingRec { flags, bound, via };
         Ok(match ast.decls.friend_target(d) {
             FriendTarget::Decl(t) => {
                 if !matches!(
@@ -149,7 +219,7 @@ impl Writer<'_, '_, '_> {
                 if let Some(r) = row
                     && r.kind == FriendFormKind::Class
                 {
-                    return self.friend_class_row(t, r);
+                    return self.friend_class_row(t, r, binding);
                 }
                 let specs = row.map_or(0, |r| r.specs.bits());
                 if specs != 0
@@ -179,7 +249,15 @@ impl Writer<'_, '_, '_> {
                 } else {
                     [NONE; 3]
                 };
-                Payload::Friend { target, ty: None, owned: NONE, specs, spec_locs, class_row: None }
+                Payload::Friend {
+                    target,
+                    ty: None,
+                    owned: NONE,
+                    specs,
+                    spec_locs,
+                    class_row: None,
+                    binding,
+                }
             }
             FriendTarget::Type { ty, owned_tag } => {
                 let owned = match owned_tag {
@@ -193,6 +271,7 @@ impl Writer<'_, '_, '_> {
                     specs: 0,
                     spec_locs: [NONE; 3],
                     class_row: None,
+                    binding,
                 }
             }
         })
@@ -200,7 +279,12 @@ impl Writer<'_, '_, '_> {
 
     /// Encodes a `FriendFormKind::Class` friend targeting class template `t`
     /// with its written qualifier and own template-head (WP-3782).
-    fn friend_class_row(&mut self, t: DeclId, r: kiln_ast::friend_form::FriendForm) -> W<Payload> {
+    fn friend_class_row(
+        &mut self,
+        t: DeclId,
+        r: kiln_ast::friend_form::FriendForm,
+        binding: FriendBindingRec,
+    ) -> W<Payload> {
         let ast = &self.s.ast;
         if ast.decls.get(t).kind() != DeclKind::ClassTemplate
             || !r.specs.is_empty()
@@ -244,6 +328,7 @@ impl Writer<'_, '_, '_> {
             specs: 0,
             spec_locs: [NONE; 3],
             class_row: Some(Box::new(FriendClassRec { name_loc, qual, qual_loc, head })),
+            binding,
         })
     }
 
@@ -290,9 +375,11 @@ pub(super) fn validate_friend(
     cowners: &FxHashMap<u32, u32>,
     claimed: &mut [bool],
 ) -> Res<()> {
-    let Payload::Friend { target, ty, owned, specs, spec_locs, class_row } = &d.payload else {
+    let Payload::Friend { target, ty, owned, specs, spec_locs, class_row, binding } = &d.payload
+    else {
         return Ok(());
     };
+    binding.validate(img, i)?;
     let (target, ty, owned, specs, spec_locs) = (*target, *ty, *owned, *specs, *spec_locs);
     let specs_ok = specs & !FriendDeclSpecBits::ALL.bits() == 0
         && (ty.is_none() || specs == 0)

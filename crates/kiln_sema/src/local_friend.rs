@@ -479,6 +479,8 @@ impl Sema<'_, '_> {
         loc: Loc,
         nloc: Loc,
     ) -> Option<DeclId> {
+        use kiln_ast::friend_form::FriendBindingRule::InnermostNamespace;
+
         let c = self.current_class()?.record;
         if !self.is_local_class(c) {
             return None;
@@ -508,9 +510,12 @@ impl Sema<'_, '_> {
             }
         }
         let block = block?;
-        if let Some(p) = prev {
+        if let Some(raw) = prev {
+            let p = self.ast.strip_shadow(raw);
             if self.tag_matches(p, keyword) {
                 self.mark_type_referenced(p);
+                let via = self.ast.shadow_using(raw);
+                self.prepare_friend_tag_binding(InnermostNamespace, Some(p), via, false);
                 return Some(p);
             }
             self.diag_wrong_tag(sym_str(self, n), loc, p);
@@ -521,6 +526,7 @@ impl Sema<'_, '_> {
         let d = self.builder().record(h, Self::tag_kind_of(keyword), None);
         self.scopes[block].locals.push((n, d, Ns::Tag));
         self.friend_tag = Some(d);
+        self.prepare_friend_tag_binding(InnermostNamespace, Some(d), None, prev.is_none());
         Some(d)
     }
 

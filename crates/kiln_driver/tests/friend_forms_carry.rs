@@ -14,7 +14,9 @@ use scratch::scratch;
 
 use kiln_ast::decl::{DeclKind, FriendKind, FriendTarget};
 use kiln_ast::dump::AstNames;
-use kiln_ast::friend_form::{FriendDeclSpecBits, FriendFormAnswer, FriendFormKind};
+use kiln_ast::friend_form::{
+    FriendBindingRule, FriendDeclSpecBits, FriendFormAnswer, FriendFormKind,
+};
 use kiln_ast::types::{PrintOptions, TypeNames};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
@@ -89,9 +91,11 @@ fn image_friends_are_not_carried() {
     let dir = scratch("image");
     let unit = "export module fm;\n\
                 export struct A { friend void f(A); friend class B; int x; };\n\
-                export void f(A);\n";
+                export void f(A);\n\
+                export namespace Clients { namespace N { template<class T> struct Peer; }\n\
+                using N::Peer; struct C { template<class T> friend struct Peer; }; }\n";
     std::fs::write(dir.join("fm.cppm"), unit).unwrap();
-    std::fs::write(dir.join("use.cpp"), "import fm;\nA a;\n").unwrap();
+    std::fs::write(dir.join("use.cpp"), "import fm;\nA a; Clients::C c;\n").unwrap();
     let pcm = dir.join("fm.pcm");
     let pcm = pcm.to_str().unwrap();
     let (code, _, err) = kiln(
@@ -130,11 +134,85 @@ fn image_friends_are_not_carried() {
         let ast = fe.ast;
         let friends: Vec<_> =
             ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend).collect();
-        assert_eq!(friends.len(), 2);
+        assert_eq!(friends.len(), 3);
+        for &d in &friends[..2] {
+            let b = ast.friend_binding(d);
+            assert_eq!(b.rule, FriendBindingRule::InnermostNamespace);
+            assert!(b.introduces);
+            let target = b.bound.expect("image-carried friend binding");
+            assert_eq!(target, ast.first(target));
+            let expected = match ast.decls.friend_target(d) {
+                FriendTarget::Decl(f) => f,
+                FriendTarget::Type { owned_tag, .. } => owned_tag.unwrap(),
+            };
+            assert_eq!(target, ast.first(expected));
+        }
+        let b = ast.friend_binding(friends[2]);
+        assert_eq!(b.rule, FriendBindingRule::InnermostNamespace);
+        assert!(!b.introduces);
+        let via = b.via.expect("image-carried using-declaration");
+        assert_eq!(ast.decls.get(via).kind(), DeclKind::Using);
+        let mut bound = String::new();
+        AstNames::new(ast).write_decl_name(b.bound.unwrap(), true, &mut bound);
+        assert_eq!(bound, "Clients::N::Peer");
         friends.iter().all(|&d| matches!(ast.friend_form(d), FriendFormAnswer::NotCarried))
     })
     .unwrap();
     assert_eq!((r.value, r.errors), (Some(true), 0), "{:?}", r.first_error);
+}
+
+#[test]
+fn friend_binding_dump_survives_a_snapshot() {
+    let dir = scratch("binding-pch");
+    let header = "namespace N { struct Known; template<class X> void pick(X);\n\
+        inline namespace I { void visit(int); template<class X> struct Visible; }\n\
+        namespace Sub { template<class X> struct Peer; } using Sub::Peer;\n\
+        struct Holder { friend Known; friend struct Hidden; friend void f(Holder);\n\
+                        friend void pick<>(Holder); friend void N::visit(int);\n\
+                        template<class X> friend struct Visible; template<class X> friend struct Peer; }; }\n\
+        template<class X> struct Dep { friend X; };\n\
+        namespace Left { template<class X> void pick(X); }\n\
+        namespace Right { template<class X> void pick(X*); }\n\
+        namespace Client { using Left::pick; using Right::pick;\n\
+        template<class X> struct Mix { friend void pick<>(X*); }; }\n";
+    std::fs::write(dir.join("p.h"), header).unwrap();
+    std::fs::write(
+        dir.join("m.cpp"),
+        "template struct Dep<N::Known>;\n\
+                                    template struct Client::Mix<int>;\n",
+    )
+    .unwrap();
+    let dump = ["-std=c++26", "-fsyntax-only", "-fkiln-dump-friend-bindings"];
+    let (code, direct, err) = kiln(&dir, &[&dump[..], &["-include", "p.h", "m.cpp"]].concat());
+    assert_eq!(code, 0, "{err}");
+    assert!(direct.contains("FriendBinding Ordinary bound=N::Known@"), "{direct}");
+    assert!(direct.contains("FriendBinding InnermostNamespace bound=N::Hidden@"), "{direct}");
+    assert!(direct.contains("FriendBinding Ordinary bound=N::pick<"), "{direct}");
+    assert!(direct.contains("template=N::pick@"), "{direct}");
+    assert_eq!(direct.matches("introduces=true").count(), 2, "{direct}");
+    assert!(direct.contains("FriendBinding Qualified bound=N::I::visit@"), "{direct}");
+    assert!(
+        direct.contains("FriendBinding InnermostNamespaceSubtree bound=N::I::Visible@"),
+        "{direct}"
+    );
+    let peer = direct.lines().find(|l| l.contains("bound=N::Sub::Peer@")).unwrap_or("");
+    assert!(
+        peer.contains("FriendBinding InnermostNamespace bound=") && peer.contains("via=N::Peer@"),
+        "{direct}"
+    );
+    let overload = direct.lines().find(|l| l.contains("bound=Right::pick<int>@")).unwrap_or("");
+    assert!(
+        overload.contains("template=Right::pick@") && overload.contains("via=Client::pick@"),
+        "{direct}"
+    );
+    assert_eq!(direct.lines().count(), 11, "{direct}");
+    let (code, _, err) = kiln(&dir, &["-std=c++26", "-x", "c++-header", "p.h", "-o", "p.pch"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, restored, err) =
+        kiln(&dir, &[&dump[..], &["-include-pch", "p.pch", "m.cpp"]].concat());
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("snapshot-timing: restore"), "{err}");
+    assert_eq!(restored, direct);
 }
 
 /// §23.2 / §23.5 (WP-3732): friend decl-specifiers and their token locations

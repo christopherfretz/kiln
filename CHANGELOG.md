@@ -107,6 +107,81 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `sema_non_constant_constraint` attaches Oven constant-evaluation failure
   notes (`with_failure_notes`), matching `clang++-19` and `clang++-22`.
 
+### Fixed (WP-3979, WP-3986b)
+
+- Diagnose conflicting `thread_local` and `register` declaration specifiers
+  in either order.
+- Keep block-scope `extern` initializer checks after a conflicting `auto`
+  type specifier, including C23's missing initializer diagnostic. Mark a
+  variable with a rejected initializer invalid before checking later uses.
+- Check the initializer of a static data member declared `consteval` as
+  `constexpr` after diagnosing the invalid specifier.
+- Preserve the deleted state when `= delete` redefines a function with a
+  body, so unqualified and qualified calls diagnose the deleted function.
+  Deduction from a rejected function template reports a substitution failure.
+- Identify a previous class member definition in redeclaration notes,
+  including when its body is pending delayed parsing.
+
+### Fixed (WP-3951, WP-3952, WP-3955, WP-3956)
+
+- **WP-3951:** Out-of-class `inline` definitions of a class's key function
+  (including virtual destructors and explicit specializations) now emit both
+  the key function and the class's vtable, VTT (when virtual bases are
+  present), and RTTI (when enabled) as `linkonce_odr` with comdat even when
+  unused, matching clang 19 and 22 on AArch64 and x86-64 (while in-class
+  virtual functions and anonymous-namespace classes remain omitted when
+  unused).
+- **WP-3952:** `__attribute__((weak))` written only on an out-of-class
+  template member definition seen before `extern template` now propagates
+  onto the instantiated member declaration so calls emit `declare extern_weak`
+  (while reverse order stays `external`), out-of-class weak static data
+  member definitions emit `weak` with comdat, and defined `weak` inline
+  template members/functions under `extern template` emit `weak` definitions
+  without trivial comdats (keeping `C5`/`D5` structor comdats).
+- **WP-3955:** Classes carrying `__attribute__((weak))` (on a forward
+  declaration or definition) and classes transitively deriving from them now
+  emit `_ZTI` and `_ZTS` as `weak_odr` in a comdat while keeping normal
+  vtable linkage (`_ZTV`/`_ZTT`), matching clang 19 and 22 in both ordinary
+  translation units and C++20 module interface/importer units (and staying
+  `linkonce_odr` under `-fno-rtti`).
+- **WP-3956:** Lambdas inside `decltype(...)` or `noexcept(...)` in variable
+  initializers, default member initializers, or default arguments now clear
+  clang's `LambdaContextDecl` so they fall back to their enclosing
+  `DeclContext` (e.g. `template <class T> auto dv = decltype([]{ return 7; }){};`
+  emits `_ZNKUlvE_clEv` and `_Z2dvIiE` as `internal`, `inline auto di = ...`
+  emits `"_ZNK3$_0clEv"` and `@di` as `internal`, `S<int>::ds` emits
+  `_ZNK1SIiEUlvE_clEv` as `linkonce_odr`, and `ns::ndv<int>` emits
+  `_ZNK2nsUlvE_clEv` as `linkonce_odr`), while preserving direct lambdas,
+  `sizeof(...)`, function-template signatures, and default template arguments.
+  File- and namespace-scope alias templates and variable-template declared
+  types substitute in the use site's context (matching clang's
+  `CheckTemplateIdType` / `BuildVariableInstantiation`), and non-member
+  variable-template definition instantiation (`InstantiateVariableDefinition`)
+  re-substitutes the pattern's declared type in the variable's own context
+  (immediately for `constexpr`/reference/`const`-integral/placeholder variables
+  and at end of TU otherwise), keeping namespace lambda numbers aligned across
+  TUs and giving file-scope specializations (`gvt<int>`, `pv<int*>`,
+  `Box<decltype([]{})> counter<int>`) `internal` linkage.
+
+### Added (WP-4003)
+
+- `Ast::friend_binding` exposes the lookup rule, first bound declaration,
+  selected using-declaration, and introduction status for friend patterns
+  and instantiations.
+  `-fkiln-dump-friend-bindings` prints those decisions.
+
+### Fixed (WP-4009)
+
+- Unqualified class-key friend declarations can name classes reached through
+  using-directives whose nominated names appear in the nearest enclosing
+  namespace. Lookup records the selected class and prefers a using-declaration
+  in that namespace when it reaches the same class.
+
+### Fixed (WP-4000)
+
+- File-scope `asm` declarations now record their own declaration extent,
+  including inside namespaces and linkage specifications.
+
 ### Fixed (WP-3919, WP-3920)
 
 - The written-reference table records the per-specialization rows of
@@ -185,6 +260,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (an alias template's aliased type, a default template argument, a
   concept's requirements), keyed by the template; before, they were
   dropped with its SFINAE frame (spec/ast.md §18.9.2).
+
 ### Added (WP-3957)
 
 - Token-less selection rows name their holder, requested by a refactoring
@@ -211,6 +287,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   the same operator expression written there would be (through a
   using-declaration, a direct using-directive or a using-directive
   chain, spec/ast.md §18.16.4).
+
 ### Added (WP-3918)
 
 - `-fkiln-written-ref-marks` (with `-fkiln-written-refs` implied;
@@ -226,6 +303,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `mark=`, `adl-mark=`, `block-udir`, the directive lines and a summary;
   PCH snapshots carry the marks (`FORMAT_VERSION` 227). Off, memory, the
   snapshot and the dump are unchanged (spec/ast.md §18.17).
+
 ### Added (WP-3962)
 
 - Written references to unqualified non-member functions now record
@@ -747,6 +825,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `Shape::Vector`), mangled per the Itanium ABI (`XtlDv...EE`, verified
   against clang on AArch64 and x86-64), and round-tripped through PCH
   and BMI.
+
 ### Added (WP-3893, WP-3894)
 
 - The opt-in preprocessing record (`-fkiln-pp-record`) adds O(1) `push_of(i)`,
@@ -773,6 +852,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     `PpRecord::stack_reads_incomplete()` (`reads <key> incomplete` in
     `-fkiln-dump-pp-record`).
   - PCH `FORMAT_VERSION` 218 (`038e5aa4c400dbf0`).
+
 ### Added (WP-3875)
 
 - Namespace-definition records and declaration file-range queries on the
@@ -823,6 +903,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     verdict without relying on omitted import-side source records.
   - PCH `FORMAT_VERSION` 219, BMI capsule `FORMAT_VERSION` 2, module
     `IMAGE_VERSION` 121.
+
 ### Fixed (WP-3912, WP-3916, WP-3917)
 
 - A variable template whose declared type is a class-template placeholder
@@ -989,6 +1070,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   declarations) now follow it, and those in a template parameter's
   default precede it. Lookup is unchanged: the concept's name is still
   found only after its definition.
+
 ### Added (WP-3899)
 
 - Added `Ast::formal_linkage(DeclId) -> Linkage` for pure [basic.link]/3-6
@@ -1030,6 +1112,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   each enclosing scope once instead of duplicating enclosing classes for
   anonymous members (found by a tooling client; spec/ast.md §18.6,
   §18.7.5).
+
 ### Fixed (WP-3921, WP-3922, WP-3923)
 
 - Internal-linkage functions and variables inside `extern "C"` blocks
@@ -3179,11 +3262,13 @@ clang 19's behaviour:
 - Qualified friend class templates with a class qualifier (`act_on_qualified_friend_class_template`) no longer search base classes (`friend declaration of '...' does not match any declaration in '...'`), and qualified out-of-line variable definitions (`diagnose_no_member_var`) no longer follow using-directives (`no member named '...' in namespace '...'`).
 - Qualified friends in class templates now find earlier hidden friends (`deferred_friend` + `Adl::friend_of_any` walking from `Ast::latest`) and recognize out-of-line member class definitions of class templates (`in_templated_class` walking semantic `ctx()` for non-friends).
 - Friend function templates constrained by member variable/function templates or qualified static members of an enclosing class template now diagnose `[temp.friend]/9` (`friend declaration with a constraint that depends on an enclosing template parameter must be a definition`), and unqualified friends in class templates diagnose kind conflicts against enclosing-namespace templates at definition time (`redefinition of '...' as different kind of symbol`).
+
 ### Fixed (WP-3794)
 
 - Per-specialization (`SpecRef`) rows for dependent names, calls, operators, and folds inside `explicit(bool)` conditions are now preserved and recorded across synthesized implicit and alias deduction guides (as well as constructor templates, conversion function templates, two-level member templates, explicit specializations, and deduced-but-unselected candidates; `spec/ast.md` §18.9.2, §18.13.7, requested by a tooling client).
 - Synthesized implicit deduction guides (from constructors, constructor templates, and member class templates) and alias/inherited deduction guides now preserve, re-index, and evaluate value-dependent `explicit(bool)` specifiers per specialization under a `BuildingDeductionGuides` frame (`[over.match.class.deduct]/1, /3`, including dropping `explicit(true)` constructor-template guides such as `explicit(sizeof...(A) == 0)` during copy-initialization), check the evaluated specialization in copy-list-initialization (`ctad_outcome`), and link synthesized guide patterns back to their source guide or constructor via `Ast::instantiated_from`.
 - Explicit specializations of constructor templates (both out-of-line and in-class per CWG727), member constructor templates of class templates, and conversion function templates (including member conversion function templates of class templates) now preserve the template's evaluated `explicit(bool)` specifier in `Sema::explicit_spec_fnspec` (`[temp.expl.spec]`, `[dcl.fct.spec]`). No PCH (`FORMAT_VERSION = 205`) or BMI (`IMAGE_VERSION = 113`) format version change.
+
 ### Fixed (WP-3800)
 
 - Deduction from an lvalue qualified with an address space (`__attribute__((address_space(N)))` or OpenCL spaces) now drops the top-level address space along with cv-qualifiers across `auto`, `new auto`, template argument deduction from a call, generic lambdas, abbreviated function templates, range-for, init-captures, CTAD, conversion operator templates, and dependent `address_space(N)` after substitution, while keeping `_Atomic`, pointee spaces under `auto *` / `T *`, reference and forwarding-reference spaces (`auto &`, `const auto &`, `auto &&`, `T &`, `const T &`, `T &&`), `decltype(auto)`, and structured-binding member spaces (`deduce.rs`, `templ/auto.rs`, `templ/deduce_call.rs`, `new_delete.rs`, `struct_bind.rs`; `spec/sema.md`, requested by a tooling client).

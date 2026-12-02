@@ -241,6 +241,8 @@ pub struct DeclSpec {
     pub explicit_expr: Option<ExprId>,
     /// `friend` written at ([class.friend]).
     pub friend: Option<Loc>,
+    /// The using-declaration selected when parsing a tagless friend type.
+    pub friend_type_via: Option<DeclId>,
     /// Another decl-specifier came before `friend` (clang's
     /// `isFriendSpecifiedFirst` is false).
     pub friend_not_first: bool,

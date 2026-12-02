@@ -278,12 +278,12 @@ pub struct Parser<'a, 'sm> {
     /// §2.5): parsing `A<B<C<...>>>` scans each nested list once, not
     /// once per enclosing level.
     targs_memo: RefCell<TemplateArgsMemo>,
-    /// The latest unqualified names the declaration/type-id scan
+    /// The latest names the declaration/type-id scan
     /// classified as values (clang's `TryAnnotateName` from
     /// `isCXXDeclarationSpecifier`: a statement start, a parenthesized
     /// type-id candidate, a template argument), by token location, at
-    /// most [`CLASSIFIED_NAMES`]: such a callee is an overload set even
-    /// when lookup found only an invalid function
+    /// most [`CLASSIFIED_NAMES`]. This lets sema diagnose a classified
+    /// call even when lookup found only an invalid function
     /// ([`Parser::was_classified`]).
     classified: RefCell<Vec<Loc>>,
     /// Set when the stack guard tripped (spec/sema-templates.md P4 (c)):
@@ -1219,10 +1219,17 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     // -- names --------------------------------------------------------------------
 
-    /// Records the unqualified value name at token `i`, classified by
-    /// the declaration scan ([`Parser::classified`]).
-    pub(crate) fn note_classified(&self, i: usize) {
-        let loc = self.tok_at(i).span.lo;
+    /// Records a classified unqualified value or a simple qualified
+    /// callee in the classified name's token range ([`Parser::classified`]).
+    pub(crate) fn note_classified(&self, start: usize, end: usize) {
+        let name = self.tok_at(end - 1);
+        if end != start + 1
+            && (self.ident_of(name).is_none()
+                || Self::punct_of(self.tok_at(end)) != Some(Punct::LParen))
+        {
+            return;
+        }
+        let loc = name.span.lo;
         let mut v = self.classified.borrow_mut();
         if !v.contains(&loc) {
             if v.len() == CLASSIFIED_NAMES {

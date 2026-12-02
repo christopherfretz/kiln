@@ -868,6 +868,8 @@ pub struct Args {
     /// `-fkiln-dump-friend-forms` (`-fsyntax-only`): print every friend's
     /// written form (spec/ast.md §23.6).
     pub dump_friend_forms: bool,
+    /// `-fkiln-dump-friend-bindings` (`-fsyntax-only`): print friend lookup decisions.
+    pub dump_friend_bindings: bool,
     /// `-fkiln-pp-record[=full|structure]`: keep the preprocessing record
     /// (spec/pp.md "Preprocessing record") and print nothing (to measure it).
     pub pp_record: bool,
@@ -2385,6 +2387,7 @@ impl Args {
             "-fkiln-dump-expr-extents" => self.dump_expr_extents = true,
             "-fkiln-dump-stmt-extents" => self.dump_stmt_extents = true,
             "-fkiln-dump-friend-forms" => self.dump_friend_forms = true,
+            "-fkiln-dump-friend-bindings" => self.dump_friend_bindings = true,
             "-fkiln-pp-record" | "-fkiln-pp-record=full" => {
                 self.pp_record = true;
                 self.pp_record_scope = kiln_pp::PpRecordScope::Full;
