@@ -13,7 +13,7 @@ fn review_probe(
     let expected = match label {
         "K6q_qualified_ool_default_arg" | "K6r_qualified_ool_class_member" => TagAnswer::Refuse,
         "P8e_pragma_op_pop_macro" | "P8e2_pragma_op_pop_macro_ns_scope" => TagAnswer::NotPlainText,
-        "P8g_partial_macro_start" => TagAnswer::Compare,
+        "macro_start_with_early_tag" => TagAnswer::Compare,
         _ => TagAnswer::Either,
     };
     check_probe(label, src, headers, new, moves, queries, expected);
@@ -651,6 +651,18 @@ fn round_four_macros_pp() {
     review_probe(
         "P8g_partial_macro_start",
         "#define BEGIN_F void f(\nnamespace T { void k(); }\nstruct Plain {};\nnamespace S { BEGIN_F struct Plain*); }\nnamespace T { }\n",
+        none,
+        &[],
+        &[("S", "f", R("T"))],
+        &[(R("T"), "Plain"), (R("T"), "f")],
+    );
+    let early = "#define BEGIN_F void f(\nstruct Plain {};\nnamespace T { void k(); }\n\
+                 namespace S { BEGIN_F struct Plain*); }\nnamespace T {}";
+    let unit = parse(early);
+    assert_eq!(unit.decl_text(unit.decl("S", "f")), "BEGIN_F struct Plain*);");
+    review_probe(
+        "macro_start_with_early_tag",
+        early,
         none,
         &[],
         &[("S", "f", R("T"))],
