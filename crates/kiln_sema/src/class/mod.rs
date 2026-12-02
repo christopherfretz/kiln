@@ -324,6 +324,11 @@ impl Sema<'_, '_> {
         friend_loc: Loc,
     ) -> Option<DeclId> {
         let base = self.ctad_friend_check(ds, base, d);
+        // The friend's redeclaration lookup runs now (spec/ast.md
+        // §18.17.1).
+        if let Some(d) = d {
+            self.note_lookup_mark_at(d.name_loc(), true);
+        }
         if let Some(d) = d {
             // A non-default `target_version` friend: clang crashes on a
             // definition and drops a later ordinary definition of the

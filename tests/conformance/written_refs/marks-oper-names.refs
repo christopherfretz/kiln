@@ -1,0 +1,32 @@
+9:17-9:18  type  'V' -> V@8:8 in=(anonymous)@9:18 mark=@8:16
+9:20-9:21  type  'V' -> V@8:8 in=(anonymous)@9:21 mark=@9:18
+11:26-11:27  type  'T' -> T@11:17 in=(anonymous)@11:27 mark=@11:17
+14:17-14:18  type  'W' -> n::W@13:8 in=(anonymous)@14:18 mark=@13:16
+14:20-14:21  type  'W' -> n::W@13:8 in=(anonymous)@14:21 mark=@14:18
+16:26-16:27  type  'T' -> T@16:17 in=(anonymous)@16:27 mark=@16:17
+18:7-18:8  type  'V' -> V@8:8 in=a@18:9 mark=@16:24
+18:21-18:31  expr  'operator==' -> operator==@9:6 in=f@18:5 how=both adl-ns=:: adl-cls=V@8:8 adl-bring=::<-V@8:8 routes=ord(::->operator==@9:6),adl-ns(::->operator==@9:6) mark=@18:5
+18:32-18:33  expr  'a' -> a@18:9 in=f@18:5 mark=@18:5
+18:35-18:36  expr  'a' -> a@18:9 in=f@18:5 mark=@18:5
+18:41-18:43  ud-suffix  '_k' -> operator""_k@10:5 in=f@18:5 routes=ord(::->operator""_k@10:5) mark=@18:5
+18:46-18:47  expr  't' -> t<int>@11:24 found=t@11:24 in=f@18:5 adl-ns= routes=ord(::->t@11:24) mark=@18:5
+19:7-19:8  nns  'n' -> n@12:11 in=b@19:12 mark=@18:5
+19:10-19:11  type  'W' -> n::W@13:8 q=19:7 in=b@19:12 mark=@18:5
+20:9-20:10  nns  'n' -> n@12:11 in=operator""_m@20:12 mark=@19:5
+20:12-20:24  using-decl  'operator""_m' -> n::operator""_m@15:5 q=20:9 in=operator""_m@20:12 mark=@19:5
+21:10-21:11  nns  'n' -> n@12:11 in=g@19:5 mark=@20:12
+21:13-21:23  expr  'operator==' -> n::operator==@14:6 q=21:10 in=g@19:5 mark=@20:12
+21:24-21:25  expr  'b' -> b@19:12 in=g@19:5 mark=@20:12
+21:27-21:28  expr  'b' -> b@19:12 in=g@19:5 mark=@20:12
+21:34-21:44  expr  'operator==' -> operator==@9:6 q=::21:32 in=g@19:5 mark=@20:12
+21:45-21:46  type  'V' -> V@8:8 in=g@19:5 mark=@20:12
+21:51-21:52  type  'V' -> V@8:8 in=g@19:5 mark=@20:12
+21:60-21:62  ud-suffix  '_m' -> n::operator""_m@15:5 found=operator""_m@20:12 in=g@19:5 routes=ord(g@19:5->operator""_m@20:12) mark=@20:12
+21:65-21:66  nns  'n' -> n@12:11 in=g@19:5 mark=@20:12
+21:68-21:69  expr  'u' -> n::u<long>@16:24 found=n::u@16:24 q=21:65 in=g@19:5 mark=@20:12
+22:12-22:13  expr  't' -> t<char>@11:24 found=t@11:24 q=::22:10 in=g@19:5 mark=@20:12
+token-less  18:31  builtin-conversion -> (builtin) how=builtin
+token-less  21:23  builtin-conversion -> (builtin) how=builtin
+token-less  21:44  builtin-conversion -> (builtin) how=builtin
+token-less  21:76  builtin-conversion -> (builtin) how=builtin
+marks: 27 rows, 0 no-context, 0 imported, 0 directives

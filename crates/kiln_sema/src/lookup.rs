@@ -416,6 +416,7 @@ impl Sema<'_, '_> {
     /// [`Sema::lookup_in`] for any declaration name (operator-function-ids,
     /// WP-068b).
     pub(crate) fn lookup_in_dn(&self, ctx: DeclId, name: DeclName, kind: LookupKind) -> Found {
+        self.note_lookup_mark();
         let r = self.ast.lookup_local(ctx, name);
         self.filter(r.iter_ordinary(), kind)
     }
@@ -450,6 +451,9 @@ impl Sema<'_, '_> {
         if self.is_dependent_ctx(ctx) {
             // [temp.dep.type]/6: nothing is known about a dependent scope.
             return (Found::default(), p);
+        }
+        if !prov {
+            self.note_lookup_mark();
         }
         if self.kind_of(ctx) == DeclKind::CXXRecord {
             if prov {
@@ -511,18 +515,23 @@ impl Sema<'_, '_> {
     }
 
     /// [`Sema::lookup_name_dn`] with the provenance of its scope walk
-    /// (spec/ast.md §18.7.1).
+    /// (spec/ast.md §18.7.1). Like it, the lookup of a name notes its
+    /// lookup-time mark (§18.17.1); the table's re-walk
+    /// ([`Sema::written_walk`]) does not.
     pub(crate) fn lookup_name_provenance(
         &self,
         dname: DeclName,
         kind: LookupKind,
     ) -> (Found, WalkProvenance) {
+        self.note_lookup_mark();
         self.lookup_name_walk(dname, kind, false, true)
     }
 
     /// The unqualified lookup of an operator function name for an operator
     /// expression ([over.match.oper]/3.2): class scopes are skipped.
     pub(crate) fn lookup_operator_name(&self, dname: DeclName) -> Found {
+        // An operator's lookup notes its own mark, under its token
+        // (spec/ast.md §18.17.1), not the parser's window.
         self.lookup_operator_name_walk(dname, false).0
     }
 
@@ -716,6 +725,7 @@ impl Sema<'_, '_> {
     }
 
     fn lookup_name_scoped(&self, dname: DeclName, kind: LookupKind, skip_records: bool) -> Found {
+        self.note_lookup_mark();
         self.lookup_name_walk(dname, kind, skip_records, false).0
     }
 
@@ -1222,6 +1232,7 @@ impl Sema<'_, '_> {
 
     /// [`Sema::lookup_in_class`] for any declaration name.
     pub(crate) fn lookup_in_class_dn(&self, c: DeclId, name: DeclName, kind: LookupKind) -> Found {
+        self.note_lookup_mark();
         self.lookup_in_class_with(c, name, kind, false)
     }
 

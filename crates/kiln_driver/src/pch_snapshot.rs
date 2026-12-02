@@ -247,6 +247,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 225 (WP-3961) `RouteKind::Ordinary::udir` is an `Option<UdirPath>`
 /// and `WrittenRefsSection` carries `udir_chains` / `udir_chain_items`.
 /// version 226 (WP-3938) the diagnostic ID `sema_concept_self_reference`.
+/// version 227 (WP-3918) `WrittenRefsSection::marks_on`, `marks`, `spec_marks` and
+/// `inst_decls` (lookup-time marks), and the `Sema::lmarks` scratch field.
 /// version 228 (WP-3957) `TokenLessSelection::holder`, the defaulted
 /// comparisons' definition-context ordinary routes (`CompareState::ord_routes`)
 /// and `Sema::written_tl_patterns`, the pattern declarations of instantiated
@@ -296,6 +298,7 @@ fn excluded(args: &Args) -> Args {
         // §18.10.1): either side may differ.
         written_refs: d.written_refs,
         written_ref_keys: d.written_ref_keys,
+        written_ref_marks: d.written_ref_marks,
         // A prefix records no static-initialization facts; the consumer
         // records its own (spec/ast.md §25.5).
         static_init_facts: d.static_init_facts,

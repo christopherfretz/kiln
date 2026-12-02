@@ -41,6 +41,7 @@ use kiln_ast::written_refs::{
     SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded,
     WrittenRef, WrittenRefId, search_names, search_reversible,
 };
+use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
 use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
@@ -1850,7 +1851,8 @@ impl Sema<'_, '_> {
                 flags: e.flags,
                 how: RefLookup::from_u8(e.how).unwrap_or_default(),
             };
-            let Some(id) = self.ast.written_refs.push(r) else { return };
+            // An imported entry's mark is `Imported` (spec/ast.md §18.17.5).
+            let Some(id) = self.ast.written_refs.push_marked(r, MARK_IMPORTED) else { return };
             pushed.push(id);
             if let Some(u) = dec(udir) {
                 self.ast.written_refs.set_using_directive(id, Some(u));
@@ -1868,6 +1870,7 @@ impl Sema<'_, '_> {
         }
         let spec_ids = self.image_specs(t, &pushed, (&dec, &set, &route_ids));
         self.image_spec_misses(t, &dec, &loc);
+        self.mark_imported_specs(&spec_ids);
         for n in &t.nodes {
             if let Some((entry, node)) = self.image_node(img, tys, cx, *n, (&dec, &loc)) {
                 self.ast.written_refs.note_pattern_node(node, pushed[entry as usize]);
@@ -2043,6 +2046,20 @@ impl Sema<'_, '_> {
     /// The unit's per-specialization rows (spec/ast.md §18.9).
     /// Returns each row's id in the importer's table (`None` for one of a
     /// specialization it cannot map).
+    /// The exporter's marks count its own declarations: imported
+    /// per-specialization rows without an ADL mark read `Imported`
+    /// (spec/ast.md §18.17.5).
+    fn mark_imported_specs(&mut self, ids: &[Option<SpecRefId>]) {
+        if !self.records_ref_marks() {
+            return;
+        }
+        for &id in ids.iter().flatten() {
+            if self.ast.written_refs.spec_mark_of(id) == LookupMark::NoContext {
+                self.ast.written_refs.set_spec_mark(id, MARK_IMPORTED);
+            }
+        }
+    }
+
     fn image_specs(
         &mut self,
         t: &RefsRec,

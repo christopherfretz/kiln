@@ -990,6 +990,7 @@ impl Sema<'_, '_> {
             && let Some(id) = self.ast.written_refs.designator_at(loc)
         {
             self.ast.written_refs.set_target(id, Some(field), None, REF_MEMBER);
+            self.mark_written_ref_now(id);
             self.fill_written_provenance(id);
         }
     }
@@ -1040,7 +1041,7 @@ impl Sema<'_, '_> {
             return;
         }
         let hi = self.token_end(loc).unwrap_or(loc);
-        self.push_written_ref(
+        let id = self.push_written_ref(
             Span::new(loc, hi),
             Some(var),
             None,
@@ -1048,6 +1049,11 @@ impl Sema<'_, '_> {
             RefQualifier::NONE,
             0,
         );
+        // The capture's lookup ran just now, after the parser left the
+        // name (spec/ast.md §18.17.1).
+        if let Some(id) = id {
+            self.mark_written_ref_now(id);
+        }
     }
 
     /// Overload resolution chose `d` (found as `found`) for the overload
@@ -1700,6 +1706,14 @@ impl Sema<'_, '_> {
     /// Sets `how` and the using-directive of entry `id`, which just got
     /// its entity (spec/ast.md §18.7.2, §18.7.3).
     fn fill_written_provenance(&mut self, id: WrittenRefId) {
+        // Its walks re-run lookups the entry's own lookup already ran:
+        // they note no lookup-time mark (spec/ast.md §18.17.1).
+        self.lmarks.suspend(true);
+        self.fill_written_provenance_walk(id);
+        self.lmarks.suspend(false);
+    }
+
+    fn fill_written_provenance_walk(&mut self, id: WrittenRefId) {
         let r = *self.ast.written_refs.get(id);
         let mut how = r.default_how();
         let mut udir = None;
@@ -1786,6 +1800,20 @@ impl Sema<'_, '_> {
     /// operator expressions, sharing [`Sema::lookup_operator_name`]'s rule),
     /// or the qualified walk in the scope its qualifier names.
     pub(crate) fn written_walk(
+        &self,
+        r: &WrittenRef,
+        name: DeclName,
+        kind: crate::lookup::LookupKind,
+    ) -> Option<(crate::lookup::Found, crate::lookup::WalkProvenance)> {
+        // A re-run of the entry's lookup notes no lookup-time mark
+        // (spec/ast.md §18.17.1).
+        self.lmarks.suspend(true);
+        let r = self.written_walk_inner(r, name, kind);
+        self.lmarks.suspend(false);
+        r
+    }
+
+    fn written_walk_inner(
         &self,
         r: &WrittenRef,
         name: DeclName,
@@ -2170,7 +2198,8 @@ impl Sema<'_, '_> {
         flags: u8,
     ) -> Option<WrittenRefId> {
         let enclosing = Some(self.written_holder_ctx());
-        let written_lo = range.lo;
+        let written = range;
+        let written_lo = written.lo;
         let (range, exact) = self.written_range(range);
         let flags = if exact { flags } else { flags | REF_INEXACT };
         let mut r = WrittenRef {
@@ -2192,7 +2221,26 @@ impl Sema<'_, '_> {
                     .is_none_or(|f| { !matches!(f, RangeFault::Invalid | RangeFault::NotOrdered) }),
             "written reference {role:?} at {range:?} breaks the range contract"
         );
-        let id = self.ast.written_refs.push(r)?;
+        // A label is not looked up ([stmt.label]), nor a dependent name in
+        // a dependent scope before the instantiation ([temp.dep.type]/6);
+        // an operator's lookup and a designator's member search run after
+        // the parser left the token, and note their own marks
+        // (spec/ast.md §18.17.1). Marks are keyed by the tokens as the
+        // parser read them, not by the mapped range.
+        let w = match role {
+            _ if !self.records_ref_marks() => kiln_ast::written_refs::MARK_NO_CONTEXT,
+            _ if role == RefRole::Label
+                || (flags & REF_DEPENDENT != 0 && self.written_qualifier_dependent(qualifier)) =>
+            {
+                let _ = self.take_lookup_mark(written.hi);
+                kiln_ast::written_refs::MARK_NO_CONTEXT
+            }
+            RefRole::Operator | RefRole::Designator => {
+                self.take_own_lookup_mark(written.lo, written.hi)
+            }
+            _ => self.take_lookup_mark(written.hi),
+        };
+        let id = self.ast.written_refs.push_marked(r, w)?;
         if range.lo != written_lo {
             // The expression keeps its own location for the join
             // (spec/ast.md §18.11.1).

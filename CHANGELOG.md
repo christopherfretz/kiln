@@ -112,6 +112,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   the same operator expression written there would be (through a
   using-declaration, a direct using-directive or a using-directive
   chain, spec/ast.md §18.16.4).
+### Added (WP-3918)
+
+- `-fkiln-written-ref-marks` (with `-fkiln-written-refs` implied;
+  `FrontEndOptions::written_ref_marks`): the written-reference table
+  records, per row, how many declarations the unit held when the lookup
+  that made the row ran (a member body's and a default member
+  initializer's names at the outermost class's end), a bit for a
+  block-scope using-directive visible there, and per
+  per-specialization row the declaration count when its instantiation
+  ran argument-dependent lookup; plus the unit's using-directives in
+  declaration order with their scopes. Rows made without a lookup read
+  `NoContext`; rows from a module image read `Imported`. The dump prints
+  `mark=`, `adl-mark=`, `block-udir`, the directive lines and a summary;
+  PCH snapshots carry the marks (`FORMAT_VERSION` 227). Off, memory, the
+  snapshot and the dump are unchanged (spec/ast.md §18.17).
 
 ### Fixed (WP-3946)
 

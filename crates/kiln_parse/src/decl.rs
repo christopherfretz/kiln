@@ -212,6 +212,7 @@ impl Parser<'_, '_> {
             self.parse_external_declaration_inner();
             self.ext_drop_lead();
             self.s.act_on_end_abbreviated();
+            self.s.end_ref_mark_notes();
             self.module_after_decl(start);
             return;
         }
@@ -226,6 +227,9 @@ impl Parser<'_, '_> {
         // An abbreviated function template's invented head ends with its
         // declaration ([dcl.fct]/22).
         self.s.act_on_end_abbreviated();
+        // Its entries are recorded: the lookups' notes left are not any
+        // entry's (spec/ast.md §18.17.1).
+        self.s.end_ref_mark_notes();
         self.pch_key_end(note);
     }
 
@@ -3098,6 +3102,9 @@ impl Parser<'_, '_> {
         let templated = !nested && keyword != TagKeyword::Enum && self.s.in_template_declaration();
         let wmark = self.s.written_ref_mark().filter(|_| self.s.records_written_refs());
         let d = self.s.act_on_tag_qual(keyword, name, qual, use_, scoped, fixed, kw_loc);
+        if let Some((_, at)) = name {
+            self.s.begin_declarator_ref(at);
+        }
         // An elaborated-type-specifier that refers to an existing type
         // and declares nothing is a type name (spec/ast.md §18.4).
         if let Some(m) = wmark
@@ -3133,6 +3140,7 @@ impl Parser<'_, '_> {
                 self.s.ast.written_refs.claim(q, d);
             }
         }
+        self.s.end_declarator_ref();
         // A friend or redeclaring elaborated-type-specifier that made no
         // declaration of its own (`friend struct S;` naming an existing
         // class) leaves the existing declaration's row alone.

@@ -510,7 +510,7 @@ impl Sema<'_, '_> {
             return;
         }
         if let Some(id) = p.spec {
-            self.ast.written_refs.update_spec(id, |r| {
+            let id = self.ast.written_refs.update_spec(id, |r| {
                 if let Some(h) = how {
                     r.how = h;
                     // Found only by argument-dependent lookup, which
@@ -526,6 +526,9 @@ impl Sema<'_, '_> {
                     r.routes = Some(rs);
                 }
             });
+            // The argument-dependent lookup ran at the instantiation
+            // (spec/ast.md §18.17.1 case (b)).
+            self.set_written_adl_mark(id, facts.map(|f| f.decls));
         }
         if let Some((k, i)) = p.key {
             let _ = self.key_scope_update(k, i, |r| {
