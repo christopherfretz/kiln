@@ -75,13 +75,28 @@ fn flags(src: &str) -> Vec<String> {
             // `%{test_dir}` is the test's directory, as the harness
             // substitutes it (spec/harness.md); no other placeholder is
             // expected here.
+            // A relative `-I` path is the harness's, which runs from the
+            // repository root; this test runs kiln++ elsewhere.
             let dir = corpus().display().to_string();
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let mut after_i = false;
             out.extend(a.split_whitespace().map(|a| {
                 let a = a.replace("%{test_dir}", &dir);
                 assert!(
                     !a.contains("%{"),
                     "a harness placeholder this test does not substitute: {a}"
                 );
+                let a = if std::mem::replace(&mut after_i, a == "-I") && Path::new(&a).is_relative()
+                {
+                    root.join(&a).display().to_string()
+                } else if let Some(p) = a.strip_prefix("-I")
+                    && !p.is_empty()
+                    && Path::new(p).is_relative()
+                {
+                    format!("-I{}", root.join(p).display())
+                } else {
+                    a
+                };
                 if a == MARKS { "-fkiln-written-refs".to_owned() } else { a }
             }));
         }
