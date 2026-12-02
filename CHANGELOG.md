@@ -698,9 +698,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   class carries: friend functions, templated classes' friends, friend
   classes, friend template-ids; a block-scope `extern` there counts) may
   conflict with or redeclare, are refused (a class beside a variable,
-  function or enumerator of its name is answered; a function's parameter
-  types, moved or the destination's own, are compared only when the names
-  its declaration writes read the same where the view puts it). A namespace re-homed
+  function or enumerator of its name is answered; two functions are
+  compared by parameter-type-list only when both are *stable*, a
+  memoized check that denies by default: a declaration before the first
+  edit, one after it whose signature names nothing the view adds or
+  removes, or a moved one whose names bind to the only entity of their
+  name on its new scope chain, each name finding a class, enumeration,
+  namespace, builtin type or a stable typedef; anything else, such as a
+  variable, constant, alias template or a value in a parameter type, is
+  unverified and conflicts). A namespace re-homed
   or created where its name is already declared, or an unnamed namespace
   re-homed or created, is refused (the view does not merge namespaces).
   An `extern "C"` or `export` block in the view is an
@@ -711,10 +717,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   flagged, a lookup through a using-directive whose written name the view may
   change is refused, a using-declaration left naming nothing is reported as
   ill-formed, and an inconsistent view is a typed `NsViewError`, never a
-  panic. A lookup under a view costs time linear in the view's size plus
+  panic. The contract (spec/ast.md §4.3.1): when the program the view
+  stands for (each added declaration pasted anywhere in its destination,
+  each removed one deleted) is accepted by kiln, an answered lookup equals
+  kiln's plain lookup on that program, ambiguous and empty results
+  included; the tests check it differentially on every view test, a
+  fixed-seed generator of 2,500 units and a completeness corpus, pasting
+  at the start of the destination's first opening and at the end of its
+  last. A lookup under a view costs time linear in the view's size plus
   the declarations of the looked-up name and the namespaces it walks
   (each namespace's adds indexed by the names a lookup must read them for)
-  (overloads moved together are keyed by parameter-type-list, each
+  (overloads moved together, and a using-declaration's set, are keyed by
+  parameter-type-list, each
   walked namespace reads only its own adds, the names moved
   using-directives' namespaces find are checked once per name, and each
   namespace's directives are indexed by target, so a lookup through n

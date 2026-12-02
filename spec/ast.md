@@ -993,6 +993,27 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   `NsViewError::Unanswerable`, a view that makes the program ill-formed
   is `NsViewError::UsingNamesNothing`. It never returns a stale or
   approximated answer unflagged.
+- **Contract.** Let P be the unit and V a view, and P′ any program
+  obtained by pasting each added declaration's text anywhere in an
+  opening of its destination and deleting each removed one.
+  "Well-formed" means kiln's own front end accepts the program with no
+  error. If P′ is well-formed apart from the outcomes of the queried
+  lookups themselves, and the view returns `Ok` with no `NotRecomputed`
+  flag, the result equals kiln's plain query on P′, an ambiguous result
+  (several entities) and an empty one (nothing found) included: the
+  queried lookup's own failure is an answer, not "anything". Same
+  declarations (kept ones by identity, moved ones by their pasted
+  copies), same `how`, same entity grouping, for every placement. If P′
+  is ill-formed elsewhere (conflicts in the destination and the like),
+  any result is permitted: the conflict refusals below are best-effort
+  diagnostics, not part of the contract. The tests check the contract
+  differentially (`assert_view_matches_move`): each view written out as
+  a program with the added declarations pasted at the start of their
+  destination's first opening and, separately, at the end of its last
+  opening, parsed by kiln and asked the plain query, a rejected program
+  skipped; each entity is compared by the texts of its declarations
+  (which one is reported, the latest, depends on the placement) and a
+  namespace by its path.
 - **Counterfactual view.** `NsCounterfactual::NONE` (or `default()`) is
   the plain answer, on the plain path (the unit's tables and shadows,
   `NsUsingSet::Unit`; no extra work or allocation). Otherwise:
@@ -1123,35 +1144,64 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     or enumeration (not a template or specialization) and the other a
     variable, function, function template or enumerator (the type is
     hidden, [basic.scope.hiding]/2); a typedef of the same type, a class
-    template and the rest are refused. A function's parameter-type-list
-    is the one it has where the view puts its declaration, which is read
-    again there ([basic.lookup.unqual]): a moved function (or a friend a
-    moved class carries) in its new namespace, a function the destination
-    declares in the destination (the view may add a type of a name it
-    writes), and a member of a using-declaration's set in the namespace
-    it stands in (a member the view adds to more than one namespace, or
-    adds without removing, is refused). The view compares a function by
-    its parameter types only when every unqualified name
-    the declaration writes outside its body (types, templates, constants,
-    a qualifier's first component; for a friend a moved class carries,
-    also the base-specifiers of the classes around it) reads the same
-    from the new namespace: the name denotes a declaration inside the
-    function (a parameter), a member of a class around the name, or a
-    namespace member that is the only entity of its name that the new
-    namespace and each namespace enclosing it in the view hold (their
-    own sets in the view, the namespaces their using-directives nominate
-    included); from anywhere in the new namespace the name then finds
-    that entity or nothing (the moved declaration ill-formed, which the
-    view does not check). Otherwise the moved function may conflict with
-    any other entity of its name (`void f(S)` moved next to another `S`
-    and an `f(S)` there is one function, refused; so is `B::f(S)` when
-    `S` and `f(T)` move into `B`). Block-scope `extern` declarations are
-    compared as the unit reads them. Without the
-    written-reference table (or an extent) only a function without
-    parameters is compared. A block-scope `extern`
-    declaration of the name whose innermost enclosing namespace is the
-    new one counts as a declaration there (one in a templated entity
-    may have dependent types and conflicts with any other entity). A
+    template and the rest are refused. A function is compared by its
+    parameter-type-list only when it is *stable* where it stands in the
+    view, both functions of a pair; otherwise it may conflict with any
+    other entity of its name. Stability is decided by default denial
+    (`View::stable`). The *edit front* is the first declaration (in
+    declaration order) the view removes or the first opening of a
+    namespace it adds to (the start of the unit when it creates or
+    re-homes a namespace). *ΔNames* is every name the view adds or
+    removes anywhere: an added or removed declaration's own name and the
+    names it carries (an unscoped enumeration's enumerators, a
+    using-declaration's shadows', the classes its
+    elaborated-type-specifiers declare or, for an added declaration, may
+    declare anew in its new namespace), or every name when the view
+    creates or re-homes a namespace, adds or removes a using-directive or
+    namespace alias, or moves a declaration whose carried names are not
+    known. A declaration's signature is its declaration outside a
+    function body and default arguments ([dcl.fct]/5), with the
+    base-specifiers of the classes around it.
+    - R0, frozen prefix: a declaration the view does not move that
+      precedes the edit front is stable (nothing before the first edit
+      can bind differently).
+    - R1: a declaration the view does not move after the front is
+      stable when no name its signature writes is in ΔNames and each
+      declaration those names find is stable by R3.
+    - R2: a declaration the view moves (or one written in a declaration
+      it moves, such as a friend a moved class carries) is stable when
+      each name its signature writes binds inside it, to a member of a
+      class around it, or, unqualified, to the only entity of its name
+      that its new namespace and each namespace enclosing it in the view
+      hold (their own sets, the namespaces their using-directives
+      nominate included; from anywhere there the name finds that entity
+      or nothing, the latter an ill-formed program), a qualified name
+      being outside ΔNames; and each declaration found is stable by R3.
+    - R3, a closed list: a class, enumeration or namespace is stable (an
+      entity of its own; an elaborated-type-specifier that would declare
+      the class anew stays under the carrier rule); a class template or
+      its specialization when the view does not move it and it precedes
+      the front (its default arguments read the same); a typedef or
+      alias declaration when it is stable where it stands (R0 to R2); a
+      builtin type. Nothing else is: variables, constants, enumerators,
+      alias templates, functions and operators, dependent names, a name
+      without an entity, a missing written-reference table or extent, a
+      nesting deeper than 64. A parameter type holding a value (a nested
+      array bound, a non-type template argument, `noexcept(expr)`, a
+      bit-precise or vector width) makes a function unstable when its
+      signature names any type or template (`sizeof(S)` reads `S`'s
+      definition).
+
+    Completeness grows only by adding an R3 arm with its own proof (a
+    constant whose initializer is a literal, say), never by removing a
+    hazard. A block-scope `extern` declaration of the name whose
+    innermost enclosing namespace is the new one counts as a declaration
+    there and conflicts with any other entity (it is not compared). A
+    lookup of a name that a block-scope function or `extern` variable
+    declaration inside an added declaration declares is
+    `Unanswerable(the added declaration)`: it binds the name in the new
+    namespace ([dcl.meaning.general]/3.5), which the view does not
+    check. A
     `UsingDirective` adds its directive to `ns` (its target is the
     nominated namespace; an alias resolves). A
     `Using`, `UsingEnum` or one of their shadows (which stands for its
@@ -1293,16 +1343,18 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     or declare (an unscoped enumeration's enumerators, the classes their
     elaborated-type-specifiers declare, the classes they name; an add
     whose carried names are not known, such as an unnamed variable or
-    one without an extent, is read for every name). A moved function's
-    parameter-type check reads the written names in its declaration
-    (from a positional index of the written-reference table's
-    unqualified entries) and, per name and namespace, the namespaces
-    from its destination out, each answer cached per query. The conflict test keys
+    one without an extent, is read for every name). The stability check
+    (`View::stable`) reads the names a signature writes from positional
+    indexes of the written-reference table (unqualified, qualified and
+    base-specifier entries) and its parameter types' structure, ΔNames
+    and the edit front once per query, and, per name and namespace, the
+    namespaces from a moved declaration's destination out; each answer
+    is cached per query. The conflict test keys
     what a namespace declares under the name by parameter-type-list
     (functions without C language linkage), function template or other,
     once per query and name, so n overloads moved together cost O(n)
-    per lookup of their name; the using-declarations of the name there
-    are compared one by one. The written-name check of each directive
+    per lookup of their name; a using-declaration's set there is keyed
+    the same way, so two sets of n compare in O(n). The written-name check of each directive
     or using-declaration met also asks whether a namespace the added and
     removed using-directives nominate finds a component's name, once per
     name and query: the lookups run only when a namespace those reach
@@ -1319,7 +1371,8 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     O(n), not O(n^2). The scaling tests count work units
     (`ns_lookup::view_steps`: each own set read, each add read there,
     each declaration the conflict test puts or compares, each written
-    name checked) rather than wall time. The elaborated-class checks read each lexical
+    name and type node the stability check reads) rather than wall
+    time. The elaborated-class checks read each lexical
     context's member extents sorted once per query, a class's carriers
     by binary search, and the unqualified class names written in an
     added declaration from an index of the written-reference table by
@@ -1473,17 +1526,31 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   without its bindings, a binding without it (refused at both ends) and
   all together, tuple-like too (answered); 1,000, 2,000 and 4,000
   using-directives moved together (linear cost); 2,000 overloads moved
-  together against 500 (four times the work units); a lookup walking
+  together against 500 (four times the work units), and a moved
+  using-declaration of 2,000 overloads beside another against 500 (the
+  same); a lookup walking
   1,000 using-directives with 4,000 adds against 1,000 (the same work
   units: each namespace reads its own adds); a function moved next to an
   overload whose parameter types it shares only after the move (a class
   or typedef of the same name nearer the destination, a qualifier's
   namespace there, a constant in an array bound, a type through a
   using-directive, the other overload moved too, a moved class's
-  friend, a destination function `f(S)` once `S` and `f(T)` move in:
-  refused) and with names that read the same (a type of an
-  enclosing namespace, a parameter in `decltype`, `::`-qualified,
-  answered); an `extern "C"`
+  friend, a destination function `f(S)` once `S` and `f(T)` move in, a
+  moved typedef, alias chain, constant, reference variable, function
+  typedef or alias template whose own names read differently, a
+  typedef reached by a qualified name: refused, or one function) and
+  with names that read the same (a type of an enclosing namespace, a
+  parameter in `decltype`, `::`-qualified, a class through a
+  using-directive of the unit, a default argument calling a function:
+  answered); a block-scope `extern` moved with its function, or in the
+  destination (refused); the differential harness on every view test
+  above, on a fixed-seed generator of 2,500 units (typedefs, constants,
+  classes, overloads, using-directives, a reopened destination; every
+  name looked up in the source, the destination and the unit), and on a
+  completeness corpus that must answer (library-style parameters
+  declared before the edit, `std::string` and `std::vector<int>`
+  shaped; a class moved with its functions; a class through the unit's
+  using-directive; a lookup the move makes ambiguous); an `extern "C"`
   block in `add` and `remove` (an error) and its member moved
   (answered); a `using enum` flagged
   and the flag propagated through another using-declaration; an emptied

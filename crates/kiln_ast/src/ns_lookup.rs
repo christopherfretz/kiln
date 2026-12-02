@@ -42,6 +42,21 @@ use crate::written_refs::{QualLink, RefRole, WrittenRefId};
 /// counterfactual re-homing can make a cycle).
 const CHAIN_BOUND: usize = 4096;
 
+/// What [`View::carried_names`] collects a declaration's names for.
+#[derive(Clone, Copy)]
+enum Carry {
+    /// A lookup in its new namespace: every name it may answer for.
+    Lookup,
+    /// [`View::delta_names`], a removed declaration.
+    Removed,
+    /// [`View::delta_names`], a declaration added to this namespace.
+    AddedTo(NsRef),
+}
+
+/// How deep [`View::stable`] follows typedefs (and a type's structure)
+/// before it answers "not stable".
+const STABLE_DEPTH: u32 = 64;
+
 thread_local! {
     /// The work units ([`view_steps`]) counted on this thread.
     static STEPS: Cell<u64> = const { Cell::new(0) };
@@ -569,6 +584,7 @@ pub fn lookup_in_namespace(
     let v = View::new(ast, cf)?;
     let n = v.check_ns(ns)?;
     let r = v.lookup(n, name, &|_| true, None);
+    v.moved_block_externs(name);
     v.finish(r)
 }
 
@@ -756,17 +772,27 @@ struct View<'a, 'c> {
     tag_names: TagNames,
     /// [`View::unit_has_tag`]'s answers, by name.
     unit_tags: RefCell<HashMap<DeclName, bool>>,
-    /// [`View::types_may_change`]'s answers, by `(function, namespace)`.
-    types_moved: RefCell<HashMap<(DeclId, NsRef), bool>>,
-    /// The `(function, namespace)` pairs [`View::types_may_change`] is
-    /// answering (a nested question about one of them is `true`).
-    types_busy: RefCell<HashSet<(DeclId, NsRef)>>,
+    /// [`View::stable`]'s answers, by `(declaration, namespace)`.
+    stable_memo: RefCell<HashMap<(DeclId, NsRef), bool>>,
+    /// The questions [`View::stable`] is answering (a nested question
+    /// about one of them is "not stable").
+    stable_busy: RefCell<HashSet<(DeclId, NsRef)>>,
+    /// [`View::stable`]'s nesting.
+    stable_depth: Cell<u32>,
+    /// [`View::delta_names`]'s answer.
+    delta: OnceCell<Option<HashSet<DeclName>>>,
+    /// [`View::edit_front`]'s answer.
+    front: OnceCell<u32>,
     /// [`View::scope_entities`]'s answers, by `(namespace, name)`.
     scope_names: ScopeNames,
     /// [`View::holder_adds`]'s answers, by namespace.
     holder_adds: RefCell<HashMap<NsRef, std::rc::Rc<HolderAdds>>>,
     /// [`View::extentless_tags`]'s answer.
     extentless: OnceCell<HashSet<(DeclId, DeclName)>>,
+    /// [`View::visible_from`]'s answers (`None`: not known).
+    visible: RefCell<HashMap<NsRef, Option<std::rc::Rc<HashSet<NsRef>>>>>,
+    /// [`View::visible_from`]'s namespaces being answered.
+    visible_busy: RefCell<HashSet<NsRef>>,
     /// The written-reference entries of using-directives' namespace names
     /// and namespace aliases' targets, when the table has grown since the
     /// shared index ([`WrittenRefs`](crate::written_refs::WrittenRefs)'s)
@@ -852,23 +878,16 @@ impl Two {
     }
 }
 
-/// Where the conflict test reads a function's declaration
-/// ([`View::types_shift`]).
-#[derive(Clone, Copy)]
-enum Place {
-    /// Not read again (a block-scope declaration).
-    Unchecked,
-    /// In this namespace (an add, a friend a moved class carries, or a
-    /// declaration of the destination).
-    In(NsRef),
-    /// Where it stands in the view.
-    Own,
-}
-
-/// How the conflict test classifies a declaration
-/// ([`View::may_correspond`]): a function without C language linkage
-/// with a known parameter-type-list (keyed by it), a function template,
-/// or anything else (which may correspond with any other entity).
+/// How the conflict test classifies a declaration: a function without C
+/// language linkage with a known parameter-type-list (keyed by it) that
+/// is the same in every program the view stands for
+/// ([`View::stable_function`]), a
+/// function template, or anything else. Two declarations of different
+/// entities cannot correspond ([basic.scope.scope]/4) when they are two
+/// such functions whose parameter-type-lists (or `...`) differ, a
+/// function and a function template, or a class or enumeration and a
+/// variable, function, function template or enumerator (the type is
+/// hidden, [basic.scope.hiding]/2); anything else may.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum ConflictClass {
     /// `(variadic, canonical parameter types)`.
@@ -991,9 +1010,12 @@ pub(crate) struct RefIndex {
     /// The unqualified names that a declaration's type may depend on
     /// (`Type`, `Template`, `Expr`, `Nns`, `Elaborated`, `Concept`,
     /// `Operator`, `UdSuffix` entries without a qualifier, not after
-    /// `.`/`->`), `(range.lo, entry)`, ascending
-    /// ([`View::types_may_change`]).
+    /// `.`/`->`), `(range.lo, entry)`, ascending ([`View::stable`]).
     unqual: Vec<(u32, WrittenRefId)>,
+    /// The same roles' entries with a qualifier or after `.`/`->`,
+    /// `(range.lo, entry)`, ascending ([`View::stable`]: what they find
+    /// reads differently when the view adds or removes their name).
+    named: Vec<(u32, WrittenRefId)>,
     /// The base-specifier class names, `(range.lo, entry)`, ascending.
     bases: Vec<(u32, WrittenRefId)>,
 }
@@ -1021,19 +1043,23 @@ impl RefIndex {
                     .or_default()
                     .push((r.range.lo.to_raw(), id));
             }
-            if r.qualifier == crate::written_refs::RefQualifier::NONE
-                && r.flags & crate::written_refs::REF_MEMBER == 0
-            {
-                match r.role {
-                    RefRole::Type
+            if matches!(
+                r.role,
+                RefRole::Type
                     | RefRole::Template
                     | RefRole::Expr
                     | RefRole::Nns
                     | RefRole::Elaborated
                     | RefRole::Concept
                     | RefRole::Operator
-                    | RefRole::UdSuffix => x.unqual.push((r.range.lo.to_raw(), id)),
-                    _ => {}
+                    | RefRole::UdSuffix
+            ) {
+                if r.qualifier == crate::written_refs::RefQualifier::NONE
+                    && r.flags & crate::written_refs::REF_MEMBER == 0
+                {
+                    x.unqual.push((r.range.lo.to_raw(), id));
+                } else {
+                    x.named.push((r.range.lo.to_raw(), id));
                 }
             }
             if r.role == RefRole::Base {
@@ -1055,6 +1081,7 @@ impl RefIndex {
             rows.sort_unstable();
         }
         x.unqual.sort_unstable();
+        x.named.sort_unstable();
         x.bases.sort_unstable();
         x
     }
@@ -1112,11 +1139,16 @@ impl<'a, 'c> View<'a, 'c> {
             tag_spans: RefCell::default(),
             local_externs: OnceCell::new(),
             tag_names: RefCell::default(),
-            types_moved: RefCell::default(),
-            types_busy: RefCell::default(),
+            stable_memo: RefCell::default(),
+            stable_busy: RefCell::default(),
+            stable_depth: Cell::new(0),
+            delta: OnceCell::new(),
+            front: OnceCell::new(),
             scope_names: RefCell::default(),
             holder_adds: RefCell::default(),
             extentless: OnceCell::new(),
+            visible: RefCell::default(),
+            visible_busy: RefCell::default(),
             unit_tags: RefCell::default(),
             ref_index: RefCell::default(),
         };
@@ -1976,7 +2008,9 @@ impl<'a, 'c> View<'a, 'c> {
     /// True when added declaration `d` names, unqualified and outside a
     /// function body, a namespace-scope class or enumeration called `name`
     /// whose entity the view does not add to `t`, from a namespace that
-    /// is neither `t` nor encloses it in the view: from its new place the
+    /// unqualified lookup from `t` does not search in the view (`t`, the
+    /// namespaces enclosing it, their inline namespaces and the
+    /// namespaces their using-directives nominate): from its new place the
     /// name may find nothing, and an elaborated-type-specifier (`struct
     /// Impl* p;` after `struct Impl;`) then declares a new class in `t`
     /// ([basic.lookup.elab], [dcl.type.elab]/3). Read from the
@@ -2003,10 +2037,100 @@ impl<'a, 'c> View<'a, 'c> {
                 let r = refs.get(id);
                 let Some(e) = r.entity else { return true };
                 !self.added_to(t, e)
-                    && !self.encloses_in_view(NsRef::Real(semantic_namespace(ast, e)), t)
+                    && !self.sees_from(NsRef::Real(semantic_namespace(ast, e)), t)
                     && !r.enclosing.is_some_and(|enc| self.in_function_body(enc, l))
             })
         })
+    }
+
+    /// True when unqualified lookup from namespace `t` searches namespace
+    /// `n` in the view ([`View::visible_from`]); when that is not known,
+    /// when `n` is `t` or encloses it.
+    fn sees_from(&self, n: NsRef, t: NsRef) -> bool {
+        match self.visible_from(t) {
+            Some(v) => v.contains(&n),
+            None => self.encloses_in_view(n, t),
+        }
+    }
+
+    /// The namespaces unqualified lookup from namespace `t` searches in
+    /// the view, wherever the view places a declaration: `t` and the
+    /// namespaces enclosing it, each with its inline namespaces and the
+    /// namespaces its using-directives nominate, transitively
+    /// ([namespace.udir]/2). `None` when reading a using-directive meets a
+    /// refusal, or while the same question is being answered. Cached per
+    /// query; O(namespaces reached) the first time.
+    fn visible_from(&self, t: NsRef) -> Option<std::rc::Rc<HashSet<NsRef>>> {
+        if let Some(x) = self.visible.borrow().get(&t) {
+            return x.clone();
+        }
+        if !self.visible_busy.borrow_mut().insert(t) {
+            return None;
+        }
+        let v = self.namespaces_searched(t).map(std::rc::Rc::new);
+        self.visible_busy.borrow_mut().remove(&t);
+        self.visible.borrow_mut().insert(t, v.clone());
+        v
+    }
+
+    /// [`View::visible_from`] uncached; the outer query's refusal state is
+    /// kept apart.
+    fn namespaces_searched(&self, t: NsRef) -> Option<HashSet<NsRef>> {
+        let saved_fail = self.fail.take();
+        let saved_unplaced = self.unplaced.replace(false);
+        let saved_max = self.seen_max.get();
+        let mut seen: HashSet<NsRef> = HashSet::new();
+        let mut queue = Vec::new();
+        let mut chain = Some(t);
+        let mut ended = false;
+        for _ in 0..CHAIN_BOUND {
+            step(1);
+            let Some(x) = chain else {
+                ended = true;
+                break;
+            };
+            if seen.insert(x) {
+                queue.push(x);
+            }
+            chain = self.parent(x);
+        }
+        while let Some(x) = queue.pop() {
+            step(1);
+            for y in self.inline_set(x) {
+                if seen.insert(y) {
+                    queue.push(y);
+                }
+            }
+            self.edges(x, None, &mut |y, _| {
+                if seen.insert(y) {
+                    queue.push(y);
+                }
+            });
+        }
+        self.unplaced.set(saved_unplaced);
+        self.seen_max.set(saved_max);
+        let failed = self.fail.replace(saved_fail).is_some();
+        (ended && !failed).then_some(seen)
+    }
+
+    /// True when location `pos`, in declaration `enc`, lies in `enc`'s
+    /// default argument (`enc` a parameter with one), which plays no part
+    /// in the parameter-type-list ([dcl.fct]/5).
+    fn in_default_arg(&self, enc: DeclId, pos: u32) -> bool {
+        let ast = self.ast;
+        if ast.decls.get(enc).kind() != DeclKind::ParmVar {
+            return false;
+        }
+        let Some(arg) = ast.decls.param(enc).and_then(|p| p.default_arg) else { return false };
+        let Some(ext) = ast.decl_extent(enc) else { return false };
+        if !ext.name.is_valid() || !ext.own.is_valid() {
+            return false;
+        }
+        let begin = ast.begin_loc(arg).to_raw();
+        ext.name.hi.to_raw() <= begin
+            && begin <= pos
+            && ext.own.lo.to_raw() <= pos
+            && pos <= ext.own.hi.to_raw()
     }
 
     /// True when namespace `n` is `t` or encloses it in the view.
@@ -2075,145 +2199,405 @@ impl<'a, 'c> View<'a, 'c> {
         b
     }
 
-    /// True when function `s`, moved into namespace `t` (an `add`, or a
-    /// friend an added class carries there), may have other parameter
-    /// types there than it has in the unit: the unqualified names its
-    /// declaration writes (outside a function body; the base-specifiers
-    /// of the classes around a friend too) are looked up again from `t`
-    /// ([basic.lookup.unqual]), and a type, template, namespace or
-    /// constant of the name nearer `t` would change them (`void f(S)`
-    /// moved next to another `S`, `using T = long;`). Not when every
-    /// name written denotes a declaration inside `s` (a parameter), a
-    /// member of a class around the name (found before any namespace), or
-    /// a namespace member that is the only entity of its name `t` and
-    /// each namespace enclosing `t` in the view hold, their
-    /// using-directives' namespaces included ([`View::scope_entities`]):
-    /// from anywhere in `t` the name then finds that entity, or nothing
-    /// (the moved declaration is ill-formed, which the view does not
-    /// check). True without the written-reference table or an extent
-    /// (the parameter types the unit keeps are canonical: a typedef is not
-    /// seen), unless `s` has no parameters. Cached per query; a question met
-    /// while answering the same one is `true`.
-    fn types_may_change(&self, s: DeclId, t: NsRef) -> bool {
-        if let Some(&b) = self.types_moved.borrow().get(&(s, t)) {
+    /// The names the view adds or removes anywhere ([`View::stable`]):
+    /// each added or removed declaration's own name and the names it
+    /// carries ([`View::carried_names`]: enumerators, classes its
+    /// elaborated-type-specifiers declare; a using-declaration's shadows').
+    /// `None`, every name, when the view creates or re-homes a namespace,
+    /// adds or removes a using-directive or namespace alias, or moves a
+    /// declaration whose carried names are not known (an unnamed variable
+    /// or class, no extent or written-reference table). Built once per
+    /// query.
+    fn delta_names(&self) -> Option<&HashSet<DeclName>> {
+        let ast = self.ast;
+        self.delta
+            .get_or_init(|| {
+                if !self.cf.new_ns.is_empty() || !self.cf.rehome_ns.is_empty() {
+                    return None;
+                }
+                let mut out = HashSet::new();
+                let adds = self.cf.add.iter().map(|&(at, d)| (Carry::AddedTo(self.norm(at)), d));
+                let removes = self.cf.remove.iter().map(|&(_, d)| (Carry::Removed, d));
+                for (carry, d) in adds.chain(removes) {
+                    step(1);
+                    if matches!(
+                        ast.decls.get(d).kind(),
+                        DeclKind::UsingDirective | DeclKind::NamespaceAlias
+                    ) {
+                        return None;
+                    }
+                    let mut names = Vec::new();
+                    match self.using_of(d) {
+                        Some(u) => {
+                            names.push(ast.decls.get(u).name());
+                            names.extend(ast.using_shadows(u).map(|sh| ast.decls.get(sh).name()));
+                        }
+                        None => {
+                            if !self.carried_names(d, &mut names, carry) {
+                                return None;
+                            }
+                        }
+                    }
+                    step(names.len());
+                    out.extend(names);
+                }
+                Some(out)
+            })
+            .as_ref()
+    }
+
+    /// The edit front ([`View::stable`]): the first declaration (by
+    /// declaration order) the view removes, or the first opening of a
+    /// namespace it adds to; every declaration before it reads the same
+    /// in any program the view stands for. `0` when the view creates or
+    /// re-homes a namespace. Built once per query.
+    fn edit_front(&self) -> u32 {
+        let ast = self.ast;
+        *self.front.get_or_init(|| {
+            if !self.cf.new_ns.is_empty() || !self.cf.rehome_ns.is_empty() {
+                return 0;
+            }
+            let mut front = u32::MAX;
+            for &(_, r) in self.cf.remove {
+                step(1);
+                front = front.min(r.index());
+            }
+            let mut dests: HashSet<NsRef> = HashSet::new();
+            for &(at, _) in self.cf.add {
+                step(1);
+                let at = self.norm(at);
+                if !dests.insert(at) {
+                    continue;
+                }
+                match at {
+                    NsRef::Real(ns) => {
+                        for o in ast.redecls_of(ns) {
+                            step(1);
+                            front = front.min(o.index());
+                        }
+                    }
+                    NsRef::New(_) => return 0,
+                }
+            }
+            front
+        })
+    }
+
+    /// The declaration `x` is written in that is a namespace member: `x`,
+    /// or the outermost class (or function) around it.
+    fn anchor(&self, x: DeclId) -> DeclId {
+        let ast = self.ast;
+        let mut a = x;
+        for _ in 0..CHAIN_BOUND {
+            step(1);
+            match ast.decls.lexical_ctx(a) {
+                Some(c)
+                    if !matches!(
+                        ast.decls.get(c).kind(),
+                        DeclKind::Namespace
+                            | DeclKind::TranslationUnit
+                            | DeclKind::LinkageSpec
+                            | DeclKind::Export
+                    ) =>
+                {
+                    a = c;
+                }
+                _ => break,
+            }
+        }
+        a
+    }
+
+    /// True when the view moves declaration `x` (or the namespace member
+    /// it is written in).
+    fn is_moved(&self, x: DeclId) -> bool {
+        !self.add_namespaces_of(self.anchor(x)).is_empty()
+    }
+
+    /// The namespace declaration `x` (a shadow: its target) stands in in
+    /// the view: the one the view moves it (or the namespace member it is
+    /// written in) to, else its own. `None` when it is absent from the
+    /// view or stands in more than one namespace (added without being
+    /// removed, or added twice).
+    fn place_of(&self, x: DeclId) -> Option<NsRef> {
+        let ast = self.ast;
+        let anchor = self.anchor(ast.strip_shadow(x));
+        match self.add_namespaces_of(anchor) {
+            [] if self.in_remove(anchor) => None,
+            [] => Some(NsRef::Real(self.member_home(anchor))),
+            &[t] if self.in_remove(anchor) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// True when function `x` is compared by its parameter-type-list in
+    /// the conflict test: it is [`View::stable`] where it stands in the
+    /// view.
+    fn stable_function(&self, x: DeclId) -> bool {
+        let x = self.ast.strip_shadow(x);
+        self.place_of(x).is_some_and(|p| self.stable(x, p))
+    }
+
+    /// True when declaration `d` (a function or typedef), standing in
+    /// namespace `place` in the view, has the same meaning (for a
+    /// function, the same parameter-type-list) in every program the view
+    /// stands for (each added declaration's text pasted anywhere in an
+    /// opening of its namespace, each removed one deleted). Default deny;
+    /// spec/ast.md §4.3.1:
+    /// - R0: not moved and before the edit front ([`View::edit_front`]):
+    ///   nothing before the first edit reads differently.
+    /// - R1: not moved, after the front: no name its signature writes
+    ///   (outside a function body or default argument; the
+    ///   base-specifiers of the classes around it too) is one the view
+    ///   changes ([`View::delta_names`]), and each declaration found is
+    ///   stable (R3).
+    /// - R2: moved (or written in a moved declaration): each name binds
+    ///   inside `d`, to a member of a class around it, or (unqualified) to
+    ///   the only entity of its name on `place`'s scope chain in the view
+    ///   ([`View::scope_entities`]); a qualified name is not one the view
+    ///   changes; and each declaration found is stable (R3).
+    /// - R3: a class, enumeration or namespace is an entity of its own; a
+    ///   class template (or specialization) is when it precedes the
+    ///   front (its default arguments read the same); a typedef is when
+    ///   [`View::stable`] where it stands; a builtin type is; anything
+    ///   else is not (variables, constants, enumerators, alias templates,
+    ///   functions, operators, dependent names, a name without an entity).
+    ///   A parameter type holding a value (an array bound, a non-type
+    ///   template argument, `noexcept(expr)`, a bit-precise width) is not
+    ///   when the signature names any type or template (`sizeof(S)` reads
+    ///   `S`'s definition).
+    ///
+    /// No written-reference table or extent, a nesting deeper than
+    /// [`STABLE_DEPTH`], or a question met while answering it: not stable.
+    /// Cached per query.
+    fn stable(&self, d: DeclId, place: NsRef) -> bool {
+        let key = (d, place);
+        if let Some(&b) = self.stable_memo.borrow().get(&key) {
             return b;
         }
-        if !self.types_busy.borrow_mut().insert((s, t)) {
-            return true;
+        if self.stable_depth.get() >= STABLE_DEPTH || !self.stable_busy.borrow_mut().insert(key) {
+            return false;
         }
-        let b = self.types_may_change_uncached(s, t);
-        self.types_busy.borrow_mut().remove(&(s, t));
-        self.types_moved.borrow_mut().insert((s, t), b);
+        self.stable_depth.set(self.stable_depth.get() + 1);
+        let b = self.stable_uncached(d, place);
+        self.stable_depth.set(self.stable_depth.get() - 1);
+        self.stable_busy.borrow_mut().remove(&key);
+        self.stable_memo.borrow_mut().insert(key, b);
         b
     }
 
-    fn types_may_change_uncached(&self, func: DeclId, dest: NsRef) -> bool {
+    /// The extents of the classes around `d` (their base-specifiers
+    /// decide what their scopes find before the namespaces); `None` when
+    /// one has no extent.
+    fn classes_around(&self, d: DeclId) -> Option<Vec<kiln_source::Span>> {
         let ast = self.ast;
-        let types = &ast.types;
-        let Some(proto) = ast.decls.get(func).ty().and_then(|q| types.proto(q)) else {
-            return true;
-        };
-        if types.params(proto).is_empty() {
-            return false;
-        }
-        let full = match ast.decl_extent(func) {
-            Some(ext) if ast.written_refs.is_on() && ext.full.is_valid() => ext.full,
-            _ => return true,
-        };
-        // The classes around a friend: their base-specifiers decide what
-        // their scopes find before the namespaces.
         let mut classes = Vec::new();
-        let mut cur = ast.decls.lexical_ctx(func);
+        let mut cur = ast.decls.lexical_ctx(d);
         for _ in 0..CHAIN_BOUND {
+            step(1);
             let Some(ctx) = cur else { break };
             match ast.decls.get(ctx).kind() {
                 DeclKind::CXXRecord => match ast.decl_extent(ctx) {
                     Some(ext) if ext.full.is_valid() => classes.push(ext.full),
-                    _ => return true,
+                    _ => return None,
                 },
                 DeclKind::Namespace | DeclKind::TranslationUnit => break,
                 _ => {}
             }
             cur = ast.decls.lexical_ctx(ctx);
         }
+        Some(classes)
+    }
+
+    fn stable_uncached(&self, d: DeclId, place: NsRef) -> bool {
+        let ast = self.ast;
+        let types = &ast.types;
+        step(1);
+        let moved = self.is_moved(d);
+        if !moved && d.index() < self.edit_front() {
+            return true;
+        }
+        let full = match ast.decl_extent(d) {
+            Some(ext) if ast.written_refs.is_on() && ext.full.is_valid() => ext.full,
+            _ => return false,
+        };
+        // A parameter type holding a value.
+        let value = match ast.decls.get(d).kind() {
+            DeclKind::Typedef | DeclKind::TypeAlias => false,
+            DeclKind::Function => {
+                let Some(proto) = ast.decls.get(d).ty().and_then(|q| types.proto(q)) else {
+                    return false;
+                };
+                types.params(proto).iter().any(|&p| self.carries_value(p, 0))
+            }
+            _ => return false,
+        };
+        let Some(classes) = self.classes_around(d) else { return false };
         let refs = &ast.written_refs;
-        let ids: Vec<(u32, WrittenRefId)> = self.with_ref_index(|index| {
-            let span = |rows: &[(u32, WrittenRefId)], from: u32, to: u32| {
+        // `(position, entry, qualified)`.
+        let rows: Vec<(u32, WrittenRefId, bool)> = self.with_ref_index(|index| {
+            let span = |rows: &[(u32, WrittenRefId)], from: u32, to: u32, q: bool| {
                 let first = rows.partition_point(|&(at, _)| at < from);
-                rows[first..].iter().take_while(|&&(at, _)| at <= to).copied().collect::<Vec<_>>()
+                rows[first..]
+                    .iter()
+                    .take_while(|&&(at, _)| at <= to)
+                    .map(|&(at, id)| (at, id, q))
+                    .collect::<Vec<_>>()
             };
-            let mut v = span(&index.unqual, full.lo.to_raw(), full.hi.to_raw());
+            let (lo, hi) = (full.lo.to_raw(), full.hi.to_raw());
+            let mut v = span(&index.unqual, lo, hi, false);
+            v.extend(span(&index.named, lo, hi, true));
             for class in &classes {
-                v.extend(span(&index.bases, class.lo.to_raw(), class.hi.to_raw()));
+                v.extend(span(&index.bases, class.lo.to_raw(), class.hi.to_raw(), false));
             }
             v
         });
-        let me = ast.first(func);
-        step(ids.len());
-        for (pos, id) in ids {
+        let delta = self.delta_names();
+        let me = ast.first(d);
+        for (pos, id, qualified) in rows {
+            step(1);
             if id.index() >= refs.len() {
-                return true;
+                return false;
             }
             let wref = refs.get(id);
-            if wref.enclosing.is_some_and(|enc| self.in_function_body(enc, pos)) {
+            if wref
+                .enclosing
+                .is_some_and(|enc| self.in_function_body(enc, pos) || self.in_default_arg(enc, pos))
+            {
                 continue;
             }
             let Some(entity) = wref.entity else {
                 if wref.flags & crate::written_refs::REF_BUILTIN != 0 {
                     continue;
                 }
-                return true;
+                return false;
             };
-            if ast.first(entity) == me || self.declared_within(entity, func) {
+            if value && matches!(wref.role, RefRole::Type | RefRole::Template) {
+                return false;
+            }
+            if ast.first(entity) == me || self.declared_within(entity, d) {
                 continue;
             }
-            let Some(parent) = ast.semantic_parent(entity) else { return true };
-            let pk = ast.decls.get(parent).kind();
-            if !matches!(pk, DeclKind::Namespace | DeclKind::TranslationUnit)
-                && !ast.is_transparent(parent)
-            {
-                // A member of a class around the name is found in that
-                // class's scope, before any namespace.
-                if wref
-                    .enclosing
-                    .is_some_and(|enc| self.declared_within(enc, parent) || enc == parent)
+            let name = ast.decls.get(wref.found.unwrap_or(entity)).name();
+            if !moved || qualified {
+                // R1, and R2's qualified names: what the name finds does
+                // not change.
+                if delta.is_none_or(|n| n.contains(&name)) {
+                    return false;
+                }
+            } else {
+                // R2: an unqualified name read again at `place`.
+                let Some(parent) = ast.semantic_parent(entity) else { return false };
+                let pk = ast.decls.get(parent).kind();
+                if !matches!(pk, DeclKind::Namespace | DeclKind::TranslationUnit)
+                    && !ast.is_transparent(parent)
                 {
-                    continue;
+                    // A member of a class around the name is found in that
+                    // class's scope, before any namespace.
+                    if !wref
+                        .enclosing
+                        .is_some_and(|enc| self.declared_within(enc, parent) || enc == parent)
+                    {
+                        return false;
+                    }
+                } else if !self.sole_on_chain(entity, place) {
+                    return false;
                 }
-                return true;
             }
-            let target = self.entity_of(NsRef::Real(entity));
-            let name = ast.decls.get(entity).name();
-            let mut scope = Some(dest);
-            for _ in 0..CHAIN_BOUND {
-                let Some(x) = scope else { break };
-                match self.scope_entities(x, name) {
-                    Some(found) if found.iter().all(|&f| f == target) => {}
-                    _ => return true,
-                }
-                scope = self.parent(x);
+            if !self.found_stable(entity) {
+                return false;
             }
-            if scope.is_some() {
-                return true;
+        }
+        true
+    }
+
+    /// True when namespace member `entity` is the only entity of its name
+    /// that namespace `place` and each namespace enclosing it in the view
+    /// hold ([`View::scope_entities`]): from anywhere in `place` its name
+    /// finds it, or nothing (an ill-formed program, outside the contract).
+    fn sole_on_chain(&self, entity: DeclId, place: NsRef) -> bool {
+        let ast = self.ast;
+        let target = self.entity_of(NsRef::Real(entity));
+        let name = ast.decls.get(entity).name();
+        let mut scope = Some(place);
+        for _ in 0..CHAIN_BOUND {
+            step(1);
+            let Some(x) = scope else { return true };
+            match self.scope_entities(x, name) {
+                Some(found) if found.iter().all(|&f| f == target) => {}
+                _ => return false,
             }
+            scope = self.parent(x);
         }
         false
     }
 
-    /// True when function `x`, read at `place`, may have other parameter
-    /// types there than in the unit ([`View::types_may_change`]): where it
-    /// stands in the view is its namespace, or the one namespace the view
-    /// moves it to (more than one: `true`).
-    fn types_shift(&self, x: DeclId, place: Place) -> bool {
-        let x = self.ast.strip_shadow(x);
-        match place {
-            Place::Unchecked => false,
-            Place::In(t) => self.types_may_change(x, t),
-            Place::Own => match self.add_namespaces_of(x) {
-                [] => self.types_may_change(x, NsRef::Real(self.member_home(x))),
-                &[t] if self.in_remove(x) => self.types_may_change(x, t),
+    /// R3 of [`View::stable`]: declaration `e`, found by a name a
+    /// signature writes, has the same meaning in every program the view
+    /// stands for. A closed list.
+    fn found_stable(&self, e: DeclId) -> bool {
+        let ast = self.ast;
+        let e = ast.strip_shadow(e);
+        match ast.decls.get(e).kind() {
+            DeclKind::CXXRecord | DeclKind::Enum | DeclKind::Namespace => true,
+            DeclKind::ClassTemplate
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => {
+                !self.is_moved(e) && e.index() < self.edit_front()
+            }
+            DeclKind::Typedef | DeclKind::TypeAlias => {
+                self.place_of(e).is_some_and(|p| self.stable(e, p))
+            }
+            _ => false,
+        }
+    }
+
+    /// True when template argument list `list` holds a value or a type
+    /// that does ([`View::carries_value`]).
+    fn args_carry_value(&self, list: crate::ids::ArgListId, depth: u32) -> bool {
+        use crate::types::ArgView;
+        if depth >= STABLE_DEPTH {
+            return true;
+        }
+        self.ast.types.args(list).iter().any(|a| {
+            step(1);
+            match a.view() {
+                ArgView::Null | ArgView::Template(_) => false,
+                ArgView::Type(t) => self.carries_value(t, depth + 1),
+                ArgView::Pack(l) => self.args_carry_value(l, depth + 1),
                 _ => true,
+            }
+        })
+    }
+
+    /// True when canonical type `q` holds a value (an array bound, a
+    /// non-type template argument, a `noexcept(expr)`, a bit-precise or
+    /// vector width), or a node this walk does not know.
+    fn carries_value(&self, q: crate::ids::QualType, depth: u32) -> bool {
+        use crate::types::{ExcSpec, TypeView};
+        let ast = self.ast;
+        let types = &ast.types;
+        step(1);
+        if depth >= STABLE_DEPTH {
+            return true;
+        }
+        match types.canonical_view(q) {
+            TypeView::Builtin(_) | TypeView::Enum(_) => false,
+            TypeView::Pointer(p)
+            | TypeView::LValueRef(p)
+            | TypeView::RValueRef(p)
+            | TypeView::IncompleteArray(p)
+            | TypeView::Paren(p) => self.carries_value(p, depth + 1),
+            TypeView::Function(p) => {
+                matches!(types.exc_spec(&p), ExcSpec::NoexceptExpr { .. })
+                    || self.carries_value(p.ret, depth + 1)
+                    || types.params(&p).iter().any(|&x| self.carries_value(x, depth + 1))
+            }
+            TypeView::Record(r) => match ast.spec_info(r) {
+                Some((_, info)) => self.args_carry_value(info.args, depth + 1),
+                None => false,
             },
+            _ => true,
         }
     }
 
@@ -2311,11 +2695,12 @@ impl<'a, 'c> View<'a, 'c> {
     /// `add`s to it (from any namespace: a using-declaration's set may
     /// have grown since they stood together) and the friends added
     /// classes carry into it, not `d`'s entity. Two declarations conflict
-    /// unless [`View::may_correspond`] rules it out; another added
+    /// unless their [`ConflictClass`]es rule it out; another added
     /// using-declaration counts by its set recomputed there, and always
     /// when `d` is a using-declaration too, or when two are added. Costs
-    /// O(|sides|) plus the using-declarations of `name` there: the rest
-    /// is a [`NameSummary`] built once per query and name.
+    /// O(|sides|) for each using-declaration of `name` there (whose set
+    /// is summarized in O(|set|)) and once more: the rest is a
+    /// [`NameSummary`] built once per query and name.
     fn dest_conflict(
         &self,
         t: NsRef,
@@ -2334,10 +2719,7 @@ impl<'a, 'c> View<'a, 'c> {
             return true;
         }
         let d_using = self.using_of(d);
-        // `d` itself (or a friend a moved class carries) is read again in
-        // `t`; a using-declaration's set is read where it stands.
-        let place = if d_using.is_none() { Place::In(t) } else { Place::Own };
-        let clash_one = |side: DeclId| {
+        let clash_one = |sum: &NameSummary, side: DeclId| {
             step(1);
             let side = ast.strip_shadow(side);
             let ent = ast.first(side);
@@ -2353,7 +2735,7 @@ impl<'a, 'c> View<'a, 'c> {
             let hider = self.hides_tags(side);
             let (other, any) =
                 if hider { (sum.other_nontag, sum.nontag) } else { (sum.other, sum.any) };
-            match self.conflict_class(side, how == Side::Templated, place) {
+            match self.conflict_class(side, how == Side::Templated, false) {
                 ConflictClass::Plain(variadic, params) => {
                     sum.plain.get(&(variadic, params)).is_some_and(|two| two.other_than(ent))
                         || other.other_than(ent)
@@ -2362,14 +2744,19 @@ impl<'a, 'c> View<'a, 'c> {
                 ConflictClass::Other => any.other_than(ent),
             }
         };
-        if sides.iter().any(|&s| clash_one(s)) {
+        if sides.iter().any(|&s| clash_one(&sum, s)) {
             return true;
         }
-        let clash = |x: DeclId| sides.iter().any(|&s| self.may_correspond(s, x, place));
+        // A using-declaration's set is summarized like the table entries
+        // (each member read where it stands), so that `sides` are matched
+        // against it by parameter-type-list in O(|sides| + |set|).
         let set_clashes = |u: DeclId| match self.using_outcome(u, name, t) {
             UsingOutcome::Exact(found) => {
-                step(found.len());
-                found.iter().any(|&f| clash(f))
+                let mut set = NameSummary::default();
+                for &f in &found {
+                    self.put_summary(&mut set, ast.strip_shadow(f), false, false);
+                }
+                sides.iter().any(|&s| clash_one(&set, s))
             }
             _ => true,
         };
@@ -2456,7 +2843,7 @@ impl<'a, 'c> View<'a, 'c> {
                     names.push(ast.decls.get(d).name());
                 }
                 None => {
-                    if !self.carried_names(d, &mut names) {
+                    if !self.carried_names(d, &mut names, Carry::Lookup) {
                         h.every.push(pos);
                         continue;
                     }
@@ -2478,8 +2865,12 @@ impl<'a, 'c> View<'a, 'c> {
     /// enumeration's enumerators; the classes declared by its
     /// elaborated-type-specifiers, and those of its namespace that have
     /// no extent; the classes it names unqualified), or returns `false`
-    /// when they are not known.
-    fn carried_names(&self, d: DeclId, names: &mut Vec<DeclName>) -> bool {
+    /// when they are not known. For [`View::delta_names`] (`carry` other
+    /// than [`Carry::Lookup`]), the names `d` may declare in the view
+    /// instead: of the classes it names unqualified, only those an
+    /// elaborated-type-specifier may declare anew in its new namespace
+    /// ([`View::names_tag_from`]'s test; none for a removal).
+    fn carried_names(&self, d: DeclId, names: &mut Vec<DeclName>, carry: Carry) -> bool {
         let ast = self.ast;
         let decl = ast.decls.get(d);
         names.push(decl.name());
@@ -2531,7 +2922,17 @@ impl<'a, 'c> View<'a, 'c> {
                     && let Some(e) = r.entity
                     && matches!(ast.decls.get(e).kind(), DeclKind::CXXRecord | DeclKind::Enum)
                 {
-                    names.push(ast.decls.get(e).name());
+                    let declares = match carry {
+                        Carry::Lookup => true,
+                        Carry::Removed => false,
+                        Carry::AddedTo(t) => {
+                            !self.added_to(t, e)
+                                && !self.sees_from(NsRef::Real(semantic_namespace(ast, e)), t)
+                        }
+                    };
+                    if declares {
+                        names.push(ast.decls.get(e).name());
+                    }
                 }
             }
             true
@@ -2546,8 +2947,13 @@ impl<'a, 'c> View<'a, 'c> {
     fn extentless_tags(&self) -> &HashSet<(DeclId, DeclName)> {
         let ast = self.ast;
         self.extentless.get_or_init(|| {
-            let homes: HashSet<DeclId> =
-                self.cf.add.iter().map(|&(_, a)| semantic_namespace(ast, a)).collect();
+            let homes: HashSet<DeclId> = self
+                .cf
+                .add
+                .iter()
+                .chain(self.cf.remove)
+                .map(|&(_, a)| semantic_namespace(ast, a))
+                .collect();
             let mut out = HashSet::new();
             for (c, n) in ast.lookup.keys() {
                 if !homes.contains(&c) {
@@ -2602,17 +3008,14 @@ impl<'a, 'c> View<'a, 'c> {
     }
 
     /// `s`'s [`ConflictClass`]; `templated` (a friend of a templated
-    /// class) is always `Other`, and so is a function read at `place`
-    /// whose parameter types may read differently there than in the unit
-    /// ([`View::types_shift`]).
-    fn conflict_class(&self, s: DeclId, templated: bool, place: Place) -> ConflictClass {
+    /// class) is always `Other`, and so is a block-scope declaration
+    /// (`block`) or a function that is not
+    /// [`View::stable_function`].
+    fn conflict_class(&self, s: DeclId, templated: bool, block: bool) -> ConflictClass {
         let ast = self.ast;
         match ast.decls.get(s).kind() {
-            _ if templated => ConflictClass::Other,
-            DeclKind::Function if !ast.is_extern_c(s) && self.types_shift(s, place) => {
-                ConflictClass::Other
-            }
-            DeclKind::Function if !ast.is_extern_c(s) => {
+            _ if templated || block => ConflictClass::Other,
+            DeclKind::Function if !ast.is_extern_c(s) && self.stable_function(s) => {
                 let types = &ast.types;
                 match ast.decls.get(s).ty().and_then(|q| types.proto(q)) {
                     Some(p) => ConflictClass::Plain(
@@ -2627,6 +3030,40 @@ impl<'a, 'c> View<'a, 'c> {
         }
     }
 
+    /// Puts declaration `x` (a friend of a templated class when
+    /// `templated`, a block-scope declaration when `block`) into summary
+    /// `sum`.
+    fn put_summary(&self, sum: &mut NameSummary, x: DeclId, templated: bool, block: bool) {
+        let ast = self.ast;
+        step(1);
+        if self.is_holding(x) {
+            // It moves with its binding ([dcl.struct.bind]/4).
+            return;
+        }
+        let e = ast.first(x);
+        let tag = self.plain_tag(x);
+        sum.any.put(e);
+        if ast.decls.get(x).kind() != DeclKind::CXXRecord {
+            sum.nonclass.put(e);
+        }
+        if !tag {
+            sum.nontag.put(e);
+        }
+        if !self.hides_tags(x) {
+            sum.nonhider.put(e);
+        }
+        match self.conflict_class(x, templated, block) {
+            ConflictClass::Plain(v, k) => sum.plain.entry((v, k)).or_default().put(e),
+            ConflictClass::Template => sum.template.put(e),
+            ConflictClass::Other => {
+                sum.other.put(e);
+                if !tag {
+                    sum.other_nontag.put(e);
+                }
+            }
+        }
+    }
+
     /// The [`NameSummary`] of `name` in namespace `t` (normalized), built
     /// once per query.
     fn summary(&self, t: NsRef, name: DeclName) -> std::rc::Rc<NameSummary> {
@@ -2635,34 +3072,8 @@ impl<'a, 'c> View<'a, 'c> {
         }
         let ast = self.ast;
         let mut sum = NameSummary::default();
-        let put = |sum: &mut NameSummary, x: DeclId, templated: bool, place: Place| {
-            step(1);
-            if self.is_holding(x) {
-                // It moves with its binding ([dcl.struct.bind]/4).
-                return;
-            }
-            let e = ast.first(x);
-            let tag = self.plain_tag(x);
-            sum.any.put(e);
-            if ast.decls.get(x).kind() != DeclKind::CXXRecord {
-                sum.nonclass.put(e);
-            }
-            if !tag {
-                sum.nontag.put(e);
-            }
-            if !self.hides_tags(x) {
-                sum.nonhider.put(e);
-            }
-            match self.conflict_class(x, templated, place) {
-                ConflictClass::Plain(v, k) => sum.plain.entry((v, k)).or_default().put(e),
-                ConflictClass::Template => sum.template.put(e),
-                ConflictClass::Other => {
-                    sum.other.put(e);
-                    if !tag {
-                        sum.other_nontag.put(e);
-                    }
-                }
-            }
+        let put = |sum: &mut NameSummary, x: DeclId, templated: bool, block: bool| {
+            self.put_summary(sum, x, templated, block);
         };
         if let NsRef::Real(td) = t {
             for (x, flags) in ast.lookup.lookup_local(td, name).iter_with_flags() {
@@ -2675,7 +3086,7 @@ impl<'a, 'c> View<'a, 'c> {
                             sum.table_usings.push(u);
                         }
                     }
-                    None => put(&mut sum, x, false, Place::In(t)),
+                    None => put(&mut sum, x, false, false),
                 }
             }
         }
@@ -2686,12 +3097,12 @@ impl<'a, 'c> View<'a, 'c> {
                         sum.added_usings.push(u);
                     }
                 }
-                None => put(&mut sum, a, false, Place::In(t)),
+                None => put(&mut sum, a, false, false),
             }
         }
         for fr in self.moved_friends(t, name) {
             if fr.side != Side::Specialization {
-                put(&mut sum, fr.decl, fr.side == Side::Templated, Place::In(t));
+                put(&mut sum, fr.decl, fr.side == Side::Templated, false);
             }
         }
         // Block-scope declarations bind their names in `t`
@@ -2699,7 +3110,7 @@ impl<'a, 'c> View<'a, 'c> {
         // brought into `t` conflicts with or redeclares them too.
         for &x in self.local_externs().get(&(t, name)).map_or(&[][..], Vec::as_slice) {
             if !self.in_remove(x) {
-                put(&mut sum, x, self.in_templated(x), Place::Unchecked);
+                put(&mut sum, x, self.in_templated(x), true);
             }
         }
         sum.namespace =
@@ -2713,6 +3124,43 @@ impl<'a, 'c> View<'a, 'c> {
         let sum = std::rc::Rc::new(sum);
         self.summaries.borrow_mut().insert((t, name), std::rc::Rc::clone(&sum));
         sum
+    }
+
+    /// Refuses when a declaration the view adds contains a block-scope
+    /// function or `extern` variable declaration named `name`: it binds
+    /// the name in the declaration's new namespace
+    /// ([dcl.meaning.general]/3.5, [basic.link]/7), which the view does
+    /// not check against what is declared there. One pass over the
+    /// block-scope declarations of the unit ([`View::local_externs`]).
+    fn moved_block_externs(&self, name: DeclName) {
+        let ast = self.ast;
+        if self.cf.add.is_empty() {
+            return;
+        }
+        for (&(_, n), xs) in self.local_externs() {
+            step(1);
+            if n != name {
+                continue;
+            }
+            for &x in xs {
+                let mut cur = ast.decls.lexical_ctx(x);
+                for _ in 0..CHAIN_BOUND {
+                    step(1);
+                    let Some(c) = cur else { break };
+                    if matches!(
+                        ast.decls.get(c).kind(),
+                        DeclKind::Namespace | DeclKind::TranslationUnit
+                    ) {
+                        break;
+                    }
+                    if !self.add_namespaces_of(c).is_empty() {
+                        self.refuse(NsViewError::Unanswerable(c));
+                        return;
+                    }
+                    cur = ast.decls.lexical_ctx(c);
+                }
+            }
+        }
     }
 
     /// The block-scope function and `extern` variable declarations of the
@@ -3007,48 +3455,6 @@ impl<'a, 'c> View<'a, 'c> {
     fn class_pattern(&self, a: DeclId) -> DeclId {
         let ast = self.ast;
         ast.first(ast.template_info(a).and_then(|i| i.pattern).unwrap_or(a))
-    }
-
-    /// False only when declarations `a` and `b` (a shadow stands for its
-    /// target) cannot correspond ([basic.scope.scope]/4) nor declare one
-    /// entity: the same entity; two functions, neither with C language
-    /// linkage, whose parameter-type-lists (or `...`) differ; a function
-    /// and a function template; or a class or enumeration and a
-    /// variable, function, function template or enumerator (the type is
-    /// hidden, [basic.scope.hiding]/2). Anything else may. Two functions'
-    /// parameter types are compared only when each reads the same where
-    /// the view puts it (`a` at `a_place`, `b` where it stands;
-    /// [`View::types_shift`]).
-    fn may_correspond(&self, a: DeclId, b: DeclId, a_place: Place) -> bool {
-        let ast = self.ast;
-        let (a, b) = (ast.strip_shadow(a), ast.strip_shadow(b));
-        if ast.first(a) == ast.first(b) {
-            return false;
-        }
-        match (ast.decls.get(a).kind(), ast.decls.get(b).kind()) {
-            (DeclKind::Function, DeclKind::Function) => {
-                if ast.is_extern_c(a)
-                    || ast.is_extern_c(b)
-                    || self.types_shift(a, a_place)
-                    || self.types_shift(b, Place::Own)
-                {
-                    return true;
-                }
-                let types = &ast.types;
-                let proto = |d: DeclId| ast.decls.get(d).ty().and_then(|q| types.proto(q));
-                let (Some(p), Some(q)) = (proto(a), proto(b)) else { return true };
-                let (pa, qa) = (types.params(p), types.params(q));
-                p.variadic() == q.variadic()
-                    && pa.len() == qa.len()
-                    && pa.iter().zip(qa).all(|(&x, &y)| types.canonical(x) == types.canonical(y))
-            }
-            (DeclKind::Function, DeclKind::FunctionTemplate)
-            | (DeclKind::FunctionTemplate, DeclKind::Function) => false,
-            _ => {
-                !(self.plain_tag(a) && self.hides_tags(b)
-                    || self.plain_tag(b) && self.hides_tags(a))
-            }
-        }
     }
 
     /// The declaration to report for table entry `d` (not removed): `d`,

@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use kiln_ast::decl::{DeclKind, FriendKind};
-use kiln_ast::names::{DeclName, OverloadedOperator};
+use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::ns_lookup::{
     NewNs, NsCounterfactual, NsFound, NsHeld, NsHow, NsLookup, NsRef, NsUsing, NsUsingSet,
     NsViewError, lookup_in_namespace, ns_closure, resolve_ns_path,
@@ -30,6 +30,8 @@ struct Unit {
     ast: Ast,
     i: Arc<Interner>,
     sm: SourceManager,
+    /// The source text.
+    src: String,
 }
 
 /// Parses `src`, which must compile without errors (warnings allowed:
@@ -43,6 +45,14 @@ fn parse(src: &str) -> Unit {
 /// [`parse`], the written-reference and declaration-extent tables on or
 /// off.
 fn parse_with(src: &str, written: bool) -> Unit {
+    match parse_checked(src, written) {
+        Ok(u) => u,
+        Err(errors) => panic!("unexpected errors: {errors:?}"),
+    }
+}
+
+/// [`parse_with`], the errors returned instead.
+fn parse_checked(src: &str, written: bool) -> Result<Unit, Vec<String>> {
     let i = Arc::new(Interner::new());
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
@@ -53,9 +63,11 @@ fn parse_with(src: &str, written: bool) -> Unit {
     let ast = parse_file(&sm, &i, file, &engine, target, &opts);
     let errors: Vec<String> =
         sink.take().iter().filter(|d| d.level == Level::Error).map(|d| d.message.clone()).collect();
-    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
     drop(engine);
-    Unit { ast, i, sm }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok(Unit { ast, i, sm, src: src.to_owned() })
 }
 
 impl Unit {
@@ -200,14 +212,145 @@ impl Unit {
 
     /// The rendered lookup of `n` in `ns` under a counterfactual.
     fn qr(&self, ns: NsRef, n: &str, cf: &NsCounterfactual<'_>) -> String {
-        self.render(&lookup_in_namespace(&self.ast, ns, self.id(n), cf).unwrap(), cf)
+        self.render(&self.view(ns, self.id(n), cf).unwrap(), cf)
     }
 
     /// The error of the lookup of `n` in `p` under a counterfactual.
     fn qe(&self, p: &str, n: &str, cf: &NsCounterfactual<'_>) -> NsViewError {
-        lookup_in_namespace(&self.ast, NsRef::Real(self.ns(p)), self.id(n), cf)
-            .map(|r| self.render(&r, cf))
-            .unwrap_err()
+        self.view(NsRef::Real(self.ns(p)), self.id(n), cf).map(|r| self.render(&r, cf)).unwrap_err()
+    }
+
+    /// [`lookup_in_namespace`] under `cf`, checked against the moved
+    /// program ([`assert_view_matches_move`]).
+    fn view(
+        &self,
+        ns: NsRef,
+        name: DeclName,
+        cf: &NsCounterfactual<'_>,
+    ) -> Result<NsLookup, NsViewError> {
+        let r = lookup_in_namespace(&self.ast, ns, name, cf);
+        assert_view_matches_move(self, cf, ns, name);
+        r
+    }
+
+    /// The text of declaration `d`'s whole extent (spec/ast.md §19),
+    /// whitespace collapsed; its name and kind when it has none.
+    fn decl_text(&self, d: DeclId) -> String {
+        let text = self
+            .ast
+            .decl_extent(d)
+            .filter(|e| e.full.is_valid())
+            .and_then(|e| self.sm.span_text(e.full));
+        match text {
+            Some(t) => t.split_whitespace().collect::<Vec<_>>().join(" "),
+            None => format!("{}#{:?}", self.name(d), self.ast.decls.get(d).kind()),
+        }
+    }
+
+    /// The `::`-separated names of the namespaces from the translation
+    /// unit to `n` (an unnamed one is an empty component), as
+    /// [`Unit::ns`] takes them.
+    fn ns_path(&self, n: DeclId) -> String {
+        let mut parts = Vec::new();
+        let mut cur = self.ast.first(n);
+        while cur != self.ast.tu {
+            let d = self.ast.decls.get(cur);
+            parts.push(if d.name().is_empty() { String::new() } else { self.name(cur) });
+            cur = self.ast.first(d.ctx().expect("a namespace's parent"));
+        }
+        parts.reverse();
+        parts.join("::")
+    }
+
+    /// `r`'s namespace path ([`Unit::ns_path`]); `None` for one the view
+    /// creates.
+    fn ns_ref_path(&self, r: NsRef) -> Option<String> {
+        match r {
+            NsRef::Real(d) => Some(self.ns_path(d)),
+            NsRef::New(_) => None,
+        }
+    }
+
+    /// A lookup result as the moved program would spell it: each entity
+    /// by the texts of its declarations that `cf` keeps (the reported one,
+    /// the latest, depends on where a moved one is pasted; a namespace by
+    /// its path), how it became visible by namespace paths (not lines or
+    /// directive identities), sorted. `None` when a using-declaration's
+    /// set was not recomputed (no claim) or the view creates a namespace.
+    fn canonical(&self, r: &NsLookup, cf: &NsCounterfactual<'_>) -> Option<Vec<String>> {
+        let ast = &self.ast;
+        // The namespace whose member `x` is under `cf`.
+        let home = |x: DeclId| -> Option<DeclId> {
+            if let Some(&(at, _)) = cf.add.iter().find(|&&(_, a)| a == x) {
+                return match at {
+                    NsRef::Real(n) => Some(ast.first(n)),
+                    NsRef::New(_) => None,
+                };
+            }
+            if cf.remove.iter().any(|&(_, r)| r == x) {
+                return None;
+            }
+            let c = ast.decls.get(x).ctx()?;
+            Some(ast.primary_context(ast.redecl_context(c)))
+        };
+        // A declaration written at namespace scope (not a friend or a
+        // block-scope one, which no move pastes).
+        let at_ns = |x: DeclId| {
+            ast.decls.lexical_ctx(x).is_some_and(|c| {
+                matches!(
+                    ast.decls.get(c).kind(),
+                    DeclKind::Namespace
+                        | DeclKind::TranslationUnit
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                )
+            })
+        };
+        let entity = |d: DeclId| -> Option<String> {
+            if ast.decls.get(d).kind() == DeclKind::Namespace {
+                return Some(format!("namespace {}", self.ns_ref_path(NsRef::Real(d))?));
+            }
+            let h = home(d);
+            let mut t: Vec<String> = ast
+                .redecls_of(d)
+                .filter(|&x| at_ns(x) && home(x) == h)
+                .map(|x| self.decl_text(x))
+                .collect();
+            if t.is_empty() {
+                t.push(self.decl_text(d));
+            }
+            t.sort();
+            Some(t.join(" | "))
+        };
+        let held = |h: &NsHeld| -> Option<String> {
+            Some(match h {
+                NsHeld::Own => "own".to_owned(),
+                NsHeld::Inline { via } => format!("inline({})", self.ns_ref_path(*via)?),
+                NsHeld::UsingDecl(u) => {
+                    if u.set == NsUsingSet::NotRecomputed {
+                        return None;
+                    }
+                    format!("using({})", self.ns_ref_path(u.at)?)
+                }
+            })
+        };
+        let mut out = Vec::new();
+        for f in &r.found {
+            let NsRef::Real(d) = f.decl else { return None };
+            let how = match &f.how {
+                NsHow::Own => "own".to_owned(),
+                NsHow::Inline { via } => format!("inline({})", self.ns_ref_path(*via)?),
+                NsHow::UsingDecl(u) => held(&NsHeld::UsingDecl(*u))?,
+                NsHow::Directive { path, held: h, .. } => {
+                    let p: Option<Vec<String>> =
+                        path.iter().map(|&n| self.ns_ref_path(n)).collect();
+                    format!("dir[{}]/{}", p?.join(","), held(h)?)
+                }
+            };
+            out.push(format!("{} :: {how}", entity(d)?));
+        }
+        out.sort();
+        Some(out)
     }
 
     /// The namespace `path` (`"acme::a"`) names from the translation unit
@@ -230,6 +373,215 @@ impl Unit {
             .collect();
         assert_eq!(v.len(), 1, "one {kind:?} in {p}: {v:?}");
         v[0]
+    }
+}
+
+/// What [`assert_view_matches_move`] did with one lookup, summed over a
+/// test run (per thread).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct HarnessCounts {
+    /// Moved programs whose plain answer the view's matched.
+    matched: u32,
+    /// Lookups the view refused (or answered with a set it did not
+    /// recompute), at either placement.
+    refused: u32,
+    /// Moved programs kiln rejects (outside the contract).
+    ill_formed: u32,
+    /// Views the harness cannot spell as a moved program (a created or
+    /// re-homed namespace, a member of a linkage block).
+    unspellable: u32,
+}
+
+thread_local! {
+    static HARNESS: std::cell::Cell<HarnessCounts> =
+        const { std::cell::Cell::new(HarnessCounts { matched: 0, refused: 0, ill_formed: 0, unspellable: 0 }) };
+}
+
+/// Adds to this thread's [`HarnessCounts`].
+fn harness_count(f: impl FnOnce(&mut HarnessCounts)) {
+    HARNESS.with(|h| {
+        let mut c = h.get();
+        f(&mut c);
+        h.set(c);
+    });
+}
+
+/// This thread's [`HarnessCounts`], reset.
+fn harness_take() -> HarnessCounts {
+    HARNESS.with(|h| h.replace(HarnessCounts::default()))
+}
+
+thread_local! {
+    /// The last moved programs parsed ([`parse_moved`]).
+    static MOVED: std::cell::RefCell<Vec<(String, Option<std::rc::Rc<Unit>>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `src` parsed, `None` when kiln rejects it; the last few are kept, as
+/// one moved program answers every lookup of a view.
+fn parse_moved(src: &str) -> Option<std::rc::Rc<Unit>> {
+    if let Some(u) =
+        MOVED.with(|m| m.borrow().iter().find(|(s, _)| s == src).map(|(_, u)| u.clone()))
+    {
+        return u;
+    }
+    let u = parse_checked(src, true).ok().map(std::rc::Rc::new);
+    MOVED.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() >= 4 {
+            m.remove(0);
+        }
+        m.push((src.to_owned(), u.clone()));
+    });
+    u
+}
+
+/// The declaration whose text stands for `d` in a moved program: a
+/// shadow's using-declaration, else `d`; `None` for one written inside
+/// another declaration (an enumerator, an anonymous union's member: its
+/// carrier's text moves it), and `Err` for one the harness cannot spell
+/// (a member of a linkage block or `export` block).
+fn spelled(u: &Unit, d: DeclId) -> Result<Option<DeclId>, ()> {
+    let ast = &u.ast;
+    let d = match ast.decls.get(d).kind() {
+        DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => ast.shadow_using(d).ok_or(())?,
+        _ => d,
+    };
+    match ast.decls.lexical_ctx(d).map(|c| ast.decls.get(c).kind()) {
+        Some(DeclKind::Namespace | DeclKind::TranslationUnit) => Ok(Some(d)),
+        Some(DeclKind::LinkageSpec | DeclKind::Export) | None => Err(()),
+        Some(_) => Ok(None),
+    }
+}
+
+/// The program `cf` stands for, written out twice: each removed
+/// declaration's extent cut, each added one's text pasted at the start of
+/// its namespace's first opening, then at the end of its last opening.
+/// `None` when the harness cannot spell the view (a created or re-homed
+/// namespace, a member of a linkage or `export` block, overlapping
+/// extents).
+fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<[String; 2]> {
+    let ast = &u.ast;
+    if !cf.new_ns.is_empty() || !cf.rehome_ns.is_empty() {
+        return None;
+    }
+    let off = |l: kiln_source::Loc| u.sm.offset_of(l).map(|(_, o)| o as usize);
+    // Cuts: the removed declarations' extents.
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    for &(_, r) in cf.remove {
+        let Some(r) = spelled(u, r).ok()? else { continue };
+        let e = ast.decl_extent(r).filter(|e| e.full.is_valid())?;
+        let cut = (off(e.full.lo)?, off(e.full.hi)?);
+        if !cuts.contains(&cut) {
+            cuts.push(cut);
+        }
+    }
+    cuts.sort_unstable();
+    if cuts.windows(2).any(|w| w[1].0 < w[0].1) {
+        return None;
+    }
+    // Pastes: by destination, in `add` order.
+    let mut pastes: Vec<(DeclId, String)> = Vec::new();
+    let mut seen: Vec<DeclId> = Vec::new();
+    for &(at, a) in cf.add {
+        let Some(a) = spelled(u, a).ok()? else { continue };
+        if seen.contains(&a) {
+            continue;
+        }
+        seen.push(a);
+        let text = ast
+            .decl_extent(a)
+            .filter(|e| e.full.is_valid())
+            .and_then(|e| u.sm.span_text(e.full))?;
+        let NsRef::Real(at) = at else { return None };
+        let at = ast.first(at);
+        match pastes.iter_mut().find(|(n, _)| *n == at) {
+            Some((_, t)) => {
+                t.push_str(text);
+                t.push_str("\n;\n");
+            }
+            None => pastes.push((at, format!("\n{text}\n;\n"))),
+        }
+    }
+    let mut out = [String::new(), String::new()];
+    for (at_end, moved) in [false, true].into_iter().zip(&mut out) {
+        // (offset, text inserted) and the cuts, applied from the end.
+        let mut edits: Vec<(usize, usize, &str)> =
+            cuts.iter().map(|&(lo, hi)| (lo, hi, "")).collect();
+        for (n, text) in &pastes {
+            let pos = if *n == ast.tu {
+                if at_end { u.src.len() } else { 0 }
+            } else {
+                let openings = ast.redecls_of(*n);
+                let pick = if at_end { openings.max() } else { openings.min() };
+                let body = pick.and_then(|o| ast.decl_extent(o)).map(|e| e.body)?;
+                if !body.is_valid() {
+                    return None;
+                }
+                if at_end { off(body.hi)? - 1 } else { off(body.lo)? + 1 }
+            };
+            if cuts.iter().any(|&(lo, hi)| lo < pos && pos < hi) {
+                return None;
+            }
+            edits.push((pos, pos, text.as_str()));
+        }
+        // Later edits first; at one offset, an insertion after a cut.
+        edits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        moved.clone_from(&u.src);
+        for (lo, hi, t) in edits {
+            moved.replace_range(lo..hi, t);
+        }
+    }
+    Some(out)
+}
+
+/// The differential check of spec/ast.md §4.3.1: the program `cf` stands
+/// for, written out by [`moved_sources`] at both placements, parsed by
+/// kiln and asked the plain lookup of `name` in `ns`, must give what the
+/// view gives, unless the view refuses (or flags a set it did not
+/// recompute) or kiln rejects the moved program. Counted in
+/// [`HarnessCounts`].
+fn assert_view_matches_move(u: &Unit, cf: &NsCounterfactual<'_>, ns: NsRef, name: DeclName) {
+    if cf.is_empty() {
+        return;
+    }
+    let viewed = lookup_in_namespace(&u.ast, ns, name, cf);
+    let Ok(Some(viewed)) = viewed.as_ref().map(|r| u.canonical(r, cf)) else {
+        harness_count(|c| c.refused += 1);
+        return;
+    };
+    let spelled_name = match u.ast.names.view(name) {
+        DeclNameView::Identifier(s) => Some(u.i.as_str(s).to_owned()),
+        DeclNameView::Operator(_) => u.ast.names.simple_spelling(name, &u.i),
+        _ => None,
+    };
+    let (Some(qpath), Some(name_s), Some(sources)) =
+        (u.ns_ref_path(ns), spelled_name, moved_sources(u, cf))
+    else {
+        harness_count(|c| c.unspellable += 1);
+        return;
+    };
+    for (at_end, moved) in [false, true].into_iter().zip(sources) {
+        let Some(m) = parse_moved(&moved) else {
+            harness_count(|c| c.ill_formed += 1);
+            continue;
+        };
+        let mname = match u.ast.names.view(name) {
+            DeclNameView::Operator(op) => DeclName::operator(op),
+            _ => m.id(&name_s),
+        };
+        let plain =
+            lookup_in_namespace(&m.ast, NsRef::Real(m.ns(&qpath)), mname, &NsCounterfactual::NONE)
+                .expect("a plain lookup");
+        let expect = m.canonical(&plain, &NsCounterfactual::NONE).expect("a plain answer");
+        assert_eq!(
+            viewed,
+            expect,
+            "the view differs from the moved program ({}) for {qpath}::{name_s}:\n{}\n--- moved:\n{moved}",
+            if at_end { "pasted at the end" } else { "pasted at the start" },
+            u.src
+        );
+        harness_count(|c| c.matched += 1);
     }
 }
 
@@ -434,7 +786,7 @@ fn counterfactual_repro_move_of_k() {
         ..Default::default()
     };
     let eq = DeclName::operator(OverloadedOperator::EqualEqual);
-    let r = lookup_in_namespace(&u.ast, NsRef::Real(acme), eq, &cf).unwrap();
+    let r = u.view(NsRef::Real(acme), eq, &cf).unwrap();
     assert_eq!(u.render(&r, &cf), "operator==@3 dir[other]@4/own");
     assert_eq!(u.qc("acme", "k", &cf), "k@5 own");
     assert_eq!(u.qc("legacy", "k", &cf), "");
@@ -549,7 +901,7 @@ fn counterfactual_new_destination_namespace() {
     assert_eq!(u.qc("legacy", "a", &cf), "");
     assert_eq!(u.qc("", "acme", &cf), "new:acme own");
     // An index past `new_ns` is an error.
-    let r = lookup_in_namespace(&u.ast, NsRef::New(7), u.id("f"), &cf);
+    let r = u.view(NsRef::New(7), u.id("f"), &cf);
     assert_eq!(r, Err(NsViewError::NoSuchNewNs(7)));
 }
 
@@ -846,9 +1198,8 @@ fn counterfactual_rejected_entries() {
          namespace al = L;",
     );
     let (l, v1, f, alias) = (u.ns("L"), u.ns("L::v1"), u.decl("L::v1", "f"), u.decl("", "al"));
-    let look = |ns: NsRef, cf: &NsCounterfactual<'_>| {
-        lookup_in_namespace(&u.ast, ns, u.id("f"), cf).map(|r| u.render(&r, cf))
-    };
+    let look =
+        |ns: NsRef, cf: &NsCounterfactual<'_>| u.view(ns, u.id("f"), cf).map(|r| u.render(&r, cf));
     let lr = NsRef::Real(l);
     let cf = NsCounterfactual { remove: &[(lr, v1)], ..Default::default() };
     assert_eq!(look(lr, &cf), Err(NsViewError::NamespaceInAddRemove(v1)));
@@ -945,13 +1296,13 @@ fn counterfactual_parent_cycle() {
         NewNs { parent: NsRef::New(0), name: u.sym("y"), inline: true },
     ];
     let cf = NsCounterfactual { new_ns: &new_ns, ..Default::default() };
-    let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ast.tu), u.id("x"), &cf);
+    let r = u.view(NsRef::Real(u.ast.tu), u.id("x"), &cf);
     assert!(matches!(r, Err(NsViewError::ParentCycle(_))), "{r:?}");
     let cf = NsCounterfactual {
         rehome_ns: &[(u.ns("A"), NsRef::Real(u.ns("A::B")))],
         ..Default::default()
     };
-    let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ns("A")), u.id("B"), &cf);
+    let r = u.view(NsRef::Real(u.ns("A")), u.id("B"), &cf);
     assert!(matches!(r, Err(NsViewError::ParentCycle(_))), "{r:?}");
 }
 
@@ -1366,7 +1717,7 @@ fn counterfactual_move_into_declaring_namespace() {
         let add = [(b, d)];
         let remove = [(a, d)];
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-        lookup_in_namespace(&u.ast, b, u.id(n), &cf).map(|r| u.render(&r, &cf)).map_err(|e| (e, d))
+        u.view(b, u.id(n), &cf).map(|r| u.render(&r, &cf)).map_err(|e| (e, d))
     };
     let refused = |r: Result<String, (NsViewError, DeclId)>| match r {
         Err((NsViewError::Unanswerable(x), d)) => x == d,
@@ -1448,9 +1799,7 @@ fn counterfactual_move_using_with_overload() {
         let add = [(app, using), (app, fi)];
         let remove = [(lib, using), (lib, fi)];
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-        lookup_in_namespace(&u.ast, app, u.id("f"), &cf)
-            .map(|r| u.render(&r, &cf))
-            .map_err(|e| (e, fi))
+        u.view(app, u.id("f"), &cf).map(|r| u.render(&r, &cf)).map_err(|e| (e, fi))
     };
     let base = "namespace X { void f(); }
          namespace lib { using X::f; void f(int); }\n";
@@ -1476,9 +1825,7 @@ fn counterfactual_added_directive_written_name() {
         let add = [(app, dir)];
         let remove = [(lib, dir)];
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-        lookup_in_namespace(&u.ast, app, u.id("f"), &cf)
-            .map(|r| u.render(&r, &cf))
-            .map_err(|e| (e, dir))
+        u.view(app, u.id("f"), &cf).map(|r| u.render(&r, &cf)).map_err(|e| (e, dir))
     };
     let refused = |r: Result<String, (NsViewError, DeclId)>| matches!(r, Err((NsViewError::Unanswerable(x), d)) if x == d);
     assert!(refused(moved(
@@ -1665,7 +2012,7 @@ fn counterfactual_added_name_on_written_path() {
         Err(NsViewError::Unanswerable(b))
     );
     assert_eq!(
-        lookup_in_namespace(&u.ast, NsRef::Real(b), u.id("f"), &cf).map(|r| u.render(&r, &cf)),
+        u.view(NsRef::Real(b), u.id("f"), &cf).map(|r| u.render(&r, &cf)),
         Err(NsViewError::Unanswerable(b))
     );
     // Unrelated: answered.
@@ -1783,7 +2130,7 @@ fn counterfactual_move_class_with_friends() {
         let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
         let c = u.decl("A", "C");
         let cf = NsCounterfactual { add: &[(b, c)], remove: &[(a, c)], ..Default::default() };
-        lookup_in_namespace(&u.ast, b, u.id("f"), &cf).map(|r| u.render(&r, &cf))
+        u.view(b, u.id("f"), &cf).map(|r| u.render(&r, &cf))
     };
     let refused = |r: Result<String, NsViewError>| matches!(r, Err(NsViewError::Unanswerable(_)));
     assert!(refused(moved(
@@ -1827,13 +2174,13 @@ fn counterfactual_move_class_with_friends() {
         remove: &[(na, cc), (nd, df)],
         ..Default::default()
     };
-    assert!(refused(lookup_in_namespace(&u.ast, nb, u.id("f"), &cf).map(|r| u.render(&r, &cf))));
+    assert!(refused(u.view(nb, u.id("f"), &cf).map(|r| u.render(&r, &cf))));
     let cf = NsCounterfactual {
         add: &[(nb, cc), (nb, ce)],
         remove: &[(na, cc), (nd, ce)],
         ..Default::default()
     };
-    assert!(refused(lookup_in_namespace(&u.ast, nb, u.id("f"), &cf).map(|r| u.render(&r, &cf))));
+    assert!(refused(u.view(nb, u.id("f"), &cf).map(|r| u.render(&r, &cf))));
 }
 
 /// A namespace-scope structured binding declaration declares its
@@ -1874,7 +2221,7 @@ fn move_c(src: &str, name: &str) -> Result<String, NsViewError> {
     let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
     let c = u.decl("A", "C");
     let cf = NsCounterfactual { add: &[(b, c)], remove: &[(a, c)], ..Default::default() };
-    lookup_in_namespace(&u.ast, b, u.id(name), &cf).map(|r| u.render(&r, &cf))
+    u.view(b, u.id(name), &cf).map(|r| u.render(&r, &cf))
 }
 
 fn refused(r: &Result<String, NsViewError>) -> bool {
@@ -2113,6 +2460,43 @@ fn counterfactual_overload_move_cost_is_linear() {
         large <= small * 5,
         "moving overloads made the lookup superlinear: {large} steps for 2000 against {small} for 500"
     );
+    // A using-declaration of n overloads moved next to another of n: the
+    // destination's set is summarized by parameter-type-list too (pairwise,
+    // 2,000 took 0.35 s).
+    let using = |n: usize| {
+        let mut s = String::new();
+        for k in 0..n {
+            let _ = writeln!(s, "struct S{k} {{}}; struct T{k} {{}};");
+        }
+        s += "namespace C {\n";
+        for k in 0..n {
+            let _ = writeln!(s, "void f(S{k});");
+        }
+        s += "}\nnamespace D {\n";
+        for k in 0..n {
+            let _ = writeln!(s, "void f(T{k});");
+        }
+        s += "}\nnamespace A { using C::f; }\nnamespace B { using D::f; }\n";
+        let u = parse(&s);
+        let (src, dst) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+        let ud: Vec<DeclId> = u.ast.members(u.ns("A")).collect();
+        let add: Vec<_> = ud.iter().map(|&m| (dst, m)).collect();
+        let remove: Vec<_> = ud.iter().map(|&m| (src, m)).collect();
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        kiln_ast::ns_lookup::view_steps();
+        let start = std::time::Instant::now();
+        let r = lookup_in_namespace(&u.ast, dst, u.id("f"), &cf).expect("answered");
+        let e = start.elapsed();
+        assert_eq!(r.found.len(), 2 * n);
+        (kiln_ast::ns_lookup::view_steps(), e)
+    };
+    let (small, ts) = using(500);
+    let (large, tl) = using(2000);
+    println!("using sets: 500 in {small} steps ({ts:?}); 2000 in {large} steps ({tl:?})");
+    assert!(
+        large <= small * 5,
+        "two using-declarations' sets compared superlinearly: {large} steps for 2000 against {small} for 500"
+    );
 }
 
 /// An `extern "C"` or `export` block is not a declaration a view moves:
@@ -2195,11 +2579,11 @@ fn counterfactual_namespace_into_same_name() {
             NsCounterfactual { new_ns: &new, ..Default::default() }
         };
         for &(p, n) in probes {
-            let r = lookup_in_namespace(&u.ast, NsRef::Real(u.ns(p)), u.id(n), &cf);
+            let r = u.view(NsRef::Real(u.ns(p)), u.id(n), &cf);
             assert!(matches!(r, Err(NsViewError::Unanswerable(_))), "{src} {p}::{n}: {r:?}");
         }
         if !mv {
-            let r = lookup_in_namespace(&u.ast, NsRef::New(0), u.id("z"), &cf);
+            let r = u.view(NsRef::New(0), u.id("z"), &cf);
             assert!(matches!(r, Err(NsViewError::Unanswerable(_))), "{src} new X: {r:?}");
         }
     };
@@ -2265,7 +2649,7 @@ fn move_names(src: &str, moved: &[&str], names: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     for ns in [a, b] {
         for &n in names {
-            out.push(match lookup_in_namespace(&u.ast, ns, u.id(n), &cf) {
+            out.push(match u.view(ns, u.id(n), &cf) {
                 Ok(r) => u.render(&r, &cf),
                 Err(NsViewError::Unanswerable(_)) => "!".to_owned(),
                 Err(e) => panic!("{src}: {e:?}"),
@@ -2536,10 +2920,7 @@ fn counterfactual_move_rereads_parameter_types() {
     let add: Vec<_> = fs.iter().map(|&d| (b, d)).collect();
     let remove: Vec<_> = fs.iter().map(|&d| (a, d)).collect();
     let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-    assert!(matches!(
-        lookup_in_namespace(&u.ast, b, u.id("f"), &cf),
-        Err(NsViewError::Unanswerable(_))
-    ));
+    assert!(matches!(u.view(b, u.id("f"), &cf), Err(NsViewError::Unanswerable(_))));
     // A declaration of the destination is read again too: `S` moved into
     // `B` may come before `B::f(S)`, which then is `f(T)` (one function).
     let dest = "struct S {}; namespace A { struct S {}; using T = S; void f(T); }
@@ -2555,6 +2936,99 @@ fn counterfactual_move_rereads_parameter_types() {
     assert_eq!(move_names(fr_ok, &["C"], &["g"]), ["", "g@2 own"]);
 }
 
+/// A name a function's parameter types write may find the same typedef,
+/// alias template or variable from the destination while that
+/// declaration reads its own names differently in the view (it moves
+/// too, or what it names does): clang 19 on each moved source accepts
+/// `auto q = &B::f;`, one `B::f`, so the view answers one `B::f` or
+/// refuses, never two (the differential harness checks an answer against
+/// the moved program). A class keeps its identity; a default argument is
+/// not part of the parameter-type-list ([dcl.fct]/5), and a class found
+/// through a using-directive of an enclosing namespace is found from the
+/// destination too: answered.
+#[test]
+fn counterfactual_move_rereads_what_parameter_names_find() {
+    for (src, moved) in [
+        (
+            "using L = int; namespace A { using T = L; void f(T); }
+             namespace B { using L = long; void f(long); }",
+            &["T", "f"][..],
+        ),
+        (
+            "struct S {}; namespace A { using U = S; void f(U); }
+             namespace B { struct S {}; using V = S; void f(V); }",
+            &["U", "f"],
+        ),
+        (
+            "using L = int; namespace A { using T = L; using U = T; void f(U); }
+             namespace B { using L = long; void f(long); }",
+            &["T", "U", "f"],
+        ),
+        (
+            "constexpr int N = 1; namespace A { constexpr int M = N; void f(int (&)[M]); }
+             namespace B { constexpr int N = 2; void f(int (&)[2]); }",
+            &["M", "f"],
+        ),
+        (
+            "int x; namespace A { auto& y = x; void f(decltype(y)); }
+             namespace B { long x; void f(long&); }",
+            &["y", "f"],
+        ),
+        (
+            "using L = int; namespace A { using FT = void(L); FT f; }
+             namespace B { using L = long; void f(long); }",
+            &["FT", "f"],
+        ),
+        (
+            "template <class X> struct W {}; using L = int;
+             namespace A { template <class X> using V = W<L>; void f(V<int>); }
+             namespace B { using L = long; void f(W<long>); }",
+            &["V", "f"],
+        ),
+        // The destination's `T` names `S`, which may be `A::S` once it is
+        // in `B` (the view does not place it).
+        (
+            "struct S {}; namespace A { struct S {}; using U = S; void f(U); }
+             namespace B { using T = S; void f(T); }",
+            &["S", "U", "f"],
+        ),
+        // A qualified name finds the same typedef, which names `::L` once
+        // `A::L` moves away.
+        (
+            "using L = long;
+             namespace A { using L = int; namespace E { using T = L; } void f(A::E::T); }
+             namespace B { void f(long); }",
+            &["L", "f"],
+        ),
+    ] {
+        let found = move_names(src, moved, &["f"]).remove(1);
+        assert!(found == "!" || found.split("; ").count() == 1, "{src}: {found}");
+    }
+    for src in [
+        "namespace D { struct S {}; } using namespace D;
+         namespace A { void f(S); } namespace B { void f(long); }",
+        "int g(int); namespace A { void f(int x = g(0)); } namespace B { void f(long); }",
+        "using T = int; namespace A { void f(T); } namespace B { void f(long); }",
+    ] {
+        let found = move_names(src, &["f"], &["f"]).remove(1);
+        assert_eq!(found.split("; ").count(), 2, "{src}: {found}");
+    }
+}
+
+/// A block-scope function declaration binds its name in its innermost
+/// enclosing namespace ([dcl.meaning.general]/3.5): moved with the
+/// function around it, it may conflict with what the destination
+/// declares, which the view does not check (refused); one in the
+/// destination is not compared with what the view brings there
+/// (refused).
+#[test]
+fn counterfactual_block_externs_refuse() {
+    let moved = "namespace A { void g() { extern int f(long); } } namespace B { void f(long); }";
+    assert_eq!(move_names(moved, &["g"], &["f", "g"]), ["!", "", "!", "g@1 own"]);
+    let dest = "namespace A { void f(int); } namespace B { void h() { extern void f(long); } }";
+    assert_eq!(move_names(dest, &["f"], &["f"])[1], "!");
+}
+
 /// [namespace.qual]/2 is ordinary lookup: `N`'s own variable `S` ends it
 /// before the closure, so `N::S` is the variable alone (clang 19: `N::S`
 /// in an expression is the `int`). The type-only lookup of
@@ -2564,4 +3038,140 @@ fn counterfactual_move_rereads_parameter_types() {
 fn ordinary_lookup_stops_at_a_non_type() {
     let u = parse("namespace D { struct S {}; }\nnamespace N { int S; using namespace D; }");
     assert_eq!(u.qi("N", "S"), "S@2 own");
+}
+
+/// A fixed-seed generator of small units (types, typedefs, constants,
+/// overloads and using-directives in a few namespaces, `B` reopened) and
+/// moves of `A`'s members into `B`: every lookup of the vocabulary in
+/// `A`, `B` and the translation unit goes through the differential
+/// harness ([`assert_view_matches_move`]), at both placements.
+#[test]
+fn counterfactual_generated_moves_match_the_moved_program() {
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            // SplitMix64.
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+        fn pick<'a>(&mut self, v: &[&'a str]) -> &'a str {
+            v[self.below(v.len())]
+        }
+    }
+    const TYPES: &[&str] = &["int", "long", "S", "T", "::S", "D::S", "int (&)[N]", "int (&)[2]"];
+    let decl = |r: &mut Rng, directive: bool| -> String {
+        match r.below(if directive { 11 } else { 10 }) {
+            0 => "struct S {};".to_owned(),
+            1 => "struct T {};".to_owned(),
+            2 => format!("using T = {};", r.pick(&["int", "long", "S", "::S", "D::S"])),
+            3 => format!("using S = {};", r.pick(&["int", "long", "T"])),
+            4 => format!("constexpr int N = {};", r.pick(&["1", "2", "M"])),
+            5 | 6 => format!("void f({});", r.pick(TYPES)),
+            7 => format!("void g({});", r.pick(TYPES)),
+            8 => format!("void f({}, {});", r.pick(TYPES), r.pick(TYPES)),
+            9 => format!("void g({}) {{}}", r.pick(TYPES)),
+            _ => "using namespace D;".to_owned(),
+        }
+    };
+    let block = |r: &mut Rng, lo: usize, hi: usize, directive: bool| -> String {
+        let n = lo + r.below(hi - lo + 1);
+        (0..n).map(|_| decl(r, directive)).collect::<Vec<_>>().join(" ")
+    };
+    let mut r = Rng(0x3848);
+    let (mut cases, mut rejected) = (0u32, 0u32);
+    harness_take();
+    while cases < 2500 {
+        let mut src = String::from("constexpr int M = 3;\n");
+        let _ = writeln!(src, "namespace D {{ {} }}", block(&mut r, 0, 2, false));
+        let _ = writeln!(src, "{}", block(&mut r, 0, 2, true));
+        let _ = writeln!(src, "namespace A {{ {} }}", block(&mut r, 1, 4, true));
+        let _ = writeln!(src, "{}", block(&mut r, 0, 1, false));
+        let _ = writeln!(src, "namespace B {{ {} }}", block(&mut r, 0, 3, true));
+        if r.below(2) == 0 {
+            let _ = writeln!(src, "namespace B {{ {} }}", block(&mut r, 0, 2, true));
+        }
+        let Ok(u) = parse_checked(&src, true) else {
+            rejected += 1;
+            continue;
+        };
+        cases += 1;
+        let (a, b) = (u.ns("A"), u.ns("B"));
+        let members: Vec<DeclId> = u.ast.members(a).collect();
+        let mut moved: Vec<DeclId> = members.iter().copied().filter(|_| r.below(2) == 0).collect();
+        if moved.is_empty() {
+            moved.push(members[r.below(members.len())]);
+        }
+        let add: Vec<_> = moved.iter().map(|&d| (NsRef::Real(b), d)).collect();
+        let remove: Vec<_> = moved.iter().map(|&d| (NsRef::Real(a), d)).collect();
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+        for ns in [a, b, u.ast.tu] {
+            for n in ["f", "g", "S", "T", "N"] {
+                let _ = u.view(NsRef::Real(ns), u.id(n), &cf);
+            }
+        }
+    }
+    let c = harness_take();
+    println!("generated: {cases} units ({rejected} sources rejected); harness: {c:?}");
+    assert!(c.matched >= 10_000, "too few answers compared: {c:?}");
+}
+
+/// Views the contract must answer (not refuse), each checked against the
+/// moved program: parameters of library types declared before the edit
+/// (a stand-in for `<string>` and `<vector>`: an inline namespace,
+/// default template arguments, a typedef of a specialization), a class
+/// moved with its functions, a class found through a using-directive of
+/// the translation unit, and a lookup the move makes ambiguous (two
+/// entities, through two using-directives).
+#[test]
+fn counterfactual_completeness_corpus() {
+    let std_prefix = "namespace std {
+           template <class C> struct char_traits {};
+           template <class T> struct allocator {};
+           inline namespace __cxx11 {
+             template <class C, class Tr = char_traits<C>, class A = allocator<C>>
+             class basic_string {};
+           }
+           typedef basic_string<char> string;
+           template <class T, class A = allocator<T>> class vector {};
+         }\n";
+    let lib = format!(
+        "{std_prefix}namespace A {{ void f(std::string); void f(const std::vector<int>&); }}
+         namespace B {{ void f(long); void f(std::string, int); }}"
+    );
+    let u = parse(&lib);
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let fs: Vec<DeclId> = u.ast.lookup_local(u.ns("A"), u.id("f")).iter().collect();
+    let add: Vec<_> = fs.iter().map(|&d| (b, d)).collect();
+    let remove: Vec<_> = fs.iter().map(|&d| (a, d)).collect();
+    let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+    harness_take();
+    let found = u.view(b, u.id("f"), &cf).expect("answered");
+    assert_eq!(found.found.len(), 4);
+    let with_class = "namespace A { struct S {}; void f(S); void g(const S&); }
+                      namespace B { void f(int); void g(long); }";
+    assert_eq!(
+        move_names(with_class, &["S", "f", "g"], &["f", "g", "S"]),
+        ["", "", "", "f@2 own; f@1 own", "g@2 own; g@1 own", "S@1 own"]
+    );
+    let dir = "namespace D { struct S {}; } using namespace D;
+               namespace A { void f(S); } namespace B { void f(long); }";
+    assert_eq!(move_names(dir, &["f"], &["f"]), ["", "f@2 own; f@2 own"]);
+    let amb = "namespace C {} namespace D { int x; } namespace A { int x; }
+               namespace N { using namespace C; using namespace D; }";
+    let u = parse(amb);
+    let (a, c) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("C")));
+    let var = u.decl("A", "x");
+    let cf = NsCounterfactual { add: &[(c, var)], remove: &[(a, var)], ..Default::default() };
+    let found = u.view(NsRef::Real(u.ns("N")), u.id("x"), &cf).expect("answered");
+    assert_eq!(found.found.len(), 2, "ambiguous: two entities");
+    let counts = harness_take();
+    println!("corpus harness: {counts:?}");
+    assert_eq!(counts.refused, 0, "{counts:?}");
+    assert!(counts.matched >= 8, "{counts:?}");
 }
