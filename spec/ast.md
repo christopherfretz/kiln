@@ -8082,12 +8082,12 @@ function declaration).
   slices, `route_sets`, `route_names`, `route_items`, and
   `spec_ord_routes` (`FORMAT_VERSION` 217, validating A1 bringer spans,
   route flags, intern uniqueness, and id bounds; since WP-3961
-  `FORMAT_VERSION` 221 also carries the directive chains `udir_chains` /
+  `FORMAT_VERSION` 225 also carries the directive chains `udir_chains` /
   `udir_chain_items`, validated as in-range spans of two or more
   directives interned once, every `UdirPath::Chain` of a route in range).
   The module image `refs` section carries `AdlSetRec` bringers,
   `route_strings`, `route_sets`, `spec_ord_routes`, and per-row `routes`
-  indices (`IMAGE_VERSION` 120; since WP-3961, 122, `route_chains` after
+  indices (`IMAGE_VERSION` 120; since WP-3961, 123, `route_chains` after
   `route_strings` and route tag 3 for an `Ordinary` route through a
   chain, `b` its index).
 - **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only

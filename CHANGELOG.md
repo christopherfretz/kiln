@@ -177,7 +177,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `WrittenRefs::udir_path` and `WrittenRefs::route_udirs` returning the
   directives as a slice either way. The dump keeps `udir=X` for one
   directive and prints a chain as `udir=X>Y`. Carried by precompiled
-  headers (snapshot format 221) and module images (image version 122).
+  headers (snapshot format 225) and module images (image version 123).
 - Unqualified lookup with many using-directives in scope: the walk's
   directive set is indexed by hash and the directives consumed at a scope
   are taken in one pass (each was a linear scan per directive).

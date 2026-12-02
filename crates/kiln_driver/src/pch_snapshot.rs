@@ -244,7 +244,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (configuration) and `Sema::recent_toks` (scratch).
 /// version 224 (WP-3906) `PpRecord::shadow`, the shadow-preprocessing
 /// tables (not carried).
-pub(crate) const FORMAT_VERSION: u32 = 224;
+/// version 225 (WP-3961) `RouteKind::Ordinary::udir` is an `Option<UdirPath>`
+/// and `WrittenRefsSection` carries `udir_chains` / `udir_chain_items`.
+pub(crate) const FORMAT_VERSION: u32 = 225;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
