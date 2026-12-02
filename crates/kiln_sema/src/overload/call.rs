@@ -337,13 +337,17 @@ impl Sema<'_, '_> {
         // winner among them is clang's `IsADLCandidate` (§2.2).
         let adl_found: Vec<DeclId> = cands[decls.len()..].iter().map(|&(d, _)| d).collect();
         let last = cands.last().copied();
-        cands.retain(|&(d, _)| !self.ast.decls.get(d).has(DeclFlags::INVALID));
+        cands.retain(|&(d, _)| {
+            !self.ast.decls.get(d).has(DeclFlags::INVALID)
+                || self.is_recovered_deleted_redeclaration(d)
+        });
         // Only invalid functions (already diagnosed) were found: clang's
         // `resolveKind` keeps the last one, and the call is resolved
         // against it (a redeclaration of an invalid function is invalid,
         // WP-288).
-        let only_invalid = cands.is_empty() && last.is_some();
-        cands.extend(last.filter(|_| only_invalid));
+        if cands.is_empty() {
+            cands.extend(last);
+        }
         let at = self.begin_loc(callee);
         if cands.is_empty()
             && adl
@@ -396,7 +400,11 @@ impl Sema<'_, '_> {
         // for an ADL lookup: unsatisfied, it is a non-viable candidate
         // ([over.match.viable]/3), not an invalid reference.
         let adl_constrained = adl && self.ast.templates.trailing_requires.get(cands[0].0).is_some();
-        if plain == 1 && !templates && !adl_constrained && !only_invalid {
+        if plain == 1
+            && !templates
+            && !adl_constrained
+            && !self.ast.decls.get(cands[0].0).has(DeclFlags::INVALID)
+        {
             // One candidate: the direct path's conversions and
             // diagnostics are clang's for a one-candidate set.
             let (d, f) = cands[0];

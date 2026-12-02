@@ -6,8 +6,8 @@
 use crate::class::SpecialKind;
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
 use kiln_ast::decl::{
-    Access, ConstexprKind, DeclFlags, DeclKind, DeclMisc, DefinitionBits, EnumData, FieldData,
-    FnSpec, FnStorage, FriendKind, LinkageLang, TagKind, TlsKind, VarSpec, VarStorage,
+    Access, ConstexprKind, DeclFlags, DeclKind, DeclMisc, Defaulted, DefinitionBits, EnumData,
+    FieldData, FnSpec, FnStorage, FriendKind, LinkageLang, TagKind, TlsKind, VarSpec, VarStorage,
 };
 use kiln_ast::expr::{CastKind, ExprKind};
 use kiln_ast::ids::RawId;
@@ -4889,6 +4889,16 @@ impl Sema<'_, '_> {
         self.emit(msg);
     }
 
+    /// [dcl.fct.def.general]/1: a previous member's body, delete or
+    /// explicit default counts as a definition for redeclaration notes.
+    pub(crate) fn is_previous_member_definition(&self, f: DeclId) -> bool {
+        let spec = self.fn_spec(f);
+        self.ast.definition(f) == Some(f)
+            || self.delayed_bodies.contains(&f)
+            || spec.is_deleted()
+            || spec.defaulted() == Defaulted::Explicit
+    }
+
     pub(crate) fn note_prev(
         &self,
         msg: kiln_diag::Diag,
@@ -6324,15 +6334,15 @@ impl Sema<'_, '_> {
             };
             let old_static =
                 self.ast.decls.function(p).is_some_and(|f| f.spec.storage() == FnStorage::Static);
-            let (msg, def) = if !same_ret {
-                let def = self.ast.decls.function(p).is_some_and(|f| f.body.is_some());
-                (self.diag(DiagId::sema_ovl_diff_return_type, d.name_loc()), def)
+            let id = if !same_ret {
+                DiagId::sema_ovl_diff_return_type
             } else if old_static != (spec.storage() == FnStorage::Static) {
-                (self.diag(DiagId::sema_ovl_static_nonstatic_member, d.name_loc()), false)
+                DiagId::sema_ovl_static_nonstatic_member
             } else {
-                (self.diag(DiagId::sema_member_redeclared, d.name_loc()), false)
+                DiagId::sema_member_redeclared
             };
-            let msg = self.note_prev(msg, p, def);
+            let msg = self.diag(id, d.name_loc());
+            let msg = self.note_prev(msg, p, self.is_previous_member_definition(p));
             self.emit(msg);
             invalid_redecl = true;
         } else if let Some(p) = prev
@@ -8319,7 +8329,7 @@ impl Sema<'_, '_> {
             || f.spec.is_inline()
             || f.spec.implicit_inline()
             || f.spec.is_deleted()
-            || f.spec.defaulted() != kiln_ast::decl::Defaulted::No
+            || f.spec.defaulted() != Defaulted::No
         {
             return false;
         }

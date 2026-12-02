@@ -2478,12 +2478,16 @@ impl Sema<'_, '_> {
         // An invalid redeclaration is not a separate overload: clang's
         // `resolveKind` ignores an invalid declaration unless it is the
         // only one left (redeclarations of an invalid function are
-        // invalid and off its chain, WP-288).
+        // invalid and off its chain, WP-288). A rejected `= delete`
+        // redefinition still represents its deleted function.
         let mut valid: Vec<DeclId> = found
             .decls
             .iter()
             .copied()
-            .filter(|&x| !self.ast.decls.get(x).has(DeclFlags::INVALID))
+            .filter(|&x| {
+                !self.ast.decls.get(x).has(DeclFlags::INVALID)
+                    || (fns && self.is_recovered_deleted_redeclaration(x))
+            })
             .collect();
         if fns && valid.is_empty() {
             valid.extend(found.decls.last().copied());

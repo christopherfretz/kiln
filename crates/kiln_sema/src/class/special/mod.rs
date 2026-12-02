@@ -505,6 +505,10 @@ impl Sema<'_, '_> {
                 .arg(self.name_for_diagnostic(first));
             let m = self.note_prev(m, def, true);
             self.emit(m);
+            // clang retains the rejected redeclaration in lookup and
+            // records the deletion on the first declaration, so a
+            // later call still diagnoses a use of the deleted function.
+            self.ast.decls.mark_function(first, FnSpec::new().with_deleted(true));
             self.invalidate(f);
             return;
         }
