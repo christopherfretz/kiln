@@ -44,6 +44,7 @@ pub mod modules;
 pub mod multiversion;
 pub mod names;
 mod neon_builtins;
+pub mod ns_lookup;
 pub mod oper_lookup;
 pub mod reach;
 pub mod redecl;
@@ -76,4 +77,8 @@ pub use ids::{
 };
 pub use lists::IdLists;
 pub use mem::{HeapSize, MemReport, MemRow, VecDims};
+pub use ns_lookup::{
+    NewNs, NsCounterfactual, NsFound, NsHeld, NsHow, NsLookup, NsRef, NsUsing, NsUsingSet,
+    NsViewError, lookup_in_namespace, ns_closure, resolve_ns_path,
+};
 pub use templates::SpecWrittenArgs;
