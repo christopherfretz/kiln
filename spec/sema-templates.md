@@ -418,11 +418,15 @@ template template parameter's head, or during instantiation. The
 declaration stays valid (clang drops it, so its later uses cascade
 there); the heads inside a reported declaration (a class template's
 member templates) are not reported again (`HeadBuild::c_linkage`), as
-clang skips the invalid class's body. `extern "C++"` inside `extern "C"`
+clang skips the invalid class's body. The diagnostic's lexical context
+walk also stops at a declaration that describes a template (WP-3986),
+which covers complete-class context replay after the original head closes.
+`extern "C++"` inside `extern "C"`
 restores C++ linkage, so libstdc++'s wrapped headers compile there.
 Tests: `temp.pre/p6-template-c-linkage.cpp`,
 `temp.pre/p6-template-c-linkage-abbreviated.cpp`,
-`temp.pre/p6-template-cxx-linkage-ok.cpp`.
+`temp.pre/p6-template-cxx-linkage-ok.cpp`,
+`temp.pre/p6-extern-c-nested-template-friends.cpp`.
 
 #### 2.1.1 Concept and variable template template parameters (P2841R7)
 

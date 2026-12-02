@@ -1960,7 +1960,10 @@ impl Sema<'_, '_> {
     /// linkage specification lexically enclosing the current context is
     /// `extern "C"`, noted at its `extern`.
     fn report_template_c_linkage(&mut self, loc: Loc) -> bool {
-        let Some(ls) = self.enclosing_linkage_spec(self.ctx) else { return false };
+        // Replayed complete-class contexts can reopen template heads
+        // without the original linkage-error marker. The enclosing
+        // declaration still tells us where Clang skipped the body.
+        let Some(ls) = self.enclosing_linkage_spec(self.ctx, true) else { return false };
         if self.ast.decls.scope(ls).and_then(kiln_ast::decl::ScopeData::linkage_lang)
             != Some(LinkageLang::C)
         {

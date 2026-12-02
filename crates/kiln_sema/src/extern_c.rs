@@ -236,19 +236,25 @@ impl Sema<'_, '_> {
     /// enclosing context `ctx`, through any kind of context (clang's
     /// `isLinkageSpecContext`).
     pub(crate) fn enclosing_linkage_lang(&self, ctx: DeclId) -> Option<LinkageLang> {
-        let ls = self.enclosing_linkage_spec(ctx)?;
+        let ls = self.enclosing_linkage_spec(ctx, false)?;
         self.ast.decls.scope(ls)?.linkage_lang()
     }
 
     /// The innermost linkage specification lexically enclosing context
-    /// `ctx` ([`Self::enclosing_linkage_lang`]).
-    pub(crate) fn enclosing_linkage_spec(&self, ctx: DeclId) -> Option<DeclId> {
+    /// `ctx` ([`Self::enclosing_linkage_lang`]). Template diagnostics
+    /// stop at an enclosing template that already accounts for the error.
+    pub(crate) fn enclosing_linkage_spec(
+        &self,
+        ctx: DeclId,
+        stop_at_template: bool,
+    ) -> Option<DeclId> {
         let mut c = Some(ctx);
         for _ in 0..10_000 {
             let x = c?;
             match self.kind_of(x) {
                 DeclKind::LinkageSpec => return Some(x),
                 DeclKind::TranslationUnit => return None,
+                _ if stop_at_template && self.ast.described_template(x).is_some() => return None,
                 _ => {}
             }
             // Lexically: a namespace first defined inside `extern "C"` and

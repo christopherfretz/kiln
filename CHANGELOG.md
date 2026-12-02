@@ -20,6 +20,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   body, so a later call diagnoses the deleted overload.
 - Identify a previous class member definition in redeclaration notes,
   including when its body is pending delayed parsing.
+- Suppress repeated C-linkage diagnostics for templates inside an enclosing
+  class template, including when its template scope is re-entered.
 
 ### Fixed (WP-3946)
 
