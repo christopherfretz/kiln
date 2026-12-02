@@ -8,6 +8,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4062)
+
+- Annotation-token pragmas (`#pragma pack`, `#pragma options align` /
+  `#pragma align`, `#pragma ms_struct`, `#pragma GCC visibility`, `#pragma
+  clang attribute`, `#pragma weak`, `#pragma redefine_extname`, loop-hint
+  pragmas, and floating-point pragmas) appearing inside complete-class
+  buffered token regions (inline member function bodies, constructors and
+  ctor-initializers, destructors, conversion operators, in-class friend
+  definitions, default arguments, default member initializers,
+  `noexcept`-specifiers, contract specifiers, thread-safety attribute
+  arguments, nested classes, local classes in member bodies, and class
+  templates) are now captured in `LateToks` and replayed through
+  `Parser::on_event` at late-parse time in clang's three complete-class
+  phases instead of taking effect immediately during token buffering;
+  pragmas between an outermost class's closing `}` (or trailing GNU
+  attributes) and `;` are likewise deferred until after late-parse replay,
+  while `#pragma clang section` remains eager as in Clang 19/22 (zero
+  PCH/BMI schema change).
+
 ### Fixed (WP-4049)
 
 - Class-scope explicit specializations of member templates inside a class

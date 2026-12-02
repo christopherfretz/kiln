@@ -61,6 +61,9 @@ enum Bracket {
 /// consumed.
 struct Replay {
     toks: Vec<Token>,
+    /// Deferred events saved with `toks`, keyed by local token index in `toks`
+    /// (`toks.len()` precedes the `eof` sentinel).
+    events: std::collections::VecDeque<(usize, crate::tokens::Event)>,
     eof: Token,
     pos: usize,
     cur: Token,
@@ -711,9 +714,66 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.src.borrow_mut().preprocessor().set_fp_eval_pragma(at);
     }
 
-    /// Handles the preprocessor events before token `pos`.
+    /// Handles the preprocessor events before token `pos` on the base token
+    /// source (used at stream start and end when no replay is active).
     fn handle_events(&mut self, pos: usize) {
         while let Some(e) = self.src.get_mut().take_event(pos) {
+            self.on_event(e);
+        }
+    }
+
+    /// Takes the next `(token_index, event)` at or before `self.pos` from the
+    /// active stream.
+    pub(crate) fn take_pending_event_at(&mut self) -> Option<(usize, crate::tokens::Event)> {
+        if let Some(r) = self.replay.last_mut() {
+            match r.events.front() {
+                Some((at, _)) if *at <= self.pos => r.events.pop_front(),
+                _ => None,
+            }
+        } else {
+            self.src.get_mut().take_event_at(self.pos)
+        }
+    }
+
+    /// Puts deferred `(token_index, event)` items back at the front of the
+    /// active stream in their original order.
+    fn requeue_pending_events(&mut self, events: Vec<(usize, crate::tokens::Event)>) {
+        if let Some(r) = self.replay.last_mut() {
+            for item in events.into_iter().rev() {
+                r.events.push_front(item);
+            }
+        } else {
+            let src = self.src.get_mut();
+            for (at, e) in events.into_iter().rev() {
+                src.push_front_event(at, e);
+            }
+        }
+    }
+
+    /// Handles all pending events at or before `self.pos` on the active stream.
+    pub(crate) fn handle_pending_events(&mut self) {
+        while let Some((_, e)) = self.take_pending_event_at() {
+            self.on_event(e);
+        }
+    }
+
+    /// Handles any non-deferred (eager) events at or before `self.pos` on the
+    /// active stream, leaving deferred events queued in order for capture or
+    /// later handling.
+    fn handle_eager_pending_events(&mut self) {
+        let mut deferred = Vec::new();
+        let mut eager = Vec::new();
+        while let Some((at, e)) = self.take_pending_event_at() {
+            if e.is_deferred() {
+                deferred.push((at, e));
+            } else {
+                eager.push(e);
+            }
+        }
+        if !deferred.is_empty() {
+            self.requeue_pending_events(deferred);
+        }
+        for e in eager {
             self.on_event(e);
         }
     }
@@ -817,7 +877,19 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// Consumes the current token (never `Eof`) and returns it.
     pub(crate) fn bump(&mut self) -> Token {
-        let t = self.bump_token();
+        self.bump_with(true)
+    }
+
+    /// Consumes the current token without firing deferred events queued before
+    /// the new current token (eager events like `#pragma clang section` still
+    /// run immediately). Used when capturing tokens for late parsing and when
+    /// closing an outermost class before complete-class replay.
+    pub(crate) fn bump_deferring_events(&mut self) -> Token {
+        self.bump_with(false)
+    }
+
+    fn bump_with(&mut self, fire_deferred: bool) -> Token {
+        let t = self.bump_token(fire_deferred);
         // The lookup-time marks key a lookup by the tokens around it
         // (spec/ast.md §18.17.1).
         if self.s.records_ref_marks() {
@@ -827,7 +899,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         t
     }
 
-    fn bump_token(&mut self) -> Token {
+    fn bump_token(&mut self, fire_deferred: bool) -> Token {
         let t = self.tok();
         if t.kind == TokKind::Eof {
             return t;
@@ -861,13 +933,24 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 return t;
             }
             self.cur = r.toks.get(self.pos).copied().unwrap_or(r.eof);
+            if r.events.front().is_some_and(|(at, _)| *at <= self.pos) {
+                if fire_deferred {
+                    self.handle_pending_events();
+                } else {
+                    self.handle_eager_pending_events();
+                }
+            }
             return t;
         }
         let src = self.src.get_mut();
         src.release(self.pos);
         self.cur = src.get(self.pos);
         if src.has_event(self.pos) {
-            self.handle_events(self.pos);
+            if fire_deferred {
+                self.handle_pending_events();
+            } else {
+                self.handle_eager_pending_events();
+            }
         }
         t
     }
@@ -877,10 +960,27 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// `end` (the token that ended the saved range) stops every rule.
     /// Paired with [`Parser::end_replay`].
     pub(crate) fn begin_replay(&mut self, toks: Vec<Token>, end: Loc) {
+        self.begin_replay_events(toks, Vec::new(), end);
+    }
+
+    /// Starts re-parsing a captured [`crate::class::LateToks`], replaying both
+    /// its tokens and any deferred pragma events saved with them.
+    pub(crate) fn begin_replay_late(&mut self, late: crate::class::LateToks) {
+        self.begin_replay_events(late.toks, late.events, late.end);
+    }
+
+    fn begin_replay_events(
+        &mut self,
+        toks: Vec<Token>,
+        events: Vec<(usize, crate::tokens::Event)>,
+        end: Loc,
+    ) {
         let eof = Token { kind: TokKind::Eof, span: Span::new(end, end), flags: TokFlags::empty() };
         let cur = toks.first().copied().unwrap_or(eof);
+        let has_at_0 = events.first().is_some_and(|(at, _)| *at == 0);
         let saved = Replay {
             toks,
+            events: events.into(),
             eof,
             pos: self.pos,
             cur: self.cur,
@@ -899,6 +999,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.depth = [0; 3];
         self.greater_is_op = true;
         self.greater_off_depth = 0;
+        if has_at_0 {
+            self.handle_pending_events();
+        }
     }
 
     /// Inserts a `;` before the current token (at its location), as clang
@@ -915,6 +1018,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         let semi = Token { kind, span: Span::new(at, at), flags: TokFlags::empty() };
         let saved = Replay {
             toks: vec![semi],
+            events: std::collections::VecDeque::new(),
             eof: semi,
             pos: self.pos,
             cur: self.cur,

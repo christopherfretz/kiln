@@ -32,10 +32,12 @@ use crate::fp_pragma::FpAt;
 use crate::keywords::Kw;
 use crate::parser::{Parser, quote};
 
-/// Saved tokens and the location of the `Eof` sentinel that ends their
+/// Saved tokens, their deferred preprocessor events (keyed by local token
+/// index in `toks`), and the location of the `Eof` sentinel that ends their
 /// replay.
 pub(crate) struct LateToks {
     pub(crate) toks: Vec<Token>,
+    pub(crate) events: Vec<(usize, crate::tokens::Event)>,
     pub(crate) end: Loc,
 }
 
@@ -44,6 +46,25 @@ impl LateToks {
     /// argument's expression after its `=`), else `or`.
     pub(crate) fn second_loc(&self, or: Loc) -> Loc {
         self.toks.get(1).map_or(or, |t| t.span.lo)
+    }
+
+    /// Moves the saved tokens and deferred events out, leaving `self` empty.
+    pub(crate) fn take(&mut self) -> Self {
+        Self { toks: mem::take(&mut self.toks), events: mem::take(&mut self.events), end: self.end }
+    }
+}
+
+/// Accumulator for tokens and their deferred pragma events during capture.
+#[derive(Default)]
+pub(crate) struct TokBuf {
+    pub(crate) toks: Vec<Token>,
+    pub(crate) events: Vec<(usize, crate::tokens::Event)>,
+}
+
+impl TokBuf {
+    /// Finishes the capture with `Eof` sentinel location `end`.
+    pub(crate) fn finish(self, end: Loc) -> LateToks {
+        LateToks { toks: self.toks, events: self.events, end }
     }
 }
 
@@ -148,10 +169,33 @@ fn closer_of(p: Punct) -> Option<Punct> {
 impl Parser<'_, '_> {
     // -- token capture --------------------------------------------------------------
 
-    /// Consumes the current token into `out`.
-    pub(crate) fn take_into(&mut self, out: &mut Vec<Token>) {
-        let t = self.bump();
-        out.push(t);
+    /// Runs `f` to capture tokens (and their deferred pragma events) into a
+    /// [`TokBuf`], then handles any events pending at the token where capture
+    /// stopped so post-capture pragmas take effect immediately.
+    pub(crate) fn capture_tokens<R>(
+        &mut self,
+        f: impl FnOnce(&mut Self, &mut TokBuf) -> R,
+    ) -> (TokBuf, R) {
+        let mut buf = TokBuf::default();
+        let r = f(self, &mut buf);
+        self.handle_pending_events();
+        (buf, r)
+    }
+
+    /// Consumes the current token into `out`, saving any deferred events that
+    /// preceded it at its local index in `out` (and running eager events
+    /// immediately).
+    pub(crate) fn take_into(&mut self, out: &mut TokBuf) {
+        let idx = out.toks.len();
+        while let Some((_, e)) = self.take_pending_event_at() {
+            if e.is_deferred() {
+                out.events.push((idx, e));
+            } else {
+                self.on_event(e);
+            }
+        }
+        let t = self.bump_deferring_events();
+        out.toks.push(t);
     }
 
     /// clang's `ConsumeAndStoreUntil`: moves tokens into `out` until one
@@ -161,7 +205,7 @@ impl Parser<'_, '_> {
     pub(crate) fn capture_until(
         &mut self,
         stops: &[Punct],
-        out: &mut Vec<Token>,
+        out: &mut TokBuf,
         stop_at_semi: bool,
         consume_final: bool,
     ) -> bool {
@@ -202,7 +246,7 @@ impl Parser<'_, '_> {
 
     /// clang's `ConsumeAndStoreConditional`: at `?`, moves the
     /// conditional's middle operand and the `:` into `out`.
-    fn capture_conditional(&mut self, out: &mut Vec<Token>) -> bool {
+    fn capture_conditional(&mut self, out: &mut TokBuf) -> bool {
         self.take_into(out);
         while !self.at(Punct::Colon) {
             if !self.capture_until(&[Punct::Question, Punct::Colon], out, true, false) {
@@ -223,7 +267,7 @@ impl Parser<'_, '_> {
     /// decides ([`Parser::comma_ends_saved_initializer`]); once one such
     /// comma did not end it, the `<` is known to open a template argument
     /// list. Returns false at end of input or at an unbalanced closer.
-    pub(crate) fn capture_initializer(&mut self, kind: InitKind, out: &mut Vec<Token>) -> bool {
+    pub(crate) fn capture_initializer(&mut self, kind: InitKind, out: &mut TokBuf) -> bool {
         let mut first = true;
         // clang's `AngleCount` (possible unclosed `<`s) and
         // `KnownTemplateCount`.
@@ -314,28 +358,30 @@ impl Parser<'_, '_> {
     /// `ParseParameterDeclarationClause` in a member declarator). The
     /// sentinel sits at the token that ends it.
     pub(crate) fn capture_default_arg(&mut self) -> LateToks {
-        let mut toks = Vec::new();
-        self.take_into(&mut toks);
-        self.capture_initializer(InitKind::DefaultArg, &mut toks);
-        LateToks { toks, end: self.loc() }
+        let (buf, ()) = self.capture_tokens(|p, out| {
+            p.take_into(out);
+            p.capture_initializer(InitKind::DefaultArg, out);
+        });
+        buf.finish(self.loc())
     }
 
     /// Saves a delayed `noexcept ( ... )` / `throw ( ... )` at the keyword
     /// (clang's `tryParseExceptionSpecification` with `Delayed`).
     pub(crate) fn capture_exception_spec(&mut self) -> LateToks {
-        let mut toks = Vec::new();
-        self.take_into(&mut toks);
-        self.take_into(&mut toks);
-        self.capture_until(&[Punct::RParen], &mut toks, true, true);
-        let end = toks.last().map_or(self.loc(), |t| t.span.hi);
-        LateToks { toks, end }
+        let (buf, ()) = self.capture_tokens(|p, out| {
+            p.take_into(out);
+            p.take_into(out);
+            p.capture_until(&[Punct::RParen], out, true, true);
+        });
+        let end = buf.toks.last().map_or(self.loc(), |t| t.span.hi);
+        buf.finish(end)
     }
 
     /// clang's `ConsumeAndStoreFunctionPrologue`: moves an optional `try`,
     /// a ctor-initializer and the body's `{` into `out`. Returns false
     /// (reported) if no body was found.
     /// Captures a `[typename] [: r :]` naming a base (P2996).
-    fn capture_splice_base(&mut self, out: &mut Vec<Token>) {
+    fn capture_splice_base(&mut self, out: &mut TokBuf) {
         if self.at_kw(Kw::Typename) && self.peek_is(1, Punct::SpliceOpen) {
             self.take_into(out);
         }
@@ -364,7 +410,7 @@ impl Parser<'_, '_> {
         Some(self.parse_splice_type().unwrap_or(QualType::ERROR))
     }
 
-    fn capture_function_prologue(&mut self, out: &mut Vec<Token>) -> bool {
+    fn capture_function_prologue(&mut self, out: &mut TokBuf) -> bool {
         if self.at_kw(Kw::Try) {
             self.take_into(out);
         }
@@ -433,7 +479,7 @@ impl Parser<'_, '_> {
             }
             let is_paren = self.at(Punct::LParen);
             let open = self.loc();
-            let prev = out.last().copied();
+            let prev = out.toks.last().copied();
             self.take_into(out);
             if !is_paren && !might_be_template {
                 let named = prev.is_some_and(|t| {
@@ -673,14 +719,28 @@ impl Parser<'_, '_> {
                 self.s.act_on_end_abbreviated();
             }
             self.take_fp_pragmas(FpAt::Class(self.class_key_name()));
-            self.expect_closing(Punct::RBrace, Punct::LBrace, open);
+            // For an outermost class, defer pragmas appearing between `}` (or
+            // trailing GNU attributes) and `;` until after complete-class
+            // contexts finish replaying, matching Clang 19/22.
+            if !nested && self.at(Punct::RBrace) {
+                self.bump_deferring_events();
+            } else {
+                self.expect_closing(Punct::RBrace, Punct::LBrace, open);
+            }
             self.ext_body(Some(r), open);
             // clang `ParseCXXMemberSpecification`: GNU attributes after
             // the `}` appertain to the class.
             if self.at_kw(Kw::Attribute) {
+                if !nested {
+                    self.handle_pending_events();
+                }
                 let amark = self.s.ast.clause_extents.attr_mark();
                 let mut attrs = Vec::new();
-                self.parse_gnu_attr_seq(&mut attrs);
+                if nested {
+                    self.parse_gnu_attr_seq(&mut attrs);
+                } else {
+                    self.parse_gnu_attr_seq_deferring(&mut attrs);
+                }
                 self.s
                     .ast
                     .clause_extents
@@ -717,6 +777,7 @@ impl Parser<'_, '_> {
                 }
                 self.trace(|p| format!("finish_class_contexts({})", p.decl_name(r)));
                 self.s.act_on_finish_class_contexts(r);
+                self.handle_pending_events();
             }
         }
         self.late_fn = saved;
@@ -746,19 +807,19 @@ impl Parser<'_, '_> {
                     self.s.act_on_exit_reentered_template_scopes(n);
                 }
                 LateItem::Nsdmi { field, toks } if ph == Phase::Nsdmi => {
-                    let t = mem::take(&mut toks.toks);
-                    self.replay_nsdmi(*field, t, toks.end);
+                    let toks = toks.take();
+                    self.replay_nsdmi(*field, toks);
                 }
                 LateItem::Body { f, ctor, toks } if ph == Phase::Body => {
-                    let t = mem::take(&mut toks.toks);
-                    self.begin_replay(t, toks.end);
+                    let toks = toks.take();
+                    self.begin_replay_late(toks);
                     let n = self.s.act_on_reenter_template_scopes(*f);
                     self.parse_function_definition(*f, *ctor);
                     self.s.act_on_exit_reentered_template_scopes(n);
                     self.finish_replay();
                 }
                 LateItem::Contracts { f, toks } if ph == Phase::Body => {
-                    let toks = LateToks { toks: mem::take(&mut toks.toks), end: toks.end };
+                    let toks = toks.take();
                     let n = self.s.act_on_reenter_template_scopes(*f);
                     self.s.act_on_start_delayed_method(*f);
                     self.replay_member_contract_specs(*f, toks, ContractDeclKind::Definition);
@@ -766,7 +827,7 @@ impl Parser<'_, '_> {
                     self.s.act_on_exit_reentered_template_scopes(n);
                 }
                 LateItem::Attr { decl, toks } if ph == Phase::Method => {
-                    let toks = LateToks { toks: mem::take(&mut toks.toks), end: toks.end };
+                    let toks = toks.take();
                     self.replay_member_tsa_args(*decl, toks);
                 }
                 LateItem::Nested(c) => self.replay_phase(c, ph),
@@ -831,7 +892,7 @@ impl Parser<'_, '_> {
             |x| self.s.ast.lists.iter::<DeclId>(x.params).collect(),
         );
         for (i, t) in parts.default_args {
-            self.begin_replay(t.toks, t.end);
+            self.begin_replay_late(t);
             let wmark = self.s.written_ref_mark();
             let eq = self.bump().span.lo;
             if let Some(&p) = params.get(i) {
@@ -878,7 +939,7 @@ impl Parser<'_, '_> {
             self.finish_replay();
         }
         if let Some(t) = parts.noexcept {
-            self.begin_replay(t.toks, t.end);
+            self.begin_replay_late(t);
             let wmark = self.s.written_ref_mark();
             // [expr.prim.this]/2: `this` may appear in a member
             // function's noexcept-specifier.
@@ -907,11 +968,11 @@ impl Parser<'_, '_> {
 
     /// The default member initializer of `field` (clang's
     /// `ParseLexedMemberInitializer`).
-    fn replay_nsdmi(&mut self, field: DeclId, toks: Vec<Token>, end: Loc) {
+    fn replay_nsdmi(&mut self, field: DeclId, toks: LateToks) {
         if self.s.ast.decls.get(field).has(DeclFlags::INVALID) {
             return;
         }
-        self.begin_replay(toks, end);
+        self.begin_replay_late(toks);
         let wmark = self.s.written_ref_mark();
         self.trace(|p| format!("start_field_init({})", p.decl_name(field)));
         self.s.act_on_start_field_init(field);
@@ -1623,19 +1684,20 @@ impl Parser<'_, '_> {
     /// after the outermost class ([class.mem.general]/7, spec/parse.md
     /// §4.1).
     fn save_nsdmi(&mut self, decl: Option<DeclId>) {
-        let mut toks = Vec::new();
-        if self.at(Punct::Equal) {
-            self.take_into(&mut toks);
-            self.capture_initializer(InitKind::Nsdmi, &mut toks);
-        } else {
-            self.take_into(&mut toks);
-            self.capture_until(&[Punct::RBrace], &mut toks, true, true);
-        }
+        let (buf, ()) = self.capture_tokens(|p, out| {
+            if p.at(Punct::Equal) {
+                p.take_into(out);
+                p.capture_initializer(InitKind::Nsdmi, out);
+            } else {
+                p.take_into(out);
+                p.capture_until(&[Punct::RBrace], out, true, true);
+            }
+        });
         let end = self.loc();
         if let Some(field) = decl
             && self.s.ast.decls.get(field).kind() == DeclKind::Field
         {
-            self.push_late(LateItem::Nsdmi { field, toks: LateToks { toks, end } });
+            self.push_late(LateItem::Nsdmi { field, toks: buf.finish(end) });
         }
     }
 
@@ -2180,28 +2242,33 @@ impl Parser<'_, '_> {
         }
         let ctor = matches!(d.special, Some((SpecialName::Constructor(_), _)));
         let is_try = self.at_kw(Kw::Try);
-        let mut toks = Vec::new();
-        if !self.capture_function_prologue(&mut toks) {
+        let (buf, ok) = self.capture_tokens(|p, out| {
+            if !p.capture_function_prologue(out) {
+                return false;
+            }
+            p.capture_until(&[Punct::RBrace], out, false, true);
+            if is_try {
+                while p.at_kw(Kw::Catch) {
+                    p.capture_until(&[Punct::LBrace], out, false, true);
+                    p.capture_until(&[Punct::RBrace], out, false, true);
+                }
+            }
+            true
+        });
+        if !ok {
             self.skip_malformed_decl();
             return;
         }
-        self.capture_until(&[Punct::RBrace], &mut toks, false, true);
-        if is_try {
-            while self.at_kw(Kw::Catch) {
-                self.capture_until(&[Punct::LBrace], &mut toks, false, true);
-                self.capture_until(&[Punct::RBrace], &mut toks, false, true);
-            }
-        }
         if self.ext_on()
-            && let (Some(first), Some(last)) = (toks.first(), toks.last())
+            && let (Some(first), Some(last)) = (buf.toks.first(), buf.toks.last())
         {
             self.ext_set_body(target, Span::new(first.span.lo, last.span.hi));
         }
         self.ext_member_finish(decl, target, d, (begin, specs_end));
         if let Some(f) = target {
-            let end = toks.last().map_or(self.loc(), |t| t.span.hi);
+            let end = buf.toks.last().map_or(self.loc(), |t| t.span.hi);
             self.s.act_on_delayed_body(f);
-            self.push_late(LateItem::Body { f, ctor, toks: LateToks { toks, end } });
+            self.push_late(LateItem::Body { f, ctor, toks: buf.finish(end) });
             if let Some(toks) = late_contracts {
                 self.push_late(LateItem::Contracts { f, toks });
             }
@@ -3564,7 +3631,7 @@ mod tests {
             let late = p.capture_default_arg();
             let after = p.at(Punct::Comma);
             let n = late.toks.len();
-            p.begin_replay(late.toks, late.end);
+            p.begin_replay_late(late);
             while !p.at_eof() {
                 p.bump();
             }
@@ -3594,12 +3661,67 @@ mod tests {
     fn replay_partial_consumption() {
         let ((all, back), _) = with_parser("= 1 2 ) tail", |p| {
             let late = p.capture_default_arg();
-            p.begin_replay(late.toks, late.end);
+            p.begin_replay_late(late);
             p.bump();
             let all = p.end_replay();
             (all, p.at(Punct::RParen))
         });
         assert!(!all);
         assert!(back);
+    }
+
+    /// WP-4062: deferred pragma events inside a captured token range are saved
+    /// in `LateToks.events` and replayed when the tokens are parsed, while
+    /// pragmas after the captured range take effect immediately and eager
+    /// pragmas (`#pragma clang section`) apply when captured.
+    #[test]
+    fn capture_defers_pragmas_and_replays_in_order() {
+        let src = "\
+struct O {
+  void f() {
+#pragma pack(2)
+  }
+  struct I { char c; int i; };
+};
+struct Q { char c; int i; };
+static_assert(sizeof(O::I) == 8);
+static_assert(sizeof(Q) == 6);
+";
+        let (_, diags) = with_parser(src, |p| {
+            p.parse_translation_unit();
+            p.at_eof()
+        });
+        assert!(diags.is_empty(), "unexpected diagnostics: {diags:#?}");
+    }
+
+    /// WP-4062: nested capture inside a replay (local class inside a member
+    /// function body) preserves deferred pragmas across both levels.
+    #[test]
+    fn capture_nested_replay_defers_pragmas() {
+        let src = "\
+struct O {
+  void f() {
+    struct Local {
+      void g() {
+#pragma pack(push, 2)
+      }
+      struct Inner { char c; int i; };
+    };
+    static_assert(sizeof(Local::Inner) == 8);
+    struct AfterLocal { char c; int i; };
+    static_assert(sizeof(AfterLocal) == 6);
+  }
+  struct I { char c; int i; };
+};
+struct Q { char c; int i; };
+#pragma pack(pop)
+static_assert(sizeof(O::I) == 8);
+static_assert(sizeof(Q) == 6);
+";
+        let (_, diags) = with_parser(src, |p| {
+            p.parse_translation_unit();
+            p.at_eof()
+        });
+        assert!(diags.is_empty(), "unexpected diagnostics: {diags:#?}");
     }
 }
