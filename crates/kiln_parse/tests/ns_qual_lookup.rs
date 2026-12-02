@@ -463,9 +463,10 @@ impl Unit {
 struct HarnessCounts {
     /// Moved programs whose plain answer the view's matched.
     matched: u32,
-    /// Matches whose view creates a namespace and whose query or answer
-    /// names a created namespace.
+    /// Matches under any view that creates a namespace.
     matched_new_ns: u32,
+    /// Matches whose query or answer names a created namespace.
+    matched_new_ns_names: u32,
     /// Lookups the view refused (or answered with a set it did not
     /// recompute), at either placement.
     refused: u32,
@@ -479,7 +480,8 @@ struct HarnessCounts {
 thread_local! {
     static HARNESS: std::cell::Cell<HarnessCounts> = const {
         std::cell::Cell::new(HarnessCounts {
-            matched: 0, matched_new_ns: 0, refused: 0, ill_formed: 0, unspellable: 0,
+            matched: 0, matched_new_ns: 0, matched_new_ns_names: 0,
+            refused: 0, ill_formed: 0, unspellable: 0,
         })
     };
 }
@@ -677,8 +679,9 @@ fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<[String; 2]> {
             }
             edits.push((pos, pos, text.as_str()));
         }
-        // Later edits first; at one offset, an insertion after a cut.
-        edits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        // Later edits first; cut the original text before inserting at
+        // the same offset.
+        edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
         moved.clone_from(&u.src);
         for (lo, hi, t) in edits {
             moved.replace_range(lo..hi, t);
@@ -755,7 +758,8 @@ fn assert_view_matches_move(u: &Unit, cf: &NsCounterfactual<'_>, ns: NsRef, name
         );
         harness_count(|c| {
             c.matched += 1;
-            c.matched_new_ns += u32::from(names_new_ns);
+            c.matched_new_ns += u32::from(!cf.new_ns.is_empty());
+            c.matched_new_ns_names += u32::from(names_new_ns);
         });
         matched = true;
     }
@@ -2898,6 +2902,29 @@ fn moved_sources_open_nested_new_namespaces_at_both_extremes() {
     assert_eq!(u.qr(NsRef::New(0), "f", &cf), "f@1 own");
 }
 
+#[test]
+fn moved_sources_keep_the_paste_when_it_starts_at_the_cut() {
+    let u = parse("namespace A{void g();}");
+    let a = NsRef::Real(u.ns("A"));
+    let g = u.decl("A", "g");
+    let new_ns = [NewNs { parent: a, name: u.sym("Fresh"), inline: false }];
+    let cf = NsCounterfactual {
+        new_ns: &new_ns,
+        add: &[(NsRef::New(0), g)],
+        remove: &[(a, g)],
+        ..Default::default()
+    };
+    for moved in moved_sources(&u, &cf).expect("both extreme placements") {
+        let m = parse(&moved);
+        assert_eq!(m.qi("A", "g"), "");
+        assert!(m.qi("A::Fresh", "g").ends_with(" own"), "{moved}");
+    }
+    harness_take();
+    assert_eq!(u.qr(NsRef::New(0), "g", &cf), "g@1 own");
+    let counts = harness_take();
+    assert_eq!(counts.matched_new_ns, 2, "{counts:?}");
+}
+
 /// [namespace.unnamed]/1: an unnamed namespace's implicit using-directive
 /// is its parent's, so re-homing it would move the directive too, which
 /// the view does not model: refused (clang 19 on the moved source: `A`
@@ -3911,8 +3938,8 @@ fn generated_moves(seed: u64, target: u32) -> (Tally, Tally) {
     assert!(rate < 30.0, "rejection rate {rate:.1}% (seed {seed:#x})");
     assert!(counts.matched >= cases * 4, "too few answers compared: {counts:?}");
     assert!(
-        counts.matched_new_ns >= cases / 4,
-        "too few new-namespace answers compared: {counts:?}"
+        counts.matched_new_ns_names >= cases / 4,
+        "too few answers naming new namespaces compared: {counts:?}"
     );
     (arms, rules)
 }
