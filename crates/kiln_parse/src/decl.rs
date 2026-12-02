@@ -1996,7 +1996,8 @@ impl Parser<'_, '_> {
         loc: Loc,
     ) {
         let scanned = self.scan_name_at(start).and_then(|(end, split, ..)| (!split).then_some(end));
-        let ty = self.parse_template_type_name(ctx);
+        let via = ds.friend.is_some().then_some(&mut ds.friend_type_via);
+        let ty = self.parse_template_type_name(ctx, via);
         if ty.is_none() {
             // An invalid qualifier (`X<A>::type` where the instantiation
             // of `X<A>` fails here) still spans the scanned name: the
@@ -2180,7 +2181,8 @@ impl Parser<'_, '_> {
         let ty = match self.parse_nested_name_nns() {
             Ok(Some(q)) => {
                 self.check_missing_typename_in_class(q, ctx, loc);
-                self.parse_qualified_type_rest(q, TagKeyword::None)
+                let via = ds.friend.is_some().then_some(&mut ds.friend_type_via);
+                self.parse_qualified_type_rest(q, TagKeyword::None, via)
             }
             _ => None,
         };
@@ -2206,7 +2208,11 @@ impl Parser<'_, '_> {
         }
         // An ambiguous name recovers as the type `d` classified
         // as ([basic.lookup.general]/1, clang's `getTypeName`).
-        self.s.diagnose_ambiguous_name(name, None, loc);
+        if ds.friend.is_some() {
+            ds.friend_type_via = self.s.diagnose_friend_type_name(name, None, d, loc);
+        } else {
+            self.s.diagnose_ambiguous_name(name, None, loc);
+        }
         self.s.mark_type_referenced(d);
         self.s.check_type_name_access(name, None, d, loc);
         let kind = self.s.ast.decls.get(d).kind();
@@ -2282,7 +2288,7 @@ impl Parser<'_, '_> {
     fn unknown_qualified_type_spec(&mut self, ds: &mut DeclSpec, loc: Loc) {
         match self.parse_nested_name_nns() {
             Ok(Some(q)) => {
-                let _ = self.parse_qualified_type_rest(q, TagKeyword::None);
+                let _ = self.parse_qualified_type_rest(q, TagKeyword::None, None);
             }
             // The specifier named an incomplete class or a component
             // that names no scope (diagnosed): the rest of it and the
@@ -2532,7 +2538,8 @@ impl Parser<'_, '_> {
         if self.s.ast.decls.get(t).kind() != kiln_ast::decl::DeclKind::TemplateTemplateParm {
             return false;
         }
-        let ty = self.parse_template_type_name(ctx);
+        let via = ds.friend.is_some().then_some(&mut ds.friend_type_via);
+        let ty = self.parse_template_type_name(ctx, via);
         if ty.is_none() {
             ds.invalid = true;
         }
@@ -2595,7 +2602,8 @@ impl Parser<'_, '_> {
             return true;
         }
         if self.s.is_dependent_ctx(q.ctx) || self.s.is_unentered_dependent_class(q.ctx) {
-            let ty = self.parse_qualified_type_rest(q, keyword);
+            let via = ds.friend.is_some().then_some(&mut ds.friend_type_via);
+            let ty = self.parse_qualified_type_rest(q, keyword, via);
             self.s.note_tag_keyword_loc(name_loc, kw_loc);
             ds.dependent_tag_name = Some(name_loc);
             if ty.is_none() {

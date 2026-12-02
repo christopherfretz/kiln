@@ -244,6 +244,7 @@ impl Parser<'_, '_> {
     /// A file-scope `asm ( string-literal ) ;` (clang's `ParseSimpleAsm`
     /// for a top-level asm block).
     pub(crate) fn parse_file_scope_asm(&mut self) {
+        let begin = self.ext_begin();
         let loc = self.bump().span.lo;
         let Some(lparen) = self.eat(Punct::LParen) else {
             let d = self.s.diag(DiagId::parse_expected_after, self.loc()).arg("'asm'").arg("'('");
@@ -256,7 +257,7 @@ impl Parser<'_, '_> {
             return;
         };
         self.expect_closing(Punct::RParen, Punct::LParen, lparen);
-        self.s.act_on_file_scope_asm(string, loc);
+        let decl = self.s.act_on_file_scope_asm(string, loc);
         if self.eat(Punct::Semi).is_none() {
             let d = self
                 .s
@@ -265,5 +266,6 @@ impl Parser<'_, '_> {
                 .arg("';'");
             self.emit(d);
         }
+        self.ext_finish_one(Some(decl), begin);
     }
 }
