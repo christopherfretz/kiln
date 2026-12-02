@@ -86,10 +86,6 @@ pub(crate) struct HeadBuild {
     /// was open (`(start, end)` at `act_on_template_params_start` ..
     /// `act_template_head`; spec/ast.md §23.4; WP-3782).
     refs: (u32, u32),
-    /// The declaration that took this head was reported as a template
-    /// with C language linkage ([`Sema::check_template_c_linkage`]): the
-    /// templates declared inside it are not reported again.
-    c_linkage: bool,
 }
 
 /// What a class of an out-of-line declaration's qualifier expects of
@@ -160,6 +156,7 @@ impl Sema<'_, '_> {
 pub struct TemplateDeclState {
     taken: Vec<bool>,
     explicit_spec: Option<Loc>,
+    explicit_spec_c_linkage: bool,
     explicit_inst: Option<(Option<Loc>, Loc)>,
     member_spec: Option<Loc>,
     spec_headers: Vec<Loc>,
@@ -176,6 +173,7 @@ impl Sema<'_, '_> {
         TemplateDeclState {
             taken: self.templ.heads.iter().map(|h| h.taken).collect(),
             explicit_spec: self.templ.explicit_spec,
+            explicit_spec_c_linkage: self.templ.explicit_spec_c_linkage,
             explicit_inst: self.templ.explicit_inst,
             member_spec: self.templ.member_spec,
             spec_headers: self.templ.spec_headers.clone(),
@@ -210,6 +208,7 @@ impl Sema<'_, '_> {
     pub fn hide_template_decl_markers(&mut self) -> TemplateDeclState {
         let s = self.save_template_decl_state();
         self.templ.explicit_spec = None;
+        self.templ.explicit_spec_c_linkage = false;
         self.templ.explicit_inst = None;
         self.templ.member_spec = None;
         self.templ.spec_headers.clear();
@@ -229,6 +228,7 @@ impl Sema<'_, '_> {
             h.taken = t;
         }
         self.templ.explicit_spec = s.explicit_spec;
+        self.templ.explicit_spec_c_linkage = s.explicit_spec_c_linkage;
         self.templ.explicit_inst = s.explicit_inst;
         self.templ.member_spec = s.member_spec;
         self.templ.spec_headers.clone_from(&s.spec_headers);
@@ -252,7 +252,6 @@ impl HeadBuild {
             invented: false,
             uses: None,
             refs: (0, 0),
-            c_linkage: false,
         }
     }
 }
@@ -327,6 +326,12 @@ pub struct TemplState {
     /// `template<>` was just parsed: the next class template-id declared
     /// is an explicit specialization ([temp.expl.spec]; WP-070b).
     pub(crate) explicit_spec: Option<Loc>,
+    /// The `template<>` head of the current explicit specialization had C
+    /// language linkage and was diagnosed (or suppressed inside an enclosing
+    /// class template) by [`Sema::check_explicit_spec_c_linkage`]. Transient,
+    /// false at a snapshot point.
+    #[snap(skip)]
+    pub(crate) explicit_spec_c_linkage: bool,
     /// `[extern] template` without `<` was just parsed (the `extern`
     /// and `template` locations): the next class template-id declared
     /// is explicitly instantiated ([temp.explicit]).
@@ -848,7 +853,6 @@ impl Sema<'_, '_> {
             invented: false,
             uses: None,
             refs: (ref_start, ref_start),
-            c_linkage: false,
         });
         self.scopes.push(Scope::new(ScopeKind::TemplateParams, None));
         self.ast.templates.dependent_depth += 1;
@@ -873,7 +877,6 @@ impl Sema<'_, '_> {
             invented: false,
             uses: None,
             refs: (0, 0),
-            c_linkage: false,
         });
         let f = self.func.as_ref().map(|f| f.decl);
         self.templ.expansions_open.push((f, self.ast.templates.dependent_depth));
@@ -1164,7 +1167,6 @@ impl Sema<'_, '_> {
             invented: false,
             uses: None,
             refs: (ref_start, ref_start),
-            c_linkage: false,
         });
         self.scopes.push(Scope::new(ScopeKind::TemplateParams, None));
         self.ast.templates.dependent_depth += 1;
@@ -1897,6 +1899,11 @@ impl Sema<'_, '_> {
     pub(crate) fn check_template_in_local_class(&mut self, friend: bool, begin: Loc) -> bool {
         let Some(list) = self.templ.cur else { return false };
         if self.check_template_c_linkage(begin) {
+            if self.kind_of(self.ctx) == DeclKind::CXXRecord
+                && self.is_local_class(self.ast.definition(self.ctx).unwrap_or(self.ctx))
+            {
+                self.templ.local_template = true;
+            }
             return false;
         }
         if self.kind_of(self.ctx) != DeclKind::CXXRecord {
@@ -1930,10 +1937,11 @@ impl Sema<'_, '_> {
     /// Checked for the head just taken ([`TemplState::cur`]) at its
     /// `template` keyword; an abbreviated function template's invented
     /// head at `begin`, where its declaration starts (clang 22; clang 19
-    /// gives no location). The declaration stays declared; the templates
-    /// inside it (the members of a class template) are not reported
-    /// again, as clang skips the invalid class's body. Returns whether it
-    /// was reported.
+    /// gives no location). The declaration stays declared; templates
+    /// inside an already-diagnosed class template in the same `extern "C"`
+    /// block are not reported again, as clang skips the invalid class's
+    /// body. Returns whether the template has C linkage (reported or
+    /// suppressed inside an enclosing class template).
     pub(crate) fn check_template_c_linkage(&mut self, begin: Loc) -> bool {
         let Some(list) = self.templ.cur else { return false };
         if !self.inst.stack.is_empty() {
@@ -1942,36 +1950,65 @@ impl Sema<'_, '_> {
         let Some(i) = self.templ.heads.iter().rposition(|h| h.list == Some(list)) else {
             return false;
         };
-        if self.templ.heads[..i].iter().any(|h| h.c_linkage) {
-            return false;
-        }
         let h = &self.templ.heads[i];
-        let loc = if h.invented { begin } else { h.template_loc };
-        if !self.report_template_c_linkage(loc) {
-            return false;
-        }
-        self.templ.heads[i].c_linkage = true;
-        true
+        let loc = if h.invented && begin != Loc::INVALID { begin } else { h.template_loc };
+        self.report_template_c_linkage(loc)
     }
 
     /// `template<>` at `loc` ([`Sema::act_explicit_spec_start`]): an
     /// explicit specialization with C language linkage
-    /// ([`Self::check_template_c_linkage`]).
-    pub(crate) fn check_explicit_spec_c_linkage(&mut self, loc: Loc) {
-        if self.inst.stack.is_empty() && !self.templ.heads.iter().any(|h| h.c_linkage) {
-            let _ = self.report_template_c_linkage(loc);
+    /// ([`Self::check_template_c_linkage`]). Returns whether it has C
+    /// linkage.
+    pub(crate) fn check_explicit_spec_c_linkage(&mut self, loc: Loc) -> bool {
+        self.inst.stack.is_empty() && self.report_template_c_linkage(loc)
+    }
+
+    /// Whether `self.ctx` is lexically inside a class template, class
+    /// template partial specialization, or explicitly specialized member
+    /// class declared strictly within the innermost enclosing `extern "C"`
+    /// linkage specification `ls`. Clang skips the body of an invalid
+    /// class template in `extern "C"`, so nested templates inside it
+    /// (including inside deferred member function bodies) are not reported
+    /// again (WP-3986a).
+    fn in_extern_c_class_template(&self, ls: DeclId) -> bool {
+        let mut c = Some(self.ctx);
+        for _ in 0..10_000 {
+            let Some(x) = c else { return false };
+            if x == ls || self.kind_of(x) == DeclKind::TranslationUnit {
+                return false;
+            }
+            if self.kind_of(x) == DeclKind::CXXRecord {
+                let first = self.ast.first(x);
+                if self.ast.described_template(x).is_some()
+                    || self.ast.described_template(first).is_some()
+                    || self.ast.partial_spec_info(first).is_some()
+                    || self
+                        .ast
+                        .member_spec_info(first)
+                        .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+                {
+                    return true;
+                }
+            }
+            c = self.ast.decls.lexical_ctx(x);
         }
+        false
     }
 
     /// "templates must have C++ linkage" at `loc` if the innermost
     /// linkage specification lexically enclosing the current context is
-    /// `extern "C"`, noted at its `extern`.
+    /// `extern "C"`, noted at its `extern`. Suppressed (still returning
+    /// `true`) inside a class template already declared within that
+    /// `extern "C"` block.
     fn report_template_c_linkage(&mut self, loc: Loc) -> bool {
         let Some(ls) = self.enclosing_linkage_spec(self.ctx) else { return false };
         if self.ast.decls.scope(ls).and_then(kiln_ast::decl::ScopeData::linkage_lang)
             != Some(LinkageLang::C)
         {
             return false;
+        }
+        if self.in_extern_c_class_template(ls) {
+            return true;
         }
         let note = self.diag(DiagId::note_extern_c_begins_here, self.ast.decls.get(ls).loc());
         let msg = self.diag(DiagId::sema_template_c_linkage, loc).with_note(note);
@@ -2308,7 +2345,6 @@ impl Sema<'_, '_> {
             invented: false,
             uses: None,
             refs: (0, 0),
-            c_linkage: false,
         });
         let mut s = Scope::new(ScopeKind::TemplateParams, None);
         for p in params {
@@ -2384,7 +2420,6 @@ impl Sema<'_, '_> {
                 invented: true,
                 uses: None,
                 refs: (0, 0),
-                c_linkage: false,
             });
             self.ast.templates.dependent_depth += 1;
             self.templ.invented = 0;

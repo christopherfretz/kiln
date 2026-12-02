@@ -6632,6 +6632,7 @@ impl Sema<'_, '_> {
                         && !(friend && d.trailing_requires.is_some())
                         && self.enclosing_linkage_lang(self.context()) == Some(LinkageLang::C);
                     let msg = if same_params && !both_c && !self.is_c() && !abis_differ {
+                        invalid_redecl = true;
                         self.diag(DiagId::sema_ovl_diff_return_type, d.name_loc())
                     } else if extern_c_redecl || both_c || self.is_c() || abis_differ {
                         invalid_redecl = true;
@@ -11685,6 +11686,15 @@ impl Sema<'_, '_> {
             self.check_forward_ref_enum(prev, nloc);
         }
         let d = self.new_tag_decl(h, keyword, (scoped, fixed), prev, plain_ref);
+        if use_ == TagUse::Definition
+            && !is_enum
+            && !self.is_c()
+            && loc.is_valid()
+            && loc != h.loc
+            && self.enclosing_linkage_lang(d) == Some(LinkageLang::C)
+        {
+            let _ = self.ast.decls.cold.begin_loc.insert(d, loc);
+        }
         if let Some(nns) = qual_nns
             && matches!(use_, TagUse::Definition | TagUse::Declaration)
             && !conflict
@@ -12585,6 +12595,8 @@ impl Sema<'_, '_> {
         self.builder().complete_record_definition(r, bits);
         if invalid {
             self.invalidate(r);
+        } else {
+            self.check_extern_c_compat(r);
         }
         let own = self.own_aligned(r);
         self.check_alignas_underalignment(r, &own);

@@ -1529,7 +1529,25 @@ impl Parser<'_, '_> {
             };
             self.bump();
             if let Err(e) = r {
-                if e.id != DiagId::parse_duplicate_decl_spec {
+                // Storage-class and constexpr-kind combination errors keep the
+                // preceding valid specifier and leave the declaration valid
+                // (clang `DeclSpec::SetStorageClassSpec` / `SetConstexprSpec`).
+                let keep_valid = e.id == DiagId::parse_duplicate_decl_spec
+                    || matches!(
+                        k,
+                        Kw::Typedef
+                            | Kw::Static
+                            | Kw::Extern
+                            | Kw::Register
+                            | Kw::Mutable
+                            | Kw::Constexpr
+                            | Kw::Consteval
+                            | Kw::Constinit
+                    )
+                    || (k == Kw::Auto
+                        && ((self.s.is_c() && !self.c23_auto_deduces())
+                            || self.cxx98_auto_storage()));
+                if !keep_valid {
                     ds.invalid = true;
                 }
                 self.spec_error(&e, loc);

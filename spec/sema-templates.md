@@ -416,13 +416,18 @@ its keyword (`check_explicit_spec_c_linkage`). Not for an explicit
 instantiation, a concept, a lambda's template parameter list, a
 template template parameter's head, or during instantiation. The
 declaration stays valid (clang drops it, so its later uses cascade
-there); the heads inside a reported declaration (a class template's
-member templates) are not reported again (`HeadBuild::c_linkage`), as
-clang skips the invalid class's body. `extern "C++"` inside `extern "C"`
-restores C++ linkage, so libstdc++'s wrapped headers compile there.
+there); templates inside a reported class template, partial
+specialization, or explicitly specialized member class in the same
+`extern "C"` block are not reported again (`in_extern_c_class_template`,
+WP-3986a), as clang skips the invalid class's body, and explicit/partial
+class specializations in `extern "C"` skip their bodies (`explicit_spec_c_linkage`).
+`extern "C++"` inside `extern "C"` restores C++ linkage, so libstdc++'s
+wrapped headers compile there.
 Tests: `temp.pre/p6-template-c-linkage.cpp`,
 `temp.pre/p6-template-c-linkage-abbreviated.cpp`,
-`temp.pre/p6-template-cxx-linkage-ok.cpp`.
+`temp.pre/p6-template-c-linkage-nested.cpp`,
+`temp.pre/p6-template-cxx-linkage-ok.cpp`,
+`dcl.link/extern-c-template-specializations.cpp`.
 
 #### 2.1.1 Concept and variable template template parameters (P2841R7)
 

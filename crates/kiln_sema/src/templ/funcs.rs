@@ -596,6 +596,13 @@ impl Sema<'_, '_> {
         let head = self.at_explicit_head();
         let spec_head = if head { self.templ.explicit_spec.take() } else { None };
         let inst = if head { self.templ.explicit_inst.take() } else { None };
+        if spec_head.is_some() && self.templ.explicit_spec_c_linkage {
+            self.templ.cur = None;
+            self.templ.spec_own_header = None;
+            if !self.templ.fn_def_next {
+                return Ok(None);
+            }
+        }
         // [temp.expl.spec]/17: the `template<>` headers the qualifier's
         // implicit specializations took leave the declaration its own
         // (a function template specialization) or none (a member that
@@ -779,6 +786,12 @@ impl Sema<'_, '_> {
         ty: QualType,
         loc: Loc,
     ) -> Option<DeclId> {
+        if self.at_explicit_head()
+            && self.templ.explicit_spec.take().is_some()
+            && self.templ.explicit_spec_c_linkage
+        {
+            return None;
+        }
         self.templ.explicit_spec = None;
         self.templ.cur = None;
         let notes = !matches!(name.kind(), DeclNameKind::Conversion);
@@ -1800,6 +1813,12 @@ impl Sema<'_, '_> {
     /// (clang `CheckMemberSpecialization`). False after a diagnostic
     /// ([temp.expl.spec]/7).
     pub(crate) fn act_on_explicit_member_var_spec(&mut self, m: DeclId, name_loc: Loc) -> bool {
+        if self.at_explicit_head()
+            && self.templ.explicit_spec.is_some()
+            && self.templ.explicit_spec_c_linkage
+        {
+            return false;
+        }
         let first = self.ast.first(m);
         let Some((i, info)) = self.ast.member_spec_info(first).map(|(i, x)| (i, *x)) else {
             return true;

@@ -186,6 +186,46 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Driver integration tests use fresh, isolated scratch directories and
   remove them on success.
 
+### Fixed (WP-3958, WP-3986a)
+
+- Diagnostic parity fixes matching clang 19 and clang 22:
+  - Added `-Wextern-c-compat` (`Group::ExternCCompat`, `sema_extern_c_compat`)
+    warning on C-like `struct`/`union` definitions in `extern "C"` contexts
+    that have size 0 in C and non-zero size in C++ (suppressing dependent,
+    templated, specialized, and instantiated records); `extern "C"` structs
+    whose only member is a variable, class, type-alias, or friend class
+    template still emit `-Wextern-c-compat` while member or friend function
+    templates do not, matching clang.
+  - Extended `[temp.pre]/6` `templates must have C++ linkage`
+    (`sema_template_c_linkage`, WP-3943) recovery across explicit/partial
+    specializations and nested templates inside class templates in `extern "C"`
+    (WP-3986a): enclosing class templates, partial specializations, and
+    explicitly specialized member classes in the same `extern "C"` block
+    suppress duplicate nested template diagnostics (including inside deferred
+    member function bodies), while function templates and generic lambdas in
+    `extern "C"` still diagnose nested local-class member templates, matching
+    clang 19 and 22.
+  - `internal_linkage` attribute checks (`check_internal_linkage_attrs`) now
+    consult `attr_merge_prev` so invalid variable and out-of-line static data
+    member redefinitions after a definition emit the `-Wignored-attributes`
+    `"attribute declaration must precede definition"` warning before the
+    redefinition error, while function redeclarations after a definition emit
+    `"'internal_linkage' attribute does not appear on the first declaration"`.
+  - Overload candidate filtering (`is_invalid_candidate`) keeps invalid
+    redefinitions of already-valid functions (whose canonical declaration is
+    valid) in free-call, member-call, operator, and address-of-overload sets
+    and candidate notes, while marking return-type-only redeclarations
+    (`sema_ovl_diff_return_type`) invalid so they neither duplicate candidate
+    notes nor cause spurious ambiguity.
+  - Conflicting storage-class and `constexpr`/`consteval`/`constinit`
+    specifier combinations (`cannot combine with previous '...' declaration
+    specifier`) no longer mark the `DeclSpec` invalid, keeping the preceding
+    valid specifier so subsequent calls and uses (such as `extern mutable int
+    bl(int); bl(1, 2);`) are still checked.
+  - PCH snapshot `FORMAT_VERSION` bumped 226 → 227 for `sema_extern_c_compat`
+    (`Group::ExternCCompat`) and removal of `HeadBuild::c_linkage`; no BMI
+    capsule or BMI image schema changes.
+
 ### Fixed (WP-3946)
 
 - Aggregate and union constants containing vectors whose LLVM IR ABI
