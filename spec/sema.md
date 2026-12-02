@@ -2414,6 +2414,15 @@ and returns the scope it names:
 
   The result is the DTS with the deduced type (printed as the
   specialization, as clang), with the declared cv-qualifiers.
+  A variable template (or static data member template) declared with a
+  placeholder deduces it per specialization ([dcl.type.class.deduct]/1,
+  [temp.inst]/7): naming the specialization instantiates its initializer
+  at once, as for an `auto` one (`get_var_spec`), so `decltype(vt<int>)`
+  is `H2<int>`; the instantiation note names the variable template
+  (`'vt'`), as clang's (WP-3861). Tests:
+  `dcl.type.class.deduct/variable-template-placeholder{,-fail,-member-of-class-template}.cpp`
+  (the last `skip(clang)`: clang 19/22 leave a member template of a class
+  template undeduced; GCC 16.1 deduces).
 - **Guide set** (`ctad_guides`). The implicit guides are cached per
   template in `TemplState::ctad_guides` once the class has a
   definition; `TemplState::ctad_origin` records each one's origin
@@ -2547,6 +2556,32 @@ and returns the scope it names:
     `temp.deduct.guide-ast-dump.cpp`.
   - In copy-initialization (`=` and `= {…}`), explicit guides and
     constructors are non-viable (`CandidateFailure::Explicit`).
+  - A value-dependent explicit-specifier (WP-3794, WP-3861). Each guide
+    has the explicit-specifier of the constructor (template) or guide it
+    was formed from ([over.match.class.deduct]/1 "each such notional
+    constructor is considered to have that same explicit-specifier"; an
+    alias template's guide /3 is formed from such a guide and keeps it).
+    A value-dependent one is substituted with the deduced arguments as
+    part of deduction ([temp.deduct.general]/7) and resolved
+    ([dcl.fct.spec]/3). Copy-initialization admits only converting
+    constructors ([over.match.copy]/1.1, [class.conv.ctor]/1), so a
+    specialization whose specifier evaluates to true is removed from the
+    candidate set after deduction ([over.match.funcs.general]/8), for an
+    implicit guide of a constructor template as for a user guide; if
+    nothing else is viable, deduction fails ("explicit constructor is not
+    a candidate (explicit specifier evaluates to true)"). Copy-list-
+    initialization keeps explicit candidates and is ill-formed only if
+    one that IS explicit is chosen ([over.match.list]/1), so one whose
+    specifier evaluates to false is selectable, through an alias template
+    too. clang 19/22 differ in two places, both decided by the paragraphs
+    above against clang: they keep a constructor template's guide whose
+    specifier evaluates to true in copy-initialization (GCC 16.1 too;
+    clang does remove a user guide template's), and they treat an alias
+    guide formed from a constructor template with a value-dependent
+    specifier as explicit in copy-list-initialization even when it
+    evaluates to false (GCC 16.1 accepts). Tests (`skip(clang)`):
+    `over.match.class.deduct/p1-ctor-template-dependent-explicit-true-copy-init{,-fail}.cpp`,
+    `.../p3-alias-dependent-explicit-false-copy-list.cpp`.
   - In copy-list-initialization, an explicit winner is
     `sema_ctad_explicit_copy_list` plus `note_ctad_explicit_here`.
   - Tie-breakers in `overload/best.rs`
@@ -2713,12 +2748,16 @@ argument deduction not allowed in function prototype"); the ids
     `template<class T> friend int ::acme::g(T, struct MB *);`,
     `friend int ::acme::h(struct MB *);`,
     `friend int ::X::f<>(struct MB *);`) and non-friend out-of-line
-    declarations — `act_on_enter_declarator_scope` enters both class and
+    declarations — `act_on_enter_declarator_suffix_scope` enters class and
     namespace qualifier scopes for unqualified name lookup after the
-    declarator-id per C++23 [basic.lookup.unqual]/1, /6 (standard-over-clang,
-    matching GCC 16; entered after `parse_specialization_declarator_id` so
+    declarator-id per C++23 [basic.lookup.unqual]/1, /6
+    (entered after `parse_specialization_declarator_id` so
     template arguments in a qualified declarator-id bind in the lexical
-    scope). Thus an elaborated-type-specifier `struct MB` first searches
+    scope). A qualified friend enters the named namespace without adding
+    its parents to the lexical lookup (WP-4025). An ill-formed qualified
+    block declaration recovers in its lexical scope, retaining that
+    context for parameters when the function is dropped (WP-4026).
+    An elaborated-type-specifier `struct MB` first searches
     the qualifier scope (binding to `acme::MB` if visible there) and then
     enclosing lexical scopes; when lookup finds no visible tag,
     `tag_decl_context` resolves the injection context via the pre-declarator
@@ -10020,6 +10059,18 @@ clang 19's C99/GNU complex support in C++:
   is called without an object argument. It is diagnosed with clang's
   `diagnoseInstanceReference` wording ("call to non-static member
   function without an object argument").
+- A lambda call in an alias template's template argument, substituted
+  with dependent arguments (`AT<T>` in a template definition), is
+  value-dependent ([temp.dep.type]/9, [temp.dep.constexpr]/2,
+  [expr.prim.lambda.closure]/2): its closure type is dependent, so the
+  template argument is kept as an expression and evaluated at the
+  instantiation (WP-3860; spec/sema-lambda.md "Always-dependent
+  closures"). A lambda in a default template argument is not covered
+  (clang parity).
+  Tests: `tests/conformance/temp.dep.constexpr/lambda-in-alias-template-dependent-args.cpp`,
+  `lambda-in-alias-template-dependent-args-neg.cpp`,
+  `lambda-default-template-arg-redeclaration.cpp`,
+  `never-dependent-lambda-default-arg.cpp`.
 
 ### 5.18 `-Wabsolute-value` (`absolute_value.rs`, WP-310)
 clang's `CheckAbsoluteValueFunction`, unsigned-argument case, run on every

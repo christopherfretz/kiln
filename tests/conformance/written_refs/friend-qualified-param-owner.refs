@@ -1,0 +1,90 @@
+13:40-13:41  type  'U' -> U@13:17 in=u@13:42
+13:54-13:55  expr  'u' -> u@13:42 in=top_g@13:34
+13:56-13:57  member  'p' -> (dependent) in=top_g@13:34
+13:56-13:57  member  'p' -> legacy::C::p@40:7 spec=top_g<legacy::C>@13:34
+17:12-17:18  nns  'legacy' -> legacy@14:11 in=(anonymous)@17:21
+17:20-17:21  type  'C' -> legacy::C@15:8 q=17:12 in=(anonymous)@17:21
+20:36-20:37  type  'U' -> U@20:17 in=u@20:38
+20:50-20:51  expr  'u' -> u@20:38 in=acme::g@20:34
+20:52-20:53  member  'p' -> (dependent) in=acme::g@20:34
+20:52-20:53  member  'p' -> legacy::Box<int>::p@48:7 spec=acme::g<legacy::Box<int>>@20:34
+20:52-20:53  member  'p' -> legacy::C::p@40:7 spec=acme::g<legacy::C>@20:34
+21:7-21:13  nns  'legacy' -> legacy@14:11 in=(anonymous)@21:16
+21:15-21:16  type  'C' -> legacy::C@15:8 q=21:7 in=(anonymous)@21:16
+23:9-23:15  nns  'legacy' -> legacy@14:11 in=(anonymous)@23:18
+23:17-23:18  type  'C' -> legacy::C@15:8 q=23:9 in=(anonymous)@23:18
+24:29-24:30  type  'U' -> U@24:19 in=u@24:31
+25:30-25:31  type  'U' -> U@25:19 in=u@25:32
+24:43-24:44  expr  'u' -> u@24:31 in=acme::Other::mt@24:26
+24:45-24:46  member  'p' -> (dependent) in=acme::Other::mt@24:26
+25:44-25:45  expr  'u' -> u@25:32 in=acme::Other::mt2@25:26
+25:46-25:47  member  'p' -> (dependent) in=acme::Other::mt2@25:26
+31:26-31:30  nns  'acme' -> acme@19:11 q=::31:24 in=legacy::C::@31:32
+31:32-31:33  elaborated  'g' -> acme::g@20:34 q=31:26 args=31:33-31:34 in=legacy::C::@31:32
+31:36-31:37  type  'C' -> legacy::C@15:8 in=(anonymous)@31:37 how=injected
+32:26-32:30  nns  'acme' -> acme@19:11 q=::32:24 in=legacy::C::@32:32
+32:34-32:35  type  'C' -> legacy::C@15:8 in=legacy::C::@32:32 how=injected
+32:32-32:33  elaborated  'g' -> acme::g@20:34 q=32:26 args=32:33-32:35 in=legacy::C::@32:32
+32:37-32:38  type  'C' -> legacy::C@15:8 in=(anonymous)@32:38 how=injected
+33:16-33:20  nns  'acme' -> acme@19:11 q=::33:14 in=legacy::C::@33:22
+33:24-33:25  type  'C' -> legacy::C@15:8 in=(anonymous)@33:25 how=injected
+33:22-33:23  elaborated  'f' -> acme::f@21:5 q=33:16 in=legacy::C::@33:22
+34:16-34:20  nns  'acme' -> acme@19:11 q=::34:14 in=legacy::C::@34:29
+34:22-34:27  nns  'Other' -> acme::Other@22:8 q=34:16 in=legacy::C::@34:29
+34:31-34:32  type  'C' -> legacy::C@15:8 in=(anonymous)@34:32 how=injected
+34:29-34:30  elaborated  'm' -> acme::Other::m@23:7 q=34:22 in=legacy::C::@34:29
+35:16-35:20  nns  'acme' -> acme@19:11 q=::35:14 in=legacy::C::@35:29
+35:22-35:27  nns  'Other' -> acme::Other@22:8 q=35:16 in=legacy::C::@35:29
+35:29-35:31  elaborated  'mt' -> acme::Other::mt@24:26 q=35:22 args=35:31-35:32 in=legacy::C::@35:29
+35:34-35:35  type  'C' -> legacy::C@15:8 in=(anonymous)@35:35 how=injected
+36:16-36:20  nns  'acme' -> acme@19:11 q=::36:14 in=legacy::C::@36:29
+36:22-36:27  nns  'Other' -> acme::Other@22:8 q=36:16 in=legacy::C::@36:29
+36:33-36:34  type  'C' -> legacy::C@15:8 in=(anonymous)@36:34 how=injected
+36:29-36:32  spec-target  'mt2' -> acme::Other::mt2@25:26 q=36:22 in=legacy::C::@36:29
+37:26-37:31  elaborated  'top_g' -> top_g@13:34 q=::37:24 args=37:31-37:32 in=legacy::C::@37:26
+37:34-37:35  type  'C' -> legacy::C@15:8 in=(anonymous)@37:35 how=injected
+38:23-38:24  type  'C' -> legacy::C@15:8 in=(anonymous)@38:24 how=injected
+38:17-38:22  elaborated  'top_f' -> top_f@17:6 q=::38:15 in=legacy::C::@38:17
+44:26-44:30  nns  'acme' -> acme@19:11 q=::44:24 in=legacy::Box::@44:32
+44:32-44:33  elaborated  'g' -> acme::g@20:34 q=44:26 args=44:33-44:34 in=legacy::Box::@44:32 dep how=none def=1
+44:32-44:33  elaborated  'g' def=acme::g@20:34
+44:32-44:33  elaborated  'g' -> acme::g<legacy::Box<int>>@20:34 found=acme::g@20:34 spec=legacy::Box<int>@43:27
+44:36-44:39  type  'Box' -> legacy::Box@43:27 in=(anonymous)@44:39 how=injected
+45:16-45:20  nns  'acme' -> acme@19:11 q=::45:14 in=legacy::Box::@45:29
+45:22-45:27  nns  'Other' -> acme::Other@22:8 q=45:16 in=legacy::Box::@45:29
+45:29-45:31  elaborated  'mt' -> acme::Other::mt@24:26 q=45:22 args=45:31-45:32 in=legacy::Box::@45:29 dep how=none def=1
+45:29-45:31  elaborated  'mt' def=acme::Other::mt@24:26
+45:29-45:31  elaborated  'mt' -> acme::Other::mt<legacy::Box<int>>@24:26 found=acme::Other::mt@24:26 spec=legacy::Box<int>@43:27
+45:34-45:37  type  'Box' -> legacy::Box@43:27 in=(anonymous)@45:37 how=injected
+46:16-46:20  nns  'acme' -> acme@19:11 q=::46:14 in=legacy::Box::@46:29
+46:22-46:27  nns  'Other' -> acme::Other@22:8 q=46:16 in=legacy::Box::@46:29
+46:33-46:36  type  'Box' -> legacy::Box@43:27 in=(anonymous)@46:36 how=injected
+46:29-46:32  elaborated  'mt2' -> (dependent) q=46:22 in=legacy::Box::@46:29
+53:37-53:38  type  'U' -> U@53:17 in=u@53:39
+53:51-53:52  expr  'u' -> u@53:39 in=outer::og@53:34
+53:53-53:54  member  'p' -> (dependent) in=outer::og@53:34
+53:53-53:54  member  'p' -> outer::inner::E::p@63:7 spec=outer::og<outer::inner::E>@53:34
+57:9-57:14  nns  'inner' -> outer::inner@54:11 in=(anonymous)@57:17
+57:16-57:17  type  'E' -> outer::inner::E@55:8 q=57:9 in=(anonymous)@57:17
+60:26-60:31  nns  'outer' -> outer@52:11 q=::60:24 in=outer::inner::E::@60:33
+60:33-60:35  elaborated  'og' -> outer::og@53:34 q=60:26 args=60:35-60:36 in=outer::inner::E::@60:33
+60:38-60:39  type  'E' -> outer::inner::E@55:8 in=(anonymous)@60:39 how=injected
+61:17-61:22  nns  'outer' -> outer@52:11 q=::61:15 in=outer::inner::E::@61:24
+61:27-61:28  type  'E' -> outer::inner::E@55:8 in=(anonymous)@61:28 how=injected
+61:24-61:26  elaborated  'of' -> outer::of@57:6 q=61:17 in=outer::inner::E::@61:24
+68:17-68:21  nns  'acme' -> acme@19:11 q=::68:15 in=static_assert@68:1
+68:23-68:24  expr  'g' -> acme::g<C>@20:34 found=acme::g@20:34 q=68:17 in=static_assert@68:1
+68:25-68:31  nns  'legacy' -> legacy@14:11 in=static_assert@68:1
+68:33-68:34  type  'C' -> legacy::C@15:8 q=68:25 in=static_assert@68:1
+69:17-69:22  expr  'top_g' -> top_g<C>@13:34 found=top_g@13:34 q=::69:15 in=static_assert@69:1
+69:23-69:29  nns  'legacy' -> legacy@14:11 in=static_assert@69:1
+69:31-69:32  type  'C' -> legacy::C@15:8 q=69:23 in=static_assert@69:1
+70:17-70:21  nns  'acme' -> acme@19:11 q=::70:15 in=static_assert@70:1
+70:23-70:24  expr  'g' -> acme::g<Box<int>>@20:34 found=acme::g@20:34 q=70:17 in=static_assert@70:1
+70:25-70:31  nns  'legacy' -> legacy@14:11 in=static_assert@70:1
+70:33-70:36  template  'Box' -> legacy::Box@43:27 q=70:25 in=static_assert@70:1
+71:17-71:22  nns  'outer' -> outer@52:11 q=::71:15 in=static_assert@71:1
+71:24-71:26  expr  'og' -> outer::og<E>@53:34 found=outer::og@53:34 q=71:17 in=static_assert@71:1
+71:27-71:32  nns  'outer' -> outer@52:11 in=static_assert@71:1
+71:34-71:39  nns  'inner' -> outer::inner@54:11 q=71:27 in=static_assert@71:1
+71:41-71:42  type  'E' -> outer::inner::E@55:8 q=71:34 in=static_assert@71:1

@@ -789,13 +789,16 @@ impl Sema<'_, '_> {
         ty: QualType,
         loc: Loc,
     ) -> Option<DeclId> {
+        // Not an enclosing declaration's head: an instantiation of a
+        // class-scope specialization (`d.spec_id`, WP-3861) runs while
+        // the parser may still hold `template<> template<> C<int>::C(..)`
+        // pending.
         if self.at_explicit_head()
             && self.templ.explicit_spec.take().is_some()
             && self.templ.explicit_spec_c_linkage
         {
             return None;
         }
-        self.templ.explicit_spec = None;
         self.templ.cur = None;
         self.warn_explicit_spec_storage(ds, d);
         let notes = !matches!(name.kind(), DeclNameKind::Conversion);

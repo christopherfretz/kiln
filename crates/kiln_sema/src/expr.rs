@@ -29,7 +29,7 @@ use crate::constfold::int_info;
 use crate::conv::{self, ArithConvKind, ConvCtx, ConvError};
 use crate::init::InitList;
 use crate::literal;
-use crate::lookup::LookupKind;
+use crate::lookup::{Found, LookupKind, WalkProvenance};
 use crate::overload::oper::{OperForm, OperResult};
 use crate::type_diff::DiffArgs as _;
 use crate::vector_ops::VecParts;
@@ -842,6 +842,22 @@ impl Sema<'_, '_> {
     /// implicit-conversion warnings (clang's `CheckCompletedExpr`
     /// location: the declared variable, `return`).
     pub(crate) fn act_on_full_expr_at(&mut self, e: ExprId, cc: Loc) -> ExprId {
+        self.act_on_full_expr_in(e, cc, false)
+    }
+
+    /// [`Sema::act_on_full_expr_at`]; when `deferred_ret_l2r` is true, `e`
+    /// is the operand of a `return` whose dependent non-reference return
+    /// type deferred return-value conversion, so potential results of `e`
+    /// that can undergo lvalue-to-rvalue conversion at instantiation are
+    /// deferred rather than diagnosed as odr-uses in the template pattern
+    /// (WP-4011).
+    pub(crate) fn act_on_full_expr_in(
+        &mut self,
+        e: ExprId,
+        cc: Loc,
+        deferred_ret_l2r: bool,
+    ) -> ExprId {
+        let orig_e = e;
         // The names a call reads through ([`Sema::closure_copy_reads_variable`]),
         // walked for once a name of a by-copy capture is met.
         let mut by_call = CallOperands::new(self.pending_var_init());
@@ -896,7 +912,21 @@ impl Sema<'_, '_> {
         }
         let constant = ConstantCandidates::new(constant);
         if !self.potential_caps.is_empty() && self.in_template() {
-            self.resolve_potential_captures(e, &constant, &mut by_call);
+            let deferred_l2r = if deferred_ret_l2r {
+                let mut v = Vec::new();
+                let n = *self.ast.exprs.get(orig_e);
+                let ct = n.ty();
+                if n.value_category().is_glvalue()
+                    && !self.ast.types.is_array(ct)
+                    && !self.ast.types.is_function(ct)
+                {
+                    self.l2r_potential_results(orig_e, &mut v);
+                }
+                Some(ConstantCandidates::new(v))
+            } else {
+                None
+            };
+            self.resolve_potential_captures(e, &constant, deferred_l2r.as_ref(), &mut by_call);
         }
         let pending = std::mem::take(&mut self.pending_odr);
         for r in pending {
@@ -2232,6 +2262,27 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Looks up a qualified expression name and carries the namespace
+    /// walk to its written-reference row. The namespace lookup records
+    /// its lookup-time mark through `lookup_in_dn` in either mode.
+    pub(crate) fn lookup_qualified_expr_name(
+        &self,
+        qualifier: DeclId,
+        name: DeclName,
+    ) -> (Found, Option<WalkProvenance>) {
+        if self.records_written_refs()
+            && self.inst.stack.is_empty()
+            && !self.ast.lookup.has_no_using_directives()
+            && matches!(self.kind_of(qualifier), DeclKind::Namespace | DeclKind::TranslationUnit)
+        {
+            let (found, walk) =
+                self.lookup_qualified_walk(qualifier, name, LookupKind::Ordinary, true);
+            (found, Some(walk))
+        } else {
+            (self.lookup_qualified_dn(qualifier, name, LookupKind::Ordinary), None)
+        }
+    }
+
     /// [`Sema::act_on_id_expression`] for any unqualified-id: an
     /// identifier, an operator-function-id or a conversion-function-id
     /// ([expr.prim.id.unqual]/1; WP-121).
@@ -2263,7 +2314,7 @@ impl Sema<'_, '_> {
             None => self.declare_implicit_named_in_scope(name),
         }
         let (found, walk_prov) = match qualifier {
-            Some(q) => (self.lookup_qualified_dn(q, name, LookupKind::Ordinary), None),
+            Some(q) => self.lookup_qualified_expr_name(q, name),
             None if self.records_written_refs() && self.inst.stack.is_empty() => {
                 let (f, p) = self.lookup_name_provenance(name, LookupKind::Ordinary);
                 (f, Some(p))
@@ -2663,7 +2714,7 @@ impl Sema<'_, '_> {
     pub(crate) fn overload_name_ref(
         &mut self,
         name: DeclName,
-        found: &crate::lookup::Found,
+        found: &Found,
         valid: &[DeclId],
         unqualified: bool,
         nns: Option<kiln_ast::NnsId>,
@@ -2697,7 +2748,7 @@ impl Sema<'_, '_> {
     fn implicit_member_overload(
         &mut self,
         name: DeclName,
-        found: &crate::lookup::Found,
+        found: &Found,
         valid: &[DeclId],
         nns: Option<kiln_ast::NnsId>,
         loc: Loc,
@@ -7619,13 +7670,21 @@ impl Sema<'_, '_> {
         let first = self.ast.first(v);
         let member =
             self.ast.instantiated_from(first).is_some() && self.inst_owner(first).is_some();
-        if self.kind_of(v) != DeclKind::Var || !(member || self.is_implicit_var_spec(first)) {
+        let implicit_var = self.is_implicit_var_spec(first);
+        if self.kind_of(v) != DeclKind::Var || !(member || implicit_var) {
             return e;
         }
         // The point of instantiation is the operand's location, an outer
         // parenthesis included (clang `E->getExprLoc()`).
         let loc = self.expr_loc(e);
-        self.instantiate_static_member_def(self.ast.first(v), loc);
+        if implicit_var && !self.inst.member_defs.contains(&first) {
+            // The specialization may have been declared before the template's
+            // definition was seen. Find that definition at this use, where
+            // the expression needs its bound ([temp.inst]/9).
+            self.instantiate_late_var_spec(first, loc);
+        } else {
+            self.instantiate_static_member_def(first, loc);
+        }
         // The latest declaration that knows the bound: the instantiated
         // definition (clang names `getDefinition()`).
         let complete = |s: &Self, x: DeclId| {
