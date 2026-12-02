@@ -44,9 +44,12 @@ pub enum Marker {
         /// Where the pragma starts: the `#` of a directive, the `_Pragma`
         /// token of an operator (clang's `PragmaIntroducer::Loc`).
         start: Loc,
+        /// The `Eod` token's location (where clang diagnoses a missing token at
+        /// the end of the pragma line, even after macro expansion).
+        eod: Loc,
         /// The tokens after `pragma`, without the `Eod`: unexpanded, but
-        /// for those clang's handlers expand (`omp`; the loop hints under
-        /// [`crate::PpOptions::parser_pragmas`]).
+        /// for those clang's handlers expand (`omp`; `pack`, `clang attribute`,
+        /// and the loop hints under [`crate::PpOptions::parser_pragmas`]).
         tokens: Vec<Token>,
     },
     /// `#pragma message` / `GCC warning` / `GCC error` (already diagnosed).

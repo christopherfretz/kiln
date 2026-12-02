@@ -246,7 +246,8 @@ impl Preprocessor<'_, '_> {
                         if let Some(rest) = self.pragma_diagnostic(span.lo) {
                             let mut toks = vec![first.tok, second.tok];
                             toks.extend(rest);
-                            self.pass_pragma(intro, span, start, toks);
+                            let eod = self.dir_eod.map_or(Loc::INVALID, |t| t.span.lo);
+                            self.pass_pragma(intro, span, start, eod, toks);
                         }
                     }
                     Some(k @ ("warning" | "error")) if ns == "GCC" => {
@@ -259,7 +260,9 @@ impl Preprocessor<'_, '_> {
                     }
                     _ => {
                         let mut toks = vec![first.tok];
-                        if !second.is_eod_or_eof() {
+                        let eod = if second.is_eod_or_eof() {
+                            second.tok.span.lo
+                        } else {
                             toks.push(second.tok);
                             let expand = self.opts.parser_pragmas
                                 && matches!(
@@ -267,38 +270,48 @@ impl Preprocessor<'_, '_> {
                                     ("GCC", Some("unroll" | "nounroll"))
                                         | ("clang", Some("loop" | "attribute"))
                                 );
-                            self.rest_of_pragma(&mut toks, expand);
-                        }
-                        self.pass_pragma(intro, span, start, toks);
+                            self.rest_of_pragma(&mut toks, expand)
+                        };
+                        self.pass_pragma(intro, span, start, eod, toks);
                     }
                 }
             }
             _ => {
                 let mut toks = Vec::new();
-                if !first.is_eod_or_eof() {
+                let eod = if first.is_eod_or_eof() {
+                    first.tok.span.lo
+                } else {
                     toks.push(first.tok);
                     // clang's `-E` printer expands `#pragma omp` (its
                     // handler is registered with token expansion).
-                    // The parser's loop-hint handlers expand too.
+                    // The parser's `pack` (`PragmaPackHandler`) and
+                    // loop-hint handlers expand too.
                     let expand = name == Some("omp")
                         || (self.opts.parser_pragmas
                             && matches!(
                                 name,
-                                Some("unroll" | "nounroll" | "unroll_and_jam" | "nounroll_and_jam")
+                                Some(
+                                    "pack"
+                                        | "unroll"
+                                        | "nounroll"
+                                        | "unroll_and_jam"
+                                        | "nounroll_and_jam"
+                                )
                             ));
-                    self.rest_of_pragma(&mut toks, expand);
-                }
-                self.pass_pragma(intro, span, start, toks);
+                    self.rest_of_pragma(&mut toks, expand)
+                };
+                self.pass_pragma(intro, span, start, eod, toks);
             }
         }
     }
 
-    /// Appends the pragma's remaining tokens (without the `Eod`).
-    fn rest_of_pragma(&mut self, toks: &mut Vec<Token>, expand: bool) {
+    /// Appends the pragma's remaining tokens (without the `Eod`) and returns
+    /// the `Eod` token's location.
+    fn rest_of_pragma(&mut self, toks: &mut Vec<Token>, expand: bool) -> Loc {
         loop {
             let t = if expand { self.lex() } else { self.lex_unexpanded() };
             if t.is_eod_or_eof() {
-                return;
+                return t.tok.span.lo;
             }
             toks.push(t.tok);
         }
@@ -311,11 +324,12 @@ impl Preprocessor<'_, '_> {
         introducer: PragmaIntroducer,
         span: Span,
         start: Loc,
+        eod: Loc,
         tokens: Vec<Token>,
     ) {
         let info = PragmaInfo { introducer, span, tokens: &tokens };
         if !self.callbacks.pragma(&info) {
-            self.queue(Marker::Pragma { introducer, span, start, tokens });
+            self.queue(Marker::Pragma { introducer, span, start, eod, tokens });
         }
     }
 
@@ -665,7 +679,13 @@ impl Preprocessor<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_lex::{Std, spelling};
+    use kiln_source::SourceManager;
+    use kiln_source::symbol::Interner;
+
     use super::destringize;
+    use crate::{Marker, PpItem, PpOptions, Preprocessor};
 
     #[test]
     fn destringize_forms() {
@@ -674,5 +694,67 @@ mod tests {
         assert_eq!(destringize(r#"u8"x""#), " x");
         assert_eq!(destringize(r#"R"d(a\"b)d""#), r#" a\"b"#);
         assert_eq!(destringize(r#"uR"(q)""#), " q");
+    }
+
+    fn pragma_tokens(src: &str, parser_pragmas: bool) -> Vec<Vec<String>> {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+        let interner = Interner::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.parser_pragmas = parser_pragmas;
+        let mut pp = Preprocessor::new(&sm, &diags, &interner, opts);
+        pp.enter_main_file(file);
+        let mut out = Vec::new();
+        loop {
+            match pp.next_item() {
+                PpItem::Token(t) if t.kind == kiln_lex::TokKind::Eof => break,
+                PpItem::Marker(Marker::Pragma { tokens, .. }) => {
+                    let lex_opts = *pp.lex_options();
+                    let sm_ref = pp.source_manager();
+                    out.push(
+                        tokens
+                            .iter()
+                            .map(|t| spelling(sm_ref, t, &lex_opts).into_owned())
+                            .collect(),
+                    );
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn pack_expands_under_parser_pragmas_only() {
+        let src = "\
+#define P2 2
+#define LBL my_lbl
+#define PUSH_2 push, 2
+#pragma pack(P2)
+#pragma pack(push, LBL, P2)
+#pragma pack(PUSH_2)
+_Pragma(\"pack(P2)\")
+";
+        let expanded = pragma_tokens(src, true);
+        assert_eq!(
+            expanded,
+            vec![
+                vec!["pack", "(", "2", ")"],
+                vec!["pack", "(", "push", ",", "my_lbl", ",", "2", ")"],
+                vec!["pack", "(", "push", ",", "2", ")"],
+                vec!["pack", "(", "2", ")"],
+            ]
+        );
+        let raw = pragma_tokens(src, false);
+        assert_eq!(
+            raw,
+            vec![
+                vec!["pack", "(", "P2", ")"],
+                vec!["pack", "(", "push", ",", "LBL", ",", "P2", ")"],
+                vec!["pack", "(", "PUSH_2", ")"],
+                vec!["pack", "(", "P2", ")"],
+            ]
+        );
     }
 }

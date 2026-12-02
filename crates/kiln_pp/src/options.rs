@@ -265,11 +265,11 @@ pub struct PpOptions {
     /// Modules enabled (C++20 and later, not with `-E`): module and import
     /// directives are consumed and imports performed (spec/modules.md).
     pub modules: Option<crate::ModuleOptions>,
-    /// The parser runs on this stream: the loop-hint pragmas (`unroll`,
-    /// `nounroll`, `unroll_and_jam`, `nounroll_and_jam`, `GCC unroll`,
-    /// `GCC nounroll`, `clang loop`) macro-expand their tokens, as the
-    /// parser's `PragmaUnrollHintHandler` / `PragmaLoopHintHandler` do in
-    /// clang; `-E` keeps them unexpanded (spec/parse.md "Loop hints").
+    /// The parser runs on this stream: pragmas whose parser handlers expand
+    /// macros in clang (`pack`, `clang attribute`, and the loop hints
+    /// `unroll`, `nounroll`, `unroll_and_jam`, `nounroll_and_jam`,
+    /// `GCC unroll`, `GCC nounroll`, `clang loop`) macro-expand their tokens;
+    /// `-E` keeps them unexpanded (spec/parse.md "Loop hints").
     pub parser_pragmas: bool,
     /// `-f[no-]char8_t`: a `u8` character literal in `#if` is unsigned
     /// as `char8_t` (`None`: from C++20 on).

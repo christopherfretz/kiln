@@ -451,7 +451,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
 
     fn marker(&mut self, m: Marker, next: usize) {
         match m {
-            Marker::Pragma { span, start, tokens, .. } => {
+            Marker::Pragma { span, start, eod, tokens, .. } => {
                 let cx = PragmaCx {
                     diags: self.diags,
                     interner: self.pp.interner(),
@@ -459,7 +459,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
                     lex_opts: self.pp.lex_options(),
                     macros: self.pp.macros(),
                 };
-                if let Some(e) = classify(&cx, span, start, &tokens) {
+                if let Some(e) = classify(&cx, span, start, eod, &tokens) {
                     self.events.push_back((next, e));
                 }
             }

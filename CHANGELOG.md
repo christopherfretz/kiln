@@ -8,6 +8,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4057)
+
+- `#pragma pack(...)` and `_Pragma("pack(...)")` now macro-expand their
+  operands (parentheses, action, push/pop label identifiers, and alignment
+  value) under `PpOptions::parser_pragmas` while keeping `-E` output
+  unexpanded, matching Clang's `PragmaPackHandler`. Missing-token diagnostics
+  at the end of a pragma line now use the `Eod` token location so truncated
+  macro-expanded pragmas report the exact column without spurious macro notes
+  (zero PCH/BMI schema change).
+
 ### Fixed (WP-4049)
 
 - Class-scope explicit specializations of member templates inside a class
