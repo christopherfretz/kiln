@@ -8,7 +8,7 @@
 
 use kiln_ast::QualType;
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, SubstFailedKind};
-use kiln_ast::ids::{ArgListId, RawId};
+use kiln_ast::ids::{ArgListId, ListId, RawId};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ExcSpec, NoexceptValue, TypeView};
 use kiln_ast::{DeclId, ExprId};
@@ -1080,7 +1080,7 @@ impl Sema<'_, '_> {
     /// `begin` (the decl-specifiers) with `explicit instantiation refers
     /// here` at the specialization's latest declaration, and false: the
     /// explicit instantiation has no effect.
-    fn check_inst_exc_spec(&mut self, s: DeclId, ty: QualType, begin: Loc) -> bool {
+    pub(crate) fn check_inst_exc_spec(&mut self, s: DeclId, ty: QualType, begin: Loc) -> bool {
         if self.written_exc_spec(ty) == ExcSpec::None
             || self.spec_exc_conflict(s, ty, begin, true).is_none()
         {
@@ -1219,11 +1219,13 @@ impl Sema<'_, '_> {
                 x.point_of_instantiation = Loc::INVALID;
             }
         });
-        if info.kind != SpecKind::ExplicitSpecialization {
-            self.ast.decls.respecify_function(s, fspec);
-            self.drop_pattern_annotations(s);
-        }
-        Some(self.declare_explicit_spec(s, ds, d, ty, fspec, name_loc))
+        let lexical = self.ctx;
+        let (f, matched_params) = if info.kind == SpecKind::ExplicitSpecialization {
+            (self.builder().function_spec_redecl(s, lexical, name_loc, ty, fspec), ListId::EMPTY)
+        } else {
+            (s, self.declare_first_function_spec(s, lexical, name_loc, ty, fspec))
+        };
+        Some(self.finish_explicit_spec_decl(f, ds, d, matched_params))
     }
 
     /// [dcl.fct.default]/4 with [temp.expl.spec]: a default argument
@@ -1580,7 +1582,7 @@ impl Sema<'_, '_> {
         if self.sat_ok(sat) {
             return false;
         }
-        if self.sat_hard_error(sat) {
+        if self.sat_hard_error_diagnosed(sat) {
             return true;
         }
         let note = self
@@ -1661,21 +1663,61 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Promotes the match to its written declaration. References and
+    /// specialization keys already naming it retain the same identity.
+    pub(crate) fn declare_first_function_spec(
+        &mut self,
+        spec: DeclId,
+        lexical: DeclId,
+        loc: Loc,
+        ty: QualType,
+        fspec: kiln_ast::decl::FnSpec,
+    ) -> ListId {
+        let params = self.ast.decls.function(spec).map_or(ListId::EMPTY, |f| f.params);
+        self.uninstantiated_exc.remove(&spec);
+        self.drop_pattern_annotations(spec);
+        self.builder().declare_first_function_spec(spec, lexical, loc, ty, fspec);
+        params
+    }
+
+    /// Carry the primary template's inheritable parameter attributes and
+    /// the match's annotations and defaults to the first written
+    /// specialization. A default may already be materialized by an
+    /// earlier unevaluated call.
+    pub(crate) fn carry_function_spec_params(&mut self, f: DeclId, matched_params: ListId) {
+        if matched_params == ListId::EMPTY {
+            return;
+        }
+        let written = self.param_decls(f);
+        self.inherit_function_spec_param_attrs(f, &written);
+        for (i, new) in written.into_iter().enumerate() {
+            let Some(old) = self.ast.lists.at::<DeclId>(matched_params, i) else { break };
+            self.carry_matched_param_annotations(old, new);
+            let pending = self.inst.lazy_defaults.remove(&old);
+            if self.param_has_default(new) {
+                continue;
+            }
+            if let Some(e) = self.ast.decls.param(old).and_then(|p| p.default_arg) {
+                let _ = self.ast.decls.set_default_arg(new, e);
+            } else if let Some(source) = pending {
+                self.ast.decls.mark_default_arg_pending(new);
+                self.inst.lazy_defaults.insert(new, source);
+            }
+        }
+    }
+
     /// The new declaration of an explicit specialization `s` (of a
     /// function template, or a member function of a class template
     /// specialization) with its parameters, its own annotations
     /// ([dcl.attr.annotation]/1) and its own attributes.
-    fn declare_explicit_spec(
+    fn finish_explicit_spec_decl(
         &mut self,
-        s: DeclId,
+        f: DeclId,
         ds: &DeclSpec,
         d: &Declarator,
-        ty: QualType,
-        fspec: kiln_ast::decl::FnSpec,
-        name_loc: Loc,
+        matched_params: ListId,
     ) -> DeclId {
         let lexical = self.ctx;
-        let f = self.builder().function_spec_redecl(s, lexical, name_loc, ty, fspec);
         // The template arguments as written on this declaration (an
         // instantiation-dependent `sizeof(sizeof(f(T())))` in a class
         // template stays an expression), beside the converted ones of
@@ -1685,7 +1727,8 @@ impl Sema<'_, '_> {
             self.ast.templates.set_args_as_written(f, w, false);
             let first = self.ast.first(f);
             if self.ast.templates.has_spec_written_args_extra(first) {
-                self.ast.templates.push_spec_written_args(first, name_loc, w);
+                let at = self.ast.decls.get(f).loc();
+                self.ast.templates.push_spec_written_args(first, at, w);
             }
         }
         // Its namespace definition is the one it is written in or its
@@ -1707,6 +1750,7 @@ impl Sema<'_, '_> {
             d.function_params().map(<[crate::declspec::ParamInfo]>::to_vec).unwrap_or_default();
         let (defaults, _) = self.merge_default_args(None, false, &params, true);
         self.create_params(f, &params, &defaults);
+        self.carry_function_spec_params(f, matched_params);
         if self.kind_of(lexical) == DeclKind::CXXRecord {
             self.set_member_access(f);
         }
@@ -1725,7 +1769,7 @@ impl Sema<'_, '_> {
             self.check_decl_attrs(f, &mut attrs);
         }
         if !attrs.is_empty() {
-            let _ = self.builder().attach_attrs(f, &attrs);
+            self.builder().prepend_attrs(f, &attrs);
         }
         f
     }
@@ -1808,7 +1852,9 @@ impl Sema<'_, '_> {
             self.ast.decls.respecify_function(m, member);
             self.drop_pattern_annotations(m);
         }
-        Some(self.declare_explicit_spec(m, ds, d, ty, fspec, name_loc))
+        let lexical = self.ctx;
+        let f = self.builder().function_spec_redecl(m, lexical, name_loc, ty, fspec);
+        Some(self.finish_explicit_spec_decl(f, ds, d, ListId::EMPTY))
     }
 
     /// `template<> T C<args>::s ...;` for static data member `m` of an
@@ -1951,9 +1997,16 @@ impl Sema<'_, '_> {
                 self.ast.templates.add_explicit_member_inst(after, m);
             }
             self.instantiate_function_definition(m, name_loc);
-            if self.ast.definition(m).is_none() {
+            // [temp.explicit]/10, [dcl.fct.def.default]/5: an in-class
+            // explicitly defaulted or deleted member is already defined on
+            // its first declaration (not awaiting a late out-of-line
+            // definition; WP-3972).
+            let first = self.ast.first(m);
+            let in_class_defined = self.ast.decls.function(first).is_some_and(|x| {
+                x.spec.defaulted() != kiln_ast::decl::Defaulted::No || x.spec.is_deleted()
+            });
+            if !in_class_defined && self.ast.definition(m).is_none() {
                 self.queue_instantiation(m, name_loc);
-                let first = self.ast.first(m);
                 self.ast.templates.add_late_explicit_inst(first);
             }
         }

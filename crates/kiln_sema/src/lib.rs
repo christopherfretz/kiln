@@ -2705,13 +2705,20 @@ impl<'a, 'sm> Sema<'a, 'sm> {
 }
 
 /// clang's `NoSFINAE` errors: reported even in a SFINAE context, not a
-/// substitution failure (a constraint whose satisfaction depends on
-/// itself, [temp.constr.atomic]/3).
+/// substitution failure ([temp.constr.atomic]/3: a constraint whose
+/// satisfaction depends on itself, a non-`bool` atomic constraint, or a
+/// non-constant constraint expression).
 fn is_sfinae_report(id: DiagId) -> bool {
     // `err_template_recursion_depth_exceeded` is `NoSFINAE` too: a
     // satisfaction check that recurses in a deduction stops with it
     // (WP-1456).
-    matches!(id, DiagId::sema_constraint_depends_on_self | DiagId::sema_template_recursion_depth)
+    matches!(
+        id,
+        DiagId::sema_constraint_depends_on_self
+            | DiagId::sema_template_recursion_depth
+            | DiagId::sema_non_bool_atomic_constraint
+            | DiagId::sema_non_constant_constraint
+    )
 }
 
 /// An access-control error ([class.access]) that clang's

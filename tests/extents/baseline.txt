@@ -1390,7 +1390,7 @@ unit tests/conformance/expr.mul/division-by-zero.cpp f12fe4a6960df346
 unit tests/conformance/expr.mul/division-remainder.cpp 9248e87d9f99ed1a
 unit tests/conformance/expr.new/aligned-new-macros.cpp 43038ec6fcda681c
 unit tests/conformance/expr.new/array-new-nonconstant-bound-assigned-run.cpp 6d49265e4877fce4 CXXConstructExpr=2/2 ImplicitValueInitExpr=1/1
-unit tests/conformance/expr.new/array-new-nonconstant-bound-overflow-check.cpp a2813cc5fccbf6df CXXConstructExpr=10/17 CXXDefaultInitExpr=2/2 DeclRefExpr=2/45 ImplicitCastExpr=1/38 ImplicitValueInitExpr=2/2
+unit tests/conformance/expr.new/array-new-nonconstant-bound-overflow-check.cpp a2813cc5fccbf6df CXXConstructExpr=11/18 CXXDefaultInitExpr=2/2 DeclRefExpr=2/45 ImplicitCastExpr=1/38 ImplicitValueInitExpr=2/2
 unit tests/conformance/expr.new/array-new-string-literal-constexpr.cpp a4e4e1a9dee3310a IntegerLiteral=1/22
 unit tests/conformance/expr.new/array-size-conversion-cxx98.cpp e8941d1420615b48 MemberExpr=3/3
 unit tests/conformance/expr.new/array-size-unknown-init-ok.cpp 319aa47c16265b46 ImplicitValueInitExpr=6/6 IntegerLiteral=6/24

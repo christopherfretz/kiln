@@ -75,7 +75,7 @@
 61:41-61:42  type  'U' -> U@61:19 in=SpecCtor::SpecCtor@61:53
 61:48-61:49  type  'U' -> U@61:19 in=SpecCtor::SpecCtor@61:53
 61:45-61:47  operator  '==' -> (dependent) in=SpecCtor::SpecCtor@61:53 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
-61:45-61:47  operator  '==' -> lib::operator==@16:16 spec=SpecCtor::SpecCtor<lib::A>@61:53 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
+61:45-61:47  operator  '==' -> lib::operator==@16:16 spec=SpecCtor::SpecCtor<lib::A>@63:33 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 61:62-61:63  type  'U' -> U@61:19 in=(anonymous)@61:63
 63:23-63:31  nns  'SpecCtor' -> SpecCtor@60:8 in=SpecCtor::SpecCtor<A>@63:33
 63:42-63:45  nns  'lib' -> lib@13:11 in=(anonymous)@63:48
@@ -84,7 +84,7 @@
 66:41-66:42  type  'U' -> U@66:19 in=SpecMem::SpecMem<T>@66:53
 66:48-66:49  type  'U' -> U@66:19 in=SpecMem::SpecMem<T>@66:53
 66:45-66:47  operator  '==' -> (dependent) in=SpecMem::SpecMem<T>@66:53 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
-66:45-66:47  operator  '==' -> lib::operator==@16:16 spec=SpecMem<int>::SpecMem<lib::A>@66:53 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
+66:45-66:47  operator  '==' -> lib::operator==@16:16 spec=SpecMem<int>::SpecMem<lib::A>@68:49 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 66:61-66:62  type  'U' -> U@66:19 in=(anonymous)@66:62
 68:35-68:42  nns  'SpecMem' -> SpecMem@65:27 in=SpecMem<int>::SpecMem<A>@68:49
 68:57-68:60  nns  'lib' -> lib@13:11 in=(anonymous)@68:63
@@ -93,12 +93,12 @@
 71:41-71:42  type  'U' -> U@71:19 in=SpecConv::operator type-parameter-0-0@71:53
 71:48-71:49  type  'U' -> U@71:19 in=SpecConv::operator type-parameter-0-0@71:53
 71:45-71:47  operator  '==' -> (dependent) in=SpecConv::operator type-parameter-0-0@71:53 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
-71:45-71:47  operator  '==' -> lib::operator==@16:16 spec=SpecConv::operator A<lib::A>@71:53 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
+71:45-71:47  operator  '==' -> lib::operator==@16:16 spec=SpecConv::operator A<lib::A>@73:33 how=adl adl-ns=lib@13:11 adl-cls=lib::A@14:8 adl-bring=lib@13:11<-lib::A@14:8 routes=adl-ns(lib@13:11->lib::operator==@16:16) search=operator==:member+member-rev+unqualified+adl(lib::operator==@16:16,lib::operator==@17:16) ne-search=lib@13:11:()
 71:62-71:63  type  'U' -> U@71:19 in=SpecConv::operator type-parameter-0-0@71:53
-73:23-73:31  nns  'SpecConv' -> SpecConv@70:8 in=SpecConv::operator type-parameter-0-0<A>@73:33
-73:42-73:45  nns  'lib' -> lib@13:11 in=SpecConv::operator type-parameter-0-0<A>@73:33
-73:47-73:48  type  'A' -> lib::A@14:8 q=73:42 in=SpecConv::operator type-parameter-0-0<A>@73:33
-73:33-73:48  spec-target  'operator lib::A' -> SpecConv::operator type-parameter-0-0@71:53 q=73:23 in=SpecConv::operator type-parameter-0-0<A>@73:33
+73:23-73:31  nns  'SpecConv' -> SpecConv@70:8 in=SpecConv::operator A<A>@73:33
+73:42-73:45  nns  'lib' -> lib@13:11 in=SpecConv::operator A<A>@73:33
+73:47-73:48  type  'A' -> lib::A@14:8 q=73:42 in=SpecConv::operator A<A>@73:33
+73:33-73:48  spec-target  'operator lib::A' -> SpecConv::operator type-parameter-0-0@71:53 q=73:23 in=SpecConv::operator A<A>@73:33
 77:12-77:13  type  'T' -> T@76:17 in=OnlyT::OnlyT<T>@77:24
 77:19-77:20  type  'T' -> T@76:17 in=OnlyT::OnlyT<T>@77:24
 77:16-77:18  operator  '==' -> (dependent) in=OnlyT::OnlyT<T>@77:24 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl

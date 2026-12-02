@@ -225,13 +225,14 @@ target scope" or (1.2) X is a non-defining friend declaration.
 - **An explicit specialization of a function** (a function template's, a
   member function template's, `template<> template<>`, or a member
   function of a class template specialization) is its own entity
-  ([temp.expl.spec]): its first declaration is the specialization kiln
-  created to match it, which already holds (or deferred) the pattern's
-  annotations, so `drop_pattern_annotations` empties that list when the
-  specialization becomes explicit and `instantiate_annotations` skips the
-  entity's deferred ones (the parameters still get the pattern
-  parameters', as GCC 16.1). Each `template<>` redeclaration takes the
-  annotations written on it (`declare_explicit_spec`), so
+  ([temp.expl.spec]). `drop_pattern_annotations` empties the match's
+  function annotations when it becomes explicit, and
+  `instantiate_annotations` skips its deferred function annotations.
+  A function template specialization starts at its first written
+  declaration (WP-3996). Its parameter annotations from the pattern
+  precede those it writes, whether copied from the match or substituted
+  when needed (GCC 16.1). Each `template<>` declaration takes the
+  function annotations written on it (`finish_explicit_spec_decl`), so
   `annotations_of` lists those of every declaration of the explicit
   specialization, in order. An explicit instantiation
   (`template [[=a]] R f<T>(...)`, also `extern template` and a member of a

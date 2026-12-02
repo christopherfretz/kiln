@@ -2422,6 +2422,42 @@ impl AstBuilder<'_> {
         d
     }
 
+    /// Declares the first written specialization of a function template
+    /// in the match slot, preserving its identity for earlier
+    /// unevaluated references and the specialization cache.
+    pub fn declare_first_function_spec(
+        &mut self,
+        spec: DeclId,
+        lexical: DeclId,
+        loc: Loc,
+        ty: QualType,
+        fspec: crate::decl::FnSpec,
+    ) {
+        debug_assert_eq!(self.ast.first(spec), spec);
+        debug_assert_eq!(self.ast.latest(spec), spec);
+        debug_assert!(self.ast.definition(spec).is_none());
+        self.ast.decls.set_ty(spec, ty);
+        self.ast.decls.respecify_function(spec, fspec);
+        self.ast.decls.reset_spec_params(spec);
+        let attrs: Vec<_> = self
+            .ast
+            .lists
+            .iter(self.ast.attrs.of_decl(spec))
+            .map(|a| {
+                let node = *self.ast.attrs.get(a);
+                self.ast.attrs.push(crate::attr::AttrNode {
+                    flags: node.flags | crate::attr::AttrNode::FROM_SPEC_MATCH,
+                    ..node
+                })
+            })
+            .collect();
+        if !attrs.is_empty() {
+            let list = self.ast.lists.push(&attrs);
+            let _ = self.ast.attrs.decl_attrs.refine(spec, list);
+        }
+        self.declare_spec_in(spec, lexical, loc);
+    }
+
     /// A declaration of function template specialization `spec` written
     /// as an explicit specialization (`template<> int f<int>(int);`,
     /// [temp.expl.spec], sema-templates.md §6.9): a redeclaration of
