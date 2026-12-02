@@ -158,6 +158,26 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
 
+    /// Carries `TemplState::conv_written_ret` for every carried
+    /// out-of-line conversion function definition that has one
+    /// (spec/ast.md §18.9.1, WP-3919), in ascending record order.
+    pub(super) fn conv_written_rets(&mut self) -> W<()> {
+        let mut pairs: Vec<(u32, QualType)> = self
+            .s
+            .templ
+            .conv_written_ret
+            .iter()
+            .filter_map(|(d, &ty)| self.recs.get(d).map(|&r| (r, ty)))
+            .collect();
+        pairs.sort_unstable_by_key(|&(r, _)| r);
+        let mut rows = Vec::with_capacity(pairs.len());
+        for (r, ty) in pairs {
+            rows.push((r, self.qref(ty)?));
+        }
+        self.img.conv_written = rows;
+        Ok(())
+    }
+
     /// Carries `ColdDeclData::decl_qualifier` for every carried
     /// declaration that has one (spec/ast.md §4.2, spec/modules.md §11.11,
     /// WP-3690), in ascending record order.
@@ -531,6 +551,25 @@ pub(super) fn validate_written_decls(img: &Image, qref_ok: &dyn Fn(QRef) -> bool
     Ok(())
 }
 
+/// Checks each `conv_written` entry: ascending distinct function records,
+/// each type in range.
+pub(super) fn validate_conv_written(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
+    let mut last = None;
+    for &(r, q) in &img.conv_written {
+        let ok = last.is_none_or(|l| l < r)
+            && qref_ok(q)
+            && img
+                .decls
+                .get(r as usize)
+                .is_some_and(|d| matches!(d.payload, Payload::Function { .. }));
+        if !ok {
+            return bad("bad conversion target row");
+        }
+        last = Some(r);
+    }
+    Ok(())
+}
+
 pub(super) fn encode_written(w: &mut Wr, v: &[WrittenRec]) {
     w.len(v.len());
     for r in v {
@@ -699,6 +738,21 @@ impl Sema<'_, '_> {
             let Some(&d) = ids.get(rec as usize) else { continue };
             let ty = self.image_ty(img, tys, ids, q);
             self.builder().set_written_decl_type(d, ty);
+        }
+    }
+
+    /// Enters `img`'s `conv_written` rows into
+    /// `TemplState::conv_written_ret` (WP-3919).
+    pub(super) fn image_conv_written(
+        &mut self,
+        img: &Image,
+        tys: &mut Vec<QualType>,
+        ids: &[DeclId],
+    ) {
+        for &(rec, q) in &img.conv_written {
+            let Some(&d) = ids.get(rec as usize) else { continue };
+            let ty = self.image_ty(img, tys, ids, q);
+            let _ = self.templ.conv_written_ret.insert(d, ty);
         }
     }
 

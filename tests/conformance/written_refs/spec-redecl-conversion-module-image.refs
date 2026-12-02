@@ -1,0 +1,20 @@
+conv_sugar_mod.cppm:5:22-5:23  nns  'T' -> T@conv_sugar_mod.cppm:4:17 in=cn::C::X@conv_sugar_mod.cppm:5:9
+conv_sugar_mod.cppm:5:25-5:26  type  'Y' -> (dependent) q=conv_sugar_mod.cppm:5:22 in=cn::C::X@conv_sugar_mod.cppm:5:9
+conv_sugar_mod.cppm:5:25-5:26  type  'Y' -> cn::A::Y@conv_sugar_mod.cppm:3:19 spec=cn::C<cn::A>@conv_sugar_mod.cppm:4:27
+conv_sugar_mod.cppm:6:12-6:13  type  'X' -> cn::C::X@conv_sugar_mod.cppm:5:9 in=cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:6:3
+conv_sugar_mod.cppm:8:22-8:23  type  'T' -> T@conv_sugar_mod.cppm:8:17 in=cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:8:26
+conv_sugar_mod.cppm:8:20-8:21  nns  'C' -> cn::C@conv_sugar_mod.cppm:4:27 in=cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:8:26
+conv_sugar_mod.cppm:8:44-8:45  nns  'T' -> T@conv_sugar_mod.cppm:8:17 in=cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:8:26
+conv_sugar_mod.cppm:8:47-8:48  type  'Y' -> (dependent) q=conv_sugar_mod.cppm:8:44 in=cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:8:26
+conv_sugar_mod.cppm:8:47-8:48  type  'Y' -> cn::A::Y@conv_sugar_mod.cppm:3:19 spec=cn::C<cn::A>::operator Y@conv_sugar_mod.cppm:8:26
+conv_sugar_mod.cppm:8:26-8:48  redecl  'operator typename T::Y' -> cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:6:3 q=conv_sugar_mod.cppm:8:20 in=cn::C::operator typename type-parameter-0-0::Y@conv_sugar_mod.cppm:8:26
+12:14-12:16  nns  'cn' -> cn@conv_sugar_mod.cppm:2:18 in=c@12:27
+12:20-12:22  nns  'cn' -> cn@conv_sugar_mod.cppm:2:18 in=c@12:27
+12:24-12:25  type  'A' -> cn::A@conv_sugar_mod.cppm:3:8 q=12:20 in=c@12:27
+12:18-12:19  template  'C' -> cn::C@conv_sugar_mod.cppm:4:27 q=12:14 in=c@12:27
+12:30-12:32  nns  'cn' -> cn@conv_sugar_mod.cppm:2:18 in=y@12:39
+12:34-12:35  nns  'A' -> cn::A@conv_sugar_mod.cppm:3:8 q=12:30 in=y@12:39
+12:37-12:38  type  'Y' -> cn::A::Y@conv_sugar_mod.cppm:3:19 q=12:34 in=y@12:39
+12:43-12:44  expr  'c' -> c@12:27 in=y@12:39
+12:52-12:53  expr  'y' -> y@12:39 in=use@12:6
+token-less  12:43  conversion-function -> cn::C<cn::A>::operator Y@conv_sugar_mod.cppm:8:26 how=member

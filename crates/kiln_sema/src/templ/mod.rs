@@ -518,6 +518,14 @@ pub struct TemplState {
     /// return type: its dependent names are found after it (§5.8), not
     /// among the parameters' (`auto f(int (*p)(T::type)) -> T::type`).
     pub(crate) trailing_arrow: kiln_source::fx::FxHashMap<DeclId, Loc>,
+    /// The target written by each out-of-line conversion function
+    /// definition whose declared type is its earlier declaration's (the
+    /// exception specification inherited, [except.spec]/5): a
+    /// redeclaration's types are substituted from what it wrote (§5.8,
+    /// `Substituter::written_types_of`), and the earlier declaration may
+    /// spell the target through other sugar (`operator X()` with `using
+    /// X = typename T::Y;`).
+    pub(crate) conv_written_ret: kiln_source::fx::FxHashMap<DeclId, QualType>,
 }
 
 /// Transient scratch state for capturing and committing overload-set /

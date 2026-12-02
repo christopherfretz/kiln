@@ -1362,11 +1362,20 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The declarations of `d`'s entity but those of `skip`, in the
-    /// same scope as `d` (a friend declaration, written in another
-    /// template, is not one of them).
+    /// same scope as `d`, written outside a class or as a friend of a
+    /// class that is not templated. A friend declared in a class template
+    /// (or a member class of one, or of a specialization) is substituted
+    /// with that class's arguments, which an instantiation of `d`'s
+    /// entity does not have: it is not one of them (spec/ast.md §18.9.1
+    /// "Not covered yet").
     pub(crate) fn other_redecls(&self, d: DeclId, skip: &[DeclId]) -> Vec<DeclId> {
         let ast = &self.sema.ast;
         let ctx = ast.decls.get(d).ctx();
+        let plain_class = |l: DeclId| {
+            self.sema.kind_of(l) == DeclKind::CXXRecord
+                && ast.instantiated_from(l).is_none()
+                && !self.sema.in_templated_class(Some(l))
+        };
         ast.redecls_of(d)
             .filter(|&r| {
                 let rc = ast.decls.get(r).ctx();
@@ -1374,8 +1383,9 @@ impl Substituter<'_, '_, '_> {
                 !skip.contains(&r)
                     && rc == ctx
                     && (lex == rc
-                        || !lex
-                            .is_some_and(|l| kiln_ast::assoc::is_class_kind(self.sema.kind_of(l))))
+                        || lex.is_none_or(|l| {
+                            !kiln_ast::assoc::is_class_kind(self.sema.kind_of(l)) || plain_class(l)
+                        }))
             })
             .collect()
     }
@@ -1393,7 +1403,8 @@ impl Substituter<'_, '_, '_> {
         let t = self.decl_ty(pdef);
         let ok = if let TypeView::Function(p) = self.sema.ast.types.view(t.ty()) {
             let (ret_scope, _) = self.ret_written_scope(pdef, p.info().trailing_return(), loc);
-            let ret = self.with_written_scope(ret_scope, |s| s.ty(p.ret(), loc)).is_ok();
+            let r = self.sema.templ.conv_written_ret.get(&pdef).copied().unwrap_or(p.ret());
+            let ret = self.with_written_scope(ret_scope, |s| s.ty(r, loc)).is_ok();
             ret && self.params_of(pdef).into_iter().all(|q| {
                 let at = self.sema.ast.decls.get(q).loc();
                 let pd = self.sema.ast.decls.param(q).copied();

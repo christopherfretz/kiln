@@ -61,7 +61,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   occurrence outside the scope that applies is a guess too, however
   many there are, and so is a dependent template name's.
 - The types written in an out-of-line member function's definition
-  (a conversion function's type after `operator` included), a static
+  (a conversion function's type after `operator` included, also when
+  the in-class declaration spelled it through a typedef or an alias
+  template; carried by PCH snapshots and module images), a static
   data member's out-of-line definition, a function template defined
   after its declaration, every other declaration of a variable template
   (`template <class T> extern typename T::Y vt;`) and a member variable
@@ -73,7 +75,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   specialization and a default template argument inherited from a
   forward declaration find their own occurrence (spec/ast.md §18.9.1,
   spec/sema-templates.md §5.8). A redeclaration's noexcept-specifier is
-  not covered yet.
+  not covered yet. A friend function template declared or defined in a
+  class that is not templated gets its rows too.
+- A default template argument inherited by a member template's
+  out-of-line definition (of a class template specialization, a nested
+  member template, a member of a partial specialization) is diagnosed
+  at its own occurrence after the `=`, as clang does; before, at another
+  occurrence of the same dependent type.
 - `std::meta::substitute` keeps the rows of the template-id it forms
   (an alias template's aliased type, a default template argument, a
   concept's requirements), keyed by the template; before, they were

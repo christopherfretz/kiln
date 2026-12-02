@@ -239,7 +239,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 220 (WP-3900) the diagnostic ID `drv_verify_decl_order`.
 /// version 221 (WP-3903) diagnostic ID `cg_member_pointer_no_layout`.
 /// version 222 (WP-3919) `WrittenRefsSection::spec_misses`, the
-/// per-specialization rows no recording site could place.
+/// per-specialization rows no recording site could place, and
+/// `TemplState::conv_written_ret`.
 pub(crate) const FORMAT_VERSION: u32 = 222;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

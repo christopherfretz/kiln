@@ -4783,8 +4783,9 @@ a separate table: the main table keeps one entry per written name.
   `spec-redecl-conversion.cpp`, `spec-redecl-conversion-once.cpp`,
   `spec-redecl-member-var.cpp`, `spec-redecl-default-arg.cpp`): when the definition is instantiated,
   every declaration of a member function, function template or static
-  data member other than its first (a friend declaration excluded: it
-  declares in another scope) substitutes its own return and parameter
+  data member other than its first (written outside a class, or as a
+  friend of a class that is not templated) substitutes its own return
+  and parameter
   types (or the member's type) at its own occurrences
   (`Substituter::redecl_written_types` over `other_redecls`, each a
   SFINAE-quiet pass: a failure drops what it recorded and notes a
@@ -4796,9 +4797,14 @@ a separate table: the main table keeps one entry per written name.
   array bound (keyed by the member's specialization; the in-class
   declaration's rows are keyed by the class). An out-of-line conversion
   function definition takes its declared type from the in-class
-  declaration ([class.conv.fct]); the type written after its
-  `operator` is aliased to that type (`Sema::alias_written_type`), so
-  it gets its own row there too. A default template argument inherited
+  declaration when its exception specification is inherited
+  ([except.spec]/5); the target it wrote is kept
+  (`TemplState::conv_written_ret`, carried by a PCH snapshot and by a
+  module image as its `conv_written` rows) and substituted instead, so it gets
+  its own row there too, also when the two declarations spell the
+  target through different sugar (`operator X()` in the class with
+  `using X = typename T::Y;`, `operator typename T::Y()` outside;
+  `written_refs/spec-redecl-conversion-sugar.cpp`). A default template argument inherited
   by a later declaration gets its row at the occurrence after the `=`
   that wrote it. A redeclaration's trailing
   requires-clause gets no rows by design: it is equivalent to the
@@ -4818,8 +4824,13 @@ a separate table: the main table keeps one entry per written name.
   redeclaration that is not the first declaration (an out-of-line
   member function's, a function template declared and then defined):
   the instantiation substitutes the first declaration's, so the types
-  written in the redeclaration's get no rows and no miss. For those, no
-  rows means only that none was recorded.
+  written in the redeclaration's get no rows and no miss; and a friend
+  declaration of a function template written in a class template (or in
+  a member class of one): its types are substituted with the class's
+  arguments when the class is instantiated, and an instantiation of the
+  function template does not substitute them again, so a hidden friend
+  definition named later at namespace scope gets no rows and no miss
+  for them. For those, no rows means only that none was recorded.
 - **Off.** Recording sites test one map, empty when off
   (`has_pattern_nodes`, §18.9.4): nothing is allocated and nothing is
   recorded; §18.9.6 measures it.

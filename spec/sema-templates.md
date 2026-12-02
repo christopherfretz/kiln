@@ -5706,7 +5706,10 @@ formed it:
     (`nttp_type`) and when a default is used (`default_template_arg_in`,
     `templ/args.rs`). A default inherited from an earlier declaration
     uses the `=` of the declaration that wrote it
-    (`inherited_default_loc`; its diagnostics keep their location).
+    (`inherited_default_loc`), so its diagnostics point at that
+    occurrence, as clang's do (a member template of a class
+    specialization, a nested member template, a member of a partial
+    specialization: `temp.param/inherited-default-member-template-diag.cpp`).
   - A trailing return type uses *after* its `->`
     (`TemplState.trailing_arrow`, recorded when the trailing type is
     dependent; WP-220), so `auto f(int (*p)(T::type)) -> T::type` finds
@@ -5732,7 +5735,8 @@ formed it:
   - A redeclaration's types: when a member function, function
     template or static data member is instantiated, each of its
     declarations other than the first (`Substituter::other_redecls`:
-    same semantic context, a friend declaration excluded) has its own
+    same semantic context, outside a class or a friend of a class that
+    is not templated) has its own
     return and parameter types (or its type) substituted once more
     under these rules, quietly, for the per-specialization table only
     (`Substituter::redecl_written_types`, `written_types_of`; the
@@ -5741,10 +5745,11 @@ formed it:
     same for the template's other declarations, and a member variable
     template's for its out-of-line definition (`templ/var.rs`). An
     out-of-line conversion function definition, whose declared type is
-    the in-class declaration's, aliases the occurrences of the type
-    written after its `operator` to that type
-    (`Sema::alias_written_type`, `class/special/declare.rs`), so the
-    *after*-`operator` rule finds its own occurrence. A redeclaration's trailing
+    the in-class declaration's when its exception specification is
+    inherited, keeps the target it wrote (`TemplState::conv_written_ret`,
+    `class/special/declare.rs`), which is substituted in its place, so
+    the *after*-`operator` rule finds its own occurrence whatever sugar
+    the in-class declaration spelled. A redeclaration's trailing
     requires-clause and noexcept-specifier are not substituted again
     (spec/ast.md §18.9.1).
 - Order. A leading return type is substituted before the parameters, so
