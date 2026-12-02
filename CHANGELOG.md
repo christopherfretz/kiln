@@ -30,16 +30,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   local-class requires-clauses inside `template for` now resolve expansion
   variables (`I`) and iteration locals (`K`) cleanly in both template and
   non-template functions (including before the enclosing non-template
-  function's body finishes parsing, inside `requires { ... }` checks, and
-  across nested `template for` and nested generic lambdas), with zero
-  PCH/BMI schema changes.
+  function's body finishes parsing, inside `requires { g(0); }` checks on a
+  local lambda variable, and across nested `template for` and nested generic
+  lambdas), with zero PCH/BMI schema changes.
 - **Constraint hard-error diagnostics:** `act_on_requires_clause` now drops
   parse-time invalid requires-clauses (e.g. non-`bool` non-dependent atomic
   constraints or unexpanded parameter packs) instead of attaching an error
   expression that caused a redundant follow-on `"no matching function"`
-  diagnostic at call sites, `ensure_template_constraints` returns early
-  on `sat_hard_error` (suppressing redundant `"constraints not satisfied for
-  class/variable/alias template"` diagnostics), and
+  diagnostic at call sites; `sema_non_bool_atomic_constraint` and
+  `sema_non_constant_constraint` are now treated as `NoSFINAE`
+  (`is_sfinae_report`) so hard constraint errors inside SFINAE /
+  `requires`-expressions are reported immediately (never silently cached in
+  `sat_cache` or `atom_cache`, cached on printed hard error only under
+  `-fclang-compat=22` and re-checked per use under `-fclang-compat=19`);
+  `ensure_template_constraints` returns early on `sat_hard_error_diagnosed`
+  (suppressing redundant `"constraints not satisfied for class/variable/alias
+  template"` diagnostics without ever accepting invalid code silently); and
   `sema_non_constant_constraint` attaches Oven constant-evaluation failure
   notes (`with_failure_notes`), matching `clang++-19` and `clang++-22`.
 

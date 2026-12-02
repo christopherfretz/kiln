@@ -109,11 +109,18 @@ impl Sema<'_, '_> {
         let depth = self.template_param_depth(c);
         let a: Vec<TemplateArg> = self.ast.types.args(args).to_vec();
         let levels = self.prior_levels(c, depth, &a);
+        let printed = self.diags.error_count();
         self.inst.concepts.checking.push(key);
         let s = self.satisfy(c, &[e], &levels, args, loc, Some(key));
         self.inst.concepts.checking.pop();
+        let hard_err = !s.ok && s.records.is_empty();
         let id = self.inst.concepts.push(s);
-        self.inst.concepts.sat_cache.insert(key, id);
+        // Clang 22 caches hard-error satisfaction once a diagnostic was
+        // printed; clang 19 re-checks on each use. Never cache a hard error
+        // that emitted no diagnostic (e.g. held in a speculative capture).
+        if !hard_err || (self.clang_compat >= 22 && self.diags.error_count() > printed) {
+            self.inst.concepts.sat_cache.insert(key, id);
+        }
         id
     }
 
@@ -185,13 +192,23 @@ impl Sema<'_, '_> {
         if cacheable {
             self.inst.concepts.checking.push(key);
         }
-        let errors = self.errors_so_far();
+        let printed = self.diags.error_count();
+        let sfinae_before = self.sfinae_errors();
         let s = self.satisfy(tmpl, exprs, levels, shown, loc, cacheable.then_some(key));
         if cacheable {
             self.inst.concepts.checking.pop();
         }
+        let hard_err = !s.ok && s.records.is_empty();
         let id = self.inst.concepts.push(s);
-        if cacheable && (levels.levels.len() == 1 || self.errors_so_far() == errors) {
+        // Clang 22 caches hard-error satisfaction once a diagnostic was
+        // printed; clang 19 re-checks on each use. Never cache a hard error
+        // that emitted no diagnostic (e.g. held in a speculative capture).
+        let cache_ok = if hard_err {
+            self.clang_compat >= 22 && self.diags.error_count() > printed
+        } else {
+            levels.levels.len() == 1 || self.sfinae_errors() == sfinae_before
+        };
+        if cacheable && cache_ok {
             self.inst.concepts.sat_cache.insert(key, id);
         }
         id
@@ -272,7 +289,7 @@ impl Sema<'_, '_> {
         // The check itself was ill-formed (a hard error, already
         // diagnosed): clang's `CheckFunctionConstraints` fails and the
         // use is not diagnosed again (WP-1448).
-        if self.sat_hard_error(sat) {
+        if self.sat_hard_error_diagnosed(sat) {
             return true;
         }
         let d =
@@ -305,7 +322,7 @@ impl Sema<'_, '_> {
         if self.sat_ok(sat) {
             return Ok(());
         }
-        if self.sat_hard_error(sat) {
+        if self.sat_hard_error_diagnosed(sat) {
             return Err(());
         }
         let d = self
@@ -377,6 +394,15 @@ impl Sema<'_, '_> {
     pub(crate) fn sat_hard_error(&self, id: SatId) -> bool {
         let s = self.inst.concepts.sat(id);
         !s.ok && s.records.is_empty()
+    }
+
+    /// Whether [`Self::sat_hard_error`] holds and a diagnostic has actually
+    /// been emitted (or held in an active capture), so suppressing a
+    /// follow-on "constraints not satisfied" diagnostic cannot silently
+    /// accept invalid code or leave codegen with an undiagnosed error.
+    pub(crate) fn sat_hard_error_diagnosed(&self, id: SatId) -> bool {
+        self.sat_hard_error(id)
+            && (self.diags.error_count() > 0 || self.diag_capture.borrow().is_some())
     }
 
     /// Whether satisfaction `id` holds.
@@ -585,6 +611,7 @@ impl Sema<'_, '_> {
         }
         if let Some(k) = key
             && self.errors_so_far() == errors
+            && (ok || !mine.is_empty())
         {
             self.inst.concepts.atom_cache.insert(k, (ok, mine.clone()));
         }

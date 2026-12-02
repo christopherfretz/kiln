@@ -1561,7 +1561,7 @@ impl Sema<'_, '_> {
         if self.sat_ok(sat) {
             return false;
         }
-        if self.sat_hard_error(sat) {
+        if self.sat_hard_error_diagnosed(sat) {
             return true;
         }
         let note = self
