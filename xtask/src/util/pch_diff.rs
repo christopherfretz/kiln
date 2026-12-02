@@ -462,6 +462,23 @@ fn without_leading_diags<'a, 'b>(lines: &'b [&'a str], n: usize) -> &'b [&'a str
     &lines[at..]
 }
 
+/// The driver errors by which kiln refuses to write any PCH because of a
+/// flag of the test's own, each the whole message after `error: `
+/// (spec/harness.md "PCH differential"; [`producer_refusal`]).
+const PRODUCER_REFUSALS: &[&str] = &[
+    // spec/host-calls.md §6, `drv_host_calls_artifact` (WP-1990).
+    "-fkiln-host-call-test-handler cannot be used when writing a precompiled header",
+];
+
+/// The refusal of [`PRODUCER_REFUSALS`] a failed producer's `stderr`
+/// gives, when it is the producer's only error; `None` otherwise.
+pub fn producer_refusal(stderr: &str) -> Option<&'static str> {
+    let mut errors = stderr.lines().filter_map(|l| l.split_once("error: ").map(|(_, m)| m));
+    let first = errors.next()?;
+    let refusal = PRODUCER_REFUSALS.iter().copied().find(|r| *r == first)?;
+    errors.next().is_none().then_some(refusal)
+}
+
 /// The producer's diagnostics: its stderr after the `-v` banner (which
 /// ends with `End of search list.`).
 pub fn producer_diags(stderr: &str) -> &str {
@@ -580,5 +597,17 @@ mod tests {
         assert!(l.allows(RESTORED).is_none());
         assert!(AllowList::parse("x\n").is_err());
         assert!(AllowList::parse("x :: \n").is_err());
+    }
+
+    #[test]
+    fn producer_refusals() {
+        let r = "-fkiln-host-call-test-handler cannot be used when writing a precompiled header";
+        let e = format!("kiln++: error: {r}\nsnapshot-timing: process arguments 0.36 ms\n");
+        assert_eq!(producer_refusal(&e), Some(r));
+        // Only the exact driver error, and only when it is the only one.
+        assert_eq!(producer_refusal("h.h:1:1: error: expected ';'\n"), None);
+        assert_eq!(producer_refusal(&format!("{e}h.h:1:1: error: expected ';'\n")), None);
+        assert_eq!(producer_refusal(&format!("kiln++: error: {r} (x)\n")), None);
+        assert_eq!(producer_refusal(""), None);
     }
 }

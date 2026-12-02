@@ -365,6 +365,15 @@ impl NameTable {
             .map(|&i| DeclName::pack(DeclNameKind::Constructor, i))
     }
 
+    /// The deduction-guide name of `template` (its first declaration)
+    /// if it was ever interned (a read: no template without one has
+    /// deduction guides).
+    pub fn find_deduction_guide(&self, template: DeclId) -> Option<DeclName> {
+        self.index
+            .get(&(DeclNameKind::DeductionGuide, template.index()))
+            .map(|&i| DeclName::pack(DeclNameKind::DeductionGuide, i))
+    }
+
     /// The destructor name of `class` if it was ever interned.
     pub fn find_destructor(&self, class: TypeId) -> Option<DeclName> {
         self.index

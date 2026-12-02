@@ -953,7 +953,7 @@ impl Sema<'_, '_> {
             return e;
         }
         let (found, walk_prov) = match qualifier {
-            Some(q) => (self.lookup_qualified_dn(q, name, LookupKind::Ordinary), None),
+            Some(q) => self.lookup_qualified_expr_name(q, name),
             None => match name.as_ident() {
                 Some(id) if self.records_written_refs() && self.inst.stack.is_empty() => {
                     let (f, p) =
@@ -1318,7 +1318,7 @@ impl Sema<'_, '_> {
             None => self.declare_implicit_named_in_scope(name),
         }
         let (found, walk_prov) = match qualifier {
-            Some(q) => (self.lookup_qualified_dn(q, name, LookupKind::Ordinary), None),
+            Some(q) => self.lookup_qualified_expr_name(q, name),
             None if self.records_written_refs() && self.inst.stack.is_empty() => {
                 let (f, p) = self.lookup_name_provenance(name, LookupKind::Ordinary);
                 (f, Some(p))

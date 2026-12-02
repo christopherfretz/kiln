@@ -84,6 +84,28 @@ fn decl_at(ast: &Ast, sm: &SourceManager, line: u32, kind: DeclKind) -> DeclId {
         .unwrap_or_else(|| panic!("no {kind:?} at line {line}"))
 }
 
+#[test]
+fn rejected_block_qualified_function_keeps_its_parameter_in_the_lexical_scope() {
+    let (ast, sm, errors) = parse_any(
+        "namespace n { using T = short; int f(T); }\n\
+         void outer() {\n\
+           using T = int;\n\
+           extern int ::n::f(T bx);\n\
+         }\n",
+    );
+    assert_eq!(errors, 1);
+    let n = decl_at(&ast, &sm, 1, DeclKind::Namespace);
+    let outer = decl_at(&ast, &sm, 2, DeclKind::Function);
+    let bx = decl_at(&ast, &sm, 4, DeclKind::ParmVar);
+    let param = ast.decls.get(bx);
+    assert_eq!(param.ctx(), Some(outer));
+    assert_eq!(ast.types.canonical(param.ty().expect("parameter type")), kiln_ast::QualType::INT);
+    assert!(ast.lookup_local(n, param.name()).is_empty());
+    assert!(!ast.members(n).any(|d| d == bx));
+    let f = kiln_ast::names::DeclName::ident(ast.symbols().intern("f"));
+    assert_eq!(ast.lookup_local(n, f).iter_ordinary().count(), 1);
+}
+
 const ALL_SHAPES: &str = "\
 template <class T, int> struct P { void f(); static int s; };
 namespace n {

@@ -454,15 +454,88 @@ impl Sema<'_, '_> {
         d: Option<&Declarator>,
         friend_loc: Loc,
     ) -> Option<DeclId> {
+        let record = self.current_class().map(|c| c.record);
         let qual_nns = match d {
             Some(d) => d.qualifier_nns,
             None => ds.tag_qual_nns.or_else(|| self.type_written_qualifier(base)),
         };
-        let fd = self.declare_friend_impl(ds, base, d, friend_loc)?;
+        let fd = self.declare_friend_impl(ds, base, d, friend_loc);
+        if let Some(d) = d
+            && let Some(owner) = fd.or(record)
+        {
+            self.adopt_friend_params(d, owner);
+            #[cfg(debug_assertions)]
+            if let Some(record) = record {
+                self.assert_friend_params_owned(d, fd, record);
+            }
+        }
+        let fd = fd?;
         if let Some(nns) = qual_nns {
             self.builder().set_decl_qualifier(fd, nns);
         }
         Some(fd)
+    }
+
+    /// Adopts prototype `ParmVar`s of friend declarator `d` that were not
+    /// already adopted by a function declaration (`create_params`), assigning
+    /// them `owner` (the `Friend` declaration, or the befriending class on
+    /// error recovery) so none stays owned by a qualifier scope (WP-4018).
+    fn adopt_friend_params(&mut self, d: &Declarator, owner: DeclId) {
+        for c in &d.chunks {
+            if let crate::declspec::Chunk::Function { params, .. } = c {
+                for p in params {
+                    if let Some(pd) = p.decl
+                        && self.unowned_params.remove(&pd)
+                    {
+                        self.ast.decls.set_param_owner(pd, owner);
+                    }
+                }
+            }
+        }
+        for &pd in &d.scope_params {
+            if self.unowned_params.remove(&pd) {
+                self.ast.decls.set_param_owner(pd, owner);
+            }
+        }
+    }
+
+    /// Verifies that every prototype `ParmVar` created by friend declarator
+    /// `d` has a valid owner tied to `fd` or the befriending class `record`
+    /// (never a namespace or foreign class; WP-4018).
+    #[cfg(debug_assertions)]
+    fn assert_friend_params_owned(&self, d: &Declarator, fd: Option<DeclId>, record: DeclId) {
+        let check = |pd: DeclId| {
+            let node = self.ast.decls.get(pd);
+            debug_assert_eq!(node.kind(), DeclKind::ParmVar);
+            debug_assert!(
+                !self.unowned_params.contains(&pd),
+                "friend prototype param {pd:?} left in unowned_params"
+            );
+            let owner = node.ctx().expect("friend prototype param has owner");
+            let ok = owner == record
+                || fd == Some(owner)
+                || (self.kind_of(owner).is_function()
+                    && self.ast.decls.lexical_ctx(owner) == Some(record));
+            debug_assert!(
+                ok,
+                "friend prototype param {pd:?} has unexpected owner {owner:?} \
+                 ({:?}, lexical {:?}); expected friend {fd:?} or record {record:?}",
+                self.kind_of(owner),
+                self.ast.decls.lexical_ctx(owner),
+            );
+        };
+        for c in &d.chunks {
+            if let crate::declspec::Chunk::Function { params, .. } = c {
+                for p in params {
+                    if let Some(pd) = p.decl {
+                        check(pd);
+                    }
+                }
+            }
+        }
+        for &pd in &d.scope_params {
+            check(pd);
+        }
     }
 
     #[allow(
