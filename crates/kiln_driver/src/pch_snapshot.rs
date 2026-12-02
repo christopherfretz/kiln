@@ -242,7 +242,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 223 (WP-3866) diagnostic ID `drv_verify_written_refs`;
 /// `RefLead::expr`, a mapped range's expression location; `Sema::lex_opts`
 /// (configuration) and `Sema::recent_toks` (scratch).
-pub(crate) const FORMAT_VERSION: u32 = 223;
+/// version 224 (WP-3906) `PpRecord::shadow`, the shadow-preprocessing
+/// tables (not carried).
+pub(crate) const FORMAT_VERSION: u32 = 224;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
