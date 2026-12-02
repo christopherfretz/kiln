@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4054)
+
+- `VisibilityQuery::lv` exposes a declaration's computed symbol
+  visibility and whether an attribute or pragma supplied it.
+
 ### Fixed (WP-4049)
 
 - Class-scope explicit specializations of member templates inside a class

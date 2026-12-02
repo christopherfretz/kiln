@@ -12362,11 +12362,18 @@ visibility. A declaration of internal linkage (`Ast::linkage`) answers
 default. The rule (attributes on the declaration, its pattern, its class
 and enclosing namespaces, `#pragma GCC visibility`, template arguments,
 static locals and local classes of inline functions) is spec/codegen.md
-§8. `VisibilityQuery` keeps a memo for many questions; code generation
-holds one per module (`Cg::vis`) and adds what is its own: a declaration
-that is not a definition keeps only an explicit visibility
-(`Cg::decl_visibility`), a symbol of local linkage is made default, and
-`dso_local`.
+§8. `VisibilityQuery` keeps a memo for many questions.
+`VisibilityQuery::lv(d) -> Lv` exposes the visibility and its
+`explicit` flag. The flag says that the resulting visibility came from
+an attribute or a pragma, including one inherited from a class or
+namespace. For every declaration, `lv(d).vis == visibility(d)`.
+Internal linkage and inactive queries return default visibility with
+`explicit = false`.
+
+Code generation holds a query per module (`Cg::vis`). For a declaration
+without a definition, it applies the computed visibility only when
+`explicit` is true (`Cg::decl_visibility`). It also makes a symbol of
+local linkage default and decides `dso_local`.
 
 What the finished-unit version cannot answer: the visibility of a
 declaration's symbol when it is not a definition (above); and, within a

@@ -213,10 +213,19 @@ impl<'a> VisibilityQuery<'a> {
 
     /// [`visibility`] of `d`.
     pub fn visibility(&self, d: DeclId) -> Visibility {
-        if self.ast.linkage(d) == Linkage::Internal {
-            return Visibility::Default;
+        self.lv(d).vis
+    }
+
+    /// The finished-unit visibility of `d` and whether an attribute or
+    /// pragma gave it, using the same rule as [`visibility`].
+    ///
+    /// For a declaration without a definition, code generation applies
+    /// this visibility only when `explicit` is true.
+    pub fn lv(&self, d: DeclId) -> Lv {
+        if !self.active || self.ast.linkage(d) == Linkage::Internal {
+            return Lv::DEFAULT;
         }
-        if uses_type_visibility(self.ast, d) { self.class_lv(d).vis } else { self.value_lv(d).vis }
+        if uses_type_visibility(self.ast, d) { self.class_lv(d) } else { self.value_lv(d) }
     }
 
     /// The value visibility of function, variable or other declaration
@@ -225,7 +234,7 @@ impl<'a> VisibilityQuery<'a> {
         if !self.active {
             return Lv::DEFAULT;
         }
-        self.lv(d, Comp::VALUE)
+        self.lv_comp(d, Comp::VALUE)
     }
 
     /// The type visibility of class or enumeration `d` (its definition,
@@ -235,7 +244,7 @@ impl<'a> VisibilityQuery<'a> {
         if !self.active {
             return Lv::DEFAULT;
         }
-        self.lv(self.canon_tag(d), Comp::TYPE)
+        self.lv_comp(self.canon_tag(d), Comp::TYPE)
     }
 
     /// clang `Type::getVisibility`: the visibility of type `q`'s
@@ -256,7 +265,7 @@ impl<'a> VisibilityQuery<'a> {
 
     /// clang `getLVForDecl` (visibility only). Memoised; a cycle sees the
     /// default.
-    fn lv(&self, d: DeclId, comp: Comp) -> Lv {
+    fn lv_comp(&self, d: DeclId, comp: Comp) -> Lv {
         let key = (d, comp.key());
         if let Some(&v) = self.cache.borrow().get(&key) {
             return v;
@@ -363,7 +372,7 @@ impl<'a> VisibilityQuery<'a> {
         // A member with its own attribute takes only its class's template
         // arguments' visibility, not the class's attribute.
         let class_comp = Comp { ignore_explicit: comp.ignore_explicit || lv.explicit, ..comp };
-        let class_lv = self.lv(class, class_comp);
+        let class_lv = self.lv_comp(class, class_comp);
         let first = ast.first(d);
         let k = ast.decls.get(d).kind();
         let member_spec = |x: DeclId| {
@@ -486,12 +495,12 @@ impl<'a> VisibilityQuery<'a> {
         if !self.fn_inlined(ffirst) && !instantiation {
             return Lv::DEFAULT;
         }
-        let mut lv = self.lv(f, comp);
+        let mut lv = self.lv_comp(f, comp);
         if is_var_kind(k) && !lv.explicit && self.use_inline_hidden(f) {
             if let Some(cls) = ast.decls.get(f).ctx()
                 && is_record_kind(ast.decls.get(cls).kind())
             {
-                lv = self.lv(self.canon_tag(cls), comp);
+                lv = self.lv_comp(self.canon_tag(cls), comp);
             }
             if !lv.explicit {
                 return Lv { vis: self.global_vis(comp), explicit: false };
@@ -625,7 +634,7 @@ impl<'a> VisibilityQuery<'a> {
     ) {
         let consider = self.consider_fn_template_vis(first, kind);
         if consider && self.opts.clang_compat >= 22 {
-            lv.merge(self.lv(t, comp));
+            lv.merge(self.lv_comp(t, comp));
         }
         self.merge_args(lv, args, consider, comp);
     }
@@ -668,9 +677,9 @@ impl<'a> VisibilityQuery<'a> {
                     ConstValue::Scalar(Scalar::Pointer {
                         base: PtrBase::Decl(x) | PtrBase::Function(x),
                         ..
-                    }) => lv.merge(self.lv(x, comp)),
+                    }) => lv.merge(self.lv_comp(x, comp)),
                     ConstValue::Scalar(Scalar::MemberPtr { member, .. }) => {
-                        lv.merge(self.lv(member, comp));
+                        lv.merge(self.lv_comp(member, comp));
                     }
                     _ => {}
                 },
@@ -678,7 +687,7 @@ impl<'a> VisibilityQuery<'a> {
                     if let TemplateName::Template(t) =
                         ast.types.template_name_view(ast.types.canonical_template_name(n))
                     {
-                        lv.merge(self.lv(t, comp));
+                        lv.merge(self.lv_comp(t, comp));
                     }
                 }
                 ArgView::Pack(l) => lv.merge(self.args_lv(l, comp)),
@@ -717,7 +726,7 @@ impl<'a> VisibilityQuery<'a> {
                 }
                 lv
             }
-            TypeView::Record(d) | TypeView::Enum(d) => self.lv(self.canon_tag(d), Comp::TYPE),
+            TypeView::Record(d) | TypeView::Enum(d) => self.lv_comp(self.canon_tag(d), Comp::TYPE),
             _ => Lv::DEFAULT,
         }
     }
