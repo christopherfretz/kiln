@@ -236,11 +236,18 @@ impl Sema<'_, '_> {
     /// enclosing context `ctx`, through any kind of context (clang's
     /// `isLinkageSpecContext`).
     pub(crate) fn enclosing_linkage_lang(&self, ctx: DeclId) -> Option<LinkageLang> {
+        let ls = self.enclosing_linkage_spec(ctx)?;
+        self.ast.decls.scope(ls)?.linkage_lang()
+    }
+
+    /// The innermost linkage specification lexically enclosing context
+    /// `ctx` ([`Self::enclosing_linkage_lang`]).
+    pub(crate) fn enclosing_linkage_spec(&self, ctx: DeclId) -> Option<DeclId> {
         let mut c = Some(ctx);
         for _ in 0..10_000 {
             let x = c?;
             match self.kind_of(x) {
-                DeclKind::LinkageSpec => return self.ast.decls.scope(x)?.linkage_lang(),
+                DeclKind::LinkageSpec => return Some(x),
                 DeclKind::TranslationUnit => return None,
                 _ => {}
             }

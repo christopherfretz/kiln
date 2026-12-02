@@ -35,6 +35,8 @@ impl Parser<'_, '_> {
         // A lead pending outside (a lambda in a template head's default
         // argument) waits for the block's end (spec/ast.md §19.3).
         let outer_lead = self.ext_lead.take();
+        let saved_heads = stmt_expr.then(|| self.s.hide_open_heads());
+        let saved_tmpl_kind = if stmt_expr { self.template_decl_kind.take() } else { None };
         if new_scope {
             self.s.push_scope(ScopeKind::Block);
         }
@@ -69,6 +71,10 @@ impl Parser<'_, '_> {
         self.set_fp_eval_pragma(eval_outer);
         let block = self.s.act_on_compound_fp(&stmts, lbrace, rbrace, fp);
         self.s.check_empty_loop_bodies(&stmts);
+        if let Some(h) = saved_heads {
+            self.template_decl_kind = saved_tmpl_kind;
+            self.s.restore_template_decl_state(&h);
+        }
         self.ext_lead = outer_lead;
         (block, rbrace)
     }

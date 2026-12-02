@@ -1018,7 +1018,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             Nns::Splice(e) => {
                 let e = self.expr(e)?;
                 let nl = self.written(WrittenKey::Nns(n), loc);
-                let (_, m) = self.sema.act_on_nested_name_splice(e, nl).ok_or(SubstFail)?;
+                let (_, m) = self.sema.act_on_nested_name_splice(e, nl, true).ok_or(SubstFail)?;
                 return Ok(m);
             }
             Nns::Namespace { prefix: Some(p), ns } => {
@@ -1215,12 +1215,14 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         if self.failed_locals.contains(&d) {
             return Err(SubstFail);
         }
+        // An explicit specialization with concrete template arguments can
+        // still be instantiated with its enclosing class (CWG 727).
+        if let Some(&(_, i)) = self.pairs.iter().rev().find(|p| p.0 == d) {
+            return Ok(i);
+        }
         let node = *self.sema.ast.decls.get(d);
         if !node.flags().contains(DeclFlags::DEPENDENT_CTX) {
             return Ok(d);
-        }
-        if let Some(&(_, i)) = self.pairs.iter().rev().find(|p| p.0 == d) {
-            return Ok(i);
         }
         if node.kind() == DeclKind::ParmVar && self.sema.unowned_params.contains(&d) {
             return self.nested_prototype_param(d, loc);

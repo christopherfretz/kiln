@@ -99,6 +99,11 @@ const CLASSIFY_MEMO_MAX: usize = 4096;
 pub(crate) struct ClassifyMemo {
     stamp: u64,
     map: kiln_source::fx::FxHashMap<(Symbol, Option<DeclId>, bool), NameClass>,
+    /// Memo for [`Sema::subobjects_have_constexpr_dtor`] in C++20 (WP-3948),
+    /// keyed by completed class definition `DeclId`, so deep multi-field
+    /// class DAGs stay linear instead of exponential. Kept inside this
+    /// already-rebuilt memo so the PCH snapshot schema is unchanged.
+    pub(crate) subobjects_constexpr_dtor: kiln_source::fx::FxHashMap<DeclId, bool>,
 }
 
 /// What a name denotes, for the parser's decisions
@@ -6696,6 +6701,7 @@ impl Sema<'_, '_> {
         // `MergeCXXFunctionDecl` reports any redeclaration of a hidden
         // friend that has one (the friend side is
         // `check_friend_default_args`).
+        let mut friend_dflt_redecl = false;
         if let Some(p) = prev_ok
             && self.ast.decls.get(p).misc().friend() == FriendKind::Undeclared
             && self.has_own_default_arg(p)
@@ -6703,6 +6709,7 @@ impl Sema<'_, '_> {
             let msg = self.diag(DiagId::sema_friend_decl_with_def_arg_redeclared, d.name_loc());
             let msg = self.note_prev(msg, p, false);
             self.emit(msg);
+            friend_dflt_redecl = true;
         }
         if let Some(p) = prev_ok {
             self.check_param_nullability(p, &params);
@@ -6711,7 +6718,7 @@ impl Sema<'_, '_> {
         }
         // clang marks the redeclaration invalid and leaves it out of the
         // redeclaration chain; calls ignore it.
-        if redefined {
+        if redefined || friend_dflt_redecl {
             prev_ok = None;
             invalid_redecl = true;
         }
@@ -13320,7 +13327,7 @@ impl Sema<'_, '_> {
                 && let Some(e) = s.entity
             {
                 self.ast.add_using_directive(e, nominated);
-                self.written_walk_prov.udir_unique.clear();
+                self.note_udir_decl(e, nominated, d);
             }
         }
         d
@@ -14131,7 +14138,7 @@ impl Sema<'_, '_> {
         while i > start as usize && text.get(i - 1).is_some_and(u8::is_ascii_whitespace) {
             i -= 1;
         }
-        u32::try_from(i).ok().filter(|&o| o > start).map(|o| sm.loc(file, o))
+        u32::try_from(i).ok().filter(|&o| o > start).and_then(|o| sm.loc_in_range_of(t, o))
     }
 
     // -- name classification -----------------------------------------------------
@@ -15097,22 +15104,25 @@ impl Sema<'_, '_> {
         name: Symbol,
         loc: Loc,
     ) -> Option<(DeclId, DeclId)> {
-        self.act_on_nested_name_written(prefix.map(|q| (q, None)), name, loc)
+        self.act_on_nested_name_written(prefix.map(|q| (q, None)), name, loc, true)
     }
 
     /// [`Sema::act_on_nested_name_spelled`] after a prefix given with its
     /// specifier as written, if known (for the diagnostics that print it).
+    /// `require_complete` is false when `::` is followed by `*` (a
+    /// pointer-to-member declarator; [dcl.mptr]/1, [temp.inst]/2, WP-3931).
     pub(crate) fn act_on_nested_name_written(
         &mut self,
         prefix: Option<(DeclId, Option<kiln_ast::ids::NnsId>)>,
         name: Symbol,
         loc: Loc,
+        require_complete: bool,
     ) -> Option<(DeclId, DeclId)> {
         let found = match prefix {
             Some((q, _)) => self.lookup_qualified(q, name, LookupKind::Nested),
             None => self.lookup_name(name, LookupKind::Nested),
         };
-        self.nested_name_from_found_written(prefix, name, &found, loc)
+        self.nested_name_from_found_written(prefix, name, &found, loc, require_complete)
     }
 
     /// [`Sema::act_on_nested_name_spelled`] once lookup of `name` (after
@@ -15124,7 +15134,7 @@ impl Sema<'_, '_> {
         found: &crate::lookup::Found,
         loc: Loc,
     ) -> Option<(DeclId, DeclId)> {
-        self.nested_name_from_found_written(prefix.map(|q| (q, None)), name, found, loc)
+        self.nested_name_from_found_written(prefix.map(|q| (q, None)), name, found, loc, true)
     }
 
     /// Reports an ambiguous nested-name-specifier lookup: `In` found in
@@ -15158,6 +15168,7 @@ impl Sema<'_, '_> {
         name: Symbol,
         found: &crate::lookup::Found,
         loc: Loc,
+        require_complete: bool,
     ) -> Option<(DeclId, DeclId)> {
         let prefix = written.map(|w| w.0);
         if self.diagnose_nested_name_ambiguity(found, name, prefix.is_none(), loc) {
@@ -15208,10 +15219,13 @@ impl Sema<'_, '_> {
                 // [expr.prim.id.qual]/1, [temp.inst]/3: a member class of
                 // a class template specialization named before `::` is
                 // instantiated (`O<int>::M::N`).
-                if self.ast.definition(d).is_none() && self.ast.instantiated_from(d).is_some() {
+                if require_complete
+                    && self.ast.definition(d).is_none()
+                    && self.ast.instantiated_from(d).is_some()
+                {
                     let poi = self.nns_poi(loc);
                     let _ = self.instantiate_class(d, poi, true);
-                } else if self.eval_replay.is_some() {
+                } else if require_complete && self.eval_replay.is_some() {
                     let poi = self.nns_poi_peek(loc);
                     self.sess_reach_class_decl(d, poi);
                 }
@@ -15250,24 +15264,7 @@ impl Sema<'_, '_> {
             }
             DeclKind::Typedef | DeclKind::TypeAlias if self.is_dependent_ctx(d) => Some(d),
             DeclKind::Typedef | DeclKind::TypeAlias => {
-                self.mark_type_referenced(d);
-                let ty = self.ast.decls.get(d).ty().unwrap_or(QualType::ERROR);
-                // [temp.inst]/2: a specialization named through an alias
-                // is instantiated like one named by its template-id.
-                if (self.undefined_spec_at(ty, self.nns_poi_peek(loc)).is_some()
-                    || self.undefined_member_enum(ty).is_some())
-                    && !self.require_complete_nns(ty, loc)
-                {
-                    return None;
-                }
-                let r = self.ast.types.as_record(ty).or_else(|| self.ast.types.as_enum(ty));
-                if r.is_none() {
-                    let msg = self
-                        .diag(DiagId::sema_expected_class_or_namespace, loc)
-                        .arg(self.ty_arg(ty));
-                    self.emit(msg);
-                }
-                r.map(|r| self.ast.definition(r).unwrap_or(r))
+                self.nested_name_typedef_ctx(d, loc, require_complete)
             }
             _ => {
                 self.not_a_nested_name(name, &found.decls, loc);
@@ -15280,6 +15277,34 @@ impl Sema<'_, '_> {
             self.check_found_access(found, loc);
         }
         ctx.map(|c| (c, d))
+    }
+
+    /// The class or enumeration context named by non-dependent typedef/alias
+    /// `d` in a nested-name-specifier component (`A::`).
+    fn nested_name_typedef_ctx(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        require_complete: bool,
+    ) -> Option<DeclId> {
+        self.mark_type_referenced(d);
+        let ty = self.ast.decls.get(d).ty().unwrap_or(QualType::ERROR);
+        // [temp.inst]/2: a specialization named through an alias is
+        // instantiated like one named by its template-id, except when `::`
+        // precedes `*` (a pointer-to-member declarator; WP-3931).
+        if require_complete
+            && (self.undefined_spec_at(ty, self.nns_poi_peek(loc)).is_some()
+                || self.undefined_member_enum(ty).is_some())
+            && !self.require_complete_nns(ty, loc)
+        {
+            return None;
+        }
+        let r = self.ast.types.as_record(ty).or_else(|| self.ast.types.as_enum(ty));
+        if r.is_none() {
+            let msg = self.diag(DiagId::sema_expected_class_or_namespace, loc).arg(self.ty_arg(ty));
+            self.emit(msg);
+        }
+        r.map(|r| self.ast.definition(r).unwrap_or(r))
     }
 
     /// The class of the current instantiation that typedef `d` names

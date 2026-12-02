@@ -594,7 +594,10 @@ impl Oven {
             self.external(b, ty, d)
         };
         self.regs[0] = u128::from(p);
+        let prev = self.run.destroying_var;
+        self.run.destroying_var = true;
         let ok = self.exec(b, df, 0).is_ok() && self.leak_notes(b).is_none();
+        self.run.destroying_var = prev;
         self.mem.free_static(p, &self.types);
         ok
     }
@@ -1613,11 +1616,14 @@ impl Oven {
                 // clang's `CheckEvaluationResult` does not look into a
                 // vector: a lane never stored (an odd-sized vector's `.hi`
                 // past its end, `compile/vector.rs`) stays out of the
-                // image, as padding.
+                // image, as padding. Use the element's value length (10 bytes
+                // for x87 80-bit `long double`, not its 16-byte stride with
+                // tail padding; WP-3913).
                 let vector = self.types.is_vector(b.ast(), t);
+                let lane_len = value_len(e.size, e.kind);
                 for i in 0..n as usize {
                     let off = u64::from(p.off) + (i * es) as u64;
-                    if vector && !self.mem.space(st).is_init(u64::from(a.base) + off, e.size) {
+                    if vector && !self.mem.space(st).is_init(u64::from(a.base) + off, lane_len) {
                         continue;
                     }
                     let r = Ptr::with_off(raw, off, false);

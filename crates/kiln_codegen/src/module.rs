@@ -3,6 +3,7 @@
 //! string literals and the module trailer.
 
 use kiln_abi::call::{ArgKind, CallInfo, classify_call};
+use kiln_abi::emission::{EmissionOpts, Emit};
 use kiln_abi::irtype::{IrType, IrTypes, record_kind_prefix};
 use kiln_abi::mangle;
 use kiln_abi::{Arch, Target};
@@ -315,11 +316,9 @@ pub(crate) struct Cg<'a> {
     /// ([`Self::emit_local_class_module_defs`]), built on first use.
     pub(crate) local_classes: Option<FxHashMap<DeclId, Vec<DeclId>>>,
     /// The local classes of this unit by the top-level declaration whose
-    /// definition encloses them, for forced-emission members
-    /// (`constructor`, `destructor`, `used`;
-    /// [`Self::emit_local_class_forced_defs_for`]), built on first use
-    /// when the TU carries any of those attributes.
-    local_forced_classes: Option<FxHashMap<DeclId, Vec<DeclId>>>,
+    /// definition encloses them, for members that must be emitted or
+    /// mangled early ([`Self::emit_local_inline_defs_for`]).
+    local_inline_classes: Option<FxHashMap<DeclId, Vec<DeclId>>>,
     /// The static data members an explicit instantiation definition
     /// names (`template int C<long>::m;`), keyed in
     /// `TemplateTables::explicit_member_insts` (first declarations).
@@ -493,7 +492,7 @@ impl<'a> Cg<'a> {
             explicit_anchor: None,
             parse_time_handed: FxHashSet::default(),
             local_classes: None,
-            local_forced_classes: None,
+            local_inline_classes: None,
             keyed_explicit_vars: ast
                 .templates
                 .explicit_member_insts_all()
@@ -585,6 +584,16 @@ impl<'a> Cg<'a> {
                 self.diags.push(d);
             }
         }
+        // A member pointer argument whose base path had no layout
+        // (WP-3903): its symbol would carry a wrong `this` adjustment.
+        let mut seen = FxHashSet::default();
+        for d in self.anon.take_unlaid_member_pointers() {
+            if seen.insert(d) {
+                let at = Span::empty(self.ast.decls.get(d).loc());
+                let name = self.qualified_name(d);
+                self.diags.push(Diag::new(DiagId::cg_member_pointer_no_layout, at).arg(name));
+            }
+        }
         let stats = self.mason_stats.take();
         (r.map(|()| self.m), self.diags, stats)
     }
@@ -609,7 +618,7 @@ impl<'a> Cg<'a> {
         self.emit_late_explicit_insts()?;
         self.emit_key_function_vtables()?;
         self.emit_end_of_tu_instantiations()?;
-        self.emit_remaining_local_class_forced_defs()?;
+        self.emit_remaining_local_inline_defs()?;
         self.emit_deferred()?;
         if !self.imported_explicit_vtables.is_empty() {
             self.emit_imported_explicit_vtables()?;
@@ -1060,7 +1069,7 @@ impl<'a> Cg<'a> {
                     if ast.modules.active {
                         self.emit_module_class_defs(d, 0)?;
                     }
-                    self.emit_used_inline_defs(d, 0)?;
+                    self.emit_inline_member_defs(d, 0)?;
                 }
                 DeclKind::FunctionTemplate | DeclKind::ClassTemplate | DeclKind::VarTemplate => {}
                 DeclKind::FileScopeAsm => self.emit_file_scope_asm(d),
@@ -1075,7 +1084,7 @@ impl<'a> Cg<'a> {
             if ast.modules.active {
                 self.emit_local_class_module_defs(d)?;
             }
-            self.emit_local_class_forced_defs_for(d)?;
+            self.emit_local_inline_defs_for(d)?;
         }
         Ok(())
     }
@@ -1109,54 +1118,49 @@ impl<'a> Cg<'a> {
         self.local_classes.get_or_insert_with(|| local_classes_by_owner(ast))
     }
 
-    /// Emits forced-emission (`constructor`, `destructor`, `used`) member
-    /// functions of local classes ([class.local]) enclosed by top-level
-    /// declaration `d`, removing `d`'s entry so the end-of-TU drain does
-    /// not visit them again.
-    fn emit_local_class_forced_defs_for(&mut self, d: DeclId) -> R<()> {
-        if !has_forced_emit_attrs(self.ast) {
+    /// Processes early inline definitions of local classes ([class.local])
+    /// enclosed by top-level declaration `d`, consuming its entry.
+    fn emit_local_inline_defs_for(&mut self, d: DeclId) -> R<()> {
+        if self.ast.lang_c {
             return Ok(());
         }
         let ast = self.ast;
         let recs = self
-            .local_forced_classes
-            .get_or_insert_with(|| local_forced_classes_by_owner(ast))
+            .local_inline_classes
+            .get_or_insert_with(|| local_inline_classes_by_owner(ast))
             .remove(&d);
         if let Some(recs) = recs {
             for r in recs {
-                self.emit_local_class_forced_defs(r, 0)?;
+                self.emit_local_inline_defs(r, 0)?;
             }
         }
         Ok(())
     }
 
-    /// Emits forced-emission (`constructor`, `destructor`, `used`) member
-    /// functions of local classes whose enclosing top-level owner was not
-    /// visited by the top-level walk (for example, an implicitly
-    /// instantiated function template or class template specialization).
-    fn emit_remaining_local_class_forced_defs(&mut self) -> R<()> {
-        if !has_forced_emit_attrs(self.ast) {
+    /// Processes early inline definitions of local classes whose owner was
+    /// not visited by the top-level walk (such as an implicit instantiation).
+    fn emit_remaining_local_inline_defs(&mut self) -> R<()> {
+        if self.ast.lang_c {
             return Ok(());
         }
         let ast = self.ast;
         let map =
-            self.local_forced_classes.get_or_insert_with(|| local_forced_classes_by_owner(ast));
+            self.local_inline_classes.get_or_insert_with(|| local_inline_classes_by_owner(ast));
         if map.is_empty() {
             return Ok(());
         }
         let mut recs: Vec<DeclId> = map.drain().flat_map(|(_, v)| v).collect();
         recs.sort_unstable();
         for r in recs {
-            self.emit_local_class_forced_defs(r, 0)?;
+            self.emit_local_inline_defs(r, 0)?;
         }
         Ok(())
     }
 
-    /// Emits the in-class `constructor` / `destructor` / `used` member
-    /// function definitions of local class `d` and its nested classes
-    /// (WP-3687). Guarded against re-emitting a definition already emitted
-    /// by another path (for example, [`Self::emit_module_class_defs`]).
-    fn emit_local_class_forced_defs(&mut self, d: DeclId, depth: usize) -> R<()> {
+    /// Emits members of local class `d` with forced-emission attributes
+    /// (WP-3687), and reserves names for members of anonymous classes.
+    /// Visits nested classes and skips definitions already emitted.
+    fn emit_local_inline_defs(&mut self, d: DeclId, depth: usize) -> R<()> {
         let ast = self.ast;
         let n = ast.decls.get(d);
         if depth > 256
@@ -1186,6 +1190,8 @@ impl<'a> Cg<'a> {
                         if self.fns.get(&first).is_none_or(|&f| self.m.func(f).is_declaration()) {
                             self.emit_global_fn(m)?;
                         }
+                    } else if anonymous_class(ast, d) && has_body {
+                        self.reserve_inline_member_name(m);
                     }
                 }
                 DeclKind::CXXConstructor | DeclKind::CXXDestructor => {
@@ -1198,7 +1204,7 @@ impl<'a> Cg<'a> {
                     }
                 }
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                    self.emit_local_class_forced_defs(m, depth + 1)?;
+                    self.emit_local_inline_defs(m, depth + 1)?;
                 }
                 _ => {}
             }
@@ -1232,11 +1238,10 @@ impl<'a> Cg<'a> {
         if self.is_explicit_inst_declaration(first) || self.held.contains(&first) {
             return Ok(());
         }
-        // clang `DeclMustBeEmitted`: a `used` function is emitted.
-        if !self.discardable_fn(d)
-            || self.is_ctor_dtor_fn(d)
-            || self.has_fn_attr(d, kiln_ast::attr::AttrKind::USED)
-        {
+        // clang `DeclMustBeEmitted`: a `used`, `constructor` or
+        // `destructor` function is emitted (`Emit::retained`, the
+        // emission query's `Always(Retained)`).
+        if !self.discardable_fn(d) || self.em().retained(d) {
             // A definition owned by an imported named-module unit (its
             // purview or its global module fragment) belongs to that
             // unit's object file (spec/modules.md §7). An inline one that
@@ -1337,7 +1342,11 @@ impl<'a> Cg<'a> {
             // An explicitly specialized member is an ordinary definition,
             // emitted where it appears (clang `InstantiateClassMembers`
             // skips `TSK_ExplicitSpecialization`).
-            if explicit && self.is_member_explicit_spec(m) {
+            // Friends appear in the lexical member list, but class
+            // instantiation does not emit the functions they declare.
+            if explicit
+                && (self.is_member_explicit_spec(m) || n.misc().friend() != FriendKind::None)
+            {
                 continue;
             }
             match n.kind() {
@@ -1436,20 +1445,19 @@ impl<'a> Cg<'a> {
     }
 
     /// The in-class function definitions of namespace-scope class `d`
-    /// (and of its nested classes, in member order) that carry GNU
-    /// `used`, friends' included: emitted right after the class's static
-    /// data members, as clang's `HandleInlineFunctionDefinition` defers
-    /// them to the end of the class's `HandleTopLevelDecl`, where
-    /// `DeclMustBeEmitted` holds for them. A class template
+    /// (and of its nested classes, in member order), as handed over by
+    /// clang's `HandleInlineFunctionDefinition`. GNU `used` definitions
+    /// are emitted after the class's static data members. Other internal
+    /// definitions acquire their mangled names here for first-mangle
+    /// numbering of anonymous types. A class template
     /// specialization's members are not definitions of the class: Sema
     /// instantiates the `used` ones and they are emitted with the other
     /// instantiations (`Sema::reference_used_members`); an explicit
     /// specialization's are ordinary definitions ([temp.expl.spec]/5).
-    fn emit_used_inline_defs(&mut self, d: DeclId, depth: usize) -> R<()> {
+    fn emit_inline_member_defs(&mut self, d: DeclId, depth: usize) -> R<()> {
         let ast = self.ast;
         let n = ast.decls.get(d);
-        if !ast.attrs.has_kind(kiln_ast::attr::AttrKind::USED)
-            || depth > 256
+        if depth > 256
             || n.has(DeclFlags::INVALID)
             || n.has(DeclFlags::DEPENDENT_CTX)
             || ast.definition(d) != Some(d)
@@ -1464,36 +1472,54 @@ impl<'a> Cg<'a> {
                     .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization) => {}
             Some(_) => return Ok(()),
         }
-        let used = |s: &Self, f: DeclId| {
+        let eligible = |s: &Self, f: DeclId| {
             ast.decls.function(f).is_some_and(|x| x.body.is_some() && x.templ.get().is_none())
                 && !ast.decls.get(f).has(DeclFlags::INVALID)
                 && !s.module_non_inline_def(f)
-                && s.has_fn_attr(f, kiln_ast::attr::AttrKind::USED)
         };
         let members: Vec<DeclId> = ast.decls.members(d).collect();
         for m in members {
             match ast.decls.get(m).kind() {
-                DeclKind::CXXMethod | DeclKind::CXXConversion if used(self, m) => {
-                    self.emit_global_fn(m)?;
+                DeclKind::CXXMethod | DeclKind::CXXConversion if eligible(self, m) => {
+                    if self.has_fn_attr(m, kiln_ast::attr::AttrKind::USED) {
+                        self.emit_global_fn(m)?;
+                    } else if ast.closure_lambda(d).is_none() {
+                        self.reserve_inline_member_name(m);
+                    }
                 }
-                DeclKind::CXXConstructor | DeclKind::CXXDestructor if used(self, m) => {
+                DeclKind::CXXConstructor | DeclKind::CXXDestructor
+                    if eligible(self, m) && self.has_fn_attr(m, kiln_ast::attr::AttrKind::USED) =>
+                {
                     self.emit_global_structor(m)?;
                 }
                 DeclKind::Friend => {
                     if let FriendTarget::Decl(f) = ast.decls.friend_target(m)
                         && ast.decls.get(f).kind() == DeclKind::Function
-                        && used(self, f)
+                        && eligible(self, f)
+                        && self.has_fn_attr(f, kiln_ast::attr::AttrKind::USED)
                     {
                         self.emit_global_fn(f)?;
                     }
                 }
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                    self.emit_used_inline_defs(m, depth + 1)?;
+                    self.emit_inline_member_defs(m, depth + 1)?;
                 }
                 _ => {}
             }
         }
         Ok(())
+    }
+
+    /// Records the name of an internal inline definition as clang's
+    /// `EmitGlobal` does when it defers that definition to first use.
+    fn reserve_inline_member_name(&mut self, m: DeclId) {
+        let ast = self.ast;
+        if !ast.decls.get(m).has(DeclFlags::IMPLICIT)
+            && !ast.decls.function(m).is_some_and(|f| f.spec.is_immediate())
+            && self.fn_internal(m)
+        {
+            let _ = mangle::mangle_decl(ast, &mut self.anon, ast.first(m));
+        }
     }
 
     /// Whether `m` is an in-class function definition that is not inline
@@ -1713,77 +1739,23 @@ impl<'a> Cg<'a> {
 
     // ---- linkage -------------------------------------------------------
 
-    /// Whether `d` is a templated entity ([temp.pre]/8): the pattern of a
-    /// template or a partial specialization, or declared in one (an
-    /// out-of-line member definition `template<class T> void A<T>::g()
-    /// {}` is a member of `A`'s pattern). Templated entities are never
-    /// emitted; only their instantiations are (clang `isDependentContext`
-    /// in `EmitTopLevelDecl`).
-    pub(crate) fn is_templated(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        let mut c = Some(d);
-        while let Some(x) = c {
-            let n = ast.decls.get(x);
-            if kiln_ast::templates::is_template_kind(n.kind()) {
-                return true;
-            }
-            if matches!(
-                ast.templ_link(x).get(),
-                Some((TemplLinkKind::Pattern | TemplLinkKind::PartialSpecialization, _))
-            ) {
-                return true;
-            }
-            if n.kind() == DeclKind::TranslationUnit {
-                return false;
-            }
-            c = n.ctx();
-        }
-        false
+    /// The emission rules (spec/abi.md "Emission query") this unit's
+    /// linkage decisions are matches over, with its language options.
+    pub(crate) fn em(&self) -> Emit<'a> {
+        Emit::new(
+            self.ast,
+            EmissionOpts { c: self.opts.c.is_some(), gnu89_inline: self.opts.gnu89_inline },
+        )
     }
 
-    /// Whether `d` is (a member of) an implicit template instantiation,
-    /// which has vague (`linkonce_odr`) linkage.
+    /// [`Emit::is_templated`] (spec/abi.md "Emission query").
+    pub(crate) fn is_templated(&self, d: DeclId) -> bool {
+        self.em().is_templated(d)
+    }
+
+    /// [`Emit::is_implicit_instantiation`] (spec/abi.md "Emission query").
     pub(crate) fn is_implicit_instantiation(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        let first = ast.first(d);
-        match ast.templ_link(first).get() {
-            Some((TemplLinkKind::MemberOfSpecialization, i)) => {
-                // An explicitly specialized member is an ordinary
-                // function (WP-106).
-                if ast
-                    .templates
-                    .member_spec(i)
-                    .is_some_and(|m| m.kind == SpecKind::ExplicitSpecialization)
-                {
-                    return false;
-                }
-                // A function first declared by a friend declaration of a
-                // class template specialization and defined outside the
-                // class is an ordinary function ([class.friend]/6, WP-1620:
-                // libc++'s `__get_ostream_file`).
-                if ast.decls.get(first).misc().friend() != FriendKind::None
-                    && ast.redecls_of(first).any(|r| {
-                        ast.decls.function(r).is_some_and(|f| f.body.is_some())
-                            && ast.decls.get(r).misc().friend() == FriendKind::None
-                    })
-                {
-                    return false;
-                }
-                // A member excluded from its class's explicit
-                // instantiation stays implicitly instantiated (clang
-                // `InstantiateClassMembers` leaves its kind).
-                let ctx = ast.decls.get(first).ctx();
-                ast.excluded_from_explicit_instantiation(first)
-                    || ctx.is_none_or(|c| match ast.spec_info(c) {
-                        Some((_, s)) => s.kind == SpecKind::ImplicitInstantiation,
-                        None => true,
-                    })
-            }
-            Some((TemplLinkKind::Specialization, _)) => {
-                ast.spec_info(first).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
-            }
-            _ => false,
-        }
+        self.em().is_implicit_instantiation(d)
     }
 
     /// The definition of a function whose definition is emitted on first
@@ -1870,30 +1842,19 @@ impl<'a> Cg<'a> {
         })
     }
 
+    /// [`Emit::fn_is_inline`] (spec/abi.md "Emission query").
     pub fn fn_is_inline(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        // C: an inline function is discardable only when internal or an
-        // inline definition; an external one is a strong definition.
-        if self.opts.c.is_some() {
-            return self.c_inline_specified(d)
-                && (self.fn_internal(d) || self.c_inline_definition_only(ast.first(d)));
-        }
-        self.is_implicit_instantiation(d)
-            || ast.redecls_of(d).any(|r| {
-                ast.decls.function(r).is_some_and(|f| {
-                    f.spec.is_inline()
-                        || f.spec.implicit_inline()
-                        || f.spec.constexpr_kind() != ConstexprKind::None
-                })
-            })
+        self.em().fn_is_inline(d)
     }
 
+    /// [`Emit::fn_internal`] (spec/abi.md "Emission query").
     pub fn fn_internal(&self, d: DeclId) -> bool {
-        mangle::is_internal_symbol(self.ast, d)
+        self.em().fn_internal(d)
     }
 
+    /// [`Emit::discardable_fn`] (spec/abi.md "Emission query").
     pub(crate) fn discardable_fn(&self, d: DeclId) -> bool {
-        self.fn_internal(d) || (self.fn_is_inline(d) && !self.is_explicit_inst_definition(d))
+        self.em().discardable_fn(d)
     }
 
     pub(crate) fn var_is_inline(&self, d: DeclId) -> bool {
@@ -1975,40 +1936,14 @@ impl<'a> Cg<'a> {
             || self.explicit_def_imported(first) == Some(true)
     }
 
-    /// Whether the explicit instantiation definition that governs
-    /// variable or function `first` ([`Self::explicit_inst_kind`]) was
-    /// written in an imported named-module unit (spec/modules.md §7
-    /// "Explicit instantiations"): `Some(true)` there (that unit's object
-    /// file defines it; this one declares it, even an inline function
-    /// at -O1, as clang 22), `Some(false)` in this unit or in a header
-    /// unit (this object defines it `weak_odr`, whoever created the
-    /// specialization), `None` when no explicit instantiation definition
-    /// governs it or modules are not in use. The unit is the one sema
-    /// recorded when it ran the definition, else the owner of the
-    /// specialization (a module file's own records).
+    /// [`Emit::explicit_def_imported`] (spec/abi.md "Emission query").
     pub(crate) fn explicit_def_imported(&self, first: DeclId) -> Option<bool> {
-        let m = &self.ast.modules;
-        if !m.active {
-            return None;
-        }
-        let (gov, kind) = self.ast.governing_explicit_inst(first)?;
-        if kind != SpecKind::ExplicitInstantiationDefinition {
-            return None;
-        }
-        let unit = m.explicit_inst_def_unit(gov).unwrap_or_else(|| m.owner(gov).unit);
-        Some(m.is_imported_named_unit(unit))
+        self.em().explicit_def_imported(first)
     }
 
-    /// Whether definition `d` belongs to an imported named-module unit's
-    /// object file (spec/modules.md §7): an explicitly instantiated
-    /// specialization or member belongs to the unit holding its explicit
-    /// instantiation definition ([`Self::explicit_def_imported`]), any
-    /// other declaration to its owner.
+    /// [`Emit::owned_by_imported_unit`] (spec/abi.md "Emission query").
     pub(crate) fn owned_by_imported_unit(&self, d: DeclId) -> bool {
-        match self.explicit_def_imported(self.ast.first(d)) {
-            Some(imported) => imported,
-            None => self.ast.modules.is_imported_named_unit_decl(d),
-        }
+        self.em().owned_by_imported_unit(d)
     }
 
     /// clang `GVA_AvailableExternally` kept by `shouldEmitFunction`: an
@@ -2022,86 +1957,9 @@ impl<'a> Cg<'a> {
             && self.explicit_def_imported(first) != Some(true)
     }
 
-    /// clang `GVA_AvailableExternally`: `first` is under an explicit
-    /// instantiation declaration or is a GNU inline function, so the
-    /// program's definition lives in another translation unit.
-    ///
-    /// A function explicitly defaulted on its first declaration is not
-    /// instantiated but implicitly defined where it is odr-used
-    /// ([dcl.fct.def.default]/5), so the explicit instantiation does not
-    /// provide it (libstdc++'s `extern template class
-    /// __shared_ptr<filesystem::_Dir>` does not export `__shared_ptr(const
-    /// __shared_ptr&) = default`).
+    /// [`Emit::elsewhere_reason`] is `Some` (clang `GVA_AvailableExternally`).
     fn defined_elsewhere(&self, first: DeclId) -> bool {
-        let defaulted = self
-            .ast
-            .decls
-            .function(first)
-            .is_some_and(|f| f.spec.defaulted() == kiln_ast::decl::Defaulted::Explicit);
-        (!defaulted
-            && self.explicit_inst_kind(first) == Some(SpecKind::ExplicitInstantiationDeclaration))
-            || self.is_gnu_inline_fn(first)
-            || self.c_inline_definition_only(first)
-    }
-
-    /// C: some declaration of function `d` is `inline`.
-    fn c_inline_specified(&self, d: DeclId) -> bool {
-        let ast = self.ast;
-        ast.redecls_of(d).any(|r| ast.decls.function(r).is_some_and(|f| f.spec.is_inline()))
-    }
-
-    /// C: function `first`, with external linkage, has an inline
-    /// definition that is not externally visible, so another translation
-    /// unit provides the symbol (clang
-    /// `FunctionDecl::isInlineDefinitionExternallyVisible` false;
-    /// spec/landed/sema-conv/WP-1276.md "inline"). C99 ([6.7.4]/7): every
-    /// file-scope declaration is `inline` and none `extern`. GNU89
-    /// (`-fgnu89-inline`, before C99, or `gnu_inline`): the definition is
-    /// `extern inline` and no declaration is `inline` without `extern`.
-    fn c_inline_definition_only(&self, first: DeclId) -> bool {
-        let ast = self.ast;
-        if self.opts.c.is_none() || self.fn_internal(first) || !self.c_inline_specified(first) {
-            return false;
-        }
-        let spec = |r: DeclId| ast.decls.function(r).map(|f| f.spec);
-        let ext = |s: kiln_ast::decl::FnSpec| s.storage() == kiln_ast::decl::FnStorage::Extern;
-        let gnu =
-            self.opts.gnu89_inline || self.has_fn_attr(first, kiln_ast::attr::AttrKind::GNU_INLINE);
-        if gnu {
-            let def = ast
-                .redecls_of(first)
-                .find(|&r| ast.decls.function(r).is_some_and(|f| f.body.is_some()));
-            let Some(def_spec) = def.and_then(spec) else { return false };
-            if !(def_spec.is_inline() && ext(def_spec)) {
-                return false;
-            }
-            return !ast
-                .redecls_of(first)
-                .any(|r| spec(r).is_some_and(|s| s.is_inline() && !ext(s)));
-        }
-        let file_scope = |r: DeclId| {
-            ast.decls
-                .lexical_ctx(r)
-                .is_some_and(|c| ast.decls.get(c).kind() == DeclKind::TranslationUnit)
-        };
-        !ast.redecls_of(first)
-            .filter(|&r| file_scope(r))
-            .any(|r| spec(r).is_some_and(|s| !s.is_inline() || ext(s)))
-    }
-
-    /// clang `basicGVALinkageForFunction`'s GNU inline rule: in C++ an
-    /// inline function with external linkage that carries `gnu_inline`
-    /// (on any redeclaration; Sema keeps it only on an `inline`-specified
-    /// one) has a definition that is not externally visible
-    /// (`isInlineDefinitionExternallyVisible` is false in C++, with or
-    /// without `extern`): another translation unit, typically the C
-    /// library, provides the symbol (spec/codegen.md "GNU inline
-    /// functions").
-    fn is_gnu_inline_fn(&self, first: DeclId) -> bool {
-        self.opts.c.is_none()
-            && self.ast.decls.function(first).is_some()
-            && self.has_fn_attr(first, kiln_ast::attr::AttrKind::GNU_INLINE)
-            && !self.fn_internal(first)
+        self.em().elsewhere_reason(first).is_some()
     }
 
     /// clang `shouldEmitFunction` for a function under an explicit
@@ -2237,22 +2095,14 @@ impl<'a> Cg<'a> {
         })
     }
 
-    /// Whether a redeclaration of `d` carries an attribute of kind `k`.
+    /// [`Emit::has_fn_attr`] (spec/abi.md "Emission query").
     pub(crate) fn has_fn_attr(&self, d: DeclId, k: kiln_ast::attr::AttrKind) -> bool {
-        let ast = self.ast;
-        ast.redecls_of(d).any(|r| {
-            ast.lists
-                .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
-                .any(|a| ast.attrs.get(a).kind == k)
-        })
+        self.em().has_fn_attr(d, k)
     }
 
-    /// Whether variable or function `first` is under an explicit
-    /// instantiation definition, itself or through its enclosing class
-    /// specialization ([temp.explicit]/10; clang `GVA_StrongODR`: the
-    /// definition is emitted `weak_odr` in a comdat, even when unused).
+    /// [`Emit::is_explicit_inst_definition`] (spec/abi.md "Emission query").
     pub(crate) fn is_explicit_inst_definition(&self, first: DeclId) -> bool {
-        self.explicit_inst_kind(first) == Some(SpecKind::ExplicitInstantiationDefinition)
+        self.em().is_explicit_inst_definition(first)
     }
 
     /// The explicit instantiation kind that governs variable or function
@@ -3815,21 +3665,15 @@ impl<'a> Cg<'a> {
 
     /// Sets linkage and definition attributes of `f` defined by `d`.
     pub fn set_def_linkage(&mut self, f: FuncId, d: DeclId) {
-        let internal = self.fn_internal(d);
-        // clang `GetGVALinkageForFunction`: an explicit instantiation
-        // definition is `GVA_StrongODR` (`weak_odr`), inline or not.
-        let weak = !internal && self.is_explicit_inst_definition(d);
-        let inline = self.fn_is_inline(d);
-        // clang `getLLVMLinkageForDeclarator`: a `weak` definition is
-        // `weak` (ahead of the inline and `available_externally` rules;
-        // an inline one keeps its comdat).
-        let weak_attr = !internal && self.ast.is_weak_decl(d);
+        // clang `getFunctionLinkage`: a match over `Emit::definition`.
+        let linkage = self.fn_def_linkage(d);
+        let internal = linkage == Linkage::Internal;
         let mut name = self.m.func(f).name().to_owned();
         // clang `getCodegenToUse` → `COMDAT`: a weak (`weak_odr` or
         // `weak`) structor of a class without virtual bases puts its
         // base-object and deleting variants in the `C5`/`D5` comdat (the
         // complete-object variant is an alias).
-        let structor_comdat = (weak || weak_attr)
+        let structor_comdat = matches!(linkage, Linkage::WeakOdr | Linkage::Weak)
             && matches!(
                 self.ast.decls.get(d).kind(),
                 DeclKind::CXXConstructor | DeclKind::CXXDestructor
@@ -3838,12 +3682,21 @@ impl<'a> Cg<'a> {
         if structor_comdat {
             name = mangle::mangle_structor_comdat(self.ast, &mut self.anon, self.ast.first(d));
         }
-        let comdat = if !internal && (inline || weak || structor_comdat) {
+        // An inline definition keeps its comdat when `weak`, unless clang
+        // gives it `GVA_AvailableExternally` (`shouldBeInCOMDAT`: a `weak`
+        // one under an explicit instantiation declaration, or a GNU inline
+        // one, is `weak` with no comdat).
+        let comdat = if !internal
+            && (self.fn_is_inline(d) && !self.em().is_available_externally_gva(self.ast.first(d))
+                || structor_comdat
+                || self.is_explicit_inst_definition(d)
+                || matches!(linkage, Linkage::WeakOdr | Linkage::LinkOnceOdr))
+        {
             Some(self.m.comdat(&name, ComdatKind::Any))
         } else {
             None
         };
-        let available_externally = !internal && self.is_available_externally_fn(self.ast.first(d));
+        let available_externally = linkage == Linkage::AvailableExternally;
         let vis = if internal {
             Visibility::Default
         } else {
@@ -3851,29 +3704,12 @@ impl<'a> Cg<'a> {
         };
         let func = self.m.func_mut(f);
         func.visibility = vis;
-        if internal {
-            func.linkage = Linkage::Internal;
-            func.dso_local = false;
-        } else if weak_attr {
-            func.linkage = Linkage::Weak;
-            func.dso_local = true;
+        func.linkage = linkage;
+        // No comdat and not `dso_local` for an `available_externally` one
+        // (clang `setDSOLocal` skips it), nor for an internal one.
+        func.dso_local = !internal && !available_externally;
+        if matches!(linkage, Linkage::Weak | Linkage::WeakOdr | Linkage::LinkOnceOdr) {
             func.comdat = comdat;
-        } else if available_externally {
-            // No comdat and not `dso_local` (clang `setDSOLocal` skips
-            // `available_externally`).
-            func.linkage = Linkage::AvailableExternally;
-            func.dso_local = false;
-        } else if weak {
-            func.linkage = Linkage::WeakOdr;
-            func.dso_local = true;
-            func.comdat = comdat;
-        } else if inline {
-            func.linkage = Linkage::LinkOnceOdr;
-            func.dso_local = true;
-            func.comdat = comdat;
-        } else {
-            func.linkage = Linkage::External;
-            func.dso_local = true;
         }
     }
 
@@ -4976,13 +4812,11 @@ fn local_classes_by_owner(ast: &Ast) -> FxHashMap<DeclId, Vec<DeclId>> {
     out
 }
 
-/// Whether the TU carries any attribute that forces emission of an
-/// otherwise unreferenced local-class member function.
-fn has_forced_emit_attrs(ast: &Ast) -> bool {
-    use kiln_ast::attr::AttrKind;
-    ast.attrs.has_kind(AttrKind::USED)
-        || ast.attrs.has_kind(AttrKind::CONSTRUCTOR)
-        || ast.attrs.has_kind(AttrKind::DESTRUCTOR)
+/// Whether a record has no identifier or typedef name for linkage.
+fn anonymous_class(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.get(d).name().is_empty()
+        && ast.decls.typedef_for_anon(d).is_none()
+        && ast.closure_lambda(d).is_none()
 }
 
 /// Whether `d` or any enclosing semantic context is a template pattern or
@@ -5025,10 +4859,9 @@ fn has_decl_forced_attr(ast: &Ast, d: DeclId, ctor_dtor: bool) -> bool {
     })
 }
 
-/// Whether local class `d` (or any nested class inside it) defines at least
-/// one non-pattern member function carrying `constructor`, `destructor`, or
-/// `used`.
-fn local_class_has_forced_member(ast: &Ast, d: DeclId, depth: usize) -> bool {
+/// Whether local class `d` or a nested class has an inline definition
+/// that codegen must emit or name before its first reference.
+fn local_class_has_early_inline_member(ast: &Ast, d: DeclId, depth: usize) -> bool {
     let n = ast.decls.get(d);
     if depth > 256
         || n.has(DeclFlags::INVALID)
@@ -5047,7 +4880,7 @@ fn local_class_has_forced_member(ast: &Ast, d: DeclId, depth: usize) -> bool {
                 let has_body = ast.decls.function(m).is_some_and(|f| {
                     f.body.is_some() && !matches!(f.templ.get(), Some((TemplLinkKind::Pattern, _)))
                 });
-                if has_body && has_decl_forced_attr(ast, m, true) {
+                if has_body && (anonymous_class(ast, d) || has_decl_forced_attr(ast, m, true)) {
                     return true;
                 }
             }
@@ -5060,7 +4893,7 @@ fn local_class_has_forced_member(ast: &Ast, d: DeclId, depth: usize) -> bool {
                 }
             }
             DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                if local_class_has_forced_member(ast, m, depth + 1) {
+                if local_class_has_early_inline_member(ast, m, depth + 1) {
                     return true;
                 }
             }
@@ -5072,16 +4905,13 @@ fn local_class_has_forced_member(ast: &Ast, d: DeclId, depth: usize) -> bool {
 
 /// The non-dependent, non-templated local class definitions ([class.local],
 /// excluding closure types and imported named-module declarations) in this
-/// TU that have at least one forced-emission member, grouped by the
+/// TU that need early emission or mangling, grouped by the
 /// enclosing top-level declaration along their lexical-context chain.
 /// Nested member classes of a local class are reached recursively by
-/// [`Cg::emit_local_class_forced_defs`].
-fn local_forced_classes_by_owner(ast: &Ast) -> FxHashMap<DeclId, Vec<DeclId>> {
+/// [`Cg::emit_local_inline_defs`].
+fn local_inline_classes_by_owner(ast: &Ast) -> FxHashMap<DeclId, Vec<DeclId>> {
     use kiln_ast::decl::PayloadClass;
     let mut out: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
-    if !has_forced_emit_attrs(ast) {
-        return out;
-    }
     for x in ast.decls.ids() {
         let n = ast.decls.get(x);
         if n.kind() != DeclKind::CXXRecord
@@ -5098,7 +4928,7 @@ fn local_forced_classes_by_owner(ast: &Ast) -> FxHashMap<DeclId, Vec<DeclId>> {
             // stays eligible.
             || ast.modules.is_imported_named_unit_decl(x)
             || is_templated_ast(ast, x)
-            || !local_class_has_forced_member(ast, x, 0)
+            || !local_class_has_early_inline_member(ast, x, 0)
         {
             continue;
         }

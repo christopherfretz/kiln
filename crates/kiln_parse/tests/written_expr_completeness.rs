@@ -885,6 +885,7 @@ fn is_standalone_written_refs_tu(src: &str) -> bool {
             || t.starts_with("#include \"")
             || (t.starts_with("//@ flags:")
                 && (t.contains("-include-pch") || t.contains("-fmodule-file")))
+            || (t.starts_with("//@ args:") && t.contains("-include "))
         {
             return false;
         }

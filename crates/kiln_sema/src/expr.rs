@@ -2121,8 +2121,15 @@ impl Sema<'_, '_> {
     /// (spec/sema-overload.md §2.1–§2.2), and a function it names
     /// directly is marked referenced only by [`Sema::act_on_call`] once
     /// the call is known not to be dependent ([temp.dep.candidate]).
-    pub fn act_on_call_name(&mut self, name: Symbol, loc: Loc) -> ExprId {
-        self.act_on_call_name_dn(DeclName::ident(name), loc)
+    /// `classified`: the parser classified the name where a declaration
+    /// or type-id could begin (clang's `ClassifyName`, which forms the
+    /// overload set even of a lone invalid function; else clang's
+    /// `CheckDeclInExpr` makes the reference an undiagnosed error).
+    pub fn act_on_call_name(&mut self, name: Symbol, loc: Loc, classified: bool) -> ExprId {
+        let saved = std::mem::replace(&mut self.classified_call_ref, classified);
+        let e = self.act_on_call_name_dn(DeclName::ident(name), loc);
+        self.classified_call_ref = saved;
+        e
     }
 
     /// True if `d` is declared directly in a function body (a block-scope
@@ -2230,6 +2237,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         qualifier: Option<crate::using::Qualifier>,
     ) -> ExprId {
+        let classified = std::mem::take(&mut self.classified_call_ref);
         let written = qualifier;
         let nns = qualifier.map(|q| q.nns);
         let begin = qualifier.map(|q| q.loc);
@@ -2274,6 +2282,24 @@ impl Sema<'_, '_> {
             && let Some(b) = self.lazily_create_builtin(sym, loc)
         {
             return self.build_decl_ref(b, loc);
+        }
+        // clang's `CheckDeclInExpr` (`BuildDeclarationNameExpr`): a name
+        // whose lookup found only invalid functions (its `resolveKind`
+        // keeps one) is an erroneous expression, undiagnosed; a call of
+        // it reports nothing. Not an unqualified callee the parser
+        // classified (`classified`), which clang's `ClassifyName` makes
+        // an overload set without the check: the call is resolved
+        // against the invalid function (WP-288).
+        let checked = !(self.deferring_call_ref && classified);
+        if checked
+            && !found.decls.is_empty()
+            && found.decls.iter().all(|&d| {
+                let d = self.ast.strip_shadow(d);
+                self.kind_of(d) == DeclKind::Function
+                    && self.ast.decls.get(d).flags().contains(DeclFlags::INVALID)
+            })
+        {
+            return self.recover_err(&[], loc);
         }
         let Some(&d) = found.decls.first() else {
             // A builtin is declared in the global namespace on first use,
@@ -7396,7 +7422,7 @@ impl Sema<'_, '_> {
         if text.get(i) != Some(&b'(') {
             return None;
         }
-        let open = sm.loc(file, u32::try_from(i).ok()?);
+        let open = sm.loc_in_range_of(kw, u32::try_from(i).ok()?)?;
         Some(kiln_source::Span::new(open, self.token_end(rparen).unwrap_or(rparen)))
     }
 

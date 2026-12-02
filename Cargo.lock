@@ -49,6 +49,8 @@ dependencies = [
  "kiln_llvm",
  "kiln_oven",
  "kiln_parse",
+ "kiln_pp",
+ "kiln_sema",
  "kiln_source",
 ]
 

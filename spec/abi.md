@@ -895,7 +895,18 @@ points, thunks and method indices are clang's.
     without a size (an error or dependent placeholder, which only an
     undiagnosed instantiation failure lets reach codegen) lowers to
     `i8`, like the other unrepresentable builtins (`IrTypes::builtin`;
-    WP-582, spec/landed/codegen/WP-582.md).
+    WP-582, spec/landed/codegen/WP-582.md);
+  - LLVM `DataLayout` vector sizing (`IrTypes::size_align` and codegen's
+    `Cg::ir_layout`, WP-3946): neither target specifies `v` alignments in
+    its data layout, so `<N x T>` has both alloc size and ABI alignment
+    equal to `next_power_of_two(ceil(elem_bits * N / 8))` with no 16-byte
+    cap (`x86_fp80` lanes are 80 bits, matching `DataLayout::getTypeSizeInBits`).
+    On AArch64 (where C++ vector alignment caps at 16 bytes), a record or
+    union containing a >16-byte vector whose C++ size or field offset is
+    not a multiple of the vector's LLVM ABI alignment lowers to a packed
+    IR struct `<{ ... }>` in both type lowering and constant emission
+    (`tests/codegen/vector_record_array_const.cpp`,
+    `tests/conformance/ext.vector/vector-record-array-stride-run.cpp`).
 - **Argument passing** (`call.rs`): `can_pass_in_registers` follows
   clang's `canPassInRegisters`. A class with a non-trivial copy or move
   constructor or destructor, or with all of them deleted, is passed
@@ -982,6 +993,17 @@ points, thunks and method indices are clang's.
   linkage. A namespace-scope variable whose type, or a function whose
   parameter types, have no linkage is unique-external (clang
   `getLVForNamespaceScopeDecl`): emitted `internal`, keeping its name.
+  The context is the closure's owner (clang `getLVForClosureType`): a
+  closure initializing a variable is externally visible only if that
+  variable is, its template arguments included ([basic.link]/15: a
+  lambda in `vt<(anonymous)::X>`'s or `VM::v<(anonymous)::X>`'s
+  initializer is `internal`, not a `linkonce_odr` that two units would
+  merge); one created in a member function's default argument takes the
+  function's linkage whether or not the function is inline (an
+  out-of-line `DA::f`'s `_ZZN2DA1fEiEd_NKUlvE_clEv` is `linkonce_odr`;
+  WP-3942, `tests/codegen/lambda_linkage_templated_contexts.cpp`,
+  `tests/codegen/lambda_linkage_default_arg_owner.cpp`,
+  `basic.link/templated-closure-linkage-two-units-run.cpp`).
 - **Mangling** (`mangle.rs`, Itanium §5.1.8): a numbered closure is
   `<closure-type-name> ::= Ul <lambda-sig> E [ <number> ] _` (`Ul..E_`
   for number 1, `Ul..E0_` for 2, ...), its signature the call operator's
@@ -995,6 +1017,13 @@ points, thunks and method indices are clang's.
   template argument of an earlier internal function takes its `$_N`
   before the closures in that function's body (WP-802,
   `expr.prim.lambda.closure/internal-closure-name-numbering-run.cpp`).
+  The module-wide counter counts all IDs assigned so far, including
+  IDs assigned by per-function counters. Codegen reserves names for
+  internal inline members of anonymous classes, including local
+  classes, when it handles their definitions. A closure's own methods
+  take their names at first reference. The Clang 19 comparison
+  `tests/codegen/lambda_internal_emission_number.cpp` covers both target
+  triples (WP-3954).
   A closure created
   in a default argument of a function's parameter mangles in that
   function's local scope with `d [<number>] _` (the parameter counted
@@ -1119,10 +1148,24 @@ unadjusted alignment, as the classification does (WP-583).
   members are `linkonce_odr` in a comdat. `tests/mangle/out_of_line.cpp`.
 - **Class-type and vector NTTPs**: `Xtl <type> <fields> E` (clang's trimming of
   trailing zero members), `Xtl <vec-type> <lanes> EE` for GNU/clang vector
-  NTTPs including bit-packed `bool` ext vectors (trailing `+0`/`false` lanes
-  dropped, `-0.0` kept; WP-3896, `tests/codegen/nttp_vector.cpp`), `so`
-  subobject paths for pointers or references at an offset, `di` designators
-  for unions, and `_ZTA` template parameter objects. `tests/mangle/class_nttp.cpp`.
+  NTTPs including bit-packed `bool` ext vectors and x86-64 `x86_fp80`
+  `long double` vectors (trailing `+0`/`false` lanes dropped, `-0.0` kept;
+  WP-3896, WP-3913, `tests/codegen/nttp_vector.cpp`,
+  `tests/mangle/nttp_vector_long_double.cpp`), `cv <type>` for whole-object
+  array/pointer NTTPs with qualification or bound-dropping conversions
+  (`lvalue_path` compares via `consts::designate` → `AstNames::same_unqualified`
+  (`TypeContext::similar`), WP-3914, `tests/mangle/nttp_array_qual.cpp`), `so` subobject paths for pointers or
+  references at an offset or subobject, `di` designators for unions, and
+  `_ZTA` template parameter objects. `tests/mangle/class_nttp.cpp`. A member pointer
+  value converted along a base path is `mc <type> adL <member> E
+  <offset> E`, `<offset>` being clang's `getMemberPointerPathAdjustment`
+  from the record layouts; when a class on the path has no layout the
+  mangler records the member and codegen reports
+  `cg_member_pointer_no_layout`, an internal error, rather than mangle a
+  `0` adjustment (WP-3903). A pointer formed through `.*` names the union
+  members the member pointer's access path takes, as a member access
+  would (spec/oven.md "Union member designators";
+  `tests/mangle/nttp_member_pointer_union.cpp`).
 - **`<template-param-decl>`** (clang 18+, cxx-abi #47): `Tn <type>` /
   `Tp` before the argument of an overloadable function template's
   non-type parameter whose type is dependent or undeduced. `Dc` is
@@ -1622,7 +1665,16 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   scope depth). Member
   access (`dt`/`pt`), pseudo-destructors (`dn`), `ix`, `cv`/`tl`
   construction, `nw`/`na` new-expressions and the assignment operators
-  (`aS`, `pL`, ...) are added for these.
+  (`aS`, `pL`, ...) are added for these. A reference to a lambda's own
+  init-capture inside its call operator's requires-clause encodes as an
+  implicit-object member access (`dtdefpT <source-name>`) rather than a
+  local entity of `operator()` (kiln's own choice, because clang 19 and
+  22 segfault on these inputs and GCC 16 rejects them; outside a
+  requires-clause — e.g. a generic lambda's trailing return type —
+  init-captures keep clang's local-entity encoding), and
+  `Mangler::encoding` guards active encodings against cycles (failing
+  closed as an unmangleable expression rather than overflowing the stack;
+  WP-3926).
 - **Constrained placeholders** `Dk`/`DK <type-constraint>` (`C auto`,
   `C decltype(auto)`); never substitution candidates.
 - **Member-like constrained friends** (a non-template friend with a
@@ -2244,6 +2296,23 @@ target ABI (clang `arrangeLLVMFunctionInfo` → `swiftcall::computeABIInfo`;
 Tests: `tests/conformance/dcl.attr.cconv/ir-swiftcall-{x86_64,aarch64}.cpp`,
 `swiftasync-musttail-{x86_64,aarch64}.cpp`, `swiftcall-diags-x86_64.cpp`,
 `x86-interrupt-ir-x86_64.cpp`.
+
+## Emission query
+
+`kiln_abi::emission` (`EmissionQuery` on `Ast`, `Emit`) answers, for a
+function or a dynamic class's vtable, whether this translation unit
+defines the symbol, defines it only when used, expects it elsewhere,
+has no symbol for it, or cannot tell (a closed list). Code generation's
+linkage decisions are the same code (`fn_def_linkage`,
+`set_def_linkage`, `defined_elsewhere`, `discardable_fn`,
+`vtable_linkage` match over `Emit`'s answers). Whether a definition is
+emitted at all also depends on what the unit uses, which the query does
+not see; that the answers agree with the emitted symbols, and with
+their linkage, is enforced by a differential test over the corpus. The
+answer type, the rule order, the
+vtable mapping, the closed `Unknown` list, the USED contract for pure
+virtual functions and the differential test are in
+`spec/landed/abi/WP-3867.md`.
 
 ## Definition hash (`odr_def`)
 `kiln_abi::odr_def` (WP-1582, package K-3b) is the serializer of a

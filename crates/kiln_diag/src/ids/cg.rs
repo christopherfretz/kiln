@@ -50,6 +50,10 @@ cg_error = Error (1) "{0}";
 cg_function_needs_feature = Error (3) "always_inline function '{1}' requires target feature '{2}', but would be inlined into function '{0}' that is compiled without support for '{2}'";
 // clang `err_ifunc_resolver_return` (`checkAliases`); WP-763.
 cg_ifunc_resolver_return = Error (0) "ifunc resolver function must return a pointer";
+// kiln-only (WP-3903, spec/abi.md §8.15): a member pointer template
+// argument whose base conversion path names a class without a layout;
+// its `this` adjustment, and so its symbol, would be wrong.
+cg_member_pointer_no_layout = Error (1) "kiln: internal error: the base class offsets of a pointer to member '{0}' are not known when mangling it";
 // clang 19 `warn_next_larger_fp_type_same_size_than_fp`
 // (`HigherPrecisionTypeForComplexArithmetic`, no location): a promoted
 // complex quotient (`-fcomplex-arithmetic=promoted`) of an element with
