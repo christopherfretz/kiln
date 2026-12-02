@@ -2925,6 +2925,68 @@ fn moved_sources_keep_the_paste_when_it_starts_at_the_cut() {
     assert_eq!(counts.matched_new_ns, 2, "{counts:?}");
 }
 
+/// [dcl.type.elab]: before the global `Plain`, the moved parameter
+/// introduces a declaration of `Fresh::Plain` that the moved class then
+/// redeclares. After the global `Plain`, only the moved class declares
+/// `Fresh::Plain`. The answer must account for every allowed paste.
+#[test]
+fn counterfactual_elaborated_tag_can_change_a_moved_class_declaration_set() {
+    for (src, counts, refuses) in [
+        (
+            "struct Plain {}; namespace A { void f(struct Plain*); struct Plain { int x; }; }",
+            [2, 1],
+            true,
+        ),
+        (
+            "struct Different {}; namespace A { void f(struct Different*); struct Plain { int x; }; }",
+            [1, 1],
+            false,
+        ),
+    ] {
+        let u = parse(src);
+        let a = NsRef::Real(u.ns("A"));
+        let f = u.decl("A", "f");
+        let plain = u.decl("A", "Plain");
+        let fresh = NsRef::New(0);
+        let new_ns = [NewNs { parent: NsRef::Real(u.ast.tu), name: u.sym("Fresh"), inline: false }];
+        let cf = NsCounterfactual {
+            new_ns: &new_ns,
+            add: &[(fresh, f), (fresh, plain)],
+            remove: &[(a, f), (a, plain)],
+            ..Default::default()
+        };
+        for (moved, count) in
+            moved_sources(&u, &cf).expect("both placements").into_iter().zip(counts)
+        {
+            let m = parse(&moved);
+            let lookup = lookup_in_namespace(
+                &m.ast,
+                NsRef::Real(m.ns("Fresh")),
+                m.id("Plain"),
+                &NsCounterfactual::NONE,
+            )
+            .unwrap();
+            let [NsFound { decl: NsRef::Real(d), how: NsHow::Own }] = lookup.found.as_slice()
+            else {
+                panic!("expected the moved Plain, got {lookup:?}");
+            };
+            assert_eq!(m.ast.redecls_of(*d).count(), count, "{moved}");
+        }
+        if refuses {
+            kiln_ast::ns_lookup::view_tally();
+            let answer = lookup_in_namespace(&u.ast, fresh, u.id("Plain"), &cf);
+            let used = kiln_ast::ns_lookup::view_tally();
+            assert!(matches!(answer, Err(NsViewError::Unanswerable(_))), "{answer:?}");
+            assert!(used.iter().any(|&(rule, _)| rule == "-layout:elaborated-tag"), "{used:?}");
+        } else {
+            harness_take();
+            assert_eq!(u.qr(fresh, "Plain", &cf), "Plain@1 own");
+            let comparisons = harness_take();
+            assert_eq!(comparisons.matched_new_ns, 2, "{comparisons:?}");
+        }
+    }
+}
+
 /// [namespace.unnamed]/1: an unnamed namespace's implicit using-directive
 /// is its parent's, so re-homing it would move the directive too, which
 /// the view does not model: refused (clang 19 on the moved source: `A`
