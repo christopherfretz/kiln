@@ -765,8 +765,9 @@ pub struct Sema<'a, 'sm> {
     pub(crate) prototype_params: Vec<decl::PrototypeFrame>,
     /// The contexts of the qualified declarator-ids being parsed
     /// ([`Sema::act_on_enter_declarator_scope`]), the scope depth each
-    /// one's scopes end at, and the context to restore.
-    pub(crate) declarator_records: Vec<(DeclId, usize, DeclId)>,
+    /// one's scopes end at, the context to restore, and any prototype
+    /// parameters created while the scope was active.
+    pub(crate) declarator_records: Vec<decl::DeclaratorScope>,
     /// Parameters created by [`Sema::act_on_prototype_param`] that no
     /// function has adopted yet ([`Sema::create_params`]).
     pub(crate) unowned_params: kiln_source::fx::FxHashSet<DeclId>,

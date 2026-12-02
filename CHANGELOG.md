@@ -8,6 +8,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4018)
+
+- Prototype `ParmVar` declarations created while parsing a qualified
+  `friend` declaration whose qualifier names a namespace or class that
+  does not enclose the befriending class (friend function template
+  specializations such as `friend constexpr int ::acme::g<>(C);`,
+  deduced member template specialization friends, special-member
+  friends, `[temp.friend]/5` member friends, nested function-type
+  parameters, class template pattern and instantiation friends, and
+  error-recovery paths) are now adopted by the `Friend` declaration (or
+  the befriending class on error recovery) rather than left owned by the
+  qualifier scope, so `written_refs` `enclosing` chains, `lexical_ctx`,
+  `enclosing_namespace`, and `is_tu_local` resolve to the befriending
+  class consistently with unqualified friend declarations (spec/ast.md
+  §18.3).
+
 ### Fixed (WP-3919, WP-3920)
 
 - The written-reference table records the per-specialization rows of

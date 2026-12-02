@@ -1400,8 +1400,16 @@ impl<'a> TuLocalWalk<'a> {
                 opt_or(ty, val)
             }
             // [basic.link]/15.1.2: a function parameter is a variable without
-            // linkage, TU-local iff its enclosing function is TU-local.
-            DeclKind::ParmVar => ast.semantic_parent(d).map_or(Some(false), |p| self.decl(p)),
+            // linkage, TU-local iff its enclosing function (or befriending
+            // class, for a friend prototype parameter) is TU-local.
+            DeclKind::ParmVar => ast.semantic_parent(d).map_or(Some(false), |p| {
+                let p = if ast.decls.get(p).kind() == DeclKind::Friend {
+                    ast.semantic_parent(p).unwrap_or(p)
+                } else {
+                    p
+                };
+                self.decl(p)
+            }),
             // Classes and enumerations: [basic.link]/15.1-15.4.
             DeclKind::CXXRecord
             | DeclKind::ClassTemplateSpecialization
@@ -1529,7 +1537,14 @@ impl<'a> TuLocalWalk<'a> {
             }
             DeclKind::Field => ast.semantic_parent(owner).and_then(|cls| self.decl(cls)),
             DeclKind::ParmVar => {
-                let fn_tu = ast.semantic_parent(owner).and_then(|f| self.decl(f));
+                let fn_tu = ast.semantic_parent(owner).and_then(|f| {
+                    let f = if ast.decls.get(f).kind() == DeclKind::Friend {
+                        ast.semantic_parent(f).unwrap_or(f)
+                    } else {
+                        f
+                    };
+                    self.decl(f)
+                });
                 if fn_tu == Some(true) {
                     return Some(true);
                 }

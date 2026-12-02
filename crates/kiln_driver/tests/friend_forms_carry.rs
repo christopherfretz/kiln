@@ -988,3 +988,139 @@ export struct S {\n\
     assert!(!direct[1].1[0].is_empty(), "expected head ref for N::f: {:?}", direct[1]);
     assert_eq!(imported, direct);
 }
+
+/// Collects `(line, col, befriending_class, enclosing_namespace)` for each
+/// `Type` written-reference whose enclosing declaration is a `ParmVar` owned
+/// by a `Friend` declaration.
+fn collect_friend_param_owners(
+    ast: &kiln_ast::Ast,
+    sm: &kiln_source::SourceManager,
+) -> Vec<(u32, u32, String, String)> {
+    use kiln_ast::written_refs::RefRole;
+    let mut rows = Vec::new();
+    for (_, wr) in ast.written_refs.iter() {
+        if wr.role != RefRole::Type {
+            continue;
+        }
+        let Some(pv) = wr.enclosing else { continue };
+        if ast.decls.get(pv).kind() != DeclKind::ParmVar {
+            continue;
+        }
+        let Some(owner) = ast.decls.get(pv).ctx() else { continue };
+        if ast.decls.get(owner).kind() != DeclKind::Friend {
+            continue;
+        }
+        let rec = ast.decls.get(owner).ctx().expect("Friend ctx");
+        let ns = ast.enclosing_namespace(pv);
+        let rec_name = ast
+            .decls
+            .get(rec)
+            .name()
+            .as_ident()
+            .map(|s| ast.symbols().as_str(s).to_owned())
+            .unwrap_or_default();
+        let ns_name = ast
+            .decls
+            .get(ns)
+            .name()
+            .as_ident()
+            .map(|s| ast.symbols().as_str(s).to_owned())
+            .unwrap_or_default();
+        let lc = sm.line_col(sm.spelling_loc(wr.range.lo)).unwrap();
+        rows.push((lc.line, lc.col, rec_name, ns_name));
+    }
+    rows
+}
+
+/// WP-4018: prototype `ParmVar` ownership (`ctx`, `lexical_ctx`,
+/// `enclosing_namespace`) and `written_refs` `enclosing` for qualified
+/// non-enclosing friend declarations survive a PCH snapshot identically.
+#[test]
+fn qualified_friend_param_owner_survives_pch_snapshot() {
+    let dir = scratch("wp4018-pch");
+    let hdr = "#pragma once\n\
+namespace acme {\n\
+  template <class U> constexpr int g(U u) { return u.p; }\n\
+  struct Other {\n\
+    template <class U> int mt(U u) { return u.p; }\n\
+    template <class U> int mt2(U u) { return u.p; }\n\
+  };\n\
+}\n\
+namespace legacy {\n\
+  struct C {\n\
+    friend constexpr int ::acme::g<>(C);\n\
+    friend int ::acme::Other::mt<>(C);\n\
+    friend int ::acme::Other::mt2(C);\n\
+  private:\n\
+    int p = 1;\n\
+  };\n\
+  template <class T> struct Box {\n\
+    friend constexpr int ::acme::g<>(Box);\n\
+  private:\n\
+    int p = 2;\n\
+  };\n\
+}\n";
+    let main = "static_assert(::acme::g(legacy::C{}) == 1);\n\
+static_assert(::acme::g(legacy::Box<int>{}) == 2);\n";
+    std::fs::write(dir.join("h.h"), hdr).unwrap();
+    std::fs::write(dir.join("m.cpp"), main).unwrap();
+
+    let (code, direct_dump, err) = kiln(
+        &dir,
+        &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "-include", "h.h", "m.cpp"],
+    );
+    assert_eq!(code, 0, "{err}");
+
+    let (code, _, err) = kiln(
+        &dir,
+        &["-std=c++20", "-fkiln-written-refs", "-x", "c++-header", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(code, 0, "{err}");
+
+    let (code, pch_dump, err) = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "m.cpp",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("snapshot-timing: restore"), "the snapshot was not restored:\n{err}");
+    assert_eq!(pch_dump, direct_dump);
+
+    // Also verify the AST + written_refs snapshot round-trip directly on the
+    // ParmVar ownership fields (`ctx`, `lexical_ctx`, `enclosing_namespace`).
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.working_directory = Some(dir.clone());
+    let cl: Vec<String> = ["-std=c++20", "-fsyntax-only", "-include", "h.h", "m.cpp"]
+        .iter()
+        .map(|&s| s.to_owned())
+        .collect();
+    let r = run_front_end("kiln++", &cl, opts, |fe| {
+        let before = collect_friend_param_owners(fe.ast, fe.sm);
+        let ast_bytes = kiln_snap::to_bytes(fe.ast);
+        let mut w = kiln_snap::Writer::new();
+        fe.ast.put_written_refs(&mut w);
+        let ref_bytes = w.into_bytes();
+        let mut after: kiln_ast::Ast =
+            kiln_snap::from_bytes(&ast_bytes).expect("Ast snapshot decode");
+        let mut rd = kiln_snap::Reader::new(&ref_bytes);
+        after.get_written_refs(&mut rd, (true, false), 0).expect("written_refs decode");
+        let restored = collect_friend_param_owners(&after, fe.sm);
+        (before, restored)
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{:?}", r.first_error);
+    let (direct, restored) = r.value.unwrap();
+    assert_eq!(direct.len(), 4, "{direct:?}");
+    for (_, _, rec, ns) in &direct {
+        assert!(rec == "C" || rec == "Box", "unexpected befriending class {rec}");
+        assert_eq!(ns, "legacy", "unexpected enclosing namespace {ns}");
+    }
+    assert_eq!(restored, direct);
+}

@@ -2396,6 +2396,30 @@ impl Substituter<'_, '_, '_> {
         Ok(last)
     }
 
+    /// Adopts any prototype `ParmVar`s created while substituting a friend
+    /// declaration's type (e.g., `decltype(p)` naming a pattern friend
+    /// parameter) onto the instantiated `Friend` declaration (or `record` on
+    /// failure; WP-4018).
+    fn adopt_subst_friend_params(&mut self, after: u32, record: DeclId, fd: Option<DeclId>) {
+        let owner = fd.unwrap_or(record);
+        let mut built: Vec<DeclId> = self
+            .sema
+            .unowned_params
+            .iter()
+            .copied()
+            .filter(|&d| {
+                d.index() > after
+                    && self.sema.kind_of(d) == DeclKind::ParmVar
+                    && self.sema.ast.decls.get(d).ctx() == Some(record)
+            })
+            .collect();
+        built.sort_unstable_by_key(|d| d.index());
+        for d in built {
+            self.sema.unowned_params.remove(&d);
+            self.sema.ast.decls.set_param_owner(d, owner);
+        }
+    }
+
     /// `friend Z<T>::Z(typename T::t);` in a class template (see
     /// `friend_decl`): the pattern's `FriendDecl` `d` of special member
     /// `kind` with declared type `ty`, matched from its row.
@@ -2410,8 +2434,9 @@ impl Substituter<'_, '_, '_> {
         let head = self.sema.ast.lists.at::<TemplateParamListId>(row.heads, 0);
         // `friend Z<T>::Z(typename T::t);`: matched in the class the
         // substituted specifier names ([class.friend]/4, [temp.friend]/1).
-        let ty = self.ty(ty, loc)?;
+        let after = self.sema.decl_count();
         let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
+        let ty = self.ty(ty, loc)?;
         let class = if let Some(n) = row.qualifier {
             let n = self.nns(n, loc)?;
             if self.nns_still_dependent(n) {
@@ -2422,6 +2447,7 @@ impl Substituter<'_, '_, '_> {
                 let target = FriendTarget::Type { ty, owned_tag: None };
                 let fd = self.sema.builder().friend(record, loc, target);
                 self.sema.record_instantiated_friend_form(d, fd, Some(n));
+                self.adopt_subst_friend_params(after, record, Some(fd));
                 return Ok(Some(fd));
             }
             self.nns_context(n, loc)?
@@ -2432,19 +2458,15 @@ impl Substituter<'_, '_, '_> {
             if self.sema.in_dependent_class(c) { self.find_instantiated_decl(c, loc)? } else { c }
         };
         let cx = row.specs.constexpr_kind();
-        if let Some(h) = head {
+        let res = if let Some(h) = head {
             // Its head keeps the pattern's parameters: equivalence does
             // not look at their depth.
-            return Ok(Some(self.sema.befriend_special_template(
-                record,
-                class,
-                (kind, cx),
-                ty,
-                h,
-                loc,
-            )));
-        }
-        Ok(self.sema.befriend_special_member(record, class, (kind, Some(cx)), ty, loc))
+            Some(self.sema.befriend_special_template(record, class, (kind, cx), ty, h, loc))
+        } else {
+            self.sema.befriend_special_member(record, class, (kind, Some(cx)), ty, loc)
+        };
+        self.adopt_subst_friend_params(after, record, res);
+        Ok(res)
     }
 
     /// A friend declaration of the pattern ([temp.friend]).
@@ -2469,6 +2491,8 @@ impl Substituter<'_, '_, '_> {
                     *t = self.find_instantiated_decl(*t, loc)?;
                 }
             }
+            let after = self.sema.decl_count();
+            let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
             let ty = self.ty(fty, loc)?;
             let written: Vec<TemplateArg> =
                 row.args.map(|a| self.sema.ast.types.args(a).to_vec()).unwrap_or_default();
@@ -2476,10 +2500,10 @@ impl Substituter<'_, '_, '_> {
                 .iter()
                 .map(|&a| self.template_arg(a, loc))
                 .collect::<SubstResult<Vec<_>>>()?;
-            let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
             let errors = self.sema.written_spec_errors();
             let at = (row.name, row.name_loc);
             let r = self.sema.instantiate_friend_spec(record, d, at, &templates, ty, &args);
+            self.adopt_subst_friend_params(after, record, r);
             // Its written name's row (spec/ast.md §18.9.4).
             if let Some(e) = errors {
                 self.sema.note_written_spec_friend(d, r, e);
@@ -2492,12 +2516,18 @@ impl Substituter<'_, '_, '_> {
         {
             // `template<class T> friend class A<T>::Member;`
             // ([temp.friend]/5): its own parameters stay.
+            let after = self.sema.decl_count();
+            let record = self.sema.current_class().map(|c| c.record);
             let nns = self.nns(q, loc)?;
             let ty = self.ty(ty, loc)?;
             let depth = self.args.retained_depth(mf.depth());
             let valid = self.check_instantiated_member_friend_class(row, &mf, nns, ty, depth, loc);
             let at = (depth, self.args);
-            return Ok(self.sema.instantiate_member_friend((d, &mf), nns, ty, at, valid, loc));
+            let res = self.sema.instantiate_member_friend((d, &mf), nns, ty, at, valid, loc);
+            if let Some(record) = record {
+                self.adopt_subst_friend_params(after, record, res);
+            }
+            return Ok(res);
         }
         if let (Some(row), Some(fty)) = (row, fn_ty)
             && row.flags.contains(kiln_ast::friend_form::FriendFormFlags::DEPENDENT)
