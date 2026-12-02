@@ -8,7 +8,7 @@
 //! the one on the declared type's side of the declarator-id (clang keeps a
 //! `TypeLoc` per occurrence and reports at the name).
 
-use kiln_ast::ids::{NnsId, QualType};
+use kiln_ast::ids::{NnsId, QualType, TemplateNameId};
 use kiln_source::Loc;
 
 use crate::Sema;
@@ -39,6 +39,21 @@ pub(crate) struct WrittenScope {
     /// The declarator-id (or the end of the parameters, for a trailing
     /// return type).
     pub bound: Loc,
+    /// For an *after* scope, the last location the occurrence may have
+    /// (the end of the expression whose written type is substituted):
+    /// with none in `bound..=limit`, the lookup gives the anchor itself,
+    /// no occurrence, rather than the nearest one, which belongs to
+    /// another site (spec/ast.md §18.9.4 "Misses"). Invalid: unbounded.
+    pub limit: Loc,
+}
+
+impl WrittenScope {
+    /// The unbounded *after* scope anchored at `at`: the first
+    /// occurrence at or after it (an alias template's aliased type after
+    /// its `using`, a base-specifier's type after its start).
+    pub(crate) const fn after(at: Loc) -> Self {
+        WrittenScope { anchor: at, side: WrittenSide::After, bound: at, limit: Loc::INVALID }
+    }
 }
 
 /// A dependent parameter of a function type written inside another
@@ -64,6 +79,9 @@ pub(crate) enum WrittenKey {
     Type(QualType),
     /// A dependent nested-name-specifier component (`T::N::`).
     Nns(NnsId),
+    /// A dependent template name (`T::template Z` as a template template
+    /// argument).
+    Template(TemplateNameId),
 }
 
 impl Sema<'_, '_> {
@@ -177,10 +195,15 @@ impl Sema<'_, '_> {
                 WrittenSide::Before => {
                     v.partition_point(|&l| l <= sc.bound).checked_sub(1).and_then(|i| v.get(i))
                 }
-                WrittenSide::After => v.get(v.partition_point(|&l| l < sc.bound)),
+                WrittenSide::After => v
+                    .get(v.partition_point(|&l| l < sc.bound))
+                    .filter(|&&l| !sc.limit.is_valid() || l <= sc.limit),
             };
             if let Some(&l) = found {
                 return l;
+            }
+            if sc.limit.is_valid() {
+                return anchor;
             }
         }
         self.written_loc(key, anchor)

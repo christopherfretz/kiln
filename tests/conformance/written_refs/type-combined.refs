@@ -76,5 +76,5 @@
 50:51-50:52  operator  '+' -> (builtin) spec=HasN@50:9 how=builtin routes=none
 51:20-51:23  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=static_assert@51:1
 51:15-51:19  concept  'HasN' -> HasN@50:9 in=static_assert@51:1
-token-less  29:22  builtin-conversion -> (builtin) how=builtin
-token-less  39:23  builtin-conversion -> (builtin) how=builtin
+token-less  29:22  builtin-conversion -> (builtin) in=k@29:18 how=builtin
+token-less  39:23  builtin-conversion -> (builtin) in=c@39:7 how=builtin

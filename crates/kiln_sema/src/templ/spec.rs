@@ -65,7 +65,7 @@ impl Sema<'_, '_> {
     /// explicit specialization ([temp.expl.spec]/1). Paired with
     /// [`Sema::act_explicit_spec_end`].
     pub fn act_explicit_spec_start(&mut self, loc: Loc) {
-        self.check_explicit_spec_c_linkage(loc);
+        self.templ.explicit_spec_c_linkage = self.check_explicit_spec_c_linkage(loc);
         self.templ.explicit_spec = Some(loc);
         self.templ.explicit_depth = self.inst.stack.len();
     }
@@ -73,6 +73,7 @@ impl Sema<'_, '_> {
     /// The declaration after `template<>` ended.
     pub fn act_explicit_spec_end(&mut self) {
         self.templ.explicit_spec = None;
+        self.templ.explicit_spec_c_linkage = false;
         self.templ.spec_headers.clear();
         self.templ.spec_own_header = None;
     }
@@ -86,7 +87,10 @@ impl Sema<'_, '_> {
     /// extraneous ([`Sema::check_extra_spec_headers`]).
     pub fn act_explicit_spec_headers(&mut self, heads: &[Loc]) {
         self.templ.spec_headers.clear();
-        if matches!(self.kind_of(self.ctx), DeclKind::Namespace | DeclKind::TranslationUnit) {
+        if matches!(
+            self.kind_of(self.ctx),
+            DeclKind::Namespace | DeclKind::TranslationUnit | DeclKind::LinkageSpec
+        ) {
             self.templ.spec_headers.extend_from_slice(heads);
             self.templ.explicit_depth = self.inst.stack.len();
         }
@@ -264,13 +268,20 @@ impl Sema<'_, '_> {
                 }
             }
         } else if self.templ.explicit_spec.take().is_some() {
+            if self.templ.explicit_spec_c_linkage {
+                self.templ.spec_headers.clear();
+                return Err(());
+            }
             if self.spec_of_member_of_unspecialized(name_loc) {
                 return Err(());
             }
             let _ = self.check_extra_spec_headers(qualifier, 0);
             TagForm::ExplicitSpec
         } else if self.take_template_head(qualifier).is_some() {
-            let _ = self.check_template_c_linkage(Loc::INVALID);
+            if self.check_template_c_linkage(Loc::INVALID) {
+                self.templ.cur = None;
+                return Err(());
+            }
             TagForm::Partial
         } else if self.templ.head_mismatch {
             return Err(());
@@ -1521,6 +1532,119 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Diagnoses a member `m` that was already explicitly instantiated as a
+    /// definition (`prev`) when an enclosing class explicit instantiation
+    /// (`loc`, `declaration`: `extern template` vs `template`) reaches it
+    /// ([temp.spec.general]/5, [temp.explicit]/11; WP-3954).
+    fn diag_member_explicit_inst_conflict(
+        &mut self,
+        m: DeclId,
+        declaration: bool,
+        prev: Loc,
+        loc: Loc,
+    ) {
+        if declaration {
+            let note = self.diag(DiagId::note_explicit_instantiation_definition_here, prev);
+            let d = self
+                .diag(DiagId::sema_explicit_inst_declaration_after_definition, loc)
+                .allow_duplicate()
+                .with_note(note);
+            self.emit(d);
+        } else {
+            let note = self.diag(DiagId::note_previous_explicit_instantiation, prev);
+            let d = self
+                .diag(DiagId::sema_explicit_inst_duplicate, loc)
+                .arg(self.unqualified_decl_name(m))
+                .allow_duplicate()
+                .with_note(note);
+            self.emit(d);
+        }
+    }
+
+    /// Whether instantiated member function `m`'s pattern currently has a
+    /// definition (body, `= default` in-class or out-of-line, or `= delete`):
+    /// [temp.explicit]/10 only instantiates defined members (WP-3954).
+    fn member_function_has_pattern_def(&self, m: DeclId) -> bool {
+        let Some(pattern) = self.ast.instantiated_from(m) else { return false };
+        if self.ast.definition(pattern).is_some() {
+            return true;
+        }
+        self.ast.redecls_of(pattern).any(|d| {
+            self.ast.decls.function(d).is_some_and(|x| {
+                x.spec.defaulted() != kiln_ast::decl::Defaulted::No || x.spec.is_deleted()
+            })
+        })
+    }
+
+    /// Whether instantiated static data member `m`'s pattern currently has a
+    /// definition (`inline` or C++17+ `constexpr` in-class definition, or
+    /// out-of-line definition): [temp.explicit]/10 (WP-3954). A non-inline
+    /// `static const` member with an in-class initializer is only a
+    /// declaration ([class.static.data]/3), not a definition.
+    fn static_member_has_pattern_def(&self, m: DeclId) -> bool {
+        let Some(pattern) = self.ast.instantiated_from(m) else { return false };
+        if self.ast.decls.var(pattern).is_some_and(|x| {
+            x.spec.is_inline() || (self.std >= kiln_lex::Std::Cxx17 && x.spec.is_constexpr())
+        }) {
+            return true;
+        }
+        self.ast.redecls_of(pattern).any(|x| {
+            self.kind_of(x) == DeclKind::Var
+                && !self.ast.is_in_class_static(x)
+                && !self.ast.decls.get(x).has(DeclFlags::INVALID)
+        })
+    }
+
+    /// Applies an enclosing class's explicit instantiation (`declaration`:
+    /// `extern template` vs `template`) to non-template member `m` (function
+    /// or static data member): diagnoses conflicts with a prior explicit
+    /// instantiation definition, updates `member_spec_info` (`kind` and POI)
+    /// when `declaration` or `has_def`, and returns whether the caller should
+    /// proceed to instantiate `m`'s definition (`!declaration` and no
+    /// conflict; WP-3954).
+    fn apply_enclosing_explicit_inst(
+        &mut self,
+        m: DeclId,
+        first: DeclId,
+        declaration: bool,
+        has_def: bool,
+        loc: Loc,
+    ) -> bool {
+        let Some((i, info)) = self.ast.member_spec_info(first).map(|(i, x)| (i, *x)) else {
+            return !declaration;
+        };
+        if info.kind == SpecKind::ExplicitInstantiationDefinition {
+            self.diag_member_explicit_inst_conflict(
+                m,
+                declaration,
+                info.point_of_instantiation,
+                loc,
+            );
+            return false;
+        }
+        if declaration {
+            if matches!(info.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation) {
+                self.ast.templates.update_member_spec(i, |x| {
+                    x.kind = SpecKind::ExplicitInstantiationDeclaration;
+                    if x.point_of_instantiation == Loc::INVALID {
+                        x.point_of_instantiation = loc;
+                    }
+                });
+            }
+            return false;
+        }
+        if has_def {
+            self.ast.templates.update_member_spec(i, |x| {
+                x.kind = SpecKind::ExplicitInstantiationDefinition;
+                if x.point_of_instantiation == Loc::INVALID {
+                    x.point_of_instantiation = loc;
+                }
+            });
+            self.module_note_explicit_inst_def(first);
+        }
+        true
+    }
+
     /// Instantiates the definitions of the members of `class` (an
     /// explicitly instantiated specialization or a member class of one,
     /// [temp.explicit]/10): member functions, static data members and,
@@ -1529,7 +1653,9 @@ impl Sema<'_, '_> {
     /// the member classes are instantiated, recursively, taking that
     /// kind (clang `InstantiateClassMembers` with
     /// `TSK_ExplicitInstantiationDeclaration`); their member functions
-    /// and static data members keep their definitions uninstantiated.
+    /// and static data members keep their definitions uninstantiated,
+    /// while updating their specialization kinds and diagnosing any
+    /// conflict with a prior explicit instantiation definition (WP-3954).
     fn instantiate_members_of(&mut self, class: DeclId, loc: Loc, declaration: bool, depth: u32) {
         let Some(def) = self.ast.definition(class) else { return };
         if depth > 64 {
@@ -1543,20 +1669,23 @@ impl Sema<'_, '_> {
             let n = *self.ast.decls.get(m);
             // A member that is still dependent (the partial specialization
             // of a member class template, [temp.spec.partial.member]) is
-            // a template: not instantiated (WP-812).
+            // a template: not instantiated (WP-812). A friend declaration
+            // is not a member ([class.friend]/6, [temp.explicit]/10, /12).
             if n.flags().contains(DeclFlags::IMPLICIT)
                 || n.flags().contains(DeclFlags::DEPENDENT_CTX)
+                || n.misc().friend() != kiln_ast::decl::FriendKind::None
                 || self.ast.instantiated_from(m).is_none()
                 || self.ast.excluded_from_explicit_instantiation(m)
             {
                 continue;
             }
+            let first = self.ast.first(m);
             // An explicitly specialized member is not instantiated from
             // the pattern ([temp.explicit]/10, clang
             // `InstantiateClassMembers` skips `TSK_ExplicitSpecialization`).
             if self
                 .ast
-                .member_spec_info(self.ast.first(m))
+                .member_spec_info(first)
                 .is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
             {
                 continue;
@@ -1566,9 +1695,7 @@ impl Sema<'_, '_> {
                 | DeclKind::CXXMethod
                 | DeclKind::CXXConstructor
                 | DeclKind::CXXDestructor
-                | DeclKind::CXXConversion
-                    if !declaration =>
-                {
+                | DeclKind::CXXConversion => {
                     // [temp.explicit]/10: only a member whose constraints
                     // are satisfied by the template arguments is
                     // instantiated; an unsatisfied one is skipped silently,
@@ -1576,61 +1703,92 @@ impl Sema<'_, '_> {
                     // that diagnostic (clang `InstantiateClassMembers`:
                     // `CheckFunctionConstraints(..) || !IsSatisfied`, with
                     // no usage location: a note names the member's).
-                    if self.ast.templates.trailing_requires.get(m).is_some()
+                    if !declaration
+                        && self.ast.templates.trailing_requires.get(m).is_some()
                         && self
                             .check_function_constraints(m, n.loc())
                             .is_some_and(|s| !self.sat_ok(s))
                     {
                         continue;
                     }
-                    self.instantiate_function_definition(m, loc);
+                    let has_def = !declaration && self.member_function_has_pattern_def(m);
+                    if self.apply_enclosing_explicit_inst(m, first, declaration, has_def, loc) {
+                        self.instantiate_function_definition(m, loc);
+                    }
                 }
-                DeclKind::Var if !declaration => {
-                    // In-class initializer, else the out-of-line
-                    // definition (clang `InstantiateVariableDefinition`).
-                    self.instantiate_static_member_init(m, loc);
-                    self.instantiate_static_member_def(m, loc);
+                DeclKind::Var => {
+                    let has_def = !declaration && self.static_member_has_pattern_def(m);
+                    if self.apply_enclosing_explicit_inst(m, first, declaration, has_def, loc) {
+                        // In-class initializer, else the out-of-line
+                        // definition (clang `InstantiateVariableDefinition`).
+                        self.instantiate_static_member_init(m, loc);
+                        self.instantiate_static_member_def(m, loc);
+                    }
                 }
                 DeclKind::CXXRecord => {
-                    // A member class the explicit instantiation defines is
-                    // itself explicitly instantiated (clang
-                    // `InstantiateClassMembers` sets its kind; one already
-                    // defined stays implicit: its vtable is not required).
-                    // A definition upgrades a member class an earlier
-                    // declaration instantiated, requiring its vtable.
-                    let fresh = self.ast.definition(m).is_none();
-                    if !self.instantiate_class(m, loc, false) {
-                        continue;
-                    }
-                    let kind = if declaration {
-                        SpecKind::ExplicitInstantiationDeclaration
-                    } else {
-                        SpecKind::ExplicitInstantiationDefinition
-                    };
-                    let mut defined = false;
-                    if let Some((i, _)) = self.ast.member_spec_info(self.ast.first(m)) {
-                        self.ast.templates.update_member_spec(i, |x| {
-                            let upgrade = !declaration
-                                && x.kind == SpecKind::ExplicitInstantiationDeclaration;
-                            if upgrade
-                                || fresh
-                                    && matches!(
-                                        x.kind,
-                                        SpecKind::Undeclared | SpecKind::ImplicitInstantiation
-                                    )
-                            {
-                                x.kind = kind;
-                                defined = !declaration;
-                            }
-                        });
-                    }
-                    self.instantiate_members_of(m, loc, declaration, depth + 1);
-                    if defined {
-                        self.mark_vtable_used(m, loc);
-                    }
+                    self.instantiate_member_class_of(m, first, loc, declaration, depth);
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Member class arm of [`Self::instantiate_members_of`].
+    fn instantiate_member_class_of(
+        &mut self,
+        m: DeclId,
+        first: DeclId,
+        loc: Loc,
+        declaration: bool,
+        depth: u32,
+    ) {
+        if let Some((_, info)) = self.ast.member_spec_info(first).map(|(i, x)| (i, *x))
+            && info.kind == SpecKind::ExplicitInstantiationDefinition
+        {
+            self.diag_member_explicit_inst_conflict(
+                m,
+                declaration,
+                info.point_of_instantiation,
+                loc,
+            );
+            return;
+        }
+        // A member class the explicit instantiation defines is itself
+        // explicitly instantiated (clang `InstantiateClassMembers` sets its
+        // kind; one already defined stays implicit: its vtable is not
+        // required). A definition upgrades a member class an earlier
+        // declaration instantiated, requiring its vtable.
+        let fresh = self.ast.definition(m).is_none();
+        if !self.instantiate_class(m, loc, false) {
+            return;
+        }
+        let kind = if declaration {
+            SpecKind::ExplicitInstantiationDeclaration
+        } else {
+            SpecKind::ExplicitInstantiationDefinition
+        };
+        let mut defined = false;
+        if let Some((i, _)) = self.ast.member_spec_info(first) {
+            self.ast.templates.update_member_spec(i, |x| {
+                let upgrade = !declaration && x.kind == SpecKind::ExplicitInstantiationDeclaration;
+                if upgrade
+                    || fresh
+                        && matches!(x.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+                {
+                    x.kind = kind;
+                    if x.point_of_instantiation == Loc::INVALID {
+                        x.point_of_instantiation = loc;
+                    }
+                    defined = !declaration;
+                }
+            });
+        }
+        if defined {
+            self.module_note_explicit_inst_def(first);
+        }
+        self.instantiate_members_of(m, loc, declaration, depth + 1);
+        if defined {
+            self.mark_vtable_used(m, loc);
         }
     }
 }

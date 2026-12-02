@@ -199,7 +199,7 @@ impl Sema<'_, '_> {
             .iter()
             .enumerate()
             .map(|(i, &d)| (d, m.found.get(i).copied().unwrap_or(d)))
-            .filter(|&(d, _)| !self.ast.decls.get(d).has(DeclFlags::INVALID))
+            .filter(|&(d, _)| !self.is_invalid_candidate(d))
             .collect()
     }
 
@@ -260,7 +260,7 @@ impl Sema<'_, '_> {
                     .unwrap_or(d);
                 (d, f)
             })
-            .filter(|&(d, _)| !self.ast.decls.get(d).has(DeclFlags::INVALID))
+            .filter(|&(d, _)| !self.is_invalid_candidate(d))
             .collect()
     }
 
@@ -434,7 +434,7 @@ impl Sema<'_, '_> {
             .iter()
             .copied()
             .zip(m.found.iter().copied())
-            .filter(|&(d, _)| !self.ast.decls.get(d).has(DeclFlags::INVALID))
+            .filter(|&(d, _)| !self.is_invalid_candidate(d))
             .collect();
         if self.address_target(target).1 {
             return Vec::new();

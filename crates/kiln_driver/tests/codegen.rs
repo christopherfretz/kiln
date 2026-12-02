@@ -5,7 +5,11 @@
 //! need `llc-19` / `clang++-19` skip without them.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
+
+use scratch::scratch;
 
 // The IR-diff normalizations of `ir_vs_clang` (only `coro_params_clang19`
 // is used here).
@@ -24,14 +28,6 @@ const MAIN: &str = "extern \"C\" int printf(const char*, ...);\n\
                     int add(int, int);\n\
                     int main() { printf(\"sum %d\\n\", add(2, 3)); return 4; }\n";
 const ADD: &str = "int add(int a, int b) { return a + b; }\n";
-
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-codegen-test-{}-{name}", std::process::id()));
-    // A reused pid can leave an earlier run's outputs here; start empty.
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 
 fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
@@ -53,7 +49,7 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
-fn setup(name: &str) -> PathBuf {
+fn setup(name: &str) -> scratch::ScratchDir {
     let d = scratch(name);
     std::fs::write(d.join("main.cpp"), MAIN).unwrap();
     std::fs::write(d.join("add.cpp"), ADD).unwrap();

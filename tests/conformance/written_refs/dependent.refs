@@ -39,4 +39,4 @@
 32:55-32:56  type  'U' -> user::U@24:8 q=32:49 in=run@32:5
 32:42-32:48  template  'Holder' -> Holder@11:27 in=run@32:5
 32:60-32:64  member  'size' -> Holder<user::U>::size@13:7 in=run@32:5
-token-less  20:29  builtin-conversion -> (builtin) how=builtin
+token-less  20:29  builtin-conversion -> (builtin) in=pattern@16:24 how=builtin

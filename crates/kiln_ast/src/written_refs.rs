@@ -16,18 +16,26 @@ use std::num::NonZeroU32;
 use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
-use crate::ids::{ArgListId, DeclId, ExprId, QualType, RawId, StmtId, TemplateParamListId};
+use crate::ids::{
+    ArgListId, DeclId, ExprId, QualType, RawId, StmtId, TemplateNameId, TemplateParamListId,
+};
 use crate::mem::MemRow;
 use crate::names::{DeclName, DeclNameView};
 use crate::types::TypeNames;
 
 #[path = "written_refs_carry.rs"]
 mod carry;
+#[path = "written_refs_marks.rs"]
+mod marks;
 #[path = "written_refs_search.rs"]
 mod search;
 #[path = "written_refs_subst.rs"]
 mod subst;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
+pub use marks::{
+    LookupMark, MARK_BLOCK_DIRECTIVE_VISIBLE, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT,
+    RefDirective,
+};
 pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
@@ -1065,13 +1073,20 @@ impl TokenLessRole {
 /// seen through the read API.
 pub const TOKEN_LESS_DEAD: u8 = 0x80;
 
-/// One token-less selection (spec/ast.md §18.15, WP-3706; 44 bytes).
+/// One token-less selection (spec/ast.md §18.15, WP-3706; 48 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct TokenLessSelection {
     /// The AST node that caused the selection.
     pub cause: TokenLessCause,
     /// Source location of the causing construct.
     pub loc: Loc,
+    /// The declaration that holds the implicit use, by the rule of an
+    /// entry's `enclosing` (§18.3, WP-3957): the defaulted comparison, the
+    /// decomposition declaration, else the innermost function, variable,
+    /// class or namespace whose text holds the causing construct (narrowed
+    /// by the same claims). `None` only where an entry would have none
+    /// either (§18.15.1).
+    pub holder: Option<DeclId>,
     /// The specialization whose instantiation made this selection, or `None`
     /// for non-dependent code (including non-dependent selections inside a
     /// template definition).
@@ -1210,6 +1225,11 @@ pub struct WrittenRefs {
     /// Stage 5 (§18.10): the sources whose names this table has no
     /// entries for although it is on.
     unrecorded: Vec<Unrecorded>,
+    /// The per-specialization rows a recording site could not place
+    /// (spec/ast.md §18.9.4 "Misses"), each kept once, in recording order.
+    spec_misses: Vec<SpecMiss>,
+    /// The index of [`Self::spec_misses`].
+    spec_miss_seen: HashSet<SpecMiss>,
     /// The leading `::` and `~` tokens of the entries that have one, by
     /// entry (§18.11.2).
     leads: Vec<RefLead>,
@@ -1240,6 +1260,10 @@ pub struct WrittenRefs {
     /// index order, for O(1) `replace_token_less_cause` without scanning dead
     /// or unrelated rows. Rebuilt on restore.
     token_less_by_cause: FxHashMap<TokenLessCause, CauseIndices>,
+    /// The token-less rows whose holder was fixed when recorded
+    /// ([`Self::pin_token_less_since`]), ascending: claims skip them.
+    /// Parse-time only (no claim crosses a snapshot), so not carried.
+    token_less_pinned: Vec<u32>,
     /// Contiguous ranges of `entries` belonging to friend template-heads
     /// (`(head, start, len)`, sorted by `TemplateParamListId`; spec/ast.md
     /// §23.4, §18; WP-3782). Empty (0 bytes) when recording is off or no
@@ -1255,6 +1279,9 @@ pub struct WrittenRefs {
     /// checks each entry it takes from it, and builds its own when the
     /// table has grown since. Never carried.
     pub(crate) ns_index: std::sync::OnceLock<crate::ns_lookup::RefIndex>,
+    /// The lookup-time marks and the directive index (§18.17, WP-3918):
+    /// empty, and never allocated, unless `-fkiln-written-ref-marks` is on.
+    marks: marks::MarkTable,
 }
 
 /// Dedup index key `(spec, loc, role, index, entity)` for live token-less
@@ -1409,6 +1436,11 @@ pub enum PatternNode {
     /// apart from [`PatternNode::Expr`]: a dependent `t->m` is the node of
     /// both the `->` and the member name.
     Oper(ExprId, u8),
+    /// A dependent template name `nns::template name` written as a
+    /// template template argument (or a template template parameter's
+    /// default) with its name at the location (spec/ast.md §18.9.4,
+    /// WP-3919).
+    Template(TemplateNameId, Loc),
 }
 
 /// The id of a per-specialization entry (index + 1).
@@ -1441,6 +1473,21 @@ pub const SPEC_DEAD: u8 = 0x80;
 /// specialization that reached the token from one that never did (a
 /// discarded `if constexpr` branch has no row).
 pub const SPEC_BUILTIN: u8 = 32;
+
+/// A per-specialization row a recording site could not place
+/// (spec/ast.md §18.9.4 "Misses"): an instantiation keyed by `spec`
+/// resolved a dependent name substituted at `at` whose pattern entry it
+/// could not find. The rows of `spec` (and so of the entries of the
+/// template it specializes) are incomplete: a client reads an entry with
+/// no rows as "never substituted" only while this list is empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct SpecMiss {
+    /// The specialization the row would have been keyed by (§18.9.2).
+    pub spec: DeclId,
+    /// Where the name was substituted: its written occurrence, or the
+    /// substitution's anchor when it has none.
+    pub at: Loc,
+}
 
 /// What one dependent name of a template pattern resolved to in one
 /// specialization (spec/ast.md §18.9; 36 bytes).
@@ -1917,7 +1964,13 @@ impl WrittenRefs {
     /// [`RefQualifier::GLOBAL`], with its `::` as the entry's lead, one
     /// from [`specifier_link`](Self::specifier_link) as
     /// [`RefQualifier::SPECIFIER`], with the specifier's first token.
-    pub fn push(&mut self, mut r: WrittenRef) -> Option<WrittenRefId> {
+    pub fn push(&mut self, r: WrittenRef) -> Option<WrittenRefId> {
+        self.push_marked(r, MARK_NO_CONTEXT)
+    }
+
+    /// [`push`](Self::push) with the entry's stored lookup-time mark `w`
+    /// (§18.17; kept only while marks are on).
+    pub fn push_marked(&mut self, mut r: WrittenRef, w: u32) -> Option<WrittenRefId> {
         if !self.on {
             return None;
         }
@@ -1929,6 +1982,7 @@ impl WrittenRefs {
             QualLink::None | QualLink::Entry(_) => {}
         }
         self.entries.push(r);
+        self.push_mark(w);
         let id = WrittenRefId::from_index(self.entries.len() - 1);
         if let Some(c) = tok {
             let (colon, spec) = if spec { (Loc::INVALID, c) } else { (c, Loc::INVALID) };
@@ -2552,6 +2606,23 @@ impl WrittenRefs {
         if self.spec_nodes.is_empty() { None } else { self.spec_nodes.get(&n).copied() }
     }
 
+    /// Notes that a recording site could not place a row of `m.spec`
+    /// (§18.9.4 "Misses"); kept once, nothing when off or while pattern
+    /// nodes are suspended.
+    pub fn note_spec_miss(&mut self, m: SpecMiss) {
+        if self.on && !self.no_nodes && self.spec_miss_seen.insert(m) {
+            self.spec_misses.push(m);
+        }
+    }
+
+    /// The rows the recording sites could not place (§18.9.4 "Misses"),
+    /// in recording order: empty when every substituted dependent name
+    /// found its entry, so that an entry with no rows was never
+    /// substituted (§18.9.1 "Completeness").
+    pub fn spec_misses(&self) -> &[SpecMiss] {
+        &self.spec_misses
+    }
+
     // The found set of a dependent entry (spec/ast.md §18.12).
 
     /// The interned id of the found set `decls` with `how` and `flags`
@@ -2697,6 +2768,7 @@ impl WrittenRefs {
         }
         let i = self.specs.len();
         self.specs.push(r);
+        self.push_spec_mark();
         self.spec_seen.insert(r, i as u32);
         SpecRefId::from_index(i)
     }
@@ -3037,6 +3109,41 @@ impl WrittenRefs {
         self.token_less.len() as u32
     }
 
+    /// The live non-dependent (`spec: None`) token-less rows recorded
+    /// since `mark` are held by `holder`, whatever context recorded them,
+    /// and no later claim moves them (spec/ast.md §18.15.1: a coroutine's
+    /// implicit initial and final suspend points, built at its first
+    /// `co_await` or `co_yield`, possibly inside a variable's
+    /// initializer). A row the change makes a duplicate of a live one is
+    /// dropped.
+    pub fn pin_token_less_since(&mut self, mark: u32, holder: DeclId) {
+        for i in mark as usize..self.token_less.len() {
+            let r = self.token_less[i];
+            if r.flags & TOKEN_LESS_DEAD != 0 || r.spec.is_some() {
+                continue;
+            }
+            let idx = i as u32;
+            if self.token_less_pinned.last().is_none_or(|&l| l < idx) {
+                self.token_less_pinned.push(idx);
+            }
+            if r.holder == Some(holder) {
+                continue;
+            }
+            if self.token_less_seen.get(&r) == Some(&idx) {
+                self.token_less_seen.remove(&r);
+            }
+            let updated = TokenLessSelection { holder: Some(holder), ..r };
+            if self.token_less_seen.contains_key(&updated) {
+                self.token_less[i].flags |= TOKEN_LESS_DEAD;
+                self.dec_token_less_pattern(Self::token_less_key(&r));
+                self.unindex_token_less_cause(r.cause, idx);
+            } else {
+                self.token_less[i] = updated;
+                self.token_less_seen.insert(updated, idx);
+            }
+        }
+    }
+
     #[inline]
     fn token_less_key(r: &TokenLessSelection) -> TokenLessKey {
         (r.spec, r.loc, r.role, r.index, r.entity)
@@ -3369,6 +3476,8 @@ impl WrittenRefs {
                 }
             }
             self.token_less.truncate(tl);
+            let k = self.token_less_pinned.partition_point(|&i| (i as usize) < tl);
+            self.token_less_pinned.truncate(k);
         }
         let n = m.entries as usize;
         self.truncate_subst(m);
@@ -3376,6 +3485,7 @@ impl WrittenRefs {
             return;
         }
         self.entries.truncate(n);
+        self.truncate_marks(n);
         self.truncate_search(n);
         self.leads.retain(|l| l.entry.index() < n);
         self.pending.retain(|_, id| id.index() < n);
@@ -3412,11 +3522,42 @@ impl WrittenRefs {
     /// every entry after `m` whose `enclosing` existed at `m` gets
     /// `enclosing = d` (an entry of a declaration nested inside keeps
     /// its own; spec/ast.md §18.3).
+    ///
+    /// The live non-dependent token-less rows recorded after `m` are
+    /// claimed by the same test on their `holder` (§18.15.1, WP-3957); a
+    /// per-specialization row (`spec: Some`) was recorded inside an
+    /// instantiation, whose holder is the pattern's, and keeps it, as does
+    /// a row pinned by [`Self::pin_token_less_since`].
     pub fn claim(&mut self, m: RefMark, d: DeclId) {
         let start = m.entries as usize;
         for r in self.entries.iter_mut().skip(start) {
             if r.enclosing.is_none_or(|e| e.index() <= m.decls) {
                 r.enclosing = Some(d);
+            }
+        }
+        for i in m.token_less as usize..self.token_less.len() {
+            let r = self.token_less[i];
+            if r.flags & TOKEN_LESS_DEAD != 0
+                || r.spec.is_some()
+                || r.holder.is_some_and(|e| e.index() > m.decls)
+                || r.holder == Some(d)
+                || self.token_less_pinned.binary_search(&(i as u32)).is_ok()
+            {
+                continue;
+            }
+            let idx = i as u32;
+            if self.token_less_seen.get(&r) == Some(&idx) {
+                self.token_less_seen.remove(&r);
+            }
+            let updated = TokenLessSelection { holder: Some(d), ..r };
+            if self.token_less_seen.contains_key(&updated) {
+                // The claim made it an exact duplicate of a live row.
+                self.token_less[i].flags |= TOKEN_LESS_DEAD;
+                self.dec_token_less_pattern(Self::token_less_key(&r));
+                self.unindex_token_less_cause(r.cause, idx);
+            } else {
+                self.token_less[i] = updated;
+                self.token_less_seen.insert(updated, idx);
             }
         }
     }
@@ -3509,6 +3650,11 @@ impl WrittenRefs {
             .iter()
             .skip(m.entries as usize)
             .any(|r| r.enclosing.is_none_or(|e| e.index() <= m.decls))
+            || self.token_less.iter().skip(m.token_less as usize).any(|r| {
+                r.flags & TOKEN_LESS_DEAD == 0
+                    && r.spec.is_none()
+                    && r.holder.is_none_or(|e| e.index() <= m.decls)
+            })
     }
 
     /// The memory row (`written_refs`), only when recording is on.
@@ -3571,19 +3717,23 @@ impl WrittenRefs {
         let pend = (size_of::<(ExprId, (WrittenRefId, DeclId))>() as u64) * 2;
         let seen = (size_of::<(SpecRef, u32)>() as u64) * 2;
         let udir = (size_of::<((WrittenRefId, DeclId), DeclId)>() as u64) * 2;
+        // A miss in the list and in its index.
+        let miss = (size_of::<SpecMiss>() as u64) * 3;
         let ord = (size_of::<((WrittenRefId, DeclId), RouteSetId)>() as u64) * 2;
         let live = self.specs.len() as u64 * row
             + self.spec_udirs.len() as u64 * udir
             + self.spec_ord_routes.len() as u64 * ord
             + self.spec_nodes.len() as u64 * node
             + self.spec_pending.len() as u64 * pend
-            + self.spec_seen.len() as u64 * seen;
+            + self.spec_seen.len() as u64 * seen
+            + self.spec_misses.len() as u64 * miss;
         let reserved = self.specs.capacity() as u64 * row
             + self.spec_udirs.capacity() as u64 * udir
             + self.spec_ord_routes.capacity() as u64 * ord
             + self.spec_nodes.capacity() as u64 * node
             + self.spec_pending.capacity() as u64 * pend
-            + self.spec_seen.capacity() as u64 * seen;
+            + self.spec_seen.capacity() as u64 * seen
+            + self.spec_misses.capacity() as u64 * miss;
         (live, reserved)
     }
 
@@ -3816,7 +3966,23 @@ impl WrittenRefs {
         let canon = names.canonical_args();
         let canon_decl = |d: DeclId, out: &mut String| decl_in(&canon, d, out);
         let mut out = String::new();
+        let marks = marks::MarkPrinter::new(self, ast, sm);
         self.dump_unrecorded(sm, &mut out);
+        // The rows no recording site could place (§18.9.4 "Misses"),
+        // sorted.
+        let mut misses: Vec<String> = self
+            .spec_misses
+            .iter()
+            .map(|m| {
+                let mut l = format!("spec-miss  {} spec=", pos(m.at));
+                Self::write_spec_decl(m.spec, ast, &canon, &pos, &mut l);
+                l.push('\n');
+                l
+            })
+            .collect();
+        misses.sort();
+        misses.dedup();
+        out.extend(misses);
         // The per-specialization entries of each pattern entry (§18.9.5).
         let mut by_entry: HashMap<WrittenRefId, Vec<(SpecRefId, &SpecRef)>> = HashMap::new();
         for (sid, r) in self.specs() {
@@ -3863,6 +4029,11 @@ impl WrittenRefs {
             if let Some(s) = self.search(id) {
                 self.dump_search(s, ast, &pos, &decl, &mut out);
             }
+            // The lookup-time mark (§18.17.4).
+            if let Some(m) = &marks {
+                m.write("mark", self.marks.rows[i], ast, &pos, &mut out);
+                m.write_found(r.found.or(r.entity), &mut out);
+            }
             // The found set (§18.12): its size and flags, then one line
             // per element.
             let found = self.found_at_definition(id);
@@ -3878,7 +4049,8 @@ impl WrittenRefs {
             // instantiation does not show (§18.9.5).
             if let Some(v) = by_entry.get(&id) {
                 let head = format!("{lo}-{hi}  {}  '{text}' -> ", r.role.spelling());
-                self.dump_specs(r, v, &head, ast, &canon, &pos, &canon_decl, &mut out);
+                let sp = (&canon, marks.as_ref());
+                self.dump_specs(r, v, &head, ast, sp, &pos, &canon_decl, &mut out);
             }
             // Its keyed rows (§18.14.6), sorted.
             if let Some(v) = keyed.get(&id) {
@@ -3888,6 +4060,7 @@ impl WrittenRefs {
         }
         self.dump_key_blocks(ast, &canon, &names, &pos, &mut out);
         self.dump_token_less(ast, sm, main, &names, &canon, &pos, &decl, &canon_decl, &mut out);
+        self.dump_directives(ast, &pos, &decl, &mut out);
         out
     }
 
@@ -3944,6 +4117,19 @@ impl WrittenRefs {
             if let Some(f) = r.found {
                 l.push_str(" found=");
                 fmt_decl(f, &mut l);
+            }
+            // The holder, as an entry's `in=` (§18.6, §18.15.4).
+            match r.holder {
+                Some(h) if h == ast.tu => l.push_str(" in=(tu)"),
+                Some(h) => {
+                    l.push_str(" in=");
+                    if !ast.decls.get(h).kind().is_function() && ast.spec_info(h).is_some() {
+                        Self::write_spec_decl(h, ast, fmt_names, pos, &mut l);
+                    } else {
+                        fmt_decl(h, &mut l);
+                    }
+                }
+                None => {}
             }
             let spec_str = if let Some(s) = r.spec {
                 l.push_str(" spec=");
@@ -4082,7 +4268,7 @@ impl WrittenRefs {
         rows: &[(SpecRefId, &SpecRef)],
         head: &str,
         ast: &crate::Ast,
-        names: &crate::diag_names::DiagNames<'_>,
+        (names, marks): (&crate::diag_names::DiagNames<'_>, Option<&marks::MarkPrinter>),
         pos: &dyn Fn(Loc) -> String,
         decl: &dyn Fn(DeclId, &mut String),
         out: &mut String,
@@ -4119,6 +4305,14 @@ impl WrittenRefs {
                 }
                 if let Some(s) = self.spec_search(sid) {
                     self.dump_search(s, ast, pos, decl, &mut l);
+                }
+                // The instantiation's argument-dependent lookup mark
+                // (§18.17.4).
+                if let Some(m) = marks
+                    && let Some(&w) = self.marks.spec_rows.get(sid.index())
+                    && w != MARK_NO_CONTEXT
+                {
+                    m.write("adl-mark", w, ast, pos, &mut l);
                 }
                 l.push('\n');
                 l
@@ -4890,6 +5084,25 @@ mod tests {
     }
 
     #[test]
+    fn spec_misses_are_kept_once_and_not_when_off_or_suspended() {
+        let m = SpecMiss { spec: DeclId::new(5), at: Loc::from_raw(40) };
+        let mut t = WrittenRefs::default();
+        t.note_spec_miss(m);
+        assert!(t.spec_misses().is_empty());
+        t.set_on(true);
+        let was = t.set_pattern_nodes(false);
+        t.note_spec_miss(m);
+        assert!(t.spec_misses().is_empty());
+        t.set_pattern_nodes(was);
+        t.note_spec_miss(m);
+        t.note_spec_miss(m);
+        let n = SpecMiss { spec: DeclId::new(6), at: Loc::from_raw(40) };
+        t.note_spec_miss(n);
+        assert_eq!(t.spec_misses(), &[m, n]);
+        assert!(t.spec_mem().0 > 0);
+    }
+
+    #[test]
     fn forgotten_pattern_node_is_only_its_entrys() {
         let mut t = WrittenRefs::default();
         t.set_on(true);
@@ -5120,7 +5333,7 @@ mod tests {
 
     #[test]
     fn token_less_selection_size_and_ops() {
-        assert_eq!(size_of::<TokenLessSelection>(), 44);
+        assert_eq!(size_of::<TokenLessSelection>(), 48);
         for r in TokenLessRole::ALL {
             assert_eq!(TokenLessRole::from_u8(r as u8), Some(r));
         }
@@ -5130,6 +5343,7 @@ mod tests {
         let row = TokenLessSelection {
             cause: TokenLessCause::Expr(ExprId::new(1)),
             loc: Loc::from_raw(10),
+            holder: None,
             spec: None,
             entity: Some(DeclId::new(2)),
             found: None,
@@ -5176,6 +5390,7 @@ mod tests {
         let spec_row = TokenLessSelection {
             cause: TokenLessCause::Stmt(StmtId::new(3)),
             loc: Loc::from_raw(20),
+            holder: None,
             spec: Some(DeclId::new(11)),
             entity: Some(DeclId::new(4)),
             found: Some(DeclId::new(5)),
@@ -5209,6 +5424,7 @@ mod tests {
         let base = TokenLessSelection {
             cause: TokenLessCause::Expr(ExprId::new(1)),
             loc: Loc::from_raw(10),
+            holder: None,
             spec: Some(DeclId::new(5)),
             entity: Some(DeclId::new(2)),
             found: None,
@@ -5285,6 +5501,7 @@ mod tests {
             assert!(t.push_token_less(TokenLessSelection {
                 cause: TokenLessCause::Expr(ExprId::new(i)),
                 loc: Loc::from_raw(i),
+                holder: None,
                 spec: None,
                 ..base
             }));
