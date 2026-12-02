@@ -9,7 +9,7 @@
 28:18-28:21  type  'Obj' -> Obj@20:8 in=p@28:23
 28:26-28:29  nns  'lib' -> lib@9:11 in=g@28:35
 28:31-28:34  type  'Tag' -> lib::Tag@10:8 q=28:26 in=g@28:35
-29:24-29:25  expr  'f' -> f@17:5 in=fp@29:9
+29:24-29:25  expr  'f' -> f@17:5 in=fp@29:9 routes=ord(::->f@17:5)
 30:8-30:11  nns  'Obj' -> Obj@20:8 in=mp@30:14
 30:27-30:30  nns  'Obj' -> Obj@20:8 in=mp@30:14
 30:32-30:33  expr  'm' -> Obj::m@22:7 q=30:27 in=mp@30:14
