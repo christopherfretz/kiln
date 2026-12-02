@@ -320,6 +320,7 @@ impl Preprocessor<'_, '_> {
             predef_file,
             state_hooks: _,
             record: _,
+            directive_sites: _,
             rec_cur: _,
             rec_builtin: _,
             rec_pragma: _,
