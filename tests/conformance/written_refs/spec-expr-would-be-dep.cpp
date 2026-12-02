@@ -42,7 +42,16 @@ struct DepBase {
 };
 
 template <class T>
-struct Box : Base, DepBase<T> {
+struct Derived : Base {
+  int f() {
+    return this->bm + bm + Derived::bm + Derived<T>::bm
+         + this->bs + Derived::bs + Derived<T>::bs
+         + Base::bs;
+  }
+};
+
+template <class T>
+struct Box : DepBase<T> {
   int m = 10;
   static constexpr int s = 11;
   int f(T t, Box<T> other) {
@@ -50,8 +59,6 @@ struct Box : Base, DepBase<T> {
     Box<int> concrete_box{};
     return this->m + m + other.m + Box::m + Box<T>::m
          + Box::s + Box<T>::s + s
-         + this->bm + bm + Box::bm + Box<T>::bm
-         + this->bs + Box::bs + Box<T>::bs
          + Base::bs + Concrete::s + c.m + concrete_box.m + Box<int>::s + ::g()
          + this->dm + DepBase<T>::ds + t.val + T::k;
   }
@@ -85,8 +92,9 @@ struct Item {
 
 int run() {
   Plain pl{};
+  Derived<int> d{};
   Box<Item> b{};
   NttpOuter<5> no{};
-  return pl.f() + pl.mt(1) + b.f(Item{}, b) + b.mt(1) + b.gl(Item{})
+  return pl.f() + pl.mt(1) + d.f() + b.f(Item{}, b) + b.mt(1) + b.gl(Item{})
        + no.mt(1) + plain_gl(1);
 }
