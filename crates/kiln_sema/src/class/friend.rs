@@ -702,7 +702,11 @@ impl Sema<'_, '_> {
         let deferred = pending.is_some_and(|p| p.1)
             || (d.qualifier.is_none() && self.in_templated_class(Some(record)));
         let mut bound = if deferred {
-            self.friend_pattern_prev.get(&f).copied()
+            self.friend_pattern_prev.get(&f).copied().or_else(|| {
+                (d.qualifier.is_none() && head.is_some())
+                    .then(|| self.pattern_friend_template_candidate(f, target))
+                    .flatten()
+            })
         } else if self.is_invalid_decl(f) {
             self.ast.prev(f)
         } else {

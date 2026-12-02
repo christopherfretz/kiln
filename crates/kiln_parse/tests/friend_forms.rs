@@ -5,8 +5,8 @@
 //! heads and requires-clause, and its entity ([class.friend],
 //! [temp.friend]). Two sides differing only in an instantiation-dependent
 //! expression ([temp.res.general]/6) give different rows, though their
-//! targets are the same. Every source here compiles with clang++-19 and
-//! clang++-22 (diagnostics as noted).
+//! targets are the same. The tests note the class-key lookup where GCC
+//! follows the innermost namespace limit and clang++-19/22 diverge.
 
 use std::sync::Arc;
 
@@ -1293,9 +1293,26 @@ fn friend_bindings_report_class_key_namespace_nominations() {
         (InnermostNamespace, "IgnoreOutside::X", None, true),
         (InnermostNamespace, "IgnoreLate::X", None, true),
         (InnermostNamespace, "Outside::IgnoreOuter::X", None, true),
-        (InnermostNamespaceSubtree, "Outside::X", Some("Global::In::X"), false),
+        (InnermostNamespace, "ExactWins::In::X", Some("ExactWins::X"), false),
     ];
-    for (src, expected) in [(direct, &direct_expected[..]), (controls, &controls_expected[..])] {
+    let outer = include_str!(
+        "../../../tests/conformance/class.friend/class-key-nominee-outer-directive-run.cpp"
+    );
+    let outer_expected = [
+        (InnermostNamespace, "outer::legacy::X", None, true),
+        (InnermostNamespace, "Global::X", None, true),
+        (InnermostNamespace, "X", None, true),
+    ];
+    let outer_template = include_str!(
+        "../../../tests/conformance/temp.friend/class-template-nominee-outer-directive-run.cpp"
+    );
+    let outer_template_expected = [(InnermostNamespace, "outer::legacy::X", None, true)];
+    for (src, expected) in [
+        (direct, &direct_expected[..]),
+        (controls, &controls_expected[..]),
+        (outer, &outer_expected[..]),
+        (outer_template, &outer_template_expected[..]),
+    ] {
         let (parsed, rows) = parse_with(src, false, |ast, _| {
             let names = AstNames::for_debug_info(ast);
             let write_name = |d| {
@@ -1319,4 +1336,90 @@ fn friend_bindings_report_class_key_namespace_nominations() {
         let observed = rows.iter().map(|(r, t, v, i)| (*r, t.as_str(), v.as_deref(), *i));
         assert!(observed.eq(expected.iter().copied()), "{rows:?}");
     }
+}
+
+#[test]
+fn unqualified_friend_template_pattern_binds_the_matching_namespace_template() {
+    let src = r"
+namespace n {
+  template<class U> int g(U*);
+  template<class U> int g(U);
+  template<class U> int h(U, int);
+  template<class T> struct S {
+    template<class V> friend int g(V);
+    template<class V> friend int h(V, T);
+  };
+  template struct S<int>;
+}
+";
+    let (parsed, rows) = parse_with(src, false, |ast, sources| {
+        ast.decls
+            .ids()
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .map(|d| {
+                let b = ast.friend_binding(d);
+                assert_eq!(b.rule, kiln_ast::FriendBindingRule::InnermostNamespace);
+                assert!(!b.introduces);
+                b.bound.map(|target| {
+                    assert_eq!(target, ast.first(target));
+                    assert_eq!(ast.decls.get(target).kind(), DeclKind::FunctionTemplate);
+                    sources.line_col(ast.decls.get(target).loc()).unwrap().line
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert_eq!(rows, [Some(4), None, Some(4), Some(5)]);
+}
+
+#[test]
+fn friend_binding_introduces_tracks_the_entity_created_at_each_stage() {
+    let src = "
+template<class T> struct S {
+  friend struct Hidden;
+  friend int hidden(S);
+  template<class U> friend int tmpl(U);
+};
+template struct S<int>;
+";
+    let (parsed, rows) = parse_with(src, false, |ast, _| {
+        let rows = ast
+            .decls
+            .ids()
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .map(|d| ast.friend_binding(d))
+            .collect::<Vec<_>>();
+        assert_eq!(rows[0].bound, rows[3].bound);
+        assert!(rows[0].bound.is_some());
+        rows.into_iter().map(|b| (b.bound.is_some(), b.introduces)).collect::<Vec<_>>()
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert_eq!(
+        rows,
+        [(true, true), (false, false), (false, false), (true, false), (true, true), (true, true)]
+    );
+}
+
+#[test]
+fn defaulted_comparison_records_the_generated_friend_equality() {
+    let src = "
+struct X { friend auto operator<=>(const X&, const X&) = default; };
+";
+    let (parsed, rows) = parse_with(src, false, |ast, _| {
+        ast.decls
+            .ids()
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .map(|d| ast.friend_binding(d))
+            .filter(|b| b.rule == kiln_ast::FriendBindingRule::Implicit)
+            .map(|b| {
+                let f = b.bound.expect("generated equality friend");
+                assert_eq!(f, ast.first(f));
+                assert!(!b.introduces);
+                assert!(b.via.is_none());
+                name(ast, f)
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert_eq!(rows, ["operator=="]);
 }

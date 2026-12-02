@@ -49,9 +49,14 @@ namespace Outside {
     struct C { friend class X; private: int p = 1; };
   }
 }
-namespace Global { namespace In { using Outside::X; } }
-using namespace Global::In;
-namespace Global {
+namespace ExactWins {
+  namespace In {
+    struct X {
+      static constexpr int peek(auto t) { return requires { t.p; } ? 1 : 3; }
+    };
+  }
+  using In::X;
+  using namespace In;
   struct C { friend class X; private: int p = 1; };
 }
 
@@ -63,5 +68,5 @@ static_assert(Outside::X::peek(DescendantDecl::C{}) == 1);
 static_assert(Outside::X::peek(IgnoreOutside::C{}) == 3);
 static_assert(Outside::X::peek(IgnoreLate::C{}) == 3);
 static_assert(Outside::X::peek(Outside::IgnoreOuter::C{}) == 3);
-static_assert(Outside::X::peek(Global::C{}) == 1);
+static_assert(ExactWins::In::X::peek(ExactWins::C{}) == 1);
 int main() {}
