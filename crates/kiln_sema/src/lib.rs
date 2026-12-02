@@ -1456,6 +1456,8 @@ pub struct Sema<'a, 'sm> {
     /// The class the last `friend class X;` declared ([`TagUse::Friend`]),
     /// taken by [`Sema::act_on_friend`] as the `FriendDecl`'s owned tag.
     pub(crate) friend_tag: Option<DeclId>,
+    /// The tag lookup decision carried to the next friend declaration.
+    pub(crate) pending_friend_tag_binding: Option<kiln_ast::friend_form::FriendBinding>,
     /// Set by the parser for the class declaration after an extraneous
     /// `template<>` (`template<> struct S;`): clang's
     /// `err_template_tag_noparams`, emitted by [`Sema::act_on_tag`] (after
@@ -1936,6 +1938,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             elided_ctors: kiln_source::fx::FxHashMap::default(),
             temp_copy_second_step: false,
             friend_tag: None,
+            pending_friend_tag_binding: None,
             extraneous_tag_head: None,
             nested_tag: false,
             declarator_type_invalid: false,

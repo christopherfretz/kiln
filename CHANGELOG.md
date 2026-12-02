@@ -8,6 +8,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4003)
+
+- `Ast::friend_binding` exposes the lookup rule, first bound declaration,
+  selected using-declaration, and introduction status for friend patterns
+  and instantiations.
+  `-fkiln-dump-friend-bindings` prints those decisions.
+
+### Fixed (WP-4000)
+
+- File-scope `asm` declarations now record their own declaration extent,
+  including inside namespaces and linkage specifications.
+
 ### Fixed (WP-3946)
 
 - Aggregate and union constants containing vectors whose LLVM IR ABI

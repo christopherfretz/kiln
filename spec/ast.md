@@ -9743,6 +9743,58 @@ code: a friend class template declaration has none, and a friend
 function template declaration with one must be a definition
 ([temp.param]/12), which a qualified friend never is ([class.friend]/6).
 
+### 23.7 Friend binding (WP-4003)
+
+`Ast::friend_binding(d)` returns a `FriendBinding` for each `Friend`
+declaration, including substituted declarations whose types and names
+were matched during instantiation. It records the rule selected by sema
+when the friend was formed, independently of the written-form table:
+
+- `InnermostNamespace` searches the closest enclosing namespace for an
+  unqualified friend declaration. The exact-scope redeclaration search
+  excludes declarations in inline namespaces of that scope. A local class
+  uses its closest enclosing non-class scope. When a class-template friend
+  instantiates, a using-declaration in the exact scope can name a template
+  outside it.
+- `InnermostNamespaceSubtree` is ordinary lookup of an unqualified
+  class-template friend from the class scope, restricted to the innermost
+  enclosing namespace and its descendants. An inline namespace, a
+  using-declaration or a using-directive can lead to a match in a descendant.
+  Moving the using-declaration or using-directive can change the binding.
+  An exact-scope match or an introduction uses `InnermostNamespace`.
+- `Ordinary` covers ordinary lookup of an unqualified template-id or an
+  unqualified tagless friend type.
+- `Qualified` covers a qualified name, including constructors, destructors,
+  conversion functions, and qualified template-ids.
+- `EnclosingClass` covers unqualified friends matched to an enclosing
+  class's member, including a member class template (WP-3737).
+- `Implicit` covers compiler-generated friends with no written lookup.
+
+`bound` is the canonical first declaration of the selected entity. A
+resolved function template-id names its specialization. When
+`Ast::spec_info(bound)` returns `Some((_, info))`, `info.template` gives
+the primary template. A dependent pattern can name the known candidate
+template before a specialization is selected. `None` means that lookup
+has no unique candidate or the type names no declaration. `via` is the
+using-declaration that owns the selected using-shadow, when one was
+selected. A dependent, unresolved lookup can have no unique candidate or
+using-declaration. Its candidate paths are retained until matching selects
+one during substitution. `introduces` is true when an innermost-scope lookup
+introduces a declaration. Deferred matching reports false until resolved.
+
+Bindings use one cold row per friend, with a twelve-byte value holding the
+rule, optional declaration IDs, and introduction flag. PCH format 227 carries
+the rows. Declaration image version 124 carries the same binding for each
+friend record it supports, with record indices for the two optional declarations.
+
+`-fkiln-dump-friend-bindings` prints `<friend loc> FriendBinding <rule>
+bound=<decl>@<loc> [template=<primary>@<loc>] [via=<using-decl>@<loc>]
+introduces=<bool>` with `-fsyntax-only`. The bound field is `none` without a
+declaration. A bound function specialization also prints its primary template.
+Names retain inline namespace components. Locations use the conventions in §23.6.
+Tests cover lookup rules and instantiation in `kiln_parse/tests/friend_forms.rs`
+and PCH and module image carriage in `kiln_driver/tests/friend_forms_carry.rs`.
+
 ## 24. Function-name spans (WP-3280)
 
 `__PRETTY_FUNCTION__`, `__FUNCTION__`, `__func__`,

@@ -1115,8 +1115,9 @@ impl<'a> AstBuilder<'a> {
     /// with `LookupFlags::ADL_ONLY` (`FriendKind::Undeclared`). The class's
     /// `friends` list is written once at `}` ([`AstBuilder::set_friends`]).
     pub fn friend(&mut self, record: DeclId, loc: Loc, target: FriendTarget) -> DeclId {
+        use crate::friend_form::{FriendBinding, FriendBindingRule};
         let h = DeclHead::new(record, DeclName::EMPTY, loc).access(Access::Public);
-        match target {
+        let d = match target {
             FriendTarget::Decl(d) => {
                 self.add(h, DeclKind::Friend, None, Payload::None(d.raw()), None)
             }
@@ -1127,6 +1128,36 @@ impl<'a> AstBuilder<'a> {
                 Payload::None(owned_tag.map_or(0, RawId::raw)),
                 None,
             ),
+        };
+        let bound = match target {
+            FriendTarget::Decl(t) => Some(t),
+            FriendTarget::Type { ty, owned_tag } => {
+                owned_tag.or_else(|| self.ast.types.as_record(ty))
+            }
+        };
+        self.set_friend_binding(
+            d,
+            FriendBinding {
+                rule: FriendBindingRule::Implicit,
+                bound,
+                via: None,
+                introduces: false,
+            },
+        );
+        d
+    }
+
+    /// Records the semantic decision for a written friend or its substitution.
+    pub fn set_friend_binding(
+        &mut self,
+        d: DeclId,
+        mut binding: crate::friend_form::FriendBinding,
+    ) {
+        debug_assert_eq!(self.ast.decls.get(d).kind(), DeclKind::Friend);
+        binding.bound = binding.bound.map(|t| self.ast.first(t));
+        let map = &mut self.ast.decls.cold.friend_bindings;
+        if !map.refine(d, binding) {
+            let _ = map.insert(d, binding);
         }
     }
 

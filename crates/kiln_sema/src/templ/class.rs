@@ -57,6 +57,7 @@ struct SavedState {
     req_ctx: Vec<DeclId>,
     dependent_depth: u32,
     friend_tag: Option<DeclId>,
+    friend_tag_binding: Option<kiln_ast::friend_form::FriendBinding>,
     member_refs: kiln_source::fx::FxHashMap<kiln_ast::ExprId, crate::class::MemberRef>,
     /// The operand of a unary `&` being analysed ([`Sema::address_operand`]):
     /// a name in the instantiated declaration is not that operand (WP-1727).
@@ -124,6 +125,7 @@ impl Sema<'_, '_> {
             req_ctx: std::mem::take(&mut self.templ.req_ctx),
             dependent_depth: std::mem::take(&mut self.ast.templates.dependent_depth),
             friend_tag: self.friend_tag.take(),
+            friend_tag_binding: self.pending_friend_tag_binding.take(),
             member_refs: std::mem::take(&mut self.member_refs),
             address_operand: std::mem::take(&mut self.address_operand),
         };
@@ -192,6 +194,7 @@ impl Sema<'_, '_> {
         self.templ.req_ctx = saved.req_ctx;
         self.ast.templates.dependent_depth = saved.dependent_depth;
         self.friend_tag = saved.friend_tag;
+        self.pending_friend_tag_binding = saved.friend_tag_binding;
         self.address_operand = saved.address_operand;
         self.inst_outer_anchor = outer_anchor;
         // The outer full-expression's pending names ([`Sema::flush_member_refs`])

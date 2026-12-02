@@ -3,8 +3,11 @@
 use kiln_ast::DeclId;
 use kiln_ast::QualType;
 use kiln_ast::decl::{ConstexprKind, DeclKind, FriendTarget};
-use kiln_ast::friend_form::{FriendDeclSpecLocs, FriendForm, FriendFormFlags, FriendFormKind};
-use kiln_ast::ids::TemplateParamListId;
+use kiln_ast::friend_form::{
+    FriendBinding, FriendBindingRule, FriendDeclSpecLocs, FriendForm, FriendFormFlags,
+    FriendFormKind,
+};
+use kiln_ast::ids::{NnsId, RawId, TemplateParamListId};
 use kiln_ast::names::DeclName;
 use kiln_ast::types::{TagKeyword, TemplateArg, TypeView};
 use kiln_diag::DiagId;
@@ -14,7 +17,7 @@ use super::friend_form::friend_decl_specs;
 use crate::Sema;
 use crate::declspec::{DeclSpec, Declarator, DefaultArg, SpecialName};
 use crate::local_friend::LocalFriendMember;
-use crate::lookup::LookupKind;
+use crate::lookup::{Found, LookupKind};
 use crate::templ::pack::PackOperand;
 
 /// Which special member a friend of a class template's pattern names
@@ -57,6 +60,66 @@ impl SpecialFriendKind {
 }
 
 impl Sema<'_, '_> {
+    /// Writes the semantic result at the friend matching site.
+    pub(crate) fn record_friend_binding(
+        &mut self,
+        fd: DeclId,
+        rule: FriendBindingRule,
+        bound: Option<DeclId>,
+        introduces: bool,
+    ) {
+        self.write_friend_binding(fd, FriendBinding { rule, bound, via: None, introduces });
+    }
+
+    /// Writes the semantic result, including the owner of a selected shadow.
+    pub(crate) fn write_friend_binding(&mut self, fd: DeclId, binding: FriendBinding) {
+        self.builder().set_friend_binding(fd, binding);
+    }
+
+    /// Distinguishes a declaration found in a descendant namespace from
+    /// a hit in the exact namespace. A using-declaration in that exact
+    /// scope can also name a template outside its subtree during replay.
+    pub(crate) fn class_template_friend_namespace_rule(
+        &self,
+        scope: DeclId,
+        candidate: Option<DeclId>,
+    ) -> FriendBindingRule {
+        let namespace = self.ast.enclosing_namespace(scope);
+        if candidate.is_some_and(|d| {
+            let found = self.ast.enclosing_namespace(d);
+            found != namespace && self.encloses(namespace, found)
+        }) {
+            FriendBindingRule::InnermostNamespaceSubtree
+        } else {
+            FriendBindingRule::InnermostNamespace
+        }
+    }
+
+    /// Saves a class-key lookup decision until the parser declares the friend.
+    pub(crate) fn prepare_friend_tag_binding(
+        &mut self,
+        rule: FriendBindingRule,
+        bound: Option<DeclId>,
+        via: Option<DeclId>,
+        introduces: bool,
+    ) {
+        self.pending_friend_tag_binding = Some(FriendBinding { rule, bound, via, introduces });
+    }
+
+    /// The entity a friend type names, including a template parameter in a pattern.
+    pub(crate) fn friend_type_binding_target(&self, ty: QualType) -> Option<DeclId> {
+        let ty = match self.ast.types.view(ty.ty()) {
+            TypeView::PackExpansion { pattern, .. } => pattern,
+            _ => ty,
+        };
+        self.ast
+            .types
+            .as_record(ty)
+            .or_else(|| self.ast.types.as_enum(ty))
+            .or_else(|| self.friend_current_instantiation(ty))
+            .or_else(|| self.written_type_entity(ty, 0).map(|(target, _)| target))
+    }
+
     /// GNU `noreturn` and `nothrow` are function type attributes on a
     /// friend as on any declaration (spec/types.md §5.4, WP-752): a later
     /// redeclaration inherits them from the friend's type.
@@ -352,7 +415,7 @@ impl Sema<'_, '_> {
 
     /// The written nested-name-specifier of a friend type specifier `ty`
     /// (`friend struct m::S;`, `friend m::S;`, `friend class T::Y;`), if any.
-    fn type_written_qualifier(&self, ty: QualType) -> Option<kiln_ast::NnsId> {
+    fn type_written_qualifier(&self, ty: QualType) -> Option<NnsId> {
         let mut cur = ty;
         for _ in 0..16 {
             match self.ast.types.view(cur.ty()) {
@@ -406,10 +469,11 @@ impl Sema<'_, '_> {
     ) -> Option<DeclId> {
         let record = self.current_class()?.record;
         let owned = self.friend_tag.take();
+        let tag_binding = self.pending_friend_tag_binding.take();
         self.pending_unsupported_friend = false;
         self.pending_qualified_friend = None;
         let Some(d) = d else {
-            return self.declare_friend_type(ds, base, record, owned, friend_loc);
+            return self.declare_friend_type(ds, base, record, (owned, tag_binding), friend_loc);
         };
         // Constructor, destructor, conversion and operator names
         // (WP-067a/WP-068b) are still stubs; report them by name.
@@ -619,6 +683,26 @@ impl Sema<'_, '_> {
         // (`constexpr`/`consteval`/`inline`, WP-3732); one matched per
         // specialization names a candidate.
         let pending = self.pending_qualified_friend.take().filter(|p| p.0 == f);
+        let rule = if d.qualifier.is_none() {
+            FriendBindingRule::InnermostNamespace
+        } else if local {
+            FriendBindingRule::EnclosingClass
+        } else {
+            FriendBindingRule::Qualified
+        };
+        let deferred = pending.is_some_and(|p| p.1)
+            || (d.qualifier.is_none() && self.in_templated_class(Some(record)));
+        let mut bound = if deferred {
+            self.friend_pattern_prev.get(&f).copied()
+        } else if self.is_invalid_decl(f) {
+            self.ast.prev(f)
+        } else {
+            Some(target)
+        };
+        let introduces = !deferred
+            && rule == FriendBindingRule::InnermostNamespace
+            && bound.is_some()
+            && self.ast.prev(f).is_none();
         let (specs, _) = friend_decl_specs(ds);
         if d.qualifier_nns.is_some() || !specs.is_empty() {
             let dname = d.fn_decl_name(name);
@@ -627,12 +711,14 @@ impl Sema<'_, '_> {
             if pending.is_some_and(|p| p.1) {
                 row.flags |= FriendFormFlags::DEPENDENT;
                 row.entity = self.friend_fn_candidate(f, d, dname, ty, head);
+                bound = row.entity;
             }
             self.record_friend_form(fd, row, spec_locs);
         }
         if let Some((f, _)) = pending {
             self.friend_fn_decls.insert(f, fd);
         }
+        self.record_friend_binding(fd, rule, bound, introduces);
         Some(fd)
     }
 
@@ -765,6 +851,7 @@ impl Sema<'_, '_> {
                 self.push_friend(first);
             }
             let entity = pattern.map(|p| self.ast.first(p));
+            self.record_friend_binding(fd, FriendBindingRule::Qualified, entity, false);
             self.record_special_friend_form(fd, ds, d, (kind, head), Some(PerSpec(entity)));
             return Some(fd);
         }
@@ -845,6 +932,7 @@ impl Sema<'_, '_> {
                     self.check_friend_constexpr_redecl(target, cx, at);
                 }
                 let fd = self.builder().friend(record, at, FriendTarget::Decl(target));
+                self.record_friend_binding(fd, FriendBindingRule::Qualified, Some(target), false);
                 if self.ast.types.has_written_exprs(ty) {
                     self.builder().set_written_decl_type(fd, ty);
                 }
@@ -956,9 +1044,12 @@ impl Sema<'_, '_> {
         at: Loc,
     ) -> DeclId {
         let Some(t) = t else {
-            return self.builder().friend(record, at, FriendTarget::Type { ty, owned_tag: None });
+            let fd = self.builder().friend(record, at, FriendTarget::Type { ty, owned_tag: None });
+            self.record_friend_binding(fd, FriendBindingRule::Qualified, None, false);
+            return fd;
         };
         let fd = self.builder().friend(record, at, FriendTarget::Decl(t));
+        self.record_friend_binding(fd, FriendBindingRule::Qualified, Some(t), false);
         if self.ast.types.has_written_exprs(ty) {
             self.builder().set_written_decl_type(fd, ty);
         }
@@ -1153,7 +1244,7 @@ impl Sema<'_, '_> {
         ds: &DeclSpec,
         base: QualType,
         record: DeclId,
-        owned: Option<DeclId>,
+        (owned, tag_binding): (Option<DeclId>, Option<FriendBinding>),
         friend_loc: Loc,
     ) -> Option<DeclId> {
         let pending_head = self.pending_friend_class_head.take();
@@ -1185,37 +1276,14 @@ impl Sema<'_, '_> {
         // `act_on_friend_tag`).
         if let Some(t) = self.friend_class_template.take() {
             let loc = ds.type_loc.unwrap_or(friend_loc);
-            let fd = self.builder().friend(record, loc, FriendTarget::Decl(t));
-            let first = self.ast.first(t);
-            let ok = match pending_head {
-                Some((Some(head), _)) => self.check_friend_class_template_head(t, head),
-                _ => true,
-            };
-            if ok {
-                self.push_friend(first);
-            } else {
-                self.invalidate(fd);
-            }
-            // `template<class U> friend class N::X;` and unqualified
-            // `template<class U> friend struct In;` naming an enclosing
-            // member template: a class friend with an own head whose target
-            // is the befriended template itself has a row (spec/ast.md §23.1).
-            if let Some((head, nloc)) = pending_head {
-                let name = self.ast.decls.get(t).name();
-                let mut row = FriendForm::new(FriendFormKind::Class, name, nloc);
-                if let Some((nns, qloc)) = pending_qual {
-                    row.qualifier = Some(nns);
-                    row.qualifier_loc = qloc;
-                    if self.nns_is_global_first(nns) {
-                        row.flags |= FriendFormFlags::GLOBAL;
-                    }
-                }
-                row.heads = self.friend_heads_list(head.as_slice());
-                self.record_friend_form(fd, row, FriendDeclSpecLocs::NONE);
-            } else if let Some(info) = self.ast.template_info(t) {
-                let h = info.params;
-                self.record_friend_head_refs_for(&[h]);
-            }
+            let fd = self.declare_friend_class_template(
+                record,
+                loc,
+                t,
+                tag_binding,
+                pending_head,
+                pending_qual,
+            );
             return Some(fd);
         }
         // [temp.friend]/1: a friend class template is declared by an
@@ -1268,6 +1336,19 @@ impl Sema<'_, '_> {
         }
         let target = FriendTarget::Type { ty: base, owned_tag: owned };
         let fd = self.builder().friend(record, loc, target);
+        let b = tag_binding.unwrap_or_else(|| FriendBinding {
+            rule: if ds.tag_qual_nns.is_some() || self.type_written_qualifier(base).is_some() {
+                FriendBindingRule::Qualified
+            } else {
+                FriendBindingRule::Ordinary
+            },
+            bound: self.friend_type_binding_target(base),
+            via: ds.friend_type_via.or_else(|| {
+                self.written_type_entity(base, 0).and_then(|(_, s)| self.ast.shadow_using(s?))
+            }),
+            introduces: false,
+        });
+        self.write_friend_binding(fd, b);
         // `friend class X<T>;` naming the current instantiation
         // befriends the pattern too ([temp.dep.type]/1): its own
         // members are checked against it before instantiation.
@@ -1278,6 +1359,65 @@ impl Sema<'_, '_> {
             self.push_friend(c);
         }
         Some(fd)
+    }
+
+    /// Records the template selected by a class-key friend declaration.
+    fn declare_friend_class_template(
+        &mut self,
+        record: DeclId,
+        loc: Loc,
+        t: DeclId,
+        tag_binding: Option<FriendBinding>,
+        pending_head: Option<(Option<TemplateParamListId>, Loc)>,
+        pending_qual: Option<(NnsId, Loc)>,
+    ) -> DeclId {
+        let fd = self.builder().friend(record, loc, FriendTarget::Decl(t));
+        let first = self.ast.first(t);
+        let ok = match pending_head {
+            Some((Some(head), _)) => self.check_friend_class_template_head(t, head),
+            _ => true,
+        };
+        if ok {
+            self.push_friend(first);
+        } else {
+            self.invalidate(fd);
+        }
+        let b = tag_binding.unwrap_or(FriendBinding {
+            rule: FriendBindingRule::Qualified,
+            bound: Some(t),
+            via: None,
+            introduces: false,
+        });
+        self.write_friend_binding(
+            fd,
+            FriendBinding {
+                bound: ok.then_some(b.bound).flatten(),
+                via: ok.then_some(b.via).flatten(),
+                introduces: ok && b.introduces,
+                ..b
+            },
+        );
+        // `template<class U> friend class N::X;` and unqualified
+        // `template<class U> friend struct In;` naming an enclosing
+        // member template: a class friend with an own head whose target
+        // is the befriended template itself has a row (spec/ast.md §23.1).
+        if let Some((head, nloc)) = pending_head {
+            let name = self.ast.decls.get(t).name();
+            let mut row = FriendForm::new(FriendFormKind::Class, name, nloc);
+            if let Some((nns, qloc)) = pending_qual {
+                row.qualifier = Some(nns);
+                row.qualifier_loc = qloc;
+                if self.nns_is_global_first(nns) {
+                    row.flags |= FriendFormFlags::GLOBAL;
+                }
+            }
+            row.heads = self.friend_heads_list(head.as_slice());
+            self.record_friend_form(fd, row, FriendDeclSpecLocs::NONE);
+        } else if let Some(info) = self.ast.template_info(t) {
+            let h = info.params;
+            self.record_friend_head_refs_for(&[h]);
+        }
+        fd
     }
 
     /// [temp.over.link]/6, [temp.friend]/1, [temp.constr.decl]: checks the
@@ -1368,63 +1508,16 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_constinit_non_var, l);
         }
         let cx = friend_decl_specs(ds).0.constexpr_kind();
+        let rule = if d.qualifier.is_some() {
+            FriendBindingRule::Qualified
+        } else {
+            FriendBindingRule::Ordinary
+        };
         let found = self.friend_spec_lookup(name, d.qualifier);
-        let templates = self.function_templates_in(&found);
         if self.in_template() {
-            if templates.is_empty() {
-                self.dependent_spec_no_candidate(
-                    DiagId::sema_dependent_friend_spec_no_candidate,
-                    &found,
-                    loc,
-                );
-                return None;
-            }
-            // A specialization that depends on nothing of the template is
-            // matched where written ([temp.res.general]/6.4; clang
-            // `CheckFunctionTemplateSpecialization` at the definition):
-            // when no template matches it is an error now, and the
-            // friend is dropped (`friend void A::f<0>(int);`).
-            let matched = if self.friend_spec_dependent(d, ty, &sid.args) {
-                None
-            } else {
-                let explicit = Some(self.ast.types.arg_list(&sid.args));
-                // Its `constexpr` agreement ([dcl.constexpr]/1) is checked
-                // when the class is instantiated, as the friend declares
-                // the specialization only then ([temp.inst]/4: GCC and
-                // clang accept `friend constexpr void f<>(int);` in a
-                // template never instantiated, WP-3846).
-                Some(self.match_function_spec_in(&templates, explicit, name, ty, false, loc)?)
-            };
-            let target = FriendTarget::Type { ty, owned_tag: None };
-            let fd = self.builder().friend(record, loc, target);
-            // Its row (spec/ast.md §23): the written arguments and the
-            // templates found, matched per specialization.
-            let (mut row, spec_locs) =
-                self.friend_form_of(FriendFormKind::Specialization, ds, d, name);
-            row.found = self.ast.lists.push(&templates);
-            row.entity = match (matched, templates.as_slice()) {
-                (Some(m), _) => Some(self.ast.first(m.template)),
-                (None, [one]) => Some(self.ast.first(*one)),
-                (None, _) => None,
-            };
-            if matched.is_none() {
-                row.flags |= FriendFormFlags::DEPENDENT;
-            }
-            self.record_friend_form(fd, row, spec_locs);
-            // Its written name: the template matched, else the
-            // candidates, decided per specialization (spec/ast.md §18.4),
-            // with the row's candidate (§23.3).
-            if let Some(id) = d.id_ref {
-                match matched {
-                    Some(m) => self.note_written_spec_template(id, m.template),
-                    None => self.note_written_friend_spec(id, fd, &templates, d.qualifier),
-                }
-            }
-            if d.late_noexcept.is_some() {
-                self.friend_late_exc.insert(fd);
-            }
-            return Some(fd);
+            return self.declare_pattern_friend_spec(record, (ds, d), ty, (name, rule), &found);
         }
+        let templates = self.function_templates_in(&found.decls);
         let explicit = Some(self.ast.types.arg_list(&sid.args));
         let m = self.match_function_spec_in(&templates, explicit, name, ty, false, loc)?;
         if let Some(id) = d.id_ref {
@@ -1448,12 +1541,100 @@ impl Sema<'_, '_> {
             self.check_friend_access_noted(m.spec, loc, Some(loc));
         }
         let fd = self.befriend_spec(record, m.spec, loc);
+        self.write_friend_binding(
+            fd,
+            FriendBinding {
+                rule,
+                bound: Some(m.spec),
+                via: self.friend_spec_via(&found, m.template),
+                introduces: false,
+            },
+        );
         if self.ast.types.has_written_exprs(ty) {
             self.builder().set_written_decl_type(fd, ty);
         }
         let (mut row, spec_locs) = self.friend_form_of(FriendFormKind::Specialization, ds, d, name);
         row.found = self.ast.lists.push(&templates);
         self.record_friend_form(fd, row, spec_locs);
+        Some(fd)
+    }
+
+    /// Records a friend template-id in the pattern, matching it immediately
+    /// when its type and template arguments are independent of the pattern.
+    fn declare_pattern_friend_spec(
+        &mut self,
+        record: DeclId,
+        (ds, d): (&DeclSpec, &Declarator),
+        ty: QualType,
+        (name, rule): (DeclName, FriendBindingRule),
+        found: &Found,
+    ) -> Option<DeclId> {
+        let sid = d.spec_id.as_ref()?;
+        let loc = d.name_loc();
+        let templates = self.function_templates_in(&found.decls);
+        if templates.is_empty() {
+            self.dependent_spec_no_candidate(
+                DiagId::sema_dependent_friend_spec_no_candidate,
+                &found.decls,
+                loc,
+            );
+            return None;
+        }
+        // A specialization that depends on nothing of the template is
+        // matched where written ([temp.res.general]/6.4; clang
+        // `CheckFunctionTemplateSpecialization` at the definition):
+        // when no template matches it is an error now, and the
+        // friend is dropped (`friend void A::f<0>(int);`).
+        let matched = if self.friend_spec_dependent(d, ty, &sid.args) {
+            None
+        } else {
+            let explicit = Some(self.ast.types.arg_list(&sid.args));
+            // Its `constexpr` agreement ([dcl.constexpr]/1) is checked
+            // when the class is instantiated, as the friend declares
+            // the specialization only then ([temp.inst]/4: GCC and
+            // clang accept `friend constexpr void f<>(int);` in a
+            // template never instantiated, WP-3846).
+            Some(self.match_function_spec_in(&templates, explicit, name, ty, false, loc)?)
+        };
+        let target = FriendTarget::Type { ty, owned_tag: None };
+        let fd = self.builder().friend(record, loc, target);
+        // Its row (spec/ast.md §23): the written arguments and the
+        // templates found, matched per specialization.
+        let (mut row, spec_locs) = self.friend_form_of(FriendFormKind::Specialization, ds, d, name);
+        row.found = self.ast.lists.push(&templates);
+        row.entity = match (matched, templates.as_slice()) {
+            (Some(m), _) => Some(self.ast.first(m.template)),
+            (None, [one]) => Some(self.ast.first(*one)),
+            (None, _) => None,
+        };
+        self.write_friend_binding(
+            fd,
+            FriendBinding {
+                rule,
+                bound: matched.map(|m| m.spec).or(row.entity),
+                via: row.entity.and_then(|t| self.friend_spec_via(found, t)),
+                introduces: false,
+            },
+        );
+        if matched.is_none() {
+            row.flags |= FriendFormFlags::DEPENDENT;
+            if row.entity.is_none() {
+                self.record_friend_overload_via(fd, &templates, found);
+            }
+        }
+        self.record_friend_form(fd, row, spec_locs);
+        // Its written name: the template matched, else the
+        // candidates, decided per specialization (spec/ast.md §18.4),
+        // with the row's candidate (§23.3).
+        if let Some(id) = d.id_ref {
+            match matched {
+                Some(m) => self.note_written_spec_template(id, m.template),
+                None => self.note_written_friend_spec(id, fd, &templates, d.qualifier),
+            }
+        }
+        if d.late_noexcept.is_some() {
+            self.friend_late_exc.insert(fd);
+        }
         Some(fd)
     }
 
@@ -1506,6 +1687,9 @@ impl Sema<'_, '_> {
             self.check_friend_constexpr_redecl(m.spec, row.specs.constexpr_kind(), loc);
         }
         let fd = self.befriend_spec(record, m.spec, loc);
+        let binding = self.ast.friend_binding(pattern);
+        let via = binding.via.or_else(|| self.friend_overload_via(pattern, templates, m.template));
+        self.write_friend_binding(fd, FriendBinding { bound: Some(m.spec), via, ..binding });
         if self.ast.types.has_written_exprs(ty) {
             self.builder().set_written_decl_type(fd, ty);
         }
@@ -1556,7 +1740,8 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_constinit_non_var, l);
         }
         let cx = friend_decl_specs(ds).0.constexpr_kind();
-        let spec = self.match_function_spec_quiet(&templates, name, ty, loc)?.spec;
+        let m = self.match_function_spec_quiet(&templates, name, ty, loc)?;
+        let spec = m.spec;
         if self.inst.stack.is_empty() && !self.in_dependent_class(def) {
             self.check_friend_access_noted(spec, loc, Some(loc));
         }
@@ -1565,6 +1750,7 @@ impl Sema<'_, '_> {
         }
         self.templ.cur = None;
         let fd = self.befriend_spec(record, spec, loc);
+        self.record_friend_binding(fd, FriendBindingRule::Qualified, Some(spec), false);
         if self.ast.types.has_written_exprs(ty) {
             self.builder().set_written_decl_type(fd, ty);
         }
@@ -1584,7 +1770,7 @@ impl Sema<'_, '_> {
     /// [dcl.meaning.general]/2: ordinary lookup when unqualified; direct
     /// member lookup without using-directives, using-declarations, or base
     /// classes when qualified; WP-3806).
-    fn friend_spec_lookup(&self, name: DeclName, qualifier: Option<DeclId>) -> Vec<DeclId> {
+    fn friend_spec_lookup(&self, name: DeclName, qualifier: Option<DeclId>) -> Found {
         match qualifier {
             Some(q) => {
                 let ctx = if self.kind_of(q) == DeclKind::CXXRecord {
@@ -1592,14 +1778,49 @@ impl Sema<'_, '_> {
                 } else {
                     q
                 };
-                self.lookup_in_dn(ctx, name, LookupKind::Ordinary)
+                let found: Vec<_> = self
+                    .lookup_in_dn(ctx, name, LookupKind::Ordinary)
                     .found
                     .into_iter()
                     .filter(|&d| self.kind_of(d) != DeclKind::UsingShadow)
-                    .collect()
+                    .collect();
+                Found { decls: found.clone(), found, ..Found::default() }
             }
-            None => self.lookup_name_dn(name, LookupKind::Ordinary).decls,
+            None => self.lookup_name_dn(name, LookupKind::Ordinary),
         }
+    }
+
+    fn friend_spec_via(&self, lookup: &Found, template: DeclId) -> Option<DeclId> {
+        let template = self.ast.first(template);
+        lookup.decls.iter().zip(&lookup.found).find_map(|(&d, &raw)| {
+            (self.ast.first(d) == template).then(|| self.ast.shadow_using(raw)).flatten()
+        })
+    }
+
+    /// Saves the per-candidate owners when a dependent pattern has yet to
+    /// select a template. Candidate order is shared with `FriendForm::found`.
+    fn record_friend_overload_via(&mut self, fd: DeclId, templates: &[DeclId], lookup: &Found) {
+        let paths: Vec<_> = templates
+            .iter()
+            .map(|&t| self.friend_spec_via(lookup, t).map_or(0, RawId::raw))
+            .collect();
+        if paths.iter().any(|&raw| raw != 0) {
+            let list = self.ast.lists.push_raw(&paths);
+            let _ = self.ast.decls.cold.friend_spec_using_candidates.insert(fd, list);
+        }
+    }
+
+    /// Resolves the selected candidate's saved owner after substitution.
+    fn friend_overload_via(
+        &self,
+        pattern: DeclId,
+        templates: &[DeclId],
+        selected: DeclId,
+    ) -> Option<DeclId> {
+        let list = *self.ast.decls.cold.friend_spec_using_candidates.get(pattern)?;
+        let selected = self.ast.first(selected);
+        let i = templates.iter().position(|&t| self.ast.first(t) == selected)?;
+        DeclId::from_raw(*self.ast.lists.get(list).get(i)?)
     }
 
     /// The function template a friend declarator-id `name<...>` names
@@ -1610,7 +1831,7 @@ impl Sema<'_, '_> {
         qualifier: Option<DeclId>,
     ) -> Option<DeclId> {
         let found = self.friend_spec_lookup(name, qualifier);
-        self.function_templates_in(&found).first().copied()
+        self.function_templates_in(&found.decls).first().copied()
     }
 
     /// `friend void f<>(int);` where lookup of `f` finds no function
@@ -1627,7 +1848,7 @@ impl Sema<'_, '_> {
             let found = self.friend_spec_lookup(name, qualifier);
             self.dependent_spec_no_candidate(
                 DiagId::sema_dependent_friend_spec_no_candidate,
-                &found,
+                &found.decls,
                 loc,
             );
         } else {

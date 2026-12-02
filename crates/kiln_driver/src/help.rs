@@ -359,6 +359,9 @@ KILN DEVELOPMENT:
   -fkiln-dump-friend-forms
                           [kiln] Dump every friend's written form (with
                           -fsyntax-only)
+  -fkiln-dump-friend-bindings
+                          [kiln] Dump friend lookup decisions (with
+                          -fsyntax-only)
   -fkiln-dump-pp-record   [kiln] Dump the preprocessing record (with -E: the
                           origin of each token from a macro)
   -fkiln-dump-pp-record=source-order

@@ -104,7 +104,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 123;
+pub(crate) const IMAGE_VERSION: u32 = 124;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -683,6 +683,7 @@ enum Payload {
         specs: u8,
         spec_locs: [u32; 3],
         class_row: Option<Box<FriendClassRec>>,
+        binding: FriendBindingRec,
     },
     /// A dependent using-declarator in a class template (WP-1345,
     /// [`depusing`]): `typename` written, and the qualifier.
@@ -706,6 +707,14 @@ enum Payload {
     Asm {
         string: u32,
     },
+}
+
+/// The lookup rule and introduction flag, plus optional earlier records.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct FriendBindingRec {
+    flags: u8,
+    bound: u32,
+    via: u32,
 }
 
 /// The written `FriendFormKind::Class` metadata carried on a `Payload::Friend`
@@ -1434,7 +1443,10 @@ fn encode_decl(w: &mut Wr, d: &DeclRec) {
         | Payload::UsingDir { ns: x }
         | Payload::NsAlias { target: x }
         | Payload::UsingEnum { e: x } => w.u32(*x),
-        Payload::Friend { target, ty, owned, specs, spec_locs, class_row } => {
+        Payload::Friend { target, ty, owned, specs, spec_locs, class_row, binding } => {
+            w.u8(binding.flags);
+            w.u32(binding.bound);
+            w.u32(binding.via);
             w.u32(*target);
             match ty {
                 None => w.u8(0),
@@ -2065,6 +2077,7 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
         K_NS_ALIAS => Payload::NsAlias { target: r.u32()? },
         K_USING_ENUM => Payload::UsingEnum { e: r.u32()? },
         K_FRIEND => {
+            let binding = FriendBindingRec { flags: r.u8()?, bound: r.u32()?, via: r.u32()? };
             let target = r.u32()?;
             let ty = match r.u8()? {
                 0 => None,
@@ -2103,7 +2116,7 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
                 }
                 _ => return bad("bad flag byte"),
             };
-            Payload::Friend { target, ty, owned: owned_tag, specs, spec_locs, class_row }
+            Payload::Friend { target, ty, owned: owned_tag, specs, spec_locs, class_row, binding }
         }
         _ => return bad("unknown declaration kind"),
     };
@@ -6562,7 +6575,7 @@ impl Sema<'_, '_> {
                     asms.push((d, *string));
                     d
                 }
-                Payload::Friend { target, ty, owned, specs, spec_locs, class_row } => {
+                Payload::Friend { target, ty, owned, specs, spec_locs, class_row, binding } => {
                     let t = match ty {
                         None => FriendTarget::Decl(ids[*target as usize]),
                         Some(q) => FriendTarget::Type {
@@ -6571,6 +6584,15 @@ impl Sema<'_, '_> {
                         },
                     };
                     let fd = self.builder().friend(ctx, h.loc, t);
+                    self.write_friend_binding(
+                        fd,
+                        kiln_ast::FriendBinding {
+                            rule: binding.rule().expect("validated friend binding rule"),
+                            bound: at(binding.bound),
+                            via: at(binding.via),
+                            introduces: binding.introduces(),
+                        },
+                    );
                     if let Some(cr) = class_row {
                         let decl_target = ids[*target as usize];
                         let name = self.ast.decls.get(decl_target).name();

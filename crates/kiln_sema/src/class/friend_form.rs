@@ -145,6 +145,8 @@ impl Sema<'_, '_> {
         fd: DeclId,
         nns: Option<NnsId>,
     ) {
+        let binding = self.ast.friend_binding(pattern);
+        self.write_friend_binding(fd, kiln_ast::FriendBinding { introduces: false, ..binding });
         let Some(mut row) = self.ast.decls.friend_form_row(pattern).copied() else { return };
         if nns.is_some() {
             row.qualifier = nns;

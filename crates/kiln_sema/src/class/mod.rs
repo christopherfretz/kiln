@@ -354,6 +354,7 @@ impl Sema<'_, '_> {
         let base = match ellipsis {
             Some(at) if !self.is_error_type(base) && !self.has_unexpanded_pack(base) => {
                 self.friend_tag = None;
+                self.pending_friend_tag_binding = None;
                 self.error(DiagId::sema_pack_expansion_without_packs, at);
                 return None;
             }

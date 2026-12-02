@@ -23,6 +23,110 @@ use crate::names::DeclName;
 use crate::slot::AlreadySet;
 use crate::written_refs::{WrittenRef, WrittenRefId};
 
+/// The lookup rule used by a friend declaration (spec/ast.md §23.7).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
+#[repr(u8)]
+pub enum FriendBindingRule {
+    /// The innermost namespace, or the innermost non-class scope for a local class.
+    InnermostNamespace,
+    /// Ordinary lookup for an unqualified template-id or unqualified tagless type.
+    Ordinary,
+    /// Lookup by a qualified name, including a qualified special member.
+    Qualified,
+    /// Unqualified lookup selected a member of an enclosing class.
+    EnclosingClass,
+    /// The compiler supplied the friend without a written name to look up.
+    Implicit,
+    /// Unqualified class-template friend found in an enclosed namespace.
+    InnermostNamespaceSubtree,
+}
+
+/// The semantic binding of a friend, independent of its written form.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
+pub struct FriendBinding {
+    /// The lookup rule used by the friend declaration.
+    pub rule: FriendBindingRule,
+    /// The first declaration of the selected entity, or a known candidate
+    /// in a dependent pattern. A resolved function template-id names its
+    /// specialization. [`Ast::spec_info`] gives its primary template.
+    pub bound: Option<DeclId>,
+    /// The using-declaration owning the shadow through which lookup found the entity.
+    pub via: Option<DeclId>,
+    /// Whether this innermost-scope declaration introduced a new entity.
+    pub introduces: bool,
+}
+
+fn friend_dump_loc(sm: &SourceManager, main: Option<FileId>, loc: Loc) -> String {
+    match sm.line_col(sm.spelling_loc(loc)) {
+        Some(lc) if Some(lc.file) == main => format!("{}:{}", lc.line, lc.col),
+        Some(lc) => {
+            let name = sm.file_name(lc.file);
+            let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+            format!("{base}:{}:{}", lc.line, lc.col)
+        }
+        None => "?".to_string(),
+    }
+}
+
+impl Ast {
+    /// Returns the binding recorded for `d`, a `Friend` declaration.
+    ///
+    /// # Panics
+    /// If `d` is not a friend declaration.
+    pub fn friend_binding(&self, d: DeclId) -> FriendBinding {
+        assert_eq!(self.decls.get(d).kind(), DeclKind::Friend);
+        *self.decls.cold.friend_bindings.get(d).expect("a friend has a binding")
+    }
+
+    /// One line per friend binding, in declaration order.
+    pub fn dump_friend_bindings(&self, sm: &SourceManager, main: Option<FileId>) -> String {
+        // Keep the inline namespace when naming the declaration selected by lookup.
+        let names =
+            crate::dump::AstNames::for_debug_info_at(self, Some(sm), &[]).with_basename_locations();
+        let mut out = String::new();
+        for fd in self.decls.ids().filter(|&d| self.decls.get(d).kind() == DeclKind::Friend) {
+            let b = self.friend_binding(fd);
+            let at = friend_dump_loc(sm, main, self.decls.get(fd).loc());
+            let _ = write!(out, "{at} FriendBinding {:?} bound=", b.rule);
+            if let Some(d) = b.bound {
+                crate::types::TypeNames::write_decl_name(&names, d, true, &mut out);
+                let spec = self.spec_info(d).map(|(_, spec)| spec);
+                if let Some(spec) = spec {
+                    crate::types::write_arg_list_scoped_of(
+                        &self.types,
+                        &names,
+                        d,
+                        spec.print_args,
+                        &mut out,
+                    );
+                }
+                let _ = write!(out, "@{}", friend_dump_loc(sm, main, self.decls.get(d).loc()));
+                if self.decls.get(d).kind().is_function()
+                    && let Some(spec) = spec
+                {
+                    let template = self.first(spec.template);
+                    out.push_str(" template=");
+                    crate::types::TypeNames::write_decl_name(&names, template, true, &mut out);
+                    let _ = write!(
+                        out,
+                        "@{}",
+                        friend_dump_loc(sm, main, self.decls.get(template).loc())
+                    );
+                }
+            } else {
+                out.push_str("none");
+            }
+            if let Some(via) = b.via {
+                out.push_str(" via=");
+                crate::types::TypeNames::write_decl_name(&names, via, true, &mut out);
+                let _ = write!(out, "@{}", friend_dump_loc(sm, main, self.decls.get(via).loc()));
+            }
+            let _ = writeln!(out, " introduces={}", b.introduces);
+        }
+        out
+    }
+}
+
 /// What kind of friend a row describes (spec/ast.md §23.2).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
 #[repr(u8)]
@@ -692,17 +796,7 @@ impl Ast {
     /// per row, in declaration order.
     pub fn dump_friend_forms(&self, sm: &SourceManager, main: Option<FileId>) -> String {
         let names = crate::dump::AstNames::new(self);
-        let pos = |loc: Loc| -> String {
-            match sm.line_col(sm.spelling_loc(loc)) {
-                Some(lc) if Some(lc.file) == main => format!("{}:{}", lc.line, lc.col),
-                Some(lc) => {
-                    let n = sm.file_name(lc.file);
-                    let base = n.rsplit(['/', '\\']).next().unwrap_or(n);
-                    format!("{base}:{}:{}", lc.line, lc.col)
-                }
-                None => "?".to_string(),
-            }
-        };
+        let pos = |loc| friend_dump_loc(sm, main, loc);
         let decl = |d: DeclId, out: &mut String| {
             let mut s = String::new();
             crate::types::TypeNames::write_decl_name(&names, d, true, &mut s);
@@ -789,5 +883,10 @@ mod tests {
     #[test]
     fn row_is_40_bytes() {
         assert_eq!(size_of::<FriendForm>(), 40);
+    }
+
+    #[test]
+    fn binding_is_8_bytes() {
+        assert_eq!(size_of::<FriendBinding>(), 12);
     }
 }

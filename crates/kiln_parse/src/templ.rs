@@ -1939,7 +1939,7 @@ impl Parser<'_, '_> {
             }
             return None;
         };
-        self.parse_qualified_type_rest(q, TagKeyword::Typename)
+        self.parse_qualified_type_rest(q, TagKeyword::Typename, None)
     }
 
     /// The `template? name (< args >)?` after qualifier `q` naming a type:
@@ -1949,9 +1949,10 @@ impl Parser<'_, '_> {
         &mut self,
         q: Qualifier,
         kw: TagKeyword,
+        friend_via: Option<&mut Option<DeclId>>,
     ) -> Option<QualType> {
         if !self.s.records_written_refs() {
-            return self.parse_qualified_type_rest_inner(q, kw);
+            return self.parse_qualified_type_rest_inner(q, kw, friend_via);
         }
         // The name after the qualifier, and its qualifier link (the
         // qualifier was parsed just before; spec/ast.md §18.4).
@@ -1962,7 +1963,7 @@ impl Parser<'_, '_> {
         let name = self.ident_of(self.tok_at(at));
         let span = self.tok_at(at).span;
         let less = self.next_is_less(at + 1);
-        let ty = self.parse_qualified_type_rest_inner(q, kw);
+        let ty = self.parse_qualified_type_rest_inner(q, kw, friend_via);
         if self.pos() > at
             && let Some(name) = name
         {
@@ -1982,6 +1983,7 @@ impl Parser<'_, '_> {
         &mut self,
         q: Qualifier,
         kw: TagKeyword,
+        friend_via: Option<&mut Option<DeclId>>,
     ) -> Option<QualType> {
         let nns_end = self.prev_end();
         let template_kw = self.eat_kw(Kw::Template).is_some();
@@ -2045,10 +2047,17 @@ impl Parser<'_, '_> {
                 // Class templates of two namespaces (`W::S<int>` with an
                 // `S` in `W` and in an inline namespace of `W`):
                 // ambiguous, recovering with the first (WP-3856).
-                if matches!(
+                let namespace = matches!(
                     self.s.ast.decls.get(q.ctx).kind(),
                     DeclKind::Namespace | DeclKind::TranslationUnit
-                ) {
+                );
+                if let Some(via) = friend_via {
+                    *via = if namespace {
+                        self.s.diagnose_friend_type_name(name, Some(q.ctx), d, name_loc)
+                    } else {
+                        self.s.friend_type_name_via(name, Some(q.ctx), d)
+                    };
+                } else if namespace {
                     self.s.diagnose_ambiguous_name(name, Some(q.ctx), name_loc);
                 }
                 self.s.check_type_name_access(name, Some(q.ctx), d, name_loc);
@@ -2151,7 +2160,11 @@ impl Parser<'_, '_> {
             self.emit(d);
             return None;
         };
-        self.s.diagnose_ambiguous_name(name, Some(q.ctx), name_loc);
+        if let Some(via) = friend_via {
+            *via = self.s.diagnose_friend_type_name(name, Some(q.ctx), d, name_loc);
+        } else {
+            self.s.diagnose_ambiguous_name(name, Some(q.ctx), name_loc);
+        }
         // [class.qual]/2: `C::C` names C's constructors, not the class,
         // where the name is not a class-name (clang's `getTypeName`
         // `err_out_of_line_qualified_id_type_names_constructor`; the type
@@ -2325,7 +2338,11 @@ impl Parser<'_, '_> {
     /// a parameter of a function declared with an unqualified
     /// declarator-id at namespace or block scope) it is diagnosed and
     /// parsed as if `typename` were written.
-    pub(crate) fn parse_template_type_name(&mut self, ctx: DeclaratorContext) -> Option<QualType> {
+    pub(crate) fn parse_template_type_name(
+        &mut self,
+        ctx: DeclaratorContext,
+        friend_via: Option<&mut Option<DeclId>>,
+    ) -> Option<QualType> {
         let start = self.name_begin();
         let q = self.parse_nested_name_nns().ok()?;
         match q {
@@ -2334,6 +2351,9 @@ impl Parser<'_, '_> {
                 let name_span = self.bump().span;
                 let name_loc = name_span.lo;
                 let class = self.s.classify_name(name, None);
+                if let (Some(via), NameClass::TypeTemplate(d)) = (friend_via, class) {
+                    *via = self.s.friend_type_name_via(name, None, d);
+                }
                 let ty = match self.parse_template_id_rest(class, name, name_loc) {
                     Ok(TemplateIdRef::Type(t)) => Some(t),
                     _ => None,
@@ -2361,7 +2381,7 @@ impl Parser<'_, '_> {
                 {
                     self.diagnose_missing_typename(q, ctx, start);
                 }
-                self.parse_qualified_type_rest(q, TagKeyword::None)
+                self.parse_qualified_type_rest(q, TagKeyword::None, friend_via)
             }
         }
     }
@@ -2375,7 +2395,7 @@ impl Parser<'_, '_> {
     /// ([temp.res.general]/4 before P0634 too).
     pub(crate) fn parse_base_type_name(&mut self) -> Option<QualType> {
         let saved = std::mem::replace(&mut self.base_type_name, true);
-        let ty = self.parse_template_type_name(DeclaratorContext::TypeName);
+        let ty = self.parse_template_type_name(DeclaratorContext::TypeName, None);
         self.base_type_name = saved;
         ty
     }

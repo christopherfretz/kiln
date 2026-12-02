@@ -12,7 +12,9 @@
 //! grants only the members the rule names.
 
 use kiln_ast::decl::{DeclKind, FriendTarget};
-use kiln_ast::friend_form::{FriendDeclSpecLocs, FriendForm, FriendFormFlags, FriendFormKind};
+use kiln_ast::friend_form::{
+    FriendBindingRule, FriendDeclSpecLocs, FriendForm, FriendFormFlags, FriendFormKind,
+};
 use kiln_ast::ids::{ArgListId, TemplateParamListId};
 use kiln_ast::names::{DeclName, DeclNameKind, OverloadedOperator};
 use kiln_ast::types::{Nns, TagKeyword, TemplateArg, TypeFlags, TypeView};
@@ -97,7 +99,7 @@ enum MemberFriendClassCheck {
     Invalid,
     /// Matched a pattern member class template at depth 0 with equivalent head
     /// (clang accepts without `-Wunsupported-friend`).
-    MatchedTemplate,
+    MatchedTemplate(DeclId),
     /// Not checkable yet (forward-declared template, dependent enclosing class,
     /// non-pattern specialization, or non-template member class): emit
     /// `-Wunsupported-friend` and check at instantiation/access time.
@@ -253,6 +255,7 @@ impl Sema<'_, '_> {
         self.take_open_heads();
         let fd =
             self.builder().friend(record, loc, FriendTarget::Type { ty: base, owned_tag: None });
+        self.record_friend_binding(fd, FriendBindingRule::Qualified, None, false);
         let name = DeclName::ident(name);
         let at = ds.dependent_tag_name.unwrap_or(loc);
         let inner_list = heads.get(1).copied();
@@ -277,7 +280,9 @@ impl Sema<'_, '_> {
                 self.record_friend_form(fd, row, FriendDeclSpecLocs::NONE);
                 return Some(fd);
             }
-            MemberFriendClassCheck::MatchedTemplate => {}
+            MemberFriendClassCheck::MatchedTemplate(t) => {
+                self.record_friend_binding(fd, FriendBindingRule::Qualified, Some(t), false);
+            }
             MemberFriendClassCheck::Deferred => {
                 self.warn_unsupported_friend(nns, record, at);
             }
@@ -330,7 +335,7 @@ impl Sema<'_, '_> {
                     return MemberFriendClassCheck::Deferred;
                 }
                 return if self.check_template_heads_match(inner, old) {
-                    MemberFriendClassCheck::MatchedTemplate
+                    MemberFriendClassCheck::MatchedTemplate(t)
                 } else {
                     MemberFriendClassCheck::Invalid
                 };
@@ -572,6 +577,7 @@ impl Sema<'_, '_> {
         let at = d.name_loc();
         self.check_friend_constinit(ds);
         let fd = self.builder().friend(record, at, FriendTarget::Type { ty, owned_tag: None });
+        self.record_friend_binding(fd, FriendBindingRule::Qualified, None, false);
         let kind = match special {
             Some(SpecialName::Constructor(_)) => FriendFormKind::Constructor,
             Some(SpecialName::Destructor(_)) => FriendFormKind::Destructor,
@@ -610,6 +616,7 @@ impl Sema<'_, '_> {
         // (spec/ast.md §23.3).
         let e = self.member_friend_pattern_member(fd);
         self.ast.decls.set_friend_form_entity(fd, e);
+        self.record_friend_binding(fd, FriendBindingRule::Qualified, e, false);
         Some(fd)
     }
 

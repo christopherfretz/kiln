@@ -985,3 +985,293 @@ namespace N4 {\n\
     ];
     assert_eq!(rows, want);
 }
+
+#[test]
+fn friend_bindings_report_namespace_lookup_choices() {
+    use kiln_ast::friend_form::FriendBindingRule::{InnermostNamespace, Ordinary};
+
+    let inputs = [
+        (
+            include_str!(
+                "../../../tests/conformance/class.friend/binding-ordinary-template-id-run.cpp"
+            ),
+            Ordinary,
+            "acme::inner::g",
+            false,
+        ),
+        (
+            include_str!(
+                "../../../tests/conformance/class.friend/binding-innermost-template-run.cpp"
+            ),
+            InnermostNamespace,
+            "legacy::h",
+            true,
+        ),
+        (
+            include_str!(
+                "../../../tests/conformance/class.friend/binding-excludes-inline-namespace.cpp"
+            ),
+            InnermostNamespace,
+            "N::f",
+            true,
+        ),
+    ];
+    for (src, rule, bound, introduces) in inputs {
+        let (_, got) = parse_with(src, false, |ast, _| {
+            let d = ast.decls.ids().find(|&d| ast.decls.get(d).kind() == DeclKind::Friend).unwrap();
+            let binding = ast.friend_binding(d);
+            let t = binding.bound.unwrap();
+            assert_eq!(ast.first(t), t);
+            let matched = if rule == Ordinary {
+                let FriendTarget::Decl(specialization) = ast.decls.friend_target(d) else {
+                    panic!("expected a resolved specialization")
+                };
+                assert_eq!(t, ast.first(specialization));
+                ast.spec_info(t).expect("actual function specialization").1.template
+            } else {
+                t
+            };
+            (binding.rule, name(ast, matched), binding.introduces)
+        });
+        assert_eq!(got, (rule, bound.to_owned(), introduces));
+    }
+}
+
+#[test]
+fn friend_bindings_cover_types_qualified_members_and_substitution() {
+    use kiln_ast::friend_form::FriendBindingRule::{
+        EnclosingClass, InnermostNamespace, Ordinary, Qualified,
+    };
+
+    let src = r"
+struct Existing;
+namespace Q { struct Named; }
+template<class T> struct Tag;
+template<class T> void g(T);
+struct C {
+  friend struct Existing;
+  friend struct Introduced;
+  friend Existing;
+  friend int;
+  friend struct Tag<int>;
+  friend struct Q::Named;
+  friend void ::g<int>(int);
+};
+struct A { A(); ~A(); operator int() const; };
+struct B {
+  friend A::A();
+  friend A::~A();
+  friend A::operator int() const;
+};
+template<class T> struct Outer {
+  template<class U> struct Nested;
+  struct Inner { template<class U> friend struct Nested; };
+};
+void local() {
+  void seen(int);
+  struct L { friend void seen(int); friend struct Local; };
+}
+template<class T> struct Dep {
+  friend T;
+  friend void g<>(T);
+};
+template struct Dep<Existing>;
+";
+    let (parsed, rows) = parse_with(src, false, |ast, _| {
+        ast.decls
+            .ids()
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .map(|d| {
+                let b = ast.friend_binding(d);
+                let target = b.bound.map(|t| {
+                    assert_eq!(t, ast.first(t));
+                    let mut result = name(ast, t);
+                    if let Some((_, spec)) = ast.spec_info(t) {
+                        kiln_ast::types::write_arg_list_scoped_of(
+                            &ast.types,
+                            &AstNames::new(ast),
+                            t,
+                            spec.print_args,
+                            &mut result,
+                        );
+                    }
+                    result
+                });
+                (b.rule, target, b.introduces)
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    for (rule, target, introduces) in [
+        (InnermostNamespace, "Existing", false),
+        (InnermostNamespace, "Introduced", true),
+        (Ordinary, "Existing", false),
+        (Ordinary, "Tag<int>", false),
+        (Qualified, "Q::Named", false),
+        (Qualified, "g<int>", false),
+        (Qualified, "A::A", false),
+        (Qualified, "A::~A", false),
+        (Qualified, "A::operator int", false),
+        (EnclosingClass, "Outer::Nested", false),
+        (InnermostNamespace, "seen", false),
+        (InnermostNamespace, "Local", true),
+        (Ordinary, "T", false),
+        (Ordinary, "g", false),
+        (Ordinary, "g<Existing>", false),
+    ] {
+        assert!(rows.contains(&(rule, Some(target.to_owned()), introduces)), "{target}: {rows:?}");
+    }
+    assert!(rows.contains(&(Ordinary, None, false)), "{rows:?}");
+    assert_eq!(
+        rows.iter().filter(|r| **r == (Ordinary, Some("Existing".to_owned()), false)).count(),
+        2
+    );
+}
+
+#[test]
+fn friend_bindings_report_subtree_using_declarations_and_replay() {
+    use kiln_ast::friend_form::FriendBindingRule::{
+        InnermostNamespace, InnermostNamespaceSubtree, Ordinary,
+    };
+
+    let src = include_str!(
+        "../../../tests/conformance/class.friend/binding-class-template-subtree-run.cpp"
+    );
+    let (parsed, rows) = parse_with(src, false, |ast, _| {
+        let names = AstNames::for_debug_info(ast);
+        let name = |d| {
+            let mut out = String::new();
+            names.write_decl_name(d, true, &mut out);
+            out
+        };
+        ast.decls
+            .ids()
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .map(|d| {
+                let b = ast.friend_binding(d);
+                assert!(!b.introduces, "{b:?}");
+                assert!(b.via.is_none_or(|u| ast.decls.get(u).kind() == DeclKind::Using));
+                (b.rule, b.bound.map(name), b.via.map(name))
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    for (rule, target, via, count) in [
+        (InnermostNamespaceSubtree, Some("InlineCase::Nested::A"), None, 1),
+        (InnermostNamespaceSubtree, Some("UDeclCase::Nested::A"), Some("UDeclCase::A"), 3),
+        (InnermostNamespaceSubtree, Some("UDirCase::Nested::A"), None, 1),
+        (InnermostNamespace, None, None, 1),
+        (InnermostNamespace, Some("Outside::A"), Some("Replay::A"), 1),
+        (Ordinary, Some("Outside::Plain"), Some("TypeClient::Plain"), 1),
+        (InnermostNamespace, Some("Outside::Tag"), Some("TypeClient::Tag"), 1),
+    ] {
+        let n =
+            rows.iter().filter(|(r, t, u)| (*r, t.as_deref(), u.as_deref()) == (rule, target, via));
+        assert_eq!(n.count(), count, "{target:?}: {rows:?}");
+    }
+    assert_eq!(rows.len(), 9, "{rows:?}");
+
+    let src = include_str!(
+        "../../../tests/conformance/class.friend/binding-class-template-excludes-outside.cpp"
+    );
+    parse_with(src, false, |ast, _| {
+        let d = ast.decls.ids().find(|&d| ast.decls.get(d).kind() == DeclKind::Friend).unwrap();
+        let b = ast.friend_binding(d);
+        assert_eq!((b.rule, b.introduces, b.via), (InnermostNamespace, true, None));
+        assert_eq!(name(ast, b.bound.unwrap()), "Client::A");
+    });
+}
+
+#[test]
+fn friend_bindings_keep_the_shadow_owner_for_function_template_ids() {
+    let src = "\
+namespace Source { template<class U> void f(U); }\n\
+namespace Client {\n\
+  using Source::f;\n\
+  struct C { friend void f<>(C); };\n\
+  template<class T> struct D { friend void f<>(T); };\n\
+  template struct D<int>;\n\
+}\n";
+    let (parsed, count) = parse_with(src, false, |ast, _| {
+        ast.decls
+            .ids()
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .inspect(|&d| {
+                let b = ast.friend_binding(d);
+                let u = b.via.expect("lookup's using-declaration");
+                assert_eq!(ast.decls.get(u).kind(), DeclKind::Using);
+                assert_eq!(name(ast, u), "Client::f");
+                assert_eq!(b.rule, kiln_ast::FriendBindingRule::Ordinary);
+                assert_eq!(name(ast, b.bound.unwrap()), "Source::f");
+            })
+            .count()
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert_eq!(count, 3);
+}
+
+#[test]
+fn friend_bindings_select_the_shadow_owner_after_dependent_overload_selection() {
+    let src = "\
+namespace Left { template<class U> void choose(U); }\n\
+namespace Right { template<class U> void choose(U*); }\n\
+namespace Client {\n\
+  using Left::choose;\n\
+  using Right::choose;\n\
+  template<class T> struct Mix { friend void choose<>(T*); };\n\
+  template struct Mix<int>;\n\
+}\n";
+    let (parsed, rows) = parse_with(src, false, |ast, sources| {
+        ast.decls
+            .ids()
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .map(|d| {
+                let b = ast.friend_binding(d);
+                let bound = b.bound.map(|t| name(ast, t));
+                let via_line = b.via.map(|u| {
+                    assert_eq!(ast.decls.get(u).kind(), DeclKind::Using);
+                    sources.line_col(ast.decls.get(u).loc()).unwrap().line
+                });
+                (bound, via_line)
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert_eq!(rows, vec![(None, None), (Some("Right::choose".to_owned()), Some(5))]);
+}
+
+#[test]
+fn friend_bindings_report_using_declarations_for_qualified_types() {
+    let src = "\
+namespace Source { struct Plain; struct Tag; template<class T> struct Pack; }\n\
+namespace Qual { using Source::Plain; using Source::Tag; using Source::Pack; }\n\
+using Source::Pack;\n\
+struct Owner {\n\
+  friend Qual::Plain;\n\
+  friend struct Qual::Tag;\n\
+  friend Qual::Pack<int>;\n\
+  friend Pack<int>;\n\
+};\n";
+    let (parsed, rows) = parse_with(src, false, |ast, _| {
+        ast.decls
+            .ids()
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .map(|d| {
+                let b = ast.friend_binding(d);
+                let u = b.via.expect("friend selected through a using-declaration");
+                assert_eq!(ast.decls.get(u).kind(), DeclKind::Using);
+                assert!(!b.introduces);
+                (b.rule, name(ast, b.bound.unwrap()), name(ast, u))
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    use kiln_ast::FriendBindingRule::{Ordinary, Qualified};
+    let want = [
+        (Qualified, "Source::Plain", "Qual::Plain"),
+        (Qualified, "Source::Tag", "Qual::Tag"),
+        (Qualified, "Source::Pack", "Qual::Pack"),
+        (Ordinary, "Source::Pack", "Pack"),
+    ];
+    assert_eq!(rows, want.map(|(rule, target, via)| (rule, target.to_owned(), via.to_owned())));
+}

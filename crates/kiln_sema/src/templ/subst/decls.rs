@@ -2167,6 +2167,7 @@ impl Substituter<'_, '_, '_> {
         &mut self,
         ty: QualType,
         owned_tag: Option<DeclId>,
+        binding: kiln_ast::FriendBinding,
         loc: Loc,
     ) -> SubstResult<Option<DeclId>> {
         // `friend struct Z;` that first declared `Z` in the enclosing
@@ -2203,7 +2204,14 @@ impl Substituter<'_, '_, '_> {
             ds.named = Some(ty);
             ds.type_loc = Some(loc);
             ds.friend = Some(loc);
-            last = self.sema.act_on_friend(&ds, ty, None, loc).or(last);
+            if let Some(fd) = self.sema.act_on_friend(&ds, ty, None, loc) {
+                let target = self.sema.friend_type_binding_target(ty);
+                self.sema.write_friend_binding(
+                    fd,
+                    kiln_ast::FriendBinding { bound: target, introduces: false, ..binding },
+                );
+                last = Some(fd);
+            }
         }
         Ok(last)
     }
@@ -2262,6 +2270,8 @@ impl Substituter<'_, '_, '_> {
     /// A friend declaration of the pattern ([temp.friend]).
     pub(crate) fn friend_decl(&mut self, d: DeclId) -> SubstResult<Option<DeclId>> {
         let loc = self.sema.ast.decls.get(d).loc();
+        let binding = self.sema.ast.friend_binding(d);
+        let rule = binding.rule;
         // The friend's written form (spec/ast.md §23) says how it is
         // matched per specialization.
         let row = self.sema.ast.decls.friend_form_row(d).copied();
@@ -2324,9 +2334,9 @@ impl Substituter<'_, '_, '_> {
             // only; its instantiation befriends nothing yet (WP-1466
             // follow-up, spec/sema-class.md).
             FriendTarget::Type { ty, .. } if self.sema.ast.types.is_function(ty) => Ok(None),
-            FriendTarget::Type { ty, owned_tag } => self.friend_type(ty, owned_tag, loc),
+            FriendTarget::Type { ty, owned_tag } => self.friend_type(ty, owned_tag, binding, loc),
             FriendTarget::Decl(t) if self.sema.kind_of(t) == DeclKind::ClassTemplate => {
-                self.friend_class_template(t, row, loc)
+                self.friend_class_template(t, row, binding, loc)
             }
             FriendTarget::Decl(t) if self.sema.kind_of(t) == DeclKind::FunctionTemplate => {
                 self.friend_function_template(t, loc).map(Some)
@@ -2342,6 +2352,7 @@ impl Substituter<'_, '_, '_> {
                 // each specialization befriends the same member.
                 let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
                 let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(f));
+                self.sema.record_friend_binding(fd, rule, Some(f), false);
                 let first = self.sema.ast.first(f);
                 self.sema.push_friend(first);
                 Ok(Some(fd))
@@ -2360,6 +2371,14 @@ impl Substituter<'_, '_, '_> {
                 let r = self.function_decl(f, ctx, Some(loc));
                 self.sema.friend_template_apart = saved;
                 let r = r?;
+                if matches!(
+                    rule,
+                    kiln_ast::friend_form::FriendBindingRule::EnclosingClass
+                        | kiln_ast::friend_form::FriendBindingRule::Implicit
+                ) {
+                    let b = self.sema.ast.friend_binding(r);
+                    self.sema.record_friend_binding(r, rule, b.bound, false);
+                }
                 // A friend redeclaring a member of another class
                 // (`friend R B<T>::f(...)`) is no member of this one: the
                 // member keeps its own pattern (that of `B<A>`, an
@@ -2399,6 +2418,7 @@ impl Substituter<'_, '_, '_> {
         &mut self,
         t: DeclId,
         row: Option<kiln_ast::friend_form::FriendForm>,
+        binding: kiln_ast::FriendBinding,
         loc: Loc,
     ) -> SubstResult<Option<DeclId>> {
         let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
@@ -2413,7 +2433,7 @@ impl Substituter<'_, '_, '_> {
             && row.is_none()
             && self.sema.ast.decls.get(t).misc().friend() != FriendKind::None
         {
-            return self.instantiate_unqual_friend_class_template(t, record, loc);
+            return self.instantiate_unqual_friend_class_template(t, record, binding, loc);
         }
         let t = if in_class { self.find_instantiated_decl(t, loc)? } else { t };
         let written_head = row
@@ -2421,6 +2441,10 @@ impl Substituter<'_, '_, '_> {
             .and_then(|r| self.sema.ast.lists.iter::<TemplateParamListId>(r.heads).last());
         let (ok, sub_head) = self.check_friend_class_head(t, written_head);
         let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(t));
+        self.sema.write_friend_binding(
+            fd,
+            kiln_ast::FriendBinding { bound: ok.then_some(t), introduces: false, ..binding },
+        );
         if ok {
             let first = self.sema.ast.first(t);
             self.sema.push_friend(first);
@@ -2450,7 +2474,7 @@ impl Substituter<'_, '_, '_> {
     /// hidden friend templates, inline namespaces of `ns`, and using-declarators
     /// in `ns` naming a class template in any namespace — never using the
     /// point-of-instantiation scope), returning
-    /// `(found_template, target_namespace)`. A prior template found at the
+    /// `(found_template, target_namespace, using-declaration)`. A prior template found at the
     /// pattern's definition in an enclosed unnamed namespace already set
     /// `pat_rec`'s semantic context to that namespace, so `lookup_local(ns, …)`
     /// finds it directly without consulting the current scope.
@@ -2458,7 +2482,7 @@ impl Substituter<'_, '_, '_> {
         &self,
         ns: DeclId,
         name: kiln_ast::names::DeclName,
-    ) -> (Option<DeclId>, DeclId) {
+    ) -> (Option<DeclId>, DeclId, Option<DeclId>) {
         let local_raw: Vec<DeclId> = self.sema.ast.lookup_local(ns, name).iter().collect();
         if let Some(d) = local_raw
             .iter()
@@ -2478,9 +2502,9 @@ impl Substituter<'_, '_, '_> {
                         && self.sema.ast.first(c) != self.sema.ast.first(ns)
                 })
                 .unwrap_or(ns);
-            return (Some(d), target_ns);
+            return (Some(d), target_ns, None);
         }
-        if let Some((d, c)) = local_raw
+        if let Some((d, c, s)) = local_raw
             .iter()
             .copied()
             .filter(|&d| self.sema.kind_of(d) == DeclKind::UsingShadow)
@@ -2489,12 +2513,12 @@ impl Substituter<'_, '_, '_> {
                 let c = self.sema.ast.redecl_context(self.sema.ast.decls.get(d).ctx()?);
                 (self.sema.kind_of(d) == DeclKind::ClassTemplate
                     && self.sema.kind_of(c) == DeclKind::Namespace)
-                    .then_some((d, c))
+                    .then_some((d, c, s))
             })
         {
-            return (Some(d), c);
+            return (Some(d), c, self.sema.ast.shadow_using(s));
         }
-        (None, ns)
+        (None, ns, None)
     }
 
     /// [temp.friend]/1, [temp.over.link]/6, [namespace.memdef]/3 (WP-3781):
@@ -2510,6 +2534,7 @@ impl Substituter<'_, '_, '_> {
         &mut self,
         t: DeclId,
         record: DeclId,
+        binding: kiln_ast::FriendBinding,
         loc: Loc,
     ) -> SubstResult<Option<DeclId>> {
         let info = *self.sema.ast.template_info(t).ok_or(SubstFail)?;
@@ -2523,8 +2548,11 @@ impl Substituter<'_, '_, '_> {
         let list = self.friend_head(info.params, None)?;
         self.sema.ast.written_refs.alias_friend_head_refs(info.params, list);
         let depth = self.sema.ast.templates.param_list(list).depth;
-        let (prev_tmpl, ns) =
-            if depth == 0 { self.find_prev_friend_class_template(ns, name) } else { (None, ns) };
+        let (prev_tmpl, ns, via) = if depth == 0 {
+            self.find_prev_friend_class_template(ns, name)
+        } else {
+            (None, ns, None)
+        };
 
         let (prev_pat, prev_t, old, heads_match) = if let Some(pt) = prev_tmpl {
             let prev_pat = self.sema.pattern_of(pt).map(|p| self.sema.ast.latest(p));
@@ -2585,6 +2613,23 @@ impl Substituter<'_, '_, '_> {
             }
         }
         let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(t_inst));
+        let binding = if depth == 0 {
+            let rule = self.sema.class_template_friend_namespace_rule(record, prev_tmpl);
+            let via = via.or_else(|| {
+                (prev_tmpl.map(|t| self.sema.ast.first(t)) == binding.bound)
+                    .then_some(binding.via)
+                    .flatten()
+            });
+            kiln_ast::FriendBinding {
+                rule,
+                bound: heads_match.then_some(t_inst),
+                via: heads_match.then_some(via).flatten(),
+                introduces: heads_match && prev_t.is_none(),
+            }
+        } else {
+            kiln_ast::FriendBinding { introduces: false, ..binding }
+        };
+        self.sema.write_friend_binding(fd, binding);
         self.sema.ast.templates.dependent_depth -= 1;
 
         if heads_match {
