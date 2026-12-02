@@ -8,6 +8,25 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-3861)
+
+- An in-class explicit specialization of a constructor or `operator=`
+  template of a class template (`template<> W(short) {}`, CWG727) is now
+  the instantiated member template's specialization in every
+  instantiation of the class, so it keeps the template's `explicit` /
+  `explicit(expr)` ([temp.expl.spec]/2, [dcl.fct.spec]/3): conversions,
+  copy-initialization and overload resolution no longer treat it as a
+  converting constructor. One that only an instantiation deduces
+  (`template<> Q(T)` of `template<class U> Q(U *)`) is matched there,
+  also when the class template comes from a module built with
+  `-fkiln-bmi-image`. An out-of-class `template<> template<>
+  W<int>::W(short) {}` redefines that specialization; with a single
+  `template<>` the definition matches no declaration, as in clang.
+- A variable template or static data member template declared with a
+  class template placeholder (`template<class T> H v = T{};`) deduces
+  its type when a specialization is named, so `decltype(v<int>)` is
+  `H<int>` ([dcl.type.class.deduct]/1, [temp.inst]/7).
+
 ### Fixed (WP-4018)
 
 - Prototype `ParmVar` declarations created while parsing a qualified
