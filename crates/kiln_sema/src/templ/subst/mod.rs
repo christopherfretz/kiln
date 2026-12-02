@@ -240,6 +240,13 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// a member class template whose semantic context owns only levels `< lo`
     /// (`check_friend_class_head`; WP-3782).
     pub(crate) unsubst_range: Option<(u16, u16)>,
+    /// Enclosing `(pattern_fn, inst_fn, target_child)` triples recorded by
+    /// [`Substituter::seed_enclosing_params`] so enclosing function-body locals
+    /// are mapped lazily on first local lookup (WP-3953).
+    pub(crate) enclosing_fns: Vec<(DeclId, DeclId, DeclId)>,
+    /// Whether [`Self::enclosing_fns`] have already been expanded into
+    /// [`Self::locals`].
+    pub(crate) enclosing_locals_seeded: bool,
 }
 
 impl std::fmt::Debug for Substituter<'_, '_, '_> {
@@ -299,6 +306,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             param_attrs_from: None,
             oper_operands: None,
             unsubst_range: None,
+            enclosing_fns: Vec::new(),
+            enclosing_locals_seeded: false,
         }
     }
 
@@ -1398,7 +1407,15 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// pattern, a member of an instantiated class, or `d` itself when it
     /// is not in a dependent context.
     pub fn find_instantiated_decl(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
-        if let Some(&x) = self.locals.get(&d) {
+        let mapped = match self.locals.get(&d).copied() {
+            Some(x) => Some(x),
+            None if !self.enclosing_locals_seeded && !self.enclosing_fns.is_empty() => {
+                self.maybe_seed_enclosing_locals(d);
+                self.locals.get(&d).copied()
+            }
+            None => None,
+        };
+        if let Some(x) = mapped {
             return match x {
                 DeclOrPack::Decl(x) => {
                     if self.lambda_bodies == 0 && self.failed_inits.contains(&x) {

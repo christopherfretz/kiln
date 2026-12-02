@@ -2201,6 +2201,46 @@ impl Sema<'_, '_> {
         q.is_const() && !q.is_volatile() && self.is_integral_or_enum(ty)
     }
 
+    /// The type of the instantiated definition of static data member `v`
+    /// (see `instantiate_static_member_def`): the member's own, or for a
+    /// member declared as an array of unknown bound, the out-of-line
+    /// definition `pdef`'s instantiated type.
+    fn static_member_def_type(
+        &mut self,
+        v: DeclId,
+        pdef: DeclId,
+        spec: DeclId,
+        args: &MultiLevelArgs,
+        pairs: &[(DeclId, DeclId)],
+    ) -> QualType {
+        let pn = *self.ast.decls.get(pdef);
+        let ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
+        // A member declared as an array of unknown bound gets its bound
+        // from the out-of-line definition ([dcl.array]/3), whose type is
+        // the one instantiated (clang `InstantiateVariableDefinition`):
+        // `static T s[];` ... `template<class U> T C<U>::s[N];`, as in
+        // libstdc++'s copy-on-write `basic_string::_Rep::_S_empty_rep_storage`.
+        let incomplete = |s: &Self, t: QualType| {
+            matches!(s.ast.types.canonical_view(t), TypeView::IncompleteArray(_))
+        };
+        if incomplete(self, ty)
+            && let Some(pty) = pn.ty()
+            && !incomplete(self, pty)
+        {
+            let sty = self.in_inst_context(spec, |s| {
+                let mut sub = Substituter::new(s, args);
+                sub.entity = Some(spec);
+                sub.map_contexts(pairs);
+                let scope = sub.decl_written_scope(pdef, pn.loc());
+                sub.with_written_scope(scope, |sub| sub.ty(pty, pn.loc())).ok()
+            });
+            if let Some(t) = sty.filter(|&t| !self.is_error_type(t)) {
+                return t;
+            }
+        }
+        ty
+    }
+
     /// Instantiates the definition of non-inline static data member `v`
     /// of a specialization from its pattern's out-of-line definition
     /// ([temp.inst]/4, [class.static.data]/3): a redeclaration of `v`
@@ -2245,6 +2285,14 @@ impl Sema<'_, '_> {
         if !self.push_inst_frame(FrameKind::StaticDataMember, v, pdef, poi) {
             return;
         }
+        let first = self.ast.first(v);
+        if let Some((i, _)) = self.ast.member_spec_info(first) {
+            self.ast.templates.update_member_spec(i, |m| {
+                if m.point_of_instantiation == Loc::INVALID {
+                    m.point_of_instantiation = poi;
+                }
+            });
+        }
         // In an evaluation session's run or on-demand read: a unit of its
         // own, as the in-class initializer's is (spec/eval-session.md
         // §5.1; WP-2451), so a later run that reaches it replays its
@@ -2261,30 +2309,7 @@ impl Sema<'_, '_> {
         }
         let pn = *self.ast.decls.get(pdef);
         let lexical = self.ast.decls.lexical_ctx(pdef).unwrap_or(self.ast.tu);
-        let mut ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
-        // A member declared as an array of unknown bound gets its bound
-        // from the out-of-line definition ([dcl.array]/3), whose type is
-        // the one instantiated (clang `InstantiateVariableDefinition`):
-        // `static T s[];` ... `template<class U> T C<U>::s[N];`, as in
-        // libstdc++'s copy-on-write `basic_string::_Rep::_S_empty_rep_storage`.
-        let incomplete = |s: &Self, t: QualType| {
-            matches!(s.ast.types.canonical_view(t), TypeView::IncompleteArray(_))
-        };
-        if incomplete(self, ty)
-            && let Some(pty) = pn.ty()
-            && !incomplete(self, pty)
-        {
-            let sty = self.in_inst_context(spec, |s| {
-                let mut sub = Substituter::new(s, &args);
-                sub.entity = Some(spec);
-                sub.map_contexts(&pairs);
-                let scope = sub.decl_written_scope(pdef, pn.loc());
-                sub.with_written_scope(scope, |sub| sub.ty(pty, pn.loc())).ok()
-            });
-            if let Some(t) = sty.filter(|&t| !self.is_error_type(t)) {
-                ty = t;
-            }
-        }
+        let ty = self.static_member_def_type(v, pdef, spec, &args, &pairs);
         let vspec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
         let pspec = self.ast.decls.var(pdef).map(|x| x.spec).unwrap_or_default();
         let spec_bits = pspec
@@ -2379,6 +2404,14 @@ impl Sema<'_, '_> {
         }
         if !self.push_inst_frame(FrameKind::StaticDataMember, v, pattern, poi) {
             return;
+        }
+        let first = self.ast.first(v);
+        if let Some((i, _)) = self.ast.member_spec_info(first) {
+            self.ast.templates.update_member_spec(i, |m| {
+                if m.point_of_instantiation == Loc::INVALID {
+                    m.point_of_instantiation = poi;
+                }
+            });
         }
         // In an evaluation session's run: a unit of its own, as more than
         // one run may need it (spec/eval-session.md §5.1).

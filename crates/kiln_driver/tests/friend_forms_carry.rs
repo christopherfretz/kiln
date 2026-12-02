@@ -5,8 +5,12 @@
 //! declaration image ([module.import]) answers `NotCarried`.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use scratch::scratch;
 
 use kiln_ast::decl::{DeclKind, FriendKind, FriendTarget};
 use kiln_ast::dump::AstNames;
@@ -18,14 +22,6 @@ use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
 fn kilnpp() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++")
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("kiln-friend-forms-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 /// Runs `kiln++ args` in `dir`: (exit code, stdout, stderr).

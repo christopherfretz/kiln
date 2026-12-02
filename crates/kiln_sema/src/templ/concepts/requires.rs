@@ -295,6 +295,7 @@ impl Substituter<'_, '_, '_> {
             // ([`DeferredRequires::pack`]): the expansion is complete.
             self.sema.ast.exprs.clear_unexpanded_pack(x);
         }
+        self.seed_all_enclosing_locals();
         let mut locals: Vec<(DeclId, DeclOrPack)> =
             self.locals.iter().map(|(&k, &v)| (k, v)).collect();
         locals.sort_unstable_by_key(|&(k, _)| k.raw());
@@ -368,14 +369,26 @@ impl Substituter<'_, '_, '_> {
         let entity = self.entity;
         let final_subst = self.final_subst;
         let lambda_bodies = self.lambda_bodies;
+        let enclosing_fns = self.enclosing_fns.clone();
+        let enclosing_locals_seeded = self.enclosing_locals_seeded;
         let mut s = Substituter::new(&mut *self.sema, &levels);
         s.locals = locals;
         s.pairs.clone_from(&pairs);
         s.entity = entity;
         s.final_subst = final_subst;
         s.lambda_bodies = lambda_bodies;
+        s.enclosing_fns = enclosing_fns;
+        s.enclosing_locals_seeded = enclosing_locals_seeded;
         s.set_deferred_pack(d.pack);
         s.requires_expr(d.pattern, loc)
+    }
+
+    /// Checks nested requirement `e` of `body` with all substituted locals
+    /// (including lazily seeded enclosing function locals).
+    fn sat_nested_with_locals(&mut self, body: DeclId, e: ExprId) -> bool {
+        self.seed_all_enclosing_locals();
+        let ls = self.locals.iter().map(|(&k, &v)| (k, v)).collect();
+        self.sema.sat_nested_requirement(body, e, self.args, ls)
     }
 
     /// The element of the enclosing expansion a deferred
@@ -486,9 +499,8 @@ impl Substituter<'_, '_, '_> {
                     // checked one by one are satisfied (an argument no
                     // atom's parameter mapping names failed).
                     // The atoms name the substituted local parameters.
-                    let locals = || self.locals.iter().map(|(&k, &v)| (k, v)).collect();
                     if !self.sema.levels_dependent(self.args)
-                        && self.sema.sat_nested_requirement(body, e, self.args, locals())
+                        && self.sat_nested_with_locals(body, e)
                     {
                         let t = self.sema.builder().bool_literal(QualType::BOOL, true, loc);
                         return Some(Requirement::Nested(t));

@@ -7,6 +7,8 @@
 //! (`--llvm-dir=`) whose `llc` and `opt` only record that they ran.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -154,10 +156,8 @@ fn script(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("kiln-hod-test-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
+fn scratch(name: &str) -> scratch::ScratchDir {
+    let d = scratch::scratch(name);
     std::fs::write(d.join("plain.cpp"), PLAIN).unwrap();
     std::fs::write(d.join("inline.cpp"), INLINE).unwrap();
     std::fs::write(d.join("coro.cpp"), CORO).unwrap();

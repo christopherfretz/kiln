@@ -1403,6 +1403,16 @@ template struct S<int>;
 #[test]
 fn defaulted_comparison_records_the_generated_friend_equality() {
     let src = "
+namespace std {
+  struct strong_ordering {
+    signed char value;
+    static const strong_ordering less, equal, equivalent, greater;
+  };
+  inline constexpr strong_ordering strong_ordering::less{-1};
+  inline constexpr strong_ordering strong_ordering::equal{0};
+  inline constexpr strong_ordering strong_ordering::equivalent{0};
+  inline constexpr strong_ordering strong_ordering::greater{1};
+}
 struct X { friend auto operator<=>(const X&, const X&) = default; };
 ";
     let (parsed, rows) = parse_with(src, false, |ast, _| {

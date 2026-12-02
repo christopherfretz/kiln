@@ -10471,14 +10471,20 @@ when the friend was formed, independently of the written-form table:
   instantiates, a using-declaration in the exact scope can name a template
   outside it.
 - `InnermostNamespaceSubtree` is ordinary lookup of an unqualified
-  class-key friend from the class scope, restricted to the innermost
-  enclosing namespace and its descendants (WP-4009 for non-template friends).
-  An inline namespace, a using-declaration or a using-directive can lead to
-  a match in a descendant. For non-template friends, the declaration scope
-  of a selected using-shadow controls eligibility. Its target may be
-  outside that subtree. Moving the using-declaration or using-directive
-  can change the binding. An exact-scope match or an introduction uses
-  `InnermostNamespace`.
+  class-key friend or friend class template from the class scope, restricted
+  to names that appear in the innermost enclosing namespace (WP-4009 for
+  non-template friends). An inline namespace, a using-declaration or a
+  using-directive can supply a candidate from a descendant. For a directive
+  or directive chain, [namespace.udir]/2 places the nominated names in the
+  closest namespace enclosing the directive's scope and the nominee. Names
+  that appear in an outer namespace are outside the friend search, even
+  when the nominee is nested inside the friend's namespace. This differs
+  from Clang 19 and 22 for a non-template class-key friend. A non-template
+  friend can match a using-shadow in the subtree whose target is outside it.
+  Moving a using-declaration or directive can change the binding. A direct
+  spelling of the same class-key target takes priority over a spelling
+  reached through a directive. An exact-scope match or an introduction
+  uses `InnermostNamespace`.
 - `Ordinary` covers ordinary lookup of an unqualified template-id or an
   unqualified tagless friend type.
 - `Qualified` covers a qualified name, including constructors, destructors,
@@ -10496,12 +10502,16 @@ has no unique candidate or the type names no declaration. `via` is the
 using-declaration that owns the selected using-shadow, when one was
 selected. A dependent, unresolved lookup can have no unique candidate or
 using-declaration. Its candidate paths are retained until matching selects
-one during substitution. `introduces` is true when an innermost-scope lookup
-introduces a declaration. Deferred matching reports false until resolved.
+one during substitution. `introduces` records the declaration created at
+that stage. A non-dependent class-key friend without its own template head
+can introduce a namespace tag while parsing the pattern. Its instantiation
+binds the same existing tag. An unqualified function or class-template
+friend whose declaration is deferred reports false in the pattern, and an
+instantiation reports true when its lookup creates the declaration.
 
 Bindings use one cold row per friend, with a twelve-byte value holding the
-rule, optional declaration IDs, and introduction flag. PCH format 231 carries
-the rows. Declaration image version 126 carries the same binding for each
+rule, optional declaration IDs, and introduction flag. PCH format 232 carries
+the rows. Declaration image version 127 carries the same binding for each
 friend record it supports, with record indices for the two optional declarations.
 
 `-fkiln-dump-friend-bindings` prints `<friend loc> FriendBinding <rule>

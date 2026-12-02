@@ -257,8 +257,14 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// per-specialization rows no recording site could place, and
 /// `TemplState::conv_written_ret`.
 /// version 230 (batch 7) the combined schema of versions 227–229.
-/// version 231 (WP-4003) friend bindings and deferred using-declaration candidates.
-pub(crate) const FORMAT_VERSION: u32 = 231;
+/// version 231 (batch 8, WP-3958, WP-3986a, WP-3963, WP-3970, WP-3971)
+/// diagnostic ID `sema_extern_c_compat` (`Group::ExternCCompat`) and removal
+/// of `HeadBuild::c_linkage`; `DefSource::ForcedInclude`, `Provenance` on
+/// `Definition`/`Undef`/`Inclusion` and `Stage3::{cond_prov, undef_prov,
+/// skipped_macro_prov, push_prov, once_prov}`, and `PpRecord::skipped_macros`
+/// (`SkippedMacro`).
+/// version 232 (WP-4003) friend bindings and deferred using-declaration candidates.
+pub(crate) const FORMAT_VERSION: u32 = 232;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
