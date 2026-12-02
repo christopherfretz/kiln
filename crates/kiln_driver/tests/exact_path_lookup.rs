@@ -1097,6 +1097,7 @@ namespace E {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn pch_flags_are_refused_with_structured_error() {
     let scratch = Scratch::new("pch-refusal");
     let hdr = scratch.write("pre.h", b"int pre_val = 1;\n");
@@ -1219,6 +1220,7 @@ fn pch_flags_are_refused_with_structured_error() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn parallel_workers_are_deterministic_and_isolated() {
     let scratch = Scratch::new("parallel");
     let code = r"
@@ -1336,6 +1338,7 @@ namespace Dst {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn overload_set_inline_ns_alias_and_cross_file_move() {
     let scratch = Scratch::new("cross-file-overload");
     let a_h = scratch.write(
@@ -1907,10 +1910,10 @@ fn config_mismatch_refuses_differing_tu_configurations() {
     let _hdr_a = scratch.write("inc_a/h.h", b"namespace H { int from_h = 1; }\n");
     let _hdr_b = scratch.write("inc_b/h.h", b"namespace H { int from_h = 2; }\n");
     let inc_main = scratch.write("inc_main.cpp", b"#include \"h.h\"\nint use_h = H::from_h;\n");
-    let inc_a_flag = format!("-I{}", scratch.0.join("inc_a").display());
-    let inc_b_flag = format!("-I{}", scratch.0.join("inc_b").display());
-    let cl_a = argv(&["-fsyntax-only", "-std=c++20", &inc_a_flag, inc_main.to_str().unwrap()]);
-    let cl_b = argv(&["-fsyntax-only", "-std=c++20", &inc_b_flag, inc_main.to_str().unwrap()]);
+    let first_inc_flag = format!("-I{}", scratch.0.join("inc_a").display());
+    let second_inc_flag = format!("-I{}", scratch.0.join("inc_b").display());
+    let cl_a = argv(&["-fsyntax-only", "-std=c++20", &first_inc_flag, inc_main.to_str().unwrap()]);
+    let cl_b = argv(&["-fsyntax-only", "-std=c++20", &second_inc_flag, inc_main.to_str().unwrap()]);
     let r_inc = run_front_end("kiln++", &cl_a, opts_with_extents(), |fe_p| {
         let p_cfg = ExactPathConfig::from_front_end(fe_p);
         let err = run_exact_path(
@@ -1957,12 +1960,12 @@ fn config_mismatch_refuses_differing_tu_configurations() {
     assert_eq!(r_env.errors, 0, "{:?}", r_env.first_error);
 
     // MED-2: Modified @response file between P and P' -> ConfigMismatch
-    let rsp_path = scratch.write("flags.rsp", format!("{inc_a_flag}\n").as_bytes());
+    let rsp_path = scratch.write("flags.rsp", format!("{first_inc_flag}\n").as_bytes());
     let rsp_arg = format!("@{}", rsp_path.display());
     let cl_rsp = argv(&["-fsyntax-only", "-std=c++20", &rsp_arg, inc_main.to_str().unwrap()]);
     let r_rsp = run_front_end("kiln++", &cl_rsp, opts_with_extents(), |fe_p| {
         let p_cfg = ExactPathConfig::from_front_end(fe_p);
-        std::fs::write(&rsp_path, format!("{inc_b_flag}\n")).unwrap();
+        std::fs::write(&rsp_path, format!("{second_inc_flag}\n")).unwrap();
         let err = run_exact_path(
             fe_p.ast,
             fe_p.sm,
@@ -2040,6 +2043,7 @@ fn config_mismatch_refuses_differing_tu_configurations() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn strict_move_validation_rejects_all_invalid_move_shapes() {
     let scratch = Scratch::new("invalid-moves");
     let code = r"

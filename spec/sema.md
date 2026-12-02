@@ -4289,8 +4289,11 @@ instantiation unless stated.
        declarations). A member function template of a class that is not
        a template, and a namespace member defined with a qualified name,
        take the definition's.
-     - An explicit specialization has its own parameters and their
-       attributes only.
+     - An explicit specialization of a function template has its own
+       parameters. It substitutes and inherits rule 2 attributes from
+       the corresponding parameters of the primary template's first
+       declaration (WP-3996). Its written attributes take precedence
+       under rule 2's attribute matching rules.
      - `pass_object_size` on the definition only declares another
        template (an overload, rule 2), which overload resolution prefers.
      Function-level attributes do not have the problem: a
@@ -5865,8 +5868,8 @@ specification as written (`TypeNames` prints ` noexcept`,
   without being compared. A name whose lookup finds only invalid
   functions is an erroneous expression without a diagnostic (clang's
   `CheckDeclInExpr`, WP-3943): a call of it in an operand, an
-  initializer or a `return`, a qualified one, and a name not called
-  report nothing more. The exception is an unqualified callee the
+  initializer or a `return`, and a name not called report nothing
+  more. An exception is an unqualified callee the
   parser classified first, where clang's `ClassifyName` forms the
   overload set without that check: the name starts a statement or a
   condition, starts a parenthesized expression or a template argument,
@@ -5874,11 +5877,15 @@ specification as written (`TypeNames` prints ` noexcept`,
   `Scan::decl_specifier`, or `isNotExpressionStart` after a comma, notes
   it: `Parser::note_classified`, the latest eight token locations). The
   call is then resolved against the last invalid function found (so an
-  inviable call is still `no matching function`). A redeclaration of a
+  inviable call is still `no matching function`). For a classified
+  qualified callee, a rejected `= delete` redeclaration of the sole
+  function in lookup gives `attempt to use a deleted function` at the
+  referenced name (WP-3979). A redeclaration of a
   friend with a default argument ("must be the only declaration",
   [dcl.fct.default]/4) is invalid and redeclares nothing, as clang's
   `MergeCXXFunctionDecl` failure. Tests:
   `expr.prim.id/invalid-function-reference-recovery.cpp`,
+  `dcl.fct.def.delete/qualified-redefinition-then-call.cpp`,
   `dcl.fct.default/friend-default-arg-redeclared-recovery.cpp`,
   `dcl.fct.default/friend-default-arg-extern-c-run.cpp`.
   A function template whose function is invalid (a parameter type that

@@ -304,11 +304,24 @@ pub(super) struct Pending {
 }
 
 impl Writer<'_, '_, '_> {
+    /// The importer re-forms the deduction slot and recovers these
+    /// attributes from the function template.
+    fn inherited_fn_spec_attr(ast: &kiln_ast::Ast, d: DeclId, node: &AttrNode) -> bool {
+        node.flags & AttrNode::FROM_SPEC_MATCH != 0
+            && ast.decls.get(d).kind().is_function()
+            && ast.spec_info(d).is_some_and(|(_, s)| {
+                s.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
+            })
+    }
+
     /// Whether every attribute of `d` is one the image carries.
     pub(super) fn attrs_carried(&self, d: DeclId) -> bool {
         let ast = &self.s.ast;
         let n = ast.symbols().len();
-        ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).all(|a| carried(ast.attrs.get(a), n))
+        ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).all(|a| {
+            let node = ast.attrs.get(a);
+            Self::inherited_fn_spec_attr(ast, d, node) || carried(node, n)
+        })
     }
 
     /// Whether `d`'s symbol (`cold.asm_label`, keyed by the first
@@ -338,6 +351,10 @@ impl Writer<'_, '_, '_> {
         let nsyms = ast.symbols().len();
         for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(p)) {
             let node = *ast.attrs.get(a);
+            if node.flags & AttrNode::FROM_SPEC_MATCH != 0 {
+                // The reader recreates the match's parameter attributes.
+                continue;
+            }
             if !matches!(op_of(node.kind), Some(Op::Words(..))) || !carried(&node, nsyms) {
                 return Err(UNCARRIED);
             }
@@ -427,6 +444,9 @@ impl Writer<'_, '_, '_> {
         let nsyms = ast.symbols().len();
         for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
             let node = *ast.attrs.get(a);
+            if Self::inherited_fn_spec_attr(ast, d, &node) {
+                continue;
+            }
             let op = op_of(node.kind).filter(|_| carried(&node, nsyms)).ok_or(UNCARRIED)?;
             let loc = self.loc(node.loc)?;
             let (scope, name) = self.attr_spelling(node.loc);
@@ -906,7 +926,11 @@ impl Sema<'_, '_> {
             }
             ids.push(id);
         }
-        self.builder().append_attrs(d, &ids);
+        if img.cspecs.get_fn(rec).is_some() {
+            self.builder().prepend_attrs(d, &ids);
+        } else {
+            self.builder().append_attrs(d, &ids);
+        }
     }
 
     /// Attaches the attributes of parameter `k` of function record `rec`

@@ -426,6 +426,7 @@ wrapped headers compile there.
 Tests: `temp.pre/p6-template-c-linkage.cpp`,
 `temp.pre/p6-template-c-linkage-abbreviated.cpp`,
 `temp.pre/p6-template-c-linkage-nested.cpp`,
+`temp.pre/p6-extern-c-nested-template-friends.cpp`,
 `temp.pre/p6-template-cxx-linkage-ok.cpp`,
 `dcl.link/extern-c-template-specializations.cpp`.
 
@@ -2773,11 +2774,21 @@ it gives the definition kind, so their virtual members are odr-used and
 an implicit virtual destructor is defined with it (clang
 `MarkVTableUsed(..., true)`; WP-730,
 `temp.explicit/vtable-implicit-virtual-destructor-run.cpp`). A
-member explicit instantiation of a constructor or destructor
-(`template X<int>::X();`) reaches sema through the special-member
-declarator path and names the existing member (WP-170). An explicit
-instantiation may not be `inline` ("explicit instantiation cannot be
-'inline'"), nor `constexpr`/`consteval` when it names a function
+member explicit instantiation of a constructor, destructor, or member
+`operator=` (`template X<int>::X();`) reaches sema through the
+special-member declarator path and names the existing member (WP-170);
+in-class `= default` and `= delete` special members and defaulted
+comparisons (`operator==`, `operator<=>`) are already defined on their
+first declaration, so `act_on_explicit_member_inst` does not queue them as
+late undefined explicit instantiations, `instantiate_out_of_line_defaulted`
+synthesizes out-of-line defaulted comparisons (`weak_odr`), and
+`act_on_special_declarator` validates explicit-instantiation exception
+specifications with `check_inst_exc_spec` (allowing omitted `noexcept` per
+`[except.spec]/4`; WP-3972, tests
+`temp.explicit/defaulted-special-member-{ok,errors}.cpp`,
+`tests/codegen/explicit_inst_defaulted_special_{x86_64,aarch64}.cpp`). An
+explicit instantiation may not be `inline` ("explicit instantiation cannot
+be 'inline'"), nor `constexpr`/`consteval` when it names a function
 ("explicit instantiation cannot be 'constexpr'"); both are diagnosed and
 the instantiation proceeds (clang `ActOnExplicitInstantiation`).
 
@@ -10778,9 +10789,11 @@ explicit specialization errors remain. The blockers are:
   `act_on_function_spec_declarator` matches by [temp.deduct.decl]
   (`deduce_funcaddr`, which substitutes explicit args into the whole
   function type, then `more_specialized`) with clang's no-match /
-  ambiguous / after-instantiation errors; an explicit specialization is an
-  unregistered redeclaration of the specialization
-  (`AstBuilder::function_spec_redecl`). Members of class template
+  ambiguous / after-instantiation errors. The matched function template
+  specialization becomes the first written declaration in place
+  (`AstBuilder::declare_first_function_spec`, WP-3996). Later written
+  declarations join that chain (`AstBuilder::function_spec_redecl`).
+  Members of class template
   specializations (`template<> int A<int>::f()`, `template int A<char>::f();`,
   `extern template`) go through `member_of_spec_candidate` and
   `act_on_explicit_member_{spec,inst}` (MemberSpecInfo transitions).

@@ -362,6 +362,12 @@ impl LookupTables {
         self.generation
     }
 
+    /// Every `(context, name)` key, in no particular order (a scan of
+    /// every entry).
+    pub fn keys(&self) -> impl Iterator<Item = (DeclId, DeclName)> + '_ {
+        self.map.keys().copied()
+    }
+
     /// The number of `(context, name)` entries.
     pub fn len(&self) -> usize {
         self.map.len()
@@ -789,27 +795,29 @@ impl Ast {
         // declares nothing acceptable, the namespaces nominated by its
         // using-directives are searched, each in the same way, and the
         // results are united. Every namespace is searched once (depth-first
-        // in declaration order).
+        // in declaration order), sharing the single closure walker with
+        // `kiln_ast::ns_lookup` (§4.3.1).
         let mut v = Vec::new();
-        let mut seen = vec![self.first(ctx)];
-        let mut work: Vec<(DeclId, DeclId)> =
-            edges.using_directives(holder).rev().map(|n| (n, holder)).collect();
-        while let Some((n, via)) = work.pop() {
-            let n = self.primary_context(self.redecl_context(n));
-            if seen.contains(&n) {
-                continue;
-            }
-            seen.push(n);
-            let here: Vec<DeclId> = edges.local_ordinary(n, name).collect();
-            if self.filter_lookup(here.iter().copied(), kind, accept, visible).is_empty() {
-                work.extend(edges.using_directives(n).rev().map(|m| (m, n)));
-            } else {
+        crate::ns_lookup::walk_closure(
+            holder,
+            crate::ns_lookup::ClosureOrder::DepthFirst,
+            |n, out| {
+                out.extend(
+                    edges.using_directives(n).map(|m| self.primary_context(self.redecl_context(m))),
+                );
+            },
+            |n, via| {
+                let here: Vec<DeclId> = edges.local_ordinary(n, name).collect();
+                if self.filter_lookup(here.iter().copied(), kind, accept, visible).is_empty() {
+                    return false;
+                }
                 for &decl in &here {
                     on_udir_hit(decl, n, via);
                 }
                 v.extend(here);
-            }
-        }
+                true
+            },
+        );
         self.filter_lookup(v, kind, accept, visible)
     }
 

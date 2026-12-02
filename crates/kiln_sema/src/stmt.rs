@@ -217,6 +217,16 @@ pub struct FnState {
     /// call operator of a lambda that is not declared so explicitly
     /// (`constexpr_body.rs`).
     pub(crate) constexpr_rules: bool,
+    /// Enclosing local-declaration mappings captured on the outermost open
+    /// function when a constrained local entity (a lambda call operator or
+    /// local-class member) is substituted (`record_member_constraints`),
+    /// composed across nested substitutions. Allows deferred constraints to
+    /// resolve enclosing locals (including per-iteration `template for`
+    /// variables and locals in non-template functions whose body is still
+    /// being parsed; WP-3975, WP-3981). Dropped when the function finishes
+    /// (afterward `map_enclosing_locals` walks the attached AST body).
+    pub(crate) member_constraint_locals:
+        kiln_source::fx::FxHashMap<DeclId, Vec<(DeclId, crate::templ::subst::DeclOrPack)>>,
 }
 
 impl FnState {
@@ -255,6 +265,7 @@ impl FnState {
             expr_start: 0,
             uninit_vars: false,
             constexpr_rules: true,
+            member_constraint_locals: kiln_source::fx::FxHashMap::default(),
         }
     }
 }

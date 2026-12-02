@@ -1639,20 +1639,16 @@ impl Ast {
 
     /// The first declaration of function `f`'s entity in the sense of
     /// [dcl.contract.func]/3-4: [`Ast::first`], except that an explicit
-    /// specialization's own first declaration is its first written one,
-    /// not the declaration that deduction or class instantiation made of
-    /// the specialization before it was explicitly specialized (the
-    /// template's function contract specifiers have no effect on it,
-    /// [temp.expl.spec]/12; spec/contracts.md §4).
+    /// specialization of a non-template member starts with its first
+    /// written declaration after class instantiation. An explicit
+    /// function template specialization already starts at its first
+    /// written declaration ([temp.expl.spec]/12; spec/contracts.md §4).
     pub fn contract_first(&self, f: DeclId) -> DeclId {
         use crate::templates::SpecKind;
         let first = self.first(f);
-        let explicit = |first: DeclId| {
-            self.spec_info(first).is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
-                || self
-                    .member_spec_info(first)
-                    .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
-        };
+        let explicit_member = self
+            .member_spec_info(first)
+            .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization);
         let first_written = || {
             let mut found = None;
             for r in self.redecls_of(first) {
@@ -1668,12 +1664,12 @@ impl Ast {
             // one made before it was explicitly specialized: its
             // assertions are those of the first written declaration
             // (WP-1520; a caller-side check needs them).
-            if self.latest(f) != f && explicit(first) {
+            if self.latest(f) != f && explicit_member {
                 return first_written().unwrap_or(f);
             }
             return f;
         }
-        if !explicit(first) {
+        if !explicit_member {
             return first;
         }
         first_written().unwrap_or(first)
@@ -2331,8 +2327,10 @@ impl Ast {
     /// initialization ([dcl.init.general]/7, [class.default.ctor]/3).
     /// Codegen and the Oven leave the object uninitialized.
     pub fn is_trivial_default_construction(&self, e: ExprId) -> bool {
-        self.exprs.get(e).kind() == ExprKind::CXXConstructExpr
-            && self.lists.is_empty(self.exprs.construct_args(e))
+        matches!(
+            self.exprs.get(e).kind(),
+            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
+        ) && self.lists.is_empty(self.exprs.construct_args(e))
             && self.decls.function(self.exprs.constructor(e)).is_some_and(|f| f.spec.is_trivial())
     }
 

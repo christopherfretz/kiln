@@ -16,6 +16,7 @@ use kiln_diag::DiagId;
 
 use crate::Sema;
 use crate::declspec::ParamInfo;
+use crate::templ::subst::{DeclOrPack, Substituter};
 
 impl Sema<'_, '_> {
     /// Whether a parameter inherits an attribute of kind `k` from the
@@ -26,14 +27,14 @@ impl Sema<'_, '_> {
     /// a plain attribute in clang 19). `pass_object_size` is one too, but
     /// a declaration whose parameter differs in it declares another
     /// overload in clang, so it never has one to inherit.
-    fn inherits_param_attr(&self, k: AttrKind) -> bool {
+    fn inherits_param_attr(k: AttrKind, clang_compat: u32) -> bool {
         matches!(
             k,
             AttrKind::NONNULL
                 | AttrKind::ANNOTATE
                 | AttrKind::CARRIES_DEPENDENCY
                 | AttrKind::SWIFT_PARAM_ABI
-        ) || (k == AttrKind::LIFETIMEBOUND && self.clang_compat >= 22)
+        ) || (k == AttrKind::LIFETIMEBOUND && clang_compat >= 22)
     }
 
     /// clang `DeclHasAttr`: parameter `p` already has an attribute of
@@ -70,40 +71,77 @@ impl Sema<'_, '_> {
     /// own and those it inherited) of a kind it does not have yet. Not
     /// when the parameter counts differ (clang: a K&R definition).
     pub(crate) fn merge_param_attrs(&mut self, f: DeclId, prev: DeclId) {
-        let params = |s: &Self, d: DeclId| -> Vec<DeclId> {
-            s.ast
-                .decls
-                .function(d)
-                .map(|x| s.ast.lists.iter(x.params).collect())
-                .unwrap_or_default()
-        };
-        let (new, old) = (params(self, f), params(self, prev));
+        let (new, old) = (self.param_decls(f), self.param_decls(prev));
         if new.len() != old.len() {
             return;
         }
-        for (&np, &op) in new.iter().zip(&old) {
+        for (np, op) in new.into_iter().zip(old) {
             if !self.ast.decls.get(op).has(DeclFlags::HAS_ATTRS) {
                 continue;
             }
-            let mut extra = Vec::new();
             let olds: Vec<AttrNode> = self
                 .ast
                 .lists
                 .iter::<AttrId>(self.ast.attrs.of_decl(op))
                 .map(|a| *self.ast.attrs.get(a))
                 .collect();
-            for n in olds {
-                if !self.inherits_param_attr(n.kind) || self.param_has_attr_like(np, &n) {
-                    continue;
-                }
-                if extra.iter().any(|&a: &AttrId| self.same_param_attr(self.ast.attrs.get(a), &n)) {
-                    continue;
-                }
-                let copy = AttrNode { flags: n.flags | AttrNode::INHERITED, ..n };
-                extra.push(self.ast.attrs.push(copy));
-            }
-            self.builder().append_attrs(np, &extra);
+            self.inherit_param_attrs(np, olds, 0);
         }
+    }
+
+    /// An explicit specialization inherits parameter attributes from the
+    /// primary template's first declaration. A deduction match may have
+    /// used a later declaration for the ordinary instantiation path.
+    pub(crate) fn inherit_function_spec_param_attrs(&mut self, f: DeclId, written: &[DeclId]) {
+        let Some((tmpl, args)) = self.spec_args(f) else { return };
+        let Some(pattern) = self.pattern_of(self.inst_template(tmpl)) else { return };
+        let primary = self.param_decls(pattern);
+        if primary.iter().all(|&p| !self.ast.decls.get(p).has(DeclFlags::HAS_ATTRS)) {
+            return;
+        }
+        let ctx = self.ast.decls.get(f).ctx().unwrap_or(self.ast.tu);
+        let pairs = self.inst_context_pairs(self.spec_pairs_ctx(f, tmpl));
+        let clang_compat = self.clang_compat;
+        self.in_inst_context(ctx, |s| {
+            let mut sub = Substituter::new(s, &args);
+            sub.entity = Some(f);
+            sub.map_contexts(&pairs);
+            sub.map_params(&primary, written);
+            for p in primary {
+                if !sub.sema.ast.decls.get(p).has(DeclFlags::HAS_ATTRS) {
+                    continue;
+                }
+                let written: Vec<DeclId> = match sub.locals.get(&p) {
+                    Some(&DeclOrPack::Decl(d)) => vec![d],
+                    Some(&DeclOrPack::Pack(ids)) => sub.sema.ast.lists.iter(ids).collect(),
+                    None => continue,
+                };
+                for np in written {
+                    let attrs = sub.param_attrs_matching(np, p, |k| {
+                        Self::inherits_param_attr(k, clang_compat)
+                    });
+                    let nodes = attrs.into_iter().map(|a| *sub.sema.ast.attrs.get(a)).collect();
+                    sub.sema.inherit_param_attrs(np, nodes, AttrNode::FROM_SPEC_MATCH);
+                }
+            }
+        });
+    }
+
+    fn inherit_param_attrs(&mut self, np: DeclId, olds: Vec<AttrNode>, flags: u8) {
+        let mut extra = Vec::new();
+        for n in olds {
+            if !Self::inherits_param_attr(n.kind, self.clang_compat)
+                || self.param_has_attr_like(np, &n)
+            {
+                continue;
+            }
+            if extra.iter().any(|&a: &AttrId| self.same_param_attr(self.ast.attrs.get(a), &n)) {
+                continue;
+            }
+            let copy = AttrNode { flags: n.flags | AttrNode::INHERITED | flags, ..n };
+            extra.push(self.ast.attrs.push(copy));
+        }
+        self.builder().append_attrs(np, &extra);
     }
 
     /// The declaration whose parameters give the specialization of

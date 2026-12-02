@@ -1471,6 +1471,8 @@ pub struct Sema<'a, 'sm> {
     /// The class the last `friend class X;` declared ([`TagUse::Friend`]),
     /// taken by [`Sema::act_on_friend`] as the `FriendDecl`'s owned tag.
     pub(crate) friend_tag: Option<DeclId>,
+    /// The tag lookup decision carried to the next friend declaration.
+    pub(crate) pending_friend_tag_binding: Option<kiln_ast::friend_form::FriendBinding>,
     /// Set by the parser for the class declaration after an extraneous
     /// `template<>` (`template<> struct S;`): clang's
     /// `err_template_tag_noparams`, emitted by [`Sema::act_on_tag`] (after
@@ -1954,6 +1956,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             elided_ctors: kiln_source::fx::FxHashMap::default(),
             temp_copy_second_step: false,
             friend_tag: None,
+            pending_friend_tag_binding: None,
             extraneous_tag_head: None,
             nested_tag: false,
             declarator_type_invalid: false,
@@ -2705,13 +2708,20 @@ impl<'a, 'sm> Sema<'a, 'sm> {
 }
 
 /// clang's `NoSFINAE` errors: reported even in a SFINAE context, not a
-/// substitution failure (a constraint whose satisfaction depends on
-/// itself, [temp.constr.atomic]/3).
+/// substitution failure ([temp.constr.atomic]/3: a constraint whose
+/// satisfaction depends on itself, a non-`bool` atomic constraint, or a
+/// non-constant constraint expression).
 fn is_sfinae_report(id: DiagId) -> bool {
     // `err_template_recursion_depth_exceeded` is `NoSFINAE` too: a
     // satisfaction check that recurses in a deduction stops with it
     // (WP-1456).
-    matches!(id, DiagId::sema_constraint_depends_on_self | DiagId::sema_template_recursion_depth)
+    matches!(
+        id,
+        DiagId::sema_constraint_depends_on_self
+            | DiagId::sema_template_recursion_depth
+            | DiagId::sema_non_bool_atomic_constraint
+            | DiagId::sema_non_constant_constraint
+    )
 }
 
 /// An access-control error ([class.access]) that clang's

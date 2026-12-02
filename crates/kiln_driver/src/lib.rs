@@ -15,6 +15,7 @@ pub mod args;
 pub mod backend_hook;
 mod cdb;
 pub mod codegen_cmd;
+pub use codegen_cmd::visibility_options;
 pub mod codegen_flags;
 pub mod constexpr_opts;
 pub mod coverage_flags;
