@@ -7,6 +7,7 @@
 //! translation unit.
 
 use kiln_ast::QualType;
+use kiln_ast::attr::AttrNode;
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, SubstFailedKind};
 use kiln_ast::ids::{ArgListId, ListId, RawId};
 use kiln_ast::templates::SpecKind;
@@ -1661,14 +1662,15 @@ impl Sema<'_, '_> {
         params
     }
 
-    /// The primary template's defaults remain available through the
-    /// first written specialization, including ones already materialized
-    /// by an earlier unevaluated call.
-    pub(crate) fn carry_function_spec_defaults(&mut self, f: DeclId, matched_params: ListId) {
+    /// The matched specialization's inheritable attributes and default
+    /// arguments belong to the first written specialization's parameters.
+    /// This includes defaults materialized by earlier unevaluated calls.
+    pub(crate) fn carry_function_spec_params(&mut self, f: DeclId, matched_params: ListId) {
         if matched_params == ListId::EMPTY {
             return;
         }
         let written = self.param_decls(f);
+        self.merge_param_attrs_from(&written, matched_params, AttrNode::FROM_SPEC_MATCH);
         for (old, new) in self.ast.lists.iter::<DeclId>(matched_params).zip(written) {
             let pending = self.inst.lazy_defaults.remove(&old);
             if self.param_has_default(new) {
@@ -1727,7 +1729,7 @@ impl Sema<'_, '_> {
             d.function_params().map(<[crate::declspec::ParamInfo]>::to_vec).unwrap_or_default();
         let (defaults, _) = self.merge_default_args(None, false, &params, true);
         self.create_params(f, &params, &defaults);
-        self.carry_function_spec_defaults(f, matched_params);
+        self.carry_function_spec_params(f, matched_params);
         if self.kind_of(lexical) == DeclKind::CXXRecord {
             self.set_member_access(f);
         }

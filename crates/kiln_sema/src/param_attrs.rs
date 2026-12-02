@@ -10,7 +10,7 @@
 
 use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::DeclFlags;
-use kiln_ast::ids::RawId;
+use kiln_ast::ids::{ListId, RawId};
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 
@@ -70,18 +70,19 @@ impl Sema<'_, '_> {
     /// own and those it inherited) of a kind it does not have yet. Not
     /// when the parameter counts differ (clang: a K&R definition).
     pub(crate) fn merge_param_attrs(&mut self, f: DeclId, prev: DeclId) {
-        let params = |s: &Self, d: DeclId| -> Vec<DeclId> {
-            s.ast
-                .decls
-                .function(d)
-                .map(|x| s.ast.lists.iter(x.params).collect())
-                .unwrap_or_default()
-        };
-        let (new, old) = (params(self, f), params(self, prev));
-        if new.len() != old.len() {
+        if let Some(old) = self.ast.decls.function(prev).map(|f| f.params) {
+            self.merge_param_attrs_from(&self.param_decls(f), old, 0);
+        }
+    }
+
+    /// Merges attributes when the old parameter list has already been
+    /// replaced, as for the first written function specialization.
+    pub(crate) fn merge_param_attrs_from(&mut self, new: &[DeclId], old: ListId, flags: u8) {
+        if new.len() != self.ast.lists.len(old) {
             return;
         }
-        for (&np, &op) in new.iter().zip(&old) {
+        let old: Vec<DeclId> = self.ast.lists.iter(old).collect();
+        for (&np, op) in new.iter().zip(old) {
             if !self.ast.decls.get(op).has(DeclFlags::HAS_ATTRS) {
                 continue;
             }
@@ -99,7 +100,7 @@ impl Sema<'_, '_> {
                 if extra.iter().any(|&a: &AttrId| self.same_param_attr(self.ast.attrs.get(a), &n)) {
                     continue;
                 }
-                let copy = AttrNode { flags: n.flags | AttrNode::INHERITED, ..n };
+                let copy = AttrNode { flags: n.flags | AttrNode::INHERITED | flags, ..n };
                 extra.push(self.ast.attrs.push(copy));
             }
             self.builder().append_attrs(np, &extra);

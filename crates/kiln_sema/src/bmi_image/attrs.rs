@@ -351,6 +351,10 @@ impl Writer<'_, '_, '_> {
         let nsyms = ast.symbols().len();
         for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(p)) {
             let node = *ast.attrs.get(a);
+            if node.flags & AttrNode::FROM_SPEC_MATCH != 0 {
+                // The reader recreates the match's parameter attributes.
+                continue;
+            }
             if !matches!(op_of(node.kind), Some(Op::Words(..))) || !carried(&node, nsyms) {
                 return Err(UNCARRIED);
             }

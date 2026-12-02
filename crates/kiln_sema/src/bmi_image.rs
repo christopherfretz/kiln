@@ -6396,7 +6396,7 @@ impl Sema<'_, '_> {
                     if !ps.is_empty() {
                         let _ = self.builder().set_params(f, &ps);
                     }
-                    self.carry_function_spec_defaults(f, matched_params);
+                    self.carry_function_spec_params(f, matched_params);
                     params_all.extend_from_slice(&ps);
                     match *body {
                         FnBody::None => {}
