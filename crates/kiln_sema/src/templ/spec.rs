@@ -1020,9 +1020,11 @@ impl Sema<'_, '_> {
                 let note = self
                     .diag(DiagId::note_instantiation_required_here, info.point_of_instantiation)
                     .arg(explicit);
-                // Clang prints the template-id alone for a class-scope
-                // specialization and the qualified type at namespace scope.
-                let name = if self.kind_of(self.ctx) == DeclKind::CXXRecord {
+                // Clang prints the template-id alone while instantiating
+                // a class-scope specialization with its enclosing class.
+                let name = if self.kind_of(self.ctx) == DeclKind::CXXRecord
+                    && self.inst_template(info.template) != info.template
+                {
                     let mut name = self.unqualified_decl_name(tmpl);
                     let names = crate::names::sema_names(self);
                     let args = self.ast.types.canonical_args(info.args);
