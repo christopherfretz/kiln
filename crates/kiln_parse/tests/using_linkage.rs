@@ -555,3 +555,580 @@ fn extern_c_block_scope_chained() {
     assert_eq!(ncs.len(), 2);
     assert_ne!(ast.first(ncs[0]), ast.first(ncs[1]));
 }
+
+/// Parse `src` allowing diagnostics (for testing AST invariants on
+/// warning/error cases such as inline-namespace reopenings).
+fn parse_with_diags(src: &str) -> (Ast, Arc<Interner>, Vec<String>) {
+    let interner = Arc::new(Interner::new());
+    let (ast, diags) = {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions::default();
+        let target = Target::for_arch(Arch::X86_64);
+        let ast = parse_file(&sm, &interner, file, &engine, target, &opts);
+        let diags = sink.take().iter().map(|d| d.message.clone()).collect();
+        (ast, diags)
+    };
+    (ast, interner, diags)
+}
+
+/// [namespace.def.general]/3 (WP-3935): `Ast::is_inline_namespace` across
+/// reopenings, nested inline namespaces, and non-namespaces.
+#[test]
+fn is_inline_namespace_parsed() {
+    // Clean cases: first-and-second inline, never inline, nested inline,
+    // C++20 `P::inline Q`, non-namespaces.
+    let (ast, i) = parse(
+        "inline namespace A {} inline namespace A {}\n\
+         namespace C {} namespace C {}\n\
+         namespace Outer { inline namespace Inner {} }\n\
+         inline namespace Outer2 { namespace Inner2 {} }\n\
+         inline namespace Outer3 { inline namespace Inner3 {} }\n\
+         namespace P::inline Q {}\n\
+         struct S {};\n\
+         void f();\n\
+         namespace AliasA = A;\n",
+    );
+    let as_ = all(&ast, &i, DeclKind::Namespace, "A");
+    assert_eq!(as_.len(), 2);
+    assert!(ast.is_inline_namespace(as_[0]));
+    assert!(ast.is_inline_namespace(as_[1]));
+
+    let cs = all(&ast, &i, DeclKind::Namespace, "C");
+    assert_eq!(cs.len(), 2);
+    assert!(!ast.is_inline_namespace(cs[0]));
+    assert!(!ast.is_inline_namespace(cs[1]));
+
+    assert!(!ast.is_inline_namespace(one(&ast, &i, DeclKind::Namespace, "Outer")));
+    assert!(ast.is_inline_namespace(one(&ast, &i, DeclKind::Namespace, "Inner")));
+    assert!(ast.is_inline_namespace(one(&ast, &i, DeclKind::Namespace, "Outer2")));
+    assert!(!ast.is_inline_namespace(one(&ast, &i, DeclKind::Namespace, "Inner2")));
+    assert!(ast.is_inline_namespace(one(&ast, &i, DeclKind::Namespace, "Outer3")));
+    assert!(ast.is_inline_namespace(one(&ast, &i, DeclKind::Namespace, "Inner3")));
+    assert!(!ast.is_inline_namespace(one(&ast, &i, DeclKind::Namespace, "P")));
+    assert!(ast.is_inline_namespace(one(&ast, &i, DeclKind::Namespace, "Q")));
+
+    assert!(!ast.is_inline_namespace(ast.tu));
+    assert!(!ast.is_inline_namespace(one(&ast, &i, DeclKind::CXXRecord, "S")));
+    assert!(!ast.is_inline_namespace(one(&ast, &i, DeclKind::Function, "f")));
+    assert!(!ast.is_inline_namespace(one(&ast, &i, DeclKind::NamespaceAlias, "AliasA")));
+
+    // Inline only on the first opening (reopened without `inline`: warning
+    // emitted, both openings report inline).
+    let (warn_ast, warn_interner, warn_diags) =
+        parse_with_diags("inline namespace A {} namespace A {}\n");
+    assert!(!warn_diags.is_empty(), "expected -Winline-namespace-reopened-noninline");
+    let openings_w = all(&warn_ast, &warn_interner, DeclKind::Namespace, "A");
+    assert_eq!(openings_w.len(), 2);
+    assert!(warn_ast.is_inline_namespace(openings_w[0]));
+    assert!(warn_ast.is_inline_namespace(openings_w[1]));
+
+    // Inline only on a later opening (error per [namespace.def.general]/3:
+    // the namespace remains non-inline, so both openings report false).
+    let (err_ast, err_interner, err_diags) =
+        parse_with_diags("namespace B {} inline namespace B {}\n");
+    assert!(!err_diags.is_empty(), "expected inline-namespace mismatch error");
+    let openings_e = all(&err_ast, &err_interner, DeclKind::Namespace, "B");
+    assert_eq!(openings_e.len(), 2);
+    assert!(!err_ast.is_inline_namespace(openings_e[0]));
+    assert!(!err_ast.is_inline_namespace(openings_e[1]));
+}
+
+/// [namespace.alias] (WP-3937): `Ast::alias_chain` over multi-hop chains,
+/// reopenings, cross-namespace aliases, inline namespaces, and non-aliases.
+#[test]
+fn alias_chain_parsed() {
+    let (ast, interner) = parse(
+        "namespace A {}\n\
+         namespace B = A;\n\
+         namespace C = B;\n\
+         namespace D = C;\n\
+         namespace R {} namespace R {}\n\
+         namespace RB = R;\n\
+         namespace RC = RB;\n\
+         namespace R {}\n\
+         namespace N1 { namespace Target {} }\n\
+         namespace N2 { namespace Mid = N1::Target; }\n\
+         namespace N3 { namespace Top = N2::Mid; }\n\
+         namespace Outer { inline namespace Inl { namespace Leaf {} namespace InlA = Leaf; } namespace OuterA = InlA; }\n\
+         struct S {};\n\
+         void fn_decl();\n",
+    );
+
+    // 3-hop chain and 1-hop chain.
+    let ns_a = one(&ast, &interner, DeclKind::Namespace, "A");
+    let alias_b = one(&ast, &interner, DeclKind::NamespaceAlias, "B");
+    let alias_c = one(&ast, &interner, DeclKind::NamespaceAlias, "C");
+    let alias_d = one(&ast, &interner, DeclKind::NamespaceAlias, "D");
+    assert_eq!(ast.alias_chain(alias_b).collect::<Vec<_>>(), vec![ns_a]);
+    assert_eq!(ast.alias_chain(alias_c).collect::<Vec<_>>(), vec![alias_b, ns_a]);
+    assert_eq!(ast.alias_chain(alias_d).collect::<Vec<_>>(), vec![alias_c, alias_b, ns_a]);
+    for alias in [alias_b, alias_c, alias_d] {
+        assert_eq!(ast.alias_chain(alias).last(), Some(ast.resolve_alias(alias)));
+    }
+
+    // Reopenings: final element is canonical `first(R)`, matching `resolve_alias`.
+    let rs = all(&ast, &interner, DeclKind::Namespace, "R");
+    assert_eq!(rs.len(), 3);
+    let rb = one(&ast, &interner, DeclKind::NamespaceAlias, "RB");
+    let rc = one(&ast, &interner, DeclKind::NamespaceAlias, "RC");
+    assert_eq!(ast.alias_chain(rb).collect::<Vec<_>>(), vec![rs[0]]);
+    assert_eq!(ast.alias_chain(rc).collect::<Vec<_>>(), vec![rb, rs[0]]);
+    assert_eq!(ast.resolve_alias(rc), rs[0]);
+    assert_eq!(ast.resolve_alias(rs[1]), rs[0]);
+    assert_eq!(ast.alias_chain(rs[1]).collect::<Vec<_>>(), Vec::<DeclId>::new());
+
+    // Cross-namespace aliases.
+    let target = one(&ast, &interner, DeclKind::Namespace, "Target");
+    let mid = one(&ast, &interner, DeclKind::NamespaceAlias, "Mid");
+    let top = one(&ast, &interner, DeclKind::NamespaceAlias, "Top");
+    assert_eq!(ast.alias_chain(top).collect::<Vec<_>>(), vec![mid, target]);
+    assert_eq!(ast.resolve_alias(top), target);
+
+    // Aliases inside an inline namespace.
+    let leaf = one(&ast, &interner, DeclKind::Namespace, "Leaf");
+    let inl_a = one(&ast, &interner, DeclKind::NamespaceAlias, "InlA");
+    let outer_a = one(&ast, &interner, DeclKind::NamespaceAlias, "OuterA");
+    assert_eq!(ast.alias_chain(outer_a).collect::<Vec<_>>(), vec![inl_a, leaf]);
+    assert_eq!(ast.resolve_alias(outer_a), leaf);
+
+    // Non-aliases yield empty.
+    for non_alias in [
+        ast.tu,
+        ns_a,
+        one(&ast, &interner, DeclKind::CXXRecord, "S"),
+        one(&ast, &interner, DeclKind::Function, "fn_decl"),
+    ] {
+        assert_eq!(ast.alias_chain(non_alias).collect::<Vec<_>>(), Vec::<DeclId>::new());
+    }
+}
+
+/// (WP-3945): `Ast::is_file_context` on parsed declarations across TU,
+/// namespace, `extern "C"`, `export {}`, classes (including out-of-line
+/// definitions), functions (locals, params, block-scope externs), enums /
+/// enumerators, and unqualified hidden friends vs `Friend` nodes.
+#[test]
+fn is_file_context_parsed() {
+    let (ast, interner) = parse(
+        "int g_var;\n\
+         void g_fn();\n\
+         namespace N {\n\
+           int n_var;\n\
+           extern \"C\" { void c_fn(); int c_var; }\n\
+           struct S {\n\
+             int field;\n\
+             static int sm;\n\
+             void method();\n\
+             struct Nested {};\n\
+             enum InnerEnum { InnerVal };\n\
+             friend void hidden_friend(S) {}\n\
+             friend void declared_friend();\n\
+           };\n\
+           int S::sm = 0;\n\
+           void S::method() {}\n\
+         }\n\
+         enum E { EnumVal };\n\
+         enum class SE { ScopedVal };\n\
+         void outer_fn(int param) {\n\
+           int local_var = param;\n\
+           extern int block_ext_var;\n\
+           extern void block_ext_fn();\n\
+           (void)local_var;\n\
+         }\n",
+    );
+
+    // TU, namespaces, namespace-scope decls, `extern "C"` decls -> true.
+    assert!(ast.is_file_context(ast.tu));
+    for (kind, spelling) in [
+        (DeclKind::Var, "g_var"),
+        (DeclKind::Function, "g_fn"),
+        (DeclKind::Namespace, "N"),
+        (DeclKind::Var, "n_var"),
+        (DeclKind::Function, "c_fn"),
+        (DeclKind::Var, "c_var"),
+        (DeclKind::CXXRecord, "S"),
+        (DeclKind::Enum, "E"),
+        (DeclKind::Enum, "SE"),
+        (DeclKind::Function, "outer_fn"),
+        // Unqualified friend functions have the enclosing namespace as their
+        // semantic context (even though their lexical context is `S`).
+        (DeclKind::Function, "hidden_friend"),
+        (DeclKind::Function, "declared_friend"),
+    ] {
+        let d = one(&ast, &interner, kind, spelling);
+        assert!(ast.is_file_context(d), "expected file context for {kind:?} {spelling}");
+    }
+
+    // Class members (in-class and out-of-line definitions), function locals /
+    // params / block-scope externs, enumerators -> false.
+    for (kind, spelling) in [
+        (DeclKind::Field, "field"),
+        (DeclKind::CXXRecord, "Nested"),
+        (DeclKind::Enum, "InnerEnum"),
+        (DeclKind::EnumConstant, "InnerVal"),
+        (DeclKind::EnumConstant, "EnumVal"),
+        (DeclKind::EnumConstant, "ScopedVal"),
+        (DeclKind::ParmVar, "param"),
+        (DeclKind::Var, "local_var"),
+        (DeclKind::Var, "block_ext_var"),
+        (DeclKind::Function, "block_ext_fn"),
+    ] {
+        let d = one(&ast, &interner, kind, spelling);
+        assert!(!ast.is_file_context(d), "expected non-file context for {kind:?} {spelling}");
+    }
+    // Both in-class declarations and out-of-line definitions of class members
+    // have the class as their semantic context.
+    for (kind, spelling) in [(DeclKind::Var, "sm"), (DeclKind::CXXMethod, "method")] {
+        let decls = all(&ast, &interner, kind, spelling);
+        assert_eq!(decls.len(), 2, "{spelling}");
+        for d in decls {
+            assert!(!ast.is_file_context(d), "member {spelling} decl {d:?}");
+        }
+    }
+    // `Friend` nodes themselves belong to the befriending class -> false.
+    let friends: Vec<DeclId> =
+        ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend).collect();
+    assert_eq!(friends.len(), 2);
+    for fr in friends {
+        assert!(!ast.is_file_context(fr), "Friend node {fr:?} should not be file context");
+    }
+
+    // `export { ... }` and `export` declarations at TU and namespace scope -> true.
+    let (mod_ast, mod_i) = parse(
+        "export module m_file_ctx;\n\
+         export int exp_top;\n\
+         export { int exp_blk; }\n\
+         namespace M { export { extern \"C\" { void exp_c_fn(); } } }\n",
+    );
+    for (kind, spelling) in [
+        (DeclKind::Var, "exp_top"),
+        (DeclKind::Var, "exp_blk"),
+        (DeclKind::Namespace, "M"),
+        (DeclKind::Function, "exp_c_fn"),
+    ] {
+        let d = one(&mod_ast, &mod_i, kind, spelling);
+        assert!(mod_ast.is_file_context(d), "expected file context for exported {spelling}");
+    }
+}
+
+/// WP-3927: block-scope function declarations inside template instantiations
+/// (ordinary functions, `extern` functions, hidden friends, member functions of
+/// class templates, generic lambdas, differing parameter names, overloads, and
+/// block-scope `extern` variables) chain onto their namespace-scope entity in
+/// either order.
+#[test]
+fn block_scope_function_decl_in_instantiation_chained() {
+    let (ast, i) = parse(
+        "int g(int x) { return x + 1; }\n\
+         int g(long x) { return x + 2; }\n\
+         template <class T> int t(T v) {\n\
+           int g(T y);\n\
+           struct L { static int call(T x) { return g(x); } };\n\
+           return g(v) + L::call(v);\n\
+         }\n\
+         int use_t() { return t(1) + t(1L); }\n\
+         template <class T> int f_after(T x) {\n\
+           extern T h_after(T param_a);\n\
+           return h_after(x);\n\
+         }\n\
+         template int f_after<int>(int);\n\
+         int h_after(int param_b) { return param_b + 1; }\n\
+         struct H { friend int hf(H); };\n\
+         template <class T> int call_hf(T x) { int hf(T); return hf(x); }\n\
+         template int call_hf<H>(H);\n\
+         int hf(H) { return 9; }\n\
+         int mem_fn(int a) { return a + 10; }\n\
+         template <class T> struct Box {\n\
+           int run(T x) { extern int mem_fn(T b); return mem_fn(x); }\n\
+         };\n\
+         template struct Box<int>;\n\
+         int lam_fn(int a) { return a + 20; }\n\
+         int use_glam() {\n\
+           auto L = [](auto x) { extern int lam_fn(decltype(x) b); return lam_fn(x); };\n\
+           return L(1);\n\
+         }\n\
+         int gv = 42;\n\
+         template <class T> T read_gv() { extern T gv; return gv; }\n\
+         template int read_gv<int>();\n",
+    );
+
+    // Overloaded `g`: `g(int)` chains only with `g(int)`, `g(long)` only with `g(long)`.
+    let g_nondep: Vec<DeclId> = all(&ast, &i, DeclKind::Function, "g")
+        .into_iter()
+        .filter(|&d| ast.decls.get(d).ty().is_some_and(|t| !ast.types.is_dependent(t)))
+        .collect();
+    assert_eq!(g_nondep.len(), 4, "2 namespace-scope + 2 instantiated g decls: {g_nondep:?}");
+    let (g_int_def, g_long_def, g_int_inst, g_long_inst) =
+        (g_nondep[0], g_nondep[1], g_nondep[2], g_nondep[3]);
+    assert_eq!(ast.first(g_int_inst), ast.first(g_int_def));
+    assert_eq!(ast.definition(g_int_inst), Some(g_int_def));
+    assert_eq!(ast.first(g_long_inst), ast.first(g_long_def));
+    assert_eq!(ast.definition(g_long_inst), Some(g_long_def));
+    assert_ne!(ast.first(g_int_inst), ast.first(g_long_inst));
+
+    for (fname, expect_nondep) in [("h_after", 2usize), ("mem_fn", 2), ("lam_fn", 2), ("hf", 3)] {
+        let fs: Vec<DeclId> = all(&ast, &i, DeclKind::Function, fname)
+            .into_iter()
+            .filter(|&d| ast.decls.get(d).ty().is_some_and(|t| !ast.types.is_dependent(t)))
+            .collect();
+        assert_eq!(fs.len(), expect_nondep, "{fname}: {fs:?}");
+        let first = ast.first(fs[0]);
+        for &d in &fs[1..] {
+            assert_eq!(ast.first(d), first, "{fname} chain broken at {d:?}");
+            assert!(ast.definition(d).is_some(), "{fname} definition missing at {d:?}");
+        }
+        assert_eq!(ast.redecls_of(first).count(), expect_nondep, "{fname} chain len");
+    }
+
+    let gvs = all(&ast, &i, DeclKind::Var, "gv");
+    let gv_def = gvs[0];
+    let gv_inst = *gvs.last().expect("instantiated gv");
+    assert_eq!(ast.first(gv_inst), ast.first(gv_def));
+    assert!(ast.is_var_definition(gv_def));
+}
+
+/// WP-3927: block-scope overloaded operator and literal-operator declarations
+/// (including local-class friends) inside template instantiations chain onto
+/// their namespace-scope entity in either order.
+#[test]
+fn block_scope_operator_decl_in_instantiation_chained() {
+    let (ast, i) = parse(
+        "struct A { int v; };\n\
+         bool operator==(A a, A b) { return a.v == b.v; }\n\
+         template <class T> bool t_eq(T) {\n\
+           bool operator==(A, A);\n\
+           struct L { friend bool operator==(A, A); };\n\
+           A a{1}, b{1};\n\
+           return a == b;\n\
+         }\n\
+         bool use_eq() { return t_eq(1) && t_eq(1L); }\n\
+         struct B { int v; };\n\
+         template <class T> bool op_after(T a, T b) {\n\
+           bool operator==(T, T);\n\
+           return a == b;\n\
+         }\n\
+         template bool op_after<B>(B, B);\n\
+         bool operator==(B a, B b) { return a.v == b.v; }\n\
+         int operator\"\"_k(unsigned long long x) { return (int)x; }\n\
+         template <class T> T lit_before() {\n\
+           T operator\"\"_k(unsigned long long);\n\
+           return operator\"\"_k(7);\n\
+         }\n\
+         template int lit_before<int>();\n\
+         template <class T> T lit_after() {\n\
+           T operator\"\"_m(unsigned long long);\n\
+           return operator\"\"_m(8);\n\
+         }\n\
+         template int lit_after<int>();\n\
+         int operator\"\"_m(unsigned long long x) { return (int)x; }\n",
+    );
+
+    let ops: Vec<DeclId> = ast
+        .decls
+        .ids()
+        .filter(|&d| {
+            ast.decls.get(d).kind() == DeclKind::Function
+                && ast.decls.get(d).name().as_operator()
+                    == Some(kiln_ast::names::OverloadedOperator::EqualEqual)
+                && ast.decls.get(d).ty().is_some_and(|t| !ast.types.is_dependent(t))
+        })
+        .collect();
+    let first_op_def = ops
+        .iter()
+        .copied()
+        .find(|&d| ast.decls.function(d).is_some_and(|f| f.body.is_some()))
+        .expect("operator==(A, A) def");
+    let second_op_def = ops
+        .iter()
+        .rev()
+        .copied()
+        .find(|&d| ast.decls.function(d).is_some_and(|f| f.body.is_some()))
+        .expect("operator==(B, B) def");
+    assert_ne!(first_op_def, second_op_def);
+    for &d in &ops {
+        let def = ast.definition(d);
+        assert!(
+            def == Some(first_op_def) || def == Some(second_op_def),
+            "operator== decl {d:?} not chained to its definition (first={:?}, def={def:?})",
+            ast.first(d),
+        );
+    }
+    assert!(ast.redecls_of(first_op_def).count() >= 5, "operator==(A, A) chain too short");
+    assert_eq!(ast.redecls_of(second_op_def).count(), 2, "operator==(B, B) chain");
+
+    for (suffix, expect_cnt) in [("_k", 2usize), ("_m", 2usize)] {
+        let lits: Vec<DeclId> = ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                ast.decls.get(d).kind() == DeclKind::Function
+                    && ast
+                        .decls
+                        .get(d)
+                        .name()
+                        .as_literal_operator()
+                        .is_some_and(|s| s.as_str(&i) == suffix)
+                    && ast.decls.get(d).ty().is_some_and(|t| !ast.types.is_dependent(t))
+            })
+            .collect();
+        assert_eq!(lits.len(), expect_cnt, "operator\"\"{suffix}: {lits:?}");
+        assert_eq!(ast.first(lits[0]), ast.first(lits[1]), "operator\"\"{suffix}");
+        assert!(ast.definition(lits[0]).is_some(), "operator\"\"{suffix} def");
+        assert!(ast.definition(lits[1]).is_some(), "operator\"\"{suffix} def");
+    }
+}
+
+/// WP-3936: `[dcl.link]/7` — block-scope `extern` declarations inside
+/// `extern "C"` (member functions, lambdas, lambdas inside member functions,
+/// generic-lambda instantiations, differing parameter names, in either order)
+/// chain with their C-linkage namesake in another namespace, while
+/// non-`extern "C"` block-scope declarations and non-`extern` locals stay
+/// separate.
+#[test]
+fn extern_c_block_scope_wp3936() {
+    let (ast, i) = parse(
+        "namespace a { extern \"C\" int f(double x) { return (int)x; } }\n\
+         extern \"C\" {\n\
+           struct S {\n\
+             void g() { extern int f(double y); f(1.0); }\n\
+             int m() {\n\
+               auto ml = [] { extern int f(double z); return f(2.0); };\n\
+               return ml();\n\
+             }\n\
+           };\n\
+           void outer() {\n\
+             auto lam = [] { extern int f(double); return f(3.0); };\n\
+             auto glam = [](auto v) { extern int f(decltype(v)); return f(v); };\n\
+             lam();\n\
+             glam(4.0);\n\
+           }\n\
+         }\n\
+         extern \"C\" {\n\
+           void rev_outer() {\n\
+             auto lam = [] { extern int rf(double); return rf(1.0); };\n\
+             lam();\n\
+           }\n\
+         }\n\
+         namespace a2 { extern \"C\" int rf(double x) { return (int)x; } }\n\
+         namespace b { void h() { extern int f(double); f(1.0); } }\n\
+         extern \"C\" {\n\
+           int ctrl_locals() {\n\
+             static int f = 1;\n\
+             int rf = 2;\n\
+             return f + rf;\n\
+           }\n\
+         }\n",
+    );
+
+    let fs: Vec<DeclId> = all(&ast, &i, DeclKind::Function, "f")
+        .into_iter()
+        .filter(|&d| ast.decls.get(d).ty().is_some_and(|t| !ast.types.is_dependent(t)))
+        .collect();
+    assert_eq!(fs.len(), 6, "f decls: {fs:?}");
+    let (a_f, b_f) = (fs[0], fs[5]);
+    for &d in &fs[..5] {
+        assert_eq!(ast.first(d), ast.first(a_f), "extern C f decl {d:?} not chained to a::f");
+        assert_eq!(ast.definition(d), Some(a_f), "extern C f decl {d:?} missing def");
+        assert!(ast.is_extern_c(d), "extern C f decl {d:?} should be extern \"C\"");
+    }
+    assert_eq!(ast.redecls_of(a_f).count(), 5);
+    assert_ne!(ast.first(b_f), ast.first(a_f), "control b::h::f must not chain with a::f");
+    assert!(!ast.is_extern_c(b_f), "control b::h::f must stay C++ linkage");
+
+    let rfs: Vec<DeclId> = all(&ast, &i, DeclKind::Function, "rf")
+        .into_iter()
+        .filter(|&d| ast.decls.get(d).ty().is_some_and(|t| !ast.types.is_dependent(t)))
+        .collect();
+    assert_eq!(rfs.len(), 2, "rf decls: {rfs:?}");
+    assert_eq!(ast.first(rfs[0]), ast.first(rfs[1]));
+    assert_eq!(ast.definition(rfs[0]), Some(rfs[1]));
+    assert!(ast.is_extern_c(rfs[0]) && ast.is_extern_c(rfs[1]));
+
+    for vname in ["f", "rf"] {
+        let vs = all(&ast, &i, DeclKind::Var, vname);
+        assert_eq!(vs.len(), 1);
+        assert!(!ast.is_extern_c(vs[0]));
+        assert_eq!(ast.redecls_of(vs[0]).count(), 1);
+    }
+}
+
+/// WP-3936: member function body, lambda inside `namespace n5`, and member of a
+/// class in an unnamed namespace inside `extern "C"` all chain into single
+/// C-linkage entities with declarations in other namespaces.
+#[test]
+fn extern_c_block_scope_namespace_and_unnamed() {
+    let (ast, i) = parse(
+        "namespace ma { extern \"C\" { struct MS { int m() { extern int cv; return cv; } }; } }\n\
+         namespace mb { extern \"C\" int cv = 1; }\n\
+         namespace n5 {\n\
+           extern \"C\" {\n\
+             int run() {\n\
+               auto lam = [] { extern int lfn(int); extern int lvar; return lfn(lvar); };\n\
+               return lam();\n\
+             }\n\
+           }\n\
+         }\n\
+         namespace other {\n\
+           extern \"C\" int lvar = 7;\n\
+           extern \"C\" int lfn(int x) { return x + 1; }\n\
+         }\n\
+         extern \"C\" {\n\
+           namespace {\n\
+             struct US {\n\
+               int m() { extern int uv; extern int uf(int); return uf(uv); }\n\
+             };\n\
+           }\n\
+         }\n\
+         namespace ub {\n\
+           extern \"C\" int uv = 1;\n\
+           extern \"C\" int uf(int x) { return x + 2; }\n\
+         }\n",
+    );
+
+    for vname in ["cv", "lvar", "uv"] {
+        let vs = all(&ast, &i, DeclKind::Var, vname);
+        assert_eq!(vs.len(), 2, "{vname}: {vs:?}");
+        assert_eq!(ast.first(vs[0]), ast.first(vs[1]), "{vname}");
+        assert!(ast.is_extern_c(vs[0]) && ast.is_extern_c(vs[1]), "{vname}");
+        assert_eq!(ast.redecls_of(vs[0]).count(), 2, "{vname}");
+    }
+    for fname in ["lfn", "uf"] {
+        let fs = all(&ast, &i, DeclKind::Function, fname);
+        assert_eq!(fs.len(), 2, "{fname}: {fs:?}");
+        assert_eq!(ast.first(fs[0]), ast.first(fs[1]), "{fname}");
+        assert_eq!(ast.definition(fs[0]), Some(fs[1]), "{fname}");
+        assert!(ast.is_extern_c(fs[0]) && ast.is_extern_c(fs[1]), "{fname}");
+        assert_eq!(ast.redecls_of(fs[0]).count(), 2, "{fname}");
+    }
+}
+
+/// WP-3944: A1 (`__attribute__((internal_linkage))` inside `extern "C"` keeps
+/// separate internal-linkage entities per namespace, covered by WP-3921) and A2
+/// (`friend void cf(int)` inside `extern "C"` chains into one entity with
+/// another namespace's `extern "C" void cf(int) {}`, covered by WP-3922).
+#[test]
+fn extern_c_wp3944_a1_a2() {
+    let (ast, i) = parse(
+        "extern \"C\" {\n\
+           namespace A { __attribute__((internal_linkage)) void f() {} }\n\
+           namespace B { __attribute__((internal_linkage)) void f() {} }\n\
+         }\n\
+         namespace a { extern \"C\" { struct S { friend void cf(int); }; } }\n\
+         namespace b { extern \"C\" void cf(int) {} }\n",
+    );
+    let fs = all(&ast, &i, DeclKind::Function, "f");
+    assert_eq!(fs.len(), 2);
+    assert_ne!(ast.first(fs[0]), ast.first(fs[1]));
+    assert!(!ast.is_extern_c(fs[0]) && !ast.is_extern_c(fs[1]));
+    assert_eq!(ast.redecls_of(fs[0]).count(), 1);
+    assert_eq!(ast.redecls_of(fs[1]).count(), 1);
+
+    let cfs = all(&ast, &i, DeclKind::Function, "cf");
+    assert_eq!(cfs.len(), 2);
+    assert_eq!(ast.first(cfs[0]), ast.first(cfs[1]));
+    assert_eq!(ast.definition(cfs[0]), Some(cfs[1]));
+    assert!(ast.is_extern_c(cfs[0]) && ast.is_extern_c(cfs[1]));
+    assert_eq!(ast.redecls_of(cfs[0]).count(), 2);
+}

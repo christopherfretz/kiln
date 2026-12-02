@@ -2,7 +2,7 @@
 //! belongs to `kiln_abi`; the type layer only stores the target's builtin
 //! sizes and a write-once cache of computed record layouts.
 
-use super::kinds::BuiltinType;
+use super::kinds::{BuiltinType, VectorKind};
 use crate::ids::{DeclId, TypeId};
 use crate::mem::{HeapSize, MemReport, MemRow};
 use kiln_source::fx::FxHashMap;
@@ -104,6 +104,26 @@ impl TargetTypes {
         let max_align = u64::from(self.bit_int_max_align_bits).max(8);
         let align = w.clamp(8, max_align).next_power_of_two();
         (w.div_ceil(align).saturating_mul(align), align)
+    }
+
+    /// `(width, align)` in bits of a vector of `count` elements of `kind`
+    /// where `elem_bits` is the element width in bits (and `elem_is_bool` is
+    /// whether the canonical element type is `bool`), matching clang
+    /// `ASTContext::getTypeInfo` (WP-3915): an `ext_vector_type` of `bool`
+    /// packs one bit per lane; every other vector packs `count` elements of
+    /// `elem_bits`; non-power-of-two bit widths round up to the next power of
+    /// two (at least 8 bits = 1 byte). Returns `None` if rounding up overflows
+    /// `u64`.
+    pub fn vector_width_align_bits(
+        kind: VectorKind,
+        elem_is_bool: bool,
+        elem_bits: u64,
+        count: u32,
+    ) -> Option<(u64, u64)> {
+        let bits = if kind == VectorKind::Ext && elem_is_bool { 1 } else { elem_bits };
+        let raw = bits.saturating_mul(u64::from(count)).max(8);
+        let width = if raw.is_power_of_two() { raw } else { raw.checked_next_power_of_two()? };
+        Some((width, width))
     }
 }
 

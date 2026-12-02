@@ -670,9 +670,10 @@ impl Sema<'_, '_> {
         let text = sm.text(file).as_bytes();
         let after = text.get(pos as usize..).unwrap_or_default();
         match after.iter().position(|c| !c.is_ascii_whitespace()) {
-            Some(i) if after[i] == b']' => {
-                u32::try_from(pos as usize + i + 1).map_or(last, |o| sm.loc(file, o))
-            }
+            Some(i) if after[i] == b']' => u32::try_from(pos as usize + i + 1)
+                .ok()
+                .and_then(|o| sm.loc_in_range_of(last, o))
+                .unwrap_or(last),
             _ => last,
         }
     }
@@ -703,7 +704,9 @@ impl Sema<'_, '_> {
         let text = sm.text(file).as_bytes();
         let before = text.get(..pos as usize).unwrap_or_default();
         match before.iter().rposition(|c| !c.is_ascii_whitespace()) {
-            Some(i) if before[i] == b'.' => u32::try_from(i).map_or(name, |o| sm.loc(file, o)),
+            Some(i) if before[i] == b'.' => {
+                u32::try_from(i).ok().and_then(|o| sm.loc_in_range_of(name, o)).unwrap_or(name)
+            }
             _ => name,
         }
     }

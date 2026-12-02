@@ -27,6 +27,8 @@ const ADD: &str = "int add(int a, int b) { return a + b; }\n";
 
 fn scratch(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("kiln-codegen-test-{}-{name}", std::process::id()));
+    // A reused pid can leave an earlier run's outputs here; start empty.
+    let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
 }

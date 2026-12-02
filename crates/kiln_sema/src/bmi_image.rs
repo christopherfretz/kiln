@@ -104,7 +104,7 @@ pub(crate) use locs::Locs;
 use locs::{FileRec, LocTable, SlocRec};
 
 /// The image format's version (the first field); bumped on any change.
-pub(crate) const IMAGE_VERSION: u32 = 122;
+pub(crate) const IMAGE_VERSION: u32 = 124;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -7137,7 +7137,7 @@ impl Sema<'_, '_> {
         // parser's: not the function's for later lookups.
         if !self.ast.decls.get(at).kind().is_function() {
             self.ast.add_using_directive(at, ns);
-            self.written_walk_prov.udir_unique.clear();
+            self.written_walk_prov.udir_decls.clear();
         }
         d
     }

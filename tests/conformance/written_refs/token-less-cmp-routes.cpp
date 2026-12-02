@@ -5,8 +5,9 @@
 // written there would get complete routes: through a using-declaration,
 // through a direct using-directive, for the implicit `==` of a defaulted
 // `<=>`, for a secondary comparison ([class.compare.secondary]) and for
-// a class template's specializations. A transitive using-directive chain
-// stays `routes=incomplete` (C5), in a class and in a class template.
+// a class template's specializations, and through a transitive
+// using-directive chain (`udir=hop>ext`, WP-3961), in a class and in a
+// class template.
 //@ std: c++20
 //@ written-refs: token-less-cmp-routes.refs
 namespace std {
@@ -71,7 +72,7 @@ template <class T> struct Box {
 };
 } // namespace tmpl
 
-// A transitive using-directive chain: incomplete.
+// A transitive using-directive chain: complete (`udir=hop>ext`).
 namespace hop {
 using namespace ext;
 }
