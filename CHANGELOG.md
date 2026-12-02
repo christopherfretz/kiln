@@ -765,6 +765,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Emit namespace-scope friend function definitions once when their
   friend declarations appear in an explicitly instantiated class template.
 
+### Fixed (WP-3984, WP-3987)
+
+- Reserve internal closure names for eagerly instantiated constexpr
+  functions when their definitions reach codegen. Defer a non-dependent
+  call's default-argument instantiations until the enclosing template is
+  instantiated.
+- Diagnose constrained concepts, qualified specializations in the wrong
+  class, duplicate in-class variable template specializations, and storage
+  classes on explicit function specializations.
+- Emit members of class-scope explicit specializations when explicitly
+  instantiating their enclosing class. Suppress their definitions under
+  `extern template`.
+
 ### Added (WP-3885)
 
 - Written-reference lookup routes and ADL namespace bringers, requested by

@@ -21,7 +21,7 @@ use kiln_source::{Loc, Span};
 
 use crate::Sema;
 use crate::decl::TagUse;
-use crate::declspec::Declarator;
+use crate::declspec::{DeclSpec, Declarator};
 use crate::templ::deduce::{DeducedArgs, Tdk};
 
 /// A declarator-id `v<args>` naming variable template `template` after a
@@ -321,6 +321,11 @@ impl Sema<'_, '_> {
                 Ok((Some(p), self.ast.types.elaborated(keyword, None, t)))
             }
             TagForm::ExplicitSpec => {
+                if let Some(q) = qualifier
+                    && let Some(name) = self.ast.decls.get(tmpl).name().as_ident()
+                {
+                    self.check_qualified_member_tag(q, name, name_loc);
+                }
                 let spec =
                     self.act_on_explicit_class_spec(keyword, tmpl, args, &locs, use_, range)?;
                 if let Some(nns) = qual_nns {
@@ -454,9 +459,11 @@ impl Sema<'_, '_> {
         {
             return true;
         }
-        if !matches!(self.kind_of(cur), DeclKind::Namespace | DeclKind::TranslationUnit)
-            || self.encloses(cur, tctx)
-        {
+        let file = matches!(self.kind_of(cur), DeclKind::Namespace | DeclKind::TranslationUnit);
+        let class_specialization = !partial
+            && self.kind_of(cur) == DeclKind::CXXRecord
+            && self.kind_of(tmpl) == DeclKind::ClassTemplate;
+        if !(file || class_specialization) || (file && self.encloses(cur, tctx)) {
             return true;
         }
         let var = self.kind_of(tmpl) == DeclKind::VarTemplate;
@@ -473,7 +480,7 @@ impl Sema<'_, '_> {
                 .arg(self.decl_name(tmpl))
                 .with_note(note);
             self.emit(d);
-            return true;
+            return file;
         }
         if func {
             let id = DiagId::sema_function_spec_not_in_enclosing_ns;
@@ -494,7 +501,23 @@ impl Sema<'_, '_> {
         let d =
             self.diag(id, loc).arg(self.decl_name(tmpl)).arg(self.decl_name(tctx)).with_note(note);
         self.emit(d);
-        true
+        file
+    }
+
+    /// Clang warns at the written storage specifier. Substitution
+    /// reconstructs storage from the pattern's effective storage, which
+    /// can be inherited, and supplies no written declarator-id.
+    pub(crate) fn warn_explicit_spec_storage(&self, ds: &DeclSpec, d: &Declarator) {
+        if d.id_span.is_valid()
+            && ds.friend.is_none()
+            && let Some((storage, at)) = ds.storage
+        {
+            let len = u32::try_from(storage.spelling().len()).unwrap_or(0);
+            let warning = self
+                .diag(DiagId::sema_explicit_spec_storage_class, at)
+                .range(Span::new(at, at.with_offset(len)));
+            self.emit(warning);
+        }
     }
 
     /// [temp.expl.spec]/3, [temp.spec.partial.general]/4 for a member of
