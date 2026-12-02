@@ -564,7 +564,7 @@ pub fn lookup_in_namespace(
 ) -> Result<NsLookup, NsViewError> {
     let v = View::new(ast, cf)?;
     let n = v.check_ns(ns)?;
-    let r = v.lookup(n, name, &|_| true, None);
+    let r = v.lookup(n, name, &|_| true, None, true);
     v.moved_block_externs(name);
     v.finish(r)
 }
@@ -588,7 +588,7 @@ pub fn resolve_ns_path(
     let v = View::new(ast, cf)?;
     let mut cur = v.check_ns(from)?;
     for &sym in path {
-        let r = v.lookup(cur, DeclName::ident(sym), &|item| v.nested_name_kind(item), None);
+        let r = v.lookup(cur, DeclName::ident(sym), &|item| v.nested_name_kind(item), None, false);
         let mut next: Option<NsRef> = None;
         for f in &r.found {
             let n = match f.decl {
@@ -743,6 +743,8 @@ struct View<'a, 'c> {
     /// member of, by `(namespace, first declaration named)`, in
     /// declaration order ([`View::kept_shadow`]).
     shadow_index: OnceCell<HashMap<(DeclId, DeclId), Vec<DeclId>>>,
+    /// [`View::check_regrouping`]'s answers by `(namespace, name)`.
+    regroup_memo: RefCell<HashMap<(DeclId, DeclName), Option<DeclId>>>,
     /// The first directive of `x` nominating each namespace, by `(x,
     /// limit)` ([`View::directive_for`]).
     dir_index: DirIndex,
@@ -1121,6 +1123,7 @@ impl<'a, 'c> View<'a, 'c> {
             summaries: RefCell::default(),
             remove_index: OnceCell::new(),
             shadow_index: OnceCell::new(),
+            regroup_memo: RefCell::default(),
             dir_index: RefCell::default(),
             tag_spans: RefCell::default(),
             local_externs: OnceCell::new(),
@@ -1713,10 +1716,12 @@ impl<'a, 'c> View<'a, 'c> {
         ast.shadow_using(d)?;
         let index = self.shadow_index.get_or_init(|| {
             let mut spaces: Vec<DeclId> = Vec::new();
+            let mut seen: HashSet<DeclId> = HashSet::new();
             for &(_, r) in self.cf.remove {
+                step(1);
                 if ast.decls.get(r).kind() == DeclKind::Using || ast.shadow_using(r).is_some() {
                     let n = semantic_namespace(ast, r);
-                    if !spaces.contains(&n) {
+                    if seen.insert(n) {
                         spaces.push(n);
                     }
                 }
@@ -1733,6 +1738,7 @@ impl<'a, 'c> View<'a, 'c> {
                         continue;
                     }
                     for m in ast.members(c) {
+                        step(1);
                         match ast.decls.get(m).kind() {
                             DeclKind::UsingShadow => index
                                 .entry((n, ast.first(ast.strip_shadow(m))))
@@ -2447,18 +2453,21 @@ impl<'a, 'c> View<'a, 'c> {
         let mut cur = ast.decls.lexical_ctx(d);
         for _ in 0..CHAIN_BOUND {
             step(1);
-            let Some(ctx) = cur else { break };
+            let Some(ctx) = cur else { return Some(classes) };
             match ast.decls.get(ctx).kind() {
                 DeclKind::CXXRecord => match ast.decl_extent(ctx) {
                     Some(ext) if ext.full.is_valid() => classes.push(ext.full),
                     _ => return None,
                 },
-                DeclKind::Namespace | DeclKind::TranslationUnit => break,
-                _ => {}
+                DeclKind::Namespace | DeclKind::TranslationUnit => return Some(classes),
+                DeclKind::LinkageSpec | DeclKind::Export => {}
+                // Anything else (a class template's pattern or
+                // specialization, a function): not read here.
+                _ => return None,
             }
             cur = ast.decls.lexical_ctx(ctx);
         }
-        Some(classes)
+        None
     }
 
     /// The types `d`'s signature writes, as written (sugared): a
@@ -2479,6 +2488,9 @@ impl<'a, 'c> View<'a, 'c> {
                     written.push(ty.or_else(|| ast.decls.get(p).ty())?);
                 }
             }
+            // A function template's redeclarations also match by their
+            // template-heads (parameter kinds and types, constraints),
+            // which this walk does not read: not stable after the front.
             _ => return None,
         }
         Some(written)
@@ -2496,16 +2508,16 @@ impl<'a, 'c> View<'a, 'c> {
             _ => return false,
         };
         let Some(written) = self.written_types(d) else { return false };
-        // An operand (`decltype`, `typeof`, a splice), a placeholder or a
-        // dependent form: what it reads (a deduction guide, an overload)
-        // has no written reference to check.
-        if written.iter().any(|&q| self.written_unverified(q, 0)) {
-            return false;
-        }
-        // A value (an array bound, a non-type template argument, a
+        // An operand (`decltype`, `typeof`, a splice), a placeholder, a
+        // dependent form or an unhandled form: what it reads (a deduction
+        // guide, an overload) has no written reference to check. A value
+        // (a non-type template argument, an array bound, a
         // `noexcept(expr)`; `sizeof`, `alignof` and `noexcept` operands
         // live there): every name the signature writes is unverified.
-        let value = written.iter().any(|&q| self.carries_value(q, 0));
+        let mut value = false;
+        if written.iter().any(|&q| self.written_scan(q, 0, &mut value)) {
+            return false;
+        }
         let Some(classes) = self.classes_around(d) else { return false };
         let refs = &ast.written_refs;
         // `(position, entry, qualified)`.
@@ -2626,65 +2638,44 @@ impl<'a, 'c> View<'a, 'c> {
         }
     }
 
-    /// True when template argument list `list` holds a value or a type
-    /// that does ([`View::carries_value`]).
-    fn args_carry_value(&self, list: crate::ids::ArgListId, depth: u32) -> bool {
-        use crate::types::ArgView;
-        if depth >= STABLE_DEPTH {
-            return true;
-        }
-        self.ast.types.args(list).iter().any(|a| {
-            step(1);
-            match a.view() {
-                ArgView::Null | ArgView::Template(_) => false,
-                ArgView::Type(t) => self.carries_value(t, depth + 1),
-                ArgView::Pack(l) => self.args_carry_value(l, depth + 1),
-                _ => true,
-            }
-        })
-    }
-
-    /// True when written type `q` (its sugar read, not its canonical
-    /// type) holds an operand whose lookups have no written reference
-    /// (`decltype`, `typeof(expr)`, a splice, a pack index), a placeholder
-    /// (`auto`, a deduced class template), a dependent form, or a node
-    /// this walk does not know. Typedef sugar stops the walk (the typedef
-    /// is checked as a name the signature writes).
-    fn written_unverified(&self, q: crate::ids::QualType, depth: u32) -> bool {
-        use crate::types::{ArgView, TypeOfOperand, TypeView};
-        let types = &self.ast.types;
+    /// Scans written type `q` (its sugar read, not its canonical type).
+    /// Returns true (unverified) when it holds an operand whose lookups
+    /// have no written reference (`decltype`, `typeof(expr)`, a splice, a
+    /// pack index), a placeholder (`auto`, a deduced class template), a
+    /// dependent form, or a form this walk does not handle: deny by
+    /// default. Sets `value` when it holds a value: a non-type template
+    /// argument anywhere in a written template-id (a nested-name prefix
+    /// included; `sizeof`, `alignof` and `noexcept` operands live there),
+    /// an array bound, a `noexcept(expr)`, a bit-precise or vector width,
+    /// or a class or enumeration reached without its template-id sugar
+    /// that is (or is a member of) a specialization, whose arguments the
+    /// written form does not show. Typedef sugar stops the walk (the
+    /// typedef is checked as a name the signature writes, by its own
+    /// written type).
+    fn written_scan(&self, q: crate::ids::QualType, depth: u32, value: &mut bool) -> bool {
+        use crate::types::{ExcSpec, TypeOfOperand, TypeView};
+        let ast = self.ast;
+        let types = &ast.types;
         step(1);
         if depth >= STABLE_DEPTH {
             return true;
         }
         let next = depth + 1;
-        let nns_unverified = |n: Option<crate::ids::NnsId>| {
-            let mut cur = n;
-            for _ in 0..STABLE_DEPTH {
-                step(1);
-                let Some(id) = cur else { return false };
-                cur = match types.nns_view(id) {
-                    Nns::Global => None,
-                    Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => prefix,
-                    Nns::Type { prefix, ty, .. } => {
-                        if self.written_unverified(ty, next) {
-                            return true;
-                        }
-                        prefix
-                    }
-                    Nns::Identifier { .. } | Nns::Splice(_) => return true,
-                };
-            }
-            true
-        };
         match types.view(q.ty()) {
             TypeView::Builtin(_)
-            | TypeView::BitInt { .. }
-            | TypeView::Record(_)
-            | TypeView::Enum(_)
-            | TypeView::Typedef { .. }
             | TypeView::TemplateTypeParm(_)
-            | TypeView::InjectedClassName { .. } => false,
+            | TypeView::InjectedClassName { .. }
+            | TypeView::Typedef { .. } => false,
+            TypeView::BitInt { .. } => {
+                *value = true;
+                false
+            }
+            TypeView::Record(d) | TypeView::Enum(d) => {
+                if self.in_specialization(d) {
+                    *value = true;
+                }
+                false
+            }
             TypeView::Pointer(p)
             | TypeView::LValueRef(p)
             | TypeView::RValueRef(p)
@@ -2692,7 +2683,6 @@ impl<'a, 'c> View<'a, 'c> {
             | TypeView::Paren(p)
             | TypeView::Complex(p)
             | TypeView::Atomic(p)
-            | TypeView::Vector { elem: p, .. }
             | TypeView::ExtQual { base: p, .. }
             | TypeView::Using { underlying: p, .. }
             | TypeView::Attributed { modified: p, .. }
@@ -2700,61 +2690,115 @@ impl<'a, 'c> View<'a, 'c> {
             | TypeView::SubstTemplateTypeParm { replacement: p, .. }
             | TypeView::UnaryTransform { base: p, .. }
             | TypeView::TypeOf { operand: TypeOfOperand::Type(p), .. } => {
-                self.written_unverified(p, next)
+                self.written_scan(p, next, value)
             }
-            TypeView::ConstantArray(a) => self.written_unverified(a.elem, next),
+            TypeView::Vector { elem, .. } => {
+                *value = true;
+                self.written_scan(elem, next, value)
+            }
+            TypeView::ConstantArray(a) => {
+                *value = true;
+                self.written_scan(a.elem, next, value)
+            }
             TypeView::QualifiedArray { base, .. } => {
-                self.written_unverified(crate::ids::QualType::new(base, 0), next)
+                self.written_scan(crate::ids::QualType::new(base, 0), next, value)
             }
-            TypeView::MemberPointer { pointee, .. } => self.written_unverified(pointee, next),
+            TypeView::MemberPointer { pointee, class } => {
+                self.written_scan(pointee, next, value)
+                    || self.written_scan(crate::ids::QualType::new(class, 0), next, value)
+            }
             TypeView::Function(p) => {
-                self.written_unverified(p.ret, next)
-                    || types.params(&p).iter().any(|&x| self.written_unverified(x, next))
+                match types.exc_spec(&p) {
+                    ExcSpec::NoexceptExpr { .. } => *value = true,
+                    ExcSpec::None
+                    | ExcSpec::Nothrow
+                    | ExcSpec::DynamicNone
+                    | ExcSpec::NothrowAttr
+                    | ExcSpec::BasicNoexcept => {}
+                    _ => return true,
+                }
+                self.written_scan(p.ret, next, value)
+                    || types.params(&p).iter().any(|&x| self.written_scan(x, next, value))
             }
             TypeView::Elaborated { nns, named, .. } => {
-                nns_unverified(nns) || self.written_unverified(named, next)
-            }
-            TypeView::TemplateSpecialization { args, .. } => types.args(args).iter().any(|a| {
-                step(1);
-                match a.view() {
-                    ArgView::Type(t) => self.written_unverified(t, next),
-                    ArgView::Pack(_) | ArgView::Profile(_) => true,
-                    _ => false,
+                let mut cur = nns;
+                for _ in 0..STABLE_DEPTH {
+                    step(1);
+                    let Some(id) = cur else {
+                        return self.written_scan(named, next, value);
+                    };
+                    cur = match types.nns_view(id) {
+                        Nns::Global => None,
+                        Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => {
+                            prefix
+                        }
+                        Nns::Type { prefix, ty, .. } => {
+                            if self.written_scan(ty, next, value) {
+                                return true;
+                            }
+                            prefix
+                        }
+                        Nns::Identifier { .. } | Nns::Splice(_) => return true,
+                    };
                 }
-            }),
+                true
+            }
+            TypeView::TemplateSpecialization { args, .. } => {
+                self.written_args_scan(args, next, value)
+            }
             _ => true,
         }
     }
 
-    /// True when canonical type `q` holds a value (an array bound, a
-    /// non-type template argument, a `noexcept(expr)`, a bit-precise or
-    /// vector width), or a node this walk does not know.
-    fn carries_value(&self, q: crate::ids::QualType, depth: u32) -> bool {
-        use crate::types::{ExcSpec, TypeView};
-        let ast = self.ast;
-        let types = &ast.types;
-        step(1);
+    /// [`View::written_scan`] over a written template argument list.
+    fn written_args_scan(&self, list: crate::ids::ArgListId, depth: u32, value: &mut bool) -> bool {
+        use crate::types::ArgView;
         if depth >= STABLE_DEPTH {
             return true;
         }
-        match types.canonical_view(q) {
-            TypeView::Builtin(_) | TypeView::Enum(_) => false,
-            TypeView::Pointer(p)
-            | TypeView::LValueRef(p)
-            | TypeView::RValueRef(p)
-            | TypeView::IncompleteArray(p)
-            | TypeView::Paren(p) => self.carries_value(p, depth + 1),
-            TypeView::Function(p) => {
-                matches!(types.exc_spec(&p), ExcSpec::NoexceptExpr { .. })
-                    || self.carries_value(p.ret, depth + 1)
-                    || types.params(&p).iter().any(|&x| self.carries_value(x, depth + 1))
+        let types = &self.ast.types;
+        for a in types.args(list) {
+            step(1);
+            let unverified = match a.view() {
+                ArgView::Type(t) => self.written_scan(t, depth + 1, value),
+                ArgView::Template(_) => false,
+                ArgView::Value { .. } | ArgView::Expr { .. } => {
+                    *value = true;
+                    false
+                }
+                ArgView::Null
+                | ArgView::TemplateExpansion { .. }
+                | ArgView::Profile(_)
+                | ArgView::Pack(_) => true,
+            };
+            if unverified {
+                return true;
             }
-            TypeView::Record(r) => match ast.spec_info(r) {
-                Some((_, info)) => self.args_carry_value(info.args, depth + 1),
-                None => false,
-            },
-            _ => true,
         }
+        false
+    }
+
+    /// True when class or enumeration `d`, or a class around it, is a
+    /// template specialization (its arguments are not in the written
+    /// form that reached it).
+    fn in_specialization(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        let mut cur = Some(d);
+        for _ in 0..CHAIN_BOUND {
+            step(1);
+            let Some(c) = cur else { return false };
+            match ast.decls.get(c).kind() {
+                DeclKind::CXXRecord | DeclKind::Enum => {}
+                DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization => return true,
+                _ => return false,
+            }
+            if ast.spec_info(c).is_some() {
+                return true;
+            }
+            cur = ast.semantic_parent(c);
+        }
+        true
     }
 
     /// True when declaration `e` is written inside `s` (its lexical
@@ -3707,7 +3751,24 @@ impl<'a, 'c> View<'a, 'c> {
     /// changed name in one signature (`void f(W<int>); void f(decltype(W(0)));`
     /// with a `W` added before them) can split an entity or merge two.
     /// What is added is checked against them by [`View::dest_conflict`].
+    /// Memoized per `(namespace, name)`.
     fn check_regrouping(&self, xd: DeclId, name: DeclName) {
+        if let Some(&refusal) = self.regroup_memo.borrow().get(&(xd, name)) {
+            if let Some(r) = refusal {
+                self.refuse(NsViewError::Unanswerable(r));
+            }
+            return;
+        }
+        let refusal = self.regrouping_refusal(xd, name);
+        self.regroup_memo.borrow_mut().insert((xd, name), refusal);
+        if let Some(r) = refusal {
+            self.refuse(NsViewError::Unanswerable(r));
+        }
+    }
+
+    /// [`View::check_regrouping`]'s answer: the first declaration that is
+    /// not stable where it stands, when there are two or more.
+    fn regrouping_refusal(&self, xd: DeclId, name: DeclName) -> Option<DeclId> {
         let ast = self.ast;
         let mut decls: Vec<DeclId> = Vec::new();
         for (d, flags) in ast.lookup.lookup_local(xd, name).iter_with_flags() {
@@ -3728,14 +3789,9 @@ impl<'a, 'c> View<'a, 'c> {
             }));
         }
         if decls.len() < 2 {
-            return;
+            return None;
         }
-        for r in decls {
-            if !self.place_of(r).is_some_and(|p| self.stable(r, p)) {
-                self.refuse(NsViewError::Unanswerable(r));
-                return;
-            }
-        }
+        decls.into_iter().find(|&r| !self.place_of(r).is_some_and(|p| self.stable(r, p)))
     }
 
     /// Reports table entry (or added declaration) `d` of namespace
@@ -4092,7 +4148,7 @@ impl<'a, 'c> View<'a, 'c> {
         let saved_fail = self.fail.take();
         let saved_cut = self.cut.replace(false);
         self.using_stack.borrow_mut().push(u);
-        let r = self.lookup(tns, name, &|_| true, limit);
+        let r = self.lookup(tns, name, &|_| true, limit, false);
         self.using_stack.borrow_mut().pop();
         let inner = self.fail.replace(saved_fail);
         self.cut.set(saved_cut || self.cut.get());
@@ -4192,7 +4248,7 @@ impl<'a, 'c> View<'a, 'c> {
         let mut scope = NsRef::Real(ast.tu);
         for &c in comps.iter().rev() {
             let name = ast.decls.get(c).name();
-            let r = plain.lookup(scope, name, &|i| plain.nested_name_kind(i), None);
+            let r = plain.lookup(scope, name, &|i| plain.nested_name_kind(i), None, false);
             let [fd] = r.found.as_slice() else { return false };
             let NsRef::Real(d) = fd.decl else { return false };
             let kind = ast.decls.get(c).kind();
@@ -4494,7 +4550,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// something in the unit (its own set or its closure).
     fn unit_finds(&self, ns: DeclId, name: DeclName) -> bool {
         let Ok(plain) = View::new(self.ast, &NsCounterfactual::NONE) else { return true };
-        !plain.lookup(NsRef::Real(ns), name, &|i| plain.nested_name_kind(i), None).is_empty()
+        !plain.lookup(NsRef::Real(ns), name, &|i| plain.nested_name_kind(i), None, false).is_empty()
     }
 
     /// The qualifier written in using-declaration `u`, from its
@@ -4637,11 +4693,29 @@ impl<'a, 'c> View<'a, 'c> {
     /// view a directive whose written name the view may change is a
     /// refusal ([`NsViewError::Unanswerable`]).
     fn edges(&self, x: NsRef, limit: Option<DeclId>, f: &mut dyn FnMut(NsRef, Option<DeclId>)) {
+        let mut seen: HashSet<NsRef> = HashSet::new();
+        self.edges_all(x, limit, &mut |t, d, _| {
+            if seen.insert(t) {
+                f(t, d);
+            }
+        });
+    }
+
+    /// [`View::edges`] with every directive reported (two nominating one
+    /// namespace both are), each with `true` when the view adds it (or
+    /// changes the namespace layout, which may add it to `x`'s inline
+    /// set): its order against the others is the paste's.
+    fn edges_all(
+        &self,
+        x: NsRef,
+        limit: Option<DeclId>,
+        f: &mut dyn FnMut(NsRef, Option<DeclId>, bool),
+    ) {
         let ast = self.ast;
         if self.cf.is_empty() && limit.is_none() && !self.unplaced.get() {
             if let NsRef::Real(xd) = x {
                 for &t in ast.lookup.using_directives(xd) {
-                    f(NsRef::Real(t), None);
+                    f(NsRef::Real(t), None, false);
                 }
             }
             return;
@@ -4666,6 +4740,7 @@ impl<'a, 'c> View<'a, 'c> {
                 }
             }
         }
+        let kept = decls.len();
         let mut positions: Vec<u32> = Vec::new();
         for &y in &holders {
             positions.extend_from_slice(&self.holder_adds(y).dirs);
@@ -4689,16 +4764,12 @@ impl<'a, 'c> View<'a, 'c> {
                 }
             }
         }
-        let mut seen: HashSet<NsRef> = HashSet::new();
-        for d in decls {
+        for (i, d) in decls.into_iter().enumerate() {
             let Some(t) = ast.using_target(d) else { continue };
             if !self.cf.is_empty() && self.written_unsafe(d) {
                 self.refuse(NsViewError::Unanswerable(d));
             }
-            let t = NsRef::Real(self.ns_primary(t));
-            if seen.insert(t) {
-                f(t, Some(d));
-            }
+            f(NsRef::Real(self.ns_primary(t)), Some(d), i >= kept || self.layout_held(x, d));
         }
     }
 
@@ -4749,16 +4820,22 @@ impl<'a, 'c> View<'a, 'c> {
 
     /// The lookup of `name` in `n` (checked) under the view, seeing only
     /// what precedes `limit` when there is one (a using-declaration's
-    /// recomputation).
+    /// recomputation). With `routes` (the query's own lookup, whose
+    /// `how` is reported), a route the paste orders is refused
+    /// ([`route_refusal`]).
     fn lookup(
         &self,
         n: NsRef,
         name: DeclName,
         accept: &dyn Fn(NsRef) -> bool,
         limit: Option<DeclId>,
+        routes: bool,
     ) -> NsLookup {
         let ast = self.ast;
         let mut out = NsLookup::default();
+        let check = routes && !self.cf.is_empty();
+        let mut reports: Vec<RouteReport> = Vec::new();
+        let mut graph: Vec<(NsRef, NsRef, Option<DeclId>)> = Vec::new();
         // The entities reported, by their index in `out.found` (a map: an
         // overload set can be large).
         let mut entities: HashMap<NsRef, usize> = HashMap::new();
@@ -4784,6 +4861,9 @@ impl<'a, 'c> View<'a, 'c> {
             }
         };
         self.own_set(n, name, limit, accept, &mut |decl, held| {
+            if check {
+                reports.push(self.route_report(n, entity(decl), &held));
+            }
             let how = match held {
                 NsHeld::Own => NsHow::Own,
                 NsHeld::Inline { via } => NsHow::Inline { via },
@@ -4800,6 +4880,9 @@ impl<'a, 'c> View<'a, 'c> {
             }
         });
         if !out.found.is_empty() || (self.cf.is_empty() && ast.lookup.has_no_using_directives()) {
+            if check && let Some(d) = route_refusal(n, &reports, &graph) {
+                self.refuse(NsViewError::Unanswerable(d));
+            }
             return out;
         }
         // `(namespace, the namespace whose directive nominated it)` per
@@ -4810,13 +4893,23 @@ impl<'a, 'c> View<'a, 'c> {
         walk_closure(
             n,
             ClosureOrder::BreadthFirst,
-            |m, buf| self.edges(m, limit, &mut |t, _| buf.push(t)),
+            |m, buf| {
+                self.edges_all(m, limit, &mut |t, d, added| {
+                    if check {
+                        graph.push((m, t, if added { d } else { None }));
+                    }
+                    buf.push(t);
+                });
+            },
             |m, via| {
                 parents.insert(m, via);
                 let mut path: Option<Vec<NsRef>> = None;
                 let mut hit = false;
                 self.own_set(m, name, limit, accept, &mut |decl, held| {
                     hit = true;
+                    if check {
+                        reports.push(self.route_report(m, entity(decl), &held));
+                    }
                     let path = path.get_or_insert_with(|| chain(&parents, n, m)).clone();
                     let head = path[0];
                     let directive = *first_dir
@@ -4836,7 +4929,148 @@ impl<'a, 'c> View<'a, 'c> {
                 hit
             },
         );
+        if check && let Some(d) = route_refusal(n, &reports, &graph) {
+            self.refuse(NsViewError::Unanswerable(d));
+        }
         out
+    }
+
+    /// True when the view's layout puts declaration `d` in `x`'s reach:
+    /// its namespace is in `x`'s inline set in the view but not in the
+    /// unit.
+    fn layout_held(&self, x: NsRef, d: DeclId) -> bool {
+        if !self.layout {
+            return false;
+        }
+        let h = semantic_namespace(self.ast, d);
+        match x {
+            NsRef::Real(xd) => {
+                self.ns_primary(xd) != h && !inline_member_of(self.ast, h, self.ns_primary(xd))
+            }
+            NsRef::New(_) => true,
+        }
+    }
+
+    /// The route by which namespace `m`'s own set holds `entity` as
+    /// `held`, for [`route_refusal`].
+    fn route_report(&self, m: NsRef, entity: NsRef, held: &NsHeld) -> RouteReport {
+        let moved = |d: DeclId| self.is_moved(d).then_some(d);
+        let (key, added) = match held {
+            NsHeld::Own => ((0, None), entity_decl(entity).and_then(moved)),
+            NsHeld::Inline { via } => (
+                (1, Some(*via)),
+                entity_decl(entity)
+                    .and_then(|d| (self.layout_held(m, d) || self.is_moved(d)).then_some(d)),
+            ),
+            NsHeld::UsingDecl(u) => (
+                (2, u.using_decl.or(u.shadow).map(NsRef::Real)),
+                u.using_decl
+                    .and_then(moved)
+                    .or_else(|| u.shadow.and_then(moved))
+                    .or_else(|| u.using_decl.filter(|&x| self.layout_held(m, x))),
+            ),
+        };
+        RouteReport { entity, at: m, key, added }
+    }
+}
+
+/// Route uniqueness (spec/ast.md §4.3.1): an entity of the result
+/// reached by two or more routes, one of which uses an added edge (a
+/// moved or added using-declaration or using-directive, also through
+/// an inline set or transitively through directives), has a route
+/// the paste decides: added and kept edges are ordered by where the
+/// text goes. Returns the added declaration to refuse with. Routes
+/// to a namespace of the walk are its incoming directives
+/// (`graph`: `(from, to, the added directive)`) from the namespaces
+/// the walk expanded; within a namespace, its distinct holdings.
+/// Linear in the reports and edges.
+fn route_refusal(
+    n: NsRef,
+    reports: &[RouteReport],
+    graph: &[(NsRef, NsRef, Option<DeclId>)],
+) -> Option<DeclId> {
+    let mut indeg: HashMap<NsRef, u32> = HashMap::new();
+    let mut succ: HashMap<NsRef, Vec<NsRef>> = HashMap::new();
+    let mut tainted: HashMap<NsRef, DeclId> = HashMap::new();
+    let mut taint_work: Vec<NsRef> = Vec::new();
+    for &(from, to, added) in graph {
+        step(1);
+        if to == n {
+            continue;
+        }
+        *indeg.entry(to).or_default() += 1;
+        succ.entry(from).or_default().push(to);
+        if let Some(d) = added
+            && let std::collections::hash_map::Entry::Vacant(e) = tainted.entry(to)
+        {
+            e.insert(d);
+            taint_work.push(to);
+        }
+    }
+    // Tainted: reached through an added directive.
+    while let Some(x) = taint_work.pop() {
+        step(1);
+        let d = tainted[&x];
+        for &y in succ.get(&x).map_or(&[][..], Vec::as_slice) {
+            if y != n
+                && let std::collections::hash_map::Entry::Vacant(e) = tainted.entry(y)
+            {
+                e.insert(d);
+                taint_work.push(y);
+            }
+        }
+    }
+    // Many: reached by two or more routes.
+    let mut many: HashSet<NsRef> = HashSet::new();
+    let mut work: Vec<NsRef> = indeg.iter().filter(|&(_, &k)| k >= 2).map(|(&x, _)| x).collect();
+    many.extend(work.iter().copied());
+    while let Some(x) = work.pop() {
+        step(1);
+        for &y in succ.get(&x).map_or(&[][..], Vec::as_slice) {
+            if y != n && many.insert(y) {
+                work.push(y);
+            }
+        }
+    }
+    // Per entity: its distinct routes, and an added one.
+    let mut per: HashMap<NsRef, RouteTally> = HashMap::new();
+    for r in reports {
+        step(1);
+        let e = per.entry(r.entity).or_default();
+        e.0.insert((r.at, r.key));
+        e.1 |= many.contains(&r.at);
+        e.2 = e.2.or(r.added).or_else(|| tainted.get(&r.at).copied());
+    }
+    per.into_values().find_map(
+        |(keys, many, added)| {
+            if keys.len() >= 2 || many { added } else { None }
+        },
+    )
+}
+
+/// An entity's distinct routes, whether one reaches a namespace by
+/// several, and an added declaration one uses.
+type RouteTally = (HashSet<(NsRef, RouteKey)>, bool, Option<DeclId>);
+
+/// How a namespace holds an entity, for [`route_refusal`]: `0`
+/// declared there, `1` through inline namespace `via`, `2` through a
+/// using-declaration (or shadow).
+type RouteKey = (u8, Option<NsRef>);
+
+/// One entity a lookup found, the namespace whose own set held it, how,
+/// and the added declaration its holding uses (if any).
+struct RouteReport {
+    entity: NsRef,
+    at: NsRef,
+    key: RouteKey,
+    added: Option<DeclId>,
+}
+
+/// The declaration `r` stands for, if real.
+fn entity_decl(r: NsRef) -> Option<DeclId> {
+    match r {
+        NsRef::Real(d) => Some(d),
+        NsRef::New(_) => None,
     }
 }
 

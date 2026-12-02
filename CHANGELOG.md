@@ -932,14 +932,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   alias whose target the view may change is not followed. Under a
   view the answer is exact or refused: a set kiln cannot recompute is
   flagged, a lookup through a using-directive whose written name the view may
-  change is refused, a using-declaration left naming nothing is reported as
+  change is refused, so is an entity reached both through a moved
+  using-declaration or using-directive and another route (where the text
+  is pasted decides which is reported), a using-declaration left naming nothing is reported as
   ill-formed, and an inconsistent view is a typed `NsViewError`, never a
   panic. The contract (spec/ast.md §4.3.1): when the program the view
   stands for (each added declaration pasted anywhere in its destination,
   each removed one deleted) is accepted by kiln, an answered lookup equals
   kiln's plain lookup on that program, ambiguous and empty results
   included; the tests check it differentially on every view test, a
-  fixed-seed generator (300 units, 2,500 with `KILN_NSQ_GEN_FULL=1`) and
+  fixed-seed generator (300 units; 2,500 for each of three seeds with
+  `KILN_NSQ_GEN_FULL=1`, `KILN_NSQ_SEED` to pick one) and
   a completeness corpus, pasting
   at the start of the destination's first opening and at the end of its
   last. A lookup under a view costs time linear in the view's size plus

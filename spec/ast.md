@@ -1199,13 +1199,23 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
       their sugar, not the canonical type) are walked: an operand
       (`decltype`, `typeof(expr)`, a splice, a pack index), a
       placeholder (`auto`, a deduced class template), a dependent form
-      or a node the walk does not know makes it unstable, since what
-      the operand reads (a deduction guide, an overload) has no written
-      reference to check. A written type holding a value (an array
-      bound, a non-type template argument, `noexcept(expr)`, a
-      bit-precise or vector width; `sizeof`, `alignof` and `noexcept`
-      operands live there) makes it unstable when its signature writes
-      any name with an entity (`sizeof(S)` reads `S`'s definition).
+      or any form the walk does not handle makes it unstable (deny by
+      default), since what the operand reads (a deduction guide, an
+      overload) has no written reference to check. Whether a signature
+      holds a value is read from the written types only, never the
+      canonical type: a non-type template argument anywhere in a written
+      template-id, a nested-name prefix included (`W<sizeof(S)>::Inner`:
+      the member of a specialization keeps no argument in its canonical
+      type); an array bound; `noexcept(expr)`; a bit-precise or vector
+      width; a class or enumeration reached without its template-id
+      sugar that is (or is a member of) a specialization. `sizeof`,
+      `alignof` and `noexcept` operands live there. A value makes the
+      declaration unstable when its signature writes any name with an
+      entity (`sizeof(S)` reads `S`'s definition). A function
+      template's declarations are not walked (their template-heads also
+      decide redeclaration): one after the front is unstable. The
+      classes around a declaration are read through `extern` and
+      `export` blocks only; any other context makes it unstable.
 
     The functions (and function templates) a namespace's table holds
     under the name are grouped into entities as in the unit only when
@@ -1215,7 +1225,29 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     is `Unanswerable(the first one that is not)`. `void f(W<int>); void
     f(decltype(W(0)));` redeclare one entity while `W` is `::W`; with a
     class template `W` and a guide moved in before them, they declare
-    two.
+    two. Memoized per `(namespace, name)`.
+
+    Route uniqueness: the program the view stands for orders an added
+    (moved or added) using-declaration or using-directive against the
+    kept ones by where the text is pasted, so which route reaches an
+    entity can depend on the paste. When an entity of the result is
+    reached by two or more routes and one of them uses an added edge,
+    the lookup is `Unanswerable(that added declaration)`. A route is a
+    holding in a namespace's own set (declared there, through an inline
+    namespace, through a using-declaration: each distinct one counts),
+    times the routes to that namespace through the using-directive
+    closure: a namespace with two incoming directives from the
+    namespaces the walk expands (two in one namespace nominating it
+    included), or reached from such a namespace, has several. An edge
+    is added when the view adds its using-declaration or
+    using-directive, or its namespace joins an inline set only in the
+    view; a route through an added edge stays added transitively. The
+    route that is the only one is answered. Applied to the query's own
+    lookup, not to a using-declaration's recomputation (which reports a
+    set, not a route). `void g(char); namespace A { using ::g; }
+    namespace B { using ::g; }` with `A`'s using-declaration moved to
+    `B`: `B`'s lookup of `g` is refused (pasted first, the moved one is
+    the route).
 
     Completeness grows only by adding an R3 arm with its own proof (a
     constant whose initializer is a literal, say), never by removing a
@@ -1575,14 +1607,22 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   using-directive of the unit, a default argument calling a function:
   answered); two functions of the destination that redeclare one
   entity until a class template and its guide move in before them
-  (refused); a namespace's own `using ::f;` beside `f`'s declaration
+  (refused); a value in a written nested-name prefix
+  (`W<sizeof(S)>::Inner`, a class or an enumeration member: refused); a
+  moved using-declaration beside the destination's own (in it, in its
+  inline namespace, through a third namespace's directive) and a moved
+  directive reaching a namespace a kept one reaches (refused), and one
+  reaching a namespace only it reaches (answered); a namespace's own `using ::f;` beside `f`'s declaration
   (`Own`); two using-declarations of one entity, either moved out (the
   other still brings it in); a moved using-declaration naming an
   entity redeclared before the destination (its latest declaration) or
   between its openings (refused or flagged); a block-scope `extern` moved with its function, or in the
   destination (refused); the differential harness on every view test
-  above, on a fixed-seed generator (300 units, 2,500 with
-  `KILN_NSQ_GEN_FULL=1`: typedefs, constants, classes, class templates
+  above, on a fixed-seed generator (300 units; 2,500 for each of three
+  seeds with `KILN_NSQ_GEN_FULL=1`; `KILN_NSQ_SEED` picks one; every
+  generated declaration carries a unique comment token, and a
+  using-declaration or directive taken is keyed by its ordinal among
+  those written alike: typedefs, constants, classes, class templates
   and deduction guides, `decltype` parameters, overloads, operators, an
   inline namespace, using-declarations and using-directives, a reopened
   destination; members moved, removed only or left; every name looked up

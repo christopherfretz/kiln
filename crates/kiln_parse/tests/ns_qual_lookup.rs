@@ -9,6 +9,7 @@
 //! cases (a declaration moved between namespaces) match clang on the
 //! source with the move made by hand.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -340,11 +341,48 @@ impl Unit {
             let place = h.unwrap_or_else(|| "?".to_owned());
             Some(format!("{place}:: {} @{ordinal:?} of [{}]", self.decl_text(d), texts.join(" | ")))
         };
-        // A directive by its text and namespace (a using-declaration by
-        // its text: `at` gives its namespace).
+        // The namespace-scope using-declarations and directives under
+        // `cf` by `(namespace, text)`, in declaration order (moved ones
+        // keep theirs): their ordinals among those written the same way.
+        let usings: std::cell::OnceCell<SameText> = std::cell::OnceCell::new();
+        let ordinal = |x: DeclId| -> usize {
+            let index = usings.get_or_init(|| {
+                let mut all: Vec<DeclId> = cf.add.iter().map(|&(_, a)| a).collect();
+                let mut ctxs = vec![ast.tu];
+                while let Some(c) = ctxs.pop() {
+                    for m in ast.members(c) {
+                        match ast.decls.get(m).kind() {
+                            DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export => {
+                                ctxs.push(m);
+                            }
+                            DeclKind::Using | DeclKind::UsingDirective | DeclKind::UsingEnum => {
+                                all.push(m);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                all.sort_unstable();
+                all.dedup();
+                let mut index: SameText = HashMap::new();
+                for m in all {
+                    index.entry((home(m), self.decl_text(m))).or_default().push(m.index());
+                }
+                index
+            });
+            index
+                .get(&(home(x), self.decl_text(x)))
+                .and_then(|v| v.iter().position(|&i| i == x.index()))
+                .unwrap_or(0)
+        };
+        // A directive by its text, ordinal and namespace (a
+        // using-declaration by its text and ordinal: `at` gives its
+        // namespace).
         let taken = |x: Option<DeclId>, at: bool| match x {
-            Some(x) if at => format!("`{}`", self.decl_text(x)),
-            Some(x) => format!("`{}` in {}", self.decl_text(x), home(x).unwrap_or_default()),
+            Some(x) if at => format!("`{}`#{}", self.decl_text(x), ordinal(x)),
+            Some(x) => {
+                format!("`{}`#{} in {}", self.decl_text(x), ordinal(x), home(x).unwrap_or_default())
+            }
             None => "-".to_owned(),
         };
         let held = |h: &NsHeld| -> Option<String> {
@@ -565,6 +603,9 @@ fn moved_sources(u: &Unit, cf: &NsCounterfactual<'_>) -> Option<[String; 2]> {
     }
     Some(out)
 }
+
+/// Declaration indices by `(namespace path, text)` ([`Unit::canonical`]).
+type SameText = HashMap<(Option<String>, String), Vec<u32>>;
 
 /// The differential check of spec/ast.md §4.3.1: the program `cf` stands
 /// for, written out by [`moved_sources`] at both placements, parsed by
@@ -3122,8 +3163,9 @@ fn gen_decl(r: &mut GenRng, directive: bool) -> String {
         7 => format!("void g({});", r.pick(GEN_TYPES)),
         8 => format!("void f({}, {});", r.pick(GEN_TYPES), r.pick(GEN_TYPES)),
         9 => format!("void g({}) {{}}", r.pick(GEN_TYPES)),
+        // Two declarations (split by `gen_block`).
         10 => format!(
-            "template <class X> struct W {{ W(X); }}; W(int) -> W<{}>;",
+            "template <class X> struct W {{ W(X); }};\u{1}W(int) -> W<{}>;",
             r.pick(&["int", "long"])
         ),
         11 => format!("W(long) -> W<{}>;", r.pick(&["int", "long"])),
@@ -3137,16 +3179,29 @@ fn gen_decl(r: &mut GenRng, directive: bool) -> String {
     }
 }
 
-/// `lo..=hi` generated declarations.
-fn gen_block(r: &mut GenRng, lo: usize, hi: usize, directive: bool) -> String {
+/// `lo..=hi` generated declarations, each made unique by a comment
+/// token after its first word (`using /*k7*/ ::g;`): its extent's text
+/// tells it apart from a declaration written the same way.
+fn gen_block(r: &mut GenRng, k: &mut u32, lo: usize, hi: usize, directive: bool) -> String {
     let n = lo + r.below(hi - lo + 1);
-    (0..n).map(|_| gen_decl(r, directive)).collect::<Vec<_>>().join(" ")
+    let mut out: Vec<String> = Vec::new();
+    for _ in 0..n {
+        for d in gen_decl(r, directive).split('\u{1}') {
+            *k += 1;
+            out.push(match d.split_once(' ') {
+                Some((head, rest)) => format!("{head} /*k{k}*/ {rest}"),
+                None => d.to_owned(),
+            });
+        }
+    }
+    out.join(" ")
 }
 
 /// One generated unit: fixed names every arm may use (each also declared
 /// again, or differently, by some arms), `D`, the translation unit, `A`
 /// and `B` (sometimes reopened).
 fn gen_source(r: &mut GenRng) -> String {
+    let k = &mut 0;
     let mut src = String::from(
         "constexpr int M = 3; template <class X> struct W { W(X); };
          void f(char); void g(char);\n",
@@ -3154,14 +3209,14 @@ fn gen_source(r: &mut GenRng) -> String {
     let _ = writeln!(
         src,
         "namespace D {{ template <class X> struct W {{ W(X); }}; void f(char); {} }}",
-        gen_block(r, 0, 2, false)
+        gen_block(r, k, 0, 2, false)
     );
-    let _ = writeln!(src, "{}", gen_block(r, 0, 2, true));
-    let _ = writeln!(src, "namespace A {{ {} }}", gen_block(r, 1, 4, true));
-    let _ = writeln!(src, "{}", gen_block(r, 0, 1, false));
-    let _ = writeln!(src, "namespace B {{ {} }}", gen_block(r, 0, 3, true));
+    let _ = writeln!(src, "{}", gen_block(r, k, 0, 2, true));
+    let _ = writeln!(src, "namespace A {{ {} }}", gen_block(r, k, 1, 4, true));
+    let _ = writeln!(src, "{}", gen_block(r, k, 0, 1, false));
+    let _ = writeln!(src, "namespace B {{ {} }}", gen_block(r, k, 0, 3, true));
     if r.below(2) == 0 {
-        let _ = writeln!(src, "namespace B {{ {} }}", gen_block(r, 0, 2, true));
+        let _ = writeln!(src, "namespace B {{ {} }}", gen_block(r, k, 0, 2, true));
     }
     src
 }
@@ -3173,10 +3228,28 @@ fn gen_source(r: &mut GenRng) -> String {
 /// harness ([`assert_view_matches_move`]), at both placements.
 #[test]
 fn counterfactual_generated_moves_match_the_moved_program() {
-    // The full run (2,500 units) behind `KILN_NSQ_GEN_FULL=1`.
+    // The full run (2,500 units for each of three seeds) behind
+    // `KILN_NSQ_GEN_FULL=1`; `KILN_NSQ_SEED` (hexadecimal, `0x` optional)
+    // runs that seed alone.
     let full = std::env::var_os("KILN_NSQ_GEN_FULL").is_some_and(|v| v == "1");
     let target = if full { 2500 } else { 300 };
-    let mut rng = GenRng(0x3848);
+    let seeds: Vec<u64> = match std::env::var("KILN_NSQ_SEED") {
+        Ok(v) => {
+            let v = v.trim().trim_start_matches("0x").replace('_', "");
+            vec![u64::from_str_radix(&v, 16).expect("KILN_NSQ_SEED: a hexadecimal seed")]
+        }
+        Err(_) if full => vec![0x3848, 0xBEEF_1020, 0x1020_3848_5EED],
+        Err(_) => vec![0x3848],
+    };
+    for seed in seeds {
+        generated_moves(seed, target);
+    }
+}
+
+/// [`counterfactual_generated_moves_match_the_moved_program`] for one
+/// seed.
+fn generated_moves(seed: u64, target: u32) {
+    let mut rng = GenRng(seed);
     let (mut cases, mut rejected) = (0u32, 0u32);
     harness_take();
     while cases < target {
@@ -3223,7 +3296,9 @@ fn counterfactual_generated_moves_match_the_moved_program() {
         }
     }
     let c = harness_take();
-    println!("generated: {cases} units ({rejected} sources rejected); harness: {c:?}");
+    println!(
+        "generated (seed {seed:#x}): {cases} units ({rejected} sources rejected); harness: {c:?}"
+    );
     assert!(c.matched >= cases * 4, "too few answers compared: {c:?}");
 }
 
@@ -3452,4 +3527,69 @@ fn counterfactual_moved_using_reports_latest_before_destination() {
             assert!(flagged || matches!(res, Err(NsViewError::Unanswerable(_))), "{res:?}");
         }
     }
+}
+
+/// A value is read from the written type only: a non-type template
+/// argument in a nested-name prefix (`W<sizeof(S)>::Inner`, a member of
+/// a specialization, whose canonical type keeps no argument) makes the
+/// signature unverified, so `B`'s two `f`, two entities in the unit and
+/// one once `A`'s `T` moves before `S`, are refused.
+#[test]
+fn counterfactual_value_in_written_prefix() {
+    for member in ["struct Inner {};", "enum Inner {};"] {
+        let u = parse(&format!(
+            "template <int N> struct W {{ {member} }};
+             using T = char[4];
+             namespace A {{ using T = char[8]; }}
+             namespace B {{ struct S {{ T x; }}; void f(W<sizeof(S)>::Inner);
+                            void f(W<8>::Inner); }}"
+        ));
+        let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+        let t = u.decl("A", "T");
+        let cf = NsCounterfactual { add: &[(b, t)], remove: &[(a, t)], ..Default::default() };
+        assert!(matches!(u.qe("B", "f", &cf), NsViewError::Unanswerable(_)), "{member}");
+    }
+}
+
+/// Route uniqueness: an entity reached both through a kept edge and an
+/// added one (a moved using-declaration or using-directive) has the
+/// route the paste puts first, so the lookup is refused; an added route
+/// that is the only one is answered.
+#[test]
+fn counterfactual_route_through_added_edge() {
+    // A moved `using ::g;` beside `B`'s own (in `B`, in its inline
+    // namespace, or reached through `C`'s directive).
+    for (src, at) in [
+        ("void g(char); namespace A { using ::g; } namespace B { using ::g; }", "B"),
+        (
+            "void g(char); namespace A { using ::g; }
+             namespace B { inline namespace I { using ::g; } }",
+            "B",
+        ),
+        (
+            "void g(char); namespace A { using ::g; } namespace B { using ::g; }
+             namespace C { using namespace B; }",
+            "C",
+        ),
+    ] {
+        let u = parse(src);
+        let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+        let ud = u.ast.members(u.ns("A")).next().expect("the using-declaration");
+        let cf = NsCounterfactual { add: &[(b, ud)], remove: &[(a, ud)], ..Default::default() };
+        assert_eq!(u.qe(at, "g", &cf), NsViewError::Unanswerable(ud), "{src}");
+    }
+    // A moved directive reaching `E` beside `B`'s kept one; `F` only
+    // through the moved one.
+    let u = parse(
+        "namespace E { int x; } namespace F { int y; }
+         namespace C { using namespace E; }
+         namespace D { using namespace E; using namespace F; }
+         namespace A { using namespace D; }
+         namespace B { using namespace C; }",
+    );
+    let (a, b) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
+    let dir = u.ast.members(u.ns("A")).next().expect("the directive");
+    let cf = NsCounterfactual { add: &[(b, dir)], remove: &[(a, dir)], ..Default::default() };
+    assert_eq!(u.qe("B", "x", &cf), NsViewError::Unanswerable(dir));
+    assert_eq!(u.qc("B", "y", &cf), "y@1 dir[D,F]@4/own");
 }
