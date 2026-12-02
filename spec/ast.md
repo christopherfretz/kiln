@@ -5845,9 +5845,9 @@ a separate table: the main table keeps one entry per written name.
   initializer `A() : m(...)`, a member of a non-dependent base accessed
   via the current instantiation, a member variable template of the
   current instantiation, or a member of a local class defined inside a
-  templated entity, which is itself a templated class / current
-  instantiation under [temp.pre]/8 and [temp.dep.type]/1 and is
-  instantiated distinctly per specialization) or a name inside a member
+  templated entity, which is templated under [temp.pre]/8 but is not the
+  current instantiation, is instantiated distinctly per specialization,
+  and is marked as a precaution) or a name inside a member
   template or generic lambda inside a template that would be dependent
   if the enclosing template's arguments were unknown. Non-template code,
   concrete/global references inside a template (`::g()`, `Concrete::s`,
