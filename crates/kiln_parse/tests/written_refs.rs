@@ -5939,6 +5939,8 @@ fn member_template_head_and_placeholder_rows_are_complete() {
         }
         assert_eq!((used, unused), (11, 5));
     });
+}
+
 /// spec/ast.md §18.15.1 "Holders" (WP-3957): every recorded token-less row
 /// has a holder by the rule of an entry's `enclosing`: a defaulted
 /// comparison's rows its function, a structured binding's its
