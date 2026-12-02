@@ -282,6 +282,7 @@ impl<'a> Preprocessor<'a, '_> {
         let source = self.rec_source(hash);
         let kind =
             if !source.is_file() && kind == IncKind::Include { IncKind::CommandLine } else { kind };
+        let base_prov = self.cur_base_prov();
         let enclosing_cond =
             self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
         let Some(r) = self.record.as_deref_mut() else { return u32::MAX };
@@ -293,6 +294,7 @@ impl<'a> Preprocessor<'a, '_> {
             written.unwrap_or(""),
             name_exp,
             parent,
+            base_prov,
             enclosing_cond,
         );
         if kind == IncKind::HeaderImport {
@@ -585,6 +587,11 @@ impl<'a> Preprocessor<'a, '_> {
         }
     }
 
+    /// Inherited base provenance of the current file frame (HIGH-B).
+    fn cur_base_prov(&self) -> crate::record::Provenance {
+        self.cur_file_ref().map_or(crate::record::Provenance::EMPTY, |f| f.base_prov)
+    }
+
     /// Records the definition `def` that the `#define` being read makes.
     fn rec_define(&mut self, def: &Rc<MacroDef>) {
         let mut source = self.rec_source(def.name_span.lo);
@@ -601,12 +608,13 @@ impl<'a> Preprocessor<'a, '_> {
         {
             source = DefSource::Predefined;
         }
+        let base_prov = self.cur_base_prov();
         let enclosing_cond =
             self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
         let interner = self.interner;
         if let Some(r) = self.record.as_deref_mut() {
             let end = std::mem::take(&mut r.pending_end);
-            r.define(def, old.as_ref(), source, hash, end, enclosing_cond, interner);
+            r.define(def, old.as_ref(), source, hash, end, base_prov, enclosing_cond, interner);
         }
     }
 
@@ -664,6 +672,7 @@ impl<'a> Preprocessor<'a, '_> {
         if self.rec_full() {
             let source = self.rec_source(ntok.tok.span.lo);
             let hash = self.dir_hash;
+            let base_prov = self.cur_base_prov();
             let enclosing_cond =
                 self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
             let interner = self.interner;
@@ -674,6 +683,7 @@ impl<'a> Preprocessor<'a, '_> {
                     ntok.tok.span.lo,
                     source,
                     old.as_ref(),
+                    base_prov,
                     enclosing_cond,
                     interner,
                 );
@@ -1298,7 +1308,7 @@ impl Preprocessor<'_, '_> {
         } else {
             u32::MAX
         };
-        let forced = self.cur_file_ref().is_some_and(|f| f.forced_include);
+        let base_prov = self.cur_base_prov();
         let interner = self.interner;
         let c = match self.record.as_deref_mut() {
             Some(r) => r.push_cond(
@@ -1309,7 +1319,7 @@ impl Preprocessor<'_, '_> {
                 end,
                 prev,
                 outer,
-                forced,
+                base_prov,
                 interner,
             ),
             None => u32::MAX,
@@ -1735,25 +1745,27 @@ impl Preprocessor<'_, '_> {
 
     /// Records a `#define` or `#undef` directive met inside a skipped
     /// conditional group while full preprocessing-record capture is enabled
-    /// (spec/pp.md "Preprocessing record", WP-3970). Reads directly from the
-    /// underlying source text without mutating the lexer or interning symbols
-    /// into `Interner`, so skipped groups never perturb token streams, symbol
+    /// (spec/pp.md "Preprocessing record", WP-3970). Uses `Lexer`'s read-only
+    /// macro-name scanner without mutating the lexer or interning symbols into
+    /// `Interner`, so skipped groups never perturb token streams, symbol
     /// numbering, or diagnostics when recording is enabled.
     fn record_skipped_macro(&mut self, d: Dir, hash: Loc, dir_name: &PpTok, top: usize) {
-        let (name, name_span, function_like) = match &self.frames[top] {
-            Frame::File(f) => {
-                let text = self.sm.text(f.file).as_bytes();
-                let start = (f.lx.offset() as usize).min(text.len());
-                scan_skipped_macro_name(text, start, f.base, dir_name.tok.span.hi, d == Dir::Define)
-            }
+        let (mut name, name_span, mut function_like) = match &self.frames[top] {
+            Frame::File(f) => f.lx.peek_macro_name_readonly(dir_name.tok.span.hi, d == Dir::Define),
             Frame::Macro(_) => (None, Span::empty(dir_name.tok.span.hi), false),
         };
+        // `defined` cannot be used as a macro name (`read_macro_name(true)`).
+        if name.as_deref() == Some("defined") {
+            name = None;
+            function_like = false;
+        }
         self.finish_directive();
         let kind = match d {
             Dir::Undef => SkippedMacroKind::Undef,
             _ => SkippedMacroKind::Define,
         };
         let end = self.dir_end;
+        let base_prov = self.cur_base_prov();
         let cond = self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
         let parent = self.cur_file_ref().map_or(u32::MAX, |f| f.rec_inc);
         // Read-only `Interner::get` check: never interns a skipped name.
@@ -1770,6 +1782,7 @@ impl Preprocessor<'_, '_> {
                 function_like,
                 cond,
                 parent,
+                base_prov,
                 is_defined,
             );
         }
@@ -2057,6 +2070,12 @@ impl Preprocessor<'_, '_> {
         let ok = self.record.is_some() && self.include_name_ok(&ft.tok);
         let ri = self.rec_inc_name(rk, &ft, ok, start);
         self.check_eod(dir, true);
+        // Finalize the inclusion row (end location + expanded-macro reads &
+        // provenance, e.g. `#include HDR`) before `mark_import_once` and
+        // `enter_included_file` read its provenance (HIGH-B).
+        if self.rec_inc != u32::MAX {
+            self.rec_inc_end();
+        }
         let Some((fname, angled)) = self.include_name(&ft.tok, ft.tok.span) else { return };
         let req = IncludeRequest {
             kind,
@@ -2147,10 +2166,23 @@ impl Preprocessor<'_, '_> {
     ) {
         let forced_include =
             self.in_predefines() || self.cur_file_ref().is_some_and(|f| f.forced_include);
+        let parent_base = self.cur_base_prov();
+        let inc_prov = self
+            .record
+            .as_deref()
+            .map_or(crate::record::Provenance::EMPTY, |rec| rec.inc_prov_of_raw(ri));
+        let child_base = parent_base
+            | inc_prov
+            | if forced_include {
+                crate::record::Provenance::CMDLINE
+            } else {
+                crate::record::Provenance::EMPTY
+            };
         self.include_depth += 1;
         self.push_file(r.file, Some(from), Some(inc), r.lookup_index, system, extern_c);
-        if forced_include && let Some(Frame::File(f)) = self.frames.last_mut() {
-            f.forced_include = true;
+        if let Some(Frame::File(f)) = self.frames.last_mut() {
+            f.forced_include = forced_include;
+            f.base_prov = child_base;
         }
         if ri != u32::MAX {
             self.rec_entered(ri, r.file, r.lookup_index);
@@ -3052,369 +3084,6 @@ impl DirTable {
         let slot = *self.slots.get(s.index().checked_sub(self.base)? as usize)?;
         Dir::ALL.get(usize::from(slot).checked_sub(1)?).copied()
     }
-}
-
-/// Advances past a `\` line splice (`\<newline>` or `\<hws><newline>`) at
-/// `bytes[i]`, returning the new index if one was present.
-fn skip_line_splice(bytes: &[u8], i: usize) -> Option<usize> {
-    if bytes.get(i) != Some(&b'\\') {
-        return None;
-    }
-    let mut j = i + 1;
-    while matches!(bytes.get(j), Some(b' ' | b'\t' | 0x0b | 0x0c)) {
-        j += 1;
-    }
-    match bytes.get(j) {
-        Some(b'\n') => Some(j + 1),
-        Some(b'\r') => Some(if bytes.get(j + 1) == Some(&b'\n') { j + 2 } else { j + 1 }),
-        _ => None,
-    }
-}
-
-/// Skips horizontal whitespace, line splices, and `/* ... */` comments on a
-/// directive's logical line, returning `None` if the logical line ends (newline,
-/// EOF, or `//` comment) before any token.
-fn skip_dir_hws(bytes: &[u8], mut i: usize) -> Option<usize> {
-    loop {
-        match bytes.get(i) {
-            None | Some(b'\n' | b'\r') => return None,
-            Some(b' ' | b'\t' | 0x0b | 0x0c) => i += 1,
-            Some(b'\\') => {
-                if let Some(next) = skip_line_splice(bytes, i) {
-                    i = next;
-                } else {
-                    return Some(i);
-                }
-            }
-            Some(b'/') => {
-                let mut after = i + 1;
-                while let Some(next) = skip_line_splice(bytes, after) {
-                    after = next;
-                }
-                match bytes.get(after) {
-                    Some(b'/') => return None,
-                    Some(b'*') => {
-                        i = after + 1;
-                        while i < bytes.len() {
-                            if bytes[i] == b'*' {
-                                let mut s = i + 1;
-                                while let Some(next) = skip_line_splice(bytes, s) {
-                                    s = next;
-                                }
-                                if bytes.get(s) == Some(&b'/') {
-                                    i = s + 1;
-                                    break;
-                                }
-                            }
-                            i += 1;
-                        }
-                    }
-                    _ => return Some(i),
-                }
-            }
-            Some(_) => return Some(i),
-        }
-    }
-}
-
-/// Result of scanning a universal-character-name (`\uXXXX`, `\UXXXXXXXX`,
-/// `\u{...}`, `\N{...}`) in raw source bytes inside a skipped directive.
-enum SkippedUcn {
-    /// The backslash is not the start of a UCN (`u`, `U`, or `N`).
-    NotUcn,
-    /// A valid UCN decoded to `ch`, ending at `end`.
-    Valid { ch: char, end: usize },
-    /// A malformed or invalid UCN ending at `end`.
-    Invalid { end: usize },
-}
-
-/// Returns the next raw byte starting at `i` (skipping any line splices) and
-/// the index immediately after it.
-fn next_byte_after_splice(bytes: &[u8], mut i: usize) -> Option<(u8, usize)> {
-    while let Some(next) = skip_line_splice(bytes, i) {
-        i = next;
-    }
-    bytes.get(i).map(|&b| (b, i + 1))
-}
-
-/// Decodes a single valid UTF-8 scalar value at `bytes[i..]`, returning
-/// `(ch, i + ch.len_utf8())`.
-fn decode_utf8_char(bytes: &[u8], i: usize) -> Option<(char, usize)> {
-    let rest = &bytes[i..];
-    let valid = match std::str::from_utf8(rest) {
-        Ok(s) => s,
-        Err(e) if e.valid_up_to() > 0 => std::str::from_utf8(&rest[..e.valid_up_to()]).ok()?,
-        Err(_) => return None,
-    };
-    let ch = valid.chars().next()?;
-    Some((ch, i + ch.len_utf8()))
-}
-
-fn validate_skipped_ucn(cp: u32, end: usize) -> SkippedUcn {
-    if (0xD800..=0xDFFF).contains(&cp) || cp > 0x10_FFFF {
-        return SkippedUcn::Invalid { end };
-    }
-    if cp < 0xA0 && !matches!(cp, 0x24 | 0x40 | 0x60) {
-        return SkippedUcn::Invalid { end };
-    }
-    match char::from_u32(cp) {
-        Some(ch) => SkippedUcn::Valid { ch, end },
-        None => SkippedUcn::Invalid { end },
-    }
-}
-
-/// Scans a `\N{...}` named universal-character-name starting right after `\N`.
-fn scan_skipped_ucn_name(bytes: &[u8], start: usize) -> SkippedUcn {
-    let Some((b'{', mut cur)) = next_byte_after_splice(bytes, start) else {
-        return SkippedUcn::Invalid { end: start };
-    };
-    let mut buf = [0u8; 128];
-    let mut len = 0usize;
-    let mut fits = true;
-    loop {
-        match next_byte_after_splice(bytes, cur) {
-            Some((b'}', next)) => {
-                cur = next;
-                break;
-            }
-            None | Some((b'\n' | b'\r', _)) => return SkippedUcn::Invalid { end: cur },
-            Some((byte, next)) => {
-                if byte < 0x80 && len < buf.len() {
-                    buf[len] = byte;
-                    len += 1;
-                } else {
-                    fits = false;
-                }
-                cur = next;
-            }
-        }
-    }
-    if len == 0 && fits {
-        return SkippedUcn::Invalid { end: cur };
-    }
-    let found = if fits {
-        std::str::from_utf8(&buf[..len]).ok().and_then(kiln_lex::lookup_char_name)
-    } else {
-        None
-    };
-    match found {
-        Some(kiln_lex::NameMatch::Exact(ch)) => validate_skipped_ucn(u32::from(ch), cur),
-        _ => SkippedUcn::Invalid { end: cur },
-    }
-}
-
-/// Scans a universal-character-name starting at `bytes[pos] == b'\\'` (which
-/// is already known not to be a line splice), without mutating `Lexer` or
-/// `Interner`.
-fn scan_skipped_ucn(bytes: &[u8], pos: usize) -> SkippedUcn {
-    let Some((kind, mut cur)) = next_byte_after_splice(bytes, pos + 1) else {
-        return SkippedUcn::NotUcn;
-    };
-    if !matches!(kind, b'u' | b'U' | b'N') {
-        return SkippedUcn::NotUcn;
-    }
-    if kind == b'N' {
-        return scan_skipped_ucn_name(bytes, cur);
-    }
-    if kind == b'u'
-        && let Some((b'{', next)) = next_byte_after_splice(bytes, cur)
-    {
-        cur = next;
-        let mut value: u32 = 0;
-        let mut digits = 0u32;
-        let mut overflow = false;
-        loop {
-            match next_byte_after_splice(bytes, cur) {
-                Some((b'}', next)) => {
-                    cur = next;
-                    break;
-                }
-                Some((byte, next)) if byte.is_ascii_hexdigit() => {
-                    let digit = u32::from(match byte {
-                        b'0'..=b'9' => byte - b'0',
-                        b'a'..=b'f' => byte - b'a' + 10,
-                        _ => byte - b'A' + 10,
-                    });
-                    match value.checked_mul(16).and_then(|val| val.checked_add(digit)) {
-                        Some(val) if val <= 0x10_FFFF => value = val,
-                        _ => overflow = true,
-                    }
-                    digits += 1;
-                    cur = next;
-                }
-                _ => return SkippedUcn::Invalid { end: cur },
-            }
-        }
-        if digits == 0 || overflow {
-            return SkippedUcn::Invalid { end: cur };
-        }
-        return validate_skipped_ucn(value, cur);
-    }
-    let want = if kind == b'u' { 4 } else { 8 };
-    let mut value: u32 = 0;
-    for _ in 0..want {
-        let Some((byte, next)) = next_byte_after_splice(bytes, cur) else {
-            return SkippedUcn::Invalid { end: cur };
-        };
-        let digit = match byte {
-            b'0'..=b'9' => byte - b'0',
-            b'a'..=b'f' => byte - b'a' + 10,
-            b'A'..=b'F' => byte - b'A' + 10,
-            _ => return SkippedUcn::Invalid { end: cur },
-        };
-        value = value.wrapping_mul(16).wrapping_add(u32::from(digit));
-        cur = next;
-    }
-    validate_skipped_ucn(value, cur)
-}
-
-fn is_skipped_ident_start(ch: char) -> bool {
-    ch.is_ascii_alphabetic() || ch == '_' || ch == '$' || kiln_lex::is_xid_start(ch)
-}
-
-fn is_skipped_ident_cont(ch: char) -> bool {
-    ch.is_ascii_alphanumeric()
-        || ch == '_'
-        || ch == '$'
-        || kiln_lex::is_xid_start(ch)
-        || kiln_lex::is_xid_continue(ch)
-}
-
-/// Scans the first character of a skipped macro name at `lo`, returning
-/// `Ok((ch, next_offset))` or `Err(malformed_end_offset)`.
-fn scan_skipped_ident_first(bytes: &[u8], lo: usize) -> Result<(char, usize), usize> {
-    let first = bytes[lo];
-    if first == b'\\' {
-        match scan_skipped_ucn(bytes, lo) {
-            SkippedUcn::Valid { ch, end } if is_skipped_ident_start(ch) => Ok((ch, end)),
-            SkippedUcn::Valid { end, .. } | SkippedUcn::Invalid { end } => Err(end),
-            SkippedUcn::NotUcn => {
-                let mut end = lo + 1;
-                while let Some(&byte) = bytes.get(end) {
-                    if byte.is_ascii_whitespace() || byte == b'\\' || byte == b'/' {
-                        break;
-                    }
-                    end += 1;
-                }
-                Err(end)
-            }
-        }
-    } else if first < 0x80 {
-        let ch = first as char;
-        if is_skipped_ident_start(ch) {
-            Ok((ch, lo + 1))
-        } else {
-            let mut end = lo + 1;
-            while let Some(&byte) = bytes.get(end) {
-                if byte >= 0x80 || byte.is_ascii_whitespace() || byte == b'\\' || byte == b'/' {
-                    break;
-                }
-                end += 1;
-            }
-            Err(end)
-        }
-    } else {
-        match decode_utf8_char(bytes, lo) {
-            Some((ch, next)) if is_skipped_ident_start(ch) => Ok((ch, next)),
-            other => Err(other.map_or(lo + 1, |(_, next)| next)),
-        }
-    }
-}
-
-/// Scans the macro name (and whether `(` immediately follows for `#define`)
-/// from raw source bytes right after a skipped `#define` or `#undef` keyword,
-/// without touching `Interner` or `Lexer` state (WP-3970, MED-3).
-///
-/// Decodes UTF-8 scalar values with `XID_Start` / `XID_Continue` validation
-/// and decodes universal-character-names (`\uXXXX`, `\UXXXXXXXX`, `\u{...}`,
-/// `\N{...}`) into canonical UTF-8 matching `kiln_lex`. Any malformed or
-/// non-XID UCN (or stray non-splice backslash adjacent to the identifier)
-/// yields `None` for the whole directive rather than a truncated name.
-fn scan_skipped_macro_name(
-    bytes: &[u8],
-    start: usize,
-    base: Loc,
-    dir_hi: Loc,
-    is_define: bool,
-) -> (Option<String>, Span, bool) {
-    let Some(lo) = skip_dir_hws(bytes, start) else {
-        return (None, Span::empty(dir_hi), false);
-    };
-    if lo >= bytes.len() {
-        return (None, Span::empty(dir_hi), false);
-    }
-    let (first_ch, mut cur) = match scan_skipped_ident_first(bytes, lo) {
-        Ok(pair) => pair,
-        Err(end) => {
-            return (
-                None,
-                Span::new(base.with_offset(lo as u32), base.with_offset(end as u32)),
-                false,
-            );
-        }
-    };
-    let mut name = String::new();
-    name.push(first_ch);
-    let mut hi = cur;
-    while cur < bytes.len() {
-        if let Some(next) = skip_line_splice(bytes, cur) {
-            cur = next;
-            continue;
-        }
-        let byte = bytes[cur];
-        if byte == b'\\' {
-            match scan_skipped_ucn(bytes, cur) {
-                SkippedUcn::Valid { ch, end } if is_skipped_ident_cont(ch) => {
-                    name.push(ch);
-                    cur = end;
-                    hi = end;
-                }
-                SkippedUcn::Valid { end, .. } | SkippedUcn::Invalid { end } => {
-                    return (
-                        None,
-                        Span::new(base.with_offset(lo as u32), base.with_offset(end as u32)),
-                        false,
-                    );
-                }
-                SkippedUcn::NotUcn => {
-                    return (
-                        None,
-                        Span::new(base.with_offset(lo as u32), base.with_offset((cur + 1) as u32)),
-                        false,
-                    );
-                }
-            }
-        } else if byte < 0x80 {
-            let ch = byte as char;
-            if !is_skipped_ident_cont(ch) {
-                break;
-            }
-            name.push(ch);
-            cur += 1;
-            hi = cur;
-        } else {
-            let Some((ch, next)) = decode_utf8_char(bytes, cur) else {
-                break;
-            };
-            if !is_skipped_ident_cont(ch) {
-                break;
-            }
-            name.push(ch);
-            cur = next;
-            hi = next;
-        }
-    }
-    let fn_like = if is_define {
-        let mut after = cur;
-        while let Some(next) = skip_line_splice(bytes, after) {
-            after = next;
-        }
-        bytes.get(after) == Some(&b'(')
-    } else {
-        false
-    };
-    let span = Span::new(base.with_offset(lo as u32), base.with_offset(hi as u32));
-    (Some(name), span, fn_like)
 }
 
 #[cfg(test)]

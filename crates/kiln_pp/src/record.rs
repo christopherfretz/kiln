@@ -1262,8 +1262,8 @@ impl PpRecord {
     /// conditional (`NONE` for an opener, or a stray directive), `outer`
     /// (for an opener) the row whose group holds it (`NONE`: none). An
     /// evaluated row takes the reads of the condition just evaluated.
-    /// `forced_include` is true when inside a `-include` / `-imacros` file
-    /// (or transitively its `#include`s). Returns its index (`NONE` once full).
+    /// `base_prov` is the current file frame's inherited provenance (HIGH-B,
+    /// WP-3963/WP-3971). Returns its index (`NONE` once full).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_cond(
         &mut self,
@@ -1274,11 +1274,10 @@ impl PpRecord {
         end: Loc,
         prev: u32,
         outer: u32,
-        forced_include: bool,
+        base_prov: Provenance,
         interner: &Interner,
     ) -> u32 {
         let c = self.push_cond_row(kind, outcome, hash, cond, end, prev);
-        let base_prov = if forced_include { Provenance::CMDLINE } else { Provenance::EMPTY };
         self.attach_cond(c, kind, outcome, prev, outer, base_prov, interner);
         c
     }
@@ -1342,6 +1341,7 @@ impl PpRecord {
         written: &str,
         name_exp: u32,
         parent: u32,
+        base_prov: Provenance,
         enclosing_cond: u32,
     ) -> u32 {
         let Ok(i) = u32::try_from(self.incs.len()) else { return NONE };
@@ -1351,7 +1351,7 @@ impl PpRecord {
         }
         let name_exp = if (name_exp as usize) < self.exps.len() { name_exp } else { NONE };
         let provenance = if self.is_full() {
-            source.direct_provenance() | self.cond_prov_of_raw(enclosing_cond)
+            source.direct_provenance() | base_prov | self.cond_prov_of_raw(enclosing_cond)
         } else {
             Provenance::EMPTY
         };
@@ -1469,16 +1469,14 @@ impl PpRecord {
         &mut self,
         at: Loc,
         file: FileId,
-        forced_include: bool,
+        base_prov: Provenance,
         enclosing_cond: u32,
         rec_inc: u32,
     ) {
         self.onces.push(at);
         if self.is_full() {
-            let mut prov = self.cond_prov_of_raw(enclosing_cond) | self.inc_prov_of_raw(rec_inc);
-            if forced_include {
-                prov |= Provenance::CMDLINE;
-            }
+            let prov =
+                base_prov | self.cond_prov_of_raw(enclosing_cond) | self.inc_prov_of_raw(rec_inc);
             self.record_once_prov(file, prov);
         }
     }
@@ -1544,6 +1542,7 @@ impl PpRecord {
         source: DefSource,
         hash: Loc,
         end: Loc,
+        base_prov: Provenance,
         enclosing_cond: u32,
         interner: &Interner,
     ) {
@@ -1551,7 +1550,8 @@ impl PpRecord {
         if !self.is_full() {
             return;
         }
-        let provenance = source.direct_provenance() | self.cond_prov_of_raw(enclosing_cond);
+        let provenance =
+            source.direct_provenance() | base_prov | self.cond_prov_of_raw(enclosing_cond);
         self.clear_undef_prov(def.name);
         self.clear_skipped_macro_prov(interner.as_str(def.name));
         let d = self.push_def(def, source, provenance, hash, end);
@@ -1622,6 +1622,7 @@ impl PpRecord {
         name_loc: Loc,
         source: DefSource,
         old: Option<&Rc<MacroDef>>,
+        base_prov: Provenance,
         enclosing_cond: u32,
         interner: &Interner,
     ) {
@@ -1629,9 +1630,29 @@ impl PpRecord {
         if !self.is_full() {
             return;
         }
-        let provenance = source.direct_provenance() | self.cond_prov_of_raw(enclosing_cond);
-        self.set_undef_prov(name, provenance);
-        self.clear_skipped_macro_prov(interner.as_str(name));
+        let provenance =
+            source.direct_provenance() | base_prov | self.cond_prov_of_raw(enclosing_cond);
+        let name_str = interner.as_str(name);
+        if !source.is_file() || provenance.is_empty() {
+            // Command-line `-U`, forced-include `#undef`, or unconditional
+            // file `#undef`: sets/clears `undef_prov` and clears any prior
+            // skipped-directive provenance.
+            self.set_undef_prov(name, provenance);
+            self.clear_skipped_macro_prov(name_str);
+        } else if old.is_some() {
+            // Conditional (or conditionally-included) file `#undef` of a
+            // currently defined macro: undefining it depended on `provenance`.
+            let prev_skipped = self.skipped_macro_prov_of(name_str);
+            self.set_undef_prov(name, provenance | prev_skipped);
+            self.clear_skipped_macro_prov(name_str);
+        } else if !self.skipped_macro_prov_of(name_str).is_empty() {
+            // LOW-3: Conditional file `#undef` of an already-undefined macro is
+            // a no-op on macro state (consistent with skipped `#undef` of an
+            // already-undefined macro). Leave any prior `undef_prov` intact,
+            // and if prior skipped-directive provenance exists, OR `provenance`
+            // into it since whether this `#undef` ran depends on `provenance`.
+            self.or_skipped_macro_prov(name_str, provenance);
+        }
         let ended = old.map(|o| {
             let o = self.lookup(o);
             self.defs[o.index()].ended = DefEnd::Undef(hash);
@@ -1643,8 +1664,8 @@ impl PpRecord {
     /// `pop_macro` at `at` (its event's `at`) made `restored` current,
     /// replacing `current`. Restores the undefined and skipped-directive
     /// provenance captured at the matching `push_macro`, OR'd with any
-    /// enclosing conditional / forced-include provenance at the `pop_macro`
-    /// site (MED-2, WP-3963).
+    /// enclosing conditional / base-file provenance at the `pop_macro` site
+    /// (MED-2, HIGH-B, WP-3963).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn pop(
         &mut self,
@@ -1652,7 +1673,7 @@ impl PpRecord {
         name: Symbol,
         restored: Option<&Rc<MacroDef>>,
         current: Option<&Rc<MacroDef>>,
-        forced_include: bool,
+        base_prov: Provenance,
         enclosing_cond: u32,
         interner: &Interner,
     ) {
@@ -1661,8 +1682,7 @@ impl PpRecord {
             return;
         }
         let (saved_undef, saved_skipped) = self.pop_macro_prov(name);
-        let pop_ctx = self.cond_prov_of_raw(enclosing_cond)
-            | if forced_include { Provenance::CMDLINE } else { Provenance::EMPTY };
+        let pop_ctx = base_prov | self.cond_prov_of_raw(enclosing_cond);
         let name_str = interner.as_str(name);
         if let Some(c) = current {
             let c = self.lookup(c);
@@ -1957,6 +1977,7 @@ impl PpRecord {
         function_like: bool,
         cond: u32,
         parent: u32,
+        base_prov: Provenance,
         is_defined: bool,
     ) {
         debug_assert!(self.is_full(), "push_skipped_macro called on a Structure record");
@@ -1966,7 +1987,7 @@ impl PpRecord {
         if let Some(name_str) = name.as_deref()
             && (kind == SkippedMacroKind::Define || is_defined)
         {
-            let prov = self.cond_prov_of_raw(cond);
+            let prov = base_prov | self.cond_prov_of_raw(cond);
             if !prov.is_empty() {
                 self.or_skipped_macro_prov(name_str, prov);
             }

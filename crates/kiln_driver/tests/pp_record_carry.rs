@@ -1165,8 +1165,11 @@ int b = 1;
 
     // MED-4: SkippedOnce (`#pragma once`) and SkippedGuard in consumer inherit `prov cmdline` from PCH.
     assert!(snap.stdout.contains("skipped-once file once.h prov cmdline"), "{}", snap.stdout);
-    assert!(snap.stdout.contains("skipped-guard file guard.h guard "), "{}", snap.stdout);
-    assert!(snap.stdout.contains(" prov cmdline"), "{}", snap.stdout);
+    assert!(
+        snap.stdout.contains("skipped-guard file guard.h guard guard.h:20 prov cmdline"),
+        "{}",
+        snap.stdout
+    );
     // HIGH-1: `#ifndef SKIPPED_G` in consumer gets `prov cmdline` from skipped `#define` in PCH.
     assert!(snap.stdout.contains("ifndef taken prov cmdline"), "{}", snap.stdout);
     // MED-2: `#ifdef _GNU_SOURCE` after `pop_macro` in consumer gets `prov cmdline` from PCH `push_macro`.

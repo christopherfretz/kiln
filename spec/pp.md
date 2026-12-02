@@ -1124,31 +1124,43 @@ things happened:
     provenance), giving them `Provenance::CMDLINE` while preserving
     their physical file keys (`file:offset`), directive spans, and include
     contexts.
-  - *Transitive propagation (`Full` scope).* A `Definition` or `Undef`
-    receives `source.direct_provenance() | enclosing_cond_prov`. A live
-    `#undef` (or `pop_macro` restoring undefined) with non-empty provenance
-    records that provenance for the symbol in a sorted `undef_prov` table
-    until the symbol is next `#define`d (or unconditionally `#undef`d /
-    popped to undefined). A skipped `#define` inside a provenanced
-    conditional group (or a skipped `#undef` when the macro is currently
-    defined) OR-accumulates the enclosing conditional's provenance in a
-    name-keyed `skipped_macro_prov` table (without interning into
-    `Interner`), cleared on any live `#define` or `#undef` of that name.
-    `push_macro` saves the macro's current `(undef_prov, skipped_macro_prov)`
-    (unioned with any enclosing conditional / forced-include provenance at
-    the push site) on `Stage3::push_prov`, and `pop_macro` restores it
-    unioned with any enclosing conditional / forced-include provenance at
-    the pop site. An evaluated conditional directive (`#if`, `#ifdef`,
+  - *Transitive propagation (`Full` scope).* Every open file frame carries
+    a `base_prov` inherited across `#include` boundaries: `Provenance::EMPTY`
+    in the main file and `<built-in>` predefines buffer, `Provenance::CMDLINE`
+    in `-include`/`-imacros` files (which also set `DefSource::ForcedInclude`),
+    and `parent.base_prov | entering_inc.provenance` in every `#include`d
+    file (so `#include "g.h"` inside `#ifdef CMD` or `#include HDR` with
+    `-DHDR="g.h"` propagates its provenance into `g.h` and transitively into
+    files `g.h` includes, while keeping `DefSource::File` for normal
+    inclusions). A `Definition` or `Undef` receives
+    `source.direct_provenance() | base_prov | enclosing_cond_prov`. A
+    command-line `-U`, forced-include `#undef`, or conditional live file
+    `#undef` of a currently defined macro (or `pop_macro` restoring undefined)
+    with non-empty provenance records that provenance for the symbol in a
+    sorted `undef_prov` table until the symbol is next `#define`d (or
+    unconditionally `#undef`d / popped to undefined); a conditional live file
+    `#undef` of an already-undefined macro is a no-op on `undef_prov`
+    (matching skipped `#undef` of an already-undefined macro, while still
+    ORing its provenance into any existing `skipped_macro_prov` for that
+    name). A skipped `#define` inside a provenanced conditional group (or a
+    skipped `#undef` when the macro is currently defined) OR-accumulates
+    `base_prov | cond_prov` in a name-keyed `skipped_macro_prov` table
+    (without interning into `Interner`), cleared on any live `#define` or
+    unconditional / defined-macro `#undef` of that name. `push_macro` saves
+    the macro's current `(undef_prov, skipped_macro_prov)` (unioned with
+    `base_prov | enclosing_cond_prov` at the push site) on `Stage3::push_prov`,
+    and `pop_macro` restores it unioned with `base_prov | enclosing_cond_prov`
+    at the pop site. An evaluated conditional directive (`#if`, `#ifdef`,
     `#ifndef`, `#elif`, `#elifdef`, `#elifndef`) unions `def.provenance`
     for every bound read, `undef_prov[name]` for every unbound read, and
-    `skipped_macro_prov[name]` for every read with its forced-include base
-    provenance, enclosing conditional's provenance, and (for `#elif*` /
-    `#else`) the preceding branch's provenance; `Dead` and `NotEvaluated`
-    branches inherit forced-include, enclosing, and preceding-branch
-    provenance; `#endif` rows carry `Provenance::EMPTY`. An `Inclusion`
-    unions `source.direct_provenance()`, its enclosing conditional's
-    provenance, `def.provenance | skipped_macro_prov[name]` for every
-    macro expanded in its operand or `#embed` parameters, and—when
+    `skipped_macro_prov[name]` for every read with its file `base_prov`,
+    enclosing conditional's provenance, and (for `#elif*` / `#else`) the
+    preceding branch's provenance; `Dead` and `NotEvaluated` branches inherit
+    `base_prov`, enclosing, and preceding-branch provenance; `#endif` rows
+    carry `Provenance::EMPTY`. An `Inclusion` unions
+    `source.direct_provenance()`, its file `base_prov`, its enclosing
+    conditional's provenance, `def.provenance | skipped_macro_prov[name]` for
+    every macro expanded in its operand or `#embed` parameters, and—when
     skipped—the guard definition's provenance (`SkippedGuard`) or the
     `once_prov[file]` recorded when `#pragma once` or `#import` marked the
     file once (`SkippedOnce`). Exposed via `Definition::provenance`,
@@ -1169,14 +1181,14 @@ things happened:
   name with no intervening whitespace or comment, past line splices),
   `cond()` (innermost enclosing skipped conditional), and `parent()`
   (enclosing inclusion instance). Recorded in `Full` scope only by a
-  read-only scan of the file's raw bytes right after the directive keyword,
-  decoding UTF-8 scalar values with `XID_Start`/`XID_Continue` validation
-  and universal-character-names (`\uXXXX`, `\UXXXXXXXX`, `\u{...}`,
-  `\N{...}`) into canonical UTF-8 matching `kiln_lex` (returning `None`
-  for any malformed or non-XID UCN rather than a truncated name), without
-  mutating `Lexer` state, interning symbols in `Interner`, emitting
-  diagnostics on malformed lines, or expanding macros; zero cost when
-  recording is off or in `Structure` scope.
+  read-only `O(directive-name)` scan via `Lexer::peek_macro_name_readonly`
+  right after the directive keyword, matching `kiln_lex`'s exact identifier
+  extent rules for the active language mode (`XID`/C11/C99 tables, `$`
+  handling, UTF-8 / UCN decoding and continuation recovery, `\N{...}`,
+  literal prefix rejection, and rejecting `defined`), without mutating
+  `Lexer` state, interning symbols in `Interner`, emitting diagnostics on
+  malformed lines, or expanding macros; zero cost when recording is off or
+  in `Structure` scope.
 - `expansions_of(d)` lists the expansions of a definition (a scan).
 
 **Origin.** `origin(sm, loc) -> Origin` (a binary search; nothing is

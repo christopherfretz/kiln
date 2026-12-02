@@ -995,19 +995,18 @@ impl PpRecord {
     }
 
     /// Saves the current undefined / skipped-directive provenance of `name`
-    /// onto its `push_macro` provenance stack (MED-2, WP-3963).
+    /// onto its `push_macro` provenance stack (MED-2, HIGH-B, WP-3963).
     pub(crate) fn push_macro_prov(
         &mut self,
         name: Symbol,
         interner: &Interner,
-        forced_include: bool,
+        base_prov: Provenance,
         enclosing_cond: u32,
     ) {
         if !self.is_full() {
             return;
         }
-        let ctx = self.cond_prov_of_raw(enclosing_cond)
-            | if forced_include { Provenance::CMDLINE } else { Provenance::EMPTY };
+        let ctx = base_prov | self.cond_prov_of_raw(enclosing_cond);
         let u = self.undef_prov_of(name) | ctx;
         let s = self.skipped_macro_prov_of(interner.as_str(name)) | ctx;
         self.s3.push_prov.entry(name).or_default().push((u, s));

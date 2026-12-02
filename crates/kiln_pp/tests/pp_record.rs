@@ -4683,14 +4683,21 @@ fn wp3963_med2_push_pop_preserves_undef_and_skipped_provenance() {
     );
 }
 
-/// MED-3 (WP-3970): `scan_skipped_macro_name` decodes UTF-8 XID identifiers and
-/// UCNs (`\uXXXX`, `\UXXXXXXXX`, `\u{...}`, `\N{...}`), never truncates invalid
-/// or non-XID UCNs, rejects non-XID UTF-8 (like em dash `—`), and handles
-/// splices, comments, digraphs, raw strings, unterminated quotes, CRLF, and
-/// `#elifdef` with zero diagnostics and zero `Interner` perturbation.
+/// MED-A / LOW-2 (WP-3970): `Lexer::peek_macro_name_readonly` matches
+/// `kiln_lex`'s exact identifier-extent rules (UTF-8, XID, math profile,
+/// continuation recovery on non-XID UTF-8/UCN like `foo—bar`/`x€`/`ab—`,
+/// UCNs `\uXXXX`/`\UXXXXXXXX`/`\u{...}`/`\N{...}` including loose-matched
+/// `\N{...}`, `$` with/without `dollar_in_identifiers`, C89/C99/C11 tables,
+/// literal prefixes, `defined`, splices, comments, digraphs, raw strings,
+/// unterminated quotes, CRLF, `#elifdef`) with zero diagnostics and zero
+/// `Interner` perturbation, and matches live `Preprocessor` on the exact same
+/// lines.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn wp3970_med3_skipped_macro_utf8_xid_ucn_and_edge_cases() {
+    use kiln_lex::CStd;
     use kiln_pp::SkippedMacroKind;
+    type ModeCase = (&'static str, fn() -> PpOptions, Option<&'static str>);
 
     let src = concat!(
         "#if 0\n",
@@ -4701,6 +4708,7 @@ fn wp3970_med3_skipped_macro_utf8_xid_ucn_and_edge_cases() {
         "#define ab\\U000000e9 2\n",
         "#define ab\\u{e9}(a) (a)\n",
         "#define ab\\N{LATIN SMALL LETTER E WITH ACUTE} 2\n",
+        "#define ab\\N{latin small letter e with acute} 2\n",
         "#define ab\\u00\\\ne9 2\n",
         "#define ab\\u12 1\n",
         "#define \\u12 1\n",
@@ -4710,7 +4718,17 @@ fn wp3970_med3_skipped_macro_utf8_xid_ucn_and_edge_cases() {
         "#define \\u0301 1\n",
         "#define a\\u0301 1\n",
         "#define foo\u{2014}bar 1\n",
+        "#define x\u{20ac} 1\n",
+        "#define ab\u{2014} 1\n",
         "#define \u{2014}bad 1\n",
+        "#define \u{2202}x 1\n",
+        "#define x\u{00b2} 1\n",
+        "#define $foo 1\n",
+        "#define foo$bar 1\n",
+        "#define ab\\u00a0cd 1\n",
+        "#define ab\u{00a0}cd 1\n",
+        "#define L\"foo\"\n",
+        "#define defined 1\n",
         "#define ab\\\r\ncd(x) x\r\n",
         "#define /* c */ COMM_FN(x) x\n",
         "%:define DIG_MAC 1\n",
@@ -4755,16 +4773,27 @@ fn wp3970_med3_skipped_macro_utf8_xid_ucn_and_edge_cases() {
         (SkippedMacroKind::Define, Some("ab\u{00e9}"), false),
         (SkippedMacroKind::Define, Some("ab\u{00e9}"), true),
         (SkippedMacroKind::Define, Some("ab\u{00e9}"), false),
+        (SkippedMacroKind::Define, Some("ab\u{00e9}"), false), // loose \N{...} recovers like kiln_lex
         (SkippedMacroKind::Define, Some("ab\u{00e9}"), false),
-        (SkippedMacroKind::Define, None, false), // \u12 incomplete -> None, never "ab"
-        (SkippedMacroKind::Define, None, false), // leading \u12 -> None
-        (SkippedMacroKind::Define, None, false), // \N{NO_SUCH} -> None, never "ab"
-        (SkippedMacroKind::Define, None, false), // \u2014 non-XID UCN -> None, never "ab"
-        (SkippedMacroKind::Define, None, false), // \x non-UCN -> None, never "ab"
-        (SkippedMacroKind::Define, None, false), // \u0301 not XID_Start -> None
+        (SkippedMacroKind::Define, Some("ab"), false), // \u12 malformed stops ident like kiln_lex & clang
+        (SkippedMacroKind::Define, None, false),       // leading \u12 -> None
+        (SkippedMacroKind::Define, Some("ab\\N{NO_SUCH}"), false), // invalid UCN kept like kiln_lex
+        (SkippedMacroKind::Define, Some("ab\u{2014}"), false), // non-XID UCN kept like kiln_lex & clang
+        (SkippedMacroKind::Define, Some("ab"), false), // \x non-UCN stops ident like kiln_lex & clang
+        (SkippedMacroKind::Define, None, false),       // \u0301 not XID_Start -> None
         (SkippedMacroKind::Define, Some("a\u{0301}"), false),
-        (SkippedMacroKind::Define, Some("foo"), false), // raw em dash stops identifier
-        (SkippedMacroKind::Define, None, false),        // leading em dash not XID_Start
+        (SkippedMacroKind::Define, Some("foo\u{2014}bar"), false), // non-XID UTF-8 kept like kiln_lex & clang
+        (SkippedMacroKind::Define, Some("x\u{20ac}"), false),      // € kept like kiln_lex & clang
+        (SkippedMacroKind::Define, Some("ab\u{2014}"), false), // trailing — kept like kiln_lex & clang
+        (SkippedMacroKind::Define, None, false),               // leading — not allowed_initially
+        (SkippedMacroKind::Define, Some("\u{2202}x"), false),  // math profile start
+        (SkippedMacroKind::Define, Some("x\u{00b2}"), false),  // math profile continue
+        (SkippedMacroKind::Define, Some("$foo"), false),
+        (SkippedMacroKind::Define, Some("foo$bar"), false),
+        (SkippedMacroKind::Define, Some("ab"), false), // \u00a0 Unicode whitespace ends ident
+        (SkippedMacroKind::Define, Some("ab"), false), // raw U+00A0 whitespace ends ident
+        (SkippedMacroKind::Define, None, false),       // L"foo" is a string literal, not an ident
+        (SkippedMacroKind::Define, None, false),       // `defined` is rejected as a macro name
         (SkippedMacroKind::Define, Some("abcd"), true), // CRLF line splice
         (SkippedMacroKind::Define, Some("COMM_FN"), true),
         (SkippedMacroKind::Define, Some("DIG_MAC"), false), // digraph %:define
@@ -4775,6 +4804,156 @@ fn wp3970_med3_skipped_macro_utf8_xid_ucn_and_edge_cases() {
     let got: Vec<(SkippedMacroKind, Option<&str>, bool)> =
         rows.iter().map(|(k, n, f)| (*k, n.as_deref(), *f)).collect();
     assert_eq!(got, expected);
+
+    // Direct live-vs-skipped parity check: every single `#define` line made
+    // live in `kiln_pp` must yield the EXACT same `(Option<name>, fn_like)` as
+    // the skipped scanner!
+    let live_cases: &[&str] = &[
+        "#define ab\u{00e9} 2\n",
+        "#define \u{00c1}x 1\n",
+        "#define ab\\u00e9 2\n",
+        "#define \\u00c1x 1\n",
+        "#define ab\\U000000e9 2\n",
+        "#define ab\\u{e9}(a) (a)\n",
+        "#define ab\\N{LATIN SMALL LETTER E WITH ACUTE} 2\n",
+        "#define ab\\N{latin small letter e with acute} 2\n",
+        "#define ab\\u00\\\ne9 2\n",
+        "#define ab\\u12 1\n",
+        "#define \\u12 1\n",
+        "#define ab\\N{NO_SUCH} 1\n",
+        "#define ab\\u2014 1\n",
+        "#define ab\\x 1\n",
+        "#define \\u0301 1\n",
+        "#define a\\u0301 1\n",
+        "#define foo\u{2014}bar 1\n",
+        "#define x\u{20ac} 1\n",
+        "#define ab\u{2014} 1\n",
+        "#define \u{2014}bad 1\n",
+        "#define \u{2202}x 1\n",
+        "#define x\u{00b2} 1\n",
+        "#define $foo 1\n",
+        "#define foo$bar 1\n",
+        "#define ab\\u00a0cd 1\n",
+        "#define ab\u{00a0}cd 1\n",
+        "#define L\"foo\"\n",
+        "#define defined 1\n",
+        "#define ab\\\r\ncd(x) x\r\n",
+        "#define /* c */ COMM_FN(x) x\n",
+        "%:define DIG_MAC 1\n",
+        "#define UNTERM_STR \"unterminated\n",
+    ];
+    for &line in live_cases {
+        let eval_one = |skipped: bool, opts: PpOptions| -> (Option<String>, bool) {
+            let interner = Interner::new();
+            let sm = SourceManager::new();
+            let text = if skipped { format!("#if 0\n{line}#endif\n") } else { line.to_owned() };
+            let main = sm.add_virtual("parity.cpp", text).unwrap();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+            pp.enter_main_file(main);
+            while pp.next().kind != TokKind::Eof {}
+            let rec = pp.record().unwrap();
+            if skipped {
+                let row = rec.skipped_macros().first().expect("expected skipped row");
+                (row.name().map(str::to_owned), row.is_function_like())
+            } else {
+                rec.defs().iter().find(|d| d.source == DefSource::File).map_or((None, false), |d| {
+                    (Some(interner.as_str(d.def.name()).to_owned()), d.def.is_function_like())
+                })
+            }
+        };
+        let mut opts_live = PpOptions::new(Std::Cxx26);
+        opts_live.pp_record = true;
+        let mut opts_skip = PpOptions::new(Std::Cxx26);
+        opts_skip.pp_record = true;
+        assert_eq!(
+            eval_one(true, opts_skip),
+            eval_one(false, opts_live),
+            "skipped vs live mismatch for {line:?}"
+        );
+    }
+
+    // LOW-2: `-fno-dollars-in-identifiers` and C89/C99/C11 modes match live `kiln_lex`.
+    let mode_cases: &[ModeCase] = &[
+        (
+            "#define $foo 1\n",
+            || {
+                let mut o = PpOptions::new(Std::Cxx26);
+                o.dollar_in_identifiers = false;
+                o.pp_record = true;
+                o
+            },
+            None,
+        ),
+        (
+            "#define foo$bar 1\n",
+            || {
+                let mut o = PpOptions::new(Std::Cxx26);
+                o.dollar_in_identifiers = false;
+                o.pp_record = true;
+                o
+            },
+            Some("foo"),
+        ),
+        (
+            "#define ab\\u00e9 1\n",
+            || {
+                let mut o = PpOptions::new(Std::Cxx26);
+                o.c = Some(CStd::C89);
+                o.gnu = false;
+                o.pp_record = true;
+                o
+            },
+            Some("ab"),
+        ),
+        (
+            "#define \u{2202}x 1\n",
+            || {
+                let mut o = PpOptions::new(Std::Cxx26);
+                o.c = Some(CStd::C99);
+                o.gnu = false;
+                o.pp_record = true;
+                o
+            },
+            None, // C99 Annex D does not allow U+2202 initially (unlike XID + math profile)
+        ),
+        (
+            "#define \u{00e9}x 1\n",
+            || {
+                let mut o = PpOptions::new(Std::Cxx26);
+                o.c = Some(CStd::C11);
+                o.gnu = false;
+                o.pp_record = true;
+                o
+            },
+            Some("\u{00e9}x"),
+        ),
+    ];
+    for &(line, make_opts, want) in mode_cases {
+        let eval = |skipped: bool| -> Option<String> {
+            let interner = Interner::new();
+            let sm = SourceManager::new();
+            let text = if skipped { format!("#if 0\n{line}#endif\n") } else { line.to_owned() };
+            let main = sm.add_virtual("mode.c", text).unwrap();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, make_opts());
+            pp.enter_main_file(main);
+            while pp.next().kind != TokKind::Eof {}
+            let rec = pp.record().unwrap();
+            if skipped {
+                rec.skipped_macros().first().and_then(|r| r.name().map(str::to_owned))
+            } else {
+                rec.defs()
+                    .iter()
+                    .find(|d| d.source == DefSource::File)
+                    .map(|d| interner.as_str(d.def.name()).to_owned())
+            }
+        };
+        let sk = eval(true);
+        let lv = eval(false);
+        assert_eq!(sk.as_deref(), want, "skipped mismatch for {line:?}");
+        assert_eq!(sk, lv, "skipped vs live mismatch for {line:?}");
+    }
 }
 
 /// MED-4: `SkippedGuard` and `SkippedOnce` inclusions (`#pragma once` and
@@ -5016,4 +5195,331 @@ fn wp3963_med4_low1_low2_skipped_inc_once_guard_and_forced_conds() {
         assert_eq!(incs[1].1, IncOutcome::SkippedOnce);
         assert_eq!(incs[1].2, Provenance::PREDEFINE);
     }
+}
+
+/// HIGH-A (WP-3970): non-ASCII skipped macro names decode in O(1) per char
+/// (O(N) total), never quadratically scanning the remainder of the file.
+#[test]
+fn wp3970_high_a_non_ascii_skipped_macro_linear_scaling() {
+    let bench = |lines: usize| -> (std::time::Duration, usize) {
+        let mut src = String::with_capacity(lines * 24 + 16);
+        src.push_str("#if 0\n");
+        for i in 0..lines {
+            use std::fmt::Write as _;
+            let _ = writeln!(src, "#define \u{00e9}x{i} 1");
+        }
+        src.push_str("#endif\n");
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("scale.cpp", src).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.pp_record = true;
+        let t0 = Instant::now();
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        let dt = t0.elapsed();
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+        assert_eq!(rec.skipped_macros().len(), lines);
+        assert_eq!(rec.skipped_macros()[0].name(), Some("\u{00e9}x0"));
+        assert_eq!(
+            rec.skipped_macros()[lines - 1].name(),
+            Some(format!("\u{00e9}x{}", lines - 1).as_str())
+        );
+        (dt, rec.skipped_macros().len())
+    };
+
+    let (t_small, _) = bench(5_000);
+    let (t_large, _) = bench(20_000);
+    // 4x input must remain linear (nowhere near 16x quadratic blowup, and fast
+    // even under debug builds + busy CI).
+    let ratio = t_large.as_secs_f64() / t_small.as_secs_f64().max(0.001);
+    assert!(
+        ratio < 10.0 && t_large.as_secs_f64() < 5.0,
+        "non-ASCII skipped macro scan scaled non-linearly: 5k={t_small:?}, 20k={t_large:?} (ratio={ratio:.2})"
+    );
+}
+
+/// HIGH-B (WP-3963, WP-3971): Provenance crosses `#include` boundaries via
+/// `FileFrame::base_prov` while preserving `DefSource::File` (not
+/// `ForcedInclude`) for normal `#include`s:
+/// - Repro 1: `#ifdef CMD / #include "g.h" / #endif / #include "g.h"` with
+///   include guard `G_H` gives `skipped-guard ... prov cmdline`, matching
+///   `#pragma once`'s `skipped-once ... prov cmdline`.
+/// - Repro 2: `#ifdef CMD / #include "g.h" / #endif / #ifdef FROM_G` gives
+///   `prov cmdline` on `def FROM_G`, `undef`, `cond`, and the outer
+///   `#ifdef FROM_G`.
+/// - Transitive across nested includes (`#ifdef _GNU_SOURCE` -> `a.h` -> `b.h`)
+///   and macro-expanded `#include HDR` (`-DHDR="g.h"`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp3963_high_b_provenance_crosses_include_boundaries() {
+    use kiln_pp::{CmdMacro, MemoryFs, PredefConfig, Provenance, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n";
+
+    // Repro 1 & 2: `-DCMD` with guarded `g.h` and `#pragma once` `p.h`.
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual(
+                "main.cpp",
+                "\
+#ifdef CMD
+#include \"g.h\"
+#include \"p.h\"
+#endif
+#include \"g.h\"
+#include \"p.h\"
+#ifdef FROM_G
+int x = 1;
+#endif
+"
+                .to_owned(),
+            )
+            .unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let cmds = [CmdMacro::Define("CMD=1".into())];
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &PredefConfig::new(true), &cmds);
+        opts.pp_record = true;
+        let mut fs = MemoryFs::new()
+            .with_file(
+                "g.h",
+                "\
+#ifndef G_H
+#define G_H 1
+#define FROM_G 1
+#define TMP_G 1
+#undef TMP_G
+#endif
+",
+            )
+            .with_file("p.h", "#pragma once\nint from_p;\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+
+        let rec = pp.record().unwrap();
+        // `G_H` and `FROM_G` keep `DefSource::File` (normal `#include`) while
+        // inheriting `Provenance::CMDLINE` across the `#include` boundary.
+        let g_h = interner.intern("G_H");
+        let from_g = interner.intern("FROM_G");
+        let tmp_g = interner.intern("TMP_G");
+        let g_h_def = rec.defs().iter().find(|d| d.def.name() == g_h).unwrap();
+        assert_eq!(g_h_def.source, DefSource::File);
+        assert_eq!(g_h_def.provenance, Provenance::CMDLINE);
+        let from_g_def = rec.defs().iter().find(|d| d.def.name() == from_g).unwrap();
+        assert_eq!(from_g_def.source, DefSource::File);
+        assert_eq!(from_g_def.provenance, Provenance::CMDLINE);
+        let tmp_undef = rec.undefs().iter().find(|u| u.name == tmp_g).unwrap();
+        assert_eq!(tmp_undef.source, DefSource::File);
+        assert_eq!(tmp_undef.provenance, Provenance::CMDLINE);
+
+        // Both second `#include "g.h"` (`SkippedGuard`) and `#include "p.h"`
+        // (`SkippedOnce`) agree: both carry `Provenance::CMDLINE`!
+        let dump = rec.dump(&sm, &interner, &[]);
+        assert!(
+            dump.contains("skipped-guard file g.h guard g.h:20 prov cmdline"),
+            "Repro 1 failed:\n{dump}"
+        );
+        assert!(
+            dump.contains("skipped-once file p.h prov cmdline"),
+            "Repro 1 pragma once failed:\n{dump}"
+        );
+
+        // Inside `g.h`, `#ifndef G_H` has `CMDLINE`; after `#endif`, `#ifdef FROM_G`
+        // in `main.cpp` also has `CMDLINE`!
+        let main_conds: Vec<(CondKind, CondOutcome, Provenance)> = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                rec.inclusion_of(&sm, c.hash) == IncContext::Main && c.kind() != CondKind::Endif
+            })
+            .map(|(i, c)| (c.kind(), c.outcome(), rec.cond_provenance(CondIx::from_index(i))))
+            .collect();
+        assert_eq!(
+            main_conds,
+            vec![
+                (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE),
+                (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE),
+            ]
+        );
+        let g_cond = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                sm.offset_of(c.hash).is_some_and(|(f, _)| sm.file_name(f).ends_with("g.h"))
+                    && c.kind() == CondKind::Ifndef
+            })
+            .unwrap();
+        assert_eq!(rec.cond_provenance(CondIx::from_index(g_cond.0)), Provenance::CMDLINE);
+    }
+
+    // Nested `#ifdef _GNU_SOURCE` -> `a.h` -> `b.h` (`PREDEFINE` transitive)
+    // AND macro-expanded `#include HDR` (`-DHDR="h.h"` -> `CMDLINE` transitive).
+    {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual(
+                "nested.cpp",
+                "\
+#ifdef _GNU_SOURCE
+#include \"a.h\"
+#endif
+#include \"b.h\"
+#ifdef FROM_B
+int y = 1;
+#endif
+#include HDR
+#include \"h.h\"
+#ifdef FROM_H
+int z = 1;
+#endif
+"
+                .to_owned(),
+            )
+            .unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let cmds = [CmdMacro::Define("HDR=\"h.h\"".into())];
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &PredefConfig::new(true), &cmds);
+        opts.pp_record = true;
+        let mut fs = MemoryFs::new()
+            .with_file("a.h", "#include \"b.h\"\n")
+            .with_file("b.h", "#ifndef B_H\n#define B_H 1\n#define FROM_B 1\n#endif\n")
+            .with_file("h.h", "#ifndef H_H\n#define H_H 1\n#define FROM_H 1\n#endif\n");
+        let list = SearchList::build(&[SearchDirSpec::new(".", DirGroup::Angled)], true, &mut fs);
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(HeaderSearch::new(fs, list)));
+        pp.enter_main_file(main);
+        while pp.next().kind != TokKind::Eof {}
+        assert_eq!(engine.error_count(), 0);
+
+        let rec = pp.record().unwrap();
+        let dump = rec.dump(&sm, &interner, &[]);
+        assert!(
+            dump.contains("skipped-guard file b.h guard b.h:20 prov predefine"),
+            "nested PREDEFINE guard failed:\n{dump}"
+        );
+        assert!(
+            dump.contains("skipped-guard file h.h guard h.h:20 prov cmdline"),
+            "macro-expanded #include HDR guard failed:\n{dump}"
+        );
+        let main_conds: Vec<(CondKind, Provenance)> = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                rec.inclusion_of(&sm, c.hash) == IncContext::Main && c.kind() != CondKind::Endif
+            })
+            .map(|(i, c)| (c.kind(), rec.cond_provenance(CondIx::from_index(i))))
+            .collect();
+        assert_eq!(
+            main_conds,
+            vec![
+                (CondKind::Ifdef, Provenance::PREDEFINE), // #ifdef _GNU_SOURCE
+                (CondKind::Ifdef, Provenance::PREDEFINE), // #ifdef FROM_B
+                (CondKind::Ifdef, Provenance::CMDLINE),   // #ifdef FROM_H
+            ]
+        );
+    }
+}
+
+/// LOW-3 (WP-3963): Live `#undef` and skipped `#undef` of an already-undefined
+/// macro inside a provenanced conditional behave consistently (both are no-ops
+/// on `undef_prov`), while `-U` on the command line and live/skipped `#undef`
+/// of a defined macro still propagate provenance.
+#[test]
+fn wp3963_low3_live_and_skipped_undef_of_undefined_consistent() {
+    use kiln_pp::{CmdMacro, PredefConfig, Provenance, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n";
+    let src = "\
+#define KEEP_LIVE 1
+#define KEEP_SKIP 1
+#ifdef CMD_ON
+#undef ALREADY_UNDEF_LIVE
+#undef KEEP_LIVE
+#endif
+#ifdef CMD_OFF
+#undef ALREADY_UNDEF_SKIP
+#undef KEEP_SKIP
+#endif
+#ifndef ALREADY_UNDEF_LIVE
+#endif
+#ifndef ALREADY_UNDEF_SKIP
+#endif
+#ifndef KEEP_LIVE
+#endif
+#ifdef KEEP_SKIP
+#endif
+#ifdef NEVER_DEF_CMDLINE
+#endif
+#ifndef _GNU_SOURCE
+#define PRIOR_SKIP 1
+#endif
+#ifdef CMD_ON
+#undef PRIOR_SKIP
+#endif
+#ifndef PRIOR_SKIP
+#endif
+";
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("low3.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let cmds = [
+        CmdMacro::Define("CMD_ON=1".into()),
+        CmdMacro::Undef("CMD_OFF".into()),
+        CmdMacro::Undef("NEVER_DEF_CMDLINE".into()),
+    ];
+    let mut opts = PpOptions::new(Std::Cxx20);
+    opts.predefines = build_predefines(base, &PredefConfig::new(true), &cmds);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.enter_main_file(main);
+    while pp.next().kind != TokKind::Eof {}
+    assert_eq!(engine.error_count(), 0);
+
+    let rec = pp.record().unwrap();
+    // The live `#undef ALREADY_UNDEF_LIVE` row itself still carries `CMDLINE`
+    // because the directive sits inside `#ifdef CMD_ON`.
+    let already_live = interner.intern("ALREADY_UNDEF_LIVE");
+    let u_row = rec.undefs().iter().find(|u| u.name == already_live).unwrap();
+    assert_eq!(u_row.provenance, Provenance::CMDLINE);
+
+    let main_conds: Vec<(CondKind, CondOutcome, Provenance)> = rec
+        .conds()
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            rec.inclusion_of(&sm, c.hash) == IncContext::Main && c.kind() != CondKind::Endif
+        })
+        .map(|(i, c)| (c.kind(), c.outcome(), rec.cond_provenance(CondIx::from_index(i))))
+        .collect();
+    assert_eq!(
+        main_conds,
+        vec![
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE), // #ifdef CMD_ON
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::CMDLINE), // #ifdef CMD_OFF
+            (CondKind::Ifndef, CondOutcome::Taken, Provenance::EMPTY), // ALREADY_UNDEF_LIVE (consistent!)
+            (CondKind::Ifndef, CondOutcome::Taken, Provenance::EMPTY), // ALREADY_UNDEF_SKIP (consistent!)
+            (CondKind::Ifndef, CondOutcome::Taken, Provenance::CMDLINE), // KEEP_LIVE
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE), // KEEP_SKIP
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::CMDLINE), // -UNEVER_DEF_CMDLINE
+            (CondKind::Ifndef, CondOutcome::NotTaken, Provenance::PREDEFINE), // #ifndef _GNU_SOURCE
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE), // #ifdef CMD_ON
+            (CondKind::Ifndef, CondOutcome::Taken, Provenance::ALL), // PRIOR_SKIP: PREDEFINE | CMDLINE
+        ]
+    );
 }
