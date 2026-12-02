@@ -84,6 +84,7 @@
 //! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
 //! | `prototype_params`, `declarator_records`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
 //! | `subst_closures` | transient | the closures substituted in the current top-level declaration, emptied at its end (closure owners, WP-2023) |
+//! | `written_tl_claimant` | transient | the instantiated variable whose initializer is being substituted (spec/ast.md §18.15.1, WP-3957) |
 //! | `vararg_copying` | transient | the variadic argument being copied (`Sema::check_variadic_args`) |
 //! | `inst_outer_anchor` | transient | set inside `Sema::in_inst_context` only |
 //! | `eval_replay` | transient | set inside `EvalSession::run` only (spec/eval-session.md §5.1) |
@@ -142,7 +143,7 @@ macro_rules! sema_fields {
                 volatile_assigns, imm, invalid_defining, local_externs, c_param_tags,
                 dropped_qualified_locals, vis_stack, weak_pending, extname_pending, pragma_attrs,
                 missing_typename_fns, extern_c,
-                global_ops, braced_args, unowned_params, decomp_written,
+                global_ops, braced_args, unowned_params, decomp_written, written_tl_patterns,
                 binding_packs, shadow_ctor, binding_pack_elems, refs_minus_assign, attr_macros,
                 declared_returns, handler_type_locs, type_spec_locs, inline_fn_begin_locs,
                 ref_locs, inner_chunk_locs, pending_chunk_loc, constexpr_begin_locs,
@@ -177,7 +178,7 @@ macro_rules! sema_fields {
             // a namespace or `extern "C" {`); then the construct stacks.
             transient: [ctx, classes, func, lambdas, enums, defining, suspended_defining, synth, fn_saved,
                 suspended_classes, lambda_base, prototype_params, declarator_records,
-                requires_param_scopes, concept_uses, nsdmi_this, subst_closures, contract_ctx, vis_namespaces,
+                requires_param_scopes, concept_uses, nsdmi_this, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
                 subst_expr_depth, subst_template_id, expansion_element_init,
                 expansion_vars, in_typedef_instantiation, instantiating_friend_template, friend_cmp_constraints,
                 friend_template_apart, range_for_outer_depth, unevaluated, immediate,

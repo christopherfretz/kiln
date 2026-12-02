@@ -47,11 +47,11 @@
 35:54-35:56  type  'Ts' -> Ts@35:20 in=ts@35:60
 35:83-35:85  expr  'Ts' -> Ts@35:20 in=count@35:48
 35:99-35:101  expr  'ts' -> ts@35:60 in=count@35:48
-token-less  14:68  builtin-conversion -> (builtin) how=builtin
-token-less  23:12  builtin-conversion -> (builtin) how=builtin
-token-less  23:17  builtin-conversion -> (builtin) how=builtin
-token-less  28:24  builtin-conversion -> (builtin) how=builtin
-token-less  29:46  builtin-conversion -> (builtin) how=builtin
-token-less  32:43  builtin-conversion -> (builtin) how=builtin
-token-less  32:66  builtin-conversion -> (builtin) how=builtin
-token-less  32:67  builtin-conversion -> (builtin) how=builtin
+token-less  14:68  builtin-conversion -> (builtin) in=operator""_k@14:20 how=builtin
+token-less  23:12  builtin-conversion -> (builtin) in=pick@20:5 how=builtin
+token-less  23:17  builtin-conversion -> (builtin) in=pick@20:5 how=builtin
+token-less  28:24  builtin-conversion -> (builtin) in=n@28:7 how=builtin
+token-less  29:46  builtin-conversion -> (builtin) in=pick(Mode, Color)::(lambda)::operator()@29:14 how=builtin
+token-less  32:43  builtin-conversion -> (builtin) in=pick@20:5 how=builtin
+token-less  32:66  builtin-conversion -> (builtin) in=pick@20:5 how=builtin
+token-less  32:67  builtin-conversion -> (builtin) in=pick@20:5 how=builtin

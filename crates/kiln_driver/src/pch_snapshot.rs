@@ -247,6 +247,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 225 (WP-3961) `RouteKind::Ordinary::udir` is an `Option<UdirPath>`
 /// and `WrittenRefsSection` carries `udir_chains` / `udir_chain_items`.
 /// version 226 (WP-3938) the diagnostic ID `sema_concept_self_reference`.
+/// version 228 (WP-3957) `TokenLessSelection::holder`, the defaulted
+/// comparisons' definition-context ordinary routes (`CompareState::ord_routes`)
+/// and `Sema::written_tl_patterns`, the pattern declarations of instantiated
+/// locals and closures (token-less holders).
 /// version 229 (WP-3919) `WrittenRefsSection::spec_misses`, the
 /// per-specialization rows no recording site could place, and
 /// `TemplState::conv_written_ret`.

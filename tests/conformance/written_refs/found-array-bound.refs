@@ -11,5 +11,5 @@
 10:77-10:78  expr  'a' -> a@10:38 in=k@10:24
 11:9-11:10  expr  'g' -> g<int>@9:24 found=g@9:24 in=u@11:5 adl-ns= routes=ord(::->g@9:24)
 11:25-11:26  expr  'k' -> k<int>@10:24 found=k@10:24 in=u@11:5 adl-ns= routes=ord(::->k@10:24)
-token-less  10:70  builtin-conversion -> (builtin) how=builtin
-token-less  11:14  builtin-conversion -> (builtin) how=builtin
+token-less  10:70  builtin-conversion -> (builtin) in=k@10:24 how=builtin
+token-less  11:14  builtin-conversion -> (builtin) in=u@11:5 how=builtin

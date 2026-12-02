@@ -86,6 +86,32 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (an alias template's aliased type, a default template argument, a
   concept's requirements), keyed by the template; before, they were
   dropped with its SFINAE frame (spec/ast.md §18.9.2).
+### Added (WP-3957)
+
+- Token-less selection rows name their holder, requested by a refactoring
+  client (spec/ast.md §18.15.1): `TokenLessSelection::holder` (48 bytes)
+  is the declaration whose definition holds the implicit use, by the rule
+  of a written name's `enclosing` (§18.3): the defaulted comparison, the
+  decomposition declaration of a structured binding, else the function,
+  lambda, variable or class holding the construct, narrowed by the same
+  claims; a per-specialization row is held by the pattern's holder (as
+  its expression rows are), `spec=` naming the specialization.
+  `-fkiln-dump-written-refs` prints it as `in=`. Carried through PCH
+  snapshots (`FORMAT_VERSION` 228, with `Sema::written_tl_patterns`,
+  the pattern declarations of instantiated locals and closures) and
+  module declaration images (`IMAGE_VERSION` 124). A coroutine's implicit
+  initial and final suspend rows are held by the coroutine even when its
+  first `co_await` is in a variable's initializer.
+
+### Fixed (WP-3957)
+
+- A defaulted comparison's subobject rows whose operator was found by
+  ordinary lookup printed `routes=incomplete` even in a non-template
+  class: the routes of the lookup captured at the `= default` are now
+  kept with it (`CompareState::ord_routes`), so they are complete where
+  the same operator expression written there would be (through a
+  using-declaration, a direct using-directive or a using-directive
+  chain, spec/ast.md §18.16.4).
 
 ### Fixed (WP-3946)
 

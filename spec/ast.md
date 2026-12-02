@@ -8015,13 +8015,14 @@ off, nothing is allocated and every recording site pays one branch on
 #### 18.15.1 Contract and row shape
 
 `Ast::token_less_selections()` (and `WrittenRefs::token_less_selections()`)
-yields the live rows (`TokenLessSelection`, 40 bytes, a `size_of` unit
+yields the live rows (`TokenLessSelection`, 48 bytes, a `size_of` unit
 test) in recording order:
 
 | field | type | meaning |
 |---|---|---|
 | `cause` | `TokenLessCause` (8) | the AST node that caused the selection: `Expr(ExprId)`, `Stmt(StmtId)`, `Decl(DeclId)`, or `None` when imported from a module image whose non-inline function body was not carried |
 | `loc` | `Loc` (4) | source location of the causing construct (used for deterministic dump ordering and module-image entries whose body is not carried) |
+| `holder` | `Option<DeclId>` (4) | the declaration whose definition holds the implicit use (WP-3957; "Holders" below) |
 | `spec` | `Option<DeclId>` (4) | the specialization whose instantiation made this selection (§18.9.2), or `None` for non-dependent code (including non-dependent selections inside a template definition) |
 | `entity` | `Option<DeclId>` (4) | the selected declaration (a specialization where one is selected, canonical first declaration as §18.2), or `None` when a built-in operation was selected |
 | `found` | `Option<DeclId>` (4) | what lookup found when it differs from `entity` (the template of a specialization, or a using-shadow) |
@@ -8031,6 +8032,69 @@ test) in recording order:
 | `role` | `TokenLessRole` (1) | which compiler-initiated selection this row records (§18.15.2) |
 | `how` | `RefLookup` (1) | how lookup found `entity`: `Member`, `Qualified`, `Unqualified`, `Adl`, `Both`, `Builtin`, or `None` |
 | `flags` | `u8` (1) | `REF_REWRITTEN` and `REF_REVERSED` for rewritten/reversed comparisons (`RangeNe`, `DefaultedCmpMember`); `TOKEN_LESS_DEAD` (`0x80`) for rows dropped by SFINAE rollback (never exposed through the read API) |
+
+**Holders** (WP-3957). A tooling client reads a row as "this use, held
+by `holder`, reached `entity` through `routes`", so `holder` follows the
+rule of an entry's `enclosing` (§18.3), as if a name were written where
+the selection happens:
+
+- `DefaultedCmpMember`: the defaulted comparison function itself, the
+  particular declaration defaulted (an out-of-class `= default` is held by
+  that definition; the implicit `==` of a defaulted `<=>` by that `==`).
+  `cause` stays its first declaration.
+- `TupleSize`, `TupleElement`, `Get`: the decomposition declaration (it
+  holds its initializer's names, [dcl.struct.bind]/1), at namespace or
+  block scope alike.
+- A coroutine's implicit initial and final suspend points
+  (`promise-initial-suspend`, `promise-final-suspend` and the
+  `operator-co-await`, await-hook and conversion rows of those two
+  awaits): the coroutine. They are built at its first `co_await` or
+  `co_yield`, which may be inside a variable's initializer; their rows
+  are pinned (`WrittenRefs::pin_token_less_since`) and no claim moves
+  them. In a specialization they are built with no initializer claimant
+  (`Sema::written_tl_claimant` is cleared around them), so they are held
+  by the coroutine's pattern (`in=ct spec=ct<int>`).
+- Every other role: the context a name written at the causing construct
+  gets when recorded (`Sema::ctx`, a requires-expression's parameter scope
+  giving way to the context around it): the function, lambda call
+  operator, class or namespace whose body holds it. A declaration that
+  claims the names parsed since its mark (§18.3: a variable with its
+  initializer, a field with its default member initializer, an
+  enumerator, a `static_assert`, a templated declaration with its
+  template-head) claims the non-dependent rows (`spec: None`) recorded
+  since the same mark by the same test (`WrittenRefs::claim`; a claim that
+  makes a row a duplicate of a live one drops it), so a conversion in a
+  variable's initializer is held by the variable, as the initializer's
+  names are.
+- A per-specialization row (`spec: Some`) is held by the pattern's
+  holder, as a per-specialization expression row is held by its pattern
+  entry's `enclosing` (§18.12): `spec=` names the specialization, `in=`
+  the pattern declaration that holds the construct (`Box::sum`, not
+  `Box<int>::sum`, for a range-for in a member function of `Box<int>`;
+  the pattern's `operator==` for a defaulted comparison of a class
+  template specialization). It is the declaration of the definition as
+  written that the holder in the instantiation, or the nearest
+  declaration around it inside the specialization, was substituted from,
+  through every enclosing instantiation: a member or the specialization
+  (`Ast::instantiated_from`), a block-scope variable or decomposition, a
+  closure or its call operator (`Sema::written_tl_patterns`, recorded as
+  the substitution makes them). A row recorded while a variable's
+  initializer is substituted, in the context around that variable, is
+  held by the variable, as the pattern's claim gives its initializer's
+  names (`in=Box::@109:10` for a dependent structured binding,
+  `in=f(type-parameter-0-0 &)::(lambda)::operator()` for a range-for in a
+  lambda of `f`).
+  Where the construct lies outside the specialization (a default
+  template argument substituted while deducing at the call) the
+  templated declaration holds it, as it holds its template-head's names
+  (§18.3); so does a specialization whose definition is not
+  instantiated (its template's pattern). Claims never touch these rows.
+
+`holder` is `None` only where an entry's `enclosing` is too: a row
+imported from a module image whose holder is a declaration of a
+non-inline function body the image does not carry (§18.15.5), and rows
+built by hand through the API. Every row the compiler records itself has
+one.
 
 Exact duplicate rows are kept once. `WrittenRefs::truncate` truncates
 `token_less` back to a `RefMark` if a caller rewinds a mark (the
@@ -8074,6 +8138,16 @@ can query `Ast::token_less_for(cause)` directly:
 | `PromiseReturnValue` (`promise-return-value`), `PromiseReturnVoid` (`promise-return-void`) | `Stmt(CoreturnStmt)` or `Stmt(CoroutineBodyStmt)` (implicit fallthrough) | the `co_return` statement (or coroutine body on fallthrough) invokes the promise return hook ([stmt.return.coroutine]) | selected `return_value` / `return_void` (`Member`) |
 | `PromiseGetReturnObject` (`promise-get-return-object`), `PromiseInitialSuspend` (`promise-initial-suspend`), `PromiseFinalSuspend` (`promise-final-suspend`), `PromiseUnhandledException` (`promise-unhandled-exception`), `PromiseGetReturnObjectOnAllocFailure` (`promise-get-return-object-on-alloc-failure`) | `Stmt(CoroutineBodyStmt)` | the coroutine body owns the promise lifecycle calls ([dcl.fct.def.coroutine]/5) | selected promise member (`Member`) |
 | `DefaultedCmpMember` (`defaulted-cmp-member`) | `Decl(Function)` (`= default` comparison operator) | the defaulted comparison declaration owns its implicit body ([class.compare.default]) | one row per subobject comparison (direct bases then non-static data members, flattening anonymous structs, or the complete object for secondary `!=`/`<`/etc.; two rows when `<=>` synthesizes `==` and `<`): selected operator (`Member`/`Adl`/`Both`/`Unqualified`, `udir`, ADL set, `REWRITTEN`/`REVERSED`) or built-in (`None`, `Builtin`, plus ADL set for class/enum); `index` = 0-based subobject ordinal |
+
+No other implicit call has a row: a copy or move constructor that
+initializes an object from one of its own class (or a derived one; a
+written expression or declaration names the class there), a destructor
+run at the end of a scope or full-expression, a temporary's or
+member's, and an implicitly declared or defaulted copy or move
+assignment operator's member-wise calls. These have no lookup a
+refactoring client could redirect apart from the class itself, which
+the written type names (WP-3957 states the boundary; nothing is
+recorded for them).
 
 #### 18.15.3 Templates
 
@@ -8120,8 +8194,11 @@ Dump (`-fkiln-dump-written-refs`): when at least one live row exists,
 main entries and `keys` block, one line per row:
 
 ```
-token-less  <pos>  <role>[<index>] -> <entity> [found=<found>] [spec=<spec>] [rewritten] [reversed] how=<how> [udir=<ns>@<line>:<col>] [adl-ns=... adl-cls=... adl-enum=...]
+token-less  <pos>  <role>[<index>] -> <entity> [found=<found>] [in=<holder>] [spec=<spec>] [rewritten] [reversed] how=<how> [udir=<ns>@<line>:<col>] [adl-ns=... adl-cls=... adl-enum=...]
 ```
+
+`in=` prints the holder as an entry's does (§18.6: `(tu)` for the
+translation unit; a pattern without template arguments).
 
 `[<index>]` is printed for indexed roles (`tuple-element`, `get`,
 `defaulted-cmp-member`). Lines are sorted by `(pos, role, index, spec,
@@ -8130,15 +8207,19 @@ entity)` so instantiation order does not affect the dump.
 #### 18.15.5 Carriage and cost
 
 - **PCH snapshots.** `WrittenRefsSection::token_less` carries the live
-  rows (`FORMAT_VERSION` 203), validated on restore (every `adl` id in
-  range; live rows indexed in `token_less_seen`).
+  rows (`FORMAT_VERSION` 203; with `holder` and the instantiation map `Sema::written_tl_patterns` that pattern holders are found through since 228, WP-3957), validated
+  on restore (every `adl` id in range; live rows indexed in
+  `token_less_seen`).
 - **Module images.** The `refs` section (spec/modules.md §11.11)
   carries `token_less` (`IMAGE_VERSION` 112): `cause` maps through
   `expr_word`, `stmt_word`, or `ref_word` when the node belongs to a
   carried body/declaration, or `TokenLessCause::None` when from a
   non-inline function body omitted by the image (preserving `loc` so the
-  dump matches a replay identically). Entries in the preamble are
-  skipped (the importer records them by replaying the preamble).
+  dump matches a replay identically). `holder` is a tenth word
+  (`IMAGE_VERSION` 124, WP-3957), `NONE` when the image does not carry the
+  holder's declaration (the importer's row then has `holder: None`).
+  Entries in the preamble are skipped (the importer records them by
+  replaying the preamble).
 - **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
   -std=c++2c`, release build):
   - Off: zero allocations and one predictable branch at each recording
@@ -8157,13 +8238,16 @@ Tests: `crates/kiln_ast/src/written_refs.rs`
 (`token_less_round_trip_and_validation`),
 `crates/kiln_parse/tests/written_refs.rs`
 (`token_less_selections_through_the_api`,
-`token_less_off_records_nothing`),
+`token_less_off_records_nothing`, `token_less_holders_and_claims`),
 `crates/kiln_driver/tests/written_refs_carry.rs`
 (`token_less_pch_and_module_round_trip`), and
 `tests/conformance/written_refs/token-less-*.cpp`
 (`token-less-range-for`, `token-less-struct-bind`,
 `token-less-conversions`, `token-less-new-delete`,
-`token-less-coroutines`, `token-less-defaulted-cmp`).
+`token-less-coroutines`, `token-less-defaulted-cmp`; holders and
+defaulted-comparison routes, WP-3957: `token-less-holders`,
+`token-less-cmp-routes`, `token-less-cmp-using-decl-enum`, and the PCH
+pair `token-less-pch` / `token-less-pch-include`).
 
 ### 18.16 Lookup routes of the selected function (WP-3885)
 
@@ -8397,16 +8481,49 @@ function declaration).
   rewritten name's lookup (`operator==` or `operator<=>`), and the row
   carries `REF_REWRITTEN` (and `REF_REVERSED` when reversed).
 
+**Defaulted comparisons** (WP-3957). A defaulted comparison's
+subobject comparisons use the unqualified operator lookups of its
+definition context ([class.compare.default]/1), captured at its
+`= default` (`CompareState::lookups`, clang's
+`lookupOperatorsForDefaultedFunction`) and possibly analyzed much later
+(at the class's completion, or at a first use elsewhere). While written
+references are recorded, the same capture keeps, for each non-member
+function it found, the `Ordinary` routes and the direct using-directive
+that walk gave (`CompareState::ord_routes`, `CmpOrdRoutes`: the
+function's lookup key, `udir`, `complete`, `routes`; carried in PCH
+snapshots with the sema state). A `DefaultedCmpMember` row whose
+operator was found by ordinary lookup takes its `Ordinary` routes and
+`udir` from there, so they are what an operator expression written at
+the `= default` gets: complete through a using-declaration, a direct
+using-directive or a using-directive chain (`UdirPath::Chain`, WP-3961;
+also for the implicit `==` of a defaulted `<=>`, which shares the
+`<=>`'s capture). A secondary comparison's rewritten `<=>` or
+`==` takes the same path; in a valid program it is found by
+argument-dependent lookup alone (with clang, a candidate ordinary lookup
+finds there is the best match without rewriting, which deletes the
+function, [class.compare.secondary]/2), so its routes are `adl-*`.
+A class template specialization's defaulted comparison is analyzed
+inside its instantiation, whose ordinary walk runs in the template's
+scopes, and gets its routes from that walk as before. Fail closed: a
+capture made with written references off (a prefix built without them)
+or carried in a module image (`ord_routes` is not in the image) leaves
+the row `routes=incomplete`, as does a winner the stored walk did not
+find. A dependent range-for's operators (`OperSetId` of the
+definition, no walk provenance) still fail closed in its
+specializations.
+
 #### 18.16.5 Storage, API, carriage and cost
 
 - **Storage.** `WrittenRef` stays 28 bytes: `routes: Option<RouteSetId>`
   lives in `RefExtra` alongside `adl`. `SpecRef` (36 B), `SubstRef`
-  (32 B), and `TokenLessSelection` (44 B) carry `routes: Option<RouteSetId>`
+  (32 B), and `TokenLessSelection` (48 B since WP-3957) carry `routes: Option<RouteSetId>`
   inline. Route sets are interned by `(flags, names, routes)` into
   `WrittenRefs::{route_sets, route_names, route_items, route_index}`.
   Definition-time ordinary routes for dependent calls and operators are
   cached in `WrittenRefs::spec_ord_routes` so template instantiations can
-  combine them with live ADL routes without re-walking the wrong scope.
+  combine them with live ADL routes without re-walking the wrong scope;
+  a defaulted comparison's in `CompareState::ord_routes` (§18.16.4,
+  WP-3957).
 - **Public API.** On `WrittenRefs`: `lookup_names`, `routes`,
   `route_flags`, `routes_complete`, `route_state` (WP-3959, §18.16.1),
   plus `spec_*`, `subst_*`, and

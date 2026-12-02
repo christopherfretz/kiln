@@ -10,6 +10,6 @@ default_targ_pch.h:9:33-9:37  expr  'call' -> dp::call<S, 4>@default_targ_pch.h:
 10:24-10:28  expr  'call' -> dp::call<dp::U, 8>@default_targ_pch.h:8:46 found=dp::call@default_targ_pch.h:8:46 q=10:20 in=run@10:5
 10:40-10:42  nns  'dp' -> dp@default_targ_pch.h:1:11 in=run@10:5
 10:44-10:53  expr  'in_prefix' -> dp::in_prefix@default_targ_pch.h:9:12 q=10:40 in=run@10:5
-token-less  default_targ_pch.h:6:28  builtin-conversion -> (builtin) how=builtin
-token-less  default_targ_pch.h:8:26  builtin-conversion -> (builtin) spec=dp::call<dp::S, 4>@default_targ_pch.h:8:46 how=builtin
-token-less  default_targ_pch.h:8:26  builtin-conversion -> (builtin) spec=dp::call<dp::U, 8>@default_targ_pch.h:8:46 how=builtin
+token-less  default_targ_pch.h:6:28  builtin-conversion -> (builtin) in=dp::U::s@default_targ_pch.h:6:15 how=builtin
+token-less  default_targ_pch.h:8:26  builtin-conversion -> (builtin) in=dp::call@default_targ_pch.h:8:46 spec=dp::call<dp::S, 4>@default_targ_pch.h:8:46 how=builtin
+token-less  default_targ_pch.h:8:26  builtin-conversion -> (builtin) in=dp::call@default_targ_pch.h:8:46 spec=dp::call<dp::U, 8>@default_targ_pch.h:8:46 how=builtin

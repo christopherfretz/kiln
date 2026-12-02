@@ -5939,6 +5939,72 @@ fn member_template_head_and_placeholder_rows_are_complete() {
         }
         assert_eq!((used, unused), (11, 5));
     });
+/// spec/ast.md §18.15.1 "Holders" (WP-3957): every recorded token-less row
+/// has a holder by the rule of an entry's `enclosing`: a defaulted
+/// comparison's rows its function, a structured binding's its
+/// decomposition declaration, a conversion in a variable's initializer
+/// the variable (claimed like the initializer's names), a conversion in a
+/// `static_assert` the assertion, a range-for in a lambda the call
+/// operator, and a per-specialization row the pattern's holder (as its
+/// expression rows are held by their pattern entry), `spec` naming the
+/// specialization.
+#[test]
+fn token_less_holders_and_claims() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{TokenLessCause, TokenLessRole};
+    let src = r"
+struct I { int p; bool operator!=(const I&) const; I& operator++(); int operator*() const; };
+struct R { I b, e; I begin(); I end(); };
+struct V { int x; };
+bool operator==(const V&, const V&);
+struct Eq { V v; bool operator==(const Eq&) const = default; };
+long held = 1;
+static_assert(2);
+struct Agg { int a, b; };
+auto [ga, gb] = Agg{1, 2};
+int f(R& r) { auto l = [&] { int s = 0; for (int x : r) s += x; return s; }; return l(); }
+template <class T> long g(T t) { long v = t; return v; }
+long h() { return g(1) + g(2u); }
+";
+    let (ast, dump) = parse_tl(src, kiln_lex::Std::Cxx20, false);
+    let all: Vec<_> = ast.token_less_selections().copied().collect();
+    assert!(all.iter().all(|r| r.holder.is_some()), "every row has a holder:\n{dump}");
+    for r in &all {
+        let h = r.holder.expect("holder");
+        match r.role {
+            TokenLessRole::DefaultedCmpMember => {
+                assert_eq!(r.cause, TokenLessCause::Decl(ast.first(h)), "{dump}");
+                assert_eq!(ast.decls.get(h).kind(), DeclKind::CXXMethod, "{dump}");
+            }
+            TokenLessRole::Get => {
+                assert_eq!(r.cause, TokenLessCause::Decl(h), "{dump}");
+            }
+            TokenLessRole::RangeBegin | TokenLessRole::RangeNe => {
+                assert_eq!(ast.decls.get(h).kind(), DeclKind::CXXMethod, "lambda: {dump}");
+            }
+            _ => {}
+        }
+        if let Some(s) = r.spec {
+            let pattern = ast.instantiated_from(s).expect("an instantiated specialization");
+            let mut cur = Some(h);
+            let mut inside = false;
+            for _ in 0..16 {
+                let Some(c) = cur else { break };
+                assert_ne!(ast.first(c), ast.first(s), "held outside the specialization: {dump}");
+                if ast.first(c) == ast.first(pattern) {
+                    inside = true;
+                    break;
+                }
+                cur = ast.decls.get(c).ctx();
+            }
+            assert!(inside, "a per-specialization row is held in the pattern: {r:?}\n{dump}");
+        }
+    }
+    // Claims: the variable and the `static_assert` hold their conversions.
+    assert!(dump.contains("builtin-conversion -> (builtin) in=held@"), "{dump}");
+    assert!(dump.contains("builtin-conversion -> (builtin) in=static_assert@"), "{dump}");
+    assert!(dump.contains("in=g@") && !dump.contains("in=g<"), "{dump}");
+    assert!(dump.contains("spec=g<int>@") && dump.contains("spec=g<unsigned int>@"), "{dump}");
 }
 
 /// WP-3895: written-refs dump must use basename (not command-line relative
