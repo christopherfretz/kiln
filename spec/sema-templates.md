@@ -425,7 +425,9 @@ class specializations in `extern "C"` skip their bodies (`explicit_spec_c_linkag
 wrapped headers compile there.
 Tests: `temp.pre/p6-template-c-linkage.cpp`,
 `temp.pre/p6-template-c-linkage-abbreviated.cpp`,
-`temp.pre/p6-template-cxx-linkage-ok.cpp`.
+`temp.pre/p6-template-c-linkage-nested.cpp`,
+`temp.pre/p6-template-cxx-linkage-ok.cpp`,
+`dcl.link/extern-c-template-specializations.cpp`.
 
 #### 2.1.1 Concept and variable template template parameters (P2841R7)
 

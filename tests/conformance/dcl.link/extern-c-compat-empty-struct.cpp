@@ -9,38 +9,41 @@
 //@ expect: compile-fail
 //@ args: -ferror-limit=0
 //@ strict-diags
-//@ diag: 46:3 warning "empty struct has size 0 in C, size 1 in C++"
-//@ diag: 47:3 warning "empty union has size 0 in C, size 1 in C++"
-//@ diag: 48:3 warning "struct has size 0 in C, size 1 in C++"
-//@ diag: 49:3 warning "struct has size 0 in C, size 1 in C++"
-//@ diag: 50:3 warning "struct has size 0 in C, non-zero size in C++"
-//@ diag: 53:5 error "templates must have C++ linkage"
-//@ diag: 45:1 note "extern \"C\" language linkage specification begins here"
-//@ diag: 52:3 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 49:3 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 50:3 warning "empty union has size 0 in C, size 1 in C++"
+//@ diag: 51:3 warning "struct has size 0 in C, size 1 in C++"
+//@ diag: 52:3 warning "struct has size 0 in C, size 1 in C++"
+//@ diag: 53:3 warning "struct has size 0 in C, non-zero size in C++"
 //@ diag: 56:5 error "templates must have C++ linkage"
-//@ diag: 45:1 note "extern \"C\" language linkage specification begins here"
+//@ diag: 48:1 note "extern \"C\" language linkage specification begins here"
+//@ diag: 55:3 warning "empty struct has size 0 in C, size 1 in C++"
 //@ diag: 59:5 error "templates must have C++ linkage"
-//@ diag: 45:1 note "extern \"C\" language linkage specification begins here"
-//@ diag: 58:3 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 48:1 note "extern \"C\" language linkage specification begins here"
 //@ diag: 62:5 error "templates must have C++ linkage"
-//@ diag: 45:1 note "extern \"C\" language linkage specification begins here"
+//@ diag: 48:1 note "extern \"C\" language linkage specification begins here"
 //@ diag: 61:3 warning "empty struct has size 0 in C, size 1 in C++"
-//@ diag: 66:5 error "templates must have C++ linkage"
-//@ diag: 45:1 note "extern \"C\" language linkage specification begins here"
-//@ diag: 69:24 warning "empty struct has size 0 in C, size 1 in C++"
-//@ diag: 69:3 warning "empty struct has size 0 in C, size 1 in C++"
-//@ diag: 70:3 warning "empty struct has size 0 in C, size 1 in C++"
-//@ diag: 77:22 warning "empty struct has size 0 in C, size 1 in C++"
-//@ diag: 79:24 warning "empty struct has size 0 in C, size 1 in C++"
-//@ diag: 84:5 error "templates must have C++ linkage"
-//@ diag: 82:1 note "extern \"C\" language linkage specification begins here"
-//@ diag: 83:3 warning "empty struct has size 0 in C, size 1 in C++"
-//@ diag: 89:15 error "templates must have C++ linkage"
-//@ diag: 88:1 note "extern \"C\" language linkage specification begins here"
-//@ diag: 89:3 warning "empty struct has size 0 in C, size 1 in C++"
-//@ diag: 90:15 error "templates must have C++ linkage"
-//@ diag: 88:1 note "extern \"C\" language linkage specification begins here"
-//@ diag: 92:55 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 65:5 error "templates must have C++ linkage"
+//@ diag: 48:1 note "extern \"C\" language linkage specification begins here"
+//@ diag: 64:3 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 69:5 error "templates must have C++ linkage"
+//@ diag: 48:1 note "extern \"C\" language linkage specification begins here"
+//@ diag: 72:24 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 72:3 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 73:3 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 80:22 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 82:24 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 87:5 error "templates must have C++ linkage"
+//@ diag: 85:1 note "extern \"C\" language linkage specification begins here"
+//@ diag: 86:3 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 92:15 error "templates must have C++ linkage"
+//@ diag: 91:1 note "extern \"C\" language linkage specification begins here"
+//@ diag: 92:3 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 93:15 error "templates must have C++ linkage"
+//@ diag: 91:1 note "extern \"C\" language linkage specification begins here"
+//@ diag: 95:55 warning "empty struct has size 0 in C, size 1 in C++"
+//@ diag: 110:3 warning "struct has size 0 in C, size 1 in C++"
+//@ diag: 112:3 warning "union has size 0 in C, size 1 in C++"
+//@ diag: 117:3 warning "empty struct has size 0 in C, size 1 in C++"
 
 extern "C" {
   struct EmptyS {};
@@ -90,4 +93,26 @@ extern "C" {
   struct F3 { template <class T> friend void ff(T); };
   struct F4 { friend struct NonTemplateFriend; };
   void extern_c_nongeneric_lambda() { auto l = []() { struct Tag {}; return 0; }; l(); }
+}
+
+extern "C" {
+  struct NonPodVirt { virtual void f(); };
+  struct NonPodDtor { ~NonPodDtor(); };
+  struct NonPodPriv { private: int x; };
+  struct NonPodCtor { NonPodCtor(); };
+  struct PodBase { int x; };
+  struct NonPodDerived : PodBase {};
+  struct ZeroArrVirt { NonPodVirt v[0]; };
+  struct ZeroArrDtor { NonPodDtor d[0]; };
+  struct ZeroArrPriv { NonPodPriv p[0]; };
+  struct ZeroArrCtor { NonPodCtor c[0]; };
+  struct ZeroArrDerived { NonPodDerived d[0]; };
+  struct ZeroArrPod { PodBase p[0]; };
+  union ZeroArrUnionNonPod { NonPodVirt v[0]; };
+  union ZeroArrUnionPod { PodBase p[0]; };
+}
+
+struct OutOutside { struct InOutside; };
+extern "C" {
+  struct OutOutside::InOutside {};
 }

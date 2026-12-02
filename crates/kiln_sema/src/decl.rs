@@ -11669,7 +11669,13 @@ impl Sema<'_, '_> {
             self.check_forward_ref_enum(prev, nloc);
         }
         let d = self.new_tag_decl(h, keyword, (scoped, fixed), prev, plain_ref);
-        if use_ == TagUse::Definition && !is_enum && loc.is_valid() && loc != h.loc {
+        if use_ == TagUse::Definition
+            && !is_enum
+            && !self.is_c()
+            && loc.is_valid()
+            && loc != h.loc
+            && self.enclosing_linkage_lang(d) == Some(LinkageLang::C)
+        {
             let _ = self.ast.decls.cold.begin_loc.insert(d, loc);
         }
         if let Some(nns) = qual_nns

@@ -331,6 +331,50 @@ impl Sema<'_, '_> {
             && self.enclosing_linkage_lang(r) == Some(LinkageLang::C)
     }
 
+    /// Whether record `r` itself satisfies the C++03-style POD header bits
+    /// checked by clang's `CXXRecordDecl::isPOD()` (used by `isCLike()`).
+    fn is_extern_c_pod_record_shallow(&self, r: DeclId, rec: &kiln_ast::decl::RecordData) -> bool {
+        use kiln_ast::decl::DefinitionBits as B;
+        let b = rec.defn;
+        rec.bases == kiln_ast::ListId::EMPTY
+            && b.contains(B::COMPLETE)
+            && b.contains(B::TRIVIALLY_COPYABLE)
+            && b.contains(B::STANDARD_LAYOUT)
+            && !b.contains(B::HAS_PRIVATE_FIELDS)
+            && !b.contains(B::HAS_PROTECTED_FIELDS)
+            && self.has_special(r, crate::class::SpecialKind::DefaultCtor)
+            && self.has_trivial(r, crate::class::SpecialKind::DefaultCtor)
+    }
+
+    /// Whether `ty` is a C++03-style POD type for `-Wextern-c-compat`
+    /// (matching clang's `CXXRecordDecl::isPOD()` checked by `isCLike()`):
+    /// `is_pod_type`, plus for records no base classes, no private/protected
+    /// direct fields, and every non-static data member is itself POD.
+    fn is_extern_c_pod_type(&self, ty: QualType, depth: usize) -> bool {
+        if depth > 64 || !self.is_pod_type(ty) {
+            return false;
+        }
+        let e = self.base_element(ty);
+        let Some(r) = self.ast.types.as_record(e).and_then(|d| self.ast.definition(d)) else {
+            return true;
+        };
+        let Some(rec) = self.ast.decls.record(r) else {
+            return false;
+        };
+        if !self.is_extern_c_pod_record_shallow(r, rec) {
+            return false;
+        }
+        self.ast.decls.members(r).all(|m| {
+            self.kind_of(m) != DeclKind::Field
+                || self
+                    .ast
+                    .decls
+                    .get(m)
+                    .ty()
+                    .is_some_and(|ft| self.is_extern_c_pod_type(ft, depth + 1))
+        })
+    }
+
     /// clang `-Wextern-c-compat` (`Sema::CheckCompletedCXXClass`,
     /// `warn_extern_c_compat`): a C-like struct or union inside an
     /// `extern "C"` context that has size 0 in C (empty, or containing only
@@ -341,7 +385,9 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(rec) = self.ast.decls.record(r).copied() else { return };
-        if !self.is_extern_c_compat_candidate(r, &rec) {
+        if !self.is_extern_c_compat_candidate(r, &rec)
+            || !self.is_extern_c_pod_record_shallow(r, &rec)
+        {
             return;
         }
         let mut has_any_field = false;
@@ -381,6 +427,9 @@ impl Sema<'_, '_> {
                     if crate::target::size_align(&self.ast, ty, self.abi())
                         .is_none_or(|(s, _)| s != 0)
                     {
+                        return;
+                    }
+                    if !self.is_extern_c_pod_type(ty, 0) {
                         return;
                     }
                     non_bitfield_count += 1;
