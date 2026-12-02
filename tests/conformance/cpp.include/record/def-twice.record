@@ -14,6 +14,8 @@ def def-twice.cpp:535 K(n) file dir def-twice.cpp:527..def-twice.cpp:547 = case 
 param def-twice.cpp:535 0 n def-twice.cpp:537 uses b1:plain
 undef k.def:44 K ends def-twice.cpp:464 in i1
 undef k.def:44 K ends def-twice.cpp:535 in i2
+skipped-def k.def:10 K fn dir k.def:10..k.def:22 cond k.def:0 in i1
+skipped-def k.def:10 K fn dir k.def:10..k.def:22 cond k.def:0 in i2
 exp k.def:30 K def def-twice.cpp:464 end k.def:35 args a0=k.def:32..k.def:35/1 in i1
 exp k.def:37 K def def-twice.cpp:464 end k.def:42 args a0=k.def:39..k.def:42/1 in i1
 exp k.def:30 K def def-twice.cpp:535 end k.def:35 args a0=k.def:32..k.def:35/1 in i2

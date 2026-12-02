@@ -14,39 +14,24 @@
 //! [temp.explicit], [cpp.include]).
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+mod scratch;
 
 use kiln_ast::written_refs::RefRole;
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 use kiln_source::Span;
 
 /// A fresh temporary directory, removed when dropped.
-struct Scratch(PathBuf);
+struct Scratch(scratch::ScratchDir);
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir()
-            .join(format!("kiln-wref-ranges-{name}-{}-{n}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).unwrap();
-        }
-        std::fs::create_dir_all(&dir).unwrap();
-        Scratch(dir)
+        Scratch(scratch::scratch(name))
     }
 
     fn write(&self, name: &str, text: &str) -> String {
         let p = self.0.join(name);
         std::fs::write(&p, text).unwrap();
         p.to_str().unwrap().to_owned()
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

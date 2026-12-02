@@ -4,7 +4,7 @@
 //! non-member and built-in candidates plus the C++20 rewritten
 //! comparisons — and the `CXXOperatorCallExpr` of the selected function.
 
-use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted};
+use kiln_ast::decl::{DeclKind, Defaulted};
 use kiln_ast::expr::{BinaryOp, DeclRefExtra, ExprKind, UnaryOp, ValueCategory};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::oper_lookup::{OperCandidate, OperSetId};
@@ -811,7 +811,7 @@ impl Sema<'_, '_> {
         types: &[QualType],
         adl_only: bool,
     ) {
-        if self.ast.decls.get(d).has(DeclFlags::INVALID) {
+        if self.is_invalid_candidate(d) {
             return;
         }
         let name = self.ast.decls.get(d).name().as_operator();
@@ -943,7 +943,7 @@ impl Sema<'_, '_> {
         // its declarations still compete.
         self.diagnose_member_ambiguity(&found, DeclName::operator(name), loc);
         for (&d, &f) in found.decls.iter().zip(&found.found) {
-            if self.ast.decls.get(d).has(DeclFlags::INVALID) {
+            if self.is_invalid_candidate(d) {
                 continue;
             }
             if self.kind_of(d) == DeclKind::FunctionTemplate {
