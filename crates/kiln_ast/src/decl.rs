@@ -7617,8 +7617,8 @@ impl DeclArena {
             lets,
             ctor_inits,
             completed_records: _,
-            top_level_ends: _,
-            fn_def_insts: _,
+            top_level_ends,
+            fn_def_insts,
             friend_forms: _,
             friend_form_decls: _,
             cold: _,
@@ -7665,6 +7665,13 @@ impl DeclArena {
         }
         if nodes[1..].iter().any(|n| n.data as usize >= len(n.kind.payload())) {
             return Err("declaration payload index out of range");
+        }
+        if fn_def_insts.iter().any(|&(f, epoch)| {
+            epoch as usize > top_level_ends.len()
+                || nodes.get(f.index() as usize).is_none_or(|n| !n.kind.is_function())
+        }) || fn_def_insts.windows(2).any(|w| w[0].1 > w[1].1)
+        {
+            return Err("invalid function instantiation epoch");
         }
         Ok(())
     }
@@ -7720,6 +7727,30 @@ mod snap_range_tests {
         a.decls.nodes[tu].next = Some(past);
         let e = decode(&a).expect_err("a link past the arena decoded");
         assert!(e.contains("declaration id out of range"), "{e}");
+    }
+
+    #[test]
+    fn function_instantiation_epochs_must_be_ordered() {
+        use crate::decl::{DeclKind, FnSpec};
+        use crate::names::DeclName;
+
+        let mut a = ast();
+        let tu = a.tu;
+        let head = crate::DeclHead::new(tu, DeclName::EMPTY, kiln_source::Loc::INVALID);
+        let f =
+            a.builder().function(head, DeclKind::Function, QualType::ERROR, FnSpec::new(), None);
+        a.decls.note_fn_def_inst(f);
+        a.decls.end_top_level_decl(tu);
+        a.decls.note_fn_def_inst(f);
+        assert!(decode(&a).is_ok());
+
+        a.decls.fn_def_insts.swap(0, 1);
+        let e = decode(&a).expect_err("instantiation epochs went backward");
+        assert!(e.contains("invalid function instantiation epoch"), "{e}");
+
+        a.decls.fn_def_insts = vec![(tu, 0)];
+        let e = decode(&a).expect_err("an instantiation names a non-function");
+        assert!(e.contains("invalid function instantiation epoch"), "{e}");
     }
 
     /// An id above its id space (`DeclId::MAX_INDEX`): `DeclArena::get`

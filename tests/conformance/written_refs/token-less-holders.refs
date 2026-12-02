@@ -77,13 +77,13 @@
 100:10-100:11  expr  's' -> (lambda at token-less-holders.cpp:95:16)::s@97:7 in=(lambda)::operator()@95:16
 101:2-101:3  operator  '(' -> (lambda)::operator()@95:16 close=101:3 in=from_var@95:5 how=member routes=none search=operator():member+conversions
 106:3-106:4  type  'T' -> T@105:17 in=Box::t@106:5
-109:18-109:19  expr  't' -> Box::t@106:5 in=Box::sum@107:7
+109:18-109:19  expr  't' -> Box::t@106:5 in=Box::sum@107:7 would-be-dep
 109:20-109:21  member  'r' -> (dependent) in=Box::sum@107:7
 109:20-109:21  member  'r' -> HasR1::r@116:8 spec=Box<HasR1>::sum@107:7
 109:20-109:21  member  'r' -> HasR2::r@120:8 spec=Box<HasR2>::sum@107:7
 110:7-110:8  expr  's' -> Box::s@108:9 in=Box::sum@107:7
 110:12-110:13  expr  'x' -> Box::x@109:14 in=Box::sum@107:7
-111:19-111:20  expr  't' -> Box::t@106:5 in=Box::@111:10
+111:19-111:20  expr  't' -> Box::t@106:5 in=Box::@111:10 would-be-dep
 111:21-111:22  member  'p' -> (dependent) in=Box::@111:10
 111:21-111:22  member  'p' -> HasR1::p@117:8 spec=Box<HasR1>::sum@107:7
 111:21-111:22  member  'p' -> HasR2::p@121:7 spec=Box<HasR2>::sum@107:7

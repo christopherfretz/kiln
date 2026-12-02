@@ -703,6 +703,7 @@ mod tests {
             qualifier: RefQualifier::NONE,
             role: RefRole::Expr,
             flags: 0,
+            extra_flags: 0,
             how: RefLookup::None,
         });
         let with = bytes(|w| put_ast(&on, w));

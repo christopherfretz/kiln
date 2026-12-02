@@ -12,7 +12,7 @@
 21:18-21:23  expr  'start' -> P::start@12:14 spec=Holder<P>::first@21:7
 21:18-21:23  expr  'start' -> Q::start@15:14 spec=Holder<Q>::first@21:7
 22:47-22:48  expr  'n' -> n@22:16 in=Holder::pick@22:7
-22:51-22:56  expr  'first' -> Holder::first@21:7 in=Holder::pick@22:7
+22:51-22:56  expr  'first' -> Holder::first@21:7 in=Holder::pick@22:7 would-be-dep
 26:10-26:11  type  'P' -> P@11:8 in=h@26:13
 26:3-26:9  template  'Holder' -> Holder@20:27 in=h@26:13
 27:10-27:11  type  'Q' -> Q@14:8 in=k@27:13

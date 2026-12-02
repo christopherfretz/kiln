@@ -89,7 +89,7 @@
 61:14-61:15  operator  '+' -> (dependent) in=discard@59:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 65:29-65:30  type  'T' -> T@65:17 in=t@65:31
 66:11-66:12  expr  't' -> t@65:31 in=gen@65:25
-66:31-66:32  expr  't' -> t@65:31 in=gen(type-parameter-0-0)::(lambda)::operator()@66:10
+66:31-66:32  expr  't' -> t@65:31 in=gen(type-parameter-0-0)::(lambda)::operator()@66:10 would-be-dep
 66:35-66:36  expr  'u' -> u@66:19 in=gen(type-parameter-0-0)::(lambda)::operator()@66:10
 66:33-66:34  operator  '+' -> (dependent) in=gen(type-parameter-0-0)::(lambda)::operator()@66:10 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 66:33-66:34  operator  '+' -> (builtin) spec=gen(int)::(lambda)::operator()<int>@66:10 how=builtin routes=none

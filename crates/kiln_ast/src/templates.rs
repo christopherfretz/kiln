@@ -1392,6 +1392,18 @@ impl Ast {
         }
     }
 
+    /// The pattern of a class-scope explicit specialization redeclared
+    /// by instantiating its enclosing class ([temp.expl.spec]/2, CWG 727).
+    /// A written explicit specialization points to itself.
+    pub fn class_scope_specialization_pattern(&self, class: DeclId) -> Option<DeclId> {
+        let first = self.first(class);
+        let (_, info) = self.spec_info(first)?;
+        (info.kind == SpecKind::ExplicitSpecialization
+            && self.decls.get(first).kind() == DeclKind::CXXRecord
+            && info.from != first)
+            .then_some(info.from)
+    }
+
     /// Whether `d`, or the pattern it was instantiated from (through
     /// enclosing instantiations), is declared with clang's
     /// `exclude_from_explicit_instantiation` on any of its declarations:
@@ -1467,12 +1479,19 @@ impl Ast {
                     {
                         return None;
                     }
-                    // A class template specialization governs its members
-                    // whatever its kind: an implicit specialization of a
-                    // member template of an explicitly instantiated class
-                    // is not instantiated by it ([temp.explicit]/10; WP-812).
+                    // An ordinary specialization of a member template
+                    // governs its own members ([temp.explicit]/10; WP-812).
+                    // A class-scope explicit specialization redeclared
+                    // with its enclosing class inherits that class's kind.
                     if let Some((_, s)) = self.spec_info(c) {
-                        return with(self.first(c), explicit(s.kind).flatten());
+                        if s.kind != SpecKind::ExplicitSpecialization
+                            || self.class_scope_specialization_pattern(c).is_none()
+                        {
+                            return with(self.first(c), explicit(s.kind).flatten());
+                        }
+                        if self.excluded_from_explicit_instantiation(c) {
+                            return None;
+                        }
                     }
                     if let Some(k) = self.member_spec_info(c).and_then(|(_, m)| explicit(m.kind)) {
                         return with(self.first(c), k);
@@ -2082,11 +2101,12 @@ impl AstBuilder<'_> {
         let tmpl = self.ast.first(template);
         let n = *self.ast.decls.get(tmpl);
         let ctx = n.ctx().unwrap_or(self.ast.tu);
+        let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
         let mut h = DeclHead::new(ctx, n.name(), n.loc());
         h.misc = n.misc();
         let i = self.ast.templates.specs.len() as u32;
         let d = self.ast.decls.next_id();
-        let ty = QualType::unqual(self.ast.types.record_type(d));
+        let ty = QualType::unqual(self.ast.types.record_type_dependent(d, dep));
         let redecl = crate::decl::Redecl { prev: None, group: self.ast.redecls.new_group(d) };
         let payload = Payload::Record(crate::decl::RecordData {
             redecl,
@@ -2097,9 +2117,11 @@ impl AstBuilder<'_> {
             lambda: None,
             tag,
         });
-        // Specializations are never dependent-context decls: they exist
-        // only for non-dependent arguments.
-        let depth = std::mem::take(&mut self.ast.templates.dependent_depth);
+        // Specializations of a non-dependent template are never
+        // dependent-context decls even when formed while parsing a template;
+        // a class-scope explicit specialization of a member template (CWG 727)
+        // inherits its enclosing template's dependent context ([temp.dep.type]).
+        let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
         let d2 = self.add_pattern(h, DeclKind::CXXRecord, Some(ty), payload);
         self.ast.templates.dependent_depth = depth;
         debug_assert_eq!(d, d2);
@@ -2136,17 +2158,16 @@ impl AstBuilder<'_> {
         let n = *self.ast.decls.get(first);
         let templ = self.ast.decls.record(first).map_or(TemplLink::NONE, |r| r.templ);
         let ctx = n.ctx().unwrap_or(self.ast.tu);
+        let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
         let mut h = DeclHead::new(ctx, n.name(), loc);
         h.misc = n.misc();
         if lexical != ctx {
             h.lexical = Some(lexical);
         }
-        let ty = self
-            .ast
-            .decls
-            .get(first)
-            .ty()
-            .unwrap_or_else(|| QualType::unqual(self.ast.types.record_type(first)));
+        let ty =
+            self.ast.decls.get(first).ty().unwrap_or_else(|| {
+                QualType::unqual(self.ast.types.record_type_dependent(first, dep))
+            });
         let redecl = self.redecl_link(Some(prev));
         let payload = Payload::Record(crate::decl::RecordData {
             redecl,
@@ -2157,7 +2178,7 @@ impl AstBuilder<'_> {
             lambda: None,
             tag,
         });
-        let depth = std::mem::take(&mut self.ast.templates.dependent_depth);
+        let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
         let d = self.add_pattern(h, DeclKind::CXXRecord, Some(ty), payload);
         self.ast.templates.dependent_depth = depth;
         if self.ast.decls.member_list(lexical).is_some() {
@@ -2384,7 +2405,8 @@ impl AstBuilder<'_> {
             spec,
             templ: TemplLink::new(TemplLinkKind::Specialization, i),
         });
-        let depth = std::mem::take(&mut self.ast.templates.dependent_depth);
+        let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
+        let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
         let d2 = self.add_pattern(h, kind, Some(ty), payload);
         self.ast.templates.dependent_depth = depth;
         debug_assert_eq!(d, d2);
@@ -2469,7 +2491,8 @@ impl AstBuilder<'_> {
             spec: fspec,
             templ,
         });
-        let depth = std::mem::take(&mut self.ast.templates.dependent_depth);
+        let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
+        let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
         let d = self.add_pattern(h, n.kind(), Some(ty), payload);
         self.ast.templates.dependent_depth = depth;
         if self.ast.decls.member_list(lexical).is_some() {
@@ -2508,7 +2531,8 @@ impl AstBuilder<'_> {
             eval: crate::decl::VarEval::default(),
             templ: TemplLink::new(TemplLinkKind::Specialization, i),
         });
-        let depth = std::mem::take(&mut self.ast.templates.dependent_depth);
+        let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
+        let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
         let d2 = self.add_pattern(h, DeclKind::Var, Some(ty), payload);
         self.ast.templates.dependent_depth = depth;
         debug_assert_eq!(d, d2);
@@ -2559,7 +2583,8 @@ impl AstBuilder<'_> {
             eval: crate::decl::VarEval::default(),
             templ,
         });
-        let depth = std::mem::take(&mut self.ast.templates.dependent_depth);
+        let dep = self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX);
+        let depth = std::mem::replace(&mut self.ast.templates.dependent_depth, u32::from(dep));
         let d = self.add_pattern(h, DeclKind::Var, Some(ty), payload);
         self.ast.templates.dependent_depth = depth;
         if self.ast.decls.member_list(lexical).is_some() {

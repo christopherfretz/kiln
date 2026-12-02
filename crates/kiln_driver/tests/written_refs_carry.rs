@@ -2317,6 +2317,224 @@ int use_mod() {
     }
 }
 
+/// spec/ast.md §18.9.1, §18.9.4 (WP-3933): `would-be-dep` entry markers and
+/// expression-site `spec-miss` entries survive a PCH snapshot round-trip
+/// identically.
+#[test]
+fn would_be_dependent_and_expr_spec_misses_round_trip_through_pch() {
+    let dir = scratch("wp3933-pch");
+    let hdr = "\
+int g() { return 1; }
+struct Concrete { int m = 2; static constexpr int s = 3; };
+struct Plain { int m = 4; int f() { return this->m + Plain::m; } };
+template <class T> struct Box {
+  int m = 10;
+  static constexpr int s = 11;
+  int f(T t) {
+    Concrete c{};
+    return this->m + Box::m + Box<T>::m + Box::s + Box<T>::s + c.m + ::g() + t.val;
+  }
+  template <class U> int mt(U u) { return this->m + Box::m + Box<T>::m + u; }
+  int gl(T t) {
+    return [this, t](auto x) { return this->m + Box::m + t.val + ::g() + x; }(1);
+  }
+};
+";
+    let body = "\
+struct Item { int val = 1; };
+int run() { Plain pl{}; Box<Item> b{}; return pl.f() + b.f(Item{}) + b.mt(1) + b.gl(Item{}); }
+";
+    std::fs::write(dir.join("h.h"), hdr).unwrap();
+    std::fs::write(dir.join("u.cpp"), body).unwrap();
+    let pch = kiln(
+        &dir,
+        &["-std=c++26", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH dump parity for would-be-dep");
+    assert!(via_pch.stdout.contains("would-be-dep"), "expected would-be-dep:\n{}", via_pch.stdout);
+    assert!(!via_pch.stdout.contains("spec-miss"), "expected zero misses:\n{}", via_pch.stdout);
+
+    // Unrecorded prefix PCH -> consumer with recording on notes expression
+    // `spec-miss` lines for the unrecorded prefix's template instantiations.
+    let unrec_pch = kiln(&dir, &["-std=c++26", "-x", "c++-header", "h.h", "-o", "h_off.pch"]);
+    assert_eq!(unrec_pch.code, 0, "{}", unrec_pch.stderr);
+    let via_unrec = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h_off.pch",
+            "u.cpp",
+        ],
+    );
+    assert_eq!(via_unrec.code, 0, "{}", via_unrec.stderr);
+    assert!(
+        via_unrec.stdout.contains("spec-miss  h.h:9:80 spec=Box<Item>::f@h.h:7:7"),
+        "expected expression spec-miss for `t.val` from unrecorded PCH:\n{}",
+        via_unrec.stdout
+    );
+    assert!(
+        via_unrec.stdout.contains("spec-miss  h.h:9:76 spec=Box<Item>::f@h.h:7:7"),
+        "expected operator spec-miss for `+` from unrecorded PCH:\n{}",
+        via_unrec.stdout
+    );
+}
+
+const WP3933_MOD_SRC: &str = "\
+export module wp3933m;
+export int g() { return 1; }
+export struct Concrete { int m = 2; static constexpr int s = 3; };
+export struct Plain { int m = 4; int f() { return this->m + Plain::m; } };
+export template <class T> struct Box {
+  int m = 10;
+  static constexpr int s = 11;
+  int f(T t) {
+    Concrete c{};
+    return this->m + Box::m + Box<T>::m + Box::s + Box<T>::s + c.m + ::g() + t.val;
+  }
+  template <class U> int mt(U u) { return this->m + Box::m + Box<T>::m + u; }
+  int gl(T t) {
+    return [this, t](auto x) { return this->m + Box::m + t.val + ::g() + x; }(1);
+  }
+};
+";
+
+/// spec/ast.md §18.9.1, §18.9.4 (WP-3933): `would-be-dep` entry markers and
+/// expression-site `spec-miss` backstop carry identically through a C++20
+/// module declaration image (`-fkiln-bmi-image`).
+#[test]
+fn would_be_dependent_and_expr_spec_misses_round_trip_through_module_image() {
+    let dir = scratch("wp3933-bmi");
+    let imp_src = "\
+import wp3933m;
+struct Item { int val = 1; };
+int run() { Plain pl{}; Box<Item> b{}; return pl.f() + b.f(Item{}) + b.mt(1) + b.gl(Item{}); }
+";
+    std::fs::write(dir.join("wp3933m.cppm"), WP3933_MOD_SRC).unwrap();
+    std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp3933m.cppm",
+            "-o",
+            "wp3933m.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp3933m=wp3933m.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp3933m' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp3933m=wp3933m.cppm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
+    assert!(via_img.stdout.contains("would-be-dep"), "expected would-be-dep:\n{}", via_img.stdout);
+    assert!(!via_img.stdout.contains("spec-miss"), "expected zero misses:\n{}", via_img.stdout);
+
+    // Module precompiled without written refs -> consumer with recording on
+    // notes expression `spec-miss`es when instantiating its templates.
+    let made_off = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "wp3933m.cppm",
+            "-o",
+            "wp3933m_off.pcm",
+        ],
+    );
+    assert_eq!(made_off.code, 0, "{}", made_off.stderr);
+    let via_off = kiln(
+        &dir,
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp3933m=wp3933m_off.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(via_off.code, 0, "{}", via_off.stderr);
+    assert!(
+        via_off.stderr.contains("imported 'wp3933m' from its declaration image"),
+        "{}",
+        via_off.stderr
+    );
+    assert!(
+        via_off.stdout.contains("spec-miss  wp3933m.cppm:10:80 spec=Box<Item>::f@wp3933m.cppm:8:7"),
+        "expected expression spec-miss from unrecorded BMI image:\n{}",
+        via_off.stdout
+    );
+}
+
 /// WP-4004, spec/ast.md §18.16: the independent path of a type name
 /// survives declaration-image import, as does the definition-time path
 /// of the candidate selected in a newly instantiated dependent call.

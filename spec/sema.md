@@ -7440,10 +7440,14 @@ Names there are not odr-used.
   ([dcl.fct.default]/5, clang's `PotentiallyEvaluatedIfUsed`). Parsing and
   conversion record the argument's uses of undefined entities and
   deferred function instantiations on the stored expression. A call
-  replays these uses immediately, including a call written in another
-  default argument (clang's `CheckCXXDefaultArgExpr`,
-  `queue_default_arg_uses`). This keeps the order of deferred definitions
-  in `tests/codegen/lambda_nested_default_arg_emission.cpp` (WP-3954).
+  in a nondependent declaration context replays these uses immediately,
+  including a call written in another default argument (clang's
+  `CheckCXXDefaultArgExpr`, `queue_default_arg_uses`). Substitution replays
+  uses from dependent declaration contexts when it instantiates the call.
+  This also covers calls in shared unevaluated operands and in member
+  exception specifications when needed (WP-3984). Replay keeps the order
+  of deferred definitions in
+  `tests/codegen/lambda_nested_default_arg_emission.cpp` (WP-3954).
 - At the end of the translation unit (`act_on_end_of_translation_unit`,
   after the pending instantiations and the delegating-constructor
   cycles, before the unused-file-scope warnings), and only when no

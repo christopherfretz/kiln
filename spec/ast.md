@@ -916,7 +916,8 @@ pub enum NsUsingSet { Unit, Recomputed, NotRecomputed }
 pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclId),
                        RehomeNotNamespace(DeclId), NamespaceInAddRemove(DeclId),
                        NotAMember { ns: NsRef, decl: DeclId }, ParentCycle(NsRef),
-                       Unanswerable(DeclId), UsingNamesNothing(DeclId) }
+                       NotPlainText(DeclId), Unanswerable(DeclId),
+                       UsingNamesNothing(DeclId) }
 ```
 
 - **Rule.** `ns` is a namespace (any declaration of it, or an alias,
@@ -1044,7 +1045,68 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     using-directive, [namespace.unnamed]/1, stays with the old parent)
     and creating one are refused too. The blame is the declaration met,
     else the namespace (for a new one, its nearest real enclosing
-    namespace).
+    namespace). Rule L1 also refuses creation of a namespace when its
+    parent is inline and an ancestor reached through inline parents has
+    a namespace of the same name in its lookup table. That ancestor's
+    namespace opening could extend the new namespace. The refusal names
+    the colliding declaration.
+  - A cut or paste needs a plain run of file text (L-pp, PP1).
+    Both ends must be in one file instance. A complete outermost macro
+    invocation can be part of the run. A directive (including an
+    executed `_Pragma`), inclusion, or macro invocation crossing an extent
+    boundary causes
+    `NotPlainText(decl)` (`-layout:plain-text`). Hash characters inside
+    comments or literals are ordinary text. PP1 uses the preprocessor's
+    directive sites and the source manager's outermost macro invocations.
+    A nonempty view without complete source evidence also returns
+    `NotPlainText`. This includes a continued or restored PCH prefix and
+    a unit with an imported declaration image. Empty views still read
+    the finished AST.
+    Macro definitions and position-dependent builtins across paste locations
+    are the separate PP2 and PP3 rules.
+  - Tag-set invariant (L-tag and L-kept). For every name a query reads,
+    the namespaces and declarations of its tags must agree with the
+    written program at every paste. The view checks this once per name,
+    for direct lookup and for a written name it reads in a signature.
+    Unknown placement or visibility causes `-layout:elaborated-tag`.
+    An unqualified elaborated-type-specifier that could declare at
+    namespace scope is recorded where sema finds or declares the tag
+    ([basic.lookup.elab], [dcl.type.elab]). Each occurrence identifies
+    its site (the outermost invocation for macro text), lookup name,
+    namespace and found or declared entity. Block-scope occurrences do
+    not affect namespace tags. The parser records this transient evidence
+    with the written-reference and declaration-extent tables on.
+    - A kept declaration made by a qualified out-of-line use is refused
+      when its possible lookup changes and its lookup namespace differs
+      from the recorded namespace of the tag.
+    - **Moved text.** F requires a surviving ordinary declaration before
+      the existing destination's first opening. It must come directly
+      from the destination, an enclosing namespace or an inline namespace
+      of either. A using-directive, using-declaration, hidden friend
+      or declaration leaving with its carrier cannot witness F. In stage 0,
+      the witness is a declaration of the original entity. D requires every
+      declaration of the tag to move to the destination, no enclosing class
+      with a base, and no competing type in any namespace on the enclosing
+      chain, including inline sets and the
+      transitive using-directive closure. Other functions and variables of
+      the name are irrelevant to this type-only upper bound. Signature
+      rule E1 also needs that bound when it uses F.
+    - **Kept text.** A found type must have a surviving visible
+      declaration and route. A use that declared a tag can lose that
+      declaration if an edit brings a type with the same name onto its
+      search chain before the use. An unaffected use before the edit
+      front keeps its original decision. An unverified change to a base
+      lookup can affect a kept use even when the edit touches a different
+      name. The route check includes enclosing directives whose written
+      names may bind differently after a namespace or namespace alias
+      edit. The view refuses to read a carrier separately from a tag
+      declaration it introduces.
+  - Stage 0 uses position-independent L1 and treats a created
+    destination's earliest opening as unknown. L1 can refuse a separate
+    same-name namespace in a sibling inline namespace, and a created
+    destination can refuse tags declared before its parent opens.
+    These layout refinements and proof of earlier using-directive chains
+    are deferred.
   - `add (ns, d)` makes `d` a member of `ns`: a declaration counts under
     its own name (an unscoped enumeration's enumerators and a
     namespace-scope anonymous union's members are added and removed as
@@ -1207,7 +1269,7 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
     | `Nns` naming a namespace or alias | `Unqualified`, `Qualified` | Bind. |
     | `Nns` naming a class, a typedef of one, or a template-id | `Unqualified`, `Qualified` | Bind and ID, and CONTENT for the member the next component finds: (C1) the qualifier class's definition and the member found both precede the front and neither is moved; or (C2) the class is neither templated nor (in) a specialization, and the member found is a class or enumeration declared directly in its body (no using-declaration). A specialization instantiated after the front fails C1 by the member's index. |
     | `Type`, `Nns`, `Elaborated` | `Injected` | Accept arm *injected-own* (tally `+A:injected-own`), with exactly these preconditions: the name is unqualified; it is written inside the definition of the class it names (a class around the declaration); that class is not (in) a specialization; rule K holds for the declaration. It is then found in class scope, before any namespace, wherever the class goes, and names the class (ID). Every other injected-class-name (a base's, a class template's, a qualified one) is refused by rule *injected* (`-A:injected`). |
-    | `Elaborated`, or a `Type` written with a class-key or `enum` | `Unqualified` | (E1) It names an entity declared outside this declaration: Bind ("not found" is not well-formed here: the specifier would declare), and for a moved declaration the entity's first declaration precedes the front unmoved or goes to the same destination, so no paste position makes the specifier declare another class. Never skipped as "declared within". |
+    | `Elaborated`, or a `Type` written with a class-key or `enum` | `Unqualified` | (E1) The shared tag-set proof applies. For a moved use, either F supplies the original type before every paste and the type-only upper bound excludes competing types, or D accounts for the tag at the destination. |
     | `Elaborated` | `Qualified` | As a qualified `Type`. |
     | `Expr`, `Member`, `Base`, `MemInit`, `Concept`, `Operator`, `UdSuffix`, `Designator`, `Label`, `UsingDecl`, `UsingDirective`, `NamespaceAlias`, `SpecTarget`, `Redecl` | `Unqualified`, `Qualified` | Unstable (an operand, a constraint, a base read through rule K, or not a signature). |
     | any | `None`, `Member`, `Adl`, `Both`, `Builtin` | Unstable; a builtin name without an entity is skipped. A qualifier through a `decltype`, a splice or a member access is unstable. |
@@ -1682,7 +1744,14 @@ pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclI
   generated sources kiln rejects, under 30%; separately, about 25% of
   the moved programs the harness writes are ill-formed or unspellable
   and skipped); members moved, removed only or left; every name looked
-  up in the source, the destination and the unit. A test-only tally
+  up in the source, the destination and the unit. WP-4032 stage 0
+  compares the start and end of every opening, with independent placement
+  choices for different destinations. The harness writes created namespaces
+  and cuts and pastes a tag with its carrier as one extent. Gadgets cover
+  inline parents, collisions with later openings, nested new parents,
+  moved elaborated uses, moved carriers, competing outer tags, both
+  kept-use decisions, and an unrelated macro in a moved function body. A negative regression for L1 checks that a real later
+  opening extends the namespace created under its inline child. A test-only tally
   (`view_tally`) names the accept arm of each stable answer and the
   rule of each refusal; the harness prints both. The default run (in
   CI: one seed, 1,000 units) must hit every accept arm at least 10
@@ -4391,6 +4460,7 @@ field `Ast::written_refs`. Built in stages:
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
 | `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
+| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). Uses the remaining alignment byte so the entry stays 28 bytes |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
 `DEPENDENT` never both hold, and an entry with an entity is never
@@ -4430,7 +4500,8 @@ A `DEPENDENT` entry with a definition-context lookup also has a found
 set, the declarations that lookup found, in a side table (§18.12); the
 entry itself does not change.
 
-One padding byte remains. Deviation from a 4-byte `entity`-only design:
+No padding bytes remain (`extra_flags` takes the final byte, keeping
+28 bytes). Deviation from a 4-byte `entity`-only design:
 `found` and `qualifier` are stored, not derived, because deriving `found`
 needs the expression (not kept for nested-name-specifier components) and
 deriving the chain needs range arithmetic over tokens.
@@ -5151,7 +5222,7 @@ stage 1.
 prints, after diagnostics' end of the TU, one line per entry:
 
 ```
-<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
+<line>:<col>-<line>:<col>  <role>  '<spelling>' -> <entity> [found=<decl>] [q=<line>:<col>|q=::[<line>:<col>]|q=specifier[:<line>:<col>]] [tilde=<line>:<col>] [expr=<line>:<col>] [close=<line>:<col>] [args=<line>:<col>-<line>:<col>] [in=<enclosing>] [shared=<decl>,...] [dep] [would-be-dep] [rewritten] [reversed] [inexact] [exp=<line>:<col>] [how=<how>] [udir=<ns>@<line>:<col>] [adl-ns=<ns>,...] [adl-cls=<class>,...] [adl-enum=<enum>,...]
 ```
 
 Positions are the spelling locations of `lo` and `hi` (the end column
@@ -5171,7 +5242,8 @@ the first token of a `decltype(...)::` or splice specifier (WP-2828),
 and `tilde=` gives the `~` of a destructor name; `expr=` the
 expression's location of an entry whose range was mapped into one
 location space (where it is spelled, §18.2.1); `close=` the `]` or `)`
-of a subscript or call operator entry, and `rewritten` and `reversed`
+of a subscript or call operator entry, `would-be-dep` an entry carrying
+`REF_WOULD_BE_DEPENDENT` (§18.2, §18.9.1), and `rewritten` and `reversed`
 its flags (§18.13); `inexact` an entry whose range is only the name's
 first token (§18.2.1); `args=` the `<` and `>` of a friend function
 template specialization's template argument list (§18.11.2);
@@ -5824,10 +5896,41 @@ a separate table: the main table keeps one entry per written name.
   is not empty; a miss names the specialization whose rows are
   incomplete and where the name was substituted, so a client may narrow
   the refusal to the entries of that specialization's template.
-  **Not covered yet** (no rows is not proof): dependent expressions
-  (role `expr`/`member`, `PatternNode::Expr`; misses are WP-3933),
-  dependent operators (`PatternNode::Oper`), dependent calls' overload
-  sets, and every other role; and the noexcept-specifier of a
+  **Covered expression & operator sites and "would have been dependent"
+  entries (WP-3933):** dependent expression sites
+  (`DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`,
+  `UnresolvedMemberExpr`, non-synthetic `UnresolvedLookupExpr`, and
+  overloaded `MemberExpr`, via `PatternNode::Expr`) and dependent
+  operator / fold sites (`PatternNode::Oper`) are covered by the same
+  `spec_misses()` fail-closed backstop (§18.9.4). In addition, a
+  template-pattern expression or constructor member-initializer
+  (`mem-init`) entry that resolves at definition time (`REF_DEPENDENT`
+  is clear and `entity` is present, so it carries no `PatternNode::Expr`
+  and records no `SpecRef` rows) carries `REF_WOULD_BE_DEPENDENT`
+  (`WrittenRef::would_be_dependent()`, dumped `would-be-dep`) whenever
+  it names a member of the current instantiation ([temp.dep.type]/1,
+  [temp.dep.expr]/5: `this->m`, implicit `m`, `R::m`, `C<T>::m`,
+  `other.m` where `other` has the current instantiation type, a member
+  initializer `A() : m(...)`, a member of a non-dependent base accessed
+  via the current instantiation, a member variable template of the
+  current instantiation, or a member of a local class defined inside a
+  templated entity, which is templated under [temp.pre]/8 but is not the
+  current instantiation, is instantiated distinctly per specialization,
+  and is marked as a precaution) or a name inside a member
+  template or generic lambda inside a template that would be dependent
+  if the enclosing template's arguments were unknown. Non-template code,
+  concrete/global references inside a template (`::g()`, `Concrete::s`,
+  `Concrete c; c.m`, `C<int>::s`, `Base::bs`), a member template's own
+  parameters (`K` in `template<int K = s> int dt() { return K; }`),
+  member templates of non-template classes, generic lambdas outside
+  templates, and truly dependent (`REF_DEPENDENT`) entries do **not**
+  set `REF_WOULD_BE_DEPENDENT`. A fail-closed tooling client can
+  therefore tell apart definition-resolved template expressions whose
+  specialization target may differ (`would_be_dependent() == true`) from
+  ordinary non-dependent references.
+  **Not covered yet** (no rows is not proof): dependent calls' overload
+  sets beyond the covered expression/operator sites, every other role;
+  and the noexcept-specifier of a
   redeclaration that is not the first declaration (an out-of-line
   member function's, a function template declared and then defined):
   the instantiation substitutes the first declaration's, so the types
@@ -6336,11 +6439,29 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   its name. A failure inside a SFINAE context, which records nothing
   anyway (§18.9.3), is no miss, and neither is a `T::template X<U>`
   substituted as a qualifier component: its row is the qualifier
-  entry's (role `nns`), not a type node's. Expression sites
-  (`note_written_spec_expr`, operators, calls) note no miss yet
-  (WP-3933): a member of the current instantiation written `this->m` or
-  `R::m` is resolved at definition (its entry is not dependent and has
-  no node), so a missing node alone does not mean a dropped row there.
+  entry's (role `nns`), not a type node's. Expression and operator
+  recording sites (WP-3933) note misses by the same contract:
+  `note_written_spec_expr` and `note_written_spec_failed` note a miss at
+  the pattern expression's location when
+  `pattern_entry(PatternNode::Expr(pattern))` is `None` for a dependent
+  expression (`DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`,
+  `UnresolvedMemberExpr`, non-synthetic non-variable-template
+  `UnresolvedLookupExpr`, or overloaded `MemberExpr`; SFINAE failures,
+  UDL suffixes, synthetic multi-argument `operator[]` lookups, and
+  definition-resolved `DeclRefExpr` / non-overloaded `MemberExpr` nodes
+  are excluded), and `note_written_spec_oper`, `note_written_spec_fold`,
+  and `note_written_spec_fold_none` note a miss when
+  `written_oper_entries(pattern)[0]` is `None` for a dependent operator
+  candidate (`dependent_oper_candidates`), dependent `->` on an
+  overloadable base, dependent `new`/`delete`, or type-dependent `[]`,
+  `=`, `()` on overloadable operands/callees. Definition-resolved
+  current-instantiation expressions (`this->m`, `R::m`, `C<T>::m`) are
+  not `DEPENDENT` and do not note a miss; instead their main-table
+  entry carries `REF_WOULD_BE_DEPENDENT` (§18.2, §18.9.1). Variable
+  template and member variable template expressions also bind
+  `PatternNode::Expr` to their definition-resolved entry so
+  `note_written_spec_expr` recognizes them as resolved rather than
+  missing.
   A dependent type's row lands on the occurrence of its name that the
   substitution stands for (spec/sema-templates.md §5.8's written
   scopes: a declaration's type, a return type, each parameter's type, a
@@ -6376,8 +6497,12 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   lines, carried in a PCH snapshot as by an include).
   A miss is the fail-closed backstop of §18.9.1's completeness: a
   silent drop would let a client read "no rows" as "never substituted".
-  Apart from that macro case the corpus has none: no other
-  `written_refs` test's dump has a `spec-miss` line. A table restored from an unrecorded prefix
+  Apart from that macro case (and `written_refs/pch-off.cpp`, which
+  deliberately compiles a PCH with recording off and therefore notes
+  misses for the prefix's unrecorded templates alongside its
+  `unrecorded` line) the corpus has none: no other recorded
+  `written_refs` test's dump has a `spec-miss` line. A table restored
+  from an unrecorded prefix
   (§18.10.3) may note misses for the prefix's templates, which the
   `unrecorded` line already flags. Misses are carried with the rows
   (§18.10): in a PCH snapshot as `WrittenRefsSection::spec_misses`, in
@@ -6478,14 +6603,18 @@ and WP-3920;
 `explicit_bool_spec_refs_and_alias_guide_link` and
 `alias_guide_explicit_bool_inside_fn_template_spec` for WP-3794;
 `lambda_requires_and_enclosing_dependent_names` and
-`generic_lambda_conversion_checks_trailing_requires` for WP-3718),
+`generic_lambda_conversion_checks_trailing_requires` for WP-3718;
+`would_be_dependent_positive_and_negative_pairs` and
+`expression_spec_miss_backstop_catches_missing_pattern_nodes` for WP-3933),
 `crates/kiln_driver/tests/written_refs_carry.rs`
 (`template_head_and_guide_explicit_round_trip_through_pch`,
 `template_head_and_guide_explicit_round_trip_through_module_image`,
 `explicit_bool_guides_and_specs_round_trip_through_pch`,
 `explicit_bool_guides_and_specs_round_trip_through_module_image`,
 `lambda_requires_and_enclosing_round_trip_through_pch`,
-`lambda_requires_and_enclosing_round_trip_through_module_image`),
+`lambda_requires_and_enclosing_round_trip_through_module_image`,
+`would_be_dependent_and_expr_spec_misses_round_trip_through_pch`,
+`would_be_dependent_and_expr_spec_misses_round_trip_through_module_image`),
 and `tests/conformance/written_refs/inst-*.cpp`, one per family: a
 member call on a dependent object (`inst-member-call`), dependent
 qualified names and their qualifier components (`inst-qualified`),
@@ -6589,7 +6718,11 @@ names to be carried.
   records and their rows (`search_pool`, `search_rows`,
   `spec_search_rows`, §18.13.10, WP-3849, PCH `FORMAT_VERSION` 213);
   and the misses (`spec_misses`, §18.9.4, WP-3919, PCH
-  `FORMAT_VERSION` 229). Maps are
+  `FORMAT_VERSION` 229); and `WrittenRef::extra_flags`
+  (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, PCH
+  `FORMAT_VERSION` 236, validated against `REF_EXTRA_MASK` and rejecting
+  entries that combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or
+  lack an entity on restore). Maps are
   written as their entries sorted by key, so the bytes do not depend on
   hashing.
   **Rebuilt** on read: the set index, the found-set index and the row
@@ -6638,7 +6771,11 @@ names to be carried.
   `IMAGE_VERSION` 116), the operator search records with their
   entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117), and
   the misses of its carried specializations (§18.9.4, WP-3919,
-  `IMAGE_VERSION` 125). The
+  `IMAGE_VERSION` 125), plus `WrittenRef::extra_flags`
+  (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, `IMAGE_VERSION`
+  130, validated against `REF_EXTRA_MASK` and rejecting entries that
+  combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or lack an
+  entity on import). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the

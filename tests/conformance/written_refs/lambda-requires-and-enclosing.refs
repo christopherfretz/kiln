@@ -44,7 +44,7 @@
 37:64-37:69  expr  'adl_f' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@37:20 def=1+adl
 37:64-37:69  expr  'adl_f' def=adl_f@32:15
 37:64-37:69  expr  'adl_f' -> n::adl_f@29:15 spec=f<n::A>@34:25 how=adl adl-ns=n@17:11 adl-cls=n::A@19:8 adl-bring=n@17:11<-n::A@19:8 routes=adl-ns(n@17:11->n::adl_f@29:15)
-37:70-37:71  expr  't' -> t@34:29 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
+37:70-37:71  expr  't' -> t@34:29 in=f(type-parameter-0-0)::(lambda)::operator()@37:20 would-be-dep
 37:62-37:63  operator  '+' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@37:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 37:62-37:63  operator  '+' -> (builtin) spec=f<n::A>@34:25 how=builtin routes=none
 37:75-37:76  nns  'n' -> n@17:11 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
@@ -54,7 +54,7 @@
 37:81-37:82  type  'T' -> T@34:17 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
 37:73-37:74  operator  '+' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@37:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 37:73-37:74  operator  '+' -> (builtin) spec=f<n::A>@34:25 how=builtin routes=none
-37:88-37:89  expr  't' -> t@34:29 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
+37:88-37:89  expr  't' -> t@34:29 in=f(type-parameter-0-0)::(lambda)::operator()@37:20 would-be-dep
 37:90-37:91  member  'm' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@37:20
 37:90-37:91  member  'm' -> n::A::m@22:17 spec=f<n::A>@34:25
 37:86-37:87  operator  '+' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@37:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
@@ -64,8 +64,8 @@
 37:99-37:100  expr  'k' -> n::A::k@21:24 spec=f<n::A>@34:25
 37:94-37:95  operator  '+' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@37:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 37:94-37:95  operator  '+' -> (builtin) spec=f<n::A>@34:25 how=builtin routes=none
-37:104-37:105  expr  't' -> t@34:29 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
-37:108-37:109  expr  't' -> t@34:29 in=f(type-parameter-0-0)::(lambda)::operator()@37:20
+37:104-37:105  expr  't' -> t@34:29 in=f(type-parameter-0-0)::(lambda)::operator()@37:20 would-be-dep
+37:108-37:109  expr  't' -> t@34:29 in=f(type-parameter-0-0)::(lambda)::operator()@37:20 would-be-dep
 37:106-37:107  operator  '+' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@37:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 37:106-37:107  operator  '+' -> n::A::operator+@23:17 spec=f<n::A>@34:25 how=member adl-ns=n@17:11 adl-cls=n::A@19:8 adl-bring=n@17:11<-n::A@19:8 routes=none search=operator+:member+unqualified+adl()
 37:101-37:102  operator  '+' -> (dependent) in=f(type-parameter-0-0)::(lambda)::operator()@37:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
@@ -104,7 +104,7 @@
 41:37-41:42  expr  'adl_f' -> (dependent) in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 def=1+adl
 41:37-41:42  expr  'adl_f' def=adl_f@32:15
 41:37-41:42  expr  'adl_f' -> n::adl_f@29:15 spec=f<n::A>@34:25 how=adl adl-ns=n@17:11 adl-cls=n::A@19:8 adl-bring=n@17:11<-n::A@19:8 routes=adl-ns(n@17:11->n::adl_f@29:15)
-41:43-41:44  expr  't' -> t@34:29 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20
+41:43-41:44  expr  't' -> t@34:29 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 would-be-dep
 41:35-41:36  operator  '+' -> (dependent) in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 41:35-41:36  operator  '+' -> (builtin) spec=f<n::A>@34:25 how=builtin routes=none
 41:48-41:49  nns  'n' -> n@17:11 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20
@@ -114,7 +114,7 @@
 41:54-41:55  type  'T' -> T@34:17 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20
 41:46-41:47  operator  '+' -> (dependent) in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 41:46-41:47  operator  '+' -> (builtin) spec=f<n::A>@34:25 how=builtin routes=none
-41:61-41:62  expr  't' -> t@34:29 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20
+41:61-41:62  expr  't' -> t@34:29 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 would-be-dep
 41:63-41:64  member  'm' -> (dependent) in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20
 41:63-41:64  member  'm' -> n::A::m@22:17 spec=f<n::A>@34:25
 41:59-41:60  operator  '+' -> (dependent) in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
@@ -124,8 +124,8 @@
 41:72-41:73  expr  'k' -> n::A::k@21:24 spec=f<n::A>@34:25
 41:67-41:68  operator  '+' -> (dependent) in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 41:67-41:68  operator  '+' -> (builtin) spec=f<n::A>@34:25 how=builtin routes=none
-41:77-41:78  expr  't' -> t@34:29 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20
-41:81-41:82  expr  't' -> t@34:29 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20
+41:77-41:78  expr  't' -> t@34:29 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 would-be-dep
+41:81-41:82  expr  't' -> t@34:29 in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 would-be-dep
 41:79-41:80  operator  '+' -> (dependent) in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 41:79-41:80  operator  '+' -> n::A::operator+@23:17 spec=f<n::A>@34:25 how=member adl-ns=n@17:11 adl-cls=n::A@19:8 adl-bring=n@17:11<-n::A@19:8 routes=none search=operator+:member+unqualified+adl()
 41:74-41:75  operator  '+' -> (dependent) in=(lambda at lambda-requires-and-enclosing.cpp:40:22)::v@41:20 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
@@ -301,7 +301,7 @@
 76:17-76:19  expr  'ov' def=n::ov@28:15
 76:17-76:19  expr  'ov' -> n::ov@28:15 spec=nested<n::A>@73:25
 76:20-76:21  type  'T' -> T@73:17 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18
-76:27-76:28  expr  'x' -> x@74:25 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18
+76:27-76:28  expr  'x' -> x@74:25 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18 would-be-dep
 76:29-76:30  member  'm' -> (dependent) in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18
 76:29-76:30  member  'm' -> n::A::m@22:17 spec=nested(A)::(lambda)::operator()<n::A>@74:16
 76:25-76:26  operator  '+' -> (dependent) in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
@@ -312,7 +312,7 @@
 76:33-76:34  operator  '+' -> (dependent) in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@75:18 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 76:33-76:34  operator  '+' -> (builtin) spec=nested(A)::(lambda)::operator()(A)::(lambda)::operator()<n::A>@75:18 how=builtin routes=none
 78:12-78:17  expr  'inner' -> (lambda at lambda-requires-and-enclosing.cpp:74:16)::inner@75:10 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16
-78:18-78:19  expr  't' -> t@73:34 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16
+78:18-78:19  expr  't' -> t@73:34 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16 would-be-dep
 78:17-78:18  operator  '(' -> (dependent) close=78:19 in=nested(type-parameter-0-0)::(lambda)::operator()@74:16 search=operator():per-instantiation(member,conversions)
 78:17-78:18  operator  '(' -> nested(A)::(lambda)::operator()(A)::(lambda)::operator()<n::A>@75:18 found=nested(A)::(lambda)::operator()(A)::(lambda)::operator()@75:18 spec=nested(A)::(lambda)::operator()<n::A>@74:16 how=member routes=none search=operator():member+conversions
 82:16-82:17  nns  'T' -> T@73:17 in=(lambda at lambda-requires-and-enclosing.cpp:80:25)::(lambda at lambda-requires-and-enclosing.cpp:81:27)::v@82:22
@@ -324,13 +324,13 @@
 82:29-82:31  expr  'ov' def=n::ov@28:15
 82:29-82:31  expr  'ov' -> n::ov@28:15 spec=nested<n::A>@73:25
 82:32-82:33  type  'T' -> T@73:17 in=(lambda at lambda-requires-and-enclosing.cpp:80:25)::(lambda at lambda-requires-and-enclosing.cpp:81:27)::v@82:22
-82:39-82:40  expr  't' -> t@73:34 in=(lambda at lambda-requires-and-enclosing.cpp:80:25)::(lambda at lambda-requires-and-enclosing.cpp:81:27)::v@82:22
+82:39-82:40  expr  't' -> t@73:34 in=(lambda at lambda-requires-and-enclosing.cpp:80:25)::(lambda at lambda-requires-and-enclosing.cpp:81:27)::v@82:22 would-be-dep
 82:41-82:42  member  'm' -> (dependent) in=(lambda at lambda-requires-and-enclosing.cpp:80:25)::(lambda at lambda-requires-and-enclosing.cpp:81:27)::v@82:22
 82:41-82:42  member  'm' -> n::A::m@22:17 spec=nested<n::A>@73:25
 82:37-82:38  operator  '+' -> (dependent) in=(lambda at lambda-requires-and-enclosing.cpp:80:25)::(lambda at lambda-requires-and-enclosing.cpp:81:27)::v@82:22 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 82:37-82:38  operator  '+' -> (builtin) spec=nested<n::A>@73:25 how=builtin routes=none
 83:14-83:15  expr  'v' -> (lambda at lambda-requires-and-enclosing.cpp:80:25)::(lambda at lambda-requires-and-enclosing.cpp:81:27)::v@82:22 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@81:27
-83:18-83:19  expr  'x' -> x@80:34 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@81:27
+83:18-83:19  expr  'x' -> x@80:34 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@81:27 would-be-dep
 83:16-83:17  operator  '+' -> (dependent) in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@81:27 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 83:22-83:23  expr  'y' -> y@81:36 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@81:27
 83:20-83:21  operator  '+' -> (dependent) in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@81:27 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl

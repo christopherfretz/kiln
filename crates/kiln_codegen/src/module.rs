@@ -711,12 +711,24 @@ impl<'a> Cg<'a> {
         }
         self.emit_ref_vars(ctx, true)?;
         let ends = if ctx == ast.tu { self.member_ends(&members) } else { Vec::new() };
+        // Completion epochs only increase. A PCH prefix ends before
+        // draining pending instantiations, and continuation adds its
+        // epochs after the prefix's. The TU drain shares the final epoch.
+        let mut fn_insts = ast.decls.fn_def_insts().iter().peekable();
+        let tu_end = u32::try_from(ast.decls.top_level_ends().len()).unwrap_or(u32::MAX);
         for (i, &d) in members.iter().enumerate() {
             if let Some(&e) = epochs.get(i) {
                 self.walk_epoch = e;
             }
             if let Some(&k) = ends.get(i) {
                 self.cov_defer_insts(k);
+                while let Some(&&(f, at)) = fn_insts.peek() {
+                    if at > k || at >= tu_end {
+                        break;
+                    }
+                    fn_insts.next();
+                    self.reserve_eager_function_name(f);
+                }
             }
             self.emit_ref_vars(d, false)?;
             if ctx == ast.tu
@@ -1214,7 +1226,7 @@ impl<'a> Cg<'a> {
                             self.emit_global_fn(m)?;
                         }
                     } else if anonymous_class(ast, d) && has_body {
-                        self.reserve_inline_member_name(m);
+                        self.reserve_internal_inline_name(m);
                     }
                 }
                 DeclKind::CXXConstructor | DeclKind::CXXDestructor => {
@@ -1509,7 +1521,7 @@ impl<'a> Cg<'a> {
                     if self.has_fn_attr(m, kiln_ast::attr::AttrKind::USED) {
                         self.emit_global_fn(m)?;
                     } else if ast.closure_lambda(d).is_none() {
-                        self.reserve_inline_member_name(m);
+                        self.reserve_internal_inline_name(m);
                     }
                 }
                 DeclKind::CXXConstructor | DeclKind::CXXDestructor
@@ -1537,13 +1549,47 @@ impl<'a> Cg<'a> {
 
     /// Records the name of an internal inline definition as clang's
     /// `EmitGlobal` does when it defers that definition to first use.
-    fn reserve_inline_member_name(&mut self, m: DeclId) {
+    fn reserve_internal_inline_name(&mut self, m: DeclId) {
         let ast = self.ast;
         if !ast.decls.get(m).has(DeclFlags::IMPLICIT)
             && !ast.decls.function(m).is_some_and(|f| f.spec.is_immediate())
             && self.fn_internal(m)
         {
-            let _ = mangle::mangle_decl(ast, &mut self.anon, ast.first(m));
+            let first = ast.first(m);
+            let _ = if matches!(
+                ast.decls.get(m).kind(),
+                DeclKind::CXXConstructor | DeclKind::CXXDestructor
+            ) {
+                mangle::mangle_structor(ast, &mut self.anon, first, mangle::Structor::Base)
+            } else {
+                mangle::mangle_decl(ast, &mut self.anon, first)
+            };
+        }
+    }
+
+    /// Clang names a function definition when Sema hands it to
+    /// `EmitGlobal`, even when its body will be emitted at first use.
+    /// Preserve that point for eager constexpr instantiations and their
+    /// internal anonymous types ([temp.inst]/5, WP-3984).
+    fn reserve_eager_function_name(&mut self, f: DeclId) {
+        let ast = self.ast;
+        let n = ast.decls.get(f);
+        if matches!(
+            n.kind(),
+            DeclKind::Function
+                | DeclKind::CXXMethod
+                | DeclKind::CXXConversion
+                | DeclKind::CXXConstructor
+                | DeclKind::CXXDestructor
+        ) && !n.has(DeclFlags::INVALID)
+            && !n.has(DeclFlags::DEPENDENT_CTX)
+            && ast
+                .decls
+                .function(f)
+                .is_some_and(|x| x.spec.constexpr_kind() == ConstexprKind::Constexpr)
+            && !self.held.contains(&ast.first(f))
+        {
+            self.reserve_internal_inline_name(f);
         }
     }
 
