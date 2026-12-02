@@ -441,3 +441,37 @@ fn lambda_decltype_var_init_linkage_sweep() {
     check_ir_agreement(src, false);
     check_ir_vs_clang(src);
 }
+
+#[test]
+fn var_template_decltype_resubst_linkage_sweep() {
+    // Non-constexpr and constexpr variable templates with `decltype([]{})`
+    // declared types: file-scope `gvt<int>`, `counter<int>`, and partial spec
+    // `pv<int*>` must emit with `internal` linkage, while namespace-scope
+    // `vt<int>` and `xvt<int>` claim their namespace lambda numbers so
+    // subsequent `d1<int>` takes `UlvE0_`.
+    let src = r"
+namespace ns_def {
+  template <class T> decltype([] { return 1; }) vt{};
+  template <class T> auto d1 = decltype([] { return 9; }){};
+}
+template <class T> int ta_def() { return ns_def::d1<T>(); }
+int use_ns_def() { return ns_def::vt<int>() + ta_def<int>(); }
+
+namespace ns_ce {
+  template <class T> constexpr decltype([] { return 4; }) xvt{};
+  template <class T> auto d1 = decltype([] { return 9; }){};
+}
+int use_ns_ce() { return ns_ce::xvt<int>() + ns_ce::d1<int>(); }
+int use_ns_ce_after() { return ns_ce::xvt<int>(); }
+
+template <class T> decltype([] { return 1; }) gvt{};
+template <class T> struct Box { int n = 0; };
+template <class T> Box<decltype([] {})> counter{};
+template <class T> int pv = 0;
+template <class T> decltype([] { return 2; }) pv<T *>{};
+template <class T> auto td = decltype([] { return 3; }){};
+int use_filescope() { return gvt<int>() + counter<int>.n + pv<int *>() + td<int>(); }
+";
+    check_ir_agreement(src, false);
+    check_ir_vs_clang(src);
+}

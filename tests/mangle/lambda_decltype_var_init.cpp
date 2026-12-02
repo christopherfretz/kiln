@@ -20,14 +20,28 @@ template <class T> auto ne_ns = noexcept([] { return 24; }());
 template <class T> auto ndv = decltype([] { return 11; }){};
 template <class T> using A = decltype([] { return 3; });
 template <class T> decltype([] { return 1; }) vt{};
+template <class T> constexpr decltype([] { return 4; }) xvt{};
+template <class T> auto d_after_vt = decltype([] { return 9; }){};
 }
+template <class T> int call_d_after_vt() { return ns::d_after_vt<T>(); }
 int use_ndv() { return ns::ne_ns<int> + ns::ndv<int>(); }
 int use_alias_noninline() { return ns::A<int>{}(); }
 inline int use_alias_inline() { return ns::A<int>{}(); }
 int call_alias_inline() { return use_alias_inline(); }
-int use_vt_decltype() { return ns::vt<int>(); }
+int use_vt_decltype() { return ns::vt<int>() + call_d_after_vt<int>(); }
+int use_xvt_decltype() { return ns::xvt<int>(); }
+int use_xvt_decltype_after() { return ns::xvt<int>(); }
 inline int use_vt_decltype_inline() { return ns::vt<double>(); }
 int call_vt_decltype_inline() { return use_vt_decltype_inline(); }
+
+template <class T> decltype([] { return 1; }) gvt{};
+template <class T> struct Box {
+  int n = 0;
+};
+template <class T> Box<decltype([] {})> counter{};
+template <class T> int pv = 0;
+template <class T> decltype([] { return 2; }) pv<T *>{};
+int use_filescope_vt() { return gvt<int>() + counter<int>.n + pv<int *>(); }
 
 template <class T> auto dv_direct = [] { return 12; };
 inline auto di_direct = [] { return 13; };

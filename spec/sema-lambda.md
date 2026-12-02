@@ -385,9 +385,21 @@ alias template (`ns::A<int>`) and a variable template's declared type
 substitution does not count as an active template instantiation for lambda
 numbering and is not cached when it creates a closure, so `ns::A<int>` in a
 non-inline function gets `internal "_ZZ3usevENK3$_0clEv"`, in an inline
-function `linkonce_odr _ZZ3usevENKUlvE_clEv`, and `ns::vt<int>` gets
-`linkonce_odr _ZZ3usevENKUlvE_clEv` without cross-TU ODR collisions
-(`tests/conformance/expr.prim.lambda/alias-decltype-two-tu-run.cpp`). An
+function `linkonce_odr _ZZ3usevENKUlvE_clEv`, and the initial use of
+`ns::vt<int>` gets `linkonce_odr _ZZ3usevENKUlvE_clEv` without cross-TU ODR
+collisions (`tests/conformance/expr.prim.lambda/alias-decltype-two-tu-run.cpp`).
+When the definition of a non-member variable template specialization (primary
+or partial) is subsequently instantiated (`instantiate_var_spec_init`,
+immediately for `constexpr`/reference/`const`-integral/placeholder variables
+and at end of TU otherwise), clang's `InstantiateVariableDefinition`
+re-substitutes the pattern's declared type in the variable's own context
+(`Namespace` or `TranslationUnit`), claiming the next lambda number there and
+updating the specialization's type before instantiating the initializer — so
+subsequent namespace-scope lambdas stay aligned across TUs, later references to
+a `constexpr` specialization see the namespace/TU-scoped closure, and
+file-scope specializations whose declared type contains a closure (such as
+`gvt<int>`, `pv<int*>`, or `Box<decltype([]{})> counter<int>`) receive
+`internal` linkage. An
 `auto` variable template whose pattern already deduced a non-dependent type
 (e.g. `template<class T> auto ne = noexcept([]{ return 23; }());`) still
 instantiates its initializer immediately in `get_var_spec`, matching clang's

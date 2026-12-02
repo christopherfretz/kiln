@@ -39,6 +39,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `_ZNK1SIiEUlvE_clEv` as `linkonce_odr`, and `ns::ndv<int>` emits
   `_ZNK2nsUlvE_clEv` as `linkonce_odr`), while preserving direct lambdas,
   `sizeof(...)`, function-template signatures, and default template arguments.
+  File- and namespace-scope alias templates and variable-template declared
+  types substitute in the use site's context (matching clang's
+  `CheckTemplateIdType` / `BuildVariableInstantiation`), and non-member
+  variable-template definition instantiation (`InstantiateVariableDefinition`)
+  re-substitutes the pattern's declared type in the variable's own context
+  (immediately for `constexpr`/reference/`const`-integral/placeholder variables
+  and at end of TU otherwise), keeping namespace lambda numbers aligned across
+  TUs and giving file-scope specializations (`gvt<int>`, `pv<int*>`,
+  `Box<decltype([]{})> counter<int>`) `internal` linkage.
 
 ### Fixed (WP-3946)
 

@@ -265,8 +265,11 @@ impl Sema<'_, '_> {
     /// the current context at the use site (not the variable's namespace or
     /// class), so a lambda inside a `decltype(...)` declared type is parented
     /// and numbered at the use site rather than colliding across TUs at
-    /// namespace scope (WP-3956). Member variable templates still check access
-    /// from their class.
+    /// namespace scope (WP-3956). When the definition is later instantiated
+    /// (`instantiate_var_spec_init`), a non-member specialization re-substitutes
+    /// the pattern's declared type in its own context (matching clang's
+    /// `InstantiateVariableDefinition`). Member variable templates still check
+    /// access from their class.
     fn subst_var_spec_type(
         &mut self,
         spec: DeclId,
@@ -313,9 +316,16 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Instantiates the initializer of implicit variable template
-    /// specialization `v` from its pattern's ([temp.inst]/7). `poi` is
-    /// the point of instantiation.
+    /// Instantiates the definition and initializer of implicit variable
+    /// template specialization `v` from its pattern's ([temp.inst]/7). `poi`
+    /// is the point of instantiation.
+    ///
+    /// Matching clang's `InstantiateVariableDefinition`, for a non-member
+    /// variable template specialization this re-substitutes the pattern's
+    /// declared type in `v`'s own context (taking a fresh namespace/TU lambda
+    /// number and updating `v`'s type so later references, linkage, and
+    /// codegen see the variable's own context rather than the use site's)
+    /// before instantiating the initializer.
     pub(crate) fn instantiate_var_spec_init(&mut self, v: DeclId, poi: Loc) {
         if self.inst.fatal || !self.inst.member_defs.remove(&v) {
             return;
@@ -331,13 +341,37 @@ impl Sema<'_, '_> {
         let unit = self.sess_unit_begin();
         let ctx = self.ast.decls.get(v).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(ctx);
+        let resubst_type = !self.is_in_record_ctx(v);
+        let ploc = self.ast.decls.get(pattern).loc();
+        let pty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
+        let saved_mangle = (
+            self.lambda_mangle.var.take(),
+            self.lambda_mangle.default_arg.take(),
+            std::mem::take(&mut self.lambda_mangle.template_default),
+            self.lambda_mangle.signature.take(),
+        );
         self.in_inst_context(ctx, |s| {
             let mut sub = Substituter::new(s, &args);
             sub.map_contexts(&pairs);
+            if resubst_type {
+                sub.type_begin = sub.sema.type_spec_locs.get(&pattern).copied();
+                let Ok(ty) = sub.ty(pty, ploc) else {
+                    sub.sema.invalidate(v);
+                    return;
+                };
+                sub.sema.ast.decls.set_ty(v, ty);
+                sub.type_begin = None;
+            }
             sub.sema.initializing = Some(v);
             // A failure was diagnosed; the variable is left uninitialized.
             let _ = sub.var_init(pattern, v);
         });
+        (
+            self.lambda_mangle.var,
+            self.lambda_mangle.default_arg,
+            self.lambda_mangle.template_default,
+            self.lambda_mangle.signature,
+        ) = saved_mangle;
         self.sess_window_end(crate::session::Key::Init(self.ast.first(v)), unit);
         self.pop_inst_frame();
     }

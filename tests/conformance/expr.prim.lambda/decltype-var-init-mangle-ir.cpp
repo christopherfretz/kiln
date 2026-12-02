@@ -22,12 +22,24 @@ template <class T> auto ndv = decltype([] { return 10; }){};
 inline auto ndi = decltype([] { return 11; }){};
 template <class T> using A = decltype([] { return 3; });
 template <class T> constexpr decltype([] { return 1; }) vt{};
+template <class T> auto d_after_vt = decltype([] { return 17; }){};
 } // namespace ns
 int use_ns() { return ns::ndv<int>() + ns::ndi(); }
 int use_alias_noninline() { return ns::A<int>{}(); }
 inline int use_alias_inline() { return ns::A<int>{}(); }
 int call_alias_inline() { return use_alias_inline(); }
 int use_vt_decltype() { return ns::vt<int>(); }
+int use_vt_decltype_after() { return ns::vt<int>() + ns::d_after_vt<int>(); }
+
+template <class T> struct Box {
+  int n = 0;
+};
+template <class T> constexpr decltype([] { return 18; }) xgvt{};
+template <class T> constexpr Box<decltype([] {})> cbox{};
+template <class T> constexpr int cpv = 0;
+template <class T> constexpr decltype([] { return 19; }) cpv<T *>{};
+int use_filescope_decltype_vt() { return xgvt<int>() + cbox<int>.n + cpv<int *>(); }
+int use_filescope_decltype_vt_after() { return xgvt<int>() + cpv<int *>(); }
 
 template <class T> auto dv_direct = [] { return 12; };
 inline auto di_direct = [] { return 13; };
