@@ -597,7 +597,7 @@ impl Sema<'_, '_> {
             }
             // [temp.expl.spec]/2 (C++20 wording removed in C++23):
             // clang accepts a storage class as an extension.
-            self.warn_explicit_spec_storage(ds);
+            self.warn_explicit_spec_storage(ds, d);
             self.act_on_explicit_var_spec(ty, vspec, d, sid)
         };
         self.templ.cur = None;

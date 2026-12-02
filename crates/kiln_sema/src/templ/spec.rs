@@ -504,10 +504,14 @@ impl Sema<'_, '_> {
         file
     }
 
-    /// A storage class on an explicit specialization is a Clang
-    /// extension, with a warning at the specifier.
-    pub(crate) fn warn_explicit_spec_storage(&self, ds: &DeclSpec) {
-        if let Some((storage, at)) = ds.storage {
+    /// Clang warns at the written storage specifier. Substitution
+    /// reconstructs storage from the pattern's effective storage, which
+    /// can be inherited, and supplies no written declarator-id.
+    pub(crate) fn warn_explicit_spec_storage(&self, ds: &DeclSpec, d: &Declarator) {
+        if d.id_span.is_valid()
+            && ds.friend.is_none()
+            && let Some((storage, at)) = ds.storage
+        {
             let len = u32::try_from(storage.spelling().len()).unwrap_or(0);
             let warning = self
                 .diag(DiagId::sema_explicit_spec_storage_class, at)

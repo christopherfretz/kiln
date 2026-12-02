@@ -625,6 +625,9 @@ impl Sema<'_, '_> {
             return Ok(None);
         }
         let name_loc = d.name_loc();
+        if inst.is_none() {
+            self.warn_explicit_spec_storage(ds, d);
+        }
         // [temp.expl.spec]/2, [temp.dep.general]: a class-scope explicit
         // specialization in a dependent class with no member function
         // template of the name (clang's
@@ -794,6 +797,7 @@ impl Sema<'_, '_> {
         }
         self.templ.explicit_spec = None;
         self.templ.cur = None;
+        self.warn_explicit_spec_storage(ds, d);
         let notes = !matches!(name.kind(), DeclNameKind::Conversion);
         let m = self.match_function_spec_noted(templates, None, name, ty, false, loc, notes)?;
         self.act_on_explicit_function_spec(ds, ty, d, m, loc)
@@ -1145,7 +1149,6 @@ impl Sema<'_, '_> {
         name_loc: Loc,
     ) -> Option<DeclId> {
         let s = m.spec;
-        self.warn_explicit_spec_storage(ds);
         let (i, info) = self.ast.spec_info(s).map(|(i, x)| (i, *x))?;
         // [temp.expl.spec]/3: in a scope where the template may be
         // defined (clang's `CheckTemplateSpecializationScope`; WP-235).
@@ -1738,7 +1741,6 @@ impl Sema<'_, '_> {
         m: DeclId,
         name_loc: Loc,
     ) -> Option<DeclId> {
-        self.warn_explicit_spec_storage(ds);
         let (i, info) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x))?;
         let used = self.ast.decls.get(m).has(DeclFlags::USED) || self.ast.definition(m).is_some();
         let after_inst = match info.kind {
