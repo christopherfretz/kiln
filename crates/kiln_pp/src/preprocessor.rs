@@ -256,6 +256,9 @@ pub(crate) struct FileFrame<'a> {
     /// Entered via `-include` or `-imacros`, or transitively `#include`d
     /// from one (WP-3971).
     pub(crate) forced_include: bool,
+    /// Shadow preprocessing's instance bits (`crate::shadow::F_*`; 0
+    /// when off).
+    pub(crate) sh: u8,
 }
 
 /// A macro expansion or a token stream being read.
@@ -462,6 +465,9 @@ pub struct Preprocessor<'a, 'd> {
     /// WP-2821): the macro location of each token a builtin macro made
     /// (or `##` or `#` made from one), with the builtin. `None` when off.
     pub(crate) builtin_lits: Option<Box<FxHashMap<Loc, crate::Builtin>>>,
+    /// Shadow preprocessing's state ([`PpOptions::shadow`]; `None` when
+    /// off).
+    pub(crate) shadow: Option<Box<crate::shadow::ShadowState>>,
 }
 
 impl std::fmt::Debug for Preprocessor<'_, '_> {
@@ -563,7 +569,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             rec_import_at: Loc::INVALID,
             rec_hu: u32::MAX,
             builtin_lits: None,
+            shadow: None,
         };
+        crate::shadow::force_record(&mut pp.opts);
         if pp.opts.builtin_literals {
             pp.builtin_lits = Some(Box::default());
         }
@@ -578,6 +586,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             pp.name_gate = Some(Box::new(crate::name_gate::NameGate::new(pp.interner)));
         }
         pp.define_builtins();
+        pp.shadow_start();
         pp
     }
 
@@ -836,16 +845,15 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         // the end of its expansion. If location space is exhausted the
         // inclusion lexes in the buffer's own range (no include stack in
         // its diagnostics) rather than failing.
-        let base = inc
-            .and_then(|at| self.sm.add_inclusion(file, self.sm.expansion_loc(at)).ok())
-            .unwrap_or_else(|| {
-                if inc.is_some()
-                    && let Some(r) = &self.record
-                {
-                    r.set_flag(crate::record::RecordFlags::LOC_SPACE_EXHAUSTED);
-                }
-                self.sm.loc(file, 0)
-            });
+        let base = inc.and_then(|at| self.sm.add_inclusion(file, self.sm.expansion_loc(at)).ok());
+        let base = base.unwrap_or_else(|| {
+            if inc.is_some()
+                && let Some(r) = self.record.as_deref_mut()
+            {
+                r.set_flag(crate::record::RecordFlags::LOC_SPACE_EXHAUSTED);
+            }
+            self.sm.loc(file, 0)
+        });
         if system {
             self.sm.set_file_kind(base, file_kind(system, extern_c));
         }
@@ -866,6 +874,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         if self.comment_handler.is_some() {
             lx.set_record_comments(true);
         }
+        let sh = self.shadow_enter(file, system);
         self.frames.push(Frame::File(Box::new(FileFrame {
             lx,
             file,
@@ -884,6 +893,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             image_done: None,
             rec_inc: u32::MAX,
             forced_include: false,
+            sh,
         })));
         self.file_change(FileChange::Enter { file, from, system, extern_c });
     }
@@ -1070,6 +1080,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         self.in_directive = true;
         self.dir_eod = None;
+        self.shadow_directive();
     }
 
     /// Discards the rest of the directive line and ends the directive;
@@ -1202,6 +1213,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                             {
                                 self.rec_scratch_left(t.tok.span.lo, s, None);
                             }
+                            self.shadow_mention(s, t.tok.span.lo);
                         }
                     }
                     return t;
@@ -1244,6 +1256,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                 } else if self.rec_scratch_depth > 0 {
                                     self.rec_scratch_left(t.span.lo, s, None);
                                 }
+                                self.shadow_mention(s, t.span.lo);
                             }
                             return PpTok::new(t);
                         }
@@ -1447,10 +1460,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         if let Some(save) = f.unit.take() {
             self.end_unit(exited, save, image);
         }
-        if conds.is_empty()
-            && !imaged
-            && let Some(m) = f.mi.controlling_macro()
-        {
+        let guard = if conds.is_empty() && !imaged { f.mi.controlling_macro() } else { None };
+        self.shadow_guard(exited, f.sh, guard.is_some());
+        if let Some(m) = guard {
             let main_dir = self.main_file.map(|m| crate::search::parent_dir(self.sm.file_name(m)));
             if let Some(h) = self.resolver.suggest_include(self.sm, exited, main_dir) {
                 self.sm.mark_include_guarded(exited, h.into());

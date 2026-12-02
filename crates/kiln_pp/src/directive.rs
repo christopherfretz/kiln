@@ -150,6 +150,7 @@ impl<'a> Preprocessor<'a, '_> {
                         .arg(self.interner.as_str(mname)),
                 );
                 self.finish_directive();
+                self.shadow_dropped_directive();
                 if self.record.is_some() && dir != Some(Dir::Pragma) {
                     let kind = match dir {
                         Some(Dir::IncludeNext) => IncKind::IncludeNext,
@@ -178,6 +179,7 @@ impl<'a> Preprocessor<'a, '_> {
                 is_line = true;
                 line_exp0 = self.rec_line_exp0();
                 self.do_line_marker(name);
+                self.shadow_line();
             }
             _ => match dir {
                 Some(Dir::If) => self.do_if(name, read_before),
@@ -200,6 +202,7 @@ impl<'a> Preprocessor<'a, '_> {
                     is_line = true;
                     line_exp0 = self.rec_line_exp0();
                     self.do_line();
+                    self.shadow_line();
                 }
                 Some(Dir::Error) => self.do_error_warning(name, true),
                 Some(Dir::Warning) => self.do_error_warning(name, false),
@@ -557,7 +560,8 @@ impl<'a> Preprocessor<'a, '_> {
         if self.rec_full() {
             self.rec_define(&def);
         }
-        self.macros.map.insert(name, def);
+        let old = self.macros.map.insert(name, def);
+        self.shadow_define(name, old);
     }
 
     /// Where the definition or `#undef` at `loc` came from (spec/pp.md
@@ -685,6 +689,9 @@ impl<'a> Preprocessor<'a, '_> {
             }
             self.macros.map.remove(&name);
             self.note_macro_change(name, None, ntok.tok.span.lo);
+            self.shadow_define(name, Some(old));
+        } else {
+            self.shadow_define(name, None);
         }
     }
 
@@ -1024,6 +1031,7 @@ impl<'p, 'a, 'd> IfCx<'p, 'a, 'd> {
                     return;
                 }
                 let d = pp.macros.get_rc(s).cloned();
+                pp.shadow_read(s, t.span.lo, true);
                 if let Some(r) = pp.record.as_deref_mut() {
                     r.read(true, t.span.lo, s, d.as_ref());
                 }
@@ -1133,6 +1141,7 @@ impl IfContext for IfCx<'_, '_, '_> {
         if self.pp.rec_full() {
             let d = self.pp.macros.get_rc(name).cloned();
             let at = std::mem::replace(&mut self.last_name, Loc::INVALID);
+            self.pp.shadow_read(name, at, false);
             if let Some(r) = self.pp.record.as_deref_mut() {
                 r.read(false, at, name, d.as_ref());
             }
@@ -1291,7 +1300,7 @@ impl Preprocessor<'_, '_> {
         };
         let forced = self.cur_file_ref().is_some_and(|f| f.forced_include);
         let interner = self.interner;
-        match self.record.as_deref_mut() {
+        let c = match self.record.as_deref_mut() {
             Some(r) => r.push_cond(
                 kind,
                 outcome,
@@ -1304,7 +1313,9 @@ impl Preprocessor<'_, '_> {
                 interner,
             ),
             None => u32::MAX,
-        }
+        };
+        self.shadow_cond_row(c, kind, prev);
+        c
     }
 
     /// While recording: the read of an `#ifdef`-like directive, the name
@@ -1314,6 +1325,9 @@ impl Preprocessor<'_, '_> {
             return;
         }
         let d = name.and_then(|(s, _)| self.macros.get_rc(s).cloned());
+        if let Some((s, at)) = name {
+            self.shadow_read(s, at, false);
+        }
         if let Some(r) = self.record.as_deref_mut() {
             r.begin_reads();
             if let Some((s, at)) = name {
@@ -1525,6 +1539,7 @@ impl Preprocessor<'_, '_> {
             was_skipping: false,
             rec,
         });
+        self.shadow_skip();
         // clang reports the range from the `#` of the directive that
         // started skipping (`HashTokenLoc`).
         let start = if self.dir_hash.is_valid() { self.dir_hash } else { if_span.lo };
@@ -1591,7 +1606,13 @@ impl Preprocessor<'_, '_> {
                     let Some(enter) = self.skipped_else(&name, hash) else { break };
                     enter
                 }
-                Dir::Elif | Dir::Elifdef | Dir::Elifndef => self.skipped_elif(&name, d, hash),
+                Dir::Elif | Dir::Elifdef | Dir::Elifndef => {
+                    let enter = self.skipped_elif(&name, d, hash);
+                    if !enter {
+                        self.shadow_skip();
+                    }
+                    enter
+                }
                 Dir::Include | Dir::IncludeNext | Dir::Import | Dir::Embed
                     if self.record.is_some() =>
                 {
@@ -2078,6 +2099,7 @@ impl Preprocessor<'_, '_> {
         // include cycle), a file already entered is not entered again.
         if self.include_limit_reached && self.entered.contains(&r.file) {
             self.rec_inc_outcome(ri, IncOutcome::AfterDepthLimit, Some(r.file), r.lookup_index);
+            self.shadow_depth_limit();
             return;
         }
         // The multiple-include optimization: re-including a guarded file
@@ -2085,10 +2107,13 @@ impl Preprocessor<'_, '_> {
         // at most once, counting prior `#include` entries (clang
         // `HeaderSearch::ShouldEnterIncludeFile`, WP-3863), and marks the file
         // imported so any subsequent `#include` skips it too.
+        let import = d == Dir::Import;
         let was_once = self.once_files.contains(&r.file);
-        let once = was_once || (d == Dir::Import && self.import_entered.contains(&r.file));
-        if once || self.guards.get(&r.file).is_some_and(|&m| self.macros.is_defined(m)) {
-            if d == Dir::Import {
+        let once = was_once || (import && self.import_entered.contains(&r.file));
+        let skip = once || self.guards.get(&r.file).is_some_and(|&m| self.macros.is_defined(m));
+        self.shadow_include(&r, skip, import, system);
+        if skip {
+            if import {
                 self.mark_import_once(r.file, ri, !was_once);
             }
             if self.record.is_some() {
@@ -2102,22 +2127,28 @@ impl Preprocessor<'_, '_> {
             self.emit(Diag::new(DiagId::pp_include_nested_too_deeply, ft.tok.span));
             self.include_limit_reached = true;
             self.rec_inc_outcome(ri, IncOutcome::DepthLimit, Some(r.file), r.lookup_index);
+            self.shadow_depth_limit();
             return;
         }
-        if d == Dir::Import {
+        if import {
             self.mark_import_once(r.file, ri, false);
         }
+        self.enter_included_file(&r, name.tok.span.lo, ft.tok.span.lo, system, extern_c, ri);
+    }
+
+    fn enter_included_file(
+        &mut self,
+        r: &ResolvedInclude,
+        from: Loc,
+        inc: Loc,
+        system: bool,
+        extern_c: bool,
+        ri: u32,
+    ) {
         let forced_include =
             self.in_predefines() || self.cur_file_ref().is_some_and(|f| f.forced_include);
         self.include_depth += 1;
-        self.push_file(
-            r.file,
-            Some(name.tok.span.lo),
-            Some(ft.tok.span.lo),
-            r.lookup_index,
-            system,
-            extern_c,
-        );
+        self.push_file(r.file, Some(from), Some(inc), r.lookup_index, system, extern_c);
         if forced_include && let Some(Frame::File(f)) = self.frames.last_mut() {
             f.forced_include = true;
         }

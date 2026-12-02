@@ -5,9 +5,17 @@
 //@ expect: run
 //@ std: c++26
 //@ exit: 0
-//@ xfail(kiln): WP-1178 follow-up, instantiating an in-class explicit specialization of a member class template redeclares the member as a different kind of symbol
 template <class Y> struct R {
   template <class X> struct T { static constexpr int t = 0; };
   template <> struct T<int> { static constexpr int t = 19; };
 };
+
+template <class Y> struct WithForwardDeclaration {
+  template <class X> struct T {};
+  template <> struct T<Y>;
+  template <> struct T<Y> { static constexpr int selected = sizeof(Y); };
+};
+static_assert(WithForwardDeclaration<char>::T<char>::selected == sizeof(char));
+static_assert(WithForwardDeclaration<long>::T<long>::selected == sizeof(long));
+
 int main() { return R<int>::T<int>::t != 19 || R<int>::T<long>::t != 0; }

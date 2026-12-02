@@ -83,6 +83,15 @@ pub(crate) fn static_init_facts(env: &Environment) -> bool {
     env.var_os("KILN_STATIC_INIT_FACTS").is_some_and(|v| v == "1")
 }
 
+/// Whether `KILN_VERIFY_WRITTEN_REFS=1` is set in `env`: the
+/// written-reference table records, and at the end of the unit every
+/// entry's range is checked against the range contract, a fault being an
+/// error (spec/ast.md §18.2.1, WP-3866; `KILN_VERIFY_WRITTEN_REFS=1
+/// cargo xtask test <dirs>` runs a corpus under the check).
+pub(crate) fn verify_written_refs(env: &Environment) -> bool {
+    env.var_os("KILN_VERIFY_WRITTEN_REFS").is_some_and(|v| v == "1")
+}
+
 /// Whether `KILN_WREF_RAW` is set in `env`: the written-reference dump
 /// prefixes each line with the name's raw location (a developer switch).
 pub(crate) fn wref_raw(env: &Environment) -> bool {

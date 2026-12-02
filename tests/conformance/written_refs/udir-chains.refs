@@ -1,15 +1,15 @@
 10:17-10:18  using-directive  'C' -> C@6:11 in=using-directive@10:1
 13:17-13:18  using-directive  'C' -> C@6:11 in=using-directive@13:1
 17:19-17:20  using-directive  'A' -> A@9:11 in=using-directive@17:3
-18:10-18:11  expr  'f' -> C::f@7:5 in=t3@16:5 udir=C@10:1 adl-ns= routes=incomplete
+18:10-18:11  expr  'f' -> C::f@7:5 in=t3@16:5 udir=C@10:1 adl-ns= routes=ord(::,udir=A@17:3>C@10:1->C::f@7:5)
 22:17-22:18  using-directive  'A' -> A@9:11 in=using-directive@22:1
-23:18-23:19  expr  'f' -> C::f@7:5 in=D::g@23:5 udir=C@10:1 adl-ns= routes=incomplete
+23:18-23:19  expr  'f' -> C::f@7:5 in=D::g@23:5 udir=C@10:1 adl-ns= routes=ord(::,udir=A@22:1>C@10:1->C::f@7:5)
 27:19-27:20  using-directive  'A' -> A@9:11 in=using-directive@27:3
 28:19-28:20  using-directive  'B' -> B@12:11 in=using-directive@28:3
-29:10-29:11  expr  'f' -> C::f@7:5 in=two_roots@26:5 udir=C@10:1 adl-ns= routes=incomplete
+29:10-29:11  expr  'f' -> C::f@7:5 in=two_roots@26:5 udir=C@10:1 adl-ns= routes=ord(::,udir=A@27:3>C@10:1->C::f@7:5),ord(::,udir=B@28:3>C@13:1->C::f@7:5)
 33:19-33:20  using-directive  'C' -> C@6:11 in=using-directive@33:3
 34:19-34:20  using-directive  'A' -> A@9:11 in=using-directive@34:3
-35:10-35:11  expr  'f' -> C::f@7:5 in=direct_plus_trans@32:5 udir=C@33:3 adl-ns= routes=incomplete
+35:10-35:11  expr  'f' -> C::f@7:5 in=direct_plus_trans@32:5 udir=C@33:3 adl-ns= routes=ord(::,udir=C@33:3->C::f@7:5),ord(::,udir=A@34:3>C@10:1->C::f@7:5)
 39:19-39:20  using-directive  'C' -> C@6:11 in=using-directive@39:3
 40:10-40:11  expr  'f' -> C::f@7:5 in=direct_block@38:5 udir=C@39:3 adl-ns= routes=ord(::,udir=C@39:3->C::f@7:5)
 44:17-44:18  using-directive  'C' -> C@6:11 in=using-directive@44:1

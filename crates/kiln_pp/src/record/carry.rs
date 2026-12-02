@@ -311,7 +311,7 @@ impl Preprocessor<'_, '_> {
         };
         let want_scope = fresh.scope;
         if r.remaining() == 0 {
-            fresh.set_flag(RecordFlags::RESTORED);
+            fresh.set_plain_flag(RecordFlags::RESTORED);
             return Ok(RecordCarry::NotCarried);
         }
         let mut rec: PpRecord = r.get().map_err(|e| e.within("PpRecord"))?;
@@ -326,7 +326,7 @@ impl Preprocessor<'_, '_> {
         match (rec.scope, want_scope) {
             (PpRecordScope::Structure, PpRecordScope::Full) => {
                 if let Some(fresh) = self.record.as_deref() {
-                    fresh.set_flag(RecordFlags::RESTORED);
+                    fresh.set_plain_flag(RecordFlags::RESTORED);
                 }
                 return Ok(RecordCarry::NarrowerScope);
             }
@@ -338,6 +338,7 @@ impl Preprocessor<'_, '_> {
             }
             (PpRecordScope::Structure, PpRecordScope::Structure) => {}
         }
+        rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
         self.record = Some(Box::new(rec));
         Ok(RecordCarry::Restored)
     }

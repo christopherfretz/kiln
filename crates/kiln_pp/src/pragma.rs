@@ -85,6 +85,7 @@ impl Preprocessor<'_, '_> {
         rec: Option<(crate::preprocessor::Def, u32)>,
     ) -> Option<PpTok> {
         let at = t.tok.span;
+        let seq0 = self.shadow_seq();
         let lp = self.lex();
         if !lp.is_punct(Punct::LParen) {
             self.emit(Diag::new(DiagId::pp_pragma_operator_malformed, at));
@@ -131,7 +132,8 @@ impl Preprocessor<'_, '_> {
         let old = self.rec_cur;
         let mut exp = u32::MAX;
         if let Some((def, parent)) = rec {
-            exp = self.rec_builtin_expansion(&def, at.lo, rp.tok.span.lo, parent);
+            let div = self.shadow_builtin(crate::Builtin::Pragma, seq0);
+            exp = self.rec_builtin_expansion(&def, at.lo, rp.tok.span.lo, parent, div);
             self.rec_cur = exp;
         }
         let toks = self.lex_pragma_string(&text, Span::new(at.lo, rp.tok.span.hi), at);
@@ -368,6 +370,7 @@ impl Preprocessor<'_, '_> {
             return;
         }
         self.once_files.insert(file);
+        self.shadow_once(file);
         if self.record.is_some() {
             let at = self.sm.expansion_loc(start);
             let (forced, enclosing_cond, rec_inc) =
@@ -461,6 +464,7 @@ impl Preprocessor<'_, '_> {
         let text = sp.get(1..sp.len().saturating_sub(1)).unwrap_or("");
         let name = self.interner.intern(text);
         let exp = self.rec_pragma;
+        self.shadow_stack_event(name, push);
         if push {
             let cur = self.macros.get_rc(name).cloned();
             if let Some(d) = &cur {
