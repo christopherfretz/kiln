@@ -5649,29 +5649,6 @@ fn noncall_function_references_share_ordinary_lookup_routes() {
             assert_eq!(refs.route_state(id), RouteState::NotInScope, "line {line}");
         }
 
-        let explicit = expr_on(91, "identity");
-        assert_eq!(refs.route_state(explicit), RouteState::Incomplete);
-        assert!(refs.routes(explicit).is_empty());
-        let (entry, _) = refs
-            .iter()
-            .find(|(_, r)| r.role == RefRole::Expr && line_col(sm, r.range.lo).0 == 93)
-            .expect("the dependent template-id");
-        let (_, selected) =
-            refs.specs().find(|(_, r)| r.entry == entry).expect("the instantiated template-id");
-        assert_eq!(selected.entity, refs.get(explicit).entity);
-        assert_eq!(refs.spec_route_state(selected), RouteState::Complete);
-        let [route] = refs.spec_routes(selected) else { panic!("expected one template route") };
-        assert_eq!(Some(route.found), selected.found);
-        assert!(matches!(route.kind, RouteKind::Ordinary { udir: None, .. }));
-
-        let (_, chained) = refs
-            .specs()
-            .find(|(_, r)| {
-                r.entity.is_some() && sm.span_text(refs.get(r.entry).range) == Some("chained")
-            })
-            .expect("the instantiated name reached by transitive using-directives");
-        assert_eq!(refs.spec_route_state(chained), RouteState::Incomplete);
-
         let mut checked = 0;
         for (id, r) in refs.iter() {
             if r.role != RefRole::Expr
@@ -5694,6 +5671,44 @@ fn noncall_function_references_share_ordinary_lookup_routes() {
             }
         }
         assert!(checked >= 19, "too few function reference rows checked ({checked})");
+    });
+}
+
+/// A template-id's selected specialization gets ordinary routes only
+/// when the original lookup supplies them (WP-3962).
+#[test]
+fn noncall_template_ids_keep_only_proven_routes() {
+    use kiln_ast::written_refs::{RouteKind, RouteState};
+
+    let src = include_str!("../../../tests/conformance/written_refs/noncall-function-routes.cpp");
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let explicit = refs
+            .iter()
+            .find(|(_, r)| line_col(sm, r.range.lo).0 == 91 && r.role == RefRole::Expr)
+            .map(|(id, _)| id)
+            .expect("the non-dependent template-id");
+        assert_eq!(refs.route_state(explicit), RouteState::Incomplete);
+        assert!(refs.routes(explicit).is_empty());
+        let (entry, _) = refs
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Expr && line_col(sm, r.range.lo).0 == 93)
+            .expect("the dependent template-id");
+        let (_, selected) =
+            refs.specs().find(|(_, r)| r.entry == entry).expect("the instantiated template-id");
+        assert_eq!(selected.entity, refs.get(explicit).entity);
+        assert_eq!(refs.spec_route_state(selected), RouteState::Complete);
+        let [route] = refs.spec_routes(selected) else { panic!("expected one template route") };
+        assert_eq!(Some(route.found), selected.found);
+        assert!(matches!(route.kind, RouteKind::Ordinary { udir: None, .. }));
+
+        let (_, chained) = refs
+            .specs()
+            .find(|(_, r)| {
+                r.entity.is_some() && sm.span_text(refs.get(r.entry).range) == Some("chained")
+            })
+            .expect("the instantiated name reached by transitive using-directives");
+        assert_eq!(refs.spec_route_state(chained), RouteState::Incomplete);
     });
 }
 
